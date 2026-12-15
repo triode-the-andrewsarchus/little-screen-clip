@@ -75,7 +75,7 @@ fn model3d_toolbar_clicks_change_only_their_view_controls() {
     }
 
     fn snapshot(app: &WorkbenchApp) -> ViewerSnapshot {
-        let Some(ViewerSession::Model3d(state)) = &app.viewer else {
+        let Some(ViewerSession::Shared(Studio::Model(state))) = &app.viewer else {
             panic!("3D viewer should remain active")
         };
         ViewerSnapshot {
@@ -211,9 +211,8 @@ fn model3d_toolbar_clicks_change_only_their_view_controls() {
     };
     let mut app = test_workbench_app(None, VecDeque::new());
     app.view = WorkbenchView::NodeMachine;
-    app.viewer = Some(ViewerSession::Model3d(Model3dViewerState::from_model(
-        model,
-        Some(PathBuf::from("synthetic.obj")),
+    app.viewer = Some(ViewerSession::Shared(Studio::Model(
+        Model3dViewerState::from_model(model, Some(PathBuf::from("synthetic.obj"))),
     )));
     let ctx = egui::Context::default();
     crate::ui_ext::configure_workbench_style(&ctx);
@@ -252,7 +251,7 @@ fn model3d_toolbar_clicks_change_only_their_view_controls() {
     assert_eq!(before.up_axis, model3d_view::UpAxis::YUp);
     assert_eq!(after.up_axis, model3d_view::UpAxis::ZUp);
     let now = crate::ui_ext::feedback_time();
-    let Some(ViewerSession::Model3d(state)) = &app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Model(state))) = &app.viewer else {
         panic!("3D viewer should remain active after axis toggle");
     };
     assert_eq!(
@@ -264,7 +263,7 @@ fn model3d_toolbar_clicks_change_only_their_view_controls() {
     assert_eq!(before.up_axis, model3d_view::UpAxis::ZUp);
     assert_eq!(after.up_axis, model3d_view::UpAxis::YUp);
     let now = crate::ui_ext::feedback_time();
-    let Some(ViewerSession::Model3d(state)) = &app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Model(state))) = &app.viewer else {
         panic!("3D viewer should remain active after axis toggle");
     };
     assert_eq!(
@@ -272,7 +271,7 @@ fn model3d_toolbar_clicks_change_only_their_view_controls() {
         Some("Orientation set to Y-Up (3D Graphics)")
     );
 
-    if let Some(ViewerSession::Model3d(state)) = &mut app.viewer {
+    if let Some(ViewerSession::Shared(Studio::Model(state))) = &mut app.viewer {
         state.auto_rotate = false;
         state.pitch = 1.1;
         state.yaw = 2.2;
@@ -301,7 +300,7 @@ fn file_backed_3d_viewer_escape_returns_to_workbench_and_drops_pending_session()
 
     app.open_slot_file_preview(&model_path, false);
 
-    let Some(ViewerSession::Model3d(state)) = app.viewer.as_ref() else {
+    let Some(ViewerSession::Shared(Studio::Model(state))) = app.viewer.as_ref() else {
         panic!("OBJ route should open the file-backed 3D viewer");
     };
     assert_eq!(state.path.as_deref(), Some(model_path.as_path()));
@@ -360,10 +359,10 @@ fn ready_idle_3d_viewer_escape_returns_to_originating_workbench_view() {
     let originating_view = app.view;
     app.selected_slots = vec![SlotId::RightHand, SlotId::LeftPrior1];
     let originating_slots = app.selected_slots.clone();
-    app.viewer = Some(ViewerSession::Model3d(Model3dViewerState::from_model(
-        model, None,
+    app.viewer = Some(ViewerSession::Shared(Studio::Model(
+        Model3dViewerState::from_model(model, None),
     )));
-    let Some(ViewerSession::Model3d(state)) = app.viewer.as_ref() else {
+    let Some(ViewerSession::Shared(Studio::Model(state))) = app.viewer.as_ref() else {
         panic!("synthetic model should open the 3D viewer");
     };
     assert_eq!(state.status, model3d_view::ModelLoadingStatus::Ready);
@@ -405,7 +404,7 @@ fn hidden_viewer_lifecycle_accepts_a_model_completion_without_a_layout_pass() {
         )),
         VecDeque::new(),
     );
-    let Some(ViewerSession::Model3d(state)) = &mut app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Model(state))) = &mut app.viewer else {
         panic!("gallery should supply a 3D model");
     };
     let model = state.mesh.take().unwrap();
@@ -423,7 +422,7 @@ fn hidden_viewer_lifecycle_accepts_a_model_completion_without_a_layout_pass() {
         .minimized = Some(true);
     let _ = ctx.run_logic(&input, |ctx| app.tick_viewer(ctx));
 
-    let Some(ViewerSession::Model3d(state)) = &app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Model(state))) = &app.viewer else {
         panic!("completion should keep the same studio active");
     };
     assert!(state.rx.is_none());

@@ -29,6 +29,8 @@ pub mod midi_view;
 pub mod model3d_view;
 pub mod onnx_runtime;
 pub mod pdf_view;
+mod session;
+pub use session::StudioSession;
 pub mod shell;
 pub mod splat_view;
 pub mod spreadsheet_view;

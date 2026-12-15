@@ -141,7 +141,7 @@ fn rename_and_unsaved_confirmation_own_escape_before_folder_return() {
     viewers.rename.open = true;
     assert!(!frame(&mut viewers, &ctx, vec![escape()]).0);
     assert!(!viewers.rename.open);
-    let Some(ViewerSession::Image(state)) = &mut viewers.session else {
+    let Some(ViewerSession::Shared(Studio::Image(state))) = &mut viewers.session else {
         panic!("image")
     };
     state.mark_pixels_changed();

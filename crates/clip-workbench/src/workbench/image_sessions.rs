@@ -2,17 +2,23 @@ use super::*;
 
 impl WorkbenchApp {
     pub(crate) fn retain_current_image_session(&mut self) -> bool {
-        if let Some(ViewerSession::TextEditor(state)) = self.viewer.as_mut()
+        if let Some(ViewerSession::Shared(Studio::Text(state))) = self.viewer.as_mut()
             && !state.request_close()
         {
             return false;
         }
-        if let Some(ViewerSession::Image(state)) = self.viewer.as_mut()
-            && (!state.session_snapshots_ready() || state.file_write_pending())
+        if let Some(ViewerSession::Shared(state)) = &mut self.viewer {
+            if state.writes_pending() {
+                return false;
+            }
+            state.stop_playback();
+        }
+        if let Some(ViewerSession::Shared(Studio::Image(state))) = self.viewer.as_mut()
+            && !state.session_snapshots_ready()
         {
             return false;
         }
-        if let Some(ViewerSession::Image(mut state)) = self.viewer.take() {
+        if let Some(ViewerSession::Shared(Studio::Image(mut state))) = self.viewer.take() {
             let key = self.active_image_key.take();
             let edited = !state.undo_stack.is_empty()
                 || !state.redo_stack.is_empty()
@@ -60,7 +66,7 @@ impl WorkbenchApp {
         let reusable = if key.is_none() {
             self.active_image_key
                 .iter()
-                .filter(|_| matches!(self.viewer, Some(ViewerSession::Image(_))))
+                .filter(|_| matches!(self.viewer, Some(ViewerSession::Shared(Studio::Image(_)))))
                 .chain(self.retained_image_session.iter().map(|(key, _)| key))
                 .cloned()
                 .collect()
@@ -75,7 +81,7 @@ impl WorkbenchApp {
 
     pub(crate) fn restore_image_session(&mut self, key: &ImageSessionKey) -> bool {
         if self.active_image_key.as_ref() == Some(key)
-            && matches!(self.viewer, Some(ViewerSession::Image(_)))
+            && matches!(self.viewer, Some(ViewerSession::Shared(Studio::Image(_))))
         {
             self.cancel_preview_loads();
             return true;
@@ -85,7 +91,7 @@ impl WorkbenchApp {
         };
         if cached_key == *key {
             self.cancel_preview_loads();
-            self.viewer = Some(ViewerSession::Image(state));
+            self.viewer = Some(ViewerSession::Shared(Studio::Image(state)));
             self.active_image_key = Some(key.clone());
             self.clear_status_message();
             true
@@ -130,9 +136,9 @@ impl WorkbenchApp {
                 self.viewer = None;
                 self.active_image_key = None;
                 self.retained_image_session = None;
-                self.viewer = Some(ViewerSession::Image(Box::new(
+                self.viewer = Some(ViewerSession::Shared(Studio::Image(Box::new(
                     ImagePreviewState::from_decoded(*data, path, title, &self.config),
-                )));
+                ))));
                 self.active_image_key = key;
                 self.status_msg.clear();
             }

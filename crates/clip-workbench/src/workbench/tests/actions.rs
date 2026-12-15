@@ -6,11 +6,14 @@ fn idle_pdf_escape_returns_to_source_route_and_preserves_slots() {
     let path = temp_dir.path().join("missing-idle.pdf");
     assert!(!path.exists());
     let pdf = PdfEditorState::new(path.clone());
-    let mut app = test_workbench_app(Some(ViewerSession::Pdf(pdf.into())), VecDeque::new());
+    let mut app = test_workbench_app(
+        Some(ViewerSession::Shared(Studio::Pdf(pdf.into()))),
+        VecDeque::new(),
+    );
     app.view = WorkbenchView::Palette;
     app.selected_slots = vec![SlotId::RightHand, SlotId::LeftPrior1];
     let original_slots = app.selected_slots.clone();
-    let Some(ViewerSession::Pdf(state)) = &app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Pdf(state))) = &app.viewer else {
         panic!("PDF viewer should be active before Escape");
     };
     assert_eq!(state.path, path, "active PDF path belongs to this session");
@@ -69,7 +72,10 @@ fn palette_text_diff_opens_and_escape_returns_to_palette() {
     let ctx = egui::Context::default();
     open_palette_diff(&mut app, &ctx);
 
-    assert!(matches!(app.viewer, Some(ViewerSession::Diff(_))));
+    assert!(matches!(
+        app.viewer,
+        Some(ViewerSession::Shared(Studio::Comparison(_)))
+    ));
     assert_eq!(app.view, WorkbenchView::Palette);
 
     render_compare_frame(
@@ -129,14 +135,14 @@ fn palette_image_diff_opens_and_escape_returns_to_palette() {
 
     assert!(matches!(
         app.viewer,
-        Some(ViewerSession::Diff(ref state)) if state.is_image()
+        Some(ViewerSession::Shared(Studio::Comparison(ref state))) if state.is_image()
     ));
     assert_eq!(app.view, WorkbenchView::Palette);
 
     let state = await_workbench_diff(&mut app, &ctx);
     assert!(!state.is_svg());
     assert!(state.image_result.is_none());
-    let Some(ViewerSession::Diff(state)) = &mut app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Comparison(state))) = &mut app.viewer else {
         unreachable!()
     };
     state.image_mode = clip_studios::diff_view::ImageDiffViewMode::Overlay;
@@ -856,7 +862,7 @@ fn await_workbench_diff<'a>(
     app: &'a mut WorkbenchApp,
     ctx: &egui::Context,
 ) -> &'a clip_studios::diff_view::DiffViewerState {
-    let Some(ViewerSession::Diff(state)) = &mut app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Comparison(state))) = &mut app.viewer else {
         panic!("expected the Compare viewer");
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);

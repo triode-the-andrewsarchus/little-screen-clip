@@ -8,13 +8,16 @@ fn image_session_suspension_retains_edited_state_for_matching_clipboard_item() {
     image.undo_stack.push(Arc::clone(&image.original_rgba));
     let edited_pixels = Arc::clone(&image.current_rgba);
 
-    let mut app = test_workbench_app(Some(ViewerSession::Image(Box::new(image))), VecDeque::new());
+    let mut app = test_workbench_app(
+        Some(ViewerSession::Shared(Studio::Image(Box::new(image)))),
+        VecDeque::new(),
+    );
     app.active_image_key = Some(key.clone());
     app.retain_current_image_session();
 
     assert!(app.viewer.is_none());
     assert!(app.restore_image_session(&key));
-    let Some(ViewerSession::Image(restored)) = &app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Image(restored))) = &app.viewer else {
         panic!("matching image session should be restored");
     };
     assert!(Arc::ptr_eq(&restored.current_rgba, &edited_pixels));
@@ -50,7 +53,7 @@ fn file_backed_clipboard_image_restores_by_item_id_before_reading_its_path() {
     let mut app = test_workbench_app(None, VecDeque::new());
     app.open_slot_preview_modal(&item);
     wait_for_image_load(&mut app);
-    let Some(ViewerSession::Image(state)) = &mut app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Image(state))) = &mut app.viewer else {
         panic!("file-backed item should load into Image Studio");
     };
     Arc::make_mut(&mut state.current_rgba).put_pixel(0, 0, image::Rgba([9, 8, 7, 255]));
@@ -60,7 +63,7 @@ fn file_backed_clipboard_image_restores_by_item_id_before_reading_its_path() {
     std::fs::remove_file(path).unwrap();
     app.open_slot_preview_modal(&item);
     assert!(app.image_load_job.is_none());
-    let Some(ViewerSession::Image(restored)) = &app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Image(restored))) = &app.viewer else {
         panic!("same clipboard item should restore without reopening its file");
     };
     assert_eq!(
@@ -89,7 +92,7 @@ fn image_session_cache_drops_entry_for_a_different_clipboard_item() {
 #[test]
 fn image_session_retention_skips_unmodified_image_state() {
     let key = ImageSessionKey::ClipboardItem(uuid::Uuid::new_v4());
-    let app_viewer = ViewerSession::Image(Box::new(test_image_preview_state()));
+    let app_viewer = ViewerSession::Shared(Studio::Image(Box::new(test_image_preview_state())));
     let mut app = test_workbench_app(Some(app_viewer), VecDeque::new());
     app.active_image_key = Some(key);
 
@@ -108,14 +111,14 @@ fn file_image_session_key_changes_when_file_version_changes() {
     app.start_image_load(ImageLoadSource::File(path.clone()));
     wait_for_image_load(&mut app);
     let first = app.active_image_key.clone().unwrap();
-    let Some(ViewerSession::Image(state)) = app.viewer.as_mut() else {
+    let Some(ViewerSession::Shared(Studio::Image(state))) = app.viewer.as_mut() else {
         panic!("expected file-backed image viewer");
     };
     state.undo_stack.push(state.current_rgba.clone());
     assert!(app.retain_current_image_session());
     app.start_image_load(ImageLoadSource::File(path.clone()));
     wait_for_image_load(&mut app);
-    let Some(ViewerSession::Image(state)) = app.viewer.as_ref() else {
+    let Some(ViewerSession::Shared(Studio::Image(state))) = app.viewer.as_ref() else {
         panic!("expected restored image viewer");
     };
     assert_eq!(state.undo_stack.len(), 1);
@@ -127,7 +130,7 @@ fn file_image_session_key_changes_when_file_version_changes() {
     std::fs::rename(replacement, &path).unwrap();
     app.start_image_load(ImageLoadSource::File(path));
     wait_for_image_load(&mut app);
-    let Some(ViewerSession::Image(state)) = app.viewer.as_ref() else {
+    let Some(ViewerSession::Shared(Studio::Image(state))) = app.viewer.as_ref() else {
         panic!("expected viewer for the replacement image");
     };
     assert!(state.undo_stack.is_empty());
@@ -168,7 +171,10 @@ fn malformed_image_preview_reports_cause_and_valid_preview_recovers() {
         Some(ViewerSession::ComponentGallery(_))
     ));
     wait_for_image_load(&mut app);
-    assert!(matches!(app.viewer, Some(ViewerSession::Image(_))));
+    assert!(matches!(
+        app.viewer,
+        Some(ViewerSession::Shared(Studio::Image(_)))
+    ));
     assert!(app.status_msg.message(ui_ext::feedback_time()).is_none());
 }
 
@@ -205,7 +211,10 @@ fn mirror_context_preview_routes_pdf_image_payload_to_pdf_editor() {
 
     app.handle_mirror_action(Some(MirrorAction::Context(SlotId::LeftHand)));
 
-    assert!(matches!(app.viewer, Some(ViewerSession::Pdf(_))));
+    assert!(matches!(
+        app.viewer,
+        Some(ViewerSession::Shared(Studio::Pdf(_)))
+    ));
     assert!(app.image_load_job.is_none());
 }
 
@@ -262,7 +271,7 @@ fn clipboard_image_preview_decodes_owned_bytes_on_worker() {
     assert!(app.viewer.is_none());
     assert!(app.image_load_job.is_some());
     wait_for_image_load(&mut app);
-    let Some(ViewerSession::Image(state)) = &app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Image(state))) = &app.viewer else {
         panic!("missing image viewer")
     };
     assert_eq!(state.current_rgba.dimensions(), (3, 2));
@@ -292,7 +301,7 @@ fn rendered_image_studio_escape_restores_only_the_matching_edited_session() {
 
     app.open_slot_preview_modal(&item);
     wait_for_image_load(&mut app);
-    let Some(ViewerSession::Image(state)) = &mut app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Image(state))) = &mut app.viewer else {
         panic!("missing image viewer")
     };
     Arc::make_mut(&mut state.current_rgba).put_pixel(0, 0, image::Rgba([210, 30, 40, 255]));
@@ -328,7 +337,7 @@ fn rendered_image_studio_escape_restores_only_the_matching_edited_session() {
     );
 
     app.open_slot_preview_modal(&item);
-    let Some(ViewerSession::Image(restored)) = &app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Image(restored))) = &app.viewer else {
         panic!("matching image item should restore its edited session")
     };
     assert_eq!(restored.current_rgba.get_pixel(0, 0), &edited_pixel);
@@ -349,7 +358,7 @@ fn rendered_image_studio_escape_restores_only_the_matching_edited_session() {
     let other_item = ClipItem::from_image_bytes(other_bytes, "image/png".to_owned()).unwrap();
     app.open_slot_preview_modal(&other_item);
     wait_for_image_load(&mut app);
-    let Some(ViewerSession::Image(replacement)) = &app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Image(replacement))) = &app.viewer else {
         panic!("different clipboard item should open a new image session")
     };
     assert_eq!(replacement.current_rgba.dimensions(), (2, 2));
@@ -379,11 +388,11 @@ fn workbench_retirement_waits_for_copy_even_without_edits_or_owned_pixels() {
     // must not allow the host to discard their completion receiver.
     assert!(image.session_snapshots_ready());
     let mut app = test_workbench_app(
-        Some(ViewerSession::Image(Box::new(image))),
+        Some(ViewerSession::Shared(Studio::Image(Box::new(image)))),
         Default::default(),
     );
     assert!(!app.retain_current_image_session());
-    let Some(ViewerSession::Image(image)) = &mut app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Image(image))) = &mut app.viewer else {
         panic!("pending copy lost its owner");
     };
     release.send(()).unwrap();

@@ -50,7 +50,7 @@ impl Viewers {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{ViewerSession, tests::finish_loading};
+    use super::super::{Studio, ViewerSession, tests::finish_loading};
     use super::*;
 
     #[test]
@@ -71,7 +71,7 @@ mod tests {
         let mut viewers = Viewers::default();
         viewers.open_comparison([base, revised], HashMap::new());
         finish_loading(&mut viewers, &egui::Context::default());
-        let Some(ViewerSession::Comparison(state)) = &viewers.session else {
+        let Some(ViewerSession::Shared(Studio::Comparison(state))) = &viewers.session else {
             panic!("expected compare viewer, got {:?}", viewers.error);
         };
         assert!(state.is_svg());
@@ -101,7 +101,7 @@ mod tests {
         finish_loading(&mut viewers, &ctx);
         assert!(matches!(
             viewers.session,
-            Some(ViewerSession::Comparison(_))
+            Some(ViewerSession::Shared(Studio::Comparison(_)))
         ));
         assert!(viewers.request_close());
 

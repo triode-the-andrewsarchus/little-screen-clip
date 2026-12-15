@@ -70,22 +70,10 @@ impl WorkbenchApp {
             strip.tick(ctx);
         }
         match self.viewer.as_mut() {
-            Some(ViewerSession::Diff(state)) => state.tick(ctx),
+            Some(ViewerSession::Shared(state)) => state.tick(ctx),
             Some(ViewerSession::BinaryDiff(state)) => state.tick(ctx),
-            Some(ViewerSession::Audio(state)) => state.tick(ctx),
-            Some(ViewerSession::Image(state)) => state.tick(ctx),
-            Some(ViewerSession::Pdf(state)) => state.tick(ctx),
-            Some(ViewerSession::Midi(state)) => state.tick(ctx),
-            Some(ViewerSession::Model3d(state)) => state.tick(ctx),
-            Some(ViewerSession::Splat(state)) => state.tick(ctx),
-            Some(ViewerSession::TextEditor(state)) => state.tick(ctx),
             Some(ViewerSession::Text(state)) => state.tick(ctx),
-            Some(
-                ViewerSession::ImageLoading(_)
-                | ViewerSession::Spreadsheet(_)
-                | ViewerSession::ComponentGallery(_),
-            )
-            | None => {}
+            Some(ViewerSession::ImageLoading(_) | ViewerSession::ComponentGallery(_)) | None => {}
         }
         if let Some((_, state)) = self.retained_image_session.as_mut()
             && state.poll_cached_jobs()
@@ -157,59 +145,15 @@ impl WorkbenchApp {
         let mut pdf_dirty = false;
         let mut gallery_open_request = None;
         match viewer {
-            ViewerSession::Diff(state) => {
-                show_viewer_panel(root, |ui| {
-                    state.render_ui(ui, ctx, &self.ui_palette, &mut close);
-                });
+            ViewerSession::Shared(state) => {
+                show_viewer_panel(root, |ui| state.render(ui, &self.ui_palette, &mut close));
+                pdf_dirty = close && matches!(state, Studio::Pdf(pdf) if pdf.dirty);
             }
+            ViewerSession::ImageLoading(_) => return false,
             ViewerSession::BinaryDiff(state) => {
                 show_viewer_panel(root, |ui| {
                     state.render_ui(ui, ctx, &self.ui_palette, &mut close);
                 });
-            }
-            ViewerSession::Audio(state) => {
-                show_viewer_panel(root, |ui| {
-                    state.render_ui(ui, ctx, &self.ui_palette, &mut close);
-                });
-                if close {
-                    state.stop();
-                }
-            }
-            ViewerSession::ImageLoading(_) => return false, // Handled with standalone loads above.
-            ViewerSession::Image(state) => {
-                show_viewer_panel(root, |ui| {
-                    state.render_ui(ui, ctx, &self.ui_palette, &mut close);
-                });
-            }
-            ViewerSession::Spreadsheet(state) => {
-                show_viewer_panel(root, |ui| {
-                    state.render_ui(ui, ctx, &self.ui_palette, &mut close);
-                });
-            }
-            ViewerSession::Pdf(state) => {
-                show_viewer_panel(root, |ui| {
-                    state.render_ui(ui, ctx, &self.ui_palette, &mut close);
-                });
-                pdf_dirty = close && state.dirty;
-            }
-            ViewerSession::Midi(state) => {
-                show_viewer_panel(root, |ui| {
-                    state.render_ui(ui, &self.ui_palette, &mut close);
-                });
-                if close {
-                    state.stop();
-                }
-            }
-            ViewerSession::Model3d(state) => {
-                show_viewer_panel(root, |ui| {
-                    state.render_ui(ui, &self.ui_palette, &mut close);
-                });
-            }
-            ViewerSession::Splat(state) => {
-                show_viewer_panel(root, |ui| state.render_ui(ui, &self.ui_palette, &mut close));
-            }
-            ViewerSession::TextEditor(state) => {
-                show_viewer_panel(root, |ui| state.ui(ui, &self.ui_palette, &mut close));
             }
             ViewerSession::Text(state) => {
                 show_viewer_panel(root, |ui| {
@@ -404,17 +348,17 @@ impl WorkbenchApp {
         } else if little_clip_scene::is_splat_file(fp) || is_3d_model_file(fp) {
             self.replace_viewer(Some(scene_file_viewer(fp.to_path_buf(), &self.config)));
         } else if is_image && little_clip_core::notebook::is_candidate_path(fp) {
-            self.replace_viewer(Some(ViewerSession::Pdf(
+            self.replace_viewer(Some(ViewerSession::Shared(Studio::Pdf(
                 PdfEditorState::new_notebook_checked(
                     fp.to_path_buf(),
                     crate::file_source::ReadCheck::default(),
                 )
                 .into(),
-            )));
+            ))));
         } else if little_clip_core::pdf::is_pdf_path(fp) {
-            self.replace_viewer(Some(ViewerSession::Pdf(
+            self.replace_viewer(Some(ViewerSession::Shared(Studio::Pdf(
                 PdfEditorState::new(fp.to_path_buf()).into(),
-            )));
+            ))));
         } else if little_clip_core::document::is_office_document(fp) {
             self.start_office_document_load(fp.to_path_buf());
         } else if is_spreadsheet_file(fp) {
@@ -561,7 +505,9 @@ impl WorkbenchApp {
         let path = bounded_item_file_path(item);
         if is_pdf_clip_item(item, path.as_deref()) {
             if let Some(path) = path {
-                self.replace_viewer(Some(ViewerSession::Pdf(PdfEditorState::new(path).into())));
+                self.replace_viewer(Some(ViewerSession::Shared(Studio::Pdf(
+                    PdfEditorState::new(path).into(),
+                ))));
             } else {
                 self.set_status_message("PDF preview requires a local file path".to_owned());
             }
@@ -589,9 +535,9 @@ impl WorkbenchApp {
     }
 
     pub(super) fn open_clipboard_audio(&mut self, path: PathBuf, title: String) {
-        self.replace_viewer(Some(ViewerSession::Audio(Box::new(
+        self.replace_viewer(Some(ViewerSession::Shared(Studio::Audio(Box::new(
             AudioPreviewState::new(path, title).with_editor(self.config.audio.editor.clone()),
-        ))));
+        )))));
     }
 
     pub(super) fn open_clipboard_location(&mut self, location: String) {

@@ -26,7 +26,7 @@ fn image_load_queue_full_reports_status_and_accepts_later_completion() {
     });
     wait_for_image_load(&mut app);
 
-    let Some(ViewerSession::Image(state)) = &app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Image(state))) = &app.viewer else {
         panic!("image load should recover after queue saturation")
     };
     assert_eq!(state.current_rgba.dimensions(), (1, 1));
@@ -86,7 +86,10 @@ fn spreadsheet_load_queue_full_reports_status_and_accepts_later_completion() {
     });
     wait_for_text_load(&mut app);
 
-    assert!(matches!(app.viewer, Some(ViewerSession::Spreadsheet(_))));
+    assert!(matches!(
+        app.viewer,
+        Some(ViewerSession::Shared(Studio::Sheet(_)))
+    ));
     assert!(app.status_msg.message(ui_ext::feedback_time()).is_none());
 }
 
@@ -126,7 +129,7 @@ fn midi_load_queue_full_reports_status_and_accepts_later_completion() {
         std::thread::sleep(Duration::from_millis(2));
     }
 
-    let Some(ViewerSession::Midi(state)) = &app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Midi(state))) = &app.viewer else {
         panic!("MIDI load should recover after queue saturation")
     };
     assert_eq!(state.data.title, "synthetic");
@@ -144,7 +147,7 @@ fn replaced_image_request_and_replaced_viewer_discard_stale_completion() {
     app.open_slot_file_preview(&first, true);
     app.open_slot_file_preview(&second, true);
     wait_for_image_load(&mut app);
-    let Some(ViewerSession::Image(state)) = &app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Image(state))) = &app.viewer else {
         panic!("missing image viewer")
     };
     assert_eq!(state.current_rgba.width(), 5);
@@ -228,7 +231,10 @@ fn startup_image_loading_keeps_fifo_position_and_waits_for_foreground() {
     assert_eq!(app.startup_viewers.len(), 2);
     app.viewer = app.startup_viewers.pop_front();
     wait_for_image_load(&mut app);
-    assert!(matches!(app.viewer, Some(ViewerSession::Image(_))));
+    assert!(matches!(
+        app.viewer,
+        Some(ViewerSession::Shared(Studio::Image(_)))
+    ));
     assert_eq!(app.startup_viewers.len(), 1);
 }
 
@@ -772,7 +778,7 @@ fn startup_sheet_and_text_load_in_order_without_blocking_construction() {
     assert!(app.text_load_job.is_none());
     wait_for_text_load(&mut app);
 
-    let Some(ViewerSession::Spreadsheet(state)) = &app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Sheet(state))) = &app.viewer else {
         panic!("expected Spreadsheet viewer session");
     };
     assert_eq!(state.data.sheets.len(), 1);

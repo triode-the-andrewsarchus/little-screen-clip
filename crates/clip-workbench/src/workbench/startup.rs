@@ -52,7 +52,7 @@ impl WorkbenchApp {
         let rolling_audio_strip = Some(RollingAudioStripState::new(config.audio.dadaspec));
         let mut startup_viewers = VecDeque::new();
         if let Some(audio) = audio_preview {
-            startup_viewers.push_back(ViewerSession::Audio(Box::new(audio)));
+            startup_viewers.push_back(ViewerSession::Shared(Studio::Audio(Box::new(audio))));
         }
         if let Some(path) = initial_image {
             startup_viewers.push_back(ViewerSession::ImageLoading(ImageLoadJob::new(
@@ -60,7 +60,9 @@ impl WorkbenchApp {
             )));
         }
         if let Some(path) = initial_pdf {
-            startup_viewers.push_back(ViewerSession::Pdf(PdfEditorState::new(path).into()));
+            startup_viewers.push_back(ViewerSession::Shared(Studio::Pdf(
+                PdfEditorState::new(path).into(),
+            )));
         }
         if let Some(path) = initial_scene {
             startup_viewers.push_back(scene_file_viewer(path, &config));

@@ -72,8 +72,9 @@ enum Loaded {
     VideoAudio(video_audio::Prepared),
     External,
 }
+use clip_studios::StudioSession as Studio;
 enum ViewerSession {
-    Comparison(Box<DiffViewerState>),
+    Shared(Studio),
     EngineeringComparison(Box<super::engineering_compare::Viewer>),
     Archive(Box<super::container_preview::archive::Viewer>),
     System(Box<super::system::Inspector>),
@@ -90,14 +91,6 @@ enum ViewerSession {
     Eda(Box<super::eda::Viewer>),
     VcvPatch(Box<super::vcv_strip::Viewer>),
     Multisample(super::multisample::Viewer),
-    Image(Box<ImagePreviewState>),
-    Text(Box<super::text_editor::TextSession>),
-    Audio(Box<AudioPreviewState>),
-    Pdf(PdfEditorState),
-    Sheet(SpreadsheetViewerState),
-    Midi(MidiViewerState),
-    Model(Model3dViewerState),
-    Scene(Box<SplatViewerState>),
     Signals(Box<super::signal_view::Viewer>),
     Touchstone(Box<super::touchstone_view::Viewer>),
     RfComparison(Box<super::touchstone_view::compare::Viewer>),
@@ -108,7 +101,7 @@ enum ViewerSession {
     RadioProgramming(Box<super::radio_view::Viewer>),
     Flowgraph(Box<super::flowgraph_view::Viewer>),
     IqCapture(Box<super::iq_view::Viewer>),
-    Video(video::Video),
+    Video(Box<video::Video>),
 }
 struct Loading {
     related: bool,
@@ -207,8 +200,8 @@ impl Viewers {
         matches!(
             self.session,
             Some(
-                ViewerSession::Audio(_)
-                    | ViewerSession::Midi(_)
+                ViewerSession::Shared(Studio::Audio(_))
+                    | ViewerSession::Shared(Studio::Midi(_))
                     | ViewerSession::Video(_)
                     | ViewerSession::Multisample(_)
             )
@@ -453,14 +446,16 @@ impl Viewers {
                         .unwrap_or_default(),
                 );
                 if self.gallery.is_some()
-                    && let ViewerSession::Image(state) = &mut opened
+                    && let ViewerSession::Shared(Studio::Image(state)) = &mut opened
                 {
                     state.keep_source_on_save_as();
                 }
                 if let Some(directory) = &self.archive_export_directory {
                     match &mut opened {
-                        ViewerSession::Text(state) => state.require_save_as(directory),
-                        ViewerSession::Audio(state) => {
+                        ViewerSession::Shared(Studio::Text(state)) => {
+                            state.require_save_as(directory)
+                        }
+                        ViewerSession::Shared(Studio::Audio(state)) => {
                             state.save_destination_dir = directory.to_string_lossy().into_owned()
                         }
                         _ => {}
@@ -506,11 +501,12 @@ impl Viewers {
                 Some(ViewerSession::Geography(state)),
                 Some(super::DocumentPosition::GeographicFeature(index)),
             ) => state.select(index),
-            (Some(ViewerSession::Pdf(state)), Some(super::DocumentPosition::PdfPage(page))) => {
-                state.selected_page = Some(page.max(1))
-            }
             (
-                Some(ViewerSession::Sheet(state)),
+                Some(ViewerSession::Shared(Studio::Pdf(state))),
+                Some(super::DocumentPosition::PdfPage(page)),
+            ) => state.selected_page = Some(page.max(1)),
+            (
+                Some(ViewerSession::Shared(Studio::Sheet(state))),
                 Some(super::DocumentPosition::SpreadsheetSheet(index)),
             ) => {
                 if let Some(position) = state
@@ -522,7 +518,10 @@ impl Viewers {
                     state.active_sheet_idx = position;
                 }
             }
-            (Some(ViewerSession::Text(state)), Some(super::DocumentPosition::TextLine(line))) => {
+            (
+                Some(ViewerSession::Shared(Studio::Text(state))),
+                Some(super::DocumentPosition::TextLine(line)),
+            ) => {
                 state.preview.view_mode = crate::text_preview::TextViewMode::Raw;
                 state.preview.center_on_source_line(line);
             }
@@ -573,12 +572,13 @@ impl Viewers {
                 Some(ViewerSession::IqCapture(state)),
                 Some(super::DocumentPosition::IqSamples { first, end, .. }),
             ) => state.focus_samples(first, end),
-            (Some(ViewerSession::Text(state)), Some(super::DocumentPosition::SubtitleCue(cue))) => {
-                state.preview.select_subtitle(cue)
-            }
+            (
+                Some(ViewerSession::Shared(Studio::Text(state))),
+                Some(super::DocumentPosition::SubtitleCue(cue)),
+            ) => state.preview.select_subtitle(cue),
             _ => {}
         }
-        if let Some(ViewerSession::Audio(state)) = &mut self.session
+        if let Some(ViewerSession::Shared(Studio::Audio(state))) = &mut self.session
             && let Some((start, end)) = self.pad_trim.take()
         {
             state.selection = Some((start.min(state.duration_sec), end.min(state.duration_sec)));
@@ -589,7 +589,7 @@ impl Viewers {
         self.poll(ctx);
         self.open_requested_companion_link();
         match self.session.as_mut() {
-            Some(ViewerSession::Comparison(state)) => state.tick(ctx),
+            Some(ViewerSession::Shared(state)) => state.tick(ctx),
             Some(ViewerSession::Archive(state)) => state.tick(ctx),
             Some(ViewerSession::System(state)) => state.poll(ctx),
             Some(ViewerSession::Font(state)) => state.poll(ctx),
@@ -599,13 +599,6 @@ impl Viewers {
             Some(ViewerSession::Geography(state)) => state.poll_background(ctx),
             Some(ViewerSession::VcvPatch(state)) => state.poll_panel_job(ctx),
             Some(ViewerSession::Multisample(state)) => state.tick(ctx),
-            Some(ViewerSession::Image(state)) => state.tick(ctx),
-            Some(ViewerSession::Text(state)) => state.tick(ctx),
-            Some(ViewerSession::Audio(state)) => state.tick(ctx),
-            Some(ViewerSession::Pdf(state)) => state.tick(ctx),
-            Some(ViewerSession::Midi(state)) => state.tick(ctx),
-            Some(ViewerSession::Model(state)) => state.tick(ctx),
-            Some(ViewerSession::Scene(state)) => state.tick(ctx),
             Some(ViewerSession::Video(state)) => state.tick(ctx),
             Some(ViewerSession::Signals(state)) => state.tick_session(ctx),
             Some(
@@ -624,8 +617,7 @@ impl Viewers {
                 | ViewerSession::RadioProgramming(_)
                 | ViewerSession::Flowgraph(_)
                 | ViewerSession::IqCapture(_)
-                | ViewerSession::Eda(_)
-                | ViewerSession::Sheet(_),
+                | ViewerSession::Eda(_),
             )
             | None => {}
         }
@@ -820,7 +812,7 @@ impl Viewers {
 
     fn poll_audio_return(&mut self) {
         if self.audio_return_saving
-            && let Some(ViewerSession::Audio(state)) = &mut self.session
+            && let Some(ViewerSession::Shared(Studio::Audio(state))) = &mut self.session
         {
             if let Some(path) = state.take_saved_files().into_iter().next() {
                 self.audio_result = Some(path);
@@ -898,7 +890,8 @@ impl Viewers {
                                     .button("Save copy and replace pad", palette),
                             )
                             .clicked()
-                            && let Some(ViewerSession::Audio(state)) = &mut self.session
+                            && let Some(ViewerSession::Shared(Studio::Audio(state))) =
+                                &mut self.session
                         {
                             match state.save_edited_sibling(ui.input(|input| input.time)) {
                                 Ok(()) => {
@@ -957,15 +950,17 @@ impl Viewers {
         if let Some(viewer) = &self.session {
             match viewer {
                 ViewerSession::System(state) => self.path = Some(state.document.path.clone()),
-                ViewerSession::Image(state) => self.path.clone_from(&state.path),
-                ViewerSession::Text(state) => self.path = Some(state.path().to_path_buf()),
-                ViewerSession::Pdf(state) if !self.office_preview => {
+                ViewerSession::Shared(Studio::Image(state)) => self.path.clone_from(&state.path),
+                ViewerSession::Shared(Studio::Text(state)) => {
+                    self.path = Some(state.path().to_path_buf())
+                }
+                ViewerSession::Shared(Studio::Pdf(state)) if !self.office_preview => {
                     self.path = Some(state.path.clone())
                 }
-                ViewerSession::Audio(state) => self.path = Some(state.path.clone()),
-                ViewerSession::Sheet(state) => self.path = state.path.clone(),
-                ViewerSession::Midi(state) => self.path.clone_from(&state.path),
-                ViewerSession::Model(state) => self.path.clone_from(&state.path),
+                ViewerSession::Shared(Studio::Audio(state)) => self.path = Some(state.path.clone()),
+                ViewerSession::Shared(Studio::Sheet(state)) => self.path = state.path.clone(),
+                ViewerSession::Shared(Studio::Midi(state)) => self.path.clone_from(&state.path),
+                ViewerSession::Shared(Studio::Model(state)) => self.path.clone_from(&state.path),
                 ViewerSession::Signals(state) if state.session_path().is_some() => {
                     self.path = state.session_path().map(Path::to_path_buf);
                 }
@@ -1001,11 +996,8 @@ impl Viewers {
         true
     }
     fn clear(&mut self) {
-        if let Some(ViewerSession::Audio(state)) = &mut self.session {
-            state.stop();
-        }
-        if let Some(ViewerSession::Midi(state)) = &mut self.session {
-            state.stop();
+        if let Some(ViewerSession::Shared(state)) = &mut self.session {
+            state.stop_playback();
         }
         self.session = None;
         self.source = None;
@@ -1030,8 +1022,8 @@ impl Viewers {
             state.stop();
         }
         let saved = match &self.session {
-            Some(ViewerSession::Text(state)) => state.file_source(),
-            Some(ViewerSession::Image(state)) => state.file_source(),
+            Some(ViewerSession::Shared(Studio::Text(state))) => state.file_source(),
+            Some(ViewerSession::Shared(Studio::Image(state))) => state.file_source(),
             _ => None,
         };
         let path = saved
@@ -1444,20 +1436,20 @@ fn session(
 ) -> ViewerSession {
     match loaded {
         Loaded::Comparison([base, revised]) => {
-            ViewerSession::Comparison(Box::new(DiffViewerState::new(
+            ViewerSession::Shared(Studio::Comparison(Box::new(DiffViewerState::new(
                 base,
                 revised,
                 little_clip_ops::diff::DiffDisplayMode::SideBySide,
-            )))
+            ))))
         }
         Loaded::EngineeringComparison(view) => ViewerSession::EngineeringComparison(view),
         Loaded::Archive(mut state) => {
             state.set_check(check);
             ViewerSession::Archive(state)
         }
-        Loaded::Handwritten => {
-            ViewerSession::Pdf(PdfEditorState::new_notebook_checked(path, check))
-        }
+        Loaded::Handwritten => ViewerSession::Shared(Studio::Pdf(Box::new(
+            PdfEditorState::new_notebook_checked(path, check),
+        ))),
         Loaded::Notebook(viewer) => ViewerSession::Notebook(viewer),
         Loaded::Book(viewer) => ViewerSession::Book(viewer),
         Loaded::Multisample(mut viewer) => {
@@ -1511,7 +1503,7 @@ fn session(
         Loaded::System(document) => {
             ViewerSession::System(super::system::Inspector::new(*document).into())
         }
-        Loaded::Image(data, source) => ViewerSession::Image(Box::new(
+        Loaded::Image(data, source) => ViewerSession::Shared(Studio::Image(Box::new(
             ImagePreviewState::from_decoded(
                 data,
                 Some(path.clone()),
@@ -1519,18 +1511,24 @@ fn session(
                 config,
             )
             .with_file_source(source),
-        )),
-        Loaded::Video(prepared) => ViewerSession::Video(video::Video::new(
+        ))),
+        Loaded::Video(prepared) => ViewerSession::Video(Box::new(video::Video::new(
             path,
             prepared,
             video_start,
             config.file_manager.video_subtitles_enabled,
             check,
-        )),
-        Loaded::VideoAudio(prepared) => ViewerSession::Audio(Box::new(prepared.studio(config))),
-        Loaded::Text(state) => ViewerSession::Text(state),
-        Loaded::Sheet(data) => ViewerSession::Sheet(SpreadsheetViewerState::new(data, Some(path))),
-        Loaded::Midi(data) => ViewerSession::Midi(MidiViewerState::from_parsed_file(path, data)),
+        ))),
+        Loaded::VideoAudio(prepared) => {
+            ViewerSession::Shared(Studio::Audio(Box::new(prepared.studio(config))))
+        }
+        Loaded::Text(state) => ViewerSession::Shared(Studio::Text(state)),
+        Loaded::Sheet(data) => {
+            ViewerSession::Shared(Studio::Sheet(SpreadsheetViewerState::new(data, Some(path))))
+        }
+        Loaded::Midi(data) => {
+            ViewerSession::Shared(Studio::Midi(MidiViewerState::from_parsed_file(path, data)))
+        }
         Loaded::OfficePdf {
             pdf_path,
             workspace,
@@ -1540,14 +1538,14 @@ fn session(
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| "document".to_string());
-            ViewerSession::Pdf(
+            ViewerSession::Shared(Studio::Pdf(Box::new(
                 PdfEditorState::new(pdf_path)
                     .with_title(title)
                     .with_office_workspace(workspace)
                     .with_protected_outputs(),
-            )
+            )))
         }
-        Loaded::Audio(metadata, source) => ViewerSession::Audio(Box::new(
+        Loaded::Audio(metadata, source) => ViewerSession::Shared(Studio::Audio(Box::new(
             AudioPreviewState::new_with_metadata_checked(
                 path.clone(),
                 super::display_path(&path),
@@ -1556,18 +1554,18 @@ fn session(
             )
             .with_editor(config.audio.editor.clone())
             .with_file_source(source),
+        ))),
+        _ if little_clip_core::pdf::is_pdf_path(&path) => ViewerSession::Shared(Studio::Pdf(
+            Box::new(PdfEditorState::new_checked(path, check).with_protected_outputs()),
         )),
-        _ if little_clip_core::pdf::is_pdf_path(&path) => {
-            ViewerSession::Pdf(PdfEditorState::new_checked(path, check).with_protected_outputs())
-        }
-        _ if little_clip_scene::is_splat_file(&path) => ViewerSession::Scene(
+        _ if little_clip_scene::is_splat_file(&path) => ViewerSession::Shared(Studio::Scene(
             SplatViewerState::from_file_checked(path, check)
                 .with_config(config.model3d.clone())
                 .into(),
-        ),
-        _ => ViewerSession::Model(
+        )),
+        _ => ViewerSession::Shared(Studio::Model(
             Model3dViewerState::from_file_checked(path, check).with_config(config.model3d.clone()),
-        ),
+        )),
     }
 }
 fn render(
@@ -1577,7 +1575,6 @@ fn render(
     close: &mut bool,
     copies: &mut super::preview_copy::Copies,
 ) {
-    let ctx = ui.ctx().clone();
     match viewer {
         ViewerSession::Archive(state) => state.ui(ui, close, palette),
         ViewerSession::Notebook(state) => state.ui(ui, close, palette),
@@ -1594,15 +1591,7 @@ fn render(
         ViewerSession::Mail(state) => state.ui(ui, close, palette),
         ViewerSession::Font(state) => state.ui(ui, close, palette),
         ViewerSession::System(state) => state.ui(ui, close, palette),
-        ViewerSession::Comparison(state) => state.render_ui(ui, &ctx, palette, close),
-        ViewerSession::Image(state) => state.render_ui(ui, &ctx, palette, close),
-        ViewerSession::Text(state) => state.ui(ui, palette, close),
-        ViewerSession::Audio(state) => state.render_ui(ui, &ctx, palette, close),
-        ViewerSession::Pdf(state) => state.render_ui(ui, &ctx, palette, close),
-        ViewerSession::Sheet(state) => state.render_ui(ui, &ctx, palette, close),
-        ViewerSession::Midi(state) => state.render_ui(ui, palette, close),
-        ViewerSession::Model(state) => state.render_ui(ui, palette, close),
-        ViewerSession::Scene(state) => state.render_ui(ui, palette, close),
+        ViewerSession::Shared(state) => state.render(ui, palette, close),
         ViewerSession::EngineeringComparison(state) => state.ui(ui, close, palette),
         ViewerSession::Signals(state) => state.ui(ui, close, palette, copies),
         ViewerSession::Touchstone(state) => state.ui(ui, close, palette, copies),
@@ -2461,7 +2450,10 @@ internal events logged
         viewers.open(second.clone());
         finish_loading(&mut viewers, &ctx);
         assert_eq!(viewers.path.as_ref(), Some(&second));
-        assert!(matches!(viewers.session, Some(ViewerSession::Text(_))));
+        assert!(matches!(
+            viewers.session,
+            Some(ViewerSession::Shared(Studio::Text(_)))
+        ));
     }
 
     #[test]
@@ -2601,7 +2593,7 @@ internal events logged
         .with_file_source(source);
         state.mark_pixels_changed();
         let mut viewers = Viewers {
-            session: Some(ViewerSession::Image(Box::new(state))),
+            session: Some(ViewerSession::Shared(Studio::Image(Box::new(state)))),
             path: Some(path.clone()),
             ..Viewers::default()
         };
@@ -2685,7 +2677,8 @@ internal events logged
         assert!(
             matches!(
                 viewers.session,
-                Some(ViewerSession::Pdf(_)) | Some(ViewerSession::Text(_))
+                Some(ViewerSession::Shared(Studio::Pdf(_)))
+                    | Some(ViewerSession::Shared(Studio::Text(_)))
             ),
             "expected Pdf or Text viewer session for office document"
         );

@@ -5,11 +5,17 @@ fn splat_extensions_use_the_scene_viewer_and_regular_meshes_keep_their_viewer() 
     let mut app = test_workbench_app(None, VecDeque::new());
     for extension in ["ply", "SPLAT", "sog", "spz", "GLB"] {
         app.open_slot_file_preview(&PathBuf::from(format!("missing.{extension}")), false);
-        assert!(matches!(app.viewer, Some(ViewerSession::Splat(_))));
+        assert!(matches!(
+            app.viewer,
+            Some(ViewerSession::Shared(Studio::Scene(_)))
+        ));
     }
     for extension in ["stl", "obj", "gltf"] {
         app.open_slot_file_preview(&PathBuf::from(format!("missing.{extension}")), false);
-        assert!(matches!(app.viewer, Some(ViewerSession::Model3d(_))));
+        assert!(matches!(
+            app.viewer,
+            Some(ViewerSession::Shared(Studio::Model(_)))
+        ));
     }
 }
 
@@ -28,6 +34,9 @@ fn queued_scene_completion_waits_until_the_active_session_closes() {
     assert_eq!(app.startup_viewers.len(), 1);
     app.replace_viewer(None);
     app.advance_startup();
-    assert!(matches!(app.viewer, Some(ViewerSession::Splat(_))));
+    assert!(matches!(
+        app.viewer,
+        Some(ViewerSession::Shared(Studio::Scene(_)))
+    ));
     assert!(app.startup_viewers.is_empty());
 }

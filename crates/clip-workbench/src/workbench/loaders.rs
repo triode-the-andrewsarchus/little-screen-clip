@@ -84,7 +84,7 @@ impl WorkbenchApp {
                 self.clear_status_message();
             }
             Ok(Ok(TextPreviewLoadResult::Editor(state))) => {
-                self.replace_viewer(Some(ViewerSession::TextEditor(state)));
+                self.replace_viewer(Some(ViewerSession::Shared(Studio::Text(state))));
                 self.clear_status_message();
             }
             Ok(Ok(TextPreviewLoadResult::OpenMap(path))) => self.open_geography_file(&path),
@@ -158,9 +158,9 @@ impl WorkbenchApp {
         let (_, _, fallback) = self.spreadsheet_load_job.take().unwrap();
         match result {
             Ok(Ok(SpreadsheetLoadResult::Sheet(data, path))) => {
-                self.replace_viewer(Some(ViewerSession::Spreadsheet(
+                self.replace_viewer(Some(ViewerSession::Shared(Studio::Sheet(
                     SpreadsheetViewerState::new(data, path),
-                )));
+                ))));
                 ctx.request_repaint();
             }
             Ok(Ok(SpreadsheetLoadResult::OpenMap(path))) => self.open_geography_file(&path),
@@ -207,9 +207,9 @@ impl WorkbenchApp {
         self.midi_load_job = None;
         match result {
             Ok(Ok((data, path))) => {
-                self.replace_viewer(Some(ViewerSession::Midi(
+                self.replace_viewer(Some(ViewerSession::Shared(Studio::Midi(
                     MidiViewerState::from_parsed_file(path, data),
-                )));
+                ))));
                 ctx.request_repaint();
             }
             Ok(Err(error)) => self.set_status_message(format!("MIDI load failed: {error}")),
@@ -295,7 +295,7 @@ impl WorkbenchApp {
                     .with_title(title)
                     .with_office_workspace(workspace)
                     .with_protected_outputs();
-                self.replace_viewer(Some(ViewerSession::Pdf(state.into())));
+                self.replace_viewer(Some(ViewerSession::Shared(Studio::Pdf(state.into()))));
                 ctx.request_repaint();
             }
             Ok(Ok(OfficeLoadResult::Markdown {

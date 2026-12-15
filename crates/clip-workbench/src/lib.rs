@@ -244,31 +244,24 @@ enum SpreadsheetLoadSource {
     Text { content: Arc<String>, title: String },
 }
 
+use clip_studios::StudioSession as Studio;
 enum ViewerSession {
-    Diff(Box<DiffViewerState>),
+    Shared(Studio),
     BinaryDiff(BinaryDiffViewState),
-    Audio(Box<AudioPreviewState>),
-    Image(Box<ImagePreviewState>),
     ImageLoading(ImageLoadJob),
-    Spreadsheet(SpreadsheetViewerState),
-    Pdf(Box<PdfEditorState>),
-    Midi(MidiViewerState),
-    Model3d(Model3dViewerState),
-    Splat(Box<splat_view::SplatViewerState>),
     Text(TextPreviewState),
-    TextEditor(Box<clip_studios::text_editor::TextSession>),
     ComponentGallery(component_gallery::ComponentGalleryState),
 }
 
 fn scene_file_viewer(path: PathBuf, config: &AppConfig) -> ViewerSession {
     if little_clip_scene::is_splat_file(&path) {
-        ViewerSession::Splat(Box::new(
+        ViewerSession::Shared(Studio::Scene(Box::new(
             splat_view::SplatViewerState::from_file(path).with_config(config.model3d.clone()),
-        ))
+        )))
     } else {
-        ViewerSession::Model3d(
+        ViewerSession::Shared(Studio::Model(
             Model3dViewerState::from_file(path).with_config(config.model3d.clone()),
-        )
+        ))
     }
 }
 
@@ -278,27 +271,27 @@ fn gallery_request_to_viewer_session(
 ) -> ViewerSession {
     match request {
         component_gallery::GalleryOpenRequest::Image(source) => {
-            ViewerSession::Image(Box::new(ImagePreviewState::from_decoded(
+            ViewerSession::Shared(Studio::Image(Box::new(ImagePreviewState::from_decoded(
                 source.as_ref().clone(),
                 None,
                 "Gallery image".to_owned(),
                 config,
-            )))
+            ))))
         }
         component_gallery::GalleryOpenRequest::Text(source) => ViewerSession::Text(
             TextPreviewState::from_data(source, Some("Gallery text".to_owned()), config),
         ),
-        component_gallery::GalleryOpenRequest::Spreadsheet(source) => {
-            ViewerSession::Spreadsheet(SpreadsheetViewerState::from_shared(source, None))
-        }
-        component_gallery::GalleryOpenRequest::Midi(source) => ViewerSession::Midi(
-            MidiViewerState::from_shared(source, None, "Gallery MIDI".to_owned()),
+        component_gallery::GalleryOpenRequest::Spreadsheet(source) => ViewerSession::Shared(
+            Studio::Sheet(SpreadsheetViewerState::from_shared(source, None)),
         ),
-        component_gallery::GalleryOpenRequest::Model3d(source) => {
-            ViewerSession::Model3d(Model3dViewerState::from_shared_model(source, None))
-        }
+        component_gallery::GalleryOpenRequest::Midi(source) => ViewerSession::Shared(Studio::Midi(
+            MidiViewerState::from_shared(source, None, "Gallery MIDI".to_owned()),
+        )),
+        component_gallery::GalleryOpenRequest::Model3d(source) => ViewerSession::Shared(
+            Studio::Model(Model3dViewerState::from_shared_model(source, None)),
+        ),
         component_gallery::GalleryOpenRequest::Audio(source, path, file_guard) => {
-            ViewerSession::Audio(Box::new(
+            ViewerSession::Shared(Studio::Audio(Box::new(
                 AudioPreviewState::from_completed_source_with_file_guard(
                     path,
                     "Gallery audio".to_owned(),
@@ -306,11 +299,11 @@ fn gallery_request_to_viewer_session(
                     source,
                     file_guard,
                 ),
-            ))
+            )))
         }
-        component_gallery::GalleryOpenRequest::Pdf(path, raster) => {
-            ViewerSession::Pdf(PdfEditorState::from_shared_page_raster(path, raster).into())
-        }
+        component_gallery::GalleryOpenRequest::Pdf(path, raster) => ViewerSession::Shared(
+            Studio::Pdf(PdfEditorState::from_shared_page_raster(path, raster).into()),
+        ),
     }
 }
 

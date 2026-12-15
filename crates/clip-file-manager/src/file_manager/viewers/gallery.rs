@@ -167,7 +167,7 @@ impl Viewers {
             return;
         };
         let active = match &mut self.session {
-            Some(ViewerSession::Image(state)) => Some(state.as_mut()),
+            Some(ViewerSession::Shared(Studio::Image(state))) => Some(state.as_mut()),
             _ => None,
         };
         collection.poll_export(ctx, active);
@@ -205,7 +205,7 @@ impl Viewers {
             return;
         }
         let active = match &mut self.session {
-            Some(ViewerSession::Image(state)) => Some(state.as_mut()),
+            Some(ViewerSession::Shared(Studio::Image(state))) => Some(state.as_mut()),
             _ => None,
         };
         let pending = collection.pending()
@@ -264,7 +264,7 @@ impl Viewers {
         {
             return;
         }
-        if let Some(ViewerSession::Image(state)) = &mut self.session {
+        if let Some(ViewerSession::Shared(Studio::Image(state))) = &mut self.session {
             if !state.session_snapshots_ready() {
                 self.error =
                     Some("Wait for the image snapshot to finish before changing photos.".into());
@@ -273,7 +273,7 @@ impl Viewers {
         } else if self.session.is_some() {
             return;
         }
-        if let Some(ViewerSession::Image(state)) = self.session.take() {
+        if let Some(ViewerSession::Shared(Studio::Image(state))) = self.session.take() {
             let photo = &mut collection.photos[collection.index];
             // Navigating through RAW images can otherwise hold every developed
             // frame in memory. Keep edit and undo/redo state available.
@@ -292,7 +292,7 @@ impl Viewers {
         self.source_guard = collection.photos[target].guard.clone();
         if let Some(state) = collection.photos[target].session.take() {
             self.path = state.path.clone();
-            self.session = Some(ViewerSession::Image(state));
+            self.session = Some(ViewerSession::Shared(Studio::Image(state)));
         } else {
             let path = collection.photos[target].path.clone();
             self.open(path);
@@ -684,7 +684,7 @@ mod tests {
         );
         finish_loading(&mut viewers);
 
-        let Some(ViewerSession::Image(state)) = &mut viewers.session else {
+        let Some(ViewerSession::Shared(Studio::Image(state))) = &mut viewers.session else {
             panic!("expected image editor");
         };
         let revision = state.file_source().unwrap();
@@ -717,7 +717,7 @@ mod tests {
         viewers.select_photo(1);
         finish_loading(&mut viewers);
         viewers.select_photo(0);
-        let Some(ViewerSession::Image(state)) = &viewers.session else {
+        let Some(ViewerSession::Shared(Studio::Image(state))) = &viewers.session else {
             panic!("expected retained editor");
         };
         assert_eq!(state.path.as_ref(), Some(&original));
@@ -727,7 +727,7 @@ mod tests {
     #[test]
     fn switching_photos_retains_unsaved_pixels_and_independent_undo_history() {
         let (_dir, mut viewers) = ready_collection();
-        let Some(ViewerSession::Image(state)) = &mut viewers.session else {
+        let Some(ViewerSession::Shared(Studio::Image(state))) = &mut viewers.session else {
             panic!()
         };
         let original = state.current_rgba.clone();
@@ -742,12 +742,12 @@ mod tests {
         assert_eq!(viewers.gallery.as_ref().unwrap().index, 1);
         assert!(viewers.collection_dirty());
         finish_loading(&mut viewers);
-        let Some(ViewerSession::Image(state)) = &viewers.session else {
+        let Some(ViewerSession::Shared(Studio::Image(state))) = &viewers.session else {
             panic!()
         };
         assert!(state.undo_stack.is_empty());
         viewers.select_photo(0);
-        let Some(ViewerSession::Image(state)) = &mut viewers.session else {
+        let Some(ViewerSession::Shared(Studio::Image(state))) = &mut viewers.session else {
             panic!()
         };
         assert_eq!(state.current_rgba.get_pixel(0, 0).0, [255, 0, 0, 255]);
@@ -773,7 +773,10 @@ mod tests {
         let mut viewers = Viewers::default();
         viewers.open_collection(paths[0].clone(), paths.clone(), Default::default());
         finish_loading(&mut viewers);
-        assert!(matches!(viewers.session, Some(ViewerSession::Image(_))));
+        assert!(matches!(
+            viewers.session,
+            Some(ViewerSession::Shared(Studio::Image(_)))
+        ));
 
         viewers.select_photo(1);
         assert!(
@@ -786,7 +789,7 @@ mod tests {
 
         viewers.select_photo(0);
         finish_loading(&mut viewers);
-        let Some(ViewerSession::Image(state)) = &mut viewers.session else {
+        let Some(ViewerSession::Shared(Studio::Image(state))) = &mut viewers.session else {
             panic!("expected reloaded RAW image");
         };
         std::sync::Arc::make_mut(&mut state.current_rgba).put_pixel(
@@ -798,7 +801,7 @@ mod tests {
         viewers.select_photo(1);
         finish_loading(&mut viewers);
         viewers.select_photo(0);
-        let Some(ViewerSession::Image(state)) = &viewers.session else {
+        let Some(ViewerSession::Shared(Studio::Image(state))) = &viewers.session else {
             panic!("expected retained RAW edits");
         };
         assert_eq!(state.current_rgba.get_pixel(0, 0).0, [255, 0, 0, 255]);
@@ -808,7 +811,7 @@ mod tests {
     #[test]
     fn exported_edits_remain_available_for_export_to_another_folder() {
         let (_dir, mut viewers) = ready_collection();
-        let Some(ViewerSession::Image(state)) = &mut viewers.session else {
+        let Some(ViewerSession::Shared(Studio::Image(state))) = &mut viewers.session else {
             panic!()
         };
         state.flip_horizontal();
@@ -823,7 +826,7 @@ mod tests {
         let (_dir, mut viewers) = ready_collection();
         let path = viewers.path.clone().unwrap();
         let original = std::fs::read(&path).unwrap();
-        if let Some(ViewerSession::Image(state)) = &mut viewers.session {
+        if let Some(ViewerSession::Shared(Studio::Image(state))) = &mut viewers.session {
             state.mark_pixels_changed();
         }
         viewers.select_photo(1);

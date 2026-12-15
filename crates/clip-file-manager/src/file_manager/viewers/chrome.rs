@@ -16,7 +16,7 @@ impl Viewers {
     pub(in crate::file_manager) fn menu_controls(&mut self, ui: &mut Ui, palette: &AppPalette) {
         let ready = self.file_controls_ready() && !self.audio_return_saving;
         // The menu is laid out from the right edge inward.
-        if let (Some(collection), Some(ViewerSession::Image(active))) =
+        if let (Some(collection), Some(ViewerSession::Shared(Studio::Image(active)))) =
             (&mut self.gallery, &self.session)
         {
             collection.export_controls(ui, Some(active), ready && self.loading.is_none(), palette);
@@ -37,12 +37,7 @@ impl Viewers {
     }
     pub(super) fn writes_pending(&self) -> bool {
         match &self.session {
-            Some(ViewerSession::Comparison(state)) => state.copy_pending(),
-            Some(ViewerSession::Image(state)) => state.file_write_pending(),
-            Some(ViewerSession::Audio(state)) => state.file_write_pending(),
-            Some(ViewerSession::Text(state)) => state.busy(),
-            Some(ViewerSession::Pdf(state)) => state.file_write_pending(),
-            Some(ViewerSession::Midi(state)) => state.export_pending(),
+            Some(ViewerSession::Shared(state)) => state.writes_pending(),
             Some(ViewerSession::Geography(state)) => state.writes_pending(),
             Some(ViewerSession::VcvPatch(state)) => state.panel_job_pending(),
             Some(ViewerSession::Signals(state)) => state.session_write_pending(),
@@ -53,17 +48,19 @@ impl Viewers {
     pub(super) fn session_busy(&self) -> bool {
         self.writes_pending()
             || match &self.session {
-                Some(ViewerSession::Audio(state)) => state.is_loading_analysis,
-                Some(ViewerSession::Model(state)) => state.rx.is_some(),
-                Some(ViewerSession::Scene(state)) => state.file_load_pending(),
+                Some(ViewerSession::Shared(Studio::Audio(state))) => state.is_loading_analysis,
+                Some(ViewerSession::Shared(Studio::Model(state))) => state.rx.is_some(),
+                Some(ViewerSession::Shared(Studio::Scene(state))) => state.file_load_pending(),
                 _ => false,
             }
     }
     pub(super) fn session_dirty(&self) -> bool {
         match &self.session {
-            Some(ViewerSession::Image(state)) => state.has_unsaved_changes(),
-            Some(ViewerSession::Audio(state)) => self.pad_audio || state.has_session_edits(),
-            Some(ViewerSession::Text(state)) => state.dirty(),
+            Some(ViewerSession::Shared(Studio::Image(state))) => state.has_unsaved_changes(),
+            Some(ViewerSession::Shared(Studio::Audio(state))) => {
+                self.pad_audio || state.has_session_edits()
+            }
+            Some(ViewerSession::Shared(Studio::Text(state))) => state.dirty(),
             Some(ViewerSession::Signals(state)) => state.session_dirty(),
             Some(ViewerSession::Tags(state)) => state.dirty(),
             _ => false,
@@ -72,9 +69,9 @@ impl Viewers {
     fn editor_source(&self) -> Option<FileSource> {
         match &self.session {
             Some(ViewerSession::Archive(state)) => Some(state.file_source()),
-            Some(ViewerSession::Image(state)) => state.file_source(),
-            Some(ViewerSession::Audio(state)) => state.file_source(),
-            Some(ViewerSession::Text(state)) => state.file_source(),
+            Some(ViewerSession::Shared(Studio::Image(state))) => state.file_source(),
+            Some(ViewerSession::Shared(Studio::Audio(state))) => state.file_source(),
+            Some(ViewerSession::Shared(Studio::Text(state))) => state.file_source(),
             Some(ViewerSession::Video(state)) => Some(state.file_source()),
             _ => None,
         }
@@ -137,7 +134,10 @@ impl Viewers {
         close: &mut bool,
         copies: &mut super::super::preview_copy::Copies,
     ) {
-        if matches!(self.session, Some(ViewerSession::Comparison(_))) {
+        if matches!(
+            self.session,
+            Some(ViewerSession::Shared(Studio::Comparison(_)))
+        ) {
             self.render_session(ui, palette, close, copies);
             return;
         }
@@ -165,7 +165,7 @@ impl Viewers {
             photo: self
                 .gallery
                 .as_ref()
-                .filter(|_| matches!(self.session, Some(ViewerSession::Image(_))))
+                .filter(|_| matches!(self.session, Some(ViewerSession::Shared(Studio::Image(_)))))
                 .map(|collection| collection.footer(can_rename)),
         };
         if archive_label.is_some() {
@@ -291,7 +291,7 @@ enum RenameTarget<'a> {
 fn rename_target(viewer: &mut ViewerSession) -> Option<RenameTarget<'_>> {
     use ViewerSession::*;
     Some(match viewer {
-        Comparison(_)
+        Shared(Studio::Comparison(_))
         | EngineeringComparison(_)
         | System(_)
         | Minecraft(_)
@@ -307,15 +307,15 @@ fn rename_target(viewer: &mut ViewerSession) -> Option<RenameTarget<'_>> {
         Eda(_) => RenameTarget::ReloadEda,
         Embroidery(s) => RenameTarget::Title(&mut s.title),
         VcvPatch(s) => RenameTarget::Stem(&mut s.title),
-        Sheet(s) => RenameTarget::Named(&mut s.path, &mut s.title),
-        Midi(s) => RenameTarget::Named(&mut s.path, &mut s.title),
-        Model(s) => RenameTarget::Named(&mut s.path, &mut s.title),
-        Pdf(s) => RenameTarget::Pdf(s),
-        Image(s) => RenameTarget::Image(s),
-        Audio(s) => RenameTarget::Audio(s),
-        Text(s) => RenameTarget::Text(s),
+        Shared(Studio::Sheet(s)) => RenameTarget::Named(&mut s.path, &mut s.title),
+        Shared(Studio::Midi(s)) => RenameTarget::Named(&mut s.path, &mut s.title),
+        Shared(Studio::Model(s)) => RenameTarget::Named(&mut s.path, &mut s.title),
+        Shared(Studio::Pdf(s)) => RenameTarget::Pdf(s),
+        Shared(Studio::Image(s)) => RenameTarget::Image(s),
+        Shared(Studio::Audio(s)) => RenameTarget::Audio(s),
+        Shared(Studio::Text(s)) => RenameTarget::Text(s),
         Video(s) => RenameTarget::Video(s),
-        Scene(s) => RenameTarget::Scene(s),
+        Shared(Studio::Scene(s)) => RenameTarget::Scene(s),
         Geography(s) => RenameTarget::Geography(s),
         Book(s) => RenameTarget::Book(s),
         Multisample(s) => RenameTarget::Multisample(s),
@@ -416,7 +416,7 @@ mod tests {
         rename_target(&mut viewer)
             .unwrap()
             .apply(&path, &destination, source.clone());
-        let ViewerSession::Text(state) = viewer else {
+        let ViewerSession::Shared(Studio::Text(state)) = viewer else {
             panic!()
         };
         assert_eq!(state.path(), destination);
@@ -432,13 +432,13 @@ mod tests {
         let mut state = AudioPreviewState::new(path.clone(), "audio.wav".into())
             .with_file_source(source.clone());
         state.selection = Some((0.2, 0.8));
-        let mut viewer = ViewerSession::Audio(Box::new(state));
+        let mut viewer = ViewerSession::Shared(Studio::Audio(Box::new(state)));
         let (destination, source) =
             super::super::super::edits::rename_file(&path, "renamed.wav", &source).unwrap();
         rename_target(&mut viewer)
             .unwrap()
             .apply(&path, &destination, source.clone());
-        let ViewerSession::Audio(state) = viewer else {
+        let ViewerSession::Shared(Studio::Audio(state)) = viewer else {
             panic!()
         };
         assert_eq!(state.path, destination);

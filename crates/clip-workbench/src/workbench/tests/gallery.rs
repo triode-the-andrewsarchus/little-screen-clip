@@ -90,7 +90,10 @@ fn gallery_requests_map_to_each_shared_source_full_viewer() {
             .expect("gallery action should produce one pending source request");
         let viewer = gallery_request_to_viewer_session(request, &config);
         match (kind, viewer) {
-            (component_gallery::GalleryPreviewKind::Image, ViewerSession::Image(state)) => {
+            (
+                component_gallery::GalleryPreviewKind::Image,
+                ViewerSession::Shared(Studio::Image(state)),
+            ) => {
                 assert_eq!(state.title, "Gallery image");
                 assert_eq!(state.original_rgba.width(), 24);
                 assert!(!image_preview::test_support::palette_job_pending(&state));
@@ -101,7 +104,7 @@ fn gallery_requests_map_to_each_shared_source_full_viewer() {
             }
             (
                 component_gallery::GalleryPreviewKind::Spreadsheet,
-                ViewerSession::Spreadsheet(state),
+                ViewerSession::Shared(Studio::Sheet(state)),
             ) => {
                 assert_eq!(state.title, "Gallery workbook");
                 assert_eq!(
@@ -109,23 +112,35 @@ fn gallery_requests_map_to_each_shared_source_full_viewer() {
                     "gallery-cell-alpha"
                 );
             }
-            (component_gallery::GalleryPreviewKind::Midi, ViewerSession::Midi(state)) => {
+            (
+                component_gallery::GalleryPreviewKind::Midi,
+                ViewerSession::Shared(Studio::Midi(state)),
+            ) => {
                 assert_eq!(state.title, "Gallery MIDI");
                 assert_eq!(state.data.total_notes, 4);
                 assert!(!state.is_synthesizing);
             }
-            (component_gallery::GalleryPreviewKind::Model3d, ViewerSession::Model3d(state)) => {
+            (
+                component_gallery::GalleryPreviewKind::Model3d,
+                ViewerSession::Shared(Studio::Model(state)),
+            ) => {
                 assert_eq!(state.status, model3d_view::ModelLoadingStatus::Ready);
                 assert_eq!(state.mesh.as_ref().unwrap().name, "gallery-model.obj");
                 assert!(state.rx.is_none());
             }
-            (component_gallery::GalleryPreviewKind::Audio, ViewerSession::Audio(state)) => {
+            (
+                component_gallery::GalleryPreviewKind::Audio,
+                ViewerSession::Shared(Studio::Audio(state)),
+            ) => {
                 assert_eq!(state.title, "Gallery audio");
                 assert!(!state.is_loading_analysis);
                 assert!(state.analysis_rx.is_none());
                 assert_eq!(state.completed_source_analysis().unwrap().duration_ms, 1000);
             }
-            (component_gallery::GalleryPreviewKind::Pdf, ViewerSession::Pdf(state)) => {
+            (
+                component_gallery::GalleryPreviewKind::Pdf,
+                ViewerSession::Shared(Studio::Pdf(state)),
+            ) => {
                 assert_eq!(state.title, "gallery.pdf");
                 assert_eq!(state.page_count, 1);
                 assert!(state.pages[0].raster.is_some());
@@ -187,26 +202,37 @@ fn visible_gallery_actions_open_full_studios() {
         harness.step();
 
         let opened_expected_studio = match (kind, harness.state().viewer.as_ref()) {
-            (component_gallery::GalleryPreviewKind::Image, Some(ViewerSession::Image(_)))
+            (
+                component_gallery::GalleryPreviewKind::Image,
+                Some(ViewerSession::Shared(Studio::Image(_))),
+            )
             | (component_gallery::GalleryPreviewKind::Text, Some(ViewerSession::Text(_)))
             | (
                 component_gallery::GalleryPreviewKind::Spreadsheet,
-                Some(ViewerSession::Spreadsheet(_)),
+                Some(ViewerSession::Shared(Studio::Sheet(_))),
             )
-            | (component_gallery::GalleryPreviewKind::Midi, Some(ViewerSession::Midi(_)))
-            | (component_gallery::GalleryPreviewKind::Model3d, Some(ViewerSession::Model3d(_))) => {
-                true
-            }
-            (component_gallery::GalleryPreviewKind::Audio, Some(ViewerSession::Audio(state))) => {
+            | (
+                component_gallery::GalleryPreviewKind::Midi,
+                Some(ViewerSession::Shared(Studio::Midi(_))),
+            )
+            | (
+                component_gallery::GalleryPreviewKind::Model3d,
+                Some(ViewerSession::Shared(Studio::Model(_))),
+            ) => true,
+            (
+                component_gallery::GalleryPreviewKind::Audio,
+                Some(ViewerSession::Shared(Studio::Audio(state))),
+            ) => {
                 !state.is_loading_analysis
                     && state.analysis_rx.is_none()
                     && state
                         .completed_source_analysis()
                         .is_some_and(|source| source.duration_ms == 1000)
             }
-            (component_gallery::GalleryPreviewKind::Pdf, Some(ViewerSession::Pdf(state))) => {
-                state.page_count == 1 && state.path.is_file() && state.pages[0].raster.is_some()
-            }
+            (
+                component_gallery::GalleryPreviewKind::Pdf,
+                Some(ViewerSession::Shared(Studio::Pdf(state))),
+            ) => state.page_count == 1 && state.path.is_file() && state.pages[0].raster.is_some(),
             _ => false,
         };
         assert!(opened_expected_studio, "{label} opened the wrong studio");
@@ -350,12 +376,14 @@ fn closing_startup_viewers_advances_fifo_then_returns_to_selected_workbench_view
     };
     let mut app = test_workbench_app(
         Some(gallery()),
-        VecDeque::from([ViewerSession::Spreadsheet(SpreadsheetViewerState::new(
-            SpreadsheetData {
-                title: "Queued spreadsheet".to_owned(),
-                sheets: Vec::new(),
-            },
-            None,
+        VecDeque::from([ViewerSession::Shared(Studio::Sheet(
+            SpreadsheetViewerState::new(
+                SpreadsheetData {
+                    title: "Queued spreadsheet".to_owned(),
+                    sheets: Vec::new(),
+                },
+                None,
+            ),
         ))]),
     );
     app.view = WorkbenchView::NodeMachine;
@@ -379,13 +407,19 @@ fn closing_startup_viewers_advances_fifo_then_returns_to_selected_workbench_view
     let _ = clip_ui::test_support::run_frame(&ctx, input(vec![escape()]), |ctx| {
         assert!(ctx.root_ui(|ui| app.render_modal_viewers(ui)));
     });
-    assert!(matches!(app.viewer, Some(ViewerSession::Spreadsheet(_))));
+    assert!(matches!(
+        app.viewer,
+        Some(ViewerSession::Shared(Studio::Sheet(_)))
+    ));
     assert!(app.startup_viewers.is_empty());
 
     let _ = clip_ui::test_support::run_frame(&ctx, input(Vec::new()), |ctx| {
         assert!(ctx.root_ui(|ui| app.render_modal_viewers(ui)));
     });
-    assert!(matches!(app.viewer, Some(ViewerSession::Spreadsheet(_))));
+    assert!(matches!(
+        app.viewer,
+        Some(ViewerSession::Shared(Studio::Sheet(_)))
+    ));
 
     let _ = clip_ui::test_support::run_frame(&ctx, input(vec![escape()]), |ctx| {
         assert!(ctx.root_ui(|ui| app.render_modal_viewers(ui)));
@@ -410,7 +444,10 @@ fn midi_escape_after_region_clear_returns_to_source_view_and_preserves_slots() {
     let mut midi = MidiViewerState::from_parsed_file(PathBuf::from("synthetic.mid"), data);
     midi.selected_region = Some((0.5, 2.5));
     midi.play_stop_time = Some(2.5);
-    let mut app = test_workbench_app(Some(ViewerSession::Midi(midi)), VecDeque::new());
+    let mut app = test_workbench_app(
+        Some(ViewerSession::Shared(Studio::Midi(midi))),
+        VecDeque::new(),
+    );
     app.view = WorkbenchView::NodeMachine;
     app.selected_slots = vec![SlotId::RightHand, SlotId::LeftPrior1];
     let original_slots = app.selected_slots.clone();
@@ -435,7 +472,7 @@ fn midi_escape_after_region_clear_returns_to_source_view_and_preserves_slots() {
     let _ = clip_ui::test_support::run_frame(&ctx, input(vec![escape()]), |ctx| {
         assert!(ctx.root_ui(|ui| app.render_modal_viewers(ui)));
     });
-    let Some(ViewerSession::Midi(state)) = &app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Midi(state))) = &app.viewer else {
         panic!("first Escape should keep MIDI viewer open");
     };
     assert!(state.selected_region.is_none());
@@ -456,13 +493,18 @@ fn midi_escape_after_region_clear_returns_to_source_view_and_preserves_slots() {
 
 #[test]
 fn startup_pdf_queue_precedes_background_midi_entry() {
-    let queued_pdf = ViewerSession::Pdf(PdfEditorState::new(PathBuf::from("queued.pdf")).into());
+    let queued_pdf = ViewerSession::Shared(Studio::Pdf(
+        PdfEditorState::new(PathBuf::from("queued.pdf")).into(),
+    ));
     let mut app = test_workbench_app(None, VecDeque::from([queued_pdf]));
     app.startup_file_loads
         .push_back(StartupFileLoad::Midi(PathBuf::from("dense.mid")));
 
     app.advance_startup();
-    assert!(matches!(app.viewer, Some(ViewerSession::Pdf(_))));
+    assert!(matches!(
+        app.viewer,
+        Some(ViewerSession::Shared(Studio::Pdf(_)))
+    ));
     assert_eq!(app.startup_file_loads.len(), 1);
     assert!(app.midi_load_job.is_none());
 
@@ -477,7 +519,10 @@ fn startup_pdf_queue_precedes_background_midi_entry() {
 fn closing_dirty_pdf_requests_workbench_mirror_redraw() {
     let mut pdf = PdfEditorState::new(PathBuf::from("edited.pdf"));
     pdf.dirty = true;
-    let mut app = test_workbench_app(Some(ViewerSession::Pdf(pdf.into())), VecDeque::new());
+    let mut app = test_workbench_app(
+        Some(ViewerSession::Shared(Studio::Pdf(pdf.into()))),
+        VecDeque::new(),
+    );
     let ctx = egui::Context::default();
     let escape = egui::Event::Key {
         key: egui::Key::Escape,

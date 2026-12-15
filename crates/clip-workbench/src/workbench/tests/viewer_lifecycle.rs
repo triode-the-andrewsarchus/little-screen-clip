@@ -101,9 +101,15 @@ fn spreadsheet_completion_waits_until_modal_viewer_closes() {
     app.viewer = None;
     app.poll_spreadsheet_load(&ctx);
     assert!(app.spreadsheet_load_job.is_none());
-    assert!(matches!(app.viewer, Some(ViewerSession::Spreadsheet(_))));
+    assert!(matches!(
+        app.viewer,
+        Some(ViewerSession::Shared(Studio::Sheet(_)))
+    ));
     app.poll_spreadsheet_load(&ctx);
-    assert!(matches!(app.viewer, Some(ViewerSession::Spreadsheet(_))));
+    assert!(matches!(
+        app.viewer,
+        Some(ViewerSession::Shared(Studio::Sheet(_)))
+    ));
 }
 
 #[test]
@@ -172,9 +178,15 @@ fn midi_completion_waits_for_foreground_and_startup_viewers() {
     assert!(app.viewer.is_none());
     app.poll_midi_load(&ctx);
     assert!(app.midi_load_job.is_none());
-    assert!(matches!(app.viewer, Some(ViewerSession::Midi(_))));
+    assert!(matches!(
+        app.viewer,
+        Some(ViewerSession::Shared(Studio::Midi(_)))
+    ));
     app.poll_midi_load(&ctx);
-    assert!(matches!(app.viewer, Some(ViewerSession::Midi(_))));
+    assert!(matches!(
+        app.viewer,
+        Some(ViewerSession::Shared(Studio::Midi(_)))
+    ));
 
     app.viewer = Some(startup_viewer());
     let (ticket, _ticket_receiver) = BackgroundJobs::global().submit(Duration::from_secs(1), || ());
@@ -314,7 +326,7 @@ fn rolling_editor_materialization_waits_for_active_viewer_and_preserves_range_ed
     app.viewer = None;
     app.poll_rolling_editor_load(&ctx);
 
-    let Some(ViewerSession::Audio(editor)) = app.viewer.as_ref() else {
+    let Some(ViewerSession::Shared(Studio::Audio(editor))) = app.viewer.as_ref() else {
         panic!("rolling selection should open the audio editor after the current viewer closes");
     };
     assert_eq!(editor.title, "Rolling Audio Selection");
@@ -395,8 +407,10 @@ fn idle_audio_mode_escape_closes_to_the_originating_workbench_route() {
         let mut audio = AudioPreviewState::new(wav_path.clone(), "escape-audio.wav".into());
         audio.active_mode = mode;
         audio.is_playing = true;
-        let mut app =
-            test_workbench_app(Some(ViewerSession::Audio(Box::new(audio))), VecDeque::new());
+        let mut app = test_workbench_app(
+            Some(ViewerSession::Shared(Studio::Audio(Box::new(audio)))),
+            VecDeque::new(),
+        );
         app.view = WorkbenchView::NodeMachine;
         app.selected_slots = vec![SlotId::LeftHand, SlotId::RightHand];
         let selected_slots = app.selected_slots.clone();
@@ -435,7 +449,15 @@ fn midi_escape_retains_accepted_export_and_handles_its_completion() {
     };
     let mut midi = MidiViewerState::from_shared(Arc::new(data), None, "fixture".into());
     let complete = clip_studios::midi_view::hold_export_for_test(&mut midi);
-    let mut app = test_workbench_app(Some(ViewerSession::Midi(midi)), VecDeque::new());
+    let mut app = test_workbench_app(
+        Some(ViewerSession::Shared(Studio::Midi(midi))),
+        VecDeque::new(),
+    );
+    // Replacement through another command must respect the same guard as Escape.
+    app.replace_viewer(None);
+    assert!(
+        matches!(&app.viewer, Some(ViewerSession::Shared(Studio::Midi(state))) if state.export_pending())
+    );
     let ctx = egui::Context::default();
     let escape = || egui::RawInput {
         events: vec![egui::Event::Key {
@@ -450,7 +472,9 @@ fn midi_escape_retains_accepted_export_and_handles_its_completion() {
     let output = clip_ui::test_support::run_frame(&ctx, escape(), |ctx| {
         assert!(ctx.root_ui(|ui| app.render_modal_viewers(ui)));
     });
-    assert!(matches!(&app.viewer, Some(ViewerSession::Midi(state)) if state.export_pending()));
+    assert!(
+        matches!(&app.viewer, Some(ViewerSession::Shared(Studio::Midi(state))) if state.export_pending())
+    );
     assert!(
         output.viewport_output[&egui::ViewportId::ROOT]
             .commands
@@ -459,7 +483,7 @@ fn midi_escape_retains_accepted_export_and_handles_its_completion() {
     );
     complete("controlled host export failure".into());
     let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| app.tick_viewer(ctx));
-    let Some(ViewerSession::Midi(state)) = &app.viewer else {
+    let Some(ViewerSession::Shared(Studio::Midi(state))) = &app.viewer else {
         panic!("completion should remain inspectable");
     };
     assert!(!state.export_pending());

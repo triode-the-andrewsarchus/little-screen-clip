@@ -125,7 +125,10 @@ fn oversized_csv_remains_available_in_inspector_and_generic_preview() {
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert!(matches!(app.viewer, Some(ViewerSession::Spreadsheet(_))));
+    assert!(matches!(
+        app.viewer,
+        Some(ViewerSession::Shared(Studio::Sheet(_)))
+    ));
 }
 
 #[test]
@@ -308,7 +311,7 @@ fn office_document_loads_via_pdf_or_markdown() {
     assert!(
         matches!(
             app.viewer,
-            Some(ViewerSession::Pdf(_)) | Some(ViewerSession::Text(_))
+            Some(ViewerSession::Shared(Studio::Pdf(_))) | Some(ViewerSession::Text(_))
         ),
         "expected Pdf or Text viewer session for office document"
     );
@@ -355,7 +358,7 @@ fn clipboard_diagrams_open_the_shared_source_editor_and_plain_text_keeps_its_vie
         assert!(app.text_load_job.is_some());
         assert!(app.spreadsheet_load_job.is_none());
         wait_for_text_load(&mut app);
-        let Some(ViewerSession::TextEditor(session)) = &app.viewer else {
+        let Some(ViewerSession::Shared(Studio::Text(session))) = &app.viewer else {
             panic!("missing native source editor");
         };
         assert_eq!(session.preview.content.as_str(), source);
@@ -368,7 +371,7 @@ fn clipboard_diagrams_open_the_shared_source_editor_and_plain_text_keeps_its_vie
         let _ = clip_ui::test_support::run_frame(&context, egui::RawInput::default(), |context| {
             assert!(context.root_ui(|ui| app.render_modal_viewers(ui)));
         });
-        let Some(ViewerSession::TextEditor(session)) = &app.viewer else {
+        let Some(ViewerSession::Shared(Studio::Text(session))) = &app.viewer else {
             panic!("clipboard update replaced editor");
         };
         assert_eq!(session.preview.content.as_str(), source);
@@ -389,18 +392,20 @@ fn replacing_clipboard_source_waits_for_accepted_copy_completion() {
     .unwrap();
     let release = clip_studios::text_editor::hold_clipboard_copy_for_test(&mut source);
     let mut app = test_workbench_app(
-        Some(ViewerSession::TextEditor(Box::new(source))),
+        Some(ViewerSession::Shared(Studio::Text(Box::new(source)))),
         VecDeque::new(),
     );
     app.replace_viewer(None);
-    assert!(matches!(app.viewer, Some(ViewerSession::TextEditor(_))));
+    assert!(matches!(
+        app.viewer,
+        Some(ViewerSession::Shared(Studio::Text(_)))
+    ));
     release.send(()).unwrap();
     let context = egui::Context::default();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
         let _ = context.run_logic(&egui::RawInput::default(), |ctx| app.tick_viewer(ctx));
-        let pending =
-            matches!(&app.viewer, Some(ViewerSession::TextEditor(source)) if source.busy());
+        let pending = matches!(&app.viewer, Some(ViewerSession::Shared(Studio::Text(source))) if source.busy());
         if !pending {
             break;
         }
