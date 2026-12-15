@@ -7,6 +7,8 @@ mod pickup;
 mod preview;
 mod scales;
 mod strings;
+mod vibration;
+use vibration::{Mode, StringModel};
 
 use super::*;
 use board::{Board, Position};
@@ -85,7 +87,14 @@ impl Fretboard {
             }
             let layout = self.layout();
             if layout != old {
-                self.board.selection.wire = 0;
+                self.board.select(
+                    Position {
+                        wire: 0,
+                        fret: self.board.selection.fret,
+                    },
+                    false,
+                    layout,
+                );
                 self.library.clear_selection();
             }
             let bank = self
@@ -115,6 +124,10 @@ impl Fretboard {
     }
 
     pub(in crate::tools::live_audio) fn show(&mut self, ui: &mut Ui, music: &mut music::Music) {
+        let space = ui.is_enabled()
+            && !ui.ctx().text_edit_focused()
+            && !egui::Popup::is_any_open(ui.ctx())
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space));
         let compact = ui.available_height() < 900.;
         if compact {
             ui.spacing_mut().interact_size.y = 25.;
@@ -128,12 +141,7 @@ impl Fretboard {
         ui.horizontal_wrapped(|ui| {
             self.units.geometry(ui, neck);
             ui.separator();
-            ui.label("Frets");
-            ui.add(egui::DragValue::new(&mut self.board.frets).range(5..=30));
-            self.board.selection.fret = self.board.selection.fret.min(self.board.frets);
-            ui.checkbox(&mut self.board.physical, "True spacing")
-                .on_hover_text("Use actual fret distances instead of even columns");
-            ui.checkbox(&mut self.board.lefty, "Left-handed");
+            self.board.controls(ui, layout);
         });
         ui.separator();
         self.board.key.controls(ui);
@@ -141,7 +149,8 @@ impl Fretboard {
         let clicked = self.board.show(ui, neck, reference);
         let pos = self.board.selection;
         let wire = neck.wires[pos.wire];
-        let hz = wire.hz(pos.fret, reference);
+        let string = StringModel::new(neck, pos, reference);
+        let hz = string.hz;
         let pitch = self.board.key.spelling(wire.note + pos.fret);
         let id = layout.id(pos.wire);
         let trigger = ui
@@ -156,7 +165,8 @@ impl Fretboard {
                 ui.colored_label(trace_color(ui, BLUE), format!("{pitch}   {hz:.2} Hz"));
                 ui.label(format!("String {id}   ·   fret {}", pos.fret));
                 ui.separator();
-                self.preview.controls(ui, clicked)
+                self.preview
+                    .controls(ui, clicked, self.board.notes(layout).count())
             })
             .inner;
         ui.separator();
@@ -170,25 +180,34 @@ impl Fretboard {
             }
             ui.separator();
             self.units.summary(ui, neck, reference);
+            if both || self.pickups {
+                ui.separator();
+                let tension = self.units.force(string.tension / 4.44822);
+                ui.label(format!(
+                    "String {id}   ·   {:.4}″ {:?}   ·   {tension}",
+                    wire.gauge / 1000.,
+                    wire.wrap
+                ));
+            }
         });
         let rig = &mut instrument.pickups;
-        let length = 25.4 * neck.length(pos.wire) * 2f32.powf(-pos.fret as f32 / 12.);
+
         let solo = format!("String {id} only  ·  {pitch}");
-        let levels = if both {
+        if both {
             ui.columns(2, |cols| {
                 self.units
                     .table(&mut cols[0], neck, &mut self.board, reference);
                 cols[1].strong("Pickups & harmonics");
-                rig.show(&mut cols[1], length, pos.fret, hz, reference, &solo)
+                rig.show(&mut cols[1], string, pos.fret, reference, &solo)
             })
         } else if self.pickups {
-            rig.show(ui, length, pos.fret, hz, reference, &solo)
+            rig.show(ui, string, pos.fret, reference, &solo)
         } else {
             self.units.table(ui, neck, &mut self.board, reference);
-            rig.partials(length, hz)
         };
-        self.preview.update(trigger, (layout, pos, hz), &levels);
-        if trigger {
+        self.preview
+            .update(trigger || space, &self.board, instrument, reference);
+        if trigger || space {
             ui.ctx().request_repaint();
         }
     }

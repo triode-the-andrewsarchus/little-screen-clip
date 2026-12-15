@@ -78,6 +78,7 @@ pub struct Rig {
     neck: Pickup,
     reverse: bool,
     pluck: f32,
+    force: f32,
 }
 
 impl Default for Rig {
@@ -103,6 +104,7 @@ impl Default for Rig {
             },
             reverse: false,
             pluck: 0.19,
+            force: 1.,
         }
     }
 }
@@ -131,6 +133,7 @@ impl Switch {
 impl Rig {
     pub(super) fn valid(&self) -> bool {
         (0.01..=0.99).contains(&self.pluck)
+            && (0.1..=3.).contains(&self.force)
             && (0.0..=1.).contains(&self.volume)
             && (0.0..=1.).contains(&self.tone)
             && (self.middle.kind != 0
@@ -142,9 +145,8 @@ impl Rig {
             })
     }
 
-    fn amplitude(&self, n: usize, length: f32) -> f32 {
+    fn response(&self, n: usize, length: f32) -> f32 {
         let h = n as f32 * PI;
-        let velocity = (self.pluck * h).sin() / (h * self.pluck * (1. - self.pluck));
         let [neck, middle, bridge] = self.switch.active(self.middle.kind != 0);
         let sample = |p: &Pickup, on| {
             if on {
@@ -154,46 +156,41 @@ impl Rig {
             }
         };
         let n = sample(&self.neck, neck);
-        velocity
-            * (sample(&self.bridge, bridge)
-                + sample(&self.middle, middle)
-                + if self.reverse { -n } else { n })
+        sample(&self.bridge, bridge)
+            + sample(&self.middle, middle)
+            + if self.reverse { -n } else { n }
     }
 
-    pub(super) fn partials(&self, length: f32, hz: f32) -> Vec<f32> {
-        let count = ((20000. / hz).floor() as usize).min(48);
-        // A progressively darker low-pass, with a fully open bypass.
+    pub(super) fn partials(&self, string: StringModel) -> impl Iterator<Item = Mode> + '_ {
         let rolloff = (1. - self.tone).powi(3) / 400.;
-        (1..=count)
-            .map(|n| {
-                let ratio = hz * n as f32 * rolloff;
-                self.amplitude(n, length) * self.volume / (1. + ratio * ratio).sqrt()
+        string
+            .modes(self.pluck, self.force)
+            .enumerate()
+            .map(move |(i, mut mode)| {
+                let ratio = mode.hz * rolloff;
+                mode.level *=
+                    self.response(i + 1, string.mm) * self.volume / (1. + ratio * ratio).sqrt();
+                mode
             })
-            .collect()
     }
 
     pub fn show(
         &mut self,
         ui: &mut Ui,
-        length: f32,
+        string: StringModel,
         fret: i32,
-        hz: f32,
         reference: f32,
         solo: &str,
-    ) -> Vec<f32> {
-        self.diagram(ui, length, fret);
+    ) {
+        self.diagram(ui, string.mm, fret);
         if ui.available_width() > 1140. && ui.available_height() < 470. {
             ui.columns(2, |cols| {
                 self.controls(&mut cols[0]);
-                let levels = self.partials(length, hz);
-                Self::chart(&mut cols[1], &levels, hz, reference, solo);
-                levels
+                self.chart(&mut cols[1], string, reference, solo);
             })
         } else {
             self.controls(ui);
-            let levels = self.partials(length, hz);
-            Self::chart(ui, &levels, hz, reference, solo);
-            levels
+            self.chart(ui, string, reference, solo);
         }
     }
 
@@ -235,12 +232,24 @@ impl Rig {
                 self.bridge.edit(ui, "Bridge", GOLD);
                 ui.horizontal_wrapped(|ui| {
                     ui.colored_label(trace_color(ui, BLUE), "Pluck");
+                    ui.spacing_mut().slider_width = (width - 421.).max(65.);
                     ui.add(
                         egui::Slider::new(&mut self.pluck, 0.01..=0.99)
                             .custom_formatter(|v, _| format!("{:.1}%", v * 100.))
                             .custom_parser(|s| {
                                 Some(s.trim_end_matches('%').parse::<f64>().ok()? / 100.)
                             }),
+                    );
+                    ui.label("Force");
+                    ui.add(
+                        egui::DragValue::new(&mut self.force)
+                            .range(0.1..=3.)
+                            .speed(0.02)
+                            .fixed_decimals(2)
+                            .suffix(" N"),
+                    )
+                    .on_hover_text(
+                        "Transverse pick force. Pluck again to hear the change in attack pitch.",
                     );
                     ui.checkbox(&mut self.reverse, "Invert neck");
                 });
@@ -258,13 +267,14 @@ impl Rig {
         });
     }
 
-    fn chart(ui: &mut Ui, levels: &[f32], hz: f32, reference: f32, solo: &str) {
+    fn chart(&self, ui: &mut Ui, string: StringModel, reference: f32, solo: &str) {
+        let levels: Vec<_> = self.partials(string).collect();
         let count = levels.len();
         if count == 0 {
             ui.weak("Fundamental above 20 kHz");
             return;
         }
-        let max = levels.iter().map(|a| a.abs()).fold(0f32, f32::max);
+        let max = levels.iter().map(|a| a.level.abs()).fold(0f32, f32::max);
         let (r, res) = graph(ui, ui.available_height().clamp(150., 640.));
         let p = ui.painter();
         let ink = ui.visuals().text_color();
@@ -292,13 +302,14 @@ impl Rig {
             );
         }
         let width = chart.width() / count as f32;
-        let mut label = format!("{solo}  ·  dB relative to strongest");
+        let attack = 1200. * (1. + levels[0].glide).log2();
+        let mut label = format!("{solo}  ·  relative dB  ·  attack +{attack:.1} cents");
         for (i, a) in levels.iter().enumerate() {
-            let db = meter::db(a.abs() / max);
+            let db = meter::db(a.level.abs() / max);
             let x = chart.left() + (i as f32 + 0.5) * width;
             let y = chart.top() - db.max(-60.) / 60. * chart.height();
             let n = i + 1;
-            let freq = hz * n as f32;
+            let freq = a.hz;
             let midi = tuner::midi(freq, reference).round() as i32;
             let [red, green, blue] = spectrum::OCTAVE[midi.rem_euclid(12) as usize];
             let color = trace_color(ui, Color32::from_rgb(red, green, blue));
@@ -308,7 +319,7 @@ impl Rig {
                 2.,
                 color,
             );
-            if n == 1 || n % 4 == 0 || width > 23. {
+            if n == 1 || n.is_multiple_of((30. / width).ceil() as usize) {
                 p.text(
                     pos2(x, chart.bottom() + 10.),
                     Align2::CENTER_CENTER,
@@ -322,8 +333,9 @@ impl Rig {
                 .is_some_and(|pt| (pt.x - x).abs() < width / 2.)
             {
                 label = format!(
-                    "{solo}  ·  H{n}   {}   {freq:.1} Hz   {db:.1} dB",
-                    tuner::label(midi)
+                    "{solo}  ·  #{n}   {}   {freq:.1} Hz   {db:.1} dB   +{:.1} cents",
+                    tuner::label(midi),
+                    1200. * (freq / (string.hz * n as f32)).log2()
                 );
                 p.vline(x, chart.y_range(), (1., ink));
             }
@@ -371,22 +383,32 @@ fn dial(ui: &mut Ui, name: &str, value: &mut f32, reset: f32, wide: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn test_string() -> StringModel {
+        let neck = Neck::new(Layout {
+            bass: false,
+            count: 6,
+        });
+        StringModel::new(&neck, Position { wire: 1, fret: 0 }, 440.)
+    }
+
     #[test]
     fn midpoint_pluck_and_pickup_each_reject_even_harmonics() {
         let mut rig = Rig {
             pluck: 0.5,
             ..Default::default()
         };
-        assert!(rig.amplitude(1, 640.).abs() > 0.1);
-        assert!(rig.amplitude(2, 640.).abs() < 1e-5);
+        let string = test_string();
+        let signal = |rig: &Rig, n| rig.partials(string).nth(n).unwrap().level;
+        assert!(signal(&rig, 0).abs() > 0.1);
+        assert!(signal(&rig, 1).abs() < 1e-5);
         rig.pluck = 0.13;
         rig.neck.kind = 0;
         rig.bridge.distance = 160.;
-        assert!(rig.amplitude(2, 640.).abs() > 0.1);
-        assert!(rig.amplitude(2, 320.).abs() < 1e-5);
+        assert!(rig.response(2, 640.).abs() > 0.1);
+        assert!(rig.response(2, 320.).abs() < 1e-5);
         rig.neck = rig.bridge.clone();
         rig.reverse = true;
-        assert_eq!(rig.amplitude(1, 640.), 0.);
+        assert_eq!(rig.response(1, 640.), 0.);
     }
 
     #[test]
@@ -396,7 +418,9 @@ mod tests {
         rig.middle.kind = 1;
         let mut sound = |switch| {
             rig.switch = switch;
-            rig.partials(640., 110.)
+            rig.partials(test_string())
+                .map(|m| m.level)
+                .collect::<Vec<_>>()
         };
         let n = sound(Neck);
         let m = sound(Center);
@@ -411,18 +435,23 @@ mod tests {
         }
         rig.switch = Center;
         rig.tone = 0.;
-        let dark = rig.partials(640., 110.);
+        let dark = rig
+            .partials(test_string())
+            .map(|m| m.level)
+            .collect::<Vec<_>>();
         assert!(dark[0].abs() > m[0].abs() * 0.9);
         assert!(dark[20].abs() < m[20].abs() * 0.2);
         rig.volume = 0.;
-        assert!(rig.partials(640., 110.).iter().all(|a| *a == 0.));
-        assert_eq!(rig.partials(320., 8000.).len(), 2);
+        assert!(rig.partials(test_string()).all(|a| a.level == 0.));
+        let mut high = test_string();
+        high.hz = 8000.;
+        assert_eq!(rig.partials(high).count(), 2);
     }
 
     #[test]
     fn legacy_two_pickup_presets_keep_their_mix_and_new_settings_round_trip() {
         let mut data = toml::Value::try_from(Rig::default()).unwrap();
-        for key in ["switch", "middle", "tone", "volume"] {
+        for key in ["switch", "middle", "tone", "volume", "force"] {
             data.as_table_mut().unwrap().remove(key);
         }
         let mut rig: Rig = data.try_into().unwrap();
