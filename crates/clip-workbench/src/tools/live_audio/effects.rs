@@ -117,6 +117,28 @@ pub struct Chain {
 }
 impl Chain {
     pub fn new(amp: &Choice, cab: &Choice, rate: u32) -> Result<Self, String> {
+        Self::load(amp, cab, rate, |_| {})
+    }
+
+    // The live rig has an independent cabinet fader. The fretboard has
+    // none, so compensate for hot custom IRs just as for bundled cabs.
+    pub(super) fn audition(amp: &Choice, cab: &Choice, rate: u32) -> Result<Self, String> {
+        Self::load(amp, cab, rate, |ir| {
+            if cab.index == CABS.len() - 1 {
+                let scale = cabinet_peak(ir).max(1.).recip();
+                for tap in ir.iter_mut().flatten() {
+                    *tap *= scale;
+                }
+            }
+        })
+    }
+
+    fn load(
+        amp: &Choice,
+        cab: &Choice,
+        rate: u32,
+        prepare: impl FnOnce(&mut [Vec<f32>; 2]),
+    ) -> Result<Self, String> {
         let mut chain = Self::default();
         if amp.index > 0 {
             let nam = nam_rs::NamModel::from_slice(&amp.read(&ASSETS_AMPS)?)
@@ -140,7 +162,8 @@ impl Chain {
             chain.amp = Some([make()?, make()?]);
         }
         if cab.index > 0 {
-            let ir = read_ir(&cab.read(&ASSETS_CABS)?, rate)?;
+            let mut ir = read_ir(&cab.read(&ASSETS_CABS)?, rate)?;
+            prepare(&mut ir);
             chain.cab = Some(ir.map(|taps| Cab::new(&taps)));
         }
         Ok(chain)
@@ -151,6 +174,22 @@ impl Chain {
                 amp.process(ch, samples);
             }
         }
+        self.process_cabs(samples);
+    }
+
+    // The fretboard has one pickup bus. Evaluate the nonlinear model once
+    // and distribute its output to the two independent cabinet responses.
+    pub(super) fn process_mono_input(&mut self, samples: &mut [Sample]) {
+        if let Some(amps) = &mut self.amp {
+            amps[0].process(0, samples);
+            for s in samples.iter_mut() {
+                s.frame.audio[1] = s.frame.audio[0];
+            }
+        }
+        self.process_cabs(samples);
+    }
+
+    fn process_cabs(&mut self, samples: &mut [Sample]) {
         if let Some(cabs) = &mut self.cab {
             for s in samples {
                 for (ch, cab) in cabs.iter_mut().enumerate() {
@@ -200,6 +239,22 @@ fn read_ir(data: &[u8], rate: u32) -> Result<[Vec<f32>; 2], String> {
             .map(|f| f[ch % f.len()])
             .collect()
     }))
+}
+
+// Use the same attenuation for both channels to preserve stereo balance.
+fn cabinet_peak(channels: &[Vec<f32>; 2]) -> f32 {
+    let len = (2 * channels[0].len()).next_power_of_two();
+    let fft = FftPlanner::<f32>::new().plan_fft_forward(len);
+    let mut peak = 0f32;
+    for channel in channels {
+        let mut response = vec![Complex32::default(); len];
+        for (v, x) in response.iter_mut().zip(channel) {
+            v.re = *x;
+        }
+        fft.process(&mut response);
+        peak = response.iter().map(|v| v.norm()).fold(peak, f32::max);
+    }
+    peak
 }
 
 const HOP: usize = 256;
@@ -420,19 +475,8 @@ mod tests {
     fn factory_cabinet_faders_compensate_for_resonant_gain() {
         for (i, bytes) in ASSETS_CABS.iter().enumerate() {
             let taps = read_ir(bytes, 48000).unwrap();
-            let len = 1 << 17;
-            let mut fft = FftPlanner::<f32>::new();
-            let fft = fft.plan_fft_forward(len);
-            for channel in taps {
-                let mut response = vec![Complex32::default(); len];
-                for (v, x) in response.iter_mut().zip(channel) {
-                    v.re = x;
-                }
-                fft.process(&mut response);
-                let maximum = response.iter().map(|v| v.norm()).fold(0f32, f32::max);
-                let peak = 20. * maximum.log10() + cabinet_trim(i + 1);
-                assert!((-2.0..=0.).contains(&peak), "IR {i} peak is {peak} dB");
-            }
+            let peak = 20. * cabinet_peak(&taps).log10() + cabinet_trim(i + 1);
+            assert!((-2.0..=0.).contains(&peak), "IR {i} peak is {peak} dB");
         }
         assert_eq!(cabinet_trim(CABS.len() - 1), 0.);
     }

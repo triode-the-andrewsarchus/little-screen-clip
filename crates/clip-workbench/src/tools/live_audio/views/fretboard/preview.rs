@@ -14,7 +14,6 @@ pub(super) struct Preview {
 }
 
 struct Playing {
-    player: rodio::Player,
     gains: Arc<[AtomicU32]>,
     selection: Vec<(Position, StringModel)>,
     rig: pickup::Rig,
@@ -22,10 +21,8 @@ struct Playing {
 
 impl Preview {
     pub fn stop(&mut self) {
-        if let Some(note) = self.playing.take() {
-            // The oscillator fades out when the UI releases its gains.
-            note.player.detach();
-        }
+        // The oscillator fades out when the UI releases its gains.
+        self.playing = None;
     }
 
     pub fn controls(&mut self, ui: &mut Ui, clicked: bool, count: usize) -> bool {
@@ -40,7 +37,7 @@ impl Preview {
             .clicked();
         ui.checkbox(&mut self.on_click, "Play on click");
         if let Some(note) = &self.playing {
-            if note.player.empty() || ui.button("Stop").clicked() {
+            if Arc::strong_count(&note.gains) == 1 || ui.button("Stop").clicked() {
                 self.stop();
             } else {
                 ui.ctx().request_repaint_after(Duration::from_millis(80));
@@ -58,6 +55,7 @@ impl Preview {
         board: &Board,
         instrument: &Instrument,
         reference: f32,
+        output: &audition::Audition,
     ) {
         self.play(
             trigger,
@@ -65,6 +63,7 @@ impl Preview {
             instrument,
             reference,
             1.,
+            output,
         );
     }
 
@@ -75,6 +74,7 @@ impl Preview {
         instrument: &Instrument,
         reference: f32,
         strength: f32,
+        output: &audition::Audition,
     ) {
         if !trigger && self.playing.is_none() {
             return;
@@ -88,20 +88,18 @@ impl Preview {
             .collect();
         if trigger {
             self.stop();
-            let Some(player) = clip_studios::new_shared_audio_player() else {
-                self.unavailable = true;
-                return;
-            };
-            self.unavailable = false;
-            let rate = clip_studios::shared_output_sample_rate().unwrap_or(48000);
+            let rate = output.rate();
             let modes = attack(&selection, rig, || rand::random_range(-1.5..=1.5));
             let gains: Arc<[_]> = modes
                 .iter()
                 .map(|m| AtomicU32::new(m.level.to_bits()))
                 .collect();
-            player.append(Pluck::new(&modes, gains.clone(), rate, selection.len()));
+            self.unavailable =
+                !output.play(Pluck::new(&modes, gains.clone(), rate, selection.len()));
+            if self.unavailable {
+                return;
+            }
             self.playing = Some(Playing {
-                player,
                 gains,
                 selection,
                 rig: rig.clone(),
@@ -155,7 +153,7 @@ struct Partial {
     decay: f32,
     glide: f32,
 }
-struct Pluck {
+pub(super) struct Pluck {
     waves: Vec<Partial>,
     gains: Arc<[AtomicU32]>,
     rate: u32,

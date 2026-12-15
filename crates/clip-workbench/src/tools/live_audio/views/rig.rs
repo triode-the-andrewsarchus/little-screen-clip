@@ -527,7 +527,7 @@ fn credits(ui: &mut Ui) {
     });
 }
 
-fn model(
+pub(super) fn model(
     ui: &mut Ui,
     id: &str,
     width: f32,

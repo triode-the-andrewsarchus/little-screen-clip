@@ -43,32 +43,166 @@ impl Preset {
     }
 }
 
+pub(super) struct Factory {
+    name: &'static str,
+    voice: &'static str,
+    preset: Preset,
+}
+
+impl Factory {
+    fn row(&self, ui: &Ui) -> egui::text::LayoutJob {
+        let n = &self.preset.instrument.neck;
+        let scale = if n.fan {
+            format!("{}–{}″", n.treble_end, n.bass_end)
+        } else {
+            format!("{}″", n.treble_end)
+        };
+        let strings = format!("{} strings", n.layout.count);
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let format = egui::TextFormat::simple(font.clone(), Color32::PLACEHOLDER);
+        let mut job = egui::text::LayoutJob::default();
+        let mut space = 0.;
+        for (text, width) in [
+            (self.name, 8.),
+            (strings.as_str(), 5.),
+            (scale.as_str(), 6.),
+            (self.voice, 0.),
+        ] {
+            job.append(text, space, format.clone());
+            let galley =
+                ui.painter()
+                    .layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER);
+            space = (width * font.size - galley.size().x).max(10.);
+        }
+        job
+    }
+
+    pub(super) fn new(
+        name: &'static str,
+        voice: &'static str,
+        instrument: Instrument,
+        frets: i32,
+    ) -> Self {
+        Self {
+            name,
+            voice,
+            preset: Preset {
+                true_spacing: instrument.neck.fan,
+                instrument,
+                frets,
+                left_handed: false,
+                reference_hz: 440.,
+            },
+        }
+    }
+}
+
+static FACTORY: std::sync::LazyLock<[Vec<Factory>; 2]> =
+    std::sync::LazyLock::new(|| [pickup::factory::guitars(), pickup::factory::basses()]);
+
+type Entries = BTreeMap<String, Result<Preset, String>>;
+
+struct Selection {
+    name: String,
+    preset: Preset,
+    factory: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Library {
-    entries: Option<BTreeMap<String, Result<Preset, String>>>,
-    selected: String,
+    entries: Option<[Entries; 2]>,
+    selected: Option<Selection>,
+    previous: BTreeMap<Layout, (Option<Selection>, i32, bool)>,
     editing: Option<String>,
     deleting: bool,
     focus_name: bool,
-    writer: settings::Writer<(String, Option<Preset>)>,
+    writer: settings::Writer<(Layout, String, Option<Preset>)>,
 }
 
 impl Library {
-    pub fn clear_selection(&mut self) {
-        self.selected.clear();
+    pub fn switch_layout(&mut self, old: Layout, new: Layout, board: &mut Board) {
+        self.previous
+            .insert(old, (self.selected.take(), board.frets, board.physical));
+        self.clear_selection();
+        if let Some((selected, frets, physical)) = self.previous.remove(&new) {
+            self.selected = selected;
+            board.frets = frets;
+            board.physical = physical;
+        }
+    }
+
+    fn clear_selection(&mut self) {
+        self.selected = None;
         self.editing = None;
         self.deleting = false;
     }
 
-    fn write(&mut self, ui: &Ui, name: String, preset: Option<Preset>) {
+    fn menu(&self, ui: &mut Ui, bass: bool, title: &str) -> Option<Selection> {
+        ui.spacing_mut().interact_size.y = 26.;
+        ui.spacing_mut().button_padding.y = 3.;
+        ui.spacing_mut().item_spacing.y = 3.;
+        let selected = |name: &str, factory: bool| {
+            self.selected
+                .as_ref()
+                .is_some_and(|s| s.name == name && s.factory == factory)
+        };
+        if let Some(entries) = self
+            .entries
+            .as_ref()
+            .map(|e| &e[bass as usize])
+            .filter(|e| !e.is_empty())
+        {
+            ui.weak(title);
+            for (name, entry) in entries {
+                match entry {
+                    Ok(p) => {
+                        let label =
+                            format!("{name}    ·    {} strings", p.instrument.neck.layout.count);
+                        if ui.selectable_label(selected(name, false), label).clicked() {
+                            return Some(Selection {
+                                name: name.clone(),
+                                preset: p.clone(),
+                                factory: false,
+                            });
+                        }
+                    }
+                    Err(e) => {
+                        ui.weak(format!("{name}  ·  Invalid setup"))
+                            .on_hover_text(e);
+                    }
+                }
+            }
+            ui.separator();
+        }
+        ui.weak(if bass {
+            "Factory basses"
+        } else {
+            "Factory guitars"
+        });
+        for f in &FACTORY[bass as usize] {
+            if ui
+                .selectable_label(selected(f.name, true), f.row(ui))
+                .clicked()
+            {
+                return Some(Selection {
+                    name: f.name.into(),
+                    preset: f.preset.clone(),
+                    factory: true,
+                });
+            }
+        }
+        None
+    }
+
+    fn write(&mut self, ui: &Ui, layout: Layout, name: String, preset: Option<Preset>) {
         self.writer.start(ui, move || {
             let value = preset
                 .as_ref()
                 .map(toml::Value::try_from)
                 .transpose()
                 .map_err(|e| e.to_string())?;
-            AppConfig::save_guitar(&name, value).map_err(|e| e.to_string())?;
-            Ok((name, preset))
+            AppConfig::save_instrument(&name, layout.bass, value).map_err(|e| e.to_string())?;
+            Ok((layout, name, preset))
         });
     }
 }
@@ -76,24 +210,53 @@ impl Library {
 impl Fretboard {
     pub(in crate::tools::live_audio) fn configure(
         &mut self,
-        config: &BTreeMap<String, toml::Value>,
+        config: &little_clip_core::config::WorkbenchConfig,
     ) {
         self.library.entries.get_or_insert_with(|| {
-            config
-                .iter()
-                .map(|(name, v)| (name.clone(), Preset::decode(v)))
-                .collect()
+            let mut entries = [Entries::new(), Entries::new()];
+            for (name, value) in &config.guitars {
+                let p = Preset::decode(value);
+                let bass = p.as_ref().is_ok_and(|v| v.instrument.neck.layout.bass);
+                entries[bass as usize].insert(name.clone(), p);
+            }
+            for (name, value) in &config.basses {
+                let p = Preset::decode(value).and_then(|preset| {
+                    if preset.instrument.neck.layout.bass {
+                        Ok(preset)
+                    } else {
+                        Err("Expected a bass setup".into())
+                    }
+                });
+                entries[1].insert(name.clone(), p);
+            }
+            entries
         });
     }
 
     pub(in crate::tools::live_audio) fn poll_settings(&mut self, ctx: &egui::Context) -> bool {
+        let current = self.layout();
         let lib = &mut self.library;
-        if let Some((name, preset)) = lib.writer.poll(ctx) {
-            lib.clear_selection();
-            let entries = lib.entries.get_or_insert_default();
+        if let Some((layout, name, preset)) = lib.writer.poll(ctx) {
+            if current == layout {
+                lib.clear_selection();
+                lib.selected = preset.as_ref().map(|p| Selection {
+                    name: name.clone(),
+                    preset: p.clone(),
+                    factory: false,
+                });
+            }
+            for (key, (selected, _, _)) in &mut lib.previous {
+                if key.bass == layout.bass
+                    && selected
+                        .as_ref()
+                        .is_some_and(|s| !s.factory && s.name == name)
+                {
+                    *selected = None;
+                }
+            }
+            let entries = &mut lib.entries.get_or_insert_default()[layout.bass as usize];
             if let Some(p) = preset {
-                entries.insert(name.clone(), Ok(p));
-                lib.selected = name;
+                entries.insert(name, Ok(p));
             } else {
                 entries.remove(&name);
             }
@@ -111,7 +274,7 @@ impl Fretboard {
         }
     }
 
-    fn recall(&mut self, music: &mut music::Music, name: String, preset: Preset) {
+    fn recall(&mut self, music: &mut music::Music, name: String, preset: Preset, factory: bool) {
         let layout = preset.instrument.neck.layout;
         let Some(index) = Self::choices(layout.bass)
             .iter()
@@ -119,6 +282,10 @@ impl Fretboard {
         else {
             return;
         };
+        let old = self.layout();
+        if old != layout {
+            self.library.switch_layout(old, layout, &mut self.board);
+        }
         self.bass = layout.bass;
         self.variant[layout.bass as usize] = index;
         let bank = self
@@ -126,7 +293,7 @@ impl Fretboard {
             .entry(layout)
             .or_insert_with(|| Bank::new(layout));
         bank.undo.add_undo(&bank.instrument);
-        bank.instrument = preset.instrument;
+        bank.instrument = preset.instrument.clone();
         self.board.lefty = preset.left_handed;
         self.board.physical = preset.true_spacing;
         self.board.frets = preset.frets;
@@ -134,60 +301,46 @@ impl Fretboard {
             .select(Position { wire: 0, fret: 0 }, false, layout);
         music.reference_hz = preset.reference_hz;
         self.library.clear_selection();
-        self.library.selected = name;
+        self.library.selected = Some(Selection {
+            name,
+            preset,
+            factory,
+        });
         self.library.writer.error = None;
     }
 
     pub(super) fn saved_controls(&mut self, ui: &mut Ui, music: &mut music::Music) {
         let lib = &self.library;
-        let Some(entries) = lib.entries.as_ref() else {
-            return;
-        };
-        let label = if lib.selected.is_empty() {
-            "Saved guitars".to_owned()
-        } else if entries
-            .get(&lib.selected)
-            .and_then(|p| p.as_ref().ok())
-            .is_some_and(|p| *p == self.snapshot(music))
-        {
-            lib.selected.clone()
+        let title = if self.bass {
+            "Saved basses"
         } else {
-            format!("{} *", lib.selected)
+            "Saved guitars"
+        };
+        let label = match &lib.selected {
+            None => title.to_owned(),
+            Some(s) if s.preset == self.snapshot(music) => s.name.clone(),
+            Some(s) => format!("{} *", s.name),
         };
         let mut restore = None;
-        ui.add_enabled_ui(!lib.writer.busy() && !entries.is_empty(), |ui| {
-            egui::ComboBox::from_id_salt("saved-guitars")
+        ui.add_enabled_ui(!lib.writer.busy(), |ui| {
+            egui::ComboBox::from_id_salt(("saved-instruments", self.bass))
                 .width(163.)
+                .height(470.)
                 .truncate()
                 .selected_text(label)
                 .show_ui(ui, |ui| {
-                    for (name, entry) in entries {
-                        match entry {
-                            Ok(p) => {
-                                let layout = p.instrument.neck.layout;
-                                let kind = if layout.bass { "bass" } else { "guitar" };
-                                if ui
-                                    .selectable_label(
-                                        *name == lib.selected,
-                                        format!("{name}    ·    {}-string {kind}", layout.count),
-                                    )
-                                    .clicked()
-                                {
-                                    restore = Some((name.clone(), p.clone()));
-                                }
-                            }
-                            Err(e) => {
-                                ui.weak(format!("{name}  ·  Invalid setup"))
-                                    .on_hover_text(e);
-                            }
-                        }
-                    }
+                    restore = lib.menu(ui, self.bass, title);
                 })
                 .response
-                .on_hover_text("Recall a saved guitar or bass. An asterisk marks unsaved changes.");
+                .on_hover_text("Recall an instrument. An asterisk marks unsaved changes.");
         });
-        if let Some((name, preset)) = restore {
-            self.recall(music, name, preset);
+        if let Some(mut s) = restore {
+            if s.factory {
+                s.preset.left_handed = self.board.lefty;
+                s.preset.reference_hz = music.reference_hz;
+                s.preset.true_spacing |= self.board.physical;
+            }
+            self.recall(music, s.name, s.preset, s.factory);
         }
         let lib = &mut self.library;
         if ui
@@ -195,7 +348,13 @@ impl Fretboard {
             .on_hover_text("Save, update or remove a named instrument in config.toml")
             .clicked()
         {
-            lib.editing = Some(lib.selected.clone());
+            lib.editing = Some(
+                lib.selected
+                    .as_ref()
+                    .filter(|s| !s.factory)
+                    .map(|s| s.name.clone())
+                    .unwrap_or_default(),
+            );
             lib.deleting = false;
             lib.focus_name = true;
             ui.ctx().request_repaint();
@@ -239,7 +398,7 @@ impl Fretboard {
             let exists = lib
                 .entries
                 .as_ref()
-                .is_some_and(|entries| entries.contains_key(name));
+                .is_some_and(|entries| entries[self.bass as usize].contains_key(name));
             let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             action = name_actions(ui, name, exists, enter, &mut lib.deleting);
             cancel = ui.button("Cancel").clicked();
@@ -253,7 +412,7 @@ impl Fretboard {
                 Action::Save => Some(self.snapshot(music)),
                 Action::Remove => None,
             };
-            self.library.write(ui, name, preset);
+            self.library.write(ui, self.layout(), name, preset);
         }
     }
 }
@@ -293,6 +452,65 @@ fn name_actions(
 mod tests {
     use super::*;
     #[test]
+    fn factory_presets_cover_all_layouts_and_sound_on_every_string() {
+        for bass in [false, true] {
+            let mut counts = std::collections::BTreeSet::new();
+            let mut names = std::collections::BTreeSet::new();
+            for f in &FACTORY[bass as usize] {
+                assert!(names.insert(f.name));
+                let p = &f.preset;
+                let n = &p.instrument.neck;
+                assert_eq!(n.layout.bass, bass);
+                counts.insert(n.layout.count);
+                assert!(p.valid(), "{}", f.name);
+                let value = toml::Value::try_from(p).unwrap();
+                assert!(Preset::decode(&value).unwrap() == *p);
+                for wire in 0..n.layout.count {
+                    for fret in [0, 12, p.frets] {
+                        let string = StringModel::new(n, Position { wire, fret }, 440.);
+                        let mut peak = 0f32;
+                        for mode in p.instrument.pickups.partials(string) {
+                            assert!(mode.level.is_finite() && mode.hz.is_finite());
+                            peak = peak.max(mode.level.abs());
+                        }
+                        assert!(peak > 1e-6, "{} wire {wire} fret {fret}", f.name);
+                    }
+                }
+            }
+            assert_eq!(
+                counts.into_iter().collect::<Vec<_>>(),
+                Fretboard::choices(bass)
+            );
+        }
+    }
+
+    #[test]
+    fn saved_instruments_stay_in_their_categories_including_legacy_basses() {
+        let mut config = little_clip_core::config::WorkbenchConfig::default();
+        let [guitar, bass] = [0, 1].map(|i| toml::Value::try_from(&FACTORY[i][0].preset).unwrap());
+        config.guitars.insert("Old bass".into(), bass.clone());
+        config.guitars.insert("Stage".into(), guitar);
+        config.basses.insert("Stage".into(), bass);
+        let mut f = Fretboard::default();
+        f.configure(&config);
+        let [guitars, basses] = f.library.entries.unwrap();
+        assert_eq!(guitars.len(), 1);
+        assert_eq!(basses.len(), 2);
+        assert!(
+            !guitars["Stage"]
+                .as_ref()
+                .unwrap()
+                .instrument
+                .neck
+                .layout
+                .bass
+        );
+        for name in ["Stage", "Old bass"] {
+            assert!(basses[name].as_ref().unwrap().instrument.neck.layout.bass);
+        }
+    }
+
+    #[test]
     fn recall_restores_all_three_course_members_and_reference() {
         let mut f = Fretboard::default();
         let mut music = music::Music::default();
@@ -310,7 +528,12 @@ mod tests {
             reference_hz: 432.,
         };
         let value = toml::Value::try_from(&preset).unwrap();
-        f.recall(&mut music, "Bass".into(), Preset::decode(&value).unwrap());
+        f.recall(
+            &mut music,
+            "Bass".into(),
+            Preset::decode(&value).unwrap(),
+            false,
+        );
         assert!(f.snapshot(&music) == preset);
         let mut bad = preset;
         bad.instrument.neck.wires.clear();

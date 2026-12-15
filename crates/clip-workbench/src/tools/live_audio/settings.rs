@@ -3,12 +3,19 @@ use super::*;
 use crate::tools::{BackgroundJobs, Task};
 use little_clip_core::config::AppConfig;
 
-#[derive(Default)]
 pub(super) struct Writer<T> {
     job: Option<Task<Result<T, String>>>,
     pub error: Option<String>,
 }
 
+impl<T> Default for Writer<T> {
+    fn default() -> Self {
+        Self {
+            job: None,
+            error: None,
+        }
+    }
+}
 impl<T: Send + 'static> Writer<T> {
     pub fn busy(&self) -> bool {
         self.job.is_some()

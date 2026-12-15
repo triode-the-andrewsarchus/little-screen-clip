@@ -2,6 +2,7 @@
 mod circuit;
 mod details;
 mod diagram;
+pub(super) mod factory;
 mod placement;
 use super::vibration::Site;
 use super::*;
@@ -46,7 +47,15 @@ fn default_split() -> f32 {
 }
 
 const MIDDLE: Color32 = Color32::from_rgb(210, 155, 249);
-const KINDS: [&str; 5] = ["Off", "Single coil", "P-90", "Humbucker", "Split P"];
+const KINDS: [&str; 7] = [
+    "Off",
+    "Single coil",
+    "P-90",
+    "Humbucker",
+    "Split P",
+    "Compact twin",
+    "Wide single",
+];
 
 impl Pickup {
     fn new(kind: usize, distance: f32, gain: f32) -> Self {
@@ -75,6 +84,8 @@ impl Pickup {
             2 => (13., 0.),
             3 => (7., 18.),
             4 => (10., 0.),
+            5 => (5., 12.7),
+            6 => (16., 0.),
             _ => return (0., 0.),
         };
         let cos = self.angle.to_radians().cos();
