@@ -83,7 +83,10 @@ impl EscapeHatchLauncher {
         file_path: &Path,
         fallback_command: &str,
     ) -> Result<String, String> {
-        match CommandRequest::new(command).arg(file_path).launch_handoff() {
+        match CommandRequest::detached(command)
+            .arg(file_path)
+            .launch_handoff()
+        {
             Ok(_) => {
                 let file_name = file_path
                     .file_name()
@@ -93,7 +96,7 @@ impl EscapeHatchLauncher {
             }
             Err(_) => {
                 // Try xdg-open fallback
-                if CommandRequest::new(fallback_command)
+                if CommandRequest::detached(fallback_command)
                     .arg(file_path)
                     .launch_handoff()
                     .is_ok()

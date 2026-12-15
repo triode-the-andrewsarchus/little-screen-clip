@@ -17,7 +17,7 @@ fn file_manager_request(target: MapTarget) -> std::io::Result<little_clip_core::
     use std::os::fd::AsRawFd;
 
     let binary = std::env::current_exe()?.with_file_name("clip-file-manager");
-    let request = CommandRequest::new(binary);
+    let request = CommandRequest::detached(binary);
     match target {
         MapTarget::Location(text) => Ok(request.arg("--map-location").arg(text)),
         MapTarget::File(path) => {

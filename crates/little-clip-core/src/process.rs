@@ -93,6 +93,21 @@ impl CommandRequest {
         }
     }
 
+    /// Starts a disposable helper with an empty environment and an owned
+    /// process group. The helper must not survive its parent.
+    pub fn helper(program: impl Into<OsString>) -> Self {
+        Self::new(program)
+            .clear_environment()
+            .own_process_group()
+            .die_with_parent()
+    }
+
+    /// Desktop handoffs inherit the session environment and outlive this app.
+    /// Use with the handoff reaper via [Self::launch_handoff].
+    pub fn detached(program: impl Into<OsString>) -> Self {
+        Self::new(program).own_process_group()
+    }
+
     /// Sets the working directory for the spawned child process.
     pub fn current_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.current_dir = Some(dir.into());
@@ -800,6 +815,14 @@ fn drain_threads(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn helper_and_desktop_handoff_lifetimes_are_distinct() {
+        let helper = CommandRequest::helper("/proc/self/exe");
+        assert!(helper.own_process_group && helper.clear_environment && helper.die_with_parent);
+        let app = CommandRequest::detached("xdg-open");
+        assert!(app.own_process_group && !app.clear_environment && !app.die_with_parent);
+    }
 
     #[test]
     fn native_resource_limits_apply_to_children_without_changing_the_parent() {

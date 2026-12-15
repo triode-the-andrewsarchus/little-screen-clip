@@ -157,11 +157,8 @@ mod platform {
 
     fn request(timeout: Duration) -> Result<CommandRequest, String> {
         check_installation()?;
-        let mut request = CommandRequest::new(BWRAP)
-            .clear_environment()
+        let mut request = CommandRequest::helper(BWRAP)
             .current_dir("/")
-            .own_process_group()
-            .die_with_parent()
             .timeout(timeout)
             .max_output_bytes(OUTPUT)
             .resource_limit(Resource::Cpu, 5)

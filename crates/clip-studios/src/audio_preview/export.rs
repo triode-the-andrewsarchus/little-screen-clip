@@ -1317,7 +1317,9 @@ pub(super) fn run_audio_save(plan: AudioSavePlan) -> Result<AudioSaveOutcome, St
             .and_then(|path| path.parent())
             .unwrap_or(&plan.destination);
         if let Ok(folder) = std::path::absolute(folder) {
-            let _ = CommandRequest::new("xdg-open").arg(folder).launch_handoff();
+            let _ = CommandRequest::detached("xdg-open")
+                .arg(folder)
+                .launch_handoff();
         }
     }
     Ok(AudioSaveOutcome {
