@@ -584,7 +584,7 @@ pub(crate) fn cli(args: &[std::ffi::OsString]) -> Result<(), String> {
     if plan_only || pending.is_empty() {
         return Ok(());
     }
-    let available = require_space(free_space(&directory)?, required)?;
+    let available = require_space(remaining, required)?;
     download(directory, &config, &pending, available, &CANCELLED)
 }
 
