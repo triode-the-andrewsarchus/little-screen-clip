@@ -208,16 +208,9 @@ impl Hover {
             .interactable(false)
             .show(ui.ctx(), |ui| {
                 let (rect, _) = ui.allocate_exact_size(shown_size, egui::Sense::hover());
-                let bg = if dark {
-                    Color32::from_rgb(18, 19, 23)
-                } else {
-                    Color32::from_rgb(32, 34, 40)
-                };
-                let border = if dark {
-                    Color32::from_rgb(76, 80, 92)
-                } else {
-                    Color32::from_rgb(130, 136, 148)
-                };
+                let bg = ui.visuals().panel_fill;
+                let border = ui.visuals().widgets.noninteractive.bg_stroke.color;
+                let placeholder_fg = ui.visuals().weak_text_color();
                 ui.painter().rect_filled(rect.expand(2.0), 6.0, bg);
                 if let Some(texture) = ready
                     .and_then(|ready| ready.texture.as_ref())
@@ -237,7 +230,7 @@ impl Hover {
                             ready.data.detail.as_str()
                         }),
                         egui::FontId::proportional(13.0),
-                        Color32::from_rgb(180, 186, 198),
+                        placeholder_fg,
                     );
                 }
                 ui.painter().rect_stroke(
@@ -685,10 +678,11 @@ impl Viewer {
             }
             self.panel_controls(ui);
         });
-        self.show_rack(ui);
+        self.show_rack(ui, palette);
     }
 
-    fn show_rack(&mut self, ui: &mut Ui) {
+    fn show_rack(&mut self, ui: &mut Ui, palette: &AppPalette) {
+        let colors = WorkbenchColors::from_palette(palette);
         let rack = &self.artwork.rack;
         let viewport = ui.available_rect_before_wrap();
         if !self.fitted_once && viewport.width() > 32.0 && viewport.height() > 32.0 {
@@ -721,16 +715,16 @@ impl Viewer {
 
         let clip = viewport.intersect(ui.clip_rect());
         let painter = ui.painter().with_clip_rect(clip);
-        painter.rect_filled(viewport, 0.0, Color32::from_rgb(16, 17, 21));
+        painter.rect_filled(viewport, 0.0, colors.recessed);
 
         let origin = viewport.min + self.pan;
         let case_rect = Rect::from_min_size(
             origin,
             vec2(rack.width as f32, rack.height as f32) * self.zoom,
         );
-        painter.rect_filled(case_rect, 6.0 * self.zoom, Color32::from_rgb(20, 22, 27));
+        painter.rect_filled(case_rect, 6.0 * self.zoom, colors.canvas);
 
-        paint_visible_rails(&painter, rack, origin, self.zoom, clip);
+        paint_visible_rails(&painter, rack, origin, self.zoom, clip, colors);
         let hover_pos = response
             .hovered()
             .then(|| ui.ctx().pointer_hover_pos())
@@ -760,11 +754,11 @@ impl Viewer {
                         })
                         .id()
                 });
-            paint_texture_or_placeholder(&painter, module, rect, self.zoom, texture);
+            paint_texture_or_placeholder(&painter, module, rect, self.zoom, texture, colors);
             painter.rect_stroke(
                 rect,
                 0.0,
-                egui::Stroke::new(1.0_f32, Color32::from_rgb(12, 13, 16)),
+                egui::Stroke::new(1.0_f32, colors.border_subtle),
                 egui::StrokeKind::Middle,
             );
             if hover_pos.is_some_and(|position| rect.contains(position)) {
@@ -776,7 +770,7 @@ impl Viewer {
             painter.rect_stroke(
                 rect,
                 1.0,
-                egui::Stroke::new(2.0_f32, Color32::from_rgb(255, 212, 82)),
+                egui::Stroke::new(2.0_f32, colors.focus),
                 egui::StrokeKind::Middle,
             );
             egui::Tooltip::always_open(
@@ -829,6 +823,7 @@ fn paint_visible_rails(
     origin: Pos2,
     zoom: f32,
     clip: Rect,
+    colors: WorkbenchColors,
 ) {
     let rail_w = (rack.width as f32 - 24.0) * zoom;
     let row_h = RACK_ROW_HEIGHT as f32 * zoom;
@@ -843,13 +838,13 @@ fn paint_visible_rails(
         if !row.intersects(clip) {
             continue;
         }
-        painter.rect_filled(row, 0.0, Color32::from_rgb(24, 26, 32));
+        painter.rect_filled(row, 0.0, colors.panel);
         for y in [row.top(), row.bottom() - rail_h] {
             let rail = Rect::from_min_size(pos2(row.left(), y), vec2(rail_w, rail_h));
             if !rail.intersects(clip) {
                 continue;
             }
-            painter.rect_filled(rail, 0.0, Color32::from_rgb(56, 60, 70));
+            painter.rect_filled(rail, 0.0, colors.raised);
             let origin = rail.left() + pitch * 0.5;
             let first = ((clip.left() - radius - origin) / pitch).ceil().max(0.0) as i32;
             let last = ((clip.right() + radius).min(rail.right() - 4.0) - origin) / pitch;
@@ -857,7 +852,7 @@ fn paint_visible_rails(
                 painter.circle_filled(
                     pos2(origin + pitch * slot as f32, rail.center().y),
                     radius,
-                    Color32::from_rgb(24, 26, 31),
+                    colors.recessed,
                 );
             }
         }
@@ -870,6 +865,7 @@ fn paint_texture_or_placeholder(
     mod_rect: Rect,
     zoom: f32,
     texture_id: Option<egui::TextureId>,
+    colors: WorkbenchColors,
 ) {
     if let Some(tid) = texture_id {
         painter.image(
@@ -879,13 +875,13 @@ fn paint_texture_or_placeholder(
             Color32::WHITE,
         );
     } else {
-        painter.rect_filled(mod_rect, 2.0, Color32::from_rgb(38, 41, 49));
+        painter.rect_filled(mod_rect, 2.0, colors.raised);
         painter.text(
             mod_rect.center(),
             egui::Align2::CENTER_CENTER,
             &m.title,
             egui::FontId::proportional((12.0 * zoom).clamp(7.0, 18.0)),
-            Color32::from_rgb(228, 232, 238),
+            colors.text_primary,
         );
     }
 }
@@ -1063,6 +1059,7 @@ mod tests {
                             pos2(-200_000.0, 0.0),
                             1.0,
                             clip,
+                            WorkbenchColors::from_palette(&AppPalette::default()),
                         );
                     })
                 });

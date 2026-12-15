@@ -174,7 +174,7 @@ impl PdfInteraction {
                 .as_ref()
                 .is_some_and(|range| glyph.end > range.start && glyph.start < range.end)
             {
-                Some(egui::Color32::from_rgba_unmultiplied(60, 140, 255, 85))
+                Some(ui.visuals().selection.bg_fill.gamma_multiply(0.35))
             } else if matches
                 .get(matches.partition_point(|range| range.end <= glyph.start))
                 .is_some_and(|range| glyph.end > range.start && glyph.start < range.end)
@@ -195,7 +195,7 @@ impl PdfInteraction {
             painter.rect_stroke(
                 element_rect(page, image.rect),
                 0.0,
-                Stroke::new(2.0_f32, egui::Color32::RED),
+                Stroke::new(2.0_f32, ui.visuals().error_fg_color),
                 egui::StrokeKind::Middle,
             );
         }

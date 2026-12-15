@@ -19,6 +19,8 @@ pub struct WorkbenchColors {
     pub text_muted: Color32,
     pub border: Color32,
     pub border_subtle: Color32,
+    pub hover: Color32,
+    pub tab_hover: Color32,
     pub accent: Color32,
     pub focus: Color32,
     pub link: Color32,
@@ -42,6 +44,16 @@ impl WorkbenchColors {
                 Color32::from_gray(58)
             } else {
                 Color32::from_gray(208)
+            },
+            hover: if palette.is_dark {
+                Color32::from_gray(64)
+            } else {
+                Color32::from_gray(244)
+            },
+            tab_hover: if palette.is_dark {
+                Color32::from_gray(44)
+            } else {
+                Color32::from_gray(236)
             },
             accent: hex_to_c32(&palette.left_hand_border),
             focus: hex_to_c32(&palette.cursor_border),
@@ -83,7 +95,7 @@ pub fn apply_visuals(ctx: &egui::Context, palette: &AppPalette) {
         offset: [0, 4],
         blur: 12,
         spread: 0,
-        color: Color32::from_black_alpha(32),
+        color: Color32::from_black_alpha(if palette.is_dark { 64 } else { 28 }),
     };
     visuals.slider_trailing_fill = true;
     visuals.handle_shape = egui::style::HandleShape::Rect { aspect_ratio: 0.6 };
@@ -102,15 +114,10 @@ pub fn apply_visuals(ctx: &egui::Context, palette: &AppPalette) {
         contrast_text_c32(colors.raised, Some(colors.text_secondary), palette);
     visuals.widgets.inactive.bg_stroke.color = colors.border_subtle;
 
-    let hover_fill = if palette.is_dark {
-        Color32::from_gray(64)
-    } else {
-        Color32::from_gray(244)
-    };
-    visuals.widgets.hovered.bg_fill = hover_fill;
-    visuals.widgets.hovered.weak_bg_fill = hover_fill;
+    visuals.widgets.hovered.bg_fill = colors.hover;
+    visuals.widgets.hovered.weak_bg_fill = colors.hover;
     visuals.widgets.hovered.fg_stroke.color =
-        contrast_text_c32(hover_fill, Some(colors.text_primary), palette);
+        contrast_text_c32(colors.hover, Some(colors.text_primary), palette);
     visuals.widgets.hovered.bg_stroke.color = colors.accent;
 
     visuals.widgets.active.bg_fill = colors.raised;

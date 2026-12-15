@@ -582,15 +582,21 @@ fn paint_photo(
         );
     }
     if state.is_some_and(ImagePreviewState::has_unsaved_changes) {
+        let palette = clip_ui::ui_appearance::palette(if ui.visuals().dark_mode {
+            little_clip_core::config::WorkbenchAppearance::Dark
+        } else {
+            little_clip_core::config::WorkbenchAppearance::Light
+        });
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(&palette);
+        let badge_fg = clip_ui::ui_ext::contrast_text_c32(colors.warning, None, &palette);
         let badge = egui::Rect::from_min_size(image_rect.min, egui::vec2(58.0, 17.0));
-        ui.painter()
-            .rect_filled(badge, 3.0, egui::Color32::from_rgb(121, 66, 20));
+        ui.painter().rect_filled(badge, 3.0, colors.warning);
         ui.painter().text(
             badge.center(),
             egui::Align2::CENTER_CENTER,
             "Unsaved",
             egui::FontId::proportional(10.0),
-            egui::Color32::WHITE,
+            badge_fg,
         );
     }
     let name = super::super::display_path(Path::new(photo.path.file_name().unwrap_or_default()));

@@ -90,22 +90,31 @@ pub(in crate::file_manager::system) fn paint(
             ];
             shades[index % shades.len()]
         };
-        painter.rect_filled(
-            bar,
-            1.0,
-            if storage.retained {
-                color.gamma_multiply(0.5)
-            } else {
-                color
-            },
-        );
+        let fill = if storage.retained {
+            color.gamma_multiply(0.5)
+        } else {
+            color
+        };
+        painter.rect_filled(bar, 1.0, fill);
         if bar.width() > 70.0 {
+            let dark_ink = Color32::from_rgb(18, 20, 24);
+            let fill_rgb = (fill.r(), fill.g(), fill.b());
+            let label_color =
+                if little_clip_core::palette::contrast_ratio(
+                    fill_rgb,
+                    (dark_ink.r(), dark_ink.g(), dark_ink.b()),
+                ) >= little_clip_core::palette::contrast_ratio(fill_rgb, (255, 255, 255))
+                {
+                    dark_ink
+                } else {
+                    Color32::WHITE
+                };
             painter.with_clip_rect(bar.intersect(rect)).text(
                 bar.center(),
                 Align2::CENTER_CENTER,
                 &partition.name,
                 FontId::proportional(11.0),
-                Color32::WHITE,
+                label_color,
             );
         }
         if !crate::file_manager::ui::popup_open(ui.ctx()) {

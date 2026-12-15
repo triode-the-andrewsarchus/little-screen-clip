@@ -124,7 +124,7 @@ pub(super) fn format_cell_hex(
         (Some(b), DiffKind::Match) => match color_mode {
             ByteColorMode::Digits => (format!("{:02X}", b), readable(byte_subtle_color(b)), None),
             ByteColorMode::Background => {
-                let bg = byte_subtle_bg_opaque(b);
+                let bg = super::byte_subtle_bg_for_appearance(b, palette.is_dark);
                 (
                     format!("{:02X}", b),
                     crate::contrast_text_c32(bg, None, palette),

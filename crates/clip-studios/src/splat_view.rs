@@ -264,7 +264,7 @@ impl SplatViewerState {
                 });
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     shell.render_footer(ui, &None, 0.0);
-                    self.render_canvas(ui);
+                    self.render_canvas(ui, palette);
                 });
             });
         if self.error.is_none() && self.renderer.is_some() && self.completed != Some(self.desired) {
@@ -272,7 +272,8 @@ impl SplatViewerState {
         }
     }
 
-    fn render_canvas(&mut self, ui: &mut egui::Ui) {
+    fn render_canvas(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
+        let colors = clip_ui::ui_appearance::WorkbenchColors::from_palette(palette);
         let size = ui.available_size().max(Vec2::splat(1.0));
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
         if response.dragged_by(egui::PointerButton::Primary) {
@@ -303,7 +304,7 @@ impl SplatViewerState {
             (rect.height() * scale / reduction).round().max(1.0) as u32,
         ];
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, egui::Color32::BLACK);
+        painter.rect_filled(rect, 0.0, colors.recessed);
         if let Some(texture) = &self.texture {
             painter.image(
                 texture.id(),
@@ -315,7 +316,7 @@ impl SplatViewerState {
         if let Some(error) = &self.error {
             ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(16.0)), |ui| {
                 ui.colored_label(
-                    egui::Color32::WHITE,
+                    colors.danger,
                     format!("Unable to display 3D scene:\n{error}"),
                 );
             });
@@ -325,7 +326,7 @@ impl SplatViewerState {
                 egui::Align2::CENTER_CENTER,
                 "Loading 3D scene…",
                 egui::FontId::proportional(16.0),
-                egui::Color32::WHITE,
+                colors.text_muted,
             );
         }
     }

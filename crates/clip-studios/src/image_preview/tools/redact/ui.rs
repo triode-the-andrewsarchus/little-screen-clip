@@ -498,15 +498,21 @@ impl ImagePreviewState {
                 let start_s = to_screen(start_norm);
                 let curr_s = to_screen(curr_norm);
                 let in_progress_rect = Rect::from_two_pos(start_s, curr_s);
+                let drag_colors = clip_ui::ui_appearance::WorkbenchColors::from_palette(palette);
                 let fill = if is_erase {
-                    Color32::from_rgba_unmultiplied(60, 60, 60, 120)
+                    drag_colors.panel.gamma_multiply(0.55)
                 } else {
-                    Color32::from_rgba_unmultiplied(235, 30, 120, 140)
+                    Color32::from_rgba_unmultiplied(
+                        drag_colors.danger.r(),
+                        drag_colors.danger.g(),
+                        drag_colors.danger.b(),
+                        140,
+                    )
                 };
                 let stroke_color = if is_erase {
-                    Color32::WHITE
+                    drag_colors.text_primary
                 } else {
-                    hex_to_c32(&palette.harmonies.base)
+                    drag_colors.accent
                 };
                 painter.rect_filled(in_progress_rect, CornerRadius::ZERO, fill);
                 painter.rect_stroke(

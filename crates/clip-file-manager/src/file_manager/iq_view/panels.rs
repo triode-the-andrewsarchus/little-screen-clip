@@ -76,7 +76,7 @@ impl Viewer {
             rect,
             &span,
             &self.view,
-            Color32::from_white_alpha(100),
+            ui.visuals().text_color().gamma_multiply(0.28),
         );
         paint_selection(
             &paint,
@@ -294,7 +294,14 @@ impl Viewer {
                     ui.visuals().text_color(),
                 );
             }
-            waterfall_labels(&paint, rect, frame, ink);
+            waterfall_labels(
+                &paint,
+                rect,
+                frame,
+                ink,
+                ui.visuals().panel_fill,
+                ui.visuals().text_color(),
+            );
         }
         if frame.is_none_or(|frame| frame.key.span != self.view || frame.key.fft != self.fft)
             && self.count() >= 2
@@ -325,7 +332,7 @@ impl Viewer {
             clipped.hline(
                 rect.x_range(),
                 time_y(cursor),
-                Stroke::new(1.0, Color32::WHITE),
+                Stroke::new(1.0, ui.visuals().text_color()),
             );
         }
         if inset_has_labels(outer, rect) {
@@ -791,7 +798,7 @@ fn paint_selection(
         paint.vline(
             plot::x_at(rect, span, cursor),
             rect.y_range(),
-            Stroke::new(1.0, Color32::WHITE),
+            Stroke::new(1.0, ui.visuals().text_color()),
         );
     }
 }
@@ -873,7 +880,14 @@ fn waterfall_time_labels(
     }
 }
 
-fn waterfall_labels(paint: &egui::Painter, rect: Rect, frame: &WaterfallFrame, ink: Color32) {
+fn waterfall_labels(
+    paint: &egui::Painter,
+    rect: Rect,
+    frame: &WaterfallFrame,
+    ink: Color32,
+    pill_fill: Color32,
+    text_color: Color32,
+) {
     plot::frequency_ticks(
         paint,
         rect,
@@ -885,13 +899,18 @@ fn waterfall_labels(paint: &egui::Painter, rect: Rect, frame: &WaterfallFrame, i
         "{:.0} to {:.0} dBFS",
         frame.color_span.0, frame.color_span.1
     );
-    paint.with_clip_rect(rect).text(
-        rect.right_top() + vec2(-5.0, 6.0),
-        Align2::RIGHT_TOP,
-        label,
-        FontId::monospace(10.0),
-        Color32::from_white_alpha(172),
+    let clipped = paint.with_clip_rect(rect);
+    let galley = clipped.layout_no_wrap(label, FontId::monospace(10.0), text_color);
+    let pad = vec2(5.0, 2.0);
+    let pill = Rect::from_min_size(
+        pos2(
+            rect.right() - galley.size().x - pad.x * 2.0 - 4.0,
+            rect.top() + 4.0,
+        ),
+        galley.size() + pad * 2.0,
     );
+    clipped.rect_filled(pill, 3.0, pill_fill.gamma_multiply(0.88));
+    clipped.galley(pill.min + pad, galley, text_color);
 }
 
 fn inset_has_labels(outer: Rect, rect: Rect) -> bool {

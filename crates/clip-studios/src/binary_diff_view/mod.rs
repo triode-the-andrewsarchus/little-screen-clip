@@ -55,6 +55,26 @@ pub fn byte_subtle_bg_opaque(b: u8) -> Color32 {
         Color32::from_rgb(r as u8, g as u8, b_val as u8)
     }
 }
+
+/// Appearance-aware cell background ramp for Background mode.
+pub(super) fn byte_subtle_bg_for_appearance(b: u8, is_dark: bool) -> Color32 {
+    if is_dark {
+        return byte_subtle_bg_opaque(b);
+    }
+    if b <= 127 {
+        let t = b as f32 / 127.0;
+        let r = 218.0 + (216.0 - 218.0) * t;
+        let g = 232.0 + (240.0 - 232.0) * t;
+        let b_val = 250.0 + (224.0 - 250.0) * t;
+        Color32::from_rgb(r as u8, g as u8, b_val as u8)
+    } else {
+        let t = (b - 127) as f32 / 128.0;
+        let r = 216.0 + (248.0 - 216.0) * t;
+        let g = 240.0 + (222.0 - 240.0) * t;
+        let b_val = 224.0 + (222.0 - 224.0) * t;
+        Color32::from_rgb(r as u8, g as u8, b_val as u8)
+    }
+}
 use cells::{format_bytes_size, format_cell_ascii, format_cell_hex, render_hex_table_header};
 use handoff::*;
 

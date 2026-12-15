@@ -65,7 +65,18 @@ pub(super) fn show_strip(
         return;
     }
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 3.0, Color32::WHITE);
+    let fabric = if ui.visuals().dark_mode {
+        Color32::from_rgb(191, 187, 178)
+    } else {
+        Color32::from_rgb(232, 228, 220)
+    };
+    painter.rect_filled(rect, 3.0, fabric);
+    painter.rect_stroke(
+        rect,
+        3.0,
+        egui::Stroke::new(1.0_f32, colors.border_subtle),
+        egui::StrokeKind::Inside,
+    );
     let area = rect.shrink2(vec2(4.0, 3.0));
     let [width, height] = layout.design_size_mm;
     let capacity = sample_capacity(area, width, height);
@@ -129,7 +140,7 @@ fn paint_row_scrubber(
         frame = layout.frame((point.x - bar.left()) / bar.width());
     }
     paint_frame(painter, area, layout, texture, frame);
-    draw_timeline(painter, bar, layout, frame, Color32::BLACK);
+    draw_timeline(painter, bar, layout, frame, Color32::from_rgb(24, 24, 28));
     if hover.is_some() {
         let text = format!("{} / {}", layout.stitches_at(frame), layout.stitch_count);
         let galley =

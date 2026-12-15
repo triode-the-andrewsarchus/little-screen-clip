@@ -417,16 +417,23 @@ impl FileManager {
             });
         let blocked =
             policy::excluded(&path).or(user_excluded.then_some("Excluded in Search settings"));
-        let color = match root
+        let palette = clip_ui::ui_appearance::palette(if ui.visuals().dark_mode {
+            little_clip_core::config::WorkbenchAppearance::Dark
+        } else {
+            little_clip_core::config::WorkbenchAppearance::Light
+        });
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(&palette);
+        let semantic = match root
             .filter(|_| blocked.is_none())
             .map(|root| root.state.as_str())
         {
             Some("ready") if mount.is_some() && root.is_some_and(|root| root.mount == mount) => {
-                egui::Color32::from_rgb(70, 185, 95)
+                colors.success
             }
-            Some(_) => egui::Color32::from_rgb(225, 180, 55),
-            None => egui::Color32::from_rgb(225, 80, 80),
+            Some(_) => colors.warning,
+            None => colors.danger,
         };
+        let color = clip_ui::ui_ext::contrast_text_c32(colors.raised, Some(semantic), &palette);
         let tooltip = blocked.map(str::to_owned).unwrap_or_else(|| match root {
             None => "Not indexed. Click to enroll this folder and its eligible subfolders.".into(),
             Some(root) => format!(

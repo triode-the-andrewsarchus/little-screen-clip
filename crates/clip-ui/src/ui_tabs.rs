@@ -87,15 +87,10 @@ impl<'a, T> Tab<'a, T> {
             egui::WidgetInfo::selected(egui::Role::Tab, response.enabled(), selected, self.label)
         });
 
-        let hover_bg = if palette.is_dark {
-            Color32::from_gray(44)
-        } else {
-            Color32::from_gray(236)
-        };
         let background = if selected {
             colors.raised
         } else if response.hovered() {
-            hover_bg
+            colors.tab_hover
         } else {
             Color32::TRANSPARENT
         };

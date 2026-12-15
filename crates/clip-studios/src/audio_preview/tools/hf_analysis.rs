@@ -285,7 +285,13 @@ impl AudioPreviewState {
     ) {
         let text_f_med = hex_to_c32(&palette.colors.text_secondary);
         let text_f_high = hex_to_c32(&palette.colors.text_primary);
-        let accent_cyan = Color32::from_rgb(0, 210, 255);
+        let colors = clip_ui::ui_appearance::WorkbenchColors::from_palette(palette);
+        let accent_text = crate::ui_ext::contrast_text_c32_on(
+            colors.panel,
+            colors.panel,
+            Some(colors.accent),
+            palette,
+        );
 
         layout::AudioWorkspace::control_bar(ui, palette, |ui| {
             // Transport controls
@@ -528,7 +534,7 @@ impl AudioPreviewState {
                 ui.label(
                     egui::RichText::new(format!("({n_peaks})"))
                         .monospace()
-                        .color(accent_cyan),
+                        .color(accent_text),
                 );
             });
 
@@ -545,10 +551,9 @@ impl AudioPreviewState {
     }
 
     fn render_hf_roi_bar(&mut self, ui: &mut egui::Ui, palette: &AppPalette, total_dur: f32) {
-        let border_frame = hex_to_c32(&palette.colors.surface_panel);
-        let bg_frame = hex_to_c32(&palette.colors.surface_recessed);
-        let accent_cyan = Color32::from_rgb(0, 210, 255);
-        let accent_amber = Color32::from_rgb(255, 185, 0);
+        let colors = clip_ui::ui_appearance::WorkbenchColors::from_palette(palette);
+        let border_frame = colors.panel;
+        let bg_frame = colors.recessed;
 
         // --- REGION OF INTEREST (ROI) MINI-MAP BAR ---
         let roi_height = 28.0_f32;
@@ -593,9 +598,9 @@ impl AudioPreviewState {
                         let rect_bar =
                             Rect::from_min_size(Pos2::new(x0, y0), egui::vec2(col_w, bar_h));
                         let col = if val > 0.6_f32 {
-                            accent_amber
+                            colors.warning
                         } else {
-                            accent_cyan
+                            colors.accent
                         };
                         painter.rect_filled(rect_bar, CornerRadius::ZERO, col);
                     }
@@ -609,7 +614,7 @@ impl AudioPreviewState {
                             Pos2::new(px, roi_rect.min.y + 2.0_f32),
                             Pos2::new(px, roi_rect.max.y - 2.0_f32),
                         ],
-                        Stroke::new(1.5_f32, Color32::from_rgb(255, 60, 120)),
+                        Stroke::new(1.5_f32, colors.danger),
                     );
                 }
             }
@@ -624,12 +629,12 @@ impl AudioPreviewState {
             painter.rect_filled(
                 v_rect,
                 CornerRadius::ZERO,
-                Color32::from_rgba_unmultiplied(255, 255, 255, 30),
+                colors.text_primary.gamma_multiply(0.12),
             );
             painter.rect_stroke(
                 v_rect,
                 CornerRadius::ZERO,
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 120)),
+                Stroke::new(1.0_f32, colors.text_primary.gamma_multiply(0.45)),
                 egui::StrokeKind::Middle,
             );
 
@@ -640,7 +645,7 @@ impl AudioPreviewState {
                     Pos2::new(play_x, roi_rect.min.y),
                     Pos2::new(play_x, roi_rect.max.y),
                 ],
-                Stroke::new(2.0_f32, Color32::WHITE),
+                Stroke::new(2.0_f32, colors.text_primary),
             );
         }
 
@@ -892,10 +897,11 @@ impl AudioPreviewState {
             );
 
             // Cursor readout badge in top-right corner of spectrogram
+            let badge_colors = clip_ui::ui_appearance::WorkbenchColors::from_palette(palette);
             let badge_text = format!("{:.3} s  |  {:.1} kHz", hover_t, hover_freq / 1000.0_f32);
             let badge_pos = Pos2::new(spec_rect.max.x - 8.0_f32, spec_rect.min.y + 8.0_f32);
             let font = egui::FontId::monospace(11.0_f32);
-            let galley = painter.layout_no_wrap(badge_text, font, Color32::WHITE);
+            let galley = painter.layout_no_wrap(badge_text, font, badge_colors.text_primary);
             let badge_size = galley.size() + egui::vec2(12.0_f32, 6.0_f32);
             let badge_rect = Rect::from_min_size(
                 Pos2::new(badge_pos.x - badge_size.x, badge_pos.y),
@@ -904,18 +910,18 @@ impl AudioPreviewState {
             painter.rect_filled(
                 badge_rect,
                 CornerRadius::from(3.0_f32),
-                Color32::from_black_alpha(180),
+                badge_colors.panel.gamma_multiply(0.92),
             );
             painter.rect_stroke(
                 badge_rect,
                 CornerRadius::from(3.0_f32),
-                Stroke::new(1.0_f32, border_frame),
+                Stroke::new(1.0_f32, badge_colors.border_subtle),
                 egui::StrokeKind::Middle,
             );
             painter.galley(
                 Pos2::new(badge_rect.min.x + 6.0_f32, badge_rect.min.y + 3.0_f32),
                 galley,
-                Color32::WHITE,
+                badge_colors.text_primary,
             );
         }
     }

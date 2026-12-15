@@ -315,12 +315,13 @@ fn paint_audio_fallback(
         "wma" | "xwma" | "xwm" => crate::icons::Icon::AudioWma,
         _ => crate::icons::Icon::Audio,
     };
+    let dark = ui.visuals().dark_mode;
     let quality = audio_quality(&extension, metadata);
-    let tint = quality.map_or(colors.text_secondary, |quality| quality.color());
+    let tint = quality.map_or(colors.text_secondary, |quality| quality.color(dark));
     ui.painter().rect_filled(
         rect,
         4.0,
-        quality.map_or(colors.recessed, |quality| quality.background()),
+        quality.map_or(colors.recessed, |quality| quality.background(dark)),
     );
     icon.paint(ui.painter(), rect.shrink(rect.width() * 0.20), tint);
 
@@ -356,17 +357,21 @@ enum AudioQuality {
 }
 
 impl AudioQuality {
-    fn color(self) -> egui::Color32 {
-        match self {
-            Self::Bronze => egui::Color32::from_rgb(198, 130, 82),
-            Self::Silver => egui::Color32::from_rgb(192, 204, 218),
-            Self::Gold => egui::Color32::from_rgb(242, 194, 76),
+    fn color(self, dark: bool) -> egui::Color32 {
+        match (self, dark) {
+            (Self::Bronze, true) => egui::Color32::from_rgb(198, 130, 82),
+            (Self::Silver, true) => egui::Color32::from_rgb(192, 204, 218),
+            (Self::Gold, true) => egui::Color32::from_rgb(242, 194, 76),
+            (Self::Bronze, false) => egui::Color32::from_rgb(145, 84, 40),
+            (Self::Silver, false) => egui::Color32::from_rgb(88, 102, 120),
+            (Self::Gold, false) => egui::Color32::from_rgb(156, 114, 16),
         }
     }
 
-    fn background(self) -> egui::Color32 {
-        let color = self.color();
-        egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 44)
+    fn background(self, dark: bool) -> egui::Color32 {
+        let color = self.color(dark);
+        let alpha = if dark { 44 } else { 34 };
+        egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
     }
 }
 
