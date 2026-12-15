@@ -138,6 +138,7 @@ pub fn run_worker_cli() -> bool {
         return false;
     }
     let response = (|| {
+        little_clip_core::process::restrict_decoder()?;
         let mut bytes = Vec::new();
         std::io::stdin()
             .take((MAX_DRAWING_SOURCE * 8 + 1024) as u64)

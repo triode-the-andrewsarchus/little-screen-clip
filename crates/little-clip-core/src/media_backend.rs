@@ -13,6 +13,8 @@ use std::path::PathBuf;
 pub fn probe_request(formats: &str) -> CommandRequest {
     CommandRequest::new(worker_path())
         .args(["probe", formats])
+        .resource_limit(rustix::process::Resource::As, 2 * 1024 * 1024 * 1024)
+        .resource_limit(rustix::process::Resource::Cpu, 30)
         .die_with_parent()
         .max_output_bytes(64 * 1024)
 }
@@ -24,6 +26,7 @@ pub fn probe_request(formats: &str) -> CommandRequest {
 pub fn decode_audio_request(formats: &str) -> CommandRequest {
     CommandRequest::new(worker_path())
         .args(["decode-audio", formats])
+        .resource_limit(rustix::process::Resource::As, 2 * 1024 * 1024 * 1024)
         .die_with_parent()
         .max_output_bytes(256 * 1024 * 1024)
 }
@@ -121,6 +124,7 @@ fn settings_request(
         return Err("Media worker settings exceed their budget".into());
     }
     Ok(CommandRequest::new(worker_path())
+        .resource_limit(rustix::process::Resource::Core, 0)
         .args([mode, &settings])
         .die_with_parent())
 }

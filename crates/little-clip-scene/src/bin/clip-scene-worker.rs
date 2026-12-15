@@ -3,6 +3,7 @@ use little_clip_scene::{OrbitCamera, SceneError, SplatRenderer, SplatScene};
 use std::{path::Path, process::ExitCode, sync::Arc};
 
 fn run() -> Result<(), SceneError> {
+    little_clip_core::process::restrict_decoder().map_err(SceneError::Invalid)?;
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let [input, extension, width, height, output] = args.as_slice() else {
         return Err(SceneError::Invalid(

@@ -49,10 +49,12 @@ pub fn run() -> bool {
         _ => return false,
     };
     let result = if args.len() == 3 {
-        worker(
-            std::path::Path::new(&args[1]),
-            std::path::Path::new(&args[2]),
-        )
+        little_clip_core::process::restrict_decoder().and_then(|()| {
+            worker(
+                std::path::Path::new(&args[1]),
+                std::path::Path::new(&args[2]),
+            )
+        })
     } else {
         Err("Invalid internal worker arguments".into())
     };

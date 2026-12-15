@@ -156,8 +156,7 @@ pub fn render_request(
         foreground,
     })
     .map_err(|error| error.to_string())?;
-    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    let output = CommandRequest::new(executable.into_os_string())
+    let output = CommandRequest::new("/proc/self/exe")
         .arg(WORKER_FLAG)
         .stdin_bytes(request)
         .timeout(Duration::from_secs(8))

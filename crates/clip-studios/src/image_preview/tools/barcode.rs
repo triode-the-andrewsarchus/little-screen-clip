@@ -33,10 +33,7 @@ impl ImagePreviewState {
             self.run_barcode_scan_in_process_for_test();
         }
         #[cfg(not(test))]
-        match std::env::current_exe() {
-            Ok(program) => self.run_barcode_scan_with_program(program),
-            Err(error) => self.show_toast(format!("Barcode scan failed: {error}")),
-        }
+        self.run_barcode_scan_with_program("/proc/self/exe".into());
     }
 
     #[cfg(test)]

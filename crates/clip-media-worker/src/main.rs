@@ -26,6 +26,20 @@ fn main() {
 }
 
 fn run() -> Result<(), String> {
+    use rustix::process::{DumpableBehavior, Resource, Rlimit};
+    // Persistent playback and accepted exports must be able to finish. Keep
+    // their stream-specific limits and prohibit process dumps for every mode.
+    rustix::process::setrlimit(
+        Resource::Core,
+        Rlimit {
+            current: Some(0),
+            maximum: Some(0),
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    rustix::process::set_dumpable_behavior(DumpableBehavior::NotDumpable)
+        .map_err(|e| e.to_string())?;
+    rustix::thread::set_no_new_privs(true).map_err(|e| e.to_string())?;
     let arguments: Vec<_> = std::env::args().skip(1).collect();
     match arguments.first().map(String::as_str) {
         Some("render-audio") => render_command(&arguments),

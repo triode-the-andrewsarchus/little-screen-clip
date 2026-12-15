@@ -76,6 +76,23 @@ pub struct CommandRequest {
     resource_limits: Vec<(rustix::process::Resource, u64)>,
 }
 
+/// Apply after dispatch and exec in disposable decoders only. A normal
+/// executable transition would reset the dumpable flag if set before exec.
+pub fn restrict_decoder() -> Result<(), String> {
+    use rustix::process::{DumpableBehavior, Resource, Rlimit};
+    rustix::process::setrlimit(
+        Resource::Core,
+        Rlimit {
+            current: Some(0),
+            maximum: Some(0),
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    rustix::process::set_dumpable_behavior(DumpableBehavior::NotDumpable)
+        .map_err(|e| e.to_string())?;
+    rustix::thread::set_no_new_privs(true).map_err(|e| e.to_string())
+}
+
 impl CommandRequest {
     /// Creates a request with a 30-second timeout and bounded stdout/stderr capture.
     pub fn new(program: impl Into<OsString>) -> Self {

@@ -60,16 +60,7 @@ impl ImagePreviewState {
         let decode_program = if cfg!(test) || format == ConvertTargetFormat::Png {
             None
         } else {
-            match std::env::current_exe() {
-                Ok(program) => Some(program),
-                Err(error) => {
-                    self.convert_state.render_error =
-                        Some(format!("Conversion decoder unavailable: {error}"));
-                    self.convert_state.render_error_input_stamp = Some(self.input_stamp());
-                    self.convert_state.params_dirty_at = None;
-                    return;
-                }
-            }
+            Some(std::path::PathBuf::from("/proc/self/exe"))
         };
         let decode_control = decode_program
             .as_ref()

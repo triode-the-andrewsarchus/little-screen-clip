@@ -40,7 +40,7 @@ pub fn run_helper(input: &Path, output: &Path) -> Result<(), String> {
 /// Returns guarded-input, PNG-validation, resource-budget, optimization or write errors.
 pub fn run_png_optimizer(input: &Path, output: &Path) -> Result<(), String> {
     const ENCODED_LIMIT: usize = 128 * 1024 * 1024;
-    let encoded = little_clip_core::file_source::read_file_bytes(input, ENCODED_LIMIT, true, false)
+    let encoded = little_clip_core::file_source::read_file_bytes(input, ENCODED_LIMIT, true, true)
         .map_err(|error| error.to_string())?;
     let limits = little_clip_core::item::raster_preview_limits();
     let (width, height) =

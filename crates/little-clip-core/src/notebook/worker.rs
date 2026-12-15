@@ -90,8 +90,7 @@ fn request(
         return Err("Notebook preview cancelled".into());
     }
     let (input, source) = ReadCheck::default().open(path, None, cancel)?;
-    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    let request = CommandRequest::new(executable.into_os_string())
+    let request = CommandRequest::new("/proc/self/exe")
         .arg(FLAG)
         .arg(mode)
         .arg(page.to_string())
@@ -145,6 +144,7 @@ pub fn run_worker_cli() -> bool {
 }
 
 fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
+    crate::process::restrict_decoder()?;
     let [mode, page, edge, descriptor] = args else {
         return Err("Invalid notebook helper arguments".into());
     };
