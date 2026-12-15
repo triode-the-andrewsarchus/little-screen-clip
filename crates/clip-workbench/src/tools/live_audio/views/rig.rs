@@ -155,14 +155,11 @@ impl State {
         ui.add_space(5.);
         self.footer(ui, footer);
         ui.horizontal(|ui| {
-            ui.toggle_value(&mut self.routing_open, "Save routing in config.toml");
+            self.save_routing(ui);
             if self.setup.route.instrument() {
                 credits(ui);
             }
         });
-        if self.routing_open {
-            self.config_section(ui);
-        }
     }
 
     fn footer(&mut self, ui: &mut Ui, footer: f32) {

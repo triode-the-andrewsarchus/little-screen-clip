@@ -584,6 +584,9 @@ impl WorkbenchAppearance {
 /// Workbench application editor settings.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct WorkbenchConfig {
+    /// Named guitar and bass setups. The workbench validates each independently.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub guitars: std::collections::BTreeMap<String, toml::Value>,
     /// Named PipeWire ports and optional effect files for the live rig.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub live_audio: std::collections::BTreeMap<String, String>,
@@ -881,6 +884,54 @@ impl AppConfig {
     /// Resolves the shared fixed Light/Dark colors for the workbench and display.
     pub fn resolve_palette(&self) -> crate::palette::AppPalette {
         crate::palette::AppPalette::for_appearance(self.workbench.appearance)
+    }
+
+    /// Save a named guitar or bass, or remove just that entry when given None.
+    pub fn save_guitar(
+        name: &str,
+        setup: Option<toml::Value>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let path = active_config_path().ok_or("No user configuration directory is available")?;
+        persistence::edit(&path, |doc| {
+            if let Some(value) = setup {
+                update_setting(doc, "workbench.guitars", name, &value)?;
+            } else if let Some(table) = doc
+                .get_mut("workbench")
+                .and_then(|w| w.get_mut("guitars"))
+                .and_then(|v| v.as_table_like_mut())
+            {
+                table.remove(name);
+            }
+            Ok(())
+        })
+    }
+
+    /// Apply only the aliases managed by the rig, retaining extensions and unrelated settings.
+    pub fn save_live_audio_routing(
+        routing: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let path = active_config_path().ok_or("No user configuration directory is available")?;
+        persistence::edit(&path, |doc| {
+            for (name, value) in routing {
+                if value.is_empty() {
+                    if let Some(table) = doc
+                        .get_mut("workbench")
+                        .and_then(|w| w.get_mut("live_audio"))
+                        .and_then(|v| v.as_table_like_mut())
+                    {
+                        table.remove(name);
+                    }
+                } else {
+                    update_setting(
+                        doc,
+                        "workbench.live_audio",
+                        name,
+                        &toml::Value::String(value.clone()),
+                    )?;
+                }
+            }
+            Ok(())
+        })
     }
 
     /// Save the shared appearance choice, preserving all other settings.

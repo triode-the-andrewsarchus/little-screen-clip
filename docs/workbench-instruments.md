@@ -76,6 +76,10 @@ The [routing guide](../crates/clip-workbench/assets/live_audio/README.md) explai
 
 [Ableton Live](https://www.ableton.com/en/manual/mixing/) pairs gain controls with metering. [Bitwig](https://www.bitwig.com/userguide/latest/the_mix_view/) keeps strips aligned as available height changes. [RME TotalMix](https://www.rme-audio.de/totalmix-fx.html) separates hardware and monitor paths. [qpwgraph](https://github.com/rncbc/qpwgraph/blob/main/docs/qpwgraph-user_manual.md) makes direction visible in the routing itself.
 
+Use **Save routing** in Live rig or Generator to store the shared PipeWire patch, rate and effects selections. Changes are written to the active `config.toml` under `[workbench.live_audio]`.
+
+![Generator after saving a 96 kHz routing setup](assets/generator-routing.png)
+
 **Generator → Noise** offers an unfiltered source and low-pass, high-pass and band-pass modes. Drag the response to tune. The two plots distinguish filter gain from the level of the resulting source. A resonant filter can push peaks above full scale. The [REW generator](https://www.roomeqwizard.com/help/help_en-GB/html/siggen.html) and [Audio Test Bench](https://github.com/Michael-pdlsn/Audio-Test-Bench) informed the source grouping and preview.
 
 ![Noise filter with a high Q setting and the resulting waveform beyond full scale](assets/noise-filter.png)
@@ -95,6 +99,10 @@ The [ColorChord display](https://github.com/cnlohr/colorchord/blob/949eddff626cc
 ## Fretboard
 
 In **Audio → Fretboard**, choose guitar or bass and a string count. **12 (6×2)** is a six-course guitar, **8 (4×2)** and **12 (4×3)** are four-course basses. The letter after each course number identifies a physical string. Every string can have its own open note, cents offset, gauge and winding. Layouts keep separate edits and undo histories while the workbench stays open.
+
+Choose **Save as…**, type a name and press Enter. **Saved guitars** recalls both guitars and basses, including all strings, pickup settings, fret count and spacing, handedness and A4 reference. An asterisk marks changes to the recalled setup. Open **Save as…** again to replace it, save a different name or remove it. Named setups live under `[workbench.guitars]` in the active `config.toml`. The key and scale stay put when switching instruments.
+
+![A saved multiscale bass recalled after restarting the workbench](assets/fretboard-saved.png)
 
 Use **Open** to drag by semitones or type a pitch such as F#2 or Bb1. Enter 46 or 0.046 for a .046-inch string. **Multiscale** interpolates the two scale lengths across courses. The neutral fret stays straight. **True spacing** uses equal-tempered fret distances. The even view spreads the higher frets out for reading.
 

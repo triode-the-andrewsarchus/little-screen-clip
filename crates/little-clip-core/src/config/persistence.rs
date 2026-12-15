@@ -56,7 +56,15 @@ pub(super) fn save_settings(
     path: &Path,
     settings: &[(&str, &str, toml::Value)],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (_directory, path) = anchor(path)?;
+    edit(path, |document| {
+        for (table, setting, value) in settings {
+            super::update_setting(document, table, setting, value)?;
+        }
+        Ok(())
+    })
+}
+
+fn lock_config(path: &Path) -> io::Result<File> {
     let lock = OpenOptions::new()
         .read(true)
         .write(true)
@@ -66,23 +74,37 @@ pub(super) fn save_settings(
         .mode(0o600)
         .open(path.with_file_name(".little-screen-clip-config.lock"))?;
     if !lock.metadata()?.is_file() {
-        return Err(io::Error::other("Configuration lock must be a regular file").into());
+        return Err(io::Error::other(
+            "Configuration lock must be a regular file",
+        ));
     }
     lock.lock()?;
 
+    Ok(lock)
+}
+
+fn read_for_update(path: &Path) -> io::Result<(String, Option<Permissions>)> {
     let mut text = String::new();
-    let permissions = match crate::kernel_interface::open_content(&path, false) {
+    let permissions = match crate::kernel_interface::open_content(path, false) {
         Ok(mut file) => {
             file.read_to_string(&mut text)?;
             Some(file.metadata()?.permissions())
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(error),
     };
+    Ok((text, permissions))
+}
+
+pub(super) fn edit(
+    path: &Path,
+    apply: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<(), Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (_directory, path) = anchor(path)?;
+    let _lock = lock_config(&path)?;
+    let (text, permissions) = read_for_update(&path)?;
     let mut document = text.parse::<toml_edit::DocumentMut>()?;
-    for (table, setting, value) in settings {
-        super::update_setting(&mut document, table, setting, value)?;
-    }
+    apply(&mut document)?;
     let current = document.to_string();
     let _: toml::Value = toml::from_str(&current)?;
     stage(&path, &current, permissions)?.persist(&path)?;
