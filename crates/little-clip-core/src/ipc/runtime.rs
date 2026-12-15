@@ -75,6 +75,35 @@ impl RuntimeDirectory {
         Ok(Self(file))
     }
 
+    /// Pins an immediate, private child in the same runtime directory.
+    pub fn open_child(&self, path: &Path) -> io::Result<Self> {
+        let name = path
+            .file_name()
+            .filter(|_| path.parent() == Some(runtime_path().as_path()))
+            .ok_or_else(|| io::Error::other("Invalid runtime child"))?;
+        Self::open_path(&self.anchor().join(name), false)
+    }
+
+    /// Links the validated file itself, even if its original name is replaced.
+    /// Only regular files owned by this user can cross the IPC boundary.
+    pub fn link_file(&self, name: &Path, target: &Path) -> io::Result<u64> {
+        use rustix::fs::{AtFlags, CWD, linkat};
+        if name.file_name() != Some(name.as_os_str()) {
+            return Err(io::Error::other("Expected a single runtime filename"));
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
+            .open(self.anchor().join(name))?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || metadata.uid() != rustix::process::geteuid().as_raw() {
+            return Err(io::Error::other("Invalid shared runtime file"));
+        }
+        let source = format!("/proc/self/fd/{}", file.as_raw_fd());
+        linkat(CWD, source, CWD, target, AtFlags::SYMLINK_FOLLOW)?;
+        Ok(metadata.len())
+    }
+
     /// Returns an I/O path valid while this directory handle is retained.
     pub fn anchor(&self) -> PathBuf {
         PathBuf::from(format!("/proc/self/fd/{}", self.0.as_raw_fd()))

@@ -2,6 +2,8 @@
 
 use crate::SceneError;
 use image::RgbaImage;
+use little_clip_core::ipc::{RuntimeDirectory, socket_path};
+use std::os::unix::fs::PermissionsExt;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -30,12 +32,31 @@ fn validate_raster_budget([width, height]: [u32; 2]) -> Result<(), SceneError> {
 /// Temporary PNG frames whose playback requires no GPU scene allocation.
 pub struct OrbitLoop {
     directory: tempfile::TempDir,
+    // Must outlive TempDir and its descriptor-relative cleanup path.
+    _runtime: RuntimeDirectory,
     frames: Vec<PathBuf>,
     disk_bytes: usize,
     decoded: Mutex<Option<(usize, Arc<RgbaImage>)>>,
 }
 
 impl OrbitLoop {
+    fn storage(runtime: &RuntimeDirectory) -> Result<tempfile::TempDir, SceneError> {
+        Ok(tempfile::Builder::new()
+            .prefix("little-clip-orbit-")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in(runtime.anchor())?)
+    }
+
+    /// Returns the published path. Descriptor-relative frame paths are process-local.
+    pub fn shared_directory(&self) -> PathBuf {
+        socket_path().with_file_name(
+            self.directory
+                .path()
+                .file_name()
+                .expect("temporary directory name"),
+        )
+    }
+
     /// Acquires an independently owned loop by linking completed daemon PNGs.
     ///
     /// Links share the existing bytes without decoding or baking the scene again.
@@ -48,26 +69,24 @@ impl OrbitLoop {
         source: &std::path::Path,
         size: [u32; 2],
     ) -> Result<Self, SceneError> {
-        if source.parent() != Some(std::path::Path::new("/tmp"))
-            || !source
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with("little-clip-orbit-"))
+        if !source
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("little-clip-orbit-"))
         {
             return Err(SceneError::Invalid("Invalid shared orbit directory".into()));
         }
         validate_raster_budget(size)?;
-        let directory = tempfile::Builder::new()
-            .prefix("little-clip-orbit-")
-            .tempdir_in("/tmp")?;
+        let runtime = RuntimeDirectory::create()?;
+        let directory = Self::storage(&runtime)?;
+        let source = runtime.open_child(source)?;
         let mut frames = Vec::with_capacity(ORBIT_FRAME_COUNT);
         let mut disk_bytes = 0;
         for index in 0..ORBIT_FRAME_COUNT {
             let name = format!("{index:03}.png");
             let path = directory.path().join(&name);
-            std::fs::hard_link(source.join(name), &path)?;
-            let metadata = path.symlink_metadata()?;
-            disk_bytes += metadata.len();
-            if !metadata.is_file() || disk_bytes > ORBIT_BYTE_BUDGET as u64 {
+            let bytes = source.link_file(std::path::Path::new(&name), &path)?;
+            disk_bytes = u64::saturating_add(disk_bytes, bytes);
+            if disk_bytes > ORBIT_BYTE_BUDGET as u64 {
                 return Err(SceneError::Invalid("Invalid shared orbit frames".into()));
             }
             if image::image_dimensions(&path)
@@ -82,13 +101,14 @@ impl OrbitLoop {
         }
         Ok(Self {
             directory,
+            _runtime: runtime,
             frames,
             disk_bytes: disk_bytes as usize,
             decoded: Mutex::new(None),
         })
     }
 
-    /// Bakes one frame at a time into an owned directory explicitly under `/tmp`.
+    /// Bakes one frame at a time into an owned directory in the user's private runtime directory.
     ///
     /// # Errors
     /// Returns an error for excessive dimensions, inconsistent frames, rendering
@@ -99,13 +119,13 @@ impl OrbitLoop {
         render: impl FnMut(usize) -> Result<RgbaImage, SceneError>,
     ) -> Result<Self, SceneError> {
         validate_raster_budget([width, height])?;
-        let directory = tempfile::Builder::new()
-            .prefix("little-clip-orbit-")
-            .tempdir_in("/tmp")?;
-        Self::bake_in(directory, width, height, render)
+        let runtime = RuntimeDirectory::create()?;
+        let directory = Self::storage(&runtime)?;
+        Self::bake_in(runtime, directory, width, height, render)
     }
 
     fn bake_in(
+        runtime: RuntimeDirectory,
         directory: tempfile::TempDir,
         width: u32,
         height: u32,
@@ -113,6 +133,7 @@ impl OrbitLoop {
     ) -> Result<Self, SceneError> {
         let mut orbit = Self {
             directory,
+            _runtime: runtime,
             frames: Vec::with_capacity(ORBIT_FRAME_COUNT),
             disk_bytes: 0,
             decoded: Mutex::new(None),
@@ -211,7 +232,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn orbit_uses_tmp_wraps_at_twenty_fps_and_removes_files_on_drop() {
+    fn orbit_uses_private_storage_wraps_at_twenty_fps_and_removes_files_on_drop() {
         let orbit = OrbitLoop::bake_frames(1, 1, |i| {
             Ok(RgbaImage::from_pixel(
                 1,
@@ -221,7 +242,11 @@ mod tests {
         })
         .unwrap();
         let directory = orbit.directory.path().to_owned();
-        assert_eq!(directory.parent(), Some(std::path::Path::new("/tmp")));
+        assert_eq!(orbit.shared_directory().parent(), socket_path().parent());
+        assert_eq!(
+            directory.metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
         assert_eq!(orbit.frames().len(), ORBIT_FRAME_COUNT);
         assert_eq!(OrbitLoop::frame_index(Duration::from_millis(49)), 0);
         assert_eq!(OrbitLoop::frame_index(Duration::from_millis(50)), 1);
@@ -251,7 +276,7 @@ mod tests {
             ))
         })
         .unwrap();
-        let source = owner.directory.path().to_owned();
+        let source = owner.shared_directory();
         let reader = OrbitLoop::from_shared_directory(&source, [1, 1]).unwrap();
         let acquired = reader.directory.path().to_owned();
         assert_ne!(source, acquired);
@@ -260,7 +285,13 @@ mod tests {
             reader.frames()[0].metadata().unwrap().ino()
         );
         assert!(OrbitLoop::from_shared_directory(&source, [2, 2]).is_err());
+        std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(OrbitLoop::from_shared_directory(&source, [1, 1]).is_err());
+        std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o700)).unwrap();
         let last = owner.frames().last().unwrap();
+        std::fs::remove_file(last).unwrap();
+        std::os::unix::fs::symlink(&owner.frames()[0], last).unwrap();
+        assert!(OrbitLoop::from_shared_directory(&source, [1, 1]).is_err());
         std::fs::remove_file(last).unwrap();
         RgbaImage::new(2, 1).save(last).unwrap();
         assert!(OrbitLoop::from_shared_directory(&source, [1, 1]).is_err());
@@ -277,10 +308,11 @@ mod tests {
             SceneError::Cancelled,
             SceneError::Invalid("render failed".into()),
         ] {
-            let directory = tempfile::tempdir_in("/tmp").unwrap();
+            let runtime = RuntimeDirectory::create().unwrap();
+            let directory = OrbitLoop::storage(&runtime).unwrap();
             let path = directory.path().to_owned();
             let mut failure = Some(failure);
-            let result = OrbitLoop::bake_in(directory, 1, 1, |index| {
+            let result = OrbitLoop::bake_in(runtime, directory, 1, 1, |index| {
                 if index == 3 {
                     return Err(failure.take().unwrap());
                 }

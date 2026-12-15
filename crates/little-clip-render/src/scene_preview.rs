@@ -281,10 +281,7 @@ impl crate::ScreenRenderer {
             .filter_map(|(key, entry)| match &entry.value {
                 Value::Ready(orbit) => Some(ScenePreview {
                     key: key.clone(),
-                    directory: orbit.frames()[0]
-                        .parent()
-                        .expect("owned orbit directory")
-                        .to_owned(),
+                    directory: orbit.shared_directory(),
                 }),
                 _ => None,
             })
