@@ -9,6 +9,7 @@ Use **Ctrl+K** to find a tool by name. The [full workbench review](workbench-ui-
 | [Live rig](#live-rig-and-noise) | Follow signal levels, link and unlink hardware returns, bypass effects | Recorded a stereo take on virtual ports |
 | [Noise](#live-rig-and-noise) | Tune the filter and change Q while watching the preview | Compared the running filter with the plotted response |
 | [Spectrum](#spectrum) | Hover a note to locate its octaves in both plots | Checked A1 through A9 at four sample rates |
+| [Fretboard](#fretboard) | Retune a course partner and move a pickup | Checked note positions, string loads and harmonic nulls |
 | [Charts](#charts-and-meters) | Read axes, labels and overlays in both appearances | Reviewed desktop and compact layouts |
 | [Elements](#elements) | Change layouts and find the same element | Checked all 118 targets in every layout |
 | [Optics](#optics) | Load, distort, compare and save a photo | Checked folded and off-center images |
@@ -90,6 +91,24 @@ Hann works well for general listening. Blackman–Harris reduces spectral leakag
 ![The A key highlights the A peaks across the spectrum and spectrogram](assets/spectrum-octaves.png)
 
 The [ColorChord display](https://github.com/cnlohr/colorchord/blob/949eddff626cc44b5e1cc21167d0c91fa2fe9145/ecc3/test/test.c#L194) inspired the repeating colors. Each semitone has a distinct hue. Height shows level in the live trace, and stronger colors show louder sounds in the spectrogram. The top reading identifies the strongest spectral peak, which can be a harmonic. A curve fitted to the neighboring FFT bins improves the frequency estimate for isolated bass tones. Closely spaced tones can still merge.
+
+## Fretboard
+
+In **Audio → Fretboard**, choose guitar or bass and a string count. **12 (6×2)** is a six-course guitar, **8 (4×2)** and **12 (4×3)** are four-course basses. The letter after each course number identifies a physical string. Every string can have its own open note, cents offset, gauge and winding. Layouts keep separate edits and undo histories while the workbench stays open.
+
+Use **Open** to drag by semitones or type a pitch such as F#2 or Bb1. Enter 46 or 0.046 for a .046-inch string. **Multiscale** interpolates the two scale lengths across courses. The neutral fret stays straight. **True spacing** uses equal-tempered fret distances. The even view spreads the higher frets out for reading.
+
+![A 12-string bass with one partner of the highest course retuned independently](assets/fretboard-courses.png)
+
+Choose a key and pattern, then toggle intervals to customize the notes. Gold identifies the root. Hover a note to find the same pitch elsewhere, right-click to set the root, or click to inspect a string at that fret. The layout takes inspiration from [Grunfy Scaler](https://www.grunfy.com/scaler.html).
+
+The open-string loads use the [D’Addario string tension reference](https://device.report/m/ea91805d4f5c447cae5692fbbbbd79a09aa73e602d19d68a1aa8ac541b24c20f). In inches and pounds, tension is unit weight × (2 × scale length × frequency)² / 386.4. The calculator uses steel for plain strings and interpolates XL nickel roundwound weights by cross-sectional area. Outside the table it scales the nearest weight by area. Different constructions can give different loads at the same gauge.
+
+![The selected fret shortens the string and changes the harmonic spectrum](assets/fretboard-harmonics.png)
+
+Under **Pickups & harmonics**, drag **N** (neck), **B** (bridge) and **P** (pluck) along the vibrating string. Pickup positions stay in millimeters from the bridge as you fret higher. The pluck position stays at the chosen fraction of vibrating length. Try a 50% pluck to suppress even harmonics. Hover a bar to read the harmonic number, note, frequency and level relative to the strongest partial.
+
+This is a single-string estimate based on an ideal [plucked string](https://www.phys.unsw.edu.au/music/people/publications/Fletcher1976d.pdf) and [pickup placement and aperture](https://till.com/articles/PickupResponse/). The model samples string velocity over a 6 mm single coil, a 13 mm P-90 or two 7 mm apertures 18 mm apart for a humbucker. These illustrative dimensions show spatial cancellation. Coil electronics, string stiffness, decay, body resonances and amplification are outside the model.
 
 ## Elements
 
