@@ -224,10 +224,10 @@ fn model3d_toolbar_clicks_change_only_their_view_controls() {
     let _ = frame(&ctx, &mut app, Vec::new());
 
     let (before, after) =
-        click_and_snapshot(&ctx, &mut app, "Pause Rotation", ChangedControl::AutoRotate);
+        click_and_snapshot(&ctx, &mut app, "Auto-Rotate", ChangedControl::AutoRotate);
     assert!(
         before.auto_rotate && !after.auto_rotate,
-        "Pause Rotation toggles auto-rotate off"
+        "Auto-Rotate toggles auto-rotate off"
     );
 
     let (before, after) =
@@ -241,8 +241,12 @@ fn model3d_toolbar_clicks_change_only_their_view_controls() {
         click_and_snapshot(&ctx, &mut app, "Wireframe", ChangedControl::Wireframe);
     assert!(!before.wireframe && after.wireframe);
 
-    let (before, after) = click_and_snapshot(&ctx, &mut app, "Shaded", ChangedControl::Wireframe);
-    assert!(before.wireframe && !after.wireframe, "Shaded restores fill");
+    let (before, after) =
+        click_and_snapshot(&ctx, &mut app, "Wireframe", ChangedControl::Wireframe);
+    assert!(
+        before.wireframe && !after.wireframe,
+        "Turning off Wireframe restores fill"
+    );
 
     let (before, after) = click_and_snapshot(&ctx, &mut app, "Axis: Y-Up", ChangedControl::UpAxis);
     assert_eq!(before.up_axis, model3d_view::UpAxis::YUp);

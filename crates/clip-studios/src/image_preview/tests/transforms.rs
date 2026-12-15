@@ -791,7 +791,8 @@ fn test_copy_to_hand_slot_dispatch() {
     let mut state = ImagePreviewState::from_item(&item, &config).unwrap();
 
     state.copy_to_hand_slot(HandSide::Left);
-    assert!(state.status_toast.is_some());
+    assert!(state.copy_delivery_pending());
+    assert!(state.status_toast.is_none());
     state.copy_to_hand_slot(HandSide::Right);
     assert!(state.status_toast.is_some());
 }
