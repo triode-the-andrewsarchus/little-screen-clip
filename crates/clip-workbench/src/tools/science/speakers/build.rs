@@ -79,7 +79,9 @@ impl Cabinet {
             self.front.schedule(ui, g, u);
         }
         if g.opposed {
-            ui.label("Rear woofers mirror the front. Wire both faces for outward travel together.");
+            ui.label(
+                "Side pairs share one layout. Wire both cones for simultaneous outward travel.",
+            );
         }
         if !g.ribs.is_empty() {
             ui.label(format!(
@@ -145,6 +147,14 @@ impl Front {
                         ui.selectable_value(&mut self.index, o.index, o.name());
                     }
                 });
+            if g.opposed && p.vented {
+                if ui.selectable_label(g.side(*item), "Sides").clicked() {
+                    self.index = 0;
+                }
+                if ui.selectable_label(!g.side(*item), "Front").clicked() {
+                    self.index = super::MAX_DRIVERS;
+                }
+            }
             let mut snap = !self.free;
             if ui
                 .checkbox(&mut snap, "Snap")
@@ -157,7 +167,12 @@ impl Front {
             }
         });
         let mut center = item.center;
-        for (i, (name, bound)) in [("X from left", g.width), ("Y from top", g.height)]
+        let horizontal = if g.side(*item) {
+            ("Z from front", g.depth)
+        } else {
+            ("X from left", g.width)
+        };
+        for (i, (name, bound)) in [horizontal, ("Y from top", g.height)]
             .into_iter()
             .enumerate()
         {
@@ -177,9 +192,14 @@ impl Front {
             }
         });
         ui.weak("Drag a rim or type its center. The dashed line marks the inside walls.");
+        Self::clearances(ui, p, study, u);
+    }
+
+    fn clearances(ui: &mut Ui, p: &Project, study: &Study, u: Units) {
+        let g = &study.body;
         if study.faults.is_empty() {
             ui.label(format!("Basket clearance   {}", u.length(g.rear_gap(true))));
-            if p.vented {
+            if study.size.fb > 0. {
                 let gap = g.rear_gap(false);
                 let text = format!("Port clearance   {}", u.length(gap));
                 if gap < p.vent.equivalent_diameter() {
@@ -199,13 +219,22 @@ impl Front {
 
     fn schedule(&mut self, ui: &mut Ui, g: &Geometry, u: Units) {
         let (factor, label) = u.factor("mm");
-        ui.strong(format!("Centers from top left · {label}"));
+        ui.strong(if g.opposed {
+            format!("Side pairs from front · ports from left · {label}")
+        } else {
+            format!("Centers from top left · {label}")
+        });
         egui::Grid::new("hole_sizes")
             .striped(true)
             .min_col_width(34.)
             .spacing(vec2(10., 4.))
             .show(ui, |ui| {
-                for title in ["Opening", "X", "Y", "Cutout"] {
+                for title in [
+                    "Opening",
+                    if g.opposed { "Z / X" } else { "X" },
+                    "Y",
+                    "Cutout",
+                ] {
                     ui.weak(title);
                 }
                 ui.end_row();
@@ -228,11 +257,42 @@ impl Front {
         let (outer, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click_and_drag());
         let area = outer.shrink2(vec2(44., 26.)).translate(vec2(18., 6.));
-        let size = vec2(g.width as f32, g.height as f32);
+        let side = g.opposed && (self.index < super::MAX_DRIVERS || !p.vented);
+        let size = vec2(if side { g.depth } else { g.width } as f32, g.height as f32);
         let scale = (area.size() / size).min_elem();
         let panel = Rect::from_center_size(area.center(), size * scale);
+        let hover = self.interact(&response, p, g, panel, scale, side);
+        let plan = Plan {
+            paper: panel,
+            scale,
+            paint: ui.painter_at(outer),
+        };
+        plan.background(ui, g, u, outer, side);
+        for &o in g.openings.iter().filter(|o| g.side(**o) == side) {
+            let clash = !g.fits(p, o)
+                || g.openings
+                    .iter()
+                    .any(|&b| b.index != o.index && g.clash(o, b));
+            plan.opening(ui, o, o.index == self.index, hover == Some(o.index), clash);
+        }
+    }
+    fn interact(
+        &mut self,
+        response: &egui::Response,
+        p: &mut Project,
+        g: &Geometry,
+        panel: Rect,
+        scale: f32,
+        side: bool,
+    ) -> Option<usize> {
+        let ui = &response.ctx;
         let world = |v: Pos2| <[f32; 2]>::from((v - panel.min) / scale).map(f64::from);
-        let hit = |v| g.openings.iter().rev().find(|o| o.contains(world(v)));
+        let hit = |v| {
+            g.openings
+                .iter()
+                .rev()
+                .find(|o| g.side(**o) == side && o.contains(world(v)))
+        };
         let hover = response.hover_pos().and_then(hit);
         if response.drag_started() || response.clicked() {
             self.grab = None;
@@ -260,34 +320,25 @@ impl Front {
             self.place(p, g, target, snap);
         }
         if response.dragged() {
-            response.on_hover_cursor(egui::CursorIcon::Grabbing);
+            response.clone().on_hover_cursor(egui::CursorIcon::Grabbing);
         } else if hover.is_some() {
-            response.on_hover_cursor(egui::CursorIcon::Grab);
+            response.clone().on_hover_cursor(egui::CursorIcon::Grab);
         }
-        let plan = Plan {
-            paper: panel,
-            scale,
-            paint: ui.painter_at(outer),
-        };
-        plan.background(ui, g, u, outer);
-        for &o in &g.openings {
-            let clash = !o.inside(p)
-                || g.openings
-                    .iter()
-                    .any(|&b| b.index != o.index && o.intersects(b));
-            plan.opening(ui, o, o.index == self.index, hover == Some(&o), clash);
-        }
+        hover.map(|o| o.index)
     }
     fn place(&self, p: &mut Project, g: &Geometry, target: [f64; 2], snap: f64) {
         let Some(current) = g.openings.iter().find(|o| o.index == self.index) else {
             return;
         };
-        for (i, limit) in [g.width, g.height].into_iter().enumerate() {
+        for (i, limit) in [if g.side(*current) { g.depth } else { g.width }, g.height]
+            .into_iter()
+            .enumerate()
+        {
             let mut v = target[i].clamp(0., limit);
             let lines = std::iter::once(limit * 0.5).chain(
                 g.openings
                     .iter()
-                    .filter(|o| o.index != current.index)
+                    .filter(|o| o.index != current.index && g.side(**o) == g.side(*current))
                     .map(|o| o.center[i]),
             );
             if let Some(line) = lines.min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))
@@ -313,17 +364,21 @@ struct Plan {
     paint: egui::Painter,
 }
 impl Plan {
-    fn background(&self, ui: &Ui, g: &Geometry, u: Units, outer: Rect) {
+    fn background(&self, ui: &Ui, g: &Geometry, u: Units, outer: Rect, side: bool) {
         let r = self.paper;
         let p = &self.paint;
         let ink = ui.visuals().text_color();
         let grid = view::plot_grid(ui);
         p.rect_filled(outer, 6., view::plot_bg(ui));
         let outline = |inset| {
-            g.profile(inset)
-                .into_iter()
-                .map(|[x, y]| r.min + vec2(x as f32, y as f32) * self.scale)
-                .collect::<Vec<_>>()
+            (if side {
+                g.side_profile(inset)
+            } else {
+                g.profile(inset)
+            })
+            .into_iter()
+            .map(|[x, y]| r.min + vec2(x as f32, y as f32) * self.scale)
+            .collect::<Vec<_>>()
         };
         p.add(egui::Shape::convex_polygon(
             outline(0.),
@@ -338,7 +393,13 @@ impl Plan {
         p.text(
             r.center_top() - vec2(0., 14.),
             Align2::CENTER_CENTER,
-            u.length(g.width),
+            if side {
+                format!("Sides · front at left · {}", u.length(g.depth))
+            } else if g.opposed {
+                format!("Front · {}", u.length(g.width))
+            } else {
+                u.length(g.width)
+            },
             FontId::monospace(12.),
             ink,
         );

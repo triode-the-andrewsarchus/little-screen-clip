@@ -6,6 +6,12 @@ pub type Point = [f64; 2];
 pub type Polygon = Vec<Point>;
 pub const COS30: f64 = 0.8660254037844386;
 pub fn outline(shape: Shape, w: f64, h: f64, t: f64) -> Polygon {
+    if shape == Shape::Hexagon && h > w {
+        return outline(shape, h, w, t)
+            .into_iter()
+            .map(|[x, y]| [w - y, x])
+            .collect();
+    }
     if shape == Shape::Hexagon {
         let a = (h / 2. - t) / COS30;
         let x = w / 2.;
@@ -60,7 +66,11 @@ impl Project {
         }
     }
     pub fn hex_height(&self) -> f64 {
-        self.width * COS30
+        if self.opposed {
+            self.width / COS30
+        } else {
+            self.width * COS30
+        }
     }
     pub fn set_shape(&mut self, shape: Shape) {
         self.shape = shape;
@@ -68,12 +78,23 @@ impl Project {
             self.width = self.width.max(58.);
             self.height = self.hex_height();
         }
-        if matches!(shape, Shape::Wedge | Shape::Wedge2) {
-            self.opposed = false;
-        }
+
         self.clear_offsets();
     }
     pub fn ribs(&self) -> Vec<Polygon> {
+        if self.shape == Shape::Hexagon && self.opposed {
+            let rotated = Self {
+                width: self.height,
+                height: self.width,
+                opposed: false,
+                ..*self
+            };
+            return rotated
+                .ribs()
+                .into_iter()
+                .map(|r| r.into_iter().map(|[x, y]| [self.width - y, x]).collect())
+                .collect();
+        }
         let (x, y) = (self.width / 2., self.height / 2.);
         let (a, b) = (x - self.wall, y - self.wall);
         let inner = outline(self.shape, self.width, self.height, self.wall);

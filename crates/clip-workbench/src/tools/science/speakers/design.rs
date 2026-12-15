@@ -338,7 +338,12 @@ impl Project {
     pub fn fit(&mut self) {
         let [vw, vh] = self.vent.outside(self.wall);
         let rim = self.driver.rim;
-        let driver_width = (rim + 34.) * self.columns as f64;
+        let driver_width = if self.opposed {
+            // The motors face each other across the width.
+            (2. * self.driver.depth + 30. - 2. * self.wall).max(20.)
+        } else {
+            (rim + 34.) * self.columns as f64
+        };
         let driver_height = (rim + 28.) * self.face_count().div_ceil(self.columns) as f64;
         let port_width = if self.vented {
             (vw + 16.) * self.vent.count as f64
@@ -353,7 +358,28 @@ impl Project {
             .ceil()
             .clamp(50., 10000.);
         self.clear_offsets();
+        if self.opposed && !self.fixed && self.shape != Shape::Hexagon {
+            // Prefer a compact footprint while keeping enough side length
+            // for every column, the wedge taper and the vent.
+            let height = self.height - 2. * self.wall;
+            let side = (rim + 34.) * self.columns as f64 + self.shape.inset(self.height, 0., 0.);
+            let duct = if self.vented {
+                self.vent.length(self.net, self.fb) + self.vent.equivalent_diameter()
+            } else {
+                0.
+            };
+            let area = self.net * 1e6 / height;
+            let span = area.sqrt().min(area / side.max(duct));
+            self.width = self.width.max((span + 2. * self.wall).ceil()).min(10000.);
+        }
         if self.shape == Shape::Hexagon {
+            if self.opposed {
+                self.width = self
+                    .width
+                    .max((driver_height * 2. + 2. * self.wall) * super::cabinet::COS30)
+                    .ceil()
+                    .min(8660.);
+            }
             self.fit_hex();
         }
     }
@@ -382,7 +408,15 @@ impl Project {
         if json.len() > PROJECT_BYTES {
             return Err("A project can contain up to 16 KiB of JSON.".into());
         }
-        let p: Self = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let mut p: Self = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        // Older opposed hex cabinets had horizontal flats and rear drivers.
+        // Rotate the cross-section without changing its area.
+        if p.opposed
+            && p.shape == Shape::Hexagon
+            && (p.height - p.width * super::cabinet::COS30).abs() <= 1e-6
+        {
+            std::mem::swap(&mut p.width, &mut p.height);
+        }
         if !(1..=MAX_DRIVERS).contains(&p.count)
             || !(1..=p.count).contains(&p.series)
             || !p.count.is_multiple_of(p.series)
@@ -401,9 +435,7 @@ impl Project {
     }
 
     fn numeric_bounds(&self) -> Result<(), String> {
-        if self.opposed
-            && (!self.count.is_multiple_of(2) || matches!(self.shape, Shape::Wedge | Shape::Wedge2))
-        {
+        if self.opposed && !self.count.is_multiple_of(2) {
             return Err("Opposed drivers need pairs on parallel faces.".into());
         }
         if self.shape == Shape::Hexagon && (self.height - self.hex_height()).abs() > 1e-6 {

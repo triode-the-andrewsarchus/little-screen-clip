@@ -39,11 +39,22 @@ impl CameraFrame {
             half: V::new(w * (0.5 + camera.pan[0]), h * (0.5 + camera.pan[1]), 0.),
         }
     }
-    pub(super) fn mirrored_depth(mut self, depth: f32) -> Self {
-        self.focus.z = depth - self.focus.z;
-        self.right.z *= -1.;
-        self.down.z *= -1.;
-        self.eye.z *= -1.;
+    // Render a lathed part in its local (depth, height, inward) frame.
+    pub(super) fn side(mut self, width: f32, right: bool) -> Self {
+        if right {
+            self.focus.x = width - self.focus.x;
+            self.right.x *= -1.;
+            self.down.x *= -1.;
+            self.eye.x *= -1.;
+        }
+        for v in [
+            &mut self.focus,
+            &mut self.right,
+            &mut self.down,
+            &mut self.eye,
+        ] {
+            v.swap_rows(0, 2);
+        }
         self
     }
     pub(super) fn project(&self, v: V) -> V {
@@ -74,7 +85,7 @@ pub(super) struct Canvas<'a> {
     depth: Vec<f32>,
     cancel: &'a AtomicBool,
     wood: V,
-    pub rear: bool,
+    pub side: bool,
 }
 
 impl<'a> Canvas<'a> {
@@ -93,7 +104,7 @@ impl<'a> Canvas<'a> {
             depth: vec![f32::NEG_INFINITY; size[0] * size[1]],
             cancel,
             wood: finish.wood(),
-            rear: false,
+            side: false,
         }
     }
     pub(super) fn vertex(&self, position: V, attr: V) -> Vertex {
@@ -157,7 +168,7 @@ impl<'a> Canvas<'a> {
         };
         if baffle
             && self.body.openings.iter().any(|a| {
-                if self.rear && !a.driver() {
+                if self.side != self.body.side(*a) {
                     return false;
                 }
                 let x = (attr.x - a.center[0] as f32).abs();

@@ -75,6 +75,7 @@ impl Cabinet {
             } else {
                 sealed_target(ui, p, u);
             }
+            ui.push_id("depth_help", |ui| depth_help(ui, p, u));
         }
         ui.separator();
         ui.horizontal_wrapped(|ui| {
@@ -94,7 +95,12 @@ impl Cabinet {
         } else {
             50.
         };
-        u.edit(ui, "Width", &mut p.width, min_width..=10000., 1., "mm");
+        let max_width = if p.opposed && p.shape == Shape::Hexagon {
+            8660.
+        } else {
+            10000.
+        };
+        u.edit(ui, "Width", &mut p.width, min_width..=max_width, 1., "mm");
         if p.shape == Shape::Hexagon {
             p.width = p.width.max(min_width);
             p.height = p.hex_height();
@@ -114,6 +120,7 @@ impl Cabinet {
         }
         if p.fixed {
             u.edit(ui, "Depth", &mut p.depth, 5.0..=10000., 1., "mm");
+            ui.push_id("depth_help", |ui| depth_help(ui, p, u));
         }
         u.edit(ui, "Panel thickness", &mut p.wall, 1.0..=150., 0.5, "mm");
         stock(ui, p, u);
@@ -148,6 +155,49 @@ impl Cabinet {
         if p.vented {
             vent(ui, p, u);
         }
+    }
+}
+
+fn depth_help(ui: &mut Ui, p: &mut Project, u: Units) {
+    use super::Geometry;
+    let mut blocked = false;
+    if let Ok(size) = p.size() {
+        let g = Geometry::new(p, size);
+        if g.faults(p).is_empty() {
+            return;
+        }
+        let gap = g.rear_gap(false);
+        blocked = gap <= 0.;
+        if blocked {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                format!(
+                    "Port needs {} · {} available",
+                    u.length(g.length),
+                    u.length((g.length + gap).max(0.))
+                ),
+            );
+        }
+    }
+    let Some(next) = Geometry::fit_depth(p) else {
+        if blocked {
+            ui.weak("Move the vent or reduce port area. Check tuning after editing.");
+        }
+        return;
+    };
+    let (label, hint) = if p.fixed {
+        (
+            format!("Set depth to {}", u.length(next.depth)),
+            "Keep the port length. Volume and tuning will change.",
+        )
+    } else {
+        (
+            format!("Set net volume to {}", u.volume(next.net)),
+            "Keep the tuning. Recalculate cabinet depth and port length.",
+        )
+    };
+    if ui.button(label).on_hover_text(hint).clicked() {
+        *p = next;
     }
 }
 
@@ -198,20 +248,15 @@ fn geometry_options(ui: &mut Ui, p: &mut Project, scale: bool) {
         }
     });
     ui.horizontal_wrapped(|ui| {
-        let allowed = matches!(p.shape, Shape::Rectangle | Shape::Hexagon);
         if ui
-            .add_enabled(
-                allowed,
-                egui::Checkbox::new(&mut p.opposed, "Opposed pairs"),
-            )
-            .on_hover_text(
-                "Match woofers on the front and back. Rounds up to pairs and refits both faces.",
-            )
-            .on_disabled_hover_text("Sloping backs cannot take opposed drivers.")
+            .checkbox(&mut p.opposed, "Opposed pairs")
+            .on_hover_text("Left and right woofers move outward together. Vents stay on the front.")
             .changed()
         {
             p.set_count(p.count, scale && !p.fixed);
-            p.fit();
+            if (p.fixed || !scale) && p.shape == Shape::Hexagon {
+                std::mem::swap(&mut p.width, &mut p.height);
+            }
         }
         let n = p.face_count();
         if n > 1 {

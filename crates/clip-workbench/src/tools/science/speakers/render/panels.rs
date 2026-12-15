@@ -44,9 +44,9 @@ impl Canvas<'_> {
         let outer = g.profile(0.);
         let inner = g.profile(g.wall);
         self.plank(&outer, -gap, t, true);
-        self.rear = true;
-        self.plank(&outer, d - t + gap, t, g.opposed);
-        self.rear = false;
+
+        self.plank(&outer, d - t + gap, t, false);
+        self.side = true;
         for i in 0..6 {
             let j = (i + 1) % 6;
             let mut base = [outer[i], outer[j], inner[j], inner[i]]
@@ -58,7 +58,17 @@ impl Canvas<'_> {
             for p in &mut base {
                 *p += gap * n;
             }
-            self.prism(&base, V::z() * (d - 2. * t), false);
+            let side = g.opposed && n.x.abs() > 0.99;
+            let dz = V::z() * (d - 2. * t);
+            if side {
+                for (a, b) in [(0, 1), (2, 3)] {
+                    self.polygon(&[base[a], base[b], base[b] + dz, base[a] + dz], true);
+                }
+                self.polygon(&base, false);
+                self.polygon(&base.map(|v| v + dz), false);
+            } else {
+                self.prism(&base, dz, false);
+            }
         }
     }
     pub(super) fn wedge(&mut self, gap: f32, sides: &[f32], ends: &[(f32, f32)]) {
@@ -73,12 +83,13 @@ impl Canvas<'_> {
             rim.push((h, d - t));
         }
         rim.push((h, t));
+        self.side = true;
         for &x in sides {
             let side = rim
                 .iter()
                 .map(|&(y, z)| V::new(x, y, z))
                 .collect::<Vec<_>>();
-            self.prism(&side, V::x() * t, false);
+            self.prism(&side, V::x() * t, g.opposed);
         }
         for &(y, dy) in ends {
             let end = [(y, t), (y, back(y)), (y + t, back(y + t)), (y + t, t)]

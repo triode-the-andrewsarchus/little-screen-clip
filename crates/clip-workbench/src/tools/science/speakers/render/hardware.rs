@@ -27,7 +27,11 @@ impl Canvas<'_> {
                 radius,
             );
         } else {
-            self.duct(axis, radius);
+            self.duct(
+                axis,
+                radius,
+                self.body.length.min(self.body.limit(o)).max(0.) as f32,
+            );
         }
     }
 
@@ -178,8 +182,7 @@ impl Canvas<'_> {
         );
     }
 
-    fn duct(&mut self, center: V, r: f32) {
-        let len = (self.body.length as f32).clamp(0., self.body.depth as f32 * 2.);
+    fn duct(&mut self, center: V, r: f32, len: f32) {
         let bore = self.body.bore as f32 * 0.5;
         self.turn(
             center,
@@ -212,7 +215,8 @@ impl Canvas<'_> {
     }
     fn slot(&mut self, axis: V, o: Opening) {
         let t = self.body.wall as f32;
-        let d = (self.body.length as f32 - t).clamp(0., self.body.depth as f32 * 2.);
+        let d = (self.body.length.min(self.body.limit(o)) as f32 - t)
+            .clamp(0., self.body.depth as f32 * 2.);
         let [w, h] = o.cut.map(|n| n as f32);
         let a = axis - V::new(w * 0.5, h * 0.5, 0.);
         let end = a + V::z() * (t + d);

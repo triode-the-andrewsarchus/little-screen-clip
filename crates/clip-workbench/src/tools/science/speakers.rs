@@ -10,6 +10,7 @@ mod inspector;
 mod preview;
 mod projects;
 mod render;
+mod simulation;
 #[cfg(test)]
 mod tests;
 mod units;
@@ -43,6 +44,9 @@ pub(super) struct Cabinet {
     units: Units,
     keep_box: bool,
     charts: Charts,
+    settings: simulation::Settings,
+    current: simulation::Simulation,
+    comparison: simulation::Simulation,
     preview: Preview,
     front: build::Front,
     import: projects::Import,
@@ -55,22 +59,11 @@ pub(super) struct Cabinet {
 struct Study {
     size: Size,
     body: Geometry,
-    curve: Curve,
+    curve: std::sync::Arc<Curve>,
+    status: Option<String>,
     faults: Vec<String>,
 }
 impl Study {
-    fn new(p: &Project) -> Result<Self, &'static str> {
-        let size = p.size()?;
-        let body = Geometry::new(p, size);
-        let curve = Model::new(p, size)?.curve();
-        let faults = body.faults(p);
-        Ok(Self {
-            size,
-            body,
-            curve,
-            faults,
-        })
-    }
     fn summary(&self, ui: &mut Ui, u: Units) {
         let s = self.size;
         let c = &self.curve;
@@ -148,7 +141,7 @@ impl Cabinet {
         let width = (ui.available_width() * 0.275).clamp(298., 410.);
         layout::split(ui, remaining, width, |left, right| {
             self.inspector(left);
-            match Study::new(&self.project) {
+            match self.current.study(right, self.project, self.settings) {
                 Ok(study) => self.workspace(right, remaining, &study),
                 Err(error) => {
                     right.colored_label(right.visuals().warn_fg_color, error);
@@ -261,20 +254,41 @@ impl Cabinet {
                 }
             }
         });
-        let h = height - (ui.cursor().top() - top) - 2.;
+        if self.page == Page::Build {
+            return self.build(ui, height - (ui.cursor().top() - top) - 2., study);
+        }
         let pinned = self
             .saved
-            .and_then(|p| p.size().and_then(|s| Model::new(&p, s)).ok())
-            .map(|m| m.curve());
+            .and_then(|p| self.comparison.study(ui, p, self.settings).ok());
+        let complete = study.status.is_none();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().interact_size.y = 23.;
+            ui.spacing_mut().slider_width = 90.;
+            self.settings.controls(ui);
+            study.caption(ui);
+            if let Some(reason) = pinned.as_ref().and_then(|s| s.status.as_ref()) {
+                ui.weak(format!("Pinned · {reason}"));
+            }
+        });
+        let h = height - (ui.cursor().top() - top) - 2.;
         let curves = Curves {
             current: &study.curve,
-            pinned: pinned.as_ref(),
+            pinned: pinned
+                .as_ref()
+                .filter(|s| complete && s.status.is_none())
+                .map(|s| s.curve.as_ref()),
+            complete,
         };
         match self.page {
             Page::Build => self.build(ui, h, study),
             Page::Graphs => {
                 self.charts.show(ui, &curves, h - 27., false);
-                ui.weak("In-phase woofers · half-space at 1 m · excludes room gain, compression and heating.");
+                let note = if study.curve.modes.is_empty() {
+                    "Infinite baffle · 1 m · uniform chamber pressure"
+                } else {
+                    "Free field · far-field SPL referenced to 1 m · excludes room gain, panel vibration and compression"
+                };
+                ui.weak(note);
             }
             Page::Design => {
                 self.overview(ui, h, study);
@@ -316,7 +330,11 @@ impl Cabinet {
             if plan_w > 0. {
                 ui.allocate_ui_with_layout(vec2(plan_w, upper), layout, |ui| {
                     ui.horizontal(|ui| {
-                        ui.strong("Front baffle");
+                        ui.strong(if study.body.opposed {
+                            "Baffle layout"
+                        } else {
+                            "Front baffle"
+                        });
                         if ui.button("Edit dimensions").clicked() {
                             self.page = Page::Build;
                         }

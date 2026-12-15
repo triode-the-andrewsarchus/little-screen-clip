@@ -54,6 +54,18 @@ impl Opening {
     }
     pub fn inside(self, p: &Project) -> bool {
         let dims = [p.width, p.height];
+        if p.shape == Shape::Hexagon && p.opposed {
+            let mut rotated = self;
+            rotated.center.swap(0, 1);
+            rotated.outer.swap(0, 1);
+            rotated.cut.swap(0, 1);
+            return rotated.inside(&Project {
+                width: p.height,
+                height: p.width,
+                opposed: false,
+                ..*p
+            });
+        }
         if p.shape == Shape::Hexagon {
             let dx = (self.center[0] - p.width / 2.).abs();
             let dy = (self.center[1] - p.height / 2.).abs();
@@ -101,14 +113,22 @@ impl Project {
     pub fn fit_hex(&mut self) {
         let mut lo = self
             .width
-            .max(self.height / COS30)
+            .max(if self.opposed {
+                self.height * COS30
+            } else {
+                self.height / COS30
+            })
             .ceil()
             .clamp(58., 10000.);
-        let mut hi = 10000.;
+        let mut hi = if self.opposed { 8660. } else { 10000. };
         while lo < hi {
             self.width = ((lo + hi) / 2.).floor();
             self.height = self.hex_height();
-            if Geometry::layout(self).iter().all(|o| o.inside(self)) {
+            if Geometry::layout(self, 0.)
+                .iter()
+                .filter(|o| !self.opposed || !o.driver())
+                .all(|o| o.inside(self))
+            {
                 hi = self.width;
             } else {
                 lo = self.width + 1.;
@@ -119,7 +139,7 @@ impl Project {
     }
 }
 impl Geometry {
-    fn layout(p: &Project) -> Vec<Opening> {
+    fn layout(p: &Project, depth: f64) -> Vec<Opening> {
         let mut openings = Vec::new();
         let [vw, vh] = p.vent.outside(p.wall);
         let band = if p.vented { vh + 20. } else { 0. };
@@ -139,10 +159,27 @@ impl Geometry {
         for i in 0..n {
             let (row, col) = (i / p.columns, i % p.columns);
             let cols = (n - row * p.columns).min(p.columns);
-            let center = [
-                center_x(col, cols, p.driver.rim + 24.) + p.offsets[i][0],
-                p.wall + (height - band) * (row as f64 + 0.5) / rows as f64 + p.offsets[i][1],
-            ];
+            let hex_side = p.opposed && p.shape == Shape::Hexagon;
+            let y = if hex_side {
+                p.height / 2.
+                    + (p.height / 2. - 2. * p.wall) * ((row as f64 + 0.5) / rows as f64 - 0.5)
+            } else {
+                p.wall + (height - band) * (row as f64 + 0.5) / rows as f64
+            };
+            let x = if p.opposed {
+                let rear = depth
+                    - p.shape
+                        .inset(p.height, (y - p.driver.rim / 2.).max(0.), p.wall);
+                let extra = if p.brace == Brace::None {
+                    0.
+                } else {
+                    p.wall + 6.
+                };
+                p.wall + (rear - p.wall - extra).max(0.) * (col as f64 + 0.5) / cols as f64
+            } else {
+                center_x(col, cols, p.driver.rim + 24.)
+            };
+            let center = [x + p.offsets[i][0], y + p.offsets[i][1]];
             openings.push(Opening {
                 index: i,
                 center,
@@ -156,7 +193,11 @@ impl Geometry {
                 let index = MAX_DRIVERS + i;
                 let center = [
                     center_x(i, p.vent.count, vw + 12.) + p.offsets[index][0],
-                    p.height - p.wall - band / 2. + p.offsets[index][1],
+                    (if p.opposed && p.shape == Shape::Hexagon {
+                        p.height / 2.
+                    } else {
+                        p.height - p.wall - band / 2.
+                    }) + p.offsets[index][1],
                 ];
                 let outer = [vw, vh];
                 let cut = if p.vent.slot { p.vent.opening() } else { outer };
@@ -172,16 +213,19 @@ impl Geometry {
         openings
     }
     pub fn new(p: &Project, size: Size) -> Self {
-        let openings = Self::layout(p);
+        let openings = Self::layout(p, size.depth);
         let back = size.depth - p.shape.inset(p.height, p.wall, p.wall);
-        let last = back
-            - p.wall
-            - if p.opposed {
-                (p.driver.depth - p.wall).max(0.)
-            } else {
-                0.
-            };
-        let first = p.driver.depth.max(size.length).max(p.wall);
+        let last = back - p.wall;
+        let driver_end = if p.opposed {
+            openings
+                .iter()
+                .filter(|o| o.driver())
+                .map(|o| o.center[0] + o.cut[0] / 2.)
+                .fold(0., f64::max)
+        } else {
+            p.driver.depth
+        };
+        let first = driver_end.max(size.length).max(p.wall);
         let brace_z = ((first + last) * 0.5).min(last).max(p.wall);
         Self {
             shape: p.shape,
@@ -208,64 +252,105 @@ impl Geometry {
         self.depth - self.shape.inset(self.height, y, self.wall)
     }
 
-    /// Minimum free distance along any basket or duct axis, including
-    /// obstructions within its footprint. The rear of a paired woofer
-    /// faces another motor rather than the cabinet wall.
+    pub fn side(&self, o: Opening) -> bool {
+        self.opposed && o.driver()
+    }
+
+    // Side opening coordinates are (depth from front, height from top).
+    // Inset the slope along its normal, including the radius of the hole.
+    pub fn fits(&self, p: &Project, o: Opening) -> bool {
+        if !self.side(o) {
+            return o.inside(p);
+        }
+        let [z, y] = o.center;
+        let r = o.outer[0] / 2. + 2.;
+        let edge = if self.shape == Shape::Hexagon {
+            self.height / 4. + self.wall / (2. * COS30)
+        } else {
+            self.wall
+        };
+        z >= self.wall + r
+            && z <= self.depth - self.shape.inset(self.height, y, self.wall + r)
+            && y >= edge + r
+            && y <= self.height - edge - r
+    }
+    pub fn clash(&self, a: Opening, b: Opening) -> bool {
+        self.side(a) == self.side(b) && a.intersects(b)
+    }
+
+    // Axis-aligned conservative motor envelope, narrowed by the circular
+    // basket section at the nearest vertical edge of the duct.
+    fn motor_limit(&self, duct: Opening) -> f64 {
+        if !self.opposed {
+            return f64::INFINITY;
+        }
+        let [x, y] = duct.center;
+        if x.min(self.width - x) > self.basket + duct.outer[0] / 2. {
+            return f64::INFINITY;
+        }
+        self.openings
+            .iter()
+            .filter(|o| o.driver())
+            .filter_map(|o| {
+                let dy = ((y - o.center[1]).abs() - duct.outer[1] / 2.).max(0.);
+                let r = o.cut[0] / 2.;
+                (dy < r).then(|| o.center[0] - (r * r - dy * dy).sqrt())
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+    pub fn limit(&self, o: Opening) -> f64 {
+        if self.side(o) {
+            return self.width - self.basket;
+        }
+        let mut end = self.clearance(o);
+        if !o.driver() {
+            end = end.min(self.motor_limit(o));
+        }
+        if self.ribs.iter().any(|r| overlaps(r, o)) {
+            end = end.min(self.brace_z);
+        }
+        end
+    }
     pub fn rear_gap(&self, driver: bool) -> f64 {
         let reach = if driver { self.basket } else { self.length };
         self.openings
             .iter()
-            .copied()
             .filter(|o| o.driver() == driver)
-            .map(|o| {
-                let mut limit = self.clearance(o);
-                if self.opposed && driver {
-                    limit = limit.min(self.depth - self.basket);
-                }
-                if self.ribs.iter().any(|r| overlaps(r, o)) {
-                    limit = limit.min(self.brace_z);
-                }
-                limit - reach
-            })
+            .map(|&o| self.limit(o) - reach)
             .fold(f64::INFINITY, f64::min)
     }
-
     pub fn faults(&self, p: &Project) -> Vec<String> {
         let mut errors = Vec::new();
         if p.driver.rim <= p.driver.cutout {
             errors.push("The frame must be larger than the driver cutout.".into());
         }
-        if self.opposed && self.basket * 2. >= self.depth {
-            errors.push("Opposed baskets collide. Increase depth.".into());
-        } else if self
-            .openings
-            .iter()
-            .any(|&o| o.driver() && self.basket >= self.clearance(o))
-        {
-            errors.push("The driver reaches the back panel. Increase depth.".into());
+        if self.opposed && self.basket * 2. >= self.width {
+            errors.push(format!(
+                "Opposed baskets collide. Increase width above {:.1} mm.",
+                self.basket * 2.
+            ));
+        } else if !self.opposed && self.rear_gap(true) <= 0. {
+            errors.push("Basket hits the back or brace. Increase depth or net volume.".into());
         }
         if p.vented {
             if self.length <= self.wall {
                 errors.push(
                     "Port shorter than the baffle. Increase port area or lower tuning.".into(),
                 );
-            } else if self
-                .openings
-                .iter()
-                .any(|&o| !o.driver() && self.length >= self.clearance(o))
-            {
-                errors.push(
-                    "Straight port reaches the back. Reduce its length or increase depth.".into(),
-                );
+            } else if self.rear_gap(false) <= 0. {
+                errors.push(format!(
+                    "Port hits a panel or basket. Preview clipped by {:.1} mm.",
+                    -self.rear_gap(false)
+                ));
             }
         }
         self.check_bracing(&mut errors);
         for (i, &a) in self.openings.iter().enumerate() {
-            if !a.inside(p) {
+            if !self.fits(p, a) {
                 errors.push(format!("{} is too close to a cabinet edge.", a.name()));
             }
             for &b in &self.openings[..i] {
-                if a.intersects(b) {
+                if self.clash(a, b) {
                     errors.push(format!(
                         "{} and {} need more separation.",
                         a.name(),
@@ -278,23 +363,74 @@ impl Geometry {
     }
 
     fn check_bracing(&self, errors: &mut Vec<String>) {
-        if !self.ribs.is_empty() {
-            let end = self.brace_z + self.wall;
-            if end > self.depth - self.shape.inset(self.height, self.wall, self.wall)
-                || self.opposed && end > self.depth - self.basket
-            {
-                errors.push("Brace will not clear the rear assembly.".into());
+        if self.ribs.is_empty() {
+            return;
+        }
+        let end = self.brace_z + self.wall;
+        if end > self.depth - self.shape.inset(self.height, self.wall, self.wall) {
+            errors.push("Brace will not clear the rear assembly.".into());
+        }
+        for &o in self.openings.iter().filter(|o| self.side(**o)) {
+            let [z, y] = o.center;
+            let r = o.cut[0] / 2.;
+            let dz = (z - z.clamp(self.brace_z, end)).abs();
+            if dz >= r {
+                continue;
             }
-            for &o in &self.openings {
-                let reach = if o.driver() { self.basket } else { self.length };
-                if reach >= self.brace_z && self.ribs.iter().any(|r| overlaps(r, o)) {
+            let span = 2. * (r * r - dz * dz).sqrt();
+            for x in [self.basket / 2., self.width - self.basket / 2.] {
+                let section = Opening {
+                    center: [x, y],
+                    outer: [self.basket, span],
+                    slot: true,
+                    ..o
+                };
+                if self.ribs.iter().any(|r| overlaps(r, section)) {
                     errors.push(format!(
-                        "{} obstructed by brace. Increase depth or move the opening.",
+                        "{} hits the brace. Move the pair forward.",
                         o.name()
                     ));
+                    break;
                 }
             }
         }
+    }
+    // Only offer a change after checking the entire resulting assembly.
+    pub fn fit_depth(p: &Project) -> Option<Project> {
+        let mut candidate = *p;
+        let mut low = if p.fixed { p.depth } else { p.net };
+        let max = if p.fixed { 10000. } else { 5000. };
+        let mut high = (low * 1.05).min(max);
+        let mut best = None;
+        for _ in 0..240 {
+            if p.fixed {
+                candidate.depth = high;
+            } else {
+                candidate.net = high;
+            }
+            if let Ok(size) = candidate.size() {
+                let g = Self::new(&candidate, size);
+                if g.faults(&candidate).is_empty()
+                    && (!p.vented || g.rear_gap(false) >= p.vent.equivalent_diameter())
+                {
+                    best = Some(candidate);
+                    if high - low <= 0.05 {
+                        break;
+                    }
+                    high = (low + high) / 2.;
+                    continue;
+                }
+            }
+            low = high;
+            if let Some(ok) = best {
+                high = (low + if p.fixed { ok.depth } else { ok.net }) / 2.;
+            } else if high >= max {
+                break;
+            } else {
+                high = (high * 1.05).min(max);
+            }
+        }
+        best
     }
     pub fn panels(&self) -> Vec<Panel> {
         let inside = self.depth - 2. * self.wall;
@@ -310,7 +446,7 @@ impl Geometry {
                 Panel {
                     count: 6,
                     name: "Sides · 30° bevel",
-                    w: self.width / 2.,
+                    w: self.width.max(self.height) / 2.,
                     h: inside,
                 },
             ],
@@ -331,7 +467,7 @@ impl Geometry {
         };
         if self.brace != Brace::None {
             let height = self.height - 2. * self.wall;
-            let width = if self.shape == Shape::Hexagon {
+            let width = if self.shape == Shape::Hexagon && !self.opposed {
                 height / COS30
             } else {
                 w
@@ -378,21 +514,56 @@ impl Geometry {
         }
         csv
     }
+    // Side templates include only the stock between front and rear panels.
+    pub fn side_profile(&self, inset: f64) -> Polygon {
+        let t = self.wall;
+        if self.shape == Shape::Hexagon {
+            let start = self.height / 4. + inset / (2. * COS30);
+            return vec![
+                [t, start],
+                [self.depth - t, start],
+                [self.depth - t, self.height - start],
+                [t, self.height - start],
+            ];
+        }
+        let (k, s) = self.shape.slope(self.height);
+        let back = |y| self.depth - self.shape.inset(self.height, y, t);
+        let mut path = vec![[t, inset], [back(inset), inset]];
+        if s > 0. {
+            let bend = k + t * (s.hypot(1.) - 1.) / s;
+            if bend < self.height - inset {
+                path.push([back(bend), bend]);
+            }
+        }
+        let end = self.height - inset;
+        path.extend([[back(end), end], [t, end]]);
+        path
+    }
     pub fn svg(&self) -> String {
-        let w = self.width;
+        let w = if self.opposed {
+            self.width.max(self.depth - 2. * self.wall)
+        } else {
+            self.width
+        };
         let h = self.height;
         let mut groups = String::new();
-        self.baffle(&mut groups, false);
+        self.baffle(&mut groups, None);
         let mut y = h;
         if self.opposed {
-            y += 10.;
-            let _ = writeln!(
-                groups,
-                r#"<g transform="translate(0 {y})"><title>Rear · seen from outside</title>"#
-            );
-            self.baffle(&mut groups, true);
-            groups.push_str("</g>");
-            y += h;
+            for (mirror, name) in [(false, "Right"), (true, "Left")] {
+                y += 10.;
+                let _ = writeln!(
+                    groups,
+                    r#"<g transform="translate(0 {y})"><title>{name} side · outside</title>"#
+                );
+                self.baffle(&mut groups, Some(mirror));
+                groups.push_str("</g>");
+                y += if self.shape == Shape::Hexagon {
+                    h / 2.
+                } else {
+                    h
+                };
+            }
         }
         if self.brace != Brace::None {
             y += 10.;
@@ -431,11 +602,31 @@ impl Geometry {
             }
         }
     }
-    fn baffle(&self, svg: &mut String, rear: bool) {
-        polygon(svg, &self.profile(0.));
-        for opening in self.openings.iter().filter(|o| !rear || o.driver()) {
-            let [x, cy] = opening.center;
-            let cx = if rear { self.width - x } else { x };
+    fn baffle(&self, svg: &mut String, side: Option<bool>) {
+        let map = |[x, y]: [f64; 2]| {
+            let Some(mirror) = side else { return [x, y] };
+            let top = if self.shape == Shape::Hexagon {
+                self.height / 4.
+            } else {
+                0.
+            };
+            [
+                (if mirror { self.depth - x } else { x }) - self.wall,
+                y - top,
+            ]
+        };
+        let panel = if side.is_some() {
+            self.side_profile(0.)
+        } else {
+            self.profile(0.)
+        };
+        polygon(svg, &panel.into_iter().map(map).collect());
+        for opening in self
+            .openings
+            .iter()
+            .filter(|o| self.side(**o) == side.is_some())
+        {
+            let [cx, cy] = map(opening.center);
             let [w, h] = opening.cut;
             if opening.slot {
                 let _ = writeln!(
