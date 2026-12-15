@@ -169,7 +169,7 @@ fn property(value: &JSONValue, name: &str) -> Result<Option<usize>, String> {
     let mut found = None;
     for (index, pair) in key_value_pairs.iter().enumerate() {
         // Delegate escaped identifier and string-key semantics to the JSON5 parser.
-        let key: Value = json5::from_str(&format!("{{{}:null}}", pair.key))
+        let key: Value = json_five::from_str(&format!("{{{}:null}}", pair.key))
             .map_err(|error| error.to_string())?;
         if key.get(name).is_some() && found.replace(index).is_some() {
             return Err(format!(

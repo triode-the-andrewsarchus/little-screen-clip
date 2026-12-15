@@ -6694,7 +6694,6 @@ dependencies = [
  "image 0.25.10",
  "imagesize 0.15.0",
  "json-five",
- "json5",
  "jxl-oxide",
  "kamadak-exif",
  "lib_gerber_edit",

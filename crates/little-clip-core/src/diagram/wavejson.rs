@@ -91,7 +91,7 @@ pub fn parse(source: &str) -> Result<Value, String> {
             _ => (),
         }
     }
-    let value: Value = json5::from_str(source).map_err(|error| error.to_string())?;
+    let value: Value = json_five::from_str(source).map_err(|error| error.to_string())?;
     validate_figure(&value)?;
     Ok(value)
 }
