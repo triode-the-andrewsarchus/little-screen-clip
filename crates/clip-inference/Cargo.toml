@@ -1,0 +1,23 @@
+[package]
+name = "clip-inference"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+little-clip-core = { path = "../little-clip-core" }
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tracing.workspace = true
+tempfile = "3.27"
+ort = { version = "2.0.0-rc.15", features = ["download-binaries", "cuda"] }
+ndarray = "0.17.2"
+
+[lints]
+workspace = true

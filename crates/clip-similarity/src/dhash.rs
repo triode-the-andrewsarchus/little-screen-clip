@@ -72,12 +72,13 @@ pub fn compute_dhash(thumbnail: &ImageThumbnail) -> u64 {
 /// Returns [`None`] if the thumbnail cannot be decoded or if `cancelled` is set.
 pub fn compute_dhash_from_path(path: &Path, cancelled: &AtomicBool) -> Option<u64> {
     // 64px is sufficient resolution for a 9x8 gradient hash and is extremely fast.
-    let thumb = super::super::thumbnail::load(path, DHASH_THUMBNAIL_EDGE, 1, cancelled)?;
+    let thumb =
+        little_clip_core::gallery_image::thumbnail::load(path, DHASH_THUMBNAIL_EDGE, 1, cancelled)?;
     Some(compute_dhash(&thumb))
 }
 
 /// Computes the Hamming distance (number of differing bits) between two 64-bit hashes.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[inline]
 pub fn hamming_distance(a: u64, b: u64) -> u32 {
     (a ^ b).count_ones()

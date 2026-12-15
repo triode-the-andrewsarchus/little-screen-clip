@@ -12,7 +12,6 @@ use ort::{session::SessionOutputs, value::Tensor};
 
 use super::embedding::FeatureVector;
 use crate::{
-    file_manager::{gallery::thumbnail, search::PreviewContext},
     file_source::FileSource,
     onnx_runtime::{
         ModelSession, SIGLIP2_GIANT_MODEL_NAME, SIGLIP2_GIANT_TEXT_MODEL_NAME,
@@ -20,6 +19,7 @@ use crate::{
         models_cache_dir,
     },
 };
+use little_clip_core::{file_source::ReadCheck, gallery_image::thumbnail};
 
 /// Outer chunk size for SigLIP 2 batch accounting & caching.
 pub const SIGLIP_BATCH_SIZE: usize = 32;
@@ -36,7 +36,7 @@ const MIN_NORM_EPSILON: f32 = 1e-7;
 pub struct SiglipEmbedder {
     session: ModelSession,
     /// Revision captured around session creation, rather than after inference.
-    pub(super) encoder_revision: Vec<u8>,
+    pub encoder_revision: Vec<u8>,
 }
 
 impl SiglipEmbedder {
@@ -53,7 +53,7 @@ impl SiglipEmbedder {
 
     /// Attempts to load the SigLIP 2 Giant ONNX vision model, checking `cancelled`
     /// before and after asset acquisition and before ONNX session initialization.
-    pub(super) fn try_new_cancellable(cancelled: &AtomicBool) -> Result<Self, String> {
+    pub fn try_new_cancellable(cancelled: &AtomicBool) -> Result<Self, String> {
         if cancelled.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
         }
@@ -81,11 +81,11 @@ impl SiglipEmbedder {
     pub fn embed_resilient(
         &mut self,
         paths: &[PathBuf],
-        context: &PreviewContext,
+        check: &impl Fn(&Path) -> Result<ReadCheck, String>,
         cancelled: &AtomicBool,
     ) -> Vec<Option<FeatureVector>> {
         embed_with_isolation(paths, cancelled, |paths| {
-            self.embed_batch(paths, context, cancelled)
+            self.embed_batch(paths, check, cancelled)
         })
     }
 
@@ -97,7 +97,7 @@ impl SiglipEmbedder {
     pub fn embed_batch(
         &mut self,
         paths: &[PathBuf],
-        context: &PreviewContext,
+        check: &impl Fn(&Path) -> Result<ReadCheck, String>,
         cancelled: &AtomicBool,
     ) -> Result<Vec<FeatureVector>, String> {
         if paths.is_empty() {
@@ -122,7 +122,7 @@ impl SiglipEmbedder {
                     return Err("Cancelled".into());
                 }
 
-                let thumb = context.read(path, cancelled, || {
+                let thumb = check(path)?.read(cancelled, || {
                     thumbnail::load(path, SIGLIP_INPUT_SIZE, 1, cancelled)
                         .ok_or_else(|| format!("Failed to load thumbnail for {}", path.display()))
                 })?;
@@ -344,14 +344,14 @@ fn reuse_text_encoder<T>(
 static TEXT_ENCODER_CACHE: Mutex<Option<(TextRevision, SiglipTextEmbedder)>> = Mutex::new(None);
 
 /// Releases any cached SigLIP text encoder ONNX session when similarity mode retires.
-pub(super) fn clear_text_encoder_cache() {
+pub fn clear_text_encoder_cache() {
     if let Ok(mut cached) = TEXT_ENCODER_CACHE.try_lock() {
         *cached = None;
     }
 }
 
 /// Reuses the serialized text worker's loaded session across concept searches.
-pub(super) fn embed_query(prompt: &str, cancelled: &AtomicBool) -> Result<Vec<f32>, String> {
+pub fn embed_query(prompt: &str, cancelled: &AtomicBool) -> Result<Vec<f32>, String> {
     static REGISTER: std::sync::Once = std::sync::Once::new();
     REGISTER.call_once(|| little_clip_core::memory::register_cache(clear_text_encoder_cache));
     let mut cached = TEXT_ENCODER_CACHE
@@ -670,7 +670,7 @@ mod tests {
         let vectors = vision
             .embed_batch(
                 &[cat_path, burger_path],
-                &PreviewContext::default(),
+                &|_| Ok(ReadCheck::default()),
                 &AtomicBool::new(false),
             )
             .unwrap();

@@ -9,6 +9,7 @@ license.workspace = true
 ui-inspection = ["eframe/inspection"]
 
 [dependencies]
+clip-similarity = { path = "../clip-similarity" }
 clip-file-formats = { path = "../clip-file-formats" }
 rustix.workspace = true
 clip-search = { path = "../clip-search" }
@@ -66,15 +67,13 @@ x11rb.workspace = true
 
 object = { version = "0.40", default-features = false, features = ["read", "std"] }
 sha2 = "0.10"
-ort = { version = "2.0.0-rc.15", features = ["download-binaries", "cuda"] }
-ndarray = "0.17.2"
 fuse-binwalk = { git = "https://github.com/triode-the-andrewsarchus/fuse-binwalk" }
 rusqlite = { version = "0.43", features = ["bundled", "fallible_uint", "backup", "limits", "hooks", "functions", "serialize"] }
 realfft = "3.5.1"
 midir = "0.11"
-tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
 
 [dev-dependencies]
+clip-similarity = { path = "../clip-similarity", features = ["test-support"] }
 egui_kittest.workspace = true
 clip-ui = { path = "../clip-ui", features = ["test-support"] }
 little-clip-render = { path = "../little-clip-render", features = ["test-support"] }

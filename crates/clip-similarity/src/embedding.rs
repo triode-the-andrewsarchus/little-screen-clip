@@ -138,7 +138,7 @@ impl FeatureRow for FeatureVector {
 /// $C v = \frac{1}{N} X^T (X v)$
 /// which scales as $O(N \cdot D)$ rather than $O(D^2)$, gracefully handling 64-d hashes,
 /// 728-d Gemma embeddings, or 1536-d embeddings without copying feature matrices.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn project_features_to_2d(features: &[Vec<f32>], cancelled: &AtomicBool) -> Vec<(f32, f32)> {
     project_rows_to_2d(features, cancelled)
 }
@@ -238,7 +238,7 @@ fn project_rows_to_2d<F: FeatureRow>(features: &[F], cancelled: &AtomicBool) -> 
 }
 
 /// Projects 64-bit difference hashes into continuous 2D coordinates.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn project_hashes_to_2d(hashes: &[u64]) -> Vec<(f32, f32)> {
     let features: Vec<Vec<f32>> = hashes
         .iter()

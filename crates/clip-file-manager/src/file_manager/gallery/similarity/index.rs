@@ -94,9 +94,9 @@ fn index_with_cache(
             return;
         }
         let paths: Vec<PathBuf> = missing.iter().map(|(path, _, _)| (*path).clone()).collect();
-        let features = neural
-            .as_mut()
-            .map(|model| model.embed_resilient(&paths, context, cancelled));
+        let features = neural.as_mut().map(|model| {
+            model.embed_resilient(&paths, &|path| context.read_check(path), cancelled)
+        });
         results = complete_batch(
             missing,
             features,

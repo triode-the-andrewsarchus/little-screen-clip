@@ -1,0 +1,25 @@
+[package]
+name = "clip-similarity"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+little-clip-core = { path = "../little-clip-core" }
+tracing.workspace = true
+tempfile = "3.27"
+ort = { version = "2.0.0-rc.15", features = ["download-binaries", "cuda"] }
+ndarray = "0.17.2"
+rusqlite = { version = "0.43", features = ["bundled", "fallible_uint", "backup", "limits", "hooks", "functions", "serialize"] }
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
+clip-inference = { path = "../clip-inference" }
+
+[dev-dependencies]
+clip-inference = { path = "../clip-inference", features = ["test-support"] }
+
+[lints]
+workspace = true

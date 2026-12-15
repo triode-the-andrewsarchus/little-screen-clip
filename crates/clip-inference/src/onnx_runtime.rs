@@ -177,7 +177,7 @@ fn load_session_with_options(
 }
 
 /// Loads a bundled model using the same CUDA/CPU fallback as cached models.
-pub(crate) fn load_bundled_session(name: &str, bytes: &[u8]) -> Result<ModelSession, String> {
+pub fn load_bundled_session(name: &str, bytes: &[u8]) -> Result<ModelSession, String> {
     load_session_with_loader(
         name,
         bytes.len() as u64,
@@ -448,7 +448,7 @@ fn lama_pin(url: &str) -> Option<&'static LamaPin> {
     .find(|pin| pin.url == url || pin.aliases.iter().any(|alias| alias == url))
 }
 
-pub(crate) fn lama_uses_byte_output(url: &str) -> bool {
+pub fn lama_uses_byte_output(url: &str) -> bool {
     lama_pin(url).is_some_and(|pin| pin.byte_scale)
 }
 
@@ -731,8 +731,8 @@ pub fn assert_cuda_execution(model_name: &str, run: impl FnOnce(&mut ort::sessio
     );
 }
 
-#[cfg(test)]
-pub(crate) fn assert_bundled_cuda_execution(
+#[cfg(any(test, feature = "test-support"))]
+pub fn assert_bundled_cuda_execution(
     name: &str,
     bytes: &[u8],
     run: impl FnOnce(&mut ort::session::Session),
@@ -924,6 +924,11 @@ mod tests {
 
     #[test]
     #[ignore = "requires cached depth model; validates isolated CPU fallback"]
+    #[allow(
+        clippy::disallowed_types,
+        clippy::disallowed_methods,
+        reason = "Isolate GPU visibility in a child test process"
+    )]
     fn cpu_fallback_without_visible_gpu() {
         const CHILD_FLAG: &str = "LITTLE_CLIP_ORT_CPU_FALLBACK_TEST";
         if std::env::var_os(CHILD_FLAG).is_some() {

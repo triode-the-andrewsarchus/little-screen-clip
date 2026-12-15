@@ -1,14 +1,14 @@
 //! Perceptual similarity gallery layout and zoomable canvas.
 
-mod cache;
+use clip_similarity::cache;
 pub mod canvas;
-pub mod dhash;
-pub mod embedding;
+pub use clip_similarity::dhash;
+pub use clip_similarity::embedding;
 pub mod grid;
 mod index;
 mod layout;
 pub mod scanner;
-pub mod siglip;
+pub use clip_similarity::siglip;
 #[cfg(test)]
 pub mod tests;
 

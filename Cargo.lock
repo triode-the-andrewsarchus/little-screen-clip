@@ -1663,6 +1663,7 @@ dependencies = [
  "chrono",
  "clip-file-formats",
  "clip-search",
+ "clip-similarity",
  "clip-studios",
  "clip-ui",
  "csv",
@@ -1686,9 +1687,7 @@ dependencies = [
  "little-clip-scene",
  "lyon_tessellation",
  "midir",
- "ndarray",
  "object 0.40.0",
- "ort",
  "parquet",
  "raw-cpuid",
  "raw-window-handle",
@@ -1705,7 +1704,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tiny-skia",
- "tokenizers",
  "toml",
  "tracing",
  "tracing-subscriber",
@@ -1726,6 +1724,21 @@ dependencies = [
 [[package]]
 name = "clip-font-assets"
 version = "0.1.0"
+
+[[package]]
+name = "clip-inference"
+version = "0.1.0"
+dependencies = [
+ "little-clip-core",
+ "ndarray",
+ "ort",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tracing",
+]
 
 [[package]]
 name = "clip-media-protocol"
@@ -1787,10 +1800,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "clip-similarity"
+version = "0.1.0"
+dependencies = [
+ "clip-inference",
+ "little-clip-core",
+ "ndarray",
+ "ort",
+ "rusqlite",
+ "tempfile",
+ "tokenizers",
+ "tracing",
+]
+
+[[package]]
 name = "clip-studios"
 version = "0.1.0"
 dependencies = [
  "clip-diagrams",
+ "clip-inference",
  "clip-ui",
  "egui",
  "fastrand",

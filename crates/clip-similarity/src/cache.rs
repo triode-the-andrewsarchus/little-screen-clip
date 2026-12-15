@@ -24,7 +24,7 @@ const FALLBACK_REVISION_PREFIX: &[u8] = b"dhash-fallback-v1:";
 const MAX_FEATURES: usize = 24_000;
 const PRUNE_INTERVAL: usize = 128;
 
-pub(super) fn model_revision() -> Option<Vec<u8>> {
+pub fn model_revision() -> Option<Vec<u8>> {
     let source = FileSource::capture(&models_cache_dir().join(SIGLIP2_GIANT_MODEL_NAME)).ok()?;
     let mut revision = b"siglip2-giant-fp16-rgb256-normalized-v1".to_vec();
     revision.extend(source.revision_key());
@@ -37,14 +37,14 @@ pub(super) fn model_revision() -> Option<Vec<u8>> {
 }
 
 /// One connection per indexing worker. No cache access belongs on the UI thread.
-pub(super) struct FeatureCache {
+pub struct FeatureCache {
     connection: Connection,
     limit: usize,
     writes_since_prune: Cell<usize>,
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct CachedFeature {
+pub struct CachedFeature {
     pub feature: FeatureVector,
     pub neural_fallback: bool,
 }
@@ -54,7 +54,7 @@ fn fallback_revision(model: &[u8]) -> Vec<u8> {
 }
 
 impl FeatureCache {
-    pub(super) fn open() -> Result<Self, String> {
+    pub fn open() -> Result<Self, String> {
         // models/ and photo-similarity.sqlite share the application's XDG cache root.
         Self::open_path(
             &models_cache_dir()
@@ -64,7 +64,7 @@ impl FeatureCache {
         )
     }
 
-    pub(super) fn open_path(path: &Path) -> Result<Self, String> {
+    pub fn open_path(path: &Path) -> Result<Self, String> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
@@ -110,7 +110,7 @@ impl FeatureCache {
 
     /// Executes `f` inside a single SQLite transaction so batch read-hit `last_used`
     /// updates commit once instead of once per row.
-    pub(super) fn with_batch<T>(&self, f: impl FnOnce() -> T) -> T {
+    pub fn with_batch<T>(&self, f: impl FnOnce() -> T) -> T {
         let begun = self.connection.execute_batch("BEGIN IMMEDIATE;").is_ok();
         let result = f();
         if begun {
@@ -119,7 +119,7 @@ impl FeatureCache {
         result
     }
 
-    pub(super) fn load(
+    pub fn load(
         &self,
         path: &Path,
         source: &FileSource,
@@ -155,7 +155,7 @@ impl FeatureCache {
         }))
     }
 
-    pub(super) fn store(
+    pub fn store(
         &self,
         path: &Path,
         source: &FileSource,
