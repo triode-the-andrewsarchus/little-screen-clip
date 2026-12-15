@@ -131,6 +131,30 @@ struct FrameTarget {
 }
 
 impl FrameTarget {
+    fn layout(
+        limits: &wgpu::Limits,
+        width: u32,
+        height: u32,
+    ) -> Result<(u32, u32, u64), SceneError> {
+        if width == 0
+            || height == 0
+            || width > limits.max_texture_dimension_2d
+            || height > limits.max_texture_dimension_2d
+        {
+            return Err(SceneError::Invalid("Invalid scene viewport size".into()));
+        }
+        let row_bytes = width * 4;
+        let padded_row_bytes = row_bytes.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let buffer_bytes = u64::from(padded_row_bytes) * u64::from(height);
+        if buffer_bytes > limits.max_buffer_size {
+            return Err(SceneError::Gpu(
+                "Viewport exceeds GPU readback limits".into(),
+            ));
+        }
+        Ok((row_bytes, padded_row_bytes, buffer_bytes))
+    }
+
     fn new(device: &wgpu::Device, width: u32, height: u32, buffer_bytes: u64) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Scene frame"),
@@ -227,23 +251,8 @@ impl SplatRenderer {
         if self.gpu.lost.load(Ordering::Acquire) {
             *self = Self::new(Arc::clone(&self.scene))?;
         }
-        let limits = self.gpu.device.limits();
-        if width == 0
-            || height == 0
-            || width > limits.max_texture_dimension_2d
-            || height > limits.max_texture_dimension_2d
-        {
-            return Err(SceneError::Invalid("Invalid scene viewport size".into()));
-        }
-        let row_bytes = width * 4;
-        let padded_row_bytes = row_bytes.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
-            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let buffer_bytes = u64::from(padded_row_bytes) * u64::from(height);
-        if buffer_bytes > limits.max_buffer_size {
-            return Err(SceneError::Gpu(
-                "Viewport exceeds GPU readback limits".into(),
-            ));
-        }
+        let (row_bytes, padded_row_bytes, buffer_bytes) =
+            FrameTarget::layout(&self.gpu.device.limits(), width, height)?;
         let camera = camera.camera(&self.scene, width as f32 / height as f32)?;
         self.viewer
             .update_camera(&self.gpu.queue, &camera, UVec2::new(width, height));
@@ -344,6 +353,23 @@ fn encode_linear_rgb_to_srgb(pixels: &mut [u8]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn readback_layout_checks_padded_size_and_viewport_bounds() {
+        let limits = wgpu::Limits {
+            max_buffer_size: 512,
+            ..Default::default()
+        };
+        assert_eq!(
+            super::FrameTarget::layout(&limits, 1, 2).unwrap(),
+            (4, 256, 512)
+        );
+        assert!(super::FrameTarget::layout(&limits, 1, 3).is_err());
+        assert!(super::FrameTarget::layout(&limits, 0, 1).is_err());
+        assert!(
+            super::FrameTarget::layout(&limits, limits.max_texture_dimension_2d + 1, 1).is_err()
+        );
+    }
+
     use super::*;
 
     #[test]
