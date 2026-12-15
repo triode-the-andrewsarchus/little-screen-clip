@@ -261,7 +261,7 @@ impl World {
         }
         if is_level_file(path) {
             let file = open_content(&descriptor_path(&source), true).map_err(|e| e.to_string())?;
-            return Self::open_save(parent, directory, read_spawn_file(file), cancel);
+            return Self::open_save(parent, directory.into_file(), read_spawn_file(file), cancel);
         }
 
         let position = parse_region_name(name).unwrap_or([0, 0]);
@@ -274,7 +274,7 @@ impl World {
             dimensions: vec![Dimension {
                 name: "Region",
                 focus: position,
-                directory,
+                directory: directory.into_file(),
                 regions: BTreeMap::from([(position, region)]),
                 follow_region_alias: true,
             }],

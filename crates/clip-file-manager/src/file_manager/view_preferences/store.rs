@@ -59,7 +59,7 @@ fn validate(state: &State) -> Result<(), String> {
     }
     Ok(())
 }
-pub(super) fn lock(directory: &File) -> Result<File, String> {
+pub(super) fn lock(directory: &kernel_interface::PinnedContentDir) -> Result<File, String> {
     let path = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()))
         .join(".folder-views.lock");
     let lock = match file_source::open_regular_file(&path, false) {

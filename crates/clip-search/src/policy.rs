@@ -225,7 +225,7 @@ impl Root {
     pub fn open(path: &Path) -> Result<Self, String> {
         check_path(path)?;
         let directory = kernel_interface::pin_content_directory(path).map_err(|e| e.to_string())?;
-        Self::from_directory(directory)
+        Self::from_directory(directory.into_file())
     }
     fn from_directory(directory: File) -> Result<Self, String> {
         let actual = check_handle(&directory)?;

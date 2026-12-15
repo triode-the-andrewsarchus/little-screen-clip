@@ -74,7 +74,7 @@ impl Snapshot {
 }
 
 pub(super) struct Output {
-    root: File,
+    root: little_clip_core::kernel_interface::PinnedContentDir,
     pending: Option<std::fs::File>,
     charged: u64,
     budget: u64,

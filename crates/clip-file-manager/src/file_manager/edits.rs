@@ -359,7 +359,7 @@ impl NamingOperation {
     fn stage_content(
         &self,
         content: &super::content::Content,
-        directory: &std::fs::File,
+        directory: &little_clip_core::kernel_interface::PinnedContentDir,
     ) -> Result<PathBuf, String> {
         // Keep both directories anchored until staging cleanup and installation finish.
         let parent = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
@@ -369,14 +369,9 @@ impl NamingOperation {
             .map_err(|e| e.to_string())?;
         let stage = little_clip_core::kernel_interface::pin(staging.path(), false)
             .map_err(|e| e.to_string())?;
-        if !stage.metadata().map_err(|e| e.to_string())?.is_dir()
-            || little_clip_core::kernel_interface::classify_handle(&stage)
-                .map_err(|e| e.to_string())?
-                .protected()
-        {
-            return Err("Captured-content staging directory changed or is protected".into());
-        }
-        let staged = PathBuf::from(format!("/proc/self/fd/{}", stage.as_raw_fd())).join("content");
+        let stage = little_clip_core::kernel_interface::PinnedContentDir::try_from(stage)
+            .map_err(|e| e.to_string())?;
+        let staged = stage.anchor().join("content");
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -387,9 +382,9 @@ impl NamingOperation {
             .map_err(|e| e.to_string())?;
         let target = self.parent.join(&self.name);
         super::filesystem::rename_at_noreplace(
-            stage.as_raw_fd(),
+            &stage,
             std::ffi::OsStr::new("content"),
-            directory.as_raw_fd(),
+            directory,
             &self.name,
         )
         .map_err(|e| e.to_string())?;
@@ -402,13 +397,15 @@ impl NamingOperation {
         self.execute_in(&directory)
     }
 
-    fn execute_in(&self, directory: &std::fs::File) -> Result<PathBuf, String> {
+    fn execute_in(
+        &self,
+        directory: &little_clip_core::kernel_interface::PinnedContentDir,
+    ) -> Result<PathBuf, String> {
         self.preflight()?;
         if let NamingAction::Content(content) = &self.action {
             return self.stage_content(content, directory);
         }
         let name = CString::new(self.name.as_bytes()).map_err(|error| error.to_string())?;
-        let fd = directory.as_raw_fd();
         let result = match &self.action {
             NamingAction::Folder => rustix::fs::mkdirat(
                 directory,
@@ -432,14 +429,18 @@ impl NamingOperation {
                     return Err("Rename source is outside the captured folder".into());
                 }
                 let source_name = source.file_name().ok_or("Missing source name")?;
-                let anchored_source =
-                    PathBuf::from(format!("/proc/self/fd/{fd}")).join(source_name);
+                let anchored_source = directory.anchor().join(source_name);
                 super::system_route::tree(
                     &anchored_source,
                     &std::sync::atomic::AtomicBool::new(false),
                 )?;
-                super::filesystem::rename_at_noreplace(fd, source_name, fd, &self.name)
-                    .map_err(|e| e.to_string())?;
+                super::filesystem::rename_at_noreplace(
+                    directory,
+                    source_name,
+                    directory,
+                    &self.name,
+                )
+                .map_err(|e| e.to_string())?;
                 Ok(())
             }
             NamingAction::Content(_) => unreachable!("content is staged above"),
@@ -487,7 +488,7 @@ pub(super) fn rename_file(
 }
 
 fn renamed_source(
-    directory: &std::fs::File,
+    directory: &little_clip_core::kernel_interface::PinnedContentDir,
     file: &std::fs::File,
     name: &std::ffi::OsStr,
 ) -> Result<crate::file_source::FileSource, String> {
@@ -532,9 +533,9 @@ mod tests {
         let directory = little_clip_core::kernel_interface::pin_content_directory(&parent).unwrap();
         let name = std::ffi::OsStr::new("renamed.txt");
         super::super::filesystem::rename_at_noreplace(
-            directory.as_raw_fd(),
+            &directory,
             original.file_name().unwrap(),
-            directory.as_raw_fd(),
+            &directory,
             name,
         )
         .unwrap();
@@ -596,7 +597,7 @@ mod tests {
             selection_revision: 0,
         };
         operation.preflight().unwrap();
-        let directory = std::fs::File::open(&parent).unwrap();
+        let directory = little_clip_core::kernel_interface::pin_content_directory(&parent).unwrap();
         std::fs::rename(&parent, &moved).unwrap();
         symlink(&redirected, &parent).unwrap();
         operation.stage_content(&content, &directory).unwrap();

@@ -1,7 +1,6 @@
 //! Directory ownership for staged PDF results awaiting viewer publication.
 use super::STAGED_PDF_FILENAME;
 use std::{
-    fs::File,
     os::fd::AsRawFd,
     path::{Path, PathBuf},
 };
@@ -10,8 +9,8 @@ use std::{
 pub(super) struct PdfOutput {
     // Cleanup must run before the parent descriptor it uses is released.
     _directory: tempfile::TempDir,
-    parent: File,
-    staging: File,
+    parent: little_clip_core::kernel_interface::PinnedContentDir,
+    staging: little_clip_core::kernel_interface::PinnedContentDir,
     destination: PathBuf,
 }
 

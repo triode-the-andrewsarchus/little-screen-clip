@@ -30,8 +30,8 @@ struct WorkspaceOwner {
     // Field order keeps both the lock and parent alive during directory cleanup.
     _temporary: tempfile::TempDir,
     _owner_lock: Option<File>,
-    directory: File,
-    _parent: File,
+    directory: crate::kernel_interface::PinnedContentDir,
+    _parent: crate::kernel_interface::PinnedContentDir,
     path: PathBuf,
 }
 

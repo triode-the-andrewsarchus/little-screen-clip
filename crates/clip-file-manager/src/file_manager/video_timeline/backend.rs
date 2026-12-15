@@ -23,7 +23,7 @@ pub(super) struct Rendered {
 // output installation must not follow a replaced temporary-directory path.
 struct TimelineOutput {
     path: PathBuf,
-    directory: std::fs::File,
+    directory: little_clip_core::kernel_interface::PinnedContentDir,
 }
 impl TimelineOutput {
     fn install(&self, bytes: &[u8]) -> Result<(), String> {

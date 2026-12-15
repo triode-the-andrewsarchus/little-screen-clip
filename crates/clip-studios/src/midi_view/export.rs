@@ -121,7 +121,13 @@ pub(super) fn write_unique_midi_export(
     slice_dir: &std::path::Path,
     filename: &str,
     bytes: &[u8],
-) -> Result<(PathBuf, std::fs::File), String> {
+) -> Result<
+    (
+        PathBuf,
+        little_clip_core::kernel_interface::PinnedContentDir,
+    ),
+    String,
+> {
     let directory = little_clip_core::kernel_interface::create_content_directory(slice_dir)
         .map_err(|error| format!("Failed to create MIDI export directory: {error}"))?;
     let path = write_unique_midi_export_in(&directory, filename, bytes)?;
@@ -129,7 +135,7 @@ pub(super) fn write_unique_midi_export(
 }
 
 pub(super) fn write_unique_midi_export_in(
-    directory: &std::fs::File,
+    directory: &little_clip_core::kernel_interface::PinnedContentDir,
     filename: &str,
     bytes: &[u8],
 ) -> Result<PathBuf, String> {

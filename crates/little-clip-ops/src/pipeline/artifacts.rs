@@ -17,8 +17,8 @@ use std::path::{Component, Path, PathBuf};
 pub(super) struct Workspace {
     // Cleanup runs through the held parent, even if its pathname is replaced.
     directory: tempfile::TempDir,
-    parent: File,
-    root: File,
+    parent: little_clip_core::kernel_interface::PinnedContentDir,
+    root: little_clip_core::kernel_interface::PinnedContentDir,
     path: PathBuf,
 }
 
@@ -35,7 +35,10 @@ impl Workspace {
         Self::create_in(&parent, "pipeline-run-")
     }
 
-    fn create_in(parent: &File, prefix: &str) -> io::Result<Self> {
+    fn create_in(
+        parent: &little_clip_core::kernel_interface::PinnedContentDir,
+        prefix: &str,
+    ) -> io::Result<Self> {
         let parent = parent.try_clone()?;
         let directory = tempfile::Builder::new()
             .prefix(prefix)
@@ -167,12 +170,7 @@ impl Workspace {
     fn move_output(&self, path: &Path, destination: &Self) -> io::Result<PathBuf> {
         let name = self.output_name(path)?;
         let original = open_regular_file(&descriptor_path(&self.root).join(name), false)?;
-        rename_at_noreplace(
-            self.root.as_raw_fd(),
-            name,
-            destination.root.as_raw_fd(),
-            name,
-        )?;
+        rename_at_noreplace(&self.root, name, &destination.root, name)?;
         let installed = open_regular_file(&descriptor_path(&destination.root).join(name), false)?;
         let before = original.metadata()?;
         let after = installed.metadata()?;

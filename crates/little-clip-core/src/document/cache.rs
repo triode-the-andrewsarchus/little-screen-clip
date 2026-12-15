@@ -23,7 +23,7 @@ pub struct RenderedPdf {
     _file: File,
     // Temporary paths contain the directory descriptor, so it must outlive cleanup.
     _temporary: Option<(tempfile::NamedTempFile, crate::staging::TemporaryWorkspace)>,
-    _directory: File,
+    _directory: crate::kernel_interface::PinnedContentDir,
 }
 impl RenderedPdf {
     /// Returns the PDF path protected by this value's lifetime.
@@ -136,7 +136,10 @@ fn ensure_in(
     held_pdf(file, Some((temporary, workspace)), directory).map_err(|error| error.to_string())
 }
 
-fn open_cached(path: &Path, directory: &File) -> io::Result<RenderedPdf> {
+fn open_cached(
+    path: &Path,
+    directory: &crate::kernel_interface::PinnedContentDir,
+) -> io::Result<RenderedPdf> {
     use std::os::unix::fs::MetadataExt;
     let file = crate::file_source::open_regular_file(path, false)?;
     file.try_lock_shared().map_err(io::Error::other)?;
@@ -152,7 +155,7 @@ fn open_cached(path: &Path, directory: &File) -> io::Result<RenderedPdf> {
 fn held_pdf(
     file: File,
     temporary: Option<(tempfile::NamedTempFile, crate::staging::TemporaryWorkspace)>,
-    directory: File,
+    directory: crate::kernel_interface::PinnedContentDir,
 ) -> io::Result<RenderedPdf> {
     let path = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
     Ok(RenderedPdf {

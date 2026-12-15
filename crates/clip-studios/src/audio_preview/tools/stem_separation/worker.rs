@@ -13,8 +13,8 @@ pub(super) struct StemOutput {
 pub(super) struct StemFiles {
     // Cleanup through the retained parent before either descriptor closes.
     _temporary: tempfile::TempDir,
-    _parent: std::fs::File,
-    directory: std::fs::File,
+    _parent: little_clip_core::kernel_interface::PinnedContentDir,
+    directory: little_clip_core::kernel_interface::PinnedContentDir,
 }
 
 #[derive(Clone)]
@@ -35,7 +35,7 @@ impl StemWorkerCommand {
     fn command(
         &self,
         source: &Path,
-        directory: &std::fs::File,
+        directory: &little_clip_core::kernel_interface::PinnedContentDir,
     ) -> Result<little_clip_core::process::CommandRequest, String> {
         let request = little_clip_core::process::CommandRequest::new(self.program.as_os_str())
             .args(self.prefix_args.iter().cloned())

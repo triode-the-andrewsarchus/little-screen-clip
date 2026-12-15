@@ -33,7 +33,10 @@ pub fn recipe_script_path(dir: &Path, filename: &str) -> io::Result<PathBuf> {
     }
 }
 
-fn open_script_in(directory: &fs::File, filename: &str) -> io::Result<fs::File> {
+fn open_script_in(
+    directory: &little_clip_core::kernel_interface::PinnedContentDir,
+    filename: &str,
+) -> io::Result<fs::File> {
     let parent = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
     let path = recipe_script_path(&parent, filename)?;
     open_regular_file(&path, false)
@@ -495,7 +498,7 @@ fn script_filename(recipe_name: &str, is_python: bool) -> String {
 fn create_script_scaffold(
     recipe_name: &str,
     is_python: bool,
-    directory: &fs::File,
+    directory: &little_clip_core::kernel_interface::PinnedContentDir,
 ) -> io::Result<String> {
     let filename = script_filename(recipe_name, is_python);
     let recipe_name = recipe_name.replace(['\r', '\n'], " ");
@@ -568,7 +571,11 @@ pub fn create_recipe_script_from_draft(
     Ok((filename, source))
 }
 
-fn create_script_file(directory: &fs::File, filename: &str, content: &str) -> io::Result<fs::File> {
+fn create_script_file(
+    directory: &little_clip_core::kernel_interface::PinnedContentDir,
+    filename: &str,
+    content: &str,
+) -> io::Result<fs::File> {
     let file = create_file_in(Path::new(filename), content.as_bytes(), directory)
         .map_err(io::Error::other)?;
     if let Err(error) = file.set_permissions(fs::Permissions::from_mode(0o755)) {

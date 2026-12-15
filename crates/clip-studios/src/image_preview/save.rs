@@ -85,7 +85,7 @@ pub(super) type DestinationProbe = Task<Result<ClipboardDestination, String>>;
 
 pub(super) struct ClipboardDestination {
     path: PathBuf,
-    directory: File,
+    directory: little_clip_core::kernel_interface::PinnedContentDir,
     existing: Option<crate::file_source::FileSource>,
 }
 
@@ -127,7 +127,9 @@ fn descriptor_path(handle: &File) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()))
 }
 
-fn destination_directory(path: &Path) -> Result<File, String> {
+fn destination_directory(
+    path: &Path,
+) -> Result<little_clip_core::kernel_interface::PinnedContentDir, String> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -528,7 +530,7 @@ fn write_save(
 fn write_guarded_bytes(
     options: &SaveOptions,
     bytes: &[u8],
-    directory: &File,
+    directory: &little_clip_core::kernel_interface::PinnedContentDir,
 ) -> Result<Option<crate::file_source::FileSource>, String> {
     if !options.new_destination_only
         && let Some(source) = &options.source

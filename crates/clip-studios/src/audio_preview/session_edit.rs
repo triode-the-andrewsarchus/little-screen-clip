@@ -128,14 +128,14 @@ struct SessionArtifact {
     // The temporary pathname uses the retained directory descriptor. Drop the
     // temporary file before that descriptor, including on discarded completions.
     _staging: tempfile::NamedTempFile,
-    _directory: std::fs::File,
+    _directory: little_clip_core::kernel_interface::PinnedContentDir,
     identity: crate::file_source::FileSource,
 }
 
 #[derive(Debug)]
 pub(super) struct RenderedSessionFile {
     pub(super) staging: tempfile::NamedTempFile,
-    pub(super) directory: std::fs::File,
+    pub(super) directory: little_clip_core::kernel_interface::PinnedContentDir,
     pub(super) observed: crate::file_source::FileSource,
     _input: std::fs::File,
 }
@@ -157,7 +157,8 @@ pub(super) fn render_session_file(
     render_audio_file(source, expected, check, &region, mode, cancelled, None)
 }
 
-pub(super) fn audio_session_directory() -> Result<std::fs::File, String> {
+pub(super) fn audio_session_directory()
+-> Result<little_clip_core::kernel_interface::PinnedContentDir, String> {
     little_clip_core::kernel_interface::create_content_directory(
         &std::env::temp_dir().join("little_clip_audio_sessions"),
     )
@@ -171,7 +172,7 @@ pub(super) fn render_audio_file(
     region: &AudioSaveRegion,
     mode: export::AudioRenderMode,
     cancelled: &AtomicBool,
-    directory: Option<std::fs::File>,
+    directory: Option<little_clip_core::kernel_interface::PinnedContentDir>,
 ) -> Result<RenderedSessionFile, String> {
     use std::{io::Seek, os::fd::AsRawFd};
     if cancelled.load(Ordering::Acquire) {
@@ -282,7 +283,7 @@ pub(super) fn render_session_edit(
 
 fn prepare_session_artifact(
     staging: tempfile::NamedTempFile,
-    directory: std::fs::File,
+    directory: little_clip_core::kernel_interface::PinnedContentDir,
     edits: &SessionAudioEdits,
     cancelled: &AtomicBool,
 ) -> Result<SessionEditOutcome, String> {
@@ -295,7 +296,7 @@ fn prepare_session_artifact(
 
 pub(super) fn retain_session_file(
     staging: tempfile::NamedTempFile,
-    directory: std::fs::File,
+    directory: little_clip_core::kernel_interface::PinnedContentDir,
     identity: crate::file_source::FileSource,
 ) -> crate::file_source::ReadCheck {
     let artifact = Arc::new(SessionArtifact {

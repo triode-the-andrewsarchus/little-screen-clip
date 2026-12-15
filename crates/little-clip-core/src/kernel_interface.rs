@@ -214,6 +214,48 @@ fn protected_error() -> io::Error {
     )
 }
 
+/// An ordinary directory validated at acquisition and retained across mutations.
+/// The inner descriptor cannot be replaced with an unchecked file.
+#[derive(Debug)]
+pub struct PinnedContentDir(File);
+
+impl PinnedContentDir {
+    /// Retains the same verified directory on an independent descriptor.
+    pub fn try_clone(&self) -> io::Result<Self> {
+        self.0.try_clone().map(Self)
+    }
+
+    /// Descriptor-relative base, valid while this owner is held.
+    pub fn anchor(&self) -> std::path::PathBuf {
+        format!("/proc/self/fd/{}", self.as_raw_fd()).into()
+    }
+
+    /// Transfers ownership to a consumer that only requires a file descriptor.
+    pub fn into_file(self) -> File {
+        self.0
+    }
+}
+
+impl std::ops::Deref for PinnedContentDir {
+    type Target = File;
+
+    fn deref(&self) -> &File {
+        &self.0
+    }
+}
+
+impl std::os::fd::AsFd for PinnedContentDir {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+}
+
+impl AsRawFd for PinnedContentDir {
+    fn as_raw_fd(&self) -> std::os::fd::RawFd {
+        self.0.as_raw_fd()
+    }
+}
+
 /// Pins an ordinary directory for operations relative to its validated handle.
 ///
 /// The caller must retain the returned handle throughout staging and installation.
@@ -222,18 +264,26 @@ fn protected_error() -> io::Error {
 /// # Errors
 /// Returns an error when metadata cannot be inspected, the directory belongs to a
 /// protected kernel filesystem, or the target is not a directory.
-pub fn pin_content_directory(path: &Path) -> io::Result<File> {
+pub fn pin_content_directory(path: &Path) -> io::Result<PinnedContentDir> {
     let directory = pin(path, true)?;
-    if classify_handle(&directory)?.protected() {
-        return Err(protected_error());
+    PinnedContentDir::try_from(directory)
+}
+
+impl TryFrom<File> for PinnedContentDir {
+    type Error = io::Error;
+
+    fn try_from(directory: File) -> io::Result<Self> {
+        if classify_handle(&directory)?.protected() {
+            return Err(protected_error());
+        }
+        if !directory.metadata()?.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "Not an ordinary directory",
+            ));
+        }
+        Ok(PinnedContentDir(directory))
     }
-    if !directory.metadata()?.is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::NotADirectory,
-            "Not an ordinary directory",
-        ));
-    }
-    Ok(directory)
 }
 
 /// Creates missing ordinary directory components and returns a validated handle.
@@ -258,7 +308,7 @@ pub fn pin_content_directory(path: &Path) -> io::Result<File> {
 /// # Errors
 /// Returns an error for protected or non-directory anchors or child components,
 /// unavailable metadata, or directory creation failures.
-pub fn create_content_directory(path: &Path) -> io::Result<File> {
+pub fn create_content_directory(path: &Path) -> io::Result<PinnedContentDir> {
     let mut ancestor = if path.as_os_str().is_empty() {
         Path::new(".")
     } else {
@@ -288,7 +338,10 @@ pub fn create_content_directory(path: &Path) -> io::Result<File> {
     }
 }
 
-fn create_content_directory_in(mut directory: File, path: &Path) -> io::Result<File> {
+fn create_content_directory_in(
+    mut directory: PinnedContentDir,
+    path: &Path,
+) -> io::Result<PinnedContentDir> {
     use std::path::Component;
     for component in path.components() {
         let name = match component {
@@ -302,7 +355,7 @@ fn create_content_directory_in(mut directory: File, path: &Path) -> io::Result<F
                 ));
             }
         };
-        let child = Path::new(&format!("/proc/self/fd/{}", directory.as_raw_fd())).join(name);
+        let child = directory.anchor().join(name);
         directory = match pin_content_directory(&child) {
             Ok(child) => child,
             Err(error) if error.kind() == io::ErrorKind::NotFound && name != ".." => {
@@ -345,7 +398,7 @@ fn require_regular_content(file: &File) -> io::Result<()> {
 /// Resolves untrusted resource names beneath a document's held parent directory.
 #[derive(Debug)]
 /// Ordinary document directory retained for resolution of relative resource names.
-pub struct DocumentResources(File);
+pub struct DocumentResources(PinnedContentDir);
 
 impl DocumentResources {
     pub(crate) fn new(source: &Path) -> io::Result<Self> {

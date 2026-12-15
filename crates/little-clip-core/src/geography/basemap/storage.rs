@@ -10,7 +10,7 @@ use std::{
 
 /// Ordinary directory retained throughout asset staging, installation and cleanup.
 pub struct AssetDirectory {
-    directory: File,
+    directory: kernel_interface::PinnedContentDir,
     display_path: PathBuf,
 }
 impl AssetDirectory {
@@ -20,7 +20,7 @@ impl AssetDirectory {
     pub fn create(path: &Path) -> io::Result<Self> {
         Self::from_file(kernel_interface::create_content_directory(path)?)
     }
-    fn from_file(directory: File) -> io::Result<Self> {
+    fn from_file(directory: kernel_interface::PinnedContentDir) -> io::Result<Self> {
         let display_path = fs::read_link(format!("/proc/self/fd/{}", directory.as_raw_fd()))?;
         Ok(Self {
             directory,
@@ -28,7 +28,7 @@ impl AssetDirectory {
         })
     }
     pub fn path(&self) -> PathBuf {
-        PathBuf::from(format!("/proc/self/fd/{}", self.directory.as_raw_fd()))
+        self.directory.anchor()
     }
     pub fn display_path(&self) -> &Path {
         &self.display_path

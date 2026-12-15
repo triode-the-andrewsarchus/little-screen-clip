@@ -1329,7 +1329,7 @@ pub(super) fn run_audio_save(plan: AudioSavePlan) -> Result<AudioSaveOutcome, St
 pub(super) fn save_audio_region(
     plan: &AudioSavePlan,
     region: &AudioSaveRegion,
-    directory: &std::fs::File,
+    directory: &little_clip_core::kernel_interface::PinnedContentDir,
 ) -> Result<PathBuf, String> {
     save_audio_region_cancellable(plan, region, directory, &AtomicBool::new(false))
         .map(AudioSliceArtifact::retain)
@@ -1337,7 +1337,7 @@ pub(super) fn save_audio_region(
 fn save_audio_region_cancellable(
     plan: &AudioSavePlan,
     region: &AudioSaveRegion,
-    directory: &std::fs::File,
+    directory: &little_clip_core::kernel_interface::PinnedContentDir,
     cancelled: &AtomicBool,
 ) -> Result<AudioSliceArtifact, String> {
     use std::os::fd::AsRawFd;

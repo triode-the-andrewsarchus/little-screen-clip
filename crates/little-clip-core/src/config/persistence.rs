@@ -1,12 +1,12 @@
 //! Atomic configuration publication without losing concurrent setting updates.
 use std::{
-    fs::{self, File, OpenOptions, Permissions},
+    fs::{self, OpenOptions, Permissions},
     io::{self, Read, Write},
-    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 
-fn anchor(path: &Path) -> io::Result<(File, PathBuf)> {
+fn anchor(path: &Path) -> io::Result<(crate::kernel_interface::PinnedContentDir, PathBuf)> {
     // Preserve an existing symlink to a user's configuration file.
     let resolved = match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => fs::canonicalize(path)?,
@@ -22,7 +22,7 @@ fn anchor(path: &Path) -> io::Result<(File, PathBuf)> {
         .file_name()
         .ok_or_else(|| io::Error::other("Missing configuration filename"))?;
     let held = crate::kernel_interface::create_content_directory(directory)?;
-    let pinned = PathBuf::from(format!("/proc/self/fd/{}", held.as_raw_fd())).join(name);
+    let pinned = held.anchor().join(name);
     Ok((held, pinned))
 }
 

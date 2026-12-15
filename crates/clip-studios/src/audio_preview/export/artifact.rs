@@ -7,12 +7,16 @@ use std::{
 
 pub(in crate::audio_preview) struct AudioSliceArtifact {
     pub(in crate::audio_preview) path: PathBuf,
-    directory: File,
+    directory: little_clip_core::kernel_interface::PinnedContentDir,
     installed: File,
     retained: bool,
 }
 impl AudioSliceArtifact {
-    pub(in crate::audio_preview) fn new(path: PathBuf, directory: File, installed: File) -> Self {
+    pub(in crate::audio_preview) fn new(
+        path: PathBuf,
+        directory: little_clip_core::kernel_interface::PinnedContentDir,
+        installed: File,
+    ) -> Self {
         Self {
             path,
             directory,

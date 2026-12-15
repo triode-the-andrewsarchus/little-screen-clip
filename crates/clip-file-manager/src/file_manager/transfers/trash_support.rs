@@ -114,7 +114,10 @@ pub(super) fn restore(item: &trash::TrashItem) -> Result<(), String> {
 }
 
 // The destination handle remains owned through installation and metadata cleanup.
-pub(super) fn restore_in(item: &trash::TrashItem, directory: &std::fs::File) -> Result<(), String> {
+pub(super) fn restore_in(
+    item: &trash::TrashItem,
+    directory: &little_clip_core::kernel_interface::PinnedContentDir,
+) -> Result<(), String> {
     let info = Path::new(&item.id);
     let source = restore_source(item)?;
     let source_name = source.file_name().ok_or("Missing trash filename")?;
@@ -136,13 +139,8 @@ pub(super) fn restore_in(item: &trash::TrashItem, directory: &std::fs::File) -> 
     if identity(&std::fs::symlink_metadata(&source).map_err(|e| e.to_string())?) != expected {
         return Err("Trash payload changed before restore".into());
     }
-    rename_at_noreplace(
-        source_parent.as_raw_fd(),
-        source_name,
-        directory.as_raw_fd(),
-        &item.name,
-    )
-    .map_err(|e| format!("Restore refused: {e}"))?;
+    rename_at_noreplace(&source_parent, source_name, directory, &item.name)
+        .map_err(|e| format!("Restore refused: {e}"))?;
     std::fs::remove_file(&info).map_err(|e| {
         let original = std::fs::read_link(format!("/proc/self/fd/{}", directory.as_raw_fd()))
             .unwrap_or_else(|_| item.original_parent.clone())

@@ -241,7 +241,7 @@ struct MidiExportJob {
 #[derive(Debug)]
 struct MidiExportArtifact {
     path: PathBuf,
-    directory: std::fs::File,
+    directory: little_clip_core::kernel_interface::PinnedContentDir,
     delivery: MidiExportDelivery,
     retain_file: bool,
 }

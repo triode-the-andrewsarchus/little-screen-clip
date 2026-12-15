@@ -227,7 +227,7 @@ impl CommandRequest {
         }
         let mut suffix = OsString::from("/");
         suffix.push(name);
-        self.arg_content_handle(directory, &suffix)
+        self.arg_content_handle(directory.into_file(), &suffix)
     }
 
     /// Retains an explicitly supplied handle and inherits a duplicate in the child.

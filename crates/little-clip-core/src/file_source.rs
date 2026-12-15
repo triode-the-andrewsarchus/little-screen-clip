@@ -2,6 +2,7 @@
 mod rename;
 pub use rename::{rename_at_noreplace, rename_noreplace};
 
+use crate::kernel_interface::PinnedContentDir;
 use std::fs::File;
 use std::io::{Read, Seek, Write};
 use std::os::fd::AsRawFd;
@@ -290,8 +291,7 @@ impl FileSource {
             .unwrap_or(Path::new("."));
         let directory =
             crate::kernel_interface::pin_content_directory(parent).map_err(|e| e.to_string())?;
-        let parent = std::fs::read_link(format!("/proc/self/fd/{}", directory.as_raw_fd()))
-            .map_err(|e| e.to_string())?;
+        let parent = std::fs::read_link(directory.anchor()).map_err(|e| e.to_string())?;
         let destination = parent.join(destination.file_name().ok_or("Missing filename")?);
         self.write_in(&destination, bytes, &directory)
     }
@@ -299,13 +299,13 @@ impl FileSource {
         &self,
         destination: &Path,
         bytes: &[u8],
-        directory: &File,
+        directory: &PinnedContentDir,
     ) -> Result<Self, String> {
         if destination != self.path.as_path() {
             let installed = create_file_in(destination, bytes, directory)?;
             return Self::capture_file(&installed);
         }
-        let parent = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+        let parent = directory.anchor();
         let target = parent.join(destination.file_name().ok_or("Missing filename")?);
         let temporary = stage_file_in(directory, bytes, Some(self.mode))?;
         let current = Self::capture(&target)?;
@@ -332,7 +332,11 @@ impl FileSource {
 /// # Errors
 /// Returns an error for protected/non-directory handles, existing destinations,
 /// missing filenames, or staging/installation failures.
-pub fn create_file_in(destination: &Path, bytes: &[u8], directory: &File) -> Result<File, String> {
+pub fn create_file_in(
+    destination: &Path,
+    bytes: &[u8],
+    directory: &PinnedContentDir,
+) -> Result<File, String> {
     install_new_file_in(destination, bytes, directory, None)
 }
 
@@ -343,7 +347,7 @@ pub fn create_file_in(destination: &Path, bytes: &[u8], directory: &File) -> Res
 pub fn create_ordinary_file_in(
     destination: &Path,
     bytes: &[u8],
-    directory: &File,
+    directory: &PinnedContentDir,
 ) -> Result<File, String> {
     install_new_file_in(destination, bytes, directory, Some(0o666))
 }
@@ -351,10 +355,10 @@ pub fn create_ordinary_file_in(
 fn install_new_file_in(
     destination: &Path,
     bytes: &[u8],
-    directory: &File,
+    directory: &PinnedContentDir,
     initial_mode: Option<u32>,
 ) -> Result<File, String> {
-    let parent = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+    let parent = directory.anchor();
     let target = parent.join(destination.file_name().ok_or("Missing filename")?);
     let temporary = stage_file_in_with_modes(directory, bytes, None, initial_mode)?;
     crate::kernel_interface::pin_content_directory(&parent).map_err(|e| e.to_string())?;
@@ -365,7 +369,7 @@ fn install_new_file_in(
 }
 
 fn stage_file_in(
-    directory: &File,
+    directory: &PinnedContentDir,
     bytes: &[u8],
     mode: Option<u32>,
 ) -> Result<tempfile::NamedTempFile, String> {
@@ -373,12 +377,12 @@ fn stage_file_in(
 }
 
 fn stage_file_in_with_modes(
-    directory: &File,
+    directory: &PinnedContentDir,
     bytes: &[u8],
     final_mode: Option<u32>,
     initial_mode: Option<u32>,
 ) -> Result<tempfile::NamedTempFile, String> {
-    let parent = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+    let parent = directory.anchor();
     crate::kernel_interface::pin_content_directory(&parent).map_err(|error| error.to_string())?;
     let mut builder = tempfile::Builder::new();
     if let Some(mode) = initial_mode {
