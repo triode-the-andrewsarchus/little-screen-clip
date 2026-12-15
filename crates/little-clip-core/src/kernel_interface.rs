@@ -484,7 +484,7 @@ pub fn read_content(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 pub fn read_content_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
-    read_bounded(open_content(path, true)?, limit)
+    crate::file_source::read_file_snapshot_with_source(path, limit).map(|(bytes, _)| bytes)
 }
 
 pub(crate) fn read_bounded(input: impl Read, limit: usize) -> io::Result<Vec<u8>> {
