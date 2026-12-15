@@ -28,6 +28,18 @@ struct Delivery {
     frame: Option<(Update, Vec<u8>)>,
 }
 
+impl Delivery {
+    fn lock(shared: &Mutex<Self>) -> std::sync::MutexGuard<'_, Self> {
+        shared.lock().unwrap_or_else(|poison| {
+            // A frame, its timestamp and its seek epoch must be published together.
+            let mut delivery = poison.into_inner();
+            *delivery = Self::default();
+            shared.clear_poison();
+            delivery
+        })
+    }
+}
+
 pub(super) enum Span {
     From(u64),
     Selection(Range<u64>),
@@ -134,7 +146,10 @@ impl Session {
         }
     }
     pub fn relocate(&self, source: FileSource) {
-        *self.source.lock().unwrap() = source;
+        *self
+            .source
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = source;
     }
     pub fn playing(&self) -> bool {
         self.control.playing && !self.ended && self.error.is_none()
@@ -170,7 +185,10 @@ impl Session {
         }
     }
     fn send(&mut self) {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         let mut next = self.control.clone();
         if next.seek_ms.is_none() {
             next.seek_ms = pending.as_ref().and_then(|old| old.seek_ms);
@@ -179,7 +197,7 @@ impl Session {
         self.control.seek_ms = None;
     }
     pub fn poll(&mut self, ctx: &egui::Context) {
-        let mut delivery = self.delivery.lock().unwrap();
+        let mut delivery = Delivery::lock(&self.delivery);
         if let Some(tracks) = delivery.tracks.take() {
             self.tracks = tracks;
         }
@@ -250,7 +268,11 @@ struct Worker {
 }
 impl Worker {
     fn run(self, cancel: &AtomicBool) -> Result<(), String> {
-        let source = self.source.lock().unwrap().clone();
+        let source = self
+            .source
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
         let (pin, _) =
             crate::file_source::ReadCheck::default().open(source.path(), Some(&source), cancel)?;
         let mut connection = self.context.read(source.path(), cancel, || {
@@ -272,7 +294,7 @@ impl Worker {
             let packet = Update::read(&mut reader).map_err(|error| error.to_string())?;
             self.check(&pin, cancel)?;
             let completed = self.settings.end_ms.is_some() && packet.0.ended;
-            let mut delivery = self.delivery.lock().unwrap();
+            let mut delivery = Delivery::lock(&self.delivery);
             if let Some(tracks) = &packet.0.tracks {
                 delivery.tracks = Some(tracks.clone());
             }
@@ -289,7 +311,11 @@ impl Worker {
         Ok(())
     }
     fn check(&self, pin: &File, cancel: &AtomicBool) -> Result<(), String> {
-        let source = self.source.lock().unwrap().clone();
+        let source = self
+            .source
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
         self.context
             .read(source.path(), cancel, || source.check_file(pin))
     }
@@ -330,7 +356,11 @@ impl Connection {
         Ok(connection)
     }
     fn controls(&mut self, pending: &Mutex<Option<Control>>) -> io::Result<()> {
-        if let Some(mut latest) = pending.lock().unwrap().take() {
+        if let Some(mut latest) = pending
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
+        {
             if latest.seek_ms.is_none() {
                 latest.seek_ms = self
                     .pending

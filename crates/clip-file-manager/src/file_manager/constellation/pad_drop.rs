@@ -211,7 +211,7 @@ impl ConstellationState {
             return false;
         }
         self.checkpoint_bank(false);
-        self.playback.lock().unwrap().voices[drop.index]
+        super::output::Rack::lock(&self.playback).voices[drop.index]
             .drain(..)
             .for_each(|player| player.stop());
         let slot = &mut self.pack_bank.slots[drop.index];

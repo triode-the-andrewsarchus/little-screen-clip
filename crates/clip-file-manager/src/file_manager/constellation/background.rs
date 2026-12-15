@@ -119,14 +119,10 @@ impl ConstellationState {
         !self.background.is_empty()
             || self.active_job.is_some()
             || self.pending_hover_path.is_some()
-            || !self.playback.lock().unwrap().auditions.is_empty()
-            || self
-                .playback
-                .lock()
-                .unwrap()
-                .voices
-                .iter()
-                .any(|voices| !voices.is_empty())
+            || {
+                let rack = output::Rack::lock(&self.playback);
+                !rack.auditions.is_empty() || rack.voices.iter().any(|voices| !voices.is_empty())
+            }
     }
 
     /// Reports accepted mutations whose completions must be observed before close.

@@ -154,7 +154,7 @@ impl ConstellationState {
             self.handle_explore_escape(ui.ctx());
         }
         if self.take_audition_shortcuts(ui) {
-            self.playback.lock().unwrap().show_midi_notes = false;
+            super::output::Rack::lock(&self.playback).show_midi_notes = false;
             self.play_nearest_neighbor(on_play_sample);
         }
         #[cfg(not(test))]
@@ -323,7 +323,7 @@ impl ConstellationState {
             .memory(|memory| memory.focused())
             .is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some());
         self.checkpoint_bank(ui.input(|input| input.pointer.any_down()) || text_focused);
-        self.playback.lock().unwrap().sync(&self.pack_bank);
+        super::output::Rack::lock(&self.playback).sync(&self.pack_bank);
     }
 
     /// Handles pad and history keys, returning whether to audition a neighbor.

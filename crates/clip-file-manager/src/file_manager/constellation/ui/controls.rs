@@ -722,7 +722,7 @@ impl ConstellationState {
         if self.browser_open {
             return None;
         }
-        self.playback.lock().unwrap().show_midi_notes = false;
+        super::super::output::Rack::lock(&self.playback).show_midi_notes = false;
         if !advance && self.pack_shelf_open && self.pad_editor_open && !self.output_editor_open {
             let layers = &self.pack_bank.slots[self.selected_slot].samples;
             if let Some(sample) = layers

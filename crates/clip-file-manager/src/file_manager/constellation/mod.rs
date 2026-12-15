@@ -666,10 +666,7 @@ impl ConstellationState {
         if let Some(midi) = &self.midi {
             midi.suspend();
         }
-        self.playback
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .stop();
+        output::Rack::lock(&self.playback).stop();
         self.hover_cancelled.store(true, Ordering::Relaxed);
         self.pending_hover_path = None;
     }
@@ -679,7 +676,7 @@ impl ConstellationState {
         &mut self,
         source: Box<dyn rodio::Source<Item = f32> + Send>,
     ) -> Option<rodio::Player> {
-        let mut rack = self.playback.lock().unwrap();
+        let mut rack = output::Rack::lock(&self.playback);
         rack.sync(&self.pack_bank);
         if rack.output.is_none() {
             rack.output =
@@ -692,10 +689,10 @@ impl ConstellationState {
         Some(player)
     }
     pub(crate) fn set_map_playing(&mut self, playing: bool) {
-        self.playback.lock().unwrap().map_playing = playing;
+        output::Rack::lock(&self.playback).map_playing = playing;
     }
     fn audition_layers(&mut self, samples: &[sample_pack::SlotSample]) {
-        let mut rack = self.playback.lock().unwrap();
+        let mut rack = output::Rack::lock(&self.playback);
         rack.sync(&self.pack_bank);
         rack.audition(samples);
     }
@@ -712,10 +709,7 @@ impl ConstellationState {
     /// Retriggers replace that pad's voices; nonzero choke groups also retire peers.
     /// Velocity zero is a note-off and never chokes or restarts a pad.
     fn trigger_slot_velocity(&mut self, slot_idx: usize, velocity: u8) {
-        let mut playback = self
-            .playback
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let mut playback = output::Rack::lock(&self.playback);
         playback.sync(&self.pack_bank);
         if playback.trigger(slot_idx, velocity) && velocity != 0 {
             self.slot_flash[slot_idx] = Some(Instant::now());
@@ -762,7 +756,7 @@ impl ConstellationState {
             self.pack_bank.slots[slot_idx].choke_group = 0;
             self.pack_bank.slots[slot_idx].choke_priority = 0;
             self.pack_bank.prune_mute_groups();
-            for player in self.playback.lock().unwrap().voices[slot_idx].drain(..) {
+            for player in output::Rack::lock(&self.playback).voices[slot_idx].drain(..) {
                 player.stop();
             }
         }
@@ -796,10 +790,7 @@ impl ConstellationState {
         self.queue_audio_loads();
         self.poll_hover_previews();
         {
-            let mut playback = self
-                .playback
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
+            let mut playback = output::Rack::lock(&self.playback);
             playback.sync(&self.pack_bank);
             playback.retire();
         }
@@ -961,6 +952,25 @@ mod tests {
             Some(HOVER_WORKER_RETRY - early)
         );
         assert!(state.hover_req_tx.is_none());
+    }
+
+    #[test]
+    fn interrupted_rack_is_silenced_before_ui_reuse() {
+        let mut state = ConstellationState::new();
+        let rack = state.playback.clone();
+        assert!(
+            std::thread::spawn(move || {
+                let mut rack = rack.lock().unwrap();
+                rack.map_playing = true;
+                rack.show_midi_notes = true;
+                panic!("interrupted mixer update");
+            })
+            .join()
+            .is_err()
+        );
+        state.stop_playback();
+        let rack = state.playback.lock().unwrap();
+        assert!(!rack.map_playing && !rack.show_midi_notes);
     }
 
     #[test]

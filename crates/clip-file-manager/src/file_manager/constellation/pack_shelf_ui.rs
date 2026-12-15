@@ -100,7 +100,7 @@ impl ConstellationState {
                     self.slot_flash[slot_idx] = Some(Instant::now());
                 }
             } else {
-                self.playback.lock().unwrap().show_midi_notes = false;
+                super::output::Rack::lock(&self.playback).show_midi_notes = false;
                 self.trigger_slot(slot_idx);
             }
         }
@@ -187,7 +187,7 @@ impl ConstellationState {
         }
         let mut hovered = None;
         let (playing, show_midi_notes): ([bool; super::sample_pack::NUM_SLOTS], bool) = {
-            let rack = self.playback.lock().unwrap();
+            let rack = super::output::Rack::lock(&self.playback);
             (
                 std::array::from_fn(|index| {
                     rack.voices[index].iter().any(|player| !player.empty())

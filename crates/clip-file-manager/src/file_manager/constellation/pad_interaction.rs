@@ -193,7 +193,7 @@ impl ConstellationState {
             return;
         }
         self.checkpoint_bank(false);
-        let mut rack = self.playback.lock().unwrap();
+        let mut rack = super::output::Rack::lock(&self.playback);
         for index in [drag.index, target] {
             rack.voices[index]
                 .drain(..)

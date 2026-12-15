@@ -369,6 +369,18 @@ impl Default for Rack {
     }
 }
 impl Rack {
+    /// An interrupted mixer update can leave some voices alive. Silence the
+    /// entire rack before accepting another UI or MIDI event.
+    pub fn lock(shared: &std::sync::Mutex<Self>) -> std::sync::MutexGuard<'_, Self> {
+        shared.lock().unwrap_or_else(|poison| {
+            let mut rack = poison.into_inner();
+            rack.stop();
+            rack.show_midi_notes = false;
+            shared.clear_poison();
+            rack
+        })
+    }
+
     pub fn sync(&mut self, bank: &super::sample_pack::SamplePackBank) {
         let cache_changed = self
             .bank

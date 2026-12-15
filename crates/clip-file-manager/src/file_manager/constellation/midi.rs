@@ -139,7 +139,7 @@ fn dispatch_hit(
         return None;
     }
     let (pad, velocity) = note_hit(message)?;
-    let mut rack = playback.lock().unwrap_or_else(|error| error.into_inner());
+    let mut rack = super::output::Rack::lock(playback);
     if !active.load(Ordering::SeqCst) || epoch.load(Ordering::SeqCst) != generation {
         return None;
     }

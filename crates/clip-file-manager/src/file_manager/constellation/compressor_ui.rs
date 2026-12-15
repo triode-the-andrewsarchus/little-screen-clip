@@ -25,7 +25,7 @@ impl ConstellationState {
             }
         });
         let (levels, reduction, running) = {
-            let rack = self.playback.lock().unwrap();
+            let rack = super::output::Rack::lock(&self.playback);
             rack.output
                 .as_ref()
                 .map_or(([-120.0; 2], 0.0, false), |output| {
@@ -36,7 +36,7 @@ impl ConstellationState {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(33));
         }
-        let history = self.playback.lock().unwrap().history.clone();
+        let history = super::output::Rack::lock(&self.playback).history.clone();
         let (outer, response) = ui.allocate_exact_size(
             Vec2::new(
                 ui.available_width(),
