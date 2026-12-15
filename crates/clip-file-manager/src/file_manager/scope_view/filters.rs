@@ -339,8 +339,8 @@ impl Viewer {
     }
 
     fn filter_visibility_button(&mut self, ui: &mut Ui, index: usize, visible: bool) -> bool {
-        let action = if visible { "Hide" } else { "Show" };
-        if ui.small_button(action).clicked() {
+        let mut shown = visible;
+        if clip_ui::buttons::toggle(ui, &mut shown, "Show").changed() {
             self.filters
                 .lanes
                 .get_mut(&index)

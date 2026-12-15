@@ -630,13 +630,16 @@ impl Viewer {
                 }
             });
         });
-        clip_ui::ui_ext::loading_icon_slot(
+        let show_busy = clip_ui::ui_ext::loading_icon_slot(
             ui,
             ui.scope_id().with("vcv-panel-job"),
             busy,
             "Updating panel artwork…",
         );
         if let Some(job) = &self.panel_job {
+            if !show_busy {
+                return;
+            }
             if job.task.token.load(Ordering::Relaxed) {
                 ui.label("Cancelling panel job…");
             } else {

@@ -266,12 +266,8 @@ impl Frequency {
                     }
                 }
             }
-            if ui
-                .button(if self.linear { "Linear" } else { "dB" })
-                .clicked()
-            {
-                self.linear = !self.linear;
-            }
+            clip_ui::buttons::toggle(ui, &mut self.linear, "Linear")
+                .on_hover_text("Use a linear scale instead of decibels");
             if ui.button("Fit frequencies").clicked() {
                 self.span = None;
             }

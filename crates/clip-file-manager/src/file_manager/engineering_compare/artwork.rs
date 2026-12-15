@@ -158,8 +158,16 @@ impl View {
         let show_b = show_b || hold_space(ui.ctx());
         let wanted = (pair, self.tolerance_um);
         self.update(ui.ctx(), wanted, files, format);
+        let comparing = clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("compare_registered"),
+            self.pending.is_some(),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         let Some((_, display)) = self.display.as_ref().filter(|(key, _)| *key == wanted) else {
-            ui.label("Comparing registered artwork…");
+            if comparing {
+                ui.label("Comparing registered artwork…");
+            }
             return;
         };
         let display = match display {
@@ -195,15 +203,10 @@ impl View {
                 ui.label(error);
                 return;
             }
-            let Some((key, textures)) = &self.layer_overview.display else {
-                ui.label("Rendering selected layers…");
-                return;
-            };
-            if *key != self.hidden_layers {
-                ui.label("Rendering selected layers…");
-                return;
-            }
-            textures
+            self.layer_overview
+                .display
+                .as_ref()
+                .map_or(&display.overview, |(_, textures)| textures)
         };
         let focus = display.describe(ui, unit, &self.hidden_layers);
         let (bounds, y_down) = display.comparison.frame();
@@ -275,21 +278,27 @@ impl View {
                 Err(error) => detail_text = format!("Detail unavailable · {error}"),
             }
         }
-        if self.detail.pending.is_some() {
-            detail_text.push_str(if detail_text.is_empty() {
-                "Rendering detail…"
-            } else {
-                " · Updating…"
-            });
-        }
         eda::paint_crosshair(&painter, rect, mapping.screen([0.0, 0.0]));
-        if !detail_text.is_empty() {
-            ui.label(detail_text);
-        }
-        if let Some(pointer) = response.hover_pos() {
-            let [x, y] = mapping.world(pointer);
-            ui.label(format!("X {x:.3} · Y {y:.3} {unit}"));
-        }
+        ui.horizontal(|ui| {
+            ui.set_min_height(clip_ui::ui_ext::CONTROL_HEIGHT);
+            let layers = self.layer_overview.pending.is_some();
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("detail"),
+                layers || self.detail.pending.is_some(),
+                if layers {
+                    "Rendering selected layers…"
+                } else {
+                    "Updating detail…"
+                },
+            );
+            if let Some(pointer) = response.hover_pos() {
+                let [x, y] = mapping.world(pointer);
+                ui.monospace(format!("X {x:.3} · Y {y:.3} {unit}"));
+            }
+            ui.add(egui::Label::new(&detail_text).truncate())
+                .on_hover_text(detail_text);
+        });
     }
 
     fn controls(&mut self, ui: &mut Ui, fabrication: bool) {
@@ -302,20 +311,32 @@ impl View {
             ] {
                 clip_ui::buttons::choice(ui, &mut self.mode, mode, label);
             }
-            match self.mode {
-                Mode::Overlay => {
-                    let opacity_resp = ui
-                        .add(egui::Slider::new(&mut self.opacity, 0.0..=1.0).text("B opacity"))
-                        .on_hover_text("Overlay opacity (double-click to reset)");
-                    if clip_ui::sliders::slider_double_clicked(ui, &opacity_resp) {
-                        self.opacity = 0.5;
+            let width = ui.spacing().slider_width
+                + clip_ui::ui_ext::equal_button_width(ui, &["B opacity 0.00"], false);
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, clip_ui::ui_ext::CONTROL_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_width(width);
+                    match self.mode {
+                        Mode::Overlay => {
+                            let opacity_resp = ui
+                                .add(
+                                    egui::Slider::new(&mut self.opacity, 0.0..=1.0)
+                                        .text("B opacity"),
+                                )
+                                .on_hover_text("Overlay opacity (double-click to reset)");
+                            if clip_ui::sliders::slider_double_clicked(ui, &opacity_resp) {
+                                self.opacity = 0.5;
+                            }
+                        }
+                        Mode::Changes => {
+                            ui.checkbox(&mut self.only_changes, "Changes only");
+                        }
+                        _ => {}
                     }
-                }
-                Mode::Changes => {
-                    ui.checkbox(&mut self.only_changes, "Changes only");
-                }
-                _ => {}
-            }
+                },
+            );
             if fabrication {
                 egui::ComboBox::from_label("Edge tolerance")
                     .selected_text(if self.tolerance_um == 0 {

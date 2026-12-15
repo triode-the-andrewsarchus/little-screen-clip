@@ -188,9 +188,8 @@ impl Viewer {
         });
         if let Some((_, info, selection)) = &loaded_meta {
             shell = shell.with_badge(info, None);
-            if let Some((_, sel_label)) = selection {
-                shell = shell.with_badge(sel_label, None);
-            }
+            shell =
+                shell.with_header_readout(selection.as_ref().map_or("", |(_, label)| label), 204.0);
         }
         let mut fit_clicked = false;
         let mut copy_clicked = false;
@@ -198,23 +197,22 @@ impl Viewer {
         let copies_busy = copies.busy();
         shell.render_header(ui, |ui| {
             if let Some((_, _, selection)) = &loaded_meta {
-                if let Some((sel_count, _)) = selection {
-                    if ui.small_button("Clear selection").clicked() {
-                        clear_clicked = true;
-                    }
-                    if ui
-                        .add_enabled(
-                            *sel_count <= MAX_EXPORT_SAMPLES && !copies_busy,
-                            egui::Button::new("Copy I/Q CSV"),
-                        )
-                        .on_hover_text(
-                            "Copy up to 262,144 normalized I/Q sample pairs as a CSV file",
-                        )
-                        .clicked()
-                    {
-                        copy_clicked = true;
-                    }
-                }
+                let can_copy = selection
+                    .as_ref()
+                    .is_some_and(|(count, _)| *count <= MAX_EXPORT_SAMPLES);
+                clear_clicked = ui
+                    .add_enabled(
+                        selection.is_some(),
+                        clip_ui::buttons::ButtonRole::Secondary.button("Clear selection", palette),
+                    )
+                    .clicked();
+                copy_clicked = ui
+                    .add_enabled(
+                        can_copy && !copies_busy,
+                        clip_ui::buttons::ButtonRole::Secondary.button("Copy I/Q CSV", palette),
+                    )
+                    .on_hover_text("Copy up to 262,144 normalized I/Q sample pairs as a CSV file")
+                    .clicked();
                 if ui.button("Fit recording").clicked() {
                     fit_clicked = true;
                 }
@@ -396,7 +394,6 @@ impl Viewer {
             return;
         };
         self.displays.spectrum_key = Some(request.clone());
-        self.displays.spectrum = None;
         self.displays.spectrum_job = Some(start_job(ctx, move |cancel| {
             recording.checked(cancel, |capture| request.read(capture, cancel))
         }));
@@ -415,7 +412,11 @@ impl Viewer {
     }
 
     fn current_spectrum(&self) -> Option<Result<&spectrum::Measurement, &str>> {
+        if self.displays.spectrum_job.is_some() {
+            return None;
+        }
         let result = self.displays.spectrum.as_ref()?;
+
         let key = self.displays.spectrum_key.as_ref()?;
         (key == &self.spectrum_request()).then(|| result.as_ref().map_err(String::as_str))
     }

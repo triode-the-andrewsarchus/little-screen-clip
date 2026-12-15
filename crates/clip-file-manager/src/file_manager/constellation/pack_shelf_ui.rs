@@ -260,6 +260,7 @@ impl ConstellationState {
                         );
                         Self::paint_pad_status(
                             ui,
+                            index,
                             rect,
                             slot,
                             unavailable,
@@ -355,6 +356,7 @@ impl ConstellationState {
     /// Keeps transient readiness and explicit pad flags out of the assignment logic.
     fn paint_pad_status(
         ui: &mut egui::Ui,
+        index: usize,
         rect: Rect,
         slot: &super::sample_pack::PackSlot,
         unavailable: bool,
@@ -381,6 +383,12 @@ impl ConstellationState {
                 visuals.weak_text_color(),
             );
         }
+        let loading = clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with(("pad", index)),
+            loading,
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         let state_pos = rect.right_top() + Vec2::new(-28.0, 10.0);
         if unavailable {
             painter.circle_filled(state_pos, 3.0, visuals.error_fg_color);

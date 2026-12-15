@@ -109,14 +109,15 @@ impl View {
             ui.label(error);
         } else if self.run.is_some() {
             ui.horizontal(|ui| {
+                ui.set_min_height(clip_ui::ui_ext::CONTROL_HEIGHT);
                 if show_spinner {
-                    ui.add(egui::Spinner::new().size(clip_ui::ui_ext::CONTROL_ICON_SIZE));
+                    ui.spinner();
+                    ui.label(if self.cancelled {
+                        "Cancelling simulation…"
+                    } else {
+                        "Running simulation…"
+                    });
                 }
-                ui.label(if self.cancelled {
-                    "Cancelling ngspice…"
-                } else {
-                    "Running confined ngspice…"
-                });
             });
         } else if let Some(error) = &self.runner_error {
             ui.label(error);

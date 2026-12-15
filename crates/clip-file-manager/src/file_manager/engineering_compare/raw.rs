@@ -73,6 +73,12 @@ impl View {
         colors: WorkbenchColors,
     ) {
         self.update(ui.ctx(), key, files);
+        let reading = clip_ui::ui_ext::debounced_busy(
+            ui.ctx(),
+            ui.scope_id().with("waveform_pair"),
+            self.data.is_none(),
+            clip_ui::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         let data = match &self.data {
             Some(Ok(data)) => data,
             Some(Err(error)) => {
@@ -80,7 +86,9 @@ impl View {
                 return;
             }
             None => {
-                ui.label("Reading waveform pair…");
+                if reading {
+                    ui.label("Reading waveform pair…");
+                }
                 return;
             }
         };
@@ -389,6 +397,8 @@ impl Graph {
             let x = x.value_at(pointer.x);
             let x = Scale::decades(self.log_x).value(x);
             ui.label(format!("X {x:.6e}"));
+        } else {
+            ui.label("");
         }
     }
 }

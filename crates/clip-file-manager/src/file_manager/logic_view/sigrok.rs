@@ -217,9 +217,12 @@ impl Panel {
     }
 
     pub fn table(&mut self, ui: &mut Ui, clock: Clock) -> Option<(Range<f64>, f64)> {
-        if self.decode.is_some() {
-            ui.weak("Decoding the selected logic samples…");
-        }
+        clip_ui::ui_ext::loading_icon_slot(
+            ui,
+            ui.scope_id().with("decoding"),
+            self.decode.is_some(),
+            "Decoding selected samples…",
+        );
         let output = match self.output.as_ref()? {
             Ok(output) => output,
             Err(error) => {

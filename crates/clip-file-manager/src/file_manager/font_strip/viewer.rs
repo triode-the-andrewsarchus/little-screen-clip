@@ -199,14 +199,13 @@ impl Viewer {
                     }
                 });
             }
-            if let Some(character) = self.selected {
-                ui.horizontal(|ui| {
-                    ui.label(format!("Selected: {character} · U+{:04X}", character as u32));
-                    if ui.add(ButtonRole::Secondary.button("Copy character", palette)).clicked() {
-                        ui.ctx().copy_text(character.to_string());
-                    }
-                });
-            }
+ui.horizontal(|ui| {
+let label = self.selected.map_or_else(|| "Select a character".to_owned(),|character|format!("Selected: {character} · U+{:04X}",character as u32));
+if ui.add_enabled(self.selected.is_some(),ButtonRole::Secondary.button("Copy character",palette)).clicked() && let Some(character)=self.selected {
+ ui.ctx().copy_text(character.to_string());
+}
+ui.label(label);
+});
             ui.label("Dim cells are missing from this font. Complex scripts are shown as individual glyphs.");
             ui.separator();
             ui.label(&self.description);

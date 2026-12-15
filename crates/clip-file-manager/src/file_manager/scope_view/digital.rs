@@ -338,12 +338,15 @@ impl Digital {
                 }
             }
         }
+        clip_ui::ui_ext::loading_icon_slot(
+            ui,
+            ui.scope_id().with("transitions"),
+            self.pending.is_some(),
+            "Reading digital transitions…",
+        );
         match self.visible_window() {
             Some((_, Err(error))) => {
                 ui.weak(error);
-            }
-            None if self.pending.is_some() => {
-                ui.weak("Reading digital transitions…");
             }
             _ => {}
         }

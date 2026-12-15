@@ -578,6 +578,12 @@ impl TraceSpectrum {
             },
         };
         let cursor = paint_measurement(ui, plot, &response, &mut span, &mut display, shown);
+        clip_ui::ui_ext::loading_icon_slot(
+            heading,
+            heading.scope_id().with("fft"),
+            ready.is_none(),
+            "Computing spectrum…",
+        );
         match ready {
             Some(
                 result @ ResultView {
@@ -597,10 +603,7 @@ impl TraceSpectrum {
                 heading.weak("No contiguous samples");
                 None
             }
-            None => {
-                heading.weak("Computing FFT…");
-                None
-            }
+            None => None,
         }
     }
 }

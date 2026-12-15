@@ -70,13 +70,12 @@ impl TraceDisplay {
         if self.hidden && origin {
             ui.weak("Peak source");
         } else {
-            let action = if self.hidden { "Show" } else { "Hide" };
-            if ui
-                .small_button(action)
-                .on_hover_text("Show or hide this trace on the time axis")
-                .clicked()
+            let mut visible = !self.hidden;
+            if clip_ui::buttons::toggle(ui, &mut visible, "Show")
+                .on_hover_text("Show this trace on the time axis")
+                .changed()
             {
-                self.hidden = !self.hidden;
+                self.hidden = !visible;
             }
         }
         if (!self.hidden || origin)

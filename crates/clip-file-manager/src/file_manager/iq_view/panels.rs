@@ -416,18 +416,22 @@ impl Viewer {
             spacing.button_padding = vec2(4.0, 2.0);
             spacing.item_spacing = vec2(5.0, 4.0);
             self.spectrum_controls(ui);
+            let reading = self.count() >= 2 && self.current_spectrum().is_none();
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("read_spectrum"),
+                reading,
+                "Reading spectrum…",
+            );
             match self.current_spectrum() {
                 Some(Ok(measurement)) => show_measurement(ui, measurement, self.show_density),
                 Some(Err(error)) => {
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 }
-                None => {
-                    ui.weak(if self.count() < 2 {
-                        "Needs at least two samples"
-                    } else {
-                        "Reading spectrum…"
-                    });
+                None if self.count() < 2 => {
+                    ui.weak("Needs at least two samples");
                 }
+                None => {}
             }
             self.peak_controls(ui);
         });
@@ -442,6 +446,21 @@ impl Viewer {
         let paint = ui.painter_at(outer);
         paint.rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
         let Some(Ok(measurement)) = measurement else {
+            // A retained trace is display-only until the request and recording match.
+            if let Some(Ok(previous)) = &self.displays.spectrum
+                && self.displays.spectrum_job.is_some()
+            {
+                let density = self.show_density && plot::density_offset(&previous.frame).is_some();
+                plot::spectrum(
+                    &paint,
+                    rect,
+                    &previous.frame,
+                    None,
+                    None,
+                    ui.visuals().weak_text_color(),
+                    density,
+                );
+            }
             return;
         };
         let frame = &measurement.frame;

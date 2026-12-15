@@ -257,11 +257,16 @@ impl Panel {
                 }
                 coverage(ui, summary);
             }
-            if self.pending() {
-                ui.weak("Reading conversations…");
-            } else if !indexed {
-                ui.weak("Waiting for the capture index…");
-            }
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("conversations"),
+                self.pending() || !indexed,
+                if indexed {
+                    "Reading conversations…"
+                } else {
+                    "Waiting for the capture index…"
+                },
+            );
         });
         action
     }

@@ -155,11 +155,14 @@ impl Viewer {
         if let Some(errors) = errors_badge {
             shell = shell.with_badge(errors, Some(colors.warning));
         }
-        if let Some(indexing) = indexing_badge {
-            shell = shell.with_badge(indexing, None);
-        }
         let mut open_intervals = None;
         shell.render_header(ui, |ui| {
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("index_frames"),
+                indexing_badge.is_some(),
+                "Indexing all frames…",
+            );
             if actions_in_header {
                 open_intervals = self.intervals_action(ui);
                 self.copy_action(ui, copies);
@@ -267,17 +270,19 @@ impl Viewer {
         let stream = self
             .inspected_row()
             .and_then(|row| self.source_frame(row))
-            .and_then(Stream::of)?;
-        ui.add_enabled(
-            self.index.is_some(),
-            egui::Button::new(format!("Intervals for {}", stream.id)),
-        )
-        .on_hover_text(format!(
-            "Measure adjacent observed frames on {}",
-            stream.channel
-        ))
-        .clicked()
-        .then_some(stream)
+            .and_then(Stream::of);
+        let response = ui.add_enabled(
+            self.index.is_some() && stream.is_some(),
+            egui::Button::new("Intervals"),
+        );
+        let stream = stream?;
+        response
+            .on_hover_text(format!(
+                "Measure adjacent frames for {} on {}",
+                stream.id, stream.channel
+            ))
+            .clicked()
+            .then_some(stream)
     }
 
     fn copy_action(&self, ui: &mut Ui, copies: &mut Copies) {
@@ -285,11 +290,7 @@ impl Viewer {
             self.inspected_row()
                 .map(|row| Selection::Rows(row..row + 1))
         });
-        let label = if self.selection.is_some() {
-            "Copy source range as CSV"
-        } else {
-            "Copy frame as CSV"
-        };
+        let label = "Copy CSV";
         if ui
             .add_enabled(
                 self.index.is_some() && selection.is_some() && !copies.busy(),
@@ -431,10 +432,16 @@ impl Viewer {
             ui.monospace(activity::time_label(visible.start - full.start));
             ui.weak("–");
             ui.monospace(activity::time_label(visible.end - full.start - 1));
-            if self.viewport.is_some() && ui.button("Fit").clicked() {
+            if ui
+                .add_enabled(self.viewport.is_some(), egui::Button::new("Fit"))
+                .clicked()
+            {
                 self.viewport = None;
             }
-            if self.selection.is_some() && ui.button("Clear range").clicked() {
+            if ui
+                .add_enabled(self.selection.is_some(), egui::Button::new("Clear range"))
+                .clicked()
+            {
                 self.selection = None;
             }
         });
@@ -634,7 +641,13 @@ impl Viewer {
                     },
                 ));
             }
-            if self.order.sort.is_some() && ui.small_button("Restore capture order").clicked() {
+            if ui
+                .add_enabled(
+                    self.order.sort.is_some(),
+                    egui::Button::new("Restore capture order").small(),
+                )
+                .clicked()
+            {
                 self.order.sort = None;
                 self.rebuild_frame_order();
                 if let Some(row) = self.selected {

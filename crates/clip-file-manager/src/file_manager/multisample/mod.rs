@@ -632,13 +632,7 @@ impl Viewer {
             explorer::Mode::Mapping => "Keys → · velocity ↑ · click / drag to hear the mapping",
         };
         ui.small(hint);
-        let bottom_reserve = if self.audio.is_some() {
-            112.0
-        } else if self.error.is_some() {
-            64.0
-        } else {
-            38.0
-        };
+        let bottom_reserve = 112.0;
         let (rect, _) = ui.allocate_exact_size(
             egui::vec2(
                 ui.available_width(),

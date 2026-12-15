@@ -329,11 +329,14 @@ impl Shared {
                         timeline::shared_color(ui.visuals()),
                         format!("{} · {name}", source.name()),
                     );
+                    clip_ui::ui_ext::loading_icon_slot(
+                        ui,
+                        ui.scope_id().with("shared_range"),
+                        waveform.is_none(),
+                        "Measuring shared range…",
+                    );
                     match waveform {
-                        None => {
-                            ui.weak("Measuring shared range…");
-                            None
-                        }
+                        None => None,
                         Some(Err(error)) => {
                             ui.colored_label(ui.visuals().error_fg_color, error);
                             None
@@ -348,6 +351,12 @@ impl Shared {
                     }
                 })
                 .inner;
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("shared_power"),
+                wants_power && totals.is_none(),
+                "Measuring power totals…",
+            );
             let power = if wants_power {
                 match totals {
                     Some(Ok(result)) => result
@@ -355,10 +364,7 @@ impl Shared {
                         .as_ref()
                         .and_then(|power| power::readings(ui, power, scope, clock)),
                     Some(Err(_)) => None,
-                    None => {
-                        ui.weak("Measuring power totals…");
-                        None
-                    }
+                    None => None,
                 }
             } else {
                 None

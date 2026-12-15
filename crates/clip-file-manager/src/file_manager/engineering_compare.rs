@@ -149,7 +149,6 @@ impl Viewer {
         let modes_in_header = !has_diff && ui.available_width() >= 760.0;
         let has_tags = self.tags.is_some();
         let mut back = false;
-        let mut refresh_matches = false;
         crate::shell::StudioShell::new(
             "Compare files",
             crate::icons::Icon::BinaryDiff,
@@ -160,13 +159,6 @@ impl Viewer {
             if has_diff {
                 back = ui.button("Back to comparison").clicked();
             } else if modes_in_header {
-                if self.mode == Mode::Fields
-                    && ui
-                        .checkbox(&mut self.show_matches, "Show matching fields")
-                        .changed()
-                {
-                    refresh_matches = true;
-                }
                 if has_tags {
                     clip_ui::buttons::choice(ui, &mut self.mode, Mode::Memory, "Memory map");
                 }
@@ -180,9 +172,6 @@ impl Viewer {
                 clip_ui::buttons::choice(ui, &mut self.mode, Mode::Sources, "Sources");
             }
         });
-        if refresh_matches {
-            self.refresh_fields();
-        }
         if let Some(diff) = &mut self.diff {
             if !back {
                 let ctx = ui.ctx().clone();
@@ -211,13 +200,6 @@ impl Viewer {
                 }
                 if self.tags.is_some() {
                     clip_ui::buttons::choice(ui, &mut self.mode, Mode::Memory, "Memory map");
-                }
-                if self.mode == Mode::Fields
-                    && ui
-                        .checkbox(&mut self.show_matches, "Show matching fields")
-                        .changed()
-                {
-                    self.refresh_fields();
                 }
             });
         }
@@ -265,7 +247,15 @@ impl Viewer {
 
     fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.strong("Compare files");
+            if ui
+                .add_enabled(
+                    self.mode == Mode::Fields,
+                    egui::Checkbox::new(&mut self.show_matches, "Show matching fields"),
+                )
+                .changed()
+            {
+                self.refresh_fields();
+            }
             if self.sources.len() > 2 && self.task.is_none() {
                 self.select_pair(ui);
             }
@@ -311,9 +301,12 @@ impl Viewer {
                 self.offset = (self.offset + WINDOW).min(max.saturating_sub(1));
                 self.scanned_to = self.offset;
             }
-            if self.task.is_some() {
-                ui.spinner();
-            }
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("compare"),
+                self.task.is_some(),
+                "Comparing files…",
+            );
         });
     }
 

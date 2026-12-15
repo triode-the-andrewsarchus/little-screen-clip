@@ -60,9 +60,12 @@ impl Fields {
                     egui::Button::new("Apply"),
                 )
                 .clicked();
-            if applying {
-                ui.weak("Reading recording…");
-            }
+            clip_ui::ui_ext::loading_icon_slot(
+                ui,
+                ui.scope_id().with("read_recording"),
+                applying,
+                "Reading recording…",
+            );
         });
         apply.then(|| self.interpret())
     }

@@ -53,11 +53,7 @@ impl Digital {
             .is_some_and(|draft| draft.channel == index);
         let color = super::plot::color(index);
         ui.horizontal(|ui| {
-            if ui
-                .small_button(if self.shown[index] { "Hide" } else { "Show" })
-                .clicked()
-            {
-                self.shown[index] = !self.shown[index];
+            if clip_ui::buttons::toggle(ui, &mut self.shown[index], "Show").changed() {
                 ui.ctx().request_repaint();
             }
             ui.colored_label(color, &self.config.lanes[index].name)
