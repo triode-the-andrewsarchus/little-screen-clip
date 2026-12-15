@@ -14,6 +14,10 @@ impl Canvas<'_> {
         let axis = V::new(o.center[0] as f32, o.center[1] as f32, -gap);
         let radius = o.cut[0] as f32 * 0.5;
         let wall = self.body.wall as f32;
+        if !o.driver() && self.body.folded() && self.body.bend_error(o).is_none() {
+            self.bent(o, gap);
+            return;
+        }
         if o.slot {
             self.slot(axis, o);
             return;
@@ -35,6 +39,71 @@ impl Canvas<'_> {
         }
     }
 
+    fn bent(&mut self, o: Opening, gap: f32) {
+        let path = self.body.route(o);
+        let steps = if o.slot { 4 } else { 48 };
+        let point = |i: usize, j: usize, outer: bool| {
+            let [w, h] = if outer {
+                o.outer
+            } else if o.slot {
+                o.cut
+            } else {
+                [self.body.bore; 2]
+            };
+            let [x, y] = if o.slot {
+                [[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]][j % 4]
+            } else {
+                let (sin, cos) = (std::f64::consts::TAU * j as f64 / steps as f64).sin_cos();
+                [cos, sin]
+            };
+            let q = path.point(i, y * h / 2.);
+            let z = if o.slot && outer && i == 0 {
+                self.body.wall
+            } else {
+                q.x
+            };
+            V::new(
+                (o.center[0] + x * w / 2.) as f32,
+                q.y as f32,
+                z as f32 - gap,
+            )
+        };
+        for j in 0..steps {
+            let quad = |i, outer| [point(i, j, outer), point(i, j + 1, outer)];
+            for i in 0..path.legs {
+                for outer in [false, true] {
+                    let [a, b] = quad(i, outer);
+                    let [c, d] = quad(i + 1, outer);
+                    let n = (b - a)
+                        .cross(&(c - a))
+                        .try_normalize(0.001)
+                        .unwrap_or_default();
+                    let shade = if outer {
+                        0.23 + 0.29 * n.dot(&V::new(0.3, -0.8, 0.4)).abs()
+                    } else {
+                        0.09
+                    };
+                    let ink = if o.slot {
+                        self.finish.wood()
+                    } else {
+                        V::repeat(130.)
+                    };
+                    self.quad(
+                        [a, b, d, c].map(|v| self.vertex(v, ink * shade)),
+                        Surface::Shaded,
+                    );
+                }
+            }
+            for i in [0, path.legs] {
+                let [a, b] = quad(i, true);
+                let [c, d] = quad(i, false);
+                self.quad(
+                    [a, b, d, c].map(|v| self.vertex(v, V::repeat(91.))),
+                    Surface::Shaded,
+                );
+            }
+        }
+    }
     fn driver(&mut self, c: V, r: f32, cut: f32) {
         let depth = self.body.basket as f32;
         let inner = cut.min(0.92 * r);

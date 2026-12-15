@@ -2,6 +2,7 @@
 //! constant pressure mode is handled analytically using the exact net air
 //! volume. Reduce the remaining Neumann problem by inverse iteration on
 //! smooth trial functions and the actual aperture forcing vectors.
+use super::super::super::interior::{Lining, V as SectionPoint};
 use super::{Geometry, Port, V, checked};
 use nalgebra::{DMatrix, DVector, SymmetricEigen};
 use std::{f64::consts::PI, sync::atomic::AtomicBool};
@@ -10,6 +11,7 @@ type Vector = DVector<f64>;
 struct Edge(usize, usize, f64);
 struct Grid {
     cells: Vec<V>,
+    treatment: Vec<f64>,
     links: Vec<Edge>,
     span: V,
     step: V,
@@ -24,10 +26,20 @@ impl Grid {
     fn new(g: &Geometry) -> Self {
         let span = V::new(g.width, g.height, g.depth).add_scalar(-2. * g.wall);
         let longest = (span.max() / 85.).ceil().clamp(22., 40.);
-        let n = span.map(|v| (longest * v / span.max()).round().max(8.) as usize);
+        let mut n = span.map(|v| (longest * v / span.max()).round().max(8.) as usize);
+        // Folded passages may be narrower than a standard cell. Refine
+        // across the folds, keeping the same resolution as panels move
+        // during optimization. Bound total work even for very large boxes.
+        let upright = g
+            .boards()
+            .filter(|s| (s.b.y - s.a.y).abs() > (s.b.x - s.a.x).abs())
+            .count();
+        let across = (upright * 11).min(72).min(64000 / (n.x * n.y));
+        n.z = n.z.max(across);
         let step = span.component_div(&n.map(|v| v as f64));
         let mut grid = Self {
             cells: vec![],
+            treatment: vec![],
             links: vec![],
             span,
             step,
@@ -42,13 +54,13 @@ impl Grid {
             if !contains(&profile, p) || p.z > g.depth - g.shape.inset(g.height, p.y, g.wall) {
                 continue;
             }
-            if p.z < g.length
-                && g.openings
-                    .iter()
-                    .any(|o| !o.driver() && o.contains([p.x, p.y]))
+            if g.in_duct(p.x, p.y, p.z)
+                || g.boards()
+                    .any(|s| s.distance(SectionPoint::new(p.z, p.y)) < g.wall / 2.)
             {
                 continue;
             }
+            grid.treatment.push(treatment(g, p, step));
             let i = grid.cells.len();
             ids[id] = Some(i);
             grid.cells.push(pos);
@@ -59,7 +71,7 @@ impl Grid {
                 let Some(j) = ids[id - strides[axis]] else {
                     continue;
                 };
-                if axis == 2 && grid.blocked(g, p) {
+                if grid.blocked(g, p, axis) {
                     continue;
                 }
                 grid.links.push(Edge(i, j, (1000. / step[axis]).powi(2)));
@@ -68,9 +80,41 @@ impl Grid {
         grid
     }
     // Block a full face even when a brace is thinner than a cell.
-    fn blocked(&self, g: &Geometry, p: V) -> bool {
+    fn blocked(&self, g: &Geometry, p: V, axis: usize) -> bool {
+        if axis == 0 {
+            return false;
+        }
+        let b = SectionPoint::new(p.z, p.y);
+        let mut a = b;
+        a[2 - axis] -= self.step[axis];
+        if g.boards().any(|panel| panel.crosses(a, b)) {
+            return true;
+        }
+        if axis != 2 {
+            return false;
+        }
+
         let z = g.brace_z + g.wall / 2.;
         p.z >= z && p.z - self.step.z < z && g.ribs.iter().any(|r| contains(r, p))
+    }
+    fn connected(&self) -> bool {
+        let mut sets = vec![0; self.cells.len()];
+        for (i, v) in sets.iter_mut().enumerate() {
+            *v = i;
+        }
+        fn root(sets: &mut [usize], mut i: usize) -> usize {
+            while sets[i] != i {
+                sets[i] = sets[sets[i]];
+                i = sets[i];
+            }
+            i
+        }
+        for &Edge(i, j, _) in &self.links {
+            let (a, b) = (root(&mut sets, i), root(&mut sets, j));
+            sets[a] = b;
+        }
+        let first = root(&mut sets, 0);
+        (1..sets.len()).all(|i| root(&mut sets, i) == first)
     }
     fn apply(&self, x: &Vector, out: &mut Vector) {
         out.fill(0.);
@@ -88,7 +132,10 @@ impl Grid {
         let mut d = r.clone();
         let mut a = x.clone();
         let mut rr = r.norm_squared();
-        for _ in 0..60 {
+        // More iterations for elongated cells along tightly folded ducts.
+        let iterations =
+            (60. * (self.step.max() / self.step.min()).sqrt()).clamp(60., 180.) as usize;
+        for _ in 0..iterations {
             self.apply(&d, &mut a);
             let denom = d.dot(&a);
             if denom <= 1e-18 || rr < 1e-12 {
@@ -183,6 +230,20 @@ impl Grid {
         }
         let eig = SymmetricEigen::try_new(k, 1e-12, 10000)
             .ok_or("Cavity eigenproblem failed to converge")?;
+        let participation = if self.treatment.iter().any(|v| *v > 0.) {
+            let vectors = DMatrix::from_columns(&space) * &eig.eigenvectors;
+            vectors
+                .column_iter()
+                .map(|col| {
+                    col.iter()
+                        .zip(&self.treatment)
+                        .map(|(v, a)| v * v * a)
+                        .sum::<f64>()
+                })
+                .collect::<Vec<_>>()
+        } else {
+            vec![0.; n]
+        };
         let projection = DMatrix::from_fn(loads.len(), n, |i, j| {
             loads[i].dot(&space[j]) * (self.cells.len() as f64).sqrt()
         });
@@ -194,6 +255,7 @@ impl Grid {
             }
             modes.push(Mode {
                 omega: super::SPEED * v.sqrt(),
+                participation: participation[i],
                 weight: coupling.column(i).into_owned(),
             });
         }
@@ -216,6 +278,7 @@ fn extend(space: &mut Vec<Vector>, mut x: Vector) {
 
 pub(super) struct Mode {
     pub omega: f64,
+    pub participation: f64,
     pub weight: Vector,
 }
 pub(super) fn solve(
@@ -227,9 +290,53 @@ pub(super) fn solve(
     if grid.cells.len() < 100 || grid.step.max() > 100. {
         return Err("Cabinet exceeds the spatial mesh limits.".into());
     }
+    if !grid.connected() {
+        return Err("Isolated air pocket. Widen the gap between panels.".into());
+    }
     let loads = ports
         .iter()
         .map(|port| grid.aperture(port, g.wall))
         .collect::<Vec<_>>();
     grid.modes(&loads, cancel)
+}
+
+// Treated boundary area per cell volume, in inverse metres. Project
+// wall losses onto the individual pressure modes, without counting
+// internal panel faces as exterior walls.
+fn treatment(g: &Geometry, p: V, step: V) -> f64 {
+    let l = g.interior.lining;
+    if l.material.resistivity().is_none() {
+        return 0.;
+    }
+    let x = (g.width - g.panel_span(p.y)) / 2.;
+    let rear = g.depth - g.shape.inset(g.height, p.y, g.wall);
+    let distances = [
+        p.x - x,
+        g.width - x - p.x,
+        p.y - g.wall,
+        g.height - g.wall - p.y,
+        p.z - g.wall,
+        rear - p.z,
+    ];
+    distances
+        .into_iter()
+        .enumerate()
+        .filter(|(i, d)| l.walls[*i] && *d < step[i / 2])
+        .map(|(i, _)| 1000. / step[i / 2])
+        .sum::<f64>()
+        * l.coverage
+}
+
+// Miki's porous layer impedance, rigid backing, exp(+jwt). Use the
+// dissipative part only: air volume already includes the porous layer.
+pub(super) fn loss(l: Lining, hz: f64) -> f64 {
+    let Some(sigma) = l.material.resistivity() else {
+        return 0.;
+    };
+    let x = 1000. * hz / sigma;
+    let z = 1. + super::C::new(5.50, -8.43) * x.powf(-0.632);
+    let k = (1. + super::C::new(7.81, -11.41) * x.powf(-0.618))
+        * (std::f64::consts::TAU * hz / super::SPEED);
+    let admittance = super::C::I * (k * l.thickness * 0.001).tan() / z;
+    super::SPEED * admittance.re.max(0.)
 }

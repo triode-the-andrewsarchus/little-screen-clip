@@ -94,6 +94,7 @@ impl Metric {
 pub(super) struct Curves<'a> {
     pub current: &'a Curve,
     pub complete: bool,
+    pub proposed: bool,
     pub pinned: Option<&'a Curve>,
 }
 impl Curves<'_> {
@@ -188,7 +189,14 @@ impl Charts {
             if curves.pinned.is_some() {
                 let [primary, pinned] = colors(ui);
                 ui.colored_label(primary, "Current");
-                ui.colored_label(pinned, "Pinned");
+                ui.colored_label(
+                    pinned,
+                    if curves.proposed {
+                        "Proposed"
+                    } else {
+                        "Pinned"
+                    },
+                );
             }
         });
     }

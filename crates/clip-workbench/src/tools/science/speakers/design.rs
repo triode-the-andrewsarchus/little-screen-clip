@@ -150,6 +150,8 @@ pub enum Brace {
 #[serde(deny_unknown_fields)]
 pub struct Project {
     #[serde(default)]
+    pub interior: super::interior::Interior,
+    #[serde(default)]
     pub shape: Shape,
     #[serde(default)]
     pub brace: Brace,
@@ -176,6 +178,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
+            interior: Default::default(),
             shape: Shape::Rectangle,
             brace: Brace::None,
             opposed: false,
@@ -212,6 +215,7 @@ pub struct Size {
     pub vents: f64,
     pub drivers: f64,
     pub braces: f64,
+    pub panels: f64,
 }
 impl Project {
     pub fn parallel(&self) -> usize {
@@ -243,12 +247,8 @@ impl Project {
         let solids = drivers + self.extra + vents + braces;
         let face = area(&outline(self.shape, self.width, self.height, self.wall));
         let lost = self.wall + self.shape.mean_inset(self.height, self.wall);
-        let gross = if self.fixed {
-            face * (self.depth - lost) * 1e-6
-        } else {
-            self.net + solids
-        };
-        let net = gross - solids;
+        let (gross, panels) = self.resolve_air(face * 1e-6, lost, solids)?;
+        let net = gross - solids - panels;
         if net < 0.001 {
             return Err(
                 "The parts fill the cabinet. Increase its dimensions or reduce displacement.",
@@ -278,6 +278,7 @@ impl Project {
             vents,
             drivers,
             braces,
+            panels,
         })
     }
 
@@ -417,6 +418,16 @@ impl Project {
         {
             std::mem::swap(&mut p.width, &mut p.height);
         }
+        p.check_array()?;
+        p.interior.validate()?;
+        p.numeric_bounds()?;
+        p.driver.validate()?;
+        p.size()?;
+        Ok(p)
+    }
+
+    fn check_array(&self) -> Result<(), String> {
+        let p = self;
         if !(1..=MAX_DRIVERS).contains(&p.count)
             || !(1..=p.count).contains(&p.series)
             || !p.count.is_multiple_of(p.series)
@@ -428,10 +439,7 @@ impl Project {
         if p.offsets.iter().flatten().any(|v| v.abs() > 20000.) {
             return Err("The baffle position is outside the editable range.".into());
         }
-        p.numeric_bounds()?;
-        p.driver.validate()?;
-        p.size()?;
-        Ok(p)
+        Ok(())
     }
 
     fn numeric_bounds(&self) -> Result<(), String> {
