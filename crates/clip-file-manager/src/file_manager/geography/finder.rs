@@ -586,7 +586,7 @@ mod tests {
         .unwrap();
         let mut harness = Harness::builder()
             .with_size(egui::vec2(360.0, 480.0))
-            .with_context_setup(egui_extras::install_image_loaders)
+            .with_context_setup(clip_ui::icons::install_image_loaders)
             .build_ui_state(
                 |ui, (finder, doc, selected)| {
                     finder.shortcut(ui.ctx());

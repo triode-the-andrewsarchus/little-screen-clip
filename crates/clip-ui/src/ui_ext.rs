@@ -500,7 +500,7 @@ pub fn clamp_overlay_rect(ideal_min: Pos2, size: Vec2, bounds: Rect) -> Rect {
 /// Set readable workbench defaults. Secondary text uses color and weight for
 /// hierarchy; `.small()` must remain as legible as ordinary control labels.
 pub fn configure_workbench_style(ctx: &egui::Context) {
-    egui_extras::install_image_loaders(ctx);
+    crate::icons::install_image_loaders(ctx);
     // Add portable CJK and broad monochrome emoji fallbacks after Latin fonts.
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
@@ -1988,7 +1988,7 @@ mod tests {
     #[test]
     fn split_handle_hit_radius_contains_the_readable_icon() {
         let ctx = egui::Context::default();
-        egui_extras::install_image_loaders(&ctx);
+        crate::icons::install_image_loaders(&ctx);
         let mut radius = 0.0;
         let center = Pos2::new(100.0, 100.0);
         let output = crate::test_support::run_frame(&ctx, egui::RawInput::default(), |ctx| {

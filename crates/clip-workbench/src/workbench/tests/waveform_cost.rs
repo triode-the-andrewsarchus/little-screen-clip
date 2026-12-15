@@ -93,7 +93,7 @@ fn measure_prepared_audio_frames() {
             ] {
                 let ctx = egui::Context::default();
                 crate::ui_ext::configure_workbench_style(&ctx);
-                egui_extras::install_image_loaders(&ctx);
+                clip_ui::icons::install_image_loaders(&ctx);
                 ctx.set_pixels_per_point(density);
                 studio.view_start_sec = 0.0;
                 studio.view_duration_sec = seconds;

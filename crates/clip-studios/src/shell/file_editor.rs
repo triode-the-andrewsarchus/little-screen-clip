@@ -224,7 +224,7 @@ mod tests {
             let mut heights = Vec::new();
             for photo in [false, true] {
                 let ctx = Context::default();
-                egui_extras::install_image_loaders(&ctx);
+                clip_ui::icons::install_image_loaders(&ctx);
                 crate::ui_ext::configure_workbench_style(&ctx);
                 let chrome = FileEditor {
                     path: "photos/photo.png".into(),

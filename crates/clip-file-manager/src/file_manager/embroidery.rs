@@ -379,7 +379,7 @@ mod tests {
         let palette = AppPalette::default();
         let mut harness = Harness::builder()
             .with_size(vec2(640.0, 480.0))
-            .with_context_setup(egui_extras::install_image_loaders)
+            .with_context_setup(clip_ui::icons::install_image_loaders)
             .build_ui_state(
                 move |ui, viewer| viewer.ui(ui, &mut false, &palette),
                 viewer,

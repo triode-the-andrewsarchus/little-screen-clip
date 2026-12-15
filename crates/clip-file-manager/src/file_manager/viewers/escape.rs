@@ -33,7 +33,7 @@ fn frame(viewers: &mut Viewers, ctx: &Context, events: Vec<Event>) -> (bool, egu
 fn open(path: &Path) -> (Viewers, Context) {
     let mut viewers = Viewers::default();
     let ctx = Context::default();
-    egui_extras::install_image_loaders(&ctx);
+    clip_ui::icons::install_image_loaders(&ctx);
     viewers.open(path.to_path_buf());
     super::tests::finish_loading(&mut viewers, &ctx);
     assert!(

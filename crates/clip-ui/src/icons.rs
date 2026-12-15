@@ -2,9 +2,11 @@
 //!
 //! Provides resolution-independent vector icons embedded directly into the binary
 //! that adapt to the fixed Light/Dark palette and contrast requirements via
-//! `egui_extras` SVG loader and `egui::Image::tint`.
+//! the shared SVG loader and `egui::Image::tint`.
 
 use egui::{self, Color32, Response, Ui, Vec2};
+mod loader;
+pub use loader::install as install_image_loaders;
 
 macro_rules! define_icons {
     ($($icon:ident),+ $(,)?) => {
@@ -690,7 +692,7 @@ mod tests {
     #[test]
     fn all_icons_load_valid_svg_bytes() {
         let ctx = egui::Context::default();
-        egui_extras::install_image_loaders(&ctx);
+        crate::icons::install_image_loaders(&ctx);
 
         for icon in Icon::ALL {
             let bytes = icon.svg_bytes();
@@ -719,7 +721,7 @@ mod raster_size_tests {
     #[test]
     fn painting_large_icon_after_small_icon_does_not_reuse_the_small_raster() {
         let ctx = egui::Context::default();
-        egui_extras::install_image_loaders(&ctx);
+        crate::icons::install_image_loaders(&ctx);
         for edge in [16.0, 40.0, 64.0, 16.0] {
             let texture = Icon::Folder
                 .image(edge)

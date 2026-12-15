@@ -11,7 +11,7 @@ test-support = []
 [dependencies]
 little-clip-core = { path = "../little-clip-core" }
 egui.workspace = true
-egui_extras.workspace = true
+resvg.workspace = true
 tracing.workspace = true
 egui_glow.workspace = true
 femtovg = { version = "=0.28.0", default-features = false }

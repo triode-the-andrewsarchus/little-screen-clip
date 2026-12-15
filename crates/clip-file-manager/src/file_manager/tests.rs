@@ -530,7 +530,7 @@ fn frame(
 fn rendered(path: &Path) -> (FileManager, BackgroundJobs, egui::Context) {
     let (mut manager, jobs) = loaded(path);
     let ctx = egui::Context::default();
-    egui_extras::install_image_loaders(&ctx);
+    clip_ui::icons::install_image_loaders(&ctx);
     frame(&mut manager, &ctx, vec![]);
     (manager, jobs, ctx)
 }
@@ -557,7 +557,7 @@ fn list_and_columns_default_keyboard_focus_and_restore_it_before_the_first_retur
         let (mut manager, _jobs) = loaded(root.path());
         manager.set_view(view);
         let ctx = egui::Context::default();
-        egui_extras::install_image_loaders(&ctx);
+        clip_ui::icons::install_image_loaders(&ctx);
         // No file or background click is needed after opening the browser.
         press(
             &mut manager,
@@ -1282,7 +1282,7 @@ fn exercise_large_directory(extension: &str) {
         manager.location_mut().unwrap().scroll = 0.0;
         manager.restore_scroll = true;
         let ctx = egui::Context::default();
-        egui_extras::install_image_loaders(&ctx);
+        clip_ui::icons::install_image_loaders(&ctx);
         let started = Instant::now();
         let output = frame(&mut manager, &ctx, vec![]);
         let text_shapes = output
@@ -1335,7 +1335,7 @@ fn stalled_directory_worker_leaves_address_navigation_responsive() {
         job: Some(job),
     });
     let ctx = egui::Context::default();
-    egui_extras::install_image_loaders(&ctx);
+    clip_ui::icons::install_image_loaders(&ctx);
     frame(&mut manager, &ctx, vec![]);
     press(&mut manager, &ctx, egui::Key::L, egui::Modifiers::CTRL);
     frame(

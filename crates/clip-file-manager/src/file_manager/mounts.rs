@@ -823,7 +823,7 @@ mod tests {
             // Keep the UI fixture independent from the real machine's mount inventory.
             manager.mounts.last_scan = Some(Instant::now());
             let ctx = egui::Context::default();
-            egui_extras::install_image_loaders(&ctx);
+            clip_ui::icons::install_image_loaders(&ctx);
             let render = |manager: &mut FileManager, events| {
                 manager.mounts.last_scan = Some(Instant::now());
                 clip_ui::test_support::run_frame(

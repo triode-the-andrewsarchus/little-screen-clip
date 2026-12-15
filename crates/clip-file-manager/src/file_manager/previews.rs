@@ -1980,7 +1980,7 @@ mod tests {
             manager.shelf.open = false;
             manager.select(root.path().join("image-00.png"));
             let ctx = egui::Context::default();
-            egui_extras::install_image_loaders(&ctx);
+            clip_ui::icons::install_image_loaders(&ctx);
             let render = |manager: &mut FileManager| {
                 clip_ui::test_support::run_frame(
                     &ctx,
