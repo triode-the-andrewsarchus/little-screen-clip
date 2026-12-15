@@ -74,12 +74,12 @@ fn audio(entry: &Entry, cancel: &AtomicBool) -> Summary {
 fn vcv_patch(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
     let bytes = crate::file_source::read_file_snapshot(
         &entry.path,
-        little_clip_core::vcv::MAX_PATCH_BYTES as usize,
+        clip_file_formats::vcv::MAX_PATCH_BYTES as usize,
     )?;
     if cancel.load(Ordering::Relaxed) {
         return Err("Metadata read cancelled".into());
     }
-    let document = little_clip_core::vcv::read_patch_bytes_for_path(&entry.path, &bytes)?;
+    let document = clip_file_formats::vcv::read_patch_bytes_for_path(&entry.path, &bytes)?;
     Ok(Summary {
         modules: document.modules.len().try_into().ok(),
         cables: document.cables.len().try_into().ok(),
@@ -124,7 +124,7 @@ fn document(entry: &Entry, cancel: &AtomicBool) -> ResultSummary {
             ..Default::default()
         })
     } else if epub(entry) {
-        let metadata = little_clip_core::ebook::read_metadata(&entry.path, cancel)?;
+        let metadata = clip_file_formats::ebook::read_metadata(&entry.path, cancel)?;
         Ok(Summary {
             title: metadata.title,
             author: metadata.authors.join("; "),

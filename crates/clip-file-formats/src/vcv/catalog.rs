@@ -2,7 +2,7 @@
 //! ported from `ModularPatchTools.Core.Catalog` and `ModularPatchTools.Diagram.Analysis`.
 
 use super::archive::PatchModule;
-use crate::presentation::midi::midi_note_name;
+use little_clip_core::presentation::midi::midi_note_name;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;

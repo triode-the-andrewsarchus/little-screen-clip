@@ -149,7 +149,7 @@ pub fn read_patch_bytes_for_path(path: &Path, bytes: &[u8]) -> Result<PatchDocum
 
 /// Reads and parses a `.vcv` or `.vcvss` patch file from disk with a size guard.
 pub fn read_patch_path(path: &Path) -> Result<PatchDocument, String> {
-    let bytes = crate::file_source::read_file_snapshot(path, MAX_PATCH_BYTES as usize)?;
+    let bytes = little_clip_core::file_source::read_file_snapshot(path, MAX_PATCH_BYTES as usize)?;
     read_patch_bytes_for_path(path, &bytes)
 }
 

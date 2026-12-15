@@ -5,8 +5,8 @@
 //! or capture installed modules using `Rack -t 4` in a temporary user directory.
 
 use super::catalog::VcvCatalog;
-use crate::process::{CommandError, CommandRequest};
 use base64::Engine as _;
+use little_clip_core::process::{CommandError, CommandRequest};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -394,7 +394,9 @@ pub(crate) fn discover_rack_env_in(
     let mut ordered_user_dirs = Vec::new();
     for udir in &candidate_user_dirs {
         let log_path = udir.join("log.txt");
-        if let Ok(bytes) = crate::file_source::read_file_bytes(&log_path, 128 * 1024, false, true) {
+        if let Ok(bytes) =
+            little_clip_core::file_source::read_file_bytes(&log_path, 128 * 1024, false, true)
+        {
             let log = String::from_utf8_lossy(&bytes);
             for line in log.lines().take(60) {
                 if let Some(idx) = line.find("User directory: ") {
@@ -508,9 +510,13 @@ fn read_panel(
         .find_map(|dir| {
             ["png", "webp", "jpg"].iter().find_map(|extension| {
                 let path = dir.join(plugin).join(format!("{model}.{extension}"));
-                let bytes =
-                    crate::file_source::read_file_bytes(&path, MAX_PANEL_IMAGE_BYTES, true, true)
-                        .ok()?;
+                let bytes = little_clip_core::file_source::read_file_bytes(
+                    &path,
+                    MAX_PANEL_IMAGE_BYTES,
+                    true,
+                    true,
+                )
+                .ok()?;
                 decode_panel(&bytes, None)
             })
         })
@@ -595,8 +601,12 @@ pub(crate) fn plugin_needs_screenshots(
     };
 
     if let Some(mpath) = manifest_path
-        && let Ok(bytes) =
-            crate::file_source::read_file_bytes(&mpath, MAX_MANIFEST_BYTES as usize, true, true)
+        && let Ok(bytes) = little_clip_core::file_source::read_file_bytes(
+            &mpath,
+            MAX_MANIFEST_BYTES as usize,
+            true,
+            true,
+        )
         && let Ok(manifest) = serde_json::from_slice::<ManifestLite>(&bytes)
         && !manifest.modules.is_empty()
     {
@@ -882,7 +892,8 @@ pub(crate) fn copy_generated_screenshots(staging_shots: &Path, dest_shots: &Path
             let Ok(mut staged) = tempfile::NamedTempFile::new_in(&dst_plugin_dir) else {
                 continue;
             };
-            let Ok(source) = crate::file_source::open_regular_file(&src_file, false) else {
+            let Ok(source) = little_clip_core::file_source::open_regular_file(&src_file, false)
+            else {
                 continue;
             };
             let mut source = std::io::Read::take(source, MAX_PANEL_IMAGE_BYTES as u64 + 1);
@@ -898,8 +909,13 @@ pub(crate) fn copy_generated_screenshots(staging_shots: &Path, dest_shots: &Path
 }
 
 pub(crate) fn write_staging_settings_json(src: &Path, dst: &Path) -> Result<(), String> {
-    let bytes = crate::file_source::read_file_bytes(src, MAX_MANIFEST_BYTES as usize, true, true)
-        .map_err(|e| format!("read settings: {e}"))?;
+    let bytes = little_clip_core::file_source::read_file_bytes(
+        src,
+        MAX_MANIFEST_BYTES as usize,
+        true,
+        true,
+    )
+    .map_err(|e| format!("read settings: {e}"))?;
     let mut doc: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|e| format!("parse settings: {e}"))?;
     if let Some(obj) = doc.as_object_mut() {
@@ -1069,7 +1085,7 @@ fn decode_panel(bytes: &[u8], format: Option<image::ImageFormat>) -> Option<imag
     {
         return None;
     }
-    let mut limits = crate::item::raster_preview_limits();
+    let mut limits = little_clip_core::item::raster_preview_limits();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(4096);
     limits.max_alloc = Some(32 * 1024 * 1024);

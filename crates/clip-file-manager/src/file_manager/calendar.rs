@@ -6,10 +6,8 @@ use crate::{
     text_preview::{InlineTextPreview, TextPreviewData},
     ui_appearance::WorkbenchColors,
 };
-use little_clip_core::{
-    calendar::{Basis, Document, MAX_BYTES, Plan, tick_label},
-    palette::AppPalette,
-};
+use clip_file_formats::calendar::{Basis, Document, MAX_BYTES, Plan, tick_label};
+use little_clip_core::palette::AppPalette;
 use std::{
     path::Path,
     sync::{

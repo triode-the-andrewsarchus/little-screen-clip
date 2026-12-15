@@ -222,7 +222,7 @@ fn clip(text: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const MAIL: &[u8] = include_bytes!("../tests/fixtures/email/harbor.eml");
+    const MAIL: &[u8] = include_bytes!("../../little-clip-core/tests/fixtures/email/harbor.eml");
     #[test]
     fn encoded_headers_html_alternatives_and_attachment_metadata_are_decoded() {
         let message = Document::parse(MAIL).unwrap();

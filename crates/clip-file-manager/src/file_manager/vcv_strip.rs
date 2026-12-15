@@ -7,21 +7,17 @@ use super::{
     shelf::preview::{HoverRaster, Previews, Ready, Source},
 };
 use crate::{icons::Icon, shell::StudioShell, ui_appearance::WorkbenchColors};
-use egui::{Color32, Pos2, Rect, TextureHandle, TextureOptions, Ui, pos2, vec2};
-use little_clip_core::{
-    BackgroundJobs, ImageThumbnail,
-    jobs::task::Task,
-    palette::AppPalette,
-    vcv::{
-        MAX_PATCH_BYTES, PanelAssets, PatchAnalysis, PatchDocument, PatchSummary, RACK_HP_WIDTH,
-        RACK_ROW_HEIGHT, RackRailLayout, ScreenshotBatchResult, StripLineup, analyze_patch,
-        build_rack_rail_layout, clear_downloaded_panel_cache,
-        count_missing_local_screenshot_plugins, download_viewer_panels,
-        ensure_local_screenshots_for_patch, generate_all_local_rack_screenshots,
-        inspect_path_bytes_cancellable, load_viewer_panels, local_rack_available, read_patch_path,
-        render_full_strip_rgba, render_rack_rgba, render_strip_rgba,
-    },
+use clip_file_formats::vcv::{
+    MAX_PATCH_BYTES, PanelAssets, PatchAnalysis, PatchDocument, PatchSummary, RACK_HP_WIDTH,
+    RACK_ROW_HEIGHT, RackRailLayout, ScreenshotBatchResult, StripLineup, analyze_patch,
+    build_rack_rail_layout, clear_downloaded_panel_cache, count_missing_local_screenshot_plugins,
+    download_viewer_panels, ensure_local_screenshots_for_patch,
+    generate_all_local_rack_screenshots, inspect_path_bytes_cancellable, load_viewer_panels,
+    local_rack_available, read_patch_path, render_full_strip_rgba, render_rack_rgba,
+    render_strip_rgba,
 };
+use egui::{Color32, Pos2, Rect, TextureHandle, TextureOptions, Ui, pos2, vec2};
+use little_clip_core::{BackgroundJobs, ImageThumbnail, jobs::task::Task, palette::AppPalette};
 use std::{
     collections::{BTreeSet, HashMap},
     path::Path,
@@ -907,7 +903,7 @@ fn paint_visible_rails(
 
 fn paint_texture_or_placeholder(
     painter: &egui::Painter,
-    m: &little_clip_core::vcv::PlacedRackModule,
+    m: &clip_file_formats::vcv::PlacedRackModule,
     mod_rect: Rect,
     zoom: f32,
     texture_id: Option<egui::TextureId>,

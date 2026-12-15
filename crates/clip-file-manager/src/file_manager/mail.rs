@@ -6,11 +6,11 @@ use crate::{
     text_preview::{InlineTextPreview, TextPreviewData},
     ui_appearance::WorkbenchColors,
 };
-use little_clip_core::{
+use clip_file_formats::{
     email::{Attachment, Document, MAX_BYTES},
     html_preview::Block,
-    palette::AppPalette,
 };
+use little_clip_core::palette::AppPalette;
 use std::{
     path::Path,
     sync::{

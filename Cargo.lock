@@ -1629,6 +1629,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "clip-file-formats"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "ical",
+ "image 0.25.10",
+ "little-clip-core",
+ "mail-parser",
+ "percent-encoding",
+ "regex",
+ "resvg",
+ "roxmltree 0.21.2",
+ "scraper",
+ "serde",
+ "serde_json",
+ "tar",
+ "tempfile",
+ "url",
+ "zip 9.8.0",
+ "zstd",
+]
+
+[[package]]
 name = "clip-file-manager"
 version = "0.1.0"
 dependencies = [
@@ -1637,6 +1661,7 @@ dependencies = [
  "bytes",
  "bzip2 0.6.1",
  "chrono",
+ "clip-file-formats",
  "clip-search",
  "clip-studios",
  "clip-ui",
@@ -6734,7 +6759,6 @@ dependencies = [
  "hokusai-core",
  "hound",
  "i_overlay",
- "ical",
  "image 0.25.10",
  "imagesize",
  "json-five",
@@ -6745,7 +6769,6 @@ dependencies = [
  "libheif-rs",
  "lopdf 0.47.0",
  "lz4_flex",
- "mail-parser",
  "merman-core",
  "merman-model",
  "midly",
@@ -6772,7 +6795,6 @@ dependencies = [
  "rustix 1.1.6",
  "scenix-loader",
  "scenix-mesh",
- "scraper",
  "serde",
  "serde-saphyr",
  "serde_json",

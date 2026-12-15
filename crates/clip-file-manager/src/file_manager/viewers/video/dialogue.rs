@@ -3,10 +3,11 @@ mod reader;
 
 use super::{Session, clock};
 use crate::file_source::{FileSource, ReadCheck};
+use clip_file_formats::html_preview;
 use clip_search::name_match::{name_rank, navigation_rank};
 use egui::{Context, Id, Key, Modifiers, Ui};
 use little_clip_core::{
-    BackgroundJobs, html_preview,
+    BackgroundJobs,
     jobs::task::Task,
     media_backend::playback::{SubtitleCue, Track},
     palette::AppPalette,

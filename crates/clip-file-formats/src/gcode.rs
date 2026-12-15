@@ -90,7 +90,10 @@ mod tests {
     }
     #[test]
     fn printer_fixture_preserves_source_arcs_extrusion_and_end_of_program() {
-        let doc = Document::parse(include_bytes!("../tests/fixtures/gcode/frame.gcode")).unwrap();
+        let doc = Document::parse(include_bytes!(
+            "../../little-clip-core/tests/fixtures/gcode/frame.gcode"
+        ))
+        .unwrap();
         assert_eq!(doc.moves.len(), 55);
         assert_eq!(doc.notes.len(), 1);
         assert_eq!(doc.moves.last().unwrap().line, 15);

@@ -1254,4 +1254,4 @@ fn rasterize_svg_rgba(svg: &str, scale: f32) -> Result<RenderedDiagram, String> 
     })
 }
 
-use crate::font_assets::svg_fonts as diagram_fonts;
+use little_clip_core::font_assets::svg_fonts as diagram_fonts;

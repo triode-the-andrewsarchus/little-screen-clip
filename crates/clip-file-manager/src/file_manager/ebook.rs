@@ -1,12 +1,9 @@
 //! Chapter navigation and reflowed reading, sharing one bounded EPUB model with rows.
 use super::{media::PreviewData, preview_job::Task};
 use crate::{icons::Icon, shell::StudioShell};
+use clip_file_formats::ebook::{Block, Book};
 use clip_ui::buttons::ButtonRole;
-use little_clip_core::{
-    BackgroundJobs,
-    ebook::{Block, Book},
-    palette::AppPalette,
-};
+use little_clip_core::{BackgroundJobs, palette::AppPalette};
 use std::{
     path::Path,
     sync::{
@@ -34,7 +31,7 @@ impl Publication {
             Self::Comic(_) => &[],
         }
     }
-    fn chapters(&self) -> &[little_clip_core::ebook::Chapter] {
+    fn chapters(&self) -> &[clip_file_formats::ebook::Chapter] {
         match self {
             Self::Epub(book) => &book.chapters,
             Self::Comic(comic) => &comic.chapters,

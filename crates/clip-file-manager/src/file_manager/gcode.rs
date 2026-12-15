@@ -5,11 +5,9 @@ use crate::{
     shell::{StudioPanelLayout, StudioShell},
     ui_appearance::WorkbenchColors,
 };
+use clip_file_formats::gcode::{Document, MAX_BYTES, Move};
 use clip_ui::buttons::ButtonRole;
-use little_clip_core::{
-    gcode::{Document, MAX_BYTES, Move},
-    palette::AppPalette,
-};
+use little_clip_core::palette::AppPalette;
 use std::{
     path::Path,
     sync::{

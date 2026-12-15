@@ -1,6 +1,7 @@
 //! Lazy archive pages. Only the ZIP index and selected member enter memory.
 use crate::file_source::FileSource;
-use little_clip_core::{ebook::Chapter, natural_sort::natural_cmp, zip_content};
+use clip_file_formats::ebook::Chapter;
+use little_clip_core::{natural_sort::natural_cmp, zip_content};
 use std::{
     fs::File,
     path::Path,

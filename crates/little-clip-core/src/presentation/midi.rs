@@ -43,7 +43,8 @@ fn scientific_octave(key: u8) -> i32 {
     i32::from(key / 12) - 1
 }
 
-pub(crate) fn midi_note_name(key: u8) -> String {
+/// Scientific pitch name for a MIDI key, including its octave.
+pub fn midi_note_name(key: u8) -> String {
     format!("{}{}", pitch_class(key), scientific_octave(key))
 }
 

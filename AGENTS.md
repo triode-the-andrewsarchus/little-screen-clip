@@ -12,6 +12,8 @@ Core's `jobs::task` owns the existing cancellable delivery wrapper used by previ
 
 `little-clip-core::presentation` owns the shared MIDI, model, network, spreadsheet, timestamp and unit sources under `crates/little-clip-core/src/presentation`; run their tests against core. Ops reexports these modules; do not compile sources across crate boundaries with `#[path]`.
 
+Files-specific VCV, calendar, ebook, email, HTML and G-code parsing belongs to `clip-file-formats`. Keep the lightweight format routing, shared source guards and reusable archive limits in core.
+
 Root `scripts/` contains supporting Python tools, `config.toml` holds runtime defaults, and `launch.sh` manages local builds and services.
 
 ## Build, Test, and Development Commands

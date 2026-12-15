@@ -9,6 +9,7 @@ license.workspace = true
 ui-inspection = ["eframe/inspection"]
 
 [dependencies]
+clip-file-formats = { path = "../clip-file-formats" }
 rustix.workspace = true
 clip-search = { path = "../clip-search" }
 clip-studios = { path = "../clip-studios" }

@@ -1,5 +1,5 @@
 //! EPUB package/spine inspection and inert reflowed chapter content.
-use crate::zip_content::{archive, entry};
+use little_clip_core::zip_content::{archive, entry};
 use roxmltree::{Document as Xml, Node};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -50,11 +50,11 @@ pub fn read_metadata(
     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("EPUB metadata cancelled".into());
     }
-    let source = crate::file_source::FileSource::capture(path)?;
-    let file =
-        crate::file_source::open_regular_file(path, true).map_err(|error| error.to_string())?;
+    let source = little_clip_core::file_source::FileSource::capture(path)?;
+    let file = little_clip_core::file_source::open_regular_file(path, true)
+        .map_err(|error| error.to_string())?;
     source.check_file(&file)?;
-    let mut archive = crate::zip_content::archive_file(file, 64 * 1024 * 1024)?;
+    let mut archive = little_clip_core::zip_content::archive_file(file, 64 * 1024 * 1024)?;
     let (_, bytes) = package(&mut archive)?;
     let document = xml(&bytes)?;
     let metadata = publication_metadata(&document)?;
@@ -81,7 +81,7 @@ fn publication_metadata(document: &Xml<'_>) -> Result<Metadata, String> {
 
 pub use crate::html_preview::Block;
 fn xml(bytes: &[u8]) -> Result<Xml<'_>, String> {
-    crate::xml_content::validate(bytes, 100_000, 128)?;
+    little_clip_core::xml_content::validate(bytes, 100_000, 128)?;
     let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
     Xml::parse_with_options(
         text,
@@ -176,7 +176,7 @@ impl Book {
     pub fn chapter(&self, index: usize) -> Result<Vec<Block>, String> {
         let chapter = self.chapters.get(index).ok_or("Unknown EPUB chapter")?;
         let bytes = entry(&mut archive(&self.bytes)?, &chapter.resource, XML_LIMIT)?;
-        crate::xml_content::validate(&bytes, 100_000, 128)?;
+        little_clip_core::xml_content::validate(&bytes, 100_000, 128)?;
         crate::html_preview::parse(
             std::str::from_utf8(&bytes).map_err(|e| e.to_string())?,
             |href| resource(&chapter.resource, href).ok(),
@@ -346,7 +346,7 @@ fn navigation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    const BOOK: &[u8] = include_bytes!("../tests/fixtures/ebooks/journey.epub");
+    const BOOK: &[u8] = include_bytes!("../../little-clip-core/tests/fixtures/ebooks/journey.epub");
     #[test]
     fn reading_order_labels_metadata_and_local_illustrations() {
         let book = Book::parse(BOOK.to_vec()).unwrap();
@@ -411,8 +411,10 @@ mod tests {
 
     #[test]
     fn epub_two_uses_legacy_ncx_labels_without_a_navigation_document() {
-        let book = Book::parse(include_bytes!("../tests/fixtures/ebooks/journey-v2.epub").to_vec())
-            .unwrap();
+        let book = Book::parse(
+            include_bytes!("../../little-clip-core/tests/fixtures/ebooks/journey-v2.epub").to_vec(),
+        )
+        .unwrap();
         assert_eq!(
             book.chapters
                 .iter()
@@ -526,7 +528,7 @@ mod tests {
         let deep = format!("{}{}", "<x>".repeat(129), "</x>".repeat(129));
         assert!(xml(deep.as_bytes()).is_err());
         let many = format!("<root>{}</root>", "<x/>".repeat(100_000));
-        assert!(crate::xml_content::validate(many.as_bytes(), 100_000, 128).is_err());
+        assert!(little_clip_core::xml_content::validate(many.as_bytes(), 100_000, 128).is_err());
         assert!(Book::parse(b"not a ZIP".to_vec()).is_err());
         assert!(Book::parse(BOOK[..BOOK.len() - 8].to_vec()).is_err());
     }

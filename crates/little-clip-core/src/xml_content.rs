@@ -13,7 +13,7 @@ pub(crate) fn root(bytes: &[u8]) -> Option<quick_xml::events::BytesStart<'_>> {
     None
 }
 
-pub(crate) fn validate(bytes: &[u8], max_events: usize, max_depth: usize) -> Result<(), String> {
+pub fn validate(bytes: &[u8], max_events: usize, max_depth: usize) -> Result<(), String> {
     let mut reader = quick_xml::Reader::from_reader(bytes);
     let mut depth = 0usize;
     let mut events = 0usize;

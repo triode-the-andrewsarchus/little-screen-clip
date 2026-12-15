@@ -67,7 +67,7 @@ preview_payloads! {
     flowgraph => Flowgraph(Arc<super::flowgraph_view::strip::Preview>),
     iq => Iq(Arc<super::iq_view::strip::Preview>),
     eda => Eda(Arc<little_clip_core::eda::StripSummary>),
-    toolpath => Toolpath(Arc<little_clip_core::gcode::Document>),
+    toolpath => Toolpath(Arc<clip_file_formats::gcode::Document>),
     geography => Geography(Arc<super::geography::Preview>),
     spreadsheet => Spreadsheet(Arc<little_clip_core::spreadsheet::SpreadsheetSheet>),
     database => Database(Arc<super::database::Summary>),

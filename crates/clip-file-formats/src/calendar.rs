@@ -504,7 +504,8 @@ fn clipped(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const CALENDAR: &[u8] = include_bytes!("../tests/fixtures/calendar/harbor.ics");
+    const CALENDAR: &[u8] =
+        include_bytes!("../../little-clip-core/tests/fixtures/calendar/harbor.ics");
     #[test]
     fn folded_text_and_calendar_metadata_are_preserved_without_mixing_time_bases() {
         let doc = Document::parse(CALENDAR).unwrap();
