@@ -408,18 +408,17 @@ fn node_machine_toolbar_wraps_controls_and_status_at_compact_widths() {
             crate::ui_appearance::palette(little_clip_core::config::WorkbenchAppearance::Dark);
         let mut canvas = NodeCanvasState::new();
         canvas.status_message = Some(("Pipeline complete".to_string(), false));
-        let mut action = None;
         let output = clip_ui::test_support::run_frame(
             &ctx,
             egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 120.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 220.0))),
                 ..Default::default()
             },
             |ctx| {
                 ctx.root_ui(|ui| {
                     egui::CentralPanel::default().show(ui, |ui| {
                         let host = ui.available_rect_before_wrap();
-                        canvas.render_toolbar(ui, &mut action, &palette);
+                        canvas.ui(ui, &palette, &Default::default());
                         assert!(ui.min_rect().left() >= host.left() - 0.5);
                     })
                 });
@@ -428,13 +427,11 @@ fn node_machine_toolbar_wraps_controls_and_status_at_compact_widths() {
 
         let required_labels = [
             "Add Node",
-            "New Recipe",
+            "New",
             "Save",
-            "Save As...",
-            "Undo",
-            "Redo",
+            "Save As…",
             "Clear",
-            "RUN PIPELINE",
+            "Run",
             "Pipeline complete",
         ];
         let mut label_bounds = HashMap::new();
@@ -467,16 +464,7 @@ fn node_machine_toolbar_wraps_controls_and_status_at_compact_widths() {
             label_bounds.insert(required, bounds);
         }
         let status = label_bounds["Pipeline complete"];
-        for action in [
-            "Add Node",
-            "New Recipe",
-            "Save",
-            "Save As...",
-            "Undo",
-            "Redo",
-            "Clear",
-            "RUN PIPELINE",
-        ] {
+        for action in ["Add Node", "New", "Save", "Save As…", "Clear", "Run"] {
             let action_bounds = label_bounds[action];
             assert!(
                 status.top() >= action_bounds.bottom() - 0.5
@@ -530,7 +518,7 @@ fn compact_canvas_keeps_complete_python_script_controls_inside_its_viewport() {
     );
     let footer_top = canvas_bounds.expect("compact canvas allocation").bottom();
 
-    let required = ["Python Transform", "transform.py", "Edit Script"];
+    let required = ["Python Transform", "transform.py"];
     let texts: Vec<_> = output
         .shapes
         .iter()
@@ -763,10 +751,7 @@ fn card_controls_fit_below_pins_at_minimum_and_maximum_zoom() {
     for zoom in [0.4, 1.0, 2.2] {
         for (node, labels) in [
             (&mut ordinary, &["v0", "v1", "v2", "v3", "v4"][..]),
-            (
-                &mut scripted,
-                &["long_script_file_name.py", "Edit Script"][..],
-            ),
+            (&mut scripted, &["long_script_file_name.py"][..]),
         ] {
             let previews = [(node.id, "Node result".to_owned())].into_iter().collect();
             let (output, card) = node_card_frame(node, zoom, &previews, &palette);

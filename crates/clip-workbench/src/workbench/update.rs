@@ -435,10 +435,7 @@ impl eframe::App for WorkbenchApp {
                         }
                         let response = ui
                             .add_sized(
-                                [
-                                    (ui.available_width() - 20.0).max(80.0),
-                                    ui_ext::CONTROL_HEIGHT,
-                                ],
+                                [ui.available_width().max(80.0), ui_ext::CONTROL_HEIGHT],
                                 text_edit,
                             )
                             .labelled_by(find_label.id);

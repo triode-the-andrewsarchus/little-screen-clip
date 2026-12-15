@@ -86,7 +86,7 @@ Every transient loading indicator uses `clip_ui::ui_ext::{debounced_busy, loadin
   - [x] C2b (`clip-file-manager` document/media/data viewers): `database`, `calendar`, `mail`, `embroidery`, `notebook`, `ebook`, `container_preview/archive`, `multisample`, `gcode`, `font_strip`.
   - [x] C2c (`clip-file-manager` RF/signal/capture viewers): `touchstone_view`, `packets_view`, `flowgraph_view`, `radio_view`, `pulse_view`, `signal_view`, `iq_view`, `tags_view`, `can_view`, `engineering_compare`.
 
-- [ ] **C3 — Reclaim Workbench vertical & horizontal space**:
+- [x] **C3 — Reclaim Workbench vertical & horizontal space**:
   - Merge brand + tabs + theme toggle onto one compact row in `header.rs`; cap mirror height on compact windows; condense Node Machine toolbar & Script Editor chrome; drop duplicate script edit button; replace `- 20.0` / `- 75.0` width hacks.
 
 - [ ] **C4 — Reclaim File Manager browser & preview space**:

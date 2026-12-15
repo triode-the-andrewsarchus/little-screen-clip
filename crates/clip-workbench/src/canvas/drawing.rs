@@ -531,35 +531,15 @@ fn render_node_properties(
             .to_owned()
         });
 
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("file:")
-                    .color(hex_to_c32(&palette.colors.text_muted))
-                    .small(),
-            );
-            let file_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-                Some(Icon::Code),
-                &script_file,
-                palette,
-            );
-
-            if ui
-                .add_sized([ui.available_width(), CONTROL_HEIGHT], file_btn)
-                .on_hover_text("Edit script in the side panel")
-                .clicked()
-            {
-                *script_to_edit = Some(node.id);
-            }
-        });
-
-        let edit_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-            Some(Icon::Pencil),
-            "Edit Script",
+        let file_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
+            Some(Icon::Code),
+            &script_file,
             palette,
         );
 
         if ui
-            .add_sized([ui.available_width(), CONTROL_HEIGHT], edit_btn)
+            .add_sized([ui.available_width(), CONTROL_HEIGHT], file_btn)
+            .on_hover_text("Edit script in the side panel")
             .clicked()
         {
             *script_to_edit = Some(node.id);
@@ -676,7 +656,7 @@ fn node_footer_height(zoom: f32, has_preview: bool) -> f32 {
 
 pub(super) fn node_card_height(node: &NodeInstance, zoom: f32, has_preview: bool) -> f32 {
     let rows = if matches!(node.kind, NodeKind::PythonScript | NodeKind::BashCommand) {
-        2
+        1
     } else {
         node.props.len()
     };

@@ -7,13 +7,12 @@ impl NodeCanvasState {
         action: &mut Option<CanvasAction>,
         palette: &AppPalette,
     ) {
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
         ui.horizontal_wrapped(|ui| {
-            // Group 1: Add Node button (Prominent)
-            let add_btn = clip_ui::buttons::ButtonRole::Primary.button_with_icon(
-                Some(Icon::Plus),
-                "Add Node",
-                palette,
-            );
+            // Group 1: Add Node button
+            let add_btn = clip_ui::buttons::ButtonRole::Secondary
+                .button_with_icon(Some(Icon::Plus), "Add Node", palette)
+                .compact();
             if ui.add(add_btn).clicked() {
                 self.catalog_focus_pending |= !self.catalog_open;
                 self.catalog_open = true;
@@ -24,11 +23,9 @@ impl NodeCanvasState {
             ui.separator();
 
             // Group 2: Recipe Management
-            let new_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-                Some(Icon::Text),
-                "New Recipe",
-                palette,
-            );
+            let new_btn = clip_ui::buttons::ButtonRole::Secondary
+                .button_with_icon(Some(Icon::Text), "New", palette)
+                .compact();
             if ui
                 .add(new_btn)
                 .on_hover_text("Start a fresh recipe from the basic template")
@@ -44,12 +41,6 @@ impl NodeCanvasState {
                 self.status_message = Some(("Created new recipe from template".to_string(), false));
             }
 
-            ui.label(
-                egui::RichText::new("Recipe:")
-                    .color(hex_to_c32(&palette.colors.text_muted))
-                    .size(BODY_FONT_SIZE),
-            );
-
             let mut recipe_to_load = None;
             egui::ComboBox::from_id_salt("recipe_combobox")
                 .selected_text(
@@ -64,7 +55,9 @@ impl NodeCanvasState {
                             recipe_to_load = Some(r.clone());
                         }
                     }
-                });
+                })
+                .response
+                .on_hover_text("Switch pipeline recipe");
 
             if let Some(r) = recipe_to_load {
                 self.snapshot_undo();
@@ -88,11 +81,9 @@ impl NodeCanvasState {
             }
 
             // Direct Save button
-            let save_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-                Some(Icon::Save),
-                "Save",
-                palette,
-            );
+            let save_btn = clip_ui::buttons::ButtonRole::Secondary
+                .button_with_icon(Some(Icon::Save), "Save", palette)
+                .compact();
             if ui
                 .add(save_btn)
                 .on_hover_text("Save changes to this recipe")
@@ -122,11 +113,9 @@ impl NodeCanvasState {
             }
 
             // Save As button
-            let save_as_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-                Some(Icon::Save),
-                "Save As...",
-                palette,
-            );
+            let save_as_btn = clip_ui::buttons::ButtonRole::Secondary
+                .button_with_icon(Some(Icon::Save), "Save As…", palette)
+                .compact();
             if ui
                 .add(save_as_btn)
                 .on_hover_text("Save copy under a new recipe name")
@@ -143,11 +132,14 @@ impl NodeCanvasState {
 
             // Group 3: Undo, Redo, Clear
             let undo_enabled = !self.undo_stack.is_empty();
-            let undo_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-                Some(Icon::Undo),
-                "Undo",
+            let undo_btn = clip_ui::ui_ext::icon_button(
+                Icon::Undo,
+                clip_ui::ui_ext::CONTROL_ICON_SIZE,
+                colors.raised,
+                None,
                 palette,
-            );
+            )
+            .compact();
             if ui
                 .add_enabled(undo_enabled, undo_btn)
                 .on_hover_text("Undo last change (Ctrl+Z)")
@@ -157,11 +149,14 @@ impl NodeCanvasState {
             }
 
             let redo_enabled = !self.redo_stack.is_empty();
-            let redo_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-                Some(Icon::Redo),
-                "Redo",
+            let redo_btn = clip_ui::ui_ext::icon_button(
+                Icon::Redo,
+                clip_ui::ui_ext::CONTROL_ICON_SIZE,
+                colors.raised,
+                None,
                 palette,
-            );
+            )
+            .compact();
             if ui
                 .add_enabled(redo_enabled, redo_btn)
                 .on_hover_text("Redo change (Ctrl+Y or Ctrl+Shift+Z)")
@@ -171,11 +166,9 @@ impl NodeCanvasState {
             }
 
             // Clear button
-            let clear_btn = clip_ui::buttons::ButtonRole::Secondary.button_with_icon(
-                Some(Icon::Trash),
-                "Clear",
-                palette,
-            );
+            let clear_btn = clip_ui::buttons::ButtonRole::Secondary
+                .button_with_icon(Some(Icon::Trash), "Clear", palette)
+                .compact();
             if ui
                 .add(clear_btn)
                 .on_hover_text("Clear all nodes from the canvas")
@@ -190,46 +183,16 @@ impl NodeCanvasState {
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // RUN PIPELINE BUTTON (Themed hero accent)
+                // Sole primary CTA for executing the pipeline
                 let run_btn = clip_ui::buttons::ButtonRole::Primary
-                    .button_with_icon(Some(Icon::Play), "RUN PIPELINE", palette)
-                    .min_size(Vec2::new(140.0, CONTROL_HEIGHT));
+                    .button_with_icon(Some(Icon::Play), "Run", palette)
+                    .compact();
 
-                if ui.add(run_btn).clicked() {
+                if ui.add(run_btn).on_hover_text("Run pipeline").clicked() {
                     *action = self.run_pipeline_action();
                 }
             });
         });
-
-        // Keep status feedback in its own fixed-min-height row so appearing or
-        // clearing a status message never bounces the node canvas below.
-        let min_status_h = ui
-            .text_style_height(&egui::TextStyle::Body)
-            .max(crate::ui_ext::COMPACT_CONTROL_HEIGHT);
-        ui.allocate_ui_with_layout(
-            Vec2::new(ui.available_width(), min_status_h),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.set_min_size(Vec2::new(ui.available_width(), min_status_h));
-                if let Some((ref msg, is_err)) = self.status_message {
-                    let col = if is_err {
-                        hex_to_c32(&palette.diff_del)
-                    } else {
-                        hex_to_c32(&palette.diff_add)
-                    };
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(msg)
-                                .color(col)
-                                .size(BODY_FONT_SIZE)
-                                .strong(),
-                        )
-                        .truncate(),
-                    )
-                    .on_hover_text(msg);
-                }
-            },
-        );
     }
 
     pub(super) fn render_catalog_window(

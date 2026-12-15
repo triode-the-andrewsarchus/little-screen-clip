@@ -344,6 +344,53 @@ impl NodeCanvasState {
             self.selected_node = Some(id);
         }
 
+        // Zero-layout-shift canvas status pill anchored at the bottom-left of the graph viewport.
+        if let Some((ref msg, is_err)) = self.status_message {
+            let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+            let col = if is_err {
+                hex_to_c32(&palette.diff_del)
+            } else {
+                hex_to_c32(&palette.diff_add)
+            };
+            let border = if is_err { col } else { colors.border_subtle };
+            let inset = crate::ui_ext::SPACE_SM;
+            let max_w = (canvas_rect.width() - inset * 2.0).max(120.0);
+            let anchor_rect = Rect::from_min_max(
+                Pos2::new(
+                    canvas_rect.min.x + inset,
+                    (canvas_rect.max.y - 40.0).max(canvas_rect.min.y + inset),
+                ),
+                Pos2::new(
+                    (canvas_rect.min.x + inset + max_w).min(canvas_rect.max.x - inset),
+                    canvas_rect.max.y - inset,
+                ),
+            );
+            let mut pill_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(anchor_rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Max)),
+            );
+            pill_ui.set_clip_rect(canvas_rect.intersect(ui.clip_rect()));
+            egui::Frame::NONE
+                .fill(colors.panel)
+                .stroke(Stroke::new(1.0_f32, border))
+                .corner_radius(CornerRadius::from(crate::ui_ext::CONTROL_CORNER_RADIUS))
+                .inner_margin(egui::Margin::symmetric(8, 3))
+                .show(&mut pill_ui, |ui| {
+                    ui.set_max_width((max_w - 16.0).max(60.0));
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(msg)
+                                .color(col)
+                                .size(BODY_FONT_SIZE)
+                                .strong(),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(msg);
+                });
+        }
+
         // Catalog Modal / Popup
         if self.catalog_open {
             self.render_catalog_window(ui, canvas_rect, palette);

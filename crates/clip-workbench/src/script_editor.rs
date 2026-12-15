@@ -1,4 +1,5 @@
 //! Small script editor; drafts survive node selection and files are saved explicitly.
+use crate::icons::Icon;
 use crate::shell::EscapeHatchLauncher;
 use crate::text_preview::{build_highlighted_layout_job, find_syntax};
 use clip_ui::buttons::ButtonRole;
@@ -222,16 +223,31 @@ impl ScriptEditor {
     ) {
         let id = Id::unique(("script-code", node.id));
         let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-        ui.heading(if node.kind == NodeKind::PythonScript {
-            "Python Script"
-        } else {
-            "Bash Script"
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(if node.kind == NodeKind::PythonScript {
+                    "Python Script"
+                } else {
+                    "Bash Script"
+                })
+                .size(crate::ui_ext::SUBHEADING_FONT_SIZE)
+                .strong()
+                .color(colors.text_primary),
+            );
+            let name = self.filename.as_deref().unwrap_or("Inline");
+            let name_label = ui.add(
+                egui::Label::new(
+                    egui::RichText::new(name)
+                        .size(crate::ui_ext::SMALL_FONT_SIZE)
+                        .color(colors.text_muted),
+                )
+                .truncate(),
+            );
+            if let Some(path) = &self.path {
+                name_label.on_hover_text(path.display().to_string());
+            }
         });
-        ui.label(
-            self.path
-                .as_ref()
-                .map_or_else(|| "Inline script".to_owned(), |p| p.display().to_string()),
-        );
         let mut commands = self.render_toolbar(ui, &state, palette);
         commands.extend(self.shortcuts(ui, id));
         let mut state_changed = false;
@@ -246,9 +262,7 @@ impl ScriptEditor {
         if state_changed {
             state.store(ui.ctx(), id);
         }
-        let status_h = ui
-            .text_style_height(&egui::TextStyle::Body)
-            .max(crate::ui_ext::COMPACT_CONTROL_HEIGHT);
+        let status_h = ui.text_style_height(&egui::TextStyle::Small).max(16.0);
         let status_size = egui::vec2(ui.available_width(), status_h);
         ui.allocate_ui_with_layout(
             status_size,
@@ -260,18 +274,29 @@ impl ScriptEditor {
                 if let Some(error) = &self.error {
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(error).color(crate::hex_to_c32(&palette.diff_del)),
+                            egui::RichText::new(error)
+                                .size(crate::ui_ext::SMALL_FONT_SIZE)
+                                .color(crate::hex_to_c32(&palette.diff_del)),
                         )
                         .truncate(),
                     )
                     .on_hover_text(error);
                 } else if let Some(status) = &self.status {
-                    ui.add(egui::Label::new(status).truncate())
-                        .on_hover_text(status);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(status)
+                                .size(crate::ui_ext::SMALL_FONT_SIZE)
+                                .color(colors.text_secondary),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(status);
                 } else {
                     ui.add(
                         egui::Label::new(
-                            "Ctrl+S Save · Ctrl+F Find · Ctrl+Z Undo · Ctrl+Shift+Z / Ctrl+Y Redo",
+                            egui::RichText::new("Ctrl+S Save · Ctrl+F Find")
+                                .size(crate::ui_ext::SMALL_FONT_SIZE)
+                                .color(colors.text_muted),
                         )
                         .truncate(),
                     );
@@ -306,6 +331,7 @@ impl ScriptEditor {
         state: &egui::text_edit::TextEditState,
         palette: &AppPalette,
     ) -> Vec<EditorCommand> {
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
         let undoer = state.undoer();
         let before = (
             state.cursor.char_range().unwrap_or_default(),
@@ -316,30 +342,60 @@ impl ScriptEditor {
             if ui
                 .add(
                     ButtonRole::Primary
-                        .button(if self.dirty() { "Save *" } else { "Save" }, palette),
+                        .button_with_icon(
+                            Some(Icon::Save),
+                            if self.dirty() { "Save*" } else { "Save" },
+                            palette,
+                        )
+                        .compact(),
                 )
                 .clicked()
             {
                 commands.push(EditorCommand::Save);
             }
             if ui
-                .add(ButtonRole::Secondary.button("Open in External Editor", palette))
-                .on_hover_text(
-                    "Save this script and open it in your preferred editor (for example, VS Code)",
+                .add(
+                    ButtonRole::Secondary
+                        .button_with_icon(Some(Icon::Pencil), "External", palette)
+                        .compact(),
                 )
+                .on_hover_text("Save and open in your preferred external editor")
                 .clicked()
             {
                 commands.push(EditorCommand::ExternalEditor);
             }
             if ui
-                .add(ButtonRole::Secondary.button("Reload", palette))
-                .on_hover_text("Discard this draft and reload the script")
+                .add(
+                    clip_ui::ui_ext::icon_button(
+                        Icon::RotateCw,
+                        clip_ui::ui_ext::CONTROL_ICON_SIZE,
+                        colors.raised,
+                        None,
+                        palette,
+                    )
+                    .compact(),
+                )
+                .on_hover_text("Discard draft and reload script")
                 .clicked()
             {
                 commands.push(EditorCommand::Reload);
             }
             if ui
-                .add(ButtonRole::Secondary.button("Find / Replace", palette))
+                .add(
+                    clip_ui::ui_ext::icon_button(
+                        Icon::Search,
+                        clip_ui::ui_ext::CONTROL_ICON_SIZE,
+                        if self.search_open {
+                            colors.accent
+                        } else {
+                            colors.raised
+                        },
+                        None,
+                        palette,
+                    )
+                    .compact(),
+                )
+                .on_hover_text("Find and replace (Ctrl+F)")
                 .clicked()
             {
                 commands.push(EditorCommand::Search);
@@ -347,8 +403,16 @@ impl ScriptEditor {
             if ui
                 .add_enabled(
                     undoer.has_undo(&before),
-                    ButtonRole::Secondary.button("Undo", palette),
+                    clip_ui::ui_ext::icon_button(
+                        Icon::Undo,
+                        clip_ui::ui_ext::CONTROL_ICON_SIZE,
+                        colors.raised,
+                        None,
+                        palette,
+                    )
+                    .compact(),
                 )
+                .on_hover_text("Undo (Ctrl+Z)")
                 .clicked()
             {
                 commands.push(EditorCommand::Undo);
@@ -356,8 +420,16 @@ impl ScriptEditor {
             if ui
                 .add_enabled(
                     undoer.has_redo(&before),
-                    ButtonRole::Secondary.button("Redo", palette),
+                    clip_ui::ui_ext::icon_button(
+                        Icon::Redo,
+                        clip_ui::ui_ext::CONTROL_ICON_SIZE,
+                        colors.raised,
+                        None,
+                        palette,
+                    )
+                    .compact(),
                 )
+                .on_hover_text("Redo (Ctrl+Shift+Z / Ctrl+Y)")
                 .clicked()
             {
                 commands.push(EditorCommand::Redo);
@@ -423,67 +495,81 @@ impl ScriptEditor {
         if !self.search_open {
             return SearchAction::None;
         }
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
         let mut action = SearchAction::None;
+        let find_empty = self.find.is_empty();
         ui.horizontal(|ui| {
-            ui.label("Find");
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut self.find)
-                    .id(id.with("find"))
-                    .desired_width((ui.available_width() - 75.0).max(60.0)),
-            );
-            if self.focus_find {
-                field.request_focus();
-                self.focus_find = false;
-            }
-            if ui
-                .add_enabled(
-                    !self.find.is_empty(),
-                    ButtonRole::Secondary.button("Next", palette),
-                )
-                .clicked()
-                || (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-            {
-                action = SearchAction::Next;
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(
+                        !find_empty,
+                        ButtonRole::Secondary.button("Next", palette).compact(),
+                    )
+                    .clicked()
+                {
+                    action = SearchAction::Next;
+                }
+                if !find_empty {
+                    ui.label(
+                        egui::RichText::new(self.text.matches(&self.find).count().to_string())
+                            .size(crate::ui_ext::SMALL_FONT_SIZE)
+                            .color(colors.text_muted),
+                    )
+                    .on_hover_text("Case-sensitive matches");
+                }
+                let field = ui.add_sized(
+                    [
+                        ui.available_width().max(60.0),
+                        crate::ui_ext::COMPACT_CONTROL_HEIGHT,
+                    ],
+                    egui::TextEdit::singleline(&mut self.find)
+                        .id(id.with("find"))
+                        .hint_text("Find…"),
+                );
+                if self.focus_find {
+                    field.request_focus();
+                    self.focus_find = false;
+                }
+                if !find_empty
+                    && field.lost_focus()
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                {
+                    action = SearchAction::Next;
+                }
+            });
         });
         ui.horizontal(|ui| {
-            ui.label("Replace");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.replace)
-                    .id(id.with("replace"))
-                    .desired_width(ui.available_width().max(60.0)),
-            );
-        });
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    !self.find.is_empty(),
-                    ButtonRole::Secondary.button("Replace", palette),
-                )
-                .clicked()
-            {
-                action = SearchAction::Replace;
-            }
-            if ui
-                .add_enabled(
-                    !self.find.is_empty(),
-                    ButtonRole::Secondary.button("Replace All", palette),
-                )
-                .clicked()
-            {
-                action = SearchAction::ReplaceAll;
-            }
-            ui.add(
-                egui::Label::new(format!(
-                    "{} matches · case sensitive",
-                    if self.find.is_empty() {
-                        0
-                    } else {
-                        self.text.matches(&self.find).count()
-                    }
-                ))
-                .extend(),
-            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(
+                        !find_empty,
+                        ButtonRole::Secondary
+                            .button("Replace All", palette)
+                            .compact(),
+                    )
+                    .clicked()
+                {
+                    action = SearchAction::ReplaceAll;
+                }
+                if ui
+                    .add_enabled(
+                        !find_empty,
+                        ButtonRole::Secondary.button("Replace", palette).compact(),
+                    )
+                    .clicked()
+                {
+                    action = SearchAction::Replace;
+                }
+                ui.add_sized(
+                    [
+                        ui.available_width().max(60.0),
+                        crate::ui_ext::COMPACT_CONTROL_HEIGHT,
+                    ],
+                    egui::TextEdit::singleline(&mut self.replace)
+                        .id(id.with("replace"))
+                        .hint_text("Replace…"),
+                );
+            });
         });
         action
     }
