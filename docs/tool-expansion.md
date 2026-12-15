@@ -1,5 +1,7 @@
 # Workbench expansion tracker
 
+See the [science and calculator expansion](science-calculator-expansion.md) for the chemistry, optics, waves, astronomy, circuit, filter, uncertainty and CAD tools.
+
 See the [page-by-page interaction review](workbench-ui-review.md) for follow-up on the initial interfaces.
 
 Each row tracks implementation, checks, and visual review separately. “Passed” covers automated or interactive checks. “Synthetic” uses test audio, simulated devices or generated events. “Reviewed” refers to the running UI. Hardware and third-party runtime checks are listed separately below.
