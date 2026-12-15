@@ -60,10 +60,11 @@ impl PdfEditorState {
                 let mut rotate = false;
                 let mut delete = false;
                 let mut shell = StudioShell::new(&self.title, Icon::Pdf, palette, close)
-                    .with_badge(if self.page_count == 0 { "Loading pages…".into() }
-                        else { format!("{} pages", self.page_count) }, None)
                     .with_footer_hints(if read_only { "Drag: Pan | Scroll: Zoom | Click thumbnail: Select page" } else { "Drag text: Select | Ctrl+C: Copy | Right-click image: Copy | Space-drag: Pan | Scroll: Zoom | T: ToC" })
                     .with_footer_readout(self.selected_page.map(|page| format!("Page {page} of {}", self.page_count)).unwrap_or_default());
+                if self.page_count > 0 {
+                    shell = shell.with_badge(format!("{} pages", self.page_count), None);
+                }
                 if !read_only {
                     shell = shell.with_escape_hatch(EscapeHatch::primary("Okular", "okular", "Open PDF in Okular").with_icon(Icon::Pdf));
                 }
@@ -286,13 +287,26 @@ impl PdfEditorState {
         palette: &little_clip_core::palette::AppPalette,
     ) {
         self.detail.select(self.selected_page);
+        let show_loading = crate::ui_ext::debounced_busy(
+            ctx,
+            ui.scope_id().with("pdf_info_loading"),
+            self.selected_page.is_none() && self.info_job.is_some(),
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        let page_busy_id = ui.scope_id().with("pdf_page_loading");
         let Some(page_num) = self.selected_page else {
+            crate::ui_ext::debounced_busy(
+                ctx,
+                page_busy_id,
+                false,
+                crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+            );
             ui.centered_and_justified(|ui| {
-                ui.label(if self.info_job.is_some() {
-                    "Loading pages…"
-                } else {
-                    "No document pages available. Reload the file to try again."
-                });
+                if self.info_job.is_none() {
+                    ui.label("No document pages available. Reload the file to try again.");
+                } else if show_loading {
+                    ui.label("Loading pages…");
+                }
             });
             return;
         };
@@ -327,6 +341,13 @@ impl PdfEditorState {
             .and_then(|page| page.raster.as_ref())
             .map(|raster| raster.dimensions())
             .unwrap_or_default();
+        let error = page.and_then(|page| page.error.as_ref());
+        let show_spinner = crate::ui_ext::debounced_busy(
+            ctx,
+            page_busy_id,
+            texture.is_none() && error.is_none(),
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         if let Some(texture) = texture {
             let layout = self.document_tools.layout_for(page_num);
             let viewport =
@@ -362,13 +383,6 @@ impl PdfEditorState {
                 self.copy_pdf_image(image);
             }
         } else {
-            let error = page.and_then(|page| page.error.as_ref());
-            let show_spinner = crate::ui_ext::debounced_busy(
-                ui.ctx(),
-                ui.scope_id().with("pdf_page_loading"),
-                error.is_none(),
-                crate::ui_ext::LOADING_SHOW_DELAY_SECS,
-            );
             let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
             ui.centered_and_justified(|ui| {
                 if let Some(error) = error {

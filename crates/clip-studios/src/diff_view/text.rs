@@ -5,9 +5,12 @@ impl DiffViewerState {
         &mut self,
         ui: &mut egui::Ui,
         palette: &little_clip_core::palette::AppPalette,
+        show_busy: bool,
     ) {
-        if self.is_computing() {
-            self.render_computing_ui(ui, palette);
+        if self.is_computing() && self.layout_job.text.is_empty() {
+            if show_busy {
+                self.render_computing_ui(ui, palette);
+            }
             return;
         }
 
@@ -19,6 +22,7 @@ impl DiffViewerState {
             );
         }
 
+        let viewport = ui.available_rect_before_wrap().intersect(ui.clip_rect());
         let b_low = crate::hex_to_c32(&palette.colors.console_surface);
         let b_med = crate::hex_to_c32(&palette.chrome_border);
 
@@ -38,6 +42,15 @@ impl DiffViewerState {
                         );
                     });
             });
+        crate::diagram_preview::paint_updating_badge(
+            &ui.painter_at(viewport),
+            ui,
+            viewport,
+            self.is_computing(),
+            "Updating comparison…",
+            "diff_text_updating",
+            palette,
+        );
     }
 
     pub(super) fn render_text_mode_header_actions(&mut self, ui: &mut egui::Ui) {

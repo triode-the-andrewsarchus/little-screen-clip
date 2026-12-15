@@ -546,6 +546,44 @@ fn write_guarded_bytes(
         .transpose()
 }
 
+fn snapshot_progress_overlay(
+    ui: &egui::Ui,
+    palette: &little_clip_core::palette::AppPalette,
+    row: f32,
+    label: &str,
+    cancel_label: &str,
+    cancellable: bool,
+) -> bool {
+    let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
+    let offset_y = -row * (crate::ui_ext::CONTROL_HEIGHT + crate::ui_ext::SPACE_MD * 2.0);
+    egui::Area::new(ui.scope_id().with(cancel_label))
+        .order(egui::Order::Foreground)
+        .fade_in(false)
+        .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, offset_y))
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style())
+                .fill(colors.panel)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::Spinner::new()
+                                .size(crate::ui_ext::CONTROL_ICON_SIZE)
+                                .color(colors.accent),
+                        );
+                        ui.label(label);
+                        ui.add_enabled(
+                            cancellable,
+                            clip_ui::buttons::ButtonRole::Secondary.button(cancel_label, palette),
+                        )
+                        .clicked()
+                    })
+                    .inner
+                })
+                .inner
+        })
+        .inner
+}
+
 impl ImagePreviewState {
     pub(super) fn start_copy_to_hand_slot(&mut self, hand: HandSide, jobs: &BackgroundJobs) {
         if self.text_copy_job.is_some() {
@@ -566,7 +604,7 @@ impl ImagePreviewState {
         let stamp = self.input_stamp();
         let canvas = std::mem::take(&mut self.current_rgba);
         self.copy_job = Some(ImageCopyJob::start(canvas, stamp, hand, jobs));
-        self.show_toast("Preparing image for clipboard…");
+        self.status_toast = None;
     }
 
     pub(super) fn start_optimized_copy_to_slot(
@@ -589,7 +627,7 @@ impl ImagePreviewState {
             format!("Copied optimized {description} to OS Clipboard"),
             jobs,
         ));
-        self.show_toast("Copying optimized image to clipboard…");
+        self.status_toast = None;
     }
 
     pub(super) fn copy_snapshot_pending(&self) -> bool {
@@ -606,7 +644,6 @@ impl ImagePreviewState {
         let Some(job) = self.copy_job.as_mut() else {
             return;
         };
-        let mut restored_now = false;
         let completion = match job.receiver.try_recv() {
             Ok(result) => Some(
                 result
@@ -630,7 +667,6 @@ impl ImagePreviewState {
             if let Some(canvas) = slot.take() {
                 self.current_rgba = canvas;
                 job.restored = true;
-                restored_now = true;
             }
         }
         if let Some(completion) = completion {
@@ -651,91 +687,25 @@ impl ImagePreviewState {
                 ))),
             }
         }
-        if restored_now && self.copy_job.is_some() {
-            self.show_toast("Copying image to clipboard…");
-        }
     }
 
-    pub(super) fn render_copy_progress(
-        &mut self,
-        ui: &mut egui::Ui,
-        ctx: &egui::Context,
-        palette: &little_clip_core::palette::AppPalette,
-    ) {
-        let Some(job) = self.copy_job.as_ref() else {
-            return;
-        };
-        let blocked = !job.restored;
-        let restored = job.restored;
-        let show_overlay = !blocked
-            || crate::ui_ext::debounced_busy(
-                ctx,
-                ui.scope_id().with("image_copy_snapshot_busy"),
-                true,
-                crate::ui_ext::LOADING_SHOW_DELAY_SECS,
-            );
-        let mut cancel_clicked = false;
-        if show_overlay {
-            let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
-            let offset_y = if blocked {
-                crate::ui_ext::SPACE_MD
-            } else {
-                56.0
-            };
-            egui::Area::new(ui.scope_id().with("image_copy_progress_overlay"))
-                .order(egui::Order::Foreground)
-                .fade_in(false)
-                .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, offset_y))
-                .show(ctx, |ui| {
-                    egui::Frame::NONE
-                        .fill(colors.panel)
-                        .stroke(Stroke::new(1.0_f32, colors.border_subtle))
-                        .corner_radius(CornerRadius::from(crate::ui_ext::CONTROL_CORNER_RADIUS))
-                        .inner_margin(egui::Margin::from(egui::vec2(
-                            crate::ui_ext::BUTTON_PADDING_X,
-                            crate::ui_ext::SPACE_XS,
-                        )))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.add(
-                                    egui::Spinner::new()
-                                        .size(crate::ui_ext::CONTROL_ICON_SIZE)
-                                        .color(colors.accent),
-                                );
-                                ui.label(if blocked {
-                                    "Preparing clipboard image snapshot…"
-                                } else {
-                                    "Copying image to clipboard…"
-                                });
-                                if ui
-                                    .add_enabled(
-                                        !restored,
-                                        clip_ui::buttons::ButtonRole::Secondary
-                                            .button("Cancel copy", palette),
-                                    )
-                                    .clicked()
-                                {
-                                    cancel_clicked = true;
-                                }
-                            });
-                        });
-                });
-        }
-        if cancel_clicked {
-            job.cancel();
-        }
-        if blocked && let Some(texture) = &self.texture {
+    fn render_snapshot_preview(&self, ui: &mut egui::Ui, stamp: &ImageInputStamp) {
+        if let Some(texture) = &self.texture {
             let size = texture.size_vec2();
             let available = ui.available_size();
             let scale = (available.x / size.x).min(available.y / size.y).min(1.0);
             ui.centered_and_justified(|ui| {
                 let response = ui.image((texture.id(), size * scale));
+                // Justified layout expands Response::rect to the container; the
+                // image itself remains centered at its requested texture size.
                 let image_rect = Rect::from_center_size(response.rect.center(), size * scale);
-                for redaction in &job.stamp.as_ref().unwrap().redactions {
+                // The retained texture contains raw pixels; keep pending redactions
+                // visible while the normal interactive overlay is suspended.
+                for redaction in &stamp.redactions {
                     let norm = redaction.normalized_rect;
-                    let to_screen = |point: Pos2| {
+                    let to_screen = |p: Pos2| {
                         image_rect.min
-                            + Vec2::new(point.x * image_rect.width(), point.y * image_rect.height())
+                            + Vec2::new(p.x * image_rect.width(), p.y * image_rect.height())
                     };
                     let fill = match redaction.style {
                         RedactionStyle::Black => Color32::BLACK,
@@ -750,6 +720,43 @@ impl ImagePreviewState {
                     );
                 }
             });
+        }
+    }
+
+    pub(super) fn render_copy_progress(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        palette: &little_clip_core::palette::AppPalette,
+    ) {
+        let show_overlay = crate::ui_ext::debounced_busy(
+            ctx,
+            ui.scope_id().with("image_copy_snapshot_busy"),
+            self.copy_job.is_some(),
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        let Some(job) = self.copy_job.as_ref() else {
+            return;
+        };
+        let blocked = !job.restored;
+        if show_overlay
+            && snapshot_progress_overlay(
+                ui,
+                palette,
+                2.0,
+                if blocked {
+                    "Preparing clipboard image snapshot…"
+                } else {
+                    "Copying image to clipboard…"
+                },
+                "Cancel copy",
+                blocked,
+            )
+        {
+            job.cancel();
+        }
+        if blocked && let Some(stamp) = &job.stamp {
+            self.render_snapshot_preview(ui, stamp);
         }
         ctx.request_repaint_after(Duration::from_millis(16));
     }
@@ -961,6 +968,12 @@ impl ImagePreviewState {
         ctx: &egui::Context,
         palette: &little_clip_core::palette::AppPalette,
     ) -> bool {
+        let show_overlay = crate::ui_ext::debounced_busy(
+            ctx,
+            ui.scope_id().with("image_save_snapshot_busy"),
+            self.save_job.is_some(),
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
         let Some(job) = self.save_job.as_ref() else {
             return false;
         };
@@ -968,97 +981,28 @@ impl ImagePreviewState {
         let phase = job.phase.load(Ordering::Acquire);
         let cancelled = phase == CANCELLED;
         let writing = phase == WRITING;
-        let show_overlay = !blocked
-            || crate::ui_ext::debounced_busy(
-                ctx,
-                ui.scope_id().with("image_save_snapshot_busy"),
-                true,
-                crate::ui_ext::LOADING_SHOW_DELAY_SECS,
-            );
-        let mut cancel_clicked = false;
-        if show_overlay {
-            let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
-            let offset_y = if blocked {
-                crate::ui_ext::SPACE_MD
-            } else {
-                56.0
-            };
-            egui::Area::new(ui.scope_id().with("image_save_progress_overlay"))
-                .order(egui::Order::Foreground)
-                .fade_in(false)
-                .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, offset_y))
-                .show(ctx, |ui| {
-                    egui::Frame::NONE
-                        .fill(colors.panel)
-                        .stroke(Stroke::new(1.0_f32, colors.border_subtle))
-                        .corner_radius(CornerRadius::from(crate::ui_ext::CONTROL_CORNER_RADIUS))
-                        .inner_margin(egui::Margin::from(egui::vec2(
-                            crate::ui_ext::BUTTON_PADDING_X,
-                            crate::ui_ext::SPACE_XS,
-                        )))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.add(
-                                    egui::Spinner::new()
-                                        .size(crate::ui_ext::CONTROL_ICON_SIZE)
-                                        .color(colors.accent),
-                                );
-                                ui.label(if writing {
-                                    "Finishing save…"
-                                } else if cancelled {
-                                    "Cancelling image save…"
-                                } else if blocked {
-                                    "Preparing image snapshot…"
-                                } else {
-                                    "Saving image…"
-                                });
-                                if ui
-                                    .add_enabled(
-                                        !cancelled && !writing,
-                                        clip_ui::buttons::ButtonRole::Secondary
-                                            .button("Cancel save", palette),
-                                    )
-                                    .clicked()
-                                {
-                                    cancel_clicked = true;
-                                }
-                            });
-                        });
-                });
-        }
-        if cancel_clicked {
+        if show_overlay
+            && snapshot_progress_overlay(
+                ui,
+                palette,
+                1.0,
+                if writing {
+                    "Finishing save…"
+                } else if cancelled {
+                    "Cancelling image save…"
+                } else if blocked {
+                    "Preparing image snapshot…"
+                } else {
+                    "Saving image…"
+                },
+                "Cancel save",
+                !cancelled && !writing,
+            )
+        {
             job.cancel();
         }
-        if blocked && let Some(texture) = &self.texture {
-            let size = texture.size_vec2();
-            let available = ui.available_size();
-            let scale = (available.x / size.x).min(available.y / size.y).min(1.0);
-            ui.centered_and_justified(|ui| {
-                let response = ui.image((texture.id(), size * scale));
-                // Justified layout expands Response::rect to the container; the
-                // image itself remains centered at its requested texture size.
-                let image_rect = Rect::from_center_size(response.rect.center(), size * scale);
-                // The retained texture contains raw pixels; keep pending redactions
-                // visible while the normal interactive overlay is suspended.
-                for redaction in &job.stamp.redactions {
-                    let norm = redaction.normalized_rect;
-                    let to_screen = |p: Pos2| {
-                        image_rect.min
-                            + Vec2::new(p.x * image_rect.width(), p.y * image_rect.height())
-                    };
-                    let fill = match redaction.style {
-                        RedactionStyle::Black => Color32::BLACK,
-                        RedactionStyle::AverageColor => {
-                            compute_box_average_color(&self.current_rgba, norm)
-                        }
-                    };
-                    ui.painter().rect_filled(
-                        Rect::from_min_max(to_screen(norm.min), to_screen(norm.max)),
-                        0.0,
-                        fill,
-                    );
-                }
-            });
+        if blocked {
+            self.render_snapshot_preview(ui, &job.stamp);
         }
         ctx.request_repaint_after(Duration::from_millis(16));
         blocked
@@ -1648,7 +1592,7 @@ mod tests {
     }
 
     #[test]
-    fn restored_copy_snapshot_reports_clipboard_delivery_phase() {
+    fn restored_copy_keeps_delivery_pending_without_an_immediate_toast() {
         let jobs = BackgroundJobs::new(1, 1);
         let (started_tx, started_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
@@ -1670,10 +1614,12 @@ mod tests {
 
         state.poll_copy_job();
         assert_eq!(state.current_rgba, original);
-        assert_eq!(
-            state.status_toast.as_ref().unwrap().0,
-            "Copying image to clipboard…"
+        assert!(
+            state.status_toast.is_none(),
+            "progress belongs to the delayed overlay"
         );
+        assert!(state.copy_delivery_pending());
+        assert!(!state.copy_snapshot_pending());
 
         state.copy_job.as_ref().unwrap().cancel();
         release_tx.send(()).unwrap();

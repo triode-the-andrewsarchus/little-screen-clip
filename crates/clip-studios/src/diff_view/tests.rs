@@ -145,10 +145,44 @@ fn unmodified_s_swaps_operands_and_recomputes_text_diff() {
     assert_eq!(state.lhs.label(), "Right");
     assert_eq!(state.rhs.label(), "Left");
     assert!(state.is_computing());
+    let palette = little_clip_core::palette::AppPalette::default();
+    let render = |state: &mut DiffViewerState, time| {
+        let output = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    state.render_ui(ui, ctx, &palette, &mut false);
+                });
+            },
+        );
+        output
+            .shapes
+            .into_iter()
+            .filter_map(|shape| match shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = render(&mut state, 1.0);
+    assert!(first.iter().any(|text| text.contains("- old text")));
+    assert!(!first.iter().any(|text| text == "Updating comparison…"));
+    let delayed = render(&mut state, 1.5);
+    assert!(delayed.iter().any(|text| text.contains("- old text")));
+    assert!(delayed.iter().any(|text| text == "Updating comparison…"));
     state.wait_for_completion();
     let plain_result = strip_ansi_codes(&state.result.raw_ansi);
     assert!(plain_result.contains("+ old text"));
     assert!(plain_result.contains("- new text"));
+    render(&mut state, 2.0);
+    state.toggle_mode();
+    let next = render(&mut state, 2.5);
+    assert!(!next.iter().any(|text| text == "Updating comparison…"));
+    state.wait_for_completion();
 }
 
 #[test]

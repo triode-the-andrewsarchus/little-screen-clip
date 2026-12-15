@@ -287,7 +287,7 @@ impl DiffViewerState {
         };
 
         let result = DiffResult {
-            engine_name: "Computing...".to_string(),
+            engine_name: String::new(),
             raw_ansi: String::new(),
             is_identical: false,
             mode,

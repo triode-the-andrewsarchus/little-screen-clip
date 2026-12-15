@@ -205,23 +205,26 @@ impl BinaryDiffViewState {
 
                 ui.separator();
 
+                let busy_id = ui.scope_id().with("binary_diff_panel_spinner");
                 let Some(ref res) = self.result else {
-                    if self.is_computing {
-                        ui.add_space(20.0);
-                        ui.vertical_centered(|ui| {
-                            crate::ui_ext::loading_slot(
-                                ui,
-                                ui.scope_id().with("binary_diff_panel_spinner"),
-                                self.is_computing,
-                                Some("Computing diffs…"),
-                                (panel_width - 16.0).max(80.0),
-                                palette,
-                            );
-                        });
-                    }
+                    ui.add_space(20.0);
+                    crate::ui_ext::loading_slot(
+                        ui,
+                        busy_id,
+                        self.is_computing,
+                        Some("Computing diffs…"),
+                        (panel_width - 16.0).max(80.0),
+                        palette,
+                    );
                     return;
                 };
 
+                crate::ui_ext::debounced_busy(
+                    ui.ctx(),
+                    busy_id,
+                    false,
+                    crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+                );
                 if res.diff_blocks.is_empty() {
                     crate::ui_ext::empty_state(ui, Icon::Check, "Files identical", None, palette);
                     return;

@@ -248,7 +248,7 @@ impl ImagePreviewState {
         self.sync_studio_texture(ctx);
         let save_modal_active = self.render_save_dialog(ctx, palette);
 
-        if self.render_save_progress(ui, ctx, palette) {
+        if self.save_snapshot_pending() && self.render_save_progress(ui, ctx, palette) {
             return;
         }
 
@@ -299,8 +299,11 @@ impl ImagePreviewState {
                 .interactable(false)
                 .fade_in(false)
                 .anchor(
-                    egui::Align2::RIGHT_TOP,
-                    Vec2::new(-crate::ui_ext::SPACE_MD, 56.0),
+                    egui::Align2::CENTER_BOTTOM,
+                    Vec2::new(
+                        0.0,
+                        -2.0 * (crate::ui_ext::CONTROL_HEIGHT + crate::ui_ext::SPACE_MD * 2.0),
+                    ),
                 )
                 .show(ctx, |ui| {
                     egui::Frame::NONE
@@ -327,14 +330,9 @@ impl ImagePreviewState {
                         });
                 });
         }
-        if self.save_snapshot_pending() && self.render_save_progress(ui, ctx, palette) {
-            return true;
-        }
-        if self.copy_snapshot_pending() {
-            self.render_copy_progress(ui, ctx, palette);
-            return true;
-        }
-        false
+        self.render_copy_progress(ui, ctx, palette);
+        let saving = self.render_save_progress(ui, ctx, palette);
+        saving || self.copy_snapshot_pending()
     }
 
     fn sync_studio_texture(&mut self, ctx: &egui::Context) {

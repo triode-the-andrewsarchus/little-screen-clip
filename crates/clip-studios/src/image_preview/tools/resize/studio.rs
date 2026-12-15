@@ -343,40 +343,31 @@ impl ImagePreviewState {
                 }
 
                 ui.add_space(crate::ui_ext::SPACE_SM);
-                let status_width = ui.available_width().max(80.0);
-                if self.resize_state.is_optimizing {
-                    let st = self
-                        .optimizer_status
-                        .as_deref()
-                        .unwrap_or("Optimizing image file size…");
-                    crate::ui_ext::loading_slot(
+                ui.horizontal(|ui| {
+                    let active = self.resize_state.is_optimizing;
+                    crate::ui_ext::loading_icon_slot(
                         ui,
                         ui.scope_id().with("resize_optimize_busy"),
-                        true,
-                        Some(st),
-                        status_width,
-                        palette,
+                        active,
+                        "Optimizing…",
                     );
-                } else {
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(status_width, crate::ui_ext::CONTROL_HEIGHT),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.set_min_height(crate::ui_ext::CONTROL_HEIGHT);
-                            if let Some(status) = self.optimizer_status.as_deref() {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(status)
-                                            .size(crate::ui_ext::BODY_FONT_SIZE)
-                                            .color(accent),
-                                    )
-                                    .truncate(),
-                                )
-                                .on_hover_text(status);
-                            }
-                        },
-                    );
-                }
+                    ui.set_min_height(crate::ui_ext::CONTROL_HEIGHT);
+                    if let Some(status) = self
+                        .optimizer_status
+                        .as_deref()
+                        .or(active.then_some("Optimizing image file size…"))
+                    {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(status)
+                                    .size(crate::ui_ext::BODY_FONT_SIZE)
+                                    .color(accent),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(status);
+                    }
+                });
                 if !self.resize_state.is_optimizing
                     && self.optimizer_status.is_none()
                     && self.optimized_result_is_current()

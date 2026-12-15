@@ -193,12 +193,16 @@ impl PdfNavigation {
             self.contents_cursor = 0;
         }
         let results = self.contents();
-        if results.is_empty() {
-            ui.label(if self.worker.is_some() {
-                "Reading contents…"
-            } else {
-                "No matching bookmarks"
-            });
+        let reading = crate::ui_ext::debounced_busy(
+            ctx,
+            ui.scope_id().with("pdf_contents_loading"),
+            results.is_empty() && self.worker.is_some(),
+            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
+        );
+        if reading {
+            ui.label("Reading contents…");
+        } else if results.is_empty() && self.worker.is_none() {
+            ui.label("No matching bookmarks");
         }
         render_result_list(
             ui,

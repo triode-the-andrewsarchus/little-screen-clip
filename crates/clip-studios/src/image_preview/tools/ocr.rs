@@ -452,40 +452,21 @@ impl ImagePreviewState {
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 ui.set_min_size(processing_size);
-                if self.ocr_state.in_progress {
-                    ui.horizontal(|ui| {
-                        let show_spinner = crate::ui_ext::debounced_busy(
-                            ui.ctx(),
-                            ui.scope_id().with("ocr_processing_spinner"),
-                            true,
-                            crate::ui_ext::LOADING_SHOW_DELAY_SECS,
-                        );
-                        if show_spinner {
-                            ui.add(
-                                egui::Spinner::new()
-                                    .size(crate::ui_ext::CONTROL_ICON_SIZE)
-                                    .color(accent),
-                            );
-                        }
+                ui.horizontal(|ui| {
+                    crate::ui_ext::loading_icon_slot(
+                        ui,
+                        ui.scope_id().with("ocr_processing_spinner"),
+                        self.ocr_state.in_progress,
+                        "Recognizing text…",
+                    );
+                    if self.ocr_state.in_progress {
                         ui.label(
                             egui::RichText::new("Recognizing text…")
                                 .size(crate::ui_ext::BODY_FONT_SIZE)
                                 .strong()
                                 .color(accent),
                         );
-                    });
-                    ui.label(
-                        egui::RichText::new(
-                            self.ocr_state
-                                .status_text
-                                .as_deref()
-                                .unwrap_or("Preparing the OCR model…"),
-                        )
-                        .size(crate::ui_ext::BODY_FONT_SIZE)
-                        .color(muted),
-                    );
-                } else {
-                    ui.horizontal(|ui| {
+                    } else {
                         ui.label(
                             egui::RichText::new("Selected")
                                 .size(crate::ui_ext::BODY_FONT_SIZE)
@@ -502,7 +483,20 @@ impl ImagePreviewState {
                                 .color(text),
                             );
                         });
-                    });
+                    }
+                });
+                if self.ocr_state.in_progress {
+                    ui.label(
+                        egui::RichText::new(
+                            self.ocr_state
+                                .status_text
+                                .as_deref()
+                                .unwrap_or("Preparing the OCR model…"),
+                        )
+                        .size(crate::ui_ext::BODY_FONT_SIZE)
+                        .color(muted),
+                    );
+                } else {
                     ui.label(
                         egui::RichText::new("The recognized text will appear in the output pane.")
                             .size(crate::ui_ext::BODY_FONT_SIZE)

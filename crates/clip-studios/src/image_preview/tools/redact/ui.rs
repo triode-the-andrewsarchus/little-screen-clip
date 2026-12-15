@@ -178,37 +178,21 @@ impl ImagePreviewState {
                         );
                     } else if self.redaction_state.inpaint_mode == InpaintSelectionMode::PointSam {
                         ui.add_space(crate::ui_ext::SPACE_XS);
-                        let sam_hint_size = Vec2::new(ui.available_width(), 38.0);
-                        ui.allocate_ui_with_layout(
-                            sam_hint_size,
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                ui.set_min_size(sam_hint_size);
-                                if self.sam_state.is_loading {
-                                    crate::ui_ext::loading_slot_sized(
-                                        ui,
-                                        ui.scope_id().with("redact_sam_loading"),
-                                        true,
-                                        Some("Loading object selection model…"),
-                                        sam_hint_size,
-                                        palette,
-                                    );
-                                } else if let Some(ref err) = self.sam_state.error_text {
-                                    ui.colored_label(
-                                        hex_to_c32(&palette.diff_del),
-                                        format!("Selection model: {err}"),
-                                    );
-                                } else {
-                                    ui.label(
-                                        egui::RichText::new(
-                                            "Tip: Hover to preview object (blue)\nClick to add to inpaint mask; Right-click to erase",
-                                        )
-                                        .size(crate::ui_ext::BODY_FONT_SIZE - 2.0)
-                                        .color(hex_to_c32(&palette.colors.text_secondary)),
-                                    );
-                                }
-                            },
-                        );
+                        ui.horizontal(|ui| {
+                            ui.set_min_height(38.0);
+                            crate::ui_ext::loading_icon_slot(ui, ui.scope_id().with("redact_sam_loading"),
+                                self.sam_state.is_loading, "Loading object selection model…");
+                            if self.sam_state.is_loading {
+                                ui.label("Loading object selection model…");
+                            } else if let Some(err) = &self.sam_state.error_text {
+                                ui.colored_label(hex_to_c32(&palette.diff_del), format!("Selection model: {err}"));
+                            } else {
+                                ui.label(egui::RichText::new(
+                                    "Hover to preview. Click to select, right-click to erase.",
+                                ).size(crate::ui_ext::BODY_FONT_SIZE - 2.0)
+                                .color(hex_to_c32(&palette.colors.text_secondary)));
+                            }
+                        });
                     }
 
                     ui.add_space(crate::ui_ext::SPACE_XS);

@@ -339,16 +339,13 @@ impl ImagePreviewState {
             |ui| {
                 ui.set_min_size(status_size);
                 ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+                crate::ui_ext::loading_icon_slot(
+                    ui,
+                    ui.scope_id().with("palette_extract_spinner"),
+                    self.palette_state.is_extracting,
+                    "Extracting palette…",
+                );
                 if self.palette_state.is_extracting {
-                    let show_spinner = crate::ui_ext::debounced_busy(
-                        ui.ctx(),
-                        ui.scope_id().with("palette_extract_spinner"),
-                        true,
-                        crate::ui_ext::LOADING_SHOW_DELAY_SECS,
-                    );
-                    if show_spinner {
-                        ui.add(egui::Spinner::new().size(crate::ui_ext::CONTROL_ICON_SIZE));
-                    }
                     ui.label("Extracting palette…");
                 } else if let Some(error) = &self.palette_state.error {
                     ui.add(
