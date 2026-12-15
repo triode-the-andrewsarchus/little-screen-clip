@@ -7,7 +7,7 @@ use super::*;
 use crate::tools::{history, layout};
 use fields::Builder;
 use model::{Format, Output, Schema};
-use rand::{Rng, SeedableRng, rngs::StdRng};
+use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
 
 #[derive(Clone, PartialEq)]
 struct Config {
@@ -163,7 +163,7 @@ impl Generator {
     fn simple(&mut self, ui: &mut Ui) {
         let cfg = &mut self.settings;
         ui.horizontal_wrapped(|ui| {
-            counts(ui, &mut cfg.schema, cfg.mode == 3, cfg.mode == 2);
+            counts(ui, &mut cfg.schema, cfg.mode == 3, cfg.mode != 1);
             if cfg.mode == 1 {
                 let label = ui.label("Start");
                 ui.add(egui::DragValue::new(&mut cfg.first))
@@ -194,7 +194,7 @@ fn counts(ui: &mut Ui, schema: &mut Schema, paragraphs: bool, seed: bool) {
         let label = ui.label("Seed");
         ui.add(egui::DragValue::new(&mut schema.seed).range(0..=u32::MAX as u64))
             .labelled_by(label.id)
-            .on_hover_text("Reuse a seed to reproduce the same records");
+            .on_hover_text("Reuse a seed to reproduce the same output");
         if ui.button("Shuffle").clicked() {
             schema.seed = u64::from(rand::random::<u32>());
         }
@@ -209,11 +209,123 @@ impl Config {
             .map(|i| match self.mode {
                 1 => (i128::from(self.first) + i128::from(self.step) * i as i128).to_string(),
                 2 => rng.random::<f64>().to_string(),
-                _ => "Lorem ipsum dolor sit amet, consectetur adipiscing elit. \
-                      Sed posuere urna vel justo pretium, ac tempus ligula consequat."
-                    .to_owned(),
+                _ => lorem_paragraph(&mut rng, i == 0),
             })
             .collect::<Vec<_>>()
             .join(separator)
+    }
+}
+
+fn lorem_paragraph(rng: &mut StdRng, first: bool) -> String {
+    const STARTS: &[&str] = &[
+        "Sed posuere urna",
+        "Integer cursus",
+        "Praesent tincidunt",
+        "Fusce elementum ante",
+        "Aenean tempor",
+        "Donec mattis",
+        "Curabitur rhoncus",
+        "Vestibulum tristique",
+        "Aliquam interdum magna",
+        "Maecenas porttitor",
+        "Phasellus ornare",
+        "Proin fermentum dolor",
+        "Pellentesque tincidunt, lorem vel blandit gravida,",
+        "Nunc dignissim",
+        "Cras imperdiet",
+        "Vivamus euismod",
+        "Quisque lobortis nisl",
+        "Nam varius",
+        "Etiam luctus lectus",
+        "Suspendisse condimentum",
+        "Morbi convallis",
+        "Duis ultricies",
+        "Sed pulvinar sapien",
+        "Mauris accumsan",
+    ];
+    const ENDS: &[&str] = &[
+        "vel justo pretium, ac tempus ligula consequat.",
+        "erat in sem pharetra, vitae consequat arcu dapibus.",
+        "id est a libero consequat gravida.",
+        "vitae neque euismod scelerisque.",
+        "quis risus at felis aliquam vulputate.",
+        "eget tortor sed lorem commodo fringilla.",
+        "in massa non enim suscipit luctus.",
+        "augue vel sapien dignissim, nec malesuada metus ultricies.",
+        "quam a dolor tincidunt sagittis.",
+        "a mi non turpis volutpat interdum.",
+        "at tellus ut sem malesuada blandit.",
+        "sit amet nisl at justo vehicula finibus.",
+        "ut est nec diam aliquet volutpat.",
+        "sed ligula nec augue bibendum placerat.",
+        "nibh in urna egestas, non tincidunt purus varius.",
+        "ac ipsum et nisi dictum consectetur.",
+        "nec lacus eu nulla iaculis ornare.",
+        "ex sed enim ullamcorper auctor.",
+        "ante in eros semper, ut eleifend ex aliquet.",
+        "mauris vel nisi pellentesque rutrum.",
+        "non tortor eget orci faucibus sodales.",
+        "suscipit libero, eget luctus erat mollis in.",
+        "metus at velit sodales venenatis.",
+        "dui sit amet odio mollis, quis imperdiet ligula tempus.",
+    ];
+
+    // Sample both halves without replacement within a paragraph. Consuming
+    // only this paragraph's draws keeps the prefix stable as the count grows.
+    let count = rng.random_range(3..=6);
+    let starts = STARTS.choose_multiple(rng, count);
+    let ends = ENDS.choose_multiple(rng, count);
+    let mut text = String::with_capacity(count * 72);
+    if first {
+        text.push_str("Lorem ipsum dolor sit amet, consectetur adipiscing elit.");
+    }
+    for (start, end) in starts.zip(ends) {
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(start);
+        text.push(' ');
+        text.push_str(end);
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lorem_adds_varied_paragraphs_without_rewriting_the_previous_ones() {
+        let mut config = Config {
+            mode: 3,
+            ..Config::default()
+        };
+        config.schema.rows = 3;
+        let short = config.plain_text();
+        assert!(short.starts_with("Lorem ipsum dolor sit amet, consectetur adipiscing elit."));
+        assert_eq!(short.split("\n\n").count(), 3);
+        assert_eq!(short, config.plain_text());
+
+        config.schema.rows = 5000;
+        let long = config.plain_text();
+        assert!(long.strip_prefix(&short).unwrap().starts_with("\n\n"));
+        let paragraphs: Vec<_> = long.split("\n\n").collect();
+        assert_eq!(paragraphs.len(), 5000);
+        assert!(
+            paragraphs
+                .iter()
+                .all(|p| p.ends_with('.') && !p.contains('\n'))
+        );
+        assert_eq!(
+            paragraphs
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            5000
+        );
+
+        config.schema.rows = 3;
+        config.schema.seed += 1;
+        assert_ne!(config.plain_text(), short);
     }
 }
