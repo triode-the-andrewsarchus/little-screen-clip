@@ -3,9 +3,9 @@
 use super::*;
 use egui::{Mesh, Painter, epaint::PathStroke};
 use little_clip_core::audio::CHROMATIC_NOTE_NAMES;
-use meter::N;
+use little_clip_core::engineering::analysis::SpectrumWindow;
 
-const WIDTH: usize = 512;
+const WIDTH: usize = 1024;
 pub(in super::super) const ROWS: usize = 120;
 
 fn frequency(t: f32) -> f32 {
@@ -41,6 +41,21 @@ fn peak_at(bins: &[f32], i: usize) -> Option<Peak> {
     })
 }
 
+// The first positive bin matters for short transforms. With a long FFT
+// subsonic rumble and ultrasonic signals can instead be outside the plot.
+fn strongest_peak(bins: &[f32], step: f32) -> Option<(f32, f32)> {
+    let (i, &db) = bins
+        .iter()
+        .enumerate()
+        .take((20000. / step).floor() as usize + 1)
+        .skip((20. / step).ceil() as usize)
+        .max_by(|a, b| a.1.total_cmp(b.1))?;
+    if db <= -110. {
+        return None;
+    }
+    Some(peak_at(bins, i).map_or((i as f32 * step, db), |peak| (peak.bin * step, peak.db)))
+}
+
 fn level_between_bins(bins: &[f32], bin: f32) -> f32 {
     let i = bin as usize;
     let j = i + 1;
@@ -51,7 +66,7 @@ fn level_between_bins(bins: &[f32], bin: f32) -> f32 {
 }
 
 pub(in super::super) fn spectrum_row(bins: &[f32], rate: u32) -> Vec<f32> {
-    let step = rate as f32 / N as f32;
+    let step = rate as f32 / (2 * bins.len()) as f32;
     (0..WIDTH)
         .map(|i| {
             let lo = frequency(i as f32 / WIDTH as f32) / step;
@@ -70,7 +85,7 @@ pub(in super::super) fn spectrum_row(bins: &[f32], rate: u32) -> Vec<f32> {
 
 // Follow ColorChord's C-yellow, E-green, G♯-blue anchors. Give each
 // semitone a single swatch so a slightly detuned note keeps its identity.
-const OCTAVE: [[u8; 3]; 12] = [
+pub(super) const OCTAVE: [[u8; 3]; 12] = [
     [255, 222, 71],
     [211, 241, 62],
     [149, 235, 64],
@@ -87,6 +102,55 @@ const OCTAVE: [[u8; 3]; 12] = [
 
 fn pitch_class(hz: f32, reference: f32) -> usize {
     (tuner::midi(hz, reference).round() as i32).rem_euclid(12) as usize
+}
+
+fn transform_controls(ui: &mut Ui, id: &str, config: &mut meter::Transform, rate: u32) {
+    let resolution = |n: usize| {
+        format!(
+            "{:.0} ms  ·  {:.2} Hz/bin",
+            1000. * n as f32 / rate as f32,
+            rate as f32 / n as f32
+        )
+    };
+    ui.weak("FFT");
+    egui::ComboBox::from_id_salt((id, "size"))
+        .width(86.)
+        .height(320.)
+        .selected_text(config.size.to_string())
+        .show_ui(ui, |ui| {
+            for n in [1024, 2048, 4096, 8192, 16384, 32768, 65536] {
+                ui.selectable_value(&mut config.size, n, format!("{n}    {}", resolution(n)));
+            }
+        })
+        .response
+        .on_hover_text("Short windows follow attacks. Longer windows separate nearby frequencies.");
+    let name = |w| match w {
+        SpectrumWindow::Hann => "Hann",
+        SpectrumWindow::Rectangular => "Rectangular",
+        SpectrumWindow::BlackmanHarris => "Blackman–Harris",
+    };
+    egui::ComboBox::from_id_salt((id, "window"))
+        .width(110.)
+        .selected_text(name(config.window))
+        .show_ui(ui, |ui| {
+            for (window, help) in [
+                (SpectrumWindow::Hann, "General purpose"),
+                (
+                    SpectrumWindow::BlackmanHarris,
+                    "See faint tones near loud ones with less leakage",
+                ),
+                (
+                    SpectrumWindow::Rectangular,
+                    "Narrowest main lobe, best for bin-centered tones",
+                ),
+            ] {
+                ui.selectable_value(&mut config.window, window, name(window))
+                    .on_hover_text(help);
+            }
+        })
+        .response
+        .on_hover_text("Window function");
+    ui.weak(resolution(config.size));
 }
 
 struct Scale {
@@ -113,15 +177,27 @@ impl Scale {
         format!("{note}   {hz:.1} Hz   {level:.1} dBFS")
     }
 
-    fn legend(&self, ui: &mut Ui) -> Option<usize> {
+    fn legend(&self, ui: &mut Ui, config: &mut meter::Transform, rate: u32) -> Option<usize> {
         let mut selected = None;
         ui.horizontal_wrapped(|ui| {
-            ui.strong("Spectrogram");
-            ui.weak("Newest at bottom   ·   −100 to 0 dBFS");
+            ui.strong("Waterfall")
+                .on_hover_text("Newest at bottom   ·   −100 to 0 dBFS");
+            transform_controls(ui, "waterfall", config, rate);
+            ui.spacing_mut().item_spacing.x = if ui.max_rect().width() < 940. { 1. } else { 3. };
             ui.separator();
             for (i, name) in CHROMATIC_NOTE_NAMES.iter().enumerate() {
                 let ink = self.notes[i];
-                let (r, response) = ui.allocate_exact_size(vec2(26., 25.), Sense::hover());
+                let (r, response) = ui.allocate_exact_size(
+                    vec2(
+                        if ui.max_rect().width() < 940. {
+                            23.
+                        } else {
+                            26.
+                        },
+                        25.,
+                    ),
+                    Sense::hover(),
+                );
                 ui.painter().text(
                     r.center() - vec2(0., 3.),
                     Align2::CENTER_CENTER,
@@ -243,12 +319,12 @@ fn trace(p: &Painter, chart: Rect, row: &[f32], colors: [Color32; WIDTH]) {
     p.add(egui::Shape::line(line, stroke));
 }
 
-fn probe(
+fn probe<'a>(
     ui: &Ui,
     area: Rect,
     res: egui::Response,
     scale: &Scale,
-    rows: &VecDeque<Vec<f32>>,
+    rows: impl DoubleEndedIterator<Item = &'a [f32]>,
     history: bool,
 ) {
     let Some(pt) = res.hover_pos().filter(|pt| area.contains(*pt)) else {
@@ -260,7 +336,7 @@ fn probe(
     } else {
         0
     };
-    let Some(row) = rows.iter().rev().nth(age) else {
+    let Some(row) = rows.rev().nth(age) else {
         return;
     };
     let color = scale.notes[pitch_class(frequency(t), scale.reference)];
@@ -274,39 +350,31 @@ fn probe(
 
 impl State {
     fn spectrum_header(&mut self, ui: &mut Ui) -> Scale {
-        let step = self.setup.rate as f32 / N as f32;
+        let step = self.setup.rate as f32 / self.analysis.live.size as f32;
         ui.horizontal_wrapped(|ui| {
-            ui.strong("Spectrum · dBFS");
+            let compact = ui.max_rect().width() < 1020.;
+            if compact {
+                ui.spacing_mut().item_spacing.x = 4.;
+            }
+            ui.strong("Live · dBFS");
+            transform_controls(ui, "live", &mut self.analysis.live, self.setup.rate);
             let mut hold = !self.hide_hold;
             if ui.checkbox(&mut hold, "Peak hold").changed() {
                 self.hide_hold = !hold;
             }
             self.music.reference(ui);
             let scale = Scale::new(ui, self.music.reference_hz);
-            if let Some((i, v)) = self
-                .meter
-                .bins
-                .iter()
-                .enumerate()
-                .skip(2)
-                .max_by(|a, b| a.1.total_cmp(b.1))
-                && *v > -110.
+            if self.analysis.live == self.meter.analysis.live
+                && let Some((hz, level)) = strongest_peak(&self.meter.bins, step)
             {
-                let (hz, level) = peak_at(&self.meter.bins, i)
-                    .map_or((i as f32 * step, *v), |peak| (peak.bin * step, peak.db));
                 let ink = scale.notes[pitch_class(hz, scale.reference)];
-                ui.label(
-                    RichText::new(scale.reading(hz, level))
-                        .color(ink)
-                        .monospace(),
-                );
-            }
-            let resolution = format!("{step:.2} Hz/bin");
-            if ui.max_rect().width() >= 940. {
-                ui.weak(format!("Hann  ·  {N} samples  ·  {resolution}"));
-            } else {
-                ui.weak(resolution)
-                    .on_hover_text(format!("Hann  ·  {N} samples"));
+                let reading = scale.reading(hz, level);
+                if compact {
+                    ui.colored_label(ink, format!("{hz:.1} Hz"))
+                        .on_hover_text(reading);
+                } else {
+                    ui.label(RichText::new(reading).color(ink).monospace());
+                }
             }
             scale
         })
@@ -314,12 +382,18 @@ impl State {
     }
 
     pub(in super::super) fn spectrum(&mut self, ui: &mut Ui) {
+        let old = self.analysis;
         let scale = self.spectrum_header(ui);
+        if old.live != self.analysis.live {
+            self.meter.bins.clear();
+            self.meter.hold.clear();
+        }
         let (r, res) = graph(ui, ((ui.available_height() - 54.) * 0.59).max(142.));
         let chart = Rect::from_min_max(r.min + vec2(44., 19.), r.max - vec2(21., 33.));
         axes(ui, chart);
         let p = ui.painter();
-        if let Some(row) = self.history.back() {
+        if !self.meter.bins.is_empty() {
+            let row = spectrum_row(&self.meter.bins, self.setup.rate);
             if !self.hide_hold && !self.meter.hold.is_empty() {
                 let held = spectrum_row(&self.meter.hold, self.setup.rate);
                 p.add(egui::Shape::line(
@@ -327,8 +401,15 @@ impl State {
                     Stroke::new(1., ui.visuals().weak_text_color()),
                 ));
             }
-            trace(p, chart, row, scale.columns);
-            probe(ui, chart, res, &scale, &self.history, false);
+            trace(p, chart, &row, scale.columns);
+            probe(
+                ui,
+                chart,
+                res,
+                &scale,
+                std::iter::once(row.as_slice()),
+                false,
+            );
         } else {
             p.text(
                 chart.center(),
@@ -339,12 +420,26 @@ impl State {
             );
         }
         ui.add_space(8.);
-        let selected = scale.legend(ui);
+        let selected = scale.legend(ui, &mut self.analysis.waterfall, self.setup.rate);
+        if old.waterfall != self.analysis.waterfall {
+            self.history.clear();
+        }
+        if old != self.analysis {
+            self.freeze = false;
+            self.command(Command::Analysis(self.analysis));
+        }
         let (r, hover) = graph(ui, (ui.available_height() - 8.).max(74.));
         let area = Rect::from_min_max(r.min + vec2(44., 0.), r.max - vec2(21., 0.));
         if !self.history.is_empty() {
             self.spectrogram(ui, area, &scale);
-            probe(ui, area, hover, &scale, &self.history, true);
+            probe(
+                ui,
+                area,
+                hover,
+                &scale,
+                self.history.iter().map(|(_, row)| row.as_slice()),
+                true,
+            );
         }
         scale.note_bands(ui.painter(), chart, area, selected);
     }
@@ -352,7 +447,19 @@ impl State {
     fn spectrogram(&mut self, ui: &Ui, area: Rect, scale: &Scale) {
         let background = plot_bg(ui);
         let mut image = egui::ColorImage::filled([WIDTH, ROWS], background);
-        for (i, row) in self.history.iter().rev().take(ROWS).enumerate() {
+        let stride = if area.height() < 130. { 60 } else { 24 };
+        for (i, (seconds, row)) in self.history.iter().rev().take(ROWS).enumerate() {
+            if i % stride == 0 {
+                let y = area.bottom() - i as f32 * area.height() / ROWS as f32;
+                let elapsed = self.meter.seconds - seconds;
+                ui.painter().text(
+                    pos2(area.left() - 4., y.min(area.bottom() - 9.)),
+                    Align2::RIGHT_CENTER,
+                    format!("{elapsed:.1}s"),
+                    FontId::monospace(11.),
+                    ui.visuals().weak_text_color(),
+                );
+            }
             for (x, db) in row.iter().enumerate() {
                 let level = (1. + db / 100.).clamp(0., 1.);
                 image[(x, ROWS - 1 - i)] = background.lerp_to_gamma(scale.columns[x], level);
@@ -378,6 +485,16 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_peak_tracks_the_visible_band_including_bin_one_on_short_windows() {
+        let mut bins = vec![-120.; 512];
+        bins[1] = -12.;
+        bins[500] = -6.;
+        assert_eq!(strongest_peak(&bins, 46.875), Some((46.875, -12.)));
+        bins[1] = -3.;
+        assert_eq!(strongest_peak(&bins, 1.), Some((500., -6.)));
+    }
 
     #[test]
     fn every_note_repeats_its_swatch_in_both_themes_and_tracks_the_tuner() {
@@ -408,7 +525,8 @@ mod tests {
             let mut analyzer = meter::Analyzer::new(rate).unwrap();
             for octave in 0..9 {
                 let hz = 55. * 2f32.powi(octave);
-                for i in 0..N {
+                let n = meter::Analysis::default().live.size;
+                for i in 0..n {
                     let sample = (std::f32::consts::TAU * hz * i as f32 / rate as f32).sin();
                     analyzer.push(Frame {
                         audio: [sample * 0.5; 2],
@@ -424,7 +542,7 @@ mod tests {
                         .0
                 };
                 let peak = peak_at(&bins, strongest(&bins)).unwrap();
-                let measured = peak.bin * rate as f32 / N as f32;
+                let measured = peak.bin * rate as f32 / n as f32;
                 assert_eq!(
                     pitch_class(measured, 440.),
                     9,

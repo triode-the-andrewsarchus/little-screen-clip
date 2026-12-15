@@ -51,7 +51,7 @@ Each row tracks implementation, checks, and visual review separately. â€œPassedâ
 | Audio | Pre-effects tuner, instrument and voice | Implemented | Synthetic | Reviewed |
 | Audio | Optional mono send, mono or stereo return and bypass | Implemented | Synthetic | Reviewed |
 | Audio | Stereo NAM, post-amp EQ, IR mix, bypass and preset licenses | Implemented | Synthetic | Reviewed |
-| Audio | Spectrum and spectrogram | Implemented | Synthetic | Reviewed |
+| Audio | [Spectrum and waterfall](workbench-instruments.md#spectrum) with independent FFTs | Implemented | Synthetic | Reviewed |
 | Audio | [Generator](workbench-instruments.md#live-rig-and-noise), filtered noise and Q | Implemented | Synthetic | Reviewed |
 | Audio | Music and tempo | Implemented | Synthetic | Reviewed |
 | Audio | Loudness and stereo analysis | Implemented | Synthetic | Reviewed |

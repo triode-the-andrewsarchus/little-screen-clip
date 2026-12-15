@@ -232,6 +232,7 @@ pub(super) struct State {
     scanning: bool,
     started: bool,
     meter: meter::Meter,
+    analysis: meter::Analysis,
     trace: views::tuner::Trace,
     record_path: String,
     recording: Option<(String, Instant)>,
@@ -239,7 +240,7 @@ pub(super) struct State {
     error: String,
     music: music::Music,
     texture: Option<egui::TextureHandle>,
-    history: VecDeque<Vec<f32>>,
+    history: VecDeque<(f32, Vec<f32>)>,
     freeze: bool,
     routing_open: bool,
     scope_open: bool,
@@ -292,7 +293,10 @@ impl State {
             self.freeze = false;
         }
         match Session::spawn((!scan).then(|| self.setup.clone()), self.controls.clone()) {
-            Ok(session) => self.session = Some(session),
+            Ok(session) => {
+                self.session = Some(session);
+                self.command(Command::Analysis(self.analysis));
+            }
             Err(error) => self.error = error,
         }
     }
@@ -320,10 +324,13 @@ impl State {
         }
         if let Ok(m) = s.levels.try_recv()
             && !self.freeze
+            && m.analysis == self.analysis
         {
-            if !m.bins.is_empty() {
-                self.history
-                    .push_back(views::spectrum_row(&m.bins, self.setup.rate));
+            if !m.waterfall.is_empty() {
+                self.history.push_back((
+                    m.seconds,
+                    views::spectrum_row(&m.waterfall, self.setup.rate),
+                ));
                 if self.history.len() > views::SPECTRUM_ROWS {
                     self.history.pop_front();
                 }
