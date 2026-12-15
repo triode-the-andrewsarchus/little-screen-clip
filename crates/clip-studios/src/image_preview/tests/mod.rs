@@ -208,3 +208,15 @@ fn wait_for_image_handoff(
         std::thread::sleep(Duration::from_millis(2));
     }
 }
+
+#[test]
+fn idle_polls_and_pixel_edits_do_not_allocate_unused_effect_editors() {
+    let mut state = image_state_from_png((8, 8), "lazy.png");
+    state.tick(&egui::Context::default());
+    state.mark_pixels_changed();
+    assert!(!state.film_sim_state.initialized());
+    assert!(!state.creative_fx_state.initialized());
+    state.film_sim_state.auto_fitted = true;
+    assert!(state.film_sim_state.initialized());
+    assert!(!state.creative_fx_state.initialized());
+}

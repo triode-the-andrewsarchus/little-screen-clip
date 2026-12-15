@@ -142,6 +142,9 @@ impl ImagePreviewState {
     }
 
     fn tick_film_jobs(&mut self, ctx: &egui::Context) {
+        if self.active_mode != ImageToolMode::FilmSim && !self.film_sim_state.initialized() {
+            return;
+        }
         self.poll_film_sim();
         if self.active_mode == ImageToolMode::FilmSim {
             if self
@@ -193,6 +196,9 @@ impl ImagePreviewState {
     }
 
     fn tick_creative_jobs(&mut self, ctx: &egui::Context) {
+        if self.active_mode != ImageToolMode::CreativeFx && !self.creative_fx_state.initialized() {
+            return;
+        }
         self.poll_creative_fx();
         let state = &self.creative_fx_state;
         if let Some(retry_at) = [

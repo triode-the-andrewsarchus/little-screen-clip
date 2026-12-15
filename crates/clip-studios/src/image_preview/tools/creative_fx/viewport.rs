@@ -17,8 +17,9 @@ impl ImagePreviewState {
         let f_med = hex_to_c32(&palette.colors.text_secondary);
         let f_low = hex_to_c32(&palette.colors.text_muted);
 
+        let state = &mut *self.creative_fx_state;
         // Upload any newly received thumbnails into GPU textures
-        for (fx_type, rgba) in self.creative_fx_state.pending_thumbnails.drain(..) {
+        for (fx_type, rgba) in state.pending_thumbnails.drain(..) {
             let ci = egui::ColorImage::from_rgba_unmultiplied(
                 [rgba.width() as usize, rgba.height() as usize],
                 rgba.as_raw(),
@@ -28,7 +29,7 @@ impl ImagePreviewState {
                 ci,
                 egui::TextureOptions::LINEAR,
             );
-            self.creative_fx_state.fx_thumbnails.insert(fx_type, tex);
+            state.fx_thumbnails.insert(fx_type, tex);
         }
 
         // Fill thumbnails that were still outstanding when the mode was left.
@@ -575,8 +576,9 @@ impl ImagePreviewState {
         palette: &AppPalette,
     ) {
         let base_c = hex_to_c32(&palette.harmonies.base);
-        let preview = self.creative_fx_state.preview_texture.as_ref();
-        let full = self.creative_fx_state.show_full_effect();
+        let state = &mut *self.creative_fx_state;
+        let preview = state.preview_texture.as_ref();
+        let full = state.show_full_effect();
         if full {
             painter.image(
                 preview.unwrap_or(orig_tex).id(),
@@ -588,8 +590,8 @@ impl ImagePreviewState {
             crate::shell::SplitCompareView::new(
                 orig_tex,
                 preview,
-                &mut self.creative_fx_state.comparison_split,
-                &mut self.creative_fx_state.is_dragging_split,
+                &mut state.comparison_split,
+                &mut state.is_dragging_split,
             )
             .show_processing_badge(false)
             .paint(ui, response, painter, img_rect, palette);

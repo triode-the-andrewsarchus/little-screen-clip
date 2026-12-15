@@ -15,8 +15,9 @@ impl ImagePreviewState {
         let f_med = hex_to_c32(&palette.colors.text_secondary);
         let f_low = hex_to_c32(&palette.colors.text_muted);
 
+        let state = &mut *self.film_sim_state;
         // Upload any newly received thumbnails into GPU textures
-        for (idx, rgba) in self.film_sim_state.pending_thumbnails.drain(..) {
+        for (idx, rgba) in state.pending_thumbnails.drain(..) {
             let ci = egui::ColorImage::from_rgba_unmultiplied(
                 [rgba.width() as usize, rgba.height() as usize],
                 rgba.as_raw(),
@@ -26,7 +27,7 @@ impl ImagePreviewState {
                 ci,
                 egui::TextureOptions::LINEAR,
             );
-            self.film_sim_state.stock_thumbnails.insert(idx, tex);
+            state.stock_thumbnails.insert(idx, tex);
         }
 
         // Fill thumbnails that were still outstanding when the mode was left.
@@ -883,12 +884,13 @@ impl ImagePreviewState {
     ) {
         let base_c = hex_to_c32(&palette.harmonies.base);
 
+        let state = &mut *self.film_sim_state;
         // Render split comparison using unified SplitCompareView
         crate::shell::SplitCompareView::new(
             orig_tex,
-            self.film_sim_state.preview_texture.as_ref(),
-            &mut self.film_sim_state.comparison_split,
-            &mut self.film_sim_state.is_dragging_split,
+            state.preview_texture.as_ref(),
+            &mut state.comparison_split,
+            &mut state.is_dragging_split,
         )
         .show_processing_badge(false)
         .paint(ui, response, painter, img_rect, palette);

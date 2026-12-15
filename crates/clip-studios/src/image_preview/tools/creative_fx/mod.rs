@@ -270,8 +270,10 @@ impl Default for CreativeFxState {
 }
 
 impl CreativeFxState {
-    pub(in crate::image_preview) fn set_byte_bend_source(&mut self, bytes: &[u8]) {
-        self.byte_bend.params.profile = ByteBendProfile::from_bytes(bytes);
+    pub(in crate::image_preview) fn with_profile(profile: ByteBendProfile) -> Self {
+        let mut state = Self::default();
+        state.byte_bend.params.profile = profile;
+        state
     }
 
     pub(in crate::image_preview) fn clear_byte_bend_interaction(&mut self) {

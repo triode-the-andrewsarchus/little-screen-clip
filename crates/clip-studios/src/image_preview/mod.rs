@@ -96,6 +96,33 @@ fn image_editor_hatch(
 
 const CAMERA_RAW_MIME: &str = "image/x-camera-raw";
 
+/// Retains a tool across mode switches, allocating its editor only on first use.
+pub struct ToolState<T>(std::cell::LazyCell<Box<T>, Box<dyn FnOnce() -> Box<T> + Send>>);
+
+impl<T: 'static> ToolState<T> {
+    fn new(make: impl FnOnce() -> T + Send + 'static) -> Self {
+        Self(std::cell::LazyCell::new(Box::new(move || Box::new(make()))))
+    }
+
+    fn initialized(&self) -> bool {
+        std::cell::LazyCell::get(&self.0).is_some()
+    }
+}
+
+impl<T> std::ops::Deref for ToolState<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        std::cell::LazyCell::force(&self.0).as_ref()
+    }
+}
+
+impl<T> std::ops::DerefMut for ToolState<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        std::cell::LazyCell::force_mut(&mut self.0).as_mut()
+    }
+}
+
 pub struct ImagePreviewState {
     pub path: Option<PathBuf>,
     pub title: String,
@@ -247,10 +274,10 @@ pub struct ImagePreviewState {
     pub dcs_state: DecorrelationStretchState,
 
     // Film Simulation State
-    pub film_sim_state: FilmSimState,
+    pub film_sim_state: ToolState<FilmSimState>,
 
     // Creative FX State
-    pub creative_fx_state: CreativeFxState,
+    pub creative_fx_state: ToolState<CreativeFxState>,
 
     // EXIF & Image Metadata Inspector
     pub metadata: Option<ImageMetadataSummary>,
@@ -628,8 +655,8 @@ impl ImagePreviewState {
         let mut resize_state = ResizeState::default();
         resize_state.sync_from_image(&original_rgba);
         let palette_state = PaletteState::default();
-        let mut creative_fx_state = CreativeFxState::default();
-        creative_fx_state.set_byte_bend_source(&encoded_bytes);
+        let profile = ByteBendProfile::from_bytes(&encoded_bytes);
+        let creative_fx_state = ToolState::new(move || CreativeFxState::with_profile(profile));
         Self {
             path,
             title,
@@ -741,7 +768,7 @@ impl ImagePreviewState {
             barcode_retry_snapshot: None,
             barcode_queue_status: None,
             dcs_state: DecorrelationStretchState::default(),
-            film_sim_state: FilmSimState::default(),
+            film_sim_state: ToolState::new(FilmSimState::default),
             creative_fx_state,
             metadata,
             layer_inspector: layers::Inspector::new(layer_document),
@@ -777,18 +804,22 @@ impl ImagePreviewState {
         self.cancel_pixel_resize();
         self.cancel_barcode_scan();
         self.invalidate_decorrelation_stretch();
-        self.film_sim_state.cancel_render();
-        self.creative_fx_state.cancel_render();
-        self.creative_fx_state.byte_bend.clear_source();
+        if self.film_sim_state.initialized() {
+            self.film_sim_state.cancel_render();
+            self.film_sim_state.cancel_thumbnail_batch();
+            self.film_sim_state.stock_thumbnails.clear();
+            self.film_sim_state.pending_thumbnails.clear();
+        }
+        if self.creative_fx_state.initialized() {
+            self.creative_fx_state.cancel_render();
+            self.creative_fx_state.byte_bend.clear_source();
+            self.cancel_creative_fx_thumbnail_batch();
+            self.creative_fx_state.fx_thumbnails.clear();
+            self.creative_fx_state.pending_thumbnails.clear();
+            self.creative_fx_state.thumbnail_pixel_revision = None;
+        }
         self.cancel_optimizer();
         self.cancel_optipng_process();
-        self.film_sim_state.cancel_thumbnail_batch();
-        self.cancel_creative_fx_thumbnail_batch();
-        self.film_sim_state.stock_thumbnails.clear();
-        self.film_sim_state.pending_thumbnails.clear();
-        self.creative_fx_state.fx_thumbnails.clear();
-        self.creative_fx_state.pending_thumbnails.clear();
-        self.creative_fx_state.thumbnail_pixel_revision = None;
         self.sam_state.reset_hover();
         self.pixel_revision = self.pixel_revision.wrapping_add(1);
     }
