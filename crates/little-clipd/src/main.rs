@@ -110,6 +110,8 @@ pub struct DaemonContext {
     clipboard: Option<clipboard_events::Clipboard>,
     /// Most recently executed IPC action for repeat / replay commands.
     pub last_action: RwLock<Option<little_clip_core::ipc::LastAction>>,
+    // Held by the blocking writer until the disk operation actually finishes.
+    action_save: Arc<tokio::sync::Mutex<()>>,
     display_lock: Mutex<DisplayLock>,
     display_render: Arc<tokio::sync::Mutex<()>>,
     lock_sources: tokio::sync::Mutex<u8>,
@@ -336,9 +338,22 @@ fn get_last_action_path() -> std::io::Result<(PathBuf, Option<RuntimeDirectory>)
     Ok((runtime.anchor().join("last_action.json"), Some(runtime)))
 }
 
-async fn save_last_action(action: &little_clip_core::ipc::LastAction, ctx: &DaemonContext) {
-    let mut lock = ctx.last_action.write().await;
-    *lock = Some(action.clone());
+async fn save_last_action(action: little_clip_core::ipc::LastAction, ctx: &DaemonContext) {
+    // Publish and persist in the same order, even if a caller goes away while
+    // its blocking task is running. Readers can use the new action immediately.
+    let permit = Arc::clone(&ctx.action_save).lock_owned().await;
+    *ctx.last_action.write().await = Some(action.clone());
+    if let Err(error) = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        persist_last_action(&action);
+    })
+    .await
+    {
+        warn!(%error, "Failed to run the last action writer");
+    }
+}
+
+fn persist_last_action(action: &little_clip_core::ipc::LastAction) {
     let (path, _runtime) = match get_last_action_path() {
         Ok(location) => location,
         Err(error) => {
@@ -489,6 +504,7 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
         self_copied_image_hash: RwLock::new(None),
         clipboard: Some(clipboard),
         last_action: RwLock::new(load_last_action_from_disk()),
+        action_save: Arc::default(),
         display_lock: Mutex::default(),
         display_render: Arc::default(),
         lock_sources: tokio::sync::Mutex::new(0),
@@ -664,7 +680,7 @@ async fn handle_execute_op(
     match result {
         Ok(new_item) => {
             if let Some(action) = action {
-                save_last_action(&action, ctx).await;
+                save_last_action(action, ctx).await;
             }
             apply_op_result_and_respond(new_item, ctx).await
         }
@@ -693,7 +709,7 @@ async fn handle_execute_recipe(
         Ok(pipe_res) => {
             if record_action {
                 save_last_action(
-                    &little_clip_core::ipc::LastAction::Recipe { recipe_name },
+                    little_clip_core::ipc::LastAction::Recipe { recipe_name },
                     ctx,
                 )
                 .await;
@@ -1057,11 +1073,19 @@ async fn handle_client(stream: UnixStream, ctx: Arc<DaemonContext>) {
                     },
                 }
             }
-            Ok(IpcRequest::ListRecipes) => {
-                let recipes = little_clip_ops::load_all_recipes();
-                let names = recipes.into_iter().map(|r| r.name).collect();
-                IpcResponse::RecipeList(names)
-            }
+            Ok(IpcRequest::ListRecipes) => match tokio::task::spawn_blocking(|| {
+                little_clip_ops::load_all_recipes()
+                    .into_iter()
+                    .map(|recipe| recipe.name)
+                    .collect()
+            })
+            .await
+            {
+                Ok(names) => IpcResponse::RecipeList(names),
+                Err(error) => IpcResponse::Error {
+                    error: format!("Could not list recipes: {error}"),
+                },
+            },
             Ok(IpcRequest::ForceRefreshDisplay) => {
                 ctx.refresh_display().await;
                 IpcResponse::Success {
@@ -1992,6 +2016,7 @@ mod tests {
             self_copied_image_hash: RwLock::new(None),
             clipboard: None,
             last_action: RwLock::new(None),
+            action_save: Arc::default(),
             display_lock: Mutex::default(),
             display_render: Arc::default(),
             lock_sources: tokio::sync::Mutex::new(0),
@@ -2535,6 +2560,12 @@ echo . >> "$CLIPD_TEST_CLIPBOARD/reads"
             std::fs::read(directory.join("bytes")).unwrap(),
             b"MIXED CASE"
         );
+        assert!(matches!(
+            load_last_action_from_disk(),
+            Some(little_clip_core::ipc::LastAction::Op { op_name, .. }) if op_name == "uppercase"
+        ));
+        let recipes = test_ipc_request(&mut writer, &mut lines, IpcRequest::ListRecipes).await;
+        assert!(matches!(recipes, IpcResponse::RecipeList(_)));
         drop(writer);
         drop(lines);
         handler.await.unwrap();
