@@ -93,8 +93,14 @@ impl View {
             }
         };
         ui.horizontal_wrapped(|ui| {
-            ui.colored_label(COLORS[0], format!("A  {}", names[0]));
-            ui.colored_label(COLORS[1], format!("B  {}", names[1]));
+            ui.colored_label(
+                clip_ui::ui_ext::trace_ink(ui.visuals().panel_fill, COLORS[0]),
+                format!("A  {}", names[0]),
+            );
+            ui.colored_label(
+                clip_ui::ui_ext::trace_ink(ui.visuals().panel_fill, COLORS[1]),
+                format!("B  {}", names[1]),
+            );
         });
         selection_controls(ui, data, &mut self.selection);
         if self
@@ -371,8 +377,8 @@ impl Graph {
             PlotAxis::new(self.bounds[1], [drawn.bottom(), drawn.top()]),
         ];
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-        painter.rect_filled(rect, 3.0, Color32::from_rgb(16, 20, 26));
-        paint_scope_grid(&painter, plot);
+        painter.rect_filled(rect, 3., colors.recessed);
+        paint_scope_grid(&painter, plot, colors.border_subtle);
         if self.log_x {
             paint_axis_labels(&painter, plot, [x, y], true, colors);
         } else {
@@ -382,11 +388,12 @@ impl Graph {
         }
         let painter = painter.with_clip_rect(plot);
         for (color, points) in &self.curves {
+            let ink = clip_ui::ui_ext::trace_ink(colors.recessed, *color);
             engineering_plot::runs(
                 points,
                 |&&[a, b]| Some(pos2(x.screen_at(a), y.screen_at(b))),
                 |_, _| false,
-                |run| engineering_plot::paint_run(&painter, run, Stroke::new(1.6, *color), 3.0),
+                |run| engineering_plot::paint_run(&painter, run, Stroke::new(1.6, ink), 3.0),
             );
         }
         if let Some(pointer) = response

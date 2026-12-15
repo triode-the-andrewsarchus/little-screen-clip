@@ -473,7 +473,10 @@ impl TimeDomain {
                 ui.weak("Uniform frequency grid interpolated");
             }
             if self.gated().is_some() {
-                ui.colored_label(GATE_COLOR, "Gated frequency trace");
+                ui.colored_label(
+                    clip_ui::ui_ext::trace_ink(ui.visuals().panel_fill, GATE_COLOR),
+                    "Gated frequency trace",
+                );
             }
             if let Some(color) = echo_ink {
                 self.echo_readout(ui, response, color);

@@ -17,7 +17,10 @@ impl BinaryDiffViewState {
         ui.painter().rect_stroke(
             rect,
             CornerRadius::same(3),
-            Stroke::new(1.0_f32, hex_to_c32(&palette.colors.surface_panel)),
+            Stroke::new(
+                1.0_f32,
+                clip_ui::ui_appearance::WorkbenchColors::from_palette(palette).border_subtle,
+            ),
             egui::StrokeKind::Middle,
         );
 
@@ -250,7 +253,13 @@ impl BinaryDiffViewState {
                                 .stroke(if is_selected {
                                     Stroke::new(1.5_f32, hex_to_c32(&palette.harmonies.base))
                                 } else {
-                                    Stroke::new(1.0_f32, hex_to_c32(&palette.colors.surface_panel))
+                                    Stroke::new(
+                                        1.0_f32,
+                                        clip_ui::ui_appearance::WorkbenchColors::from_palette(
+                                            palette,
+                                        )
+                                        .border_subtle,
+                                    )
                                 })
                                 .corner_radius(CornerRadius::from(
                                     crate::ui_ext::CONTROL_CORNER_RADIUS,
@@ -380,7 +389,7 @@ impl BinaryDiffViewState {
 
         egui::Frame::NONE
             .fill(inspection_surface)
-            .stroke(Stroke::new(1.0_f32, hex_to_c32(&palette.colors.surface_panel)))
+            .stroke(Stroke::new(1.0_f32, clip_ui::ui_appearance::WorkbenchColors::from_palette(palette).border_subtle))
             .inner_margin(egui::Margin::symmetric(10, 2))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());

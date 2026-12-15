@@ -103,7 +103,10 @@ fn render_tone_curve(
     let changed = edit_tone_curve(&response, plot, points);
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 4.0, hex_to_c32(&palette.colors.surface_recessed));
-    let grid = Stroke::new(1.0_f32, hex_to_c32(&palette.colors.surface_panel));
+    let grid = Stroke::new(
+        1.0_f32,
+        clip_ui::ui_appearance::WorkbenchColors::from_palette(palette).border_subtle,
+    );
     for i in 0..=4 {
         let t = i as f32 / 4.0;
         let x = plot.left() + t * plot.width();

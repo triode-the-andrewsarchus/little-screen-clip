@@ -943,7 +943,7 @@ impl Editor {
             self.request_save();
         }
         if let Some(error) = &self.error {
-            ui.label(error);
+            ui.colored_label(ui.visuals().error_fg_color, error);
         }
         if let Some(error) = self.drawing.as_ref().and_then(|drawing| drawing.error()) {
             ui.colored_label(ui.visuals().error_fg_color, error);

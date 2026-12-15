@@ -383,7 +383,8 @@ impl AudioPreviewState {
         let painter = ui.painter_at(rect);
 
         let bg_frame = crate::hex_to_c32(&palette.colors.surface_recessed);
-        let border_frame = crate::hex_to_c32(&palette.colors.surface_panel);
+        let border_frame =
+            clip_ui::ui_appearance::WorkbenchColors::from_palette(palette).border_subtle;
         let text_f_med = crate::hex_to_c32(&palette.colors.text_secondary);
         let text_f_low = crate::hex_to_c32(&palette.colors.text_muted);
         let accent_base = crate::hex_to_c32(&palette.harmonies.base);
@@ -636,7 +637,7 @@ impl AudioPreviewState {
                 painter.rect_filled(chip_rect, CornerRadius::same(4), chip_fill);
 
                 let stroke_color = if is_selected {
-                    Color32::WHITE
+                    crate::ui_ext::contrast_text_c32_on(chip_fill, bg_frame, None, palette)
                 } else if is_hovered {
                     Color32::from_rgb(rgb[0], rgb[1], rgb[2])
                 } else {
@@ -944,12 +945,15 @@ impl AudioPreviewState {
                         ui.label(
                             egui::RichText::new(format!("[{}]", sym.protocol.label()))
                                 .strong()
-                                .color(border_col),
+                                .color(clip_ui::ui_ext::trace_ink(
+                                    ui.visuals().window_fill,
+                                    border_col,
+                                )),
                         );
                         ui.label(
                             egui::RichText::new(&sym.symbol)
                                 .strong()
-                                .color(Color32::WHITE),
+                                .color(ui.visuals().strong_text_color()),
                         );
                     });
                     ui.label(
@@ -1287,12 +1291,13 @@ impl AudioPreviewState {
 
                                 ui.horizontal_wrapped(|ui| {
                                     for (orig_idx, sym) in symbols {
-                                        let is_selected =
-                                            self.digital_decode.selected_symbol == Some(orig_idx);
-                                        let btn_text = egui::RichText::new(&sym.symbol)
-                                            .monospace()
-                                            .color(if is_selected { Color32::WHITE } else { col });
-                                        let resp = ui.button(btn_text).on_hover_ui(|ui| {
+                                        let resp = clip_ui::buttons::choice(
+                                            ui,
+                                            &mut self.digital_decode.selected_symbol,
+                                            Some(orig_idx),
+                                            egui::RichText::new(&sym.symbol).monospace(),
+                                        )
+                                        .on_hover_ui(|ui| {
                                             ui.label(format!(
                                                 "{:.3}s - {:.3}s (confidence: {:.0}%)",
                                                 sym.start_sec,
@@ -1305,7 +1310,6 @@ impl AudioPreviewState {
                                         });
 
                                         if resp.clicked() {
-                                            self.digital_decode.selected_symbol = Some(orig_idx);
                                             seek_to_time = Some(sym.start_sec);
                                         }
                                     }

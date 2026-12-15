@@ -328,11 +328,7 @@ impl Inspector {
                     );
                 }
                 if let Some(storage) = &self.document.storage {
-                    super::storage::inspector(
-                        ui,
-                        storage,
-                        crate::ui_appearance::WorkbenchColors::from_palette(palette),
-                    );
+                    super::storage::inspector(ui, storage, palette);
                 }
                 if let Some(data) = &self.document.numa {
                     super::numa::inspector(

@@ -132,6 +132,10 @@ pub(in crate::file_manager) fn draw_envelope(
     bounds: Peak,
     stroke: Color32,
 ) {
+    let stroke = clip_ui::ui_ext::trace_ink(
+        painter.ctx().global_style().visuals.extreme_bg_color,
+        stroke,
+    );
     if !bounds.valid() {
         return;
     }
@@ -248,6 +252,8 @@ pub(in crate::file_manager) fn draw_raw(
     bounds: Peak,
     color: Color32,
 ) {
+    let color =
+        clip_ui::ui_ext::trace_ink(painter.ctx().global_style().visuals.extreme_bg_color, color);
     let SampleSeries {
         start,
         step,

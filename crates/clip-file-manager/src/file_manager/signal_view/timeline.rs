@@ -155,7 +155,10 @@ fn paint_marker(
     label: &str,
     color: egui::Color32,
 ) {
+    let color =
+        clip_ui::ui_ext::trace_ink(painter.ctx().global_style().visuals.extreme_bg_color, color);
     let x = plot::x_at(rect, span, time);
+
     painter.vline(x, rect.y_range(), egui::Stroke::new(1.3, color));
     let (label_x, align) = if x > rect.left() + rect.width() * 0.66 {
         (x - 4.0, egui::Align2::RIGHT_TOP)

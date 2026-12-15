@@ -227,7 +227,12 @@ impl TextPreviewState {
             ui.label(
                 egui::RichText::new(format!("Search failed: {err}"))
                     .size(crate::ui_ext::BODY_FONT_SIZE)
-                    .color(hex_to_c32(&palette.diff_del)),
+                    .color(crate::ui_ext::contrast_text_c32_on(
+                        surface,
+                        surface,
+                        Some(hex_to_c32(&palette.diff_del)),
+                        palette,
+                    )),
             );
         } else if self.search_pending {
             if show_searching {

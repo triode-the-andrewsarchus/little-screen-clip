@@ -161,7 +161,7 @@ pub(super) fn draw_active_cable(
                 120,
             );
             painter.circle_filled(pt, 5.0 * zoom, spark_glow);
-            painter.circle_filled(pt, 2.5 * zoom, Color32::WHITE);
+            painter.circle_filled(pt, 2.5 * zoom, hex_to_c32(&palette.colors.text_primary));
         }
 
         // 5. Sonar ripple waves expanding outward from target socket
@@ -191,7 +191,12 @@ pub(super) fn draw_active_cable(
             (7.5 + 2.5 * pulse) * zoom,
             Color32::from_rgba_unmultiplied(main_color.r(), main_color.g(), main_color.b(), 120),
         );
-        painter.circle_filled(target_pos, 4.8 * zoom, Color32::WHITE);
+        painter.circle_filled(
+            target_pos,
+            4.8 * zoom,
+            hex_to_c32(&palette.colors.text_primary),
+        );
+
         painter.circle_stroke(target_pos, 4.8 * zoom, Stroke::new(1.5 * zoom, main_color));
 
         // 7. Floating Connection HUD Badge
@@ -472,7 +477,10 @@ pub(super) fn render_node_card(
                 Pos2::new(rect.min.x + 8.0 * zoom, props_top - 4.0 * zoom),
                 Pos2::new(rect.max.x - 8.0 * zoom, props_top - 4.0 * zoom),
             ],
-            Stroke::new(1.0_f32, hex_to_c32(&palette.colors.surface_panel)),
+            Stroke::new(
+                1.0,
+                crate::ui_appearance::WorkbenchColors::from_palette(palette).border_subtle,
+            ),
         );
     }
 
@@ -513,8 +521,8 @@ pub(super) fn render_node_card(
             preview_short,
             egui::FontId::proportional(PREVIEW_FONT_SIZE * zoom),
             crate::ui_ext::contrast_text_c32_on(
-                hex_to_c32(&palette.colors.surface_recessed),
-                hex_to_c32(&palette.colors.surface_recessed),
+                hex_to_c32(&palette.colors.surface_raised),
+                hex_to_c32(&palette.colors.surface_raised),
                 Some(hex_to_c32(&palette.diff_add)),
                 palette,
             ),
@@ -626,7 +634,8 @@ pub(super) fn render_socket(
     }
 
     if resp.hovered() {
-        painter.circle_filled(pos, radius * 1.35, Color32::WHITE);
+        painter.circle_filled(pos, radius * 1.35, hex_to_c32(&palette.colors.text_primary));
+
         painter.circle_stroke(pos, radius * 1.35, Stroke::new(2.0_f32, base_col));
     } else {
         painter.circle_filled(pos, radius, base_col);

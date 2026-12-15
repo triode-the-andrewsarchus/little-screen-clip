@@ -273,7 +273,10 @@ impl ImagePreviewState {
         painter.rect_stroke(
             swatch_rect,
             CornerRadius::same(3),
-            Stroke::new(1.0_f32, hex_to_c32(&palette.colors.surface_panel)),
+            Stroke::new(
+                1.0_f32,
+                clip_ui::ui_appearance::WorkbenchColors::from_palette(palette).border_subtle,
+            ),
             egui::StrokeKind::Middle,
         );
 

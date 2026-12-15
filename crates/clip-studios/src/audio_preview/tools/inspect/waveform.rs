@@ -205,7 +205,8 @@ impl WaveformColors {
     fn from_palette(palette: &AppPalette) -> Self {
         Self {
             bg_frame: crate::hex_to_c32(&palette.colors.surface_recessed),
-            border_frame: crate::hex_to_c32(&palette.colors.surface_panel),
+            border_frame: clip_ui::ui_appearance::WorkbenchColors::from_palette(palette)
+                .border_subtle,
             text_f_med: crate::hex_to_c32(&palette.colors.text_secondary),
             text_f_low: crate::hex_to_c32(&palette.colors.text_muted),
             accent_base: crate::hex_to_c32(&palette.harmonies.base),

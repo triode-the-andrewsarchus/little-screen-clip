@@ -1017,8 +1017,9 @@ impl eframe::App for PromptApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
-        let p_bg = hex_to_c32(&self.palette.colors.surface_recessed);
-        let p_border = hex_to_c32(&self.palette.harmonies.base);
+        let colors = ui_appearance::WorkbenchColors::from_palette(&self.palette);
+        let p_bg = colors.recessed;
+        let p_border = colors.border_subtle;
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::NONE
@@ -1038,10 +1039,10 @@ impl eframe::App for PromptApp {
                     ui.disable();
                 }
                 ui.horizontal(|ui| {
-                    Icon::Sparkles.ui(ui, 18.0, hex_to_c32(&self.palette.harmonies.triadic_1));
+                    Icon::Sparkles.ui(ui, 18.0, colors.accent);
                     ui.heading(
                         egui::RichText::new(&self.title)
-                            .color(hex_to_c32(&self.palette.colors.text_primary))
+                            .color(colors.text_primary)
                             .strong(),
                     );
                 });

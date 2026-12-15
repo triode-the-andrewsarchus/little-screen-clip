@@ -500,7 +500,7 @@ impl PdfEditorState {
                 }
                 let find_status_w = ui.available_width().max(80.0);
                 if let Some(error) = &self.navigation.error {
-                    ui.label(error);
+                    ui.colored_label(ui.visuals().error_fg_color, error);
                 } else {
                     crate::ui_ext::loading_slot(
                         ui,

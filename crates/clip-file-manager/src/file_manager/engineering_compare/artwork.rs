@@ -592,9 +592,18 @@ impl Display {
                     )
                 }
             };
-            ui.colored_label(Color32::from_rgb(92, 220, 247), format!("Added {added}"));
             ui.colored_label(
-                Color32::from_rgb(248, 140, 78),
+                clip_ui::ui_ext::trace_ink(
+                    ui.visuals().panel_fill,
+                    Color32::from_rgb(92, 220, 247),
+                ),
+                format!("Added {added}"),
+            );
+            ui.colored_label(
+                clip_ui::ui_ext::trace_ink(
+                    ui.visuals().panel_fill,
+                    Color32::from_rgb(248, 140, 78),
+                ),
                 format!("Removed {removed}"),
             );
             ui.label(format!("Overview {:.4} {unit}/px", self.overview.pitch));

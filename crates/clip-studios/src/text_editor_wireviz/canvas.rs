@@ -23,7 +23,7 @@ impl WireEditor {
                 egui::Align2::CENTER_CENTER,
                 "Harness preview",
                 egui::FontId::proportional(16.0),
-                Color32::GRAY,
+                crate::ui_ext::contrast_text_c32(Color32::WHITE, None, palette),
             );
             return;
         };

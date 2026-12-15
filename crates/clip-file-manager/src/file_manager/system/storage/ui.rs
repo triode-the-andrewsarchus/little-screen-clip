@@ -6,9 +6,11 @@ pub(in crate::file_manager::system) fn paint(
     ui: &mut Ui,
     rect: Rect,
     storage: &Storage,
-    colors: WorkbenchColors,
+    palette: &little_clip_core::palette::AppPalette,
 ) {
+    let colors = WorkbenchColors::from_palette(palette);
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+
     painter.rect_filled(rect, 3.0, colors.panel);
     if storage.partitions.is_empty()
         && (!storage.dependencies.is_empty() || storage.backing.is_some())
@@ -97,18 +99,12 @@ pub(in crate::file_manager::system) fn paint(
         };
         painter.rect_filled(bar, 1.0, fill);
         if bar.width() > 70.0 {
-            let dark_ink = Color32::from_rgb(18, 20, 24);
-            let fill_rgb = (fill.r(), fill.g(), fill.b());
-            let label_color =
-                if little_clip_core::palette::contrast_ratio(
-                    fill_rgb,
-                    (dark_ink.r(), dark_ink.g(), dark_ink.b()),
-                ) >= little_clip_core::palette::contrast_ratio(fill_rgb, (255, 255, 255))
-                {
-                    dark_ink
-                } else {
-                    Color32::WHITE
-                };
+            let label_color = clip_ui::ui_ext::contrast_text_c32_on(
+                fill,
+                colors.panel,
+                Some(colors.text_primary),
+                palette,
+            );
             painter.with_clip_rect(bar.intersect(rect)).text(
                 bar.center(),
                 Align2::CENTER_CENTER,
@@ -170,7 +166,7 @@ fn partition_hover(partition: &super::Partition, storage: &Storage) -> String {
 pub(in crate::file_manager::system) fn inspector(
     ui: &mut Ui,
     storage: &Storage,
-    colors: WorkbenchColors,
+    palette: &little_clip_core::palette::AppPalette,
 ) {
     ui.heading(if storage.layout == Layout::Flash {
         "Flash partition layout"
@@ -179,7 +175,7 @@ pub(in crate::file_manager::system) fn inspector(
     });
     ui.label(storage.summary());
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
-    paint(ui, rect, storage, colors);
+    paint(ui, rect, storage, palette);
     ui.label(format!(
         "Partition inventory: {} · disk {}",
         storage.coverage,

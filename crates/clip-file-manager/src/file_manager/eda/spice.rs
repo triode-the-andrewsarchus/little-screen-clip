@@ -420,7 +420,7 @@ pub(super) fn paint_raw_center(
     colors: WorkbenchColors,
 ) -> String {
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    painter.rect_filled(rect, 3.0, Color32::from_rgb(16, 20, 26));
+    painter.rect_filled(rect, 3., colors.recessed);
 
     let Some(plot) = raw.plots.get(state.selected_plot).or_else(|| raw.primary()) else {
         return "Empty SPICE rawfile".into();
@@ -447,8 +447,9 @@ pub(super) fn paint_raw_center(
     );
     let x = PlotAxis::new([xmin, xmax], [drawn.left(), drawn.right()]);
     let y = PlotAxis::new([ymin, ymax], [drawn.bottom(), drawn.top()]);
-    paint_scope_grid(&painter, plot_rect);
-    paint_trace_curves(&painter, plot_rect, plot, [x, y], state);
+    paint_scope_grid(&painter, plot_rect, colors.border_subtle);
+    paint_trace_curves(&painter, plot_rect, plot, [x, y], state, colors.recessed);
+
     paint_axis_labels(&painter, plot_rect, [x, y], log_x, colors);
     hover_readout(ui, &painter, plot_rect, plot, [x, y], state)
 }
@@ -477,8 +478,12 @@ fn compute_y_bounds(plot: &SpiceRawPlot, state: &ViewerState) -> (f64, f64) {
     }
 }
 
-pub(in crate::file_manager) fn paint_scope_grid(painter: &egui::Painter, rect: Rect) {
-    let grid = Stroke::new(1.0, Color32::from_rgb(38, 46, 58));
+pub(in crate::file_manager) fn paint_scope_grid(
+    painter: &egui::Painter,
+    rect: Rect,
+    color: Color32,
+) {
+    let grid = Stroke::new(1., color);
     painter.rect_stroke(rect, 0.0, grid, egui::StrokeKind::Inside);
     for i in 1..4 {
         let f = i as f32 / 4.0;
@@ -495,6 +500,7 @@ fn paint_trace_curves(
     plot: &SpiceRawPlot,
     [x, y]: [PlotAxis; 2],
     state: &ViewerState,
+    surface: Color32,
 ) {
     let scope_painter = painter.with_clip_rect(plot_rect);
     let phase = state.show_phase && plot.is_complex;
@@ -511,7 +517,10 @@ fn paint_trace_curves(
             continue;
         }
         let [r, g, b] = TRACE_PALETTE[idx % TRACE_PALETTE.len()];
-        let stroke = Stroke::new(1.7, Color32::from_rgb(r, g, b));
+        let stroke = Stroke::new(
+            1.7,
+            clip_ui::ui_ext::trace_ink(surface, Color32::from_rgb(r, g, b)),
+        );
         for run in tr
             .sweeps()
             .flat_map(|sweep| sweep.chunk_by(SpicePreviewSample::shares_run_with))
@@ -609,7 +618,7 @@ fn paint_op_table(
             Align2::LEFT_TOP,
             format!("{:<24} = {} {}", tr.name, fmt_num(val), tr.unit_type),
             FontId::monospace(12.0),
-            Color32::from_rgb(r, g, b),
+            clip_ui::ui_ext::trace_ink(colors.recessed, Color32::from_rgb(r, g, b)),
         );
         y += 20.0;
         if y + 16.0 > rect.bottom() {
@@ -656,7 +665,8 @@ fn hover_readout(
             continue;
         }
         let [r, g, b] = TRACE_PALETTE[index % TRACE_PALETTE.len()];
-        let color = Color32::from_rgb(r, g, b);
+        let color =
+            clip_ui::ui_ext::trace_ink(ui.visuals().extreme_bg_color, Color32::from_rgb(r, g, b));
         let stepped = trace.sweeps().nth(1).is_some();
         let unit = if phase {
             "°"

@@ -143,7 +143,10 @@ impl InlineModel3dPreview {
         painter.rect_stroke(
             rect,
             CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS),
-            Stroke::new(1.0_f32, crate::hex_to_c32(&palette.colors.surface_panel)),
+            Stroke::new(
+                1.0_f32,
+                clip_ui::ui_appearance::WorkbenchColors::from_palette(palette).border_subtle,
+            ),
             egui::StrokeKind::Middle,
         );
         let accent = crate::hex_to_c32(&palette.harmonies.base);

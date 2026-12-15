@@ -75,7 +75,7 @@ impl InlineMidiPreview {
         let clip_rect = rect.intersect(ui.clip_rect());
         let painter = ui.painter().with_clip_rect(clip_rect);
         let panel = crate::hex_to_c32(&palette.colors.surface_recessed);
-        let border = crate::hex_to_c32(&palette.colors.surface_panel);
+        let border = clip_ui::ui_appearance::WorkbenchColors::from_palette(palette).border_subtle;
         painter.rect_filled(
             rect,
             CornerRadius::from(crate::ui_ext::PANEL_CORNER_RADIUS),

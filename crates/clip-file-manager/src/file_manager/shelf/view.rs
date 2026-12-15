@@ -890,7 +890,7 @@ fn paint_card(
         Align2::LEFT_TOP,
         &card.label,
         FontId::proportional(11.0),
-        border,
+        colors.text_primary,
     );
     if card.removable {
         let close_rect = close_button_rect(rect);

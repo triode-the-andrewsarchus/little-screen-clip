@@ -144,7 +144,12 @@ impl Display<'_> {
         if let Some(marker) = *self.marker {
             let mark = bin(marker);
             let x = plot::x_at(rect, span, hz(mark));
-            clip.vline(x, rect.y_range(), Stroke::new(1.2, Color32::WHITE));
+            clip.vline(
+                x,
+                rect.y_range(),
+                Stroke::new(1.2, ui.visuals().text_color()),
+            );
+
             return Some(mark);
         }
         (first.max(1)..stop)

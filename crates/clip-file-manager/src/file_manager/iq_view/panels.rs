@@ -828,6 +828,10 @@ fn paint_measured_windows(
     view: &Range<u64>,
     measurement: &Measurement,
 ) {
+    let measured = clip_ui::ui_ext::trace_ink(
+        paint.ctx().global_style().visuals.extreme_bg_color,
+        MEASURED,
+    );
     for window in measurement.measured_windows() {
         let start = window.start.max(view.start);
         let end = window.end.min(view.end);
@@ -843,12 +847,12 @@ fn paint_measured_windows(
                 (top + 2.0).max(bottom).min(rect.bottom()),
             ),
         );
-        paint.rect_filled(mark, 0.0, MEASURED);
+        paint.rect_filled(mark, 0.0, measured);
         if measurement.coverage.is_none() {
             let band = Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), bottom));
-            paint.rect_filled(band, 0.0, MEASURED.gamma_multiply(0.14));
+            paint.rect_filled(band, 0.0, measured.gamma_multiply(0.14));
             for y in [top, bottom] {
-                paint.hline(rect.x_range(), y, Stroke::new(1.0, MEASURED));
+                paint.hline(rect.x_range(), y, Stroke::new(1.0, measured));
             }
         }
     }

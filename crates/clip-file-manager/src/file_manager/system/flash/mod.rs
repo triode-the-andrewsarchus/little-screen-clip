@@ -945,7 +945,7 @@ mod tests {
                                     egui::vec2(256.0, 42.0),
                                 ),
                                 storage,
-                                colors,
+                                &palette,
                             );
                         })
                     });

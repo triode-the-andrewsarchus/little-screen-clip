@@ -140,7 +140,8 @@ fn paint_row_scrubber(
         frame = layout.frame((point.x - bar.left()) / bar.width());
     }
     paint_frame(painter, area, layout, texture, frame);
-    draw_timeline(painter, bar, layout, frame, Color32::from_rgb(24, 24, 28));
+    draw_timeline(painter, bar, layout, frame, colors.text_primary);
+
     if hover.is_some() {
         let text = format!("{} / {}", layout.stitches_at(frame), layout.stitch_count);
         let galley =

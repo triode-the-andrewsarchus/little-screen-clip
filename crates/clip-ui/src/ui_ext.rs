@@ -638,6 +638,28 @@ pub fn contrast_text_c32_on(
     hex_to_c32(&fg_hex)
 }
 
+/// Preserve the trace hue while increasing contrast on the actual plot or legend surface.
+pub fn trace_ink(surface: Color32, preferred: Color32) -> Color32 {
+    let rgb = |c: Color32| (c.r(), c.g(), c.b());
+    let background = rgb(surface);
+    let contrast = |c| contrast_ratio(background, rgb(c));
+    if contrast(preferred) >= 4.5 {
+        return preferred;
+    }
+    let target = if contrast(Color32::BLACK) > contrast(Color32::WHITE) {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    };
+    for step in 1..16 {
+        let candidate = preferred.lerp_to_gamma(target, step as f32 / 16.);
+        if contrast(candidate) >= 4.5 {
+            return candidate;
+        }
+    }
+    target
+}
+
 fn composited_rgb(fill: Color32, surface: Color32) -> (u8, u8, u8) {
     let foreground = egui::Rgba::from(fill);
     let background = egui::Rgba::from(surface);
@@ -2105,6 +2127,25 @@ mod tests {
         assert_eq!(over_white.1, over_white.2);
         assert!((186..=189).contains(&over_black.0));
         assert_eq!((over_black.1, over_black.2), (0, 0));
+    }
+
+    #[test]
+    fn pastel_traces_are_readable_on_light_and_dark_plots() {
+        for surface in [Color32::from_gray(245), Color32::from_gray(20)] {
+            for preferred in [
+                Color32::from_rgb(247, 150, 203),
+                Color32::from_rgb(80, 190, 248),
+                Color32::from_rgb(105, 53, 140),
+            ] {
+                let ink = trace_ink(surface, preferred);
+                assert!(
+                    contrast_ratio(
+                        (surface.r(), surface.g(), surface.b()),
+                        (ink.r(), ink.g(), ink.b())
+                    ) >= 4.5
+                );
+            }
+        }
     }
 
     #[test]

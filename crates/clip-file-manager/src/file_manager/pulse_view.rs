@@ -386,12 +386,16 @@ impl Viewer {
                 rect,
                 &self.span,
                 range.clone(),
-                Color32::from_white_alpha(50),
+                ui.visuals().text_color().gamma_multiply(0.22),
             );
         }
         if let Some(time) = self.cursor {
             let x = timing::x_at(rect, &self.span, time);
-            clipped.vline(x, rect.y_range(), Stroke::new(1.0, Color32::WHITE));
+            clipped.vline(
+                x,
+                rect.y_range(),
+                Stroke::new(1.0, ui.visuals().strong_text_color()),
+            );
         }
         self.table(ui);
     }
@@ -506,6 +510,10 @@ fn duration(signal: &Signal) -> f64 {
 }
 
 fn draw_pulses(painter: &Painter, rect: Rect, signal: &Signal, span: &Range<f64>) {
+    let pulse = clip_ui::ui_ext::trace_ink(
+        painter.ctx().global_style().visuals.extreme_bg_color,
+        PULSE_COLOR,
+    );
     let pulses = signal.intersecting(sample_range(span));
     let high = rect.top() + rect.height() * 0.22;
     let low = rect.bottom() - rect.height() * 0.22;
@@ -519,7 +527,7 @@ fn draw_pulses(painter: &Painter, rect: Rect, signal: &Signal, span: &Range<f64>
             points.push(pos2(end, y));
         }
         if !points.is_empty() {
-            painter.add(egui::Shape::line(points, Stroke::new(1.25, PULSE_COLOR)));
+            painter.add(egui::Shape::line(points, Stroke::new(1.25, pulse)));
         }
     } else {
         let stride = pulses.len().div_ceil(512);
@@ -537,7 +545,7 @@ fn draw_pulses(painter: &Painter, rect: Rect, signal: &Signal, span: &Range<f64>
             };
             mesh.add_colored_rect(
                 Rect::from_min_max(pos2(left, top), pos2(right, bottom)),
-                PULSE_COLOR.gamma_multiply(0.7),
+                pulse.gamma_multiply(0.7),
             );
         }
         painter.add(mesh);

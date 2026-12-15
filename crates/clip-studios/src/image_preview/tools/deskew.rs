@@ -624,7 +624,11 @@ format!("Placing ({}/4)…", self.deskew_state.placed_points.len())
                         painter.rect_stroke(
                             h_rect,
                             CornerRadius::same(3),
-                            Stroke::new(1.0_f32, hex_to_c32(&palette.colors.surface_panel)),
+                            Stroke::new(
+                                1.0_f32,
+                                clip_ui::ui_appearance::WorkbenchColors::from_palette(palette)
+                                    .border_subtle,
+                            ),
                             egui::StrokeKind::Middle,
                         );
                         crate::icons::Icon::Crosshair.paint(

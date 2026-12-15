@@ -106,7 +106,7 @@ impl WaveEditor {
         ui.small("Paint source cells · drag across a lane · timing and labels render below");
         let Some(document) = &self.document else {
             if let Some(error) = &self.error {
-                ui.small(error);
+                ui.colored_label(ui.visuals().error_fg_color, error);
             } else {
                 crate::ui_ext::loading_slot(
                     ui,

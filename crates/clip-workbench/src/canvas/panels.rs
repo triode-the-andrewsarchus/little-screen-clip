@@ -207,11 +207,14 @@ impl NodeCanvasState {
         let modal_h = 420.0_f32.min(max_size.y);
         let modal_rect = Rect::from_center_size(center, Vec2::new(modal_w, modal_h));
 
-        // Dark dim backdrop
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(palette);
         ui.painter().rect_filled(
             parent_rect,
             CornerRadius::ZERO,
-            Color32::from_rgba_unmultiplied(0, 0, 0, 160),
+            ui.visuals()
+                .window_shadow
+                .color
+                .linear_multiply(if palette.is_dark { 1. } else { 0.55 }),
         );
 
         let mut close_catalog = ui
@@ -280,7 +283,8 @@ impl NodeCanvasState {
                             } else {
                                 for template in filtered {
                                     let frame = egui::Frame::NONE
-                                        .fill(hex_to_c32(&palette.colors.surface_panel))
+                                        .fill(colors.raised)
+                                        .stroke(egui::Stroke::new(1., colors.border_subtle))
                                         .corner_radius(crate::ui_ext::CONTROL_CORNER_RADIUS)
                                         .inner_margin(egui::Margin::from(egui::vec2(
                                             crate::ui_ext::BUTTON_PADDING_X,

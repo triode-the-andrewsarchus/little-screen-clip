@@ -356,7 +356,11 @@ fn paint_runs(
 ) {
     let pixel = (view.end - view.start) / f64::from(rect.width().max(1.0));
     let mut last: Option<Range<f64>> = None;
-    let color = HIGHLIGHT.gamma_multiply(0.28);
+    let color = clip_ui::ui_ext::trace_ink(
+        painter.ctx().global_style().visuals.extreme_bg_color,
+        HIGHLIGHT,
+    )
+    .gamma_multiply(0.28);
     for run in runs {
         let span = channel.time_at(run.start)..channel.time_at(run.end);
         if span.end <= view.start || span.start >= view.end {

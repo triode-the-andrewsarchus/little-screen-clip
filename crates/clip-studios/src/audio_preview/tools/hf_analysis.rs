@@ -685,7 +685,8 @@ impl AudioPreviewState {
         nyquist: f32,
         total_dur: f32,
     ) {
-        let border_frame = hex_to_c32(&palette.colors.surface_panel);
+        let border_frame =
+            clip_ui::ui_appearance::WorkbenchColors::from_palette(palette).border_subtle;
         let bg_frame = hex_to_c32(&palette.colors.surface_recessed);
         let text_f_med = hex_to_c32(&palette.colors.text_secondary);
 
@@ -792,7 +793,10 @@ impl AudioPreviewState {
                 cfg,
                 bg_frame,
                 text_f_med,
-                Stroke::new(1.0_f32, hex_to_c32_alpha(&palette.colors.surface_panel, 60)),
+                Stroke::new(
+                    1.0_f32,
+                    clip_ui::ui_appearance::WorkbenchColors::from_palette(palette).border_subtle,
+                ),
                 11.0_f32,
             );
         } else {
@@ -808,20 +812,6 @@ impl AudioPreviewState {
                 bg_frame,
                 text_f_med,
             );
-        }
-
-        // Draw Playhead line
-        let playhead_x = time_to_spec_x(self.current_time_sec);
-        if playhead_x >= track_min_x && playhead_x <= track_max_x {
-            painter.line_segment(
-                [
-                    Pos2::new(playhead_x, spec_rect.min.y),
-                    Pos2::new(playhead_x, ruler_rect.max.y),
-                ],
-                Stroke::new(2.0_f32, Color32::WHITE),
-            );
-            let pip = Pos2::new(playhead_x, spec_rect.min.y);
-            painter.circle_filled(pip, 4.0_f32, Color32::WHITE);
         }
 
         // Draw Bottom Time Ruler
@@ -861,6 +851,21 @@ impl AudioPreviewState {
             marker_t += time_step;
         }
 
+        // Draw Playhead line
+        let playhead_x = time_to_spec_x(self.current_time_sec);
+        if playhead_x >= track_min_x && playhead_x <= track_max_x {
+            let range = spec_rect.y_range();
+            painter.vline(playhead_x, range, Stroke::new(4., Color32::BLACK));
+            painter.vline(playhead_x, range, Stroke::new(2., Color32::WHITE));
+            let pip = Pos2::new(playhead_x, spec_rect.min.y);
+            painter.circle_filled(pip, 4., Color32::WHITE);
+            painter.circle_stroke(pip, 4., Stroke::new(1., Color32::BLACK));
+            painter.vline(
+                playhead_x,
+                ruler_rect.y_range(),
+                Stroke::new(2., text_f_med),
+            );
+        }
         // Hover crosshairs and frequency/time readout badge
         if let Some(hpos) = canvas_response.hover_pos()
             && spec_rect.contains(hpos)

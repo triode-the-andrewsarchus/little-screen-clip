@@ -9,7 +9,7 @@ use crate::file_manager::{
 };
 use crate::file_source::{FileSource, ReadCheck};
 use crate::ui_appearance::WorkbenchColors;
-use egui::{Color32, Id, Rect, Sense, Ui};
+use egui::{Id, Rect, Sense, Ui};
 use little_clip_core::engineering::waveforms::{Overview, Recording, display_value};
 use std::{
     ops::Range,
@@ -178,7 +178,7 @@ pub(in crate::file_manager) fn show(
             rect,
             &(0.0..count),
             selection.samples.start as f64..selection.samples.end as f64,
-            Color32::from_white_alpha(61),
+            colors.text_primary.gamma_multiply(0.24),
         );
     }
     let seek = response.hover_pos().map(|point| {
@@ -196,7 +196,7 @@ pub(in crate::file_manager) fn show(
         ui.horizontal_wrapped(|ui| {
             for (index, channel) in overview.channels.iter().enumerate() {
                 ui.colored_label(
-                    plot::color(index),
+                    clip_ui::ui_ext::trace_ink(ui.visuals().panel_fill, plot::color(index)),
                     format!("{} ({})", channel.name, channel.unit),
                 );
             }

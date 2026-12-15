@@ -373,7 +373,7 @@ pub(super) fn show(
         .and_then(|document| document.storage.as_ref())
     {
         let strip = egui::Rect::from_min_max(egui::pos2(text.left(), text.top() + 25.0), text.max);
-        storage::paint(ui, strip, storage, colors);
+        storage::paint(ui, strip, storage, palette);
     }
     if let Some(data) = ready
         .and_then(|ready| ready.data.system.as_ref())

@@ -75,6 +75,10 @@ pub(super) fn draw_activity(
     scale: &Range<f32>,
     threshold: Option<f32>,
 ) {
+    let signal = clip_ui::ui_ext::trace_ink(
+        painter.ctx().global_style().visuals.extreme_bg_color,
+        SIGNAL,
+    );
     let paint = painter.with_clip_rect(rect);
     let bins = overview
         .bins
@@ -92,13 +96,13 @@ pub(super) fn draw_activity(
                         pos2(x, y_at(rect, scale, minimum)),
                         pos2(x, y_at(rect, scale, peak)),
                     ],
-                    Stroke::new(1.0, SIGNAL.gamma_multiply(alpha)),
+                    Stroke::new(1.0, signal.gamma_multiply(alpha)),
                 );
             }
             bin.mean_dbfs.map(|value| pos2(x, y_at(rect, scale, value)))
         },
         |_, _| false,
-        |run| engineering_plot::paint_run(&paint, run, Stroke::new(1.0, SIGNAL), 0.0),
+        |run| engineering_plot::paint_run(&paint, run, Stroke::new(1.0, signal), 0.0),
     );
     if let Some(level) = threshold.filter(|level| scale.contains(level)) {
         paint.hline(
@@ -164,6 +168,10 @@ pub(super) fn spectrum(
     ink: Color32,
     density: bool,
 ) {
+    let signal = clip_ui::ui_ext::trace_ink(
+        painter.ctx().global_style().visuals.extreme_bg_color,
+        SIGNAL,
+    );
     let offset = density.then(|| density_offset(frame)).flatten();
     let shift = offset.unwrap_or(0.0);
     let unit = if offset.is_some() { "dBFS/Hz" } else { "dBFS" };
@@ -193,7 +201,7 @@ pub(super) fn spectrum(
             Some(pos2(x, y_at(rect, &scale, bins[bin] + shift)))
         },
         |_, _| false,
-        |run| engineering_plot::paint_run(&paint, run, Stroke::new(1.25, SIGNAL), 0.0),
+        |run| engineering_plot::paint_run(&paint, run, Stroke::new(1.25, signal), 0.0),
     );
     if let Some(cursor) = frequency_cursor {
         paint.vline(
@@ -219,7 +227,7 @@ pub(super) fn spectrum(
                 "{} · {level:.1} {unit}",
                 frequency_label(frame, bin, true)
             )),
-            SIGNAL,
+            signal,
         );
     }
     frequency_ticks(painter, rect, frame, true, ink);
