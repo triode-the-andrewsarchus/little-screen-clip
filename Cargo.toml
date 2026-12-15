@@ -39,7 +39,7 @@ serde_json = "1.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 thiserror = "2.0"
-tokio = { version = "1.54", features = ["full"] }
+tokio = { version = "1.54", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
 rusb = "0.9"
 image = { version = "0.25", default-features = false, features = ["default-formats", "rayon"] }
 tiny-skia = "0.12"
