@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn thick_lens_and_cemented_doublet_match_lensmaker_equation() {
         let thick = Part::new(Kind::Thick, 100.);
-        let report = analyze(&[thick.clone()], 587.56).unwrap();
+        let report = analyze(std::slice::from_ref(&thick), 587.56).unwrap();
         let n = thick.ior(587.56);
         let r = thick.curv();
         let d = thick.thick;
