@@ -97,6 +97,7 @@ impl Impulse {
         }
     }
 }
+#[derive(Clone, Copy)]
 struct Setup<'a> {
     source: &'a Part,
     scene: &'a [Part],
@@ -139,6 +140,47 @@ impl Film {
         }
     }
     fn project(&mut self, setup: Setup<'_>, cancel: &AtomicBool) -> Option<f64> {
+        if !setup.source.light.highlights
+            || setup.source.emission != Emission::Photo
+            || setup.source.light.degree == 0.
+        {
+            return self.pass(setup, None, cancel);
+        }
+        // A Stokes transfer is linear, so two endpoint exposures suffice for
+        // every pixel's mixture of diffuse and polarized emission.
+        let mut diffuse = *setup.source;
+        diffuse.light.degree = 0.;
+        let a = self.pass(
+            Setup {
+                source: &diffuse,
+                ..setup
+            },
+            Some(false),
+            cancel,
+        )?;
+        let b = self.pass(setup, Some(true), cancel)?;
+        Some((a + b) / 2.)
+    }
+    // Reuse the white line for a point or parallel backlight.
+    fn illuminate(&self, line: &mut [Energy], source: &Part, y: usize, polarized: Option<bool>) {
+        if source.emission != Emission::Photo {
+            return;
+        }
+        line.copy_from_slice(self.row(y, source.negative));
+        if let Some(pol) = polarized {
+            for rgb in line {
+                let [r, g, b] = *rgb;
+                let luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b).sqrt();
+                *rgb = rgb.map(|c| c * if pol { luminance } else { 1. - luminance });
+            }
+        }
+    }
+    fn pass(
+        &mut self,
+        setup: Setup<'_>,
+        polarized: Option<bool>,
+        cancel: &AtomicBool,
+    ) -> Option<f64> {
         let h = self.out.len() / self.width;
         let mut impulse = Impulse {
             weights: vec![[0.; 3]; h],
@@ -154,9 +196,7 @@ impl Film {
             }
             let row = (y as f64 + 0.5) * 2. / h as f64 - 1.;
             impulse.sample(&setup, row);
-            if setup.source.emission == Emission::Photo {
-                line.copy_from_slice(self.row(y, setup.source.negative));
-            }
+            self.illuminate(&mut line, setup.source, y, polarized);
             for dest in impulse.touched.drain(..) {
                 let weights = std::mem::take(&mut impulse.weights[dest]);
                 self.accumulate(dest, &line, weights.map(|w| w * setup.gain));
@@ -203,6 +243,9 @@ pub(super) fn expose(
     let mut total = 0.;
     let sources = scene.iter().filter(|p| p.kind == Kind::Source);
     let count = sources.clone().count();
+    if count == 0 {
+        return None;
+    }
     for source in sources {
         let photo = source.emission == Emission::Photo;
         let samples = if !photo {
@@ -257,7 +300,7 @@ mod tests {
         let source = RgbaImage::from_fn(7, 64, |x, y| {
             Rgba([(x * 32) as u8, (y * 4) as u8, 179, 255])
         });
-        let image = capture(&Bench::default().scene, &source);
+        let image = capture(&Bench::default().project.scene, &source);
         assert_eq!(image.pixels, image::imageops::flip_vertical(&source));
         assert!((image.fraction - 464. / 896.).abs() < 0.001);
     }
@@ -268,7 +311,7 @@ mod tests {
             Rgba([if y < 192 { 200 } else { 50 }, 0, 0, 255])
         });
         let live = expose(
-            &Bench::default().scene,
+            &Bench::default().project.scene,
             None,
             &source,
             Quality::Live,
@@ -288,7 +331,7 @@ mod tests {
         let source = RgbaImage::from_fn(1, 101, |_, y| {
             Rgba([if y == 50 { 255 } else { 0 }, 0, 0, 255])
         });
-        let mut scene = Bench::default().scene;
+        let mut scene = Bench::default().project.scene;
         let width = |frame: &Exposure| frame.pixels.pixels().filter(|p| p[0] != 0).count();
         assert_eq!(width(&capture(&scene, &source)), 1);
         scene[2].pos.x -= 35.;
@@ -302,7 +345,7 @@ mod tests {
 
     #[test]
     fn dispersive_glass_separates_colors_only_in_rgb_mode() {
-        let mut scene = Bench::default().scene;
+        let mut scene = Bench::default().project.scene;
         scene[1] = Part::new(Kind::Thick, 150.);
         scene[1].glass = 1;
         let stripe = RgbaImage::from_fn(1, 101, |_, y| {
@@ -329,7 +372,7 @@ mod tests {
     #[test]
     fn missed_detector_and_cancelled_jobs_do_not_produce_false_images() {
         let source = RgbaImage::from_pixel(3, 13, Rgba([255; 4]));
-        let mut scene = Bench::default().scene;
+        let mut scene = Bench::default().project.scene;
         scene[2].pos.x = 10.;
         let dark = capture(&scene, &source);
         assert_eq!(dark.fraction, 0.);
@@ -349,7 +392,7 @@ mod tests {
     }
     #[test]
     fn reflected_copy_reaches_perpendicular_plate_at_full_power() {
-        let mut scene = Bench::default().scene;
+        let mut scene = Bench::default().project.scene;
         scene.push(Part::new(Kind::CopyBeam, 230.));
         scene[3].half = 65.;
         let mut stop = Part::new(Kind::Stop, 159.999);

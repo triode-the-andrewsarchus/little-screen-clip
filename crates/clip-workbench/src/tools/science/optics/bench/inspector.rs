@@ -1,0 +1,257 @@
+use super::*;
+
+impl Bench {
+    pub fn inspector(&mut self, ui: &mut Ui) {
+        let scene = &self.project.scene;
+        if let Some(&p) = scene.get(self.selected) {
+            let label = |i: usize, p: &Part| format!("{}   {}", i + 1, p.name());
+            egui::ComboBox::from_id_salt("component")
+                .selected_text(label(self.selected, &p))
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for (i, p) in scene.iter().enumerate() {
+                        ui.selectable_value(&mut self.selected, i, label(i, p));
+                    }
+                });
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        p.kind != Plate && self.project.scene.len() < MAX_PARTS,
+                        egui::Button::new("Duplicate"),
+                    )
+                    .clicked()
+                {
+                    self.insert(p, true);
+                }
+                if ui.button("Remove").on_hover_text("Delete").clicked() {
+                    self.remove();
+                }
+                ui.weak(format!("{} / {MAX_PARTS}", self.project.scene.len()));
+            });
+            ui.separator();
+            let nm = if self.project.rgb {
+                546.1
+            } else {
+                self.project.nm
+            };
+            if let Some(p) = self.project.scene.get_mut(self.selected) {
+                ui.push_id((self.selected, p.name()), |ui| properties(ui, p, nm));
+            }
+        }
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.project.rgb, true, "RGB");
+            ui.selectable_value(&mut self.project.rgb, false, "Single wavelength");
+        });
+        if !self.project.rgb {
+            field(
+                ui,
+                "Wavelength",
+                &mut self.project.nm,
+                380.0..=780.,
+                "nm",
+                1.,
+            );
+        }
+        ui.add(
+            egui::Slider::new(&mut self.project.count, 2..=20)
+                .custom_formatter(|n, _| format!("{}", 2 * n as usize + 1))
+                .custom_parser(|text| text.parse::<usize>().ok().map(|n| (n / 2) as f64))
+                .text("Rays per fan"),
+        );
+    }
+}
+fn properties(ui: &mut Ui, p: &mut Part, nm: f64) {
+    field(ui, "X", &mut p.pos.x, -10000.0..=10000., "mm", 0.5);
+    field(ui, "Y", &mut p.pos.y, -10000.0..=10000., "mm", 0.5);
+    field(ui, "Tilt", &mut p.angle, -180.0..=180., "°", 0.5);
+    if p.kind == Source {
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut p.emission, Emission::Photo, "Photo");
+            ui.selectable_value(&mut p.emission, Emission::Collimated, "Parallel");
+            ui.selectable_value(&mut p.emission, Emission::Point, "Point");
+        });
+    }
+    if p.kind == Source && p.emission == Emission::Point {
+        field(ui, "Half-angle", &mut p.half_angle, 1.0..=75., "°", 0.1);
+    } else {
+        field(
+            ui,
+            if p.kind == Stop {
+                "Opening radius"
+            } else {
+                "Half height"
+            },
+            &mut p.half,
+            1.0..=500.,
+            "mm",
+            0.2,
+        );
+    }
+    if matches!(p.kind, Thick | Slab) {
+        field(ui, "Center thickness", &mut p.thick, 1.0..=200., "mm", 0.2);
+    }
+    match p.kind {
+        Thick | Mirror => {
+            field(ui, "Radius", &mut p.radius, 5.0..=5000., "mm", 0.5);
+            ui.checkbox(
+                &mut p.negative,
+                if p.kind == Thick {
+                    "Biconcave"
+                } else {
+                    "Convex"
+                },
+            );
+            if p.curv().abs() > p.radius {
+                ui.weak(format!(
+                    "Using {:.2} mm radius to fit this height.",
+                    p.curv().abs()
+                ));
+            }
+        }
+        Prism => field(ui, "Apex", &mut p.apex, 10.0..=100., "°", 0.5),
+        Thin => {
+            field(ui, "Focal length", &mut p.focal, 5.0..=2000., "mm", 0.5);
+            ui.checkbox(&mut p.negative, "Diverging");
+        }
+        _ => optical_controls(ui, p),
+    }
+    if p.refractive() {
+        material(ui, p, nm);
+    }
+}
+fn material(ui: &mut Ui, p: &mut Part, nm: f64) {
+    ui.separator();
+    let before = p.glass;
+    egui::ComboBox::from_id_salt("glass")
+        .width(ui.available_width())
+        .show_index(ui, &mut p.glass, light::GLASSES.len(), |i| {
+            light::GLASSES[i]
+        });
+    if before != p.glass {
+        if p.glass == 4 {
+            let prev = Part {
+                glass: before,
+                ..*p
+            };
+            p.light.nd = prev.ior(587.56);
+            p.light.abbe = (p.light.nd - 1.) / (prev.ior(486.1) - prev.ior(656.3));
+        } else {
+            p.light.tint = if p.glass == 3 {
+                [250, 199, 95]
+            } else {
+                [255; 3]
+            };
+        }
+    }
+    if p.glass == 4 {
+        field(ui, "Index at d", &mut p.light.nd, 1.0..=3., "", 0.0001);
+        field(ui, "Abbe number", &mut p.light.abbe, 5.0..=150., "", 0.1);
+    } else if p.glass == 3 {
+        ui.weak("Illustrative yellowing and dispersion. Adjust transmission for age.");
+    }
+    value(
+        ui,
+        &format!("Index · {nm:.0} nm"),
+        format!("{:.5}", p.ior(nm)),
+    );
+    tint(ui, p, "Transmission per 10 mm");
+}
+fn tint(ui: &mut Ui, p: &mut Part, label: &str) {
+    ui.horizontal(|ui| {
+        ui.strong(label);
+        let [r, g, b] = p.light.tint;
+        let (rect, _) = ui.allocate_exact_size(vec2(42., 19.), Sense::hover());
+        ui.painter()
+            .rect_filled(rect, 3., Color32::from_rgb(r, g, b));
+    });
+    for (v, label) in p.light.tint.iter_mut().zip(["Red", "Green", "Blue"]) {
+        ui.add(egui::Slider::new(v, 0..=255).text(label));
+    }
+}
+fn optical_controls(ui: &mut Ui, p: &mut Part) {
+    match p.kind {
+        Source => emitter(ui, p),
+        Plate => field(ui, "Exposure", &mut p.light.power, 0.0..=16., "×", 0.02),
+        Filter | Dichroic => tint(ui, p, "Transmission · RGB"),
+        Slide => {
+            ui.checkbox(&mut p.negative, "Negative");
+            ui.weak("Light passing through samples the photo. Use a parallel beam for a sharp contact print.");
+        }
+        Splitter => {
+            ui.add(egui::Slider::new(&mut p.light.split, 0.0..=1.).text("Reflected"));
+        }
+        CopyBeam => {
+            ui.weak("Active · full power passes straight through and a second beam reflects.");
+        }
+        Depolarizer => {
+            ui.weak("Removes polarization while preserving intensity.");
+        }
+        PolarSplit | Retarder | Polarizer | Rotator => polarization(ui, p),
+        _ => {}
+    }
+}
+fn emitter(ui: &mut Ui, p: &mut Part) {
+    if p.emission == Emission::Photo {
+        field(
+            ui,
+            "Emission cone ±",
+            &mut p.half_angle,
+            1.0..=75.,
+            "°",
+            0.1,
+        );
+        ui.checkbox(&mut p.negative, "Negative");
+    }
+    field(ui, "Brightness", &mut p.light.power, 0.0..=16., "×", 0.02);
+    ui.separator();
+    ui.strong("Emitted polarization");
+    ui.add(egui::Slider::new(&mut p.light.degree, 0.0..=1.).text("Degree"));
+    if p.light.degree > 0. {
+        if p.emission == Emission::Photo {
+            ui.checkbox(&mut p.light.highlights,"Weight by brightness").on_hover_text("Simulate polarized highlights using photo luminance. Shadows stay less polarized.");
+        }
+        polarization(ui, p);
+        field(
+            ui,
+            "Ellipticity",
+            &mut p.light.ellipticity,
+            -45.0..=45.,
+            "°",
+            0.25,
+        );
+        ui.weak("0° linear · ±45° circular. Axis sweep varies from center to edge.");
+    }
+    tint(ui, p, "Source color");
+}
+fn polarization(ui: &mut Ui, p: &mut Part) {
+    let l = &mut p.light;
+    let label = match p.kind {
+        Retarder => "Fast axis",
+        Rotator => "Rotation",
+        PolarSplit => "Pass axis",
+        _ => "Axis",
+    };
+    field(ui, label, &mut l.axis, -180.0..=180., "°", 0.5);
+    if p.kind == Retarder {
+        ui.horizontal_wrapped(|ui| {
+            for (n, title) in [(137.5, "¼ wave"), (275., "½ wave"), (550., "Full wave")] {
+                if ui.selectable_label(l.delay == n, title).clicked() {
+                    l.delay = n;
+                }
+            }
+        });
+        field(ui, "Optical delay", &mut l.delay, 0.0..=10000., "nm", 1.);
+        field(
+            ui,
+            "Delay at edge ±",
+            &mut l.gradient,
+            -4000.0..=4000.,
+            "nm",
+            1.,
+        );
+        ui.weak("Delay = Δn × thickness. Wave fractions at 550 nm. View between polarizers to see color.");
+    } else if p.kind != PolarSplit {
+        field(ui, "Axis sweep ±", &mut l.gradient, -180.0..=180., "°", 0.5);
+    }
+}

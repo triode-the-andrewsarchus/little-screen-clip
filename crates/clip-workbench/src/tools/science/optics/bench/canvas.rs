@@ -1,0 +1,505 @@
+use super::*;
+#[derive(Default)]
+pub(super) struct Camera {
+    center: V,
+    span: V,
+    zoom: f64,
+}
+impl Camera {
+    fn zoom_under_pointer(&mut self, ui: &Ui, response: &egui::Response, surface: &Surface) {
+        if response.hovered()
+            && let Some(at) = response.hover_pos()
+        {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll != 0. {
+                let old = self.zoom;
+                self.zoom = (old * (scroll as f64 * 0.004).exp()).clamp(0.025, 60.);
+                let focus = surface.unmap(at);
+                self.center = bounded(focus + (self.center - focus) * (old / self.zoom));
+                ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+            }
+        }
+    }
+    fn fit(&mut self, scene: &[Part]) {
+        let mut lo = V::repeat(f64::INFINITY);
+        let mut hi = -lo;
+        for p in scene {
+            let width = match p.kind {
+                Prism => 2. * p.half * (p.apex.to_radians() / 2.).tan(),
+                Slab | Thick => p.thick / 2. + p.sag(p.half).abs(),
+                Mirror => p.sag(p.half).abs(),
+                _ => 0.,
+            };
+            let pad = p.tangent().abs() * p.half + p.axis().abs() * width;
+            lo = lo.inf(&(p.pos - pad));
+            hi = hi.sup(&(p.pos + pad));
+        }
+        if scene.is_empty() {
+            lo = V::new(0., -50.);
+            hi = V::new(320., 50.);
+        }
+        self.center = (lo + hi) / 2.;
+        self.span = (hi - lo + V::new(35., 28.)).sup(&V::new(200., 100.));
+        self.zoom = 1.;
+    }
+    pub fn placement(&self, scene: &[Part]) -> V {
+        let center = if self.zoom == 0. {
+            V::new(160., 0.)
+        } else {
+            self.center
+        };
+        let step = if self.zoom == 0. {
+            20.
+        } else {
+            (self.span.x / self.zoom / 16.).clamp(8., 50.)
+        };
+        let mut best = center;
+        let mut score = f64::NEG_INFINITY;
+        for i in -6..=6 {
+            let at = center + V::new(i as f64 * step, 0.);
+            let clearance = scene
+                .iter()
+                .map(|p| (p.pos - at).norm())
+                .fold(step * 1.5, f64::min);
+            let value = clearance - (i as f64).abs() * step * 0.1;
+            if value > score {
+                score = value;
+                best = at;
+            }
+        }
+        bounded(best)
+    }
+}
+fn bounded(p: V) -> V {
+    p.map(|v| v.clamp(-10000., 10000.))
+}
+impl Bench {
+    pub fn canvas(&mut self, ui: &mut Ui, h: f32, nm: f64) {
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click_and_drag());
+        if self.camera.zoom == 0. || response.double_clicked() {
+            self.camera.fit(&self.project.scene);
+        }
+        let before = Surface::new(ui, rect, &self.camera);
+        self.drag(&response, &before);
+        self.camera.zoom_under_pointer(ui, &response, &before);
+        let surface = Surface::new(ui, rect, &self.camera);
+        surface.grid(ui);
+        let color = accent(ui);
+        let neutral = ui.visuals().text_color();
+        for (i, part) in self.project.scene.iter().enumerate() {
+            surface.draw_part(*part, if self.selected == i { color } else { neutral });
+        }
+        let wavelengths = if self.project.rgb {
+            plate::RGB.to_vec()
+        } else {
+            vec![nm]
+        };
+        for (k, wavelength) in wavelengths.iter().enumerate() {
+            let ray_color = if !self.project.rgb {
+                color
+            } else if ui.visuals().dark_mode {
+                let [r, g, b, _] = CHANNELS[k].0.to_array();
+                Color32::from_rgb_additive(r, g, b)
+            } else {
+                CHANNELS[k].0
+            };
+            for source in self.project.scene.iter().filter(|s| s.kind == Source) {
+                self.draw_rays(&surface, *wavelength, ray_color, *source);
+            }
+        }
+        let reference = if self.project.rgb { 546.1 } else { nm };
+        self.image(ui, &surface, reference);
+        let handles = surface.handles(&self.project.scene);
+        for (i, &point) in handles.iter().enumerate() {
+            let center = surface.map(self.project.scene[i].pos);
+            if center != point {
+                surface.paint.line_segment([center, point], (1., neutral));
+            }
+            let ink = if i == self.selected { color } else { neutral };
+            surface
+                .paint
+                .circle(point, 10., view::plot_bg(ui), (1.5, ink));
+            surface.paint.text(
+                point,
+                Align2::CENTER_CENTER,
+                format!("{}", i + 1),
+                FontId::monospace(13.),
+                ink,
+            );
+        }
+        ui.weak("Drag empty space to pan   ·   Scroll to zoom   ·   Grid in mm   ·   +Y down");
+    }
+    fn draw_rays(&self, surface: &Surface, wavelength: f64, color: Color32, source: Part) {
+        let photo = source.emission == Emission::Photo;
+        let count = self.project.count as i32;
+        let rows: &[f64] = match (photo, &self.preview.row) {
+            (false, _) => &[0.],
+            (true, Some(row)) => std::slice::from_ref(row),
+            (true, None) => &[-0.9, 0., 0.9],
+        };
+        for &row in rows {
+            let (lo, hi) = fan_slopes(&self.project.scene, source, row);
+            for i in -count..=count {
+                let t = i as f64 / count as f64;
+                let ray = if photo {
+                    source.photo_ray(row, lo + (hi - lo) * (t + 1.) * 0.5)
+                } else {
+                    source.launch(t)
+                };
+                trace::propagate(
+                    &self.project.scene,
+                    trace::Path::launch(&source, ray, if photo { row } else { t }, wavelength),
+                    wavelength,
+                    |a, b, power| {
+                        surface.paint.line_segment(
+                            [surface.map(a), surface.map(b)],
+                            (
+                                1.2,
+                                color.gamma_multiply(0.53 * power.sqrt().min(1.) as f32),
+                            ),
+                        );
+                    },
+                    |_, _| {},
+                );
+            }
+        }
+    }
+    fn drag(&mut self, r: &egui::Response, s: &Surface) {
+        if r.drag_started() || r.clicked() {
+            self.grab = None;
+            let Some(p) = r
+                .ctx
+                .input(|i| i.pointer.press_origin())
+                .or_else(|| r.interact_pointer_pos())
+            else {
+                return;
+            };
+            let at = s.unmap(p);
+            if let Some(i) = s.select(&self.project.scene, p) {
+                self.selected = i;
+                self.grab = Some(self.project.scene[i].pos - at);
+            }
+        }
+        if let (true, Some(grab), Some(point)) = (r.dragged(), self.grab, r.interact_pointer_pos())
+        {
+            let p = s.unmap(point) + grab;
+            self.project.scene[self.selected].pos = bounded(p);
+        } else if r.dragged() {
+            let delta = r.drag_delta();
+            self.camera.center =
+                bounded(self.camera.center - V::new(delta.x as f64, delta.y as f64) / s.scale);
+        } else if r.drag_stopped() {
+            self.grab = None;
+        }
+    }
+    fn image(&mut self, ui: &mut Ui, s: &Surface, nm: f64) {
+        // Continue beyond a detector only for the ideal focus readout.
+        let optics: Vec<_> = self
+            .project
+            .scene
+            .iter()
+            .copied()
+            .filter(|p| p.kind != Plate)
+            .collect();
+        if optics.first().is_none_or(|p| p.kind != Source) {
+            ui.weak("Choose a source to start tracing.");
+            return;
+        }
+        let out = |t, lambda| {
+            let input = optics[0].launch(t);
+            // An untouched ray still intersects other rays at the source.
+            // That is not a virtual image or a measure of aberration.
+            trace(&optics, input, lambda).filter(|r| r.p != input.p)
+        };
+        let focus = |t: f64, lambda| crossing(out(-t, lambda)?, out(t, lambda)?);
+        let Some((p, back)) = focus(0.01, nm) else {
+            ui.strong("No focus · central rays parallel or blocked");
+            return;
+        };
+        let ink = ui.visuals().text_color();
+        if s.rect.contains(s.map(p)) {
+            s.paint.circle_stroke(s.map(p), 7., (1.5, ink));
+            if back {
+                for t in [-0.2, 0.2] {
+                    if let Some(ray) = out(t, nm) {
+                        s.paint.extend(Shape::dashed_line(
+                            &[s.map(p), s.map(ray.p)],
+                            Stroke::new(1., ink),
+                            4.,
+                            5.,
+                        ));
+                    }
+                }
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            value(
+                ui,
+                if back { "Virtual image" } else { "Real image" },
+                format!("({:.2}, {:.2}) mm", p.x, p.y),
+            );
+            if let Some((m, _)) = focus(1., nm) {
+                ui.separator();
+                value(ui, "Edge − center Δx", format!("{:+.3} mm", m.x - p.x));
+            }
+            if self.project.rgb
+                && let (Some((r, _)), Some((b, _))) = (focus(0.01, 656.3), focus(0.01, 486.1))
+            {
+                ui.separator();
+                value(ui, "Red − blue Δx", format!("{:+.3} mm", r.x - b.x));
+            }
+        });
+        if optics[0].emission == Emission::Photo {
+            self.focus_controls(ui, p, back);
+        } else {
+            ui.weak(
+                "Central-ray intersection. Edge shift measures longitudinal aberration on axis.",
+            );
+        }
+    }
+
+    fn focus_controls(&mut self, ui: &mut Ui, focus: V, virtual_image: bool) {
+        let Some(plate) = self
+            .project
+            .scene
+            .iter_mut()
+            .find(|part| part.kind == Plate)
+        else {
+            return;
+        };
+        ui.horizontal_wrapped(|ui| {
+            let offset = (plate.pos - focus).dot(&plate.axis());
+            if !virtual_image {
+                value(ui, "Plate offset", format!("{offset:+.2} mm"));
+            }
+            let reachable = !virtual_image && focus.abs().max() <= 10000.;
+            if ui
+                .add_enabled(reachable, egui::Button::new("Move plate to focus"))
+                .clicked()
+            {
+                plate.pos = focus;
+            }
+            ui.weak("Each photo column follows the same vertical optics.");
+        });
+    }
+}
+
+// For the diagram, distribute the sample rays over the first pupil. The
+// exposure always samples the full cone, including light that misses the pupil.
+fn fan_slopes(scene: &[Part], src: Part, row: f64) -> (f64, f64) {
+    let origin = src.world(0., row * src.half);
+    let limit = src.photo_slope();
+    let depth = |p: &Part| (p.pos - origin).dot(&src.axis());
+    let pupil = scene
+        .iter()
+        .filter(|p| p.kind != Source && depth(p) > 0.)
+        .min_by(|a, b| depth(a).total_cmp(&depth(b)));
+    if let Some(p) = pupil {
+        let edge = |sign: f64| {
+            let v = p.world(0., sign * p.half * 0.99) - origin;
+            v.dot(&src.tangent()) / v.dot(&src.axis()).max(1e-6)
+        };
+        let (a, b) = (edge(-1.), edge(1.));
+        let (lo, hi) = (a.min(b).max(-limit), a.max(b).min(limit));
+        if lo < hi {
+            return (lo, hi);
+        }
+    }
+    (-limit, limit)
+}
+
+struct Surface {
+    paint: Painter,
+    rect: Rect,
+    scale: f64,
+    center: V,
+}
+impl Surface {
+    fn new(ui: &Ui, rect: Rect, camera: &Camera) -> Self {
+        let scale = (rect.width() as f64 / camera.span.x).min(rect.height() as f64 / camera.span.y)
+            * camera.zoom;
+        Self {
+            paint: ui.painter_at(rect),
+            rect,
+            scale,
+            center: camera.center,
+        }
+    }
+    // Coincident handles (e.g. an aperture beside a thin lens) stack
+    // vertically. Use the same centers for hit testing as for drawing.
+    fn handles(&self, scene: &[Part]) -> Vec<Pos2> {
+        let mut points = Vec::<Pos2>::with_capacity(scene.len());
+        for part in scene {
+            let center = self.map(part.pos);
+            let mut point = center;
+            for offset in 1..=scene.len() {
+                if points.iter().all(|p| p.distance_sq(point) >= 23. * 23.) {
+                    break;
+                }
+                let sign = if offset % 2 == 0 { 1. } else { -1. };
+                point.y = center.y + sign * offset.div_ceil(2) as f32 * 24.;
+            }
+            points.push(point);
+        }
+        points
+    }
+    fn select(&self, scene: &[Part], point: Pos2) -> Option<usize> {
+        if let Some(i) = self
+            .handles(scene)
+            .iter()
+            .position(|p| p.distance(point) <= 11.)
+        {
+            return Some(i);
+        }
+        let at = self.unmap(point);
+        let distance = |p: &Part| {
+            let v = at - p.pos;
+            let y = v.dot(&p.tangent()).abs();
+            let x = v.dot(&p.axis()).abs();
+            let edge = if p.kind == Source && p.emission == Emission::Point {
+                0.
+            } else {
+                p.half
+            };
+            x.hypot((y - edge).max(0.)) * self.scale
+        };
+        scene
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (i, distance(p)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .filter(|(_, d)| *d < 16.)
+            .map(|(i, _)| i)
+    }
+    fn grid(&self, ui: &Ui) {
+        let r = self.rect;
+        self.paint.rect_filled(r, 5., view::plot_bg(ui));
+        let lo = self.unmap(r.min);
+        let hi = self.unmap(r.max);
+        let base = 10f64.powf((65. / self.scale).log10().floor());
+        let step = [1., 2., 5., 10.]
+            .into_iter()
+            .find(|n| n * base * self.scale >= 65.)
+            .unwrap_or(10.)
+            * base;
+        for dim in 0..2 {
+            let mut v = (lo[dim] / step).ceil() * step;
+            while v < hi[dim] {
+                let point = self.map(V::repeat(v));
+                let stroke = (
+                    if v.abs() < step * 0.01 { 2. } else { 1. },
+                    view::plot_grid(ui),
+                );
+                let label = if dim == 0 {
+                    self.paint.vline(point.x, r.y_range(), stroke);
+                    egui::pos2(point.x, r.bottom() - 4.)
+                } else {
+                    self.paint.hline(r.x_range(), point.y, stroke);
+                    egui::pos2(r.left() + 6., point.y)
+                };
+                self.paint.text(
+                    label,
+                    if dim == 0 {
+                        Align2::CENTER_BOTTOM
+                    } else {
+                        Align2::LEFT_CENTER
+                    },
+                    format!("{:.1}", v + 0.),
+                    FontId::monospace(11.),
+                    ui.visuals().weak_text_color(),
+                );
+                v += step;
+            }
+        }
+    }
+    fn map(&self, v: V) -> Pos2 {
+        let delta = (v - self.center) * self.scale;
+        self.rect.center() + vec2(delta.x as f32, delta.y as f32)
+    }
+    fn unmap(&self, p: Pos2) -> V {
+        let d = p - self.rect.center();
+        self.center + V::new(d.x as f64, d.y as f64) / self.scale
+    }
+    fn draw_part(&self, p: Part, ink: Color32) {
+        let point = |x, y| self.map(p.world(x, y));
+        let stroke = Stroke::new(2., ink);
+        let h = p.half;
+        let curve = |sign: f64| {
+            (0..=48).map(move |i| {
+                let y = sign * h * (i as f64 / 24. - 1.);
+                let x = if p.kind == Mirror {
+                    -p.sag(y)
+                } else {
+                    sign * (p.thick / 2. - p.sag(y))
+                };
+                point(x, y)
+            })
+        };
+        let shape = match p.kind {
+            Slab => Shape::closed_line(
+                [
+                    point(-p.thick / 2., -h),
+                    point(p.thick / 2., -h),
+                    point(p.thick / 2., h),
+                    point(-p.thick / 2., h),
+                ]
+                .to_vec(),
+                stroke,
+            ),
+            Filter | Slide | Retarder | Polarizer | Rotator | Depolarizer => {
+                let tint = match p.kind {
+                    Filter => Color32::from_rgb(p.light.tint[0], p.light.tint[1], p.light.tint[2]),
+                    Slide => Color32::from_rgb(243, 174, 64),
+                    _ => Color32::from_rgb(180, 134, 245),
+                };
+                self.paint
+                    .line_segment([point(0., -h), point(0., h)], (6., tint));
+                for i in -4..=4 {
+                    let y = h * i as f64 / 4.;
+                    self.paint
+                        .line_segment([point(-0.03 * h, y), point(0.03 * h, y)], stroke);
+                }
+                return;
+            }
+            Flat | CopyBeam | Splitter | PolarSplit | Dichroic => {
+                let line = [point(0., -h), point(0., h)];
+                self.paint
+                    .line_segment(line, (4., ink.gamma_multiply(0.35)));
+                if p.kind != Flat {
+                    self.paint.extend(Shape::dashed_line(&line, stroke, 7., 5.));
+                    return;
+                }
+                Shape::line_segment(line, stroke)
+            }
+            Thick => Shape::closed_line(curve(1.).chain(curve(-1.)).collect(), stroke),
+            Mirror => Shape::line(curve(1.).collect(), stroke),
+            Prism => Shape::convex_polygon(
+                p.triangle().map(|v| self.map(v)).to_vec(),
+                ink.gamma_multiply(0.08),
+                stroke,
+            ),
+            Stop => {
+                for sign in [-1., 1.] {
+                    self.paint.line_segment(
+                        [point(0., sign * h), point(0., sign * 50000.)],
+                        Stroke::new(5., ink),
+                    );
+                }
+                return;
+            }
+            Plate => {
+                self.paint
+                    .line_segment([point(0., -h), point(0., h)], Stroke::new(5., ink));
+                for sign in [-1., 1.] {
+                    self.paint
+                        .line_segment([point(-2., sign * h), point(2., sign * h)], stroke);
+                }
+                return;
+            }
+            Source if p.emission == Emission::Point => Shape::circle_filled(point(0., 0.), 7., ink),
+            _ => Shape::line_segment([point(0., -h), point(0., h)], stroke),
+        };
+        self.paint.add(shape);
+    }
+}

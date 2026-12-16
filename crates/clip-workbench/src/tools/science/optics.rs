@@ -131,9 +131,8 @@ impl Optics {
         if self.diagram == 0 {
             self.distortion(ui, item, remaining);
         } else if self.diagram == 2 {
-            self.photo.poll_input(ui);
             self.bench
-                .show(ui, remaining, &mut self.wavelength, &mut self.photo, item);
+                .show(ui, remaining, &mut self.export, &mut self.photo, item);
         } else if self.diagram == 3 {
             self.diffraction(ui, remaining);
         } else {

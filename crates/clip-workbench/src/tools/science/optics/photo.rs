@@ -40,9 +40,17 @@ impl Optics {
         hovered: bool,
     ) {
         self.export.poll(ctx);
+        self.bench.poll(ctx);
         self.photo.hovering = hovered;
         if let Some(path) = path {
             if self.diagram == 2 {
+                if path
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("json"))
+                {
+                    self.bench.open(Some(path));
+                    return;
+                }
                 self.bench.use_photo();
             } else {
                 self.diagram = 0;

@@ -1,0 +1,216 @@
+//! Layouts deliberately contain no external file references. Reuse the current
+//! photograph when loading a layout, including for all emitters and slides.
+use super::{Bench, Emission, Kind::*, Part};
+use crate::{
+    BackgroundJobs,
+    tools::{art::ToolExport, file_input::choose_file},
+};
+use egui::Ui;
+use little_clip_core::{file_source::read_file_snapshot, jobs::task::Task};
+use serde::{Deserialize, Serialize};
+use std::{path::PathBuf, time::Duration};
+
+pub(super) const MAX_PARTS: usize = 96;
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct Project {
+    version: u32,
+    pub scene: Vec<Part>,
+    pub rgb: bool,
+    pub count: usize,
+    pub nm: f64,
+}
+impl Default for Project {
+    fn default() -> Self {
+        let mut source = Part::new(Source, 20.);
+        source.emission = Emission::Photo;
+        let mut lens = Part::new(Thin, 160.);
+        lens.focal = 70.;
+        Self {
+            version: 1,
+            scene: vec![source, lens, Part::new(Plate, 300.)],
+            rgb: true,
+            count: 3,
+            nm: 550.,
+        }
+    }
+}
+impl Project {
+    pub fn photo(&self) -> bool {
+        self.scene
+            .iter()
+            .any(|p| p.kind == Slide || (p.kind == Source && p.emission == Emission::Photo))
+    }
+    pub fn decode(data: &[u8]) -> Result<Self, String> {
+        let result: Self =
+            serde_json::from_slice(data).map_err(|e| format!("Invalid optical layout · {e}"))?;
+        let scene = &result.scene;
+        if result.version != 1
+            || scene.len() > MAX_PARTS
+            || !(2..=20).contains(&result.count)
+            || !(380.0..=780.).contains(&result.nm)
+            || scene.iter().filter(|p| p.kind == Plate).count() > 1
+            || scene
+                .iter()
+                .position(|p| p.kind == Source)
+                .is_some_and(|i| i != 0)
+        {
+            return Err("Unsupported layout version, source order or component count".into());
+        }
+        for (i, p) in scene.iter().enumerate() {
+            if !p.valid_dims() || !p.light.valid() || p.glass >= super::light::GLASSES.len() {
+                return Err(format!("Component {} has invalid optical settings", i + 1));
+            }
+        }
+        Ok(result)
+    }
+}
+impl Part {
+    fn valid_dims(&self) -> bool {
+        self.pos.abs().max() <= 10000.
+            && self.angle.abs() <= 180.
+            && (1.0..=500.).contains(&self.half)
+            && (5.0..=2000.).contains(&self.focal)
+            && (5.0..=5000.).contains(&self.radius)
+            && (1.0..=200.).contains(&self.thick)
+            && (10.0..=100.).contains(&self.apex)
+            && (1.0..=75.).contains(&self.half_angle)
+    }
+}
+impl super::light::Settings {
+    fn valid(&self) -> bool {
+        (0.0..=16.).contains(&self.power)
+            && self.axis.abs() <= 180.
+            && self.gradient.abs() <= 4000.
+            && (0.0..=1.).contains(&self.degree)
+            && self.ellipticity.abs() <= 45.
+            && (0.0..=10000.).contains(&self.delay)
+            && (0.0..=1.).contains(&self.split)
+            && (1.0..=3.).contains(&self.nd)
+            && (5.0..=150.).contains(&self.abbe)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Files {
+    path: String,
+    pending: Option<Load>,
+    error: Option<String>,
+}
+struct Load {
+    original: Project,
+    job: Task<Result<Option<Project>, String>>,
+}
+impl Bench {
+    pub(super) fn install(&mut self, project: Project) {
+        self.undo.add_undo(&self.project);
+        self.project = project;
+        self.selected = if self.project.scene.len() > 1 { 1 } else { 0 };
+        self.camera = Default::default();
+        self.preview.clear();
+        self.grab = None;
+    }
+    pub fn open(&mut self, path: Option<PathBuf>) {
+        self.files.error = None;
+        let job = Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
+            let path = match path {
+                Some(p) => Some(p),
+                None => choose_file(
+                    &[
+                        "--title=Open optical layout",
+                        "--file-filter=Optical layout | *.json",
+                    ],
+                    cancel,
+                )?,
+            };
+            let Some(path) = path else { return Ok(None) };
+            let bytes = read_file_snapshot(&path, 256 * 1024).map_err(|e| e.to_string())?;
+            Project::decode(&bytes).map(Some)
+        });
+        self.files.pending = Some(Load {
+            original: self.project.clone(),
+            job,
+        });
+    }
+    pub fn project_controls(&mut self, ui: &mut Ui, save: &mut ToolExport) {
+        let chooser = clip_studios::ui_ext::is_zenity_available();
+        if !chooser {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.files.path)
+                    .desired_width(165.)
+                    .hint_text("Layout path"),
+            );
+        }
+        if ui
+            .add_enabled(
+                self.files.pending.is_none() && (chooser || !self.files.path.is_empty()),
+                egui::Button::new("Open…"),
+            )
+            .on_hover_text("Open layout with the current photo")
+            .clicked()
+        {
+            self.open((!chooser).then(|| PathBuf::from(self.files.path.trim())));
+        }
+        let project = self.project.clone();
+        save.bytes_export(ui, "optics.json", move |_| {
+            serde_json::to_vec_pretty(&project).map_err(|e| e.to_string())
+        });
+
+        if let Some(e) = &self.files.error {
+            ui.colored_label(ui.visuals().warn_fg_color, e);
+        }
+    }
+    pub fn poll(&mut self, ctx: &egui::Context) {
+        let Some(load) = &self.files.pending else {
+            return;
+        };
+        let Some(result) = load.job.poll() else {
+            ctx.request_repaint_after(Duration::from_millis(35));
+            return;
+        };
+        match result.map_err(|e| e.to_string()).and_then(|r| r) {
+            Ok(Some(p)) if self.project == load.original => self.install(p),
+            Ok(Some(_)) => {
+                self.files.error =
+                    Some("Layout changed while opening. Open again to replace it.".into())
+            }
+            Ok(None) => {}
+            Err(e) => self.files.error = Some(e),
+        }
+        self.files.pending = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn maximum_layout_fits_and_invalid_projects_are_rejected() {
+        let mut p = Project::default();
+        p.scene.resize(MAX_PARTS, Part::new(Polarizer, 1.));
+        let bytes = serde_json::to_vec_pretty(&p).unwrap();
+        assert!(bytes.len() < 256 * 1024);
+        assert_eq!(Project::decode(&bytes).unwrap().scene.len(), MAX_PARTS);
+        let rejected = |p: &Project| Project::decode(&serde_json::to_vec(p).unwrap()).is_err();
+        p.scene.push(Part::new(Flat, 2.));
+        assert!(rejected(&p));
+        p.scene.pop();
+        p.scene[1].light.abbe = 0.;
+        assert!(rejected(&p));
+        p.scene[1] = Part::new(Plate, 300.);
+        assert!(rejected(&p));
+    }
+
+    #[test]
+    fn layout_replacement_and_deletion_preserve_history() {
+        let mut bench = Bench::default();
+        let original = bench.project.clone();
+        bench.install(super::super::presets::make(4, 10));
+        assert!(bench.undo.undo(&bench.project) == Some(&original));
+        bench.project = original;
+        bench.selected = 0;
+        bench.remove();
+        bench.set_source(Emission::Collimated);
+        assert_eq!(bench.project.scene[0].kind, Source);
+        assert!(!bench.project.photo());
+    }
+}

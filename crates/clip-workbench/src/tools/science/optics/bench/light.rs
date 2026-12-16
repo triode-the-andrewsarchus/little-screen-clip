@@ -10,6 +10,7 @@ pub(super) struct Settings {
     pub axis: f64,
     pub gradient: f64,
     pub degree: f64,
+    pub highlights: bool,
     pub ellipticity: f64,
     pub delay: f64,
     pub split: f64,
@@ -24,6 +25,7 @@ impl Default for Settings {
             axis: 0.,
             gradient: 0.,
             degree: 0.,
+            highlights: false,
             ellipticity: 0.,
             delay: 137.5,
             split: 0.5,
@@ -81,9 +83,18 @@ pub(super) struct Stokes {
 impl Stokes {
     pub fn emit(p: &Part, row: f64, nm: f64) -> Self {
         let l = p.light;
+        let i = l.power * p.transmission(nm);
+        if l.degree == 0. {
+            return Self {
+                i,
+                q: 0.,
+                u: 0.,
+                v: 0.,
+            };
+        }
         let (s, c) = (2. * (l.axis + l.gradient * row)).to_radians().sin_cos();
         let (v, linear) = (2. * l.ellipticity).to_radians().sin_cos();
-        let i = l.power * p.transmission(nm);
+
         let pol = i * l.degree;
         Self {
             i,

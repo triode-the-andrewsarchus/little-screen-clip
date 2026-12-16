@@ -120,6 +120,9 @@ impl Part {
         }
     }
     pub fn axis(&self) -> V {
+        if self.angle == 0. {
+            return V::new(1., 0.);
+        }
         let (s, c) = self.angle.to_radians().sin_cos();
         V::new(c, s)
     }
@@ -160,7 +163,7 @@ impl Part {
             return self.photo_ray(0., t * self.photo_slope());
         }
         if self.emission == Emission::Point {
-            let theta = (t * self.half * 0.32).to_radians();
+            let theta = (t * self.half_angle).to_radians();
             Ray {
                 p: self.pos,
                 d: self.axis() * theta.cos() + self.tangent() * theta.sin(),

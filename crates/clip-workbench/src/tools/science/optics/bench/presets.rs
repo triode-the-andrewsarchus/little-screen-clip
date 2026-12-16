@@ -1,0 +1,303 @@
+//! Starting layouts use ordinary editable components, including the color effects.
+use super::{
+    Emission,
+    Kind::{self, *},
+    Part,
+    project::Project,
+};
+
+pub(super) const GROUPS: &[(&str, &[&str])] = &[
+    (
+        "Imaging",
+        &[
+            "Inverted at 2f",
+            "Near focus",
+            "Far focus",
+            "Aperture study",
+            "Half size",
+            "Double size",
+            "Upright relay",
+            "Folded camera",
+            "Dual exposure",
+        ],
+    ),
+    (
+        "Glass & color",
+        &[
+            "Aged thoriated glass",
+            "Crown lens",
+            "Dense flint",
+            "Fused silica",
+            "Custom dispersion",
+            "Warm filter",
+            "Cool filter",
+            "Red separation",
+            "Cyan separation",
+            "Tinted window",
+        ],
+    ),
+    (
+        "Polarization",
+        &[
+            "Parallel axes",
+            "Crossed axes",
+            "Malus at 45°",
+            "Three polarizers",
+            "Quarter-wave",
+            "Half-wave",
+            "Stress colors",
+            "Gold & blue",
+            "Rotating analyzer",
+            "Circular source",
+            "Depolarized light",
+        ],
+    ),
+    (
+        "Slides",
+        &[
+            "Positive transparency",
+            "Negative transparency",
+            "Stacked positives",
+            "Positive × negative",
+            "Projected negative",
+        ],
+    ),
+    (
+        "Ray paths",
+        &[
+            "Parallel focus",
+            "Divergent fan",
+            "Concave mirror",
+            "Convex mirror",
+            "Right-angle fold",
+            "Prism spectrum",
+            "Glass block",
+            "50/50 splitter",
+            "Full-power copy",
+            "Polarizing split",
+            "Dichroic split",
+            "Two-mirror periscope",
+        ],
+    ),
+];
+
+pub(super) fn make(group: usize, i: usize) -> Project {
+    let mut project = Project::default();
+    let s = &mut project.scene;
+    match group {
+        0 => image(s, i),
+        1 => glass(s, i),
+        2 => polarization(s, i),
+        3 => slides(s, i),
+        _ => rays(s, i),
+    }
+    project
+}
+
+fn add(s: &mut Vec<Part>, kind: Kind, x: f64) -> &mut Part {
+    let mut p = Part::new(kind, x);
+    p.half = 45.;
+    s.push(p);
+    s.last_mut().unwrap()
+}
+
+fn image(s: &mut Vec<Part>, i: usize) {
+    match i {
+        1 => s[2].pos.x = 265.,
+        2 => s[2].pos.x = 345.,
+        3 => {
+            s[2].pos.x = 270.;
+            add(s, Stop, 158.).half = 9.;
+            s[2].light.power = 3.;
+        }
+        4 => {
+            s[1].pos.x = 230.;
+            s[2].pos.x = 335.;
+        }
+        5 => {
+            s[1].pos.x = 125.;
+            s[2].pos.x = 335.;
+            s[2].half = 42.;
+        }
+        6 => {
+            s[2].pos.x = 580.;
+            add(s, Thin, 440.).focal = 70.;
+        }
+        7 => {
+            s[2].pos.x = 230.;
+            s[2].pos.y = -70.;
+            s[2].angle = -90.;
+            add(s, Flat, 230.);
+            add(s, Stop, 159.99).half = 29.;
+        }
+        8 => {
+            s[0].light.tint = [255, 80, 30];
+            add(s, Splitter, 220.).half = 52.;
+            let mut second = s[0];
+            second.pos.x = 220.;
+            second.pos.y = 200.;
+            second.angle = -90.;
+            second.light.tint = [30, 170, 255];
+            s.push(second);
+            let mut lens = s[1];
+            lens.pos.x = 220.;
+            lens.pos.y = 60.;
+            lens.angle = -90.;
+            s.push(lens);
+        }
+        _ => {}
+    }
+}
+
+fn glass(s: &mut Vec<Part>, i: usize) {
+    match i {
+        0..=4 => {
+            let p = &mut s[1];
+            p.kind = Thick;
+            p.glass = [3, 0, 1, 2, 4][i];
+            p.radius = 2. * 70. * (p.ior(546.1) - 1.);
+            p.thick = 18.;
+            if i == 0 {
+                p.light.tint = [250, 199, 95];
+            }
+            add(s, Stop, 149.).half = 10.;
+            s[2].light.power = 3.;
+            let center = |t| super::trace(&s[..2], s[0].launch(t), 546.1);
+            if let (Some(a), Some(b)) = (center(-0.01), center(0.01))
+                && let Some((focus, false)) = super::crossing(a, b)
+            {
+                s[2].pos = focus;
+            }
+        }
+        9 => {
+            let window = add(s, Slab, 100.);
+            window.light.tint = [145, 230, 188];
+            window.angle = 20.;
+        }
+        _ => {
+            add(s, Filter, 180.).light.tint =
+                [[255, 175, 72], [95, 185, 255], [255, 0, 0], [0, 255, 255]][i - 5]
+        }
+    }
+}
+
+fn polarization(s: &mut Vec<Part>, i: usize) {
+    add(s, Stop, 159.99).half = 29.;
+    s[2].light.power = 2.;
+    match i {
+        7..=9 => {
+            s[0].light.degree = 0.94;
+            s[0].light.highlights = i == 8;
+            s[0].light.gradient = if i == 9 { 0. } else { 70. };
+            if i == 9 {
+                s[0].light.ellipticity = 45.;
+            }
+        }
+        _ => {
+            add(s, Polarizer, if i == 6 { 23. } else { 115. });
+        }
+    }
+    match i {
+        3 => {
+            add(s, Polarizer, 140.).light.axis = 45.;
+            s[2].light.power = 4.;
+        }
+        4..=7 | 9 => {
+            let wave = add(s, Retarder, 140.);
+            wave.light.delay = match i {
+                5 => 275.,
+                6 => 1100.,
+                7 => 1190.,
+                _ => 137.5,
+            };
+            if i == 6 {
+                wave.light.gradient = 1600.;
+                wave.pos.x = 27.;
+            }
+        }
+        10 => {
+            add(s, Depolarizer, 140.);
+        }
+        _ => {}
+    }
+    add(s, Polarizer, 195.).light.axis = match i {
+        0 | 7 | 9 => 0.,
+        2 | 8 => 45.,
+        _ => 90.,
+    };
+}
+
+fn slides(s: &mut Vec<Part>, i: usize) {
+    if i == 4 {
+        s[0].negative = true;
+        return;
+    }
+    s[0].emission = Emission::Collimated;
+    s[1] = Part::new(Slide, 110.);
+    s[1].half = 21.;
+    s[1].negative = i == 1;
+    if i >= 2 {
+        let mut second = s[1];
+        second.pos.x = 210.;
+        second.negative = i == 3;
+        s.push(second);
+    }
+}
+fn rays(s: &mut Vec<Part>, i: usize) {
+    s.truncate(1);
+    s[0].emission = if i == 1 {
+        Emission::Point
+    } else {
+        Emission::Collimated
+    };
+    let kind = [
+        Thin, Thin, Mirror, Mirror, Flat, Prism, Slab, Splitter, CopyBeam, PolarSplit, Dichroic,
+        Flat,
+    ][i];
+    let p = add(s, kind, 160.);
+    p.negative = matches!(i, 1 | 3);
+    match i {
+        5 => {
+            p.apex = 32.;
+            s[0].half = 12.;
+        }
+        6 => {
+            p.angle = 32.;
+            p.thick = 35.;
+        }
+        11 => {
+            let second = add(s, Flat, 160.);
+            second.pos.y = -110.;
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_preset_round_trips_and_projects() {
+        use super::super::plate::{Quality, expose};
+        let photo = image::RgbaImage::from_pixel(3, 32, image::Rgba([180; 4]));
+        for (group, (_, items)) in GROUPS.iter().enumerate() {
+            for (i, label) in items.iter().enumerate() {
+                let p = make(group, i);
+                let bytes = serde_json::to_vec(&p).unwrap();
+                let restored = Project::decode(&bytes).unwrap();
+                assert_eq!(restored.scene.len(), p.scene.len());
+                if p.photo() {
+                    let frame =
+                        expose(&p.scene, None, &photo, Quality::Live, &false.into()).unwrap();
+                    let max = frame
+                        .pixels
+                        .pixels()
+                        .map(|p| p[0].max(p[1]).max(p[2]))
+                        .max()
+                        .unwrap();
+                    assert_eq!(max > 0, *label != "Crossed axes", "{label}");
+                }
+            }
+        }
+    }
+}
