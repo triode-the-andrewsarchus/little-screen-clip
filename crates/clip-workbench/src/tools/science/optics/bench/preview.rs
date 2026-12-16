@@ -1,5 +1,7 @@
 use super::{
+    Project,
     capture::solve::Map,
+    imaging,
     plate::{Quality, expose},
     trace::Part,
 };
@@ -29,6 +31,7 @@ const SETTLE: Duration = Duration::from_millis(120);
 #[derive(PartialEq)]
 struct Key {
     scene: Vec<Part>,
+    imaging: imaging::Settings,
     source: egui::TextureId,
     single: Option<f64>,
 }
@@ -40,13 +43,30 @@ impl Key {
         image: &Arc<RgbaImage>,
         quality: Quality,
         map: Option<Arc<Map>>,
+        depth: Option<Arc<image::GrayImage>>,
     ) -> Task<Option<Frame>> {
         let ctx = ctx.clone();
         let photo = image.clone();
         let scene = self.scene.clone();
         let nm = self.single;
+        let settings = self.imaging;
         Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
-            let exposure = expose(&scene, nm, &photo, map.as_deref(), quality, cancel)?;
+            let exposure = if settings.active {
+                imaging::expose(
+                    &scene,
+                    &settings,
+                    imaging::Input {
+                        photo: &photo,
+                        map: map.as_deref(),
+                        depth: depth.as_deref(),
+                    },
+                    nm,
+                    quality,
+                    cancel,
+                )?
+            } else {
+                expose(&scene, nm, &photo, map.as_deref(), quality, cancel)?
+            };
             let size = [
                 exposure.pixels.width() as usize,
                 exposure.pixels.height() as usize,
@@ -79,6 +99,8 @@ enum Compare {
 
 #[derive(Default)]
 pub(super) struct Preview {
+    depth: imaging::Depth,
+    estimating: bool,
     mode: Compare,
     flip: bool,
     viewport: Viewport,
@@ -139,6 +161,27 @@ impl Preview {
             return;
         }
         let Some(deadline) = self.due else { return };
+        let depth = if let Some(key) = &self.key
+            && key.imaging.active
+            && key.imaging.depth
+        {
+            match self.depth.get(ui.ctx(), key.source, art.full) {
+                Ok(Some(d)) => Some(d),
+                Ok(None) => {
+                    self.estimating = true;
+                    return;
+                }
+                Err(reason) => {
+                    self.error = Some(reason);
+                    self.estimating = false;
+                    self.due = None;
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        self.estimating = false;
         let (quality, source) = if self.live_needed {
             self.live_needed = false;
             (Quality::Live, art.small)
@@ -153,26 +196,20 @@ impl Preview {
             self.error = None;
             self.task = Some(AsyncSlot::new(
                 quality,
-                key.render(ui.ctx(), source, quality, art.map.cloned()),
+                key.render(ui.ctx(), source, quality, art.map.cloned(), depth),
             ));
             ui.ctx().request_repaint_after(Duration::from_millis(10));
         }
     }
 
-    pub fn show(
-        &mut self,
-        ui: &mut Ui,
-        scene: &[Part],
-        single: Option<f64>,
-        art: Source<'_>,
-        height: f32,
-    ) {
+    pub fn show(&mut self, ui: &mut Ui, project: &Project, art: Source<'_>, height: f32) {
         self.update(
             ui,
             Key {
-                scene: scene.to_vec(),
+                scene: project.scene.clone(),
+                imaging: project.imaging,
                 source: art.original.id(),
-                single,
+                single: (!project.rgb).then_some(project.nm),
             },
             &art,
         );
@@ -230,6 +267,8 @@ impl Preview {
     fn status(&self, ui: &mut Ui) {
         if let Some(err) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, err);
+        } else if self.estimating {
+            ui.weak("Estimating depth…");
         } else if self.due.is_some() || self.task.is_some() {
             ui.weak(if self.due.is_some() {
                 "Live preview"

@@ -2,7 +2,7 @@
 
 All additions use the editable bench layout. Keep old projects readable and retain the fast meridional diagram for day-to-day editing. Check off a section after testing the integrated feature.
 
-- [ ] **Full-field imaging** — trace a two-dimensional pupil in 3D, render a spatially varying blur map, support shaped stops, anamorphic optics, bokeh and depth from Depth Anything 3.
+- [x] **Full-field imaging** — trace a two-dimensional pupil in 3D, render a spatially varying blur map, support shaped stops, anamorphic optics, bokeh and depth from Depth Anything 3.
 - [ ] **Image quality** — field spots and point spread, contrast transfer, through-focus, field curvature, distortion, vignetting and aberration diagnostics from the actual scene.
 - [x] **Lens geometry** — searchable dispersion catalog, independent faces, conics and aspheres, cylinders, cemented assemblies and movable groups.
 - [ ] **Optimization** — choose adjustable variables, bounded targets, background search, before/after review and undoable application.
@@ -20,3 +20,7 @@ All additions use the editable bench layout. Keep old projects readable and reta
 ### Geometry checks
 
 Catalog coverage, analytic spherical normals, paraboloid sag, cylinder orientation, invalid geometry, movement and old layouts have tests in the bench modules. The cemented flat-plate test checks power in both directions against three interfaces. The preset test loads and projects every assembly. Reviewed the doublet in a 1920 × 1080 release build and moved the first glass selector into the face sequence.
+
+### Full-field checks
+
+Off-axis rays meet at the inverted 2f conjugate. A point image checks output orientation, defocus with a depth map and cancellation. A rotated four-blade pupil checks both area and axis ratio. The 1080p release build produced depth-dependent images from the synth photo and measured car-window CPL source with the installed DA3 model.

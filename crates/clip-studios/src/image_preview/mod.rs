@@ -18,7 +18,7 @@ mod save;
 mod tools;
 use tools::*;
 pub(crate) use tools::{ImageToolProcessControl, OcrMsg};
-pub use tools::{PaletteColor, extract_palette};
+pub use tools::{PaletteColor, extract_palette, run_native_depth_map};
 
 use crate::icons::Icon;
 use crate::{contrast_text_c32, hex_to_c32, hex_to_c32_alpha};

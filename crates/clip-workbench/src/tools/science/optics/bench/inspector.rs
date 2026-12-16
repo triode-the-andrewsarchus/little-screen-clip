@@ -2,6 +2,9 @@ use super::*;
 
 impl Bench {
     pub fn inspector(&mut self, ui: &mut Ui) {
+        if self.project.imaging.active {
+            self.project.imaging.controls(ui);
+        }
         let scene = &self.project.scene;
         if let Some(&p) = scene.get(self.selected) {
             let label = |i: usize, p: &Part| format!("{}   {}", i + 1, p.name());

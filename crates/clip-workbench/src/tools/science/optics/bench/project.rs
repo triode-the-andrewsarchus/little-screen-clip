@@ -14,6 +14,8 @@ pub(super) const MAX_PARTS: usize = 96;
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Project {
     version: u32,
+    #[serde(default)]
+    pub imaging: super::imaging::Settings,
     pub scene: Vec<Part>,
     pub rgb: bool,
     pub count: usize,
@@ -27,6 +29,7 @@ impl Default for Project {
         lens.focal = 70.;
         Self {
             version: 1,
+            imaging: Default::default(),
             scene: vec![source, lens, Part::new(Plate, 300.)],
             rgb: true,
             count: 3,
@@ -60,6 +63,7 @@ impl Project {
             serde_json::from_slice(data).map_err(|e| format!("Invalid optical layout · {e}"))?;
         let scene = &result.scene;
         if result.version != 1
+            || !result.imaging.valid()
             || scene.len() > MAX_PARTS
             || !(2..=20).contains(&result.count)
             || !(380.0..=780.).contains(&result.nm)

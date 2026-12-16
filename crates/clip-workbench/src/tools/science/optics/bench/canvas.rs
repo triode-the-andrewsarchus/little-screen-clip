@@ -285,7 +285,11 @@ impl Bench {
             {
                 plate.pos = focus;
             }
-            ui.weak("Each photo column follows the same vertical optics.");
+            if self.project.imaging.active {
+                ui.weak("3D pupil · Diagram shows the vertical section");
+            } else {
+                ui.weak("Each photo column follows the same vertical optics.");
+            }
         });
     }
 }

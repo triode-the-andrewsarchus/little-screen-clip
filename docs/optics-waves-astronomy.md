@@ -23,6 +23,16 @@ Open **CPL capture** and choose **Car window** to try the [four-angle OPID examp
 
 The first shot defines zero. For each linear RGB channel the bench estimates total intensity from the mean of the two opposing sums, Q from 0° minus 90° and U from 45° minus 135°. Circular polarization is unmeasured and assumed zero. The diagram combines each row’s polarization while the plate uses individual pixels. These measurements replace the synthetic polarization controls on all photo emitters. **Single photo** returns to the ordinary source. Captures stay in this session and are separate from layout files.
 
+### Full-field camera
+
+Use **Full field** for a single photo, forward-facing optics and a plate. **Section** keeps the quick vertical simulation for folded paths, multiple emitters and slides. In full field the upper drawing is still a section, while the photograph samples both axes of a three-dimensional pupil. The plate is viewed from behind so a 2f image flips vertically. Plate height determines the vertical crop. The default plate width matches the source width.
+
+Try moving the receiver off focus, selecting **Blades**, and rotating a four-sided aperture. **Height / width** squeezes it before rotation. Light through smaller openings drops with area. Compensate with plate exposure. A cylinder changes focus along only one axis. Increase **Rays** to reduce grain in out-of-focus highlights.
+
+**Depth from photo** runs the shared Depth Anything 3 model once per source. **Depth span** maps relative depth into millimetres. A pixel at **Reference** stays on the source plane, while nearer features move toward the optics. This is an inferred surface without hidden background content. It cannot recover absolute distance or reveal occluded objects.
+
+The interactive preview uses eight pupil samples, then refines up to 800 pixels on the long side. Each sample traces a grid across the photo and interpolates the landing coordinates, throughput and optionally three depth planes in linear light. Sharp caustics, extreme magnification, clipped pupils and depth edges can show sampling artifacts. The entrance is sampled at the first stop or lens vertex, so complex pupil imaging is approximate.
+
 ### Lens prescriptions
 
 In **Layouts → Lens assemblies** start with a singlet, cemented doublet or triplet. Select the lens and choose **Edit surfaces** to enter signed radii. The reference axis runs left to right before tilt. A positive radius places the center of curvature after the vertex. Zero gives a plane. **From front** measures the axial distance to a glass interface from the first vertex. Changing the overall thickness scales those distances proportionally. The diagram shows the cemented faces and rays refract directly between the adjacent glasses.

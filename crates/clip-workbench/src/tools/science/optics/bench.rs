@@ -2,6 +2,7 @@
 mod canvas;
 mod capture;
 mod catalog;
+mod imaging;
 mod inspector;
 mod lens;
 mod light;
@@ -191,6 +192,11 @@ impl Bench {
                 self.camera = Default::default();
             }
             self.capture.toolbar(ui);
+            ui.separator();
+            ui.selectable_value(&mut self.project.imaging.active, false, "Section")
+                .on_hover_text("Vertical section with branching, reflectors and slides");
+            ui.selectable_value(&mut self.project.imaging.active, true, "Full field")
+                .on_hover_text("Trace a 3D camera pupil across the photo");
             save.export_status(ui, &["optics.json"]);
         });
         self.selected = self
@@ -237,6 +243,14 @@ impl Bench {
                     self.canvas(right, (height - 170.).max(100.), self.project.nm);
                     return;
                 }
+            }
+            if self.project.imaging.active
+                && let Err(msg) = self.project.imaging.check(&self.project.scene)
+            {
+                right.colored_label(right.visuals().warn_fg_color, msg);
+                self.preview.clear();
+                self.canvas(right, (height - 135.).max(100.), self.project.nm);
+                return;
             }
             let nm = self.project.nm;
             if self.project.photo() {
@@ -293,13 +307,7 @@ impl Bench {
                 ui.weak("Loading source photo…");
                 return;
             };
-            self.preview.show(
-                ui,
-                &self.project.scene,
-                (!self.project.rgb).then_some(nm),
-                source,
-                space,
-            );
+            self.preview.show(ui, &self.project, source, space);
         } else {
             self.preview.clear();
             ui.weak("Add a source and a plate to receive the image.");
