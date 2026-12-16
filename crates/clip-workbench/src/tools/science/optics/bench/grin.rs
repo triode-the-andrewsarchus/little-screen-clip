@@ -213,7 +213,7 @@ pub(super) fn trace_grin(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Kind, Part, V, trace};
+    use super::super::{Kind, Part, trace};
     use super::*;
 
     #[test]

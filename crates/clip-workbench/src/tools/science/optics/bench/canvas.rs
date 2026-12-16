@@ -82,7 +82,7 @@ impl Camera {
                     continue;
                 }
                 Prism => 2. * p.half * (p.apex.to_radians() / 2.).tan(),
-                Slab | Thick | Grin => p.thick / 2. + p.sag(p.half).abs(),
+                Slab | Thick | Grin | Fresnel => p.thick / 2. + p.sag(p.half).abs(),
                 Mirror => p.sag(p.half).abs(),
                 _ => 0.,
             };
@@ -266,7 +266,7 @@ impl Bench {
             }
             let status = if p.muted { " · bypassed" } else { "" };
             let detail = match p.kind {
-                Thin => format!(
+                Thin | Fresnel => format!(
                     " · f = {}{} mm",
                     if p.negative { "−" } else { "+" },
                     p.focal
@@ -1478,6 +1478,21 @@ impl Surface {
                 Shape::closed_line(face(0, 1.).chain(face(lens.layers, -1.)).collect(), stroke)
             }
             Thick => Shape::closed_line(curve(1.).chain(curve(-1.)).collect(), stroke),
+            Fresnel => {
+                let pts: Vec<Pos2> = p
+                    .fresnel_outline()
+                    .into_iter()
+                    .map(|v| point(v.x, v.y))
+                    .collect();
+                if pts.len() >= 2 {
+                    self.paint.add(Shape::closed_line(
+                        pts.clone(),
+                        Stroke::new(4.5, ink.gamma_multiply(0.14)),
+                    ));
+                    self.paint.add(Shape::closed_line(pts, stroke));
+                }
+                return;
+            }
             Mirror => Shape::line(curve(1.).collect(), stroke),
             Prism => Shape::convex_polygon(
                 p.triangle().map(|v| self.map(v)).to_vec(),

@@ -33,7 +33,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
   - Add `Kind::Grin` (`ParabolicY`, `LinearY`, `Radial`) traced via RK4 eikonal integration (`dr/dtau = p`, `dp/dtau = n * grad_n`) with entry/exit Fresnel refraction and TIR handling, plus `"GRIN mirage & lens"` preset.
   - Tests: parabolic GRIN convergence toward optical axis and linear mirage bending toward higher index.
 
-- [ ] **OC-6: Stepped Fresnel lens**
+- [x] **OC-6: Stepped Fresnel lens**
   - Files: `bench/trace.rs`, `bench/light.rs`, `bench/project.rs`, `bench/canvas.rs`, `bench/inspector.rs`, `bench/picker.rs`, `bench/controls.rs`, `bench/snap.rs`, `bench/presets.rs`
   - Add `Kind::Fresnel` with discrete sawtooth facets computed from target `focal`, `negative`, reference index, and `fresnel_zones` (`2..=32`), glass dispersion, sawtooth canvas drawing, and `"Stepped Fresnel lens"` preset.
   - Tests: collimated ray convergence toward focus and chromatic dispersion (`blue` bends more than `red`).

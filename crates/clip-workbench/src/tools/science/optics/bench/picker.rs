@@ -30,6 +30,14 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
         keywords: "glass prescription asphere",
     },
     ComponentMeta {
+        kind: Fresnel,
+        emission: None,
+        category: "Imaging",
+        name: "Fresnel lens",
+        subtitle: "Stepped dispersive zones",
+        keywords: "fresnel stepped sawtooth lightweight spotlight projector",
+    },
+    ComponentMeta {
         kind: Slab,
         emission: None,
         category: "Imaging",
@@ -448,6 +456,21 @@ fn paint_preview(
                 .collect();
             p.add(Shape::closed_line(pts, Stroke::new(1.8, ink)));
         }
+        Fresnel => {
+            for dy in [-9., 0., 9.] {
+                p.line_segment([pos2(left, cy + dy), pos2(cx + 2., cy + dy)], (1.2, ray));
+                p.line_segment([pos2(cx + 2., cy + dy), pos2(right - 4., cy)], (1.2, ray));
+            }
+            let mut zig = vec![pos2(cx - 4., top)];
+            for k in 0..4 {
+                let y0 = top + (bot - top) * (k as f32 / 4.);
+                let y1 = top + (bot - top) * ((k + 1) as f32 / 4.);
+                zig.push(pos2(cx + 3., y0));
+                zig.push(pos2(cx - 1., y1));
+            }
+            zig.push(pos2(cx - 4., bot));
+            p.add(Shape::closed_line(zig, Stroke::new(1.6, ink)));
+        }
         Slab => {
             for dy in [-6., 2., 10.] {
                 let y0 = cy + dy - 5.;
@@ -763,6 +786,7 @@ mod tests {
             Flat,
             Slab,
             Grin,
+            Fresnel,
             Filter,
             Slide,
             Polarizer,

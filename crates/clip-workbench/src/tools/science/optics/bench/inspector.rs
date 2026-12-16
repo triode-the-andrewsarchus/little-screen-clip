@@ -418,7 +418,7 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool) {
             0.2,
         );
     }
-    if matches!(p.kind, Thick | Slab | Grin) {
+    if matches!(p.kind, Thick | Slab | Grin | Fresnel) {
         reset_field(
             ui,
             "Center thickness",
@@ -522,7 +522,7 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool) {
             );
             ui.weak("Rays curve continuously toward higher refractive index inside the block.");
         }
-        Thin => {
+        Thin | Fresnel => {
             reset_field(
                 ui,
                 "Focal length",
@@ -533,6 +533,15 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool) {
                 0.5,
             );
             ui.checkbox(&mut p.negative, "Diverging");
+            if p.kind == Fresnel {
+                let mut z = p.fresnel_zones;
+                if ui
+                    .add(egui::Slider::new(&mut z, 2..=32).text("Stepped zones"))
+                    .changed()
+                {
+                    p.fresnel_zones = z;
+                }
+            }
         }
         _ => optical_controls(ui, p, &defaults, measured),
     }

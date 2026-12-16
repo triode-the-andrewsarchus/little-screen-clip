@@ -165,6 +165,7 @@ impl Part {
             && (1..=24).contains(&self.slit_count)
             && (0.05..=0.95).contains(&self.slit_duty)
             && (-0.5..=0.5).contains(&self.grin_delta)
+            && (2..=32).contains(&self.fresnel_zones)
     }
 }
 impl super::light::Settings {

@@ -16,6 +16,7 @@ pub(super) enum Kind {
     Prism,
     GlassShape,
     Grin,
+    Fresnel,
     Stop,
     Blocker,
     SlitMask,
@@ -105,9 +106,14 @@ pub(super) struct Part {
     pub grin_profile: super::grin::GrinProfile,
     #[serde(default = "default_grin_delta")]
     pub grin_delta: f64,
+    #[serde(default = "default_fresnel_zones")]
+    pub fresnel_zones: u8,
 }
 fn default_grin_delta() -> f64 {
     0.15
+}
+fn default_fresnel_zones() -> u8 {
+    8
 }
 fn default_slit_count() -> u8 {
     5
@@ -203,6 +209,7 @@ impl Part {
             slit_invert: false,
             grin_profile: Default::default(),
             grin_delta: default_grin_delta(),
+            fresnel_zones: default_fresnel_zones(),
         }
     }
     pub fn name(&self) -> &'static str {
@@ -226,6 +233,7 @@ impl Part {
             Prism => "Prism",
             GlassShape => "Custom glass",
             Grin => "GRIN glass",
+            Fresnel => "Fresnel lens",
             Stop => "Aperture",
             Blocker => "Blocker",
             SlitMask => "Slit mask / gobo",
@@ -260,6 +268,42 @@ impl Part {
             }
         }
         radius
+    }
+    pub fn fresnel_outline(&self) -> Vec<V> {
+        let base = (self.thick * 0.4).clamp(1.2, 16.);
+        let x_back = -0.5 * base;
+        let x_front = 0.5 * base;
+        let zones = self.fresnel_zones.clamp(2, 32) as usize;
+        let m = 2 * zones;
+        let dy = 2. * self.half / m as f64;
+        let f = if self.negative {
+            -self.focal
+        } else {
+            self.focal
+        };
+        let n = self.ior(587.56).max(1.05);
+        let mut pts = Vec::with_capacity(m * 2 + 2);
+        pts.push(V::new(x_back, -self.half));
+        for j in 0..m {
+            let y0 = -self.half + j as f64 * dy;
+            let y1 = y0 + dy;
+            let ym = 0.5 * (y0 + y1);
+            let hyp = ym.hypot(f).max(1e-6);
+            let sin_t = (ym / hyp) * f.signum();
+            let cos_t = f.abs() / hyp;
+            let tan_a = (sin_t / (n - cos_t).max(0.05)).clamp(-2.0, 2.0);
+            let dx_dy = -tan_a;
+            let depth = (dx_dy.abs() * dy).min(self.thick * 1.5);
+            if dx_dy <= 0. {
+                pts.push(V::new(x_front + depth, y0));
+                pts.push(V::new(x_front, y1));
+            } else {
+                pts.push(V::new(x_front, y0));
+                pts.push(V::new(x_front + depth, y1));
+            }
+        }
+        pts.push(V::new(x_back, self.half));
+        pts
     }
     pub fn sag(&self, y: f64) -> f64 {
         let r = self.curv();
@@ -491,6 +535,20 @@ impl Part {
                     .filter_map(|i| segment(ray, tri[i], tri[(i + 1) % 3], false))
                     .min_by(|a, b| a.distance.total_cmp(&b.distance))
             }
+            Fresnel => {
+                let pts = self.fresnel_outline();
+                let n = pts.len();
+                (0..n)
+                    .filter_map(|i| {
+                        segment(
+                            ray,
+                            self.world(pts[i].x, pts[i].y),
+                            self.world(pts[(i + 1) % n].x, pts[(i + 1) % n].y),
+                            false,
+                        )
+                    })
+                    .min_by(|a, b| a.distance.total_cmp(&b.distance))
+            }
             GlassShape => {
                 let shape = self.custom_glass.as_ref()?;
                 let axis = self.axis();
@@ -716,7 +774,7 @@ impl Path {
                 self.reflect(hit.normal);
                 self.light.mirror();
             }
-            Thick | Prism | Slab | GlassShape => self.refract(p, i, hit, nm),
+            Thick | Prism | Slab | GlassShape | Fresnel => self.refract(p, i, hit, nm),
             Grin => {
                 if !super::grin::trace_grin(p, nm, &mut self.ray, &mut self.light, draw) {
                     return Some(End::Blocked);
@@ -1051,5 +1109,30 @@ mod tests {
         mask.slit_invert = true;
         assert!(mask.slit_mask_blocks(0.));
         assert!(!mask.slit_mask_blocks(5.));
+    }
+    #[test]
+    fn fresnel_lens_converges_and_exhibits_dispersion() {
+        let mut source = Part::new(Source, 0.);
+        source.half = 24.;
+        let mut fresnel = Part::new(Fresnel, 80.);
+        fresnel.focal = 100.;
+        fresnel.fresnel_zones = 8;
+        fresnel.half = 28.;
+        let focus = |nm: f64| {
+            let top = trace(std::slice::from_ref(&fresnel), source.launch(0.5), nm).unwrap();
+            let bot = trace(std::slice::from_ref(&fresnel), source.launch(-0.5), nm).unwrap();
+            crossing(top, bot).unwrap()
+        };
+        let (f_green, virt) = focus(546.1);
+        assert!(!virt);
+        assert!(
+            (f_green.x - (fresnel.pos.x + fresnel.focal)).abs() < 12.0,
+            "Fresnel focus x={} vs expected {}",
+            f_green.x,
+            fresnel.pos.x + fresnel.focal
+        );
+        let (f_blue, _) = focus(486.1);
+        let (f_red, _) = focus(656.3);
+        assert!(f_blue.x < f_red.x);
     }
 }

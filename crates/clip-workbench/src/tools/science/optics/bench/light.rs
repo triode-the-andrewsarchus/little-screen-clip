@@ -54,7 +54,7 @@ impl Part {
     pub fn refractive(&self) -> bool {
         matches!(
             self.kind,
-            Kind::Thick | Kind::Prism | Kind::Slab | Kind::GlassShape | Kind::Grin
+            Kind::Thick | Kind::Prism | Kind::Slab | Kind::GlassShape | Kind::Grin | Kind::Fresnel
         )
     }
     pub fn dispersive(&self) -> bool {
