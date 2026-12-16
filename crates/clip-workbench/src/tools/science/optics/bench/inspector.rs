@@ -62,11 +62,26 @@ impl Bench {
                         p.kind != Plate && self.project.scene.len() < MAX_PARTS,
                         egui::Button::new("Duplicate"),
                     )
+                    .on_hover_text("Duplicate along +X (Ctrl+D)")
                     .clicked()
                 {
                     self.insert(p, true);
                 }
-                if ui.button("Remove").on_hover_text("Delete").clicked() {
+                if let Some(part) = self.project.scene.get_mut(self.selected) {
+                    let mut muted = part.muted;
+                    if ui
+                        .toggle_value(&mut muted, "Bypass")
+                        .on_hover_text("Temporarily bypass this component (M)")
+                        .changed()
+                    {
+                        part.muted = muted;
+                    }
+                }
+                if ui
+                    .button("Remove")
+                    .on_hover_text("Delete / Backspace")
+                    .clicked()
+                {
                     self.remove();
                 }
                 ui.weak(format!("{} / {MAX_PARTS}", self.project.scene.len()));

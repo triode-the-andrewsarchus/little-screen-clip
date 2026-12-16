@@ -29,7 +29,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
   - Wire across `inspector.rs` using `Part::new` defaults plus `imaging.rs`, `film.rs`, `sensor.rs`, `spectral.rs`, `ghosts.rs`, and `prescription.rs`.
   - Tests: canonical defaults check + headless interaction test for slider double-click and label double-click reset.
 
-- [ ] **OB-5: Canvas ergonomics, camera fixes, aperture/focal handles, mute/bypass, context menu & shortcuts**
+- [x] **OB-5: Canvas ergonomics, camera fixes, aperture/focal handles, mute/bypass, context menu & shortcuts**
   - Files: `bench/trace.rs`, `bench/project.rs`, `bench/imaging/train.rs`, `bench/canvas.rs`, `bench.rs`, `bench/inspector.rs`
   - Preserve camera across Undo/Redo; restrict double-click-to-fit to empty space (double-clicking a part resets its tilt); offset `Duplicate` along `+X` instead of `+Y`.
   - Add `#[serde(default)] muted: bool` bypass toggle on `Part` (transparent in ray trace & full-field train, dimmed/dashed drawing).

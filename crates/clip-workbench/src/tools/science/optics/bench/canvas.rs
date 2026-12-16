@@ -8,6 +8,12 @@ pub(super) enum DragMode {
         start_pointer_angle: Option<f64>,
         start_part_angle: f64,
     },
+    Aperture,
+    Focal,
+    Measure {
+        start: V,
+        current: V,
+    },
     Pan,
 }
 
@@ -110,12 +116,31 @@ impl Bench {
     pub fn canvas(&mut self, ui: &mut Ui, h: f32, nm: f64) {
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click_and_drag());
-        if self.camera.zoom == 0. || response.double_clicked() {
+        if self.camera.zoom == 0. {
             self.camera.fit(&self.project.scene);
+        } else if response.double_clicked()
+            && self.picker.pending_kind.is_none()
+            && let Some(p) = response.interact_pointer_pos()
+        {
+            let before_fit = Surface::new(ui, rect, &self.camera);
+            if let Some(i) = before_fit.select(&self.project.scene, p) {
+                if let Some(part) = self.project.scene.get_mut(i) {
+                    part.angle = Part::new(part.kind, 0.).angle;
+                }
+            } else {
+                self.camera.fit(&self.project.scene);
+            }
         }
         let reference = if self.project.rgb { 546.1 } else { nm };
         let sys_focus = snap::system_focus(&self.project.scene, reference);
         let before = Surface::new(ui, rect, &self.camera);
+        if response.secondary_clicked()
+            && self.picker.pending_kind.is_none()
+            && let Some(p) = response.interact_pointer_pos()
+            && let Some(i) = before.select(&self.project.scene, p)
+        {
+            self.selected = i;
+        }
         if self.handle_placement(ui, &response, &before, sys_focus, reference) {
             self.snap_hud = None;
             self.camera.zoom_under_pointer(ui, &response, &before);
@@ -127,12 +152,34 @@ impl Bench {
         surface.grid(ui);
         let color = accent(ui);
         let neutral = ui.visuals().text_color();
+        let hovered_part = if self.grab.is_none() && self.picker.pending_kind.is_none() {
+            response
+                .hover_pos()
+                .and_then(|p| surface.select(&self.project.scene, p))
+        } else {
+            None
+        };
         self.draw_focal_markers(ui, &surface, reference, color);
         for (i, part) in self.project.scene.iter().enumerate() {
-            surface.draw_part(*part, if self.selected == i { color } else { neutral });
+            if part.muted {
+                continue;
+            }
+            let mut ink = if self.selected == i {
+                color
+            } else if hovered_part == Some(i) {
+                color.gamma_multiply(0.75)
+            } else {
+                neutral
+            };
+            if part.muted {
+                ink = ink.gamma_multiply(0.32);
+            }
+            surface.draw_part(*part, ink);
         }
         self.draw_rotation_handle(ui, &response, &surface, color);
+        self.draw_aperture_and_focal_handles(ui, &response, &surface, color);
         self.draw_snap_hud(ui, &response, &surface, color);
+        self.draw_measure_hud(ui, &surface, color);
         self.draw_placement_ghost(ui, &response, &surface, color, sys_focus, reference);
         let wavelengths = if self.project.rgb {
             plate::RGB.to_vec()
@@ -148,18 +195,33 @@ impl Bench {
             } else {
                 CHANNELS[k].0
             };
-            for source in self.project.scene.iter().filter(|s| s.kind == Source) {
+            for source in self
+                .project
+                .scene
+                .iter()
+                .filter(|s| s.kind == Source && !s.muted)
+            {
                 self.draw_rays(&surface, *wavelength, ray_color, *source);
             }
         }
         self.image(ui, &surface, reference);
         let handles = surface.handles(&self.project.scene);
         for (i, &point) in handles.iter().enumerate() {
-            let center = surface.map(self.project.scene[i].pos);
+            let part = self.project.scene[i];
+            let center = surface.map(part.pos);
             if center != point {
                 surface.paint.line_segment([center, point], (1., neutral));
             }
-            let ink = if i == self.selected { color } else { neutral };
+            let mut ink = if i == self.selected {
+                color
+            } else if hovered_part == Some(i) {
+                color.gamma_multiply(0.75)
+            } else {
+                neutral
+            };
+            if part.muted {
+                ink = ink.gamma_multiply(0.45);
+            }
             surface
                 .paint
                 .circle(point, 10., view::plot_bg(ui), (1.5, ink));
@@ -170,11 +232,51 @@ impl Bench {
                 FontId::monospace(13.),
                 ink,
             );
+            if part.muted {
+                surface.paint.line_segment(
+                    [point - vec2(7., -7.), point + vec2(7., -7.)],
+                    (1.5, ui.visuals().warn_fg_color),
+                );
+            }
         }
         self.draw_rotation_hud(ui, &response, &surface, color);
-        ui.weak(
-            "Drag part: move (F/F'/axis snap, Ctrl: free) · Shift+drag or knob: rotate (10°/45° snap) · Drag space: pan · Scroll: zoom",
-        );
+        if let Some(i) = hovered_part
+            && let Some(p) = self.project.scene.get(i)
+        {
+            if self.grab.is_none() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            let status = if p.muted { " · bypassed" } else { "" };
+            let detail = match p.kind {
+                Thin => format!(
+                    " · f = {}{} mm",
+                    if p.negative { "−" } else { "+" },
+                    p.focal
+                ),
+                Mirror | Thick if p.lens.is_none() => format!(" · R = {:.1} mm", p.curv()),
+                Prism => format!(" · apex {:.1}°", p.apex),
+                _ => String::new(),
+            };
+            response.clone().on_hover_text(format!(
+                "{} · {}{detail}{status}\n({:.1}, {:.1}) mm · Tilt {:.1}° · Right-click for actions",
+                i + 1,
+                p.name(),
+                p.pos.x,
+                p.pos.y,
+                p.angle
+            ));
+        } else if matches!(self.grab, Some(DragMode::Translate { .. })) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        self.component_context_menu(&response, sys_focus);
+        let cursor_xy = response
+            .hover_pos()
+            .map(|p| surface.unmap(p))
+            .map(|w| format!("   ·   Cursor ({:.1}, {:.1}) mm", w.x, w.y))
+            .unwrap_or_default();
+        ui.weak(format!(
+            "Drag: move · Shift+drag/knob: rotate · Alt+drag: measure · Right-click: menu{cursor_xy}"
+        ));
     }
     fn draw_rays(&self, surface: &Surface, wavelength: f64, color: Color32, source: Part) {
         let photo = source.emission == Emission::Photo;
@@ -310,6 +412,7 @@ impl Bench {
         nm: f64,
     ) {
         let shift = ui.input(|i| i.modifiers.shift);
+        let alt = ui.input(|i| i.modifiers.alt);
         let bypass_snap = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
         self.snap_hud = None;
         if r.drag_started() || r.clicked() {
@@ -322,7 +425,12 @@ impl Bench {
                 return;
             };
             let at = s.unmap(p);
-            if let Some(knob) = self
+            if alt && r.drag_started() {
+                self.grab = Some(DragMode::Measure {
+                    start: at,
+                    current: at,
+                });
+            } else if let Some(knob) = self
                 .project
                 .scene
                 .get(self.selected)
@@ -337,6 +445,22 @@ impl Bench {
                     start_pointer_angle,
                     start_part_angle: part.angle,
                 });
+            } else if let Some(grip) = self
+                .project
+                .scene
+                .get(self.selected)
+                .and_then(|part| s.aperture_handle(*part))
+                && grip.distance(p) <= 9.
+            {
+                self.grab = Some(DragMode::Aperture);
+            } else if let Some(grip) = self
+                .project
+                .scene
+                .get(self.selected)
+                .and_then(|part| s.focal_handle(*part))
+                && grip.distance(p) <= 10.
+            {
+                self.grab = Some(DragMode::Focal);
             } else if let Some(i) = s.select(&self.project.scene, p) {
                 self.selected = i;
                 let part = self.project.scene[i];
@@ -403,6 +527,34 @@ impl Bench {
                         }
                     }
                 }
+                Some(DragMode::Aperture) => {
+                    if let Some(part) = self.project.scene.get_mut(self.selected) {
+                        let at = s.unmap(point);
+                        let raw = (at - part.pos).dot(&part.tangent()).abs();
+                        part.half = if bypass_snap { raw } else { raw.round() }.clamp(1., 500.);
+                    }
+                }
+                Some(DragMode::Focal) => {
+                    if let Some(part) = self.project.scene.get_mut(self.selected) {
+                        let at = s.unmap(point);
+                        let f = (at - part.pos).dot(&part.axis());
+                        if f.abs() >= 5. {
+                            part.negative = f < 0.;
+                            part.focal = if bypass_snap {
+                                f.abs()
+                            } else {
+                                (f.abs() / 5.).round() * 5.
+                            }
+                            .clamp(5., 2000.);
+                        }
+                    }
+                }
+                Some(DragMode::Measure { start, .. }) => {
+                    self.grab = Some(DragMode::Measure {
+                        start,
+                        current: s.unmap(point),
+                    });
+                }
                 Some(DragMode::Pan) | None => {
                     let delta = r.drag_delta();
                     self.camera.center = bounded(
@@ -413,6 +565,159 @@ impl Bench {
         } else if r.drag_stopped() {
             self.grab = None;
         }
+    }
+    fn draw_aperture_and_focal_handles(
+        &self,
+        ui: &Ui,
+        r: &egui::Response,
+        s: &Surface,
+        color: Color32,
+    ) {
+        let Some(part) = self.project.scene.get(self.selected) else {
+            return;
+        };
+        if let Some(grip) = s.aperture_handle(*part) {
+            let hovered = r.hover_pos().is_some_and(|p| p.distance(grip) <= 9.);
+            let active = matches!(self.grab, Some(DragMode::Aperture));
+            if hovered {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                r.clone()
+                    .on_hover_text(format!("Half height {:.1} mm · Drag to resize", part.half));
+            } else if active {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+            }
+            let size = if hovered || active { 5. } else { 3.8 };
+            s.paint.rect(
+                Rect::from_center_size(grip, vec2(size * 2., size * 2.)),
+                1.5,
+                view::plot_bg(ui),
+                Stroke::new(1.5, color),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if let Some(grip) = s.focal_handle(*part) {
+            let hovered = r.hover_pos().is_some_and(|p| p.distance(grip) <= 10.);
+            let active = matches!(self.grab, Some(DragMode::Focal));
+            if hovered {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                r.clone().on_hover_text(format!(
+                    "Focal length {}{} mm · Drag to adjust (Ctrl: free)",
+                    if part.negative { "−" } else { "+" },
+                    part.focal
+                ));
+            } else if active {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            s.paint.circle_stroke(
+                grip,
+                if hovered || active { 7.5 } else { 5.5 },
+                Stroke::new(1.4, color),
+            );
+        }
+    }
+    fn draw_measure_hud(&self, ui: &Ui, s: &Surface, color: Color32) {
+        let Some(DragMode::Measure { start, current }) = self.grab else {
+            return;
+        };
+        let a = s.map(start);
+        let b = s.map(current);
+        s.paint
+            .extend(Shape::dashed_line(&[a, b], Stroke::new(1.8, color), 6., 4.));
+        s.paint.circle_filled(a, 3.5, color);
+        s.paint.circle_filled(b, 3.5, color);
+        let d = current - start;
+        let dist = d.norm();
+        let angle = d.y.atan2(d.x).to_degrees();
+        let text = format!(
+            "{dist:.2} mm · Δx {:+.1} · Δy {:+.1} · {angle:.1}°",
+            d.x, d.y
+        );
+        let pill_pos = b + vec2(12., -16.);
+        let galley = s.paint.layout_no_wrap(text, FontId::monospace(11.), color);
+        let pill = Rect::from_min_size(pill_pos - vec2(5., 3.), galley.size() + vec2(10., 6.));
+        s.paint.rect(
+            pill,
+            4.,
+            view::plot_bg(ui).gamma_multiply(0.92),
+            Stroke::new(1., color.gamma_multiply(0.7)),
+            egui::StrokeKind::Inside,
+        );
+        s.paint.galley(pill_pos, galley, color);
+    }
+    fn component_context_menu(&mut self, r: &egui::Response, sys_focus: Option<(V, bool)>) {
+        r.context_menu(|ui| {
+            let Some(&p) = self.project.scene.get(self.selected) else {
+                ui.weak("No component selected");
+                return;
+            };
+            ui.strong(format!("{} · {}", self.selected + 1, p.name()));
+            ui.separator();
+            if ui
+                .add_enabled(
+                    p.kind != Plate && self.project.scene.len() < MAX_PARTS,
+                    egui::Button::new("Duplicate  (Ctrl+D)"),
+                )
+                .clicked()
+            {
+                self.insert(p, true);
+                ui.close();
+            }
+            if ui
+                .button(if p.muted {
+                    "Enable  (M)"
+                } else {
+                    "Bypass / Mute  (M)"
+                })
+                .clicked()
+            {
+                self.project.scene[self.selected].muted = !p.muted;
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Align to optical axis (Y = 0)").clicked() {
+                let target = V::new(p.pos.x, 0.);
+                self.project.move_component(self.selected, target);
+                ui.close();
+            }
+            let focus_target = sys_focus
+                .filter(|(_, virt)| !virt)
+                .map(|(pt, _)| pt)
+                .filter(|pt| pt.abs().max() <= 10000.);
+            if ui
+                .add_enabled(
+                    focus_target.is_some(),
+                    egui::Button::new("Move to system focus"),
+                )
+                .clicked()
+                && let Some(pt) = focus_target
+            {
+                self.project.move_component(self.selected, pt);
+                ui.close();
+            }
+            ui.horizontal(|ui| {
+                ui.weak("Tilt:");
+                for deg in [0., 45., 90.] {
+                    if ui.button(format!("{deg:.0}°")).clicked() {
+                        self.project.scene[self.selected].angle = deg;
+                        ui.close();
+                    }
+                }
+            });
+            if ui.button("Flip / invert").clicked() {
+                let part = &mut self.project.scene[self.selected];
+                if matches!(part.kind, Thin | Thick | Mirror | Slide | Source) {
+                    part.negative = !part.negative;
+                } else {
+                    part.angle = normalize_angle(part.angle + 180.);
+                }
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Delete  (Del)").clicked() {
+                self.remove();
+                ui.close();
+            }
+        });
     }
     fn draw_rotation_handle(&self, ui: &Ui, r: &egui::Response, s: &Surface, color: Color32) {
         let Some(part) = self.project.scene.get(self.selected) else {
@@ -504,6 +809,9 @@ impl Bench {
     fn draw_focal_markers(&self, ui: &Ui, s: &Surface, nm: f64, color: Color32) {
         let weak = ui.visuals().weak_text_color();
         for (i, part) in self.project.scene.iter().enumerate() {
+            if part.muted {
+                continue;
+            }
             let selected = i == self.selected;
             let ink = if selected {
                 color.gamma_multiply(0.85)
@@ -788,6 +1096,19 @@ impl Surface {
         };
         tip + dir * 22.
     }
+    fn aperture_handle(&self, p: Part) -> Option<Pos2> {
+        if p.kind == Source && p.emission == Emission::Point {
+            return None;
+        }
+        Some(self.map(p.world(0., p.half)))
+    }
+    fn focal_handle(&self, p: Part) -> Option<Pos2> {
+        if p.kind != Thin {
+            return None;
+        }
+        let f = if p.negative { -p.focal } else { p.focal };
+        Some(self.map(p.world(f, 0.)))
+    }
     fn unmap(&self, p: Pos2) -> V {
         let d = p - self.rect.center();
         self.center + V::new(d.x as f64, d.y as f64) / self.scale
@@ -985,5 +1306,22 @@ mod tests {
         let (free, snapped) = snap_angle(372.4, true);
         assert!(!snapped);
         assert!((free - 12.4).abs() < 1e-9);
+    }
+
+    #[test]
+    fn duplicate_offsets_along_x_and_muted_parts_bypass_full_field() {
+        let mut bench = Bench::default();
+        let original = bench.project.scene[1];
+        bench.insert(original, true);
+        let dup = *bench.project.scene.last().unwrap();
+        assert!(dup.pos.x > original.pos.x);
+        assert_eq!(dup.pos.y, original.pos.y);
+
+        // Muting an incompatible part (Mirror) lets Full-Field train ignore it cleanly.
+        let mut proj = Project::default();
+        proj.scene.insert(1, Part::new(Mirror, 90.));
+        assert!(proj.imaging.check(&proj.scene).is_err());
+        proj.scene[1].muted = true;
+        assert!(proj.imaging.check(&proj.scene).is_ok());
     }
 }

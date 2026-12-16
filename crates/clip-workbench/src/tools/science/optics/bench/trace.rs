@@ -56,6 +56,8 @@ pub(super) struct Part {
     pub glass: usize,
     #[serde(default)]
     pub index_offset: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub muted: bool,
     #[serde(default)]
     pub film: super::imaging::Stack,
     pub emission: Emission,
@@ -104,6 +106,7 @@ impl Part {
             },
             glass: 0,
             index_offset: 0.,
+            muted: false,
             film: Default::default(),
             emission: Emission::Collimated,
             negative: false,
@@ -250,6 +253,9 @@ impl Part {
             .min_by(|a, b| a.distance.total_cmp(&b.distance))
     }
     fn hit(&self, ray: Ray) -> Option<Hit> {
+        if self.muted {
+            return None;
+        }
         match self.kind {
             Source => None,
             Mirror => self.cap(ray, self.pos, -self.curv()),
@@ -594,5 +600,10 @@ mod tests {
                 passes
             );
         }
+        let mut muted_stop = stop;
+        muted_stop.muted = true;
+        assert!(trace(&[source, muted_stop], source.launch(1.), 550.).is_some());
+        let json = serde_json::to_string(&stop).unwrap();
+        assert!(!json.contains("muted"));
     }
 }

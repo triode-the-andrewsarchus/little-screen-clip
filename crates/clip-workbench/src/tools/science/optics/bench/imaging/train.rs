@@ -147,6 +147,9 @@ impl<'a> Train<'a> {
             if std::ptr::eq(source, p) {
                 continue;
             }
+            if p.muted && p.kind != Plate {
+                continue;
+            }
             if !matches!(
                 p.kind,
                 Thin | Thick

@@ -293,7 +293,7 @@ pub(super) fn expose(
     };
     let mut film = Film::new(photo, map);
     let mut total = 0.;
-    let sources = scene.iter().filter(|p| p.kind == Kind::Source);
+    let sources = scene.iter().filter(|p| p.kind == Kind::Source && !p.muted);
     let count = sources.clone().count();
     if count == 0 {
         return None;
