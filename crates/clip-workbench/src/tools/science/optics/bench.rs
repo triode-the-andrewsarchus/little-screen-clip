@@ -1,9 +1,11 @@
 //! Small-angle and geometric rays share the same interactive work surface.
+mod plate;
+mod preview;
 mod trace;
 use super::{CHANNELS, accent, field, value, view};
 use Kind::*;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, vec2};
-use trace::{Kind, Part, V, crossing, index, trace};
+use trace::{Emission, Kind, Part, V, crossing, index, trace};
 
 pub(super) struct Bench {
     scene: Vec<Part>,
@@ -12,28 +14,52 @@ pub(super) struct Bench {
     grab: Option<V>,
     count: usize,
     rgb: bool,
+    preview: preview::Preview,
 }
 impl Default for Bench {
     fn default() -> Self {
+        let mut source = Part::new(Source, 20.);
+        source.emission = Emission::Photo;
+        let mut lens = Part::new(Thin, 160.);
+        lens.focal = 70.;
         Self {
-            scene: vec![Part::new(Source, 22.), Part::new(Thick, 125.)],
+            scene: vec![source, lens, Part::new(Plate, 300.)],
+            preview: Default::default(),
             undo: Default::default(),
             selected: 1,
             grab: None,
-            count: 11,
+            count: 3,
             rgb: true,
         }
     }
 }
 impl Bench {
-    pub fn show(&mut self, ui: &mut Ui, h: f32, nm: &mut f64) {
-        let top = ui.cursor().top();
+    pub fn use_photo(&mut self) {
+        self.scene[0].emission = Emission::Photo;
+    }
+
+    fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
+            ui.strong("Source");
+            for (mode, label) in [
+                (Emission::Photo, "Photo"),
+                (Emission::Collimated, "Collimated"),
+                (Emission::Point, "Point"),
+            ] {
+                ui.selectable_value(&mut self.scene[0].emission, mode, label);
+            }
+            ui.separator();
             ui.weak("Add");
-            for kind in [Thin, Thick, Mirror, Prism, Stop] {
+            for kind in [Thin, Thick, Mirror, Prism, Stop, Plate] {
+                if kind == Plate && self.scene.iter().any(|p| p.kind == Plate) {
+                    continue;
+                }
                 let mut part = Part::new(kind, 0.);
                 if ui
-                    .add_enabled(self.scene.len() < 10, egui::Button::new(part.name()))
+                    .add_enabled(
+                        self.scene.len() < 10 || kind == Plate,
+                        egui::Button::new(part.name()),
+                    )
                     .clicked()
                 {
                     // Aim for a gap on the axis, even if other objects have been moved.
@@ -43,11 +69,15 @@ impl Bench {
                             .map(|p| (x - p.pos.x).abs())
                             .fold(f64::INFINITY, f64::min)
                     };
-                    part.pos.x = (35..=270)
-                        .step_by(5)
-                        .map(f64::from)
-                        .max_by(|a, b| clearance(*a).total_cmp(&clearance(*b)))
-                        .unwrap_or(160.);
+                    part.pos.x = if kind == Plate {
+                        300.
+                    } else {
+                        (35..=270)
+                            .step_by(5)
+                            .map(f64::from)
+                            .max_by(|a, b| clearance(*a).total_cmp(&clearance(*b)))
+                            .unwrap_or(160.)
+                    };
                     self.selected = self.scene.len();
                     self.scene.push(part);
                 }
@@ -60,6 +90,18 @@ impl Bench {
             }
         });
         self.selected = self.selected.min(self.scene.len() - 1);
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        h: f32,
+        nm: &mut f64,
+        photo: &mut super::photo::Photo,
+        item: Option<&crate::ClipItem>,
+    ) {
+        let top = ui.cursor().top();
+        self.toolbar(ui);
         let height = (h - ui.cursor().top() + top).max(300.);
         crate::tools::layout::split(ui, height, 345., |left, right| {
             left.horizontal_wrapped(|ui| {
@@ -95,10 +137,49 @@ impl Bench {
                 egui::Slider::new(&mut self.count, 2..=20)
                     .custom_formatter(|n, _| format!("{}", 2 * n as usize + 1))
                     .custom_parser(|text| text.parse::<usize>().ok().map(|n| (n / 2) as f64))
-                    .text("Rays per color"),
+                    .text("Rays per fan"),
             );
-            self.canvas(right, (height - 108.).max(230.), *nm);
+            if self.scene[0].emission == Emission::Photo {
+                self.photo_bench(right, height, *nm, photo, item);
+            } else {
+                self.preview.clear();
+                self.canvas(right, (height - 108.).max(230.), *nm);
+            }
         });
+    }
+    fn photo_bench(
+        &mut self,
+        ui: &mut Ui,
+        height: f32,
+        nm: f64,
+        photo: &mut super::photo::Photo,
+        item: Option<&crate::ClipItem>,
+    ) {
+        let area = ui.available_rect_before_wrap();
+        let bottom = ui.cursor().top() + height;
+        photo.input.show(ui, item);
+        let diagram = ((bottom - ui.cursor().top() - 116.) * 0.5).max(185.);
+        self.canvas(ui, diagram, nm);
+        if self.scene.iter().any(|p| p.kind == Plate) {
+            let space = (bottom - ui.cursor().top() - 33.).max(150.);
+            self.preview.show(
+                ui,
+                &self.scene,
+                (!self.rgb).then_some(nm),
+                &photo.input,
+                space,
+            );
+        } else {
+            self.preview.clear();
+            ui.weak("Add a plate to receive the image.");
+        }
+        if photo.hovering {
+            crate::tools::file_input::drop_overlay(
+                ui,
+                area.intersect(ui.clip_rect()),
+                "Drop source photo",
+            );
+        }
     }
     fn canvas(&mut self, ui: &mut Ui, h: f32, nm: f64) {
         let (rect, response) =
@@ -111,7 +192,7 @@ impl Bench {
             surface.draw_part(*part, if self.selected == i { color } else { neutral });
         }
         let wavelengths = if self.rgb {
-            vec![656.3, 546.1, 486.1]
+            plate::RGB.to_vec()
         } else {
             vec![nm]
         };
@@ -124,16 +205,7 @@ impl Bench {
             } else {
                 CHANNELS[k].0
             };
-            let count = self.count as i32;
-            for t in -count..=count {
-                let ray = self.scene[0].launch(t as f64 / count as f64);
-                trace(&self.scene, ray, *wavelength, |a, b| {
-                    surface.paint.line_segment(
-                        [surface.map(a), surface.map(b)],
-                        (1.2, ray_color.gamma_multiply(0.53)),
-                    );
-                });
-            }
+            self.draw_rays(&surface, *wavelength, ray_color);
         }
         let reference = if self.rgb { 546.1 } else { nm };
         self.image(ui, &surface, reference);
@@ -152,6 +224,33 @@ impl Bench {
             );
         }
         ui.weak("Drag a component to move it. Grid in mm, +Y down. Keep glass elements separate.");
+    }
+    fn draw_rays(&self, surface: &Surface, wavelength: f64, color: Color32) {
+        let source = self.scene[0];
+        let photo = source.emission == Emission::Photo;
+        let count = self.count as i32;
+        let rows: &[f64] = match (photo, &self.preview.row) {
+            (false, _) => &[0.],
+            (true, Some(row)) => std::slice::from_ref(row),
+            (true, None) => &[-0.9, 0., 0.9],
+        };
+        for &row in rows {
+            let (lo, hi) = fan_slopes(&self.scene, row);
+            for i in -count..=count {
+                let t = i as f64 / count as f64;
+                let ray = if photo {
+                    source.photo_ray(row, lo + (hi - lo) * (t + 1.) * 0.5)
+                } else {
+                    source.launch(t)
+                };
+                trace(&self.scene, ray, wavelength, |a, b| {
+                    surface.paint.line_segment(
+                        [surface.map(a), surface.map(b)],
+                        (1.2, color.gamma_multiply(0.53)),
+                    );
+                });
+            }
+        }
     }
     fn drag(&mut self, r: &egui::Response, s: &Surface) {
         if r.drag_started() || r.clicked() {
@@ -172,7 +271,7 @@ impl Bench {
                     let v = at - part.pos;
                     let y = v.dot(&part.tangent()).abs();
                     let x = v.dot(&part.axis()).abs();
-                    let edge = if part.kind == Source && part.point {
+                    let edge = if part.kind == Source && part.emission == Emission::Point {
                         0.
                     } else {
                         part.half
@@ -193,8 +292,20 @@ impl Bench {
             self.scene[self.selected].pos = V::new(p.x.clamp(5., 315.), p.y.clamp(-70., 70.));
         }
     }
-    fn image(&self, ui: &mut Ui, s: &Surface, nm: f64) {
-        let out = |t, lambda| trace(&self.scene, self.scene[0].launch(t), lambda, |_, _| {});
+    fn image(&mut self, ui: &mut Ui, s: &Surface, nm: f64) {
+        // Continue beyond a detector only for the ideal focus readout.
+        let optics: Vec<_> = self
+            .scene
+            .iter()
+            .copied()
+            .filter(|p| p.kind != Plate)
+            .collect();
+        let out = |t, lambda| {
+            let input = optics[0].launch(t);
+            // An untouched ray still intersects other rays at the source.
+            // That is not a virtual image or a measure of aberration.
+            trace(&optics, input, lambda, |_, _| {}).filter(|r| r.p != input.p)
+        };
         let focus = |t: f64, lambda| crossing(out(-t, lambda)?, out(t, lambda)?);
         let Some((p, back)) = focus(0.01, nm) else {
             ui.strong("No focus · central rays parallel or blocked");
@@ -233,20 +344,77 @@ impl Bench {
                 value(ui, "Red − blue Δx", format!("{:+.3} mm", r.x - b.x));
             }
         });
-        ui.weak("Central-ray intersection. Edge shift measures longitudinal aberration on axis.");
+        if optics[0].emission == Emission::Photo {
+            self.focus_controls(ui, p, back);
+        } else {
+            ui.weak(
+                "Central-ray intersection. Edge shift measures longitudinal aberration on axis.",
+            );
+        }
+    }
+
+    fn focus_controls(&mut self, ui: &mut Ui, focus: V, virtual_image: bool) {
+        let Some(plate) = self.scene.iter_mut().find(|part| part.kind == Plate) else {
+            return;
+        };
+        ui.horizontal_wrapped(|ui| {
+            let offset = (plate.pos - focus).dot(&plate.axis());
+            if !virtual_image {
+                value(ui, "Plate offset", format!("{offset:+.2} mm"));
+            }
+            let reachable =
+                !virtual_image && (5.0..=315.).contains(&focus.x) && focus.y.abs() <= 70.;
+            if ui
+                .add_enabled(reachable, egui::Button::new("Move plate to focus"))
+                .clicked()
+            {
+                plate.pos = focus;
+            }
+            ui.weak("Each photo column follows the same vertical optics.");
+        });
     }
 }
+
+// For the diagram, distribute the sample rays over the first pupil. The
+// exposure always samples the full cone, including light that misses the pupil.
+fn fan_slopes(scene: &[Part], row: f64) -> (f64, f64) {
+    let src = scene[0];
+    let origin = src.world(0., row * src.half);
+    let limit = src.photo_slope();
+    let depth = |p: &Part| (p.pos - origin).dot(&src.axis());
+    let pupil = scene
+        .iter()
+        .filter(|p| p.kind != Source && depth(p) > 0.)
+        .min_by(|a, b| depth(a).total_cmp(&depth(b)));
+    if let Some(p) = pupil {
+        let edge = |sign: f64| {
+            let v = p.world(0., sign * p.half * 0.99) - origin;
+            v.dot(&src.tangent()) / v.dot(&src.axis()).max(1e-6)
+        };
+        let (a, b) = (edge(-1.), edge(1.));
+        let (lo, hi) = (a.min(b).max(-limit), a.max(b).min(limit));
+        if lo < hi {
+            return (lo, hi);
+        }
+    }
+    (-limit, limit)
+}
+
 fn properties(ui: &mut Ui, p: &mut Part, nm: f64) {
     field(ui, "X", &mut p.pos.x, 5.0..=315., "mm", 0.5);
     field(ui, "Y", &mut p.pos.y, -70.0..=70., "mm", 0.5);
     field(ui, "Tilt", &mut p.angle, -180.0..=180., "°", 0.5);
-    if p.kind == Source {
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut p.point, false, "Collimated");
-            ui.selectable_value(&mut p.point, true, "Point");
-        });
+    if p.kind == Source && p.emission == Emission::Photo {
+        field(
+            ui,
+            "Emission half-angle",
+            &mut p.half_angle,
+            1.0..=75.,
+            "°",
+            0.1,
+        );
     }
-    if p.kind == Source && p.point {
+    if p.kind == Source && p.emission == Emission::Point {
         let mut angle = p.half * 0.32;
         field(ui, "Half-angle", &mut angle, 0.32..=19.2, "°", 0.1);
         p.half = angle / 0.32;
@@ -385,7 +553,16 @@ impl Surface {
                 }
                 return;
             }
-            Source if p.point => Shape::circle_filled(point(0., 0.), 7., ink),
+            Plate => {
+                self.paint
+                    .line_segment([point(0., -h), point(0., h)], Stroke::new(5., ink));
+                for sign in [-1., 1.] {
+                    self.paint
+                        .line_segment([point(-2., sign * h), point(2., sign * h)], stroke);
+                }
+                return;
+            }
+            Source if p.emission == Emission::Point => Shape::circle_filled(point(0., 0.), 7., ink),
             _ => Shape::line_segment([point(0., -h), point(0., h)], stroke),
         };
         self.paint.add(shape);

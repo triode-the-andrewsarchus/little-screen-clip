@@ -10,6 +10,15 @@ pub(super) enum Kind {
     Mirror,
     Prism,
     Stop,
+    Plate,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub(super) enum Emission {
+    #[default]
+    Collimated,
+    Point,
+    Photo,
 }
 use Kind::*;
 #[derive(Clone, Copy, PartialEq)]
@@ -22,16 +31,17 @@ pub(super) struct Part {
     pub thick: f64,
     pub angle: f64,
     pub glass: usize,
-    pub point: bool,
+    pub emission: Emission,
     pub negative: bool,
     pub apex: f64,
+    pub half_angle: f64,
 }
 impl Part {
     pub fn new(kind: Kind, x: f64) -> Self {
         Self {
             kind,
             pos: V::new(x, 0.),
-            half: if kind == Source {
+            half: if matches!(kind, Source | Plate) {
                 21.
             } else if kind == Stop {
                 12.
@@ -43,9 +53,10 @@ impl Part {
             thick: 14.,
             angle: 0.,
             glass: 0,
-            point: false,
+            emission: Emission::Collimated,
             negative: false,
             apex: 48.,
+            half_angle: 0.4_f64.atan().to_degrees(),
         }
     }
     pub fn name(self) -> &'static str {
@@ -56,6 +67,7 @@ impl Part {
             Mirror => "Mirror",
             Prism => "Prism",
             Stop => "Aperture",
+            Plate => "Plate",
         }
     }
     pub fn axis(self) -> V {
@@ -95,7 +107,10 @@ impl Part {
         ]
     }
     pub fn launch(self, t: f64) -> Ray {
-        if self.point {
+        if self.emission == Emission::Photo {
+            return self.photo_ray(0., t * self.photo_slope());
+        }
+        if self.emission == Emission::Point {
             let theta = (t * self.half * 0.32).to_radians();
             Ray {
                 p: self.pos,
@@ -106,6 +121,15 @@ impl Part {
                 p: self.world(0., t * self.half),
                 d: self.axis(),
             }
+        }
+    }
+    pub fn photo_slope(self) -> f64 {
+        self.half_angle.to_radians().tan()
+    }
+    pub fn photo_ray(self, row: f64, slope: f64) -> Ray {
+        Ray {
+            p: self.world(0., row * self.half),
+            d: (self.axis() + self.tangent() * slope).normalize(),
         }
     }
     fn cap(self, ray: Ray, vertex: V, r: f64) -> Option<Hit> {
@@ -135,7 +159,7 @@ impl Part {
         match self.kind {
             Source => None,
             Mirror => self.cap(ray, self.pos, -self.curv()),
-            Thin | Stop => {
+            Thin | Stop | Plate => {
                 let denom = ray.d.dot(&self.axis());
                 if denom.abs() < 1e-10 {
                     return None;
@@ -235,12 +259,24 @@ fn transmit(ray: &mut Ray, normal: V, ratio: f64) -> bool {
         true
     }
 }
-pub(super) fn trace(
+pub(super) enum End {
+    Escaped(Ray),
+    Plate(f64),
+}
+
+pub(super) fn trace(scene: &[Part], ray: Ray, nm: f64, draw: impl FnMut(V, V)) -> Option<Ray> {
+    match propagate(scene, ray, nm, draw)? {
+        End::Escaped(out) => Some(out),
+        End::Plate(_) => None,
+    }
+}
+
+pub(super) fn propagate(
     scene: &[Part],
     mut ray: Ray,
     nm: f64,
     mut draw: impl FnMut(V, V),
-) -> Option<Ray> {
+) -> Option<End> {
     let mut glass = None;
     for _ in 0..32 {
         let nearest = scene
@@ -250,7 +286,7 @@ pub(super) fn trace(
             .min_by(|a, b| a.1.distance.total_cmp(&b.1.distance));
         let Some((i, hit)) = nearest else {
             draw(ray.p, ray.p + ray.d * 1000.);
-            return glass.is_none().then_some(ray);
+            return glass.is_none().then_some(End::Escaped(ray));
         };
         let part = scene[i];
         let start = ray.p;
@@ -261,6 +297,10 @@ pub(super) fn trace(
         }
         match part.kind {
             Stop | Source => return None,
+            Plate => {
+                let offset = (ray.p - part.pos).dot(&part.tangent());
+                return glass.is_none().then_some(End::Plate(offset / part.half));
+            }
             Thin => {
                 let axis = part.axis();
                 let tangent = part.tangent();
@@ -316,7 +356,7 @@ mod tests {
         scene[1] = Part::new(Mirror, 100.);
         assert!((image(&scene, 550.).0.x - 55.).abs() < 0.1);
         scene[1] = Part::new(Thin, 65.);
-        scene[0].point = true;
+        scene[0].emission = Emission::Point;
         assert!(image(&scene, 550.).1);
     }
     #[test]

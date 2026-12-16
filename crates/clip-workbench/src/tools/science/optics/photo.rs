@@ -23,13 +23,13 @@ enum Mode {
 }
 #[derive(Default)]
 pub(super) struct Photo {
-    input: ImageInput,
+    pub(super) input: ImageInput,
     lens: RadialLens,
     undo: egui::util::undoer::Undoer<RadialLens>,
     mode: Mode,
     overlay: bool,
     view: Viewport,
-    hovering: bool,
+    pub(super) hovering: bool,
 }
 
 impl Optics {
@@ -42,7 +42,11 @@ impl Optics {
         self.export.poll(ctx);
         self.photo.hovering = hovered;
         if let Some(path) = path {
-            self.diagram = 0;
+            if self.diagram == 2 {
+                self.bench.use_photo();
+            } else {
+                self.diagram = 0;
+            }
             self.photo.input.open(ctx, path);
         }
     }
@@ -58,12 +62,7 @@ impl Optics {
 
     pub(super) fn distortion(&mut self, ui: &mut Ui, item: Option<&crate::ClipItem>, height: f32) {
         let photo = &mut self.photo;
-        if photo.input.poll(ui, ImageReference::Synth) {
-            photo.view.fit();
-            if photo.mode == Mode::Grid {
-                photo.mode = Mode::Photo;
-            }
-        }
+        photo.poll_input(ui);
         let width = (ui.available_width() * 0.27).clamp(296., 387.);
         layout::split(ui, height, width, |sidebar, canvas| {
             photo.controls(sidebar);
@@ -74,6 +73,15 @@ impl Optics {
 }
 
 impl Photo {
+    pub(super) fn poll_input(&mut self, ui: &mut Ui) {
+        if self.input.poll(ui, ImageReference::Synth) {
+            self.view.fit();
+            if self.mode == Mode::Grid {
+                self.mode = Mode::Photo;
+            }
+        }
+    }
+
     pub(super) fn with_barrel() -> Self {
         Self {
             lens: RadialLens {
