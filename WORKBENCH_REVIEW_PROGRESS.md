@@ -40,3 +40,12 @@ Numbers refer to the [December 16 review](Dec_16_26_Workbench_Tools_Review.md). 
 - 2.12–16, 2.24. Fixed contour double-click precedence, overlapping controls and readouts, muted component contrast, drawing order, and crowded or degenerate analysis plots. Reused the adjusted scene across rays. Release workbench library tests passed (775 passed, 12 ignored). Strict release Clippy passed for all workbench targets with --no-deps.
 
 - Follow-up checks. The tracker matches all 127 review numbers exactly once. Unified full-field errors with component selection and corrected muted receiving plates, fixed-color overlays, exact custom-glass boundary hits, and singleton chart segments. All six bench modes produced finite meshes at 640×400, 960×540, 1920×1080, and 3840×2160. Workbench tests passed (776 passed, 12 ignored). Strict Clippy passed for workbench targets. Architecture comparison flags growth in total complexity across this patch. Average and maximum complexity were stable at displayed precision, with seven fewer duplicate groups and no new high-complexity functions.
+
+## Final validation
+
+- `cargo test --workspace --locked --release --no-fail-fast -- --test-threads=4` passed across 78 test targets with 4,938 passed, 0 failed and 72 ignored.
+- Two failures in earlier runs exposed timing assumptions in file-manager tests. Source selection now works during schematic generation, and the playback teardown check retries refused queue admission within its existing deadline. The netlist test passed 12 additional runs and the playback pair passed five additional parallel runs.
+- `cargo fmt --check` and `cargo clippy --release --locked -p clip-workbench --all-targets --no-deps -- -D warnings` passed.
+- `./launch.sh build --locked` passed without compiler warnings. The optional Sigrok decoder was skipped because the libsigrokdecode development libraries were unavailable.
+- The built workbench network helper returned raw and formatted JSON from a loopback HTTP server. It rejected an empty DNS name, an invalid HTTP method and an unknown request type.
+- This was automated and source-level verification. It did not cover live camera, radio, MIDI, audio-interface or compositor interactions, GPU relighting, or manual visual inspection of every layout.
