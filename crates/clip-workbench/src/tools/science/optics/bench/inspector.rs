@@ -277,6 +277,46 @@ impl Bench {
         if self.project.count != 3 {
             rays_resp.on_hover_text("Double-click to reset (7 rays)");
         }
+        let env_active = (self.project.temp_c - 20.0).abs() > 1e-3
+            || (self.project.pressure_kpa - 101.325).abs() > 1e-3;
+        drawer(
+            ui,
+            "drawer_env",
+            "Environment · Edlén air",
+            env_active,
+            false,
+            |ui| {
+                reset_field(
+                    ui,
+                    "Temperature",
+                    &mut self.project.temp_c,
+                    20.0,
+                    -60.0..=120.,
+                    " °C",
+                    0.5,
+                );
+                reset_field(
+                    ui,
+                    "Pressure",
+                    &mut self.project.pressure_kpa,
+                    101.325,
+                    10.0..=200.,
+                    " kPa",
+                    0.5,
+                );
+                let ref_nm = if self.project.rgb {
+                    587.56
+                } else {
+                    self.project.nm
+                };
+                let n_air = catalog::edlen_air_index(
+                    ref_nm,
+                    self.project.temp_c,
+                    self.project.pressure_kpa,
+                );
+                value(ui, "Air index", format!("{n_air:.6}"));
+            },
+        );
     }
 }
 fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool) {

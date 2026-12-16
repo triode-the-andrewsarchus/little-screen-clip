@@ -247,7 +247,7 @@ impl Preview {
         self.update(
             ui,
             Key {
-                scene: project.scene.clone(),
+                scene: project.traced_scene().into_owned(),
                 imaging: project.imaging,
                 source: art.original.id(),
                 single: (!project.rgb).then_some(project.nm),

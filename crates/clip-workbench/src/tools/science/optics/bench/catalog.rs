@@ -1,11 +1,16 @@
-//! Visible-range Sellmeier data from the CC0 RefractiveIndex.INFO database.
-//! See docs/optics-waves-astronomy.md. Layouts store these IDs, so only append.
+//! Visible-range Sellmeier data from the CC0 RefractiveIndex.INFO database and
+//! multi-foundry Schott/OHARA/CDGM catalog entries adapted from
+//! `AlexCri5an/optics-lab` (`crates/optics-glass/data/optical_glasses.json`)
+//! and Birch & Downs (1993) Edlén thermal/air formulation, licensed under
+//! MIT OR Apache-2.0. Layouts store legacy IDs `0..149` at stable indices.
 use crate::tools::{science::accent, view};
 use egui::{Color32, Pos2, Rect, Sense, Ui, vec2};
+use serde::Deserialize;
+use std::sync::LazyLock;
 pub(super) const CUSTOM: usize = 4;
 pub(super) const AGED: usize = 3;
 #[rustfmt::skip]
-pub(super) static GLASSES: &[(&str, [f64;6])] = &[
+static BASE_GLASSES: &[(&str, [f64;6])] = &[
     ("N-BK7", [1.03961212, 0.00600069867, 0.231792344, 0.0200179144, 1.01046945, 103.560653]),
     ("N-SF11", [1.73759695, 0.013188707, 0.313747346, 0.0623068142, 1.89878101, 155.23629]),
     ("Fused silica", [0.6961663, 0.00467914825849, 0.4079426, 0.013512063073959999, 0.8974794, 97.93400253792099]),
@@ -158,6 +163,91 @@ pub(super) static GLASSES: &[(&str, [f64;6])] = &[
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Foundry {
+    All,
+    Schott,
+    Ohara,
+    Cdgm,
+}
+
+impl Foundry {
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Schott => "Schott",
+            Self::Ohara => "OHARA",
+            Self::Cdgm => "CDGM",
+        }
+    }
+
+    fn matches(self, foundry: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Schott => foundry == "SCHOTT",
+            Self::Ohara => foundry == "OHARA",
+            Self::Cdgm => foundry == "CDGM",
+        }
+    }
+}
+
+struct GlassEntry {
+    name: &'static str,
+    foundry: &'static str,
+    coeffs: [f64; 6],
+}
+
+static ALL_GLASSES: LazyLock<Vec<GlassEntry>> = LazyLock::new(|| {
+    let mut list: Vec<GlassEntry> = BASE_GLASSES
+        .iter()
+        .enumerate()
+        .map(|(i, &(name, coeffs))| GlassEntry {
+            name,
+            foundry: if matches!(i, AGED | CUSTOM) {
+                "Model"
+            } else {
+                "SCHOTT"
+            },
+            coeffs,
+        })
+        .collect();
+    #[derive(Deserialize)]
+    struct ExtraEntry(String, String, [f64; 6]);
+    let extra: Vec<ExtraEntry> = serde_json::from_str(include_str!("catalog_extra.json"))
+        .expect("valid bundled catalog_extra.json");
+    for ExtraEntry(name, foundry, coeffs) in extra {
+        let name: &'static str = Box::leak(name.into_boxed_str());
+        let foundry: &'static str = match foundry.as_str() {
+            "SCHOTT" => "SCHOTT",
+            "OHARA" => "OHARA",
+            "CDGM" => "CDGM",
+            _ => "Other",
+        };
+        list.push(GlassEntry {
+            name,
+            foundry,
+            coeffs,
+        });
+    }
+    list
+});
+
+pub(super) fn len() -> usize {
+    ALL_GLASSES.len()
+}
+
+pub(super) fn name(glass: usize) -> &'static str {
+    ALL_GLASSES.get(glass).map_or("Unknown", |g| g.name)
+}
+
+pub(super) fn foundry(glass: usize) -> &'static str {
+    ALL_GLASSES.get(glass).map_or("Other", |g| g.foundry)
+}
+
+pub(super) fn find_by_name(target: &str) -> Option<usize> {
+    ALL_GLASSES.iter().position(|g| g.name == target)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SortKey {
     Name,
     Nd,
@@ -169,6 +259,7 @@ struct BrowserState {
     sort: SortKey,
     asc: bool,
     abbe: bool,
+    foundry: Foundry,
 }
 
 impl Default for BrowserState {
@@ -177,14 +268,33 @@ impl Default for BrowserState {
             sort: SortKey::Name,
             asc: true,
             abbe: false,
+            foundry: Foundry::All,
         }
     }
 }
 
 pub(super) fn index(glass: usize, nm: f64) -> f64 {
     let l2 = (nm / 1000.).powi(2);
-    let [a, b, c, d, e, f] = GLASSES[glass].1;
+    let [a, b, c, d, e, f] = ALL_GLASSES[glass].coeffs;
     (1. + l2 * (a / (l2 - b) + c / (l2 - d) + e / (l2 - f))).sqrt()
+}
+
+/// Birch & Downs (1993) updated Edlén formulation for dry air index at
+/// wavelength `nm`, `temp_c` (°C), and atmospheric `pressure_kpa` (kPa).
+pub(super) fn edlen_air_index(nm: f64, temp_c: f64, pressure_kpa: f64) -> f64 {
+    let sigma2 = (1000.0 / nm.clamp(200.0, 2000.0)).powi(2);
+    let ns_minus_1 = 1e-8 * (8342.54 + 2406147.0 / (130.0 - sigma2) + 15998.0 / (38.9 - sigma2));
+    let p_pa = pressure_kpa * 1000.0;
+    let num = p_pa * (1.0 + 1e-8 * (0.601 - 0.00972 * temp_c) * p_pa);
+    let den = 96095.43 * (1.0 + 0.003661 * temp_c);
+    1.0 + ns_minus_1 * (num / den)
+}
+
+pub(super) fn air_relative_factor(nm: f64, temp_c: f64, pressure_kpa: f64) -> f64 {
+    if (temp_c - 20.0).abs() < 1e-6 && (pressure_kpa - 101.325).abs() < 1e-6 {
+        return 1.0;
+    }
+    edlen_air_index(nm, 20.0, 101.325) / edlen_air_index(nm, temp_c, pressure_kpa)
 }
 
 pub(super) fn nd_vd(glass: usize) -> (f64, f64) {
@@ -193,13 +303,26 @@ pub(super) fn nd_vd(glass: usize) -> (f64, f64) {
     (nd, vd)
 }
 
-pub(super) fn filter_and_sort(needle: &str, models: bool, sort: SortKey, asc: bool) -> Vec<usize> {
+pub(super) fn filter_and_sort(
+    needle: &str,
+    models: bool,
+    foundry_filter: Foundry,
+    sort: SortKey,
+    asc: bool,
+) -> Vec<usize> {
     let needle = needle.trim().to_ascii_lowercase();
-    let mut rows: Vec<usize> = (0..GLASSES.len())
+    let entries = &*ALL_GLASSES;
+    let mut rows: Vec<usize> = (0..entries.len())
         .filter(|&i| {
             let model = matches!(i, AGED | CUSTOM);
+            let f_ok = if model {
+                models && foundry_filter == Foundry::All
+            } else {
+                foundry_filter.matches(entries[i].foundry)
+            };
             (models || !model)
-                && (needle.is_empty() || GLASSES[i].0.to_ascii_lowercase().contains(&needle))
+                && f_ok
+                && (needle.is_empty() || entries[i].name.to_ascii_lowercase().contains(&needle))
         })
         .collect();
     rows.sort_by(|&a, &b| {
@@ -209,12 +332,12 @@ pub(super) fn filter_and_sort(needle: &str, models: bool, sort: SortKey, asc: bo
             return model_a.cmp(&model_b);
         }
         let ord = match sort {
-            SortKey::Name => GLASSES[a].0.cmp(GLASSES[b].0),
+            SortKey::Name => entries[a].name.cmp(entries[b].name),
             SortKey::Nd => nd_vd(a).0.total_cmp(&nd_vd(b).0),
             SortKey::Vd => nd_vd(a).1.total_cmp(&nd_vd(b).1),
         };
         let ord = if model_a && model_b && sort != SortKey::Name {
-            GLASSES[a].0.cmp(GLASSES[b].0)
+            entries[a].name.cmp(entries[b].name)
         } else if asc {
             ord
         } else {
@@ -228,10 +351,15 @@ pub(super) fn filter_and_sort(needle: &str, models: bool, sort: SortKey, asc: bo
 pub(super) fn select(ui: &mut Ui, glass: &mut usize, models: bool) {
     let id = ui.make_persistent_id("glass-query");
     let state_id = ui.make_persistent_id("glass-browser-state");
+    let current_label = if matches!(*glass, AGED | CUSTOM) {
+        name(*glass).to_owned()
+    } else {
+        format!("{} · {}", name(*glass), foundry(*glass))
+    };
     egui::ComboBox::from_id_salt("glass")
-        .width(ui.available_width().max(268.))
-        .height(390.)
-        .selected_text(GLASSES[*glass].0)
+        .width(ui.available_width().max(280.))
+        .height(410.)
+        .selected_text(current_label)
         .show_ui(ui, |ui| {
             let mut query = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
             let mut state = ui
@@ -242,7 +370,7 @@ pub(super) fn select(ui: &mut Ui, glass: &mut usize, models: bool) {
             ui.horizontal(|ui| {
                 let search = ui.add(
                     egui::TextEdit::singleline(&mut query)
-                        .hint_text("Search glass · BK7, F2, LaK…")
+                        .hint_text("Search glass · BK7, F2, LaK, S-FPL…")
                         .desired_width((ui.available_width() - 96.).max(110.)),
                 );
                 if query.is_empty() && !ui.ctx().text_edit_focused() {
@@ -256,7 +384,12 @@ pub(super) fn select(ui: &mut Ui, glass: &mut usize, models: bool) {
                     .on_hover_text("Plot n_d vs ν_d diagram");
                 enter_pick = search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             });
-            let list = filter_and_sort(&query, models, state.sort, state.asc);
+            ui.horizontal_wrapped(|ui| {
+                for f in [Foundry::All, Foundry::Schott, Foundry::Ohara, Foundry::Cdgm] {
+                    ui.selectable_value(&mut state.foundry, f, f.label());
+                }
+            });
+            let list = filter_and_sort(&query, models, state.foundry, state.sort, state.asc);
             if enter_pick {
                 picked = list.first().copied();
             }
@@ -267,7 +400,7 @@ pub(super) fn select(ui: &mut Ui, glass: &mut usize, models: bool) {
             }
             ui.horizontal(|ui| {
                 for (key, label, width) in [
-                    (SortKey::Name, "Glass", 118.),
+                    (SortKey::Name, "Glass", 122.),
                     (SortKey::Nd, "n_d", 64.),
                     (SortKey::Vd, "ν_d", 54.),
                 ] {
@@ -312,17 +445,20 @@ pub(super) fn select(ui: &mut Ui, glass: &mut usize, models: bool) {
                     .max_height(if state.abbe { 140. } else { 295. })
                     .show(ui, |ui| {
                         for &i in &list {
-                            let name = GLASSES[i].0;
+                            let glass_name = name(i);
                             let model = matches!(i, AGED | CUSTOM);
                             let label = if model {
-                                name.to_owned()
+                                glass_name.to_owned()
                             } else {
                                 let (nd, vd) = nd_vd(i);
-                                format!("{name:<13}  {nd:.5}  {vd:5.1}")
+                                format!("{glass_name:<13}  {nd:.5}  {vd:5.1}")
                             };
                             if ui
                                 .selectable_value(glass, i, egui::RichText::new(label).monospace())
-                                .on_hover_text("Glass · refractive index at d · Abbe number")
+                                .on_hover_text(format!(
+                                    "{glass_name} · {} · refractive index at d · Abbe number",
+                                    foundry(i)
+                                ))
                                 .clicked()
                             {
                                 query.clear();
@@ -389,7 +525,6 @@ fn abbe_map(ui: &mut Ui, filtered: &[usize], current: usize) -> Option<usize> {
         .hover_pos()
         .or_else(|| response.interact_pointer_pos());
     let sel_color = accent(ui);
-    let dot_color = view::trace_color(ui, Color32::from_rgb(75, 165, 245));
     for &i in filtered {
         if matches!(i, AGED | CUSTOM) {
             continue;
@@ -397,9 +532,15 @@ fn abbe_map(ui: &mut Ui, filtered: &[usize], current: usize) -> Option<usize> {
         let (nd, vd) = nd_vd(i);
         let pos = to_pos(nd, vd);
         let selected = i == current;
+        let dot_tint = match foundry(i) {
+            "OHARA" => Color32::from_rgb(76, 196, 152),
+            "CDGM" => Color32::from_rgb(232, 168, 72),
+            _ => Color32::from_rgb(75, 165, 245),
+        };
+        let dot_color = view::trace_color(ui, dot_tint);
         p.circle_filled(
             pos,
-            if selected { 4.2 } else { 2.7 },
+            if selected { 4.2 } else { 2.4 },
             if selected { sel_color } else { dot_color },
         );
         if let Some(cur) = pointer {
@@ -411,7 +552,11 @@ fn abbe_map(ui: &mut Ui, filtered: &[usize], current: usize) -> Option<usize> {
     }
     if let Some((hit, _, pos, nd, vd)) = nearest {
         p.circle_stroke(pos, 6., egui::Stroke::new(1.5, sel_color));
-        let tip = format!("{}\nn_d = {nd:.5} · ν_d = {vd:.1}", GLASSES[hit].0);
+        let tip = format!(
+            "{} ({})\nn_d = {nd:.5} · ν_d = {vd:.1}",
+            name(hit),
+            foundry(hit)
+        );
         response.clone().on_hover_text_at_pointer(tip);
         if response.clicked() {
             return Some(hit);
@@ -424,17 +569,19 @@ mod tests {
     use super::*;
     #[test]
     fn catalog_has_normal_visible_dispersion_and_stable_material_ids() {
-        assert_eq!(GLASSES.len(), 149);
-        assert_eq!(GLASSES[0].0, "N-BK7");
-        assert_eq!(GLASSES[1].0, "N-SF11");
-        for (i, (name, _)) in GLASSES.iter().enumerate() {
+        assert_eq!(BASE_GLASSES.len(), 149);
+        assert!(len() >= 550, "expected imported glasses, got {}", len());
+        assert_eq!(name(0), "N-BK7");
+        assert_eq!(name(1), "N-SF11");
+        assert_eq!(name(2), "Fused silica");
+        for i in 0..len() {
             if matches!(i, AGED | CUSTOM) {
                 continue;
             }
             let mut last = 3.;
             for lambda in (380..=780).step_by(5) {
                 let n = index(i, lambda as f64);
-                assert!(n > 1. && n < last, "{name} at {lambda} nm: {n}");
+                assert!(n > 1. && n < last, "{} ({i}) at {lambda} nm: {n}", name(i));
                 last = n;
             }
         }
@@ -442,24 +589,39 @@ mod tests {
 
     #[test]
     fn catalog_sort_and_filter_handle_name_nd_and_vd() {
-        let bk7 = filter_and_sort("n-bk7", false, SortKey::Name, true);
+        let bk7 = filter_and_sort("n-bk7", false, Foundry::All, SortKey::Name, true);
         assert_eq!(bk7.first().copied(), Some(0));
         assert!(
             bk7.iter()
-                .all(|&i| GLASSES[i].0.to_ascii_lowercase().contains("n-bk7"))
+                .all(|&i| name(i).to_ascii_lowercase().contains("n-bk7"))
         );
 
-        let by_nd = filter_and_sort("", false, SortKey::Nd, true);
+        let ohara = filter_and_sort("", false, Foundry::Ohara, SortKey::Name, true);
+        assert!(!ohara.is_empty());
+        assert!(ohara.iter().all(|&i| foundry(i) == "OHARA"));
+
+        let by_nd = filter_and_sort("", false, Foundry::All, SortKey::Nd, true);
         assert!(!by_nd.contains(&AGED) && !by_nd.contains(&CUSTOM));
         for pair in by_nd.windows(2) {
             assert!(nd_vd(pair[0]).0 <= nd_vd(pair[1]).0 + 1e-12);
         }
 
-        let by_vd_desc = filter_and_sort("", true, SortKey::Vd, false);
+        let by_vd_desc = filter_and_sort("", true, Foundry::All, SortKey::Vd, false);
         let n = by_vd_desc.len();
         assert_eq!(&by_vd_desc[n - 2..], &[AGED, CUSTOM]);
         for pair in by_vd_desc[..n - 2].windows(2) {
             assert!(nd_vd(pair[0]).1 + 1e-12 >= nd_vd(pair[1]).1);
         }
+    }
+
+    #[test]
+    fn edlen_air_matches_standard_stp_and_responds_to_temperature_and_pressure() {
+        let n_stp = edlen_air_index(587.56, 20.0, 101.325);
+        assert!((n_stp - 1.000272).abs() < 5e-6, "n_stp={n_stp}");
+        let n_hot = edlen_air_index(587.56, 80.0, 101.325);
+        let n_vacuum = edlen_air_index(587.56, 20.0, 10.0);
+        assert!(n_hot < n_stp && n_vacuum < n_stp);
+        assert_eq!(air_relative_factor(587.56, 20.0, 101.325), 1.0);
+        assert!(air_relative_factor(587.56, 80.0, 101.325) > 1.0);
     }
 }

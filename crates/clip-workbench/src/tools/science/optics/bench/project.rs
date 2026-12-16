@@ -11,6 +11,18 @@ use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, time::Duration};
 
 pub(super) const MAX_PARTS: usize = 96;
+fn default_temp_c() -> f64 {
+    20.0
+}
+fn default_pressure_kpa() -> f64 {
+    101.325
+}
+fn is_default_temp(v: &f64) -> bool {
+    (*v - 20.0).abs() < 1e-9
+}
+fn is_default_pressure(v: &f64) -> bool {
+    (*v - 101.325).abs() < 1e-9
+}
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Project {
     version: u32,
@@ -20,6 +32,13 @@ pub(super) struct Project {
     pub rgb: bool,
     pub count: usize,
     pub nm: f64,
+    #[serde(default = "default_temp_c", skip_serializing_if = "is_default_temp")]
+    pub temp_c: f64,
+    #[serde(
+        default = "default_pressure_kpa",
+        skip_serializing_if = "is_default_pressure"
+    )]
+    pub pressure_kpa: f64,
 }
 impl Default for Project {
     fn default() -> Self {
@@ -34,10 +53,35 @@ impl Default for Project {
             rgb: true,
             count: 3,
             nm: 550.,
+            temp_c: default_temp_c(),
+            pressure_kpa: default_pressure_kpa(),
         }
     }
 }
 impl Project {
+    /// Returns a scene slice where each refractive element's index reflects
+    /// the Edlén air temperature/pressure relative to standard 20 °C / 101.325 kPa.
+    pub fn traced_scene(&self) -> std::borrow::Cow<'_, [Part]> {
+        if is_default_temp(&self.temp_c) && is_default_pressure(&self.pressure_kpa) {
+            return std::borrow::Cow::Borrowed(&self.scene);
+        }
+        let nm = if self.rgb { 546.1 } else { self.nm };
+        let factor = super::catalog::air_relative_factor(nm, self.temp_c, self.pressure_kpa);
+        let shifted = self
+            .scene
+            .iter()
+            .map(|part| {
+                if part.refractive() {
+                    let mut p = *part;
+                    p.index_offset += p.ior(nm) * (factor - 1.0);
+                    p
+                } else {
+                    *part
+                }
+            })
+            .collect();
+        std::borrow::Cow::Owned(shifted)
+    }
     pub fn move_component(&mut self, index: usize, target: super::V) {
         let group = self.scene[index].group;
         let mut delta = target - self.scene[index].pos;
@@ -67,6 +111,8 @@ impl Project {
             || scene.len() > MAX_PARTS
             || !(2..=20).contains(&result.count)
             || !(380.0..=780.).contains(&result.nm)
+            || !(-60.0..=120.).contains(&result.temp_c)
+            || !(10.0..=200.).contains(&result.pressure_kpa)
             || scene.iter().filter(|p| p.kind == Plate).count() > 1
             || scene
                 .iter()
@@ -85,7 +131,7 @@ impl Project {
 }
 impl Part {
     fn valid_optics(&self) -> bool {
-        self.glass < super::catalog::GLASSES.len()
+        self.glass < super::catalog::len()
             && (self.index_offset == 0. || self.ior(780.) >= 1.)
             && self.index_offset.abs() <= 0.1
             && self.film.valid()

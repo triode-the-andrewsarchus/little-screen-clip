@@ -280,10 +280,7 @@ fn assembly(s: &mut Vec<Part>, i: usize) {
     } else if i >= 4 {
         lens.layers = i - 2;
         lens.joins = if i == 4 { [0.66, 0.8] } else { [0.35, 0.65] };
-        lens.glass[0] = super::catalog::GLASSES
-            .iter()
-            .position(|g| g.0 == "F2")
-            .unwrap();
+        lens.glass[0] = super::catalog::find_by_name("F2").unwrap();
     }
     p.lens = Some(lens);
     let stop = add(s, Stop, 152.);

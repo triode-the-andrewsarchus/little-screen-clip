@@ -156,9 +156,10 @@ impl Prescription {
         (1..=3).contains(&self.layers)
             && self.faces.iter().all(|f| f.valid())
             && self.joins.iter().all(|t| (0.0..=1.).contains(t))
-            && self.glass.iter().all(|i| {
-                *i < catalog::GLASSES.len() && !matches!(*i, catalog::CUSTOM | catalog::AGED)
-            })
+            && self
+                .glass
+                .iter()
+                .all(|i| *i < catalog::len() && !matches!(*i, catalog::CUSTOM | catalog::AGED))
     }
     pub fn check(&self, p: &Part) -> Result<f64, String> {
         let mut min = p.thick;

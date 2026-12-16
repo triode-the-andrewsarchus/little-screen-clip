@@ -301,7 +301,7 @@ impl Bench {
                     source.launch(t)
                 };
                 trace::propagate(
-                    &self.project.scene,
+                    &self.project.traced_scene(),
                     trace::Path::launch(&source, ray, if photo { row } else { t }, wavelength),
                     wavelength,
                     |a, b, power| {
