@@ -899,6 +899,11 @@ fn optical_controls(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool) 
         Blocker => {
             ui.weak("Opaque physical beam stop. Blocks every ray within its half-height.");
         }
+        Retroreflector => {
+            ui.weak(
+                "90° orthogonal corner reflector returns incoming beams parallel to the source.",
+            );
+        }
         SlitMask => {
             ui.horizontal_wrapped(|ui| {
                 for (label, count, duty, invert) in [

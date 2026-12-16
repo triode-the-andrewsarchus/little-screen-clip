@@ -38,7 +38,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
   - Add `Kind::Fresnel` with discrete sawtooth facets computed from target `focal`, `negative`, reference index, and `fresnel_zones` (`2..=32`), glass dispersion, sawtooth canvas drawing, and `"Stepped Fresnel lens"` preset.
   - Tests: collimated ray convergence toward focus and chromatic dispersion (`blue` bends more than `red`).
 
-- [ ] **OC-7: Corner-cube retroreflector**
+- [x] **OC-7: Corner-cube retroreflector**
   - Files: `bench/trace.rs`, `bench/canvas.rs`, `bench/inspector.rs`, `bench/picker.rs`, `bench/controls.rs`, `bench/snap.rs`, `bench/presets.rs`
   - Add `Kind::Retroreflector` modeling 90° dual-bounce orthogonal mirror faces returning rays antiparallel regardless of tilt, with V-mirror canvas rendering, picker card, and `"Corner-cube retroreflector"` preset.
   - Tests: `(out.d + in.d).norm() < 1e-8` across tilt angles.

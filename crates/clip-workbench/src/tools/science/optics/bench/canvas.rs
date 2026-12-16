@@ -84,6 +84,7 @@ impl Camera {
                 Prism => 2. * p.half * (p.apex.to_radians() / 2.).tan(),
                 Slab | Thick | Grin | Fresnel => p.thick / 2. + p.sag(p.half).abs(),
                 Mirror => p.sag(p.half).abs(),
+                Retroreflector => p.half,
                 _ => 0.,
             };
             let pad = p.tangent().abs() * p.half + p.axis().abs() * width;
@@ -1494,6 +1495,22 @@ impl Surface {
                 return;
             }
             Mirror => Shape::line(curve(1.).collect(), stroke),
+            Retroreflector => {
+                self.paint.add(Shape::line(
+                    vec![point(0., -h), point(h, 0.), point(0., h)],
+                    Stroke::new(2.4, ink),
+                ));
+                for k in 1..=3 {
+                    let u = k as f64 / 4.;
+                    let p1 = point(h * u, -h * (1. - u));
+                    let p2 = point(h * u, h * (1. - u));
+                    self.paint
+                        .line_segment([p1, p1 + vec2(3., -3.)], (1.1, ink.gamma_multiply(0.55)));
+                    self.paint
+                        .line_segment([p2, p2 + vec2(3., 3.)], (1.1, ink.gamma_multiply(0.55)));
+                }
+                return;
+            }
             Prism => Shape::convex_polygon(
                 p.triangle().map(|v| self.map(v)).to_vec(),
                 ink.gamma_multiply(0.08),

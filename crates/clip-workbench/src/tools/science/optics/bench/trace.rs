@@ -13,6 +13,7 @@ pub(super) enum Kind {
     Thin,
     Thick,
     Mirror,
+    Retroreflector,
     Prism,
     GlassShape,
     Grin,
@@ -218,6 +219,7 @@ impl Part {
             Thin => "Thin lens",
             Thick => "Thick lens",
             Mirror => "Curved mirror",
+            Retroreflector => "Retroreflector",
             Flat => "Plane mirror",
             Slab => "Glass block",
             Filter => "Color filter",
@@ -477,6 +479,15 @@ impl Part {
         match self.kind {
             Source => None,
             Mirror => self.conic_mirror_hit(ray),
+            Retroreflector => {
+                let a = self.world(0., -self.half);
+                let b = self.world(self.half, 0.);
+                let c = self.world(0., self.half);
+                segment(ray, a, b, false)
+                    .into_iter()
+                    .chain(segment(ray, b, c, false))
+                    .min_by(|u, v| u.distance.total_cmp(&v.distance))
+            }
             Slab | Grin => {
                 let x = self.thick / 2.;
                 let y = self.half;
@@ -770,7 +781,7 @@ impl Path {
             Stop | Source | Blocker | SlitMask => return Some(End::Blocked),
             Plate => return Some(End::Plate(h / p.half)),
             Thin => self.lens(p, h),
-            Mirror | Flat => {
+            Mirror | Flat | Retroreflector => {
                 self.reflect(hit.normal);
                 self.light.mirror();
             }
@@ -1134,5 +1145,24 @@ mod tests {
         let (f_blue, _) = focus(486.1);
         let (f_red, _) = focus(656.3);
         assert!(f_blue.x < f_red.x);
+    }
+    #[test]
+    fn retroreflector_returns_rays_antiparallel_across_tilts() {
+        let mut source = Part::new(Source, 0.);
+        source.emission = Emission::SingleRay;
+        source.pos.y = 8.;
+        let mut retro = Part::new(Retroreflector, 100.);
+        retro.half = 30.;
+        let in_dir = source.launch(0.).d;
+        for deg in [0., 12., -18.] {
+            retro.angle = deg;
+            let out = trace(std::slice::from_ref(&retro), source.launch(0.), 550.).unwrap();
+            assert!(
+                (out.d + in_dir).norm() < 1e-8,
+                "angle {deg}: out {:?} vs -in {:?}",
+                out.d,
+                -in_dir
+            );
+        }
     }
 }

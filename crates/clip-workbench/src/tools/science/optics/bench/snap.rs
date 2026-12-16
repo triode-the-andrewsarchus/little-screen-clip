@@ -187,6 +187,7 @@ fn snap_position(
             | Rotator
             | Depolarizer
             | Flat
+            | Retroreflector
             | Splitter
             | PolarSplit
             | Dichroic

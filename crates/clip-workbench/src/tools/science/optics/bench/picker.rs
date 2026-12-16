@@ -86,6 +86,14 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
         keywords: "fold reflector angle",
     },
     ComponentMeta {
+        kind: Retroreflector,
+        emission: None,
+        category: "Imaging",
+        name: "Retroreflector",
+        subtitle: "Returns rays antiparallel",
+        keywords: "corner cube retroreflector return laser bounce",
+    },
+    ComponentMeta {
         kind: Stop,
         emission: None,
         category: "Imaging",
@@ -575,6 +583,16 @@ fn paint_preview(
             p.line_segment([pos2(cx, cy), pos2(cx, top)], (1.3, ray));
             p.line_segment([pos2(cx - 12., bot), pos2(cx + 12., top)], (2.2, ink));
         }
+        Retroreflector => {
+            let apex = pos2(cx + 9., cy);
+            p.line_segment([pos2(left, cy - 6.), pos2(cx + 3., cy - 6.)], (1.2, ray));
+            p.line_segment([pos2(cx + 3., cy - 6.), pos2(cx + 3., cy + 6.)], (1.2, ray));
+            p.line_segment([pos2(cx + 3., cy + 6.), pos2(left, cy + 6.)], (1.2, ray));
+            p.add(Shape::line(
+                vec![pos2(cx - 4., top), apex, pos2(cx - 4., bot)],
+                Stroke::new(2., ink),
+            ));
+        }
         Stop => {
             p.line_segment(
                 [pos2(left, cy - 10.), pos2(cx, cy - 10.)],
@@ -775,6 +793,7 @@ mod tests {
             Thin,
             Thick,
             Mirror,
+            Retroreflector,
             Prism,
             GlassShape,
             Stop,

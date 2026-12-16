@@ -132,6 +132,7 @@ mod tests {
             Kind::Thin,
             Kind::Thick,
             Kind::Mirror,
+            Kind::Retroreflector,
             Kind::Prism,
             Kind::GlassShape,
             Kind::Grin,
