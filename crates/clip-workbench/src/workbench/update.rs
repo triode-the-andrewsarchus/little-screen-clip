@@ -1,5 +1,40 @@
 use super::*;
 
+/// Keep contextual actions reachable without pushing search and results below the audio dock.
+fn palette_banner(
+    ui: &mut egui::Ui,
+    slots: &[&str],
+    colors: ui_appearance::WorkbenchColors,
+    actions: impl FnOnce(&mut egui::Ui),
+) {
+    let compact = ui.available_height() < PALETTE_COMPACT_HEIGHT;
+    let row = |ui: &mut egui::Ui| {
+        let shortcuts = "[Space] Hands · [1] L+L1 · [2] L+L2 · [3] 3 Left · [0] L only";
+        let selection = ui.label(
+            egui::RichText::new(format!("Selected ({}): {}", slots.len(), slots.join(" + ")))
+                .color(colors.accent)
+                .strong(),
+        );
+        if compact {
+            selection.on_hover_text(shortcuts);
+        } else {
+            ui.label(
+                egui::RichText::new(shortcuts)
+                    .color(colors.text_muted)
+                    .small(),
+            );
+        }
+        actions(ui);
+    };
+    if compact {
+        egui::ScrollArea::horizontal()
+            .id_salt("compact_palette_banner")
+            .show(ui, |ui| ui.horizontal(row));
+    } else {
+        ui.horizontal_wrapped(row);
+    }
+}
+
 impl eframe::App for WorkbenchApp {
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         if self.tools.art.capturing() {
@@ -197,20 +232,8 @@ impl eframe::App for WorkbenchApp {
                     let mut open_spreadsheet_requested = None;
                     let mut open_midi_requested = None;
 
-                    ui.horizontal_wrapped(|ui| {
-                        let palette_colors =
-                            crate::ui_appearance::WorkbenchColors::from_palette(&self.ui_palette);
-                        ui.label(
-                            egui::RichText::new(format!("Selected ({}): {}", self.selected_slots.len(), slot_labels.join(" + ")))
-                                .color(palette_colors.accent)
-                                .strong(),
-                        );
-                        ui.label(
-                            egui::RichText::new("· [Space] Hands · [1] L+L1 · [2] L+L2 · [3] 3 Left · [0] L only")
-                                .color(palette_colors.text_muted)
-                                .small(),
-                        );
-
+                    let colors = ui_appearance::WorkbenchColors::from_palette(&self.ui_palette);
+                    palette_banner(ui, &slot_labels, colors, |ui| {
                         if let Some((path, title)) = first_audio_item {
                             ui.add_space(crate::ui_ext::SPACE_SM);
                             let audio_btn = contextual_palette_action_button(
@@ -570,6 +593,7 @@ impl WorkbenchApp {
         }
 
         egui::ScrollArea::vertical()
+            .min_scrolled_height(0.0)
             .max_height(avail_h)
             .show(ui, |ui| {
                 for (idx, act) in filtered.iter().enumerate() {
@@ -648,5 +672,46 @@ impl WorkbenchApp {
                 }
             });
         clicked
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palette_with_rolling_audio_height_keeps_search_and_result_space() {
+        let ctx = egui::Context::default();
+        ui_ext::configure_workbench_style(&ctx);
+        let palette = ui_appearance::palette(WorkbenchAppearance::Dark);
+        // Simulate the area left by the top mirror and the bottom audio dock.
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(620.0, 135.0),
+            )),
+            ..Default::default()
+        };
+        let _ = clip_ui::test_support::run_frame(&ctx, input, |ctx| {
+            ctx.root_ui(|ui| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        let before = ui.available_height();
+                        let footer = workbench_footer_hint(ui, WorkbenchView::Palette, &palette);
+                        assert_eq!(footer.height(), 0.0);
+                        assert_eq!(ui.available_height(), before);
+
+                        let colors = ui_appearance::WorkbenchColors::from_palette(&palette);
+                        palette_banner(ui, &["LEFT HAND", "RIGHT HAND"], colors, |ui| {
+                            for _ in 0..6 {
+                                let _ = ui.button("Contextual operation");
+                            }
+                        });
+                        // The 30-point search field and one complete result must still fit.
+                        assert!(ui.available_height() >= 84.0);
+                    })
+            });
+        });
     }
 }

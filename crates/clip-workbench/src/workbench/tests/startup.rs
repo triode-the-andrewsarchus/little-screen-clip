@@ -707,7 +707,7 @@ fn compact_palette_footer_keeps_scrollable_results_with_long_status() {
     );
 
     assert!(remaining_height > 0.0);
-    assert!(footer_rect.min.y > 0.0);
+    assert!(footer_rect.height() > 0.0);
     assert!(
         footer_rect.max.y <= body_rect.max.y,
         "footer {footer_rect:?} exceeds body {body_rect:?}"

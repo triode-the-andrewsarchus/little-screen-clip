@@ -8,6 +8,10 @@ fn mirror_height_scale(content_height: f32, has_audio_strip: bool) -> f32 {
     } else {
         1.0
     };
+    if has_audio_strip && content_height < 500.0 {
+        // Leave a usable action viewport even with the rolling audio panel open.
+        return ((content_height - 350.0) / (0.4 * content_height.max(1.0))).clamp(0.25, 0.52);
+    }
     if has_audio_strip {
         (base * 0.80).max(0.50)
     } else {
@@ -381,6 +385,7 @@ mod tests {
 
     #[test]
     fn mirror_height_scale_caps_compact_and_audio_strip_windows() {
+        assert!(mirror_height_scale(400.0, true) * 400.0 * 0.4 <= 50.0);
         assert!((mirror_height_scale(560.0, false) - 0.65).abs() < 1e-5);
         assert!((mirror_height_scale(700.0, false) - 0.80).abs() < 1e-5);
         assert!((mirror_height_scale(900.0, false) - 1.0).abs() < 1e-5);

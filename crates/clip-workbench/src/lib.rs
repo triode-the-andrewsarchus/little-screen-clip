@@ -151,11 +151,17 @@ fn show_workbench_footer(
     captions_rect
 }
 
+const PALETTE_COMPACT_HEIGHT: f32 = 148.0;
+
 fn workbench_footer_hint(
     ui: &mut egui::Ui,
     view: WorkbenchView,
     palette: &AppPalette,
 ) -> egui::Rect {
+    // Reserve the remaining space for the search field and selectable actions.
+    if view == WorkbenchView::Palette && ui.available_height() < PALETTE_COMPACT_HEIGHT {
+        return egui::Rect::from_min_size(ui.max_rect().left_bottom(), egui::Vec2::ZERO);
+    }
     let hint = match view {
         WorkbenchView::Palette => {
             "[Enter] Execute & Paste  |  [F3 / Tab] Node Flows  |  [Esc] Dismiss"
