@@ -36,7 +36,8 @@ class HelperDelivery(unittest.TestCase):
             self.assertEqual(manifest['dependencies']['serde_json'], '1.0')
             self.assertEqual(manifest['dependencies']['roxmltree'], '0.21')
             self.assertFalse(manifest['profile']['dev']['incremental'])
-            self.assertEqual(manifest['workspace'], {})
+            root = tomllib.loads((Path(helper.__file__).resolve().parents[1] / 'Cargo.toml').read_text())
+            self.assertEqual(manifest['workspace'], {'lints': root['workspace']['lints']})
             self.assertFalse(list(output.rglob('*.jar')))
 
 

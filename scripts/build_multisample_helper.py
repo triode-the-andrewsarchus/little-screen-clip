@@ -50,7 +50,7 @@ def package(output, skip_build, layout):
                             ))
                         base.update(overrides)
                     dependencies[key] = base
-        manifest['workspace'] = {}
+        manifest['workspace'] = {'lints': workspace['lints']}
         manifest['profile'] = {'dev': {'debug': 'line-tables-only', 'incremental': False}}
         (stage / 'source/Cargo.toml').write_text(manifest_text(manifest))
         shutil.copyfile(repo / 'Cargo.lock', stage / 'source/Cargo.lock')

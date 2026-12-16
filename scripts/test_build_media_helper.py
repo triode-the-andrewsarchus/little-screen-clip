@@ -38,6 +38,8 @@ class MediaDelivery(unittest.TestCase):
                          'source/crates/little-clip-core/tests/fixtures/video/timed-colors.gif']:
                 self.assertTrue((package / name).is_file(), name)
             workspace = tomllib.loads((package / 'source/Cargo.toml').read_text())
+            root = tomllib.loads((Path(helper.__file__).resolve().parents[1] / 'Cargo.toml').read_text())
+            self.assertEqual(workspace['workspace']['lints'], root['workspace']['lints'])
             self.assertEqual(len(workspace['workspace']['members']), 2)
             self.assertNotIn('little-clip-core', str(workspace['workspace']['members']))
             for name in ['clip-media-worker', 'clip-media-protocol']:

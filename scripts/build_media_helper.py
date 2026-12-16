@@ -52,6 +52,7 @@ def package(output, skip_build, profile, layout):
                 'resolver': '2',
                 'members': ['crates/' + name for name in crates],
                 'package': workspace['package'],
+                'lints': workspace['lints'],
                 'dependencies': {key: workspace['dependencies'][key] for key in sorted(dependencies)},
             },
             'profile': {'dev': {'debug': 'line-tables-only', 'incremental': False}},
