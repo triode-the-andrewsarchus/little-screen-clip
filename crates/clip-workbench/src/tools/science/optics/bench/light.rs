@@ -68,7 +68,7 @@ impl Part {
     }
     pub fn dispersive(&self) -> bool {
         self.refractive()
-            || matches!(self.kind, Kind::Retarder | Kind::Dichroic)
+            || matches!(self.kind, Kind::Retarder | Kind::Dichroic | Kind::Grating)
             || self.light.spectral
             || self.light.curve != super::imaging::Curve::default()
             || self.light.tint.windows(2).any(|p| p[0] != p[1])
@@ -207,6 +207,10 @@ impl Stokes {
     pub fn glass(&mut self, ratio: f64, cos: f64, out_cos: Option<f64>) {
         // Fresnel power transmission. Only the transmitted ray is kept
         // below the critical angle. Total internal reflection adds phase.
+        if ratio == 1. {
+            // Matched media have no interface, even at grazing incidence.
+            return;
+        }
         if let Some(t) = out_cos {
             let flux = 4. * ratio * cos * t;
             let s = flux / (ratio * cos + t).powi(2);
@@ -300,6 +304,8 @@ mod tests {
         assert_eq!(p.ior(587.56), p.light.nd);
         assert!(((p.ior(587.56) - 1.) / (p.ior(486.1) - p.ior(656.3)) - 60.).abs() < 1e-8);
         let mut s = Stokes::emit(&p, 0., 550.);
+        s.glass(1., 0., Some(0.));
+        assert_eq!(s.i, 1.);
         s.glass(1.5, 1., Some(1.));
         assert!((s.i - 0.96).abs() < 1e-8);
     }

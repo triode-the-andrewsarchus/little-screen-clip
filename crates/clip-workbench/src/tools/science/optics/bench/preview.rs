@@ -493,25 +493,27 @@ impl Preview {
             && plate.width() > 0.
             && plate.height() > 0.
         {
-            let w = frame.pixels.width();
-            let h = frame.pixels.height();
-            if w > 0 && h > 0 {
-                let u = ((ptr.x - plate.left()) / plate.width()).clamp(0., 0.999999);
-                let mut v = ((ptr.y - plate.top()) / plate.height()).clamp(0., 0.999999);
-                if self.flip {
-                    v = 1. - v;
-                }
-                let px = (u * w as f32) as u32;
-                let py = (v * h as f32) as u32;
-                let [r, g, b, _] = frame.pixels.get_pixel(px, py).0;
-                Some((px, py, [r, g, b]))
-            } else {
-                None
-            }
+            plate_pixel(&frame.pixels, plate, ptr, self.flip)
         } else {
             None
         };
     }
+}
+
+fn plate_pixel(
+    image: &RgbaImage,
+    rect: Rect,
+    pointer: egui::Pos2,
+    flip: bool,
+) -> Option<(u32, u32, [u8; 3])> {
+    let (w, h) = image.dimensions();
+    let uv = (pointer - rect.min) / rect.size();
+    let x = ((uv.x * w as f32) as u32).min(w.checked_sub(1)?);
+    let last = h.checked_sub(1)?;
+    let y = ((uv.y * h as f32) as u32).min(last);
+    let y = if flip { last - y } else { y };
+    let [r, g, b, _] = image.get_pixel(x, y).0;
+    Some((x, y, [r, g, b]))
 }
 
 fn pointer_row_in(
@@ -577,6 +579,15 @@ mod tests {
         pixels.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
         pixels.put_pixel(0, 1, image::Rgba([40, 50, 60, 255]));
 
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(30., 20.));
+        assert_eq!(
+            plate_pixel(&pixels, rect, rect.left_top(), true),
+            Some((0, 1, [40, 50, 60]))
+        );
+        assert_eq!(
+            plate_pixel(&pixels, rect, rect.right_bottom(), true),
+            Some((2, 0, [0; 3]))
+        );
         let plain = export_plate_rgba(&pixels, false);
         assert_eq!(plain.dimensions(), (3, 2));
         assert_eq!(plain.get_pixel(0, 0).0, [10, 20, 30, 255]);

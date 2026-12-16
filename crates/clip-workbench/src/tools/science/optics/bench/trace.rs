@@ -1000,6 +1000,7 @@ mod tests {
         assert!(trace(&[source.clone(), blocker], source.launch(0.8), 550.).is_some());
 
         let mut grating = Part::new(Grating, 50.);
+        assert!(grating.dispersive());
         grating.grating_lines = 500.;
         grating.grating_orders = 1;
         let collect = |g: &Part, nm: f64| -> Vec<(Ray, f64)> {

@@ -47,6 +47,9 @@ impl Boundary {
             return;
         }
         let light = medium == 2;
+        let limit = 0.99 * c;
+        self.source = self.source.clamp(-limit, limit);
+        self.observer = self.observer.clamp(-limit, limit);
         ui.horizontal_wrapped(|ui| {
             field(
                 ui,
@@ -92,7 +95,9 @@ impl Boundary {
         let y = r.center().y;
         let start = egui::pos2(x, y);
         let end = egui::pos2(r.right() - r.width() * 0.15, y);
-        if let Some(pos) = response.interact_pointer_pos() {
+        if r.width() > 0.
+            && let Some(pos) = response.interact_pointer_pos()
+        {
             let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
             if origin.x < (x + end.x) / 2. {
                 self.source = (((pos.x - x) / (r.width() * 0.14)) as f64).clamp(-0.99, 0.99) * c;

@@ -29,6 +29,7 @@ extern void clip_process(void *, float **, uint32_t, uint32_t);
 static const char *names[CHANNELS] = {"left", "right", "dry", "monitor_l", "monitor_r", "send"};
 
 static void process(void *data, struct spa_io_position *position) {
+    if (!position) return;
     struct graph *g = data;
     uint32_t n = position->clock.duration;
     float *buffers[CHANNELS] = {0};

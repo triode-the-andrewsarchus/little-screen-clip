@@ -63,6 +63,7 @@ impl Sketch {
             .clicked()
         {
             self.items.clear();
+            self.drag = None;
             self.selected = None;
             self.pending = None;
             self.camera.scale = 0.;
@@ -255,6 +256,7 @@ impl Sketch {
         let delete = !ui.ctx().text_edit_focused()
             && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Delete));
         if ui.button("Delete object").clicked() || delete {
+            self.drag = None;
             construction::remove(&mut self.items, i);
             self.pending = None;
             self.selected = None;

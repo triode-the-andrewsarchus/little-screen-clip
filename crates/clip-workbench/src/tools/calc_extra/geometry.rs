@@ -191,8 +191,11 @@ impl Camera {
     fn fit_bounds(&mut self, [min, max]: [Point; 2], rect: Rect) {
         self.focus = (max + min) / 2.;
         let span = max - min;
-        self.scale = ((rect.width() - 100.) as f64 / span.re)
-            .min((rect.height() - 96.) as f64 / span.im)
+        // Limit the margin to a quarter per edge on small canvases.
+        let width = (rect.width() - 100.).max(rect.width() * 0.5).max(1.);
+        let height = (rect.height() - 96.).max(rect.height() * 0.5).max(1.);
+        self.scale = (width as f64 / span.re)
+            .min(height as f64 / span.im)
             .clamp(1e-5, 1e6);
         if span.norm() == 0. {
             self.scale = 50.;
@@ -579,6 +582,15 @@ impl Geometry {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fit_on_small_canvas_keeps_geometry_visible() {
+        let mut camera = Camera::default();
+        camera.fit_bounds(
+            [Point::ZERO, Point::new(10., 20.)],
+            Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(80., 60.)),
+        );
+        assert_eq!(camera.scale, 1.5);
+    }
     use super::*;
     #[test]
     fn shoelace_handles_orientation_and_rejects_crossings() {

@@ -165,7 +165,10 @@ fn format_unit(value: f64, unit: &str) -> String {
     if value == 0. {
         return format!("0 {unit}");
     }
-    let exponent = ((value.abs().log10() / 3.).floor() as i32).clamp(-15, 15);
+    if !value.is_finite() {
+        return format!("{value} {unit}");
+    }
+    let exponent = ((value.abs().log10() / 3.).floor() as i32).clamp(-5, 5);
     let prefix = ["f", "p", "n", "µ", "m", "", "k", "M", "G", "T", "P"][(exponent + 5) as usize];
     let scaled = value / 1000_f64.powi(exponent);
     let number = if scaled.abs() >= 1000. || scaled.abs() < 0.001 {
@@ -177,4 +180,13 @@ fn format_unit(value: f64, unit: &str) -> String {
         "{} {prefix}{unit}",
         number.trim_end_matches('0').trim_end_matches('.')
     )
+}
+
+#[test]
+fn engineering_units_cover_extreme_magnitudes() {
+    assert_eq!(format_unit(1e-15, "s"), "1 fs");
+    assert_eq!(format_unit(-1e18, "Hz"), "-1.00000e18 Hz");
+    assert_eq!(format_unit(1e-30, "m"), "1.00000e-30 m");
+    assert_eq!(format_unit(f64::INFINITY, "s"), "inf s");
+    assert_eq!(format_unit(f64::NAN, "s"), "NaN s");
 }
