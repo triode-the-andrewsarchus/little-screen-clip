@@ -36,6 +36,13 @@ struct Key {
     single: Option<f64>,
 }
 
+pub(super) fn export_plate_rgba(pixels: &RgbaImage, flip: bool) -> RgbaImage {
+    if !flip {
+        return pixels.clone();
+    }
+    image::imageops::flip_vertical(pixels)
+}
+
 impl Key {
     fn render(
         &self,
@@ -76,6 +83,7 @@ impl Key {
             ctx.request_repaint();
             Some(Frame {
                 texture,
+                pixels: Arc::new(exposure.pixels),
                 height_ratio: exposure.height_ratio,
                 fraction: exposure.fraction,
             })
@@ -85,6 +93,7 @@ impl Key {
 
 struct Frame {
     texture: TextureHandle,
+    pixels: Arc<RgbaImage>,
     height_ratio: f32,
     fraction: f32,
 }
@@ -97,14 +106,16 @@ enum Compare {
     Slider,
 }
 
-#[derive(Default)]
 pub(super) struct Preview {
     depth: imaging::Depth,
     estimating: bool,
     mode: Compare,
     flip: bool,
     viewport: Viewport,
+    last_fit_scale: f32,
     pub row: Option<f64>,
+    pinned_row: Option<f64>,
+    hover_pixel: Option<(u32, u32, [u8; 3])>,
     key: Option<Key>,
     due: Option<Instant>,
     live_needed: bool,
@@ -113,11 +124,34 @@ pub(super) struct Preview {
     error: Option<String>,
 }
 
+impl Default for Preview {
+    fn default() -> Self {
+        Self {
+            depth: Default::default(),
+            estimating: false,
+            mode: Compare::default(),
+            flip: false,
+            viewport: Viewport::default(),
+            last_fit_scale: 1.,
+            row: None,
+            pinned_row: None,
+            hover_pixel: None,
+            key: None,
+            due: None,
+            live_needed: false,
+            task: None,
+            last: None,
+            error: None,
+        }
+    }
+}
+
 impl Preview {
     pub fn clear(&mut self) {
         *self = Self {
             mode: self.mode,
             flip: self.flip,
+            pinned_row: self.pinned_row,
             ..Self::default()
         };
     }
@@ -202,7 +236,14 @@ impl Preview {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, project: &Project, art: Source<'_>, height: f32) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        project: &Project,
+        art: Source<'_>,
+        height: f32,
+        save: &mut super::super::ToolExport,
+    ) -> bool {
         self.update(
             ui,
             Key {
@@ -214,77 +255,130 @@ impl Preview {
             &art,
         );
         let bottom = ui.cursor().top() + height;
-        let blink = self.controls(ui, art.map.is_some());
+        let (blink, clear_ghost) = self.controls(ui, art.map.is_some(), save);
         self.canvas(
             ui,
             art.original,
             (bottom - ui.cursor().top()).max(45.),
             blink,
         );
+        clear_ghost
     }
 
-    fn controls(&mut self, ui: &mut Ui, measured: bool) -> bool {
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.mode, Compare::Pair, "Side by side");
-            ui.selectable_value(&mut self.mode, Compare::Slider, "Slider");
-            ui.selectable_value(&mut self.mode, Compare::Blink, "Blink");
-            ui.separator();
-            ui.checkbox(&mut self.flip, "Flip output vertically")
-                .on_hover_text("Flip only the receiving plate preview");
-            if ui
-                .button("Fit photos")
-                .on_hover_text("Scroll to zoom · Drag to pan · Double-click to fit")
-                .clicked()
-            {
-                self.viewport.fit();
-            }
-            ui.separator();
-            let blink = self.mode == Compare::Blink && blink_requested(ui);
-            let source = if measured {
-                "Measured source"
-            } else {
-                "Source"
-            };
-            match self.mode {
-                Compare::Pair => ui.weak(format!("{source} on left · Hover to trace a row")),
-                Compare::Slider => ui.weak(format!("{source} on left · Drag to compare")),
-                Compare::Blink => ui.colored_label(
-                    if blink {
-                        ui.visuals().hyperlink_color
-                    } else {
-                        ui.visuals().weak_text_color()
-                    },
-                    "Hold Space for source",
-                ),
-            };
-            ui.separator();
-            if let Some(key) = &self.key
-                && key.imaging.active
-                && key.imaging.stray.active
-            {
-                let s = key.imaging.stray;
-                let label = if s.only.is_some() {
-                    "Isolated ghost"
-                } else {
-                    "Ghosts"
-                };
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    format!("{label} · {:.0}×", s.boost),
+    fn controls(
+        &mut self,
+        ui: &mut Ui,
+        measured: bool,
+        save: &mut super::super::ToolExport,
+    ) -> (bool, bool) {
+        let mut clear_ghost = false;
+        let blink = ui
+            .horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut self.mode, Compare::Pair, "Side by side");
+                ui.selectable_value(&mut self.mode, Compare::Slider, "Slider");
+                ui.selectable_value(&mut self.mode, Compare::Blink, "Blink");
+                ui.separator();
+                ui.checkbox(&mut self.flip, "Flip plate").on_hover_text(
+                    "Invert only the receiving plate vertically (real images invert across focus)",
                 );
-            }
-            self.status(ui);
-            blink
-        })
-        .inner
+                if ui
+                    .button("Fit photos")
+                    .on_hover_text("Scroll to zoom · Drag to pan · Double-click to fit")
+                    .clicked()
+                {
+                    self.viewport.fit();
+                }
+                if ui
+                    .button("1:1")
+                    .on_hover_text("Zoom to native source pixel size")
+                    .clicked()
+                {
+                    self.viewport.zoom = (1. / self.last_fit_scale.max(1e-3)).clamp(1., 64.);
+                }
+                let zoom_pct = (self.last_fit_scale * self.viewport.zoom * 100.).round();
+                ui.weak(format!("{zoom_pct:.0}%"));
+                if let Some(frame) = &self.last {
+                    let pixels = frame.pixels.clone();
+                    let flip = self.flip;
+                    save.png_export(ui, "optical-plate.png", move |_| {
+                        Ok(export_plate_rgba(&pixels, flip))
+                    });
+                } else {
+                    ui.add_enabled(false, egui::Button::new("Save PNG…"));
+                }
+                ui.separator();
+                let blink = self.mode == Compare::Blink && blink_requested(ui);
+                let source = if measured {
+                    "Measured source"
+                } else {
+                    "Source"
+                };
+                match self.mode {
+                    Compare::Pair => {
+                        ui.weak(format!("{source} on left · Hover to trace · Click to pin"))
+                    }
+                    Compare::Slider => {
+                        ui.weak(format!("{source} on left · Drag wipe · Click to pin"))
+                    }
+                    Compare::Blink => ui.colored_label(
+                        if blink {
+                            ui.visuals().hyperlink_color
+                        } else {
+                            ui.visuals().weak_text_color()
+                        },
+                        "Hold Space for source · Click to pin",
+                    ),
+                };
+                if self.pinned_row.is_some()
+                    && ui
+                        .button("Unpin row")
+                        .on_hover_text("Clear pinned ray-trace row")
+                        .clicked()
+                {
+                    self.pinned_row = None;
+                }
+                if let Some((px, py, [r, g, b])) = self.hover_pixel {
+                    ui.monospace(format!("({px}, {py}) {r:3},{g:3},{b:3}"));
+                }
+                ui.separator();
+                if let Some(key) = &self.key
+                    && key.imaging.active
+                    && key.imaging.stray.active
+                {
+                    let s = key.imaging.stray;
+                    if s.only.is_some() {
+                        if ui
+                            .button(
+                                egui::RichText::new(format!("Isolated ghost · {:.0}× ×", s.boost))
+                                    .color(ui.visuals().warn_fg_color),
+                            )
+                            .on_hover_text("Click to exit ghost isolation and restore composite")
+                            .clicked()
+                        {
+                            clear_ghost = true;
+                        }
+                    } else {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            format!("Ghosts · {:.0}×", s.boost),
+                        );
+                    }
+                }
+                self.status(ui);
+                blink
+            })
+            .inner;
+        (blink, clear_ghost)
     }
 
     fn status(&self, ui: &mut Ui) {
         if let Some(err) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, err);
         } else if self.estimating {
+            ui.spinner();
             ui.weak("Estimating depth…");
         } else if self.due.is_some() || self.task.is_some() {
+            ui.spinner();
             ui.weak(if self.due.is_some() {
                 "Live preview"
             } else {
@@ -329,6 +423,9 @@ impl Preview {
         } else {
             left
         };
+        if size.x > 0. && size.y > 0. {
+            self.last_fit_scale = (active.size() / size).min_elem();
+        }
         let (bounds, handle) = self.viewport.navigate(ui, active, &response, size, slider);
         let bounds = bounds.translate(left.center() - active.center());
         let (source, plate) = plane_rects(bounds, ratio);
@@ -353,15 +450,101 @@ impl Preview {
         if slider {
             draw_divider(&p, bounds.intersect(outer), handle);
         }
-        let row = if pair && response.hovered() {
-            ui_pointer_row(&p, source, left)
+
+        let hovered_row = if response.hovered()
+            && let Some(pointer) = p.ctx().pointer_hover_pos()
+        {
+            if (pair || slider || blink) && left.contains(pointer) {
+                pointer_row_in(&p, pointer, source, left, false)
+            } else if !blink && right.contains(pointer) {
+                pointer_row_in(&p, pointer, plate, right, self.flip)
+            } else {
+                None
+            }
         } else {
             None
         };
-        if self.row != row {
-            self.row = row;
+        if response.clicked() && hovered_row.is_some() {
+            if ui.input(|i| i.modifiers.shift) && self.pinned_row.is_some() {
+                self.pinned_row = None;
+            } else {
+                self.pinned_row = hovered_row;
+            }
+        }
+        if let Some(pinned) = self.pinned_row {
+            let accent_color = crate::tools::science::accent(ui);
+            if pair || slider || blink {
+                paint_row_line(&p, source, left, pinned, false, accent_color);
+            }
+            if !blink && self.last.is_some() {
+                paint_row_line(&p, plate, right, pinned, self.flip, accent_color);
+            }
+        }
+        let next_row = hovered_row.or(self.pinned_row);
+        if self.row != next_row {
+            self.row = next_row;
             ui.ctx().request_repaint();
         }
+        self.hover_pixel = if !blink
+            && let Some(frame) = &self.last
+            && response.hovered()
+            && let Some(ptr) = p.ctx().pointer_hover_pos()
+            && right.intersect(plate).contains(ptr)
+            && plate.width() > 0.
+            && plate.height() > 0.
+        {
+            let w = frame.pixels.width();
+            let h = frame.pixels.height();
+            if w > 0 && h > 0 {
+                let u = ((ptr.x - plate.left()) / plate.width()).clamp(0., 0.999999);
+                let mut v = ((ptr.y - plate.top()) / plate.height()).clamp(0., 0.999999);
+                if self.flip {
+                    v = 1. - v;
+                }
+                let px = (u * w as f32) as u32;
+                let py = (v * h as f32) as u32;
+                let [r, g, b, _] = frame.pixels.get_pixel(px, py).0;
+                Some((px, py, [r, g, b]))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+    }
+}
+
+fn pointer_row_in(
+    p: &egui::Painter,
+    pointer: egui::Pos2,
+    image: Rect,
+    clip: Rect,
+    flip: bool,
+) -> Option<f64> {
+    let visible = image.intersect(clip);
+    if !visible.contains(pointer) || image.height() <= 0. {
+        return None;
+    }
+    p.hline(visible.x_range(), pointer.y, (3., Color32::BLACK));
+    p.hline(visible.x_range(), pointer.y, (1., Color32::WHITE));
+    let t = ((pointer.y - image.center().y) * 2. / image.height()) as f64;
+    Some(if flip { -t } else { t })
+}
+
+fn paint_row_line(
+    p: &egui::Painter,
+    image: Rect,
+    clip: Rect,
+    row: f64,
+    flip: bool,
+    color: Color32,
+) {
+    let visible = image.intersect(clip);
+    let t = if flip { -row } else { row };
+    let y = image.center().y + (t as f32) * 0.5 * image.height();
+    if y >= visible.top() && y <= visible.bottom() {
+        p.hline(visible.x_range(), y, (2., Color32::BLACK));
+        p.hline(visible.x_range(), y, (1.2, color));
     }
 }
 
@@ -371,17 +554,6 @@ fn plane_rects(bounds: Rect, ratio: f32) -> (Rect, Rect) {
         Rect::from_center_size(bounds.center(), source),
         Rect::from_center_size(bounds.center(), source * vec2(1., ratio)),
     )
-}
-
-fn ui_pointer_row(p: &egui::Painter, image: Rect, clip: Rect) -> Option<f64> {
-    let visible = image.intersect(clip);
-    let pointer = p
-        .ctx()
-        .pointer_hover_pos()
-        .filter(|at| visible.contains(*at))?;
-    p.hline(visible.x_range(), pointer.y, (3., Color32::BLACK));
-    p.hline(visible.x_range(), pointer.y, (1., Color32::WHITE));
-    Some(((pointer.y - image.center().y) * 2. / image.height()) as f64)
 }
 
 #[cfg(test)]
@@ -397,5 +569,21 @@ mod tests {
             assert_eq!(source.width(), plate.width());
             assert_eq!(source.height() * ratio, plate.height());
         }
+    }
+
+    #[test]
+    fn export_plate_rgba_preserves_dimensions_and_respects_flip() {
+        let mut pixels = RgbaImage::new(3, 2);
+        pixels.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
+        pixels.put_pixel(0, 1, image::Rgba([40, 50, 60, 255]));
+
+        let plain = export_plate_rgba(&pixels, false);
+        assert_eq!(plain.dimensions(), (3, 2));
+        assert_eq!(plain.get_pixel(0, 0).0, [10, 20, 30, 255]);
+
+        let flipped = export_plate_rgba(&pixels, true);
+        assert_eq!(flipped.dimensions(), (3, 2));
+        assert_eq!(flipped.get_pixel(0, 0).0, [40, 50, 60, 255]);
+        assert_eq!(flipped.get_pixel(0, 1).0, [10, 20, 30, 255]);
     }
 }

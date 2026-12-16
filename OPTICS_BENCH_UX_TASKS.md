@@ -65,7 +65,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
   - Add per-surface `"Flat (∞)"` checkbox, clamp finite radius drag outside degenerate tiny-radius failure (`|R| >= half + 1`), add `"±"` sign-flip button, `"Reset asphere"` + conic hint, and non-destructive `"Symmetric"` toggle preserving last prescription.
   - Tests: `Flat` toggle and `±` flip keep `lens.check(p)` valid.
 
-- [ ] **OB-10: Plate preview PNG export, zoom readout, 1:1 view, spinners & row pinning**
+- [x] **OB-10: Plate preview PNG export, zoom readout, 1:1 view, spinners & row pinning**
   - Files: `bench/preview.rs`, `bench.rs`
   - Add `"Save PNG"` export via `ToolExport`, `{zoom}%` readout, `"1:1"` native pixel zoom button, live hover pixel `(x, y)` / `RGB` inspector, animated `spinner()` on background jobs, hover-to-trace-row across all compare modes with click/Shift-click row pinning, quick `"Flip plate"` hint, and clickable `"Isolated ghost"` warning badge.
   - Tests: RGBA image extraction matches exposure dimensions.

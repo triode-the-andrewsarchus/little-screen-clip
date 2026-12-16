@@ -443,7 +443,7 @@ impl Bench {
             }
             let nm = self.project.nm;
             if self.project.photo() {
-                self.photo_bench(right, height, nm, photo, item);
+                self.photo_bench(right, height, nm, photo, item, save);
             } else {
                 self.preview.clear();
                 self.canvas(right, (height - 112.).max(120.), nm);
@@ -464,6 +464,7 @@ impl Bench {
         nm: f64,
         photo: &mut super::photo::Photo,
         item: Option<&crate::ClipItem>,
+        save: &mut super::ToolExport,
     ) {
         let area = ui.available_rect_before_wrap();
         let bottom = ui.cursor().top() + height;
@@ -512,7 +513,7 @@ impl Bench {
         } else {
             self.canvas(ui, diagram, nm);
         }
-        self.plate_preview(ui, photo, has_plate, available, bottom);
+        self.plate_preview(ui, photo, has_plate, available, bottom, save);
         if photo.hovering {
             crate::tools::file_input::drop_overlay(
                 ui,
@@ -528,6 +529,7 @@ impl Bench {
         has_plate: bool,
         available: f32,
         bottom: f32,
+        save: &mut super::ToolExport,
     ) {
         if has_plate && self.project.scene.iter().any(|p| p.kind == Source) {
             if !self.studying() {
@@ -551,7 +553,9 @@ impl Bench {
             } else {
                 &self.project
             };
-            self.preview.show(ui, p, source, space);
+            if self.preview.show(ui, p, source, space, save) {
+                self.project.imaging.stray.only = None;
+            }
         } else {
             self.preview.clear();
             ui.weak("Add a source and a plate to receive the image.");
