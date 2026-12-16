@@ -782,6 +782,46 @@ fn optical_controls(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool) 
                 1000.0 / p.grating_lines.max(1.)
             ));
         }
+        Diffuser => {
+            ui.horizontal_wrapped(|ui| {
+                for (label, spread, trans) in [
+                    ("Mist 8°", 8., 0.92),
+                    ("Frosted 25°", 25., 0.85),
+                    ("Softbox 65°", 65., 0.72),
+                ] {
+                    if ui
+                        .selectable_label((p.diffuser_spread - spread).abs() < 0.1, label)
+                        .clicked()
+                    {
+                        p.diffuser_spread = spread;
+                        p.diffuser_transmission = trans;
+                    }
+                }
+            });
+            reset_field(
+                ui,
+                "Scatter spread ±",
+                &mut p.diffuser_spread,
+                defaults.diffuser_spread,
+                1.0..=85.,
+                "°",
+                0.5,
+            );
+            reset_slider(
+                ui,
+                &mut p.diffuser_transmission,
+                defaults.diffuser_transmission,
+                0.05..=1.,
+                "Transmission",
+            );
+            let mut rays = p.diffuser_rays;
+            if ui
+                .add(egui::Slider::new(&mut rays, 3..=9).text("Scattered rays"))
+                .changed()
+            {
+                p.diffuser_rays = rays;
+            }
+        }
         PolarSplit | Retarder | Polarizer | Rotator => polarization(ui, p, defaults),
         _ => {}
     }

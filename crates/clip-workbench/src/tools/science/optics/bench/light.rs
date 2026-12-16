@@ -139,6 +139,20 @@ impl Stokes {
         self.u = -self.u;
         self.v = -self.v;
     }
+    pub fn depolarize_partial(&mut self, amount: f64) {
+        let keep = (1. - amount).clamp(0., 1.);
+        self.q *= keep;
+        self.u *= keep;
+        self.v *= keep;
+    }
+    #[cfg(test)]
+    pub fn polarized_fraction(&self) -> f64 {
+        if self.i <= 1e-12 {
+            0.
+        } else {
+            (self.q * self.q + self.u * self.u + self.v * self.v).sqrt() / self.i
+        }
+    }
     pub fn diattenuate(&mut self, s: f64, p: f64, phase: f64) {
         let a = (self.i + self.q) * 0.5 * s;
         let b = (self.i - self.q) * 0.5 * p;

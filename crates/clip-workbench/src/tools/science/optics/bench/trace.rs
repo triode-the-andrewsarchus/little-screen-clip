@@ -18,6 +18,7 @@ pub(super) enum Kind {
     Stop,
     Blocker,
     Grating,
+    Diffuser,
     Plate,
     Flat,
     Slab,
@@ -76,12 +77,27 @@ pub(super) struct Part {
     pub grating_orders: u8,
     #[serde(default)]
     pub grating_reflective: bool,
+    #[serde(default = "default_diffuser_spread")]
+    pub diffuser_spread: f64,
+    #[serde(default = "default_diffuser_rays")]
+    pub diffuser_rays: u8,
+    #[serde(default = "default_diffuser_transmission")]
+    pub diffuser_transmission: f64,
 }
 fn default_grating_lines() -> f64 {
     500.
 }
 fn default_grating_orders() -> u8 {
     1
+}
+fn default_diffuser_spread() -> f64 {
+    22.
+}
+fn default_diffuser_rays() -> u8 {
+    5
+}
+fn default_diffuser_transmission() -> f64 {
+    0.85
 }
 mod position {
     use super::*;
@@ -134,6 +150,9 @@ impl Part {
             grating_lines: default_grating_lines(),
             grating_orders: default_grating_orders(),
             grating_reflective: false,
+            diffuser_spread: default_diffuser_spread(),
+            diffuser_rays: default_diffuser_rays(),
+            diffuser_transmission: default_diffuser_transmission(),
         }
     }
     pub fn name(&self) -> &'static str {
@@ -159,6 +178,7 @@ impl Part {
             Stop => "Aperture",
             Blocker => "Blocker",
             Grating => "Diffraction grating",
+            Diffuser => "Diffuser",
             Plate => "Plate",
         }
     }
@@ -303,8 +323,9 @@ impl Part {
                     .filter_map(|i| segment(ray, corners[i], corners[(i + 1) % 4], false))
                     .min_by(|a, b| a.distance.total_cmp(&b.distance))
             }
-            Thin | Stop | Blocker | Grating | Plate | Flat | Filter | Slide | Polarizer
-            | Retarder | Rotator | Depolarizer | Splitter | PolarSplit | Dichroic | CopyBeam => {
+            Thin | Stop | Blocker | Grating | Diffuser | Plate | Flat | Filter | Slide
+            | Polarizer | Retarder | Rotator | Depolarizer | Splitter | PolarSplit | Dichroic
+            | CopyBeam => {
                 let denom = ray.d.dot(&self.axis());
                 if denom.abs() < 1e-10 {
                     return None;
@@ -423,6 +444,48 @@ impl Path {
     fn reflect(&mut self, normal: V) {
         self.ray.d -= 2. * self.ray.d.dot(&normal) * normal;
     }
+    fn diffuse(&mut self, p: &Part, branches: &mut Vec<Self>) -> bool {
+        let axis = p.axis();
+        let facing = axis.dot(&self.ray.d);
+        if facing.abs() < 1e-8 {
+            return false;
+        }
+        let base_angle = self.ray.d.y.atan2(self.ray.d.x);
+        let n = p.diffuser_rays.clamp(3, 9) as usize;
+        let spread = p.diffuser_spread.clamp(1.0, 85.0).to_radians();
+        let sigma = (spread * 0.55).max(1e-4);
+        let mut scattered = Vec::with_capacity(n);
+        for k in 0..n {
+            let u = k as f64 / (n - 1) as f64 * 2. - 1.;
+            let offset = u * spread;
+            let a = base_angle + offset;
+            let dir = V::new(a.cos(), a.sin());
+            if dir.dot(&axis) * facing > 0.05 {
+                let weight = (-0.5 * (offset / sigma).powi(2)).exp();
+                scattered.push((weight, dir));
+            }
+        }
+        let total: f64 = scattered.iter().map(|(w, _)| *w).sum();
+        if total <= 0. || scattered.is_empty() {
+            return false;
+        }
+        let trans = p.diffuser_transmission.clamp(0.05, 1.0);
+        let mut base = self.clone();
+        base.light.depolarize_partial(0.75);
+        let (w0, dir0) = scattered[0];
+        self.ray.d = dir0;
+        self.light = base.light;
+        self.light.scale(trans * w0 / total);
+        for &(w, dir) in &scattered[1..] {
+            let mut branch = base.clone();
+            branch.ray.d = dir;
+            branch.light.scale(trans * w / total);
+            if branch.light.i > 1e-10 {
+                branches.push(branch);
+            }
+        }
+        true
+    }
     fn lens(&mut self, p: &Part, h: f64) {
         let axis = p.axis();
         let tangent = p.tangent();
@@ -534,6 +597,11 @@ impl Path {
             Thick | Prism | Slab | GlassShape => self.refract(p, i, hit, nm),
             Grating => {
                 if !self.diffract(p, nm, branches) {
+                    return Some(End::Blocked);
+                }
+            }
+            Diffuser => {
+                if !self.diffuse(p, branches) {
                     return Some(End::Blocked);
                 }
             }
@@ -779,5 +847,32 @@ mod tests {
         let ray_top = trace(&[custom.clone()], source.launch(0.8), 550.).unwrap();
         let ray_bot = trace(&[custom], source.launch(-0.8), 550.).unwrap();
         assert!(ray_top.d.y < -0.05 && ray_bot.d.y > 0.05);
+    }
+    #[test]
+    fn diffuser_scatters_conserves_energy_and_partially_depolarizes() {
+        let mut source = Part::new(Source, 0.);
+        source.light.degree = 1.0;
+        let mut diffuser = Part::new(Diffuser, 40.);
+        diffuser.diffuser_spread = 30.;
+        diffuser.diffuser_rays = 5;
+        diffuser.diffuser_transmission = 0.8;
+        let mut outs = Vec::new();
+        propagate(
+            std::slice::from_ref(&diffuser),
+            Path::launch(&source, source.launch(0.), 0., 550.),
+            550.,
+            |_, _, _| {},
+            |end, path| {
+                if matches!(end, End::Escaped) {
+                    outs.push(path.clone());
+                }
+            },
+        );
+        assert_eq!(outs.len(), 5);
+        let power: f64 = outs.iter().map(|p| p.light.i).sum();
+        assert!((power - 0.8).abs() < 1e-9);
+        assert!(outs.iter().any(|p| p.ray.d.y > 0.4) && outs.iter().any(|p| p.ray.d.y < -0.4));
+        let pol_ratio = outs[0].light.polarized_fraction();
+        assert!((pol_ratio - 0.25).abs() < 1e-9);
     }
 }

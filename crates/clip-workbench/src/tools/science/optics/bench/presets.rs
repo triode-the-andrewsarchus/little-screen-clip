@@ -82,6 +82,7 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Beam blocker",
             "Custom arc lens",
             "Formula lens f(x)<y<g(x)",
+            "Frosted diffuser",
         ],
     ),
     (
@@ -166,6 +167,7 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
         (4, 13) => "Opaque physical blocker casting a crisp shadow in a parallel beam",
         (4, 14) => "Custom D-shaped glass built from a straight edge and circular arc",
         (4, 15) => "Freeform lens bounded by parabolic inequality curves f(x) < y < g(x)",
+        (4, 16) => "Frosted glass screen scattering a narrow laser beam into a soft fan",
         (5, 0) => "Plano-convex singlet focused with front stop",
         (5, 1) => "Positive meniscus singlet with front stop",
         (5, 2) => "Parabolic asphere with 4th-order departure term",
@@ -395,7 +397,7 @@ fn rays(s: &mut Vec<Part>, i: usize) {
     };
     let kind = [
         Thin, Thin, Mirror, Mirror, Flat, Prism, Slab, Splitter, CopyBeam, PolarSplit, Dichroic,
-        Flat, Grating, Blocker, GlassShape, GlassShape,
+        Flat, Grating, Blocker, GlassShape, GlassShape, Diffuser,
     ][i];
     let p = add(s, kind, 160.);
     p.negative = matches!(i, 1 | 3);
@@ -427,6 +429,11 @@ fn rays(s: &mut Vec<Part>, i: usize) {
         15 => {
             p.custom_glass = Some(super::custom_glass::CustomGlass::parabolic_lens());
             s[0].half = 18.;
+        }
+        16 => {
+            p.diffuser_spread = 28.;
+            p.diffuser_rays = 7;
+            s[0].emission = Emission::SingleRay;
         }
         _ => {}
     }

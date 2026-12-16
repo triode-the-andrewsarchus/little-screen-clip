@@ -653,4 +653,22 @@ mod tests {
         assert!(mixed.pixels[(0, center_y)][0] > baseline.pixels[(0, center_y)][0] + 40);
         assert!(mixed.pixels[(0, 2)][2] > baseline.pixels[(0, 2)][2]);
     }
+
+    #[test]
+    fn single_ray_through_diffuser_illuminates_multiple_plate_rows() {
+        let mut laser = Part::new(Kind::Source, 0.);
+        laser.emission = Emission::SingleRay;
+        laser.light.power = 2.;
+        let mut diffuser = Part::new(Kind::Diffuser, 40.);
+        diffuser.diffuser_spread = 28.;
+        diffuser.diffuser_rays = 7;
+        let plate = Part::new(Kind::Plate, 80.);
+        let scene = [laser, diffuser, plate];
+        let white = RgbaImage::from_pixel(2, 24, Rgba([255; 4]));
+        let out = capture(&scene, &white);
+        let lit_rows = (0..out.pixels.height())
+            .filter(|&y| out.pixels[(0, y)][0] > 15)
+            .count();
+        assert!(lit_rows >= 5, "expected diffused rows >= 5, got {lit_rows}");
+    }
 }

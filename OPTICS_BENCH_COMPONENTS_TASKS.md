@@ -4,7 +4,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
 
 ## Phase 1 — Scattering, Mirrors, Filters & Masks
 
-- [ ] **OC-1: Diffuser / frosted ground glass (scattering screen)**
+- [x] **OC-1: Diffuser / frosted ground glass (scattering screen)**
   - Files: `bench/trace.rs`, `bench/light.rs`, `bench/project.rs`, `bench/canvas.rs`, `bench/inspector.rs`, `bench/picker.rs`, `bench/controls.rs`, `bench/snap.rs`, `bench/presets.rs`, `bench/plate.rs`
   - Add `Kind::Diffuser` scattering transmitted rays into configurable angular spread (`diffuser_spread`), fan count (`diffuser_rays`), and transmission (`diffuser_transmission`) with Gaussian angular weighting and partial depolarization.
   - Render frosted bar on canvas, schematic in picker, quick inspector presets (`Mist 8°`, `Frosted 25°`, `Softbox 65°`), and `"Frosted diffuser"` preset.

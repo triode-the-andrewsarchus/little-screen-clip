@@ -156,6 +156,9 @@ impl Part {
             && (1.0..=180.).contains(&self.half_angle)
             && (50.0..=2400.).contains(&self.grating_lines)
             && self.grating_orders <= 3
+            && (1.0..=85.).contains(&self.diffuser_spread)
+            && (3..=9).contains(&self.diffuser_rays)
+            && (0.05..=1.).contains(&self.diffuser_transmission)
     }
 }
 impl super::light::Settings {

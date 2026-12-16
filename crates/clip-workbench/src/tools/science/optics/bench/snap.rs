@@ -178,6 +178,7 @@ fn snap_position(
             | Stop
             | Blocker
             | Grating
+            | Diffuser
             | Filter
             | Slide
             | Polarizer

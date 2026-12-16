@@ -278,6 +278,7 @@ impl Bench {
                     p.grating_lines,
                     if p.grating_reflective { " · refl" } else { "" }
                 ),
+                Diffuser => format!(" · ±{:.0}°", p.diffuser_spread),
                 _ => String::new(),
             };
             response.clone().on_hover_text(format!(
@@ -1488,6 +1489,19 @@ impl Surface {
                         (1.5, ink.gamma_multiply(0.65)),
                     );
                 }
+                return;
+            }
+            Diffuser => {
+                self.paint.line_segment(
+                    [point(0., -h), point(0., h)],
+                    (5.5, ink.gamma_multiply(0.28)),
+                );
+                self.paint.extend(Shape::dashed_line(
+                    &[point(0., -h), point(0., h)],
+                    stroke,
+                    3.,
+                    3.,
+                ));
                 return;
             }
             Plate => {

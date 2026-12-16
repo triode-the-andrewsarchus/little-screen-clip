@@ -150,6 +150,14 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
         keywords: "diffract spectrum interference lines ruling",
     },
     ComponentMeta {
+        kind: Diffuser,
+        emission: None,
+        category: "Light & color",
+        name: "Diffuser",
+        subtitle: "Scatters beam / softbox",
+        keywords: "frosted ground glass scatter diffuse haze softbox mist",
+    },
+    ComponentMeta {
         kind: Polarizer,
         emission: None,
         category: "Polarization",
@@ -551,6 +559,22 @@ fn paint_preview(
                 p.line_segment([pos2(cx - 3., y), pos2(cx + 3., y)], (1.2, ink));
             }
         }
+        Diffuser => {
+            p.line_segment([pos2(left, cy), pos2(cx, cy)], (1.5, ray));
+            for dy in [-10., -5., 0., 5., 10.] {
+                p.line_segment(
+                    [pos2(cx, cy), pos2(right, cy + dy)],
+                    (1.1, ray.gamma_multiply(0.75)),
+                );
+            }
+            p.line_segment(
+                [pos2(cx, top), pos2(cx, bot)],
+                (4., ink.gamma_multiply(0.35)),
+            );
+            for i in -3..=3 {
+                p.circle_filled(pos2(cx, cy + i as f32 * 3.5), 1.0, ink);
+            }
+        }
         Plate => {
             for dy in [-10., 0., 10.] {
                 p.line_segment([pos2(left, cy + dy), pos2(cx + 8., cy)], (1.2, ray));
@@ -673,6 +697,7 @@ mod tests {
             Stop,
             Blocker,
             Grating,
+            Diffuser,
             Plate,
             Flat,
             Slab,

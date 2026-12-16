@@ -137,6 +137,7 @@ mod tests {
             Kind::Stop,
             Kind::Blocker,
             Kind::Grating,
+            Kind::Diffuser,
             Kind::Plate,
             Kind::Flat,
             Kind::Slab,
