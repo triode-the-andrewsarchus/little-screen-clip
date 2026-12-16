@@ -23,9 +23,17 @@ Open **CPL capture** and choose **Car window** to try the [four-angle OPID examp
 
 The first shot defines zero. For each linear RGB channel the bench estimates total intensity from the mean of the two opposing sums, Q from 0° minus 90° and U from 45° minus 135°. Circular polarization is unmeasured and assumed zero. The diagram combines each row’s polarization while the plate uses individual pixels. These measurements replace the synthetic polarization controls on all photo emitters. **Single photo** returns to the ordinary source. Captures stay in this session and are separate from layout files.
 
+### Lens prescriptions
+
+In **Layouts → Lens assemblies** start with a singlet, cemented doublet or triplet. Select the lens and choose **Edit surfaces** to enter signed radii. The reference axis runs left to right before tilt. A positive radius places the center of curvature after the vertex. Zero gives a plane. **From front** measures the axial distance to a glass interface from the first vertex. Changing the overall thickness scales those distances proportionally. The diagram shows the cemented faces and rays refract directly between the adjacent glasses.
+
+The asphere control uses the conic base sag plus three even terms. An order 4 setting of 10 µm adds 10 µm at the clear radius and 0.625 µm halfway out. Sag and normals use the same equation. Check the thinnest section before tracing. The editor samples 65 radial positions to flag invalid conics or crossing surfaces. A horizontal-power cylinder is flat in the vertical section.
+
+Give parts the same nonzero **Move group** number to translate them together by dragging a handle or editing X and Y. Zero leaves a component independent.
+
 ### Editing a layout
 
-**Layouts** offers 47 starting points. Drag empty space to pan, scroll over the bench to zoom around the pointer and use **Fit** to recover the whole scene. Drag the horizontal divider to give either the photo or the ray diagram more room. The inspector lists every component, including those outside the viewport. Select a handle and press Delete to remove it. Ctrl+Z and Ctrl+Y undo and redo edits, including switching layouts.
+**Layouts** offers 53 starting points. Drag empty space to pan, scroll over the bench to zoom around the pointer and use **Fit** to recover the whole scene. Drag the horizontal divider to give either the photo or the ray diagram more room. The inspector lists every component, including those outside the viewport. Select a handle and press Delete to remove it. Ctrl+Z and Ctrl+Y undo and redo edits, including switching layouts.
 
 Use **Save JSON** to write a reusable layout and **Open** or drop a JSON file to load one. Layouts store up to 96 components, their optical settings, the diagram ray count and wavelength mode. The current photograph and viewport are separate. Opening a layout never reads a photo path from the file.
 

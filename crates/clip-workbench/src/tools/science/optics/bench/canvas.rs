@@ -189,7 +189,7 @@ impl Bench {
         if let (true, Some(grab), Some(point)) = (r.dragged(), self.grab, r.interact_pointer_pos())
         {
             let p = s.unmap(point) + grab;
-            self.project.scene[self.selected].pos = bounded(p);
+            self.project.move_component(self.selected, bounded(p));
         } else if r.dragged() {
             let delta = r.drag_delta();
             self.camera.center =
@@ -476,6 +476,22 @@ impl Surface {
                     return;
                 }
                 Shape::line_segment(line, stroke)
+            }
+            Thick if p.lens.is_some() => {
+                let lens = p.lens.unwrap();
+                let face = |i, sign: f64| {
+                    (0..=64).filter_map(move |k| {
+                        let y = h * sign * (k as f64 / 32. - 1.);
+                        lens.section(&p, i, y).map(|x| point(x, y))
+                    })
+                };
+                for i in 1..lens.layers {
+                    self.paint.add(Shape::line(
+                        face(i, 1.).collect(),
+                        Stroke::new(1.5, ink.gamma_multiply(0.75)),
+                    ));
+                }
+                Shape::closed_line(face(0, 1.).chain(face(lens.layers, -1.)).collect(), stroke)
             }
             Thick => Shape::closed_line(curve(1.).chain(curve(-1.)).collect(), stroke),
             Mirror => Shape::line(curve(1.).collect(), stroke),

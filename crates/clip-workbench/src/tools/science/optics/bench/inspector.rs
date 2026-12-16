@@ -35,9 +35,19 @@ impl Bench {
                 self.project.nm
             };
             if let Some(p) = self.project.scene.get_mut(self.selected) {
+                let start = p.pos;
                 ui.push_id((self.selected, p.name()), |ui| {
-                    properties(ui, p, nm, self.capture.source().is_some())
+                    properties(ui, p, nm, self.capture.source().is_some());
+                    ui.horizontal(|ui|{
+                        ui.label("Move group");
+                        ui.add(egui::DragValue::new(&mut p.group).range(0..=32).custom_formatter(|v,_|if v==0.{"None".to_owned()}else{format!("{}",v as u8)}))
+                            .on_hover_text("Components with the same nonzero number move together. Double-click to type.");
+                    });
                 });
+                if p.pos != start {
+                    let target = std::mem::replace(&mut p.pos, start);
+                    self.project.move_component(self.selected, target);
+                }
             }
         }
         ui.separator();
@@ -93,7 +103,11 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool) {
     if matches!(p.kind, Thick | Slab) {
         field(ui, "Center thickness", &mut p.thick, 1.0..=200., "mm", 0.2);
     }
+    if p.kind == Thick {
+        prescription::editor(ui, p);
+    }
     match p.kind {
+        Thick if p.lens.is_some() => {}
         Thick | Mirror => {
             field(ui, "Radius", &mut p.radius, 5.0..=5000., "mm", 0.5);
             ui.checkbox(
@@ -124,23 +138,8 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool) {
 }
 fn material(ui: &mut Ui, p: &mut Part, nm: f64) {
     ui.separator();
-    let before = p.glass;
-    catalog::select(ui, &mut p.glass, true);
-    if before != p.glass {
-        if p.glass == 4 {
-            let prev = Part {
-                glass: before,
-                ..*p
-            };
-            p.light.nd = prev.ior(587.56);
-            p.light.abbe = (p.light.nd - 1.) / (prev.ior(486.1) - prev.ior(656.3));
-        } else {
-            p.light.tint = if p.glass == 3 {
-                [250, 199, 95]
-            } else {
-                [255; 3]
-            };
-        }
+    if p.lens.is_none() {
+        choose_glass(ui, p);
     }
     if p.glass == 4 {
         field(ui, "Index at d", &mut p.light.nd, 1.0..=3., "", 0.0001);
@@ -257,5 +256,26 @@ fn polarization(ui: &mut Ui, p: &mut Part) {
         ui.weak("Delay = Δn × thickness. Wave fractions at 550 nm. View between polarizers to see color.");
     } else if p.kind != PolarSplit {
         field(ui, "Axis sweep ±", &mut l.gradient, -180.0..=180., "°", 0.5);
+    }
+}
+
+pub(super) fn choose_glass(ui: &mut Ui, p: &mut Part) {
+    let before = p.glass;
+    catalog::select(ui, &mut p.glass, true);
+    if before != p.glass {
+        if p.glass == 4 {
+            let prev = Part {
+                glass: before,
+                ..*p
+            };
+            p.light.nd = prev.ior(587.56);
+            p.light.abbe = (p.light.nd - 1.) / (prev.ior(486.1) - prev.ior(656.3));
+        } else {
+            p.light.tint = if p.glass == 3 {
+                [250, 199, 95]
+            } else {
+                [255; 3]
+            };
+        }
     }
 }

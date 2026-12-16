@@ -79,6 +79,17 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Two-mirror periscope",
         ],
     ),
+    (
+        "Lens assemblies",
+        &[
+            "Plano-convex",
+            "Meniscus",
+            "Even asphere",
+            "Vertical cylinder",
+            "Cemented doublet",
+            "Cemented triplet",
+        ],
+    ),
 ];
 
 pub(super) fn make(group: usize, i: usize) -> Project {
@@ -89,7 +100,8 @@ pub(super) fn make(group: usize, i: usize) -> Project {
         1 => glass(s, i),
         2 => polarization(s, i),
         3 => slides(s, i),
-        _ => rays(s, i),
+        4 => rays(s, i),
+        _ => assembly(s, i),
     }
     project
 }
@@ -162,12 +174,7 @@ fn glass(s: &mut Vec<Part>, i: usize) {
             }
             add(s, Stop, 149.).half = 10.;
             s[2].light.power = 3.;
-            let center = |t| super::trace(&s[..2], s[0].launch(t), 546.1);
-            if let (Some(a), Some(b)) = (center(-0.01), center(0.01))
-                && let Some((focus, false)) = super::crossing(a, b)
-            {
-                s[2].pos = focus;
-            }
+            focus_plate(s);
         }
         9 => {
             let window = add(s, Slab, 100.);
@@ -181,6 +188,51 @@ fn glass(s: &mut Vec<Part>, i: usize) {
     }
 }
 
+fn focus_plate(s: &mut [Part]) {
+    let center = |t| super::trace(&s[..2], s[0].launch(t), 546.1);
+    if let (Some(a), Some(b)) = (center(-0.01), center(0.01))
+        && let Some((focus, false)) = super::crossing(a, b)
+    {
+        s[2].pos = focus;
+    }
+}
+fn assembly(s: &mut Vec<Part>, i: usize) {
+    use super::lens::{Face, Form, Prescription};
+    let p = &mut s[1];
+    p.kind = Thick;
+    p.group = 1;
+    p.half = 14.;
+    p.thick = 13.;
+    let mut lens = Prescription::from_part(p);
+    let radii = match i {
+        0 => [36., 0., 0., 0.],
+        1 => [25., 72., 0., 0.],
+        2 => [70., -70., 0., 0.],
+        3 => [72., -72., 0., 0.],
+        4 => [38., -27., -137., 0.],
+        _ => [54., -55., 55., -54.],
+    };
+    lens.faces = radii.map(Face::spherical);
+    if i == 2 {
+        lens.faces[0].conic = -1.;
+        lens.faces[1].departure[0] = -10.;
+    } else if i == 3 {
+        lens.form = Form::VerticalPower;
+    } else if i >= 4 {
+        lens.layers = i - 2;
+        lens.joins = if i == 4 { [0.66, 0.8] } else { [0.35, 0.65] };
+        lens.glass[0] = super::catalog::GLASSES
+            .iter()
+            .position(|g| g.0 == "F2")
+            .unwrap();
+    }
+    p.lens = Some(lens);
+    let stop = add(s, Stop, 152.);
+    stop.group = 1;
+    stop.half = 10.;
+    s[2].light.power = 3.;
+    focus_plate(s);
+}
 fn polarization(s: &mut Vec<Part>, i: usize) {
     add(s, Stop, 159.99).half = 29.;
     s[2].light.power = 2.;
@@ -283,6 +335,11 @@ mod tests {
         for (group, (_, items)) in GROUPS.iter().enumerate() {
             for (i, label) in items.iter().enumerate() {
                 let p = make(group, i);
+                for part in &p.scene {
+                    if let Some(lens) = &part.lens {
+                        lens.check(part).unwrap();
+                    }
+                }
                 let bytes = serde_json::to_vec(&p).unwrap();
                 let restored = Project::decode(&bytes).unwrap();
                 assert_eq!(restored.scene.len(), p.scene.len());

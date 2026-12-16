@@ -3,8 +3,10 @@ mod canvas;
 mod capture;
 mod catalog;
 mod inspector;
+mod lens;
 mod light;
 mod plate;
+mod prescription;
 mod presets;
 mod preview;
 mod project;
@@ -220,6 +222,22 @@ impl Bench {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(left, |ui| self.inspector(ui));
+            for (i, p) in self.project.scene.iter().enumerate() {
+                if let Some(lens) = &p.lens
+                    && let Err(msg) = lens.check(p)
+                {
+                    right.colored_label(
+                        right.visuals().warn_fg_color,
+                        format!("Lens {} · {msg}", i + 1),
+                    );
+                    if right.button("Edit this lens").clicked() {
+                        self.selected = i;
+                    }
+                    self.preview.clear();
+                    self.canvas(right, (height - 170.).max(100.), self.project.nm);
+                    return;
+                }
+            }
             let nm = self.project.nm;
             if self.project.photo() {
                 self.photo_bench(right, height, nm, photo, item);

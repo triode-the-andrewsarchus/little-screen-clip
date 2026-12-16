@@ -2,6 +2,7 @@
 //! Angles increase clockwise in the local, y-down canvas coordinates.
 #[cfg(test)]
 use super::catalog::index;
+use super::lens::{Prescription, Vec3};
 use super::light::{Settings, Stokes};
 use nalgebra::Vector2;
 use serde::{Deserialize, Serialize};
@@ -40,6 +41,10 @@ use Kind::*;
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
 pub(super) struct Part {
     pub kind: Kind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lens: Option<Prescription>,
+    #[serde(default)]
+    pub group: u8,
     #[serde(with = "position")]
     pub pos: V,
     pub light: Settings,
@@ -74,6 +79,8 @@ impl Part {
         }
         Self {
             light,
+            lens: None,
+            group: 0,
             kind,
             pos: V::new(x, 0.),
             half: if matches!(kind, Source | Plate) {
@@ -204,10 +211,37 @@ impl Part {
                     distance,
                     normal: v.normalize(),
                     rim: false,
+                    face: None,
                 });
             }
         }
         None
+    }
+    fn prescription_hit(&self, ray: Ray, lens: &Prescription) -> Option<Hit> {
+        let axis = self.axis();
+        let tangent = self.tangent();
+        let local = |v: V| Vec3::new(v.dot(&axis), v.dot(&tangent), 0.);
+        let origin = local(ray.p - self.pos);
+        let dir = local(ray.d);
+        let faces = (0..=lens.layers).filter_map(|i| {
+            let vertex = Vec3::x() * lens.vertex(i, self.thick);
+            let (distance, n) =
+                lens.faces[i].intersect(origin - vertex, dir, self.half, lens.form)?;
+            Some(Hit {
+                distance,
+                normal: axis * n.x + tangent * n.y,
+                rim: false,
+                face: Some(i),
+            })
+        });
+        let edges = [self.half, -self.half].into_iter().filter_map(|y| {
+            let a = lens.section(self, 0, y)?;
+            let b = lens.section(self, lens.layers, y)?;
+            segment(ray, self.world(a, y), self.world(b, y), true)
+        });
+        faces
+            .chain(edges)
+            .min_by(|a, b| a.distance.total_cmp(&b.distance))
     }
     fn hit(&self, ray: Ray) -> Option<Hit> {
         match self.kind {
@@ -245,9 +279,13 @@ impl Part {
                     distance,
                     normal: self.axis(),
                     rim: false,
+                    face: None,
                 })
             }
             Thick => {
+                if let Some(lens) = &self.lens {
+                    return self.prescription_hit(ray, lens);
+                }
                 let t = self.thick / 2.;
                 let rim = t - self.sag(self.half);
                 let edge = |h| segment(ray, self.world(-rim, h), self.world(rim, h), true);
@@ -283,12 +321,14 @@ fn segment(ray: Ray, a: V, b: V, rim: bool) -> Option<Hit> {
         distance,
         normal: V::new(-v.y, v.x).normalize(),
         rim,
+        face: None,
     })
 }
 struct Hit {
     distance: f64,
     normal: V,
     rim: bool,
+    face: Option<usize>,
 }
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Ray {
@@ -333,9 +373,23 @@ impl Path {
             - h / if p.negative { -p.focal } else { p.focal };
         self.ray.d = (axis * facing.signum() + tangent * slope).normalize();
     }
-    fn refract(&mut self, p: &Part, i: usize, normal: V, nm: f64) {
-        let n = p.ior(nm);
-        let ratio = if self.glass.is_some() { n } else { 1. / n };
+    fn refract(&mut self, p: &Part, i: usize, hit: Hit, nm: f64) {
+        let normal = hit.normal;
+        let (ratio, inside) = if let (Some(face), Some(lens)) = (hit.face, &p.lens) {
+            let (a, b) = lens.media(p, face, nm);
+            if self.ray.d.dot(&normal) > 0. {
+                (a / b, face < lens.layers)
+            } else {
+                (b / a, face > 0)
+            }
+        } else {
+            let n = p.ior(nm);
+            if self.glass.is_some() {
+                (n, false)
+            } else {
+                (1. / n, true)
+            }
+        };
         let cos = self.ray.d.dot(&normal).abs();
         let transmitted = transmit(&mut self.ray, normal, ratio);
         self.light.glass(
@@ -344,7 +398,7 @@ impl Path {
             transmitted.then(|| self.ray.d.dot(&normal).abs()),
         );
         if transmitted {
-            self.glass = self.glass.is_none().then_some(i);
+            self.glass = inside.then_some(i);
         }
     }
     fn interact(
@@ -364,7 +418,7 @@ impl Path {
                 self.reflect(hit.normal);
                 self.light.mirror();
             }
-            Thick | Prism | Slab => self.refract(p, i, hit.normal, nm),
+            Thick | Prism | Slab => self.refract(p, i, hit, nm),
             Splitter | CopyBeam | PolarSplit | Dichroic => {
                 let mut side = self.clone();
                 side.light = self.light.split(p, nm);
@@ -487,6 +541,37 @@ mod tests {
         }
         let scene = [Part::new(Source, 0.), Part::new(Thick, 120.)];
         assert!(image(&scene, 486.).0.x < image(&scene, 656.).0.x);
+    }
+    #[test]
+    fn cemented_flat_layers_use_three_fresnel_interfaces() {
+        let mut p = Part::new(Thick, 50.);
+        let mut lens = Prescription::from_part(&p);
+        lens.set_layers(2);
+        lens.faces = [Default::default(); 4];
+        p.lens = Some(lens);
+        let source = Part::new(Source, 0.);
+        for back in [false, true] {
+            let mut ray = source.launch(0.);
+            if back {
+                ray.p.x = 100.;
+                ray.d.x = -1.;
+            }
+            let mut energy = 0.;
+            propagate(
+                &[p],
+                Path::launch(&source, ray, 0., 550.),
+                550.,
+                |_, _, _| {},
+                |_, path| energy = path.light.i,
+            );
+            let expected = (0..3)
+                .map(|i| {
+                    let (a, b) = lens.media(&p, i, 550.);
+                    4. * a * b / (a + b).powi(2)
+                })
+                .product::<f64>();
+            assert!((energy - expected).abs() < 1e-8, "{energy} vs {expected}");
+        }
     }
     #[test]
     fn prism_angle_dispersion_and_aperture_stop() {

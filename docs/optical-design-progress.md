@@ -4,7 +4,7 @@ All additions use the editable bench layout. Keep old projects readable and reta
 
 - [ ] **Full-field imaging** — trace a two-dimensional pupil in 3D, render a spatially varying blur map, support shaped stops, anamorphic optics, bokeh and depth from Depth Anything 3.
 - [ ] **Image quality** — field spots and point spread, contrast transfer, through-focus, field curvature, distortion, vignetting and aberration diagnostics from the actual scene.
-- [ ] **Lens geometry** — searchable dispersion catalog, independent faces, conics and aspheres, cylinders, cemented assemblies and movable groups.
+- [x] **Lens geometry** — searchable dispersion catalog, independent faces, conics and aspheres, cylinders, cemented assemblies and movable groups.
 - [ ] **Optimization** — choose adjustable variables, bounded targets, background search, before/after review and undoable application.
 - [ ] **Ghosts and coatings** — Fresnel reflection paths, identify contributing surfaces, single, multiple and editable coating layers, flare, scatter and barrel reflection.
 - [ ] **Spectral imaging** — 3/9/31/81 wavelengths, spectral filters and illuminants, birefringence, polarization and thin films. Document the assumptions behind reconstructed RGB spectra.
@@ -16,3 +16,7 @@ All additions use the editable bench layout. Keep old projects readable and reta
 - Test analytic and limiting cases and regression-test old layouts.
 - Exercise the controls and review rendered workbench captures for ordinary and polarization photos. Keep screenshots out of the repository.
 - Verify formats, static analysis, the release application, tests, projected image correctness and the remote branch.
+
+### Geometry checks
+
+Catalog coverage, analytic spherical normals, paraboloid sag, cylinder orientation, invalid geometry, movement and old layouts have tests in the bench modules. The cemented flat-plate test checks power in both directions against three interfaces. The preset test loads and projects every assembly. Reviewed the doublet in a 1920 × 1080 release build and moved the first glass selector into the face sequence.

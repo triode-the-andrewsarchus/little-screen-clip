@@ -35,6 +35,21 @@ impl Default for Project {
     }
 }
 impl Project {
+    pub fn move_component(&mut self, index: usize, target: super::V) {
+        let group = self.scene[index].group;
+        let mut delta = target - self.scene[index].pos;
+        let linked = |i: usize, p: &Part| i == index || (group != 0 && p.group == group);
+        for (_, p) in self.scene.iter().enumerate().filter(|(i, p)| linked(*i, p)) {
+            for k in 0..2 {
+                delta[k] = delta[k].clamp(-10000. - p.pos[k], 10000. - p.pos[k]);
+            }
+        }
+        for (i, p) in self.scene.iter_mut().enumerate() {
+            if linked(i, p) {
+                p.pos += delta;
+            }
+        }
+    }
     pub fn photo(&self) -> bool {
         self.scene
             .iter()
@@ -66,7 +81,12 @@ impl Project {
 }
 impl Part {
     fn valid_dims(&self) -> bool {
-        self.pos.abs().max() <= 10000.
+        self.group <= 32
+            && self
+                .lens
+                .as_ref()
+                .is_none_or(|l| self.kind == Thick && l.valid())
+            && self.pos.abs().max() <= 10000.
             && self.angle.abs() <= 180.
             && (1.0..=500.).contains(&self.half)
             && (5.0..=2000.).contains(&self.focal)
@@ -123,7 +143,7 @@ impl Bench {
                 )?,
             };
             let Some(path) = path else { return Ok(None) };
-            let bytes = read_file_snapshot(&path, 256 * 1024).map_err(|e| e.to_string())?;
+            let bytes = read_file_snapshot(&path, 1024 * 1024).map_err(|e| e.to_string())?;
             Project::decode(&bytes).map(Some)
         });
         self.files.pending = Some(Load {
@@ -188,7 +208,7 @@ mod tests {
         let mut p = Project::default();
         p.scene.resize(MAX_PARTS, Part::new(Polarizer, 1.));
         let bytes = serde_json::to_vec_pretty(&p).unwrap();
-        assert!(bytes.len() < 256 * 1024);
+        assert!(bytes.len() < 1024 * 1024);
         assert_eq!(Project::decode(&bytes).unwrap().scene.len(), MAX_PARTS);
         let rejected = |p: &Project| Project::decode(&serde_json::to_vec(p).unwrap()).is_err();
         p.scene.push(Part::new(Flat, 2.));
@@ -200,6 +220,22 @@ mod tests {
         assert!(rejected(&p));
     }
 
+    #[test]
+    fn moving_an_assembly_preserves_spacing_and_other_parts() {
+        let mut p = super::super::presets::make(5, 4);
+        let original = p.clone();
+        let delta = super::super::V::new(5., -1.);
+        p.move_component(3, p.scene[3].pos + delta);
+        for (a, b) in original.scene.iter().zip(&p.scene) {
+            assert_eq!(b.pos - a.pos, delta * if a.group > 0 { 1. } else { 0. });
+        }
+        let mut legacy = serde_json::to_value(&p).unwrap();
+        for item in legacy["scene"].as_array_mut().unwrap() {
+            item.as_object_mut().unwrap().remove("group");
+            item.as_object_mut().unwrap().remove("lens");
+        }
+        assert!(Project::decode(&serde_json::to_vec(&legacy).unwrap()).is_ok());
+    }
     #[test]
     fn layout_replacement_and_deletion_preserve_history() {
         let mut bench = Bench::default();
