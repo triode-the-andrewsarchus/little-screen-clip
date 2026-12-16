@@ -68,6 +68,9 @@ pub(super) struct Part {
     pub glass: usize,
     #[serde(default)]
     pub index_offset: f64,
+    /// Fractional correction shared by every glass in a traced assembly.
+    #[serde(skip)]
+    pub air_shift: f64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub muted: bool,
     #[serde(default)]
@@ -189,6 +192,7 @@ impl Part {
             },
             glass: 0,
             index_offset: 0.,
+            air_shift: 0.,
             muted: false,
             film: Default::default(),
             emission: Emission::Collimated,
@@ -246,6 +250,11 @@ impl Part {
             Plate => "Plate",
         }
     }
+    pub fn active_photo(parts: &[Self]) -> Option<&Self> {
+        parts
+            .iter()
+            .find(|p| p.kind == Source && p.emission == Emission::Photo && !p.muted)
+    }
     pub fn axis(&self) -> V {
         if self.angle == 0. {
             return V::new(1., 0.);
@@ -261,7 +270,12 @@ impl Part {
         self.pos + self.axis() * x + self.tangent() * y
     }
     pub fn curv(&self) -> f64 {
-        let radius = self.radius.max(self.half + 0.01);
+        let min = if self.kind == Mirror && self.mirror_conic > 0. {
+            self.half * (1. + self.mirror_conic).sqrt()
+        } else {
+            self.half
+        };
+        let radius = self.radius.max(min + 0.01);
         if self.negative {
             return -radius;
         }
@@ -1073,6 +1087,23 @@ mod tests {
         assert!(outs.iter().any(|p| p.ray.d.y > 0.4) && outs.iter().any(|p| p.ray.d.y < -0.4));
         let pol_ratio = outs[0].light.polarized_fraction();
         assert!((pol_ratio - 0.25).abs() < 1e-9);
+    }
+    #[test]
+    fn oblate_mirror_intersects_its_drawn_rim() {
+        let mut p = Part::new(Mirror, 120.);
+        p.half = 40.;
+        p.radius = 45.;
+        p.mirror_conic = 10.;
+        for negative in [false, true] {
+            p.negative = negative;
+            let hit = p
+                .conic_mirror_hit(Ray {
+                    p: V::new(0., 40.),
+                    d: V::x(),
+                })
+                .unwrap();
+            assert!((hit.distance - 120. + p.sag(40.)).abs() < 1e-6);
+        }
     }
     #[test]
     fn parabolic_mirror_eliminates_spherical_aberration() {

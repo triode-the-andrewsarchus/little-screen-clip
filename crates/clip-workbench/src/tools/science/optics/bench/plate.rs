@@ -381,11 +381,8 @@ pub(super) fn expose(
             cancel,
         )?;
     }
-    let ref_source = scene
-        .iter()
-        .find(|p| p.kind == Kind::Source && p.emission == Emission::Photo)
-        .or_else(|| scene.iter().find(|p| p.kind == Kind::Source))
-        .unwrap_or(&scene[0]);
+    let ref_source = Part::active_photo(scene)
+        .or_else(|| scene.iter().find(|p| p.kind == Kind::Source && !p.muted))?;
     let mut pixels = RgbaImage::new(w, h);
     for (p, rgb) in pixels.pixels_mut().zip(film.out) {
         let [r, g, b] = rgb.map(gamma_u8_from_linear_f32);

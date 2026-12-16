@@ -728,12 +728,13 @@ fn custom_glass_controls(ui: &mut Ui, p: &mut Part) {
             }
             ui.horizontal(|ui| {
                 ui.label("X bounds:");
-                ui.add(egui::DragValue::new(x_min).range(-500.0..=500.).speed(0.5));
+                ui.add(egui::DragValue::new(x_min).range(-500.0..=499.5).speed(0.5));
                 ui.label("..");
-                ui.add(egui::DragValue::new(x_max).range(-500.0..=500.).speed(0.5));
-                if *x_max < *x_min + 0.5 {
-                    *x_max = (*x_min + 0.5).min(500.);
-                }
+                ui.add(
+                    egui::DragValue::new(x_max)
+                        .range((*x_min + 0.5)..=500.)
+                        .speed(0.5),
+                );
             });
         }
     }

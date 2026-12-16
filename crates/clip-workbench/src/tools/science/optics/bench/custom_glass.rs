@@ -242,8 +242,8 @@ impl CustomGlass {
     }
 
     pub fn bounds(&self) -> (V, V) {
-        let pts = self.outline();
-        if pts.is_empty() {
+        let mut pts = self.outlines().into_iter().flatten().peekable();
+        if pts.peek().is_none() {
             return (V::new(-10., -10.), V::new(10., 10.));
         }
         let mut lo = V::repeat(f64::INFINITY);
@@ -255,7 +255,7 @@ impl CustomGlass {
         (lo, hi)
     }
 
-    pub fn outline(&self) -> Vec<V> {
+    pub fn outlines(&self) -> Vec<Vec<V>> {
         match self {
             Self::Contour { nodes } => {
                 let n = nodes.len();
@@ -279,7 +279,7 @@ impl CustomGlass {
                         pts.push(pa);
                     }
                 }
-                pts
+                vec![pts]
             }
             Self::Inequality {
                 lower,
@@ -296,25 +296,25 @@ impl CustomGlass {
                 if *x_min >= *x_max {
                     return Vec::new();
                 }
-                const STEPS: usize = 48;
-                let mut pts = Vec::with_capacity((STEPS + 1) * 2);
-                for i in 0..=STEPS {
-                    let x = x_min + (x_max - x_min) * (i as f64 / STEPS as f64);
-                    let lo = f.eval(x);
-                    let hi = g.eval(x);
-                    if lo.is_finite() && hi.is_finite() {
-                        pts.push(V::new(x, lo.min(hi).clamp(-500., 500.)));
+                // Preserve gaps where the two boundaries cross. A single closed
+                // polygon would draw glass through the empty intervals.
+                const STEPS: usize = 96;
+                let mut outlines = Vec::new();
+                let mut lower = Vec::new();
+                let mut upper = Vec::new();
+                for i in 0..=STEPS + 1 {
+                    let x = x_min + (x_max - x_min) * i as f64 / STEPS as f64;
+                    if i <= STEPS
+                        && let Some((lo, hi)) = interval(&f, &g, x)
+                    {
+                        lower.push(V::new(x, lo));
+                        upper.push(V::new(x, hi));
+                    } else if !lower.is_empty() {
+                        lower.extend(upper.drain(..).rev());
+                        outlines.push(std::mem::take(&mut lower));
                     }
                 }
-                for i in (0..=STEPS).rev() {
-                    let x = x_min + (x_max - x_min) * (i as f64 / STEPS as f64);
-                    let lo = f.eval(x);
-                    let hi = g.eval(x);
-                    if lo.is_finite() && hi.is_finite() {
-                        pts.push(V::new(x, hi.max(lo).clamp(-500., 500.)));
-                    }
-                }
-                pts
+                outlines
             }
         }
     }
@@ -459,6 +459,13 @@ fn intersect_contour(nodes: &[ContourNode], origin: V, dir: V) -> Option<(f64, V
     best
 }
 
+fn interval(f: &Expr, g: &Expr, x: f64) -> Option<(f64, f64)> {
+    let lo = f.eval(x);
+    let hi = g.eval(x);
+    (lo.is_finite() && hi.is_finite() && lo <= hi && hi >= -500. && lo <= 500.)
+        .then_some((lo.max(-500.), hi.min(500.)))
+}
+
 fn intersect_inequality(
     origin: V,
     dir: V,
@@ -479,43 +486,42 @@ fn intersect_inequality(
         }
     };
 
-    // Vertical end-caps at x_min and x_max.
-    let mut t_lo = 1e-5_f64;
-    let mut t_hi = 1500.0_f64;
-    if dir.x.abs() > 1e-8 {
-        for x_cap in [x_min, x_max] {
-            let t = (x_cap - origin.x) / dir.x;
-            if t > 1e-6 {
-                let y = origin.y + dir.y * t;
-                let lo = f.eval(x_cap);
-                let hi = g.eval(x_cap);
-                if lo.is_finite() && hi.is_finite() && y >= lo.min(hi) && y <= hi.max(lo) {
-                    consider(t, V::new(1., 0.));
-                }
+    // Only search within the local domain. Clipping both axes keeps
+    // grazing rays well conditioned regardless of the launch distance.
+    let (mut t_lo, mut t_hi) = (1e-6_f64, f64::INFINITY);
+    for (start, velocity, lo, hi) in [
+        (origin.x, dir.x, x_min, x_max),
+        (origin.y, dir.y, -500., 500.),
+    ] {
+        if velocity.abs() < 1e-14 {
+            if !(lo..=hi).contains(&start) {
+                return None;
             }
+        } else {
+            let a = (lo - start) / velocity;
+            let b = (hi - start) / velocity;
+            t_lo = t_lo.max(a.min(b));
+            t_hi = t_hi.min(a.max(b));
         }
-        let tx0 = (x_min - origin.x) / dir.x;
-        let tx1 = (x_max - origin.x) / dir.x;
-        let min_t = tx0.min(tx1).max(1e-5);
-        let max_t = tx0.max(tx1);
-        if max_t <= 1e-6 {
-            return best;
-        }
-        t_lo = min_t;
-        t_hi = max_t.min(2000.);
-    } else if origin.x < x_min - 1e-6 || origin.x > x_max + 1e-6 {
+    }
+    if t_hi < t_lo || !t_hi.is_finite() {
         return None;
     }
-
-    if t_hi <= t_lo {
-        return best;
+    if dir.x.abs() >= 1e-14 {
+        for x in [x_min, x_max] {
+            let t = (x - origin.x) / dir.x;
+            if let Some((lo, hi)) = interval(&f, &g, x)
+                && (lo..=hi).contains(&(origin.y + dir.y * t))
+            {
+                consider(t, V::x());
+            }
+        }
     }
-
     const STEPS: usize = 72;
     for curve in [&f, &g] {
         let eval_phi = |t: f64| {
             let x = (origin.x + dir.x * t).clamp(x_min, x_max);
-            let y_curve = curve.eval(x);
+            let y_curve = curve.eval(x).clamp(-500., 500.);
             let y_ray = origin.y + dir.y * t;
             y_ray - y_curve
         };
@@ -529,9 +535,9 @@ fn intersect_inequality(
                 && (prev_v == 0. || cur_v == 0. || (prev_v < 0.) != (cur_v < 0.))
             {
                 let mut a = prev_t;
-                let mut b = cur_t;
+                let mut b = if prev_v == 0. { prev_t } else { cur_t };
                 let mut va = prev_v;
-                for _ in 0..18 {
+                for _ in 0..28 {
                     let mid = 0.5 * (a + b);
                     let vm = eval_phi(mid);
                     if !vm.is_finite() {
@@ -547,11 +553,11 @@ fn intersect_inequality(
                 let t_hit = 0.5 * (a + b);
                 let x = origin.x + dir.x * t_hit;
                 if x >= x_min - 1e-5 && x <= x_max + 1e-5 {
-                    let lo = f.eval(x);
-                    let hi = g.eval(x);
-                    if lo.is_finite() && hi.is_finite() && lo <= hi + 1e-5 {
+                    if interval(&f, &g, x).is_some() && eval_phi(t_hit).abs() < 1e-4 {
                         let h = 1e-4;
-                        let df = (curve.eval(x + h) - curve.eval(x - h)) / (2. * h);
+                        let df = (curve.eval(x + h).clamp(-500., 500.)
+                            - curve.eval(x - h).clamp(-500., 500.))
+                            / (2. * h);
                         if df.is_finite() {
                             consider(t_hit, V::new(-df, 1.).normalize());
                             break;
@@ -1069,6 +1075,24 @@ mod tests {
         assert!((bulge_from_point(V::new(-6., -26.), V::new(-6., 26.), mid) - 0.45).abs() < 1e-9);
     }
 
+    #[test]
+    fn inequality_respects_distant_rays_and_empty_sections() {
+        let mut glass = CustomGlass::Inequality {
+            lower: "-2".into(),
+            upper: "2".into(),
+            x_min: -10.,
+            x_max: 10.,
+        };
+        for d in [V::y(), V::new(0.1, 1.).normalize()] {
+            let (t, _) = glass.intersect(-d * 9000., d).unwrap();
+            assert!((t - 9000. + 2. / d.y).abs() < 1e-5);
+        }
+        if let CustomGlass::Inequality { lower, .. } = &mut glass {
+            *lower = "3".into();
+        }
+        assert!(glass.outlines().is_empty());
+        assert!(glass.intersect(V::new(-40., 2.5), V::x()).is_none());
+    }
     #[test]
     fn inequality_lens_intersects_caps_and_curves_and_roundtrips() {
         let glass = CustomGlass::parabolic_lens();

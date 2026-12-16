@@ -15,7 +15,8 @@ pub(super) struct Metrics {
 }
 impl Metrics {
     pub fn measure(p: &Project, n: usize) -> Option<Self> {
-        let t = Train::build(&p.scene, &p.imaging).ok()?;
+        let scene = p.traced_scene();
+        let t = Train::build(&scene, &p.imaging).ok()?;
         let half = t.source.half;
         let point = |y: f64| Spot::trace(&t, V::new(0., half * y), (!p.rgb).then_some(p.nm), n);
         let center = point(0.)?;

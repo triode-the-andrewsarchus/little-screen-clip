@@ -133,6 +133,11 @@ pub(super) fn editor(ui: &mut Ui, p: &mut Part) {
             } else {
                 0.
             };
+            let reset_r = if def_r == 0. {
+                ((p.half + 1.0) * 3.0).max(50.0)
+            } else {
+                def_r
+            };
             let flat_id = ui.make_persistent_id("saved_radius");
             let mut saved_r = ui.data(|d| d.get_temp::<f64>(flat_id)).unwrap_or(def_r);
             let mut flat = lens.faces[i].radius == 0.;
@@ -153,11 +158,6 @@ pub(super) fn editor(ui: &mut Ui, p: &mut Part) {
                 ui.weak("Radius: ∞ (flat)");
             } else {
                 let prev_r = lens.faces[i].radius;
-                let reset_r = if def_r == 0. {
-                    ((p.half + 1.0) * 3.0).max(50.0)
-                } else {
-                    def_r
-                };
                 reset_field(
                     ui,
                     "Radius",
@@ -206,7 +206,7 @@ pub(super) fn editor(ui: &mut Ui, p: &mut Part) {
                         ui,
                         "Radius X",
                         &mut rx_face.radius,
-                        def_r,
+                        reset_r,
                         -50000.0..=50000.,
                         "mm",
                         0.25,

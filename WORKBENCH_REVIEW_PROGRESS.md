@@ -5,7 +5,7 @@ Numbers refer to the [December 16 review](Dec_16_26_Workbench_Tools_Review.md). 
 | Section | Open findings |
 | --- | --- |
 | 1. Host and shared widgets | None |
-| 2. Science and optics | 5–9, 12–17, 19, 23–24 |
+| 2. Science and optics | 12–16, 24 |
 | 3. Speakers and audio | None |
 | 4. Art and calculators | None |
 | 5. Network, developer and hardware | None |
@@ -34,3 +34,5 @@ Numbers refer to the [December 16 review](Dec_16_26_Workbench_Tools_Review.md). 
 - 3.8–11, 3.13–16. Responsive tuner, complete per-layout preset undo, persistent MIDI mute and bounded pickup stems, valid short loops, input-driven MIDI updates, hot-plug state retention and parameter steps. Added regression checks for early MPE traffic, parameter precision and preset undo. Bounded a fork-sensitive final lock assertion after confirming sole ownership. Release library suite passed (766 passed, 12 ignored). No live MIDI hardware test.
 
 - 3.1–6. Checked basket clearance against all four projected faces and the actual side-driver footprint. Restricted new dividers to primary drags of usable length, followed the Wedge 2 lining profile, bounded partial routes and removed impossible duct stock. Release library tests passed (770 passed, 12 ignored), including crossed baskets, opposed mouths, short paths and panel gestures.
+
+- 2.5–9, 2.17, 2.19, 2.23. Enforced actual GRIN exits and mirror rim intersections, bounded custom glass hits in local space, separated disjoint outlines, tested both lens meridians and applied atmospheric corrections consistently. Quality follows the active photo, focus actions preserve groups, and interactive spectral sampling respects its budget. Release library suite passed (774 passed, 12 ignored), including distant rays, impossible glass, long GRIN slabs, oblate rims, lens collisions and spectral energy.

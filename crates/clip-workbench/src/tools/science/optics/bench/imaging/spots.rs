@@ -157,7 +157,8 @@ pub(super) fn measure(
     rays: usize,
     stop: &std::sync::atomic::AtomicBool,
 ) -> Option<Vec<Option<Spot>>> {
-    let t = Train::build(&p.scene, &p.imaging).ok()?;
+    let scene = p.traced_scene();
+    let t = Train::build(&scene, &p.imaging).ok()?;
     let single = (!p.rgb).then_some(p.nm);
     let mut spots = Vec::new();
     for j in 0..=steps {

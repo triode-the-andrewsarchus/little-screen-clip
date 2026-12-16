@@ -78,12 +78,13 @@ impl Part {
                     || self.filter_tint_b.windows(2).any(|p| p[0] != p[1])))
     }
     pub fn ior(&self, nm: f64) -> f64 {
-        self.index_offset
-            + match self.glass {
-                AGED => cauchy(1.70, 48., nm),
-                CUSTOM => cauchy(self.light.nd, self.light.abbe, nm),
-                _ => index(self.glass, nm),
-            }
+        (1. + self.air_shift)
+            * (self.index_offset
+                + match self.glass {
+                    AGED => cauchy(1.70, 48., nm),
+                    CUSTOM => cauchy(self.light.nd, self.light.abbe, nm),
+                    _ => index(self.glass, nm),
+                })
     }
     pub fn transmission(&self, nm: f64) -> f64 {
         if self.light.spectral {

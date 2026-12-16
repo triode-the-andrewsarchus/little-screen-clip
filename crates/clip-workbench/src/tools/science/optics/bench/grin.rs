@@ -158,7 +158,10 @@ pub(super) fn trace_grin(
         (mom, g * n)
     };
 
-    for _ in 0..180 {
+    // Allow several diagonal traversals, including internal reflections.
+    // Exhaustion means the path is trapped, never an exit into air.
+    let steps = (8. * hx.hypot(hy) / step_mm).ceil().clamp(180., 8192.) as usize;
+    for _ in 0..steps {
         if light.i <= 1e-10 {
             return false;
         }
@@ -206,9 +209,7 @@ pub(super) fn trace_grin(
         }
     }
 
-    ray.p = to_world_p(cur_r);
-    ray.d = to_world_d(cur_p.normalize());
-    true
+    false
 }
 
 #[cfg(test)]
@@ -216,6 +217,25 @@ mod tests {
     use super::super::{Kind, Part, trace};
     use super::*;
 
+    #[test]
+    fn long_slab_exits_before_returning_control_to_free_space() {
+        let mut p = Part::new(Kind::Grin, 120.);
+        p.thick = 200.;
+        p.half = 10.;
+        p.grin_delta = 0.;
+        let src = Part::new(Kind::Source, 0.);
+        let mut ray = src.launch(0.);
+        ray.p = p.world(-100., 0.);
+        let mut light = Stokes::emit(&src, 0., 550.);
+        assert!(trace_grin(
+            &p,
+            550.,
+            &mut ray,
+            &mut light,
+            &mut |_, _, _| {}
+        ));
+        assert!(ray.p.x > 220. && ray.d.x > 0.999);
+    }
     #[test]
     fn parabolic_grin_focuses_and_linear_mirage_bends_toward_high_index() {
         let mut source = Part::new(Kind::Source, 0.);

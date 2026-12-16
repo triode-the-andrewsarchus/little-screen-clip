@@ -193,7 +193,7 @@ impl Prescription {
             0 => 1.,
             1 => p.ior(nm),
             _ if j > self.layers => 1.,
-            _ => catalog::index(self.glass[j - 2], nm),
+            _ => catalog::index(self.glass[j - 2], nm) * (1. + p.air_shift),
         };
         (medium(i), medium(i + 1))
     }
@@ -209,37 +209,45 @@ impl Prescription {
     pub fn check(&self, p: &Part) -> Result<f64, String> {
         let mut min = p.thick;
         for k in 0..=64 {
-            let mut prev = f64::NEG_INFINITY;
             let h = p.half * k as f64 / 64.;
-            for i in 0..=self.layers {
-                let Some((sag, _)) = self.faces[i].profile(h * h, p.half) else {
-                    return Err(format!(
-                        "Face {} ends before the rim. Increase its radius or reduce the half height.",
-                        i + 1
-                    ));
-                };
-                let x = self.vertex(i, p.thick) + sag;
-                if self.form == Form::Anamorphic
-                    && self.faces[i].biconic_profile(0., h, p.half).is_none()
-                {
-                    return Err(format!(
-                        "Face {} horizontal meridian ends before the rim.",
-                        i + 1
-                    ));
-                }
-                if x - prev < 0.01 {
-                    return Err(format!(
-                        "Faces {} and {} meet at {:.2} mm from the axis. Increase thickness or reduce the half height.",
-                        i,
-                        i + 1,
-                        h
-                    ));
-                }
-                min = min.min(x - prev);
-                prev = x;
+            min = min.min(self.clearance(p, h, false)?);
+            if self.form == Form::Anamorphic {
+                min = min.min(self.clearance(p, h, true)?);
             }
         }
         Ok(min)
+    }
+
+    fn clearance(&self, p: &Part, h: f64, horizontal: bool) -> Result<f64, String> {
+        let mut prev = f64::NEG_INFINITY;
+        let mut gap = p.thick;
+        let axis = if horizontal { "horizontal" } else { "vertical" };
+        for i in 0..=self.layers {
+            let face = self.faces[i];
+            let sag = if horizontal {
+                face.biconic_profile(0., h, p.half).map(|r| r.0)
+            } else {
+                face.profile(h * h, p.half).map(|r| r.0)
+            };
+            let Some(sag) = sag else {
+                return Err(format!(
+                    "Face {} ends before the {axis} rim. Increase its radius or reduce the half height.",
+                    i + 1
+                ));
+            };
+            let x = self.vertex(i, p.thick) + sag;
+            if x - prev < 0.01 {
+                return Err(format!(
+                    "Faces {} and {} meet on the {axis} meridian at {:.2} mm. Increase thickness or reduce the half height.",
+                    i,
+                    i + 1,
+                    h
+                ));
+            }
+            gap = gap.min(x - prev);
+            prev = x;
+        }
+        Ok(gap)
     }
 }
 
@@ -263,6 +271,24 @@ mod tests {
         let slope =
             (face.profile(900.001, 30.).unwrap().0 - face.profile(899.999, 30.).unwrap().0) / 0.001;
         assert!((slope - d).abs() < 1e-8);
+    }
+    #[test]
+    fn horizontal_overlap_and_air_correction_cover_all_layers() {
+        let mut p = Part::new(super::super::Kind::Thick, 0.);
+        p.half = 20.;
+        p.thick = 8.;
+        let mut lens = Prescription::from_part(&p);
+        lens.form = Form::Anamorphic;
+        lens.faces[0].radius_x = 25.;
+        lens.faces[1].radius_x = -25.;
+        assert!(lens.check(&p).unwrap_err().contains("horizontal"));
+        lens.set_layers(3);
+        for i in 0..3 {
+            p.air_shift = 0.;
+            let n = lens.media(&p, i, 550.).1;
+            p.air_shift = 0.0001;
+            assert!((lens.media(&p, i, 550.).1 - n * 1.0001).abs() < 1e-10);
+        }
     }
     #[test]
     fn cement_has_no_air_gap_and_bad_faces_are_detected() {

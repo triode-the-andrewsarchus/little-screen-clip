@@ -22,8 +22,12 @@ pub(in super::super) struct QualityPanel {
 const STEPS: usize = 8;
 impl QualityPanel {
     pub fn show(&mut self, ui: &mut Ui, p: &mut Project, aspect: f64, h: f32) {
-        let end = [V::new(0., 1.), V::new(aspect, 0.), V::new(aspect, 1.)][self.direction]
-            * p.scene[0].half;
+        let Some(source) = super::super::Part::active_photo(&p.scene) else {
+            ui.weak("Enable a photo source to measure field quality.");
+            return;
+        };
+        let end =
+            [V::new(0., 1.), V::new(aspect, 0.), V::new(aspect, 1.)][self.direction] * source.half;
         let ready = self.refresh(ui, p, end);
         ui.horizontal_wrapped(|ui| {
             ui.strong("Field");
@@ -201,9 +205,11 @@ impl QualityPanel {
                 ));
             }
             let offset = details(ui, s, dh, max, &self.transfer.as_ref().unwrap().1);
-            if let Some(z) = offset {
-                let plate = p.scene.iter_mut().find(|v| v.kind == Kind::Plate).unwrap();
-                plate.pos = (plate.pos + plate.axis() * z).map(|x| x.clamp(-10000., 10000.));
+            if let Some(z) = offset
+                && let Some(i) = p.scene.iter().position(|v| v.kind == Kind::Plate)
+            {
+                let plate = &p.scene[i];
+                p.move_component(i, plate.pos + plate.axis() * z);
             }
         } else {
             ui.weak("This field is blocked. Check the source cone, alignment and apertures.");

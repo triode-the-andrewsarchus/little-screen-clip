@@ -73,7 +73,7 @@ impl Project {
             .map(|part| {
                 if part.refractive() {
                     let mut p = part.clone();
-                    p.index_offset += p.ior(nm) * (factor - 1.0);
+                    p.air_shift = factor - 1.;
                     p
                 } else {
                     part.clone()

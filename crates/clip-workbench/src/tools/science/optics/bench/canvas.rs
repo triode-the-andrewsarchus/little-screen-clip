@@ -150,7 +150,7 @@ impl Bench {
             }
         }
         let reference = if self.project.rgb { 546.1 } else { nm };
-        let sys_focus = snap::system_focus(&self.project.scene, reference);
+        let sys_focus = snap::system_focus(&self.project.traced_scene(), reference);
         let before = Surface::new(ui, rect, &self.camera);
         if response.secondary_clicked()
             && self.picker.pending_kind.is_none()
@@ -970,7 +970,9 @@ impl Bench {
             });
             if ui.button("Flip / invert").clicked() {
                 let part = &mut self.project.scene[self.selected];
-                if matches!(part.kind, Thin | Thick | Mirror | Slide | Source) {
+                if matches!(part.kind, Thin | Fresnel | Thick | Mirror | Slide)
+                    || (part.kind == Source && part.emission == Emission::Photo)
+                {
                     part.negative = !part.negative;
                 } else {
                     part.angle = normalize_angle(part.angle + 180.);
@@ -1167,7 +1169,7 @@ impl Bench {
         // Continue beyond a detector only for the ideal focus readout.
         let optics: Vec<_> = self
             .project
-            .scene
+            .traced_scene()
             .iter()
             .filter(|p| p.kind != Plate)
             .cloned()
@@ -1230,15 +1232,11 @@ impl Bench {
     }
 
     fn focus_controls(&mut self, ui: &mut Ui, focus: V, virtual_image: bool) {
-        let Some(plate) = self
-            .project
-            .scene
-            .iter_mut()
-            .find(|part| part.kind == Plate)
-        else {
+        let Some(i) = self.project.scene.iter().position(|p| p.kind == Plate) else {
             return;
         };
         ui.horizontal_wrapped(|ui| {
+            let plate = &self.project.scene[i];
             let offset = (plate.pos - focus).dot(&plate.axis());
             if !virtual_image {
                 value(ui, "Plate offset", format!("{offset:+.2} mm"));
@@ -1248,7 +1246,7 @@ impl Bench {
                 .add_enabled(reachable, egui::Button::new("Move plate to focus"))
                 .clicked()
             {
-                plate.pos = focus;
+                self.project.move_component(i, focus);
             }
             if self.project.imaging.active {
                 ui.weak("3D pupil · Diagram shows the vertical section");
@@ -1596,17 +1594,15 @@ impl Surface {
             ),
             GlassShape => {
                 if let Some(shape) = &p.custom_glass {
-                    let pts: Vec<Pos2> = shape
-                        .outline()
-                        .into_iter()
-                        .map(|v| point(v.x, v.y))
-                        .collect();
-                    if pts.len() >= 2 {
-                        self.paint.add(Shape::closed_line(
-                            pts.clone(),
-                            Stroke::new(5., ink.gamma_multiply(0.12)),
-                        ));
-                        self.paint.add(Shape::closed_line(pts, stroke));
+                    for outline in shape.outlines() {
+                        let pts: Vec<Pos2> = outline.into_iter().map(|v| point(v.x, v.y)).collect();
+                        if pts.len() >= 2 {
+                            self.paint.add(Shape::closed_line(
+                                pts.clone(),
+                                Stroke::new(5., ink.gamma_multiply(0.12)),
+                            ));
+                            self.paint.add(Shape::closed_line(pts, stroke));
+                        }
                     }
                 }
                 return;

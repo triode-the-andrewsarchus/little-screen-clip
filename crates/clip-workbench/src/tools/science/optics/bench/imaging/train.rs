@@ -1,7 +1,6 @@
 //! Sequential camera path in 3D. X runs along the bench, Y down the drawing,
 //! Z across the photo. Positions and pupil coordinates are in millimetres.
 use super::super::{
-    Emission,
     Kind::*,
     Part, V,
     lens::{Face, Form, Prescription, Vec3},
@@ -129,10 +128,8 @@ fn aperture(settings: &Settings, ray: Vec3, half: f64) -> bool {
 
 impl<'a> Train<'a> {
     pub fn build(parts: &'a [Part], settings: &'a Settings) -> Result<Self, String> {
-        let source = parts
-            .iter()
-            .find(|p| p.kind == Source && p.emission == Emission::Photo && !p.muted)
-            .ok_or("Select a photo source to form a full-field image.")?;
+        let source =
+            Part::active_photo(parts).ok_or("Select a photo source to form a full-field image.")?;
         let plate = parts
             .iter()
             .find(|p| p.kind == Plate)
@@ -200,10 +197,7 @@ impl<'a> Train<'a> {
         })
     }
     pub fn offending_part(parts: &[Part]) -> Option<usize> {
-        let Some(source) = parts
-            .iter()
-            .find(|p| p.kind == Source && p.emission == Emission::Photo && !p.muted)
-        else {
+        let Some(source) = Part::active_photo(parts) else {
             return parts
                 .iter()
                 .position(|p| p.kind == Source)

@@ -69,18 +69,28 @@ impl Spectrum {
             return vec![(nm, self.lamp(nm)); budget];
         }
         let (center, width) = [(610., 46.), (542., 35.), (460., 29.)][c];
-        let mut weights: Vec<_> = (0..self.bands)
+        if budget == 0 {
+            return Vec::new();
+        }
+        let bands = self.bands.min(budget);
+        let n = budget;
+        let mut weights: Vec<_> = (0..bands)
             .map(|i| {
-                let nm = 380. + 400. * i as f64 / (self.bands - 1) as f64;
+                let t = if budget < self.bands {
+                    (i as f64 + 0.5) / bands as f64
+                } else {
+                    i as f64 / (bands - 1) as f64
+                };
+                let nm = 380. + 400. * t;
                 let w = (-0.5 * ((nm - center) / width).powi(2)).exp();
                 (nm, w)
             })
             .collect();
         let sum = weights.iter().map(|b| b.1).sum::<f64>();
-        let mut counts = vec![1; self.bands];
-        let n = budget.max(self.bands);
-        for _ in self.bands..n {
-            let i = (0..self.bands)
+        let mut counts = vec![1; bands];
+
+        for _ in bands..n {
+            let i = (0..bands)
                 .max_by(|&a, &b| {
                     (weights[a].1 / counts[a] as f64).total_cmp(&(weights[b].1 / counts[b] as f64))
                 })

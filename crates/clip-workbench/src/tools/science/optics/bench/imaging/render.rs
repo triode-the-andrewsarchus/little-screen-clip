@@ -347,9 +347,25 @@ pub(in super::super) fn expose(
     cancel: &AtomicBool,
 ) -> Option<Exposure> {
     let camera = Train::build(scene, settings).ok()?;
+    let spectral = super::super::spectrum::uses_spectral(scene);
     let (limit, grid, rays) = match quality {
         Quality::Live => (288., 4, 8),
-        Quality::Full => (800., 10, settings.rays),
+        Quality::Full => {
+            let bands = if spectral && settings.spectrum.bands == 3 {
+                31
+            } else {
+                settings.spectrum.bands
+            };
+            (
+                800.,
+                10,
+                if single.is_none() {
+                    settings.rays.max(bands)
+                } else {
+                    settings.rays
+                },
+            )
+        }
     };
     let scale = (limit / photo.width().max(photo.height()) as f64).min(1.);
     let w = (photo.width() as f64 * scale).round().max(1.) as u32;
@@ -366,7 +382,7 @@ pub(in super::super) fn expose(
         layers: if depth.is_empty() { 1 } else { 3 },
         rays,
         measured: map.is_some(),
-        spectral: super::super::spectrum::uses_spectral(scene),
+        spectral,
         path: None,
     };
     let mut channels: [(Vec<f32>, f32); 3] = std::thread::scope(|scope| {

@@ -138,9 +138,12 @@ fn spectrum_preserves_neutrals_and_warm_lamp_favors_red() {
     for bands in [3, 9, 31, 81] {
         s.bands = bands;
         for c in 0..3 {
-            let samples = s.samples(c, None, 48);
-            let mean = samples.iter().map(|s| s.1).sum::<f64>() / samples.len() as f64;
-            assert!((mean - 1.).abs() < 1e-9);
+            for budget in [4, 8, 12, 48, 81] {
+                let samples = s.samples(c, None, budget);
+                assert_eq!(samples.len(), budget);
+                let mean = samples.iter().map(|s| s.1).sum::<f64>() / samples.len() as f64;
+                assert!((mean - 1.).abs() < 1e-9);
+            }
         }
     }
     s.kelvin = 2856.;

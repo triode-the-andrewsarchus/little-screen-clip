@@ -145,7 +145,8 @@ pub(super) fn rank(t: &Train) -> Vec<([usize; 2], f64)> {
     pairs
 }
 pub(in super::super) fn paths(ui: &mut Ui, p: &mut Project, h: f32, selected: &mut usize) {
-    let Ok(t) = Train::build(&p.scene, &p.imaging) else {
+    let scene = p.traced_scene();
+    let Ok(t) = Train::build(&scene, &p.imaging) else {
         return;
     };
     let pairs = rank(&t);
