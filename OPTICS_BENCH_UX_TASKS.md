@@ -60,7 +60,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
 
 ## Phase 3 — Secondary Panel Polish
 
-- [ ] **OB-9: Lens prescription `Flat (∞)` toggle, curvature safety & non-destructive UX**
+- [x] **OB-9: Lens prescription `Flat (∞)` toggle, curvature safety & non-destructive UX**
   - Files: `bench/prescription.rs`, `bench/lens.rs`
   - Add per-surface `"Flat (∞)"` checkbox, clamp finite radius drag outside degenerate tiny-radius failure (`|R| >= half + 1`), add `"±"` sign-flip button, `"Reset asphere"` + conic hint, and non-destructive `"Symmetric"` toggle preserving last prescription.
   - Tests: `Flat` toggle and `±` flip keep `lens.check(p)` valid.
