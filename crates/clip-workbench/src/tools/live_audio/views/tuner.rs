@@ -287,8 +287,10 @@ impl State {
         }
         let target = trace.target(n);
         let active = self.meter.pitch.and(last);
-        let (r, _) = graph(ui, 108.);
-        let p = ui.painter();
+        let compact = ui.available_width() < 620.;
+        let (r, _) = graph(ui, if compact { 166. } else { 108. });
+        let p = ui.painter_at(r);
+        let row = if compact { r.top() + 32. } else { r.center().y };
         if let Some(point) = active {
             let cents = (1000. * (point.mean - target)).round() / 10. + 0.;
             let color = if cents.abs() <= 3. {
@@ -297,21 +299,21 @@ impl State {
                 trace_color(ui, GOLD)
             };
             p.text(
-                r.left_center() + vec2(26., 0.),
+                pos2(r.left() + 14., row),
                 Align2::LEFT_CENTER,
                 label(n),
-                FontId::proportional(48.),
+                FontId::proportional(if compact { 36. } else { 48. }),
                 color,
             );
             p.text(
-                r.center_top() + vec2(0., 23.),
+                r.center_top() + vec2(0., if compact { 76. } else { 23. }),
                 Align2::CENTER_CENTER,
                 format!(
                     "{:.2} Hz    ·    Target {:.2} Hz",
                     frequency(point.mean, reference),
                     frequency(target, reference)
                 ),
-                FontId::monospace(17.),
+                FontId::monospace((r.width() / 23.).clamp(9., 17.)),
                 color,
             );
             let (value, font) = if cents.abs() >= 100. {
@@ -320,7 +322,7 @@ impl State {
                 (format!("{cents:+.1}"), 29.)
             };
             p.text(
-                r.right_center() - vec2(67., 9.),
+                pos2(r.right() - 67., row - 9.),
                 Align2::CENTER_CENTER,
                 value,
                 FontId::monospace(font),
@@ -334,7 +336,7 @@ impl State {
                 "CENTS SHARP"
             };
             p.text(
-                r.right_center() + vec2(-67., 17.),
+                pos2(r.right() - 67., row + 17.),
                 Align2::CENTER_CENTER,
                 status,
                 FontId::monospace(13.),
@@ -384,8 +386,9 @@ impl State {
     }
 }
 fn needle(ui: &Ui, r: Rect, reading: Option<(f32, f32)>) {
-    let p = ui.painter();
-    let x = |c: f32| r.center().x + c.clamp(-50., 50.) * (r.width() - 300.) / 100.;
+    let p = ui.painter_at(r);
+    let span = (r.width() - if r.width() < 620. { 48. } else { 300. }).max(1.);
+    let x = |c: f32| r.center().x + c.clamp(-50., 50.) * span / 100.;
     let y = r.bottom() - 49.;
     p.rect_filled(
         Rect::from_min_max(pos2(x(-3.), y - 17.), pos2(x(3.), y + 17.)),
@@ -396,6 +399,9 @@ fn needle(ui: &Ui, r: Rect, reading: Option<(f32, f32)>) {
     for i in -5..=5 {
         let px = x((i * 10) as f32);
         p.vline(px, y - 9.0..=y + 9., (1., ui.visuals().text_color()));
+        if span < 300. && i % 5 != 0 {
+            continue;
+        }
         p.text(
             pos2(px, y + 26.),
             Align2::CENTER_CENTER,

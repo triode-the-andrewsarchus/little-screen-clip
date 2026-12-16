@@ -167,7 +167,7 @@ impl History {
         {
             record(Kind::Pair(cc % 32), v as f32);
         }
-        if matches!(cc, 6 | 38)
+        if matches!(cc, 6 | 38 | 96 | 97)
             && let Some((n, i, v)) = c.parameter()
         {
             record(Kind::Parameter(n, i), v as f32);
@@ -224,7 +224,7 @@ impl Scope {
             }
             return;
         };
-        if matches!(bytes, [0xb0 | 0xbf, 6, _]) {
+        if matches!(bytes, [0xb0 | 0xbf, 6 | 96 | 97, _]) {
             self.history.zones.insert(source.clone(), port.zones);
         }
         let c = &port.channels[ch];
@@ -276,6 +276,10 @@ impl Scope {
     fn window(&mut self, ui: &mut Ui, view: View) -> plot::Window {
         let end = self.frozen.as_ref().map_or_else(|| self.now(), |(t, _)| *t);
         let span = SPANS[self.scale.unwrap_or(2)];
+        if self.frozen.is_none() && self.updated.is_some() && end - self.end < span {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(30));
+        }
         self.offset = self.offset.min((end - span).max(0.));
         if self.frozen.is_some() && end > span {
             ui.horizontal(|ui| {
@@ -548,6 +552,23 @@ mod tests {
             bytes: bytes.into(),
             size: bytes.len(),
         });
+    }
+    #[test]
+    fn inventory_keeps_early_mpe_setup_but_drops_a_replaced_port() {
+        let mut s = State::default();
+        for bytes in [[0xb0, 101, 0], [0xb0, 100, 6], [0xb0, 6, 4], [0x91, 60, 90]] {
+            send(&mut s, "9:1", 0.1, &bytes);
+        }
+        let info = |name: &str| crate::tools::midi_monitor::input::Inventory {
+            names: [("9:1".into(), name.into())].into(),
+            active: ["9:1".into()].into(),
+            errors: vec![],
+        };
+        s.inventory(info("Keyboard"));
+        assert_eq!(s.ports["9:1"].zones, [4, 0]);
+        assert!(!s.scope.history.lanes.is_empty());
+        s.inventory(info("Other"));
+        assert!(s.ports.is_empty() && s.scope.history.lanes.is_empty());
     }
     #[test]
     fn a_wide_desk_keeps_eight_instruments_in_view_and_more_can_wrap() {

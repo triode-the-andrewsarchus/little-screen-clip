@@ -11,7 +11,6 @@ use input::{Packet, Selection, Worker};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Arc, atomic::Ordering::Relaxed},
-    time::Duration,
 };
 
 const LIMIT: usize = 4096;
@@ -137,14 +136,14 @@ impl State {
         self.dropped = 0;
         self.error.clear();
     }
-    fn start(&mut self, all: bool) {
+    fn start(&mut self, all: bool, ctx: &egui::Context) {
         if all {
             self.selection = Selection {
                 all: true,
                 ..Default::default()
             };
         }
-        match Worker::start(self.selection.clone()) {
+        match Worker::start(self.selection.clone(), ctx) {
             Ok(worker) => {
                 self.reset();
                 self.modes.connect();
@@ -154,32 +153,44 @@ impl State {
             Err(e) => self.error = e,
         }
     }
-    fn poll(&mut self) {
+    fn poll(&mut self, ctx: &egui::Context) {
         let Some(w) = &self.worker else {
             return;
         };
-        if let Some(info) = w.ports.try_iter().last() {
-            let names: BTreeMap<String, Arc<str>> = info
-                .names
-                .into_iter()
-                .map(|(id, name)| (id, Arc::from(name)))
-                .collect();
-            self.ports.retain(|id, _| {
-                let keep = info.active.contains(id) && self.known.get(id) == names.get(id);
-                if !keep {
-                    self.scope.remove(id);
-                }
-                keep
-            });
-            self.known = names;
-            self.connected = info.active;
-            self.error = info.errors.join(" · ");
-        }
+        let info = w.ports.try_iter().last();
         self.dropped = w.dropped.load(Relaxed);
         let packets = w.events.try_iter().take(2048).collect::<Vec<_>>();
+        if let Some(info) = info {
+            self.inventory(info);
+        }
+        if packets.len() == 2048 {
+            ctx.request_repaint();
+        }
         for packet in packets {
             self.ingest(packet);
         }
+    }
+    fn inventory(&mut self, info: input::Inventory) {
+        let names: BTreeMap<String, Arc<str>> = info
+            .names
+            .into_iter()
+            .map(|(id, name)| (id, Arc::from(name)))
+            .collect();
+        self.ports.retain(|id, _| {
+            // A subscription can deliver its first events before its first inventory.
+            let keep = info.active.contains(id)
+                && self
+                    .known
+                    .get(id)
+                    .is_none_or(|old| Some(old) == names.get(id));
+            if !keep {
+                self.scope.remove(id);
+            }
+            keep
+        });
+        self.known = names;
+        self.connected = info.active;
+        self.error = info.errors.join(" · ");
     }
     fn ingest(&mut self, packet: Packet) {
         let Packet {
@@ -228,17 +239,14 @@ impl State {
 
     // Only the live workbench owns subscriptions. Rendering a captured
     // performance for review must not start a new session or clear its data.
-    pub(super) fn enter(&mut self) {
+    pub(super) fn enter(&mut self, ctx: &egui::Context) {
         if !self.entered && !self.example {
             self.entered = true;
-            self.start(true);
+            self.start(true, ctx);
         }
     }
     pub(super) fn show(&mut self, ui: &mut Ui) {
-        self.poll();
-        if self.worker.is_some() {
-            ui.ctx().request_repaint_after(Duration::from_millis(30));
-        }
+        self.poll(ui.ctx());
         ui.horizontal_wrapped(|ui| {
             for (view, name) in VIEWS {
                 ui.selectable_value(&mut self.view, view, name);
@@ -304,7 +312,7 @@ impl State {
         } else if self.example {
             ui.colored_label(ui.visuals().warn_fg_color, "Offline playback");
             if ui.button("Close").clicked() {
-                self.start(true);
+                self.start(true, ui.ctx());
             }
         } else {
             ui.weak("Stopped");
@@ -313,13 +321,13 @@ impl State {
                 .on_hover_text("Start a new capture, replacing this history")
                 .clicked()
             {
-                self.start(false);
+                self.start(false, ui.ctx());
             }
         }
     }
-    fn choose(&mut self) {
+    fn choose(&mut self, ctx: &egui::Context) {
         self.selection = Default::default();
-        self.start(false);
+        self.start(false, ctx);
         self.view = View::Inputs;
     }
     fn welcome(&mut self, ui: &mut Ui) {
@@ -360,10 +368,10 @@ impl State {
                 ui.add_space(18.);
                 ui.horizontal_wrapped(|ui| {
                     if super::view::primary(ui, "Listen to all inputs", true) {
-                        self.start(true);
+                        self.start(true, ui.ctx());
                     }
                     if ui.button("Choose inputs").clicked() {
-                        self.choose();
+                        self.choose(ui.ctx());
                     }
                 });
             });

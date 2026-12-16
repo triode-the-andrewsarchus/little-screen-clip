@@ -58,6 +58,7 @@ pub struct Selection {
     pub all: bool,
     pub ids: BTreeSet<String>,
 }
+#[derive(Clone, PartialEq)]
 pub struct Inventory {
     pub names: BTreeMap<String, String>,
     pub active: BTreeSet<String>,
@@ -70,8 +71,8 @@ pub struct Worker {
     pub dropped: Arc<AtomicU64>,
 }
 impl Worker {
-    pub fn start(selection: Selection) -> Result<Self, String> {
-        Self::listen(selection, None)
+    pub fn start(selection: Selection, ctx: &egui::Context) -> Result<Self, String> {
+        Self::listen(selection, ctx.clone(), false)
     }
     pub fn instrument(ctx: &egui::Context) -> Result<Self, String> {
         Self::listen(
@@ -79,10 +80,11 @@ impl Worker {
                 all: true,
                 ..Default::default()
             },
-            Some(ctx.clone()),
+            ctx.clone(),
+            true,
         )
     }
-    fn listen(selection: Selection, wake: Option<egui::Context>) -> Result<Self, String> {
+    fn listen(selection: Selection, ctx: egui::Context, instrument: bool) -> Result<Self, String> {
         let (requests, rx) = mpsc::channel();
         let (inventory, ports) = mpsc::channel();
         let (tx, events) = mpsc::sync_channel(4096);
@@ -94,6 +96,7 @@ impl Worker {
                 let start = Instant::now();
                 let mut selected = selection;
                 let mut connections = BTreeMap::new();
+                let mut previous = None;
                 loop {
                     let snapshot = refresh(
                         &selected,
@@ -101,12 +104,14 @@ impl Worker {
                         &tx,
                         &output,
                         start,
-                        wake.as_ref(),
+                        &ctx,
+                        instrument,
                     );
-                    if inventory.send(snapshot).is_err() {
-                        break;
-                    }
-                    if let Some(ctx) = &wake {
+                    if previous.as_ref() != Some(&snapshot) {
+                        if inventory.send(snapshot.clone()).is_err() {
+                            break;
+                        }
+                        previous = Some(snapshot);
                         ctx.request_repaint();
                     }
                     match rx.recv_timeout(Duration::from_secs(2)) {
@@ -136,7 +141,8 @@ fn refresh(
     tx: &SyncSender<Packet>,
     dropped: &Arc<AtomicU64>,
     start: Instant,
-    wake: Option<&egui::Context>,
+    ctx: &egui::Context,
+    instrument: bool,
 ) -> Inventory {
     let mut snapshot = Inventory {
         names: Default::default(),
@@ -165,7 +171,14 @@ fn refresh(
             continue;
         }
         let name = snapshot.names[&id].clone();
-        match subscribe(p, tx.clone(), dropped.clone(), start, wake.cloned()) {
+        match subscribe(
+            p,
+            tx.clone(),
+            dropped.clone(),
+            start,
+            ctx.clone(),
+            instrument,
+        ) {
             Ok(c) => {
                 connections.insert(id, (name, c));
             }
@@ -180,7 +193,8 @@ fn subscribe(
     tx: SyncSender<Packet>,
     dropped: Arc<AtomicU64>,
     start: Instant,
-    wake: Option<egui::Context>,
+    ctx: egui::Context,
+    instrument: bool,
 ) -> Result<MidiInputConnection<()>, String> {
     let mut input = MidiInput::new("Little Clip MIDI").map_err(|e| e.to_string())?;
     input.ignore(Ignore::None);
@@ -190,7 +204,7 @@ fn subscribe(
             &port,
             "Monitor",
             move |timestamp, bytes, _| {
-                if wake.is_some()
+                if instrument
                     && !matches!(
                         bytes,
                         [0x80..=0x9f, _, _] | [0xb0..=0xbf, 64 | 120 | 121 | 123, _] | [0xff]
@@ -208,9 +222,7 @@ fn subscribe(
                 if tx.try_send(packet).is_err() {
                     dropped.fetch_add(1, Relaxed);
                 }
-                if let Some(ctx) = &wake {
-                    ctx.request_repaint();
-                }
+                ctx.request_repaint();
             },
             (),
         )

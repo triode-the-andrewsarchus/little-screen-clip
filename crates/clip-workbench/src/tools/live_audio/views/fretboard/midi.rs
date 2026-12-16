@@ -138,6 +138,12 @@ pub(super) struct Midi {
 }
 
 impl Midi {
+    pub fn stop(&mut self) {
+        *self = Self {
+            muted: self.muted,
+            ..Default::default()
+        };
+    }
     pub fn control(&mut self, ui: &mut Ui) {
         let failed =
             !self.error.is_empty() || self.hands.voices.iter().any(|v| v.audio.unavailable);
@@ -167,11 +173,8 @@ impl Midi {
             .on_hover_text(hint)
             .clicked()
         {
-            let muted = !self.muted;
-            *self = Self {
-                muted,
-                ..Default::default()
-            };
+            self.muted = !self.muted;
+            self.stop();
         }
     }
 

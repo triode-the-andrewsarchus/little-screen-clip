@@ -88,7 +88,7 @@ impl Rig {
         );
 
         let [n, m, b] = self.switch.active(self.middle.kind != 0);
-        let x = |mm: f32| line.right() - (mm / length).min(1.) * line.width();
+        let x = |mm: f32| line.right() - (mm / length).clamp(0., 1.) * line.width();
         let marker = |name: &str, distance: f32, color: Color32, center: Pos2| {
             let rect = Rect::from_center_size(center, vec2(22., 19.));
             p.line_segment([pos2(x(distance), y), center], (2., color));

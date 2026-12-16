@@ -165,8 +165,19 @@ mod tests {
             cleanup.try_lock(),
             Err(std::fs::TryLockError::WouldBlock)
         ));
+        assert_eq!(Arc::strong_count(&consumer), 1);
         drop(consumer);
-        cleanup.try_lock().unwrap();
+        // Concurrent tests can fork a helper with a copy of the lease until exec.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        loop {
+            match cleanup.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                    std::thread::yield_now()
+                }
+                Err(e) => panic!("snapshot lock survived the final consumer: {e:?}"),
+            }
+        }
     }
 
     #[test]

@@ -83,7 +83,8 @@ impl Markers {
             self.clamp();
             let mut on = self.sustain.is_some();
             if ui.checkbox(&mut on, "Loop").changed() {
-                let third = (self.end - self.start) / 3;
+                let length = self.end - self.start;
+                let third = (length / 3).min((length - 2) / 2);
                 self.sustain = on.then_some((self.start + third, self.end - third));
             }
             if let Some((a, b)) = &mut self.sustain {

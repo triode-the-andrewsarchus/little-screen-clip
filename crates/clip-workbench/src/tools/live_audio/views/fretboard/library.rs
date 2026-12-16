@@ -6,12 +6,37 @@ use little_clip_core::config::AppConfig;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
-struct Preset {
+pub(super) struct Preset {
     instrument: Instrument,
     frets: i32,
     left_handed: bool,
     true_spacing: bool,
     reference_hz: f32,
+}
+
+impl Bank {
+    fn snapshot(&self, board: &Board, music: &music::Music) -> Preset {
+        Preset {
+            instrument: self.instrument.clone(),
+            frets: board.frets,
+            left_handed: board.lefty,
+            true_spacing: board.physical,
+            reference_hz: music.reference_hz,
+        }
+    }
+    fn apply(&mut self, preset: &Preset, board: &mut Board, music: &mut music::Music) {
+        self.instrument = preset.instrument.clone();
+        board.lefty = preset.left_handed;
+        board.physical = preset.true_spacing;
+        board.frets = preset.frets;
+        music.reference_hz = preset.reference_hz;
+    }
+    pub(super) fn history(&mut self, ui: &mut Ui, board: &mut Board, music: &mut music::Music) {
+        let mut preset = self.snapshot(board, music);
+        if crate::tools::history(ui, &mut self.undo, &mut preset) {
+            self.apply(&preset, board, music);
+        }
+    }
 }
 
 impl Preset {
@@ -272,13 +297,7 @@ impl Fretboard {
     }
 
     fn snapshot(&self, music: &music::Music) -> Preset {
-        Preset {
-            instrument: self.banks[&self.layout()].instrument.clone(),
-            frets: self.board.frets,
-            left_handed: self.board.lefty,
-            true_spacing: self.board.physical,
-            reference_hz: music.reference_hz,
-        }
+        self.banks[&self.layout()].snapshot(&self.board, music)
     }
 
     fn recall(&mut self, music: &mut music::Music, name: String, preset: Preset, factory: bool) {
@@ -299,14 +318,10 @@ impl Fretboard {
             .banks
             .entry(layout)
             .or_insert_with(|| Bank::new(layout));
-        bank.undo.add_undo(&bank.instrument);
-        bank.instrument = preset.instrument.clone();
-        self.board.lefty = preset.left_handed;
-        self.board.physical = preset.true_spacing;
-        self.board.frets = preset.frets;
+        bank.undo.add_undo(&bank.snapshot(&self.board, music));
+        bank.apply(&preset, &mut self.board, music);
         self.board
             .select(Position { wire: 0, fret: 0 }, false, layout);
-        music.reference_hz = preset.reference_hz;
         self.library.clear_selection();
         self.library.selected = Some(Selection {
             name,
@@ -548,6 +563,12 @@ mod tests {
             false,
         );
         assert!(f.snapshot(&music) == preset);
+        let layout = f.layout();
+        let bank = f.banks.get_mut(&layout).unwrap();
+        let prior = bank.undo.undo(&preset).unwrap().clone();
+        bank.apply(&prior, &mut f.board, &mut music);
+        assert!(f.snapshot(&music) == prior);
+        assert_ne!(music.reference_hz, 432.);
         let mut bad = preset;
         bad.instrument.neck.wires.clear();
         assert!(Preset::decode(&toml::Value::try_from(&bad).unwrap()).is_err());

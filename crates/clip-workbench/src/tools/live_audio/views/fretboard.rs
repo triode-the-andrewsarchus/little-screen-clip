@@ -26,7 +26,7 @@ struct Instrument {
 
 struct Bank {
     instrument: Instrument,
-    undo: Undoer<Instrument>,
+    undo: Undoer<library::Preset>,
 }
 
 impl Bank {
@@ -59,7 +59,7 @@ impl Fretboard {
     pub(in crate::tools::live_audio) fn stop_preview(&mut self) {
         self.preview.stop();
         self.audition[self.bass as usize].stop();
-        self.midi = Default::default();
+        self.midi.stop();
     }
 
     fn choices(bass: bool) -> &'static [usize] {
@@ -116,7 +116,7 @@ impl Fretboard {
                 strings::tuning(ui, &mut bank.instrument.neck);
                 music.reference(ui);
                 ui.separator();
-                crate::tools::history(ui, &mut bank.undo, &mut bank.instrument);
+                bank.history(ui, &mut self.board, music);
                 if ui
                     .button("Reset")
                     .on_hover_text("Restore this instrument’s strings, scale and pickups")

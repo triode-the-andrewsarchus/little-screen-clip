@@ -101,6 +101,30 @@ impl Parameter {
         self.selector[usize::from(i.is_multiple_of(2))] = Some(v);
         self.data = [None; 2];
     }
+    fn step(&mut self, number: u16, delta: i32) -> String {
+        if let Some(msb) = self.data[0] {
+            // Respect the observed precision. Bend range uses cents, not binary fractions.
+            let radix = if self.data[1].is_none() {
+                1
+            } else if !self.nrpn && number == 0 {
+                100
+            } else {
+                128
+            };
+            let raw = i32::from(msb) * radix + i32::from(self.data[1].unwrap_or_default());
+            let next = (raw + delta).clamp(0, 128 * radix - 1);
+            self.data = [
+                Some((next / radix) as u8),
+                (radix > 1).then_some((next % radix) as u8),
+            ];
+            format!(
+                "{delta:+} → {}",
+                pair((next / radix) as u8, (next % radix) as u8)
+            )
+        } else {
+            format!("{delta:+}")
+        }
+    }
     fn change(&mut self, i: u8, v: u8) -> Option<String> {
         let number = self.id()?;
         let name = if self.nrpn { "NRPN" } else { "RPN" };
@@ -120,15 +144,18 @@ impl Parameter {
         };
         let value = match i {
             6 | 38 => {
-                self.data[usize::from(i == 38)] = Some(v);
+                if i == 6 {
+                    self.data = [Some(v), None];
+                } else {
+                    self.data[1] = Some(v);
+                }
                 match self.data {
                     [Some(msb), Some(lsb)] => format!("{}  ({msb}, {lsb})", pair(msb, lsb)),
                     [Some(msb), None] => format!("MSB {msb}"),
                     _ => format!("LSB {v}"),
                 }
             }
-            96 => "+1".into(),
-            97 => "−1".into(),
+            96 | 97 => self.step(number, if i == 96 { 1 } else { -1 }),
             _ => return None,
         };
         Some(format!("{name} {number} {desc}  ·  {value}"))
@@ -198,6 +225,9 @@ impl Channel {
     }
     fn control(&mut self, i: u8, v: u8) -> String {
         self.controllers[i as usize] = Some(v);
+        if i == 6 {
+            self.controllers[38] = None;
+        }
         match i {
             64 if !self.sustaining() => self.release_pedal(),
             120 => {
@@ -325,7 +355,7 @@ impl Port {
             let voice = &mut self.channels[ch];
             let result = voice.voice(status & 0xf0, a, b);
             if status & 0xf0 == 0xb0 && matches!(ch, 0 | 15) {
-                self.zone_control(ch, a, b);
+                self.zone_control(ch, a);
             }
             result
         } else {
@@ -358,9 +388,13 @@ impl Port {
         };
         self.channels[ch].semitones(range) + manager.map_or(0., |m| self.channels[m].semitones(2.))
     }
-    fn zone_control(&mut self, ch: usize, cc: u8, value: u8) {
+    fn zone_control(&mut self, ch: usize, cc: u8) {
         let param = self.channels[ch].param;
-        if cc == 6 && !param.nrpn && param.id() == Some(6) && value <= 15 {
+        if matches!(cc, 6 | 96 | 97)
+            && !param.nrpn
+            && param.id() == Some(6)
+            && let Some(value @ 0..=15) = param.data[0]
+        {
             let zone = usize::from(ch == 15);
             self.zones[zone] = value;
             if value > 0 {
@@ -535,6 +569,23 @@ mod tests {
         assert_eq!(p.bend(2, Mode::Channels), 6.);
     }
 
+    #[test]
+    fn data_entry_precision_and_increment_follow_the_active_parameter() {
+        let mut c = Channel::default();
+        for (cc, v) in [(101, 0), (100, 0), (6, 2), (38, 99), (96, 0)] {
+            c.control(cc, v);
+        }
+        assert_eq!(c.bend_range, Some(3.));
+        c.control(97, 0);
+        assert_eq!(c.bend_range, Some(2.99));
+        c.control(6, 12);
+        assert_eq!(c.bend_range, Some(12.));
+        assert!(c.combined(6).is_none());
+        for (cc, v) in [(99, 1), (98, 2), (6, 10), (38, 5), (97, 0)] {
+            c.control(cc, v);
+        }
+        assert_eq!(c.parameter(), Some((true, 130, 1284)));
+    }
     #[test]
     fn mpe_and_sustained_voice_follow_per_channel_expression() {
         let mut p = Port::default();
