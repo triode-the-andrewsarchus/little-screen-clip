@@ -197,6 +197,56 @@ impl<'a> Train<'a> {
             pupil,
         })
     }
+    pub fn offending_part(parts: &[Part]) -> Option<usize> {
+        let Some(source) = parts
+            .first()
+            .filter(|p| p.kind == Source && p.emission == Emission::Photo)
+        else {
+            return parts
+                .iter()
+                .position(|p| p.kind == Source)
+                .or(if parts.is_empty() { None } else { Some(0) });
+        };
+        let (plate_idx, plate) = parts.iter().enumerate().find(|(_, p)| p.kind == Plate)?;
+        if plate.pos.x <= source.pos.x {
+            return Some(plate_idx);
+        }
+        let mut sorted = parts.iter().enumerate().collect::<Vec<_>>();
+        sorted.sort_by(|a, b| a.1.pos.x.total_cmp(&b.1.pos.x));
+        let mut surfaces = Vec::new();
+        for (i, p) in sorted {
+            if std::ptr::eq(source, p) || (p.muted && p.kind != Plate) {
+                continue;
+            }
+            if !matches!(
+                p.kind,
+                Thin | Thick
+                    | Slab
+                    | Stop
+                    | Filter
+                    | Polarizer
+                    | Depolarizer
+                    | Rotator
+                    | Retarder
+                    | Plate
+            ) || p.angle.abs() >= 89.
+                || p.pos.x <= source.pos.x
+                || p.pos.x > plate.pos.x
+            {
+                return Some(i);
+            }
+            if let Some(lens) = p.lens
+                && lens.check(p).is_err()
+            {
+                return Some(i);
+            }
+            expand(&mut surfaces, p, i);
+        }
+        surfaces
+            .windows(2)
+            .find(|s| s[0].origin.x >= s[1].origin.x)
+            .map(|pair| pair[1].number)
+    }
     pub fn entrance(&self) -> (f64, f64) {
         let pupil = self.surfaces[self.pupil];
         (pupil.part.half, pupil.origin.x - self.source.pos.x)

@@ -21,8 +21,6 @@ pub(super) enum Page {
     Optimize,
     Tolerances,
     Ghosts,
-    Spectrum,
-    Camera,
 }
 mod render;
 mod train;
@@ -82,7 +80,6 @@ impl Settings {
     }
     pub fn controls(&mut self, ui: &mut Ui) {
         let d = Self::default();
-        ui.strong("Pupil & bokeh");
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.blades, 0, "Round");
             if ui.selectable_label(self.blades > 0, "Blades").clicked() && self.blades == 0 {
@@ -142,7 +139,9 @@ impl Settings {
             reset_slider(ui, &mut self.focus, d.focus, 0.0..=1., "Reference");
             ui.weak("Far 0 · Near 1. This depth lies on the source plane.");
         }
-        ui.separator();
+    }
+    pub fn offending_part(&self, scene: &[super::Part]) -> Option<usize> {
+        train::Train::offending_part(scene)
     }
     pub fn check(&self, scene: &[super::Part]) -> Result<(), String> {
         let train = train::Train::build(scene, self)?;

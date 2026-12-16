@@ -38,7 +38,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
 
 ## Phase 2 — Navigation, Train Strip & Pickers
 
-- [ ] **OB-6: Toolbar declutter, Full-Field clarity & optical train strip**
+- [x] **OB-6: Toolbar declutter, Full-Field clarity & optical train strip**
   - Files: `bench.rs`, `bench/inspector.rs`, `bench/imaging.rs`
   - Organize primary actions vs Full-Field workspace tabs (`Bench`, `Image quality`, `Optimize`, `Tolerances`, `Ghosts`) and move `Camera` / `Spectrum` / `Pupil & bokeh` / `Thin films` into collapsible sidebar drawers with active-state indicator dots.
   - Add inline recovery actions (`Select offending component`, `Switch to Section`) when Full-Field validation fails.

@@ -1,45 +1,129 @@
 use super::controls::{reset_field, reset_slider, slider_double_clicked};
 use super::*;
 
+fn drawer(
+    ui: &mut Ui,
+    id: &str,
+    title: &str,
+    active: bool,
+    default_open: bool,
+    body: impl FnOnce(&mut Ui),
+) {
+    let mut job = egui::text::LayoutJob::default();
+    if active {
+        job.append(
+            "● ",
+            0.0,
+            egui::TextFormat::simple(
+                egui::TextStyle::Body.resolve(ui.style()),
+                crate::tools::science::accent(ui),
+            ),
+        );
+    }
+    job.append(
+        title,
+        0.0,
+        egui::TextFormat::simple(
+            egui::TextStyle::Body.resolve(ui.style()),
+            ui.visuals().strong_text_color(),
+        ),
+    );
+    egui::CollapsingHeader::new(job)
+        .id_salt(id)
+        .default_open(default_open)
+        .show(ui, body);
+}
+
 impl Bench {
     fn imaging_controls(&mut self, ui: &mut Ui) {
         use imaging::Page;
+        let page = self.page;
+        let full_rgb = self.project.rgb;
+        let mut enable_rgb = false;
         let settings = &mut self.project.imaging;
-        match self.page {
-            Page::Camera => {
-                settings.camera.controls(ui);
-                ui.separator();
-            }
-            Page::Spectrum => {
+        if page == Page::Ghosts {
+            let stray_active = settings.stray.active
+                || settings.stray.only.is_some()
+                || settings.stray.scatter > 0.
+                || settings.stray.barrel > 0.;
+            drawer(
+                ui,
+                "drawer_ghosts",
+                "Stray light",
+                stray_active,
+                true,
+                |ui| {
+                    settings.stray.controls(ui);
+                },
+            );
+        }
+        let pupil_active =
+            settings.blades > 0 || settings.squeeze < 1. || settings.depth || settings.rays != 48;
+        drawer(
+            ui,
+            "drawer_pupil",
+            "Pupil & bokeh",
+            pupil_active,
+            page != Page::Ghosts,
+            |ui| settings.controls(ui),
+        );
+        let selected_curve_active = self
+            .project
+            .scene
+            .get(self.selected)
+            .is_some_and(|p| p.light.curve != imaging::Curve::default());
+        let spectrum_active = settings.spectrum != Default::default() || selected_curve_active;
+        drawer(
+            ui,
+            "drawer_spectrum",
+            "Spectrum",
+            spectrum_active,
+            false,
+            |ui| {
                 settings.spectrum.controls(ui);
-                if !self.project.rgb && ui.button("Use full spectrum").clicked() {
-                    self.project.rgb = true;
+                if !full_rgb && ui.button("Use full spectrum").clicked() {
+                    enable_rgb = true;
                 }
-            }
-            Page::Ghosts => settings.stray.controls(ui),
-            _ => settings.controls(ui),
+                if let Some(p) = self.project.scene.get_mut(self.selected) {
+                    if matches!(p.kind, Source | Filter | Thick | Slab) {
+                        ui.weak(format!("{}   {}", self.selected + 1, p.name()));
+                        p.light.curve.controls(ui);
+                    } else {
+                        ui.weak("Select a source, filter or glass to edit its spectrum.");
+                    }
+                }
+            },
+        );
+        if enable_rgb {
+            self.project.rgb = true;
         }
-        let Some(p) = self.project.scene.get_mut(self.selected) else {
-            return;
-        };
-        if self.page == Page::Spectrum {
-            if matches!(p.kind, Source | Filter | Thick | Slab) {
-                ui.weak(format!("{}   {}", self.selected + 1, p.name()));
-                p.light.curve.controls(ui);
-            } else {
-                ui.weak("Select a source, filter or glass to edit its spectrum.");
-            }
-        }
-        if p.refractive() {
+        drawer(
+            ui,
+            "drawer_camera",
+            "Camera & sensor",
+            settings.camera.active,
+            false,
+            |ui| settings.camera.controls(ui),
+        );
+        let selected = self.selected;
+        if let Some(p) = self.project.scene.get_mut(selected)
+            && p.refractive()
+        {
             let n = p.ior(546.1);
-            if self.page == Page::Ghosts {
-                ui.weak(format!("{}  {}", self.selected + 1, p.name()));
-                p.film.controls(ui, n);
-                ui.separator();
-            } else {
-                ui.collapsing("Thin films", |ui| p.film.controls(ui, n));
-            }
+            let film_active = p.film != imaging::Stack::default();
+            drawer(
+                ui,
+                "drawer_films",
+                "Thin films",
+                film_active,
+                page == Page::Ghosts,
+                |ui| {
+                    ui.weak(format!("{}  {}", selected + 1, p.name()));
+                    p.film.controls(ui, n);
+                },
+            );
         }
+        ui.separator();
     }
     pub fn inspector(&mut self, ui: &mut Ui) {
         if self.project.imaging.active {
@@ -47,15 +131,62 @@ impl Bench {
         }
         let scene = &self.project.scene;
         if let Some(&p) = scene.get(self.selected) {
-            let label = |i: usize, p: &Part| format!("{}   {}", i + 1, p.name());
-            egui::ComboBox::from_id_salt("component")
-                .selected_text(label(self.selected, &p))
-                .width(ui.available_width())
-                .show_ui(ui, |ui| {
-                    for (i, p) in scene.iter().enumerate() {
-                        ui.selectable_value(&mut self.selected, i, label(i, p));
+            ui.strong("Optical train");
+            ui.horizontal_wrapped(|ui| {
+                for (i, part) in scene.iter().enumerate() {
+                    let selected = i == self.selected;
+                    let mut job = egui::text::LayoutJob::default();
+                    let text_color = if part.muted {
+                        ui.visuals().weak_text_color()
+                    } else if selected {
+                        ui.visuals().strong_text_color()
+                    } else {
+                        ui.visuals().text_color()
+                    };
+                    let mut fmt = egui::TextFormat::simple(
+                        egui::TextStyle::Button.resolve(ui.style()),
+                        text_color,
+                    );
+                    if part.muted {
+                        fmt.strikethrough = egui::Stroke::new(1., ui.visuals().weak_text_color());
                     }
-                });
+                    let chip = if part.group > 0 {
+                        format!("{} {} [G{}]", i + 1, part.name(), part.group)
+                    } else {
+                        format!("{} {}", i + 1, part.name())
+                    };
+                    job.append(&chip, 0.0, fmt);
+                    if part.muted {
+                        job.append(
+                            " · off",
+                            0.0,
+                            egui::TextFormat::simple(
+                                egui::TextStyle::Small.resolve(ui.style()),
+                                ui.visuals().warn_fg_color,
+                            ),
+                        );
+                    }
+                    let resp = ui.selectable_label(selected, job).on_hover_text(format!(
+                        "{} · X = {:.1} mm · {:+.1}°{}{}",
+                        part.name(),
+                        part.pos.x,
+                        part.angle,
+                        if part.group > 0 {
+                            format!(" · group {}", part.group)
+                        } else {
+                            String::new()
+                        },
+                        if part.muted {
+                            " (bypassed — M to enable)"
+                        } else {
+                            ""
+                        },
+                    ));
+                    if resp.clicked() {
+                        self.selected = i;
+                    }
+                }
+            });
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(

@@ -230,18 +230,18 @@ impl Bench {
                 .on_hover_text("Vertical section with branching, reflectors and slides");
             ui.selectable_value(&mut self.project.imaging.active, true, "Full field")
                 .on_hover_text("Trace a 3D camera pupil across the photo");
-            if self.project.imaging.active {
-                ui.separator();
+            save.export_status(ui, &["optics.json"]);
+        });
+        if self.project.imaging.active {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("Workspace");
                 ui.selectable_value(&mut self.page, imaging::Page::Diagram, "Bench");
                 ui.selectable_value(&mut self.page, imaging::Page::Quality, "Image quality");
                 ui.selectable_value(&mut self.page, imaging::Page::Optimize, "Optimize");
                 ui.selectable_value(&mut self.page, imaging::Page::Tolerances, "Tolerances");
                 ui.selectable_value(&mut self.page, imaging::Page::Ghosts, "Ghosts");
-                ui.selectable_value(&mut self.page, imaging::Page::Spectrum, "Spectrum");
-                ui.selectable_value(&mut self.page, imaging::Page::Camera, "Camera");
-            }
-            save.export_status(ui, &["optics.json"]);
-        });
+            });
+        }
         if !self.project.imaging.active {
             self.page = imaging::Page::Diagram;
         }
@@ -379,9 +379,23 @@ impl Bench {
             if self.project.imaging.active
                 && let Err(msg) = self.project.imaging.check(&self.project.scene)
             {
-                right.colored_label(right.visuals().warn_fg_color, msg);
+                right.horizontal_wrapped(|ui| {
+                    ui.colored_label(ui.visuals().warn_fg_color, msg);
+                    if let Some(bad) = self.project.imaging.offending_part(&self.project.scene)
+                        && let Some(p) = self.project.scene.get(bad)
+                        && ui
+                            .button(format!("Select {} · {}", bad + 1, p.name()))
+                            .clicked()
+                    {
+                        self.selected = bad;
+                    }
+                    if ui.button("Switch to Section").clicked() {
+                        self.project.imaging.active = false;
+                        self.page = imaging::Page::Diagram;
+                    }
+                });
                 self.preview.clear();
-                self.canvas(right, (height - 135.).max(100.), self.project.nm);
+                self.canvas(right, (height - 150.).max(100.), self.project.nm);
                 return;
             }
             let nm = self.project.nm;
@@ -521,5 +535,49 @@ impl Bench {
             self.fraction = (self.fraction + r.drag_delta().y / available).clamp(0.18, 0.82);
         }
         r.on_hover_cursor(egui::CursorIcon::ResizeVertical);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn show_renders_section_and_all_full_field_pages() {
+        let mut bench = Bench::default();
+        let mut save = super::super::ToolExport::default();
+        let mut photo = super::super::photo::Photo::default();
+        let ctx = egui::Context::default();
+        let pages = [
+            (false, imaging::Page::Diagram),
+            (true, imaging::Page::Diagram),
+            (true, imaging::Page::Quality),
+            (true, imaging::Page::Optimize),
+            (true, imaging::Page::Tolerances),
+            (true, imaging::Page::Ghosts),
+        ];
+        for (active, page) in pages {
+            bench.project.imaging.active = active;
+            bench.page = page;
+            let mut raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280., 760.))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw.take(), |ui| {
+                bench.show(ui, 740., &mut save, &mut photo, None);
+            });
+            out.textures_delta.clear();
+        }
+    }
+
+    #[test]
+    fn full_field_offending_part_identifies_mirror_in_train() {
+        let mut proj = presets::make(0, 0);
+        proj.imaging.active = true;
+        assert!(proj.imaging.check(&proj.scene).is_ok());
+        let mirror = Part::new(Mirror, 50.);
+        proj.scene.insert(1, mirror);
+        assert!(proj.imaging.check(&proj.scene).is_err());
+        assert_eq!(proj.imaging.offending_part(&proj.scene), Some(1));
     }
 }
