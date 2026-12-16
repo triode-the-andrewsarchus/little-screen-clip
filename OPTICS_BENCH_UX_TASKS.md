@@ -23,7 +23,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
   - Draw `F` / `F'` ticks along component axes on canvas; magnetically snap dragged components to system focus, component `F`/`F'`, `Y = 0` axis, and neighbor `X`/`Y` (`Ctrl` bypasses) with snap ring & alignment guide HUD.
   - Tests: focal-point calculations (`Thin`, `Mirror`, `Thick` symmetric & prescription) and magnetic snap vs `Ctrl` bypass.
 
-- [ ] **OB-4: Double-click / label / hover reset-to-default on sliders and fields**
+- [x] **OB-4: Double-click / label / hover reset-to-default on sliders and fields**
   - Files: `bench/controls.rs`, `bench/inspector.rs`, `bench/prescription.rs`, `bench/imaging.rs`, `bench/imaging/{film,sensor,spectral,ghosts}.rs`
   - Add reusable `reset_field` (double-click label, middle/Alt-click, or subtle inline `↺` when modified — preserving DragValue double-click typing) and `reset_slider_*` (double-click to reset).
   - Wire across `inspector.rs` using `Part::new` defaults plus `imaging.rs`, `film.rs`, `sensor.rs`, `spectral.rs`, `ghosts.rs`, and `prescription.rs`.

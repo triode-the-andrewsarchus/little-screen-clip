@@ -1,5 +1,6 @@
 use super::{
-    Part, catalog, field,
+    Part, catalog,
+    controls::reset_field,
     lens::{Face, Form, Prescription},
     value,
 };
@@ -60,10 +61,18 @@ pub(super) fn editor(ui: &mut Ui, p: &mut Part) {
             } else {
                 "Cement"
             };
-            field(
+            let def_r = if i == 0 {
+                p.curv()
+            } else if i == lens.layers {
+                -p.curv()
+            } else {
+                0.
+            };
+            reset_field(
                 ui,
                 &format!("{}   {label}", i + 1),
                 &mut lens.faces[i].radius,
+                def_r,
                 -50000.0..=50000.,
                 "mm",
                 0.25,
@@ -74,10 +83,12 @@ pub(super) fn editor(ui: &mut Ui, p: &mut Part) {
                 super::inspector::choose_glass(ui, p);
             } else if i < lens.layers {
                 let mut join = lens.joins[i - 1] * p.thick;
-                field(
+                let def_join = p.thick * i as f64 / lens.layers as f64;
+                reset_field(
                     ui,
                     "From front",
                     &mut join,
+                    def_join,
                     0.01..=p.thick - 0.01,
                     "mm",
                     0.05,
@@ -107,17 +118,26 @@ fn asphere(ui: &mut Ui, face: &mut Face) {
     })
     .id_salt("aspheric")
     .show(ui, |ui| {
-        field(
+        reset_field(
             ui,
             "Conic constant",
             &mut face.conic,
+            0.,
             -100.0..=100.,
             "",
             0.01,
         );
         ui.weak("Sag contribution at the clear radius");
         for (v, order) in face.departure.iter_mut().zip([4, 6, 8]) {
-            field(ui, &format!("Order {order}"), v, -5000.0..=5000., "µm", 0.1);
+            reset_field(
+                ui,
+                &format!("Order {order}"),
+                v,
+                0.,
+                -5000.0..=5000.,
+                "µm",
+                0.1,
+            );
         }
     });
 }

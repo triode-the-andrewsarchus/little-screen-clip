@@ -26,7 +26,7 @@ pub(super) enum Page {
 }
 mod render;
 mod train;
-use super::field as number;
+use super::controls::{reset_field, reset_slider, reset_value_slider};
 use super::view;
 pub(super) use depth::Depth;
 use egui::Ui;
@@ -81,6 +81,7 @@ impl Settings {
             && (0.0..=1.).contains(&self.focus)
     }
     pub fn controls(&mut self, ui: &mut Ui) {
+        let d = Self::default();
         ui.strong("Pupil & bokeh");
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.blades, 0, "Round");
@@ -92,15 +93,34 @@ impl Settings {
             }
         });
         if self.blades > 0 {
-            view::value_slider(
+            reset_value_slider(
                 ui,
                 "0.00",
-                egui::Slider::new(&mut self.roundness, 0.0..=1.).text("Roundness"),
+                &mut self.roundness,
+                d.roundness,
+                0.0..=1.,
+                "Roundness",
             );
         }
-        number(ui, "Height / width", &mut self.squeeze, 0.1..=1., "×", 0.01);
+        reset_field(
+            ui,
+            "Height / width",
+            &mut self.squeeze,
+            d.squeeze,
+            0.1..=1.,
+            "×",
+            0.01,
+        );
         if self.blades > 0 || self.squeeze < 1. {
-            number(ui, "Rotate", &mut self.rotation, -180.0..=180., "°", 0.5);
+            reset_field(
+                ui,
+                "Rotate",
+                &mut self.rotation,
+                d.rotation,
+                -180.0..=180.,
+                "°",
+                0.5,
+            );
         }
         ui.horizontal_wrapped(|ui| {
             ui.weak("Rays");
@@ -110,8 +130,16 @@ impl Settings {
         });
         ui.checkbox(&mut self.depth, "Depth from photo · DA3");
         if self.depth {
-            number(ui, "Depth span", &mut self.span, 0.0..=500., "mm", 0.5);
-            ui.add(egui::Slider::new(&mut self.focus, 0.0..=1.).text("Reference"));
+            reset_field(
+                ui,
+                "Depth span",
+                &mut self.span,
+                d.span,
+                0.0..=500.,
+                "mm",
+                0.5,
+            );
+            reset_slider(ui, &mut self.focus, d.focus, 0.0..=1., "Reference");
             ui.weak("Far 0 · Near 1. This depth lies on the source plane.");
         }
         ui.separator();

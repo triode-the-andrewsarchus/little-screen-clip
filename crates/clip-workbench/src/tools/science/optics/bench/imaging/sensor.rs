@@ -1,6 +1,7 @@
 //! Sensor response is applied to the linear optical plate before display
 //! encoding. A full frame may be decimated, while a crop uses native pitch.
-use super::{super::plate::Exposure, number};
+use super::super::controls::{reset_field, reset_slider};
+use super::super::plate::Exposure;
 use egui::{Ui, ecolor::gamma_u8_from_linear_f32};
 use image::{Rgba, RgbaImage};
 use rand::{Rng, SeedableRng, rngs::StdRng};
@@ -92,6 +93,7 @@ impl Camera {
         });
     }
     fn geometry(&mut self, ui: &mut Ui) {
+        let d = Self::default();
         ui.horizontal_wrapped(|ui| {
             for (label, size) in [
                 ("35 mm", [36., 24.]),
@@ -102,9 +104,33 @@ impl Camera {
                 ui.selectable_value(&mut self.size, size, label);
             }
         });
-        number(ui, "Width", &mut self.size[0], 1.0..=100., " mm", 0.1);
-        number(ui, "Height", &mut self.size[1], 1.0..=100., " mm", 0.1);
-        number(ui, "Pixel pitch", &mut self.pitch, 0.5..=100., " µm", 0.1);
+        reset_field(
+            ui,
+            "Width",
+            &mut self.size[0],
+            d.size[0],
+            1.0..=100.,
+            " mm",
+            0.1,
+        );
+        reset_field(
+            ui,
+            "Height",
+            &mut self.size[1],
+            d.size[1],
+            1.0..=100.,
+            " mm",
+            0.1,
+        );
+        reset_field(
+            ui,
+            "Pixel pitch",
+            &mut self.pitch,
+            d.pitch,
+            0.5..=100.,
+            " µm",
+            0.1,
+        );
         let [w, h] = self.dimensions();
         ui.weak(format!(
             "{w} × {h}   ·   Nyquist {:.1} lp/mm",
@@ -115,14 +141,19 @@ impl Camera {
             ui.selectable_value(&mut self.native, true, "Native crop");
         });
         if self.native {
-            for (axis, x) in ["Crop X", "Crop Y"].into_iter().zip(&mut self.position) {
-                ui.add(egui::Slider::new(x, 0.0..=1.).text(axis));
+            for ((axis, x), def) in ["Crop X", "Crop Y"]
+                .into_iter()
+                .zip(&mut self.position)
+                .zip(d.position)
+            {
+                reset_slider(ui, x, def, 0.0..=1., axis);
             }
         } else {
             ui.weak("Fit groups sites. Use a native crop to inspect noise and mosaic detail.");
         }
     }
     fn electronics(&mut self, ui: &mut Ui) {
+        let d = Self::default();
         ui.strong("Color filter array");
         ui.horizontal_wrapped(|ui| {
             for (label, pattern) in [
@@ -135,19 +166,21 @@ impl Camera {
                 ui.selectable_value(&mut self.pattern, pattern, label);
             }
         });
-        number(
+        reset_field(
             ui,
             "Optical low-pass",
             &mut self.lowpass,
+            d.lowpass,
             0.0..=2.,
             " px",
             0.01,
         );
-        number(ui, "Exposure", &mut self.ev, -12.0..=12., " EV", 0.1);
-        number(
+        reset_field(ui, "Exposure", &mut self.ev, d.ev, -12.0..=12., " EV", 0.1);
+        reset_field(
             ui,
             "Full well",
             &mut self.well,
+            d.well,
             100.0..=200000.,
             " e⁻",
             100.,
@@ -157,8 +190,16 @@ impl Camera {
             ui.label("Seed");
             ui.add(egui::DragValue::new(&mut self.seed));
         });
-        number(ui, "Read noise", &mut self.read, 0.0..=1000., " e⁻", 0.1);
-        ui.add(egui::Slider::new(&mut self.bits, 4..=16).text("ADC bits"));
+        reset_field(
+            ui,
+            "Read noise",
+            &mut self.read,
+            d.read,
+            0.0..=1000.,
+            " e⁻",
+            0.1,
+        );
+        reset_slider(ui, &mut self.bits, d.bits, 4..=16, "ADC bits");
     }
     fn development(&mut self, ui: &mut Ui) {
         ui.strong("Development");

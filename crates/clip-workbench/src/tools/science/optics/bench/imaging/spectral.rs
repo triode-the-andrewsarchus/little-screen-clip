@@ -1,9 +1,6 @@
 //! Broad-band RGB reconstruction. Each input channel is a separate band
 //! with its own normalized response, so a clear path preserves linear RGB.
-use super::{
-    super::{plate::RGB, view},
-    number,
-};
+use super::super::{controls::reset_field, plate::RGB, view};
 use egui::{Color32, Rect, Sense, Shape, Ui, vec2};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -38,10 +35,11 @@ impl Spectrum {
             ui.selectable_value(&mut self.kelvin, 6500., "Daylight");
         });
         if self.kelvin > 0. {
-            number(
+            reset_field(
                 ui,
                 "Blackbody",
                 &mut self.kelvin,
+                6500.,
                 1500.0..=15000.,
                 " K",
                 10.,

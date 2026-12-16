@@ -1,8 +1,9 @@
+use super::super::controls::reset_field;
 use super::{
     super::{Project, V, light::Stokes},
     train::{Surface, Train, pupil_sample},
 };
-use super::{number, plots::GOLD, view};
+use super::{plots::GOLD, view};
 use egui::{Color32, Rect, Sense, Shape, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -32,18 +33,36 @@ impl Stray {
             && (1.0..=2000.).contains(&self.boost)
     }
     pub fn controls(&mut self, ui: &mut Ui) {
+        let d = Self::default();
         ui.strong("Stray light");
         ui.checkbox(&mut self.active, "Trace double reflections");
-        number(ui, "Ghost gain", &mut self.boost, 1.0..=2000., "×", 1.);
-        number(
+        reset_field(
+            ui,
+            "Ghost gain",
+            &mut self.boost,
+            d.boost,
+            1.0..=2000.,
+            "×",
+            1.,
+        );
+        reset_field(
             ui,
             "Surface scatter",
             &mut self.scatter,
+            d.scatter,
             0.0..=0.5,
             "",
             0.001,
         );
-        number(ui, "Barrel return", &mut self.barrel, 0.0..=0.5, "", 0.001);
+        reset_field(
+            ui,
+            "Barrel return",
+            &mut self.barrel,
+            d.barrel,
+            0.0..=0.5,
+            "",
+            0.001,
+        );
         ui.weak("Gain 1× uses Fresnel power. Scatter and wall return are diffuse approximations.");
         ui.separator();
     }

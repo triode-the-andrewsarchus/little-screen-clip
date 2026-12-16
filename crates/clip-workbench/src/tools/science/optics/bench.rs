@@ -2,6 +2,7 @@
 mod canvas;
 mod capture;
 mod catalog;
+mod controls;
 mod imaging;
 mod inspector;
 mod lens;

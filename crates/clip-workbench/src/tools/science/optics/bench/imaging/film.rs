@@ -1,8 +1,7 @@
 //! Lossless dielectric stacks. Tangential electric-field convention for
 //! characteristic admittance, with power-normalized transmitted amplitudes.
 use super::{
-    super::light::Stokes,
-    number,
+    super::{controls::reset_field, light::Stokes},
     plots::{AQUA, Chart, GOLD},
 };
 use egui::Ui;
@@ -73,7 +72,7 @@ impl Stack {
         }
         let id = ui.make_persistent_id("film-angle");
         let mut deg = ui.data(|d| d.get_temp::<f64>(id)).unwrap_or(0.);
-        number(ui, "Incidence", &mut deg, 0.0..=85., "°", 0.5);
+        reset_field(ui, "Incidence", &mut deg, 0., 0.0..=85., "°", 0.5);
         ui.data_mut(|d| d.insert_temp(id, deg));
         let spectrum: Vec<_> = (0..=80)
             .map(|i| self.coeffs(1., n, deg.to_radians().cos(), 380. + 5. * i as f64, true))
