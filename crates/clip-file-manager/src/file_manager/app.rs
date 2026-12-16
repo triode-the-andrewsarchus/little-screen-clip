@@ -894,6 +894,9 @@ impl FileManagerApp {
 
 impl eframe::App for FileManagerApp {
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        // Retire outstanding reads and release the shared text encoder even
+        // when Files exits directly from the similarity view.
+        self.browser.retire_media_previews();
         if let (Some(runtime), Some(gl)) = (&mut self.embroidery_runtime, gl) {
             // SAFETY: eframe retains this host's owning current context through on_exit.
             unsafe { runtime.destroy(gl) };
@@ -1164,6 +1167,18 @@ mod media_view_removal_tests {
             assert_eq!(app.browser.music.current(), Some(&path));
             app.browser.music.stop();
         }
+
+        // Exercise shutdown in the same isolated host. No navigation event
+        // precedes a window close, so it must retire retained previews itself.
+        let directory = super::super::filesystem::read_directory(
+            path.parent().unwrap(),
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        app.browser.similarity_canvas.entries = directory.entries.into();
+        assert!(!app.browser.similarity_canvas.entries.is_empty());
+        eframe::App::on_exit(&mut app, None);
+        assert!(app.browser.similarity_canvas.entries.is_empty());
     }
 
     #[test]
