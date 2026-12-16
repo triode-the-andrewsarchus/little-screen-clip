@@ -164,10 +164,11 @@ fn schematic(ui: &mut Ui, text: &mut [String; 4], h: f32) -> Option<Divider> {
 impl Electronics {
     pub(super) fn divider(&mut self, ui: &mut Ui) {
         let h = room(ui);
-        ui.columns(2,|cols|{
+        let columns = if ui.available_width() < 1000. { 1 } else { 2 };
+        ui.columns(columns, |cols| {
             let circuit=schematic(&mut cols[0],&mut self.divider,h-57.);
             cols[0].weak("Enter Ω, k or M directly. Blank load = open circuit. Bands show nominal values when exact, without tolerance.");
-            let ui=&mut cols[1];
+            let ui=&mut cols[columns-1];
             if let Some(circuit)=circuit{
                 if let Some(load)=circuit.results(ui,h){self.divider[3]=super::number(load);}
             }else{warn(ui,"Use positive values for supply and resistances. Leave the load empty to disconnect it.");}

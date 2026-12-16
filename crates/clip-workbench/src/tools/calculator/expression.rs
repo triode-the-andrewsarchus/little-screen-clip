@@ -24,24 +24,28 @@ pub struct Input {
     pub lowered: String,
 }
 
+fn normalize(input: &str) -> String {
+    input
+        .trim()
+        .replace('π', "pi")
+        .replace('×', "*")
+        .replace('÷', "/")
+        .replace('−', "-")
+}
+
 impl Scope {
     pub fn preview(&self, input: &str) -> Option<f64> {
         if input.len() > 192 || input.trim().is_empty() {
             return None;
         }
         let expr = self
-            .resolve(parse(&degrees(input)).ok()?, &mut 128, 0)
+            .resolve(parse(&degrees(&normalize(input))).ok()?, &mut 128, 0)
             .ok()?;
         super::check::value(&expr, "", 0.)
     }
 
     pub fn compile(&self, input: &str) -> Result<Input> {
-        let input = input
-            .trim()
-            .replace('π', "pi")
-            .replace('×', "*")
-            .replace('÷', "/")
-            .replace('−', "-");
+        let input = normalize(input);
         if input.is_empty() || input.len() > 1024 {
             return Err("Enter a calculation up to 1024 bytes.".into());
         }

@@ -254,7 +254,7 @@ impl Electronics {
 }
 
 fn room(ui: &Ui) -> f32 {
-    (ui.clip_rect().bottom() - ui.cursor().top() - 4.).clamp(465., 815.)
+    (ui.clip_rect().height() - 56.).clamp(465., 815.)
 }
 fn input(ui: &mut Ui, label: &str, text: &mut String, u: &str) -> Option<f64> {
     field(ui, &format!("{label} ({u})"), text);

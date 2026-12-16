@@ -57,7 +57,8 @@ fn marking(index: usize, best: f64) -> Option<String> {
 }
 impl Reference {
     pub(super) fn show(&mut self, ui: &mut Ui) {
-        ui.columns(2, |cols| {
+        let columns = if ui.available_width() < 930. { 1 } else { 2 };
+        ui.columns(columns, |cols| {
             let left = &mut cols[0];
             left.horizontal_wrapped(|ui| {
                 ui.strong("Preferred values");
@@ -100,14 +101,18 @@ impl Reference {
             } else {
                 warn(left, "Enter a positive resistance, for example 47k or 4R7.");
             }
-            references(&mut cols[1]);
+            references(&mut cols[columns - 1]);
         });
     }
     fn table(&self, ui: &mut Ui, values: &[f64], index: usize, decade: f64) -> Option<f64> {
-        let count = if self.series == 3 { 8 } else { 6 };
+        let count = if self.series == 3 {
+            (ui.available_width() / 72.).floor().clamp(1., 8.) as usize
+        } else {
+            6
+        };
         let width = ui.available_width() / count as f32;
-        let rows = values.len() / count;
-        let h = ((ui.clip_rect().bottom() - ui.cursor().top() - 48.) / rows as f32).clamp(27., 74.);
+        let rows = values.len().div_ceil(count);
+        let h = ((ui.clip_rect().height() - 206.) / rows as f32).clamp(27., 74.);
         let (rect, _) =
             ui.allocate_exact_size(vec2(width * count as f32, h * rows as f32), Sense::hover());
         let mut clicked = None;

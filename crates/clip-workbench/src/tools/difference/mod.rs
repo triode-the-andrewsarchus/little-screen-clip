@@ -144,7 +144,9 @@ impl Difference {
             Page::Equations => self.equations(ui, palette),
             Page::Filter => {
                 if self.implementation.open {
-                    self.implementation.show(ui, &self.filter);
+                    egui::ScrollArea::vertical()
+                        .id_salt("filter-code")
+                        .show(ui, |ui| self.implementation.show(ui, &self.filter));
                 } else if render_filter_designer(ui, &mut self.filter) {
                     self.apply_filter();
                 }
@@ -331,16 +333,21 @@ impl Difference {
                 }
             }
         });
+        let (undo, redo) = super::history::shortcuts(ui, self.doc.can_undo(), self.doc.can_redo());
         if ui
             .add_enabled(self.doc.can_undo(), egui::Button::new("Undo"))
+            .on_hover_text("Ctrl+Z")
             .clicked()
+            || undo
         {
             self.doc.undo();
             self.fit();
         }
         if ui
             .add_enabled(self.doc.can_redo(), egui::Button::new("Redo"))
+            .on_hover_text("Ctrl+Y or Ctrl+Shift+Z")
             .clicked()
+            || redo
         {
             self.doc.redo();
             self.fit();

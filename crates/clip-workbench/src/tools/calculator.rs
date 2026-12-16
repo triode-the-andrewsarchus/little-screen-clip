@@ -45,14 +45,15 @@ impl Row {
     }
     fn reference(&self) -> String {
         // Keep exact input for arithmetic. For plotting computed functions, use
-        // Sage's explicit multiplication syntax when it fits our real subset.
+        // the first engine result that fits the local real expression language.
         let original = &self.input.expr;
         if matches!(
             original.0.as_str(),
-            "integrate" | "derivative" | "diff" | "factor" | "expand" | "simplify"
-        ) && let Some(a) = self.states[1].answer()
-            && let Ok(result) = expression::parse(&a.plain)
-            && check::value(&result, original.variable(), 0.71).is_some()
+            "integral" | "integrate" | "derivative" | "diff" | "factor" | "expand" | "simplify"
+        ) && let Some(result) = self
+            .answers()
+            .filter_map(|a| expression::parse(&a.plain).ok())
+            .find(|e| check::value(e, original.variable(), 0.71).is_some())
         {
             return result.source();
         }
@@ -707,7 +708,32 @@ mod tests {
         }
     }
     #[test]
+    fn symbolic_reference_uses_a_parseable_engine_and_preview_accepts_unicode() {
+        let scope = Scope::default();
+        assert_eq!(scope.preview("π × 2 ÷ 2 − π"), Some(0.));
+        let mut answer = number(0.);
+        answer.plain = "x^2/2".into();
+        answer.value = None;
+        let row = Row {
+            input: scope.compile("integral x").unwrap(),
+            states: vec![
+                State::Error("offline".into()),
+                State::Error("offline".into()),
+                State::Done(answer),
+            ],
+            vote: Vote::Single,
+            text: String::new(),
+            graph: None,
+            preview: Default::default(),
+        };
+        let expr = expression::parse(&row.reference()).unwrap();
+        assert_eq!(check::value(&expr, "x", 4.), Some(8.));
+    }
+    #[test]
     fn samples_catch_known_integration_failures() {
+        for input in ["integral x, x=-1..1", "integral 0, x=0..3"] {
+            assert_eq!(check::test(&expr(input), &number(0.)), Check::Passed);
+        }
         let sinc = expr("integral sin(x)/x, x=-1..1");
         assert_eq!(check::test(&sinc, &number(8.1753514479)), Check::Mismatch);
         assert_eq!(check::test(&sinc, &number(1.89216614073)), Check::Passed);

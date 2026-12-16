@@ -514,7 +514,10 @@ fn response(ui: &mut Ui, a: &Analysis, rate: u32, chart: &mut usize, selected: &
 }
 fn stability(ui: &mut Ui, a: &Analysis) {
     if let Some(v) = a.lyapunov {
-        ui.monospace(format!("Finite-time Lyapunov exponent {v:.6} per step"));
+        ui.monospace(format!("Finite-time Lyapunov exponent ≈ {v:.6} per step"))
+            .on_hover_text(
+                "Central differences with a machine-epsilon floor for unresolved slopes.",
+            );
     }
     match &a.stability {
         Ok(s) => {

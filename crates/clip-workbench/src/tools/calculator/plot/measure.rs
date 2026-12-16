@@ -24,13 +24,18 @@ impl Graph {
             for (i, c) in self.curves.iter_mut().enumerate() {
                 ui.push_id(i, |ui| {
                     for (name, v) in &mut c.params {
-                        changed |= ui
+                        let r = ui
                             .add(
                                 egui::Slider::new(v, -10.0..=10.0)
                                     .text(egui::RichText::new(name).color(inks[i]))
                                     .clamping(egui::SliderClamping::Never),
                             )
-                            .changed();
+                            .on_hover_text("Double-click or middle-click to reset to 1");
+                        changed |= r.changed();
+                        if crate::tools::view::slider_double_clicked(ui, &r) {
+                            *v = 1.;
+                            changed = true;
+                        }
                     }
                 });
             }
@@ -42,6 +47,7 @@ impl Graph {
         });
         if changed {
             for c in &mut self.curves {
+                c.area = None;
                 c.bound = bind(&c.expr, &c.variable, &mut c.params);
             }
             self.sample(self.range);
@@ -88,9 +94,17 @@ impl Graph {
         if a == b {
             return;
         }
-        for (c, &ink) in self.curves.iter().zip(inks) {
+        for (c, &ink) in self.curves.iter_mut().zip(inks) {
             if let (Some(ya), Some(yb)) = (c.value(a), c.value(b)) {
-                let area = area(c, a, b)
+                let value = match c.area {
+                    Some((bounds, value)) if bounds == [a, b] => value,
+                    _ => {
+                        let value = area(c, a, b);
+                        c.area = Some(([a, b], value));
+                        value
+                    }
+                };
+                let area = value
                     .map(snap::number)
                     .unwrap_or_else(|| "unresolved".into());
                 ui.colored_label(

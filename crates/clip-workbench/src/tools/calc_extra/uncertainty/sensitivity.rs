@@ -262,7 +262,7 @@ impl Query {
                 for (&(a, b), r) in &self.links {
                     if ui
                         .selectable_label(
-                            *current == [a, b],
+                            *current == [a, b] || *current == [b, a],
                             format!("{} ↔ {}   {r:+.2}", a + 1, b + 1),
                         )
                         .clicked()

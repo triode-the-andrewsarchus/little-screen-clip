@@ -193,8 +193,6 @@ fn integral(e: &Expr, a: &Answer) -> Check {
         Check::Unstable
     } else if !close(result, fine) {
         Check::Mismatch
-    } else if fine == 0.0 {
-        Check::Unstable
     } else {
         Check::Passed
     }

@@ -34,7 +34,11 @@ impl EvalContext for Scalar<'_> {
 }
 pub fn lyapunov(eq: &Equation, params: &Params, sim: &SimulationResult) -> Option<f64> {
     let values = &sim.series.get(&eq.target_var)?.values;
+    if values.len() < 2 {
+        return None;
+    }
     let skip = values.len() / 5;
+    let mut resolved = 0;
     let mut total = 0.;
     for &x in &values[skip..values.len() - 1] {
         let f = |x| {
@@ -49,9 +53,18 @@ pub fn lyapunov(eq: &Equation, params: &Params, sim: &SimulationResult) -> Optio
             .ok()
         };
         let h = 1e-6 * x.abs().max(1.);
-        total += ((f(x + h)? - f(x - h)?) / (2. * h)).abs().ln();
+        let slope = ((f(x + h)? - f(x - h)?) / (2. * h)).abs();
+        if !slope.is_finite() {
+            return None;
+        }
+        // A central difference may cancel exactly at a turning point. Use
+        // the numerical resolution of the estimate as a log floor.
+        if slope > 0. {
+            resolved += 1;
+        }
+        total += slope.max(f64::EPSILON).ln();
     }
-    Some(total / (values.len() - 1 - skip) as f64)
+    (resolved > 0).then_some(total / (values.len() - 1 - skip) as f64)
 }
 fn terms(e: &Expr, p: &Params) -> Option<Terms> {
     let constant = |x: &Expr| constant_value(x, p);

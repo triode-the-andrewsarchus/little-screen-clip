@@ -265,7 +265,7 @@ impl Export {
                 result.show(ui);
             }
         }
-        view::code(ui, &src, ui.available_height());
+        view::code(ui, &src, (ui.clip_rect().height() * 0.60).max(180.));
     }
 }
 

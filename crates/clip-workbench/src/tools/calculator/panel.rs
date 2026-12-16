@@ -309,12 +309,14 @@ impl Panel {
         });
         ui.horizontal(|ui| {
             ui.label("Transform");
-            ui.add(
+            let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.transform)
                     .desired_width(215.)
                     .hint_text("z^2 + i"),
             );
-            if ui.button("Apply").clicked() {
+            if ui.button("Apply").clicked()
+                || (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+            {
                 match transform(&self.points, &self.transform) {
                     Ok(values) => {
                         self.points = values;

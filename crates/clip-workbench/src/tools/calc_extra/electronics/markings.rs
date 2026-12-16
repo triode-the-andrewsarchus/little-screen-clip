@@ -3,7 +3,7 @@ use super::{Electronics, Ui, decode, field, room, view};
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, vec2};
 
 fn package(ui: &Ui, rect: Rect, label: &str, code: &str) {
-    let p = ui.painter();
+    let p = ui.painter_at(rect);
     let center = rect.center();
     let lead = Stroke::new(3., Color32::GRAY);
     let mut size = vec2(104., rect.height().min(57.));
@@ -54,7 +54,7 @@ fn decoded(ui: &mut Ui, code: &str, height: f32) {
     for (label, value) in matches {
         let (r, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-        let p = ui.painter();
+        let p = ui.painter_at(r);
         p.rect_filled(
             r,
             6.,
@@ -78,7 +78,7 @@ fn decoded(ui: &mut Ui, code: &str, height: f32) {
             FontId::proportional(16.),
             ui.visuals().text_color(),
         );
-        let text = if value.chars().count() > 18 { 16. } else { 22. };
+        let text = ((r.width() - 201.) / (value.chars().count() as f32 * 0.64)).clamp(12., 22.);
         p.text(
             left + vec2(190., 0.),
             Align2::LEFT_TOP,
@@ -88,7 +88,7 @@ fn decoded(ui: &mut Ui, code: &str, height: f32) {
         );
         if response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("Copy value")
+            .on_hover_text(format!("Copy {value}"))
             .clicked()
         {
             ui.ctx().copy_text(value);
@@ -118,7 +118,8 @@ fn explanation(ui: &mut Ui, code: &str) {
 impl Electronics {
     pub(super) fn markings(&mut self, ui: &mut Ui) {
         let h = room(ui);
-        ui.columns(2, |cols| {
+        let columns = if ui.available_width() < 980. { 1 } else { 2 };
+        ui.columns(columns, |cols| {
             let ui = &mut cols[0];
             field(ui, "Printed code", &mut self.code);
             ui.weak("SMD, EIA-96, decimal markers and tolerance suffixes");
@@ -127,7 +128,7 @@ impl Electronics {
             ui.separator();
             explanation(ui, code);
             ui.weak("Confirm the package type and marking against its datasheet.");
-            self.bands.show(&mut cols[1]);
+            self.bands.show(&mut cols[columns - 1]);
         });
     }
 }

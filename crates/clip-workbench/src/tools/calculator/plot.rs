@@ -54,6 +54,7 @@ struct Curve {
     variable: String,
     color: egui::Color32,
     data: Arc<Samples>,
+    area: Option<([f64; 2], Option<f64>)>,
 }
 #[derive(Default)]
 struct Samples {
@@ -83,6 +84,7 @@ impl Curve {
             variable: e.variable().into(),
             color,
             data: Default::default(),
+            area: None,
         }
     }
     fn value(&self, x: f64) -> Option<f64> {

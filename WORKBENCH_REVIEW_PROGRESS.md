@@ -7,7 +7,7 @@ Numbers refer to the [December 16 review](Dec_16_26_Workbench_Tools_Review.md). 
 | 1. Host and shared widgets | 13 |
 | 2. Science and optics | 5–9, 12–21, 23–27, 29–30 |
 | 3. Speakers and audio | 1–6, 8–16 |
-| 4. Art and calculators | 1–10, 13–19 |
+| 4. Art and calculators | 1–6 |
 | 5. Network, developer and hardware | None |
 | 6. Time, language and data | None |
 
@@ -24,3 +24,5 @@ Numbers refer to the [December 16 review](Dec_16_26_Workbench_Tools_Review.md). 
 - 6.1–16. Stacked compact time panels, stabilized scroll heights, retained active task filters, protected countdown dismissals and timecode rounding. Added open-syllable matching, virtualized long word lists, stopped focus stealing, and provided translation recovery and reversible length-checked normalization. Release workbench tests passed (762 passed, 12 ignored), including searches for day, sky, blue, see and go with no perfect-rhyme duplicates.
 
 - 6.17–22. Cached filtered row indices, numeric columns, summaries, category counts and bar spacing. Histogram binning now searches sorted values. Repaired delimiter selection, heatmap labels and wrapping, plot floors, scaled fit and prediction controls. Release workbench tests passed (763 passed, 12 ignored), including blank-line TSV/semicolon and a linear fit at 10^165.
+
+- 4.7–10, 4.13–19. Corrected zero integral checks, symbolic fallback, Unicode preview, Enter and plot reset/measurement caching. Made electronic panels and markings responsive, fixed unordered correlation selection, range clamping and export scrolling, and shared undo shortcuts with Difference. The finite-time exponent uses a machine-epsilon floor for unresolved slopes and omits wholly unresolved series. Release workbench tests passed (764 passed, 12 ignored), including zero integrals, singularities, Unicode math and third-engine symbolic reuse.

@@ -230,6 +230,8 @@ fn parameters(
                 )
                 .on_hover_text(p.value.to_string());
                 ui.menu_button("Range", |ui| {
+                    let max_step = (p.max - p.min).min(1e10);
+                    p.step = p.step.min(max_step);
                     ui.label("Minimum");
                     ui.add(
                         DragValue::new(&mut p.min)
@@ -243,7 +245,11 @@ fn parameters(
                             .speed(p.step),
                     );
                     ui.label("Step");
-                    ui.add(DragValue::new(&mut p.step).range(1e-10..=1e10).speed(0.001));
+                    ui.add(
+                        DragValue::new(&mut p.step)
+                            .range(1e-10_f64.min(max_step)..=max_step)
+                            .speed(0.001),
+                    );
                     p.value = p.value.clamp(p.min, p.max);
                     if ui.button("Remove parameter").clicked() {
                         remove = Some(i);
