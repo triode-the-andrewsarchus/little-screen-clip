@@ -5,7 +5,24 @@ use egui::ecolor::{gamma_u8_from_linear_f32, linear_f32_from_gamma_u8};
 use image::RgbaImage;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const SAMPLES: usize = 896;
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Quality {
+    Live,
+    Full,
+}
+
+impl Quality {
+    // Keep the sample counts divisible by eight for subpixel stratification.
+    // Glass traces three separate paths and needs a smaller preview budget.
+    fn budget(self, glass: bool) -> (f64, f64, usize) {
+        match self {
+            Self::Full => (960., 640., 896),
+            Self::Live if glass => (320., 216., 56),
+            Self::Live => (384., 256., 112),
+        }
+    }
+}
+
 pub(super) const RGB: [f64; 3] = [656.3, 546.1, 486.1];
 
 pub(super) struct Exposure {
@@ -22,28 +39,21 @@ struct Impulse {
 impl Impulse {
     // Stratification in slope gives uniform illumination on an untilted
     // parallel pupil. At 2f every accepted slope reaches the same plate row.
-    fn sample(&mut self, scene: &[Part], row: f64, single: Option<f64>) {
+    fn sample(&mut self, scene: &[Part], row: f64, single: Option<f64>, samples: usize) {
         let source = scene[0];
         let slope = source.photo_slope();
-        let dispersive = single.is_none()
-            && scene
-                .iter()
-                .any(|p| matches!(p.kind, Kind::Thick | Kind::Prism));
-        for i in 0..SAMPLES {
-            let t = (i as f64 + 0.5) * 2. / SAMPLES as f64 - 1.;
+        for i in 0..samples {
+            let t = (i as f64 + 0.5) * 2. / samples as f64 - 1.;
             // Distribute samples across the height of the emitting pixel so a
             // magnified sharp image does not resolve into isolated scan lines.
             let subrow = ((i % 8) as f64 - 3.5) / (4. * self.weights.len() as f64);
             let ray = source.photo_ray(row + subrow, t * slope);
-            if dispersive {
+            if let Some(nm) = single {
+                self.record(propagate(scene, ray, nm, |_, _| {}), None);
+            } else {
                 for (c, nm) in RGB.into_iter().enumerate() {
                     self.record(propagate(scene, ray, nm, |_, _| {}), Some(c));
                 }
-            } else {
-                self.record(
-                    propagate(scene, ray, single.unwrap_or(RGB[1]), |_, _| {}),
-                    None,
-                );
             }
         }
     }
@@ -67,11 +77,17 @@ pub(super) fn expose(
     scene: &[Part],
     single: Option<f64>,
     photo: &RgbaImage,
+    quality: Quality,
     cancel: &AtomicBool,
 ) -> Option<Exposure> {
     let plate = scene.iter().find(|p| p.kind == Kind::Plate)?;
-    let scale = (960. / photo.width() as f64)
-        .min(640. / photo.height() as f64)
+    let glass = scene
+        .iter()
+        .any(|p| matches!(p.kind, Kind::Thick | Kind::Prism));
+    let single = if glass { single } else { Some(RGB[1]) };
+    let (width, height, samples) = quality.budget(glass);
+    let scale = (width / photo.width() as f64)
+        .min(height / photo.height() as f64)
         .min(1.);
     let w = (photo.width() as f64 * scale).round().max(1.) as u32;
     let h = (photo.height() as f64 * scale).round().max(1.) as u32;
@@ -90,14 +106,14 @@ pub(super) fn expose(
     let mut total = 0_u64;
     // Reference exposure for the default 58 mm pupil at 140 mm.
     let gain = (scene[0].half / plate.half * 2. * scene[0].photo_slope() * 140. / 58.) as f32
-        / SAMPLES as f32;
+        / samples as f32;
     let mut line = Vec::with_capacity(w as usize);
     for (y, pixels) in photo.rows().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
         let row = (y as f64 + 0.5) * 2. / h as f64 - 1.;
-        impulse.sample(scene, row, single);
+        impulse.sample(scene, row, single, samples);
         line.clear();
         line.extend(pixels.map(|p| {
             let [r, g, b, a] = p.0;
@@ -123,7 +139,7 @@ pub(super) fn expose(
     Some(Exposure {
         pixels,
         height_ratio: (plate.half / scene[0].half) as f32,
-        fraction: total as f32 / (h as usize * SAMPLES * 3) as f32,
+        fraction: total as f32 / (h as usize * samples * 3) as f32,
     })
 }
 
@@ -134,7 +150,7 @@ mod tests {
     use image::Rgba;
 
     fn capture(scene: &[Part], source: &RgbaImage) -> Exposure {
-        expose(scene, None, source, &AtomicBool::new(false)).unwrap()
+        expose(scene, None, source, Quality::Full, &AtomicBool::new(false)).unwrap()
     }
 
     #[test]
@@ -145,6 +161,27 @@ mod tests {
         let image = capture(&Bench::default().scene, &source);
         assert_eq!(image.pixels, image::imageops::flip_vertical(&source));
         assert!((image.fraction - 464. / 896.).abs() < 0.001);
+    }
+
+    #[test]
+    fn live_frame_preserves_focus_orientation_and_exposure() {
+        let source = RgbaImage::from_fn(512, 384, |_, y| {
+            Rgba([if y < 192 { 200 } else { 50 }, 0, 0, 255])
+        });
+        let live = expose(
+            &Bench::default().scene,
+            None,
+            &source,
+            Quality::Live,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(live.pixels.dimensions(), (341, 256));
+        assert!((live.fraction - 464. / 896.).abs() < 0.001);
+        for y in 0..256 {
+            let expected = if y < 128 { 50 } else { 200 };
+            assert!(live.pixels[(100, y)][0].abs_diff(expected) <= 2);
+        }
     }
 
     #[test]
@@ -178,7 +215,14 @@ mod tests {
         });
         let rgb = capture(&scene, &stripe);
         assert!(rgb.pixels.pixels().any(|p| p[0] != p[2]));
-        let mono = expose(&scene, Some(546.1), &stripe, &AtomicBool::new(false)).unwrap();
+        let mono = expose(
+            &scene,
+            Some(546.1),
+            &stripe,
+            Quality::Full,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
         assert!(mono.fraction > 0.);
         assert!(mono.pixels.pixels().all(|p| p[0] == p[1] && p[1] == p[2]));
     }
@@ -191,8 +235,17 @@ mod tests {
         let dark = capture(&scene, &source);
         assert_eq!(dark.fraction, 0.);
         assert!(dark.pixels.pixels().all(|p| p.0 == [0, 0, 0, 255]));
-        assert!(expose(&scene, None, &source, &AtomicBool::new(true)).is_none());
+        assert!(expose(&scene, None, &source, Quality::Full, &AtomicBool::new(true)).is_none());
         scene.pop();
-        assert!(expose(&scene, None, &source, &AtomicBool::new(false)).is_none());
+        assert!(
+            expose(
+                &scene,
+                None,
+                &source,
+                Quality::Full,
+                &AtomicBool::new(false)
+            )
+            .is_none()
+        );
     }
 }

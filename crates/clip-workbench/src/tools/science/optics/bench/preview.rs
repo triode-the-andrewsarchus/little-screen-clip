@@ -1,20 +1,52 @@
-use super::{plate::expose, trace::Part};
+use super::{
+    plate::{Quality, expose},
+    trace::Part,
+};
 use crate::{BackgroundJobs, tools::view};
 use egui::{ColorImage, Rect, Sense, TextureHandle, TextureOptions, Ui, vec2};
 use image::RgbaImage;
-use little_clip_core::jobs::task::Task;
+use little_clip_core::jobs::task::{AsyncSlot, Task};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
 
-const SETTLE: Duration = Duration::from_millis(700);
+const SETTLE: Duration = Duration::from_millis(120);
 
 #[derive(PartialEq)]
 struct Key {
     scene: Vec<Part>,
     source: egui::TextureId,
     single: Option<f64>,
+}
+
+impl Key {
+    fn render(
+        &self,
+        ctx: &egui::Context,
+        image: &Arc<RgbaImage>,
+        quality: Quality,
+    ) -> Task<Option<Frame>> {
+        let ctx = ctx.clone();
+        let photo = image.clone();
+        let scene = self.scene.clone();
+        let nm = self.single;
+        Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
+            let exposure = expose(&scene, nm, &photo, quality, cancel)?;
+            let size = [
+                exposure.pixels.width() as usize,
+                exposure.pixels.height() as usize,
+            ];
+            let image = ColorImage::from_rgba_unmultiplied(size, &exposure.pixels);
+            let texture = ctx.load_texture("Optical bench plate", image, TextureOptions::LINEAR);
+            ctx.request_repaint();
+            Some(Frame {
+                texture,
+                height_ratio: exposure.height_ratio,
+                fraction: exposure.fraction,
+            })
+        })
+    }
 }
 
 struct Frame {
@@ -28,7 +60,8 @@ pub(super) struct Preview {
     pub row: Option<f64>,
     key: Option<Key>,
     due: Option<Instant>,
-    task: Option<Task<Option<Frame>>>,
+    live_needed: bool,
+    task: Option<AsyncSlot<Quality, Option<Frame>>>,
     last: Option<Frame>,
     error: Option<String>,
 }
@@ -37,58 +70,62 @@ impl Preview {
     pub fn clear(&mut self) {
         *self = Self::default();
     }
-    fn update(&mut self, ui: &Ui, key: Key, image: &Arc<RgbaImage>) {
-        let now = Instant::now();
-        if self.key.as_ref() != Some(&key) {
+    fn change(&mut self, key: Key, now: Instant) {
+        if self.key.as_ref() == Some(&key) {
+            return;
+        }
+        // Let a short live pass finish even when input is faster than rendering.
+        // Only the newest position is kept for the next pass.
+        let new_photo = self.key.as_ref().is_none_or(|k| k.source != key.source);
+        if new_photo {
+            self.last = None;
+        }
+        if new_photo
+            || self
+                .task
+                .as_ref()
+                .is_some_and(|job| job.key == Quality::Full)
+        {
             self.task = None;
-            self.error = None;
-            let new_photo = self.key.as_ref().is_none_or(|k| k.source != key.source);
-            if new_photo {
-                self.last = None;
-            }
-            self.due = Some(if new_photo { now } else { now + SETTLE });
-            self.key = Some(key);
         }
-        if let Some(deadline) = self.due {
-            if deadline > now {
-                ui.ctx().request_repaint_after(deadline - now);
-                return;
+        self.live_needed = true;
+        self.due = Some(now + SETTLE);
+        self.error = None;
+        self.key = Some(key);
+    }
+
+    fn update(&mut self, ui: &Ui, key: Key, small: &Arc<RgbaImage>, full: &Arc<RgbaImage>) {
+        let now = Instant::now();
+        self.change(key, now);
+        if let Some((_, result)) = AsyncSlot::take_ready(&mut self.task) {
+            match result {
+                Ok(frame) => self.last = frame,
+                Err(error) => self.error = Some(error.to_string()),
             }
-            let Some(key) = &self.key else { return };
+        }
+        if self.task.is_some() {
+            // Fallback if the worker's wakeup arrives just before result delivery.
+            ui.ctx().request_repaint_after(Duration::from_millis(10));
+            return;
+        }
+        let Some(deadline) = self.due else { return };
+        let (quality, source) = if self.live_needed {
+            self.live_needed = false;
+            (Quality::Live, small)
+        } else if now >= deadline {
             self.due = None;
-            let ctx = ui.ctx().clone();
-            let photo = image.clone();
-            let scene = key.scene.clone();
-            let nm = key.single;
-            self.task = Some(Task::start_unbounded(
-                BackgroundJobs::global(),
-                move |cancel| {
-                    let exposure = expose(&scene, nm, &photo, cancel)?;
-                    let size = [
-                        exposure.pixels.width() as usize,
-                        exposure.pixels.height() as usize,
-                    ];
-                    let image = ColorImage::from_rgba_unmultiplied(size, &exposure.pixels);
-                    let texture =
-                        ctx.load_texture("Optical bench plate", image, TextureOptions::LINEAR);
-                    Some(Frame {
-                        texture,
-                        height_ratio: exposure.height_ratio,
-                        fraction: exposure.fraction,
-                    })
-                },
+            (Quality::Full, full)
+        } else {
+            ui.ctx().request_repaint_after(deadline - now);
+            return;
+        };
+        if let Some(key) = &self.key {
+            self.error = None;
+            self.task = Some(AsyncSlot::new(
+                quality,
+                key.render(ui.ctx(), source, quality),
             ));
-        }
-        if let Some(task) = &self.task {
-            if let Some(result) = task.poll() {
-                self.task = None;
-                match result {
-                    Ok(frame) => self.last = frame,
-                    Err(error) => self.error = Some(error.to_string()),
-                }
-            } else {
-                ui.ctx().request_repaint_after(Duration::from_millis(35));
-            }
+            ui.ctx().request_repaint_after(Duration::from_millis(10));
         }
     }
 
@@ -111,6 +148,7 @@ impl Preview {
                 source: art.original.id(),
                 single,
             },
+            &art.small,
             &art.full,
         );
         ui.columns(2, |columns| {
@@ -122,9 +160,9 @@ impl Preview {
                 ui.strong("Receiving plate");
                 if self.due.is_some() || self.task.is_some() {
                     ui.weak(if self.due.is_some() {
-                        "Waiting for changes…"
+                        "Live preview"
                     } else {
-                        "Tracing…"
+                        "Refining…"
                     });
                 } else if let Some(err) = &self.error {
                     ui.colored_label(ui.visuals().error_fg_color, err);
