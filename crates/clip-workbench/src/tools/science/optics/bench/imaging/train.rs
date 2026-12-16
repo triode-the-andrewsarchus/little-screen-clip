@@ -144,7 +144,7 @@ impl<'a> Train<'a> {
         sorted.sort_by(|a, b| a.1.pos.x.total_cmp(&b.1.pos.x));
         let mut surfaces = Vec::new();
         for (i, p) in sorted {
-            if std::ptr::eq(source, p) || p.kind == Source {
+            if std::ptr::eq(source, p) || matches!(p.kind, Source | Probe) {
                 continue;
             }
             if p.muted && p.kind != Plate {
@@ -217,7 +217,10 @@ impl<'a> Train<'a> {
         sorted.sort_by(|a, b| a.1.pos.x.total_cmp(&b.1.pos.x));
         let mut surfaces = Vec::new();
         for (i, p) in sorted {
-            if std::ptr::eq(source, p) || p.kind == Source || (p.muted && p.kind != Plate) {
+            if std::ptr::eq(source, p)
+                || matches!(p.kind, Source | Probe)
+                || (p.muted && p.kind != Plate)
+            {
                 continue;
             }
             if !matches!(

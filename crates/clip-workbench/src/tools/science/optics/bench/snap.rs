@@ -175,6 +175,7 @@ fn snap_position(
     if matches!(
         kind,
         Plate
+            | Probe
             | Stop
             | Blocker
             | SlitMask

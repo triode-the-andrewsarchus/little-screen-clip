@@ -16,6 +16,7 @@ mod prescription;
 mod preset_browser;
 mod presets;
 mod preview;
+mod probe;
 mod project;
 mod snap;
 mod trace;

@@ -223,6 +223,7 @@ impl Bench {
                 self.draw_rays(&surface, *wavelength, ray_color, source);
             }
         }
+        self.draw_probe_readouts(ui, &surface, nm, color);
         self.image(ui, &surface, reference);
         let handles = surface.handles(&self.project.scene);
         for (i, &point) in handles.iter().enumerate() {
@@ -979,6 +980,51 @@ impl Bench {
         // Inner rotate dot/arc hint
         s.paint.circle_filled(knob, 1.8, color);
     }
+    fn draw_probe_readouts(&self, ui: &Ui, s: &Surface, nm: f64, color: Color32) {
+        let probes: Vec<usize> = self
+            .project
+            .scene
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| (p.kind == Probe && !p.muted).then_some(i))
+            .collect();
+        if probes.is_empty() {
+            return;
+        }
+        let traced = self.project.traced_scene();
+        let probe_color = Color32::from_rgb(70, 215, 235);
+        for i in probes {
+            let p = &self.project.scene[i];
+            let anchor = s.map(p.world(0., -p.half));
+            if !s.rect.expand(40.).contains(anchor) {
+                continue;
+            }
+            let text =
+                match super::probe::measure(&traced, i, nm, self.project.rgb, self.project.count) {
+                    Some(r) if r.hits > 0 => format!("W {:.1} mm · {:.0}%", r.width_mm, r.flux_pct),
+                    _ => "No rays".to_owned(),
+                };
+            let galley = s.paint.layout_no_wrap(
+                text,
+                FontId::monospace(10.5),
+                if i == self.selected {
+                    color
+                } else {
+                    probe_color
+                },
+            );
+            let pos = anchor - vec2(galley.size().x * 0.5, galley.size().y + 10.);
+            let pill = Rect::from_min_size(pos - vec2(5., 2.), galley.size() + vec2(10., 4.));
+            s.paint.rect(
+                pill,
+                4.,
+                view::plot_bg(ui).gamma_multiply(0.9),
+                Stroke::new(1., probe_color.gamma_multiply(0.7)),
+                egui::StrokeKind::Inside,
+            );
+            s.paint.galley(pos, galley, probe_color);
+        }
+    }
     fn draw_rotation_hud(&self, ui: &Ui, r: &egui::Response, s: &Surface, color: Color32) {
         if !matches!(self.grab, Some(DragMode::Rotate { .. })) {
             return;
@@ -1627,6 +1673,20 @@ impl Surface {
                 for sign in [-1., 1.] {
                     self.paint
                         .line_segment([point(-2., sign * h), point(2., sign * h)], stroke);
+                }
+                return;
+            }
+            Probe => {
+                let c = Color32::from_rgb(70, 215, 235);
+                self.paint.extend(Shape::dashed_line(
+                    &[point(0., -h), point(0., h)],
+                    Stroke::new(2., c),
+                    5.,
+                    4.,
+                ));
+                for sign in [-1., 1.] {
+                    self.paint
+                        .line_segment([point(-3.5, sign * h), point(3.5, sign * h)], (1.6, ink));
                 }
                 return;
             }

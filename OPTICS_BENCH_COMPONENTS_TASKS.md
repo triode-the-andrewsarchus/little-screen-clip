@@ -50,7 +50,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
 
 ## Phase 3 — Non-Blocking Diagnostics
 
-- [ ] **OC-9: Non-blocking mid-beam Power & Waist Probe (virtual photometer)**
+- [x] **OC-9: Non-blocking mid-beam Power & Waist Probe (virtual photometer)**
   - Files: `bench/probe.rs`, `bench.rs`, `bench/trace.rs`, `bench/imaging/train.rs`, `bench/canvas.rs`, `bench/inspector.rs`, `bench/picker.rs`, `bench/controls.rs`, `bench/snap.rs`, `bench/presets.rs`
   - Add transparent `Kind::Probe` measuring passing flux (%), beam width, RMS waist, centroid Y, and RGB channel balance at any plane without blocking Section rays or Full-Field imaging, with live on-canvas readout pill and `"Beam waist probe"` preset.
   - Tests: non-blocking invariance, tight waist at focus vs expanded width out of focus.

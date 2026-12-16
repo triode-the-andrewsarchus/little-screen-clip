@@ -23,6 +23,7 @@ pub(super) enum Kind {
     SlitMask,
     Grating,
     Diffuser,
+    Probe,
     Plate,
     Flat,
     Slab,
@@ -241,6 +242,7 @@ impl Part {
             SlitMask => "Slit mask / gobo",
             Grating => "Diffraction grating",
             Diffuser => "Diffuser",
+            Probe => "Beam probe",
             Plate => "Plate",
         }
     }
@@ -477,7 +479,7 @@ impl Part {
             return None;
         }
         match self.kind {
-            Source => None,
+            Source | Probe => None,
             Mirror => self.conic_mirror_hit(ray),
             Retroreflector => {
                 let a = self.world(0., -self.half);

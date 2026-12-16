@@ -251,6 +251,42 @@ impl Bench {
                     self.project.move_component(self.selected, target);
                 }
             }
+            if self
+                .project
+                .scene
+                .get(self.selected)
+                .is_some_and(|p| p.kind == Probe)
+            {
+                ui.separator();
+                ui.strong("Beam probe readout");
+                let traced = self.project.traced_scene();
+                if let Some(r) = super::probe::measure(
+                    &traced,
+                    self.selected,
+                    nm,
+                    self.project.rgb,
+                    self.project.count,
+                ) {
+                    if r.hits == 0 {
+                        ui.weak("No rays currently cross this probe line.");
+                    } else {
+                        value(ui, "Beam width", format!("{:.2} mm", r.width_mm));
+                        value(ui, "RMS waist", format!("{:.2} mm", r.rms_waist_mm));
+                        value(ui, "Centroid Y", format!("{:+.2} mm", r.centroid_y_mm));
+                        value(ui, "Passing flux", format!("{:.1}%", r.flux_pct));
+                        if self.project.rgb {
+                            value(
+                                ui,
+                                "RGB mix",
+                                format!(
+                                    "{:.0}% / {:.0}% / {:.0}%",
+                                    r.rgb_pct[0], r.rgb_pct[1], r.rgb_pct[2]
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
         }
         ui.separator();
         ui.horizontal_wrapped(|ui| {

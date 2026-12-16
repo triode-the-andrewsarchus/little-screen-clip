@@ -142,6 +142,7 @@ mod tests {
             Kind::SlitMask,
             Kind::Grating,
             Kind::Diffuser,
+            Kind::Probe,
             Kind::Plate,
             Kind::Flat,
             Kind::Slab,

@@ -91,6 +91,7 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Corner-cube retroreflector",
             "Porro TIR prism",
             "Axicon ring beam",
+            "Beam waist probe",
         ],
     ),
     (
@@ -188,6 +189,7 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
         (4, 23) => {
             "Conical glass axicon bending upper and lower beams into a symmetric crossing zone"
         }
+        (4, 24) => "Non-blocking beam probes measuring passing flux and beam waist through a focus",
         (5, 0) => "Plano-convex singlet focused with front stop",
         (5, 1) => "Positive meniscus singlet with front stop",
         (5, 2) => "Parabolic asphere with 4th-order departure term",
@@ -448,6 +450,7 @@ fn rays(s: &mut Vec<Part>, i: usize) {
         Retroreflector,
         GlassShape,
         GlassShape,
+        Thin,
     ][i];
     let p = add(s, kind, 160.);
     p.negative = matches!(i, 1 | 3);
@@ -519,6 +522,12 @@ fn rays(s: &mut Vec<Part>, i: usize) {
         23 => {
             p.custom_glass = Some(super::custom_glass::CustomGlass::axicon());
             s[0].half = 22.;
+        }
+        24 => {
+            p.focal = 90.;
+            s[0].half = 24.;
+            add(s, Probe, 110.);
+            add(s, Probe, 250.);
         }
         _ => {}
     }

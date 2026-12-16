@@ -253,9 +253,23 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
         subtitle: "Full-power dual branch",
         keywords: "clone copy duplicate",
     },
+    ComponentMeta {
+        kind: Probe,
+        emission: None,
+        category: "Diagnostics",
+        name: "Beam probe",
+        subtitle: "Non-blocking waist & flux",
+        keywords: "probe meter photometer waist width flux rgb diagnostics",
+    },
 ];
 
-const CATEGORIES: &[&str] = &["Imaging", "Light & color", "Polarization", "Branching"];
+const CATEGORIES: &[&str] = &[
+    "Imaging",
+    "Light & color",
+    "Polarization",
+    "Branching",
+    "Diagnostics",
+];
 
 #[derive(Default)]
 pub(super) struct Picker {
@@ -676,6 +690,22 @@ fn paint_preview(
                 p.circle_filled(pos2(cx, cy + i as f32 * 3.5), 1.0, ink);
             }
         }
+        Probe => {
+            for dy in [-7., 0., 7.] {
+                p.line_segment(
+                    [pos2(left, cy + dy), pos2(right, cy + dy * 0.4)],
+                    (1.2, ray),
+                );
+            }
+            let cyan = Color32::from_rgb(70, 215, 235).gamma_multiply(alpha);
+            p.extend(Shape::dashed_line(
+                &[pos2(cx, top), pos2(cx, bot)],
+                Stroke::new(1.8, cyan),
+                3.,
+                3.,
+            ));
+            p.circle_filled(pos2(cx, cy), 2.5, cyan);
+        }
         Plate => {
             for dy in [-10., 0., 10.] {
                 p.line_segment([pos2(left, cy + dy), pos2(cx + 8., cy)], (1.2, ray));
@@ -801,6 +831,7 @@ mod tests {
             SlitMask,
             Grating,
             Diffuser,
+            Probe,
             Plate,
             Flat,
             Slab,
