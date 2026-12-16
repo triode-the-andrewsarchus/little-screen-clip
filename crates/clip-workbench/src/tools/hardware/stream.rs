@@ -30,6 +30,7 @@ impl<T: Send + 'static> Feed<T> {
     pub fn start(
         ctx: &Context,
         request: CommandRequest,
+        device: Arc<Mutex<()>>,
         size: usize,
         mut decode: impl FnMut(&[u8]) -> Option<T> + Send + 'static,
     ) -> Self {
@@ -43,6 +44,12 @@ impl<T: Send + 'static> Feed<T> {
                     *slot.lock().unwrap() = Some(value);
                     ctx.request_repaint();
                 };
+                // Serialize on the worker through child reaping. A retake may arrive
+                // before the previous capture utility has released its device.
+                let _lease = device.lock().unwrap_or_else(|e| e.into_inner());
+                if cancel.load(Ordering::Acquire) {
+                    return;
+                }
                 let result = read(request, size, &cancel, |bytes| {
                     if let Some(frame) = decode(bytes) {
                         publish(Ok(frame));

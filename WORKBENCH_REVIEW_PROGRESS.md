@@ -4,11 +4,11 @@ Numbers refer to the [December 16 review](Dec_16_26_Workbench_Tools_Review.md). 
 
 | Section | Open findings |
 | --- | --- |
-| 1. Host and shared widgets | 7, 13 |
+| 1. Host and shared widgets | 13 |
 | 2. Science and optics | 5–9, 12–21, 23–27, 29–30 |
 | 3. Speakers and audio | 1–6, 8–16 |
 | 4. Art and calculators | 1–10, 13–19 |
-| 5. Network, developer and hardware | 5, 8–24 |
+| 5. Network, developer and hardware | 12–24 |
 | 6. Time, language and data | 1–22 |
 
 ## Checks
@@ -16,3 +16,5 @@ Numbers refer to the [December 16 review](Dec_16_26_Workbench_Tools_Review.md). 
 - 2.1–4, 2.22, 3.7, 4.11–12. Guarded the engineering prefix range, flipped image boundaries, Doppler velocity limits, grating dispersion, matched-index Fresnel transmission, null PipeWire callback position, CAD drag invalidation and fit margins. Release tools tests passed (550 passed, 9 ignored). Regression tests cover extreme units, plate edges, grating classification, grazing transmission and small-canvas fit. The null callback and drag invalidation guards were inspected in code.
 
 - 1.1–6, 1.8–12, 1.14–16, 2.10–11, 2.28, 5.1–4, 5.6–7. Tool-first Escape handling, focus and modal guards, save ownership and serialization, history coalescing, character search and sketching, queue retries, viewport guards, Finder, shared grid, ghost isolation and keyboard layout repairs. Release workbench library tests passed (761 passed, 12 ignored), including full-frame Escape, analysis-page Delete, isolated dots, serialized settings writes, corrupt preferences and layout mapping. Live device and desktop interaction checks remain separate from this automated coverage.
+
+- 1.7, 5.5, 5.8–11. Replaced idle Wayland UI polling with private queue dispatch, handled interrupted transfers and retired superseded offers. Serialized device starts behind worker teardown, decoupled radio listening from tuning, moved CRC reads and debounced writes to storage workers, and fixed XOR visibility and fixed-point Enter. Release workbench tests passed (761 passed, 12 ignored), including closing and editing during a CRC write. No live camera, radio or compositor test in this batch.

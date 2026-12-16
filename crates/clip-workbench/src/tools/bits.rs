@@ -617,6 +617,12 @@ impl BitCalculator {
         ui.add_space(2.);
         self.board(ui);
     }
+    pub fn poll_save(&mut self, ctx: &egui::Context, closing: bool) -> bool {
+        self.custom
+            .as_mut()
+            .is_some_and(|custom| custom.poll(ctx, closing))
+    }
+
     pub fn show(&mut self, ui: &mut Ui, palette: &AppPalette) {
         egui::Panel::bottom("bit_prompt")
             .resizable(false)

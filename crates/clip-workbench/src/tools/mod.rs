@@ -139,12 +139,14 @@ impl Tools {
         let saving_modes = self.midi.modes.poll(ctx);
         let saving_audio = self.audio.poll_settings(ctx);
         let requested = ctx.input(|i| i.viewport().close_requested());
+        let saving_crc = self.bits.poll_save(ctx, self.closing || requested);
         if !self.closing && !requested {
             return false;
         }
         self.sampler.suspend();
         self.closing = self.audio.stop_for_close()
             || self.sampler.busy()
+            || saving_crc
             || saving_audio
             || saving_devices
             || saving_modes

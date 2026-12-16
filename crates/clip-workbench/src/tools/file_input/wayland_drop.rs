@@ -5,6 +5,7 @@ use std::{
     io::Read,
     os::{fd::AsFd, unix::net::UnixStream},
     path::PathBuf,
+    sync::mpsc,
     time::{Duration, Instant},
 };
 use wayland_client::{
@@ -25,6 +26,19 @@ pub(super) struct Target {
     connection: Connection,
     queue: EventQueue<State>,
     state: State,
+    wake: Option<mpsc::Sender<bool>>,
+    dispatcher: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Target {
+    fn drop(&mut self) {
+        self.retire();
+        // The worker borrows the host display. Stop it before eframe tears down.
+        self.wake.take();
+        if let Some(worker) = self.dispatcher.take() {
+            let _ = worker.join();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -68,7 +82,38 @@ impl Target {
         let queue = connection.new_event_queue();
         connection.display().get_registry(&queue.handle(), ());
         connection.flush().ok()?;
+        let (wake, signals) = mpsc::channel();
+        let backend = connection.backend().clone();
+        let ctx = cc.egui_ctx.clone();
+        let dispatcher = std::thread::Builder::new()
+            .name("wayland-drop".into())
+            .spawn(move || {
+                let mut active = false;
+                loop {
+                    let timeout = if active {
+                        Duration::from_millis(40)
+                    } else {
+                        Duration::MAX
+                    };
+                    match signals.recv_timeout(timeout) {
+                        Ok(enabled) => active = enabled,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            // Only winit reads the socket. Dispatch already buffered messages
+                            // from our private libwayland queue without scheduling idle frames.
+                            match backend.dispatch_inner_queue() {
+                                Ok(0) => {}
+                                Ok(_) => ctx.request_repaint(),
+                                Err(_) => break,
+                            }
+                        }
+                    }
+                }
+            })
+            .ok()?;
         Some(Self {
+            wake: Some(wake),
+            dispatcher: Some(dispatcher),
             connection,
             queue,
             state: State {
@@ -93,16 +138,17 @@ impl Target {
     }
 
     pub(super) fn poll(&mut self, ctx: &egui::Context, active: bool) -> Option<PathBuf> {
-        self.state.active = active;
+        if active != self.state.active {
+            self.state.active = active;
+            if let Some(wake) = &self.wake {
+                let _ = wake.send(active);
+            }
+        }
         self.queue.dispatch_pending(&mut self.state).ok()?;
         let path = self.state.read_transfer();
         let _ = self.connection.flush();
-        // Winit does not wake our foreign event queue during a desktop drag.
-        // Dispatch before release so the source sees Copy accepted in time.
-        if self.state.transfer.is_some() || self.hovering() {
+        if self.state.transfer.is_some() {
             ctx.request_repaint_after(Duration::from_millis(16));
-        } else if active {
-            ctx.request_repaint_after(Duration::from_millis(75));
         }
         path.filter(|_| active)
     }
@@ -135,7 +181,12 @@ impl State {
                 t.bytes.extend_from_slice(&buffer[..n]);
                 return None;
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < t.deadline => {
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                ) && Instant::now() < t.deadline =>
+            {
                 return None;
             }
             _ => None,
@@ -224,9 +275,15 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for State {
             Event::Enter {
                 serial,
                 surface,
-                id: Some(offer),
+                id,
                 ..
             } => {
+                if let Some(previous) = s.incoming.take() {
+                    previous.destroy();
+                }
+                let Some(offer) = id else {
+                    return;
+                };
                 let uri = s.uris.contains(&offer.id());
                 s.uris.retain(|id| id != &offer.id());
                 if s.active && uri && Some(surface.id()) == s.surface {

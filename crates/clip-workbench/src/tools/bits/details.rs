@@ -178,7 +178,7 @@ impl Details {
             {
                 ui.ctx().copy_text(value);
             }
-            ui.add(
+            let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.fixed)
                     .desired_width(130.)
                     .hint_text("New value"),
@@ -192,7 +192,8 @@ impl Details {
                         .to_i128()
                 })
                 .filter(|v| *v >= if self.unsigned { 0 } else { -bound } && *v < bound);
-            if ui.add_enabled(v.is_some(), Button::new("Encode")).clicked()
+            if (ui.add_enabled(v.is_some(), Button::new("Encode")).clicked()
+                || (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
                 && let Some(v) = v
             {
                 result = Some(Word::new(v as u64, w.width));

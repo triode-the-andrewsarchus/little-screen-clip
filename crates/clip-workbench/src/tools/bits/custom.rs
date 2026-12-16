@@ -1,12 +1,10 @@
 use super::{Icon, Word};
+use crate::tools::settings::{JsonFile, STORAGE, Writer};
 use egui::{Button, TextEdit, Ui};
-use little_clip_core::{
-    config::get_user_config_path,
-    file_source::{FileSource, create_file_in, read_file_snapshot_with_source},
-    kernel_interface::create_content_directory,
-};
+use little_clip_core::{config::get_user_config_path, jobs::task::Task};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Parameters {
@@ -25,29 +23,31 @@ fn zero() -> String {
 }
 impl Parameters {
     fn parse(&self, width: u32) -> Option<(u16, u16)> {
-        let hex = |s: &str| {
-            if s.len() > 16 {
-                return None;
-            }
-            let s = s.trim();
-            let digits = s
-                .strip_prefix("0x")
-                .or_else(|| s.strip_prefix("0X"))
-                .unwrap_or(s);
-            if digits.len() > (width / 4) as usize || !digits.bytes().all(|c| c.is_ascii_hexdigit())
-            {
-                return None;
-            }
-            u16::from_str_radix(digits, 16).ok()
-        };
-        hex(&self.xor)?;
-        Some((hex(&self.polynomial)?, hex(&self.initial)?))
+        Self::hex(&self.xor, width)?;
+        Some((
+            Self::hex(&self.polynomial, width)?,
+            Self::hex(&self.initial, width)?,
+        ))
+    }
+    fn hex(s: &str, width: u32) -> Option<u16> {
+        if s.len() > 16 {
+            return None;
+        }
+        let s = s.trim();
+        let digits = s
+            .strip_prefix("0x")
+            .or_else(|| s.strip_prefix("0X"))
+            .unwrap_or(s);
+        if digits.len() > (width / 4) as usize || !digits.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        u16::from_str_radix(digits, 16).ok()
     }
 
     fn row(&mut self, ui: &mut Ui, width: u32, data: &[u8], advanced: bool) -> bool {
         let digits = (width / 4) as usize;
         let mut changed = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.strong(format!("CRC-{width} (Custom)")).on_hover_text(
                 "Open Details for reflection and final XOR. Omit the leading polynomial term.",
             );
@@ -80,12 +80,16 @@ impl Parameters {
             } else {
                 ui.colored_label(
                     ui.visuals().error_fg_color,
-                    format!("1–{digits} hex digits"),
+                    if Self::hex(&self.xor, width).is_none() {
+                        format!("XOR out needs 1–{digits} hex digits")
+                    } else {
+                        format!("Poly and Init need 1–{digits} hex digits")
+                    },
                 );
             }
         });
-        if advanced {
-            ui.horizontal(|ui| {
+        if advanced || Self::hex(&self.xor, width).is_none() {
+            ui.horizontal_wrapped(|ui| {
                 changed |= ui
                     .checkbox(&mut self.refin, "RefIn")
                     .on_hover_text("Reverse each input byte")
@@ -117,15 +121,7 @@ impl Parameters {
         } else {
             crc
         };
-        let xor = self.xor.trim();
-        result
-            ^ u16::from_str_radix(
-                xor.strip_prefix("0x")
-                    .or_else(|| xor.strip_prefix("0X"))
-                    .unwrap_or(xor),
-                16,
-            )
-            .unwrap_or(0)
+        result ^ Self::hex(&self.xor, width).unwrap_or(0)
     }
 }
 
@@ -169,76 +165,112 @@ impl Default for Settings {
 }
 
 pub(super) struct Custom {
+    load: Option<Task<Result<Document, String>>>,
+    document: Option<Document>,
+    writer: Writer<JsonFile>,
+    dirty: Option<Instant>,
+    error: Option<String>,
+}
+
+struct Document {
     fields: Settings,
     valid: Settings,
-    path: PathBuf,
-    source: Option<FileSource>,
-    error: Option<String>,
+    file: JsonFile,
+    invalid: bool,
+}
+
+impl Document {
+    fn read(path: Option<PathBuf>) -> Result<Self, String> {
+        let path = path.ok_or("No user configuration directory")?;
+        let (file, bytes) = JsonFile::snapshot(&path)?;
+        let settings = bytes
+            .as_deref()
+            .and_then(|bytes| serde_json::from_slice::<Settings>(bytes).ok())
+            .filter(|s| s.crc8.parse(8).is_some() && s.crc16.parse(16).is_some());
+        let invalid = bytes.is_some() && settings.is_none();
+        let valid = settings.unwrap_or_default();
+        Ok(Self {
+            file,
+            fields: valid.clone(),
+            valid,
+            invalid,
+        })
+    }
 }
 
 impl Custom {
     pub fn load() -> Self {
-        let path = get_user_config_path().map(|p| p.with_file_name("bit-crc.json"));
-        Self::read(path)
-    }
-
-    fn read(path: Option<PathBuf>) -> Self {
-        let mut valid = Settings::default();
-        let mut source = None;
-        let mut error = None;
-        if let Some(path) = &path {
-            match read_file_snapshot_with_source(path, 4096) {
-                Ok((bytes, file)) => {
-                    source = Some(file);
-                    match serde_json::from_slice::<Settings>(&bytes) {
-                        Ok(saved)
-                            if saved.crc8.parse(8).is_some() && saved.crc16.parse(16).is_some() =>
-                        {
-                            valid = saved
-                        }
-                        _ => error = Some("Invalid CRC settings. Using defaults.".into()),
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-                Err(e) => error = Some(e.to_string()),
-            }
-        } else {
-            error = Some("No user configuration directory".into());
-        }
         Self {
-            fields: valid.clone(),
-            valid,
-            path: path.unwrap_or_default(),
-            source,
-            error,
+            load: Some(Task::start_unbounded(&STORAGE, |_| {
+                Document::read(get_user_config_path().map(|p| p.with_file_name("bit-crc.json")))
+            })),
+            document: None,
+            writer: Writer::default(),
+            dirty: None,
+            error: None,
         }
     }
-
-    fn save(&mut self) -> Result<(), String> {
-        let bytes = serde_json::to_vec_pretty(&self.valid).map_err(|e| e.to_string())?;
-        self.source = Some(match &self.source {
-            Some(file) => file.write(&self.path, &bytes)?,
-            None => {
-                let dir = create_content_directory(
-                    self.path
-                        .parent()
-                        .ok_or("No user configuration directory")?,
-                )
-                .map_err(|e| e.to_string())?;
-                FileSource::capture_file(&create_file_in(&self.path, &bytes, &dir)?)?
+    pub fn poll(&mut self, ctx: &egui::Context, closing: bool) -> bool {
+        if let Some(task) = &self.load {
+            if let Some(result) = task.poll() {
+                self.load = None;
+                match result.map_err(|e| e.to_string()).and_then(|r| r) {
+                    Ok(document) => self.document = Some(document),
+                    Err(e) => self.error = Some(e),
+                }
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(25));
             }
-        });
-        Ok(())
+        }
+        let Some(doc) = &mut self.document else {
+            return false;
+        };
+        if let Some(file) = self.writer.poll(ctx) {
+            doc.file = file;
+            doc.invalid = false;
+        }
+        if let Some(at) = self.dirty
+            && !self.writer.busy()
+        {
+            if closing || at <= Instant::now() {
+                self.dirty = None;
+                let mut file = doc.file.clone();
+                let settings = doc.valid.clone();
+                self.writer.start(ctx, move || {
+                    file.write(&settings)?;
+                    Ok(file)
+                });
+            } else {
+                ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
+            }
+        }
+        self.writer.busy() || self.dirty.is_some()
     }
-
     pub fn show(&mut self, ui: &mut Ui, word: Word, little: bool, advanced: bool) {
+        if let Some(error) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+            if ui.button("Retry loading CRC settings").clicked() {
+                *self = Self::load();
+            }
+            return;
+        }
+        let Some(doc) = &mut self.document else {
+            ui.spinner();
+            return;
+        };
+        if doc.invalid {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "Invalid CRC settings. Editing will replace them.",
+            );
+        }
         let data = word.active_bytes(little);
         let count = if ui.available_width() >= 1070. { 2 } else { 1 };
         let mut save = false;
         ui.columns(count, |cols| {
             for (i, (width, fields, valid)) in [
-                (8, &mut self.fields.crc8, &mut self.valid.crc8),
-                (16, &mut self.fields.crc16, &mut self.valid.crc16),
+                (8, &mut doc.fields.crc8, &mut doc.valid.crc8),
+                (16, &mut doc.fields.crc16, &mut doc.valid.crc16),
             ]
             .into_iter()
             .enumerate()
@@ -252,9 +284,10 @@ impl Custom {
             }
         });
         if save {
-            self.error = self.save().err();
+            self.dirty = Some(Instant::now() + Duration::from_millis(250));
+            ui.ctx().request_repaint();
         }
-        if let Some(error) = &self.error {
+        if let Some(error) = &self.writer.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
     }
@@ -298,12 +331,29 @@ mod tests {
     fn settings_survive_creation_and_replacement() {
         let dir = tempfile::tempdir().unwrap();
         let path = Some(dir.path().join("config/bit-crc.json"));
-        let mut c = Custom::read(path.clone());
-        c.valid.crc8.polynomial = "1D".into();
-        c.save().unwrap();
-        c.valid.crc16.initial = "0xABCD".into();
-        c.save().unwrap();
-        let restored = Custom::read(path);
+        let mut doc = Document::read(path.clone()).unwrap();
+        doc.valid.crc8.polynomial = "1D".into();
+        let mut c = Custom {
+            document: Some(doc),
+            load: None,
+            writer: Writer::default(),
+            dirty: Some(Instant::now() + Duration::from_secs(60)),
+            error: None,
+        };
+        let ctx = egui::Context::default();
+        assert!(c.poll(&ctx, false));
+        assert!(!c.writer.busy());
+        assert!(c.poll(&ctx, true));
+        assert!(c.writer.busy());
+        c.document.as_mut().unwrap().valid.crc16.initial = "0xABCD".into();
+        c.dirty = Some(Instant::now());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while c.poll(&ctx, true) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(c.writer.error, None);
+        let restored = Document::read(path).unwrap();
         assert_eq!(restored.fields.crc8.parse(8), Some((29, 0)));
         assert_eq!(restored.fields.crc16.parse(16), Some((0x1021, 0xABCD)));
     }

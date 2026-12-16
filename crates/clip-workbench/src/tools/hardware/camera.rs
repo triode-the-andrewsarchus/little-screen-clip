@@ -78,6 +78,7 @@ pub(in crate::tools) struct Camera {
     devices: Vec<Device>,
     index: usize,
     size: [usize; 2],
+    device: Arc<std::sync::Mutex<()>>,
     feed: Option<Feed<Arc<ColorImage>>>,
     frame: Option<Arc<ColorImage>>,
     texture: Option<TextureHandle>,
@@ -120,9 +121,13 @@ impl Camera {
             "rawvideo",
             "pipe:1",
         ]);
-        self.feed = Some(Feed::start(ui.ctx(), cmd, w * h * 4, move |data| {
-            Some(Arc::new(ColorImage::from_rgba_unmultiplied([w, h], data)))
-        }));
+        self.feed = Some(Feed::start(
+            ui.ctx(),
+            cmd,
+            self.device.clone(),
+            w * h * 4,
+            move |data| Some(Arc::new(ColorImage::from_rgba_unmultiplied([w, h], data))),
+        ));
         self.rate = Some((Instant::now(), 0, 0.));
     }
     fn poll(&mut self, ui: &Ui) {

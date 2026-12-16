@@ -52,7 +52,9 @@ impl Tuning {
 
 pub(super) struct Receiver {
     tuning: Tuning,
+    device: Arc<std::sync::Mutex<()>>,
     feed: Option<Feed<Frame>>,
+    monitor: Option<std::sync::mpsc::Sender<Option<rtrb::Producer<f32>>>>,
     pending: Option<Instant>,
     plot: plot::Plot,
     span: f64,
@@ -74,6 +76,8 @@ impl Default for Receiver {
                 mode: Mode::Wfm,
             },
             feed: None,
+            device: Default::default(),
+            monitor: None,
             pending: None,
             plot: Default::default(),
             span: 8.,
@@ -92,6 +96,23 @@ impl Receiver {
         self.feed = None;
         self.pending = None;
         self.listen = false;
+        self.monitor = None;
+    }
+    fn update_monitor(&mut self) {
+        let Some(monitor) = &self.monitor else { return };
+        let producer = self
+            .listen
+            .then(|| {
+                let (producer, frames) = rtrb::RingBuffer::new(5760);
+                clip_studios::connect_shared_audio_source(Output(frames, false))?;
+                Some(producer)
+            })
+            .flatten();
+        if self.listen && producer.is_none() {
+            self.error = "Audio output unavailable. Spectrum still active.".into();
+            self.listen = false;
+        }
+        let _ = monitor.send(producer);
     }
     fn start(&mut self, ui: &Ui) {
         self.error.clear();
@@ -99,26 +120,33 @@ impl Receiver {
         let t = self.tuning;
         let mut decoder = Decoder::new(t.mode, t.offset());
         let controls = self.controls.clone();
-        let (mut sender, frames) = rtrb::RingBuffer::new(5760);
-        if self.listen && clip_studios::connect_shared_audio_source(Output(frames, false)).is_none()
-        {
-            self.error = "Audio output unavailable. Spectrum still active.".into();
-            self.listen = false;
-        }
-        let audio = self.listen;
+        let (monitor, changes) = std::sync::mpsc::channel();
+        self.monitor = Some(monitor);
+        self.update_monitor();
+        let mut sender = None;
         let mut gain = 0.;
-        self.feed = Some(Feed::start(ui.ctx(), t.request(), 2 * BLOCK, move |data| {
-            let setting = controls.load(Ordering::Relaxed);
-            let vol = (setting & 255) as f32 / 100.;
-            let gate = (setting >> 8) as f32 - 100.;
-            decoder.decode(data, |sample, db| {
-                if audio {
-                    let target = if db >= gate { vol } else { 0. };
-                    gain += (target - gain) * 0.01;
-                    let _ = sender.push(sample * gain);
+        self.feed = Some(Feed::start(
+            ui.ctx(),
+            t.request(),
+            self.device.clone(),
+            2 * BLOCK,
+            move |data| {
+                for next in changes.try_iter() {
+                    sender = next;
+                    gain = 0.;
                 }
-            })
-        }));
+                let setting = controls.load(Ordering::Relaxed);
+                let vol = (setting & 255) as f32 / 100.;
+                let gate = (setting >> 8) as f32 - 100.;
+                decoder.decode(data, |sample, db| {
+                    if let Some(sender) = &mut sender {
+                        let target = if db >= gate { vol } else { 0. };
+                        gain += (target - gain) * 0.01;
+                        let _ = sender.push(sample * gain);
+                    }
+                })
+            },
+        ));
     }
     fn poll(&mut self, ui: &Ui) {
         if let Some(at) = self.pending {
@@ -235,12 +263,13 @@ impl Receiver {
         if old.0 != self.tuning || old.2 != self.span {
             self.plot = Default::default();
         }
-        if (old.0 != self.tuning || old.1 != self.listen)
-            && (self.feed.is_some() || self.pending.is_some())
-        {
+        if old.0 != self.tuning && (self.feed.is_some() || self.pending.is_some()) {
             self.feed = None;
+            self.monitor = None;
             self.pending = Some(Instant::now() + Duration::from_millis(240));
             ui.ctx().request_repaint();
+        } else if old.1 != self.listen {
+            self.update_monitor();
         }
     }
 }
