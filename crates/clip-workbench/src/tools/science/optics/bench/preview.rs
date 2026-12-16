@@ -3,8 +3,14 @@ use super::{
     plate::{Quality, expose},
     trace::Part,
 };
-use crate::{BackgroundJobs, tools::view};
-use egui::{ColorImage, Rect, Sense, TextureHandle, TextureOptions, Ui, vec2};
+use crate::{
+    BackgroundJobs,
+    tools::{
+        image_view::{Viewport, blink_requested, draw_divider},
+        view,
+    },
+};
+use egui::{Color32, ColorImage, Rect, Sense, TextureHandle, TextureOptions, Ui, vec2};
 use image::RgbaImage;
 use little_clip_core::jobs::task::{AsyncSlot, Task};
 use std::{
@@ -63,8 +69,19 @@ struct Frame {
     fraction: f32,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Compare {
+    #[default]
+    Pair,
+    Blink,
+    Slider,
+}
+
 #[derive(Default)]
 pub(super) struct Preview {
+    mode: Compare,
+    flip: bool,
+    viewport: Viewport,
     pub row: Option<f64>,
     key: Option<Key>,
     due: Option<Instant>,
@@ -76,7 +93,11 @@ pub(super) struct Preview {
 
 impl Preview {
     pub fn clear(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            mode: self.mode,
+            flip: self.flip,
+            ..Self::default()
+        };
     }
     fn change(&mut self, key: Key, now: Instant) {
         if self.key.as_ref() == Some(&key) {
@@ -86,6 +107,7 @@ impl Preview {
         // Only the newest position is kept for the next pass.
         let new_photo = self.key.as_ref().is_none_or(|k| k.source != key.source);
         if new_photo {
+            self.viewport.fit();
             self.last = None;
         }
         if new_photo
@@ -154,68 +176,172 @@ impl Preview {
             },
             &art,
         );
-        ui.columns(2, |columns| {
-            columns[0].horizontal_wrapped(|ui| {
-                ui.strong(if art.map.is_some() {
-                    "Measured source"
-                } else {
-                    "Source photo"
-                });
-                ui.weak("Hover to trace a row");
-            });
-            columns[1].horizontal_wrapped(|ui| {
-                ui.strong("Receiving plate");
-                if self.due.is_some() || self.task.is_some() {
-                    ui.weak(if self.due.is_some() {
-                        "Live preview"
-                    } else {
-                        "Refining…"
-                    });
-                } else if let Some(err) = &self.error {
-                    ui.colored_label(ui.visuals().error_fg_color, err);
-                } else if let Some(last) = &self.last {
-                    if last.fraction == 0. {
-                        ui.weak("No rays reached the plate");
-                    } else {
-                        ui.weak(format!("{:.1}% of rays received", 100. * last.fraction));
-                    }
-                }
-            });
-            let source = frame(&mut columns[0], Some((art.original, 1.)), height);
-            let hovered = columns[0].rect_contains_pointer(source);
-            let row = ui_pointer_row(&columns[0], source, hovered);
-            if self.row != row {
-                self.row = row;
-                columns[0].ctx().request_repaint();
+        let bottom = ui.cursor().top() + height;
+        let blink = self.controls(ui, art.map.is_some());
+        self.canvas(
+            ui,
+            art.original,
+            (bottom - ui.cursor().top()).max(45.),
+            blink,
+        );
+    }
+
+    fn controls(&mut self, ui: &mut Ui, measured: bool) -> bool {
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.mode, Compare::Pair, "Side by side");
+            ui.selectable_value(&mut self.mode, Compare::Slider, "Slider");
+            ui.selectable_value(&mut self.mode, Compare::Blink, "Blink");
+            ui.separator();
+            ui.checkbox(&mut self.flip, "Flip output vertically")
+                .on_hover_text("Flip only the receiving plate preview");
+            if ui
+                .button("Fit photos")
+                .on_hover_text("Scroll to zoom · Drag to pan · Double-click to fit")
+                .clicked()
+            {
+                self.viewport.fit();
             }
-            frame(
-                &mut columns[1],
-                self.last.as_ref().map(|r| (&r.texture, r.height_ratio)),
-                height,
-            );
-        });
+            ui.separator();
+            let blink = self.mode == Compare::Blink && blink_requested(ui);
+            let source = if measured {
+                "Measured source"
+            } else {
+                "Source"
+            };
+            match self.mode {
+                Compare::Pair => ui.weak(format!("{source} on left · Hover to trace a row")),
+                Compare::Slider => ui.weak(format!("{source} on left · Drag to compare")),
+                Compare::Blink => ui.colored_label(
+                    if blink {
+                        ui.visuals().hyperlink_color
+                    } else {
+                        ui.visuals().weak_text_color()
+                    },
+                    "Hold Space for source",
+                ),
+            };
+            ui.separator();
+            self.status(ui);
+            blink
+        })
+        .inner
     }
-}
-fn frame(ui: &mut Ui, texture: Option<(&TextureHandle, f32)>, height: f32) -> Rect {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    ui.painter().rect_filled(rect, 5., view::plot_bg(ui));
-    if let Some((tex, height_ratio)) = texture {
-        // Both planes span the same physical width. Changing the plate height
-        // crops or expands the field instead of stretching the projected photo.
-        let size = tex.size_vec2() * vec2(1., height_ratio);
-        let scale = (rect.width() / size.x).min(rect.height() / size.y);
-        let image = Rect::from_center_size(rect.center(), size * scale);
-        egui::Image::new(tex).paint_at(ui, image);
-        return image;
+
+    fn status(&self, ui: &mut Ui) {
+        if let Some(err) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, err);
+        } else if self.due.is_some() || self.task.is_some() {
+            ui.weak(if self.due.is_some() {
+                "Live preview"
+            } else {
+                "Refining…"
+            });
+        } else if let Some(last) = &self.last {
+            if last.fraction == 0. {
+                ui.weak("No rays reached the plate");
+            } else {
+                ui.weak(format!(
+                    "Plate · {:.1}% of rays received",
+                    100. * last.fraction
+                ));
+            }
+        }
     }
-    rect
+
+    fn canvas(&mut self, ui: &mut Ui, original: &TextureHandle, height: f32, blink: bool) {
+        let (outer, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
+        let p = ui.painter_at(outer);
+        let pair = self.mode == Compare::Pair;
+        let slider = self.mode == Compare::Slider;
+        let mut left = outer;
+        let mut right = outer;
+        if pair {
+            let gap = ui.spacing().item_spacing.x * 0.5;
+            left.max.x = outer.center().x - gap;
+            right.min.x = outer.center().x + gap;
+        }
+        p.rect_filled(left, 5., view::plot_bg(ui));
+        if pair {
+            p.rect_filled(right, 5., view::plot_bg(ui));
+        }
+
+        // Both planes have the same physical width. Fit their union and use
+        // the same scale and pan even when the output is taller or shorter.
+        let ratio = self.last.as_ref().map_or(1., |f| f.height_ratio);
+        let size = original.size_vec2() * vec2(1., ratio.max(1.));
+        let active = if response.hover_pos().is_some_and(|at| right.contains(at)) {
+            right
+        } else {
+            left
+        };
+        let (bounds, handle) = self.viewport.navigate(ui, active, &response, size, slider);
+        let bounds = bounds.translate(left.center() - active.center());
+        let (source, plate) = plane_rects(bounds, ratio);
+        let plate = plate.translate(right.center() - left.center());
+        if slider {
+            left.max.x = handle.center().x;
+            right.min.x = handle.center().x;
+        }
+        let uv = Rect::from_min_size(egui::Pos2::ZERO, vec2(1., 1.));
+        if pair || slider || blink {
+            p.with_clip_rect(left)
+                .image(original.id(), source, uv, Color32::WHITE);
+        }
+        if !blink && let Some(frame) = &self.last {
+            let mut uv = uv;
+            if self.flip {
+                std::mem::swap(&mut uv.min.y, &mut uv.max.y);
+            }
+            p.with_clip_rect(right)
+                .image(frame.texture.id(), plate, uv, Color32::WHITE);
+        }
+        if slider {
+            draw_divider(&p, bounds.intersect(outer), handle);
+        }
+        let row = if pair && response.hovered() {
+            ui_pointer_row(&p, source, left)
+        } else {
+            None
+        };
+        if self.row != row {
+            self.row = row;
+            ui.ctx().request_repaint();
+        }
+    }
 }
 
-fn ui_pointer_row(ui: &Ui, image: Rect, hovered: bool) -> Option<f64> {
-    let pointer = ui.ctx().pointer_hover_pos().filter(|_| hovered)?;
-    ui.painter()
-        .hline(image.x_range(), pointer.y, (3., egui::Color32::BLACK));
-    ui.painter()
-        .hline(image.x_range(), pointer.y, (1., egui::Color32::WHITE));
+fn plane_rects(bounds: Rect, ratio: f32) -> (Rect, Rect) {
+    let source = bounds.size() / vec2(1., ratio.max(1.));
+    (
+        Rect::from_center_size(bounds.center(), source),
+        Rect::from_center_size(bounds.center(), source * vec2(1., ratio)),
+    )
+}
+
+fn ui_pointer_row(p: &egui::Painter, image: Rect, clip: Rect) -> Option<f64> {
+    let visible = image.intersect(clip);
+    let pointer = p
+        .ctx()
+        .pointer_hover_pos()
+        .filter(|at| visible.contains(*at))?;
+    p.hline(visible.x_range(), pointer.y, (3., Color32::BLACK));
+    p.hline(visible.x_range(), pointer.y, (1., Color32::WHITE));
     Some(((pointer.y - image.center().y) * 2. / image.height()) as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn comparing_different_plate_heights_preserves_scale_and_center() {
+        let bounds = Rect::from_min_size(egui::pos2(-30., 20.), vec2(360., 200.));
+        for ratio in [0.5, 1., 2.] {
+            let (source, plate) = plane_rects(bounds, ratio);
+            assert_eq!(source.union(plate), bounds);
+            assert_eq!(source.center(), plate.center());
+            assert_eq!(source.width(), plate.width());
+            assert_eq!(source.height() * ratio, plate.height());
+        }
+    }
 }

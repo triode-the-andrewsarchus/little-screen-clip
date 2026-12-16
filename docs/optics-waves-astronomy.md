@@ -8,6 +8,10 @@ Drag the numbered handles, or select a component and type its coordinates in mil
 
 The initial photo and receiving plate are each 140 mm from a 70 mm thin lens. Hover over the source photo to follow one row through the lens. Drag the plate toward the lens to defocus it, then choose **Move plate to focus** to put its center back at the real central image. Add an aperture close to the lens and reduce its opening to trade brightness for a narrower blur. Dropping a photo on the bench replaces the source. Lens distortion and the bench share the original photo.
 
+### Comparing the receiving plate
+
+**Flip output vertically** turns an inverted image upright for comparison. It only changes the preview. **Side by side** keeps both photos in view and lets you hover over the source to trace a row. In **Slider**, drag the divider to reveal the source on the left and the plate on the right. **Blink** shows the plate until you hold Space to see the source. Scroll over either photo to zoom, drag to pan and double-click to fit both. The views share a scale so changes in plate height and magnification stay visible.
+
 ### Measuring polarization from photos
 
 Open **CPL capture** and choose **Car window** to try the [four-angle OPID example](../crates/clip-workbench/assets/optics/README.md). Compare **0°** and **90°** on the side window, then drag the virtual CPL through intermediate angles. **Use and add polarizer** puts the measured source and an analyzer at that angle on the bench. **Use as source** leaves the analyzer out, useful when a layout already has one.

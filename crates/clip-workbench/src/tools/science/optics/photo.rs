@@ -212,9 +212,7 @@ impl Photo {
         let surface = outer.shrink(if mode == Mode::Grid { 16. } else { 4. });
         let (image, handle) = self.view.navigate(ui, surface, &response, source, split);
         let visible = image.intersect(surface);
-        let blink = !ui.ctx().text_edit_focused()
-            && !egui::Popup::is_any_open(ui.ctx())
-            && ui.input(|i| i.focused && i.key_down(egui::Key::Space));
+        let blink = crate::tools::image_view::blink_requested(ui);
         if !blink {
             self.place_center(ui, &response, visible, image, split);
         }

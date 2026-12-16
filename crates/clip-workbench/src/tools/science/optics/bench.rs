@@ -261,7 +261,7 @@ impl Bench {
         self.canvas(ui, diagram, nm);
         if has_plate && self.project.scene.iter().any(|p| p.kind == Source) {
             self.divider(ui, available);
-            let space = (bottom - ui.cursor().top() - 36.).max(45.);
+            let space = bottom - ui.cursor().top();
             let source = self.capture.source().or_else(|| {
                 photo.input.art.as_ref().map(|art| preview::Source {
                     original: &art.original,

@@ -70,10 +70,7 @@ impl View {
         let (r, handle) = self.viewport.navigate(ui, outer, &response, source, split);
         let divider = handle.center().x;
         let uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
-        let blink = self.mode == 3
-            && !ui.ctx().text_edit_focused()
-            && !egui::Popup::is_any_open(ui.ctx())
-            && ui.input(|i| i.focused && i.key_down(egui::Key::Space));
+        let blink = self.mode == 3 && crate::tools::image_view::blink_requested(ui);
         if split || self.mode == 1 || blink {
             let mut clip = outer;
             if split {

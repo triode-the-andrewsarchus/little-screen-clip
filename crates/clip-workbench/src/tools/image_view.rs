@@ -88,3 +88,9 @@ pub(super) fn draw_divider(p: &egui::Painter, outer: Rect, handle: Rect) {
         Color32::BLACK,
     );
 }
+
+pub(super) fn blink_requested(ui: &Ui) -> bool {
+    !ui.ctx().text_edit_focused()
+        && !egui::Popup::is_any_open(ui.ctx())
+        && ui.input(|i| i.focused && i.key_down(egui::Key::Space))
+}
