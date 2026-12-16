@@ -33,7 +33,7 @@ impl MemoryGovernor {
 
     fn reserve(&self, slots: usize) -> bool {
         self.used
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
                 (used + slots <= SLOTS).then_some(used + slots)
             })
             .is_ok()

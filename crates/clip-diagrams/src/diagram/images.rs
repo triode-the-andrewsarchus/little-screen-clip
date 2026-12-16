@@ -126,7 +126,7 @@ pub(super) fn decode(mime: &str, bytes: &[u8], budget: &Budget) -> Option<Decode
     // and repeatedly ask the parser for fresh expensive allocations.
     budget
         .pixels
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
             used.checked_add(pixels)
                 .filter(|total| *total <= MAX_PIXELS)
         })
