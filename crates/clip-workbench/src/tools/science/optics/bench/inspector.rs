@@ -3,7 +3,10 @@ use super::*;
 impl Bench {
     pub fn inspector(&mut self, ui: &mut Ui) {
         if self.project.imaging.active {
-            if self.page == imaging::Page::Spectrum {
+            if self.page == imaging::Page::Camera {
+                self.project.imaging.camera.controls(ui);
+                ui.separator();
+            } else if self.page == imaging::Page::Spectrum {
                 self.project.imaging.spectrum.controls(ui);
                 if !self.project.rgb && ui.button("Use full spectrum").clicked() {
                     self.project.rgb = true;

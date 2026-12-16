@@ -8,7 +8,7 @@ All additions use the editable bench layout. Keep old projects readable and reta
 - [x] **Optimization** — choose adjustable variables, bounded targets, background search, before/after review and undoable application.
 - [x] **Ghosts and coatings** — Fresnel reflection paths, identify contributing surfaces, single, multiple and editable coating layers, flare, scatter and barrel reflection.
 - [x] **Spectral imaging** — 3/9/31/81 wavelengths, spectral filters and illuminants, birefringence, polarization and thin films. Document the assumptions behind reconstructed RGB spectra.
-- [ ] **Camera** — sensor area and sampling, color filter patterns, optical low-pass, noise, exposure limits, quantization, demosaicing, white balance and color.
+- [x] **Camera** — sensor area and sampling, color filter patterns, optical low-pass, noise, exposure limits, quantization, demosaicing, white balance and color.
 - [x] **Tolerances** — individual sensitivities and seeded Monte Carlo variation of placement, angle, curvature, thickness and glass with yield and image-quality distributions.
 
 ## Checks
@@ -40,3 +40,7 @@ Checked bare and quarter-wave Fresnel limits, multilayer power conservation and 
 ### Spectral checks
 
 Tested per-channel normalization in all four modes, the warm illuminant's red/blue ordering, a crossed analyzer with finite leakage and a half-wave material sample. Checked the 81-band synth preview and transmission editor in the 1080p release build.
+
+### Sensor checks
+
+Verified all four Bayer phases at edges and corners, quantization and saturation, native versus grouped sample dimensions, and seeded noise. Inspected the fitted 35 mm photo and a native-pitch RGGB crop in the release application.

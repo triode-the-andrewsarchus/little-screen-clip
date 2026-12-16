@@ -1,0 +1,472 @@
+//! Sensor response is applied to the linear optical plate before display
+//! encoding. A full frame may be decimated, while a crop uses native pitch.
+use super::{super::plate::Exposure, number};
+use egui::{Ui, ecolor::gamma_u8_from_linear_f32};
+use image::{Rgba, RgbaImage};
+use rand::{Rng, SeedableRng, rngs::StdRng};
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+enum Pattern {
+    Rggb,
+    Bggr,
+    Grbg,
+    Gbrg,
+    Mono,
+}
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+enum Stage {
+    Mosaic,
+    Raw,
+    Linear,
+    Output,
+}
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub(in super::super) struct Camera {
+    pub active: bool,
+    size: [f64; 2],
+    pitch: f64,
+    native: bool,
+    position: [f64; 2],
+    pattern: Pattern,
+    stage: Stage,
+    edge: bool,
+    lowpass: f64,
+    ev: f64,
+    well: f64,
+    shot: bool,
+    read: f64,
+    bits: usize,
+    seed: u64,
+    wb: [f64; 3],
+    matrix: [[f64; 3]; 3],
+}
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            active: false,
+            size: [36., 24.],
+            pitch: 6.,
+            native: false,
+            position: [0.5; 2],
+            pattern: Pattern::Rggb,
+            stage: Stage::Output,
+            edge: true,
+            lowpass: 0.5,
+            ev: 0.,
+            well: 24000.,
+            shot: true,
+            read: 3.,
+            bits: 12,
+            seed: 7,
+            wb: [1.; 3],
+            matrix: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+        }
+    }
+}
+impl Camera {
+    pub fn valid(&self) -> bool {
+        self.size.iter().all(|v| (1.0..=100.).contains(v))
+            && (0.5..=100.).contains(&self.pitch)
+            && self.position.iter().all(|v| (0.0..=1.).contains(v))
+            && (0.0..=2.).contains(&self.lowpass)
+            && self.ev.abs() <= 12.
+            && (100.0..=200000.).contains(&self.well)
+            && (0.0..=1000.).contains(&self.read)
+            && (4..=16).contains(&self.bits)
+            && self.wb.iter().all(|v| (0.1..=8.).contains(v))
+            && self.matrix.iter().flatten().all(|v| v.abs() <= 4.)
+    }
+    fn dimensions(&self) -> [u32; 2] {
+        self.size.map(|s| (s * 1000. / self.pitch).round() as u32)
+    }
+    pub fn controls(&mut self, ui: &mut Ui) {
+        ui.checkbox(&mut self.active, "Simulate sensor");
+        ui.add_enabled_ui(self.active, |ui| {
+            self.geometry(ui);
+            ui.separator();
+            self.electronics(ui);
+            ui.separator();
+            self.development(ui);
+        });
+    }
+    fn geometry(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            for (label, size) in [
+                ("35 mm", [36., 24.]),
+                ("APS-C", [23.5, 15.6]),
+                ("4/3", [17.3, 13.]),
+                ("1″", [13.2, 8.8]),
+            ] {
+                ui.selectable_value(&mut self.size, size, label);
+            }
+        });
+        number(ui, "Width", &mut self.size[0], 1.0..=100., " mm", 0.1);
+        number(ui, "Height", &mut self.size[1], 1.0..=100., " mm", 0.1);
+        number(ui, "Pixel pitch", &mut self.pitch, 0.5..=100., " µm", 0.1);
+        let [w, h] = self.dimensions();
+        ui.weak(format!(
+            "{w} × {h}   ·   Nyquist {:.1} lp/mm",
+            500. / self.pitch
+        ));
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.native, false, "Fit sensor");
+            ui.selectable_value(&mut self.native, true, "Native crop");
+        });
+        if self.native {
+            for (axis, x) in ["Crop X", "Crop Y"].into_iter().zip(&mut self.position) {
+                ui.add(egui::Slider::new(x, 0.0..=1.).text(axis));
+            }
+        } else {
+            ui.weak("Fit groups sites. Use a native crop to inspect noise and mosaic detail.");
+        }
+    }
+    fn electronics(&mut self, ui: &mut Ui) {
+        ui.strong("Color filter array");
+        ui.horizontal_wrapped(|ui| {
+            for (label, pattern) in [
+                ("RGGB", Pattern::Rggb),
+                ("BGGR", Pattern::Bggr),
+                ("GRBG", Pattern::Grbg),
+                ("GBRG", Pattern::Gbrg),
+                ("Mono", Pattern::Mono),
+            ] {
+                ui.selectable_value(&mut self.pattern, pattern, label);
+            }
+        });
+        number(
+            ui,
+            "Optical low-pass",
+            &mut self.lowpass,
+            0.0..=2.,
+            " px",
+            0.01,
+        );
+        number(ui, "Exposure", &mut self.ev, -12.0..=12., " EV", 0.1);
+        number(
+            ui,
+            "Full well",
+            &mut self.well,
+            100.0..=200000.,
+            " e⁻",
+            100.,
+        );
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.shot, "Shot noise");
+            ui.label("Seed");
+            ui.add(egui::DragValue::new(&mut self.seed));
+        });
+        number(ui, "Read noise", &mut self.read, 0.0..=1000., " e⁻", 0.1);
+        ui.add(egui::Slider::new(&mut self.bits, 4..=16).text("ADC bits"));
+    }
+    fn development(&mut self, ui: &mut Ui) {
+        ui.strong("Development");
+        ui.horizontal_wrapped(|ui| {
+            for (label, stage) in [
+                ("Raw", Stage::Raw),
+                ("Mosaic", Stage::Mosaic),
+                ("Linear", Stage::Linear),
+                ("Output", Stage::Output),
+            ] {
+                ui.selectable_value(&mut self.stage, stage, label);
+            }
+        });
+        if self.pattern != Pattern::Mono {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.edge, false, "Bilinear");
+                ui.selectable_value(&mut self.edge, true, "Edge-aware");
+            });
+            ui.label("White balance · RGB");
+            ui.horizontal(|ui| {
+                for v in &mut self.wb {
+                    ui.add(
+                        egui::DragValue::new(v)
+                            .range(0.1..=8.)
+                            .speed(0.01)
+                            .fixed_decimals(2),
+                    );
+                }
+            });
+            ui.collapsing("Color matrix", |ui| {
+                for row in &mut self.matrix {
+                    ui.horizontal(|ui| {
+                        for v in row {
+                            ui.add(
+                                egui::DragValue::new(v)
+                                    .range(-4.0..=4.)
+                                    .speed(0.01)
+                                    .fixed_decimals(3),
+                            );
+                        }
+                    });
+                }
+                if ui.button("Reset color").clicked() {
+                    self.wb = [1.; 3];
+                    self.matrix = Self::default().matrix;
+                }
+            });
+        }
+    }
+    fn channel(&self, x: usize, y: usize) -> usize {
+        let pattern = match self.pattern {
+            Pattern::Rggb => [0, 1, 1, 2],
+            Pattern::Bggr => [2, 1, 1, 0],
+            Pattern::Grbg => [1, 0, 2, 1],
+            Pattern::Gbrg => [1, 2, 0, 1],
+            Pattern::Mono => [1; 4],
+        };
+        pattern[(x & 1) + 2 * (y & 1)]
+    }
+}
+
+pub(super) struct Plate<'a> {
+    pub channels: &'a [(Vec<f32>, f32)],
+    pub w: usize,
+    pub h: usize,
+    pub mm: [f64; 2],
+}
+impl Plate<'_> {
+    fn sample(&self, x: f64, y: f64, c: usize) -> f32 {
+        let x = (x / self.mm[0] + 0.5) * self.w as f64 - 0.5;
+        let y = (y / self.mm[1] + 0.5) * self.h as f64 - 0.5;
+        if x < -0.5 || y < -0.5 || x >= self.w as f64 - 0.5 || y >= self.h as f64 - 0.5 {
+            return 0.;
+        }
+        let x = x.max(0.);
+        let y = y.max(0.);
+        let (left, top) = (x as usize, y as usize);
+        let (fx, fy) = (x.fract() as f32, y.fract() as f32);
+        let line = |row: usize| {
+            let k = row * self.w;
+            let p = &self.channels[c].0;
+            p[k + left] * (1. - fx) + p[k + (left + 1).min(self.w - 1)] * fx
+        };
+        line(top) * (1. - fy) + line((top + 1).min(self.h - 1)) * fy
+    }
+    fn filtered(&self, x: f64, y: f64, c: usize, r: f64) -> f32 {
+        if r < 1e-10 {
+            return self.sample(x, y, c);
+        }
+        (self.sample(x - r, y - r, c)
+            + self.sample(x - r, y + r, c)
+            + self.sample(x + r, y - r, c)
+            + self.sample(x + r, y + r, c))
+            * 0.25
+    }
+}
+fn gaussian(rng: &mut StdRng) -> f64 {
+    (-2. * (1. - rng.random::<f64>()).ln()).sqrt()
+        * (std::f64::consts::TAU * rng.random::<f64>()).cos()
+}
+fn shot_noise(mean: f64, rng: &mut StdRng) -> f64 {
+    if mean > 40. {
+        return (mean + gaussian(rng) * mean.sqrt()).max(0.);
+    }
+    let threshold = (-mean).exp();
+    let mut n = 0;
+    let mut p = rng.random::<f64>();
+    while p > threshold {
+        p *= rng.random::<f64>();
+        n += 1;
+    }
+    f64::from(n)
+}
+struct Raw<'a> {
+    camera: &'a Camera,
+    w: usize,
+    h: usize,
+    data: Vec<f32>,
+}
+impl Raw<'_> {
+    fn color(&self, x: usize, y: usize) -> [f32; 3] {
+        let camera = self.camera;
+        let value = self.data[y * self.w + x];
+        let c = camera.channel(x, y);
+        if camera.stage == Stage::Raw || camera.pattern == Pattern::Mono {
+            return [value; 3];
+        }
+        if camera.stage == Stage::Mosaic {
+            let mut pixel = [0.; 3];
+            pixel[c] = value;
+            return pixel;
+        }
+        let mut rgb = [0.; 3];
+        let mut weights = [0_f32; 3];
+        for j in y.saturating_sub(1)..=(y + 1).min(self.h - 1) {
+            for i in x.saturating_sub(1)..=(x + 1).min(self.w - 1) {
+                let k = camera.channel(i, j);
+                rgb[k] += self.data[j * self.w + i];
+                weights[k] += 1.;
+            }
+        }
+        for k in 0..3 {
+            rgb[k] /= weights[k].max(1_f32);
+        }
+        rgb[c] = value;
+        if camera.edge && c != 1 && x > 0 && y > 0 && x + 1 < self.w && y + 1 < self.h {
+            let i = y * self.w + x;
+            let (l, r, t, b) = (
+                self.data[i - 1],
+                self.data[i + 1],
+                self.data[i - self.w],
+                self.data[i + self.w],
+            );
+            let a = (l - r).abs() + 0.00001;
+            let d = (t - b).abs() + 0.00001;
+            rgb[1] = 0.5 * ((l + r) * d + (t + b) * a) / (a + d);
+        }
+        if camera.stage == Stage::Linear {
+            return rgb;
+        }
+        camera.matrix.map(|row| {
+            (0..3)
+                .map(|i| rgb[i] * (camera.wb[i] * row[i]) as f32)
+                .sum()
+        })
+    }
+}
+impl Camera {
+    fn digital(&self, radiance: f32, bin: f64, rng: &mut StdRng) -> f32 {
+        let expected = (radiance.max(0.) as f64 * self.ev.exp2() * self.well * bin * bin)
+            .min(self.well * bin * bin * 10.);
+        let electrons = if self.shot {
+            shot_noise(expected, rng)
+        } else {
+            expected
+        };
+        let noisy = electrons.min(self.well * bin * bin) + gaussian(rng) * self.read * bin;
+        let levels = ((1_u32 << self.bits) - 1) as f64;
+        ((noisy / (self.well * bin * bin)).clamp(0., 1.) * levels).round() as f32 / levels as f32
+    }
+    pub(super) fn capture(
+        &self,
+        plate: Plate,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> Option<Exposure> {
+        let [nx, ny] = self.dimensions().map(|n| n as usize);
+        let bin = if self.native {
+            1.
+        } else {
+            (nx.max(ny) as f64 / limit as f64).max(1.)
+        };
+        let size = |n: usize| ((n as f64 / bin).round() as usize).clamp(2, limit);
+        let (w, h) = (size(nx), size(ny));
+        let area = |axis: usize, count: usize, n: usize| {
+            let start = if self.native {
+                ((n - count) as f64 * self.position[axis]).round()
+            } else {
+                0.
+            };
+            move |i: usize| ((i as f64 + 0.5) * bin + start - 0.5 * n as f64) * self.pitch * 0.001
+        };
+        let (px, py) = (area(0, w, nx), area(1, h, ny));
+        let radius = self.pitch * 0.0005 * (self.lowpass.powi(2) + (bin * bin - 1.) / 3.).sqrt();
+        let mut raw = Raw {
+            camera: self,
+            w,
+            h,
+            data: Vec::with_capacity(w * h),
+        };
+        let mut rng = StdRng::seed_from_u64(self.seed);
+        for y in 0..h {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            for x in 0..w {
+                let sample = |c| plate.filtered(px(x), py(y), c, radius);
+                let energy = if self.pattern == Pattern::Mono {
+                    0.2126 * sample(0) + 0.7152 * sample(1) + 0.0722 * sample(2)
+                } else {
+                    sample(self.channel(x, y))
+                };
+                raw.data.push(self.digital(energy, bin, &mut rng));
+            }
+        }
+        let pixels = RgbaImage::from_fn(w as u32, h as u32, |x, y| {
+            let encode = |v: f32| {
+                if self.stage == Stage::Linear {
+                    (v * 255.).round() as u8
+                } else {
+                    gamma_u8_from_linear_f32(v)
+                }
+            };
+            let [r, g, b] = raw.color(x as usize, y as usize).map(encode);
+            Rgba([r, g, b, 255])
+        });
+        Some(Exposure {
+            pixels,
+            height_ratio: (h * plate.w) as f32 / (w * plate.h) as f32,
+            fraction: plate.channels.iter().map(|c| c.1).sum::<f32>() / 3.,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn all_bayer_phases_reconstruct_constant_color_at_borders() {
+        for pattern in [Pattern::Rggb, Pattern::Bggr, Pattern::Grbg, Pattern::Gbrg] {
+            let c = Camera {
+                pattern,
+                ..Default::default()
+            };
+            let expected = [0.25, 0.5, 0.75];
+            let raw = Raw {
+                w: 9,
+                h: 9,
+                camera: &c,
+                data: (0..81).map(|i| expected[c.channel(i % 9, i / 9)]).collect(),
+            };
+            for i in 0..81 {
+                assert_eq!(raw.color(i % 9, i / 9), expected);
+            }
+        }
+    }
+    #[test]
+    fn adc_clips_and_quantizes_in_linear_light() {
+        let c = Camera {
+            bits: 4,
+            shot: false,
+            read: 0.,
+            ..Default::default()
+        };
+        let mut rng = StdRng::seed_from_u64(7);
+        assert_eq!(c.digital(0.5, 1., &mut rng), 8. / 15.);
+        assert_eq!(c.digital(2., 1., &mut rng), 1.);
+        assert_eq!(c.digital(-1., 1., &mut rng), 0.);
+    }
+    #[test]
+    fn pixel_pitch_crop_and_seed_repeat() {
+        let c = Camera {
+            size: [2., 3.],
+            pitch: 10.,
+            ..Default::default()
+        };
+        let data = [0.1, 0.4, 0.6].map(|v| (vec![v; 64], 1.));
+        let capture = |c: &Camera| {
+            c.capture(
+                Plate {
+                    channels: &data,
+                    w: 8,
+                    h: 8,
+                    mm: [4., 4.],
+                },
+                150,
+                &AtomicBool::new(false),
+            )
+            .unwrap()
+            .pixels
+        };
+        let a = capture(&c);
+        assert_eq!(a.dimensions(), (100, 150));
+        assert_eq!(a, capture(&c));
+        assert_ne!(a, capture(&Camera { seed: 18, ..c }));
+        assert_eq!(
+            capture(&Camera { native: true, ..c }).dimensions(),
+            (150, 150)
+        );
+    }
+}

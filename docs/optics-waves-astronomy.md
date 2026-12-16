@@ -65,6 +65,12 @@ Each linear RGB channel approximates a broad spectral band, with Gaussian center
 
 Polarizers accept a fraction of crossed light. A wave plate can use a fixed delay or material thickness multiplied by signed birefringence. The latter accounts for the refracted path length in full field and assumes constant Δn. It does not model separate extraordinary-ray walk-off.
 
+### Camera
+
+Choose **Full field → Camera → Simulate sensor**. Width, height and pixel pitch define the sampling grid centered on the receiving plate. Areas beyond the optical image are dark. **Fit sensor** groups sites into a bounded preview and approximates noise after binning. **Native crop** samples the chosen area at the specified pitch. This magnifies the simulated plate, whose detail is still limited by the optical render and the input photo.
+
+Try **Mosaic** to see the color filter array before reconstruction, **Raw** to see the same readings as gray, **Linear** to inspect demosaiced intensity without a display curve, and **Output** for white balance, a 3 × 3 color matrix and sRGB encoding. The optical low-pass control splits the sample into four offset taps. The sensor model uses exposure relative to normalized white, full-well clipping, Poisson shot noise with a Gaussian approximation above 40 electrons, Gaussian read noise and a uniform ADC. Noise is repeatable for a fixed seed. This is a relative model without a measured camera response or absolute light calibration.
+
 ### Lens prescriptions
 
 In **Layouts → Lens assemblies** start with a singlet, cemented doublet or triplet. Select the lens and choose **Edit surfaces** to enter signed radii. The reference axis runs left to right before tilt. A positive radius places the center of curvature after the vertex. Zero gives a plane. **From front** measures the axial distance to a glass interface from the first vertex. Changing the overall thickness scales those distances proportionally. The diagram shows the cemented faces and rays refract directly between the adjacent glasses.
@@ -85,7 +91,7 @@ Use **Save JSON** to write a reusable layout and **Open** or drop a JSON file to
 - Choose **Custom** glass for a two-term Cauchy dispersion curve set by the d-line index and Abbe number. RGB transmission specifies the fraction remaining per 10 mm, from zero to 255. The aged thoriated preset illustrates [darkening of old lenses](https://www.orau.org/health-physics-museum/collection/consumer/products-containing-thorium/camera-lens.html) with adjustable absorption and approximate dispersion. A color filter instead applies its transmission once per crossing.
 - A splitter sends the chosen fraction into the reflected arm. Polarizing and dichroic splitters separate light by polarization and color respectively. A **Beam copier** deliberately duplicates energy and can send full brightness both forward and upward at 45°. The receiving plate sums independent paths in linear light. Its exposure setting can compensate for losses.
 
-### Model and limits
+### Section model and limits
 
 During edits the preview uses up to 112 angular samples per photo row, or 56 with spectral effects. After 120 ms without edits it refines the current view with 896 samples per photo row at up to 960 × 640 pixels. Each photo column passes through the same vertical section of cylindrical optics. This gives a vertical flip at unit magnification without reversing left and right. Single wavelength applies one optical response to all color channels. The received fraction counts paths relative to launched samples, including missed rays in the denominator. Copies can raise it above 100%. It is not a light meter.
 

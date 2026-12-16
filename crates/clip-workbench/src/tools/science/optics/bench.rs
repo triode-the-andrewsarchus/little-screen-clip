@@ -211,6 +211,7 @@ impl Bench {
                 ui.selectable_value(&mut self.page, imaging::Page::Tolerances, "Tolerances");
                 ui.selectable_value(&mut self.page, imaging::Page::Ghosts, "Ghosts");
                 ui.selectable_value(&mut self.page, imaging::Page::Spectrum, "Spectrum");
+                ui.selectable_value(&mut self.page, imaging::Page::Camera, "Camera");
             }
             save.export_status(ui, &["optics.json"]);
         });

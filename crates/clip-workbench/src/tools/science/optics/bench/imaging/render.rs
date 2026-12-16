@@ -374,6 +374,22 @@ pub(in super::super) fn expose(
             .map(|job| job.join().ok().flatten())
             .collect::<Option<Vec<_>>>()
     })?;
+    if settings.camera.active {
+        let mm = [
+            2. * camera.source.half * w as f64 / h as f64,
+            2. * camera.plate.half,
+        ];
+        return settings.camera.capture(
+            super::sensor::Plate {
+                channels: &channels,
+                w: w as usize,
+                h: h as usize,
+                mm,
+            },
+            limit as usize,
+            cancel,
+        );
+    }
     let pixels = RgbaImage::from_fn(w, h, |x, y| {
         let i = (y * w + x) as usize;
         let [r, g, b] = [0, 1, 2].map(|c| gamma_u8_from_linear_f32(channels[c].0[i]));
