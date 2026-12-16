@@ -16,6 +16,7 @@ pub(in super::super) struct QualityPanel {
     direction: usize,
     index: usize,
     psf: bool,
+    transfer: Option<(usize, Vec<V>)>,
 }
 const STEPS: usize = 8;
 impl QualityPanel {
@@ -106,7 +107,16 @@ impl QualityPanel {
         });
         let dh = (h - row_h - 190.).max(300.) / 2.;
         if let Some(s) = &self.spots[self.index] {
-            let offset = details(ui, s, dh);
+            let max = (1.5 / (s.fit.rms(0.) + 1e-6)).clamp(0.1, 200.);
+            if self.transfer.as_ref().is_none_or(|(i, _)| *i != self.index) {
+                self.transfer = Some((
+                    self.index,
+                    (0..=80)
+                        .map(|i| s.contrast(max * i as f64 / 80.) * 100.)
+                        .collect(),
+                ));
+            }
+            let offset = details(ui, s, dh, max, &self.transfer.as_ref().unwrap().1);
             if let Some(z) = offset {
                 let plate = p.scene.iter_mut().find(|v| v.kind == Kind::Plate).unwrap();
                 plate.pos = (plate.pos + plate.axis() * z).map(|x| x.clamp(-10000., 10000.));
@@ -125,6 +135,7 @@ impl QualityPanel {
                 move |stop| measure(&project, end, STEPS, 768, stop),
             ));
             self.spots.clear();
+            self.transfer = None;
         }
         if let Some(job) = &self.job {
             if let Some(r) = job.poll() {
@@ -221,15 +232,12 @@ fn paint_spot(ui: &Ui, s: &Spot, r: Rect, radius: f64, psf: bool) {
         }
     }
 }
-fn details(ui: &mut Ui, s: &Spot, h: f32) -> Option<f64> {
+fn details(ui: &mut Ui, s: &Spot, h: f32, fmax: f64, transfer: &[V]) -> Option<f64> {
     let m = s.fit;
     let span = (m.focus().abs() * 1.6).clamp(0.5, 500.);
-    let fmax = (1.5 / (m.rms(0.) + 1e-6)).clamp(0.1, 200.);
+
     let mut offset = None;
     ui.columns(3, |cols| {
-        let transfer: Vec<_> = (0..=80)
-            .map(|i| s.contrast(fmax * i as f64 / 80.) * 100.)
-            .collect();
         Chart {
             title: "MTF · contrast %",
             x: "Cycles / mm",

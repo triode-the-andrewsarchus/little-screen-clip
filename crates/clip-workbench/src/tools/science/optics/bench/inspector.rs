@@ -1,28 +1,37 @@
 use super::*;
 
 impl Bench {
-    pub fn inspector(&mut self, ui: &mut Ui) {
-        if self.project.imaging.active {
-            if self.page == imaging::Page::Camera {
-                self.project.imaging.camera.controls(ui);
+    fn imaging_controls(&mut self, ui: &mut Ui) {
+        use imaging::Page;
+        let settings = &mut self.project.imaging;
+        match self.page {
+            Page::Camera => {
+                settings.camera.controls(ui);
                 ui.separator();
-            } else if self.page == imaging::Page::Spectrum {
-                self.project.imaging.spectrum.controls(ui);
+            }
+            Page::Spectrum => {
+                settings.spectrum.controls(ui);
                 if !self.project.rgb && ui.button("Use full spectrum").clicked() {
                     self.project.rgb = true;
                 }
-            } else if self.page == imaging::Page::Ghosts {
-                self.project.imaging.stray.controls(ui);
+            }
+            Page::Ghosts => settings.stray.controls(ui),
+            _ => settings.controls(ui),
+        }
+        let Some(p) = self.project.scene.get_mut(self.selected) else {
+            return;
+        };
+        if self.page == Page::Spectrum {
+            if matches!(p.kind, Source | Filter | Thick | Slab) {
+                ui.weak(format!("{}   {}", self.selected + 1, p.name()));
+                p.light.curve.controls(ui);
             } else {
-                self.project.imaging.controls(ui);
+                ui.weak("Select a source, filter or glass to edit its spectrum.");
             }
         }
-        if self.project.imaging.active
-            && let Some(p) = self.project.scene.get_mut(self.selected)
-            && p.refractive()
-        {
+        if p.refractive() {
             let n = p.ior(546.1);
-            if self.page == imaging::Page::Ghosts {
+            if self.page == Page::Ghosts {
                 ui.weak(format!("{}  {}", self.selected + 1, p.name()));
                 p.film.controls(ui, n);
                 ui.separator();
@@ -30,16 +39,10 @@ impl Bench {
                 ui.collapsing("Thin films", |ui| p.film.controls(ui, n));
             }
         }
-        if self.project.imaging.active
-            && self.page == imaging::Page::Spectrum
-            && let Some(p) = self.project.scene.get_mut(self.selected)
-        {
-            if matches!(p.kind, Source | Filter | Thick | Slab) {
-                ui.weak(format!("{}   {}", self.selected + 1, p.name()));
-                p.light.curve.controls(ui);
-            } else {
-                ui.weak("Select a source, filter or glass to edit its spectrum.");
-            }
+    }
+    pub fn inspector(&mut self, ui: &mut Ui) {
+        if self.project.imaging.active {
+            self.imaging_controls(ui);
         }
         let scene = &self.project.scene;
         if let Some(&p) = scene.get(self.selected) {

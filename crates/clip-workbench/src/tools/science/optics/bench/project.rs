@@ -76,7 +76,7 @@ impl Project {
             return Err("Unsupported layout version, source order or component count".into());
         }
         for (i, p) in scene.iter().enumerate() {
-            if !p.valid_dims() || !p.light.valid() || p.glass >= super::catalog::GLASSES.len() {
+            if !p.valid_dims() || !p.light.valid() || !p.valid_optics() {
                 return Err(format!("Component {} has invalid optical settings", i + 1));
             }
         }
@@ -84,19 +84,18 @@ impl Project {
     }
 }
 impl Part {
-    fn ior_checked(&self) -> bool {
+    fn valid_optics(&self) -> bool {
         self.glass < super::catalog::GLASSES.len()
             && (self.index_offset == 0. || self.ior(780.) >= 1.)
-    }
-    fn valid_dims(&self) -> bool {
-        self.group <= 32
             && self.index_offset.abs() <= 0.1
             && self.film.valid()
-            && self.ior_checked()
             && self
                 .lens
                 .as_ref()
                 .is_none_or(|l| self.kind == Thick && l.valid())
+    }
+    fn valid_dims(&self) -> bool {
+        self.group <= 32
             && self.pos.abs().max() <= 10000.
             && self.angle.abs() <= 180.
             && (1.0..=500.).contains(&self.half)
@@ -245,8 +244,14 @@ mod tests {
             assert_eq!(b.pos - a.pos, delta * if a.group > 0 { 1. } else { 0. });
         }
         let mut legacy = serde_json::to_value(&p).unwrap();
+        legacy.as_object_mut().unwrap().remove("imaging");
         for item in legacy["scene"].as_array_mut().unwrap() {
-            item.as_object_mut().unwrap().remove("group");
+            for key in ["group", "film", "index_offset"] {
+                item.as_object_mut().unwrap().remove(key);
+            }
+            for key in ["curve", "leakage", "birefringence", "thickness_um"] {
+                item["light"].as_object_mut().unwrap().remove(key);
+            }
             item.as_object_mut().unwrap().remove("lens");
         }
         assert!(Project::decode(&serde_json::to_vec(&legacy).unwrap()).is_ok());

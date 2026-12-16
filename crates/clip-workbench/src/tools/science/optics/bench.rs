@@ -138,25 +138,31 @@ impl Bench {
             ui.separator();
         }
     }
+    fn layout_menu(&mut self, ui: &mut Ui) {
+        ui.menu_button("Layouts", |ui| {
+            for (group, (label, names)) in presets::GROUPS.iter().enumerate() {
+                ui.menu_button(*label, |ui| {
+                    for (i, name) in names.iter().enumerate() {
+                        if ui.button(*name).clicked() {
+                            let mut layout = presets::make(group, i);
+                            layout.imaging.active = self.project.imaging.active
+                                && layout.imaging.check(&layout.scene).is_ok();
+                            self.install(layout);
+                            self.selected = match group {
+                                2 => self.project.scene.len() - 1,
+                                1 if i >= 5 => 3,
+                                _ => 1,
+                            };
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
+    }
     fn toolbar(&mut self, ui: &mut Ui, save: &mut super::ToolExport) {
         ui.horizontal_wrapped(|ui| {
-            ui.menu_button("Layouts", |ui| {
-                for (group, (label, names)) in presets::GROUPS.iter().enumerate() {
-                    ui.menu_button(*label, |ui| {
-                        for (i, name) in names.iter().enumerate() {
-                            if ui.button(*name).clicked() {
-                                self.install(presets::make(group, i));
-                                self.selected = match group {
-                                    2 => self.project.scene.len() - 1,
-                                    1 if i >= 5 => 3,
-                                    _ => 1,
-                                };
-                                ui.close();
-                            }
-                        }
-                    });
-                }
-            });
+            self.layout_menu(ui);
             self.project_controls(ui, save);
             ui.separator();
             if crate::tools::history(ui, &mut self.undo, &mut self.project) {
@@ -215,6 +221,9 @@ impl Bench {
             }
             save.export_status(ui, &["optics.json"]);
         });
+        if !self.project.imaging.active {
+            self.page = imaging::Page::Diagram;
+        }
         self.selected = self
             .selected
             .min(self.project.scene.len().saturating_sub(1));
@@ -350,6 +359,23 @@ impl Bench {
         } else {
             self.canvas(ui, diagram, nm);
         }
+        self.plate_preview(ui, photo, has_plate, available, bottom);
+        if photo.hovering {
+            crate::tools::file_input::drop_overlay(
+                ui,
+                area.intersect(ui.clip_rect()),
+                "Drop source photo or layout",
+            );
+        }
+    }
+    fn plate_preview(
+        &mut self,
+        ui: &mut Ui,
+        photo: &super::photo::Photo,
+        has_plate: bool,
+        available: f32,
+        bottom: f32,
+    ) {
         if has_plate && self.project.scene.iter().any(|p| p.kind == Source) {
             if !self.studying() {
                 self.divider(ui, available);
@@ -376,13 +402,6 @@ impl Bench {
         } else {
             self.preview.clear();
             ui.weak("Add a source and a plate to receive the image.");
-        }
-        if photo.hovering {
-            crate::tools::file_input::drop_overlay(
-                ui,
-                area.intersect(ui.clip_rect()),
-                "Drop source photo or layout",
-            );
         }
     }
     fn divider(&mut self, ui: &mut Ui, available: f32) {

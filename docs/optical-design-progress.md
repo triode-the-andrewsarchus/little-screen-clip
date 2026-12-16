@@ -44,3 +44,7 @@ Tested per-channel normalization in all four modes, the warm illuminant's red/bl
 ### Sensor checks
 
 Verified all four Bayer phases at edges and corners, quantization and saturation, native versus grouped sample dimensions, and seeded noise. Inspected the fitted 35 mm photo and a native-pitch RGGB crop in the release application.
+
+### Integration checks
+
+Combined sensor, spectrum, coating and stray-light settings are covered by an end-to-end layout round trip and photo render. Malformed sensor, spectral and ghost parameters are rejected. A legacy fixture omits the new fields. The workbench library passed 701 tests with 12 ignored, including 44 optics tests. The architecture comparison against the starting commit no longer flags any optics functions. It still reports existing crop logic in a studio module whose only change is re-exporting the shared depth function, and dependency cycles in unchanged Python files.

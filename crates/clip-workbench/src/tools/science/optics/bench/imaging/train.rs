@@ -224,17 +224,18 @@ impl<'a> Train<'a> {
         path: Option<[usize; 2]>,
         mut visit: impl FnMut(Vec3),
     ) -> Option<Hit> {
-        let [first, last] = path.unwrap_or([0, 0]);
-        if path.is_some() && (first >= last || last >= self.surfaces.len()) {
-            return None;
-        }
-        let mut i = 0;
-        let mut reflections = 0;
+        let end = self.surfaces.len();
+        let (first, last) = match path {
+            Some([a, b]) if a < b && b < end => (a, b),
+            Some(_) => return None,
+            None => (end, end),
+        };
+        let outward = (0..(last + 1).min(end)).map(|i| (i, false, i == last));
+        let returning = (first..last).rev().map(|i| (i, true, i == first));
+        let transmitted = (first + 1..end).map(|i| (i, false, false));
         visit(ray.point);
-        while let Some(surface) = self.surfaces.get(i) {
-            let backward = reflections == 1;
-            let reflect =
-                path.is_some() && ((reflections == 0 && i == last) || (backward && i == first));
+        for (i, backward, reflect) in outward.chain(returning).chain(transmitted) {
+            let surface = &self.surfaces[i];
             let start = ray.point;
             let (point, normal) = surface.intersect(&mut ray)?;
             visit(ray.point);
@@ -255,49 +256,61 @@ impl<'a> Train<'a> {
             {
                 return None;
             }
-            match p.kind {
-                Thin => {
-                    let d = surface.local(ray.direction);
-                    let f = if p.negative { -p.focal } else { p.focal };
-                    ray.direction = surface
-                        .vector(Vec3::new(
-                            d.x.signum(),
-                            d.y / d.x.abs() - point.y / f,
-                            d.z / d.x.abs() - point.z / f,
-                        ))
-                        .normalize();
-                }
-                Thick | Slab => {
-                    let (a, b) = surface.media(nm);
-                    let (a, b, n) = if backward {
-                        (b, a, -normal)
-                    } else {
-                        (a, b, normal)
-                    };
-                    if a > 1. {
-                        light.scale(p.transmission(nm).powf((ray.point - start).norm() / 10.));
-                    }
-                    let coating = if a == 1. || b == 1. {
-                        p.film
-                    } else {
-                        Default::default()
-                    };
-                    interface(&mut ray, n, [a, b], &mut light, coating, nm, reflect)?;
-                }
-                _ => {
-                    light.oblique_filter(p, point.y / p.half, nm, normal.dot(&ray.direction).abs())
-                }
-            }
-            if reflect {
-                reflections += 1;
-            }
-            i = if reflections == 1 {
-                i.checked_sub(1)?
-            } else {
-                i + 1
-            };
+            let distance = (ray.point - start).norm();
+            surface.interact(
+                &mut ray,
+                &mut light,
+                nm,
+                (backward, reflect),
+                (point, normal, distance),
+            )?;
         }
         None
+    }
+}
+
+impl Surface<'_> {
+    fn interact(
+        &self,
+        ray: &mut Ray,
+        light: &mut Stokes,
+        nm: f64,
+        (backward, reflect): (bool, bool),
+        (point, normal, distance): (Vec3, Vec3, f64),
+    ) -> Option<()> {
+        let p = self.part;
+        match p.kind {
+            Thin => {
+                let d = self.local(ray.direction);
+                let f = if p.negative { -p.focal } else { p.focal };
+                ray.direction = self
+                    .vector(Vec3::new(
+                        d.x.signum(),
+                        d.y / d.x.abs() - point.y / f,
+                        d.z / d.x.abs() - point.z / f,
+                    ))
+                    .normalize();
+            }
+            Thick | Slab => {
+                let (a, b) = self.media(nm);
+                let (a, b, n) = if backward {
+                    (b, a, -normal)
+                } else {
+                    (a, b, normal)
+                };
+                if a > 1. {
+                    light.scale(p.transmission(nm).powf(distance / 10.));
+                }
+                let coating = if a == 1. || b == 1. {
+                    p.film
+                } else {
+                    Default::default()
+                };
+                interface(ray, n, [a, b], light, coating, nm, reflect)?;
+            }
+            _ => light.oblique_filter(p, point.y / p.half, nm, normal.dot(&ray.direction).abs()),
+        }
+        Some(())
     }
 }
 

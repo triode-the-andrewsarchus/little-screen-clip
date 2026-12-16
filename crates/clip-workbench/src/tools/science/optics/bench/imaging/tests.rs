@@ -165,3 +165,41 @@ fn real_analyzer_leaks_and_material_retards() {
     light.filter(&p, 0., 550.);
     assert!((light.i - 0.5).abs() < 1e-8);
 }
+
+#[test]
+fn complete_camera_project_roundtrips_and_rejects_invalid_settings() {
+    let mut p = presets::make(5, 4);
+    p.imaging.active = true;
+    p.imaging.camera.active = true;
+    p.imaging.spectrum.bands = 9;
+    p.imaging.stray.active = true;
+    p.scene[0].light.curve.0[2] = 0.25;
+    let json = serde_json::to_vec(&p).unwrap();
+    let loaded = Project::decode(&json).unwrap();
+    assert_eq!(loaded.imaging, p.imaging);
+    assert_eq!(loaded.scene[0].light.curve.0[2], 0.25);
+    let photo = RgbaImage::from_pixel(40, 32, Rgba([120, 105, 130, 255]));
+    let out = expose(
+        &loaded.scene,
+        &loaded.imaging,
+        Input {
+            photo: &photo,
+            map: None,
+            depth: None,
+        },
+        None,
+        Quality::Live,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert!(out.pixels.pixels().any(|p| p[0] > 20));
+    for (section, key, value) in [
+        ("spectrum", "bands", 82),
+        ("camera", "pitch", 0),
+        ("stray", "boost", 9999),
+    ] {
+        let mut invalid = serde_json::to_value(&p).unwrap();
+        invalid["imaging"][section][key] = value.into();
+        assert!(Project::decode(&serde_json::to_vec(&invalid).unwrap()).is_err());
+    }
+}
