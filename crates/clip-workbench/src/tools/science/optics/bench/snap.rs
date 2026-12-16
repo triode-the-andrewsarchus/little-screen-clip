@@ -177,6 +177,7 @@ fn snap_position(
         Plate
             | Stop
             | Blocker
+            | SlitMask
             | Grating
             | Diffuser
             | Filter

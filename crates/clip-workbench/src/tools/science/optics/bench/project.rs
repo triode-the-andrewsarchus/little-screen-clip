@@ -162,6 +162,8 @@ impl Part {
             && (-10.0..=10.).contains(&self.mirror_conic)
             && (0.0..=1.).contains(&self.filter_density_a)
             && (0.0..=1.).contains(&self.filter_density_b)
+            && (1..=24).contains(&self.slit_count)
+            && (0.05..=0.95).contains(&self.slit_duty)
     }
 }
 impl super::light::Settings {

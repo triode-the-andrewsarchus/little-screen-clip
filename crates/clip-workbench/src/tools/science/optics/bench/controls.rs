@@ -136,6 +136,7 @@ mod tests {
             Kind::GlassShape,
             Kind::Stop,
             Kind::Blocker,
+            Kind::SlitMask,
             Kind::Grating,
             Kind::Diffuser,
             Kind::Plate,

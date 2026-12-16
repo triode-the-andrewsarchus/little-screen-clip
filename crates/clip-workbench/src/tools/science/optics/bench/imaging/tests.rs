@@ -249,3 +249,35 @@ fn full_field_renders_graduated_nd_gel_filter() {
     let bot = out.pixels[(12, 21)].0;
     assert_ne!(top, bot);
 }
+
+#[test]
+fn full_field_renders_multi_slit_gobo_pattern() {
+    use super::super::{Kind, Part};
+    let mut p = Project::default();
+    let mut gobo = Part::new(Kind::SlitMask, 290.);
+    gobo.half = 25.;
+    gobo.slit_count = 3;
+    gobo.slit_duty = 0.35;
+    p.scene.push(gobo);
+    p.imaging.active = true;
+    let photo = RgbaImage::from_pixel(24, 30, Rgba([200, 200, 200, 255]));
+    let out = expose(
+        &p.scene,
+        &p.imaging,
+        Input {
+            photo: &photo,
+            map: None,
+            depth: None,
+        },
+        None,
+        Quality::Live,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let bright = out.pixels.pixels().filter(|px| px[0] > 40).count();
+    let dark = out.pixels.pixels().filter(|px| px[0] < 10).count();
+    assert!(
+        bright > 0 && dark > 0,
+        "expected gobo stripes: bright={bright}, dark={dark}"
+    );
+}

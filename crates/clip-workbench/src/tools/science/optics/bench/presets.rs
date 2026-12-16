@@ -85,6 +85,7 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Formula lens f(x)<y<g(x)",
             "Frosted diffuser",
             "Parabolic mirror",
+            "Multi-slit gobo",
         ],
     ),
     (
@@ -174,6 +175,7 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
         (4, 17) => {
             "Parabolic mirror (k = -1) focusing wide collimated beams without spherical aberration"
         }
+        (4, 18) => "5-slit gobo mask carving parallel light into striped beams",
         (5, 0) => "Plano-convex singlet focused with front stop",
         (5, 1) => "Positive meniscus singlet with front stop",
         (5, 2) => "Parabolic asphere with 4th-order departure term",
@@ -411,7 +413,7 @@ fn rays(s: &mut Vec<Part>, i: usize) {
     };
     let kind = [
         Thin, Thin, Mirror, Mirror, Flat, Prism, Slab, Splitter, CopyBeam, PolarSplit, Dichroic,
-        Flat, Grating, Blocker, GlassShape, GlassShape, Diffuser, Mirror,
+        Flat, Grating, Blocker, GlassShape, GlassShape, Diffuser, Mirror, SlitMask,
     ][i];
     let p = add(s, kind, 160.);
     p.negative = matches!(i, 1 | 3);
@@ -453,6 +455,11 @@ fn rays(s: &mut Vec<Part>, i: usize) {
             p.radius = 90.;
             p.mirror_conic = -1.0;
             s[0].half = 36.;
+        }
+        18 => {
+            p.slit_count = 5;
+            p.slit_duty = 0.45;
+            s[0].half = 30.;
         }
         _ => {}
     }

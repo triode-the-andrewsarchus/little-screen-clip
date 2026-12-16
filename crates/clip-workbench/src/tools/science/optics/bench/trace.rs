@@ -17,6 +17,7 @@ pub(super) enum Kind {
     GlassShape,
     Stop,
     Blocker,
+    SlitMask,
     Grating,
     Diffuser,
     Plate,
@@ -93,6 +94,18 @@ pub(super) struct Part {
     pub filter_density_a: f64,
     #[serde(default = "default_grad_end")]
     pub filter_density_b: f64,
+    #[serde(default = "default_slit_count")]
+    pub slit_count: u8,
+    #[serde(default = "default_slit_duty")]
+    pub slit_duty: f64,
+    #[serde(default)]
+    pub slit_invert: bool,
+}
+fn default_slit_count() -> u8 {
+    5
+}
+fn default_slit_duty() -> f64 {
+    0.45
 }
 fn default_white_tint() -> [u8; 3] {
     [255; 3]
@@ -177,6 +190,9 @@ impl Part {
             filter_tint_b: default_white_tint(),
             filter_density_a: default_one(),
             filter_density_b: default_grad_end(),
+            slit_count: default_slit_count(),
+            slit_duty: default_slit_duty(),
+            slit_invert: false,
         }
     }
     pub fn name(&self) -> &'static str {
@@ -201,6 +217,7 @@ impl Part {
             GlassShape => "Custom glass",
             Stop => "Aperture",
             Blocker => "Blocker",
+            SlitMask => "Slit mask / gobo",
             Grating => "Diffraction grating",
             Diffuser => "Diffuser",
             Plate => "Plate",
@@ -242,6 +259,15 @@ impl Part {
             return c * y * y / (1. + disc);
         }
         y * y / (r + (r * r - y * y).max(0.).sqrt().copysign(r))
+    }
+    pub fn slit_mask_blocks(&self, y_local: f64) -> bool {
+        if y_local.abs() > self.half {
+            return true;
+        }
+        let u = ((y_local + self.half) / (2. * self.half.max(1e-6))).clamp(0., 1.);
+        let phase = (u * f64::from(self.slit_count.clamp(1, 24))).fract();
+        let open = (phase - 0.5).abs() <= 0.5 * self.slit_duty.clamp(0.05, 0.95);
+        if self.slit_invert { open } else { !open }
     }
     pub fn triangle(&self) -> [V; 3] {
         let b = 2. * self.half * (self.apex.to_radians() / 2.).tan();
@@ -409,21 +435,19 @@ impl Part {
                     .filter_map(|i| segment(ray, corners[i], corners[(i + 1) % 4], false))
                     .min_by(|a, b| a.distance.total_cmp(&b.distance))
             }
-            Thin | Stop | Blocker | Grating | Diffuser | Plate | Flat | Filter | Slide
-            | Polarizer | Retarder | Rotator | Depolarizer | Splitter | PolarSplit | Dichroic
-            | CopyBeam => {
+            Thin | Stop | Blocker | SlitMask | Grating | Diffuser | Plate | Flat | Filter
+            | Slide | Polarizer | Retarder | Rotator | Depolarizer | Splitter | PolarSplit
+            | Dichroic | CopyBeam => {
                 let denom = ray.d.dot(&self.axis());
                 if denom.abs() < 1e-10 {
                     return None;
                 }
                 let distance = (self.pos - ray.p).dot(&self.axis()) / denom;
-                let h = (ray.p + ray.d * distance - self.pos)
-                    .dot(&self.tangent())
-                    .abs();
-                let hits = if self.kind == Stop {
-                    h >= self.half
-                } else {
-                    h <= self.half
+                let h_signed = (ray.p + ray.d * distance - self.pos).dot(&self.tangent());
+                let hits = match self.kind {
+                    Stop => h_signed.abs() >= self.half,
+                    SlitMask => self.slit_mask_blocks(h_signed),
+                    _ => h_signed.abs() <= self.half,
                 };
                 (distance > 1e-6 && hits).then_some(Hit {
                     distance,
@@ -673,7 +697,7 @@ impl Path {
     ) -> Option<End> {
         let h = (self.ray.p - p.pos).dot(&p.tangent());
         match p.kind {
-            Stop | Source | Blocker => return Some(End::Blocked),
+            Stop | Source | Blocker | SlitMask => return Some(End::Blocked),
             Plate => return Some(End::Plate(h / p.half)),
             Thin => self.lens(p, h),
             Mirror | Flat => {
@@ -990,5 +1014,25 @@ mod tests {
         let s_mar = trace(std::slice::from_ref(&sphere), source.launch(0.95), 550.).unwrap();
         let (s_focus, _) = crossing(s_par, s_mar).unwrap();
         assert!((s_focus.x - expected_focus_x).abs() > 1.0);
+    }
+    #[test]
+    fn slit_mask_transmits_slits_blocks_bars_and_inverts() {
+        let mut mask = Part::new(SlitMask, 40.);
+        mask.half = 25.;
+        mask.slit_count = 5;
+        mask.slit_duty = 0.4;
+        // Cell 2 center is at y = 0 (open slit); cell 2 boundary is at y = 5 (bar).
+        assert!(!mask.slit_mask_blocks(0.));
+        assert!(mask.slit_mask_blocks(5.));
+
+        let mut source = Part::new(Source, 0.);
+        source.emission = Emission::SingleRay;
+        assert!(trace(std::slice::from_ref(&mask), source.launch(0.), 550.).is_some());
+        source.pos.y = 5.;
+        assert!(trace(std::slice::from_ref(&mask), source.launch(0.), 550.).is_none());
+
+        mask.slit_invert = true;
+        assert!(mask.slit_mask_blocks(0.));
+        assert!(!mask.slit_mask_blocks(5.));
     }
 }

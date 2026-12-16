@@ -285,6 +285,7 @@ impl Bench {
                     if p.grating_reflective { " · refl" } else { "" }
                 ),
                 Diffuser => format!(" · ±{:.0}°", p.diffuser_spread),
+                SlitMask => format!(" · {} slits", p.slit_count),
                 _ => String::new(),
             };
             response.clone().on_hover_text(format!(
@@ -1502,6 +1503,35 @@ impl Surface {
                         [point(-1.6, y - 0.04 * h), point(1.6, y + 0.04 * h)],
                         (1.2, ink),
                     );
+                }
+                return;
+            }
+            SlitMask => {
+                self.paint
+                    .line_segment([point(0., -h), point(0., h)], (1., ink.gamma_multiply(0.2)));
+                let n = p.slit_count.clamp(1, 24) as usize;
+                let cell = 2. * h / n as f64;
+                let open_half = 0.5 * p.slit_duty.clamp(0.05, 0.95) * cell;
+                let bar = Stroke::new(4., ink);
+                for j in 0..n {
+                    let y0 = -h + j as f64 * cell;
+                    let y1 = y0 + cell;
+                    let ym = 0.5 * (y0 + y1);
+                    if p.slit_invert {
+                        self.paint.line_segment(
+                            [point(0., ym - open_half), point(0., ym + open_half)],
+                            bar,
+                        );
+                    } else {
+                        self.paint
+                            .line_segment([point(0., y0), point(0., ym - open_half)], bar);
+                        self.paint
+                            .line_segment([point(0., ym + open_half), point(0., y1)], bar);
+                    }
+                }
+                for sign in [-1., 1.] {
+                    self.paint
+                        .line_segment([point(-2., sign * h), point(2., sign * h)], (1.5, ink));
                 }
                 return;
             }

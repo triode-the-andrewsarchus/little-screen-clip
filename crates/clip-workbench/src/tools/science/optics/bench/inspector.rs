@@ -863,6 +863,40 @@ fn optical_controls(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool) 
         Blocker => {
             ui.weak("Opaque physical beam stop. Blocks every ray within its half-height.");
         }
+        SlitMask => {
+            ui.horizontal_wrapped(|ui| {
+                for (label, count, duty, invert) in [
+                    ("Single slit", 1, 0.35, false),
+                    ("Double slit", 2, 0.30, false),
+                    ("5-bar gobo", 5, 0.45, false),
+                    ("Ronchi 16", 16, 0.50, false),
+                ] {
+                    let active = p.slit_count == count
+                        && (p.slit_duty - duty).abs() < 0.01
+                        && p.slit_invert == invert;
+                    if ui.selectable_label(active, label).clicked() {
+                        p.slit_count = count;
+                        p.slit_duty = duty;
+                        p.slit_invert = invert;
+                    }
+                }
+            });
+            let mut count = p.slit_count;
+            if ui
+                .add(egui::Slider::new(&mut count, 1..=24).text("Slit count"))
+                .changed()
+            {
+                p.slit_count = count;
+            }
+            reset_slider(
+                ui,
+                &mut p.slit_duty,
+                defaults.slit_duty,
+                0.05..=0.95,
+                "Open duty",
+            );
+            ui.checkbox(&mut p.slit_invert, "Invert (opaque stripes)");
+        }
         Grating => {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut p.grating_reflective, false, "Transmission");

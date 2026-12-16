@@ -86,6 +86,14 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
         keywords: "baffle opaque shield card dump",
     },
     ComponentMeta {
+        kind: SlitMask,
+        emission: None,
+        category: "Imaging",
+        name: "Slit mask / gobo",
+        subtitle: "Periodic slits & bars",
+        keywords: "slit gobo double ronchi ruling grating shadow bars",
+    },
+    ComponentMeta {
         kind: Plate,
         emission: None,
         category: "Imaging",
@@ -542,6 +550,23 @@ fn paint_preview(
                 egui::StrokeKind::Inside,
             );
         }
+        SlitMask => {
+            for dy in [-6., 6.] {
+                p.line_segment([pos2(left, cy + dy), pos2(right, cy + dy)], (1.3, ray));
+            }
+            for dy in [-12., 0., 12.] {
+                p.line_segment(
+                    [pos2(left, cy + dy), pos2(cx - 1., cy + dy)],
+                    (1.1, ray.gamma_multiply(0.45)),
+                );
+            }
+            for dy in [-11., -1., 11.] {
+                p.line_segment(
+                    [pos2(cx, cy + dy - 2.5), pos2(cx, cy + dy + 2.5)],
+                    (3.2, ink),
+                );
+            }
+        }
         Grating => {
             p.line_segment(
                 [pos2(left, cy), pos2(right, cy)],
@@ -696,6 +721,7 @@ mod tests {
             GlassShape,
             Stop,
             Blocker,
+            SlitMask,
             Grating,
             Diffuser,
             Plate,

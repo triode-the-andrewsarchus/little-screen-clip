@@ -20,7 +20,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
   - Extend `Kind::Filter` with vertical spatial gradient fields (`filter_grad`, `filter_tint_b`, `filter_density_a`, `filter_density_b`), `Part::filter_transmission(h, nm)` used by both Section and Full-Field `oblique_filter`, gradient bar rendering, inspector presets (`Grad ND 3-stop`, `Warm -> Cool gel`, `Cyan -> Magenta`), and `"Graduated ND & gel"` preset.
   - Tests: spatial variation across top/bottom rays in Section and Full-Field modes.
 
-- [ ] **OC-4: Parametric Multi-Slit Mask / Gobo / Ronchi ruling**
+- [x] **OC-4: Parametric Multi-Slit Mask / Gobo / Ronchi ruling**
   - Files: `bench/trace.rs`, `bench/imaging/train.rs`, `bench/project.rs`, `bench/canvas.rs`, `bench/inspector.rs`, `bench/picker.rs`, `bench/controls.rs`, `bench/snap.rs`, `bench/presets.rs`, `bench/imaging/tests.rs`
   - Add `Kind::SlitMask` with `slit_count`, `slit_duty`, and `slit_invert` across both Section raytrace and Full-Field 3D `Train`.
   - Render slotted bars on canvas, picker schematic, inspector presets (`Single slit`, `Double slit`, `5-bar gobo`, `Ronchi 16`), and `"Multi-slit gobo"` preset.
