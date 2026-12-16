@@ -57,6 +57,14 @@ Set **Ghost gain** to 1× for the physical model. Isolating a faint ghost initia
 
 Select a glass component and choose a coating or edit up to six layers from air toward glass. Both exterior faces use the same stack. The witness graph uses the primary glass index at 546 nm. The renderer includes the actual glass dispersion. The [transfer-matrix method](https://github.com/sbyrnes321/tmm) resolves phase and polarization within a lossless stack. Separate ghost paths sum as incoherent intensities.
 
+### Spectrum and polarization
+
+In **Full field → Spectrum**, choose 3 for three reference lines or use 9, 31 or 81 bands spanning 380 to 780 nm. **As shot** preserves the photo illumination. Tungsten and daylight use blackbody ratios relative to 6500 K normalized at 550 nm. Select a source, solid glass or filter and drag the nine transmission points. This multiplies the tint and applies to glass per 10 mm of travel.
+
+Each linear RGB channel approximates a broad spectral band, with Gaussian centers of 610, 542 and 460 nm. Sampling distributes the pupil budget across wavelengths, tracing each at least once per channel. Use more rays for smooth out-of-focus color. A photograph cannot distinguish all spectra that produce the same RGB values. This is an illustrative approximation, especially for narrowband sources. The quality plots and studies retain the three diagnostic lines or the selected single wavelength.
+
+Polarizers accept a fraction of crossed light. A wave plate can use a fixed delay or material thickness multiplied by signed birefringence. The latter accounts for the refracted path length in full field and assumes constant Δn. It does not model separate extraordinary-ray walk-off.
+
 ### Lens prescriptions
 
 In **Layouts → Lens assemblies** start with a singlet, cemented doublet or triplet. Select the lens and choose **Edit surfaces** to enter signed radii. The reference axis runs left to right before tilt. A positive radius places the center of curvature after the vertex. Zero gives a plane. **From front** measures the axial distance to a glass interface from the first vertex. Changing the overall thickness scales those distances proportionally. The diagram shows the cemented faces and rays refract directly between the adjacent glasses.

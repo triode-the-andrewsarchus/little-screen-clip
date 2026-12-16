@@ -284,7 +284,9 @@ impl<'a> Train<'a> {
                     };
                     interface(&mut ray, n, [a, b], &mut light, coating, nm, reflect)?;
                 }
-                _ => light.filter(p, point.y / p.half, nm),
+                _ => {
+                    light.oblique_filter(p, point.y / p.half, nm, normal.dot(&ray.direction).abs())
+                }
             }
             if reflect {
                 reflections += 1;

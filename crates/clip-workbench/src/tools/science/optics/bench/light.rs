@@ -19,6 +19,14 @@ pub(super) struct Settings {
     pub split: f64,
     pub nd: f64,
     pub abbe: f64,
+    #[serde(default)]
+    pub curve: super::imaging::Curve,
+    #[serde(default)]
+    pub leakage: f64,
+    #[serde(default)]
+    pub birefringence: f64,
+    #[serde(default)]
+    pub thickness_um: f64,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -34,6 +42,10 @@ impl Default for Settings {
             split: 0.5,
             nd: 1.52,
             abbe: 60.,
+            curve: Default::default(),
+            leakage: 0.,
+            birefringence: 0.009,
+            thickness_um: 0.,
         }
     }
 }
@@ -57,11 +69,12 @@ impl Part {
     }
     pub fn transmission(&self, nm: f64) -> f64 {
         let [r, g, b] = self.light.tint.map(|v| f64::from(v) / 255.);
-        if nm < 546.1 {
-            b + (g - b) * ((nm - 486.1) / 60.).max(0.)
-        } else {
-            g + (r - g) * ((nm - 546.1) / 110.2).min(1.)
-        }
+        self.light.curve.at(nm)
+            * if nm < 546.1 {
+                b + (g - b) * ((nm - 486.1) / 60.).max(0.)
+            } else {
+                g + (r - g) * ((nm - 546.1) / 110.2).min(1.)
+            }
     }
 }
 // Two-term Cauchy interpolation constrained at d and by (nF - nC).
@@ -149,12 +162,26 @@ impl Stokes {
         }
     }
     pub fn filter(&mut self, p: &Part, h: f64, nm: f64) {
+        self.oblique_filter(p, h, nm, 1.);
+    }
+    pub fn oblique_filter(&mut self, p: &Part, h: f64, nm: f64, cos: f64) {
         let l = p.light;
         match p.kind {
-            Kind::Polarizer => self.polarize(l.axis + l.gradient * h),
+            Kind::Polarizer => {
+                let a = l.axis + l.gradient * h;
+                self.rotate(-a);
+                self.diattenuate(1., l.leakage, 0.);
+                self.rotate(a);
+            }
             Kind::Retarder => {
                 self.rotate(-l.axis);
-                self.phase(std::f64::consts::TAU * (l.delay + l.gradient * h) / nm);
+                let delay = if l.thickness_um > 0. {
+                    let internal_cos = (1. - (1. - cos * cos) / l.nd.powi(2)).max(1e-8).sqrt();
+                    l.thickness_um * 1000. * l.birefringence / internal_cos
+                } else {
+                    l.delay
+                };
+                self.phase(std::f64::consts::TAU * (delay + l.gradient * h) / nm);
                 self.rotate(l.axis);
             }
             Kind::Rotator => self.rotate(l.axis + l.gradient * h),

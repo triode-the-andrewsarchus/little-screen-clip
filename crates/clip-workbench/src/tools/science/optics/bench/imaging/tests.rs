@@ -132,3 +132,36 @@ fn glass_slab_ghost_has_two_reflections_and_two_transmissions() {
     assert_eq!(sequence, vec![20., 153., 167., 153., 167., 300.]);
     assert!((hit.flux - r * r * (1. - r).powi(2)).abs() < 1e-10);
 }
+#[test]
+fn spectrum_preserves_neutrals_and_warm_lamp_favors_red() {
+    let mut s = super::spectral::Spectrum::default();
+    for bands in [3, 9, 31, 81] {
+        s.bands = bands;
+        for c in 0..3 {
+            let samples = s.samples(c, None, 48);
+            let mean = samples.iter().map(|s| s.1).sum::<f64>() / samples.len() as f64;
+            assert!((mean - 1.).abs() < 1e-9);
+        }
+    }
+    s.kelvin = 2856.;
+    let total = |c| s.samples(c, None, 81).iter().map(|s| s.1).sum::<f64>();
+    assert!(total(0) > total(1) && total(1) > total(2));
+}
+#[test]
+fn real_analyzer_leaks_and_material_retards() {
+    use super::super::{Kind, Part};
+    let mut p = Part::new(Kind::Polarizer, 0.);
+    let mut light = Stokes::emit(&Part::new(Kind::Source, 0.), 0., 550.);
+    light.filter(&p, 0., 550.);
+    p.light.axis = 90.;
+    p.light.leakage = 0.01;
+    let mut crossed = light;
+    crossed.filter(&p, 0., 550.);
+    assert!((crossed.i - 0.005).abs() < 1e-8);
+    let mut film = Part::new(Kind::Retarder, 1.);
+    film.light.thickness_um = 27.5;
+    film.light.birefringence = 0.01;
+    light.filter(&film, 0., 550.);
+    light.filter(&p, 0., 550.);
+    assert!((light.i - 0.5).abs() < 1e-8);
+}

@@ -3,7 +3,12 @@ use super::*;
 impl Bench {
     pub fn inspector(&mut self, ui: &mut Ui) {
         if self.project.imaging.active {
-            if self.page == imaging::Page::Ghosts {
+            if self.page == imaging::Page::Spectrum {
+                self.project.imaging.spectrum.controls(ui);
+                if !self.project.rgb && ui.button("Use full spectrum").clicked() {
+                    self.project.rgb = true;
+                }
+            } else if self.page == imaging::Page::Ghosts {
                 self.project.imaging.stray.controls(ui);
             } else {
                 self.project.imaging.controls(ui);
@@ -20,6 +25,17 @@ impl Bench {
                 ui.separator();
             } else {
                 ui.collapsing("Thin films", |ui| p.film.controls(ui, n));
+            }
+        }
+        if self.project.imaging.active
+            && self.page == imaging::Page::Spectrum
+            && let Some(p) = self.project.scene.get_mut(self.selected)
+        {
+            if matches!(p.kind, Source | Filter | Thick | Slab) {
+                ui.weak(format!("{}   {}", self.selected + 1, p.name()));
+                p.light.curve.controls(ui);
+            } else {
+                ui.weak("Select a source, filter or glass to edit its spectrum.");
             }
         }
         let scene = &self.project.scene;
@@ -266,15 +282,47 @@ fn polarization(ui: &mut Ui, p: &mut Part) {
         _ => "Axis",
     };
     field(ui, label, &mut l.axis, -180.0..=180., "°", 0.5);
+    if p.kind == Polarizer {
+        field(ui, "Crossed leakage", &mut l.leakage, 0.0..=1., "", 0.0001);
+    }
     if p.kind == Retarder {
-        ui.horizontal_wrapped(|ui| {
-            for (n, title) in [(137.5, "¼ wave"), (275., "½ wave"), (550., "Full wave")] {
-                if ui.selectable_label(l.delay == n, title).clicked() {
-                    l.delay = n;
-                }
+        let mut material = l.thickness_um > 0.;
+        if ui
+            .checkbox(&mut material, "Use birefringent material")
+            .changed()
+        {
+            if material {
+                l.thickness_um =
+                    (l.delay / (1000. * l.birefringence.abs().max(0.00001))).clamp(0.01, 5000.);
+            } else {
+                l.thickness_um = 0.;
             }
-        });
-        field(ui, "Optical delay", &mut l.delay, 0.0..=10000., "nm", 1.);
+        }
+        if material {
+            field(
+                ui,
+                "Thickness",
+                &mut l.thickness_um,
+                0.01..=5000.,
+                " µm",
+                0.1,
+            );
+            field(ui, "Δn", &mut l.birefringence, -1.0..=1., "", 0.0001);
+            field(ui, "Mean index", &mut l.nd, 1.0..=3., "", 0.001);
+            ui.weak(format!(
+                "Normal delay {:.2} nm",
+                l.thickness_um * l.birefringence * 1000.
+            ));
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                for (n, title) in [(137.5, "¼ wave"), (275., "½ wave"), (550., "Full wave")] {
+                    if ui.selectable_label(l.delay == n, title).clicked() {
+                        l.delay = n;
+                    }
+                }
+            });
+            field(ui, "Optical delay", &mut l.delay, 0.0..=10000., "nm", 1.);
+        }
         field(
             ui,
             "Delay at edge ±",

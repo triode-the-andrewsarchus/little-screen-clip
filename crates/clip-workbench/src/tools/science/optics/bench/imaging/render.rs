@@ -5,7 +5,7 @@ use super::super::{
     Part, V,
     capture::solve::{Map, Pixel},
     light::Stokes,
-    plate::{Exposure, Quality, RGB},
+    plate::{Exposure, Quality},
 };
 use super::{
     Settings,
@@ -156,7 +156,7 @@ impl Target<'_> {
         &self,
         source: &[Pixel],
         c: usize,
-        nm: f64,
+        single: Option<f64>,
         depth: &[u8],
         cancel: &AtomicBool,
     ) -> Option<(Vec<f32>, f32)> {
@@ -170,7 +170,7 @@ impl Target<'_> {
         let (mut image, mut fraction) = if stray.active && stray.only.is_some() {
             (vec![0.; source.len()], 0.)
         } else {
-            self.channel(source, c, nm, depth, cancel)?
+            self.channel(source, c, single, depth, cancel)?
         };
         if stray.active {
             for (pair, _) in pairs {
@@ -187,7 +187,7 @@ impl Target<'_> {
                     },
                     ..*self
                 };
-                let (reflection, coverage) = bounce.channel(source, c, nm, depth, cancel)?;
+                let (reflection, coverage) = bounce.channel(source, c, single, depth, cancel)?;
                 if isolated {
                     fraction = coverage;
                 }
@@ -203,7 +203,7 @@ impl Target<'_> {
         &self,
         source: &[Pixel],
         channel: usize,
-        nm: f64,
+        single: Option<f64>,
         depth: &[u8],
         cancel: &AtomicBool,
     ) -> Option<(Vec<f32>, f32)> {
@@ -221,23 +221,28 @@ impl Target<'_> {
                 (i as f64 / (self.layers - 1) as f64 - camera.settings.focus) * camera.settings.span
             }
         };
-        for i in 0..self.rays {
+        let samples = camera.settings.spectrum.samples(channel, single, self.rays);
+        let n = samples.len();
+        for (i, (nm, power)) in samples.into_iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {
                 return None;
             }
-            let pupil = pupil_sample(i, self.rays);
-            let grid: Vec<_> = (0..self.layers)
+            let pupil = pupil_sample(i, n);
+            let mut grid: Vec<_> = (0..self.layers)
                 .map(|l| self.grid_plane(nm, pupil, z(l)))
                 .collect();
+            for v in grid.iter_mut().flatten() {
+                v.weight = v.weight.map(|x| x * power as f32);
+            }
             accepted += self.project(&grid, &pixels, depth, &mut out);
         }
         let (radius, distance) = camera.entrance();
-        let gain = (camera.plate.light.power * (radius / distance * 140. / 29.).powi(2)
-            / self.rays as f64) as f32;
+        let gain =
+            (camera.plate.light.power * (radius / distance * 140. / 29.).powi(2) / n as f64) as f32;
         for v in &mut out {
             *v *= gain;
         }
-        Some((out, (accepted / (self.rays * source.len()) as f64) as f32))
+        Some((out, (accepted / (n * source.len()) as f64) as f32))
     }
 
     fn project(
@@ -363,7 +368,7 @@ pub(in super::super) fn expose(
             let target = &target;
             let src = &src;
             let depth = &depth;
-            scope.spawn(move || target.composite(src, c, single.unwrap_or(RGB[c]), depth, cancel))
+            scope.spawn(move || target.composite(src, c, single, depth, cancel))
         });
         jobs.into_iter()
             .map(|job| job.join().ok().flatten())

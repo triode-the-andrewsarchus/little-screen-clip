@@ -1,6 +1,8 @@
 //! Full-field camera simulation alongside the non-sequential bench section.
 mod study;
 pub(super) use study::Study;
+mod spectral;
+pub(super) use spectral::Curve;
 mod film;
 pub(super) use film::Stack;
 mod ghosts;
@@ -18,6 +20,7 @@ pub(super) enum Page {
     Optimize,
     Tolerances,
     Ghosts,
+    Spectrum,
 }
 mod render;
 mod train;
@@ -32,6 +35,7 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub(super) struct Settings {
     pub active: bool,
+    pub spectrum: spectral::Spectrum,
     pub stray: ghosts::Stray,
     pub blades: u8,
     pub rotation: f64,
@@ -46,6 +50,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             active: false,
+            spectrum: Default::default(),
             stray: Default::default(),
             blades: 0,
             rotation: 0.,
@@ -60,7 +65,8 @@ impl Default for Settings {
 }
 impl Settings {
     pub fn valid(&self) -> bool {
-        self.stray.valid()
+        self.spectrum.valid()
+            && self.stray.valid()
             && (self.blades == 0 || (3..=16).contains(&self.blades))
             && (0.0..=1.).contains(&self.roundness)
             && self.rotation.abs() <= 180.
