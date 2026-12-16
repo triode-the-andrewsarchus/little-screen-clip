@@ -145,12 +145,16 @@ fn field(
     });
 }
 
-fn ratio(ui: &mut Ui, label: &str, number: &mut f64, range: std::ops::RangeInclusive<f64>) {
-    view::value_slider(
-        ui,
-        "−8.8888",
-        egui::Slider::new(number, range).text(label).max_decimals(4),
-    );
+fn ratio(
+    ui: &mut Ui,
+    label: &str,
+    number: &mut f64,
+    default: f64,
+    range: std::ops::RangeInclusive<f64>,
+) {
+    view::value_slider(ui, "−8.8888", number, default, |val| {
+        egui::Slider::new(val, range).text(label).max_decimals(4)
+    });
 }
 
 fn choices(ui: &mut Ui, selected: &mut usize, names: &[&str]) {

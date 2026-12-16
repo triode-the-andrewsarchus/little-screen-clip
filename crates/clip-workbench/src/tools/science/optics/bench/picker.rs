@@ -415,7 +415,7 @@ fn card(ui: &mut Ui, meta: &ComponentMeta, allowed: bool, has_plate: bool) -> bo
     );
 
     if !allowed && has_plate && meta.kind == Plate {
-        response.on_disabled_hover_text("Only one receiving plate can exist per bench.");
+        response.on_hover_text("Only one receiving plate can exist per bench.");
         return false;
     }
     if hovered {

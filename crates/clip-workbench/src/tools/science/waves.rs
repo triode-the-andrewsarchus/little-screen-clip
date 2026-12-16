@@ -212,18 +212,14 @@ impl Waves {
                     self.reflection = amplitude;
                 }
             }
-            value_slider(
-                ui,
-                "−8.88",
-                egui::Slider::new(&mut self.reflection, -1.0..=1.).text("Reflection"),
-            );
+            value_slider(ui, "−8.88", &mut self.reflection, 0., |val| {
+                egui::Slider::new(val, -1.0..=1.).text("Reflection")
+            });
             ui.toggle_value(&mut self.running, "Animate");
             if !self.running {
-                value_slider(
-                    ui,
-                    "8.88",
-                    egui::Slider::new(&mut self.phase, 0.0..=1.).text("Cycle"),
-                );
+                value_slider(ui, "8.88", &mut self.phase, 0., |val| {
+                    egui::Slider::new(val, 0.0..=1.).text("Cycle")
+                });
             }
         });
         self.plot(ui, lambda);

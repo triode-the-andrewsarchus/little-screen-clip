@@ -163,8 +163,8 @@ impl Tank {
                 );
             }
         });
-        ui.add(
-            egui::Slider::new(&mut s.phase, -TAU / 2.0..=TAU / 2.)
+        crate::tools::view::value_slider(ui, "−888°", &mut s.phase, 0., |v| {
+            egui::Slider::new(v, -TAU / 2.0..=TAU / 2.)
                 .custom_formatter(|p, _| format!("{:.0}°", p.to_degrees()))
                 .custom_parser(|s| {
                     s.trim_end_matches('°')
@@ -172,18 +172,18 @@ impl Tank {
                         .ok()
                         .map(f64::to_radians)
                 })
-                .text("Phase"),
-        );
+                .text("Phase")
+        });
         ui.weak("Drag a source to move it. Coordinates increase right and down.");
     }
     fn array_ui(&mut self, ui: &mut Ui, lambda: f64) {
-        ui.add(egui::Slider::new(&mut self.n, 2..=24).text("Elements"));
+        crate::tools::view::value_slider(ui, "88", &mut self.n, 8, |v| {
+            egui::Slider::new(v, 2..=24).text("Elements")
+        });
         field(ui, "Pitch", &mut self.pitch, 0.05..=2.5, "λ", 0.01);
-        ui.add(
-            egui::Slider::new(&mut self.angle, -90.0..=90.)
-                .suffix("°")
-                .text("Steer"),
-        );
+        crate::tools::view::value_slider(ui, "−88.8°", &mut self.angle, 20., |v| {
+            egui::Slider::new(v, -90.0..=90.).suffix("°").text("Steer")
+        });
         value(ui, "Spacing", format_unit(self.pitch * lambda, "m"));
         value(
             ui,
@@ -240,11 +240,11 @@ impl Tank {
             ui.weak("Width");
             ui.strong(format_unit(self.span * lambda, "m"));
             if !self.intensity && !self.run {
-                ui.add(
-                    egui::Slider::new(&mut self.phase, 0.0..=TAU)
+                crate::tools::view::value_slider(ui, "", &mut self.phase, 0., |v| {
+                    egui::Slider::new(v, 0.0..=TAU)
                         .show_value(false)
-                        .text("Time"),
-                );
+                        .text("Time")
+                });
             }
         });
         let (r, response) = ui.allocate_exact_size(

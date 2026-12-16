@@ -332,7 +332,9 @@ fn prefix_control(ui: &mut Ui, net: IpNet) -> u8 {
         value_slider(
             ui,
             "/888",
-            egui::Slider::new(&mut prefix, 0..=bits).prefix("/"),
+            &mut prefix,
+            if bits == 32 { 24 } else { 64 },
+            |val| egui::Slider::new(val, 0..=bits).prefix("/"),
         );
     });
     ui.horizontal_wrapped(|ui| {

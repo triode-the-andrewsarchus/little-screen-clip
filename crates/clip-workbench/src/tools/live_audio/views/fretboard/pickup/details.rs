@@ -131,6 +131,17 @@ impl Harness {
                 number(ui, "Cable", &mut self.cable_pf, 0.0..=3000., " pF");
                 number(ui, "Amp input", &mut self.input_k, 10.0..=10000., " kΩ");
             }
+            if ui.button(format!("Reset {name} circuit")).clicked() {
+                let d = Self::default();
+                if name == "Tone" {
+                    self.tone_k = d.tone_k;
+                    self.cap_nf = d.cap_nf;
+                } else {
+                    self.volume_k = d.volume_k;
+                    self.cable_pf = d.cable_pf;
+                    self.input_k = d.input_k;
+                }
+            }
         });
     }
 }

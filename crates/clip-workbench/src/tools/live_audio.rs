@@ -546,7 +546,7 @@ impl State {
                     .on_hover_text(
                         "Listen through the stereo outputs. Recording and the hardware send stay independent.",
                     );
-                value_slider(ui, "−88.8 dB", egui::Slider::new(&mut self.signal.level, -60.0..=0.).suffix(" dB"))
+                value_slider(ui, "−88.8 dB", &mut self.signal.level, -24., |val| egui::Slider::new(val, -60.0..=0.).suffix(" dB"))
                     .on_hover_text("Monitor level in dB");
             }
             if index != 0 && let Some((_, start)) = &self.recording {

@@ -274,7 +274,9 @@ impl Map {
         crate::tools::layout::split(ui, height, 325., |left, right| {
             left.strong("Looking up · north at top");
             left.spacing_mut().interact_size.y = 26.;
-            left.add(egui::Slider::new(&mut self.limit, 0.0..=5.5).text("Magnitude"));
+            crate::tools::view::value_slider(left, "8.8", &mut self.limit, 4.7, |v| {
+                egui::Slider::new(v, 0.0..=5.5).text("Magnitude")
+            });
             left.checkbox(&mut self.names, "Bright star names");
             left.checkbox(&mut self.band, "Milky Way plane");
             left.checkbox(&mut self.tracks, "Daily Sun and Moon tracks");

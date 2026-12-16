@@ -1,3 +1,4 @@
+use super::super::controls::{reset_drag, reset_slider};
 mod search;
 mod variables;
 use super::{
@@ -111,18 +112,16 @@ impl Study {
             if tolerance {
                 ui.strong("Independent uniform errors");
                 ui.horizontal(|ui| {
-                    ui.label("Trials");
-                    ui.add(DragValue::new(&mut self.options.trials).range(10..=5000));
-                    ui.label("Seed");
-                    ui.add(DragValue::new(&mut self.options.seed));
+                    let d = Options::default();
+                    reset_drag(ui, "Trials", &mut self.options.trials, d.trials, |v| {
+                        v.range(10..=5000)
+                    });
+                    reset_drag(ui, "Seed", &mut self.options.seed, d.seed, |v| v);
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Pass below");
-                    ui.add(
-                        DragValue::new(&mut self.limit)
-                            .range(0.01..=50000.)
-                            .suffix(" µm"),
-                    );
+                    reset_drag(ui, "Pass below", &mut self.limit, 100., |v| {
+                        v.range(0.01..=50000.).suffix(" µm")
+                    });
                 });
                 ui.weak(
                     "Worst RMS radius across five field points. Invalid builds count as failures.",
@@ -348,11 +347,18 @@ impl Study {
 impl Options {
     fn targets(&mut self, ui: &mut Ui) {
         ui.strong("Minimize spot radius");
-        ui.add(egui::Slider::new(&mut self.edge, 0.0..=1.).text("Edge weight"));
-        ui.add(egui::Slider::new(&mut self.color, 0.0..=5.).text("Color"));
-        ui.add(egui::Slider::new(&mut self.distortion, 0.0..=100.).text("Distortion"));
-        ui.add(egui::Slider::new(&mut self.min_light, 0.0..=1.).text("Keep light"));
-        ui.add(egui::Slider::new(&mut self.iterations, 4..=100).text("Passes"));
+        let d = Self::default();
+        reset_slider(ui, &mut self.edge, d.edge, 0.0..=1., "Edge weight");
+        reset_slider(ui, &mut self.color, d.color, 0.0..=5., "Color");
+        reset_slider(
+            ui,
+            &mut self.distortion,
+            d.distortion,
+            0.0..=100.,
+            "Distortion",
+        );
+        reset_slider(ui, &mut self.min_light, d.min_light, 0.0..=1., "Keep light");
+        reset_slider(ui, &mut self.iterations, d.iterations, 4..=100, "Passes");
         for (name, target, preset) in [
             ("Magnification", &mut self.scale, 1.),
             ("Max length · mm", &mut self.length, 280.),

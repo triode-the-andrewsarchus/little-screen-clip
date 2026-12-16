@@ -118,7 +118,9 @@ impl Settings {
                         self.blades = 6;
                     }
                     if self.blades != 0 {
-                        ui.add(egui::DragValue::new(&mut self.blades).range(3..=16));
+                        super::controls::reset_drag(ui, "Count", &mut self.blades, 6, |v| {
+                            v.range(3..=16)
+                        });
                     }
                 });
                 ui.weak("Live pupil shape");

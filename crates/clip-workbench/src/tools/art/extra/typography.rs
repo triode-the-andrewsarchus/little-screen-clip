@@ -213,11 +213,9 @@ impl Studio {
         ui.horizontal_wrapped(|ui| {
             ui.label("Size");
             ui.spacing_mut().slider_width = (ui.available_width() * 0.22).clamp(100., 355.);
-            value_slider(
-                ui,
-                "888 px",
-                egui::Slider::new(&mut self.style.size, 10..=138).suffix(" px"),
-            );
+            value_slider(ui, "888 px", &mut self.style.size, 44, |val| {
+                egui::Slider::new(val, 10..=138).suffix(" px")
+            });
             ui.add(
                 egui::DragValue::new(&mut self.style.tracking)
                     .min_size(number_size(ui, "Tracking −88 px"))

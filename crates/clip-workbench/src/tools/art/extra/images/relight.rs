@@ -216,11 +216,9 @@ impl Studio {
         ui.horizontal(|ui| {
             ui.label("Strength");
             ui.spacing_mut().slider_width = (ui.available_width() - 70.).max(60.);
-            value_slider(
-                ui,
-                "888%",
-                egui::Slider::new(&mut self.mix.amount, 0..=100).suffix("%"),
-            );
+            value_slider(ui, "888%", &mut self.mix.amount, 75, |val| {
+                egui::Slider::new(val, 0..=100).suffix("%")
+            });
         });
         let source = art.full.clone();
         let mix = self.mix;

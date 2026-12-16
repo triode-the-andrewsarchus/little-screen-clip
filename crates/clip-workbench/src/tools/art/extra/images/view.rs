@@ -34,13 +34,11 @@ impl View {
             if ui.button("Fit").clicked() {
                 self.viewport.fit();
             }
-            crate::tools::view::value_slider(
-                ui,
-                "88.88×",
-                egui::Slider::new(&mut self.viewport.zoom, 1.0..=64.)
+            crate::tools::view::value_slider(ui, "88.88×", &mut self.viewport.zoom, 1., |val| {
+                egui::Slider::new(val, 1.0..=64.)
                     .logarithmic(true)
-                    .suffix("×"),
-            );
+                    .suffix("×")
+            });
             if self.mode == 3 {
                 ui.strong("Hold Space for original");
             }

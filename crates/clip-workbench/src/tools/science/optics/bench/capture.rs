@@ -316,11 +316,11 @@ impl Capture {
             View::Analyzer => {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().slider_width = (ui.available_width() - 370.).clamp(175., 540.);
-                    ui.add(
-                        egui::Slider::new(&mut self.angle, 0.0..=180.)
+                    crate::tools::view::value_slider(ui, "888°", &mut self.angle, 0., |v| {
+                        egui::Slider::new(v, 0.0..=180.)
                             .suffix("°")
-                            .text("Analyzer"),
-                    );
+                            .text("Analyzer")
+                    });
                     for (i, name) in ANGLES.iter().enumerate() {
                         let target_angle = i as f32 * 45.;
                         if ui

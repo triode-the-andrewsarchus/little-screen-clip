@@ -53,6 +53,7 @@ fn slider(
     ui: &mut Ui,
     label: &str,
     v: &mut f32,
+    default: f32,
     range: std::ops::RangeInclusive<f32>,
     unit: &str,
 ) -> bool {
@@ -73,11 +74,15 @@ fn slider(
             ui,
             widest,
             // Opening a panel must not round linked gains or create manual trims.
-            egui::Slider::new(v, range)
-                .clamping(egui::SliderClamping::Edits)
-                .logarithmic(unit == " ms")
-                .suffix(unit)
-                .max_decimals(1),
+            v,
+            default,
+            |val| {
+                egui::Slider::new(val, range)
+                    .clamping(egui::SliderClamping::Edits)
+                    .logarithmic(unit == " ms")
+                    .suffix(unit)
+                    .max_decimals(1)
+            },
         )
         .labelled_by(name.id)
         .changed()
@@ -137,13 +142,13 @@ pub(super) fn amp_eq(ui: &mut Ui, s: &mut Signal, drive: &mut f32, active: bool)
         .on_disabled_hover_text("Choose an amp or pedal first")
         .on_hover_text("Adjust input, three-band EQ and output");
     popover(&response, "Amp & pedal", 327., |ui| {
-        let input_changed = slider(ui, "Input", &mut s.amp_in, -24.0..=24., " dB");
+        let input_changed = slider(ui, "Input", &mut s.amp_in, 0., -24.0..=24., " dB");
         ui.separator();
         for (band, label) in s.eq.iter_mut().zip(["Low", "Mid", "High"]) {
-            slider(ui, label, band, -12.0..=12., " dB");
+            slider(ui, label, band, 0., -12.0..=12., " dB");
         }
         ui.separator();
-        let output_changed = slider(ui, "Output", &mut s.amp_out, -24.0..=24., " dB");
+        let output_changed = slider(ui, "Output", &mut s.amp_out, 0., -24.0..=24., " dB");
         if input_changed || output_changed {
             *drive = 0.;
         }
@@ -191,7 +196,7 @@ pub(super) fn controls(ui: &mut Ui, c: &mut Settings) {
 
 fn settings_panel(ui: &mut Ui, c: &mut Settings) {
     let mut percent = c.amount * 100.;
-    if slider(ui, "Amount", &mut percent, 0.0..=100., " %") {
+    if slider(ui, "Amount", &mut percent, 50., 0.0..=100., " %") {
         c.amount = percent / 100.;
     }
     ui.separator();
@@ -232,7 +237,7 @@ fn settings_panel(ui: &mut Ui, c: &mut Settings) {
         ),
     ] {
         let mut edited = value;
-        if slider(ui, name, &mut edited, range, unit) {
+        if slider(ui, name, &mut edited, nominal, range, unit) {
             *trim = edited - nominal;
         }
     }
@@ -244,10 +249,10 @@ fn settings_panel(ui: &mut Ui, c: &mut Settings) {
     }
     ui.checkbox(&mut c.auto, "Auto makeup");
     ui.add_enabled_ui(!c.auto, |ui| {
-        slider(ui, "Makeup", &mut c.makeup, 0.0..=24., " dB")
+        slider(ui, "Makeup", &mut c.makeup, 0., 0.0..=24., " dB")
     });
-    slider(ui, "Blend", &mut c.blend, 0.0..=100., " %");
-    slider(ui, "Level", &mut c.level, -24.0..=12., " dB");
+    slider(ui, "Blend", &mut c.blend, 85., 0.0..=100., " %");
+    slider(ui, "Level", &mut c.level, 0., -24.0..=12., " dB");
     ui.separator();
     ui.horizontal(|ui| {
         ui.checkbox(&mut c.enabled, "Enabled");

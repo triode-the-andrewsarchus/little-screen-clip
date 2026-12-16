@@ -699,14 +699,18 @@ impl SpectralCurve {
                 for (i, row) in cones.iter().enumerate() {
                     pts.push(pos2(x_of(i), y_of(row[ch])));
                 }
-                let mut poly = pts.clone();
-                poly.push(pos2(graph.right(), graph.bottom()));
-                poly.push(pos2(graph.left(), graph.bottom()));
-                p.add(Shape::convex_polygon(
-                    poly,
-                    col.gamma_multiply(0.07),
-                    Stroke::NONE,
-                ));
+                let mut fill = egui::Mesh::default();
+                let tint = col.gamma_multiply(0.07);
+                for (i, &point) in pts.iter().enumerate() {
+                    fill.colored_vertex(point, tint);
+                    fill.colored_vertex(pos2(point.x, graph.bottom()), tint);
+                    if i > 0 {
+                        let k = 2 * i as u32;
+                        fill.add_triangle(k - 2, k - 1, k);
+                        fill.add_triangle(k, k - 1, k + 1);
+                    }
+                }
+                p.add(fill);
                 p.add(Shape::line(pts, (1.4, col.gamma_multiply(0.85))));
                 let label_x =
                     graph.left() + graph.width() * ((peak_nm - MIN_NM) / (MAX_NM - MIN_NM)) as f32;

@@ -227,19 +227,18 @@ impl Studio {
             });
             ui.spacing_mut().slider_width = (ui.available_width() - 200.).clamp(95., 410.);
             egui::Grid::new("lighting_levels").show(ui, |ui| {
-                for (label, control, range, suffix) in [
-                    ("Azimuth", &mut s.azimuth, -180.0..=180., "°"),
-                    ("Elevation", &mut s.elevation, -90.0..=90., "°"),
-                    ("Intensity", &mut s.key, 0.0..=2.5, ""),
-                    ("Ambient fill", &mut s.ambient, 0.0..=0.65, ""),
-                    ("Cool rim", &mut s.rim, 0.0..=1.0, ""),
+                let d = Scene::default();
+                for (label, control, default, range, suffix) in [
+                    ("Azimuth", &mut s.azimuth, d.azimuth, -180.0..=180., "°"),
+                    ("Elevation", &mut s.elevation, d.elevation, -90.0..=90., "°"),
+                    ("Intensity", &mut s.key, d.key, 0.0..=2.5, ""),
+                    ("Ambient fill", &mut s.ambient, d.ambient, 0.0..=0.65, ""),
+                    ("Cool rim", &mut s.rim, d.rim, 0.0..=1.0, ""),
                 ] {
                     ui.label(label);
-                    value_slider(
-                        ui,
-                        "−888.8°",
-                        egui::Slider::new(control, range).suffix(suffix),
-                    );
+                    value_slider(ui, "−888.8°", control, default, |val| {
+                        egui::Slider::new(val, range).suffix(suffix)
+                    });
                     ui.end_row();
                 }
             });
@@ -254,7 +253,9 @@ impl Studio {
             });
             ui.horizontal(|ui| {
                 ui.label("Gloss");
-                value_slider(ui, "8.88", egui::Slider::new(&mut s.gloss, 0.0..=1.));
+                value_slider(ui, "8.88", &mut s.gloss, Scene::default().gloss, |val| {
+                    egui::Slider::new(val, 0.0..=1.)
+                });
             });
             ui.separator();
             let snapshot = s.clone();

@@ -32,13 +32,29 @@ pub(crate) fn slider_double_clicked(ui: &Ui, r: &egui::Response) -> bool {
 }
 
 /// A slider's built-in number editor takes its minimum width from the UI.
-pub(super) fn value_slider(ui: &mut Ui, widest: &str, slider: egui::Slider<'_>) -> egui::Response {
-    let size = number_size(ui, widest);
-    ui.scope(|ui| {
-        ui.spacing_mut().interact_size = size;
-        ui.add(slider)
-    })
-    .inner
+pub(super) fn value_slider<T: Copy + PartialEq + std::fmt::Display>(
+    ui: &mut Ui,
+    widest: &str,
+    value: &mut T,
+    default: T,
+    slider: impl FnOnce(&mut T) -> egui::Slider<'_>,
+) -> egui::Response {
+    let size = if widest.is_empty() {
+        ui.spacing().interact_size
+    } else {
+        number_size(ui, widest)
+    };
+    let mut response = ui
+        .scope(|ui| {
+            ui.spacing_mut().interact_size = size;
+            ui.add(slider(value))
+        })
+        .inner;
+    if slider_double_clicked(ui, &response) && *value != default {
+        *value = default;
+        response.mark_changed();
+    }
+    response.on_hover_text(format!("Double-click or middle-click to reset ({default})"))
 }
 
 pub(super) fn hand_text(slots: Option<&crate::SlotManager>) -> Option<&str> {

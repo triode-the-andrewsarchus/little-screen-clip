@@ -152,6 +152,7 @@ impl Preview {
             mode: self.mode,
             flip: self.flip,
             pinned_row: self.pinned_row,
+            depth: std::mem::take(&mut self.depth),
             ..Self::default()
         };
     }

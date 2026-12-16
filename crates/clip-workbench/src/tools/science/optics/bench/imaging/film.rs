@@ -1,7 +1,10 @@
 //! Lossless dielectric stacks. Tangential electric-field convention for
 //! characteristic admittance, with power-normalized transmitted amplitudes.
 use super::{
-    super::{controls::reset_field, light::Stokes},
+    super::{
+        controls::{reset_drag, reset_field},
+        light::Stokes,
+    },
     plots::{AQUA, Chart, GOLD},
 };
 use egui::Ui;
@@ -58,24 +61,22 @@ impl Stack {
             }
         });
         ui.horizontal(|ui| {
-            ui.label("Layers from air");
-            ui.add(egui::DragValue::new(&mut self.count).range(0..=6));
+            reset_drag(ui, "Layers from air", &mut self.count, def.count, |v| {
+                v.range(0..=6)
+            });
         });
         for (i, l) in self.layers[..self.count].iter_mut().enumerate() {
             ui.horizontal(|ui| {
-                ui.label(format!("{}   n", i + 1));
-                ui.add(
-                    egui::DragValue::new(&mut l[0])
-                        .speed(0.001)
-                        .range(1.0..=4.)
-                        .fixed_decimals(3),
+                reset_drag(
+                    ui,
+                    &format!("{}   n", i + 1),
+                    &mut l[0],
+                    def.layers[i][0],
+                    |v| v.speed(0.001).range(1.0..=4.).fixed_decimals(3),
                 );
-                ui.add(
-                    egui::DragValue::new(&mut l[1])
-                        .speed(0.25)
-                        .range(0.0..=5000.)
-                        .suffix(" nm"),
-                );
+                reset_drag(ui, "d", &mut l[1], def.layers[i][1], |v| {
+                    v.speed(0.25).range(0.0..=5000.).suffix(" nm")
+                });
             });
         }
         let id = ui.make_persistent_id("film-angle");

@@ -73,7 +73,12 @@ impl Variable {
     }
     pub fn list(p: &Project, tolerance: bool) -> Vec<Self> {
         let mut vars = vec![];
-        for (part, element) in p.scene.iter().enumerate().filter(|(_, p)| p.kind != Source) {
+        for (part, element) in p
+            .scene
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| !p.muted && !matches!(p.kind, Source | Probe))
+        {
             let mut add = |param, range, tol| {
                 vars.push(Self {
                     part,

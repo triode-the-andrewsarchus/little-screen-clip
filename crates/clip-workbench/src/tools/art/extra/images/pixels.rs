@@ -166,13 +166,11 @@ impl Studio {
         ui.horizontal(|ui| {
             ui.label("Long edge");
             ui.spacing_mut().slider_width = (ui.available_width() - 90.).max(55.);
-            value_slider(
-                ui,
-                "888 px",
-                egui::Slider::new(&mut opt.edge, 4..=512)
+            value_slider(ui, "888 px", &mut opt.edge, 96, |val| {
+                egui::Slider::new(val, 4..=512)
                     .suffix(" px")
-                    .logarithmic(true),
-            );
+                    .logarithmic(true)
+            });
         });
         ui.horizontal_wrapped(|ui| {
             for n in [16, 32, 64, 96, 128, 256] {

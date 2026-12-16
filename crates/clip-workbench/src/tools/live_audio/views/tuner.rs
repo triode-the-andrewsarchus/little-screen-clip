@@ -126,13 +126,9 @@ impl Trace {
             ui.selectable_value(&mut self.piano, true, "Piano");
             ui.separator();
             ui.label("Average");
-            value_slider(
-                ui,
-                "8888 ms",
-                egui::Slider::new(&mut self.window_ms, 0..=1500)
-                    .step_by(25.)
-                    .suffix(" ms"),
-            )
+            value_slider(ui, "8888 ms", &mut self.window_ms, 150, |val| {
+                egui::Slider::new(val, 0..=1500).step_by(25.).suffix(" ms")
+            })
             .on_hover_text(
                 "Average in cents over the trailing window. Zero follows the raw pitch.",
             );
@@ -154,22 +150,25 @@ impl Trace {
         if self.piano {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Estimated stretch");
-                ui.label("A0 flat");
-                ui.add(
-                    egui::DragValue::new(&mut self.bass)
-                        .min_size(number_size(ui, "88.8 cents"))
-                        .range(0.0..=80.)
-                        .speed(0.2)
-                        .suffix(" cents"),
-                );
-                ui.label("C8 sharp");
-                ui.add(
-                    egui::DragValue::new(&mut self.treble)
-                        .min_size(number_size(ui, "88.8 cents"))
-                        .range(0.0..=80.)
-                        .speed(0.2)
-                        .suffix(" cents"),
-                );
+                let defaults = Self::default();
+                for (label, v, default) in [
+                    ("A0 flat", &mut self.bass, defaults.bass),
+                    ("C8 sharp", &mut self.treble, defaults.treble),
+                ] {
+                    let label = ui
+                        .add(egui::Label::new(label).sense(egui::Sense::click()))
+                        .on_hover_text("Double-click to reset stretch");
+                    let r = ui.add(
+                        egui::DragValue::new(v)
+                            .min_size(number_size(ui, "88.8 cents"))
+                            .range(0.0..=80.)
+                            .speed(0.2)
+                            .suffix(" cents"),
+                    );
+                    if label.double_clicked() || r.middle_clicked() {
+                        *v = default;
+                    }
+                }
                 if ui
                     .selectable_label(self.locked.is_none(), "Auto key")
                     .clicked()

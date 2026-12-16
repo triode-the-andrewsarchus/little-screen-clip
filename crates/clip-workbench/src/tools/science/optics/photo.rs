@@ -136,18 +136,18 @@ impl Photo {
             });
         });
         ui.spacing_mut().slider_width = (ui.available_width() - 101.).max(80.);
-        let mut slider = |name: &str, v: &mut f32, range| {
+        let mut slider = |name: &str, v: &mut f32, default, range| {
             ui.label(name);
-            value_slider(
-                ui,
-                "−8.888",
-                egui::Slider::new(v, range).fixed_decimals(3).step_by(0.001),
-            );
+            value_slider(ui, "−8.888", v, default, |val| {
+                egui::Slider::new(val, range)
+                    .fixed_decimals(3)
+                    .step_by(0.001)
+            });
         };
-        slider("Radial k₁", &mut l.k1, -0.45..=0.45);
-        slider("Radial k₂", &mut l.k2, -0.25..=0.25);
-        slider("Lateral color", &mut l.lateral, -0.06..=0.06);
-        slider("Image scale", &mut l.scale, 0.6..=1.7);
+        slider("Radial k₁", &mut l.k1, 0., -0.45..=0.45);
+        slider("Radial k₂", &mut l.k2, 0., -0.25..=0.25);
+        slider("Lateral color", &mut l.lateral, 0., -0.06..=0.06);
+        slider("Image scale", &mut l.scale, 1., 0.6..=1.7);
         ui.horizontal_wrapped(|ui| {
             ui.label("Optical center");
             if ui.button("Recenter").clicked() {
@@ -210,10 +210,11 @@ impl Photo {
             vec2(a.full.width() as f32, a.full.height() as f32)
         });
         let surface = outer.shrink(if mode == Mode::Grid { 16. } else { 4. });
+        let zoomed = self.view.zoom > 1.;
         let (image, handle) = self.view.navigate(ui, surface, &response, source, split);
         let visible = image.intersect(surface);
         let blink = crate::tools::image_view::blink_requested(ui);
-        if !blink {
+        if !blink && !zoomed {
             self.place_center(ui, &response, visible, image, split);
         }
         let p = ui.painter_at(outer);

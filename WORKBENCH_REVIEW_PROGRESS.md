@@ -4,9 +4,9 @@ Numbers refer to the [December 16 review](Dec_16_26_Workbench_Tools_Review.md). 
 
 | Section | Open findings |
 | --- | --- |
-| 1. Host and shared widgets | 13 |
-| 2. Science and optics | 5–9, 12–21, 23–27, 29–30 |
-| 3. Speakers and audio | 1–6, 8–16 |
+| 1. Host and shared widgets | None |
+| 2. Science and optics | 5–9, 12–17, 19, 23–24 |
+| 3. Speakers and audio | 1–6, 8–11, 13–16 |
 | 4. Art and calculators | None |
 | 5. Network, developer and hardware | None |
 | 6. Time, language and data | None |
@@ -28,3 +28,5 @@ Numbers refer to the [December 16 review](Dec_16_26_Workbench_Tools_Review.md). 
 - 4.7–10, 4.13–19. Corrected zero integral checks, symbolic fallback, Unicode preview, Enter and plot reset/measurement caching. Made electronic panels and markings responsive, fixed unordered correlation selection, range clamping and export scrolling, and shared undo shortcuts with Difference. The finite-time exponent uses a machine-epsilon floor for unresolved slopes and omits wholly unresolved series. Release workbench tests passed (764 passed, 12 ignored), including zero integrals, singularities, Unicode math and third-engine symbolic reuse.
 
 - 4.1–6. Corrected compact Art layouts, gradient cache invalidation and lighting controls, cancellation and failure reporting. Release workbench tests passed (764 passed, 12 ignored), including the swatch selection outline check.
+
+- 1.13, 2.18, 2.20–21, 2.25–27, 2.29–30, 3.12. Unified slider resets, including linked trims and numeric field gestures. Fixed optimizer exclusions, plate tooltip, optical center on zoom, midnight rounding, spectral editor duplication, depth cache lifetime and cone fills. Release library suite passed (764 passed, 12 ignored) including synthesized slider and field double-clicks.

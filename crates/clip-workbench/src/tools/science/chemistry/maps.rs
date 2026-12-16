@@ -148,23 +148,19 @@ impl Scheme {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().slider_width = (ui.available_width() * 0.28).clamp(88., 260.);
             ui.label("Temperature");
-            view::value_slider(
-                ui,
-                "7000.00 K",
-                egui::Slider::new(&mut self.temperature, 1.0..=7000.)
+            view::value_slider(ui, "7000.00 K", &mut self.temperature, 298.15, |val| {
+                egui::Slider::new(val, 1.0..=7000.)
                     .logarithmic(true)
                     .suffix(" K")
-                    .max_decimals(2),
-            );
+                    .max_decimals(2)
+            });
             ui.label("Pressure");
-            view::value_slider(
-                ui,
-                "20000.000 kPa",
-                egui::Slider::new(&mut self.pressure, 0.1..=20000.)
+            view::value_slider(ui, "20000.000 kPa", &mut self.pressure, 101.325, |val| {
+                egui::Slider::new(val, 0.1..=20000.)
                     .logarithmic(true)
                     .suffix(" kPa")
-                    .max_decimals(3),
-            );
+                    .max_decimals(3)
+            });
             if ui.button("25 °C · 1 atm").clicked() {
                 self.temperature = 298.15;
                 self.pressure = 101.325;

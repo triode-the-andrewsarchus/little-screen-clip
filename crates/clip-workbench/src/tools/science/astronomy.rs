@@ -135,7 +135,7 @@ fn sky(days: f64, lat: f64, lon: f64) -> Sample {
 }
 
 fn time(minute: f64) -> String {
-    let m = minute.round() as u32;
+    let m = minute.round().clamp(0., 1439.) as u32;
     format!("{:02}:{:02}", m / 60, m % 60)
 }
 
@@ -540,7 +540,7 @@ fn crossings(ui: &mut Ui, day: &Day, minute: &mut f64) {
                                 .on_hover_text("Jump to this time")
                                 .clicked()
                             {
-                                *minute = t;
+                                *minute = t.min(1439.);
                             }
                         } else {
                             ui.weak("—");

@@ -23,28 +23,21 @@ pub(super) fn controls(ui: &mut Ui, s: &mut Noise) {
             let center = FILTERS[s.mode].0 == Some(FilterKind::BandPass);
             ui.label(if center { "Center" } else { "Cutoff" });
             ui.spacing_mut().slider_width = (ui.available_width() * 0.42).clamp(130., 580.);
-            value_slider(
-                ui,
-                "88888.8 Hz",
-                egui::Slider::new(&mut s.hz, 20.0..=20000.)
+            value_slider(ui, "88888.8 Hz", &mut s.hz, Noise::default().hz, |val| {
+                egui::Slider::new(val, 20.0..=20000.)
                     .logarithmic(true)
                     .suffix(" Hz")
-                    .max_decimals(1),
-            );
+                    .max_decimals(1)
+            });
             ui.separator();
             ui.label("Q");
             ui.spacing_mut().slider_width = (ui.available_width() - 120.).clamp(110., 310.);
-            let r = value_slider(
-                ui,
-                "88.888",
-                egui::Slider::new(&mut s.q, 0.1..=25.)
+            value_slider(ui, "88.888", &mut s.q, Noise::default().q, |val| {
+                egui::Slider::new(val, 0.1..=25.)
                     .logarithmic(true)
-                    .max_decimals(3),
-            )
-            .on_hover_text("Higher Q narrows the band or adds resonance. Double-click to reset.");
-            if r.enabled() && clip_ui::sliders::slider_double_clicked(ui, &r) {
-                s.q = Noise::default().q;
-            }
+                    .max_decimals(3)
+            })
+            .on_hover_text("Higher Q narrows the band or adds resonance.");
         });
     });
 }

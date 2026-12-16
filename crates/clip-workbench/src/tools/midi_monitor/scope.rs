@@ -281,13 +281,11 @@ impl Scope {
             ui.horizontal(|ui| {
                 let label = ui.label("Look back");
                 ui.spacing_mut().slider_width = (ui.available_width() - 130.).max(80.);
-                value_slider(
-                    ui,
-                    "88888.88 s",
-                    egui::Slider::new(&mut self.offset, 0.0..=end - span)
+                value_slider(ui, "88888.88 s", &mut self.offset, 0., |val| {
+                    egui::Slider::new(val, 0.0..=end - span)
                         .fixed_decimals(2)
-                        .suffix(" s"),
-                )
+                        .suffix(" s")
+                })
                 .labelled_by(label.id);
             });
         }

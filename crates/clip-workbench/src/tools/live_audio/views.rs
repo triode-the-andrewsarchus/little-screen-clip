@@ -307,13 +307,11 @@ impl State {
         } else {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().slider_width = (ui.available_width() * 0.45).clamp(170., 650.);
-                value_slider(
-                    ui,
-                    "88888.88 Hz",
-                    egui::Slider::new(&mut s.start, 10.0..=20000.)
+                value_slider(ui, "88888.88 Hz", &mut s.start, 440., |val| {
+                    egui::Slider::new(val, 10.0..=20000.)
                         .logarithmic(true)
-                        .suffix(" Hz"),
-                );
+                        .suffix(" Hz")
+                });
                 egui::ComboBox::from_id_salt("tone-frequency")
                     .selected_text("Reference tones")
                     .show_ui(ui, |ui| {
@@ -325,19 +323,15 @@ impl State {
         }
         if s.wave == 3 {
             ui.horizontal_wrapped(|ui| {
-                value_slider(
-                    ui,
-                    "88888.88 Hz",
-                    egui::Slider::new(&mut s.end, 10.0..=20000.)
+                value_slider(ui, "88888.88 Hz", &mut s.end, 18000., |val| {
+                    egui::Slider::new(val, 10.0..=20000.)
                         .logarithmic(true)
                         .text("End")
-                        .suffix(" Hz"),
-                );
-                value_slider(
-                    ui,
-                    "88.88 s",
-                    egui::Slider::new(&mut s.seconds, 1.0..=60.).suffix(" s"),
-                );
+                        .suffix(" Hz")
+                });
+                value_slider(ui, "88.88 s", &mut s.seconds, 10., |val| {
+                    egui::Slider::new(val, 1.0..=60.).suffix(" s")
+                });
                 if ui.button("Restart sweep").clicked() {
                     self.controls.restart.store(true, Relaxed);
                 }

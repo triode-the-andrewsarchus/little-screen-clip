@@ -292,7 +292,7 @@ impl Optics {
             }
             p.circle_filled(pos2(x(at), cy), 4., color);
         }
-        ratio(ui, "Focal shift ±", &mut self.dispersion, 0.0..=0.05);
+        ratio(ui, "Focal shift ±", &mut self.dispersion, 0.012, 0.0..=0.05);
         for (name, index) in [("Red", 1.), ("Green", 0.), ("Blue", -1.)] {
             let at = v(f * (1. + index * self.dispersion));
             let blur = pupil * (1. - plane / at).abs();

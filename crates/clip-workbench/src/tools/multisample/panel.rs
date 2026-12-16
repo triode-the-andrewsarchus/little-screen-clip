@@ -245,11 +245,9 @@ impl State {
         });
         if self.training {
             ui.horizontal_wrapped(|ui| {
-                value_slider(
-                    ui,
-                    "0.888",
-                    egui::Slider::new(&mut self.plan.strength, 0.0..=1.).text("Reduction"),
-                )
+                value_slider(ui, "0.888", &mut self.plan.strength, 0.65, |val| {
+                    egui::Slider::new(val, 0.0..=1.).text("Reduction")
+                })
                 .on_hover_text(
                     "Applies to future takes. Use original bypasses it on an existing take.",
                 );

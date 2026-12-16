@@ -87,13 +87,8 @@ impl Bench {
                 if let Some(p) = self.project.scene.get_mut(self.selected) {
                     if matches!(p.kind, Source | Filter | Dichroic) || p.refractive() {
                         ui.weak(format!("{}   {}", self.selected + 1, p.name()));
-                        let role = if p.kind == Source {
-                            spectrum::SpectrumRole::Emission
-                        } else {
-                            spectrum::SpectrumRole::Transmission
-                        };
                         if p.light.spectral {
-                            p.light.spd.editor(ui, role);
+                            ui.weak("Edit the spectrum in the component controls below.");
                         } else if ui.button("Enable custom spectrum on this part").clicked() {
                             if p.light.spd.is_default() && p.light.tint != [255, 255, 255] {
                                 p.light.spd = spectrum::SpectralCurve::from_rgb_tint(p.light.tint);
@@ -258,8 +253,7 @@ impl Bench {
                 ui.push_id((self.selected, p.name()), |ui| {
                     properties(ui, p, nm, self.capture.source().is_some(), &mut enable_rgb);
                     ui.horizontal(|ui|{
-                        ui.label("Move group");
-                        ui.add(egui::DragValue::new(&mut p.group).range(0..=32).custom_formatter(|v,_|if v==0.{"None".to_owned()}else{format!("{}",v as u8)}))
+                        super::controls::reset_drag(ui,"Move group",&mut p.group,0,|v| v.range(0..=32).custom_formatter(|v,_|if v==0.{"None".to_owned()}else{format!("{}",v as u8)}))
                             .on_hover_text("Components with the same nonzero number move together. Double-click to type.");
                     });
                 });
@@ -610,13 +604,13 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool, enable_rgb: &m
             );
             ui.checkbox(&mut p.negative, "Diverging");
             if p.kind == Fresnel {
-                let mut z = p.fresnel_zones;
-                if ui
-                    .add(egui::Slider::new(&mut z, 2..=32).text("Stepped zones"))
-                    .changed()
-                {
-                    p.fresnel_zones = z;
-                }
+                reset_slider(
+                    ui,
+                    &mut p.fresnel_zones,
+                    defaults.fresnel_zones,
+                    2..=32,
+                    "Stepped zones",
+                );
             }
         }
         _ => optical_controls(ui, p, &defaults, measured, enable_rgb),
@@ -1058,13 +1052,13 @@ fn optical_controls(
                     }
                 }
             });
-            let mut count = p.slit_count;
-            if ui
-                .add(egui::Slider::new(&mut count, 1..=24).text("Slit count"))
-                .changed()
-            {
-                p.slit_count = count;
-            }
+            reset_slider(
+                ui,
+                &mut p.slit_count,
+                defaults.slit_count,
+                1..=24,
+                "Slit count",
+            );
             reset_slider(
                 ui,
                 &mut p.slit_duty,
@@ -1138,13 +1132,13 @@ fn optical_controls(
                 0.05..=1.,
                 "Transmission",
             );
-            let mut rays = p.diffuser_rays;
-            if ui
-                .add(egui::Slider::new(&mut rays, 3..=9).text("Scattered rays"))
-                .changed()
-            {
-                p.diffuser_rays = rays;
-            }
+            reset_slider(
+                ui,
+                &mut p.diffuser_rays,
+                defaults.diffuser_rays,
+                3..=9,
+                "Scattered rays",
+            );
         }
         PolarSplit | Retarder | Polarizer | Rotator => polarization(ui, p, defaults),
         _ => {}

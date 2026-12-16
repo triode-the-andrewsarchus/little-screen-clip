@@ -142,9 +142,17 @@ impl Pickup {
                 value_slider(
                     ui,
                     "0.00",
-                    egui::Slider::new(&mut self.gain, 0.0..=1.)
-                        .text("Level")
-                        .fixed_decimals(2),
+                    &mut self.gain,
+                    match id {
+                        "Neck" => 0.70,
+                        "Middle" => 0.85,
+                        _ => 1.,
+                    },
+                    |val| {
+                        egui::Slider::new(val, 0.0..=1.)
+                            .text("Level")
+                            .fixed_decimals(2)
+                    },
                 );
             });
         });
@@ -296,15 +304,13 @@ impl Rig {
                         .halign(egui::Align::Min),
                 );
                 ui.spacing_mut().slider_width = (width - 421.).max(65.);
-                value_slider(
-                    ui,
-                    "88.8%",
-                    egui::Slider::new(&mut self.pluck, 0.01..=0.99)
+                value_slider(ui, "88.8%", &mut self.pluck, 0.19, |val| {
+                    egui::Slider::new(val, 0.01..=0.99)
                         .custom_formatter(|v, _| format!("{:.1}%", v * 100.))
                         .custom_parser(|s| {
                             Some(s.trim_end_matches('%').parse::<f64>().ok()? / 100.)
-                        }),
-                )
+                        })
+                })
                 .labelled_by(label.id);
                 let force = ui.label("Force");
                 ui.add(

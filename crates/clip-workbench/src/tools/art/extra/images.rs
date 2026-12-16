@@ -371,7 +371,9 @@ impl Vision {
         ui.horizontal(|ui| {
             ui.label("Strength");
             ui.spacing_mut().slider_width = (ui.available_width() - 70.).max(60.);
-            value_slider(ui, "888%", egui::Slider::new(blend, 0..=100).suffix("%"));
+            value_slider(ui, "888%", blend, 100, |val| {
+                egui::Slider::new(val, 0..=100).suffix("%")
+            });
         });
         ui.weak(if self.kind == 3 {
             "Linear-light luminance."

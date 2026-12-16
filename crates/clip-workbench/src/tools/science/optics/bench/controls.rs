@@ -15,6 +15,7 @@ pub(super) fn reset_field(
     unit: &str,
     speed: f64,
 ) {
+    let unit = unit.trim();
     let inline = ui.layout().main_dir().is_horizontal();
     let changed = (*number - default).abs() > 1e-6;
     ui.horizontal(|ui| {
@@ -44,7 +45,11 @@ pub(super) fn reset_field(
                 .range(range)
                 .speed(speed)
                 .max_decimals(6)
-                .suffix(format!(" {unit}")),
+                .suffix(if unit.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {unit}")
+                }),
         );
         if r.middle_clicked() || (r.clicked() && ui.input(|i| i.modifiers.alt)) {
             *number = default;
@@ -74,16 +79,28 @@ pub(super) fn reset_slider<T: Numeric + PartialEq + std::fmt::Display>(
     range: RangeInclusive<T>,
     text: &str,
 ) -> egui::Response {
-    let r = ui.add(Slider::new(value, range).text(text));
-    if slider_double_clicked(ui, &r) {
+    view::value_slider(ui, "", value, default, |v| Slider::new(v, range).text(text))
+}
+
+/// Keep double-click on the value for typing. Double-click its label or middle-click the value to reset.
+pub(super) fn reset_drag<T: Numeric + std::fmt::Display>(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut T,
+    default: T,
+    configure: impl FnOnce(DragValue<'_>) -> DragValue<'_>,
+) -> egui::Response {
+    let label = ui
+        .add(Label::new(label).sense(Sense::click()))
+        .on_hover_text(format!("Double-click to reset ({default})"));
+    let mut r = ui
+        .add(configure(DragValue::new(value)))
+        .labelled_by(label.id);
+    if label.double_clicked() || r.middle_clicked() {
         *value = default;
+        r.mark_changed();
     }
-    if *value != default {
-        r.clone()
-            .on_hover_text(format!("Double-click to reset ({default})"))
-    } else {
-        r
-    }
+    r
 }
 
 /// `view::value_slider` wrapper that resets to `default` on double-click.
@@ -95,20 +112,9 @@ pub(super) fn reset_value_slider(
     range: RangeInclusive<f64>,
     text: &str,
 ) -> egui::Response {
-    let r = view::value_slider(
-        ui,
-        widest,
-        Slider::new(value, range).text(text).max_decimals(4),
-    );
-    if slider_double_clicked(ui, &r) {
-        *value = default;
-    }
-    if (*value - default).abs() > 1e-6 {
-        r.clone()
-            .on_hover_text(format!("Double-click to reset ({default:.4})"))
-    } else {
-        r
-    }
+    view::value_slider(ui, widest, value, default, |v| {
+        Slider::new(v, range).text(text).max_decimals(4)
+    })
 }
 
 #[cfg(test)]
