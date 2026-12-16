@@ -136,18 +136,6 @@ impl Bench {
             ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click_and_drag());
         if self.camera.zoom == 0. {
             self.camera.fit(&self.project.scene);
-        } else if response.double_clicked()
-            && self.picker.pending_kind.is_none()
-            && let Some(p) = response.interact_pointer_pos()
-        {
-            let before_fit = Surface::new(ui, rect, &self.camera);
-            if let Some(i) = before_fit.select(&self.project.scene, p) {
-                if let Some(part) = self.project.scene.get_mut(i) {
-                    part.angle = Part::new(part.kind, 0.).angle;
-                }
-            } else {
-                self.camera.fit(&self.project.scene);
-            }
         }
         let reference = if self.project.rgb { 546.1 } else { nm };
         let sys_focus = snap::system_focus(&self.project.traced_scene(), reference);
@@ -179,9 +167,6 @@ impl Bench {
         };
         self.draw_focal_markers(ui, &surface, reference, color);
         for (i, part) in self.project.scene.iter().enumerate() {
-            if part.muted {
-                continue;
-            }
             let mut ink = if self.selected == i {
                 color
             } else if hovered_part == Some(i) {
@@ -194,64 +179,7 @@ impl Bench {
             }
             surface.draw_part(part, ink);
         }
-        self.draw_rotation_handle(ui, &response, &surface, color);
-        self.draw_aperture_and_focal_handles(ui, &response, &surface, color);
-        self.draw_contour_handles(ui, &response, &surface, color);
-        self.draw_snap_hud(ui, &response, &surface, color);
-        self.draw_measure_hud(ui, &surface, color);
-        self.draw_placement_ghost(ui, &response, &surface, color, sys_focus, reference);
-        if self.project.rgb && spectrum::uses_spectral(&self.project.scene) {
-            let bands = spectrum::integration_bands();
-            let dark = ui.visuals().dark_mode;
-            for source in self
-                .project
-                .scene
-                .iter()
-                .filter(|s| s.kind == Source && !s.muted)
-            {
-                let active: Vec<f64> = bands
-                    .iter()
-                    .filter(|b| source.transmission(b.nm) * source.light.power > 0.015)
-                    .map(|b| b.nm)
-                    .collect();
-                let gain = (3.0 / active.len().max(1) as f32).sqrt().clamp(0.28, 1.0);
-                for wavelength in active {
-                    let c = spectrum::wavelength_to_srgb(wavelength);
-                    let ray_color = if dark {
-                        Color32::from_rgb_additive(c.r(), c.g(), c.b())
-                    } else {
-                        c
-                    }
-                    .gamma_multiply(gain);
-                    self.draw_rays(&surface, wavelength, ray_color, source);
-                }
-            }
-        } else {
-            let wavelengths = if self.project.rgb {
-                plate::RGB.to_vec()
-            } else {
-                vec![nm]
-            };
-            for (k, wavelength) in wavelengths.iter().enumerate() {
-                let ray_color = if !self.project.rgb {
-                    color
-                } else if ui.visuals().dark_mode {
-                    let [r, g, b, _] = CHANNELS[k].0.to_array();
-                    Color32::from_rgb_additive(r, g, b)
-                } else {
-                    CHANNELS[k].0
-                };
-                for source in self
-                    .project
-                    .scene
-                    .iter()
-                    .filter(|s| s.kind == Source && !s.muted)
-                {
-                    self.draw_rays(&surface, *wavelength, ray_color, source);
-                }
-            }
-        }
-        self.draw_probe_readouts(ui, &surface, nm, color);
+        self.draw_beams(ui, &surface, nm, color);
         self.image(ui, &surface, reference);
         let handles = surface.handles(&self.project.scene);
         for (i, &point) in handles.iter().enumerate() {
@@ -287,6 +215,13 @@ impl Bench {
                 );
             }
         }
+        self.draw_probe_readouts(ui, &surface, nm, color);
+        self.draw_rotation_handle(ui, &response, &surface, color);
+        self.draw_aperture_and_focal_handles(ui, &response, &surface, color);
+        self.draw_contour_handles(ui, &response, &surface, color);
+        self.draw_snap_hud(ui, &response, &surface, color);
+        self.draw_measure_hud(ui, &surface, color);
+        self.draw_placement_ghost(ui, &response, &surface, color, sys_focus, reference);
         self.draw_rotation_hud(ui, &response, &surface, color);
         if let Some(i) = hovered_part
             && let Some(p) = self.project.scene.get(i)
@@ -340,7 +275,68 @@ impl Bench {
             "Drag: move · Shift+drag/knob: rotate · Alt+drag: measure · Right-click: menu{cursor_xy}"
         ));
     }
-    fn draw_rays(&self, surface: &Surface, wavelength: f64, color: Color32, source: &Part) {
+    fn draw_beams(&self, ui: &Ui, surface: &Surface, nm: f64, color: Color32) {
+        let traced = self.project.traced_scene();
+        if self.project.rgb && spectrum::uses_spectral(&self.project.scene) {
+            let bands = spectrum::integration_bands();
+            let dark = ui.visuals().dark_mode;
+            for source in self
+                .project
+                .scene
+                .iter()
+                .filter(|s| s.kind == Source && !s.muted)
+            {
+                let active: Vec<f64> = bands
+                    .iter()
+                    .filter(|b| source.transmission(b.nm) * source.light.power > 0.015)
+                    .map(|b| b.nm)
+                    .collect();
+                let gain = (3.0 / active.len().max(1) as f32).sqrt().clamp(0.28, 1.0);
+                for wavelength in active {
+                    let c = spectrum::wavelength_to_srgb(wavelength);
+                    let ray_color = if dark {
+                        Color32::from_rgb_additive(c.r(), c.g(), c.b())
+                    } else {
+                        c
+                    }
+                    .gamma_multiply(gain);
+                    self.draw_rays(&traced, surface, wavelength, ray_color, source);
+                }
+            }
+        } else {
+            let wavelengths = if self.project.rgb {
+                plate::RGB.to_vec()
+            } else {
+                vec![nm]
+            };
+            for (k, wavelength) in wavelengths.iter().enumerate() {
+                let ray_color = if !self.project.rgb {
+                    color
+                } else if ui.visuals().dark_mode {
+                    let [r, g, b, _] = CHANNELS[k].0.to_array();
+                    Color32::from_rgb_additive(r, g, b)
+                } else {
+                    CHANNELS[k].0
+                };
+                for source in self
+                    .project
+                    .scene
+                    .iter()
+                    .filter(|s| s.kind == Source && !s.muted)
+                {
+                    self.draw_rays(&traced, surface, *wavelength, ray_color, source);
+                }
+            }
+        }
+    }
+    fn draw_rays(
+        &self,
+        traced: &[Part],
+        surface: &Surface,
+        wavelength: f64,
+        color: Color32,
+        source: &Part,
+    ) {
         let color = if !self.project.rgb {
             if source.light.spectral {
                 spectrum::wavelength_to_srgb(wavelength)
@@ -358,7 +354,7 @@ impl Bench {
         if source.emission == Emission::SingleRay {
             let ray = source.launch(0.);
             trace::propagate(
-                &self.project.traced_scene(),
+                traced,
                 trace::Path::launch(source, ray, 0., wavelength),
                 wavelength,
                 |a, b, power| {
@@ -385,7 +381,7 @@ impl Bench {
                     d: source.axis() * theta.cos() + source.tangent() * theta.sin(),
                 };
                 trace::propagate(
-                    &self.project.traced_scene(),
+                    traced,
                     trace::Path::launch(source, ray, theta, wavelength),
                     wavelength,
                     |a, b, power| {
@@ -422,7 +418,7 @@ impl Bench {
                     source.launch(t)
                 };
                 trace::propagate(
-                    &self.project.traced_scene(),
+                    traced,
                     trace::Path::launch(&source, ray, if photo { row } else { t }, wavelength),
                     wavelength,
                     |a, b, power| {
@@ -516,16 +512,15 @@ impl Bench {
                 if let Some(guide) = guide {
                     paint_snap_guide(ui, s, guide, snap_label.as_deref(), color, pointer);
                 }
-                s.paint.text(
-                    pointer + vec2(12., -12.),
-                    Align2::LEFT_BOTTOM,
+                s.pill(
+                    ui,
+                    pointer + vec2(12., -38.),
                     format!(
                         "Place {} ({:.0}, {:.0}) · Esc to cancel",
                         ghost.name(),
                         pos.x,
                         pos.y
                     ),
-                    FontId::proportional(11.),
                     color,
                 );
             }
@@ -559,8 +554,13 @@ impl Bench {
                     current: at,
                 });
             } else if let Some(hit_contour) = self.contour_handle_hit(s, p, r.double_clicked()) {
-                if let Some(grab) = hit_contour {
-                    self.grab = Some(grab);
+                self.grab = hit_contour;
+            } else if r.double_clicked() {
+                if let Some(i) = s.select(&self.project.scene, p) {
+                    let part = &mut self.project.scene[i];
+                    part.angle = Part::new(part.kind, 0.).angle;
+                } else {
+                    self.camera.fit(&self.project.scene);
                 }
             } else if let Some(knob) = self
                 .project
@@ -897,17 +897,7 @@ impl Bench {
             "{dist:.2} mm · Δx {:+.1} · Δy {:+.1} · {angle:.1}°",
             d.x, d.y
         );
-        let pill_pos = b + vec2(12., -16.);
-        let galley = s.paint.layout_no_wrap(text, FontId::monospace(11.), color);
-        let pill = Rect::from_min_size(pill_pos - vec2(5., 3.), galley.size() + vec2(10., 6.));
-        s.paint.rect(
-            pill,
-            4.,
-            view::plot_bg(ui).gamma_multiply(0.92),
-            Stroke::new(1., color.gamma_multiply(0.7)),
-            egui::StrokeKind::Inside,
-        );
-        s.paint.galley(pill_pos, galley, color);
+        s.pill(ui, b + vec2(12., -16.), text, color);
     }
     fn component_context_menu(&mut self, r: &egui::Response, sys_focus: Option<(V, bool)>) {
         r.context_menu(|ui| {
@@ -990,11 +980,7 @@ impl Bench {
         let Some(part) = self.project.scene.get(self.selected) else {
             return;
         };
-        let tip = if part.kind == Source && part.emission == Emission::Point {
-            s.map(part.pos)
-        } else {
-            s.map(part.world(0., -part.half))
-        };
+        let tip = s.rotation_tip(part);
         let knob = s.rotation_handle(part);
         let hovered = r.hover_pos().is_some_and(|p| p.distance(knob) <= 10.);
         let active = matches!(self.grab, Some(DragMode::Rotate { .. }));
@@ -1038,25 +1024,22 @@ impl Bench {
                     Some(r) if r.hits > 0 => format!("W {:.1} mm · {:.0}%", r.width_mm, r.flux_pct),
                     _ => "No rays".to_owned(),
                 };
-            let galley = s.paint.layout_no_wrap(
+            let knob = s.rotation_handle(p);
+            let x = if knob.x + 170. <= s.rect.right() {
+                knob.x + 15.
+            } else {
+                knob.x - 166.
+            };
+            s.pill(
+                ui,
+                egui::pos2(x, knob.y - 10.),
                 text,
-                FontId::monospace(10.5),
                 if i == self.selected {
                     color
                 } else {
                     probe_color
                 },
             );
-            let pos = anchor - vec2(galley.size().x * 0.5, galley.size().y + 10.);
-            let pill = Rect::from_min_size(pos - vec2(5., 2.), galley.size() + vec2(10., 4.));
-            s.paint.rect(
-                pill,
-                4.,
-                view::plot_bg(ui).gamma_multiply(0.9),
-                Stroke::new(1., probe_color.gamma_multiply(0.7)),
-                egui::StrokeKind::Inside,
-            );
-            s.paint.galley(pos, galley, probe_color);
         }
     }
     fn draw_rotation_hud(&self, ui: &Ui, r: &egui::Response, s: &Surface, color: Color32) {
@@ -1105,18 +1088,7 @@ impl Bench {
             .interact_pointer_pos()
             .unwrap_or(center + axis_dir * radius)
             + vec2(14., -16.);
-        let galley = s
-            .paint
-            .layout_no_wrap(label, FontId::monospace(11.5), color);
-        let pill = Rect::from_min_size(pos - vec2(5., 3.), galley.size() + vec2(10., 6.));
-        s.paint.rect(
-            pill,
-            4.,
-            view::plot_bg(ui).gamma_multiply(0.92),
-            Stroke::new(1., color.gamma_multiply(0.7)),
-            egui::StrokeKind::Inside,
-        );
-        s.paint.galley(pos, galley, color);
+        s.pill(ui, pos, label, color);
     }
     fn draw_focal_markers(&self, ui: &Ui, s: &Surface, nm: f64, color: Color32) {
         let weak = ui.visuals().weak_text_color();
@@ -1399,10 +1371,30 @@ impl Surface {
         let delta = (v - self.center) * self.scale;
         self.rect.center() + vec2(delta.x as f32, delta.y as f32)
     }
-    fn rotation_handle(&self, p: &Part) -> Pos2 {
+    fn pill(&self, ui: &Ui, origin: Pos2, text: String, color: Color32) {
+        let bounds = self.rect.shrink(3.);
+        let galley = self.paint.layout(
+            text,
+            FontId::monospace(11.),
+            color,
+            (bounds.width() - 10.).max(1.),
+        );
+        let size = galley.size() + vec2(10., 6.);
+        let pos = origin
+            .max(bounds.min)
+            .min((bounds.max - size).max(bounds.min));
+        self.paint.rect(
+            Rect::from_min_size(pos, size),
+            4.,
+            view::plot_bg(ui).gamma_multiply(0.94),
+            Stroke::new(1., color.gamma_multiply(0.7)),
+            egui::StrokeKind::Inside,
+        );
+        self.paint.galley(pos + vec2(5., 3.), galley, color);
+    }
+    fn rotation_tip(&self, p: &Part) -> Pos2 {
         let center = self.map(p.pos);
-        let tip = if p.kind == Source && matches!(p.emission, Emission::Point | Emission::SingleRay)
-        {
+        if p.kind == Source && matches!(p.emission, Emission::Point | Emission::SingleRay) {
             center
         } else if p.kind == GlassShape
             && let Some(shape) = &p.custom_glass
@@ -1411,8 +1403,11 @@ impl Surface {
             self.map(p.world(0., lo.y))
         } else {
             self.map(p.world(0., -p.half))
-        };
-        let up = self.map(p.world(0., -1.)) - center;
+        }
+    }
+    fn rotation_handle(&self, p: &Part) -> Pos2 {
+        let tip = self.rotation_tip(p);
+        let up = self.map(p.world(0., -1.)) - self.map(p.pos);
         let dir = if up.length_sq() > 1e-6 {
             up.normalized()
         } else {
@@ -1790,19 +1785,12 @@ fn paint_snap_guide(
         }
     }
     if let Some(text) = label {
-        let pill_pos = pointer + vec2(14., 16.);
-        let galley = s
-            .paint
-            .layout_no_wrap(format!("Snap: {text}"), FontId::monospace(11.), color);
-        let pill = Rect::from_min_size(pill_pos - vec2(5., 3.), galley.size() + vec2(10., 6.));
-        s.paint.rect(
-            pill,
-            4.,
-            view::plot_bg(ui).gamma_multiply(0.92),
-            Stroke::new(1., color.gamma_multiply(0.7)),
-            egui::StrokeKind::Inside,
+        s.pill(
+            ui,
+            pointer + vec2(14., 16.),
+            format!("Snap · {text}"),
+            color,
         );
-        s.paint.galley(pill_pos, galley, color);
     }
 }
 

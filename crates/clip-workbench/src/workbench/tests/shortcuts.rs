@@ -451,13 +451,19 @@ fn auto_actions_escape_returns_to_palette_and_requests_search_focus() {
 }
 
 fn press_shortcut(ctx: &egui::Context, app: &mut WorkbenchApp, key: egui::Key) {
-    let _ = clip_ui::test_support::run_frame(
-        ctx,
+    let _ = ctx.run_ui(
         egui::RawInput {
             events: vec![key_press_event(key)],
             ..Default::default()
         },
-        |ctx| app.handle_global_shortcuts(ctx),
+        |ui| {
+            app.handle_global_shortcuts(ui.ctx());
+            if key == egui::Key::Escape
+                && let WorkbenchView::Tools(category) = app.view
+            {
+                app.render_tools(ui, category);
+            }
+        },
     );
 }
 
@@ -739,20 +745,7 @@ fn tool_shortcuts_select_categories_and_escape_returns_to_palette() {
             WorkbenchView::Tools(crate::tools::Category::Calculator),
         ),
     ] {
-        let _ = ctx.run_ui(
-            egui::RawInput {
-                events: vec![key_press_event(key)],
-                ..Default::default()
-            },
-            |ui| {
-                app.handle_global_shortcuts(ui.ctx());
-                if key == egui::Key::Escape
-                    && let WorkbenchView::Tools(category) = app.view
-                {
-                    app.render_tools(ui, category);
-                }
-            },
-        );
+        press_shortcut(&ctx, &mut app, key);
         assert_eq!(app.view, expected);
     }
 }

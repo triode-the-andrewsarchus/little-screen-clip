@@ -313,7 +313,6 @@ impl Bench {
         if ui.ctx().text_edit_focused() || egui::Popup::is_any_open(ui.ctx()) {
             return;
         }
-        let scene_len = self.project.scene.len();
         ui.input_mut(|i| {
             if (self.picker.pending_kind.is_some()
                 || self.picker.pending_emission.is_some()
@@ -325,77 +324,70 @@ impl Bench {
                 self.project.imaging.stray.isolate(None);
                 return;
             }
-            if self.page != imaging::Page::Diagram {
-                return;
+            if self.page == imaging::Page::Diagram {
+                self.diagram_shortcuts(i);
             }
-            if i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
-                || i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
-            {
-                self.remove();
-                return;
+        });
+    }
+    fn diagram_shortcuts(&mut self, i: &mut egui::InputState) {
+        if i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
+            || i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
+        {
+            self.remove();
+            return;
+        }
+        let duplicate_key = i.consume_key(egui::Modifiers::CTRL, egui::Key::D)
+            || i.consume_key(egui::Modifiers::MAC_CMD, egui::Key::D);
+        if duplicate_key
+            && let Some(p) = self.project.scene.get(self.selected).cloned()
+            && p.kind != Plate
+        {
+            self.insert(p, true);
+        }
+        if i.consume_key(egui::Modifiers::NONE, egui::Key::F) {
+            self.camera = Default::default();
+        }
+        let scene_len = self.project.scene.len();
+        if scene_len > 0 {
+            if i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab) {
+                self.selected = (self.selected + scene_len - 1) % scene_len;
+            } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
+                self.selected = (self.selected + 1) % scene_len;
             }
-            let duplicate_key = i.consume_key(egui::Modifiers::CTRL, egui::Key::D)
-                || i.consume_key(egui::Modifiers::MAC_CMD, egui::Key::D);
-            if duplicate_key
-                && let Some(p) = self.project.scene.get(self.selected).cloned()
-                && p.kind != Plate
-            {
-                self.insert(p, true);
-            }
-            if i.consume_key(egui::Modifiers::NONE, egui::Key::F) {
-                self.camera = Default::default();
-            }
-            if scene_len > 0 {
-                if i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab) {
-                    self.selected = (self.selected + scene_len - 1) % scene_len;
-                } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
-                    self.selected = (self.selected + 1) % scene_len;
-                }
-            }
-            if i.consume_key(egui::Modifiers::NONE, egui::Key::M)
-                && let Some(p) = self.project.scene.get_mut(self.selected)
-            {
-                p.muted = !p.muted;
-            }
-            let shift = i.modifiers.shift;
-            let fine = i.modifiers.ctrl || i.modifiers.command;
+        }
+        if i.consume_key(egui::Modifiers::NONE, egui::Key::M)
+            && let Some(p) = self.project.scene.get_mut(self.selected)
+        {
+            p.muted = !p.muted;
+        }
+        if let Some(p) = self.project.scene.get(self.selected) {
             let mods = i.modifiers;
-            let step = if shift {
+            let fine = mods.ctrl || mods.command;
+            let step = if mods.shift {
                 10.
             } else if fine {
                 0.1
             } else {
                 1.
             };
-            let mut delta = V::zeros();
-            if i.consume_key(mods, egui::Key::ArrowLeft) {
-                delta.x -= step;
+            let mut axis = |pos, neg| {
+                i32::from(i.consume_key(mods, pos)) - i32::from(i.consume_key(mods, neg))
+            };
+            use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CloseBracket, OpenBracket};
+            let delta = V::new(
+                axis(ArrowRight, ArrowLeft) as f64,
+                axis(ArrowDown, ArrowUp) as f64,
+            ) * step;
+            let rotation = axis(CloseBracket, OpenBracket);
+            if delta != V::zeros() {
+                self.project.move_component(self.selected, p.pos + delta);
             }
-            if i.consume_key(mods, egui::Key::ArrowRight) {
-                delta.x += step;
+            if rotation != 0 {
+                let p = &mut self.project.scene[self.selected];
+                p.angle =
+                    canvas::normalize_angle(p.angle + rotation as f64 * if fine { 1. } else { 5. });
             }
-            if i.consume_key(mods, egui::Key::ArrowUp) {
-                delta.y -= step;
-            }
-            if i.consume_key(mods, egui::Key::ArrowDown) {
-                delta.y += step;
-            }
-            if delta != V::zeros() && self.selected < self.project.scene.len() {
-                let target = self.project.scene[self.selected].pos + delta;
-                self.project.move_component(self.selected, target);
-            }
-            let angle_step = if fine { 1. } else { 5. };
-            if i.consume_key(mods, egui::Key::OpenBracket)
-                && let Some(p) = self.project.scene.get_mut(self.selected)
-            {
-                p.angle = canvas::normalize_angle(p.angle - angle_step);
-            }
-            if i.consume_key(mods, egui::Key::CloseBracket)
-                && let Some(p) = self.project.scene.get_mut(self.selected)
-            {
-                p.angle = canvas::normalize_angle(p.angle + angle_step);
-            }
-        });
+        }
     }
     pub fn show(
         &mut self,

@@ -132,8 +132,7 @@ pub(super) fn integration_bands() -> &'static [SpectralBand] {
         let mut raw_lum = Vec::with_capacity(end - start + 1);
         let mut white = [0.0_f64; 3];
         let mut lum_sum = 0.0_f64;
-        for i in start..=end {
-            let xyz = CIE_XYZ[i];
+        for (i, &xyz) in CIE_XYZ.iter().enumerate().take(end + 1).skip(start) {
             let rgb = xyz_to_raw_linear_rgb(xyz);
             for c in 0..3 {
                 white[c] += rgb[c];
@@ -269,17 +268,18 @@ fn solve_3x3(mut a: [[f64; 3]; 3], mut b: [f64; 3]) -> Option<[f64; 3]> {
         a.swap(col, piv);
         b.swap(col, piv);
         let inv = 1.0 / a[col][col];
-        for c in col..3 {
-            a[col][c] *= inv;
+        for x in &mut a[col][col..] {
+            *x *= inv;
         }
+        let pivot = a[col];
         b[col] *= inv;
         for r in 0..3 {
             if r == col {
                 continue;
             }
             let f = a[r][col];
-            for c in col..3 {
-                a[r][c] -= f * a[col][c];
+            for (x, &y) in a[r][col..].iter_mut().zip(&pivot[col..]) {
+                *x -= f * y;
             }
             b[r] -= f * b[col];
         }
@@ -298,8 +298,8 @@ fn white_balanced_triad(peaks: [(f64, f64); 3]) -> SpectralCurve {
         for band in bands {
             let t = ((band.nm - MIN_NM) / STEP_NM).round() as usize;
             let val = shape[t.min(BINS - 1)];
-            for c in 0..3 {
-                mat[c][k] += val * f64::from(band.rgb[c]);
+            for (row, v) in mat.iter_mut().zip(band.rgb) {
+                row[k] += val * f64::from(v);
             }
         }
     }
@@ -488,10 +488,10 @@ impl SpectralCurve {
         let cones = cone_table();
         let mut resp = [0.0_f64; 3];
         let mut white = [0.0_f64; 3];
-        for i in 0..BINS {
+        for (sample, cone) in self.0.iter().zip(cones) {
             for c in 0..3 {
-                resp[c] += self.0[i] * cones[i][c];
-                white[c] += cones[i][c];
+                resp[c] += sample * cone[c];
+                white[c] += cone[c];
             }
         }
         std::array::from_fn(|c| (resp[c] / white[c].max(1e-12)).clamp(0.0, 1.0))
@@ -502,8 +502,8 @@ impl SpectralCurve {
         let mut out = [0.0_f32; 3];
         for band in integration_bands() {
             let w = self.at(band.nm) as f32;
-            for c in 0..3 {
-                out[c] += w * band.rgb[c];
+            for (channel, weight) in out.iter_mut().zip(band.rgb) {
+                *channel += w * weight;
             }
         }
         out.map(|v| v.max(0.0))
@@ -514,11 +514,7 @@ impl SpectralCurve {
     pub fn perceived_srgb(&self, normalize_brightness: bool) -> [u8; 3] {
         let mut rgb = self.linear_rgb();
         let max_ch = rgb[0].max(rgb[1]).max(rgb[2]);
-        if normalize_brightness && max_ch > 1e-4 {
-            for c in &mut rgb {
-                *c /= max_ch;
-            }
-        } else if max_ch > 1.0 {
+        if (normalize_brightness && max_ch > 1e-4) || max_ch > 1.0 {
             for c in &mut rgb {
                 *c /= max_ch;
             }

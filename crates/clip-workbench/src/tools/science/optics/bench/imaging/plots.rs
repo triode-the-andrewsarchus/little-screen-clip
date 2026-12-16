@@ -38,6 +38,40 @@ impl Chart<'_> {
         self.draw_inner(ui, height, true)
     }
 
+    fn header(&self, ui: &Ui, p: &egui::Painter, rect: Rect) -> f32 {
+        let ink = ui.visuals().text_color();
+        let width = (rect.width() - 20.).max(1.);
+        let title = p.layout(self.title.to_owned(), FontId::proportional(15.), ink, width);
+        let right = rect.right() - 10.;
+        let start = rect.left() + 10.;
+        let mut x = start + title.size().x + 14.;
+        let mut bottom = rect.top() + 8. + title.size().y;
+        p.galley(rect.min + vec2(10., 8.), title, ink);
+        let mut y = rect.top() + 10.;
+        for &(color, name, _) in &self.lines {
+            if name.is_empty() {
+                continue;
+            }
+            let text = p.layout(
+                name.to_owned(),
+                FontId::proportional(11.5),
+                ink,
+                (width - 16.).max(1.),
+            );
+            if x + text.size().x + 16. > right {
+                x = start;
+                y = bottom + 3.;
+            }
+            p.hline(x..=x + 12., y + 7., (2., view::trace_color(ui, color)));
+            x += 16.;
+            bottom = bottom.max(y + text.size().y);
+            let size = text.size();
+            p.galley(pos2(x, y), text, ink);
+            x += size.x + 10.;
+        }
+        bottom + 13.
+    }
+
     fn draw_inner(&self, ui: &mut Ui, height: f32, scrub_drag: bool) -> Option<f64> {
         let (rect, response) = ui.allocate_exact_size(
             vec2(ui.available_width(), height),
@@ -49,36 +83,10 @@ impl Chart<'_> {
         let faint = ui.visuals().weak_text_color();
         let font = FontId::proportional(13.);
         let label = |q, a, s: String| p.text(q, a, s, font.clone(), faint);
-        let graph = Rect::from_min_max(rect.min + vec2(66., 38.), rect.max - vec2(16., 34.));
-        p.text(
-            rect.min + vec2(10., 8.),
-            Align2::LEFT_TOP,
-            self.title,
-            FontId::proportional(15.),
-            ink,
-        );
-        if self.lines.len() > 1 || self.lines.iter().any(|(_, n, _)| !n.is_empty()) {
-            let mut right_x = rect.right() - 10.;
-            let legend_y = rect.top() + 15.;
-            for &(color, name, _) in self.lines.iter().rev() {
-                if name.is_empty() {
-                    continue;
-                }
-                let galley = p.layout_no_wrap(name.to_owned(), FontId::proportional(11.5), ink);
-                let text_w = galley.size().x;
-                p.galley(
-                    pos2(right_x - text_w, legend_y - galley.size().y * 0.5),
-                    galley,
-                    ink,
-                );
-                let line_right = right_x - text_w - 4.;
-                let line_left = line_right - 12.;
-                p.line_segment(
-                    [pos2(line_left, legend_y), pos2(line_right, legend_y)],
-                    (2., view::trace_color(ui, color)),
-                );
-                right_x = line_left - 10.;
-            }
+        let top = self.header(ui, &p, rect);
+        let graph = Rect::from_min_max(pos2(rect.left() + 66., top), rect.max - vec2(16., 34.));
+        if !graph.is_positive() {
+            return None;
         }
         let (lo, hi) = self
             .lines
@@ -103,6 +111,12 @@ impl Chart<'_> {
         for (color, _, data) in &self.lines {
             let mut path = vec![];
             let stroke = (1.8, view::trace_color(ui, *color));
+            if let [v] = data.as_slice() {
+                if v.is_finite() {
+                    p.circle_filled(pos2(x(0.5), y(*v)), 2.5, stroke.1);
+                }
+                continue;
+            }
             for (i, &v) in data.iter().enumerate() {
                 if v.is_finite() {
                     path.push(pos2(x(i as f64 / (data.len() - 1) as f64), y(v)));
@@ -125,7 +139,10 @@ impl Chart<'_> {
             Align2::CENTER_TOP,
             self.x.to_owned(),
         );
-        if let Some(value) = self.cursor {
+        if let Some(value) = self.cursor
+            && value.is_finite()
+            && dx != 0.
+        {
             p.vline(x((value - start) / dx), graph.y_range(), (1., faint));
         }
         let mouse = response
@@ -142,6 +159,9 @@ impl Chart<'_> {
         response.on_hover_ui(|ui| {
             ui.label(format!("{value:.3} {}", self.x));
             for (c, name, d) in &self.lines {
+                if d.is_empty() {
+                    continue;
+                }
                 let idx = (t * (d.len() - 1) as f64).round() as usize;
                 let prefix = if name.is_empty() {
                     String::new()
@@ -159,6 +179,23 @@ impl Chart<'_> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn empty_and_single_point_charts_keep_a_finite_plot_under_the_legend() {
+        let chart = Chart {
+            title: "Quality by field angle",
+            x: "mm",
+            range: [0., 0.],
+            cursor: Some(0.),
+            lines: vec![(AQUA, "Tangential", vec![]), (GOLD, "Sagittal", vec![2.])],
+        };
+        let ctx = egui::Context::default();
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            ui.set_width(210.);
+            let r = egui::Rect::from_min_size(ui.cursor().min, vec2(210., 160.));
+            assert!(chart.header(ui, ui.painter(), r) > r.top() + 42.);
+            chart.draw(ui, 160.);
+        });
+    }
     #[test]
     fn adaptive_y_tick_formatter_handles_tiny_unit_and_large_spans() {
         assert_eq!(format_tick(0., 1.), "0");

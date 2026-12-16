@@ -552,16 +552,18 @@ fn intersect_inequality(
                 }
                 let t_hit = 0.5 * (a + b);
                 let x = origin.x + dir.x * t_hit;
-                if x >= x_min - 1e-5 && x <= x_max + 1e-5 {
-                    if interval(&f, &g, x).is_some() && eval_phi(t_hit).abs() < 1e-4 {
-                        let h = 1e-4;
-                        let df = (curve.eval(x + h).clamp(-500., 500.)
-                            - curve.eval(x - h).clamp(-500., 500.))
-                            / (2. * h);
-                        if df.is_finite() {
-                            consider(t_hit, V::new(-df, 1.).normalize());
-                            break;
-                        }
+                if x >= x_min - 1e-5
+                    && x <= x_max + 1e-5
+                    && interval(&f, &g, x).is_some()
+                    && eval_phi(t_hit).abs() < 1e-4
+                {
+                    let h = 1e-4;
+                    let df = (curve.eval(x + h).clamp(-500., 500.)
+                        - curve.eval(x - h).clamp(-500., 500.))
+                        / (2. * h);
+                    if df.is_finite() {
+                        consider(t_hit, V::new(-df, 1.).normalize());
+                        break;
                     }
                 }
             }

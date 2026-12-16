@@ -1,6 +1,8 @@
 use super::*;
 use serde_json::Value;
 const FORMATS: &[&str] = &["JSON", "YAML", "TOML", "XML", "CSV"];
+type Conversion = (String, usize, usize, bool);
+type Output = (Value, Result<String>);
 #[derive(Default)]
 pub(super) struct Editor {
     text: String,
@@ -9,12 +11,9 @@ pub(super) struct Editor {
     tree: bool,
     swap: transform::Swap,
     compact: bool,
-    cache: Cache<(String, usize, usize, bool), (Value, Result<String>)>,
+    cache: Cache<Conversion, Output>,
 }
-fn convert(
-    (text, from, to, compact): (String, usize, usize, bool),
-    _: &AtomicBool,
-) -> Result<(Value, Result<String>)> {
+fn convert((text, from, to, compact): Conversion, _: &AtomicBool) -> Result<Output> {
     let value: Value = match from {
         0 => serde_json::from_str(&text).map_err(|e| e.to_string())?,
         1 => serde_saphyr::from_str(&text).map_err(|e| e.to_string())?,

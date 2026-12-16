@@ -134,26 +134,25 @@ impl Tools {
     }
     pub(super) fn closing(&mut self, ctx: &egui::Context) -> bool {
         self.sampler.poll(ctx);
-        let saving_timers = self.time.saving(ctx);
-        let saving_hardware = self.hardware.poll_saves(ctx);
         self.extra.geometry.export.poll(ctx);
-        let saving_devices = self.network.wake.poll_save(ctx);
-        let saving_modes = self.midi.modes.poll(ctx);
-        let saving_audio = self.audio.poll_settings(ctx);
         let requested = ctx.input(|i| i.viewport().close_requested());
-        let saving_crc = self.bits.poll_save(ctx, self.closing || requested);
-        if !self.closing && !requested {
+        let closing = self.closing || requested;
+        // Poll every independent writer even while a different one is busy.
+        let pending = [
+            self.time.saving(ctx),
+            self.hardware.poll_saves(ctx),
+            self.network.wake.poll_save(ctx),
+            self.midi.modes.poll(ctx),
+            self.audio.poll_settings(ctx),
+            self.bits.poll_save(ctx, closing),
+        ];
+        if !closing {
             return false;
         }
         self.sampler.suspend();
         self.closing = self.audio.stop_for_close()
             || self.sampler.busy()
-            || saving_crc
-            || saving_audio
-            || saving_devices
-            || saving_modes
-            || saving_timers
-            || saving_hardware
+            || pending.contains(&true)
             || self.extra.geometry.export.saving()
             || self.art.saving()
             || self.science.saving();
