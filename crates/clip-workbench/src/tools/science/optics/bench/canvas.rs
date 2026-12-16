@@ -200,27 +200,55 @@ impl Bench {
         self.draw_snap_hud(ui, &response, &surface, color);
         self.draw_measure_hud(ui, &surface, color);
         self.draw_placement_ghost(ui, &response, &surface, color, sys_focus, reference);
-        let wavelengths = if self.project.rgb {
-            plate::RGB.to_vec()
-        } else {
-            vec![nm]
-        };
-        for (k, wavelength) in wavelengths.iter().enumerate() {
-            let ray_color = if !self.project.rgb {
-                color
-            } else if ui.visuals().dark_mode {
-                let [r, g, b, _] = CHANNELS[k].0.to_array();
-                Color32::from_rgb_additive(r, g, b)
-            } else {
-                CHANNELS[k].0
-            };
+        if self.project.rgb && spectrum::uses_spectral(&self.project.scene) {
+            let bands = spectrum::integration_bands();
+            let dark = ui.visuals().dark_mode;
             for source in self
                 .project
                 .scene
                 .iter()
                 .filter(|s| s.kind == Source && !s.muted)
             {
-                self.draw_rays(&surface, *wavelength, ray_color, source);
+                let active: Vec<f64> = bands
+                    .iter()
+                    .filter(|b| source.transmission(b.nm) * source.light.power > 0.015)
+                    .map(|b| b.nm)
+                    .collect();
+                let gain = (3.0 / active.len().max(1) as f32).sqrt().clamp(0.28, 1.0);
+                for wavelength in active {
+                    let c = spectrum::wavelength_to_srgb(wavelength);
+                    let ray_color = if dark {
+                        Color32::from_rgb_additive(c.r(), c.g(), c.b())
+                    } else {
+                        c
+                    }
+                    .gamma_multiply(gain);
+                    self.draw_rays(&surface, wavelength, ray_color, source);
+                }
+            }
+        } else {
+            let wavelengths = if self.project.rgb {
+                plate::RGB.to_vec()
+            } else {
+                vec![nm]
+            };
+            for (k, wavelength) in wavelengths.iter().enumerate() {
+                let ray_color = if !self.project.rgb {
+                    color
+                } else if ui.visuals().dark_mode {
+                    let [r, g, b, _] = CHANNELS[k].0.to_array();
+                    Color32::from_rgb_additive(r, g, b)
+                } else {
+                    CHANNELS[k].0
+                };
+                for source in self
+                    .project
+                    .scene
+                    .iter()
+                    .filter(|s| s.kind == Source && !s.muted)
+                {
+                    self.draw_rays(&surface, *wavelength, ray_color, source);
+                }
             }
         }
         self.draw_probe_readouts(ui, &surface, nm, color);
@@ -314,12 +342,16 @@ impl Bench {
     }
     fn draw_rays(&self, surface: &Surface, wavelength: f64, color: Color32, source: &Part) {
         let color = if !self.project.rgb {
-            let [tr, tg, tb] = source.light.tint;
-            Color32::from_rgb(
-                ((color.r() as u16 * tr as u16) / 255) as u8,
-                ((color.g() as u16 * tg as u16) / 255) as u8,
-                ((color.b() as u16 * tb as u16) / 255) as u8,
-            )
+            if source.light.spectral {
+                spectrum::wavelength_to_srgb(wavelength)
+            } else {
+                let [tr, tg, tb] = source.light.tint;
+                Color32::from_rgb(
+                    ((color.r() as u16 * tr as u16) / 255) as u8,
+                    ((color.g() as u16 * tg as u16) / 255) as u8,
+                    ((color.b() as u16 * tb as u16) / 255) as u8,
+                )
+            }
         } else {
             color
         };

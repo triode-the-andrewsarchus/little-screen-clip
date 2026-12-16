@@ -37,6 +37,7 @@ type Masks = Vec<(usize, bool)>;
 
 struct Impulse {
     weights: Vec<Energy>,
+    touched_flag: Vec<bool>,
     touched: Vec<usize>,
     masked: std::collections::HashMap<(usize, Masks), Energy>,
     received: f64,
@@ -45,13 +46,14 @@ fn bin(y: f64, n: usize) -> usize {
     (((y + 1.) * 0.5 * n as f64) as usize).min(n - 1)
 }
 impl Impulse {
-    fn record(&mut self, end: End, path: &Path, c: Option<usize>) {
+    fn record(&mut self, end: End, path: &Path, weight: Energy, lum: f64) {
         let End::Plate(y) = end else { return };
         let n = self.weights.len();
         let dest = bin(y, n);
         let w = if path.slides.is_empty() {
             let w = &mut self.weights[dest];
-            if *w == [0.; 3] {
+            if !self.touched_flag[dest] {
+                self.touched_flag[dest] = true;
                 self.touched.push(dest);
             }
             w
@@ -64,11 +66,10 @@ impl Impulse {
             self.masked.entry((dest, masks)).or_default()
         };
         let i = path.light.i as f32;
-        match c {
-            Some(c) => w[c] += i,
-            None => w.iter_mut().for_each(|v| *v += i),
+        for c in 0..3 {
+            w[c] += i * weight[c];
         }
-        self.received += if c.is_some() { 1. } else { 3. };
+        self.received += lum;
     }
     fn sample(&mut self, setup: &Setup<'_>, row: f64) {
         let source = setup.source;
@@ -82,20 +83,29 @@ impl Impulse {
                 }
                 _ => source.launch(row),
             };
-            let mut send = |nm, c| {
+            let mut send = |nm, weight, lum| {
                 propagate(
                     setup.scene,
                     Path::launch(source, ray, row, nm),
                     nm,
                     |_, _, _| {},
-                    |end, path| self.record(end, path, c),
+                    |end, path| self.record(end, path, weight, lum),
                 );
             };
             if let Some(nm) = setup.single {
-                send(nm, None);
-            } else {
+                send(nm, [1.; 3], 3.0);
+            } else if !setup.spectral {
                 for (c, nm) in RGB.into_iter().enumerate() {
-                    send(nm, Some(c));
+                    let mut weight = [0.; 3];
+                    weight[c] = 1.;
+                    send(nm, weight, 1.0);
+                }
+            } else {
+                for band in super::spectrum::integration_bands() {
+                    if source.transmission(band.nm) * source.light.power <= 1e-5 {
+                        continue;
+                    }
+                    send(band.nm, band.rgb, band.lum);
                 }
             }
         }
@@ -107,6 +117,7 @@ struct Setup<'a> {
     scene: &'a [Part],
     samples: usize,
     single: Option<f64>,
+    spectral: bool,
     gain: f32,
 }
 #[derive(Clone, Copy)]
@@ -247,6 +258,7 @@ impl Film {
         let h = self.out.len() / self.width;
         let mut impulse = Impulse {
             weights: vec![[0.; 3]; h],
+            touched_flag: vec![false; h],
             touched: Vec::new(),
             masked: Default::default(),
             received: 0.,
@@ -267,7 +279,8 @@ impl Film {
             impulse.sample(&setup, row);
             self.illuminate(&mut line, setup.source, y, component);
             for dest in impulse.touched.drain(..) {
-                let weights = std::mem::take(&mut impulse.weights[dest]);
+                impulse.touched_flag[dest] = false;
+                let weights = std::mem::take(&mut impulse.weights[dest]).map(|v| v.max(0.));
                 if single_ray {
                     for (k, w) in [
                         (dest.saturating_sub(1), 0.25),
@@ -280,7 +293,8 @@ impl Film {
                     self.accumulate(dest, &line, weights.map(|w| w * setup.gain));
                 }
             }
-            for ((dest, masks), weights) in impulse.masked.drain() {
+            for ((dest, masks), raw_weights) in impulse.masked.drain() {
+                let weights = raw_weights.map(|v| v.max(0.));
                 filtered.copy_from_slice(&line);
                 for (mask, neg) in masks {
                     for (pixel, m) in filtered.iter_mut().zip(self.row(mask, neg)) {
@@ -314,9 +328,18 @@ pub(super) fn expose(
     cancel: &AtomicBool,
 ) -> Option<Exposure> {
     let plate = scene.iter().find(|p| p.kind == Kind::Plate)?;
-    let spectral = scene.iter().any(Part::dispersive);
+    let use_spd = super::spectrum::uses_spectral(scene);
+    let spectral = use_spd || scene.iter().any(Part::dispersive);
     let single = single.or((!spectral).then_some(RGB[1]));
-    let (width, height, samples) = quality.budget(single.is_none());
+    let (width, height, base_samples) = quality.budget(single.is_none());
+    let samples = if single.is_none() && use_spd {
+        match quality {
+            Quality::Live => ((base_samples / 2) / 8).max(1) * 8,
+            Quality::Full => base_samples.min(256),
+        }
+    } else {
+        base_samples
+    };
     let scale = (width / photo.width() as f64)
         .min(height / photo.height() as f64)
         .min(1.);
@@ -352,6 +375,7 @@ pub(super) fn expose(
                 scene,
                 samples,
                 single,
+                spectral: use_spd,
                 gain,
             },
             cancel,
@@ -433,6 +457,7 @@ pub(super) fn bleed_aux_sources(
     if aux.is_empty() || w == 0 || h == 0 {
         return Some(());
     }
+    let spectral = super::spectrum::uses_spectral(scene);
     let mut film = Film::new_white(h);
     for source in aux {
         let (samples, gain) =
@@ -443,6 +468,7 @@ pub(super) fn bleed_aux_sources(
                 scene,
                 samples,
                 single,
+                spectral,
                 gain,
             },
             cancel,
@@ -670,5 +696,60 @@ mod tests {
             .filter(|&y| out.pixels[(0, y)][0] > 15)
             .count();
         assert!(lit_rows >= 5, "expected diffused rows >= 5, got {lit_rows}");
+    }
+
+    #[test]
+    fn metameric_rgb_led_and_flat_white_diverge_through_589nm_filter() {
+        use super::super::spectrum::SpectralCurve;
+        let white = RgbaImage::from_pixel(4, 16, Rgba([255; 4]));
+        let run = |src_spd: SpectralCurve, filter_spd: Option<SpectralCurve>| {
+            let mut src = Part::new(Kind::Source, 0.);
+            src.emission = Emission::Collimated;
+            src.light.spectral = true;
+            src.light.spd = src_spd;
+            // Match clear-path perceived brightness across metamers before adding filters.
+            let lin = src_spd.linear_rgb();
+            src.light.power = (1.0 / f64::from(lin[0].min(lin[1]).min(lin[2])).max(1e-4)).min(16.0);
+            let mut scene = vec![src];
+            if let Some(f_spd) = filter_spd {
+                let mut f = Part::new(Kind::Filter, 40.);
+                f.light.spectral = true;
+                f.light.spd = f_spd;
+                scene.push(f);
+            }
+            scene.push(Part::new(Kind::Plate, 80.));
+            capture(&scene, &white).pixels[(2, 8)].0
+        };
+
+        let clear_flat = run(SpectralCurve::flat(), None);
+        let clear_led = run(SpectralCurve::rgb_led(), None);
+        for c in 0..3 {
+            assert!(clear_flat[c] > 240, "clear_flat = {clear_flat:?}");
+            assert!(clear_led[c] > 230, "clear_led = {clear_led:?}");
+        }
+
+        let filtered_flat = run(
+            SpectralCurve::flat(),
+            Some(SpectralCurve::sodium_pass_589()),
+        );
+        let filtered_led = run(
+            SpectralCurve::rgb_led(),
+            Some(SpectralCurve::sodium_pass_589()),
+        );
+        assert!(
+            filtered_flat[0] > 80 && filtered_flat[1] > 60,
+            "flat yellow expected through 589nm passband, got {filtered_flat:?}"
+        );
+        let lin_lum = |px: [u8; 4]| {
+            0.2126 * linear_f32_from_gamma_u8(px[0])
+                + 0.7152 * linear_f32_from_gamma_u8(px[1])
+                + 0.0722 * linear_f32_from_gamma_u8(px[2])
+        };
+        let lum_flat = lin_lum(filtered_flat);
+        let lum_led = lin_lum(filtered_led);
+        assert!(
+            lum_led < 0.30 * lum_flat && filtered_led[1] < 25,
+            "RGB LED should drop sharply in linear luminance & 589nm yellow/green: flat={filtered_flat:?} ({lum_flat:.3}), led={filtered_led:?} ({lum_led:.3})"
+        );
     }
 }

@@ -71,7 +71,7 @@ impl Bench {
             .project
             .scene
             .get(self.selected)
-            .is_some_and(|p| p.light.curve != imaging::Curve::default());
+            .is_some_and(|p| p.light.spectral || p.light.curve != imaging::Curve::default());
         let spectrum_active = settings.spectrum != Default::default() || selected_curve_active;
         drawer(
             ui,
@@ -85,11 +85,27 @@ impl Bench {
                     enable_rgb = true;
                 }
                 if let Some(p) = self.project.scene.get_mut(self.selected) {
-                    if matches!(p.kind, Source | Filter | Thick | Slab) {
+                    if matches!(p.kind, Source | Filter | Dichroic) || p.refractive() {
                         ui.weak(format!("{}   {}", self.selected + 1, p.name()));
-                        p.light.curve.controls(ui);
+                        let role = if p.kind == Source {
+                            spectrum::SpectrumRole::Emission
+                        } else {
+                            spectrum::SpectrumRole::Transmission
+                        };
+                        if p.light.spectral {
+                            p.light.spd.editor(ui, role);
+                        } else if ui.button("Enable custom spectrum on this part").clicked() {
+                            if p.light.spd.is_default() && p.light.tint != [255, 255, 255] {
+                                p.light.spd = spectrum::SpectralCurve::from_rgb_tint(p.light.tint);
+                            }
+                            p.light.spectral = true;
+                            enable_rgb = true;
+                        }
+                        if p.light.curve != imaging::Curve::default() {
+                            p.light.curve.controls(ui);
+                        }
                     } else {
-                        ui.weak("Select a source, filter or glass to edit its spectrum.");
+                        ui.weak("Select a source, filter, dichroic or glass to edit its spectrum.");
                     }
                 }
             },
@@ -236,10 +252,11 @@ impl Bench {
             } else {
                 self.project.nm
             };
+            let mut enable_rgb = false;
             if let Some(p) = self.project.scene.get_mut(self.selected) {
                 let start = p.pos;
                 ui.push_id((self.selected, p.name()), |ui| {
-                    properties(ui, p, nm, self.capture.source().is_some());
+                    properties(ui, p, nm, self.capture.source().is_some(), &mut enable_rgb);
                     ui.horizontal(|ui|{
                         ui.label("Move group");
                         ui.add(egui::DragValue::new(&mut p.group).range(0..=32).custom_formatter(|v,_|if v==0.{"None".to_owned()}else{format!("{}",v as u8)}))
@@ -250,6 +267,9 @@ impl Bench {
                     let target = std::mem::replace(&mut p.pos, start);
                     self.project.move_component(self.selected, target);
                 }
+            }
+            if enable_rgb {
+                self.project.rgb = true;
             }
             if self
                 .project
@@ -289,10 +309,30 @@ impl Bench {
             }
         }
         ui.separator();
+        let has_spectral = spectrum::uses_spectral(&self.project.scene);
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.project.rgb, true, "RGB");
+            ui.selectable_value(
+                &mut self.project.rgb,
+                true,
+                if has_spectral {
+                    "RGB / Spectrum"
+                } else {
+                    "RGB"
+                },
+            );
             ui.selectable_value(&mut self.project.rgb, false, "Single wavelength");
         });
+        if has_spectral && !self.project.rgb {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    "Single-λ traces one wavelength only.",
+                );
+                if ui.small_button("Switch to RGB / Spectrum").clicked() {
+                    self.project.rgb = true;
+                }
+            });
+        }
         if !self.project.rgb {
             reset_field(
                 ui,
@@ -395,7 +435,7 @@ impl Bench {
         }
     }
 }
-fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool) {
+fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool, enable_rgb: &mut bool) {
     let mut defaults = Part::new(p.kind, p.pos.x);
     defaults.emission = p.emission;
     field(ui, "X", &mut p.pos.x, -10000.0..=10000., "mm", 0.5);
@@ -579,10 +619,10 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool) {
                 }
             }
         }
-        _ => optical_controls(ui, p, &defaults, measured),
+        _ => optical_controls(ui, p, &defaults, measured, enable_rgb),
     }
     if p.refractive() {
-        material(ui, p, &defaults, nm);
+        material(ui, p, &defaults, nm, enable_rgb);
     }
 }
 fn custom_glass_controls(ui: &mut Ui, p: &mut Part) {
@@ -705,7 +745,7 @@ fn custom_glass_controls(ui: &mut Ui, p: &mut Part) {
     }
 }
 
-fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64) {
+fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64, enable_rgb: &mut bool) {
     ui.separator();
     if p.lens.is_none() {
         choose_glass(ui, p);
@@ -748,7 +788,14 @@ fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64) {
         &format!("Index · {nm:.0} nm"),
         format!("{:.5}", p.ior(nm)),
     );
-    tint(ui, p, defaults.light.tint, "Transmission per 10 mm");
+    tint(
+        ui,
+        p,
+        defaults.light.tint,
+        "Transmission per 10 mm",
+        spectrum::SpectrumRole::Transmission,
+        enable_rgb,
+    );
 }
 const AGED_TINT: [u8; 3] = [250, 199, 95];
 const GEL_PRESETS: &[(&str, [u8; 3])] = &[
@@ -762,9 +809,41 @@ const GEL_PRESETS: &[(&str, [u8; 3])] = &[
     ("Aged", AGED_TINT),
 ];
 
-fn tint(ui: &mut Ui, p: &mut Part, default_tint: [u8; 3], label: &str) {
-    ui.horizontal(|ui| {
+fn tint(
+    ui: &mut Ui,
+    p: &mut Part,
+    default_tint: [u8; 3],
+    label: &str,
+    role: spectrum::SpectrumRole,
+    enable_rgb: &mut bool,
+) {
+    ui.horizontal_wrapped(|ui| {
         ui.strong(label);
+        if ui
+            .selectable_label(!p.light.spectral, "Simple color")
+            .clicked()
+        {
+            p.light.spectral = false;
+        }
+        if ui
+            .selectable_label(p.light.spectral, "Spectrum")
+            .on_hover_text("Edit full 380–780 nm emission/absorption curve with human cone curves")
+            .clicked()
+            && !p.light.spectral
+        {
+            if p.light.spd.is_default() && p.light.tint != [255, 255, 255] {
+                p.light.spd = spectrum::SpectralCurve::from_rgb_tint(p.light.tint);
+            }
+            p.light.spectral = true;
+            *enable_rgb = true;
+        }
+    });
+    if p.light.spectral {
+        p.light.spd.editor(ui, role);
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.weak("Tint");
         ui.color_edit_button_srgb(&mut p.light.tint);
         if p.light.tint != default_tint
             && ui
@@ -778,7 +857,7 @@ fn tint(ui: &mut Ui, p: &mut Part, default_tint: [u8; 3], label: &str) {
     if p.light.curve != imaging::Curve::default() {
         ui.colored_label(
             crate::tools::science::accent(ui),
-            "Custom spectrum curve active",
+            "Legacy 9-band spectrum curve active",
         )
         .on_hover_text("Edited in Full-Field Spectrum drawer");
     }
@@ -817,9 +896,15 @@ fn tint(ui: &mut Ui, p: &mut Part, default_tint: [u8; 3], label: &str) {
         reset_slider(ui, v, d, 0..=255, label);
     }
 }
-fn optical_controls(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool) {
+fn optical_controls(
+    ui: &mut Ui,
+    p: &mut Part,
+    defaults: &Part,
+    measured: bool,
+    enable_rgb: &mut bool,
+) {
     match p.kind {
-        Source => emitter(ui, p, defaults, measured),
+        Source => emitter(ui, p, defaults, measured, enable_rgb),
         Plate => reset_field(
             ui,
             "Exposure",
@@ -829,7 +914,14 @@ fn optical_controls(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool) 
             "×",
             0.02,
         ),
-        Dichroic => tint(ui, p, defaults.light.tint, "Transmission · RGB"),
+        Dichroic => tint(
+            ui,
+            p,
+            defaults.light.tint,
+            "Transmission · RGB",
+            spectrum::SpectrumRole::Transmission,
+            enable_rgb,
+        ),
         Filter => {
             ui.checkbox(&mut p.filter_grad, "Graduated (top → bottom)");
             ui.horizontal_wrapped(|ui| {
@@ -859,12 +951,14 @@ fn optical_controls(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool) 
                         true,
                     ),
                 ] {
-                    let active = p.filter_grad == grad
+                    let active = !p.light.spectral
+                        && p.filter_grad == grad
                         && p.light.tint == ta
                         && p.filter_tint_b == tb
                         && (p.filter_density_a - da).abs() < 0.01
                         && (p.filter_density_b - db).abs() < 0.01;
                     if ui.selectable_label(active, label).clicked() {
+                        p.light.spectral = false;
                         p.filter_grad = grad;
                         p.light.tint = ta;
                         p.filter_density_a = da;
@@ -880,8 +974,10 @@ fn optical_controls(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool) 
                 if p.filter_grad {
                     "Top tint · RGB"
                 } else {
-                    "Transmission · RGB"
+                    "Transmission"
                 },
+                spectrum::SpectrumRole::Transmission,
+                enable_rgb,
             );
             reset_slider(
                 ui,
@@ -1054,7 +1150,7 @@ fn optical_controls(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool) 
         _ => {}
     }
 }
-fn emitter(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool) {
+fn emitter(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool, enable_rgb: &mut bool) {
     if p.emission == Emission::Photo {
         reset_field(
             ui,
@@ -1080,7 +1176,14 @@ fn emitter(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool) {
     if measured && p.emission == Emission::Photo {
         ui.strong("Measured linear polarization");
         ui.weak("Strength and axis come from the four CPL shots. Circular polarization is assumed zero.");
-        tint(ui, p, defaults.light.tint, "Source color");
+        tint(
+            ui,
+            p,
+            defaults.light.tint,
+            "Source color",
+            spectrum::SpectrumRole::Emission,
+            enable_rgb,
+        );
         return;
     }
     ui.strong("Emitted polarization");
@@ -1107,7 +1210,14 @@ fn emitter(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool) {
         );
         ui.weak("0° linear · ±45° circular. Axis sweep varies from center to edge.");
     }
-    tint(ui, p, defaults.light.tint, "Source color");
+    tint(
+        ui,
+        p,
+        defaults.light.tint,
+        "Source color",
+        spectrum::SpectrumRole::Emission,
+        enable_rgb,
+    );
 }
 fn polarization(ui: &mut Ui, p: &mut Part, defaults: &Part) {
     let l = &mut p.light;

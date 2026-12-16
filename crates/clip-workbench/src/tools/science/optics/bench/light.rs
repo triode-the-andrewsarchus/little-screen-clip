@@ -27,6 +27,13 @@ pub(super) struct Settings {
     pub birefringence: f64,
     #[serde(default)]
     pub thickness_um: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spectral: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "super::spectrum::SpectralCurve::is_default"
+    )]
+    pub spd: super::spectrum::SpectralCurve,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -46,6 +53,8 @@ impl Default for Settings {
             leakage: 0.,
             birefringence: 0.009,
             thickness_um: 0.,
+            spectral: false,
+            spd: Default::default(),
         }
     }
 }
@@ -60,6 +69,8 @@ impl Part {
     pub fn dispersive(&self) -> bool {
         self.refractive()
             || matches!(self.kind, Kind::Retarder | Kind::Dichroic)
+            || self.light.spectral
+            || self.light.curve != super::imaging::Curve::default()
             || self.light.tint.windows(2).any(|p| p[0] != p[1])
             || (self.kind == Kind::Filter
                 && self.filter_grad
@@ -75,23 +86,32 @@ impl Part {
             }
     }
     pub fn transmission(&self, nm: f64) -> f64 {
-        self.light.curve.at(nm) * tint_at(self.light.tint, nm)
+        if self.light.spectral {
+            self.light.spd.at(nm)
+        } else {
+            self.light.curve.at(nm) * tint_at(self.light.tint, nm)
+        }
     }
     pub fn filter_transmission(&self, h: f64, nm: f64) -> f64 {
         if !self.filter_grad {
             return self.transmission(nm) * self.filter_density_a.clamp(0., 1.);
         }
         let u = ((h + 1.) * 0.5).clamp(0., 1.);
+        let density = (self.filter_density_a * (1. - u) + self.filter_density_b * u).clamp(0., 1.);
+        if self.light.spectral {
+            let a = self.light.spd.at(nm);
+            let b = tint_at(self.filter_tint_b, nm);
+            return (a * (1. - u) + b * u) * density;
+        }
         let rgb = std::array::from_fn(|k| {
             (f64::from(self.light.tint[k]) * (1. - u) + f64::from(self.filter_tint_b[k]) * u)
                 .round()
                 .clamp(0., 255.) as u8
         });
-        let density = (self.filter_density_a * (1. - u) + self.filter_density_b * u).clamp(0., 1.);
         self.light.curve.at(nm) * tint_at(rgb, nm) * density
     }
 }
-fn tint_at(tint: [u8; 3], nm: f64) -> f64 {
+pub(super) fn tint_at(tint: [u8; 3], nm: f64) -> f64 {
     let [r, g, b] = tint.map(|v| f64::from(v) / 255.);
     if nm < 546.1 {
         b + (g - b) * ((nm - 486.1) / 60.).max(0.)

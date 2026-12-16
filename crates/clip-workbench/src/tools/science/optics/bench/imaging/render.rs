@@ -99,6 +99,7 @@ struct Target<'a> {
     layers: usize,
     rays: usize,
     measured: bool,
+    spectral: bool,
     path: Option<[usize; 2]>,
 }
 impl Target<'_> {
@@ -221,7 +222,11 @@ impl Target<'_> {
                 (i as f64 / (self.layers - 1) as f64 - camera.settings.focus) * camera.settings.span
             }
         };
-        let samples = camera.settings.spectrum.samples(channel, single, self.rays);
+        let mut spec = camera.settings.spectrum;
+        if self.spectral && single.is_none() && spec.bands == 3 {
+            spec.bands = 31;
+        }
+        let samples = spec.samples(channel, single, self.rays);
         let n = samples.len();
         for (i, (nm, power)) in samples.into_iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {
@@ -361,6 +366,7 @@ pub(in super::super) fn expose(
         layers: if depth.is_empty() { 1 } else { 3 },
         rays,
         measured: map.is_some(),
+        spectral: super::super::spectrum::uses_spectral(scene),
         path: None,
     };
     let mut channels: [(Vec<f32>, f32); 3] = std::thread::scope(|scope| {

@@ -180,6 +180,7 @@ impl super::light::Settings {
             && (1.0..=3.).contains(&self.nd)
             && (5.0..=150.).contains(&self.abbe)
             && self.curve.0.iter().all(|v| (0.0..=1.).contains(v))
+            && self.spd.valid()
             && (0.0..=1.).contains(&self.leakage)
             && self.birefringence.abs() <= 1.
             && (0.0..=5000.).contains(&self.thickness_um)

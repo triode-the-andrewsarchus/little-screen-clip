@@ -41,10 +41,24 @@ pub(super) fn measure(
     let tangent = probe.tangent();
     let pos = probe.pos;
 
-    let wavelengths: &[f64] = if rgb {
-        &plate::RGB
+    let use_spd = rgb && super::spectrum::uses_spectral(scene);
+    let wavelengths: Vec<(f64, [f64; 3])> = if use_spd {
+        super::spectrum::integration_bands()
+            .iter()
+            .map(|b| (b.nm, b.rgb.map(f64::from)))
+            .collect()
+    } else if rgb {
+        plate::RGB
+            .iter()
+            .enumerate()
+            .map(|(c, &w)| {
+                let mut rgb_w = [0.0; 3];
+                rgb_w[c] = 1.0;
+                (w, rgb_w)
+            })
+            .collect()
     } else {
-        std::slice::from_ref(&nm)
+        vec![(nm, [1.0 / 3.0; 3])]
     };
     let count = samples_per_fan.max(2) as i32;
 
@@ -57,8 +71,11 @@ pub(super) fn measure(
     let mut max_y = f64::NEG_INFINITY;
     let mut ch_w = [0.0_f64; 3];
 
-    for (ch_idx, &w_nm) in wavelengths.iter().enumerate() {
+    for (w_nm, rgb_w) in wavelengths {
         for source in scene.iter().filter(|s| s.kind == Kind::Source && !s.muted) {
+            if use_spd && source.transmission(w_nm) * source.light.power <= 1e-6 {
+                continue;
+            }
             let mut rays = Vec::new();
             if source.emission == Emission::SingleRay {
                 rays.push((0.0, source.launch(0.)));
@@ -98,7 +115,9 @@ pub(super) fn measure(
                             min_y = min_y.min(y);
                             max_y = max_y.max(y);
                             if rgb {
-                                ch_w[ch_idx] += power;
+                                for c in 0..3 {
+                                    ch_w[c] += power * rgb_w[c];
+                                }
                             }
                         }
                     },
@@ -122,12 +141,9 @@ pub(super) fn measure(
     let centroid = sum_wy / sum_w;
     let var = (sum_wy2 / sum_w - centroid * centroid).max(0.);
     let rgb_pct = if rgb {
-        let tot = (ch_w[0] + ch_w[1] + ch_w[2]).max(1e-12);
-        [
-            ch_w[0] / tot * 100.,
-            ch_w[1] / tot * 100.,
-            ch_w[2] / tot * 100.,
-        ]
+        let ch = ch_w.map(|v| v.max(0.0));
+        let tot = (ch[0] + ch[1] + ch[2]).max(1e-12);
+        [ch[0] / tot * 100., ch[1] / tot * 100., ch[2] / tot * 100.]
     } else {
         [100. / 3.; 3]
     };

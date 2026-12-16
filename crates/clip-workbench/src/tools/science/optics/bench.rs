@@ -19,6 +19,7 @@ mod preview;
 mod probe;
 mod project;
 mod snap;
+mod spectrum;
 mod trace;
 
 use super::{CHANNELS, accent, field, value, view};

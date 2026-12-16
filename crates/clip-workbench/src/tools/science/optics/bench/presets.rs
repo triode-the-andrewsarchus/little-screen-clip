@@ -36,6 +36,8 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Cyan separation",
             "Tinted window",
             "Graduated ND & gel",
+            "RGB LED vs prism",
+            "Didymium metamerism",
         ],
     ),
     (
@@ -145,6 +147,8 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
         (1, 8) => "Cyan filter passing green and blue bands",
         (1, 9) => "Tilted greenish glass window introducing lateral shift",
         (1, 10) => "Graduated warm-to-cool split gel filter with ND falloff",
+        (1, 11) => "Visually-white 3-spike RGB LED splitting into 3 discrete beams through a prism",
+        (1, 12) => "Daylight & RGB LED metamers diverging through multi-notch didymium glass",
         (2, 0) => "Two aligned linear polarizers at 0 deg",
         (2, 1) => "Orthogonal 0 deg / 90 deg crossed polarizers",
         (2, 2) => "Second polarizer at 45 deg following Malus's law",
@@ -301,6 +305,30 @@ fn glass(s: &mut Vec<Part>, i: usize) {
             f.filter_density_a = 0.95;
             f.filter_tint_b = [70, 170, 255];
             f.filter_density_b = 0.25;
+        }
+        11 => {
+            s.truncate(1);
+            s[0].emission = Emission::Collimated;
+            s[0].half = 12.;
+            s[0].light.spectral = true;
+            s[0].light.spd = super::spectrum::SpectralCurve::rgb_led();
+            let prism = add(s, Prism, 160.);
+            prism.apex = 32.;
+            prism.glass = 1; // N-SF11 high dispersion
+        }
+        12 => {
+            s[0].light.spectral = true;
+            s[0].light.spd = super::spectrum::SpectralCurve::daylight_d65();
+            let f = add(s, Filter, 190.);
+            f.light.spectral = true;
+            f.light.spd = super::spectrum::SpectralCurve::didymium();
+            let mut led = Part::new(Source, 20.);
+            led.emission = Emission::Collimated;
+            led.half = 14.;
+            led.pos.y = 40.;
+            led.light.spectral = true;
+            led.light.spd = super::spectrum::SpectralCurve::rgb_led();
+            s.push(led);
         }
         _ => {
             add(s, Filter, 180.).light.tint =
