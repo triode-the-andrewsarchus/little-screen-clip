@@ -76,7 +76,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
   - Add spinner + progress bar + live best merit, `%` delta indicators, interactive click/drag histogram to set `Pass below`, and re-enable the Study split divider.
   - Tests: study selections and options survive project tweaks and tab switches.
 
-- [ ] **OB-12: Non-flickering Image Quality plots, series legends & Airy/enlarged spot view**
+- [x] **OB-12: Non-flickering Image Quality plots, series legends & Airy/enlarged spot view**
   - Files: `bench/imaging/plots.rs`, `bench/imaging/quality.rs`
   - Add named series legends and tooltip series names + adaptive Y-tick formatting to `Chart::draw`.
   - Keep previous `QualityPanel` results visible (with subtle `"Updating…"` spinner) during recomputation; overlay Airy disk circle on spots and support click-to-enlarge spot inspector; guard Through-focus chart against accidental drag-release refocus.

@@ -15,12 +15,16 @@ pub(in super::super) struct QualityPanel {
     spots: Vec<Option<Spot>>,
     direction: usize,
     index: usize,
+    enlarged: Option<usize>,
     psf: bool,
     transfer: Option<(usize, Vec<V>)>,
 }
 const STEPS: usize = 8;
 impl QualityPanel {
     pub fn show(&mut self, ui: &mut Ui, p: &mut Project, aspect: f64, h: f32) {
+        let end = [V::new(0., 1.), V::new(aspect, 0.), V::new(aspect, 1.)][self.direction]
+            * p.scene[0].half;
+        let ready = self.refresh(ui, p, end);
         ui.horizontal_wrapped(|ui| {
             ui.strong("Field");
             for (i, label) in ["Vertical", "Horizontal", "Diagonal"].iter().enumerate() {
@@ -29,19 +33,24 @@ impl QualityPanel {
             ui.separator();
             ui.selectable_value(&mut self.psf, false, "Spot diagram");
             ui.selectable_value(&mut self.psf, true, "Point spread");
-            ui.weak("Select a field position below");
+            if self.job.is_some() {
+                ui.separator();
+                ui.spinner();
+                ui.weak("Updating…");
+            } else {
+                ui.weak("Click a field cell to inspect & enlarge");
+            }
         });
-        let end = [V::new(0., 1.), V::new(aspect, 0.), V::new(aspect, 1.)][self.direction]
-            * p.scene[0].half;
-        if !self.refresh(ui, p, end) {
+        if !ready {
             return;
         }
+        self.index = self.index.min(self.spots.len().saturating_sub(1));
         let row_h = (h * 0.21).clamp(100., 220.);
         let radius = self
             .spots
             .iter()
             .flatten()
-            .map(|s| s.fit.rms(0.) * 2.4)
+            .map(|s| (s.fit.rms(0.) * 2.4).max(s.airy_radius_mm() * 1.25))
             .fold(0.005, f64::max);
         ui.horizontal(|ui| {
             let width = (ui.available_width() - ui.spacing().item_spacing.x * STEPS as f32)
@@ -49,11 +58,16 @@ impl QualityPanel {
             for (i, s) in self.spots.iter().enumerate() {
                 let (r, response) = ui.allocate_exact_size(vec2(width, row_h), Sense::click());
                 if response.clicked() {
-                    self.index = i;
+                    if self.enlarged == Some(i) {
+                        self.enlarged = None;
+                    } else {
+                        self.index = i;
+                        self.enlarged = Some(i);
+                    }
                 }
                 let painter = ui.painter_at(r);
                 painter.rect_filled(r, 5., view::plot_bg(ui));
-                if i == self.index || response.hovered() {
+                if i == self.index || self.enlarged == Some(i) || response.hovered() {
                     painter.rect_stroke(
                         r,
                         5.,
@@ -89,11 +103,23 @@ impl QualityPanel {
                     FontId::monospace(12.),
                     ink,
                 );
+                response.on_hover_text(if let Some(s) = s {
+                    format!(
+                        "Field {:.1}% · RMS {:.2} µm · GEO {:.2} µm · Airy {:.2} µm\nClick to {} enlarged view",
+                        100. * i as f64 / STEPS as f64,
+                        s.fit.rms(0.) * 1000.,
+                        s.geo_radius_mm() * 1000.,
+                        s.airy_radius_mm() * 1000.,
+                        if self.enlarged == Some(i) { "close" } else { "open" }
+                    )
+                } else {
+                    "Blocked field position".into()
+                });
             }
         });
         ui.horizontal_wrapped(|ui| {
             ui.weak(format!(
-                "RMS radius   ·   frame ±{:.2} µm   ·   source plane",
+                "RMS radius   ·   frame ±{:.2} µm   ·   dashed ring = Airy disk",
                 radius * 1000.
             ));
             if p.rgb {
@@ -105,6 +131,64 @@ impl QualityPanel {
             ui.colored_label(view::trace_color(ui, AQUA), "Horizontal");
             ui.colored_label(view::trace_color(ui, GOLD), "Vertical");
         });
+        if let Some(enlarged_idx) = self.enlarged {
+            if let Some(Some(s)) = self.spots.get(enlarged_idx) {
+                let mut close = false;
+                egui::Frame::new()
+                    .inner_margin(vec2(10., 8.))
+                    .corner_radius(6.)
+                    .fill(view::plot_bg(ui))
+                    .stroke((1., super::super::accent(ui).gamma_multiply(0.5)))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.strong(format!(
+                                "Enlarged spot · {:.1}% field",
+                                100. * enlarged_idx as f64 / STEPS as f64
+                            ));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.button("Close").clicked() {
+                                        close = true;
+                                    }
+                                },
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            let spot_radius = (s.geo_radius_mm() * 1.15)
+                                .max(s.airy_radius_mm() * 1.35)
+                                .max(0.005);
+                            let (big_r, _) =
+                                ui.allocate_exact_size(vec2(190., 190.), Sense::hover());
+                            ui.painter()
+                                .rect_filled(big_r, 4., ui.visuals().extreme_bg_color);
+                            paint_spot(ui, s, big_r.shrink(8.), spot_radius, self.psf);
+                            ui.vertical(|ui| {
+                                ui.monospace(format!("Box ±{:.2} µm", spot_radius * 1000.));
+                                ui.monospace(format!(
+                                    "RMS radius  {:.2} µm",
+                                    s.fit.rms(0.) * 1000.
+                                ));
+                                ui.monospace(format!(
+                                    "GEO radius  {:.2} µm",
+                                    s.geo_radius_mm() * 1000.
+                                ));
+                                ui.monospace(format!(
+                                    "Airy radius {:.2} µm",
+                                    s.airy_radius_mm() * 1000.
+                                ));
+                                ui.monospace(format!("Throughput  {:.1}%", s.throughput * 100.));
+                                ui.monospace(format!("Best focus  {:+.3} mm", s.fit.focus()));
+                            });
+                        });
+                    });
+                if close {
+                    self.enlarged = None;
+                }
+            } else {
+                self.enlarged = None;
+            }
+        }
         let dh = (h - row_h - 190.).max(300.) / 2.;
         if let Some(s) = &self.spots[self.index] {
             let max = (1.5 / (s.fit.rms(0.) + 1e-6)).clamp(0.1, 200.);
@@ -134,17 +218,19 @@ impl QualityPanel {
                 BackgroundJobs::global(),
                 move |stop| measure(&project, end, STEPS, 768, stop),
             ));
-            self.spots.clear();
-            self.transfer = None;
         }
         if let Some(job) = &self.job {
             if let Some(r) = job.poll() {
                 self.job = None;
                 self.spots = r.ok().flatten().unwrap_or_default();
+                self.transfer = None;
             } else {
                 ui.ctx().request_repaint_after(Duration::from_millis(15));
-                ui.weak("Tracing pupil…");
-                return false;
+                if self.spots.is_empty() {
+                    ui.weak("Tracing pupil…");
+                    return false;
+                }
+                return true;
             }
         }
         if self.spots.is_empty() {
@@ -164,17 +250,17 @@ impl QualityPanel {
             (
                 "Field curvature · best focus in mm",
                 vec![
-                    (AQUA, series(|s| s.fit.split().x)),
-                    (GOLD, series(|s| s.fit.split().y)),
+                    (AQUA, "Horizontal", series(|s| s.fit.split().x)),
+                    (GOLD, "Vertical", series(|s| s.fit.split().y)),
                 ],
             ),
             (
                 "Radial distortion · %",
-                vec![(AQUA, series(|s| s.distortion))],
+                vec![(AQUA, "Distortion", series(|s| s.distortion))],
             ),
             (
                 "Pupil throughput · %",
-                vec![(GOLD, series(|s| s.throughput * 100.))],
+                vec![(GOLD, "Throughput", series(|s| s.throughput * 100.))],
             ),
         ];
         ui.columns(3, |cols| {
@@ -231,6 +317,22 @@ fn paint_spot(ui: &Ui, s: &Spot, r: Rect, radius: f64, psf: bool) {
             );
         }
     }
+    let airy_px = (s.airy_radius_mm() / radius) as f32 * r.width() * 0.5;
+    if airy_px > 1.5 {
+        let ring = view::trace_color(ui, Color32::WHITE).gamma_multiply(0.75);
+        let segs = 32;
+        for k in (0..segs).step_by(2) {
+            let a0 = k as f32 * std::f32::consts::TAU / segs as f32;
+            let a1 = (k + 1) as f32 * std::f32::consts::TAU / segs as f32;
+            painter.line_segment(
+                [
+                    r.center() + vec2(a0.cos(), a0.sin()) * airy_px,
+                    r.center() + vec2(a1.cos(), a1.sin()) * airy_px,
+                ],
+                (1.1, ring),
+            );
+        }
+    }
 }
 fn details(ui: &mut Ui, s: &Spot, h: f32, fmax: f64, transfer: &[V]) -> Option<f64> {
     let m = s.fit;
@@ -244,8 +346,8 @@ fn details(ui: &mut Ui, s: &Spot, h: f32, fmax: f64, transfer: &[V]) -> Option<f
             range: [0., fmax],
             cursor: None,
             lines: vec![
-                (AQUA, transfer.iter().map(|v| v.x).collect()),
-                (GOLD, transfer.iter().map(|v| v.y).collect()),
+                (AQUA, "Horizontal", transfer.iter().map(|v| v.x).collect()),
+                (GOLD, "Vertical", transfer.iter().map(|v| v.y).collect()),
             ],
         }
         .draw(&mut cols[0], h);
@@ -256,6 +358,7 @@ fn details(ui: &mut Ui, s: &Spot, h: f32, fmax: f64, transfer: &[V]) -> Option<f
             cursor: Some(0.),
             lines: vec![(
                 AQUA,
+                "RMS radius",
                 (0..=100)
                     .map(|i| 1000. * m.rms(span * (i as f64 / 50. - 1.)))
                     .collect(),
@@ -291,4 +394,39 @@ fn details(ui: &mut Ui, s: &Spot, h: f32, fmax: f64, transfer: &[V]) -> Option<f
     });
     ui.weak("Geometric point spread · MTF includes an equivalent circular diffraction limit · Color compares red and blue.");
     offset
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quality_panel_retains_prior_spots_while_job_is_pending() {
+        let mut p = super::super::super::presets::make(0, 0);
+        p.imaging.active = true;
+        let precomputed = measure(&p, V::new(0., p.scene[0].half), STEPS, 32, &false.into())
+            .expect("preset should trace spots");
+
+        let mut panel = QualityPanel {
+            key: Some((p.clone(), V::new(0., p.scene[0].half))),
+            spots: precomputed,
+            ..Default::default()
+        };
+        let initial_len = panel.spots.len();
+
+        // Trigger a key mismatch so refresh spawns a new background job.
+        p.scene[2].pos.x += 5.;
+        let ctx = egui::Context::default();
+        let mut raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000., 600.))),
+            ..Default::default()
+        };
+        let mut retained = false;
+        let mut out = ctx.run_ui(raw.take(), |ui| {
+            retained = panel.refresh(ui, &p, V::new(0., p.scene[0].half));
+        });
+        out.textures_delta.clear();
+        assert!(retained || panel.job.is_none());
+        assert_eq!(panel.spots.len(), initial_len);
+    }
 }

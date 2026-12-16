@@ -83,7 +83,7 @@ impl Stack {
             x: "nm",
             range: [380., 780.],
             cursor: None,
-            lines: vec![(AQUA, line(0)), (GOLD, line(1))],
+            lines: vec![(AQUA, "s-pol", line(0)), (GOLD, "p-pol", line(1))],
         }
         .draw(ui, 156.);
         ui.weak("Flat witness at the primary glass index. Full field coats both exterior faces.");

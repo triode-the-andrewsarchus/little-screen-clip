@@ -313,7 +313,7 @@ impl Study {
                     x: "Pass",
                     range: [0., (r.samples.len() - 1) as f64],
                     cursor: None,
-                    lines: vec![(AQUA, r.samples.clone())],
+                    lines: vec![(AQUA, "Weighted error", r.samples.clone())],
                 }
                 .draw(&mut cols[1], h);
                 cols[2].strong("Changed values");
@@ -432,7 +432,7 @@ fn distribution(ui: &mut Ui, r: &Report, limit: &mut f64, h: f32) {
         x: "Worst RMS · µm (click/drag limit)",
         range: [lo, hi],
         cursor: (lo..=hi).contains(limit).then_some(*limit),
-        lines: vec![(GOLD, bins)],
+        lines: vec![(GOLD, "Trial count", bins)],
     })
     .draw_scrub(ui, (h - 65.).max(140.))
     {

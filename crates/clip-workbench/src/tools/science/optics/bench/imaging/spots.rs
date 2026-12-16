@@ -140,6 +140,15 @@ impl Spot {
         let outer = Moments::fit(self.samples.iter().copied().filter(|s| s.pupil > 0.78))?;
         Some(outer.focus() - inner.focus())
     }
+    pub fn airy_radius_mm(&self) -> f64 {
+        1.22 * self.wavelength * 1e-6 * self.fit.fnumber()
+    }
+    pub fn geo_radius_mm(&self) -> f64 {
+        self.samples
+            .iter()
+            .map(|s| (s.hit.point - self.fit.center).norm())
+            .fold(0., f64::max)
+    }
 }
 pub(super) fn measure(
     p: &Project,
