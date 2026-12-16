@@ -170,8 +170,7 @@ impl eframe::App for WorkbenchApp {
 
         let mut host_action = None;
 
-        if self.view == WorkbenchView::Palette
-            && !self.tools.finder.open
+        if self.rolling_audio_visible()
             && let Some(strip) = &mut self.rolling_audio_strip
         {
             let strip_colors =

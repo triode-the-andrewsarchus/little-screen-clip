@@ -16,6 +16,15 @@ impl Route {
             .windows(2)
             .map(|w| Segment { a: w[0], b: w[1] })
     }
+    // At a mitre the tube extends a radius beyond the centerline.
+    // The upright needs clearance at both ends for a return bend.
+    fn fits_bends(self, wall: f64, radius: f64, bends: usize) -> bool {
+        let [_, b, c, d] = self.nodes;
+        self.legs == bends + 1
+            && b.x >= wall + radius
+            && b.y - c.y >= radius * bends as f64
+            && (bends != 2 || c.x - d.x >= radius)
+    }
     pub fn offset(self, i: usize) -> V {
         match (i, self.legs) {
             (0, _) | (_, 1) => V::y(),
@@ -154,13 +163,8 @@ impl Geometry {
     }
     pub fn bend_error(&self, o: Opening) -> Option<&'static str> {
         let route = self.route(o);
-        let [_, b, c, d] = route.nodes;
         let radius = o.outer[1] * 0.5;
-        if route.legs != self.interior.bends + 1
-            || b.x < self.wall + radius
-            || b.y - c.y < radius * (route.legs - 1) as f64
-            || (route.legs == 3 && c.x - d.x < radius)
-        {
+        if !route.fits_bends(self.wall, radius, self.interior.bends) {
             return Some("Bends need longer legs. Reduce the turn depth, rise or number of bends.");
         }
         if self.port_gap(o) <= 0. {

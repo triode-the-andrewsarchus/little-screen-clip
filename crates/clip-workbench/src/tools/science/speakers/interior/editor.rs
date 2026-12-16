@@ -292,40 +292,45 @@ fn duct(ui: &mut Ui, p: &mut Project, u: Units) {
         ui.weak("Lengths follow the centerline. The last leg takes up the remaining length.");
     }
     if let Ok(size) = p.size() {
-        let g = Geometry::new(p, size);
-        if let Some(o) = g.openings.iter().find(|o| !o.driver()) {
-            ui.separator();
-            if g.length <= g.wall {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    "No usable duct. Increase port area or lower tuning.",
-                );
-            } else {
-                ui.strong(format!("Total {}", u.length(g.length)));
-            }
-            if g.folded()
-                && let Some(msg) = g.bend_error(*o)
-            {
-                ui.colored_label(ui.visuals().warn_fg_color, msg);
-            }
-            for (i, leg) in g.route(*o).legs().enumerate() {
-                super::super::read(ui, ["Inward", "Up", "Return"][i], u.length(leg.length()));
-            }
-            if !g.faults(p).is_empty() {
-                if let Some(fit) = fit_bends(p, size) {
-                    if ui
-                        .button(format!("Fit with {} bend(s)", fit.bends))
-                        .clicked()
-                    {
-                        p.interior = fit;
-                    }
-                } else {
-                    ui.weak("No bend fit found. Try a shorter port or a deeper box.");
+        duct_summary(ui, p, u, size);
+    }
+}
+
+fn duct_summary(ui: &mut Ui, p: &mut Project, u: Units, size: super::super::Size) {
+    let g = Geometry::new(p, size);
+    if let Some(o) = g.openings.iter().find(|o| !o.driver()) {
+        ui.separator();
+        if g.length <= g.wall {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "No usable duct. Increase port area or lower tuning.",
+            );
+        } else {
+            ui.strong(format!("Total {}", u.length(g.length)));
+        }
+        if g.folded()
+            && let Some(msg) = g.bend_error(*o)
+        {
+            ui.colored_label(ui.visuals().warn_fg_color, msg);
+        }
+        for (i, leg) in g.route(*o).legs().enumerate() {
+            super::super::read(ui, ["Inward", "Up", "Return"][i], u.length(leg.length()));
+        }
+        if !g.faults(p).is_empty() {
+            if let Some(fit) = fit_bends(p, size) {
+                if ui
+                    .button(format!("Fit with {} bend(s)", fit.bends))
+                    .clicked()
+                {
+                    p.interior = fit;
                 }
+            } else {
+                ui.weak("No bend fit found. Try a shorter port or a deeper box.");
             }
         }
     }
 }
+
 fn fit_bends(p: &Project, size: super::super::Size) -> Option<Interior> {
     let mut trial = *p;
     for bends in [1, 2] {

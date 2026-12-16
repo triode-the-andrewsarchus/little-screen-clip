@@ -163,8 +163,53 @@ impl Tester {
             .show(ui, |ui| self.controls(ui, height));
     }
 
+    fn layout_picker(&mut self, ui: &mut Ui) {
+        ui.label("Layout");
+        let auto_text = match &self.detected {
+            Some((id, raw)) => format!("Auto ({} · {raw})", id.label()),
+            None => format!("Auto (fallback · {})", LayoutId::QwertyUs.label()),
+        };
+        let selected_text = self
+            .prefs
+            .manual_layout
+            .map_or(auto_text.as_str(), |id| id.label());
+        let mut next_manual = self.prefs.manual_layout;
+        egui::ComboBox::from_id_salt("keyboard_layout")
+            .selected_text(selected_text)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut next_manual, None, auto_text);
+                ui.separator();
+                for &id in ALL_LAYOUTS {
+                    ui.selectable_value(&mut next_manual, Some(id), id.label());
+                }
+            });
+        if next_manual != self.prefs.manual_layout {
+            self.edited = true;
+            self.prefs.manual_layout = next_manual;
+            self.storage_error = None;
+            let prefs = self.prefs;
+            self.writer
+                .start(ui.ctx(), move || layouts::save_prefs(prefs));
+        }
+        if self.prefs.manual_layout.is_none()
+            && ui
+                .add_enabled(
+                    self.init_job.is_none() && self.detect_job.is_none(),
+                    egui::Button::new("Re-detect"),
+                )
+                .on_hover_text("Re-query OS / compositor active keyboard layout")
+                .clicked()
+        {
+            let ctx = ui.ctx().clone();
+            self.detect_job = Some(Task::start_unbounded(&STORAGE, move |_| {
+                let res = layouts::detect_system_layout();
+                ctx.request_repaint();
+                res
+            }));
+        }
+    }
+
     fn controls(&mut self, ui: &mut Ui, height: f32) {
-        let layout = self.active_layout();
         let top = ui.cursor().top();
         ui.horizontal_wrapped(|ui| {
             let testing = self.capture.is_some();
@@ -185,52 +230,7 @@ impl Tester {
                 self.peak = self.down.len();
             }
             ui.separator();
-            ui.label("Layout");
-            let selected_text = match self.prefs.manual_layout {
-                Some(id) => id.label().to_owned(),
-                None => match &self.detected {
-                    Some((id, raw)) => format!("Auto ({} · {raw})", id.label()),
-                    None => format!("Auto ({})", LayoutId::QwertyUs.label()),
-                },
-            };
-            let mut next_manual = self.prefs.manual_layout;
-            egui::ComboBox::from_id_salt("keyboard_layout")
-                .selected_text(selected_text)
-                .show_ui(ui, |ui| {
-                    let auto_text = match &self.detected {
-                        Some((id, raw)) => format!("Auto (detected: {} · {raw})", id.label()),
-                        None => format!("Auto (fallback: {})", LayoutId::QwertyUs.label()),
-                    };
-                    ui.selectable_value(&mut next_manual, None, auto_text);
-                    ui.separator();
-                    for &id in ALL_LAYOUTS {
-                        ui.selectable_value(&mut next_manual, Some(id), id.label());
-                    }
-                });
-            if next_manual != self.prefs.manual_layout {
-                self.edited = true;
-                self.prefs.manual_layout = next_manual;
-                self.storage_error = None;
-                let prefs = self.prefs;
-                self.writer
-                    .start(ui.ctx(), move || layouts::save_prefs(prefs));
-            }
-            if self.prefs.manual_layout.is_none()
-                && ui
-                    .add_enabled(
-                        self.init_job.is_none() && self.detect_job.is_none(),
-                        egui::Button::new("Re-detect"),
-                    )
-                    .on_hover_text("Re-query OS / compositor active keyboard layout")
-                    .clicked()
-            {
-                let ctx = ui.ctx().clone();
-                self.detect_job = Some(Task::start_unbounded(&STORAGE, move |_| {
-                    let res = layouts::detect_system_layout();
-                    ctx.request_repaint();
-                    res
-                }));
-            }
+            self.layout_picker(ui);
             ui.separator();
             ui.strong(format!("{} tested", self.hits.len()));
             ui.label(format!(
@@ -241,7 +241,7 @@ impl Tester {
             if !self.last.is_empty() {
                 ui.monospace(format!(
                     "{} ({})   ×{}",
-                    caption(layout, &self.last),
+                    caption(self.active_layout(), &self.last),
                     self.last,
                     self.hits[&self.last]
                 ));
@@ -264,6 +264,7 @@ impl Tester {
             "Start test, then press each key. System shortcuts may be intercepted by the desktop."
         });
         ui.add_space(16.);
+        let layout = self.active_layout();
         self.draw_map(ui, layout, height - (ui.cursor().top() - top) - 58.);
         ui.add_space(12.);
         ui.horizontal_wrapped(|ui| {

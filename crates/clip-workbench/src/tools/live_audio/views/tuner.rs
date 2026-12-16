@@ -51,6 +51,80 @@ pub(super) fn label(n: i32) -> String {
     )
 }
 impl Trace {
+    fn meter(&self, ui: &mut Ui, active: Option<Point>, n: i32, reference: f32) {
+        let target = self.target(n);
+        let compact = ui.available_width() < 620.;
+        let (r, _) = graph(ui, if compact { 166. } else { 108. });
+        let p = ui.painter_at(r);
+        let row = if compact { r.top() + 32. } else { r.center().y };
+        if let Some(point) = active {
+            let cents = (1000. * (point.mean - target)).round() / 10. + 0.;
+            let color = if cents.abs() <= 3. {
+                trace_color(ui, AQUA)
+            } else {
+                trace_color(ui, GOLD)
+            };
+            p.text(
+                pos2(r.left() + 14., row),
+                Align2::LEFT_CENTER,
+                label(n),
+                FontId::proportional(if compact { 36. } else { 48. }),
+                color,
+            );
+            p.text(
+                r.center_top() + vec2(0., if compact { 76. } else { 23. }),
+                Align2::CENTER_CENTER,
+                format!(
+                    "{:.2} Hz    ·    Target {:.2} Hz",
+                    frequency(point.mean, reference),
+                    frequency(target, reference)
+                ),
+                FontId::monospace((r.width() / 23.).clamp(9., 17.)),
+                color,
+            );
+            let (value, font) = if cents.abs() >= 100. {
+                (format!("{cents:+.0}"), 23.)
+            } else {
+                (format!("{cents:+.1}"), 29.)
+            };
+            p.text(
+                pos2(r.right() - 67., row - 9.),
+                Align2::CENTER_CENTER,
+                value,
+                FontId::monospace(font),
+                color,
+            );
+            let status = if cents.abs() <= 3. {
+                "IN TUNE"
+            } else if cents < 0. {
+                "CENTS FLAT"
+            } else {
+                "CENTS SHARP"
+            };
+            p.text(
+                pos2(r.right() - 67., row + 17.),
+                Align2::CENTER_CENTER,
+                status,
+                FontId::monospace(13.),
+                ui.visuals().text_color(),
+            );
+            needle(ui, r, Some((cents, 100. * (point.raw - target))));
+        } else {
+            p.text(
+                r.center_top() + vec2(0., 21.),
+                Align2::CENTER_CENTER,
+                if let Some(k) = self.locked.filter(|_| self.piano) {
+                    format!("{}   ·   {:.2} Hz", label(k), frequency(target, reference))
+                } else {
+                    "Play or sing one note".into()
+                },
+                FontId::proportional(18.),
+                ui.visuals().text_color(),
+            );
+            needle(ui, r, None);
+        }
+    }
+
     pub(in crate::tools::live_audio) fn clear(&mut self) {
         self.samples.clear();
     }
@@ -287,76 +361,7 @@ impl State {
         }
         let target = trace.target(n);
         let active = self.meter.pitch.and(last);
-        let compact = ui.available_width() < 620.;
-        let (r, _) = graph(ui, if compact { 166. } else { 108. });
-        let p = ui.painter_at(r);
-        let row = if compact { r.top() + 32. } else { r.center().y };
-        if let Some(point) = active {
-            let cents = (1000. * (point.mean - target)).round() / 10. + 0.;
-            let color = if cents.abs() <= 3. {
-                trace_color(ui, AQUA)
-            } else {
-                trace_color(ui, GOLD)
-            };
-            p.text(
-                pos2(r.left() + 14., row),
-                Align2::LEFT_CENTER,
-                label(n),
-                FontId::proportional(if compact { 36. } else { 48. }),
-                color,
-            );
-            p.text(
-                r.center_top() + vec2(0., if compact { 76. } else { 23. }),
-                Align2::CENTER_CENTER,
-                format!(
-                    "{:.2} Hz    ·    Target {:.2} Hz",
-                    frequency(point.mean, reference),
-                    frequency(target, reference)
-                ),
-                FontId::monospace((r.width() / 23.).clamp(9., 17.)),
-                color,
-            );
-            let (value, font) = if cents.abs() >= 100. {
-                (format!("{cents:+.0}"), 23.)
-            } else {
-                (format!("{cents:+.1}"), 29.)
-            };
-            p.text(
-                pos2(r.right() - 67., row - 9.),
-                Align2::CENTER_CENTER,
-                value,
-                FontId::monospace(font),
-                color,
-            );
-            let status = if cents.abs() <= 3. {
-                "IN TUNE"
-            } else if cents < 0. {
-                "CENTS FLAT"
-            } else {
-                "CENTS SHARP"
-            };
-            p.text(
-                pos2(r.right() - 67., row + 17.),
-                Align2::CENTER_CENTER,
-                status,
-                FontId::monospace(13.),
-                ui.visuals().text_color(),
-            );
-            needle(ui, r, Some((cents, 100. * (point.raw - target))));
-        } else {
-            p.text(
-                r.center_top() + vec2(0., 21.),
-                Align2::CENTER_CENTER,
-                if let Some(k) = trace.locked.filter(|_| trace.piano) {
-                    format!("{}   ·   {:.2} Hz", label(k), frequency(target, reference))
-                } else {
-                    "Play or sing one note".into()
-                },
-                FontId::proportional(18.),
-                ui.visuals().text_color(),
-            );
-            needle(ui, r, None);
-        }
+        trace.meter(ui, active, n, reference);
         ui.horizontal_wrapped(|ui| {
             let detected = self.meter.pitch.map_or_else(
                 || "Detected".to_owned(),

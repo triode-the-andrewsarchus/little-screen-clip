@@ -555,35 +555,40 @@ fn run_cmd(program: &str, args: &[&str]) -> Option<String> {
 }
 
 pub(super) fn detect_system_layout() -> Option<(LayoutId, String)> {
-    if std::env::var_os("SCROLLSOCK").is_some()
-        && let Some(out) = run_cmd("scrollmsg", &["-t", "get_inputs"])
-        && let Some(hit) = parse_sway_inputs(&out)
-    {
-        return Some(hit);
-    }
-    if std::env::var_os("SWAYSOCK").is_some()
-        && let Some(out) = run_cmd("swaymsg", &["-t", "get_inputs"])
-        && let Some(hit) = parse_sway_inputs(&out)
-    {
-        return Some(hit);
-    }
-    if std::env::var_os("NIRI_SOCKET").is_some()
-        && let Some(out) = run_cmd("niri", &["msg", "--json", "keyboard-layouts"])
-        && let Some(hit) = parse_niri_layouts(&out)
-    {
-        return Some(hit);
-    }
-    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
-        && let Some(out) = run_cmd("hyprctl", &["devices", "-j"])
-        && let Some(hit) = parse_hyprctl_devices(&out)
-    {
-        return Some(hit);
-    }
-    if std::env::var_os("DISPLAY").is_some()
-        && let Some(out) = run_cmd("setxkbmap", &["-query"])
-        && let Some(hit) = parse_setxkbmap(&out)
-    {
-        return Some(hit);
+    type Parse = fn(&str) -> Option<(LayoutId, String)>;
+    let sources: &[(&str, &str, &[&str], Parse)] = &[
+        (
+            "SCROLLSOCK",
+            "scrollmsg",
+            &["-t", "get_inputs"],
+            parse_sway_inputs,
+        ),
+        (
+            "SWAYSOCK",
+            "swaymsg",
+            &["-t", "get_inputs"],
+            parse_sway_inputs,
+        ),
+        (
+            "NIRI_SOCKET",
+            "niri",
+            &["msg", "--json", "keyboard-layouts"],
+            parse_niri_layouts,
+        ),
+        (
+            "HYPRLAND_INSTANCE_SIGNATURE",
+            "hyprctl",
+            &["devices", "-j"],
+            parse_hyprctl_devices,
+        ),
+        ("DISPLAY", "setxkbmap", &["-query"], parse_setxkbmap),
+    ];
+    for &(env, program, args, parse) in sources {
+        if std::env::var_os(env).is_some()
+            && let Some(hit) = run_cmd(program, args).as_deref().and_then(parse)
+        {
+            return Some(hit);
+        }
     }
     if let Ok(layout) = std::env::var("XKB_DEFAULT_LAYOUT") {
         let variant = std::env::var("XKB_DEFAULT_VARIANT").unwrap_or_default();
@@ -591,12 +596,9 @@ pub(super) fn detect_system_layout() -> Option<(LayoutId, String)> {
             return Some((id, id.label().to_owned()));
         }
     }
-    if let Some(out) = run_cmd("localectl", &["status"])
-        && let Some(hit) = parse_localectl(&out)
-    {
-        return Some(hit);
-    }
-    None
+    run_cmd("localectl", &["status"])
+        .as_deref()
+        .and_then(parse_localectl)
 }
 
 #[cfg(test)]

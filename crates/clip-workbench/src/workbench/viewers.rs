@@ -54,16 +54,20 @@ impl WorkbenchApp {
             || self.midi_load_job.is_some()
     }
 
+    pub(crate) fn rolling_audio_visible(&self) -> bool {
+        self.view == WorkbenchView::Palette && !self.tools.finder.open && !self.modal_active()
+    }
+
     pub(crate) fn retire_hidden_rolling_audio(&mut self) {
-        let hidden =
-            self.view != WorkbenchView::Palette || self.tools.finder.open || self.modal_active();
-        if hidden && let Some(strip) = &mut self.rolling_audio_strip {
+        if !self.rolling_audio_visible()
+            && let Some(strip) = &mut self.rolling_audio_strip
+        {
             strip.stop();
         }
     }
 
     pub fn is_audio_region_active(&self) -> bool {
-        self.view == WorkbenchView::Palette
+        self.rolling_audio_visible()
             && self
                 .rolling_audio_strip
                 .as_ref()

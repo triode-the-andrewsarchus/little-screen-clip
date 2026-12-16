@@ -275,6 +275,10 @@ impl Panel {
         None
     }
     fn plane(&mut self, ui: &mut Ui) {
+        let mut result = None;
+        let submitted = |ui: &Ui, edit: egui::Response| {
+            edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
+        };
         ui.horizontal_wrapped(|ui| {
             if ui
                 .toggle_value(&mut self.roots, "Polynomial roots")
@@ -294,38 +298,31 @@ impl Panel {
                     .char_limit(1024)
                     .hint_text(hint),
             );
-            if ui.button("Draw").clicked()
-                || r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
-            {
+            if ui.button("Draw").clicked() || submitted(ui, r) {
                 self.points.clear();
-                match plane_data(&self.plane, self.roots) {
-                    Ok(p) => {
-                        self.points = p;
-                        self.problem = None
-                    }
-                    Err(e) => self.problem = Some(e),
-                }
+                result = Some(plane_data(&self.plane, self.roots));
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Transform");
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.transform)
                     .desired_width(215.)
                     .hint_text("z^2 + i"),
             );
-            if ui.button("Apply").clicked()
-                || (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-            {
-                match transform(&self.points, &self.transform) {
-                    Ok(values) => {
-                        self.points = values;
-                        self.problem = None;
-                    }
-                    Err(e) => self.problem = Some(e),
-                }
+            if ui.button("Apply").clicked() || submitted(ui, edit) {
+                result = Some(transform(&self.points, &self.transform));
             }
         });
+        if let Some(result) = result {
+            match result {
+                Ok(points) => {
+                    self.points = points;
+                    self.problem = None;
+                }
+                Err(error) => self.problem = Some(error),
+            }
+        }
         if let Some(e) = &self.problem {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }

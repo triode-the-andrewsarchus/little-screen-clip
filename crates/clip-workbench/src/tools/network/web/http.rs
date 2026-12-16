@@ -32,22 +32,8 @@ pub(super) fn send(req: Request) -> Result<Reply> {
     {
         return Err("Use an HTTP(S) URL without embedded credentials.".into());
     }
-    let mut request = ureq::http::Request::builder()
-        .method(*METHODS.get(req.method).ok_or("Unknown HTTP method")?)
-        .uri(&url[..url::Position::AfterQuery]);
-    for line in req.headers.lines().filter(|s| !s.trim().is_empty()) {
-        let (key, value) = line
-            .split_once(':')
-            .ok_or("Separate header names and values with a colon")?;
-        request = request.header(key.trim(), value.trim());
-    }
-    let request = request
-        .body(if req.method >= 2 {
-            req.body
-        } else {
-            String::new()
-        })
-        .map_err(|e| e.to_string())?;
+    let method = *METHODS.get(req.method).ok_or("Unknown HTTP method")?;
+    let request = req.build(&url, method)?;
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(15)))
         .http_status_as_error(false)
@@ -90,11 +76,7 @@ pub(super) fn send(req: Request) -> Result<Reply> {
         status: response.status().as_u16(),
         ms: start.elapsed().as_millis(),
         bytes: bytes.len(),
-        source: format!(
-            "{} {}",
-            METHODS[req.method],
-            &url[..url::Position::AfterQuery]
-        ),
+        source: format!("{} {}", method, &url[..url::Position::AfterQuery]),
         headers,
         body,
         truncated,
@@ -104,6 +86,25 @@ pub(super) fn send(req: Request) -> Result<Reply> {
 }
 
 impl Request {
+    fn build(self, url: &Url, method: &str) -> Result<ureq::http::Request<String>> {
+        let mut request = ureq::http::Request::builder()
+            .method(method)
+            .uri(&url[..url::Position::AfterQuery]);
+        for line in self.headers.lines().filter(|s| !s.trim().is_empty()) {
+            let (key, value) = line
+                .split_once(':')
+                .ok_or("Separate header names and values with a colon")?;
+            request = request.header(key.trim(), value.trim());
+        }
+        request
+            .body(if self.method >= 2 {
+                self.body
+            } else {
+                String::new()
+            })
+            .map_err(|e| e.to_string())
+    }
+
     fn edit(&mut self, ui: &mut Ui, h: f32) {
         let payload = self.method >= 2;
         view::heading(ui, "Request headers", |ui| {

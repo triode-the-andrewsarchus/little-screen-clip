@@ -223,46 +223,49 @@ impl Query {
         if current.iter().any(|&i| i >= vars.len()) {
             *current = [0, 1];
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Correlation");
-            for slot in 0..2 {
-                egui::ComboBox::from_id_salt(("link", slot))
-                    .selected_text(&vars[current[slot]])
-                    .show_ui(ui, |ui| {
-                        for (i, label) in vars.iter().enumerate() {
-                            if i != current[1 - slot] {
-                                ui.selectable_value(&mut current[slot], i, label);
+        let selected = ui
+            .horizontal_wrapped(|ui| {
+                ui.label("Correlation");
+                for slot in 0..2 {
+                    egui::ComboBox::from_id_salt(("link", slot))
+                        .selected_text(&vars[current[slot]])
+                        .show_ui(ui, |ui| {
+                            for (i, label) in vars.iter().enumerate() {
+                                if i != current[1 - slot] {
+                                    ui.selectable_value(&mut current[slot], i, label);
+                                }
                             }
-                        }
-                    });
-            }
-            let [a, b] = *current;
-            let key = (a.min(b), a.max(b));
-            let mut r = *self.links.get(&key).unwrap_or(&0.);
-            if ui
-                .add(
-                    egui::Slider::new(&mut r, -1.0..=1.)
-                        .step_by(0.01)
-                        .fixed_decimals(2),
-                )
-                .changed()
-            {
-                if r.abs() < 0.001 {
-                    self.links.remove(&key);
-                } else {
-                    self.links.insert(key, r);
+                        });
                 }
-            }
-            if !self.links.is_empty() && ui.button("Clear all").clicked() {
-                self.links.clear();
-            }
-        });
+                let [a, b] = *current;
+                let key = (a.min(b), a.max(b));
+                let mut r = *self.links.get(&key).unwrap_or(&0.);
+                if ui
+                    .add(
+                        egui::Slider::new(&mut r, -1.0..=1.)
+                            .step_by(0.01)
+                            .fixed_decimals(2),
+                    )
+                    .changed()
+                {
+                    if r.abs() < 0.001 {
+                        self.links.remove(&key);
+                    } else {
+                        self.links.insert(key, r);
+                    }
+                }
+                if !self.links.is_empty() && ui.button("Clear all").clicked() {
+                    self.links.clear();
+                }
+                key
+            })
+            .inner;
         if !self.links.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 for (&(a, b), r) in &self.links {
                     if ui
                         .selectable_label(
-                            *current == [a, b] || *current == [b, a],
+                            selected == (a, b),
                             format!("{} ↔ {}   {r:+.2}", a + 1, b + 1),
                         )
                         .clicked()
