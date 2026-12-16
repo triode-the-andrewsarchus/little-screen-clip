@@ -145,7 +145,8 @@ impl Lab {
         self.active = index;
     }
     pub(super) fn show(&mut self, ui: &mut Ui, height: f32) {
-        ui.columns(2, |cols| {
+        let columns = if ui.available_width() < 770. { 1 } else { 2 };
+        ui.columns(columns, |cols| {
             crate::tools::view::panel(&mut cols[0], |ui| {
                 ui.horizontal_wrapped(|ui| {
                     self.editor.picker.layout_controls(ui);
@@ -163,9 +164,10 @@ impl Lab {
                     &mut self.pair.colors[self.active],
                 );
             });
-            self.blends(&mut cols[1]);
-            cols[1].separator();
-            self.harmonies(&mut cols[1]);
+            let right = &mut cols[columns - 1];
+            self.blends(right);
+            right.separator();
+            self.harmonies(right);
         });
     }
     fn color_pair(&mut self, ui: &mut Ui) {
@@ -256,7 +258,7 @@ impl Lab {
         });
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 65.), egui::Sense::hover());
         ui.painter().rect_filled(r, 5., color(b));
-        ui.painter().text(
+        ui.painter_at(r).text(
             r.center(),
             egui::Align2::CENTER_CENTER,
             "The quick brown fox   Aa 123",

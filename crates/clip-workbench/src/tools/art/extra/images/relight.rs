@@ -84,7 +84,7 @@ fn preview(request: Preview, cancel: &AtomicBool) -> Result<Arc<Frame>, String> 
 }
 
 #[derive(Default)]
-pub(super) struct Studio {
+pub(in crate::tools::art::extra) struct Studio {
     settings: Settings,
     source: Option<std::sync::Weak<RgbaImage>>,
     running: Option<Running>,
@@ -95,6 +95,12 @@ pub(super) struct Studio {
     view: view::View,
 }
 impl Studio {
+    pub(in crate::tools::art::extra) fn suspend(&mut self) {
+        // Dropping Task signals CommandRequest and retires stale delivery.
+        self.running = None;
+        self.preview.cancel();
+    }
+
     fn source_changed(&mut self, art: &Artwork) {
         let identity = Arc::downgrade(&art.full);
         if self
@@ -106,9 +112,7 @@ impl Studio {
         }
         self.source = Some(identity);
         self.result = None;
-        if let Some(run) = &self.running {
-            run.task.token.store(true, Ordering::Relaxed);
-        }
+        self.suspend();
         self.error.clear();
         self.preview = Cache::default();
         self.view = view::View::default();
@@ -300,20 +304,28 @@ impl Settings {
         ui.horizontal(|ui| {
             label(ui, "Steps");
             ui.spacing_mut().slider_width =
-                ui.available_width() - ui.spacing().interact_size.x - ui.spacing().item_spacing.x;
+                (ui.available_width() - ui.spacing().interact_size.x - ui.spacing().item_spacing.x)
+                    .max(65.);
             ui.add(egui::Slider::new(&mut self.steps, 6..=40))
                 .on_hover_text("More steps take longer and can refine the lighting.");
         });
+        let compact = ui.available_width() < 313.;
+        if compact {
+            ui.label("Seed");
+        }
         ui.horizontal(|ui| {
-            label(ui, "Seed");
+            if !compact {
+                label(ui, "Seed");
+            }
             let dice =
                 crate::Icon::Dice.image_tinted(crate::CONTROL_ICON_SIZE, ui.visuals().text_color());
             let gap = ui.spacing().item_spacing.x;
-            let width = ui.available_width() - crate::CONTROL_HEIGHT - gap;
+            let width = (ui.available_width() - crate::CONTROL_HEIGHT - gap).max(190.);
             ui.allocate_ui(vec2(width, crate::CONTROL_HEIGHT), |ui| {
                 // Reserve ten digits, so changing the seed never moves the dice.
                 ui.spacing_mut().interact_size.x = 116.;
-                ui.spacing_mut().slider_width = width - ui.spacing().interact_size.x - gap;
+                ui.spacing_mut().slider_width =
+                    (width - ui.spacing().interact_size.x - gap).max(60.);
                 ui.add(
                     egui::Slider::new(&mut self.seed, 0..=u32::MAX)
                         .smart_aim(false)

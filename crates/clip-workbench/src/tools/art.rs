@@ -120,7 +120,7 @@ impl Art {
         [&TOOLS.map(Tool::title)[..], extra::TABS].concat()
     }
     pub(super) fn select(&mut self, i: usize) {
-        self.displays = Default::default();
+        self.suspend();
         self.error = None;
         self.tool = Self::item(i);
     }
@@ -171,6 +171,7 @@ impl Art {
         self.displays.dismiss()
     }
     pub(super) fn suspend(&mut self) {
+        self.extra.suspend();
         self.displays = Default::default();
     }
     pub(crate) fn capturing(&self) -> bool {
@@ -302,7 +303,7 @@ impl Art {
             .find(|tabs| Tab::row_fits(ui, tabs))
             .unwrap_or_else(|| make_tabs(true, true));
         if let Some(tool) = TabBar::new("art_tool", self.tool, &tabs, palette).show(ui) {
-            self.displays = Default::default();
+            self.suspend();
             self.tool = tool;
             self.error = None;
         }

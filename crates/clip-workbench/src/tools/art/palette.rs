@@ -86,11 +86,9 @@ impl Studio {
             let height =
                 (available - controls - 195.).clamp(158., (ui.available_width() / 3.).max(158.));
             let mut map = Mapping::default();
-            ui.columns(3, |cols| {
-                let [graph, picker, ui] = cols else { return };
-                self.editor.show(graph, picker, height);
-                map.colors = self.editor.graph.colors();
-
+            let narrow = ui.available_width() < 925.;
+            let mut preview = |ui: &mut Ui, editor: &mut editor::Editor| {
+                map.colors = editor.graph.colors();
                 self.files.references(ui, art);
                 map.method = *method;
                 let key = Preview(map.clone(), art.small.clone(), ui.ctx().clone());
@@ -110,14 +108,14 @@ impl Studio {
                     self.hovering,
                 );
                 if let Some(rgb) = point {
-                    self.editor.assign(rgb);
+                    editor.assign(rgb);
                 }
                 ui.horizontal_wrapped(|ui| {
                     ui.selectable_value(&mut self.view, View::Original, "Original");
                     ui.selectable_value(&mut self.view, View::Split, "Split");
                     ui.selectable_value(&mut self.view, View::Result, "Result")
                         .on_hover_text("Show the recolored image");
-                    self.files.save_image(ui, &self.editor.graph, &map, art);
+                    self.files.save_image(ui, &editor.graph, &map, art);
                 });
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Dither");
@@ -129,7 +127,21 @@ impl Studio {
                         ui.selectable_value(method, value, name);
                     }
                 });
-            });
+            };
+            if narrow {
+                ui.columns(2, |cols| {
+                    let [graph, picker] = cols else { return };
+                    self.editor.show(graph, picker, height);
+                });
+                ui.separator();
+                preview(ui, &mut self.editor);
+            } else {
+                ui.columns(3, |cols| {
+                    let [graph, picker, image] = cols else { return };
+                    self.editor.show(graph, picker, height);
+                    preview(image, &mut self.editor);
+                });
+            }
             ui.separator();
             swatches(ui, &map.colors, samples, &mut self.editor);
         });

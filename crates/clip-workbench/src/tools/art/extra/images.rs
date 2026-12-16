@@ -27,7 +27,7 @@ pub(super) struct Studio {
     compare: view::View,
     vision: view::View,
     pixels: pixels::Studio,
-    relight: relight::Studio,
+    pub(super) relight: relight::Studio,
     vision_settings: Vision,
     preview: Cache<Request, TextureHandle>,
     metrics: Cache<[Source; 2], Stats>,
@@ -197,18 +197,21 @@ fn report(ui: &mut Ui, metrics: &mut Cache<[Source; 2], Stats>, a: &Artwork, b: 
 
 impl Studio {
     pub(super) fn open(&mut self, ctx: &Context, index: usize, path: std::path::PathBuf) {
+        self.relight.suspend();
         let input = &mut self.inputs[if index == 3 { self.active } else { 0 }];
         input.open(ctx, path);
     }
     fn input(&mut self, ui: &mut Ui, index: usize, item: Option<&crate::ClipItem>) {
-        self.inputs[0].poll(
+        if self.inputs[0].poll(
             ui,
             if index == 3 || index == 6 {
                 Reference::Cat
             } else {
                 Reference::Synth
             },
-        );
+        ) {
+            self.relight.suspend();
+        }
         if index == 3 {
             self.inputs[1].poll(ui, Reference::Pedals);
             ui.horizontal_wrapped(|ui| {

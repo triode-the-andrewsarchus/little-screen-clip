@@ -102,7 +102,7 @@ pub(super) struct Studio {
     editor: Editor,
     undo: Undoer<Ramp>,
     dimensions: [u32; 2],
-    preview: Option<(Ramp, u32, TextureHandle)>,
+    preview: Option<(Ramp, [u32; 2], TextureHandle)>,
 }
 impl Default for Studio {
     fn default() -> Self {
@@ -233,19 +233,18 @@ impl Studio {
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         let rect = bounds.shrink2(vec2(10., 15.));
         let w = (rect.width() * ui.ctx().pixels_per_point()).clamp(2., 4096.) as u32;
+        let h = (rect.height() * ui.ctx().pixels_per_point())
+            .round()
+            .clamp(2., 4096.) as u32;
         if self
             .preview
             .as_ref()
-            .is_none_or(|(r, width, _)| *r != self.ramp || *width != w)
-            && let Ok(img) = self.ramp.render(
-                w,
-                (rect.height() * ui.ctx().pixels_per_point()).round() as u32,
-                &AtomicBool::new(false),
-            )
+            .is_none_or(|(r, size, _)| *r != self.ramp || *size != [w, h])
+            && let Ok(img) = self.ramp.render(w, h, &AtomicBool::new(false))
         {
             self.preview = Some((
                 self.ramp.clone(),
-                w,
+                [w, h],
                 super::super::palette::artwork::texture(ui.ctx(), &img),
             ));
         }

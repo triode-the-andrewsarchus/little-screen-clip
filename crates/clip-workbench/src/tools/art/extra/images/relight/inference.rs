@@ -89,7 +89,9 @@ fn predict(
         }
         return Err(err
             .lines()
-            .next_back()
+            .rev()
+            .map(str::trim)
+            .find(|s| !s.is_empty())
             .unwrap_or("IC-Light stopped without returning an image.")
             .to_owned());
     }

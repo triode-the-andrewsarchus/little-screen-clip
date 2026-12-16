@@ -42,6 +42,10 @@ pub(super) fn accepts_image(index: usize) -> bool {
     matches!(index, 1 | 3 | 4 | 6)
 }
 impl State {
+    pub(super) fn suspend(&mut self) {
+        self.images.relight.suspend();
+    }
+
     pub(super) fn lab_color(&mut self, index: usize, color: Color32) {
         self.lab.set_color(index, super::palette::graph::rgb(color));
     }
@@ -92,6 +96,7 @@ impl State {
                                 &mut self.export,
                             );
                         } else {
+                            self.suspend();
                             self.lighting.show(ui, h, &mut self.export);
                         }
                     }
