@@ -90,6 +90,7 @@ fn extend_edges(grid: &mut [Landing], side: usize) {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Target<'a> {
     camera: &'a Train<'a>,
     width: usize,
@@ -98,13 +99,14 @@ struct Target<'a> {
     layers: usize,
     rays: usize,
     measured: bool,
+    path: Option<[usize; 2]>,
 }
 impl Target<'_> {
     fn point(&self, object: V, pupil: V, depth: f64, nm: f64) -> Option<Landing> {
         let t = self.camera;
         let ray = t.launch(object, pupil, depth)?;
         let row = object.y / t.source.half;
-        let trace = |light| t.trace(ray, nm, light);
+        let trace = |light| t.follow(ray, nm, light, self.path, |_| {});
         let mut src = *t.source;
         if self.measured {
             src.light.degree = 0.;
@@ -149,6 +151,53 @@ impl Target<'_> {
         }
         extend_edges(&mut points, self.grid + 1);
         points
+    }
+    fn composite(
+        &self,
+        source: &[Pixel],
+        c: usize,
+        nm: f64,
+        depth: &[u8],
+        cancel: &AtomicBool,
+    ) -> Option<(Vec<f32>, f32)> {
+        let mut stray = self.camera.settings.stray;
+        let pairs = if stray.active {
+            super::ghosts::rank(self.camera)
+        } else {
+            Vec::new()
+        };
+        stray.only = stray.only.filter(|path| pairs.iter().any(|v| v.0 == *path));
+        let (mut image, mut fraction) = if stray.active && stray.only.is_some() {
+            (vec![0.; source.len()], 0.)
+        } else {
+            self.channel(source, c, nm, depth, cancel)?
+        };
+        if stray.active {
+            for (pair, _) in pairs {
+                if stray.only.is_some_and(|path| path != pair) {
+                    continue;
+                }
+                let isolated = stray.only.is_some();
+                let bounce = Self {
+                    path: Some(pair),
+                    rays: if isolated {
+                        self.rays
+                    } else {
+                        self.rays.clamp(4, 12)
+                    },
+                    ..*self
+                };
+                let (reflection, coverage) = bounce.channel(source, c, nm, depth, cancel)?;
+                if isolated {
+                    fraction = coverage;
+                }
+                for (v, g) in image.iter_mut().zip(reflection) {
+                    *v += g * stray.boost as f32;
+                }
+            }
+        }
+        stray.diffuse(&mut image, self.width);
+        Some((image, fraction))
     }
     fn channel(
         &self,
@@ -307,13 +356,14 @@ pub(in super::super) fn expose(
         layers: if depth.is_empty() { 1 } else { 3 },
         rays,
         measured: map.is_some(),
+        path: None,
     };
     let channels = std::thread::scope(|scope| {
         let jobs = std::array::from_fn::<_, 3, _>(|c| {
             let target = &target;
             let src = &src;
             let depth = &depth;
-            scope.spawn(move || target.channel(src, c, single.unwrap_or(RGB[c]), depth, cancel))
+            scope.spawn(move || target.composite(src, c, single.unwrap_or(RGB[c]), depth, cancel))
         });
         jobs.into_iter()
             .map(|job| job.join().ok().flatten())

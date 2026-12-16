@@ -56,6 +56,8 @@ pub(super) struct Part {
     pub glass: usize,
     #[serde(default)]
     pub index_offset: f64,
+    #[serde(default)]
+    pub film: super::imaging::Stack,
     pub emission: Emission,
     pub negative: bool,
     pub apex: f64,
@@ -102,6 +104,7 @@ impl Part {
             },
             glass: 0,
             index_offset: 0.,
+            film: Default::default(),
             emission: Emission::Collimated,
             negative: false,
             apex: 48.,

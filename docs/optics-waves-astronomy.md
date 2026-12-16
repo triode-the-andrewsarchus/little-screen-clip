@@ -49,6 +49,14 @@ The search minimizes a weighted combination of center and outer RMS spot radius,
 
 In **Tolerances**, the ± entries are independent uniform manufacturing errors. The seed repeats the same draws. The ranked list varies one parameter at a time in both directions. The histogram, median and 95th percentile use the largest RMS spot radius across five vertical object points for each valid random build. The pass rate includes invalid builds as failures. Inspect the worst valid photo without modifying the project. These studies use the nominal object plane and sampled geometric optics. Run settings apply to the current study.
 
+### Coatings and stray light
+
+In **Full field → Ghosts** choose a lens assembly or glass block. The surface list uses component and face numbers. Selecting a pair isolates a ray path reflecting at the later face, then the earlier face, before traveling back to the detector. The plot shows the axial source in vertical projection. The pair list ranks up to twelve double reflections by the product of their normal-incidence green reflectances. The actual plate rendering traces angles, stops and losses in both directions. Strong off-axis reflections and higher orders can be missed.
+
+Set **Ghost gain** to 1× for the physical model. Isolating a faint ghost initially raises this diagnostic gain to 100×. Composite combines all listed paths with the transmitted image. Scatter mixes some light into a uniform veil. Barrel return adds a diffuse edge-weighted approximation from row and column energy. Neither control models a mechanical housing.
+
+Select a glass component and choose a coating or edit up to six layers from air toward glass. Both exterior faces use the same stack. The witness graph uses the primary glass index at 546 nm. The renderer includes the actual glass dispersion. The [transfer-matrix method](https://github.com/sbyrnes321/tmm) resolves phase and polarization within a lossless stack. Separate ghost paths sum as incoherent intensities.
+
 ### Lens prescriptions
 
 In **Layouts → Lens assemblies** start with a singlet, cemented doublet or triplet. Select the lens and choose **Edit surfaces** to enter signed radii. The reference axis runs left to right before tilt. A positive radius places the center of curvature after the vertex. Zero gives a plane. **From front** measures the axial distance to a glass interface from the first vertex. Changing the overall thickness scales those distances proportionally. The diagram shows the cemented faces and rays refract directly between the adjacent glasses.

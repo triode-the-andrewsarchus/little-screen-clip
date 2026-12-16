@@ -91,6 +91,7 @@ impl Part {
     fn valid_dims(&self) -> bool {
         self.group <= 32
             && self.index_offset.abs() <= 0.1
+            && self.film.valid()
             && self.ior_checked()
             && self
                 .lens

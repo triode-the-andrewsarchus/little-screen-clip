@@ -1,6 +1,10 @@
 //! Full-field camera simulation alongside the non-sequential bench section.
 mod study;
 pub(super) use study::Study;
+mod film;
+pub(super) use film::Stack;
+mod ghosts;
+pub(super) use ghosts::paths;
 mod depth;
 mod plots;
 mod quality;
@@ -13,6 +17,7 @@ pub(super) enum Page {
     Quality,
     Optimize,
     Tolerances,
+    Ghosts,
 }
 mod render;
 mod train;
@@ -27,6 +32,7 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub(super) struct Settings {
     pub active: bool,
+    pub stray: ghosts::Stray,
     pub blades: u8,
     pub rotation: f64,
     pub roundness: f64,
@@ -40,6 +46,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             active: false,
+            stray: Default::default(),
             blades: 0,
             rotation: 0.,
             roundness: 0.,
@@ -53,7 +60,8 @@ impl Default for Settings {
 }
 impl Settings {
     pub fn valid(&self) -> bool {
-        (self.blades == 0 || (3..=16).contains(&self.blades))
+        self.stray.valid()
+            && (self.blades == 0 || (3..=16).contains(&self.blades))
             && (0.0..=1.).contains(&self.roundness)
             && self.rotation.abs() <= 180.
             && (0.1..=1.).contains(&self.squeeze)

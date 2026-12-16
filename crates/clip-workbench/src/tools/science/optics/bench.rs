@@ -209,6 +209,7 @@ impl Bench {
                 ui.selectable_value(&mut self.page, imaging::Page::Quality, "Image quality");
                 ui.selectable_value(&mut self.page, imaging::Page::Optimize, "Optimize");
                 ui.selectable_value(&mut self.page, imaging::Page::Tolerances, "Tolerances");
+                ui.selectable_value(&mut self.page, imaging::Page::Ghosts, "Ghosts");
             }
             save.export_status(ui, &["optics.json"]);
         });
@@ -342,6 +343,8 @@ impl Bench {
                 self.page = imaging::Page::Diagram;
                 return;
             }
+        } else if self.project.imaging.active && self.page == imaging::Page::Ghosts {
+            imaging::paths(ui, &mut self.project, diagram, &mut self.selected);
         } else {
             self.canvas(ui, diagram, nm);
         }

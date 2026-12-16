@@ -213,10 +213,31 @@ impl<'a> Train<'a> {
         }
         Some(Ray { point, direction })
     }
-    pub fn trace(&self, mut ray: Ray, nm: f64, mut light: Stokes) -> Option<Hit> {
-        for (i, surface) in self.surfaces.iter().enumerate() {
+    pub fn trace(&self, ray: Ray, nm: f64, light: Stokes) -> Option<Hit> {
+        self.follow(ray, nm, light, None, |_| {})
+    }
+    pub fn follow(
+        &self,
+        mut ray: Ray,
+        nm: f64,
+        mut light: Stokes,
+        path: Option<[usize; 2]>,
+        mut visit: impl FnMut(Vec3),
+    ) -> Option<Hit> {
+        let [first, last] = path.unwrap_or([0, 0]);
+        if path.is_some() && (first >= last || last >= self.surfaces.len()) {
+            return None;
+        }
+        let mut i = 0;
+        let mut reflections = 0;
+        visit(ray.point);
+        while let Some(surface) = self.surfaces.get(i) {
+            let backward = reflections == 1;
+            let reflect =
+                path.is_some() && ((reflections == 0 && i == last) || (backward && i == first));
             let start = ray.point;
             let (point, normal) = surface.intersect(&mut ray)?;
+            visit(ray.point);
             let p = surface.part;
             if p.kind == Plate {
                 let d = surface.local(ray.direction);
@@ -240,35 +261,93 @@ impl<'a> Train<'a> {
                     let f = if p.negative { -p.focal } else { p.focal };
                     ray.direction = surface
                         .vector(Vec3::new(
-                            1.,
-                            d.y / d.x - point.y / f,
-                            d.z / d.x - point.z / f,
+                            d.x.signum(),
+                            d.y / d.x.abs() - point.y / f,
+                            d.z / d.x.abs() - point.z / f,
                         ))
                         .normalize();
                 }
                 Thick | Slab => {
-                    if surface.face > 0 {
+                    let (a, b) = surface.media(nm);
+                    let (a, b, n) = if backward {
+                        (b, a, -normal)
+                    } else {
+                        (a, b, normal)
+                    };
+                    if a > 1. {
                         light.scale(p.transmission(nm).powf((ray.point - start).norm() / 10.));
                     }
-                    let (before, after) = surface.media(nm);
-                    refract(&mut ray, normal, before / after, &mut light)?;
+                    let coating = if a == 1. || b == 1. {
+                        p.film
+                    } else {
+                        Default::default()
+                    };
+                    interface(&mut ray, n, [a, b], &mut light, coating, nm, reflect)?;
                 }
                 _ => light.filter(p, point.y / p.half, nm),
             }
+            if reflect {
+                reflections += 1;
+            }
+            i = if reflections == 1 {
+                i.checked_sub(1)?
+            } else {
+                i + 1
+            };
         }
         None
     }
 }
 
-fn refract(ray: &mut Ray, n: Vec3, ratio: f64, light: &mut Stokes) -> Option<()> {
+fn interface(
+    ray: &mut Ray,
+    n: Vec3,
+    [a, b]: [f64; 2],
+    light: &mut Stokes,
+    film: super::Stack,
+    nm: f64,
+    reflect: bool,
+) -> Option<()> {
     let cos = ray.direction.dot(&n);
-    let transverse = (ray.direction - n * cos) * ratio;
-    let d = 1. - transverse.norm_squared();
-    if d <= 0. || cos <= 0. {
+    if cos <= 1e-9 {
         return None;
     }
-    let out = d.sqrt();
-    light.glass(ratio, cos, Some(out));
-    ray.direction = transverse + n * out;
+    let ratio = a / b;
+    let transverse = (ray.direction - n * cos) * ratio;
+    let d = 1. - transverse.norm_squared();
+    if d <= 0. && !reflect {
+        return None;
+    }
+    let s = ray.direction.cross(&n);
+    let angle = |dir: Vec3| s.dot(&dir.cross(&Vec3::z())).atan2(s.z).to_degrees();
+    let new_dir = if reflect {
+        ray.direction - n * (2. * cos)
+    } else {
+        transverse + n * d.sqrt()
+    };
+    let basis = if s.norm_squared() < 1e-18 {
+        0.
+    } else {
+        angle(ray.direction)
+    };
+    light.rotate(-basis);
+    if !reflect && film == super::Stack::default() {
+        light.glass(ratio, cos, Some(d.sqrt()));
+    } else {
+        let mut coeff = film.coeffs(a, b, cos, nm, reflect);
+        if reflect {
+            coeff[1] = -coeff[1];
+        }
+        if coeff.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
+        super::film::apply(light, coeff);
+    }
+    light.rotate(if s.norm_squared() < 1e-18 {
+        0.
+    } else {
+        angle(new_dir)
+    });
+    ray.direction = new_dir;
     Some(())
 }

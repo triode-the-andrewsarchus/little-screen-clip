@@ -258,6 +258,21 @@ impl Preview {
                 ),
             };
             ui.separator();
+            if let Some(key) = &self.key
+                && key.imaging.active
+                && key.imaging.stray.active
+            {
+                let s = key.imaging.stray;
+                let label = if s.only.is_some() {
+                    "Isolated ghost"
+                } else {
+                    "Ghosts"
+                };
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    format!("{label} · {:.0}×", s.boost),
+                );
+            }
             self.status(ui);
             blink
         })

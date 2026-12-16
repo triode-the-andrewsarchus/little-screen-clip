@@ -109,3 +109,26 @@ fn image_quality_recovers_known_focus_and_contrast() {
     assert!(edge.distortion.abs() < 1e-6);
     assert!(edge.throughput < b[0].as_ref().unwrap().throughput);
 }
+
+#[test]
+fn glass_slab_ghost_has_two_reflections_and_two_transmissions() {
+    use super::super::{Kind, Part};
+    let mut p = Project::default();
+    p.scene[1] = Part::new(Kind::Slab, 160.);
+    let t = Train::build(&p.scene, &p.imaging).unwrap();
+    let n = p.scene[1].ior(546.);
+    let r = ((n - 1.) / (n + 1.)).powi(2);
+    let ray = t.launch(V::zeros(), V::zeros(), 0.).unwrap();
+    let mut sequence = vec![];
+    let hit = t
+        .follow(
+            ray,
+            546.,
+            Stokes::emit(t.source, 0., 546.),
+            Some([0, 1]),
+            |pt| sequence.push(pt.x),
+        )
+        .unwrap();
+    assert_eq!(sequence, vec![20., 153., 167., 153., 167., 300.]);
+    assert!((hit.flux - r * r * (1. - r).powi(2)).abs() < 1e-10);
+}

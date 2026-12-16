@@ -3,7 +3,24 @@ use super::*;
 impl Bench {
     pub fn inspector(&mut self, ui: &mut Ui) {
         if self.project.imaging.active {
-            self.project.imaging.controls(ui);
+            if self.page == imaging::Page::Ghosts {
+                self.project.imaging.stray.controls(ui);
+            } else {
+                self.project.imaging.controls(ui);
+            }
+        }
+        if self.project.imaging.active
+            && let Some(p) = self.project.scene.get_mut(self.selected)
+            && p.refractive()
+        {
+            let n = p.ior(546.1);
+            if self.page == imaging::Page::Ghosts {
+                ui.weak(format!("{}  {}", self.selected + 1, p.name()));
+                p.film.controls(ui, n);
+                ui.separator();
+            } else {
+                ui.collapsing("Thin films", |ui| p.film.controls(ui, n));
+            }
         }
         let scene = &self.project.scene;
         if let Some(&p) = scene.get(self.selected) {

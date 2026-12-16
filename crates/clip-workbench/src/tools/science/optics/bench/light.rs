@@ -106,7 +106,7 @@ impl Stokes {
         self.u *= t;
         self.v *= t;
     }
-    fn rotate(&mut self, angle: f64) {
+    pub fn rotate(&mut self, angle: f64) {
         let (s, c) = (2. * angle).to_radians().sin_cos();
         (self.q, self.u) = (self.q * c - self.u * s, self.q * s + self.u * c);
     }
@@ -123,6 +123,18 @@ impl Stokes {
         self.u = -self.u;
         self.v = -self.v;
     }
+    pub fn diattenuate(&mut self, s: f64, p: f64, phase: f64) {
+        let a = (self.i + self.q) * 0.5 * s;
+        let b = (self.i - self.q) * 0.5 * p;
+        self.i = a + b;
+        self.q = a - b;
+        let k = (s * p).sqrt();
+        self.u *= k;
+        self.v *= k;
+        if phase != 0. {
+            self.phase(phase);
+        }
+    }
     pub fn glass(&mut self, ratio: f64, cos: f64, out_cos: Option<f64>) {
         // Fresnel power transmission. Only the transmitted ray is kept
         // below the critical angle. Total internal reflection adds phase.
@@ -130,13 +142,7 @@ impl Stokes {
             let flux = 4. * ratio * cos * t;
             let s = flux / (ratio * cos + t).powi(2);
             let p = flux / (cos + ratio * t).powi(2);
-            let a = (self.i + self.q) * 0.5 * s;
-            let b = (self.i - self.q) * 0.5 * p;
-            self.i = a + b;
-            self.q = a - b;
-            let k = (s * p).sqrt();
-            self.u *= k;
-            self.v *= k;
+            self.diattenuate(s, p, 0.);
         } else {
             let k = (1. - cos * cos - 1. / (ratio * ratio)).max(0.).sqrt();
             self.phase(2. * (k.atan2(cos) - (k * ratio * ratio).atan2(cos)));
