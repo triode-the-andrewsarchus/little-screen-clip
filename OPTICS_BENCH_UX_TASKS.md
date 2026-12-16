@@ -45,7 +45,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
   - Replace hidden `ComboBox` with an always-visible wrapped **Optical Train Strip** of chips showing mute/group badges.
   - Tests: headless `Bench::show` smoke test across Section and Full-Field pages.
 
-- [ ] **OB-7: Searchable 53-layout preset browser & project controls polish**
+- [x] **OB-7: Searchable 53-layout preset browser & project controls polish**
   - Files: `bench/preset_browser.rs`, `bench.rs`, `bench/presets.rs`, `bench/project.rs`
   - Replace 2-level nested hover menu with searchable 53-layout preset browser (category tabs, descriptions, component/Full-Field badges, `"New bench"`, active preset tracking, Section switch notice).
   - Track `loaded_name` for exports, retain decoded project in `pending_replace` with `"Replace anyway"`/`"Dismiss"` on edit conflict, and add loading spinner + dismissible error.

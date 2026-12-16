@@ -10,6 +10,7 @@ mod light;
 mod picker;
 mod plate;
 mod prescription;
+mod preset_browser;
 mod presets;
 mod preview;
 mod project;
@@ -31,6 +32,7 @@ pub(super) struct Bench {
     grab: Option<canvas::DragMode>,
     snap_hud: Option<(snap::SnapGuide, String)>,
     picker: picker::Picker,
+    presets: preset_browser::PresetBrowser,
     camera: canvas::Camera,
     fraction: f32,
     preview: preview::Preview,
@@ -49,6 +51,7 @@ impl Default for Bench {
             grab: None,
             snap_hud: None,
             picker: Default::default(),
+            presets: preset_browser::PresetBrowser::default(),
             camera: Default::default(),
             fraction: 0.52,
             preview: Default::default(),
@@ -150,24 +153,51 @@ impl Bench {
         }
     }
     fn layout_menu(&mut self, ui: &mut Ui) {
-        ui.menu_button("Layouts", |ui| {
-            for (group, (label, names)) in presets::GROUPS.iter().enumerate() {
-                ui.menu_button(*label, |ui| {
-                    for (i, name) in names.iter().enumerate() {
-                        if ui.button(*name).clicked() {
-                            let mut layout = presets::make(group, i);
-                            layout.imaging.active = self.project.imaging.active
-                                && layout.imaging.check(&layout.scene).is_ok();
-                            self.install(layout);
-                            self.selected = match group {
-                                2 => self.project.scene.len() - 1,
-                                1 if i >= 5 => 3,
-                                _ => 1,
-                            };
-                            ui.close();
-                        }
+        let label = match &self.presets.active_preset {
+            Some(name) => format!("Layouts · {name}"),
+            None => "Layouts".to_owned(),
+        };
+        ui.menu_button(label, |ui| {
+            ui.set_width(480.);
+            if let Some(action) = self.presets.show(ui) {
+                match action {
+                    preset_browser::Action::NewBench => {
+                        self.install(Project::default());
+                        self.presets.active_preset = None;
+                        self.presets.section_notice = None;
+                        self.files.loaded_name = None;
                     }
-                });
+                    preset_browser::Action::Load {
+                        group,
+                        index,
+                        name,
+                        mut project,
+                    } => {
+                        let was_full_field = self.project.imaging.active;
+                        let supports_full_field =
+                            was_full_field && {
+                                let mut check = project.imaging;
+                                check.active = true;
+                                check.check(&project.scene).is_ok()
+                            };
+                        project.imaging.active = supports_full_field;
+                        self.install(*project);
+                        self.presets.active_preset = Some(name.to_owned());
+                        self.files.loaded_name = Some(name.to_owned());
+                        self.presets.section_notice =
+                            (was_full_field && !supports_full_field).then(|| {
+                                format!(
+                                    "Switched to Section: \"{name}\" uses elements outside Full field."
+                                )
+                            });
+                        self.selected = match group {
+                            2 => self.project.scene.len() - 1,
+                            1 if index >= 5 => 3,
+                            _ => 1,
+                        };
+                    }
+                }
+                ui.close();
             }
         });
     }
@@ -233,6 +263,7 @@ impl Bench {
             save.export_status(ui, &["optics.json"]);
         });
         if self.project.imaging.active {
+            self.presets.section_notice = None;
             ui.horizontal_wrapped(|ui| {
                 ui.weak("Workspace");
                 ui.selectable_value(&mut self.page, imaging::Page::Diagram, "Bench");
@@ -241,6 +272,18 @@ impl Bench {
                 ui.selectable_value(&mut self.page, imaging::Page::Tolerances, "Tolerances");
                 ui.selectable_value(&mut self.page, imaging::Page::Ghosts, "Ghosts");
             });
+        }
+        if let Some(notice) = self.presets.section_notice.take() {
+            let mut dismiss = false;
+            ui.horizontal(|ui| {
+                ui.colored_label(ui.visuals().warn_fg_color, &notice);
+                if ui.button("×").on_hover_text("Dismiss notice").clicked() {
+                    dismiss = true;
+                }
+            });
+            if !dismiss {
+                self.presets.section_notice = Some(notice);
+            }
         }
         if !self.project.imaging.active {
             self.page = imaging::Page::Diagram;

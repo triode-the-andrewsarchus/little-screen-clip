@@ -124,15 +124,44 @@ impl super::light::Settings {
     }
 }
 
+type LoadedProject = (Project, Option<String>);
+
 #[derive(Default)]
 pub(super) struct Files {
     path: String,
+    pub loaded_name: Option<String>,
     pending: Option<Load>,
+    pending_replace: Option<LoadedProject>,
     error: Option<String>,
 }
 struct Load {
     original: Project,
-    job: Task<Result<Option<Project>, String>>,
+    job: Task<Result<Option<LoadedProject>, String>>,
+}
+impl Files {
+    pub fn export_filename(&self) -> String {
+        let Some(name) = self.loaded_name.as_deref() else {
+            return "optics.json".to_owned();
+        };
+        let clean: String = name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let trimmed = clean.trim_matches('_');
+        if trimmed.is_empty() {
+            "optics.json".to_owned()
+        } else if trimmed.ends_with(".json") {
+            trimmed.to_owned()
+        } else {
+            format!("{trimmed}.json")
+        }
+    }
 }
 impl Bench {
     pub(super) fn install(&mut self, project: Project) {
@@ -146,6 +175,7 @@ impl Bench {
     }
     pub fn open(&mut self, path: Option<PathBuf>) {
         self.files.error = None;
+        self.files.pending_replace = None;
         let job = Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
             let path = match path {
                 Some(p) => Some(p),
@@ -158,8 +188,12 @@ impl Bench {
                 )?,
             };
             let Some(path) = path else { return Ok(None) };
+            let name = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(ToOwned::to_owned);
             let bytes = read_file_snapshot(&path, 1024 * 1024).map_err(|e| e.to_string())?;
-            Project::decode(&bytes).map(Some)
+            Project::decode(&bytes).map(|p| Some((p, name)))
         });
         self.files.pending = Some(Load {
             original: self.project.clone(),
@@ -185,13 +219,49 @@ impl Bench {
         {
             self.open((!chooser).then(|| PathBuf::from(self.files.path.trim())));
         }
+        if self.files.pending.is_some() {
+            ui.spinner();
+            ui.weak("Opening…");
+        }
         let project = self.project.clone();
-        save.bytes_export(ui, "optics.json", move |_| {
+        let filename = self.files.export_filename();
+        save.bytes_export_named(ui, "optics.json", &filename, move |_| {
             serde_json::to_vec_pretty(&project).map_err(|e| e.to_string())
         });
 
-        if let Some(e) = &self.files.error {
-            ui.colored_label(ui.visuals().warn_fg_color, e);
+        if let Some((candidate, name)) = self.files.pending_replace.take() {
+            let mut decision = None;
+            ui.horizontal(|ui| {
+                ui.colored_label(ui.visuals().warn_fg_color, "Layout changed while opening:");
+                if ui.button("Replace anyway").clicked() {
+                    decision = Some(true);
+                }
+                if ui.button("Dismiss").clicked() {
+                    decision = Some(false);
+                }
+            });
+            match decision {
+                Some(true) => {
+                    self.install(candidate);
+                    self.files.loaded_name = name;
+                    self.presets.active_preset = None;
+                    self.presets.section_notice = None;
+                }
+                Some(false) => {}
+                None => self.files.pending_replace = Some((candidate, name)),
+            }
+        }
+        if let Some(e) = self.files.error.take() {
+            let mut dismiss = false;
+            ui.horizontal(|ui| {
+                ui.colored_label(ui.visuals().warn_fg_color, &e);
+                if ui.button("×").on_hover_text("Dismiss error").clicked() {
+                    dismiss = true;
+                }
+            });
+            if !dismiss {
+                self.files.error = Some(e);
+            }
         }
     }
     pub fn poll(&mut self, ctx: &egui::Context) {
@@ -203,10 +273,14 @@ impl Bench {
             return;
         };
         match result.map_err(|e| e.to_string()).and_then(|r| r) {
-            Ok(Some(p)) if self.project == load.original => self.install(p),
-            Ok(Some(_)) => {
-                self.files.error =
-                    Some("Layout changed while opening. Open again to replace it.".into())
+            Ok(Some((p, name))) if self.project == load.original => {
+                self.install(p);
+                self.files.loaded_name = name;
+                self.presets.active_preset = None;
+                self.presets.section_notice = None;
+            }
+            Ok(Some((p, name))) => {
+                self.files.pending_replace = Some((p, name));
             }
             Ok(None) => {}
             Err(e) => self.files.error = Some(e),
@@ -269,5 +343,21 @@ mod tests {
         bench.set_source(Emission::Collimated);
         assert_eq!(bench.project.scene[0].kind, Source);
         assert!(!bench.project.photo());
+    }
+
+    #[test]
+    fn pending_replace_and_export_filename_preserve_opened_layout() {
+        let mut bench = Bench::default();
+        let mut candidate = Project::default();
+        candidate.scene[0].half = 42.;
+        bench.files.pending_replace = Some((candidate.clone(), Some("cooke triplet".into())));
+        bench.files.loaded_name = Some("cooke triplet".into());
+        assert_eq!(bench.files.export_filename(), "cooke_triplet.json");
+
+        let (stored, name) = bench.files.pending_replace.take().unwrap();
+        assert_eq!(stored.scene[0].half, 42.);
+        assert_eq!(name.as_deref(), Some("cooke triplet"));
+        bench.install(stored);
+        assert_eq!(bench.project.scene[0].half, 42.);
     }
 }

@@ -365,9 +365,12 @@ impl Files {
     ) {
         // Snapshot the preview settings before opening the chooser.
         let (graph, map, img) = (graph.clone(), map.clone(), art.full.clone());
-        self.save_bytes(path, "recolored.png", move |cancel| {
-            format.encode(&graph, &map, &img, cancel)
-        });
+        self.save_bytes(
+            path,
+            "recolored.png",
+            "recolored.png".into(),
+            move |cancel| format.encode(&graph, &map, &img, cancel),
+        );
     }
     pub fn png_export(
         &mut self,
@@ -384,17 +387,26 @@ impl Files {
         name: &'static str,
         encode: impl FnOnce(&AtomicBool) -> Result<Vec<u8>, String> + Send + 'static,
     ) {
-        let kind = name
+        self.bytes_export_named(ui, name, name, encode);
+    }
+    pub fn bytes_export_named(
+        &mut self,
+        ui: &mut Ui,
+        slot: &'static str,
+        filename: &str,
+        encode: impl FnOnce(&AtomicBool) -> Result<Vec<u8>, String> + Send + 'static,
+    ) {
+        let kind = slot
             .rsplit_once('.')
             .map_or("file", |(_, suffix)| suffix)
             .to_ascii_uppercase();
         let chooser = clip_studios::ui_ext::is_zenity_available();
         ui.horizontal_wrapped(|ui| {
             let path = (!chooser).then(|| {
-                let destination = self.destinations.entry(name).or_default();
+                let destination = self.destinations.entry(slot).or_default();
                 ui.add(
                     egui::TextEdit::singleline(destination)
-                        .id_salt(name)
+                        .id_salt(slot)
                         .desired_width(265.)
                         .hint_text(format!("New absolute {kind} path")),
                 );
@@ -411,8 +423,8 @@ impl Files {
                 )
                 .clicked()
             {
-                self.save_bytes(path, name, encode);
-                self.export_source = Some(name);
+                self.save_bytes(path, slot, filename.to_owned(), encode);
+                self.export_source = Some(slot);
             }
         });
     }
@@ -435,7 +447,8 @@ impl Files {
     fn save_bytes(
         &mut self,
         path: Option<PathBuf>,
-        name: &'static str,
+        slot: &'static str,
+        filename: String,
         encode: impl FnOnce(&AtomicBool) -> Result<Vec<u8>, String> + Send + 'static,
     ) {
         self.saving = true;
@@ -443,12 +456,12 @@ impl Files {
             let path = match path {
                 Some(path) => path,
                 None => {
-                    let (_, suffix) = name.rsplit_once('.').ok_or("Missing file extension")?;
+                    let (_, suffix) = slot.rsplit_once('.').ok_or("Missing file extension")?;
                     let Some(mut path) = choose_file(
                         &[
                             "--save",
                             &format!("--title=Save {}", suffix.to_ascii_uppercase()),
-                            &format!("--filename={name}"),
+                            &format!("--filename={filename}"),
                         ],
                         cancel,
                     )?
