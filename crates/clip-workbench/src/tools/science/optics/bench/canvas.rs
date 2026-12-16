@@ -1,4 +1,37 @@
 use super::*;
+#[derive(Clone, Copy)]
+pub(super) enum DragMode {
+    Translate {
+        offset: V,
+    },
+    Rotate {
+        start_pointer_angle: Option<f64>,
+        start_part_angle: f64,
+    },
+    Pan,
+}
+
+pub(super) fn normalize_angle(deg: f64) -> f64 {
+    let mut a = (deg + 180.).rem_euclid(360.) - 180.;
+    if a <= -180. {
+        a += 360.;
+    }
+    if a.abs() < 1e-9 { 0. } else { a }
+}
+
+pub(super) fn snap_angle(raw_deg: f64, bypass_snap: bool) -> (f64, bool) {
+    let a = normalize_angle(raw_deg);
+    if bypass_snap {
+        return (a, false);
+    }
+    for special in [-135., -45., 45., 135.] {
+        if (a - special).abs() <= 3.5 {
+            return (special, true);
+        }
+    }
+    (normalize_angle((a / 10.).round() * 10.), true)
+}
+
 #[derive(Default)]
 pub(super) struct Camera {
     center: V,
@@ -84,7 +117,7 @@ impl Bench {
         if self.handle_placement(ui, &response, &before) {
             self.camera.zoom_under_pointer(ui, &response, &before);
         } else {
-            self.drag(&response, &before);
+            self.drag(ui, &response, &before);
             self.camera.zoom_under_pointer(ui, &response, &before);
         }
         let surface = Surface::new(ui, rect, &self.camera);
@@ -94,6 +127,7 @@ impl Bench {
         for (i, part) in self.project.scene.iter().enumerate() {
             surface.draw_part(*part, if self.selected == i { color } else { neutral });
         }
+        self.draw_rotation_handle(ui, &response, &surface, color);
         self.draw_placement_ghost(ui, &response, &surface, color);
         let wavelengths = if self.project.rgb {
             plate::RGB.to_vec()
@@ -133,7 +167,10 @@ impl Bench {
                 ink,
             );
         }
-        ui.weak("Drag empty space to pan   ·   Scroll to zoom   ·   Grid in mm   ·   +Y down");
+        self.draw_rotation_hud(ui, &response, &surface, color);
+        ui.weak(
+            "Drag part: move · Shift+drag or tip knob: rotate (10°/45° snap, Ctrl: free) · Drag space: pan · Scroll: zoom",
+        );
     }
     fn draw_rays(&self, surface: &Surface, wavelength: f64, color: Color32, source: Part) {
         let photo = source.emission == Emission::Photo;
@@ -233,7 +270,9 @@ impl Bench {
             }
         }
     }
-    fn drag(&mut self, r: &egui::Response, s: &Surface) {
+    fn drag(&mut self, ui: &Ui, r: &egui::Response, s: &Surface) {
+        let shift = ui.input(|i| i.modifiers.shift);
+        let bypass_snap = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
         if r.drag_started() || r.clicked() {
             self.grab = None;
             let Some(p) = r
@@ -244,22 +283,172 @@ impl Bench {
                 return;
             };
             let at = s.unmap(p);
-            if let Some(i) = s.select(&self.project.scene, p) {
+            if let Some(knob) = self
+                .project
+                .scene
+                .get(self.selected)
+                .map(|part| s.rotation_handle(*part))
+                && knob.distance(p) <= 10.
+            {
+                let part = self.project.scene[self.selected];
+                let delta = p - s.map(part.pos);
+                let start_pointer_angle = (delta.length() >= 6.)
+                    .then(|| (at.y - part.pos.y).atan2(at.x - part.pos.x).to_degrees());
+                self.grab = Some(DragMode::Rotate {
+                    start_pointer_angle,
+                    start_part_angle: part.angle,
+                });
+            } else if let Some(i) = s.select(&self.project.scene, p) {
                 self.selected = i;
-                self.grab = Some(self.project.scene[i].pos - at);
+                let part = self.project.scene[i];
+                if shift {
+                    let delta = p - s.map(part.pos);
+                    let start_pointer_angle = (delta.length() >= 6.)
+                        .then(|| (at.y - part.pos.y).atan2(at.x - part.pos.x).to_degrees());
+                    self.grab = Some(DragMode::Rotate {
+                        start_pointer_angle,
+                        start_part_angle: part.angle,
+                    });
+                } else {
+                    self.grab = Some(DragMode::Translate {
+                        offset: part.pos - at,
+                    });
+                }
+            } else if r.drag_started() {
+                self.grab = Some(DragMode::Pan);
             }
         }
-        if let (true, Some(grab), Some(point)) = (r.dragged(), self.grab, r.interact_pointer_pos())
+        if r.dragged()
+            && let Some(point) = r.interact_pointer_pos()
         {
-            let p = s.unmap(point) + grab;
-            self.project.move_component(self.selected, bounded(p));
-        } else if r.dragged() {
-            let delta = r.drag_delta();
-            self.camera.center =
-                bounded(self.camera.center - V::new(delta.x as f64, delta.y as f64) / s.scale);
+            match self.grab {
+                Some(DragMode::Translate { offset }) => {
+                    let p = s.unmap(point) + offset;
+                    self.project.move_component(self.selected, bounded(p));
+                }
+                Some(DragMode::Rotate {
+                    mut start_pointer_angle,
+                    start_part_angle,
+                }) => {
+                    if let Some(part) = self.project.scene.get_mut(self.selected) {
+                        let center_px = s.map(part.pos);
+                        if (point - center_px).length() >= 8. {
+                            let at = s.unmap(point);
+                            let cur = (at.y - part.pos.y).atan2(at.x - part.pos.x).to_degrees();
+                            let base = match start_pointer_angle {
+                                Some(b) => b,
+                                None => {
+                                    start_pointer_angle = Some(cur);
+                                    self.grab = Some(DragMode::Rotate {
+                                        start_pointer_angle,
+                                        start_part_angle,
+                                    });
+                                    cur
+                                }
+                            };
+                            let (snapped, _) =
+                                snap_angle(start_part_angle + (cur - base), bypass_snap);
+                            part.angle = snapped;
+                        }
+                    }
+                }
+                Some(DragMode::Pan) | None => {
+                    let delta = r.drag_delta();
+                    self.camera.center = bounded(
+                        self.camera.center - V::new(delta.x as f64, delta.y as f64) / s.scale,
+                    );
+                }
+            }
         } else if r.drag_stopped() {
             self.grab = None;
         }
+    }
+    fn draw_rotation_handle(&self, ui: &Ui, r: &egui::Response, s: &Surface, color: Color32) {
+        let Some(part) = self.project.scene.get(self.selected) else {
+            return;
+        };
+        let tip = if part.kind == Source && part.emission == Emission::Point {
+            s.map(part.pos)
+        } else {
+            s.map(part.world(0., -part.half))
+        };
+        let knob = s.rotation_handle(*part);
+        let hovered = r.hover_pos().is_some_and(|p| p.distance(knob) <= 10.);
+        let active = matches!(self.grab, Some(DragMode::Rotate { .. }));
+        if hovered && !active {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        } else if active {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        let stem_color = color.gamma_multiply(if hovered || active { 0.9 } else { 0.5 });
+        s.paint.line_segment([tip, knob], (1.2, stem_color));
+        s.paint.circle(
+            knob,
+            if hovered || active { 6. } else { 4.8 },
+            view::plot_bg(ui),
+            Stroke::new(1.5, color),
+        );
+        // Inner rotate dot/arc hint
+        s.paint.circle_filled(knob, 1.8, color);
+    }
+    fn draw_rotation_hud(&self, ui: &Ui, r: &egui::Response, s: &Surface, color: Color32) {
+        if !matches!(self.grab, Some(DragMode::Rotate { .. })) {
+            return;
+        }
+        let Some(part) = self.project.scene.get(self.selected) else {
+            return;
+        };
+        let center = s.map(part.pos);
+        let radius = 48.0_f32;
+        let weak = ui.visuals().weak_text_color();
+        // Faint protractor ring & 0-deg reference
+        s.paint
+            .circle_stroke(center, radius, Stroke::new(1., weak.gamma_multiply(0.45)));
+        s.paint.line_segment(
+            [
+                center - vec2(radius + 8., 0.),
+                center + vec2(radius + 8., 0.),
+            ],
+            (1., weak.gamma_multiply(0.45)),
+        );
+        for deg in (0..360).step_by(10) {
+            let rad = (deg as f32).to_radians();
+            let dir = vec2(rad.cos(), rad.sin());
+            let inner = if deg % 90 == 0 {
+                radius - 7.
+            } else if deg % 45 == 0 {
+                radius - 6.
+            } else {
+                radius - 3.5
+            };
+            s.paint.line_segment(
+                [center + dir * inner, center + dir * radius],
+                (1., weak.gamma_multiply(0.6)),
+            );
+        }
+        let axis_rad = (part.angle as f32).to_radians();
+        let axis_dir = vec2(axis_rad.cos(), axis_rad.sin());
+        s.paint
+            .line_segment([center, center + axis_dir * (radius + 6.)], (1.8, color));
+        let bypass = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
+        let mode = if bypass { "free" } else { "snap · Ctrl: free" };
+        let label = format!("{:.1}°  ({mode})", part.angle);
+        let pos = r
+            .interact_pointer_pos()
+            .unwrap_or(center + axis_dir * radius)
+            + vec2(14., -16.);
+        let galley = s
+            .paint
+            .layout_no_wrap(label, FontId::monospace(11.5), color);
+        let pill = Rect::from_min_size(pos - vec2(5., 3.), galley.size() + vec2(10., 6.));
+        s.paint.rect(
+            pill,
+            4.,
+            view::plot_bg(ui).gamma_multiply(0.92),
+            Stroke::new(1., color.gamma_multiply(0.7)),
+            egui::StrokeKind::Inside,
+        );
+        s.paint.galley(pos, galley, color);
     }
     fn image(&mut self, ui: &mut Ui, s: &Surface, nm: f64) {
         // Continue beyond a detector only for the ideal focus readout.
@@ -489,6 +678,21 @@ impl Surface {
         let delta = (v - self.center) * self.scale;
         self.rect.center() + vec2(delta.x as f32, delta.y as f32)
     }
+    fn rotation_handle(&self, p: Part) -> Pos2 {
+        let center = self.map(p.pos);
+        let tip = if p.kind == Source && p.emission == Emission::Point {
+            center
+        } else {
+            self.map(p.world(0., -p.half))
+        };
+        let up = self.map(p.world(0., -1.)) - center;
+        let dir = if up.length_sq() > 1e-6 {
+            up.normalized()
+        } else {
+            vec2(0., -1.)
+        };
+        tip + dir * 22.
+    }
     fn unmap(&self, p: Pos2) -> V {
         let d = p - self.rect.center();
         self.center + V::new(d.x as f64, d.y as f64) / self.scale
@@ -589,5 +793,27 @@ impl Surface {
             _ => Shape::line_segment([point(0., -h), point(0., h)], stroke),
         };
         self.paint.add(shape);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn angle_snapping_uses_10_degree_steps_and_45_detents_unless_bypassed() {
+        assert_eq!(snap_angle(14.0, false), (10., true));
+        assert_eq!(snap_angle(16.0, false), (20., true));
+        assert_eq!(snap_angle(44.0, false), (45., true));
+        assert_eq!(snap_angle(-46.5, false), (-45., true));
+        assert_eq!(snap_angle(134.0, false), (135., true));
+        assert_eq!(snap_angle(-137.0, false), (-135., true));
+        assert_eq!(snap_angle(359.0, false), (0., true));
+        assert_eq!(snap_angle(-180.0, false), (180., true));
+        assert_eq!(snap_angle(180.0, false), (180., true));
+
+        let (free, snapped) = snap_angle(372.4, true);
+        assert!(!snapped);
+        assert!((free - 12.4).abs() < 1e-9);
     }
 }

@@ -26,7 +26,7 @@ pub(super) struct Bench {
     files: project::Files,
     undo: egui::util::undoer::Undoer<Project>,
     selected: usize,
-    grab: Option<V>,
+    grab: Option<canvas::DragMode>,
     picker: picker::Picker,
     camera: canvas::Camera,
     fraction: f32,

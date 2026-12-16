@@ -10,7 +10,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
   - Paint mini-schematics with rays for all 19 `Kind` variants, concise subtitles, disabled-reason tooltips (e.g., duplicate `Plate`), click-to-insert, and armed click-to-place on canvas (`Esc` cancels, pointer ghost preview).
   - Tests: catalog coverage across all 19 `Kind`s + headless `egui::Context` render smoke test.
 
-- [ ] **OB-2: On-canvas rotation (`Shift+drag` & tip handle) with 10°/45° snapping (`Ctrl` bypass)**
+- [x] **OB-2: On-canvas rotation (`Shift+drag` & tip handle) with 10°/45° snapping (`Ctrl` bypass)**
   - Files: `bench.rs`, `bench/canvas.rs`
   - Add `Shift+drag` rotation anywhere on a component plus a protruding rotation knob past the top tip of the selected component.
   - Snap angles to multiples of 10° with magnetic detents at ±45° / ±135°; bypass snapping while `Ctrl` (or `Command`) is held.
