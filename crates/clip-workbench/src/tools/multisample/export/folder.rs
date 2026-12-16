@@ -2,18 +2,18 @@
 //! Drop rolls back only the filenames we created in our private staging folder.
 use little_clip_core::{
     file_source::rename_at_noreplace,
-    kernel_interface::{classify_handle, pin_content_directory},
+    kernel_interface::{PinnedContentDir, classify_handle, pin_content_directory},
 };
 use rustix::fs::{AtFlags, Mode, OFlags, mkdirat, openat, statat, unlinkat};
 use std::{
     fs::File,
     io::{self, BufWriter, Write},
-    os::{fd::AsRawFd, unix::fs::MetadataExt},
+    os::unix::fs::MetadataExt,
     path::Path,
 };
 
 pub(super) struct Folder {
-    parent: File,
+    parent: PinnedContentDir,
     stage: File,
     temporary: String,
     files: Vec<String>,
@@ -106,8 +106,13 @@ impl Folder {
         if !self.same_folder()? {
             return Err(io::Error::other("Staging folder changed during export"));
         }
-        let fd = self.parent.as_raw_fd();
-        rename_at_noreplace(fd, self.temporary.as_ref(), fd, name.as_ref()).map_err(|e| {
+        rename_at_noreplace(
+            &self.parent,
+            self.temporary.as_ref(),
+            &self.parent,
+            name.as_ref(),
+        )
+        .map_err(|e| {
             if e.kind() == io::ErrorKind::AlreadyExists {
                 occupied()
             } else {

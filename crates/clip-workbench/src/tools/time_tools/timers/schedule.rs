@@ -7,9 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     fs::{File, OpenOptions},
-    os::unix::{fs::OpenOptionsExt, process::CommandExt},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     thread,
 };
 
@@ -154,20 +153,11 @@ impl Store {
 
 fn launch() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut child = Command::new(exe)
+    // Countdown notifications must survive the workbench process.
+    little_clip_core::process::CommandRequest::detached(exe)
         .arg("--internal-countdown")
-        .process_group(0)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("Could not start timer service · {e}"))?;
-    // The helper intentionally outlives this application. Reap it if it
-    // finishes before the workbench closes.
-    thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(())
+        .launch_handoff()
+        .map_err(|e| format!("Could not start timer service · {e}"))
 }
 type Loaded = Result<Option<Vec<Timer>>, String>;
 fn synchronize(edit: Option<Vec<Timer>>) -> Loaded {
