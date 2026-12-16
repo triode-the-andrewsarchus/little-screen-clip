@@ -7,6 +7,13 @@ use egui::{
 };
 use little_clip_core::palette::{AppPalette, contrast_ratio};
 
+/// Returns whether any popup or context menu is currently open or opening.
+pub fn popup_open(ctx: &egui::Context) -> bool {
+    ctx.input(|input| input.pointer.secondary_clicked() || input.pointer.secondary_down())
+        || egui::Popup::is_any_open(ctx)
+        || ctx.any_popup_open()
+}
+
 /// Linear mapping between data values and screen coordinates.
 ///
 /// Screen endpoints may be reversed for upward-positive axes. Callers choose
@@ -2592,11 +2599,4 @@ mod tests {
         assert_eq!(pos_2, pos_3);
         assert_eq!(pos_3, pos_4);
     }
-}
-
-/// Returns whether any popup or context menu is currently open or opening.
-pub fn popup_open(ctx: &egui::Context) -> bool {
-    ctx.input(|input| input.pointer.secondary_clicked() || input.pointer.secondary_down())
-        || egui::Popup::is_any_open(ctx)
-        || ctx.any_popup_open()
 }

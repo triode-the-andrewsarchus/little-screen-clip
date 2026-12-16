@@ -74,7 +74,7 @@ impl SampleCategory {
         }
     }
 
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub(crate) fn from_storage_key(s: &str) -> Option<Self> {
         match s {
             "kick" => Some(SampleCategory::Kick),
             "snare" => Some(SampleCategory::Snare),

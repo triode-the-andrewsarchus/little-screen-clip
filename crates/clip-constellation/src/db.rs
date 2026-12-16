@@ -207,7 +207,8 @@ impl ConstellationDb {
         for item in rows {
             let (file_path, cat_str, duration, clarity, brightness) =
                 item.map_err(|e| e.to_string())?;
-            let category = SampleCategory::from_str(&cat_str).unwrap_or(SampleCategory::Loop);
+            let category =
+                SampleCategory::from_storage_key(&cat_str).unwrap_or(SampleCategory::Loop);
             let (x, y) = super::classifier::calculate_organic_coordinates(
                 category, brightness, duration, clarity, &file_path,
             );
@@ -255,7 +256,7 @@ impl ConstellationDb {
                 |row| {
                     let cat_str: String = row.get(3)?;
                     let category =
-                        SampleCategory::from_str(&cat_str).unwrap_or(SampleCategory::Loop);
+                        SampleCategory::from_storage_key(&cat_str).unwrap_or(SampleCategory::Loop);
 
                     let file_path_bytes: Vec<u8> = row.get(0)?;
                     let folder_path_bytes: Vec<u8> = row.get(1)?;
