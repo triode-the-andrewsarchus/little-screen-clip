@@ -28,7 +28,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
 
 ## Phase 2 — Advanced Physical Optics & Prisms
 
-- [ ] **OC-5: GRIN (gradient-index) glass & mirage medium**
+- [x] **OC-5: GRIN (gradient-index) glass & mirage medium**
   - Files: `bench/grin.rs`, `bench.rs`, `bench/trace.rs`, `bench/light.rs`, `bench/project.rs`, `bench/canvas.rs`, `bench/inspector.rs`, `bench/picker.rs`, `bench/controls.rs`, `bench/presets.rs`
   - Add `Kind::Grin` (`ParabolicY`, `LinearY`, `Radial`) traced via RK4 eikonal integration (`dr/dtau = p`, `dp/dtau = n * grad_n`) with entry/exit Fresnel refraction and TIR handling, plus `"GRIN mirage & lens"` preset.
   - Tests: parabolic GRIN convergence toward optical axis and linear mirage bending toward higher index.

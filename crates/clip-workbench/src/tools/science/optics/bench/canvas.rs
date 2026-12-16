@@ -82,7 +82,7 @@ impl Camera {
                     continue;
                 }
                 Prism => 2. * p.half * (p.apex.to_radians() / 2.).tan(),
-                Slab | Thick => p.thick / 2. + p.sag(p.half).abs(),
+                Slab | Thick | Grin => p.thick / 2. + p.sag(p.half).abs(),
                 Mirror => p.sag(p.half).abs(),
                 _ => 0.,
             };
@@ -286,6 +286,7 @@ impl Bench {
                 ),
                 Diffuser => format!(" · ±{:.0}°", p.diffuser_spread),
                 SlitMask => format!(" · {} slits", p.slit_count),
+                Grin => format!(" · {} · Δn {:+.2}", p.grin_profile.label(), p.grin_delta),
                 _ => String::new(),
             };
             response.clone().on_hover_text(format!(
@@ -1387,6 +1388,27 @@ impl Surface {
                 .to_vec(),
                 stroke,
             ),
+            Grin => {
+                let corners = vec![
+                    point(-p.thick / 2., -h),
+                    point(p.thick / 2., -h),
+                    point(p.thick / 2., h),
+                    point(-p.thick / 2., h),
+                ];
+                self.paint.add(Shape::convex_polygon(
+                    corners,
+                    ink.gamma_multiply(0.06),
+                    stroke,
+                ));
+                for k in -2..=2 {
+                    let y = h * (k as f64 / 3.);
+                    self.paint.line_segment(
+                        [point(-p.thick / 2., y), point(p.thick / 2., y)],
+                        (1.0, ink.gamma_multiply(0.28)),
+                    );
+                }
+                return;
+            }
             Filter | Slide | Retarder | Polarizer | Rotator | Depolarizer => {
                 if p.kind == Filter && p.filter_grad {
                     const STEPS: usize = 12;

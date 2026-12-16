@@ -4,6 +4,7 @@ mod capture;
 mod catalog;
 mod controls;
 mod custom_glass;
+mod grin;
 mod imaging;
 mod inspector;
 mod lens;

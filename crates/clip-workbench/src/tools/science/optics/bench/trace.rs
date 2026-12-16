@@ -15,6 +15,7 @@ pub(super) enum Kind {
     Mirror,
     Prism,
     GlassShape,
+    Grin,
     Stop,
     Blocker,
     SlitMask,
@@ -100,6 +101,13 @@ pub(super) struct Part {
     pub slit_duty: f64,
     #[serde(default)]
     pub slit_invert: bool,
+    #[serde(default)]
+    pub grin_profile: super::grin::GrinProfile,
+    #[serde(default = "default_grin_delta")]
+    pub grin_delta: f64,
+}
+fn default_grin_delta() -> f64 {
+    0.15
 }
 fn default_slit_count() -> u8 {
     5
@@ -165,7 +173,7 @@ impl Part {
             },
             focal: 95.,
             radius: 90.,
-            thick: 14.,
+            thick: if kind == Grin { 38. } else { 14. },
             angle: if matches!(kind, Flat | Splitter | PolarSplit | CopyBeam | Dichroic) {
                 45.
             } else {
@@ -193,6 +201,8 @@ impl Part {
             slit_count: default_slit_count(),
             slit_duty: default_slit_duty(),
             slit_invert: false,
+            grin_profile: Default::default(),
+            grin_delta: default_grin_delta(),
         }
     }
     pub fn name(&self) -> &'static str {
@@ -215,6 +225,7 @@ impl Part {
             CopyBeam => "Beam copier",
             Prism => "Prism",
             GlassShape => "Custom glass",
+            Grin => "GRIN glass",
             Stop => "Aperture",
             Blocker => "Blocker",
             SlitMask => "Slit mask / gobo",
@@ -422,7 +433,7 @@ impl Part {
         match self.kind {
             Source => None,
             Mirror => self.conic_mirror_hit(ray),
-            Slab => {
+            Slab | Grin => {
                 let x = self.thick / 2.;
                 let y = self.half;
                 let corners = [
@@ -694,6 +705,7 @@ impl Path {
         hit: Hit,
         nm: f64,
         branches: &mut Vec<Self>,
+        draw: &mut impl FnMut(V, V, f64),
     ) -> Option<End> {
         let h = (self.ray.p - p.pos).dot(&p.tangent());
         match p.kind {
@@ -705,6 +717,11 @@ impl Path {
                 self.light.mirror();
             }
             Thick | Prism | Slab | GlassShape => self.refract(p, i, hit, nm),
+            Grin => {
+                if !super::grin::trace_grin(p, nm, &mut self.ray, &mut self.light, draw) {
+                    return Some(End::Blocked);
+                }
+            }
             Grating => {
                 if !self.diffract(p, nm, branches) {
                     return Some(End::Blocked);
@@ -795,7 +812,7 @@ pub(super) fn propagate(
                     path.light.scale(t.powf(hit.distance / 10.));
                 }
             }
-            if let Some(result) = path.interact(p, i, hit, nm, &mut pending) {
+            if let Some(result) = path.interact(p, i, hit, nm, &mut pending, &mut draw) {
                 end(result, &path);
                 break;
             }

@@ -38,6 +38,14 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
         keywords: "window plate parallel refraction",
     },
     ComponentMeta {
+        kind: Grin,
+        emission: None,
+        category: "Imaging",
+        name: "GRIN glass",
+        subtitle: "Gradient index & mirage",
+        keywords: "grin gradient index mirage curved fiber luneburg",
+    },
+    ComponentMeta {
         kind: Prism,
         emission: None,
         category: "Imaging",
@@ -454,6 +462,33 @@ fn paint_preview(
                 egui::StrokeKind::Middle,
             );
         }
+        Grin => {
+            p.rect_stroke(
+                Rect::from_center_size(pos2(cx, cy), vec2(20., 24.)),
+                1.,
+                Stroke::new(1.8, ink),
+                egui::StrokeKind::Middle,
+            );
+            for sign in [-1., 1.] {
+                let curve: Vec<Pos2> = (0..=8)
+                    .map(|k| {
+                        let u = k as f32 / 8.;
+                        let x = cx - 10. + u * 20.;
+                        let y = cy + sign * 8. * (1. - 0.55 * u * u);
+                        pos2(x, y)
+                    })
+                    .collect();
+                p.line_segment(
+                    [pos2(left, cy + sign * 8.), pos2(cx - 10., cy + sign * 8.)],
+                    (1.2, ray),
+                );
+                p.add(Shape::line(curve, Stroke::new(1.3, ray)));
+                p.line_segment(
+                    [pos2(cx + 10., cy + sign * 3.6), pos2(right, cy)],
+                    (1.2, ray),
+                );
+            }
+        }
         Prism => {
             let tri = [
                 pos2(cx, top + 1.),
@@ -727,6 +762,7 @@ mod tests {
             Plate,
             Flat,
             Slab,
+            Grin,
             Filter,
             Slide,
             Polarizer,
