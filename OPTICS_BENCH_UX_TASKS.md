@@ -4,7 +4,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
 
 ## Phase 1 — Core Bench Manipulation & Feel
 
-- [ ] **OB-1: Visual component picker with mini-ray previews**
+- [x] **OB-1: Visual component picker with mini-ray previews**
   - Files: `bench/picker.rs`, `bench.rs`, `bench/canvas.rs`
   - Replace text `+ Component` menu with a searchable, 4-category visual Component Palette (`Imaging`, `Light & color`, `Polarization`, `Branching`).
   - Paint mini-schematics with rays for all 19 `Kind` variants, concise subtitles, disabled-reason tooltips (e.g., duplicate `Plate`), click-to-insert, and armed click-to-place on canvas (`Esc` cancels, pointer ghost preview).

@@ -81,8 +81,12 @@ impl Bench {
             self.camera.fit(&self.project.scene);
         }
         let before = Surface::new(ui, rect, &self.camera);
-        self.drag(&response, &before);
-        self.camera.zoom_under_pointer(ui, &response, &before);
+        if self.handle_placement(ui, &response, &before) {
+            self.camera.zoom_under_pointer(ui, &response, &before);
+        } else {
+            self.drag(&response, &before);
+            self.camera.zoom_under_pointer(ui, &response, &before);
+        }
         let surface = Surface::new(ui, rect, &self.camera);
         surface.grid(ui);
         let color = accent(ui);
@@ -90,6 +94,7 @@ impl Bench {
         for (i, part) in self.project.scene.iter().enumerate() {
             surface.draw_part(*part, if self.selected == i { color } else { neutral });
         }
+        self.draw_placement_ghost(ui, &response, &surface, color);
         let wavelengths = if self.project.rgb {
             plate::RGB.to_vec()
         } else {
@@ -166,6 +171,64 @@ impl Bench {
                         );
                     },
                     |_, _| {},
+                );
+            }
+        }
+    }
+    fn placement_pos(ui: &Ui, s: &Surface, pointer: Pos2) -> V {
+        let mut p = s.unmap(pointer);
+        let bypass = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
+        if !bypass && (p.y * s.scale).abs() <= 8. {
+            p.y = 0.;
+        }
+        bounded(p)
+    }
+    fn handle_placement(&mut self, ui: &Ui, r: &egui::Response, s: &Surface) -> bool {
+        let Some(kind) = self.picker.pending_kind else {
+            return false;
+        };
+        if r.secondary_clicked() {
+            self.picker.pending_kind = None;
+            return true;
+        }
+        if r.clicked()
+            && let Some(pointer) = r.interact_pointer_pos()
+        {
+            let pos = Self::placement_pos(ui, s, pointer);
+            self.place_kind(kind, Some(pos));
+            if !ui.input(|i| i.modifiers.shift) || self.project.scene.len() >= MAX_PARTS {
+                self.picker.pending_kind = None;
+            }
+        }
+        true
+    }
+    fn draw_placement_ghost(&self, ui: &Ui, r: &egui::Response, s: &Surface, color: Color32) {
+        let Some(kind) = self.picker.pending_kind else {
+            return;
+        };
+        if r.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            if let Some(pointer) = r.hover_pos() {
+                let pos = Self::placement_pos(ui, s, pointer);
+                let mut ghost = Part::new(kind, 0.);
+                ghost.pos = pos;
+                s.draw_part(ghost, color.gamma_multiply(0.65));
+                if pos.y == 0. {
+                    let y0 = s.map(V::new(pos.x, 0.)).y;
+                    s.paint
+                        .hline(s.rect.x_range(), y0, (1., color.gamma_multiply(0.45)));
+                }
+                s.paint.text(
+                    pointer + vec2(12., -12.),
+                    Align2::LEFT_BOTTOM,
+                    format!(
+                        "Place {} ({:.0}, {:.0}) · Esc to cancel",
+                        ghost.name(),
+                        pos.x,
+                        pos.y
+                    ),
+                    FontId::proportional(11.),
+                    color,
                 );
             }
         }

@@ -6,6 +6,7 @@ mod imaging;
 mod inspector;
 mod lens;
 mod light;
+mod picker;
 mod plate;
 mod prescription;
 mod presets;
@@ -26,6 +27,7 @@ pub(super) struct Bench {
     undo: egui::util::undoer::Undoer<Project>,
     selected: usize,
     grab: Option<V>,
+    picker: picker::Picker,
     camera: canvas::Camera,
     fraction: f32,
     preview: preview::Preview,
@@ -42,6 +44,7 @@ impl Default for Bench {
             undo: Default::default(),
             selected: 1,
             grab: None,
+            picker: Default::default(),
             camera: Default::default(),
             fraction: 0.52,
             preview: Default::default(),
@@ -101,41 +104,44 @@ impl Bench {
         self.selected = scene.len();
         scene.push(part);
     }
-    fn add_menu(&mut self, ui: &mut Ui) {
-        for (name, kinds) in [
-            (
-                "Imaging",
-                &[Thin, Thick, Slab, Prism, Mirror, Flat, Stop, Plate][..],
-            ),
-            ("Light & color", &[Source, Filter, Slide]),
-            ("Polarization", &[Polarizer, Retarder, Rotator, Depolarizer]),
-            ("Branching", &[Splitter, PolarSplit, Dichroic, CopyBeam]),
-        ] {
-            ui.strong(name);
-            ui.horizontal_wrapped(|ui| {
-                for &kind in kinds {
-                    let mut part = Part::new(kind, 0.);
-                    let allowed =
-                        kind != Plate || !self.project.scene.iter().any(|p| p.kind == Plate);
-                    if ui
-                        .add_enabled(allowed, egui::Button::new(part.name()))
-                        .clicked()
-                    {
-                        if kind == Source {
-                            part.emission = Emission::Photo;
-                            if self.project.scene.first().is_some_and(|p| p.kind == Source) {
-                                self.insert(part, false);
-                            } else {
-                                self.set_source(Emission::Photo);
-                            }
-                        } else {
-                            self.insert(part, false);
-                        }
-                        ui.close();
-                    }
+    fn place_kind(&mut self, kind: Kind, at: Option<V>) {
+        if kind == Plate && self.project.scene.iter().any(|p| p.kind == Plate) {
+            return;
+        }
+        let mut part = Part::new(kind, 0.);
+        if kind == Source {
+            part.emission = Emission::Photo;
+            if self.project.scene.first().is_none_or(|p| p.kind != Source) {
+                self.set_source(Emission::Photo);
+                if let Some(pos) = at {
+                    self.project.move_component(0, pos);
                 }
-            });
-            ui.separator();
+                return;
+            }
+        }
+        if let Some(pos) = at {
+            if self.project.scene.len() >= MAX_PARTS {
+                return;
+            }
+            part.pos = pos;
+            self.selected = self.project.scene.len();
+            self.project.scene.push(part);
+        } else {
+            self.insert(part, false);
+        }
+    }
+    fn add_menu(&mut self, ui: &mut Ui) {
+        if let Some(action) = self.picker.show(ui, &self.project.scene) {
+            match action {
+                picker::Action::Insert(kind) => {
+                    self.picker.pending_kind = None;
+                    self.place_kind(kind, None);
+                }
+                picker::Action::ArmPlace(kind) => {
+                    self.picker.pending_kind = Some(kind);
+                }
+            }
+            ui.close();
         }
     }
     fn layout_menu(&mut self, ui: &mut Ui) {
@@ -192,10 +198,20 @@ impl Bench {
             ui.separator();
             ui.add_enabled_ui(self.project.scene.len() < MAX_PARTS, |ui| {
                 ui.menu_button("+ Component", |ui| {
-                    ui.set_width(320.);
+                    ui.set_width(512.);
                     self.add_menu(ui);
                 });
             });
+            if let Some(kind) = self.picker.pending_kind {
+                let name = Part::new(kind, 0.).name();
+                if ui
+                    .button(format!("Placing: {name} ×"))
+                    .on_hover_text("Click on the bench to drop, or press Esc to cancel")
+                    .clicked()
+                {
+                    self.picker.pending_kind = None;
+                }
+            }
             if ui
                 .button("Fit")
                 .on_hover_text("Frame all components · double-click empty space")
@@ -227,6 +243,11 @@ impl Bench {
         self.selected = self
             .selected
             .min(self.project.scene.len().saturating_sub(1));
+        if !ui.ctx().text_edit_focused()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.picker.pending_kind = None;
+        }
         if !ui.ctx().text_edit_focused()
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
         {

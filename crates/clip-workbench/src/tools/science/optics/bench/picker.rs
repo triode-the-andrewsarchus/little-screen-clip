@@ -1,0 +1,551 @@
+//! Visual component palette with mini-ray schematics for the optical bench.
+use super::*;
+use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
+
+#[derive(Clone, Copy)]
+pub(super) struct ComponentMeta {
+    pub kind: Kind,
+    pub category: &'static str,
+    pub name: &'static str,
+    pub subtitle: &'static str,
+    pub keywords: &'static str,
+}
+
+pub(super) const CATALOG: &[ComponentMeta] = &[
+    ComponentMeta {
+        kind: Thin,
+        category: "Imaging",
+        name: "Thin lens",
+        subtitle: "Converges or diverges",
+        keywords: "ideal focal convex concave",
+    },
+    ComponentMeta {
+        kind: Thick,
+        category: "Imaging",
+        name: "Thick lens",
+        subtitle: "Spherical or doublet",
+        keywords: "glass prescription asphere",
+    },
+    ComponentMeta {
+        kind: Slab,
+        category: "Imaging",
+        name: "Glass block",
+        subtitle: "Shifts beam laterally",
+        keywords: "window plate parallel refraction",
+    },
+    ComponentMeta {
+        kind: Prism,
+        category: "Imaging",
+        name: "Prism",
+        subtitle: "Disperses by color",
+        keywords: "dispersion rainbow spectrum wedge",
+    },
+    ComponentMeta {
+        kind: Mirror,
+        category: "Imaging",
+        name: "Curved mirror",
+        subtitle: "Focuses by reflection",
+        keywords: "concave convex reflector",
+    },
+    ComponentMeta {
+        kind: Flat,
+        category: "Imaging",
+        name: "Plane mirror",
+        subtitle: "Redirects flat beam",
+        keywords: "fold reflector angle",
+    },
+    ComponentMeta {
+        kind: Stop,
+        category: "Imaging",
+        name: "Aperture",
+        subtitle: "Clips cone & stray rays",
+        keywords: "stop diaphragm iris pupil",
+    },
+    ComponentMeta {
+        kind: Plate,
+        category: "Imaging",
+        name: "Plate",
+        subtitle: "Captures projected image",
+        keywords: "sensor detector screen film",
+    },
+    ComponentMeta {
+        kind: Source,
+        category: "Light & color",
+        name: "Source",
+        subtitle: "Photo, parallel, or point",
+        keywords: "emitter lamp beam laser",
+    },
+    ComponentMeta {
+        kind: Filter,
+        category: "Light & color",
+        name: "Color filter",
+        subtitle: "Tints or shapes spectrum",
+        keywords: "transmission rgb bandpass",
+    },
+    ComponentMeta {
+        kind: Slide,
+        category: "Light & color",
+        name: "Photo slide",
+        subtitle: "Modulates beam image",
+        keywords: "transparency mask pattern",
+    },
+    ComponentMeta {
+        kind: Polarizer,
+        category: "Polarization",
+        name: "Polarizer",
+        subtitle: "Selects linear axis",
+        keywords: "linear malus analyzer",
+    },
+    ComponentMeta {
+        kind: Retarder,
+        category: "Polarization",
+        name: "Wave plate",
+        subtitle: "Quarter / half-wave delay",
+        keywords: "retarder birefringent phase",
+    },
+    ComponentMeta {
+        kind: Rotator,
+        category: "Polarization",
+        name: "Optical rotator",
+        subtitle: "Rotates polarization plane",
+        keywords: "faraday chiral",
+    },
+    ComponentMeta {
+        kind: Depolarizer,
+        category: "Polarization",
+        name: "Depolarizer",
+        subtitle: "Scrambles polarization",
+        keywords: "unpolarized random",
+    },
+    ComponentMeta {
+        kind: Splitter,
+        category: "Branching",
+        name: "Beam splitter",
+        subtitle: "Reflects & transmits %",
+        keywords: "half mirror cube ratio",
+    },
+    ComponentMeta {
+        kind: PolarSplit,
+        category: "Branching",
+        name: "Polarizing splitter",
+        subtitle: "Splits s / p polarizations",
+        keywords: "pbs orthogonal beam",
+    },
+    ComponentMeta {
+        kind: Dichroic,
+        category: "Branching",
+        name: "Dichroic splitter",
+        subtitle: "Splits by wavelength",
+        keywords: "color mirror bandpass",
+    },
+    ComponentMeta {
+        kind: CopyBeam,
+        category: "Branching",
+        name: "Beam copier",
+        subtitle: "Full-power dual branch",
+        keywords: "clone copy duplicate",
+    },
+];
+
+const CATEGORIES: &[&str] = &["Imaging", "Light & color", "Polarization", "Branching"];
+
+#[derive(Default)]
+pub(super) struct Picker {
+    pub query: String,
+    pub place_mode: bool,
+    pub pending_kind: Option<Kind>,
+}
+
+pub(super) enum Action {
+    Insert(Kind),
+    ArmPlace(Kind),
+}
+
+impl Picker {
+    pub fn show(&mut self, ui: &mut Ui, scene: &[Part]) -> Option<Action> {
+        let mut chosen = None;
+        let has_plate = scene.iter().any(|p| p.kind == Plate);
+        ui.horizontal(|ui| {
+            let search = ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .desired_width(210.)
+                    .hint_text("Filter components…"),
+            );
+            if search.gained_focus() && self.query.is_empty() {
+                ui.ctx().request_repaint();
+            }
+            if !self.query.is_empty() && ui.button("×").on_hover_text("Clear filter").clicked() {
+                self.query.clear();
+            }
+            ui.separator();
+            ui.toggle_value(&mut self.place_mode, "Click-to-place")
+                .on_hover_text(
+                "When on (or Shift+click a card), click directly on the bench to drop the part.",
+            );
+        });
+        ui.add_space(4.);
+
+        let q = self.query.trim().to_ascii_lowercase();
+        let shift = ui.input(|i| i.modifiers.shift);
+
+        egui::ScrollArea::vertical()
+            .max_height(430.)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                let mut any = false;
+                for &cat in CATEGORIES {
+                    let entries: Vec<&ComponentMeta> = CATALOG
+                        .iter()
+                        .filter(|m| m.category == cat && matches_query(m, &q))
+                        .collect();
+                    if entries.is_empty() {
+                        continue;
+                    }
+                    any = true;
+                    ui.strong(cat);
+                    ui.add_space(2.);
+                    let cols = ((ui.available_width() + 6.) / 124.).floor().max(2.) as usize;
+                    for row in entries.chunks(cols) {
+                        ui.horizontal(|ui| {
+                            for meta in row {
+                                let allowed = meta.kind != Plate || !has_plate;
+                                if card(ui, meta, allowed, has_plate) {
+                                    chosen = Some(if self.place_mode || shift {
+                                        Action::ArmPlace(meta.kind)
+                                    } else {
+                                        Action::Insert(meta.kind)
+                                    });
+                                }
+                            }
+                        });
+                    }
+                    ui.add_space(6.);
+                }
+                if !any {
+                    ui.weak("No matching optical components.");
+                }
+            });
+        chosen
+    }
+}
+
+fn matches_query(m: &ComponentMeta, q: &str) -> bool {
+    q.is_empty()
+        || q.split_whitespace().all(|term| {
+            m.name.to_ascii_lowercase().contains(term)
+                || m.subtitle.to_ascii_lowercase().contains(term)
+                || m.category.to_ascii_lowercase().contains(term)
+                || m.keywords.contains(term)
+        })
+}
+
+fn card(ui: &mut Ui, meta: &ComponentMeta, allowed: bool, has_plate: bool) -> bool {
+    let size = vec2(118., 82.);
+    let (rect, response) = ui.allocate_exact_size(
+        size,
+        if allowed {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let visuals = ui.visuals();
+    let hovered = allowed && response.hovered();
+    let bg = if hovered {
+        visuals.widgets.hovered.bg_fill
+    } else {
+        visuals.widgets.inactive.weak_bg_fill
+    };
+    let border = if hovered {
+        Stroke::new(1.5, accent(ui))
+    } else {
+        Stroke::new(1., visuals.widgets.noninteractive.bg_stroke.color)
+    };
+    let p = ui.painter_at(rect);
+    p.rect(rect, 5., bg, border, egui::StrokeKind::Inside);
+
+    let schematic = Rect::from_min_max(
+        pos2(rect.left() + 6., rect.top() + 5.),
+        pos2(rect.right() - 6., rect.top() + 43.),
+    );
+    p.rect_filled(schematic, 3., view::plot_bg(ui));
+    paint_preview(ui, &p, schematic, meta.kind, allowed);
+
+    let title_color = if allowed {
+        visuals.text_color()
+    } else {
+        visuals.weak_text_color()
+    };
+    p.text(
+        pos2(rect.left() + 6., rect.top() + 48.),
+        Align2::LEFT_TOP,
+        meta.name,
+        FontId::proportional(12.),
+        title_color,
+    );
+    p.text(
+        pos2(rect.left() + 6., rect.top() + 64.),
+        Align2::LEFT_TOP,
+        meta.subtitle,
+        FontId::proportional(10.),
+        visuals.weak_text_color(),
+    );
+
+    if !allowed && has_plate && meta.kind == Plate {
+        response.on_disabled_hover_text("Only one receiving plate can exist per bench.");
+        return false;
+    }
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.clicked()
+}
+
+fn paint_preview(ui: &Ui, p: &Painter, r: Rect, kind: Kind, allowed: bool) {
+    let alpha = if allowed { 1. } else { 0.4 };
+    let ray = accent(ui).gamma_multiply(0.85 * alpha);
+    let ink = ui.visuals().text_color().gamma_multiply(alpha);
+    let cx = r.center().x;
+    let cy = r.center().y;
+    let top = r.top() + 5.;
+    let bot = r.bottom() - 5.;
+    let left = r.left() + 5.;
+    let right = r.right() - 5.;
+
+    match kind {
+        Thin => {
+            for dy in [-10., 0., 10.] {
+                p.line_segment([pos2(left, cy + dy), pos2(cx, cy + dy)], (1.2, ray));
+                p.line_segment([pos2(cx, cy + dy), pos2(right - 4., cy)], (1.2, ray));
+            }
+            p.line_segment([pos2(cx, top), pos2(cx, bot)], (2., ink));
+            for (tip, s) in [(top, 1.), (bot, -1.)] {
+                p.line_segment([pos2(cx - 3., tip + 3. * s), pos2(cx, tip)], (1.5, ink));
+                p.line_segment([pos2(cx + 3., tip + 3. * s), pos2(cx, tip)], (1.5, ink));
+            }
+        }
+        Thick => {
+            for dy in [-9., 0., 9.] {
+                p.line_segment([pos2(left, cy + dy), pos2(cx - 4., cy + dy)], (1.2, ray));
+                p.line_segment(
+                    [pos2(cx - 4., cy + dy), pos2(cx + 4., cy + dy * 0.72)],
+                    (1.2, ray),
+                );
+                p.line_segment(
+                    [pos2(cx + 4., cy + dy * 0.72), pos2(right - 4., cy)],
+                    (1.2, ray),
+                );
+            }
+            let pts: Vec<Pos2> = (0..=12)
+                .map(|i| {
+                    let t = i as f32 / 12. * 2. - 1.;
+                    pos2(cx + 6. * (1. - t * t) + 1.5, cy + t * 13.)
+                })
+                .chain((0..=12).map(|i| {
+                    let t = 1. - i as f32 / 12. * 2.;
+                    pos2(cx - 6. * (1. - t * t) - 1.5, cy + t * 13.)
+                }))
+                .collect();
+            p.add(Shape::closed_line(pts, Stroke::new(1.8, ink)));
+        }
+        Slab => {
+            for dy in [-6., 2., 10.] {
+                let y0 = cy + dy - 5.;
+                p.line_segment([pos2(left, y0), pos2(cx - 8., y0 + 2.)], (1.2, ray));
+                p.line_segment([pos2(cx - 8., y0 + 2.), pos2(cx + 8., y0 + 7.)], (1.2, ray));
+                p.line_segment([pos2(cx + 8., y0 + 7.), pos2(right, y0 + 10.)], (1.2, ray));
+            }
+            p.rect_stroke(
+                Rect::from_center_size(pos2(cx, cy), vec2(16., 26.)),
+                1.,
+                Stroke::new(1.8, ink),
+                egui::StrokeKind::Middle,
+            );
+        }
+        Prism => {
+            let tri = [
+                pos2(cx, top + 1.),
+                pos2(cx + 12., bot - 1.),
+                pos2(cx - 12., bot - 1.),
+            ];
+            p.line_segment([pos2(left, cy + 3.), pos2(cx - 6., cy)], (1.3, ray));
+            for (k, &(col, _)) in CHANNELS.iter().enumerate() {
+                let c = view::trace_color(ui, col).gamma_multiply(alpha);
+                let out_y = cy - 3. + k as f32 * 6.5;
+                p.line_segment(
+                    [pos2(cx - 6., cy), pos2(cx + 5., cy + k as f32 * 1.5)],
+                    (1.1, c),
+                );
+                p.line_segment(
+                    [pos2(cx + 5., cy + k as f32 * 1.5), pos2(right, out_y)],
+                    (1.3, c),
+                );
+            }
+            p.add(Shape::convex_polygon(
+                tri.to_vec(),
+                ink.gamma_multiply(0.1),
+                Stroke::new(1.8, ink),
+            ));
+        }
+        Mirror => {
+            for dy in [-9., 0., 9.] {
+                p.line_segment([pos2(left, cy + dy), pos2(cx + 6., cy + dy)], (1.2, ray));
+                p.line_segment([pos2(cx + 6., cy + dy), pos2(left + 12., cy)], (1.2, ray));
+            }
+            let arc: Vec<Pos2> = (0..=14)
+                .map(|i| {
+                    let t = i as f32 / 14. * 2. - 1.;
+                    pos2(cx + 9. - 5. * (1. - t * t), cy + t * 13.)
+                })
+                .collect();
+            p.add(Shape::line(arc, Stroke::new(2.2, ink)));
+        }
+        Flat => {
+            p.line_segment([pos2(left, cy), pos2(cx, cy)], (1.3, ray));
+            p.line_segment([pos2(cx, cy), pos2(cx, top)], (1.3, ray));
+            p.line_segment([pos2(cx - 12., bot), pos2(cx + 12., top)], (2.2, ink));
+        }
+        Stop => {
+            p.line_segment(
+                [pos2(left, cy - 10.), pos2(cx, cy - 10.)],
+                (1.2, ray.gamma_multiply(0.5)),
+            );
+            p.line_segment(
+                [pos2(left, cy + 10.), pos2(cx, cy + 10.)],
+                (1.2, ray.gamma_multiply(0.5)),
+            );
+            p.line_segment([pos2(left, cy), pos2(right, cy)], (1.4, ray));
+            p.line_segment([pos2(left, cy - 4.), pos2(right, cy - 4.)], (1.2, ray));
+            p.line_segment([pos2(left, cy + 4.), pos2(right, cy + 4.)], (1.2, ray));
+            p.line_segment([pos2(cx, top - 1.), pos2(cx, cy - 6.)], (3.2, ink));
+            p.line_segment([pos2(cx, cy + 6.), pos2(cx, bot + 1.)], (3.2, ink));
+        }
+        Plate => {
+            for dy in [-10., 0., 10.] {
+                p.line_segment([pos2(left, cy + dy), pos2(cx + 8., cy)], (1.2, ray));
+            }
+            p.line_segment([pos2(cx + 8., top), pos2(cx + 8., bot)], (4., ink));
+            p.circle_filled(pos2(cx + 8., cy), 3., ray);
+        }
+        Source => {
+            p.circle_filled(pos2(left + 12., cy), 4., ink);
+            for dy in [-11., -4., 4., 11.] {
+                p.line_segment([pos2(left + 14., cy), pos2(right, cy + dy)], (1.2, ray));
+            }
+        }
+        Filter => {
+            let tint = view::trace_color(ui, Color32::from_rgb(255, 150, 40)).gamma_multiply(alpha);
+            p.line_segment(
+                [pos2(left, cy - 6.), pos2(cx, cy - 6.)],
+                (1.2, ink.gamma_multiply(0.6)),
+            );
+            p.line_segment(
+                [pos2(left, cy + 6.), pos2(cx, cy + 6.)],
+                (1.2, ink.gamma_multiply(0.6)),
+            );
+            p.line_segment([pos2(cx, cy - 6.), pos2(right, cy - 6.)], (1.3, tint));
+            p.line_segment([pos2(cx, cy + 6.), pos2(right, cy + 6.)], (1.3, tint));
+            p.line_segment([pos2(cx, top), pos2(cx, bot)], (4., tint));
+        }
+        Slide => {
+            let tint = Color32::from_rgb(243, 174, 64).gamma_multiply(alpha);
+            for dy in [-7., 0., 7.] {
+                p.line_segment(
+                    [pos2(left, cy + dy), pos2(cx, cy + dy)],
+                    (1.2, ray.gamma_multiply(0.5)),
+                );
+                p.line_segment([pos2(cx, cy + dy), pos2(right, cy + dy)], (1.2, tint));
+            }
+            p.line_segment([pos2(cx, top), pos2(cx, bot)], (4., tint));
+            for t in [-8., -2., 4., 10.] {
+                p.line_segment([pos2(cx - 3., cy + t), pos2(cx + 3., cy + t)], (1., ink));
+            }
+        }
+        Polarizer | Retarder | Rotator | Depolarizer => {
+            let tint = Color32::from_rgb(180, 134, 245).gamma_multiply(alpha);
+            p.line_segment([pos2(left, cy), pos2(cx, cy)], (1.3, ray));
+            p.line_segment([pos2(cx, cy), pos2(right, cy)], (1.3, tint));
+            p.line_segment([pos2(cx, top), pos2(cx, bot)], (4., tint));
+            match kind {
+                Polarizer => {
+                    p.line_segment([pos2(cx, top + 2.), pos2(cx, bot - 2.)], (1.5, ink));
+                }
+                Retarder => {
+                    p.line_segment([pos2(cx - 5., cy - 5.), pos2(cx + 5., cy + 5.)], (1.5, ink));
+                    p.line_segment(
+                        [pos2(cx - 5., cy + 5.), pos2(cx + 5., cy - 5.)],
+                        (1., ink.gamma_multiply(0.5)),
+                    );
+                }
+                Rotator => {
+                    p.circle_stroke(pos2(cx, cy), 8., (1.3, ink));
+                    p.line_segment([pos2(cx + 5., cy - 6.), pos2(cx + 8., cy - 2.)], (1.3, ink));
+                }
+                _ => {
+                    for dx in [-4., 0., 4.] {
+                        p.circle_filled(pos2(cx + dx, cy + dx * 0.6), 1.5, ink);
+                    }
+                }
+            }
+        }
+        Splitter | PolarSplit | Dichroic | CopyBeam => {
+            p.line_segment([pos2(left, cy), pos2(right, cy)], (1.3, ray));
+            let branch = match kind {
+                Dichroic => view::trace_color(ui, CHANNELS[2].0).gamma_multiply(alpha),
+                PolarSplit => Color32::from_rgb(180, 134, 245).gamma_multiply(alpha),
+                _ => ray,
+            };
+            p.line_segment([pos2(cx, cy), pos2(cx, top)], (1.3, branch));
+            p.extend(Shape::dashed_line(
+                &[pos2(cx - 12., bot), pos2(cx + 12., top)],
+                Stroke::new(2., ink),
+                4.,
+                3.,
+            ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picker_catalog_covers_all_kinds_and_renders_cleanly() {
+        let all = [
+            Source,
+            Thin,
+            Thick,
+            Mirror,
+            Prism,
+            Stop,
+            Plate,
+            Flat,
+            Slab,
+            Filter,
+            Slide,
+            Polarizer,
+            Retarder,
+            Rotator,
+            Depolarizer,
+            Splitter,
+            CopyBeam,
+            PolarSplit,
+            Dichroic,
+        ];
+        assert_eq!(CATALOG.len(), all.len());
+        for kind in all {
+            let meta = CATALOG.iter().find(|m| m.kind == kind).unwrap();
+            assert!(!meta.name.is_empty());
+            assert!(!meta.subtitle.is_empty());
+            assert!(CATEGORIES.contains(&meta.category));
+        }
+        let mut picker = Picker::default();
+        let scene = Project::default().scene;
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let _ = picker.show(ui, &scene);
+        });
+        output.textures_delta.clear();
+    }
+}
