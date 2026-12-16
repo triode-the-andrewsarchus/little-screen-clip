@@ -9,7 +9,7 @@ Numbers refer to the [December 16 review](Dec_16_26_Workbench_Tools_Review.md). 
 | 3. Speakers and audio | 1–6, 8–16 |
 | 4. Art and calculators | 1–10, 13–19 |
 | 5. Network, developer and hardware | None |
-| 6. Time, language and data | 17–22 |
+| 6. Time, language and data | None |
 
 ## Checks
 
@@ -22,3 +22,5 @@ Numbers refer to the [December 16 review](Dec_16_26_Workbench_Tools_Review.md). 
 - 5.12–24. Cached JSON output and generated text, added bounded regex interpolation, covered SQLite imports with the query deadline and cancellation, adjusted timestamp pacing, and added clear actions. Isolated cancellable network requests, separated wake checks, stopped unnecessary polling, corrected light-mode labels, failed-upload handling, formatted copying and MAC editing. Release library tests passed (762 passed, 12 ignored), including large regex replacements, cancelled CSV import and local HTTP response handling.
 
 - 6.1–16. Stacked compact time panels, stabilized scroll heights, retained active task filters, protected countdown dismissals and timecode rounding. Added open-syllable matching, virtualized long word lists, stopped focus stealing, and provided translation recovery and reversible length-checked normalization. Release workbench tests passed (762 passed, 12 ignored), including searches for day, sky, blue, see and go with no perfect-rhyme duplicates.
+
+- 6.17–22. Cached filtered row indices, numeric columns, summaries, category counts and bar spacing. Histogram binning now searches sorted values. Repaired delimiter selection, heatmap labels and wrapping, plot floors, scaled fit and prediction controls. Release workbench tests passed (763 passed, 12 ignored), including blank-line TSV/semicolon and a linear fit at 10^165.

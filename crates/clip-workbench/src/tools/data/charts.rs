@@ -34,6 +34,7 @@ pub(super) fn series(
     points: Vec<[f64; 2]>,
     mut ids: Vec<usize>,
     mode: usize,
+    spacing: f64,
 ) {
     let plot = if mode < 2 {
         plot.label_formatter(labels(std::mem::take(&mut ids)))
@@ -54,15 +55,7 @@ pub(super) fn series(
             p.line(Line::new("Series", points).width(2.3).color(blue));
         }
         _ => {
-            let mut xs = points.iter().map(|v| v[0]).collect::<Vec<_>>();
-            xs.sort_by(f64::total_cmp);
-            let w = xs
-                .windows(2)
-                .map(|w| w[1] - w[0])
-                .filter(|v| *v > 0.)
-                .reduce(f64::min)
-                .unwrap_or(1.)
-                * 0.8;
+            let w = spacing * 0.8;
             p.bar_chart(
                 BarChart::new(
                     "Values",
@@ -84,23 +77,11 @@ pub(super) fn series(
 pub(super) fn statistics(
     ui: &mut Ui,
     names: &[String],
-    rows: &[&csv::StringRecord],
+    sample: &Sample,
     selected: &mut usize,
     generation: u64,
 ) {
     let h = (ui.available_height() * 0.5).max(120.);
-    let stats = names
-        .iter()
-        .enumerate()
-        .map(|(i, _)| {
-            let vals = rows.iter().filter_map(|r| val(r, i)).collect::<Vec<_>>();
-            (
-                vals.len(),
-                rows.iter().filter(|r| r[i].is_empty()).count(),
-                summary(vals),
-            )
-        })
-        .collect::<Vec<_>>();
     let gap = (ui.available_width() / 44.).clamp(10., 55.);
     ScrollArea::both().max_height(h).show(ui, |ui| {
         egui::Grid::new("summary")
@@ -123,7 +104,8 @@ pub(super) fn statistics(
                 }
                 ui.end_row();
                 for (i, name) in names.iter().enumerate() {
-                    let (numeric, missing, s) = stats[i];
+                    let col = &sample.columns[i];
+                    let (numeric, missing, s) = (col.sorted.len(), col.missing, col.stats);
                     ui.selectable_value(selected, i, name);
                     ui.monospace(numeric.to_string());
                     ui.monospace(missing.to_string());
@@ -136,36 +118,37 @@ pub(super) fn statistics(
     });
     ui.separator();
     let name = &names[*selected];
-    if stats[*selected].2.is_some() {
-        let (pts, ids) = rows
+    let col = &sample.columns[*selected];
+    if col.stats.is_some() {
+        let (pts, ids) = col
+            .values
             .iter()
             .enumerate()
-            .filter_map(|(i, r)| Some(([(i + 1) as f64, val(r, *selected)?], i + 1)))
+            .filter_map(|(i, r)| Some(([(i + 1) as f64, (*r)?], i + 1)))
             .unzip();
         let plot = chart(("overview", generation, *selected))
-            .height(ui.available_height())
+            .height(ui.available_height().max(150.))
             .x_axis_label("Filtered row")
             .y_axis_label(name);
-        series(ui, plot, pts, ids, 0);
+        series(ui, plot, pts, ids, 0, 1.);
     } else {
-        let mut counts = std::collections::BTreeMap::new();
-        for row in rows {
-            *counts.entry(&row[*selected]).or_insert(0) += 1;
-        }
-        let mut counts = counts.into_iter().collect::<Vec<_>>();
-        counts.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        let counts = &col.categories;
         ui.strong(format!("{name}  ·  {} distinct values", counts.len()));
         ScrollArea::vertical().show_rows(ui, 28., counts.len(), |ui, range| {
-            for &(label, n) in &counts[range] {
+            for (label, n) in &counts[range] {
                 ui.horizontal(|ui| {
                     ui.add(
-                        egui::ProgressBar::new(n as f32 / rows.len() as f32)
+                        egui::ProgressBar::new(*n as f32 / sample.indices.len() as f32)
                             .desired_width(240.)
                             .show_percentage(),
                     );
                     ui.label(format!(
                         "{n}  ·  {}",
-                        if label.is_empty() { "(missing)" } else { label }
+                        if label.is_empty() {
+                            "(missing)"
+                        } else {
+                            label.as_str()
+                        }
                     ));
                 });
             }
@@ -180,6 +163,11 @@ pub(super) fn regression(
     predict: &mut f64,
     residuals: &mut bool,
 ) {
+    let (lo, hi) = points
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
+            (a.min(p[0]), b.max(p[0]))
+        });
     ui.horizontal_wrapped(|ui| {
         ui.selectable_value(quadratic, false, "Linear");
         ui.selectable_value(quadratic, true, "Quadratic");
@@ -187,20 +175,31 @@ pub(super) fn regression(
             .on_hover_text("Show vertical errors for up to 1,000 evenly spaced rows");
         ui.separator();
         ui.label("Predict at X");
-        ui.add(egui::DragValue::new(predict).speed(0.1));
+        ui.add(
+            egui::DragValue::new(predict)
+                .speed(((hi - lo) * 0.005).max(f64::MIN_POSITIVE))
+                .custom_formatter(|v, _| number(v)),
+        );
     });
     let Some(f) = fit(&points, *quadratic) else {
         ui.label("Need more distinct X values to fit this curve.");
         return;
     };
+    let signed = |v: f64| {
+        format!(
+            "{}{}",
+            if v.is_sign_negative() { "-" } else { "+" },
+            number(v.abs())
+        )
+    };
     let equation = if !*quadratic {
-        format!("y = {} {:+.6}x", number(f.a - f.b * f.mean), f.b)
+        format!("y = {} {}x", number(f.a - f.b * f.mean), signed(f.b))
     } else {
         format!(
-            "y = {:.6} {:+.6}t {:+.6}t²   ·   t = x − ({})",
-            f.a,
-            f.b,
-            f.c,
+            "y = {} {}t {}t²   ·   t = x − ({})",
+            number(f.a),
+            signed(f.b),
+            signed(f.c),
             number(f.mean)
         )
     };
@@ -215,11 +214,6 @@ pub(super) fn regression(
             number(y)
         ));
     });
-    let (lo, hi) = points
-        .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
-            (a.min(p[0]), b.max(p[0]))
-        });
     let curve = (0..=250)
         .map(|i| {
             let x = lo + (hi - lo) * i as f64 / 250.;
@@ -228,7 +222,7 @@ pub(super) fn regression(
         .collect::<Vec<_>>();
     let blue = view::trace_color(ui, BLUE);
     let gold = view::trace_color(ui, GOLD);
-    plot.height(ui.available_height()).show(ui, |p| {
+    plot.height(ui.available_height().max(150.)).show(ui, |p| {
         if *residuals {
             for &[x, y] in points.iter().step_by(points.len().div_ceil(1000)) {
                 p.line(
@@ -251,14 +245,14 @@ pub(super) fn regression(
 }
 pub(super) fn distribution(
     ui: &mut Ui,
-    rows: &[&csv::StringRecord],
+    column: &Column,
     y: usize,
     name: &str,
     bins: &mut usize,
     generation: u64,
 ) {
-    let v = rows.iter().filter_map(|r| val(r, y)).collect::<Vec<_>>();
-    let Some(stats) = summary(v.clone()) else {
+    let v = &column.sorted;
+    let Some(stats) = column.stats else {
         ui.label("Choose a numeric column");
         return;
     };
@@ -277,17 +271,28 @@ pub(super) fn distribution(
         ui.label("Range too large or small to bin");
         return;
     }
-    let mut counts = vec![0; if min == max { 1 } else { *bins }];
-    for x in v {
-        counts[(((x - min) / w) as usize).min(*bins - 1)] += 1;
-    }
+    // Binary search the sorted sample so a drag only visits the bin edges.
+    let mut start = 0;
+    let count = if min == max { 1 } else { *bins };
+    let counts: Vec<_> = (1..=count)
+        .map(|i| {
+            let end = if i == count {
+                v.len()
+            } else {
+                v.partition_point(|&x| x < min + i as f64 * w)
+            };
+            let size = end - start;
+            start = end;
+            size
+        })
+        .collect();
     ui.columns(2, |cols| {
         let [l, r] = cols else {
             return;
         };
         let ink = view::trace_color(l, BLUE);
         chart(("hist", y, *bins, generation))
-            .height(l.available_height())
+            .height(l.available_height().max(150.))
             .x_axis_label(name)
             .y_axis_label("Count")
             .show(l, |p| {
@@ -362,15 +367,22 @@ fn box_plot(ui: &mut Ui, [min, q1, med, q3, max, ..]: [f64; 7]) {
 
 /// Keep row and column names attached even for large heatmaps. Only visible cells
 /// are painted, using the same global scale as the original heatmap plot.
-pub(super) fn heatmap(ui: &mut Ui, names: &[String], cols: &[usize], rows: &[&csv::StringRecord]) {
-    let (min, max) = rows
+pub(super) fn heatmap(
+    ui: &mut Ui,
+    names: &[String],
+    cols: &[usize],
+    rows: &[&csv::StringRecord],
+    sample: &Sample,
+) {
+    let (min, max) = sample
+        .columns
         .iter()
-        .flat_map(|r| cols.iter().filter_map(|&i| val(r, i)))
+        .filter_map(|c| c.stats)
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
-            (a.min(v), b.max(v))
+            (a.min(v[0]), b.max(v[4]))
         });
     let mut scale = 0.5;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.weak("Scale");
         ui.monospace(number(min));
         let (bar, _) = ui.allocate_exact_size(egui::vec2(190., 16.), egui::Sense::hover());
@@ -385,7 +397,7 @@ pub(super) fn heatmap(ui: &mut Ui, names: &[String], cols: &[usize], rows: &[&cs
         }
         ui.monospace(number(max));
         ui.separator();
-        ui.weak("Gray cells have no numeric value");
+        ui.weak("—  Missing or non-numeric");
     });
     let width = ((ui.available_width() - 67.) / cols.len() as f32).clamp(113., 480.);
     let height = ui.available_height();
@@ -409,7 +421,7 @@ pub(super) fn heatmap(ui: &mut Ui, names: &[String], cols: &[usize], rows: &[&cs
                         ui.horizontal(|ui| {
                             ui.add_sized([52., 34.], egui::Label::new((k + 1).to_string()));
                             for &i in cols {
-                                let Some(v) = val(rows[k], i) else {
+                                let Some(v) = sample.columns[i].values[k] else {
                                     ui.add_sized([width - 2., 34.], egui::Label::new("—"));
                                     continue;
                                 };

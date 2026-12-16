@@ -1,4 +1,4 @@
-pub(super) fn summary(mut v: Vec<f64>) -> Option<[f64; 7]> {
+pub(super) fn summary(v: &mut [f64]) -> Option<[f64; 7]> {
     if v.is_empty() {
         return None;
     }
@@ -49,23 +49,31 @@ pub(super) fn fit(v: &[[f64; 2]], quadratic: bool) -> Option<Fit> {
     let n = v.len() as f64;
     let mean = v.iter().map(|p| p[0]).sum::<f64>() / n;
     let y = v.iter().map(|p| p[1]).sum::<f64>() / n;
-    let xx = v.iter().map(|p| (p[0] - mean).powi(2)).sum::<f64>();
-    let b = v.iter().map(|p| (p[0] - mean) * (p[1] - y)).sum::<f64>() / xx;
-    let k = v.iter().map(|p| (p[0] - mean).powi(3)).sum::<f64>() / xx;
-    let q = |x: f64| (x - mean).powi(2) - xx / n - k * (x - mean);
-    let c = if quadratic {
+    let scale = v
+        .iter()
+        .map(|p| (p[0] - mean).abs())
+        .fold(0.0_f64, f64::max);
+    if scale == 0. || !scale.is_finite() {
+        return None;
+    }
+    let t = |x: f64| (x - mean) / scale;
+    let xx = v.iter().map(|p| t(p[0]).powi(2)).sum::<f64>();
+    let b = v.iter().map(|p| t(p[0]) * (p[1] - y)).sum::<f64>() / xx;
+    let (k, c) = if quadratic {
+        let k = v.iter().map(|p| t(p[0]).powi(3)).sum::<f64>() / xx;
+        let q = |x: f64| t(x).powi(2) - xx / n - k * t(x);
         let qq = v.iter().map(|p| q(p[0]).powi(2)).sum::<f64>();
         if qq <= f64::EPSILON * xx * xx {
             return None;
         }
-        v.iter().map(|p| q(p[0]) * (p[1] - y)).sum::<f64>() / qq
+        (k, v.iter().map(|p| q(p[0]) * (p[1] - y)).sum::<f64>() / qq)
     } else {
-        0.
+        (0., 0.)
     };
     let mut f = Fit {
         a: y - c * xx / n,
-        b: b - k * c,
-        c,
+        b: (b - k * c) / scale,
+        c: c / scale / scale,
         mean,
         r2: 0.,
     };
@@ -91,6 +99,13 @@ fn quadratic_with_offset() {
 }
 #[test]
 fn quartiles_and_correlation() {
-    assert_eq!(summary(vec![1., 4., 3., 2.]).unwrap()[1], 1.75);
+    assert_eq!(summary(&mut [1., 4., 3., 2.]).unwrap()[1], 1.75);
     assert!((correlation(&[[0., 3.], [1., 2.], [2., 1.]]) + 1.).abs() < 1e-12);
+}
+
+#[test]
+fn linear_fit_stays_finite_on_large_scales() {
+    let f = fit(&[[0., 1.], [1e165, 3.], [2e165, 5.]], false).unwrap();
+    assert!((f.predict(1.5e165) - 4.).abs() < 1e-12);
+    assert_eq!(f.r2, 1.);
 }

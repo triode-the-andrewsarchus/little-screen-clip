@@ -1,11 +1,16 @@
 mod charts;
 mod stats;
+use super::cache::Cache;
 use super::view;
 use super::{Color32, Ui};
 use charts::*;
 use egui::{ScrollArea, TextEdit};
 use egui_plot::{Bar, BarChart, Line, Plot, Points};
 use stats::*;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 pub(super) const TABS: &[&str] = &[
     "Table",
     "Statistics",
@@ -20,7 +25,11 @@ struct Table {
     rows: Vec<csv::StringRecord>,
 }
 fn parse(text: &str, header: bool) -> Result<Table, String> {
-    let line = text.lines().next().unwrap_or_default();
+    let text = text.trim_start_matches(['\r', '\n']);
+    let line = text
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or_default();
     let sep = if line.contains('\t') {
         b'\t'
     } else if line.contains(';') && !line.contains(',') {
@@ -61,7 +70,9 @@ fn parse(text: &str, header: bool) -> Result<Table, String> {
 }
 pub(super) struct State {
     text: String,
-    table: Table,
+    table: Arc<Table>,
+    preview: Cache<Selection, Sample>,
+    prediction_key: Option<(u64, usize)>,
     header: bool,
     error: String,
     filter: String,
@@ -82,7 +93,9 @@ impl Default for State {
     fn default() -> Self {
         Self {
             text: EXAMPLE.into(),
-            table: parse(EXAMPLE, true).unwrap(),
+            table: Arc::new(parse(EXAMPLE, true).unwrap()),
+            preview: Cache::default(),
+            prediction_key: None,
             header: true,
             error: String::new(),
             filter: String::new(),
@@ -104,11 +117,84 @@ impl Default for State {
 fn val(row: &csv::StringRecord, i: usize) -> Option<f64> {
     row.get(i)?.parse::<f64>().ok().filter(|v| v.is_finite())
 }
-fn pairs(rows: &[&csv::StringRecord], x: usize, y: usize) -> (Vec<[f64; 2]>, Vec<usize>) {
-    rows.iter()
-        .enumerate()
-        .filter_map(|(i, r)| Some(([val(r, x)?, val(r, y)?], i + 1)))
-        .unzip()
+#[derive(Clone)]
+struct Selection {
+    table: Arc<Table>,
+    query: String,
+}
+impl PartialEq for Selection {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.table, &other.table) && self.query == other.query
+    }
+}
+struct Sample {
+    indices: Vec<usize>,
+    columns: Vec<Column>,
+}
+struct Column {
+    values: Vec<Option<f64>>,
+    sorted: Vec<f64>,
+    spacing: f64,
+    missing: usize,
+    stats: Option<[f64; 7]>,
+    categories: Vec<(String, usize)>,
+}
+impl Sample {
+    fn build(key: Selection, cancel: &AtomicBool) -> Result<Self, String> {
+        let rows = &key.table.rows;
+        let mut indices = Vec::new();
+        for (i, row) in rows.iter().enumerate() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Cancelled".into());
+            }
+            if key.query.is_empty() || row.iter().any(|v| v.to_lowercase().contains(&key.query)) {
+                indices.push(i);
+            }
+        }
+        let mut columns = Vec::new();
+        for i in 0..key.table.names.len() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Cancelled".into());
+            }
+            let values: Vec<_> = indices.iter().map(|&k| val(&rows[k], i)).collect();
+            let mut sorted: Vec<_> = values.iter().flatten().copied().collect();
+            let stats = summary(&mut sorted);
+            let spacing = sorted
+                .windows(2)
+                .map(|w| w[1] - w[0])
+                .filter(|d| *d > 0.)
+                .reduce(f64::min)
+                .unwrap_or(1.);
+            let missing = indices.iter().filter(|&&k| rows[k][i].is_empty()).count();
+            let mut categories = Vec::new();
+            if stats.is_none() {
+                let mut counts = std::collections::BTreeMap::new();
+                for &k in &indices {
+                    *counts.entry(&rows[k][i]).or_insert(0) += 1;
+                }
+                categories.extend(counts.into_iter().map(|(key, n)| (key.to_owned(), n)));
+                categories.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+            }
+            columns.push(Column {
+                values,
+                sorted,
+                stats,
+                missing,
+                categories,
+                spacing,
+            });
+        }
+        Ok(Self { indices, columns })
+    }
+    fn pairs(&self, x: usize, y: usize) -> (Vec<[f64; 2]>, Vec<usize>) {
+        self.columns[x]
+            .values
+            .iter()
+            .zip(&self.columns[y].values)
+            .enumerate()
+            .filter_map(|(i, (&a, &b))| Some(([a?, b?], i + 1)))
+            .unzip()
+    }
 }
 fn number(v: f64) -> String {
     if !v.is_finite() {
@@ -159,13 +245,22 @@ impl State {
     }
     fn preview(&mut self, ui: &mut Ui, index: usize) {
         self.filters(ui, index);
-        let q = self.filter.to_lowercase();
-        let rows = self
-            .table
-            .rows
+        let key = Selection {
+            table: self.table.clone(),
+            query: self.filter.to_lowercase(),
+        };
+        let Some(sample) = self
+            .preview
+            .get(ui, self.table.rows.len() <= 32, key, Sample::build)
+        else {
+            ui.spinner();
+            return;
+        };
+        let rows: Vec<_> = sample
+            .indices
             .iter()
-            .filter(|r| q.is_empty() || r.iter().any(|v| v.to_lowercase().contains(&q)))
-            .collect::<Vec<_>>();
+            .map(|&i| &self.table.rows[i])
+            .collect();
         let names = &self.table.names;
         ui.horizontal_wrapped(|ui| {
             ui.weak(format!(
@@ -176,7 +271,7 @@ impl State {
             ));
             view::copy_action(
                 ui,
-                if q.is_empty() {
+                if self.filter.is_empty() {
                     "Copy CSV"
                 } else {
                     "Copy filtered CSV"
@@ -195,10 +290,10 @@ impl State {
         }
         match index {
             0 => view::grid(ui, names, &rows, None),
-            1 => statistics(ui, names, &rows, &mut self.y, self.generation),
+            1 => statistics(ui, names, sample, &mut self.y, self.generation),
             3 => distribution(
                 ui,
-                &rows,
+                &sample.columns[self.y],
                 self.y,
                 &names[self.y],
                 &mut self.bins,
@@ -208,12 +303,13 @@ impl State {
                 ui,
                 names,
                 &rows,
+                sample,
                 self.matrix,
                 &mut self.correlations,
                 self.generation,
             ),
             _ => {
-                let (points, row_ids) = pairs(&rows, self.x, self.y);
+                let (points, row_ids) = sample.pairs(self.x, self.y);
                 if points.is_empty() {
                     ui.label("Choose numeric columns with values on the same rows.");
                     return;
@@ -223,6 +319,11 @@ impl State {
                     .x_axis_label(&names[self.x])
                     .y_axis_label(&names[self.y]);
                 if index == 5 {
+                    let key = (self.generation, self.x);
+                    if self.prediction_key != Some(key) {
+                        self.prediction_key = Some(key);
+                        self.predict = points.iter().map(|p| p[0] / points.len() as f64).sum();
+                    }
                     regression(
                         ui,
                         plot.label_formatter(labels(row_ids)),
@@ -232,7 +333,14 @@ impl State {
                         &mut self.residuals,
                     );
                 } else {
-                    series(ui, plot, points, row_ids, self.mode);
+                    series(
+                        ui,
+                        plot,
+                        points,
+                        row_ids,
+                        self.mode,
+                        sample.columns[self.x].spacing,
+                    );
                 }
             }
         }
@@ -282,7 +390,7 @@ impl State {
             Ok(t) => {
                 self.x = 0;
                 self.y = 1.min(t.names.len() - 1);
-                self.table = t;
+                self.table = Arc::new(t);
                 self.error.clear();
                 self.filter.clear();
                 self.generation += 1;
@@ -377,19 +485,20 @@ fn matrix(
     ui: &mut Ui,
     names: &[String],
     rows: &[&csv::StringRecord],
+    sample: &Sample,
     corr: bool,
     cache: &mut Correlations,
     generation: u64,
 ) {
     let cols = (0..names.len())
-        .filter(|&i| rows.iter().any(|r| val(r, i).is_some()))
+        .filter(|&i| sample.columns[i].stats.is_some())
         .collect::<Vec<_>>();
     if cols.is_empty() {
         ui.label("No numeric data");
         return;
     }
     if !corr {
-        heatmap(ui, names, &cols, rows);
+        heatmap(ui, names, &cols, rows, sample);
         return;
     }
     cache.update(generation, &cols, rows);
@@ -436,7 +545,7 @@ fn matrix(
             });
         });
         if let Some((a, b)) = cache.selected {
-            let (points, row_ids) = pairs(rows, a, b);
+            let (points, row_ids) = sample.pairs(a, b);
             let value = number(correlation(&points));
             view::heading(
                 r,
@@ -444,18 +553,29 @@ fn matrix(
                 |ui| view::copy(ui, "Copy r", &value),
             );
             let plot = chart(("pair", generation, a, b))
-                .height(r.available_height())
+                .height(r.available_height().max(150.))
                 .x_axis_label(&names[a])
                 .y_axis_label(&names[b]);
-            series(r, plot, points, row_ids, 0);
+            series(r, plot, points, row_ids, 0, 1.);
         }
     });
 }
 #[test]
 fn parses_tsv() {
+    for text in ["\n7;8\n1;2", "\r\n7\t8\n1\t2"] {
+        assert_eq!(parse(text, true).unwrap().names, ["7", "8"]);
+    }
     let t = parse("x\ty\n3\t4\n5\t", true).unwrap();
     assert_eq!(
-        pairs(&t.rows.iter().collect::<Vec<_>>(), 0, 1),
+        Sample::build(
+            Selection {
+                table: Arc::new(t),
+                query: String::new()
+            },
+            &AtomicBool::new(false)
+        )
+        .unwrap()
+        .pairs(0, 1),
         (vec![[3., 4.]], vec![1])
     );
 }
@@ -475,7 +595,15 @@ fn filters_invalidate_pairwise_statistics() {
 fn skipped_cells_keep_filtered_row_numbers() {
     let table = parse("x,y\n1,a\n2,5\n,3\n4,8", true).unwrap();
     let rows = table.rows.iter().collect::<Vec<_>>();
-    let (points, indices) = pairs(&rows, 0, 1);
+    let sample = Sample::build(
+        Selection {
+            table: Arc::new(parse("x,y\n1,a\n2,5\n,3\n4,8", true).unwrap()),
+            query: String::new(),
+        },
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let (points, indices) = sample.pairs(0, 1);
     assert_eq!(indices, vec![2, 4]);
     assert_eq!(points, vec![[2., 5.], [4., 8.]]);
     assert_eq!(
