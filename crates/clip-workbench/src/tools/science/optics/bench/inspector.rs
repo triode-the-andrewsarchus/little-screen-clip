@@ -753,7 +753,94 @@ fn optical_controls(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool) 
             "×",
             0.02,
         ),
-        Filter | Dichroic => tint(ui, p, defaults.light.tint, "Transmission · RGB"),
+        Dichroic => tint(ui, p, defaults.light.tint, "Transmission · RGB"),
+        Filter => {
+            ui.checkbox(&mut p.filter_grad, "Graduated (top → bottom)");
+            ui.horizontal_wrapped(|ui| {
+                for (label, ta, da, tb, db, grad) in [
+                    (
+                        "Grad ND 3-stop",
+                        [255, 255, 255],
+                        1.0,
+                        [255, 255, 255],
+                        0.125,
+                        true,
+                    ),
+                    (
+                        "Warm → Cool",
+                        [255, 165, 60],
+                        0.95,
+                        [80, 175, 255],
+                        0.95,
+                        true,
+                    ),
+                    (
+                        "Cyan → Magenta",
+                        [0, 230, 240],
+                        0.95,
+                        [240, 60, 200],
+                        0.95,
+                        true,
+                    ),
+                ] {
+                    let active = p.filter_grad == grad
+                        && p.light.tint == ta
+                        && p.filter_tint_b == tb
+                        && (p.filter_density_a - da).abs() < 0.01
+                        && (p.filter_density_b - db).abs() < 0.01;
+                    if ui.selectable_label(active, label).clicked() {
+                        p.filter_grad = grad;
+                        p.light.tint = ta;
+                        p.filter_density_a = da;
+                        p.filter_tint_b = tb;
+                        p.filter_density_b = db;
+                    }
+                }
+            });
+            tint(
+                ui,
+                p,
+                defaults.light.tint,
+                if p.filter_grad {
+                    "Top tint · RGB"
+                } else {
+                    "Transmission · RGB"
+                },
+            );
+            reset_slider(
+                ui,
+                &mut p.filter_density_a,
+                defaults.filter_density_a,
+                0.0..=1.,
+                if p.filter_grad {
+                    "Top density"
+                } else {
+                    "Neutral density"
+                },
+            );
+            if p.filter_grad {
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.strong("Bottom tint · RGB");
+                    ui.color_edit_button_srgb(&mut p.filter_tint_b);
+                    if p.filter_tint_b != defaults.filter_tint_b
+                        && ui
+                            .small_button("↺")
+                            .on_hover_text("Reset bottom tint")
+                            .clicked()
+                    {
+                        p.filter_tint_b = defaults.filter_tint_b;
+                    }
+                });
+                reset_slider(
+                    ui,
+                    &mut p.filter_density_b,
+                    defaults.filter_density_b,
+                    0.0..=1.,
+                    "Bottom density",
+                );
+            }
+        }
         Slide => {
             ui.checkbox(&mut p.negative, "Negative");
             ui.weak("Light passing through samples the photo. Use a parallel beam for a sharp contact print.");

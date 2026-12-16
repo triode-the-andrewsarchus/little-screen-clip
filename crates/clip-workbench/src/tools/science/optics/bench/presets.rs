@@ -35,6 +35,7 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Red separation",
             "Cyan separation",
             "Tinted window",
+            "Graduated ND & gel",
         ],
     ),
     (
@@ -136,6 +137,7 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
         (1, 7) => "Pure red channel color-separation filter",
         (1, 8) => "Cyan filter passing green and blue bands",
         (1, 9) => "Tilted greenish glass window introducing lateral shift",
+        (1, 10) => "Graduated warm-to-cool split gel filter with ND falloff",
         (2, 0) => "Two aligned linear polarizers at 0 deg",
         (2, 1) => "Orthogonal 0 deg / 90 deg crossed polarizers",
         (2, 2) => "Second polarizer at 45 deg following Malus's law",
@@ -275,6 +277,14 @@ fn glass(s: &mut Vec<Part>, i: usize) {
             let window = add(s, Slab, 100.);
             window.light.tint = [145, 230, 188];
             window.angle = 20.;
+        }
+        10 => {
+            let f = add(s, Filter, 180.);
+            f.filter_grad = true;
+            f.light.tint = [255, 165, 60];
+            f.filter_density_a = 0.95;
+            f.filter_tint_b = [70, 170, 255];
+            f.filter_density_b = 0.25;
         }
         _ => {
             add(s, Filter, 180.).light.tint =

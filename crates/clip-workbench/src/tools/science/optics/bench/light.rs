@@ -61,6 +61,10 @@ impl Part {
         self.refractive()
             || matches!(self.kind, Kind::Retarder | Kind::Dichroic)
             || self.light.tint.windows(2).any(|p| p[0] != p[1])
+            || (self.kind == Kind::Filter
+                && self.filter_grad
+                && (self.light.tint != self.filter_tint_b
+                    || self.filter_tint_b.windows(2).any(|p| p[0] != p[1])))
     }
     pub fn ior(&self, nm: f64) -> f64 {
         self.index_offset
@@ -71,13 +75,28 @@ impl Part {
             }
     }
     pub fn transmission(&self, nm: f64) -> f64 {
-        let [r, g, b] = self.light.tint.map(|v| f64::from(v) / 255.);
-        self.light.curve.at(nm)
-            * if nm < 546.1 {
-                b + (g - b) * ((nm - 486.1) / 60.).max(0.)
-            } else {
-                g + (r - g) * ((nm - 546.1) / 110.2).min(1.)
-            }
+        self.light.curve.at(nm) * tint_at(self.light.tint, nm)
+    }
+    pub fn filter_transmission(&self, h: f64, nm: f64) -> f64 {
+        if !self.filter_grad {
+            return self.transmission(nm) * self.filter_density_a.clamp(0., 1.);
+        }
+        let u = ((h + 1.) * 0.5).clamp(0., 1.);
+        let rgb = std::array::from_fn(|k| {
+            (f64::from(self.light.tint[k]) * (1. - u) + f64::from(self.filter_tint_b[k]) * u)
+                .round()
+                .clamp(0., 255.) as u8
+        });
+        let density = (self.filter_density_a * (1. - u) + self.filter_density_b * u).clamp(0., 1.);
+        self.light.curve.at(nm) * tint_at(rgb, nm) * density
+    }
+}
+fn tint_at(tint: [u8; 3], nm: f64) -> f64 {
+    let [r, g, b] = tint.map(|v| f64::from(v) / 255.);
+    if nm < 546.1 {
+        b + (g - b) * ((nm - 486.1) / 60.).max(0.)
+    } else {
+        g + (r - g) * ((nm - 546.1) / 110.2).min(1.)
     }
 }
 // Two-term Cauchy interpolation constrained at d and by (nF - nC).
@@ -207,7 +226,7 @@ impl Stokes {
                 self.u = 0.;
                 self.v = 0.;
             }
-            Kind::Filter => self.scale(p.transmission(nm)),
+            Kind::Filter => self.scale(p.filter_transmission(h, nm)),
             _ => {}
         }
     }
@@ -263,5 +282,18 @@ mod tests {
         let mut s = Stokes::emit(&p, 0., 550.);
         s.glass(1.5, 1., Some(1.));
         assert!((s.i - 0.96).abs() < 1e-8);
+    }
+    #[test]
+    fn graduated_filter_varies_transmission_and_color_spatially() {
+        let mut f = Part::new(Filter, 100.);
+        f.filter_grad = true;
+        f.light.tint = [255, 0, 0];
+        f.filter_tint_b = [0, 0, 255];
+        f.filter_density_a = 1.0;
+        f.filter_density_b = 0.4;
+        assert!((f.filter_transmission(-1.0, 656.3) - 1.0).abs() < 1e-8);
+        assert!(f.filter_transmission(-1.0, 486.1) < 1e-8);
+        assert!((f.filter_transmission(1.0, 486.1) - 0.4).abs() < 1e-8);
+        assert!(f.filter_transmission(1.0, 656.3) < 1e-8);
     }
 }

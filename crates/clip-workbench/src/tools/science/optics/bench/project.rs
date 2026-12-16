@@ -160,6 +160,8 @@ impl Part {
             && (3..=9).contains(&self.diffuser_rays)
             && (0.05..=1.).contains(&self.diffuser_transmission)
             && (-10.0..=10.).contains(&self.mirror_conic)
+            && (0.0..=1.).contains(&self.filter_density_a)
+            && (0.0..=1.).contains(&self.filter_density_b)
     }
 }
 impl super::light::Settings {

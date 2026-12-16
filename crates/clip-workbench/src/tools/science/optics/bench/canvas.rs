@@ -1387,13 +1387,40 @@ impl Surface {
                 stroke,
             ),
             Filter | Slide | Retarder | Polarizer | Rotator | Depolarizer => {
-                let tint = match p.kind {
-                    Filter => Color32::from_rgb(p.light.tint[0], p.light.tint[1], p.light.tint[2]),
-                    Slide => Color32::from_rgb(243, 174, 64),
-                    _ => Color32::from_rgb(180, 134, 245),
-                };
-                self.paint
-                    .line_segment([point(0., -h), point(0., h)], (6., tint));
+                if p.kind == Filter && p.filter_grad {
+                    const STEPS: usize = 12;
+                    for k in 0..STEPS {
+                        let u0 = k as f64 / STEPS as f64;
+                        let u1 = (k + 1) as f64 / STEPS as f64;
+                        let um = 0.5 * (u0 + u1);
+                        let mix = |a: u8, b: u8| {
+                            (f64::from(a) * (1. - um) + f64::from(b) * um).round() as u8
+                        };
+                        let opacity = (p.filter_density_a * (1. - um) + p.filter_density_b * um)
+                            .clamp(0.15, 1.);
+                        let c = Color32::from_rgb(
+                            mix(p.light.tint[0], p.filter_tint_b[0]),
+                            mix(p.light.tint[1], p.filter_tint_b[1]),
+                            mix(p.light.tint[2], p.filter_tint_b[2]),
+                        )
+                        .gamma_multiply(opacity as f32);
+                        let y0 = h * (2. * u0 - 1.);
+                        let y1 = h * (2. * u1 - 1.);
+                        self.paint
+                            .line_segment([point(0., y0), point(0., y1)], (6., c));
+                    }
+                } else {
+                    let tint = match p.kind {
+                        Filter => {
+                            Color32::from_rgb(p.light.tint[0], p.light.tint[1], p.light.tint[2])
+                                .gamma_multiply(p.filter_density_a.clamp(0.2, 1.) as f32)
+                        }
+                        Slide => Color32::from_rgb(243, 174, 64),
+                        _ => Color32::from_rgb(180, 134, 245),
+                    };
+                    self.paint
+                        .line_segment([point(0., -h), point(0., h)], (6., tint));
+                }
                 for i in -4..=4 {
                     let y = h * i as f64 / 4.;
                     self.paint

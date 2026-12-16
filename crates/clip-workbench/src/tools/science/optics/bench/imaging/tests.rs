@@ -226,3 +226,26 @@ fn full_field_renders_auxiliary_beam_bleed_alongside_photo() {
     let max_red = out.pixels.pixels().map(|px| px[0]).max().unwrap();
     assert!(max_blue > 80 && max_red > 50);
 }
+
+#[test]
+fn full_field_renders_graduated_nd_gel_filter() {
+    let mut p = presets::make(1, 10);
+    p.imaging.active = true;
+    let photo = RgbaImage::from_pixel(24, 24, Rgba([180, 180, 180, 255]));
+    let out = expose(
+        &p.scene,
+        &p.imaging,
+        Input {
+            photo: &photo,
+            map: None,
+            depth: None,
+        },
+        None,
+        Quality::Live,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let top = out.pixels[(12, 2)].0;
+    let bot = out.pixels[(12, 21)].0;
+    assert_ne!(top, bot);
+}

@@ -85,6 +85,23 @@ pub(super) struct Part {
     pub diffuser_transmission: f64,
     #[serde(default)]
     pub mirror_conic: f64,
+    #[serde(default)]
+    pub filter_grad: bool,
+    #[serde(default = "default_white_tint")]
+    pub filter_tint_b: [u8; 3],
+    #[serde(default = "default_one")]
+    pub filter_density_a: f64,
+    #[serde(default = "default_grad_end")]
+    pub filter_density_b: f64,
+}
+fn default_white_tint() -> [u8; 3] {
+    [255; 3]
+}
+fn default_one() -> f64 {
+    1.0
+}
+fn default_grad_end() -> f64 {
+    0.15
 }
 fn default_grating_lines() -> f64 {
     500.
@@ -156,6 +173,10 @@ impl Part {
             diffuser_rays: default_diffuser_rays(),
             diffuser_transmission: default_diffuser_transmission(),
             mirror_conic: 0.,
+            filter_grad: false,
+            filter_tint_b: default_white_tint(),
+            filter_density_a: default_one(),
+            filter_density_b: default_grad_end(),
         }
     }
     pub fn name(&self) -> &'static str {

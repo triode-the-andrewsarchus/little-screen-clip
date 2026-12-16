@@ -15,7 +15,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
   - Add `mirror_conic` (`-10.0..=10.0`, default `0.0`) on `Part`, exact quadratic ray-conic vertex-sheet intersection in `Part::conic_mirror_hit`, conic sag curve rendering, quick presets (`Sphere (0)`, `Parabola (−1)`, `Ellipse (−0.5)`, `Hyperbola (−2)`), and `"Parabolic mirror"` preset.
   - Tests: parabolic mirror (`k = -1`) focuses both paraxial and marginal collimated rays at `pos.x - R/2` with zero spherical aberration.
 
-- [ ] **OC-3: Graduated ND & split-color gel filter**
+- [x] **OC-3: Graduated ND & split-color gel filter**
   - Files: `bench/trace.rs`, `bench/light.rs`, `bench/project.rs`, `bench/canvas.rs`, `bench/inspector.rs`, `bench/presets.rs`, `bench/plate.rs`
   - Extend `Kind::Filter` with vertical spatial gradient fields (`filter_grad`, `filter_tint_b`, `filter_density_a`, `filter_density_b`), `Part::filter_transmission(h, nm)` used by both Section and Full-Field `oblique_filter`, gradient bar rendering, inspector presets (`Grad ND 3-stop`, `Warm -> Cool gel`, `Cyan -> Magenta`), and `"Graduated ND & gel"` preset.
   - Tests: spatial variation across top/bottom rays in Section and Full-Field modes.
