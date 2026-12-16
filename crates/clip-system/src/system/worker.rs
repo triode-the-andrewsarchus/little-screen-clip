@@ -756,7 +756,7 @@ mod tests {
         }
     }
     fn fixture(script: &str) -> Command {
-        let mut command = Command::new("python3");
+        let mut command = CommandRequest::new("python3").build_command();
         command
             .args(["-c", script])
             .stdin(Stdio::null())
@@ -903,10 +903,17 @@ mod tests {
             .unwrap_or_else(|error| error.into_inner());
         // Run irreversible global shutdown in a separate test executable.
         if std::env::var_os("VEYLAR_SYSTEM_SHUTDOWN_FIXTURE").is_none() {
-            let mut command = Command::new("/proc/self/exe");
-            command.args(["--exact", "system::worker::tests::shutdown_closes_admission_for_both_helper_budgets", "--test-threads=1"])
+            let mut command = CommandRequest::new("/proc/self/exe").build_command();
+            command
+                .args([
+                    "--exact",
+                    "system::worker::tests::shutdown_closes_admission_for_both_helper_budgets",
+                    "--test-threads=1",
+                ])
                 .env("VEYLAR_SYSTEM_SHUTDOWN_FIXTURE", "1")
-                .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
             let id = spawn_in(Budget::Optional, command).unwrap();
             let _owned = OwnedChildren(Budget::Optional, vec![id]);
             let output = wait_in(Budget::Optional, id, &AtomicBool::new(false)).unwrap();
@@ -953,7 +960,7 @@ mod tests {
             .unwrap_or_else(|error| error.into_inner());
         let mut owned = OwnedChildren(Budget::Optional, Vec::new());
         let command = |script: &str| {
-            let mut command = Command::new("python3");
+            let mut command = CommandRequest::new("python3").build_command();
             command
                 .args(["-c", script])
                 .stdin(Stdio::null())
