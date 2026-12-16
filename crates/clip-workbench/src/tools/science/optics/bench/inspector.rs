@@ -418,7 +418,7 @@ fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64) {
             "",
             0.1,
         );
-    } else if p.glass == 3 {
+    } else if p.glass == catalog::AGED {
         ui.weak("Illustrative yellowing and dispersion. Adjust transmission for age.");
     }
     value(
@@ -428,13 +428,55 @@ fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64) {
     );
     tint(ui, p, defaults.light.tint, "Transmission per 10 mm");
 }
+const AGED_TINT: [u8; 3] = [250, 199, 95];
+const GEL_PRESETS: &[(&str, [u8; 3])] = &[
+    ("Clear", [255, 255, 255]),
+    ("Warm", [255, 175, 72]),
+    ("Cool", [95, 185, 255]),
+    ("Red", [255, 40, 40]),
+    ("Green", [40, 220, 90]),
+    ("Blue", [50, 120, 255]),
+    ("Cyan", [0, 230, 240]),
+    ("Aged", AGED_TINT),
+];
+
 fn tint(ui: &mut Ui, p: &mut Part, default_tint: [u8; 3], label: &str) {
     ui.horizontal(|ui| {
         ui.strong(label);
-        let [r, g, b] = p.light.tint;
-        let (rect, _) = ui.allocate_exact_size(vec2(42., 19.), Sense::hover());
-        ui.painter()
-            .rect_filled(rect, 3., Color32::from_rgb(r, g, b));
+        ui.color_edit_button_srgb(&mut p.light.tint);
+        if p.light.tint != default_tint
+            && ui
+                .small_button("↺")
+                .on_hover_text("Reset tint to default")
+                .clicked()
+        {
+            p.light.tint = default_tint;
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        for &(name, rgb) in GEL_PRESETS {
+            let [r, g, b] = rgb;
+            let mut job = egui::text::LayoutJob::default();
+            job.append(
+                "■ ",
+                0.0,
+                egui::TextFormat::simple(
+                    egui::TextStyle::Small.resolve(ui.style()),
+                    Color32::from_rgb(r, g, b),
+                ),
+            );
+            job.append(
+                name,
+                0.0,
+                egui::TextFormat::simple(
+                    egui::TextStyle::Small.resolve(ui.style()),
+                    ui.visuals().text_color(),
+                ),
+            );
+            if ui.selectable_label(p.light.tint == rgb, job).clicked() {
+                p.light.tint = rgb;
+            }
+        }
     });
     for ((v, d), label) in p
         .light
@@ -636,9 +678,7 @@ fn polarization(ui: &mut Ui, p: &mut Part, defaults: &Part) {
     }
 }
 
-pub(super) fn choose_glass(ui: &mut Ui, p: &mut Part) {
-    let before = p.glass;
-    catalog::select(ui, &mut p.glass, true);
+pub(super) fn apply_glass_choice(p: &mut Part, before: usize) {
     if before != p.glass {
         if p.glass == catalog::CUSTOM {
             let prev = Part {
@@ -647,12 +687,50 @@ pub(super) fn choose_glass(ui: &mut Ui, p: &mut Part) {
             };
             p.light.nd = prev.ior(587.56);
             p.light.abbe = (p.light.nd - 1.) / (prev.ior(486.1) - prev.ior(656.3));
-        } else {
-            p.light.tint = if p.glass == 3 {
-                [250, 199, 95]
-            } else {
-                [255; 3]
-            };
+        } else if p.glass == catalog::AGED {
+            p.light.tint = AGED_TINT;
+        } else if before == catalog::AGED && p.light.tint == AGED_TINT {
+            p.light.tint = [255; 3];
         }
+    }
+}
+
+pub(super) fn choose_glass(ui: &mut Ui, p: &mut Part) {
+    let before = p.glass;
+    catalog::select(ui, &mut p.glass, true);
+    apply_glass_choice(p, before);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glass_choice_preserves_custom_tint_and_toggles_aged_preset() {
+        let mut p = Part::new(Thick, 100.);
+        p.light.tint = [120, 200, 255];
+
+        let before = p.glass;
+        p.glass = 1;
+        apply_glass_choice(&mut p, before);
+        assert_eq!(
+            p.light.tint,
+            [120, 200, 255],
+            "standard glass switch preserves user tint"
+        );
+
+        let before = p.glass;
+        p.glass = catalog::AGED;
+        apply_glass_choice(&mut p, before);
+        assert_eq!(p.light.tint, AGED_TINT);
+
+        let before = p.glass;
+        p.glass = 0;
+        apply_glass_choice(&mut p, before);
+        assert_eq!(
+            p.light.tint,
+            [255, 255, 255],
+            "leaving aged glass clears the untouched aged preset tint"
+        );
     }
 }

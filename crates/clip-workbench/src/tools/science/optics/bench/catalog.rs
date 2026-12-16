@@ -1,6 +1,7 @@
 //! Visible-range Sellmeier data from the CC0 RefractiveIndex.INFO database.
 //! See docs/optics-waves-astronomy.md. Layouts store these IDs, so only append.
-use egui::Ui;
+use crate::tools::{science::accent, view};
+use egui::{Color32, Pos2, Rect, Sense, Ui, vec2};
 pub(super) const CUSTOM: usize = 4;
 pub(super) const AGED: usize = 3;
 #[rustfmt::skip]
@@ -156,56 +157,267 @@ pub(super) static GLASSES: &[(&str, [f64;6])] = &[
     ("SFL6", [1.78922056, 0.0135163537, 0.328427448, 0.0622729599, 2.01639441, 168.014713]),
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SortKey {
+    Name,
+    Nd,
+    Vd,
+}
+
+#[derive(Clone, Copy)]
+struct BrowserState {
+    sort: SortKey,
+    asc: bool,
+    abbe: bool,
+}
+
+impl Default for BrowserState {
+    fn default() -> Self {
+        Self {
+            sort: SortKey::Name,
+            asc: true,
+            abbe: false,
+        }
+    }
+}
+
 pub(super) fn index(glass: usize, nm: f64) -> f64 {
     let l2 = (nm / 1000.).powi(2);
     let [a, b, c, d, e, f] = GLASSES[glass].1;
     (1. + l2 * (a / (l2 - b) + c / (l2 - d) + e / (l2 - f))).sqrt()
 }
+
+pub(super) fn nd_vd(glass: usize) -> (f64, f64) {
+    let nd = index(glass, 587.56);
+    let vd = (nd - 1.) / (index(glass, 486.13) - index(glass, 656.27));
+    (nd, vd)
+}
+
+pub(super) fn filter_and_sort(needle: &str, models: bool, sort: SortKey, asc: bool) -> Vec<usize> {
+    let needle = needle.trim().to_ascii_lowercase();
+    let mut rows: Vec<usize> = (0..GLASSES.len())
+        .filter(|&i| {
+            let model = matches!(i, AGED | CUSTOM);
+            (models || !model)
+                && (needle.is_empty() || GLASSES[i].0.to_ascii_lowercase().contains(&needle))
+        })
+        .collect();
+    rows.sort_by(|&a, &b| {
+        let model_a = matches!(a, AGED | CUSTOM);
+        let model_b = matches!(b, AGED | CUSTOM);
+        if sort != SortKey::Name && model_a != model_b {
+            return model_a.cmp(&model_b);
+        }
+        let ord = match sort {
+            SortKey::Name => GLASSES[a].0.cmp(GLASSES[b].0),
+            SortKey::Nd => nd_vd(a).0.total_cmp(&nd_vd(b).0),
+            SortKey::Vd => nd_vd(a).1.total_cmp(&nd_vd(b).1),
+        };
+        let ord = if model_a && model_b && sort != SortKey::Name {
+            GLASSES[a].0.cmp(GLASSES[b].0)
+        } else if asc {
+            ord
+        } else {
+            ord.reverse()
+        };
+        ord.then_with(|| a.cmp(&b))
+    });
+    rows
+}
+
 pub(super) fn select(ui: &mut Ui, glass: &mut usize, models: bool) {
     let id = ui.make_persistent_id("glass-query");
+    let state_id = ui.make_persistent_id("glass-browser-state");
     egui::ComboBox::from_id_salt("glass")
-        .width(ui.available_width())
-        .height(350.)
+        .width(ui.available_width().max(268.))
+        .height(390.)
         .selected_text(GLASSES[*glass].0)
         .show_ui(ui, |ui| {
             let mut query = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
-            let search = ui.add(
-                egui::TextEdit::singleline(&mut query)
-                    .hint_text("Search glass · BK7, F2, LaK…")
-                    .desired_width(f32::INFINITY),
-            );
-            if query.is_empty() && !ui.ctx().text_edit_focused() {
-                search.request_focus();
-            }
-            let needle = query.trim().to_ascii_lowercase();
-            let mut found = false;
-            for (i, &(name, _)) in GLASSES.iter().enumerate() {
-                let model = matches!(i, AGED | CUSTOM);
-                if (!models && model) || !name.to_ascii_lowercase().contains(&needle) {
-                    continue;
+            let mut state = ui
+                .data(|d| d.get_temp::<BrowserState>(state_id))
+                .unwrap_or_default();
+            let mut picked = None;
+            let mut enter_pick = false;
+            ui.horizontal(|ui| {
+                let search = ui.add(
+                    egui::TextEdit::singleline(&mut query)
+                        .hint_text("Search glass · BK7, F2, LaK…")
+                        .desired_width((ui.available_width() - 96.).max(110.)),
+                );
+                if query.is_empty() && !ui.ctx().text_edit_focused() {
+                    search.request_focus();
                 }
-                found = true;
-                let label = if model {
-                    name.to_owned()
-                } else {
-                    let nd = index(i, 587.56);
-                    let vd = (nd - 1.) / (index(i, 486.13) - index(i, 656.27));
-                    format!("{name:<13}  {nd:.5}  {vd:5.1}")
-                };
-                if ui
-                    .selectable_value(glass, i, egui::RichText::new(label).monospace())
-                    .on_hover_text("Glass · refractive index at d · Abbe number")
-                    .clicked()
+                if !query.is_empty() && ui.button("×").on_hover_text("Clear glass search").clicked()
                 {
                     query.clear();
-                    ui.close();
                 }
+                ui.toggle_value(&mut state.abbe, "Abbe map")
+                    .on_hover_text("Plot n_d vs ν_d diagram");
+                enter_pick = search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            });
+            let list = filter_and_sort(&query, models, state.sort, state.asc);
+            if enter_pick {
+                picked = list.first().copied();
             }
-            if !found {
+            if state.abbe
+                && let Some(hit) = abbe_map(ui, &list, *glass)
+            {
+                picked = Some(hit);
+            }
+            ui.horizontal(|ui| {
+                for (key, label, width) in [
+                    (SortKey::Name, "Glass", 118.),
+                    (SortKey::Nd, "n_d", 64.),
+                    (SortKey::Vd, "ν_d", 54.),
+                ] {
+                    let active = state.sort == key;
+                    let arrow = if active {
+                        if state.asc { " ▲" } else { " ▼" }
+                    } else {
+                        ""
+                    };
+                    if ui
+                        .add_sized(
+                            vec2(width, 20.),
+                            egui::Button::selectable(active, format!("{label}{arrow}")),
+                        )
+                        .clicked()
+                    {
+                        if active {
+                            state.asc = !state.asc;
+                        } else {
+                            state.sort = key;
+                            state.asc = key == SortKey::Name;
+                        }
+                    }
+                }
+            });
+            ui.separator();
+            if let Some(hit) = picked {
+                *glass = hit;
+                query.clear();
+                ui.data_mut(|d| {
+                    d.insert_temp(id, query);
+                    d.insert_temp(state_id, state);
+                });
+                ui.close();
+                return;
+            }
+            if list.is_empty() {
                 ui.weak("No matching glass");
+            } else {
+                egui::ScrollArea::vertical()
+                    .id_salt("glass_rows")
+                    .max_height(if state.abbe { 140. } else { 295. })
+                    .show(ui, |ui| {
+                        for &i in &list {
+                            let name = GLASSES[i].0;
+                            let model = matches!(i, AGED | CUSTOM);
+                            let label = if model {
+                                name.to_owned()
+                            } else {
+                                let (nd, vd) = nd_vd(i);
+                                format!("{name:<13}  {nd:.5}  {vd:5.1}")
+                            };
+                            if ui
+                                .selectable_value(glass, i, egui::RichText::new(label).monospace())
+                                .on_hover_text("Glass · refractive index at d · Abbe number")
+                                .clicked()
+                            {
+                                query.clear();
+                                ui.close();
+                            }
+                        }
+                    });
             }
-            ui.data_mut(|d| d.insert_temp(id, query));
+            ui.data_mut(|d| {
+                d.insert_temp(id, query);
+                d.insert_temp(state_id, state);
+            });
         });
+}
+
+fn abbe_map(ui: &mut Ui, filtered: &[usize], current: usize) -> Option<usize> {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width().max(240.), 165.), Sense::click());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 5., view::plot_bg(ui));
+    let plot = Rect::from_min_max(rect.min + vec2(32., 10.), rect.max - vec2(10., 22.));
+    let grid = view::plot_grid(ui);
+    let label_color = ui.visuals().weak_text_color();
+    let to_pos = |nd: f64, vd: f64| -> Pos2 {
+        let tx = ((95. - vd) / (95. - 18.)).clamp(0., 1.) as f32;
+        let ty = ((2.08 - nd) / (2.08 - 1.42)).clamp(0., 1.) as f32;
+        Pos2::new(
+            plot.left() + tx * plot.width(),
+            plot.top() + ty * plot.height(),
+        )
+    };
+    for vd in [80., 60., 40., 20.] {
+        let x = to_pos(1.5, vd).x;
+        p.vline(x, plot.y_range(), (1., grid));
+        p.text(
+            Pos2::new(x, plot.bottom() + 2.),
+            egui::Align2::CENTER_TOP,
+            format!("{vd:.0}"),
+            egui::FontId::monospace(9.5),
+            label_color,
+        );
+    }
+    for nd in [1.5, 1.7, 1.9] {
+        let y = to_pos(nd, 50.).y;
+        p.hline(plot.x_range(), y, (1., grid));
+        p.text(
+            Pos2::new(plot.left() - 4., y),
+            egui::Align2::RIGHT_CENTER,
+            format!("{nd:.1}"),
+            egui::FontId::monospace(9.5),
+            label_color,
+        );
+    }
+    p.text(
+        Pos2::new(plot.center().x, rect.bottom() - 2.),
+        egui::Align2::CENTER_BOTTOM,
+        "ν_d (crown ←  → flint)",
+        egui::FontId::proportional(9.5),
+        label_color,
+    );
+
+    let mut nearest: Option<(usize, f32, Pos2, f64, f64)> = None;
+    let pointer = response
+        .hover_pos()
+        .or_else(|| response.interact_pointer_pos());
+    let sel_color = accent(ui);
+    let dot_color = view::trace_color(ui, Color32::from_rgb(75, 165, 245));
+    for &i in filtered {
+        if matches!(i, AGED | CUSTOM) {
+            continue;
+        }
+        let (nd, vd) = nd_vd(i);
+        let pos = to_pos(nd, vd);
+        let selected = i == current;
+        p.circle_filled(
+            pos,
+            if selected { 4.2 } else { 2.7 },
+            if selected { sel_color } else { dot_color },
+        );
+        if let Some(cur) = pointer {
+            let d = cur.distance(pos);
+            if d < 14. && nearest.is_none_or(|(_, best, _, _, _)| d < best) {
+                nearest = Some((i, d, pos, nd, vd));
+            }
+        }
+    }
+    if let Some((hit, _, pos, nd, vd)) = nearest {
+        p.circle_stroke(pos, 6., egui::Stroke::new(1.5, sel_color));
+        let tip = format!("{}\nn_d = {nd:.5} · ν_d = {vd:.1}", GLASSES[hit].0);
+        response.clone().on_hover_text_at_pointer(tip);
+        if response.clicked() {
+            return Some(hit);
+        }
+    }
+    None
 }
 #[cfg(test)]
 mod tests {
@@ -225,6 +437,29 @@ mod tests {
                 assert!(n > 1. && n < last, "{name} at {lambda} nm: {n}");
                 last = n;
             }
+        }
+    }
+
+    #[test]
+    fn catalog_sort_and_filter_handle_name_nd_and_vd() {
+        let bk7 = filter_and_sort("n-bk7", false, SortKey::Name, true);
+        assert_eq!(bk7.first().copied(), Some(0));
+        assert!(
+            bk7.iter()
+                .all(|&i| GLASSES[i].0.to_ascii_lowercase().contains("n-bk7"))
+        );
+
+        let by_nd = filter_and_sort("", false, SortKey::Nd, true);
+        assert!(!by_nd.contains(&AGED) && !by_nd.contains(&CUSTOM));
+        for pair in by_nd.windows(2) {
+            assert!(nd_vd(pair[0]).0 <= nd_vd(pair[1]).0 + 1e-12);
+        }
+
+        let by_vd_desc = filter_and_sort("", true, SortKey::Vd, false);
+        let n = by_vd_desc.len();
+        assert_eq!(&by_vd_desc[n - 2..], &[AGED, CUSTOM]);
+        for pair in by_vd_desc[..n - 2].windows(2) {
+            assert!(nd_vd(pair[0]).1 + 1e-12 >= nd_vd(pair[1]).1);
         }
     }
 }

@@ -51,7 +51,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
   - Track `loaded_name` for exports, retain decoded project in `pending_replace` with `"Replace anyway"`/`"Dismiss"` on edit conflict, and add loading spinner + dismissible error.
   - Tests: preset search filtering across all 53 presets + `pending_replace` conflict handling.
 
-- [ ] **OB-8: Upgraded glass catalog (Abbe map, sorting, Enter-to-pick) & interactive RGB tint picker**
+- [x] **OB-8: Upgraded glass catalog (Abbe map, sorting, Enter-to-pick) & interactive RGB tint picker**
   - Files: `bench/catalog.rs`, `bench/inspector.rs`
   - Add column headers, `Name` / `n_d` / `ν_d` sort toggles, clear `×` button, `Enter` to select top match, and toggleable interactive Abbe ($n_d$ vs $\nu_d$) scatter picker.
   - Preserve custom `p.light.tint` across standard glass changes (only applying/clearing `AGED` preset automatically; replace magic index `3` with `catalog::AGED`).
