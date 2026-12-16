@@ -106,6 +106,7 @@ impl Bench {
             |ui| settings.camera.controls(ui),
         );
         let selected = self.selected;
+        let mut apply_film_to_all = None;
         if let Some(p) = self.project.scene.get_mut(selected)
             && p.refractive()
         {
@@ -119,9 +120,18 @@ impl Bench {
                 page == Page::Ghosts,
                 |ui| {
                     ui.weak(format!("{}  {}", selected + 1, p.name()));
-                    p.film.controls(ui, n);
+                    if p.film.controls(ui, n) {
+                        apply_film_to_all = Some(p.film);
+                    }
                 },
             );
+        }
+        if let Some(film) = apply_film_to_all {
+            for part in &mut self.project.scene {
+                if part.refractive() {
+                    part.film = film;
+                }
+            }
         }
         ui.separator();
     }
@@ -453,6 +463,13 @@ fn tint(ui: &mut Ui, p: &mut Part, default_tint: [u8; 3], label: &str) {
             p.light.tint = default_tint;
         }
     });
+    if p.light.curve != imaging::Curve::default() {
+        ui.colored_label(
+            crate::tools::science::accent(ui),
+            "Custom spectrum curve active",
+        )
+        .on_hover_text("Edited in Full-Field Spectrum drawer");
+    }
     ui.horizontal_wrapped(|ui| {
         for &(name, rgb) in GEL_PRESETS {
             let [r, g, b] = rgb;

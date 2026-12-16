@@ -37,16 +37,24 @@ impl Stack {
                 .iter()
                 .all(|[n, d]| (1.0..=4.).contains(n) && (0.0..=5000.).contains(d))
     }
-    pub fn controls(&mut self, ui: &mut Ui, n: f64) {
+    pub fn controls(&mut self, ui: &mut Ui, n: f64) -> bool {
+        let mut apply_all = false;
+        let def = Self::default();
         ui.strong("Exterior coatings");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for (count, name) in [(0, "Bare"), (1, "MgF₂"), (2, "Two layers")] {
-                if ui.button(name).clicked() {
-                    *self = Self {
-                        count,
-                        ..Default::default()
-                    };
+                let active_preset =
+                    self.count == count && self.layers[..count] == def.layers[..count];
+                if ui.selectable_label(active_preset, name).clicked() {
+                    *self = Self { count, ..def };
                 }
+            }
+            if ui
+                .button("Apply to all glass")
+                .on_hover_text("Copy this coating stack to every refractive element")
+                .clicked()
+            {
+                apply_all = true;
             }
         });
         ui.horizontal(|ui| {
@@ -87,6 +95,7 @@ impl Stack {
         }
         .draw(ui, 156.);
         ui.weak("Flat witness at the primary glass index. Full field coats both exterior faces.");
+        apply_all
     }
     pub fn coeffs(&self, a: f64, b: f64, cos: f64, nm: f64, reflect: bool) -> [C; 2] {
         let transverse = a * a * (1. - cos * cos);

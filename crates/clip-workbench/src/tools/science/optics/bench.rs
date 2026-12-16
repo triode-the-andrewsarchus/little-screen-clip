@@ -382,7 +382,7 @@ impl Bench {
     ) {
         self.capture.poll(ui.ctx());
         if self.capture.editing {
-            self.capture_editor(ui, h, photo.hovering);
+            self.capture_editor(ui, h, photo.hovering, save);
             return;
         }
         let top = ui.cursor().top();

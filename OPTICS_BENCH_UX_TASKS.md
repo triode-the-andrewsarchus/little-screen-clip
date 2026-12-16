@@ -82,7 +82,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
   - Keep previous `QualityPanel` results visible (with subtle `"Updating…"` spinner) during recomputation; overlay Airy disk circle on spots and support click-to-enlarge spot inspector; guard Through-focus chart against accidental drag-release refocus.
   - Tests: adaptive Y-tick formatting + `QualityPanel` retaining stale data while a job is pending.
 
-- [ ] **OB-13: Ghosts, Spectrum curve, Sensor stages, Bokeh silhouette & zoomable CPL capture**
+- [x] **OB-13: Ghosts, Spectrum curve, Sensor stages, Bokeh silhouette & zoomable CPL capture**
   - Files: `bench/imaging/{ghosts,film,spectral,sensor}.rs`, `bench/imaging.rs`, `bench/capture.rs`, `bench.rs`
   - **Ghosts**: save/restore `prior_boost` when toggling isolation, label paths with component names, add field-angle slider.
   - **Thin films**: active preset highlight, `s`/`p` chart legend, `"Apply to all glass"` button.

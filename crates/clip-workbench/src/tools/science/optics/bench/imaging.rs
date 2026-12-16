@@ -81,13 +81,48 @@ impl Settings {
     pub fn controls(&mut self, ui: &mut Ui) {
         let d = Self::default();
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.blades, 0, "Round");
-            if ui.selectable_label(self.blades > 0, "Blades").clicked() && self.blades == 0 {
-                self.blades = 6;
+            let (sil, _) = ui.allocate_exact_size(egui::vec2(52., 52.), egui::Sense::hover());
+            let painter = ui.painter_at(sil);
+            painter.rect_filled(sil, 4., view::plot_bg(ui));
+            let r_max = (sil.width().min(sil.height()) * 0.4).max(4.);
+            let (sin_r, cos_r) = self.rotation.to_radians().sin_cos();
+            let mut pts = Vec::with_capacity(64);
+            for k in 0..64 {
+                let th = std::f64::consts::TAU * k as f64 / 64.;
+                let poly = if self.blades < 3 {
+                    1.
+                } else {
+                    let half_s = std::f64::consts::PI / f64::from(self.blades);
+                    let a = (th + half_s)
+                        .rem_euclid(std::f64::consts::TAU / f64::from(self.blades))
+                        - half_s;
+                    let r = half_s.cos() / a.cos();
+                    r + (1. - r) * self.roundness
+                };
+                let (ux, uy) = (th.cos() * poly, th.sin() * poly * self.squeeze);
+                let rx = ux * cos_r - uy * sin_r;
+                let ry = ux * sin_r + uy * cos_r;
+                pts.push(sil.center() + egui::vec2(rx as f32 * r_max, -ry as f32 * r_max));
             }
-            if self.blades != 0 {
-                ui.add(egui::DragValue::new(&mut self.blades).range(3..=16));
-            }
+            let stroke_col = crate::tools::science::accent(ui);
+            painter.add(egui::Shape::convex_polygon(
+                pts,
+                stroke_col.gamma_multiply(0.32),
+                (1.4, stroke_col),
+            ));
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.blades, 0, "Round");
+                    if ui.selectable_label(self.blades > 0, "Blades").clicked() && self.blades == 0
+                    {
+                        self.blades = 6;
+                    }
+                    if self.blades != 0 {
+                        ui.add(egui::DragValue::new(&mut self.blades).range(3..=16));
+                    }
+                });
+                ui.weak("Live pupil shape");
+            });
         });
         if self.blades > 0 {
             reset_value_slider(

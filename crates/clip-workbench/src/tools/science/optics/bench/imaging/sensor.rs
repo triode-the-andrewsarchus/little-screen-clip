@@ -66,6 +66,17 @@ impl Default for Camera {
         }
     }
 }
+fn stage_enables(stage: Stage, pattern: Pattern) -> (bool, bool) {
+    if pattern == Pattern::Mono {
+        return (false, false);
+    }
+    match stage {
+        Stage::Raw | Stage::Mosaic => (false, false),
+        Stage::Linear => (true, false),
+        Stage::Output => (true, true),
+    }
+}
+
 impl Camera {
     pub fn valid(&self) -> bool {
         self.size.iter().all(|v| (1.0..=100.).contains(v))
@@ -85,11 +96,18 @@ impl Camera {
     pub fn controls(&mut self, ui: &mut Ui) {
         ui.checkbox(&mut self.active, "Simulate sensor");
         ui.add_enabled_ui(self.active, |ui| {
-            self.geometry(ui);
-            ui.separator();
-            self.electronics(ui);
-            ui.separator();
-            self.development(ui);
+            egui::CollapsingHeader::new("Geometry & pitch")
+                .id_salt("sensor_geometry")
+                .default_open(true)
+                .show(ui, |ui| self.geometry(ui));
+            egui::CollapsingHeader::new("Electronics & ADC")
+                .id_salt("sensor_electronics")
+                .default_open(true)
+                .show(ui, |ui| self.electronics(ui));
+            egui::CollapsingHeader::new("Color & development")
+                .id_salt("sensor_development")
+                .default_open(true)
+                .show(ui, |ui| self.development(ui));
         });
     }
     fn geometry(&mut self, ui: &mut Ui) {
@@ -200,9 +218,14 @@ impl Camera {
             0.1,
         );
         reset_slider(ui, &mut self.bits, d.bits, 4..=16, "ADC bits");
+        let ratio = (self.well / self.read.max(0.1)).max(1.0);
+        ui.weak(format!(
+            "Dynamic range  {:.1} stops · {:.1} dB",
+            ratio.log2(),
+            20. * ratio.log10()
+        ));
     }
     fn development(&mut self, ui: &mut Ui) {
-        ui.strong("Development");
         ui.horizontal_wrapped(|ui| {
             for (label, stage) in [
                 ("Raw", Stage::Raw),
@@ -213,39 +236,49 @@ impl Camera {
                 ui.selectable_value(&mut self.stage, stage, label);
             }
         });
+        let (demosaic_on, color_on) = stage_enables(self.stage, self.pattern);
         if self.pattern != Pattern::Mono {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.edge, false, "Bilinear");
-                ui.selectable_value(&mut self.edge, true, "Edge-aware");
+            ui.add_enabled_ui(demosaic_on, |ui| {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.edge, false, "Bilinear");
+                    ui.selectable_value(&mut self.edge, true, "Edge-aware");
+                });
             });
-            ui.label("White balance · RGB");
-            ui.horizontal(|ui| {
-                for v in &mut self.wb {
-                    ui.add(
-                        egui::DragValue::new(v)
-                            .range(0.1..=8.)
-                            .speed(0.01)
-                            .fixed_decimals(2),
-                    );
-                }
-            });
-            ui.collapsing("Color matrix", |ui| {
-                for row in &mut self.matrix {
-                    ui.horizontal(|ui| {
-                        for v in row {
-                            ui.add(
-                                egui::DragValue::new(v)
-                                    .range(-4.0..=4.)
-                                    .speed(0.01)
-                                    .fixed_decimals(3),
-                            );
-                        }
-                    });
-                }
-                if ui.button("Reset color").clicked() {
-                    self.wb = [1.; 3];
-                    self.matrix = Self::default().matrix;
-                }
+            ui.add_enabled_ui(color_on, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("White balance");
+                    if (self.wb != [1.; 3] || self.matrix != Self::default().matrix)
+                        && ui.button("Reset color").clicked()
+                    {
+                        self.wb = [1.; 3];
+                        self.matrix = Self::default().matrix;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    for (ch, v) in ["R", "G", "B"].into_iter().zip(&mut self.wb) {
+                        ui.weak(ch);
+                        ui.add(
+                            egui::DragValue::new(v)
+                                .range(0.1..=8.)
+                                .speed(0.01)
+                                .fixed_decimals(2),
+                        );
+                    }
+                });
+                ui.collapsing("Color matrix", |ui| {
+                    for row in &mut self.matrix {
+                        ui.horizontal(|ui| {
+                            for v in row {
+                                ui.add(
+                                    egui::DragValue::new(v)
+                                        .range(-4.0..=4.)
+                                        .speed(0.01)
+                                        .fixed_decimals(3),
+                                );
+                            }
+                        });
+                    }
+                });
             });
         }
     }
@@ -509,5 +542,14 @@ mod tests {
             capture(&Camera { native: true, ..c }).dimensions(),
             (150, 150)
         );
+    }
+
+    #[test]
+    fn stage_enables_matches_raw_mosaic_linear_output_and_mono() {
+        assert_eq!(stage_enables(Stage::Raw, Pattern::Rggb), (false, false));
+        assert_eq!(stage_enables(Stage::Mosaic, Pattern::Rggb), (false, false));
+        assert_eq!(stage_enables(Stage::Linear, Pattern::Rggb), (true, false));
+        assert_eq!(stage_enables(Stage::Output, Pattern::Rggb), (true, true));
+        assert_eq!(stage_enables(Stage::Output, Pattern::Mono), (false, false));
     }
 }

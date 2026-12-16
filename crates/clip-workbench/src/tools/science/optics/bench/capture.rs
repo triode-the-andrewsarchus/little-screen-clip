@@ -5,13 +5,14 @@ pub(super) mod solve;
 
 use super::{Bench, Emission, Kind, MAX_PARTS, Part, preview, view};
 use crate::BackgroundJobs;
-use egui::{Context, Sense, TextureHandle, Ui, vec2};
+use crate::tools::{art::ToolExport, image_view::Viewport, science::accent};
+use egui::{Context, Sense, TextureHandle, Ui, pos2, vec2};
+use image::RgbaImage;
 use input::{ANGLES, Batch, Request, ResultImage, Shots};
 use little_clip_core::jobs::task::Task;
 use solve::{Options, View};
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
-#[derive(Default)]
 pub(super) struct Capture {
     pub editing: bool,
     active: bool,
@@ -24,7 +25,29 @@ pub(super) struct Capture {
     path: String,
     view: View,
     angle: f32,
-    display: Option<(View, f32, TextureHandle)>,
+    viewport: Viewport,
+    last_fit_scale: f32,
+    display: Option<(View, f32, TextureHandle, Arc<RgbaImage>)>,
+}
+impl Default for Capture {
+    fn default() -> Self {
+        Self {
+            editing: false,
+            active: false,
+            target: 0,
+            shots: Default::default(),
+            options: Default::default(),
+            result: None,
+            job: None,
+            error: None,
+            path: String::new(),
+            view: Default::default(),
+            angle: 0.,
+            viewport: Viewport::default(),
+            last_fit_scale: 1.,
+            display: None,
+        }
+    }
 }
 impl Capture {
     fn start(&mut self, ctx: &Context, request: Request) {
@@ -134,7 +157,8 @@ impl Capture {
         let chooser = clip_studios::ui_ext::is_zenity_available();
         let mut frame = egui::Frame::group(ui.style()).inner_margin(5.);
         if self.target == i {
-            frame.stroke = egui::Stroke::new(1., ui.visuals().hyperlink_color);
+            frame.stroke = egui::Stroke::new(1.5, accent(ui));
+            frame.fill = accent(ui).gamma_multiply(0.08);
         }
         frame.show(ui, |ui| {
             ui.set_min_width((ui.available_width() - 2.).max(0.));
@@ -166,6 +190,30 @@ impl Capture {
                             self.target = i;
                             if chooser {
                                 self.start(ui.ctx(), Request::File(i, None));
+                            }
+                        }
+                        if shot.is_some()
+                            && ui
+                                .small_button("×")
+                                .on_hover_text("Clear this exposure slot")
+                                .clicked()
+                        {
+                            self.shots[i] = None;
+                            self.result = None;
+                            self.display = None;
+                            self.target = i;
+                        }
+                        let next = (i + 1) % 4;
+                        if ui
+                            .small_button("⇄")
+                            .on_hover_text(format!("Swap with {}", ANGLES[next]))
+                            .clicked()
+                        {
+                            self.shots.swap(i, next);
+                            self.result = None;
+                            self.display = None;
+                            if self.shots.iter().all(Option::is_some) {
+                                self.start(ui.ctx(), Request::Process);
                             }
                         }
                     });
@@ -274,8 +322,12 @@ impl Capture {
                             .text("Analyzer"),
                     );
                     for (i, name) in ANGLES.iter().enumerate() {
-                        if ui.button(*name).clicked() {
-                            self.angle = i as f32 * 45.;
+                        let target_angle = i as f32 * 45.;
+                        if ui
+                            .selectable_label((self.angle - target_angle).abs() < 0.5, *name)
+                            .clicked()
+                        {
+                            self.angle = target_angle;
                         }
                     }
                 });
@@ -297,7 +349,7 @@ impl Capture {
             }
         }
     }
-    fn viewer(&mut self, ui: &mut Ui) {
+    fn viewer(&mut self, ui: &mut Ui, save: &mut ToolExport) {
         if let Some(e) = &self.error {
             ui.colored_label(ui.visuals().warn_fg_color, e);
         }
@@ -320,24 +372,62 @@ impl Capture {
         if self
             .display
             .as_ref()
-            .is_none_or(|(v, a, _)| *v != self.view || *a != self.angle)
+            .is_none_or(|(v, a, _, _)| *v != self.view || *a != self.angle)
         {
-            let image = r.map.image(self.view, self.angle);
-            self.display = Some((self.view, self.angle, input::texture(ui.ctx(), &image)));
+            let image = Arc::new(r.map.image(self.view, self.angle));
+            self.display = Some((
+                self.view,
+                self.angle,
+                input::texture(ui.ctx(), &image),
+                image,
+            ));
         }
-        let Some((_, _, tex)) = &self.display else {
+        let Some((_, _, tex, pixels)) = &self.display else {
             return;
         };
-        let (rect, response) =
-            ui.allocate_exact_size(ui.available_size().max(vec2(1., 1.)), Sense::hover());
-        ui.painter().rect_filled(rect, 5., view::plot_bg(ui));
+        let tex_id = tex.id();
         let size = tex.size_vec2();
-        let area = egui::Rect::from_center_size(
-            rect.center(),
-            size * (rect.width() / size.x).min(rect.height() / size.y),
+        let export_pixels = pixels.clone();
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .button("Fit")
+                .on_hover_text("Scroll to zoom · Drag to pan · Double-click to fit")
+                .clicked()
+            {
+                self.viewport.fit();
+            }
+            if ui
+                .button("1:1")
+                .on_hover_text("Actual pixel size")
+                .clicked()
+            {
+                self.viewport.zoom = (1. / self.last_fit_scale.max(1e-3)).clamp(1., 64.);
+            }
+            let zoom_pct = (self.last_fit_scale * self.viewport.zoom * 100.).round();
+            ui.weak(format!("{zoom_pct:.0}%"));
+            ui.separator();
+            save.png_export(ui, "cpl-capture.png", move |_| Ok((*export_pixels).clone()));
+        });
+        let (rect, response) = ui.allocate_exact_size(
+            ui.available_size().max(vec2(1., 1.)),
+            Sense::click_and_drag(),
         );
-        egui::Image::new(tex).paint_at(ui, area);
-        if let Some(at) = response.hover_pos().filter(|p| area.contains(*p)) {
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 5., view::plot_bg(ui));
+        if size.x > 0. && size.y > 0. {
+            self.last_fit_scale = (rect.size() / size).min_elem();
+        }
+        let (area, _) = self.viewport.navigate(ui, rect, &response, size, false);
+        p.image(
+            tex_id,
+            area,
+            egui::Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
+            egui::Color32::WHITE,
+        );
+        if let Some(at) = response
+            .hover_pos()
+            .filter(|pt| rect.intersect(area).contains(*pt))
+        {
             let xy = (at - area.min) / area.size() * size;
             let [w, h] = r.map.size;
             let p =
@@ -371,10 +461,22 @@ impl Bench {
             self.insert(analyzer, false);
         }
     }
-    pub(super) fn capture_editor(&mut self, ui: &mut Ui, h: f32, hovering: bool) {
+    pub(super) fn capture_editor(
+        &mut self,
+        ui: &mut Ui,
+        h: f32,
+        hovering: bool,
+        save: &mut ToolExport,
+    ) {
+        if !ui.ctx().text_edit_focused()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.capture.editing = false;
+            return;
+        }
         let top = ui.cursor().top();
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Back to bench").clicked() {
+            if ui.button("Back to bench").on_hover_text("Esc").clicked() {
                 self.capture.editing = false;
             }
             let slots = MAX_PARTS.saturating_sub(self.project.scene.len());
@@ -420,7 +522,7 @@ impl Bench {
                 .show(left, |ui| {
                     ui.add_enabled_ui(self.capture.job.is_none(), |ui| self.capture.controls(ui));
                 });
-            self.capture.viewer(right);
+            self.capture.viewer(right, save);
         });
         if hovering {
             crate::tools::file_input::drop_overlay(

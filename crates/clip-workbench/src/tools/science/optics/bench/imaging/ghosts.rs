@@ -91,7 +91,28 @@ impl Stray {
     }
 }
 fn name(s: Surface) -> String {
-    format!("{}.{}", s.number + 1, s.face + 1)
+    format!("{}.{} {}", s.number + 1, s.face + 1, s.part.name())
+}
+
+pub(super) fn apply_isolation(
+    stray: &mut Stray,
+    choice: Option<[usize; 2]>,
+    prior_boost: &mut Option<f64>,
+) {
+    if stray.only != choice {
+        if stray.only.is_none() && choice.is_some() {
+            *prior_boost = Some(stray.boost);
+            if stray.boost == 1. {
+                stray.boost = 100.;
+            }
+        } else if choice.is_none()
+            && let Some(prev) = prior_boost.take()
+        {
+            stray.boost = prev;
+        }
+        stray.only = choice;
+        stray.active = true;
+    }
 }
 pub(super) fn rank(t: &Train) -> Vec<([usize; 2], f64)> {
     let glass: Vec<_> = t
@@ -131,16 +152,19 @@ pub(in super::super) fn paths(ui: &mut Ui, p: &mut Project, h: f32, selected: &m
         return;
     }
     let mut choice = p.imaging.stray.only;
+    let field_id = ui.make_persistent_id("ghost_field_frac");
+    let mut field_frac = ui.data(|d| d.get_temp::<f64>(field_id)).unwrap_or(0.);
     ui.columns(2, |cols| {
         let ui = &mut cols[0];
         ui.horizontal(|ui| {
             ui.strong("Ghost paths");
             ui.selectable_value(&mut choice, None, "Composite");
         });
+        super::super::controls::reset_slider(ui, &mut field_frac, 0., -1.0..=1., "Source field");
         ui.weak("Part.face   ·   Select to isolate   ·   Up to 12 pairs by green reflectance");
         egui::ScrollArea::vertical()
             .id_salt("ghosts")
-            .max_height((h - 80.).max(80.))
+            .max_height((h - 108.).max(80.))
             .show(ui, |ui| {
                 for &(path, power) in &pairs {
                     let [a, b] = path;
@@ -161,25 +185,28 @@ pub(in super::super) fn paths(ui: &mut Ui, p: &mut Project, h: f32, selected: &m
         let path = choice.unwrap_or(pairs[0].0);
         if pairs.iter().any(|v| v.0 == path) {
             let [a, b] = path;
+            let source_label = if field_frac.abs() < 1e-3 {
+                "Axial source".to_owned()
+            } else {
+                format!("Field {:+.0}%", field_frac * 100.)
+            };
             ui.strong(format!(
-                "Axial source   ·   {} → {}",
+                "{source_label}   ·   {} → {}",
                 name(t.surfaces[b]),
                 name(t.surfaces[a])
             ));
-            draw(ui, &t, path, (h - 48.).max(100.));
+            draw(ui, &t, path, field_frac, (h - 48.).max(100.));
         } else {
             choice = None;
         }
     });
-    if p.imaging.stray.only != choice {
-        p.imaging.stray.only = choice;
-        p.imaging.stray.active = true;
-        if choice.is_some() && p.imaging.stray.boost == 1. {
-            p.imaging.stray.boost = 100.;
-        }
-    }
+    ui.data_mut(|d| d.insert_temp(field_id, field_frac));
+    let boost_id = ui.make_persistent_id("ghost_prior_boost");
+    let mut prior_boost = ui.data(|d| d.get_temp::<Option<f64>>(boost_id)).flatten();
+    apply_isolation(&mut p.imaging.stray, choice, &mut prior_boost);
+    ui.data_mut(|d| d.insert_temp(boost_id, prior_boost));
 }
-fn draw(ui: &mut Ui, t: &Train, path: [usize; 2], h: f32) {
+fn draw(ui: &mut Ui, t: &Train, path: [usize; 2], field_frac: f64, h: f32) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
     let painter = ui.painter_at(r);
     painter.rect_filled(r, 5., view::plot_bg(ui));
@@ -210,15 +237,16 @@ fn draw(ui: &mut Ui, t: &Train, path: [usize; 2], h: f32) {
         );
     }
     let mut power = 0.;
+    let object = V::new(0., t.source.half * field_frac);
     for i in 0..96 {
-        let Some(ray) = t.launch(V::zeros(), pupil_sample(i, 96), 0.) else {
+        let Some(ray) = t.launch(object, pupil_sample(i, 96), 0.) else {
             continue;
         };
         let mut points = vec![];
         if let Some(hit) = t.follow(
             ray,
             546.1,
-            Stokes::emit(t.source, 0., 546.1),
+            Stokes::emit(t.source, field_frac, 546.1),
             Some(path),
             |pt| points.push(xy(pt.x, pt.y)),
         ) {
@@ -240,4 +268,26 @@ fn draw(ui: &mut Ui, t: &Train, path: [usize; 2], h: f32) {
         egui::FontId::proportional(13.),
         ui.visuals().text_color(),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn isolation_toggle_saves_and_restores_prior_boost() {
+        let mut stray = Stray::default();
+        assert_eq!(stray.boost, 1.);
+        let mut prior = None;
+
+        apply_isolation(&mut stray, Some([0, 1]), &mut prior);
+        assert_eq!(stray.only, Some([0, 1]));
+        assert_eq!(stray.boost, 100.);
+        assert_eq!(prior, Some(1.));
+
+        apply_isolation(&mut stray, None, &mut prior);
+        assert_eq!(stray.only, None);
+        assert_eq!(stray.boost, 1.);
+        assert_eq!(prior, None);
+    }
 }
