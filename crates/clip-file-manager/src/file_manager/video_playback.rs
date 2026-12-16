@@ -525,12 +525,18 @@ mod tests {
         assert!(token.load(Ordering::Relaxed));
         // The same single-player executor cannot run this until the decoder's
         // owner has returned through kill/reap, proving cancellation releases it.
-        let task = Task::start_unbounded(&PLAYERS, |_| ());
+        let mut task = Task::start_unbounded(&PLAYERS, |_| ());
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            if let Some(result) = task.poll() {
-                result.unwrap();
-                break;
+            match task.poll() {
+                Some(Ok(())) => break,
+                // Other playback tests can occupy both queue slots. Retry only
+                // refused admission, never replace an accepted barrier.
+                Some(Err(JobError::QueueFull)) => {
+                    task = Task::start_unbounded(&PLAYERS, |_| ());
+                }
+                Some(Err(error)) => panic!("Player barrier failed: {error}"),
+                None => {}
             }
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(10));
