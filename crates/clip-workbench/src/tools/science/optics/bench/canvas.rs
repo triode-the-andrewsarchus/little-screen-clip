@@ -316,7 +316,7 @@ impl Bench {
             let ray = source.launch(0.);
             trace::propagate(
                 &self.project.traced_scene(),
-                trace::Path::launch(&source, ray, 0., wavelength),
+                trace::Path::launch(source, ray, 0., wavelength),
                 wavelength,
                 |a, b, power| {
                     surface.paint.line_segment(
@@ -343,7 +343,7 @@ impl Bench {
                 };
                 trace::propagate(
                     &self.project.traced_scene(),
-                    trace::Path::launch(&source, ray, theta, wavelength),
+                    trace::Path::launch(source, ray, theta, wavelength),
                     wavelength,
                     |a, b, power| {
                         surface.paint.line_segment(

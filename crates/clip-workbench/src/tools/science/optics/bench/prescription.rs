@@ -74,18 +74,33 @@ pub(super) fn editor(ui: &mut Ui, p: &mut Part) {
             }
         }
     });
-    let forms = [Form::Round, Form::VerticalPower, Form::HorizontalPower];
+    let forms = [
+        Form::Round,
+        Form::VerticalPower,
+        Form::HorizontalPower,
+        Form::Anamorphic,
+    ];
+    let prev_form = lens.form;
     let mut selected = lens.form as usize;
     egui::ComboBox::from_id_salt("cylinder")
         .width(ui.available_width())
-        .show_index(ui, &mut selected, 3, |i| {
+        .show_index(ui, &mut selected, 4, |i| {
             [
                 "Rotationally symmetric",
                 "Cylindrical · vertical power",
                 "Cylindrical · horizontal power",
+                "Anamorphic · biconic (Ry, Rx)",
             ][i]
         });
     lens.form = forms[selected];
+    if lens.form == Form::Anamorphic && prev_form != Form::Anamorphic {
+        for face in &mut lens.faces {
+            if face.radius_x == 0. && face.radius != 0. {
+                face.radius_x = face.radius;
+                face.conic_x = face.conic;
+            }
+        }
+    }
     ui.menu_button("Set outer shape…", |ui| {
         for (label, a, b) in [
             ("Bi-convex", 1., -1.),
@@ -161,6 +176,61 @@ pub(super) fn editor(ui: &mut Ui, p: &mut Part) {
                 }
             }
             ui.data_mut(|d| d.insert_temp(flat_id, saved_r));
+            if lens.form == Form::Anamorphic {
+                let mut rx_face = Face {
+                    radius: lens.faces[i].radius_x,
+                    conic: lens.faces[i].conic_x,
+                    ..Face::default()
+                };
+                let flat_x_id = ui.make_persistent_id("saved_radius_x");
+                let mut saved_rx = ui.data(|d| d.get_temp::<f64>(flat_x_id)).unwrap_or(def_r);
+                let mut flat_x = rx_face.radius == 0.;
+                ui.horizontal(|ui| {
+                    ui.weak("Horizontal (X)");
+                    if ui.checkbox(&mut flat_x, "Flat X (∞)").changed() {
+                        toggle_flat(&mut rx_face, p.half, &mut saved_rx, flat_x);
+                    }
+                    if ui
+                        .add_enabled(!flat_x, egui::Button::new("±"))
+                        .on_hover_text("Flip horizontal curvature sign")
+                        .clicked()
+                    {
+                        flip_radius(&mut rx_face);
+                    }
+                });
+                if flat_x {
+                    ui.weak("Radius X: ∞ (flat)");
+                } else {
+                    let prev_rx = rx_face.radius;
+                    reset_field(
+                        ui,
+                        "Radius X",
+                        &mut rx_face.radius,
+                        def_r,
+                        -50000.0..=50000.,
+                        "mm",
+                        0.25,
+                    );
+                    if rx_face.radius != prev_rx {
+                        rx_face.radius = clamp_finite_radius(rx_face.radius, prev_rx, p.half);
+                    }
+                    if rx_face.radius != 0. {
+                        saved_rx = rx_face.radius;
+                    }
+                }
+                ui.data_mut(|d| d.insert_temp(flat_x_id, saved_rx));
+                reset_field(
+                    ui,
+                    "Conic X",
+                    &mut rx_face.conic,
+                    0.,
+                    -100.0..=100.,
+                    "",
+                    0.01,
+                );
+                lens.faces[i].radius_x = rx_face.radius;
+                lens.faces[i].conic_x = rx_face.conic;
+            }
             asphere(ui, &mut lens.faces[i]);
             if i == 0 {
                 ui.weak("Glass 1");

@@ -92,8 +92,8 @@ fn prescription_focals(p: &Part, nm: f64) -> Vec<FocalPoint> {
             d: dir,
         };
         if let (Some(a), Some(b)) = (
-            trace(&[p.clone()], launch(-h), nm),
-            trace(&[p.clone()], launch(h), nm),
+            trace(std::slice::from_ref(p), launch(-h), nm),
+            trace(std::slice::from_ref(p), launch(h), nm),
         ) && let Some((focus, _)) = crossing(a, b)
             && focus.iter().all(|v| v.is_finite())
             && (focus - p.pos).norm() <= 5000.

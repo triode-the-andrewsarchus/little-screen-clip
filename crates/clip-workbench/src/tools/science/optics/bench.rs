@@ -8,6 +8,7 @@ mod imaging;
 mod inspector;
 mod lens;
 mod light;
+mod paraxial;
 mod picker;
 mod plate;
 mod prescription;

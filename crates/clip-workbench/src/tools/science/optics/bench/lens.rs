@@ -12,11 +12,16 @@ pub(super) enum Form {
     Round,
     VerticalPower,
     HorizontalPower,
+    Anamorphic,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Face {
     pub radius: f64,
     pub conic: f64,
+    #[serde(default)]
+    pub radius_x: f64,
+    #[serde(default)]
+    pub conic_x: f64,
     // Edge contributions at the clear radius in micrometres, orders 4, 6, 8.
     pub departure: [f64; 3],
 }
@@ -47,6 +52,39 @@ impl Face {
         Some((c * r2 / (1. + root) + correction, c / root + slope))
     }
 
+    /// Biconic sag and partial derivatives `dsag/dy`, `dsag/dz` for anamorphic faces.
+    pub fn biconic_profile(self, y: f64, z: f64, half: f64) -> Option<(f64, f64, f64)> {
+        let cy = if self.radius == 0. {
+            0.
+        } else {
+            1. / self.radius
+        };
+        let cz = if self.radius_x == 0. {
+            0.
+        } else {
+            1. / self.radius_x
+        };
+        let disc = 1. - (1. + self.conic) * cy * cy * y * y - (1. + self.conic_x) * cz * cz * z * z;
+        if disc <= 1e-12 {
+            return None;
+        }
+        let q = disc.sqrt();
+        let denom = 1. + q;
+        let s = cy * y * y + cz * z * z;
+        let r2 = y * y + z * z;
+        let u = r2 / (half * half);
+        let [a, b, d] = self.departure;
+        let correction = u * u * (a + u * (b + u * d)) * 0.001;
+        let dep_slope = u * (4. * a + u * (6. * b + u * 8. * d)) * 0.001 / (half * half);
+        let dsag_dy = (2. * cy * y) / denom
+            + (s * (1. + self.conic) * cy * cy * y) / (denom * denom * q)
+            + dep_slope * y;
+        let dsag_dz = (2. * cz * z) / denom
+            + (s * (1. + self.conic_x) * cz * cz * z) / (denom * denom * q)
+            + dep_slope * z;
+        Some((s / denom + correction, dsag_dy, dsag_dz))
+    }
+
     /// Local ray relative to the vertex. Newton steps use the analytic
     /// gradient of x - sag(y,z), with a final aperture and residual check.
     pub fn intersect(self, origin: Vec3, dir: Vec3, half: f64, form: Form) -> Option<(f64, Vec3)> {
@@ -56,14 +94,19 @@ impl Face {
         let mut t = -origin.x / dir.x;
         for _ in 0..14 {
             let p = origin + t * dir;
-            let y = if form == Form::HorizontalPower {
-                0.
+            let (sag, grad) = if form == Form::Anamorphic {
+                let (sag, gy, gz) = self.biconic_profile(p.y, p.z, half)?;
+                (sag, Vec3::new(1., -gy, -gz))
             } else {
-                p.y
+                let y = if form == Form::HorizontalPower {
+                    0.
+                } else {
+                    p.y
+                };
+                let z = if form == Form::VerticalPower { 0. } else { p.z };
+                let (sag, slope) = self.profile(y * y + z * z, half)?;
+                (sag, Vec3::new(1., -slope * y, -slope * z))
             };
-            let z = if form == Form::VerticalPower { 0. } else { p.z };
-            let (sag, slope) = self.profile(y * y + z * z, half)?;
-            let grad = Vec3::new(1., -slope * y, -slope * z);
             let residual = p.x - sag;
             if residual.abs() < 1e-9 {
                 return (t > 1e-6 && p.y * p.y + p.z * p.z <= half * half + 1e-8)
@@ -80,6 +123,8 @@ impl Face {
     fn valid(self) -> bool {
         self.radius.abs() <= 50000.
             && self.conic.abs() <= 100.
+            && self.radius_x.abs() <= 50000.
+            && self.conic_x.abs() <= 100.
             && self.departure.iter().all(|v| v.abs() <= 5000.)
     }
 }
@@ -174,6 +219,14 @@ impl Prescription {
                     ));
                 };
                 let x = self.vertex(i, p.thick) + sag;
+                if self.form == Form::Anamorphic
+                    && self.faces[i].biconic_profile(0., h, p.half).is_none()
+                {
+                    return Err(format!(
+                        "Face {} horizontal meridian ends before the rim.",
+                        i + 1
+                    ));
+                }
                 if x - prev < 0.01 {
                     return Err(format!(
                         "Faces {} and {} meet at {:.2} mm from the axis. Increase thickness or reduce the half height.",
@@ -223,5 +276,28 @@ mod tests {
         assert!(lens.check(&p).is_err());
         lens.layers = 99;
         assert!(!lens.valid());
+    }
+    #[test]
+    fn biconic_anamorphic_matches_round_when_symmetric_and_separates_axes() {
+        let mut face = Face::spherical(60.);
+        face.conic = -0.5;
+        face.radius_x = 60.;
+        face.conic_x = -0.5;
+        let ray = Vec3::new(-10., 12., 18.);
+        let (t_round, n_round) = face.intersect(ray, Vec3::x(), 30., Form::Round).unwrap();
+        let (t_ana, n_ana) = face
+            .intersect(ray, Vec3::x(), 30., Form::Anamorphic)
+            .unwrap();
+        assert!((t_round - t_ana).abs() < 1e-9);
+        assert!((n_round - n_ana).norm() < 1e-9);
+
+        face.radius_x = 150.;
+        let (_, ny) = face
+            .intersect(Vec3::new(-10., 15., 0.), Vec3::x(), 30., Form::Anamorphic)
+            .unwrap();
+        let (_, nz) = face
+            .intersect(Vec3::new(-10., 0., 15.), Vec3::x(), 30., Form::Anamorphic)
+            .unwrap();
+        assert!(ny.y.abs() > 2. * nz.z.abs());
     }
 }

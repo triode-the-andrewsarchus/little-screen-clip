@@ -93,6 +93,7 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Vertical cylinder",
             "Cemented doublet",
             "Cemented triplet",
+            "Anamorphic singlet",
         ],
     ),
 ];
@@ -171,6 +172,7 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
         (5, 3) => "Cylindrical lens focusing in the vertical plane only",
         (5, 4) => "Cemented F2 / N-BK7 achromatic doublet",
         (5, 5) => "Cemented Cooke-style F2 triplet assembly",
+        (5, 6) => "Biconic anamorphic lens with distinct vertical and horizontal power",
         _ => "",
     }
 }
@@ -297,7 +299,8 @@ fn assembly(s: &mut Vec<Part>, i: usize) {
         2 => [70., -70., 0., 0.],
         3 => [72., -72., 0., 0.],
         4 => [38., -27., -137., 0.],
-        _ => [54., -55., 55., -54.],
+        5 => [54., -55., 55., -54.],
+        _ => [68., -68., 0., 0.],
     };
     lens.faces = radii.map(Face::spherical);
     if i == 2 {
@@ -305,6 +308,10 @@ fn assembly(s: &mut Vec<Part>, i: usize) {
         lens.faces[1].departure[0] = -10.;
     } else if i == 3 {
         lens.form = Form::VerticalPower;
+    } else if i == 6 {
+        lens.form = Form::Anamorphic;
+        lens.faces[0].radius_x = 136.;
+        lens.faces[1].radius_x = -136.;
     } else if i >= 4 {
         lens.layers = i - 2;
         lens.joins = if i == 4 { [0.66, 0.8] } else { [0.35, 0.65] };

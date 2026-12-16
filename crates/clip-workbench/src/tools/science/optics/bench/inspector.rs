@@ -320,6 +320,43 @@ impl Bench {
                 value(ui, "Air index", format!("{n_air:.6}"));
             },
         );
+        let traced_scene = self.project.traced_scene();
+        let paraxial_nm = if self.project.rgb {
+            587.56
+        } else {
+            self.project.nm
+        };
+        if let Some(report) = super::paraxial::analyze(&traced_scene, paraxial_nm) {
+            drawer(
+                ui,
+                "drawer_paraxial",
+                "Paraxial ABCD specs",
+                false,
+                false,
+                |ui| {
+                    let fmt_opt = |v: Option<f64>, unit: &str| {
+                        v.map(|x| format!("{x:.2}{unit}"))
+                            .unwrap_or_else(|| "∞".to_owned())
+                    };
+                    value(ui, "EFL", fmt_opt(report.efl, " mm"));
+                    value(ui, "BFL", fmt_opt(report.bfl, " mm"));
+                    value(ui, "FFL", fmt_opt(report.ffl, " mm"));
+                    if let Some(fno) = report.f_number {
+                        value(ui, "Working f/#", format!("f/{fno:.2}"));
+                    }
+                    if let Some(na) = report.na {
+                        value(ui, "Numerical aperture", format!("{na:.4}"));
+                    }
+                    if let Some(mag) = report.magnification {
+                        value(ui, "Magnification", format!("{mag:+.3}×"));
+                    }
+                    value(ui, "Petzval sum", format!("{:+.5} /mm", report.petzval_sum));
+                    if let Some(tot) = report.total_track {
+                        value(ui, "Total track", format!("{tot:.1} mm"));
+                    }
+                },
+            );
+        }
     }
 }
 fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool) {
