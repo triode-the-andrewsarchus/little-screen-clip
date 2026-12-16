@@ -77,6 +77,9 @@ impl Impulse {
             let subrow = ((i % 8) as f64 - 3.5) / (4. * self.weights.len() as f64);
             let ray = match source.emission {
                 Emission::Photo => source.photo_ray(row + subrow, t * source.photo_slope()),
+                Emission::Point => {
+                    source.launch((row + t / self.weights.len() as f64).clamp(-1., 1.))
+                }
                 _ => source.launch(row),
             };
             let mut send = |nm, c| {
@@ -135,6 +138,15 @@ impl Film {
             out: vec![[0.; 3]; image.len()],
             image,
             negative,
+        }
+    }
+    fn new_white(h: usize) -> Self {
+        Self {
+            measured: None,
+            width: 1,
+            image: vec![[1.; 3]; h],
+            negative: vec![[1.; 3]; h],
+            out: vec![[0.; 3]; h],
         }
     }
     fn row(&self, y: usize, neg: bool) -> &[Energy] {
@@ -241,16 +253,32 @@ impl Film {
         };
         let mut line = vec![[1.; 3]; self.width];
         let mut filtered = line.clone();
-        for y in 0..h {
+        let single_ray = setup.source.emission == Emission::SingleRay;
+        let rows = if single_ray { 1 } else { h };
+        for y in 0..rows {
             if cancel.load(Ordering::Relaxed) {
                 return None;
             }
-            let row = (y as f64 + 0.5) * 2. / h as f64 - 1.;
+            let row = if single_ray {
+                0.
+            } else {
+                (y as f64 + 0.5) * 2. / h as f64 - 1.
+            };
             impulse.sample(&setup, row);
             self.illuminate(&mut line, setup.source, y, component);
             for dest in impulse.touched.drain(..) {
                 let weights = std::mem::take(&mut impulse.weights[dest]);
-                self.accumulate(dest, &line, weights.map(|w| w * setup.gain));
+                if single_ray {
+                    for (k, w) in [
+                        (dest.saturating_sub(1), 0.25),
+                        (dest, 0.5),
+                        ((dest + 1).min(h - 1), 0.25),
+                    ] {
+                        self.accumulate(k, &line, weights.map(|v| v * setup.gain * w));
+                    }
+                } else {
+                    self.accumulate(dest, &line, weights.map(|w| w * setup.gain));
+                }
             }
             for ((dest, masks), weights) in impulse.masked.drain() {
                 filtered.copy_from_slice(&line);
@@ -261,10 +289,20 @@ impl Film {
                         }
                     }
                 }
-                self.accumulate(dest, &filtered, weights.map(|w| w * setup.gain));
+                if single_ray {
+                    for (k, w) in [
+                        (dest.saturating_sub(1), 0.25),
+                        (dest, 0.5),
+                        ((dest + 1).min(h - 1), 0.25),
+                    ] {
+                        self.accumulate(k, &filtered, weights.map(|v| v * setup.gain * w));
+                    }
+                } else {
+                    self.accumulate(dest, &filtered, weights.map(|w| w * setup.gain));
+                }
             }
         }
-        Some(impulse.received / (h * setup.samples * 3) as f64)
+        Some(impulse.received / (rows * setup.samples * 3) as f64)
     }
 }
 pub(super) fn expose(
@@ -299,24 +337,15 @@ pub(super) fn expose(
         return None;
     }
     for source in sources {
-        let photo = source.emission == Emission::Photo;
-        let samples = if !photo {
-            1
-        } else if quality == Quality::Live {
-            (samples / (count * scene.len().div_ceil(6) * if map.is_some() { 3 } else { 1 }) / 8)
-                .max(1)
-                * 8
-        } else {
-            samples
-        };
-        // Reference exposure for the default 58 mm pupil at 140 mm.
-        let aperture = if photo {
-            2. * source.photo_slope() * 140. / 58.
-        } else {
-            1.
-        };
-        let gain =
-            (source.half / plate.half * aperture / samples as f64 * plate.light.power) as f32;
+        let (samples, gain) = aux_or_photo_params(
+            source,
+            plate,
+            scene.len(),
+            count,
+            samples,
+            map.is_some(),
+            quality,
+        );
         total += film.project(
             Setup {
                 source,
@@ -328,6 +357,11 @@ pub(super) fn expose(
             cancel,
         )?;
     }
+    let ref_source = scene
+        .iter()
+        .find(|p| p.kind == Kind::Source && p.emission == Emission::Photo)
+        .or_else(|| scene.iter().find(|p| p.kind == Kind::Source))
+        .unwrap_or(&scene[0]);
     let mut pixels = RgbaImage::new(w, h);
     for (p, rgb) in pixels.pixels_mut().zip(film.out) {
         let [r, g, b] = rgb.map(gamma_u8_from_linear_f32);
@@ -335,9 +369,101 @@ pub(super) fn expose(
     }
     Some(Exposure {
         pixels,
-        height_ratio: (plate.half / scene[0].half) as f32,
+        height_ratio: (plate.half / ref_source.half) as f32,
         fraction: (total / count as f64) as f32,
     })
+}
+
+fn aux_or_photo_params(
+    source: &Part,
+    plate: &Part,
+    scene_len: usize,
+    source_count: usize,
+    base_samples: usize,
+    measured: bool,
+    quality: Quality,
+) -> (usize, f32) {
+    match source.emission {
+        Emission::Photo => {
+            let samples = if quality == Quality::Live {
+                (base_samples
+                    / (source_count * scene_len.div_ceil(6) * if measured { 3 } else { 1 })
+                    / 8)
+                .max(1)
+                    * 8
+            } else {
+                base_samples
+            };
+            // Reference exposure for the default 58 mm pupil at 140 mm.
+            let aperture = 2. * source.photo_slope() * 140. / 58.;
+            let gain =
+                (source.half / plate.half * aperture / samples as f64 * plate.light.power) as f32;
+            (samples, gain)
+        }
+        Emission::SingleRay => (1, (2.0 * plate.light.power) as f32),
+        Emission::Point => {
+            let samples = if quality == Quality::Live { 8 } else { 16 };
+            let aperture = (source.half_angle / 45.0).clamp(0.25, 4.0);
+            let gain =
+                (source.half / plate.half * aperture / samples as f64 * plate.light.power) as f32;
+            (samples, gain)
+        }
+        Emission::Collimated => {
+            let gain = (source.half / plate.half * plate.light.power) as f32;
+            (1, gain)
+        }
+    }
+}
+
+pub(super) fn bleed_aux_sources(
+    scene: &[Part],
+    single: Option<f64>,
+    w: usize,
+    h: usize,
+    channels: &mut [(Vec<f32>, f32); 3],
+    cancel: &AtomicBool,
+) -> Option<()> {
+    let Some(plate) = scene.iter().find(|p| p.kind == Kind::Plate) else {
+        return Some(());
+    };
+    let aux: Vec<&Part> = scene
+        .iter()
+        .filter(|p| p.kind == Kind::Source && p.emission != Emission::Photo && !p.muted)
+        .collect();
+    if aux.is_empty() || w == 0 || h == 0 {
+        return Some(());
+    }
+    let mut film = Film::new_white(h);
+    for source in aux {
+        let (samples, gain) =
+            aux_or_photo_params(source, plate, scene.len(), 1, 1, false, Quality::Live);
+        film.project(
+            Setup {
+                source,
+                scene,
+                samples,
+                single,
+                gain,
+            },
+            cancel,
+        )?;
+    }
+    for y in 0..h {
+        let bleed = film.out[y];
+        if bleed == [0.; 3] {
+            continue;
+        }
+        for c in 0..3 {
+            let add = bleed[c];
+            if add > 0. {
+                let row = &mut channels[c].0[y * w..(y + 1) * w];
+                for px in row {
+                    *px += add;
+                }
+            }
+        }
+    }
+    Some(())
 }
 #[cfg(test)]
 mod tests {
@@ -500,5 +626,31 @@ mod tests {
         );
         scene.push(scene[0]);
         assert!(capture(&scene, &image).pixels[(0, 0)][0] > 70);
+    }
+
+    #[test]
+    fn mixed_single_ray_and_point_lamp_bleed_onto_photo_plate() {
+        let mut scene = Bench::default().project.scene;
+        let dark_photo = RgbaImage::from_pixel(4, 24, Rgba([20, 20, 20, 255]));
+        let baseline = capture(&scene, &dark_photo);
+
+        let mut laser = Part::new(Kind::Source, 280.);
+        laser.emission = Emission::SingleRay;
+        laser.light.tint = [255, 30, 30];
+        laser.light.power = 1.5;
+        scene.push(laser);
+
+        let mut lamp = Part::new(Kind::Source, 280.);
+        lamp.emission = Emission::Point;
+        lamp.pos.y = -20.;
+        lamp.half_angle = 180.;
+        lamp.light.tint = [30, 60, 255];
+        lamp.light.power = 0.8;
+        scene.push(lamp);
+
+        let mixed = capture(&scene, &dark_photo);
+        let center_y = mixed.pixels.height() / 2;
+        assert!(mixed.pixels[(0, center_y)][0] > baseline.pixels[(0, center_y)][0] + 40);
+        assert!(mixed.pixels[(0, 2)][2] > baseline.pixels[(0, 2)][2]);
     }
 }

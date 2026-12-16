@@ -19,6 +19,7 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Upright relay",
             "Folded camera",
             "Dual exposure",
+            "Light leak & laser",
         ],
     ),
     (
@@ -119,6 +120,7 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
         (0, 6) => "Two thin lenses forming an upright relay",
         (0, 7) => "90-degree flat mirror folding the camera axis",
         (0, 8) => "Two colored photo sources combined on a 50/50 splitter",
+        (0, 9) => "Photo projection mixed with a colored lamp leak and narrow laser ray",
         (1, 0) => "Warm amber thoriated glass thick lens at best focus",
         (1, 1) => "N-BK7 crown glass thick lens with aperture stop",
         (1, 2) => "High-dispersion N-SF11 flint thick lens",
@@ -219,6 +221,24 @@ fn image(s: &mut Vec<Part>, i: usize) {
             lens.pos.y = 60.;
             lens.angle = -90.;
             s.push(lens);
+        }
+        9 => {
+            let mut lamp = Part::new(Source, 230.);
+            lamp.emission = Emission::Point;
+            lamp.pos.y = -48.;
+            lamp.angle = 65.;
+            lamp.half_angle = 40.;
+            lamp.light.tint = [255, 130, 40];
+            lamp.light.power = 0.6;
+            s.push(lamp);
+
+            let mut laser = Part::new(Source, 95.);
+            laser.emission = Emission::SingleRay;
+            laser.pos.y = -10.;
+            laser.angle = -2.;
+            laser.light.tint = [50, 220, 255];
+            laser.light.power = 1.4;
+            s.push(laser);
         }
         _ => {}
     }

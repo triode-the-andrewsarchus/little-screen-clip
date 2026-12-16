@@ -284,8 +284,63 @@ impl Bench {
         ));
     }
     fn draw_rays(&self, surface: &Surface, wavelength: f64, color: Color32, source: Part) {
+        let color = if !self.project.rgb {
+            let [tr, tg, tb] = source.light.tint;
+            Color32::from_rgb(
+                ((color.r() as u16 * tr as u16) / 255) as u8,
+                ((color.g() as u16 * tg as u16) / 255) as u8,
+                ((color.b() as u16 * tb as u16) / 255) as u8,
+            )
+        } else {
+            color
+        };
+        if source.emission == Emission::SingleRay {
+            let ray = source.launch(0.);
+            trace::propagate(
+                &self.project.traced_scene(),
+                trace::Path::launch(&source, ray, 0., wavelength),
+                wavelength,
+                |a, b, power| {
+                    surface.paint.line_segment(
+                        [surface.map(a), surface.map(b)],
+                        (
+                            2.0,
+                            color.gamma_multiply(0.75 * power.sqrt().min(1.) as f32),
+                        ),
+                    );
+                },
+                |_, _| {},
+            );
+            return;
+        }
         let photo = source.emission == Emission::Photo;
         let count = self.project.count as i32;
+        if source.emission == Emission::Point && source.half_angle >= 179.5 {
+            let n = (2 * count + 1).max(3);
+            for k in 0..n {
+                let theta = k as f64 * std::f64::consts::TAU / n as f64;
+                let ray = trace::Ray {
+                    p: source.pos,
+                    d: source.axis() * theta.cos() + source.tangent() * theta.sin(),
+                };
+                trace::propagate(
+                    &self.project.traced_scene(),
+                    trace::Path::launch(&source, ray, theta, wavelength),
+                    wavelength,
+                    |a, b, power| {
+                        surface.paint.line_segment(
+                            [surface.map(a), surface.map(b)],
+                            (
+                                1.2,
+                                color.gamma_multiply(0.53 * power.sqrt().min(1.) as f32),
+                            ),
+                        );
+                    },
+                    |_, _| {},
+                );
+            }
+            return;
+        }
         let rows: &[f64] = match (photo, &self.preview.row) {
             (false, _) => &[0.],
             (true, Some(row)) => std::slice::from_ref(row),
@@ -363,9 +418,10 @@ impl Bench {
             && let Some(pointer) = r.interact_pointer_pos()
         {
             let (pos, _, _) = self.placement_pos(ui, s, pointer, kind, sys_focus, nm);
-            self.place_kind(kind, Some(pos));
+            self.place_kind(kind, self.picker.pending_emission, Some(pos));
             if !ui.input(|i| i.modifiers.shift) || self.project.scene.len() >= MAX_PARTS {
                 self.picker.pending_kind = None;
+                self.picker.pending_emission = None;
             }
         }
         true
@@ -388,6 +444,12 @@ impl Bench {
                 let (pos, guide, snap_label) =
                     self.placement_pos(ui, s, pointer, kind, sys_focus, nm);
                 let mut ghost = Part::new(kind, 0.);
+                if let Some(emission) = self.picker.pending_emission {
+                    ghost.emission = emission;
+                    if emission == Emission::Point {
+                        ghost.half_angle = 45.;
+                    }
+                }
                 ghost.pos = pos;
                 s.draw_part(ghost, color.gamma_multiply(0.65));
                 if let Some(guide) = guide {
@@ -1026,7 +1088,9 @@ impl Surface {
             let v = at - p.pos;
             let y = v.dot(&p.tangent()).abs();
             let x = v.dot(&p.axis()).abs();
-            let edge = if p.kind == Source && p.emission == Emission::Point {
+            let edge = if p.kind == Source
+                && matches!(p.emission, Emission::Point | Emission::SingleRay)
+            {
                 0.
             } else {
                 p.half
@@ -1088,7 +1152,8 @@ impl Surface {
     }
     fn rotation_handle(&self, p: Part) -> Pos2 {
         let center = self.map(p.pos);
-        let tip = if p.kind == Source && p.emission == Emission::Point {
+        let tip = if p.kind == Source && matches!(p.emission, Emission::Point | Emission::SingleRay)
+        {
             center
         } else {
             self.map(p.world(0., -p.half))
@@ -1102,7 +1167,7 @@ impl Surface {
         tip + dir * 22.
     }
     fn aperture_handle(&self, p: Part) -> Option<Pos2> {
-        if p.kind == Source && p.emission == Emission::Point {
+        if p.kind == Source && matches!(p.emission, Emission::Point | Emission::SingleRay) {
             return None;
         }
         Some(self.map(p.world(0., p.half)))
@@ -1248,6 +1313,12 @@ impl Surface {
                 return;
             }
             Source if p.emission == Emission::Point => Shape::circle_filled(point(0., 0.), 7., ink),
+            Source if p.emission == Emission::SingleRay => {
+                self.paint.circle_filled(point(0., 0.), 5., ink);
+                self.paint
+                    .line_segment([point(0., 0.), point(10., 0.)], stroke);
+                return;
+            }
             _ => Shape::line_segment([point(0., -h), point(0., h)], stroke),
         };
         self.paint.add(shape);

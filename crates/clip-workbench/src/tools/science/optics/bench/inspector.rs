@@ -338,19 +338,30 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool) {
             ui.selectable_value(&mut p.emission, Emission::Photo, "Photo");
             ui.selectable_value(&mut p.emission, Emission::Collimated, "Parallel");
             ui.selectable_value(&mut p.emission, Emission::Point, "Point");
+            ui.selectable_value(&mut p.emission, Emission::SingleRay, "Single ray");
         });
     }
     if p.kind == Source && p.emission == Emission::Point {
+        ui.horizontal_wrapped(|ui| {
+            for (label, angle) in [("15°", 15.), ("45°", 45.), ("90°", 90.), ("360°", 180.)] {
+                if ui
+                    .selectable_label((p.half_angle - angle).abs() < 0.05, label)
+                    .clicked()
+                {
+                    p.half_angle = angle;
+                }
+            }
+        });
         reset_field(
             ui,
             "Half-angle",
             &mut p.half_angle,
             defaults.half_angle,
-            1.0..=75.,
+            1.0..=180.,
             "°",
-            0.1,
+            0.5,
         );
-    } else {
+    } else if !(p.kind == Source && p.emission == Emission::SingleRay) {
         reset_field(
             ui,
             if p.kind == Stop {

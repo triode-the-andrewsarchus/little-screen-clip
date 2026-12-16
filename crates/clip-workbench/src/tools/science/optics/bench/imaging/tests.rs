@@ -203,3 +203,26 @@ fn complete_camera_project_roundtrips_and_rejects_invalid_settings() {
         assert!(Project::decode(&serde_json::to_vec(&invalid).unwrap()).is_err());
     }
 }
+
+#[test]
+fn full_field_renders_auxiliary_beam_bleed_alongside_photo() {
+    let mut p = presets::make(0, 9);
+    p.imaging.active = true;
+    let photo = RgbaImage::from_pixel(32, 24, Rgba([15, 15, 15, 255]));
+    let out = expose(
+        &p.scene,
+        &p.imaging,
+        Input {
+            photo: &photo,
+            map: None,
+            depth: None,
+        },
+        None,
+        Quality::Live,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let max_blue = out.pixels.pixels().map(|px| px[2]).max().unwrap();
+    let max_red = out.pixels.pixels().map(|px| px[0]).max().unwrap();
+    assert!(max_blue > 80 && max_red > 50);
+}

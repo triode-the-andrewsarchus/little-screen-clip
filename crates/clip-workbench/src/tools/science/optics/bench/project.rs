@@ -149,7 +149,7 @@ impl Part {
             && (5.0..=5000.).contains(&self.radius)
             && (1.0..=200.).contains(&self.thick)
             && (10.0..=100.).contains(&self.apex)
-            && (1.0..=75.).contains(&self.half_angle)
+            && (1.0..=180.).contains(&self.half_angle)
             && (50.0..=2400.).contains(&self.grating_lines)
             && self.grating_orders <= 3
     }

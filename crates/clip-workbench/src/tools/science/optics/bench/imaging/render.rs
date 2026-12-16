@@ -363,7 +363,7 @@ pub(in super::super) fn expose(
         measured: map.is_some(),
         path: None,
     };
-    let channels = std::thread::scope(|scope| {
+    let mut channels: [(Vec<f32>, f32); 3] = std::thread::scope(|scope| {
         let jobs = std::array::from_fn::<_, 3, _>(|c| {
             let target = &target;
             let src = &src;
@@ -373,7 +373,17 @@ pub(in super::super) fn expose(
         jobs.into_iter()
             .map(|job| job.join().ok().flatten())
             .collect::<Option<Vec<_>>>()
-    })?;
+    })?
+    .try_into()
+    .ok()?;
+    super::super::plate::bleed_aux_sources(
+        scene,
+        single,
+        w as usize,
+        h as usize,
+        &mut channels,
+        cancel,
+    )?;
     if settings.camera.active {
         let mm = [
             2. * camera.source.half * w as f64 / h as f64,

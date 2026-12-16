@@ -38,6 +38,7 @@ pub(super) enum Emission {
     Collimated,
     Point,
     Photo,
+    SingleRay,
 }
 use Kind::*;
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
@@ -196,6 +197,12 @@ impl Part {
         ]
     }
     pub fn launch(&self, t: f64) -> Ray {
+        if self.emission == Emission::SingleRay {
+            return Ray {
+                p: self.pos,
+                d: self.axis(),
+            };
+        }
         if self.emission == Emission::Photo {
             return self.photo_ray(0., t * self.photo_slope());
         }
@@ -213,7 +220,7 @@ impl Part {
         }
     }
     pub fn photo_slope(&self) -> f64 {
-        self.half_angle.to_radians().tan()
+        self.half_angle.min(85.).to_radians().tan()
     }
     pub fn photo_ray(&self, row: f64, slope: f64) -> Ray {
         Ray {

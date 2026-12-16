@@ -130,8 +130,8 @@ fn aperture(settings: &Settings, ray: Vec3, half: f64) -> bool {
 impl<'a> Train<'a> {
     pub fn build(parts: &'a [Part], settings: &'a Settings) -> Result<Self, String> {
         let source = parts
-            .first()
-            .filter(|p| p.kind == Source && p.emission == Emission::Photo)
+            .iter()
+            .find(|p| p.kind == Source && p.emission == Emission::Photo && !p.muted)
             .ok_or("Select a photo source to form a full-field image.")?;
         let plate = parts
             .iter()
@@ -144,7 +144,7 @@ impl<'a> Train<'a> {
         sorted.sort_by(|a, b| a.1.pos.x.total_cmp(&b.1.pos.x));
         let mut surfaces = Vec::new();
         for (i, p) in sorted {
-            if std::ptr::eq(source, p) {
+            if std::ptr::eq(source, p) || p.kind == Source {
                 continue;
             }
             if p.muted && p.kind != Plate {
@@ -200,8 +200,8 @@ impl<'a> Train<'a> {
     }
     pub fn offending_part(parts: &[Part]) -> Option<usize> {
         let Some(source) = parts
-            .first()
-            .filter(|p| p.kind == Source && p.emission == Emission::Photo)
+            .iter()
+            .find(|p| p.kind == Source && p.emission == Emission::Photo && !p.muted)
         else {
             return parts
                 .iter()
@@ -216,7 +216,7 @@ impl<'a> Train<'a> {
         sorted.sort_by(|a, b| a.1.pos.x.total_cmp(&b.1.pos.x));
         let mut surfaces = Vec::new();
         for (i, p) in sorted {
-            if std::ptr::eq(source, p) || (p.muted && p.kind != Plate) {
+            if std::ptr::eq(source, p) || p.kind == Source || (p.muted && p.kind != Plate) {
                 continue;
             }
             if !matches!(

@@ -112,15 +112,23 @@ impl Bench {
         self.selected = scene.len();
         scene.push(part);
     }
-    fn place_kind(&mut self, kind: Kind, at: Option<V>) {
+    fn place_kind(&mut self, kind: Kind, emission: Option<Emission>, at: Option<V>) {
         if kind == Plate && self.project.scene.iter().any(|p| p.kind == Plate) {
             return;
         }
         let mut part = Part::new(kind, 0.);
         if kind == Source {
-            part.emission = Emission::Photo;
+            let mode = emission.unwrap_or(Emission::Photo);
+            part.emission = mode;
+            if mode == Emission::Point {
+                part.half_angle = 45.;
+            } else if mode == Emission::SingleRay {
+                part.light.power = 2.;
+            }
             if self.project.scene.first().is_none_or(|p| p.kind != Source) {
-                self.set_source(Emission::Photo);
+                self.set_source(mode);
+                self.project.scene[0].half_angle = part.half_angle;
+                self.project.scene[0].light.power = part.light.power;
                 if let Some(pos) = at {
                     self.project.move_component(0, pos);
                 }
@@ -141,12 +149,14 @@ impl Bench {
     fn add_menu(&mut self, ui: &mut Ui) {
         if let Some(action) = self.picker.show(ui, &self.project.scene) {
             match action {
-                picker::Action::Insert(kind) => {
+                picker::Action::Insert(kind, emission) => {
                     self.picker.pending_kind = None;
-                    self.place_kind(kind, None);
+                    self.picker.pending_emission = None;
+                    self.place_kind(kind, emission, None);
                 }
-                picker::Action::ArmPlace(kind) => {
+                picker::Action::ArmPlace(kind, emission) => {
                     self.picker.pending_kind = Some(kind);
+                    self.picker.pending_emission = emission;
                 }
             }
             ui.close();
@@ -245,6 +255,7 @@ impl Bench {
                     .clicked()
                 {
                     self.picker.pending_kind = None;
+                    self.picker.pending_emission = None;
                 }
             }
             if ui
@@ -301,6 +312,7 @@ impl Bench {
         ui.input_mut(|i| {
             if i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
                 self.picker.pending_kind = None;
+                self.picker.pending_emission = None;
                 self.project.imaging.stray.only = None;
             }
             if i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)

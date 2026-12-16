@@ -5,6 +5,7 @@ use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, 
 #[derive(Clone, Copy)]
 pub(super) struct ComponentMeta {
     pub kind: Kind,
+    pub emission: Option<Emission>,
     pub category: &'static str,
     pub name: &'static str,
     pub subtitle: &'static str,
@@ -14,6 +15,7 @@ pub(super) struct ComponentMeta {
 pub(super) const CATALOG: &[ComponentMeta] = &[
     ComponentMeta {
         kind: Thin,
+        emission: None,
         category: "Imaging",
         name: "Thin lens",
         subtitle: "Converges or diverges",
@@ -21,6 +23,7 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: Thick,
+        emission: None,
         category: "Imaging",
         name: "Thick lens",
         subtitle: "Spherical or doublet",
@@ -28,6 +31,7 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: Slab,
+        emission: None,
         category: "Imaging",
         name: "Glass block",
         subtitle: "Shifts beam laterally",
@@ -35,6 +39,7 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: Prism,
+        emission: None,
         category: "Imaging",
         name: "Prism",
         subtitle: "Disperses by color",
@@ -42,6 +47,7 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: Mirror,
+        emission: None,
         category: "Imaging",
         name: "Curved mirror",
         subtitle: "Focuses by reflection",
@@ -49,6 +55,7 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: Flat,
+        emission: None,
         category: "Imaging",
         name: "Plane mirror",
         subtitle: "Redirects flat beam",
@@ -56,6 +63,7 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: Stop,
+        emission: None,
         category: "Imaging",
         name: "Aperture",
         subtitle: "Clips cone & stray rays",
@@ -63,6 +71,7 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: Blocker,
+        emission: None,
         category: "Imaging",
         name: "Blocker",
         subtitle: "Absorbs rays inside span",
@@ -70,6 +79,7 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: Plate,
+        emission: None,
         category: "Imaging",
         name: "Plate",
         subtitle: "Captures projected image",
@@ -77,13 +87,39 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: Source,
+        emission: Some(Emission::Photo),
         category: "Light & color",
-        name: "Source",
-        subtitle: "Photo, parallel, or point",
-        keywords: "emitter lamp beam laser",
+        name: "Photo source",
+        subtitle: "Image cone emitter",
+        keywords: "photo camera object projection image",
+    },
+    ComponentMeta {
+        kind: Source,
+        emission: Some(Emission::Collimated),
+        category: "Light & color",
+        name: "Parallel beam",
+        subtitle: "Collimated light fan",
+        keywords: "beam parallel collimated flat",
+    },
+    ComponentMeta {
+        kind: Source,
+        emission: Some(Emission::Point),
+        category: "Light & color",
+        name: "Point lamp",
+        subtitle: "Cone or 360° emitter",
+        keywords: "point lamp bulb 360 isotropic radial",
+    },
+    ComponentMeta {
+        kind: Source,
+        emission: Some(Emission::SingleRay),
+        category: "Light & color",
+        name: "Single ray",
+        subtitle: "Narrow laser / pencil ray",
+        keywords: "laser pencil single ray pointer",
     },
     ComponentMeta {
         kind: Filter,
+        emission: None,
         category: "Light & color",
         name: "Color filter",
         subtitle: "Tints or shapes spectrum",
@@ -91,6 +127,7 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: Slide,
+        emission: None,
         category: "Light & color",
         name: "Photo slide",
         subtitle: "Modulates beam image",
@@ -98,6 +135,7 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: Grating,
+        emission: None,
         category: "Light & color",
         name: "Diffraction grating",
         subtitle: "Splits orders by color",
@@ -105,6 +143,7 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: Polarizer,
+        emission: None,
         category: "Polarization",
         name: "Polarizer",
         subtitle: "Selects linear axis",
@@ -112,6 +151,7 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: Retarder,
+        emission: None,
         category: "Polarization",
         name: "Wave plate",
         subtitle: "Quarter / half-wave delay",
@@ -119,6 +159,7 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: Rotator,
+        emission: None,
         category: "Polarization",
         name: "Optical rotator",
         subtitle: "Rotates polarization plane",
@@ -126,6 +167,7 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: Depolarizer,
+        emission: None,
         category: "Polarization",
         name: "Depolarizer",
         subtitle: "Scrambles polarization",
@@ -133,6 +175,7 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: Splitter,
+        emission: None,
         category: "Branching",
         name: "Beam splitter",
         subtitle: "Reflects & transmits %",
@@ -140,6 +183,7 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: PolarSplit,
+        emission: None,
         category: "Branching",
         name: "Polarizing splitter",
         subtitle: "Splits s / p polarizations",
@@ -147,6 +191,7 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: Dichroic,
+        emission: None,
         category: "Branching",
         name: "Dichroic splitter",
         subtitle: "Splits by wavelength",
@@ -154,6 +199,7 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
     },
     ComponentMeta {
         kind: CopyBeam,
+        emission: None,
         category: "Branching",
         name: "Beam copier",
         subtitle: "Full-power dual branch",
@@ -168,11 +214,12 @@ pub(super) struct Picker {
     pub query: String,
     pub place_mode: bool,
     pub pending_kind: Option<Kind>,
+    pub pending_emission: Option<Emission>,
 }
 
 pub(super) enum Action {
-    Insert(Kind),
-    ArmPlace(Kind),
+    Insert(Kind, Option<Emission>),
+    ArmPlace(Kind, Option<Emission>),
 }
 
 impl Picker {
@@ -225,9 +272,9 @@ impl Picker {
                                 let allowed = meta.kind != Plate || !has_plate;
                                 if card(ui, meta, allowed, has_plate) {
                                     chosen = Some(if self.place_mode || shift {
-                                        Action::ArmPlace(meta.kind)
+                                        Action::ArmPlace(meta.kind, meta.emission)
                                     } else {
-                                        Action::Insert(meta.kind)
+                                        Action::Insert(meta.kind, meta.emission)
                                     });
                                 }
                             }
@@ -283,7 +330,7 @@ fn card(ui: &mut Ui, meta: &ComponentMeta, allowed: bool, has_plate: bool) -> bo
         pos2(rect.right() - 6., rect.top() + 43.),
     );
     p.rect_filled(schematic, 3., view::plot_bg(ui));
-    paint_preview(ui, &p, schematic, meta.kind, allowed);
+    paint_preview(ui, &p, schematic, meta.kind, meta.emission, allowed);
 
     let title_color = if allowed {
         visuals.text_color()
@@ -315,7 +362,14 @@ fn card(ui: &mut Ui, meta: &ComponentMeta, allowed: bool, has_plate: bool) -> bo
     response.clicked()
 }
 
-fn paint_preview(ui: &Ui, p: &Painter, r: Rect, kind: Kind, allowed: bool) {
+fn paint_preview(
+    ui: &Ui,
+    p: &Painter,
+    r: Rect,
+    kind: Kind,
+    emission: Option<Emission>,
+    allowed: bool,
+) {
     let alpha = if allowed { 1. } else { 0.4 };
     let ray = accent(ui).gamma_multiply(0.85 * alpha);
     let ink = ui.visuals().text_color().gamma_multiply(alpha);
@@ -476,12 +530,32 @@ fn paint_preview(ui: &Ui, p: &Painter, r: Rect, kind: Kind, allowed: bool) {
             p.line_segment([pos2(cx + 8., top), pos2(cx + 8., bot)], (4., ink));
             p.circle_filled(pos2(cx + 8., cy), 3., ray);
         }
-        Source => {
-            p.circle_filled(pos2(left + 12., cy), 4., ink);
-            for dy in [-11., -4., 4., 11.] {
-                p.line_segment([pos2(left + 14., cy), pos2(right, cy + dy)], (1.2, ray));
+        Source => match emission {
+            Some(Emission::Collimated) => {
+                p.line_segment([pos2(left + 7., top), pos2(left + 7., bot)], (2.2, ink));
+                for dy in [-9., -3., 3., 9.] {
+                    p.line_segment([pos2(left + 9., cy + dy), pos2(right, cy + dy)], (1.2, ray));
+                }
             }
-        }
+            Some(Emission::Point) => {
+                for k in 0..10 {
+                    let a = (k as f32) * std::f32::consts::TAU / 10.;
+                    let dir = vec2(a.cos(), a.sin());
+                    p.line_segment([pos2(cx, cy), pos2(cx, cy) + dir * 15.], (1.2, ray));
+                }
+                p.circle_filled(pos2(cx, cy), 4., ink);
+            }
+            Some(Emission::SingleRay) => {
+                p.circle_filled(pos2(left + 10., cy), 3.5, ink);
+                p.line_segment([pos2(left + 12., cy), pos2(right, cy)], (2.2, ray));
+            }
+            _ => {
+                p.circle_filled(pos2(left + 12., cy), 4., ink);
+                for dy in [-11., -4., 4., 11.] {
+                    p.line_segment([pos2(left + 14., cy), pos2(right, cy + dy)], (1.2, ray));
+                }
+            }
+        },
         Filter => {
             let tint = view::trace_color(ui, Color32::from_rgb(255, 150, 40)).gamma_multiply(alpha);
             p.line_segment(
@@ -584,9 +658,10 @@ mod tests {
             PolarSplit,
             Dichroic,
         ];
-        assert_eq!(CATALOG.len(), all.len());
         for kind in all {
-            let meta = CATALOG.iter().find(|m| m.kind == kind).unwrap();
+            assert!(CATALOG.iter().any(|m| m.kind == kind), "missing {kind:?}");
+        }
+        for meta in CATALOG {
             assert!(!meta.name.is_empty());
             assert!(!meta.subtitle.is_empty());
             assert!(CATEGORIES.contains(&meta.category));
