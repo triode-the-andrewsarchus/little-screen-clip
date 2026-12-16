@@ -83,6 +83,7 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Custom arc lens",
             "Formula lens f(x)<y<g(x)",
             "Frosted diffuser",
+            "Parabolic mirror",
         ],
     ),
     (
@@ -168,6 +169,9 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
         (4, 14) => "Custom D-shaped glass built from a straight edge and circular arc",
         (4, 15) => "Freeform lens bounded by parabolic inequality curves f(x) < y < g(x)",
         (4, 16) => "Frosted glass screen scattering a narrow laser beam into a soft fan",
+        (4, 17) => {
+            "Parabolic mirror (k = -1) focusing wide collimated beams without spherical aberration"
+        }
         (5, 0) => "Plano-convex singlet focused with front stop",
         (5, 1) => "Positive meniscus singlet with front stop",
         (5, 2) => "Parabolic asphere with 4th-order departure term",
@@ -397,7 +401,7 @@ fn rays(s: &mut Vec<Part>, i: usize) {
     };
     let kind = [
         Thin, Thin, Mirror, Mirror, Flat, Prism, Slab, Splitter, CopyBeam, PolarSplit, Dichroic,
-        Flat, Grating, Blocker, GlassShape, GlassShape, Diffuser,
+        Flat, Grating, Blocker, GlassShape, GlassShape, Diffuser, Mirror,
     ][i];
     let p = add(s, kind, 160.);
     p.negative = matches!(i, 1 | 3);
@@ -434,6 +438,11 @@ fn rays(s: &mut Vec<Part>, i: usize) {
             p.diffuser_spread = 28.;
             p.diffuser_rays = 7;
             s[0].emission = Emission::SingleRay;
+        }
+        17 => {
+            p.radius = 90.;
+            p.mirror_conic = -1.0;
+            s[0].half = 36.;
         }
         _ => {}
     }

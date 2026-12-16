@@ -271,7 +271,13 @@ impl Bench {
                     if p.negative { "−" } else { "+" },
                     p.focal
                 ),
-                Mirror | Thick if p.lens.is_none() => format!(" · R = {:.1} mm", p.curv()),
+                Mirror | Thick if p.lens.is_none() => {
+                    if p.kind == Mirror && p.mirror_conic != 0. {
+                        format!(" · R = {:.1} mm · k = {:.2}", p.curv(), p.mirror_conic)
+                    } else {
+                        format!(" · R = {:.1} mm", p.curv())
+                    }
+                }
                 Prism => format!(" · apex {:.1}°", p.apex),
                 Grating => format!(
                     " · {:.0}/mm{}",

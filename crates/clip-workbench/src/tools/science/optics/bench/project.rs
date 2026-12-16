@@ -159,6 +159,7 @@ impl Part {
             && (1.0..=85.).contains(&self.diffuser_spread)
             && (3..=9).contains(&self.diffuser_rays)
             && (0.05..=1.).contains(&self.diffuser_transmission)
+            && (-10.0..=10.).contains(&self.mirror_conic)
     }
 }
 impl super::light::Settings {

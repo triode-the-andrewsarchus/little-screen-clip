@@ -83,6 +83,8 @@ pub(super) struct Part {
     pub diffuser_rays: u8,
     #[serde(default = "default_diffuser_transmission")]
     pub diffuser_transmission: f64,
+    #[serde(default)]
+    pub mirror_conic: f64,
 }
 fn default_grating_lines() -> f64 {
     500.
@@ -153,6 +155,7 @@ impl Part {
             diffuser_spread: default_diffuser_spread(),
             diffuser_rays: default_diffuser_rays(),
             diffuser_transmission: default_diffuser_transmission(),
+            mirror_conic: 0.,
         }
     }
     pub fn name(&self) -> &'static str {
@@ -211,6 +214,12 @@ impl Part {
     }
     pub fn sag(&self, y: f64) -> f64 {
         let r = self.curv();
+        if self.kind == Mirror && self.mirror_conic != 0. {
+            let c = 1. / r;
+            let k = self.mirror_conic;
+            let disc = (1. - (1. + k) * c * c * y * y).max(0.).sqrt();
+            return c * y * y / (1. + disc);
+        }
         y * y / (r + (r * r - y * y).max(0.).sqrt().copysign(r))
     }
     pub fn triangle(&self) -> [V; 3] {
@@ -277,6 +286,62 @@ impl Part {
         }
         None
     }
+    fn conic_mirror_hit(&self, ray: Ray) -> Option<Hit> {
+        let r = self.curv();
+        if self.mirror_conic == 0. {
+            return self.cap(ray, self.pos, -r);
+        }
+        let axis = self.axis();
+        let tangent = self.tangent();
+        let delta = ray.p - self.pos;
+        let px = delta.dot(&axis);
+        let py = delta.dot(&tangent);
+        let dx = ray.d.dot(&axis);
+        let dy = ray.d.dot(&tangent);
+        let c = 1. / r;
+        let k = self.mirror_conic;
+        let a = (1. + k) * c * dx * dx + c * dy * dy;
+        let b = 2. * ((1. + k) * c * px * dx + dx + c * py * dy);
+        let cc = (1. + k) * c * px * px + 2. * px + c * py * py;
+        let mut ts = [None, None];
+        if a.abs() < 1e-12 {
+            if b.abs() >= 1e-12 {
+                ts[0] = Some(-cc / b);
+            }
+        } else {
+            let disc = b * b - 4. * a * cc;
+            if disc >= 0. {
+                let s = disc.sqrt();
+                ts[0] = Some((-b - s) / (2. * a));
+                ts[1] = Some((-b + s) / (2. * a));
+            }
+        }
+        let mut best: Option<Hit> = None;
+        for t in ts.into_iter().flatten() {
+            if t <= 1e-6 {
+                continue;
+            }
+            let x = px + t * dx;
+            let y = py + t * dy;
+            if y.abs() > self.half + 1e-9 || 1. - (1. + k) * c * c * y * y <= 1e-12 {
+                continue;
+            }
+            if (x + self.sag(y)).abs() > 1e-3 {
+                continue;
+            }
+            let n_local = V::new(1. + (1. + k) * c * x, c * y).normalize();
+            let normal = (axis * n_local.x + tangent * n_local.y).normalize();
+            if best.as_ref().is_none_or(|hit| t < hit.distance) {
+                best = Some(Hit {
+                    distance: t,
+                    normal,
+                    rim: false,
+                    face: None,
+                });
+            }
+        }
+        best
+    }
     fn prescription_hit(&self, ray: Ray, lens: &Prescription) -> Option<Hit> {
         let axis = self.axis();
         let tangent = self.tangent();
@@ -309,7 +374,7 @@ impl Part {
         }
         match self.kind {
             Source => None,
-            Mirror => self.cap(ray, self.pos, -self.curv()),
+            Mirror => self.conic_mirror_hit(ray),
             Slab => {
                 let x = self.thick / 2.;
                 let y = self.half;
@@ -874,5 +939,35 @@ mod tests {
         assert!(outs.iter().any(|p| p.ray.d.y > 0.4) && outs.iter().any(|p| p.ray.d.y < -0.4));
         let pol_ratio = outs[0].light.polarized_fraction();
         assert!((pol_ratio - 0.25).abs() < 1e-9);
+    }
+    #[test]
+    fn parabolic_mirror_eliminates_spherical_aberration() {
+        let mut source = Part::new(Source, 0.);
+        source.half = 25.;
+        let mut parabola = Part::new(Mirror, 120.);
+        parabola.radius = 100.;
+        parabola.half = 29.;
+        parabola.mirror_conic = -1.0;
+
+        let expected_focus_x = parabola.pos.x - parabola.radius * 0.5;
+        let hit_paraxial =
+            trace(std::slice::from_ref(&parabola), source.launch(0.05), 550.).unwrap();
+        let hit_marginal =
+            trace(std::slice::from_ref(&parabola), source.launch(0.95), 550.).unwrap();
+        let (focus, back) = crossing(hit_paraxial, hit_marginal).unwrap();
+        assert!(!back);
+        assert!(
+            (focus.x - expected_focus_x).abs() < 1e-5 && focus.y.abs() < 1e-5,
+            "parabolic focus ({:.5}, {:.5}) vs expected {expected_focus_x}",
+            focus.x,
+            focus.y
+        );
+
+        let mut sphere = parabola;
+        sphere.mirror_conic = 0.;
+        let s_par = trace(std::slice::from_ref(&sphere), source.launch(0.05), 550.).unwrap();
+        let s_mar = trace(std::slice::from_ref(&sphere), source.launch(0.95), 550.).unwrap();
+        let (s_focus, _) = crossing(s_par, s_mar).unwrap();
+        assert!((s_focus.x - expected_focus_x).abs() > 1.0);
     }
 }

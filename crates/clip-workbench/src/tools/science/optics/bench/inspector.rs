@@ -458,6 +458,32 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool) {
                     p.curv().abs()
                 ));
             }
+            if p.kind == Mirror {
+                ui.horizontal_wrapped(|ui| {
+                    for (label, k) in [
+                        ("Sphere", 0.),
+                        ("Parabola", -1.),
+                        ("Ellipse", -0.5),
+                        ("Hyperbola", -2.),
+                    ] {
+                        if ui
+                            .selectable_label((p.mirror_conic - k).abs() < 0.01, label)
+                            .clicked()
+                        {
+                            p.mirror_conic = k;
+                        }
+                    }
+                });
+                reset_field(
+                    ui,
+                    "Conic constant",
+                    &mut p.mirror_conic,
+                    defaults.mirror_conic,
+                    -10.0..=10.,
+                    "",
+                    0.05,
+                );
+            }
         }
         Prism => reset_field(
             ui,

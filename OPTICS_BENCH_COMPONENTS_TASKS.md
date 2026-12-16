@@ -10,7 +10,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
   - Render frosted bar on canvas, schematic in picker, quick inspector presets (`Mist 8°`, `Frosted 25°`, `Softbox 65°`), and `"Frosted diffuser"` preset.
   - Tests: energy conservation, spread scaling, partial depolarization, and single-ray plate diffusion.
 
-- [ ] **OC-2: Conic & parabolic mirrors**
+- [x] **OC-2: Conic & parabolic mirrors**
   - Files: `bench/trace.rs`, `bench/project.rs`, `bench/canvas.rs`, `bench/inspector.rs`, `bench/presets.rs`
   - Add `mirror_conic` (`-10.0..=10.0`, default `0.0`) on `Part`, exact quadratic ray-conic vertex-sheet intersection in `Part::conic_mirror_hit`, conic sag curve rendering, quick presets (`Sphere (0)`, `Parabola (−1)`, `Ellipse (−0.5)`, `Hyperbola (−2)`), and `"Parabolic mirror"` preset.
   - Tests: parabolic mirror (`k = -1`) focuses both paraxial and marginal collimated rays at `pos.x - R/2` with zero spherical aberration.
