@@ -84,8 +84,14 @@ impl Project {
     }
 }
 impl Part {
+    fn ior_checked(&self) -> bool {
+        self.glass < super::catalog::GLASSES.len()
+            && (self.index_offset == 0. || self.ior(780.) >= 1.)
+    }
     fn valid_dims(&self) -> bool {
         self.group <= 32
+            && self.index_offset.abs() <= 0.1
+            && self.ior_checked()
             && self
                 .lens
                 .as_ref()

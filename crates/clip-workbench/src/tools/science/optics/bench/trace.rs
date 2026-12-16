@@ -54,6 +54,8 @@ pub(super) struct Part {
     pub thick: f64,
     pub angle: f64,
     pub glass: usize,
+    #[serde(default)]
+    pub index_offset: f64,
     pub emission: Emission,
     pub negative: bool,
     pub apex: f64,
@@ -99,6 +101,7 @@ impl Part {
                 0.
             },
             glass: 0,
+            index_offset: 0.,
             emission: Emission::Collimated,
             negative: false,
             apex: 48.,

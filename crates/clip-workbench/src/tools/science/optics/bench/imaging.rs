@@ -1,4 +1,6 @@
 //! Full-field camera simulation alongside the non-sequential bench section.
+mod study;
+pub(super) use study::Study;
 mod depth;
 mod plots;
 mod quality;
@@ -9,6 +11,8 @@ pub(super) enum Page {
     #[default]
     Diagram,
     Quality,
+    Optimize,
+    Tolerances,
 }
 mod render;
 mod train;

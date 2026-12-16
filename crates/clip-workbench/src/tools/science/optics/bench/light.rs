@@ -48,11 +48,12 @@ impl Part {
             || self.light.tint.windows(2).any(|p| p[0] != p[1])
     }
     pub fn ior(&self, nm: f64) -> f64 {
-        match self.glass {
-            AGED => cauchy(1.70, 48., nm),
-            CUSTOM => cauchy(self.light.nd, self.light.abbe, nm),
-            _ => index(self.glass, nm),
-        }
+        self.index_offset
+            + match self.glass {
+                AGED => cauchy(1.70, 48., nm),
+                CUSTOM => cauchy(self.light.nd, self.light.abbe, nm),
+                _ => index(self.glass, nm),
+            }
     }
     pub fn transmission(&self, nm: f64) -> f64 {
         let [r, g, b] = self.light.tint.map(|v| f64::from(v) / 255.);

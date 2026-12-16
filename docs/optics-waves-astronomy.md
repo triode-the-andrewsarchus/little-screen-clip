@@ -41,6 +41,14 @@ The RMS radius weights traced rays by power. **Focus here** moves the receiver a
 
 The MTF estimate multiplies the geometric spot's Fourier magnitude by the incoherent diffraction contrast of a circular pupil with equivalent angular variance. Fine structure near the sampling floor, diffraction spikes and interference between spatially distinct paths are outside this model. Distortion is relative to the magnification in the first field interval. Throughput includes angular falloff and attenuation before cropping by the detector.
 
+### Optimize and test a design
+
+In **Optimize**, the plate's X coordinate starts unlocked. Check other variables and enter the maximum change allowed in either direction. A component's X is its position on the bench. R and K are signed radius and conic constant for each numbered face. Δn offsets the primary glass index across the spectrum. Bounds apply independently of drag groups.
+
+The search minimizes a weighted combination of center and outer RMS spot radius, lateral color, distortion and penalties for lost throughput or magnification error. Optional targets constrain total source-to-detector length and working f-number through penalties. The bounded coordinate search is local and checks a denser pupil before offering a proposal. Switch between the current and proposed receiver image. **Apply changes** creates one undoable edit.
+
+In **Tolerances**, the ± entries are independent uniform manufacturing errors. The seed repeats the same draws. The ranked list varies one parameter at a time in both directions. The histogram, median and 95th percentile use the largest RMS spot radius across five vertical object points for each valid random build. The pass rate includes invalid builds as failures. Inspect the worst valid photo without modifying the project. These studies use the nominal object plane and sampled geometric optics. Run settings apply to the current study.
+
 ### Lens prescriptions
 
 In **Layouts → Lens assemblies** start with a singlet, cemented doublet or triplet. Select the lens and choose **Edit surfaces** to enter signed radii. The reference axis runs left to right before tilt. A positive radius places the center of curvature after the vertex. Zero gives a plane. **From front** measures the axial distance to a glass interface from the first vertex. Changing the overall thickness scales those distances proportionally. The diagram shows the cemented faces and rays refract directly between the adjacent glasses.

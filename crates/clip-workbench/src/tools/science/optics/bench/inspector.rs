@@ -144,7 +144,17 @@ fn material(ui: &mut Ui, p: &mut Part, nm: f64) {
     if p.lens.is_none() {
         choose_glass(ui, p);
     }
-    if p.glass == 4 {
+    if p.index_offset != 0. {
+        field(
+            ui,
+            "Index offset",
+            &mut p.index_offset,
+            -0.1..=0.1,
+            "",
+            0.0001,
+        );
+    }
+    if p.glass == catalog::CUSTOM {
         field(ui, "Index at d", &mut p.light.nd, 1.0..=3., "", 0.0001);
         field(ui, "Abbe number", &mut p.light.abbe, 5.0..=150., "", 0.1);
     } else if p.glass == 3 {
@@ -266,7 +276,7 @@ pub(super) fn choose_glass(ui: &mut Ui, p: &mut Part) {
     let before = p.glass;
     catalog::select(ui, &mut p.glass, true);
     if before != p.glass {
-        if p.glass == 4 {
+        if p.glass == catalog::CUSTOM {
             let prev = Part {
                 glass: before,
                 ..*p

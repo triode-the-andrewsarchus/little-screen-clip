@@ -31,6 +31,7 @@ pub(super) struct Bench {
     preview: preview::Preview,
     page: imaging::Page,
     quality: imaging::QualityPanel,
+    study: imaging::Study,
 }
 impl Default for Bench {
     fn default() -> Self {
@@ -46,6 +47,7 @@ impl Default for Bench {
             preview: Default::default(),
             page: Default::default(),
             quality: Default::default(),
+            study: Default::default(),
         }
     }
 }
@@ -205,6 +207,8 @@ impl Bench {
                 ui.separator();
                 ui.selectable_value(&mut self.page, imaging::Page::Diagram, "Bench");
                 ui.selectable_value(&mut self.page, imaging::Page::Quality, "Image quality");
+                ui.selectable_value(&mut self.page, imaging::Page::Optimize, "Optimize");
+                ui.selectable_value(&mut self.page, imaging::Page::Tolerances, "Tolerances");
             }
             save.export_status(ui, &["optics.json"]);
         });
@@ -236,7 +240,18 @@ impl Bench {
         crate::tools::layout::panes(ui, height, 326., |left, right| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
-                .show(left, |ui| self.inspector(ui));
+                .id_salt(self.page as u8)
+                .show(left, |ui| {
+                    if self.studying() {
+                        self.study.config(
+                            ui,
+                            &self.project,
+                            self.page == imaging::Page::Tolerances,
+                        );
+                    } else {
+                        self.inspector(ui)
+                    }
+                });
             for (i, p) in self.project.scene.iter().enumerate() {
                 if let Some(lens) = &p.lens
                     && let Err(msg) = lens.check(p)
@@ -269,6 +284,13 @@ impl Bench {
                 self.canvas(right, (height - 112.).max(120.), nm);
             }
         });
+    }
+    fn studying(&self) -> bool {
+        self.project.imaging.active
+            && matches!(
+                self.page,
+                imaging::Page::Optimize | imaging::Page::Tolerances
+            )
     }
     fn photo_bench(
         &mut self,
@@ -314,9 +336,19 @@ impl Bench {
         } else {
             available
         };
-        self.canvas(ui, diagram, nm);
+        if self.studying() {
+            if let Some(candidate) = self.study.review(ui, diagram.max(290.)) {
+                self.install(candidate);
+                self.page = imaging::Page::Diagram;
+                return;
+            }
+        } else {
+            self.canvas(ui, diagram, nm);
+        }
         if has_plate && self.project.scene.iter().any(|p| p.kind == Source) {
-            self.divider(ui, available);
+            if !self.studying() {
+                self.divider(ui, available);
+            }
             let space = bottom - ui.cursor().top();
             let source = self.capture.source().or_else(|| {
                 photo.input.art.as_ref().map(|art| preview::Source {
@@ -330,7 +362,12 @@ impl Bench {
                 ui.weak("Loading source photo…");
                 return;
             };
-            self.preview.show(ui, &self.project, source, space);
+            let p = if self.studying() {
+                self.study.preview(&self.project)
+            } else {
+                &self.project
+            };
+            self.preview.show(ui, p, source, space);
         } else {
             self.preview.clear();
             ui.weak("Add a source and a plate to receive the image.");
