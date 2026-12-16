@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-This is a Rust 2024 Cargo workspace. Shared clipboard models, configuration, IPC, colors, and media helpers live in `crates/little-clip-core`. Keep hardware and USB-display code in `little-clip-driver`, card/text rendering in `little-clip-render`, native Gaussian scene import and GPU rendering in `little-clip-scene`, and transformations and pipeline operations in `little-clip-ops`. The `little-clipd`, `clipctl`, `clip-workbench` and `clip-file-manager` crates provide the daemon, CLI, workbench popup and standalone file manager. Browser navigation, system workers, transfers, Shelf and search presentation belong to `clip-file-manager`, which must not depend on the workbench application.
+This is a Rust 2024 Cargo workspace. Shared clipboard models, configuration, IPC, colors, and media helpers live in `crates/little-clip-core`. Keep hardware and USB-display code in `little-clip-driver`, card/text rendering in `little-clip-render`, native Gaussian scene import and GPU rendering in `little-clip-scene`, and transformations and pipeline operations in `little-clip-ops`. The `little-clipd`, `clipctl`, `clip-workbench` and `clip-file-manager` crates provide the daemon, CLI, workbench popup and standalone file manager. Browser navigation, worker dispatch, transfer coordination, Shelf and search presentation belong to `clip-file-manager`, which must not depend on the workbench application.
 
 Shared desktop widgets, SVG icon adapters, tabs, appearance and font setup live in `clip-ui`. Keep audio-device ownership and native-dialog discovery in desktop runtime code, not the widget crate. Shared desktop studios and their preview/export sessions live in `clip-studios`; workbench compatibility exports preserve existing callers. Guarded `FileSource` and `ReadCheck` live in core. Run studio tests against `clip-studios` and guarded file-source tests against core; the explicit `test-support` feature supplies host fixture helpers only. Run shared widget/font/tab tests against `clip-ui`; application lifecycle tests remain with their host. `clip-font-assets` embeds portable fallback font bytes for core and render. The original assets and licenses stay in render.
 
@@ -15,6 +15,12 @@ Core's `jobs::task` owns the existing cancellable delivery wrapper used by previ
 Shared ONNX session admission and model installation live in `clip-inference`. Photo feature extraction, caching and projection live in `clip-similarity`. Files retains search source checks, indexing coordination and gallery UI.
 
 Files-specific VCV, calendar, ebook, email, HTML and G-code parsing belongs to `clip-file-formats`. Keep the lightweight format routing, shared source guards and reusable archive limits in core.
+
+`clip-system` owns system observations, helper protocols, admission, caching and event invalidation. It builds without egui by default. Files enables its `ui` feature for inspector charts and keeps browser handoffs, drag targets and window state. Test helper budgets and collectors in `clip-system` and desktop interactions in `clip-file-manager`.
+
+`clip-transfers` owns recursive safety checks, conflict decisions, copy/move installation and trash restoration. Files owns asynchronous admission, batches, progress UI and completion reports. `clip-geography` owns map import, vector geometry, sky catalogs and orbital calculations. `clip-constellation` owns sample classification, metadata probes and sample storage. Keep navigation, rendering, audio devices and playback with the desktop host.
+
+`clip-kernels` contains in-memory DSP and pixel loops compiled with dev optimization. Core reexports the audio APIs and owns file access, decoder selection, thumbnail policy and cache lifetimes. Both desktop hosts enable core's `office-preview` feature for bounded Markdown fallback. Preserve the shared SQLite feature set in the workspace manifest.
 
 Root `scripts/` contains supporting Python tools, `config.toml` holds runtime defaults, and `launch.sh` manages local builds and services.
 
