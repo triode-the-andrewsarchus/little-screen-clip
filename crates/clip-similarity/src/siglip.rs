@@ -100,10 +100,6 @@ impl SiglipEmbedder {
         check: &impl Fn(&Path) -> Result<ReadCheck, String>,
         cancelled: &AtomicBool,
     ) -> Result<Vec<FeatureVector>, EmbedError> {
-        if paths.is_empty() {
-            return Ok(Vec::new());
-        }
-
         let mut all_embeddings = Vec::with_capacity(paths.len());
         for chunk in paths.chunks(INFERENCE_MICRO_BATCH) {
             if cancelled.load(Ordering::Relaxed) {
