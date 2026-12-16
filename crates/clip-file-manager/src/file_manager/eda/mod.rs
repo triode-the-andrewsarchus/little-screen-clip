@@ -1907,7 +1907,9 @@ R2 out 0 1k
         .unwrap();
         let viewer = Viewer::load(&path, &AtomicBool::new(false)).unwrap();
         let mut harness = viewer_harness(viewer);
-        harness.run();
+        // Source is available while the background schematic is still rendering.
+        // Its spinner need not settle before we can switch views.
+        harness.step();
         harness.get_by_label("Source").click();
         harness.run();
         assert!(harness.query_by_label("Find next").is_some());
