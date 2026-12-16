@@ -35,7 +35,9 @@ impl Bench {
                 self.project.nm
             };
             if let Some(p) = self.project.scene.get_mut(self.selected) {
-                ui.push_id((self.selected, p.name()), |ui| properties(ui, p, nm));
+                ui.push_id((self.selected, p.name()), |ui| {
+                    properties(ui, p, nm, self.capture.source().is_some())
+                });
             }
         }
         ui.separator();
@@ -61,7 +63,7 @@ impl Bench {
         );
     }
 }
-fn properties(ui: &mut Ui, p: &mut Part, nm: f64) {
+fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool) {
     field(ui, "X", &mut p.pos.x, -10000.0..=10000., "mm", 0.5);
     field(ui, "Y", &mut p.pos.y, -10000.0..=10000., "mm", 0.5);
     field(ui, "Tilt", &mut p.angle, -180.0..=180., "°", 0.5);
@@ -114,7 +116,7 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64) {
             field(ui, "Focal length", &mut p.focal, 5.0..=2000., "mm", 0.5);
             ui.checkbox(&mut p.negative, "Diverging");
         }
-        _ => optical_controls(ui, p),
+        _ => optical_controls(ui, p, measured),
     }
     if p.refractive() {
         material(ui, p, nm);
@@ -169,9 +171,9 @@ fn tint(ui: &mut Ui, p: &mut Part, label: &str) {
         ui.add(egui::Slider::new(v, 0..=255).text(label));
     }
 }
-fn optical_controls(ui: &mut Ui, p: &mut Part) {
+fn optical_controls(ui: &mut Ui, p: &mut Part, measured: bool) {
     match p.kind {
-        Source => emitter(ui, p),
+        Source => emitter(ui, p, measured),
         Plate => field(ui, "Exposure", &mut p.light.power, 0.0..=16., "×", 0.02),
         Filter | Dichroic => tint(ui, p, "Transmission · RGB"),
         Slide => {
@@ -191,7 +193,7 @@ fn optical_controls(ui: &mut Ui, p: &mut Part) {
         _ => {}
     }
 }
-fn emitter(ui: &mut Ui, p: &mut Part) {
+fn emitter(ui: &mut Ui, p: &mut Part, measured: bool) {
     if p.emission == Emission::Photo {
         field(
             ui,
@@ -205,6 +207,12 @@ fn emitter(ui: &mut Ui, p: &mut Part) {
     }
     field(ui, "Brightness", &mut p.light.power, 0.0..=16., "×", 0.02);
     ui.separator();
+    if measured && p.emission == Emission::Photo {
+        ui.strong("Measured linear polarization");
+        ui.weak("Strength and axis come from the four CPL shots. Circular polarization is assumed zero.");
+        tint(ui, p, "Source color");
+        return;
+    }
     ui.strong("Emitted polarization");
     ui.add(egui::Slider::new(&mut p.light.degree, 0.0..=1.).text("Degree"));
     if p.light.degree > 0. {

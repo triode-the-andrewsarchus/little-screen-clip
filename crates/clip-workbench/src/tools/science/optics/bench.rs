@@ -1,5 +1,6 @@
 //! Small-angle and geometric rays share the same interactive work surface.
 mod canvas;
+mod capture;
 mod inspector;
 mod light;
 mod plate;
@@ -15,6 +16,7 @@ use project::{MAX_PARTS, Project};
 use trace::{Emission, Kind, Part, V, crossing, trace};
 
 pub(super) struct Bench {
+    capture: capture::Capture,
     project: Project,
     files: project::Files,
     undo: egui::util::undoer::Undoer<Project>,
@@ -27,6 +29,7 @@ pub(super) struct Bench {
 impl Default for Bench {
     fn default() -> Self {
         Self {
+            capture: Default::default(),
             project: Project::default(),
             files: Default::default(),
             undo: Default::default(),
@@ -39,10 +42,16 @@ impl Default for Bench {
     }
 }
 impl Bench {
-    pub fn use_photo(&mut self) {
+    pub fn drop_photo(&mut self, ctx: &egui::Context, path: &std::path::Path) -> bool {
+        if self.capture.editing {
+            self.capture.drop_file(ctx, path.to_owned());
+            return true;
+        }
+        self.capture.single();
         if !self.project.photo() {
             self.set_source(Emission::Photo);
         }
+        false
     }
     fn set_source(&mut self, mode: Emission) {
         let scene = &mut self.project.scene;
@@ -178,6 +187,7 @@ impl Bench {
             {
                 self.camera = Default::default();
             }
+            self.capture.toolbar(ui);
             save.export_status(ui, &["optics.json"]);
         });
         self.selected = self
@@ -197,6 +207,11 @@ impl Bench {
         photo: &mut super::photo::Photo,
         item: Option<&crate::ClipItem>,
     ) {
+        self.capture.poll(ui.ctx());
+        if self.capture.editing {
+            self.capture_editor(ui, h, photo.hovering);
+            return;
+        }
         let top = ui.cursor().top();
         self.toolbar(ui, save);
         let height = (h - ui.cursor().top() + top).max(250.);
@@ -223,8 +238,19 @@ impl Bench {
     ) {
         let area = ui.available_rect_before_wrap();
         let bottom = ui.cursor().top() + height;
-        photo.poll_input(ui);
-        photo.input.show(ui, item);
+        if let Some(source) = self.capture.source() {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("Measured CPL");
+                ui.weak(format!(
+                    "{} × {}   ·   Four exposures   ·   0° relative to the first frame",
+                    source.full.width(),
+                    source.full.height()
+                ));
+            });
+        } else {
+            photo.poll_input(ui);
+            photo.input.show(ui, item);
+        }
         let available = (bottom - ui.cursor().top() - 132.).max(160.);
         let has_plate = self.project.scene.iter().any(|p| p.kind == Plate);
         let diagram = if has_plate {
@@ -236,11 +262,23 @@ impl Bench {
         if has_plate && self.project.scene.iter().any(|p| p.kind == Source) {
             self.divider(ui, available);
             let space = (bottom - ui.cursor().top() - 36.).max(45.);
+            let source = self.capture.source().or_else(|| {
+                photo.input.art.as_ref().map(|art| preview::Source {
+                    original: &art.original,
+                    small: &art.small,
+                    full: &art.full,
+                    map: None,
+                })
+            });
+            let Some(source) = source else {
+                ui.weak("Loading source photo…");
+                return;
+            };
             self.preview.show(
                 ui,
                 &self.project.scene,
                 (!self.project.rgb).then_some(nm),
-                &photo.input,
+                source,
                 space,
             );
         } else {

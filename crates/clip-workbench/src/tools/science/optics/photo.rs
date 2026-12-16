@@ -51,7 +51,9 @@ impl Optics {
                     self.bench.open(Some(path));
                     return;
                 }
-                self.bench.use_photo();
+                if self.bench.drop_photo(ctx, &path) {
+                    return;
+                }
             } else {
                 self.diagram = 0;
             }

@@ -1,4 +1,5 @@
 use super::{
+    capture::solve::Map,
     plate::{Quality, expose},
     trace::Part,
 };
@@ -11,6 +12,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) struct Source<'a> {
+    pub original: &'a TextureHandle,
+    pub small: &'a Arc<RgbaImage>,
+    pub full: &'a Arc<RgbaImage>,
+    pub map: Option<&'a Arc<Map>>,
+}
 const SETTLE: Duration = Duration::from_millis(120);
 
 #[derive(PartialEq)]
@@ -26,13 +33,14 @@ impl Key {
         ctx: &egui::Context,
         image: &Arc<RgbaImage>,
         quality: Quality,
+        map: Option<Arc<Map>>,
     ) -> Task<Option<Frame>> {
         let ctx = ctx.clone();
         let photo = image.clone();
         let scene = self.scene.clone();
         let nm = self.single;
         Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
-            let exposure = expose(&scene, nm, &photo, quality, cancel)?;
+            let exposure = expose(&scene, nm, &photo, map.as_deref(), quality, cancel)?;
             let size = [
                 exposure.pixels.width() as usize,
                 exposure.pixels.height() as usize,
@@ -94,7 +102,7 @@ impl Preview {
         self.key = Some(key);
     }
 
-    fn update(&mut self, ui: &Ui, key: Key, small: &Arc<RgbaImage>, full: &Arc<RgbaImage>) {
+    fn update(&mut self, ui: &Ui, key: Key, art: &Source<'_>) {
         let now = Instant::now();
         self.change(key, now);
         if let Some((_, result)) = AsyncSlot::take_ready(&mut self.task) {
@@ -111,10 +119,10 @@ impl Preview {
         let Some(deadline) = self.due else { return };
         let (quality, source) = if self.live_needed {
             self.live_needed = false;
-            (Quality::Live, small)
+            (Quality::Live, art.small)
         } else if now >= deadline {
             self.due = None;
-            (Quality::Full, full)
+            (Quality::Full, art.full)
         } else {
             ui.ctx().request_repaint_after(deadline - now);
             return;
@@ -123,7 +131,7 @@ impl Preview {
             self.error = None;
             self.task = Some(AsyncSlot::new(
                 quality,
-                key.render(ui.ctx(), source, quality),
+                key.render(ui.ctx(), source, quality, art.map.cloned()),
             ));
             ui.ctx().request_repaint_after(Duration::from_millis(10));
         }
@@ -134,13 +142,9 @@ impl Preview {
         ui: &mut Ui,
         scene: &[Part],
         single: Option<f64>,
-        input: &crate::tools::art::ImageInput,
+        art: Source<'_>,
         height: f32,
     ) {
-        let Some(art) = &input.art else {
-            ui.weak("Loading source photo…");
-            return;
-        };
         self.update(
             ui,
             Key {
@@ -148,12 +152,15 @@ impl Preview {
                 source: art.original.id(),
                 single,
             },
-            &art.small,
-            &art.full,
+            &art,
         );
         ui.columns(2, |columns| {
             columns[0].horizontal_wrapped(|ui| {
-                ui.strong("Source photo");
+                ui.strong(if art.map.is_some() {
+                    "Measured source"
+                } else {
+                    "Source photo"
+                });
                 ui.weak("Hover to trace a row");
             });
             columns[1].horizontal_wrapped(|ui| {
@@ -174,7 +181,7 @@ impl Preview {
                     }
                 }
             });
-            let source = frame(&mut columns[0], Some((&art.original, 1.)), height);
+            let source = frame(&mut columns[0], Some((art.original, 1.)), height);
             let hovered = columns[0].rect_contains_pointer(source);
             let row = ui_pointer_row(&columns[0], source, hovered);
             if self.row != row {

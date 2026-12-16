@@ -288,7 +288,7 @@ mod tests {
                 assert_eq!(restored.scene.len(), p.scene.len());
                 if p.photo() {
                     let frame =
-                        expose(&p.scene, None, &photo, Quality::Live, &false.into()).unwrap();
+                        expose(&p.scene, None, &photo, None, Quality::Live, &false.into()).unwrap();
                     let max = frame
                         .pixels
                         .pixels()

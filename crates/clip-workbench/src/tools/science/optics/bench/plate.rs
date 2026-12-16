@@ -1,5 +1,6 @@
 //! Trace one vertical section and reuse its energy transfer for every column.
 //! The bench models cylindrical optics, invariant along the horizontal axis.
+use super::capture::solve::{Map, Pixel};
 use super::trace::{Emission, End, Kind, Part, Path, propagate};
 use egui::ecolor::{gamma_u8_from_linear_f32, linear_f32_from_gamma_u8};
 use image::RgbaImage;
@@ -105,14 +106,21 @@ struct Setup<'a> {
     single: Option<f64>,
     gain: f32,
 }
+#[derive(Clone, Copy)]
+enum Component {
+    Ordinary,
+    Highlights(bool),
+    Measured(usize),
+}
 struct Film {
+    measured: Option<Vec<Pixel>>,
     width: usize,
     image: Vec<Energy>,
     negative: Vec<Energy>,
     out: Vec<Energy>,
 }
 impl Film {
-    fn new(photo: &RgbaImage) -> Self {
+    fn new(photo: &RgbaImage, map: Option<&Map>) -> Self {
         let mut image = Vec::new();
         let mut negative = Vec::new();
         for p in photo.pixels() {
@@ -122,6 +130,7 @@ impl Film {
             negative.push([r, g, b].map(|v| linear(255 - v)));
         }
         Self {
+            measured: map.map(|m| m.reduced(photo.width(), photo.height())),
             width: photo.width() as usize,
             out: vec![[0.; 3]; image.len()],
             image,
@@ -140,11 +149,14 @@ impl Film {
         }
     }
     fn project(&mut self, setup: Setup<'_>, cancel: &AtomicBool) -> Option<f64> {
+        if self.measured.is_some() && setup.source.emission == Emission::Photo {
+            return self.measured_pass(setup, cancel);
+        }
         if !setup.source.light.highlights
             || setup.source.emission != Emission::Photo
             || setup.source.light.degree == 0.
         {
-            return self.pass(setup, None, cancel);
+            return self.pass(setup, Component::Ordinary, cancel);
         }
         // A Stokes transfer is linear, so two endpoint exposures suffice for
         // every pixel's mixture of diffuse and polarized emission.
@@ -155,19 +167,63 @@ impl Film {
                 source: &diffuse,
                 ..setup
             },
-            Some(false),
+            Component::Highlights(false),
             cancel,
         )?;
-        let b = self.pass(setup, Some(true), cancel)?;
+        let b = self.pass(setup, Component::Highlights(true), cancel)?;
         Some((a + b) / 2.)
     }
+    // Incoherent Stokes transport is linear. Trace three physical basis states
+    // per row, then combine their responses per pixel using signed coefficients.
+    // (I,Q,U,0) = (I-Q-U) unpolarized + Q horizontal + U diagonal.
+    fn measured_pass(&mut self, setup: Setup<'_>, cancel: &AtomicBool) -> Option<f64> {
+        let mut source = *setup.source;
+        source.light.gradient = 0.;
+        source.light.ellipticity = 0.;
+        let mut received = 0.;
+        for (k, (degree, axis)) in [(0., 0.), (1., 0.), (1., 45.)].into_iter().enumerate() {
+            source.light.degree = degree;
+            source.light.axis = axis;
+            let ratio = self.pass(
+                Setup {
+                    source: &source,
+                    ..setup
+                },
+                Component::Measured(k),
+                cancel,
+            )?;
+            if k == 0 {
+                received = ratio;
+            }
+        }
+        Some(received)
+    }
     // Reuse the white line for a point or parallel backlight.
-    fn illuminate(&self, line: &mut [Energy], source: &Part, y: usize, polarized: Option<bool>) {
+    fn illuminate(&self, line: &mut [Energy], source: &Part, y: usize, component: Component) {
         if source.emission != Emission::Photo {
             return;
         }
         line.copy_from_slice(self.row(y, source.negative));
-        if let Some(pol) = polarized {
+        if let (Component::Measured(k), Some(map)) = (component, &self.measured) {
+            for (color, p) in line.iter_mut().zip(&map[y * self.width..]) {
+                *color = std::array::from_fn(|c| {
+                    if source.negative && p.i[c] < 1e-7 {
+                        // An originally black pixel inverts to unpolarized white.
+                        return if k == 0 { color[c] } else { 0. };
+                    }
+                    let gain = if source.negative {
+                        color[c] / p.i[c]
+                    } else {
+                        1.
+                    };
+                    gain * match k {
+                        0 => p.i[c] - p.q[c] - p.u[c],
+                        1 => p.q[c],
+                        _ => p.u[c],
+                    }
+                });
+            }
+        } else if let Component::Highlights(pol) = component {
             for rgb in line {
                 let [r, g, b] = *rgb;
                 let luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b).sqrt();
@@ -175,12 +231,7 @@ impl Film {
             }
         }
     }
-    fn pass(
-        &mut self,
-        setup: Setup<'_>,
-        polarized: Option<bool>,
-        cancel: &AtomicBool,
-    ) -> Option<f64> {
+    fn pass(&mut self, setup: Setup<'_>, component: Component, cancel: &AtomicBool) -> Option<f64> {
         let h = self.out.len() / self.width;
         let mut impulse = Impulse {
             weights: vec![[0.; 3]; h],
@@ -196,7 +247,7 @@ impl Film {
             }
             let row = (y as f64 + 0.5) * 2. / h as f64 - 1.;
             impulse.sample(&setup, row);
-            self.illuminate(&mut line, setup.source, y, polarized);
+            self.illuminate(&mut line, setup.source, y, component);
             for dest in impulse.touched.drain(..) {
                 let weights = std::mem::take(&mut impulse.weights[dest]);
                 self.accumulate(dest, &line, weights.map(|w| w * setup.gain));
@@ -220,6 +271,7 @@ pub(super) fn expose(
     scene: &[Part],
     single: Option<f64>,
     photo: &RgbaImage,
+    map: Option<&Map>,
     quality: Quality,
     cancel: &AtomicBool,
 ) -> Option<Exposure> {
@@ -239,7 +291,7 @@ pub(super) fn expose(
     } else {
         photo
     };
-    let mut film = Film::new(photo);
+    let mut film = Film::new(photo, map);
     let mut total = 0.;
     let sources = scene.iter().filter(|p| p.kind == Kind::Source);
     let count = sources.clone().count();
@@ -251,7 +303,9 @@ pub(super) fn expose(
         let samples = if !photo {
             1
         } else if quality == Quality::Live {
-            (samples / (count * scene.len().div_ceil(6)) / 8).max(1) * 8
+            (samples / (count * scene.len().div_ceil(6) * if map.is_some() { 3 } else { 1 }) / 8)
+                .max(1)
+                * 8
         } else {
             samples
         };
@@ -292,7 +346,15 @@ mod tests {
     use image::Rgba;
 
     fn capture(scene: &[Part], source: &RgbaImage) -> Exposure {
-        expose(scene, None, source, Quality::Full, &AtomicBool::new(false)).unwrap()
+        expose(
+            scene,
+            None,
+            source,
+            None,
+            Quality::Full,
+            &AtomicBool::new(false),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -314,6 +376,7 @@ mod tests {
             &Bench::default().project.scene,
             None,
             &source,
+            None,
             Quality::Live,
             &AtomicBool::new(false),
         )
@@ -361,6 +424,7 @@ mod tests {
             &scene,
             Some(546.1),
             &stripe,
+            None,
             Quality::Full,
             &AtomicBool::new(false),
         )
@@ -377,13 +441,24 @@ mod tests {
         let dark = capture(&scene, &source);
         assert_eq!(dark.fraction, 0.);
         assert!(dark.pixels.pixels().all(|p| p.0 == [0, 0, 0, 255]));
-        assert!(expose(&scene, None, &source, Quality::Full, &AtomicBool::new(true)).is_none());
+        assert!(
+            expose(
+                &scene,
+                None,
+                &source,
+                None,
+                Quality::Full,
+                &AtomicBool::new(true)
+            )
+            .is_none()
+        );
         scene.pop();
         assert!(
             expose(
                 &scene,
                 None,
                 &source,
+                None,
                 Quality::Full,
                 &AtomicBool::new(false)
             )

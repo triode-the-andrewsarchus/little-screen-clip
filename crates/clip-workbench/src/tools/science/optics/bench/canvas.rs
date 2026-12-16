@@ -138,7 +138,12 @@ impl Bench {
             (true, Some(row)) => std::slice::from_ref(row),
             (true, None) => &[-0.9, 0., 0.9],
         };
+        let channel = plate::RGB
+            .iter()
+            .position(|&nm| nm == wavelength)
+            .filter(|_| self.project.rgb);
         for &row in rows {
+            let source = self.capture.diagram_source(source, row, channel);
             let (lo, hi) = fan_slopes(&self.project.scene, source, row);
             for i in -count..=count {
                 let t = i as f64 / count as f64;

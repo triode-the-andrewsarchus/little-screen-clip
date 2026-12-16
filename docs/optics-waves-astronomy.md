@@ -8,6 +8,17 @@ Drag the numbered handles, or select a component and type its coordinates in mil
 
 The initial photo and receiving plate are each 140 mm from a 70 mm thin lens. Hover over the source photo to follow one row through the lens. Drag the plate toward the lens to defocus it, then choose **Move plate to focus** to put its center back at the real central image. Add an aperture close to the lens and reduce its opening to trade brightness for a narrower blur. Dropping a photo on the bench replaces the source. Lens distortion and the bench share the original photo.
 
+### Measuring polarization from photos
+
+Open **CPL capture** and choose **Car window** to try the [four-angle OPID example](../crates/clip-workbench/assets/optics/README.md). Compare **0°** and **90°** on the side window, then drag the virtual CPL through intermediate angles. **Use and add polarizer** puts the measured source and an analyzer at that angle on the bench. **Use as source** leaves the analyzer out, useful when a layout already has one.
+
+1. Keep a photographic circular polarizer on the lens. Use a tripod, a still subject and fixed focus, white balance and manual exposure. Avoid clipped highlights. Take the first frame at any orientation, then rotate the ring another 45° in the same direction before each of the remaining three shots. No unfiltered frame is needed.
+2. Open the four matching photos in order or drop them one at a time. Use **sRGB** for ordinary JPEGs and **Linear** for linear RGB exports such as PNG or TIFF. Develop camera RAW files with the same settings first. The bench works at up to 960 × 640 pixels. Alignment corrects small translations and crops to the overlap. It cannot undo camera rotation or moving water.
+3. Inspect **Confidence** for motion, clipping and inconsistent exposures. **Match exposures** estimates four global gains from opposing pairs. Leave it off for locked exposures. Suppression reduces the polarized fraction in unreliable areas. **Reverse rotation direction** exchanges the diagonal readings.
+4. Hover to read the strength and axis. **Minimum** and **Maximum** choose an analyzer orientation separately at each pixel. The virtual CPL uses one angle across the photo, like a physical filter.
+
+The first shot defines zero. For each linear RGB channel the bench estimates total intensity from the mean of the two opposing sums, Q from 0° minus 90° and U from 45° minus 135°. Circular polarization is unmeasured and assumed zero. The diagram combines each row’s polarization while the plate uses individual pixels. These measurements replace the synthetic polarization controls on all photo emitters. **Single photo** returns to the ordinary source. Captures stay in this session and are separate from layout files.
+
 ### Editing a layout
 
 **Layouts** offers 47 starting points. Drag empty space to pan, scroll over the bench to zoom around the pointer and use **Fit** to recover the whole scene. Drag the horizontal divider to give either the photo or the ray diagram more room. The inspector lists every component, including those outside the viewport. Select a handle and press Delete to remove it. Ctrl+Z and Ctrl+Y undo and redo edits, including switching layouts.
