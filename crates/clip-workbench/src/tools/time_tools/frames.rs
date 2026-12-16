@@ -162,8 +162,9 @@ impl Frames {
     pub(super) fn show(&mut self, ui: &mut Ui) {
         let rate = self.rate(ui);
         ui.separator();
-        ui.columns(2, |cols| {
-            let [l, r] = cols else { return };
+        let columns = if ui.available_width() < 1040. { 1 } else { 2 };
+        ui.columns(columns, |cols| {
+            let l = &mut cols[0];
             view::panel(l, |ui| self.edit(ui, rate));
             if decode(&self.code, rate.fps, rate.skip).is_none() {
                 l.colored_label(
@@ -183,7 +184,9 @@ impl Frames {
                     rate.skip
                 ));
             }
-            self.results(r, rate);
+            egui::ScrollArea::horizontal()
+                .id_salt("rate-table")
+                .show(&mut cols[columns - 1], |ui| self.results(ui, rate));
         });
     }
     fn edit(&mut self, ui: &mut Ui, rate: Rate) {
@@ -249,12 +252,15 @@ impl Frames {
                 .changed()
             {
                 let exact = amount * rate.value() / factor;
-                let exact =
-                    if (exact.round() - exact).abs() < f64::EPSILON * exact.abs().max(1.) * 4. {
-                        exact.round()
-                    } else {
-                        exact
-                    };
+                // The editor displays six fractional places. Committing unchanged
+                // text can move by half a displayed unit, especially in minutes.
+                let tolerance =
+                    (0.5e-6 * rate.value() / factor) + f64::EPSILON * exact.abs().max(1.) * 4.;
+                let exact = if (exact.round() - exact).abs() <= tolerance {
+                    exact.round()
+                } else {
+                    exact
+                };
                 let n = match self.rounding {
                     1 => exact.floor(),
                     2 => exact.ceil(),

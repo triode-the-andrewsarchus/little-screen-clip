@@ -196,7 +196,9 @@ impl Timers {
         };
         ui.horizontal(|ui| {
             if ui.button(button).clicked() {
+                self.persistence.error = None;
                 self.persistence.dirty = true;
+                ui.ctx().request_repaint();
                 for timer in &mut self.timers {
                     if timer.finished(at) {
                         timer.dismissed = true;
@@ -211,10 +213,9 @@ impl Timers {
         self.persistence.dirty = true;
     }
     pub(super) fn show(&mut self, ui: &mut Ui) {
-        ui.columns(2, |cols| {
-            let [l, r] = cols else {
-                return;
-            };
+        let columns = if ui.available_width() < 860. { 1 } else { 2 };
+        ui.columns(columns, |cols| {
+            let l = &mut cols[0];
             if let Some(e) = &self.persistence.error {
                 l.colored_label(l.visuals().warn_fg_color, format!("Timer storage · {e}"));
                 if l.button("Retry").clicked() {
@@ -244,7 +245,7 @@ impl Timers {
                 self.persistence.dirty = true;
                 self.archived = Some(t);
             }
-            self.stopwatch(r);
+            self.stopwatch(&mut cols[columns - 1]);
         });
     }
     fn new_timer(&mut self, ui: &mut Ui) {
@@ -348,7 +349,7 @@ impl Timers {
                 ui.weak(format!("Mean   {}", precise(self.laps[n - 1] / n as u32)));
             });
         }
-        let height = (ui.clip_rect().bottom() - ui.cursor().top() - 30.).max(128.);
+        let height = (ui.clip_rect().height() - 320.).max(128.);
         TableBuilder::new(ui)
             .striped(true)
             .column(Column::exact(48.))

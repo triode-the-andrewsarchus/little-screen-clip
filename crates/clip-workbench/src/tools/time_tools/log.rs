@@ -88,15 +88,15 @@ impl TaskLog {
             }
             return;
         }
-        if self
-            .filter
-            .as_ref()
-            .is_some_and(|task| !self.entries.iter().any(|e| &e.0 == task))
-        {
+        if self.filter.as_ref().is_some_and(|task| {
+            self.current.as_ref().is_none_or(|(name, _)| name != task)
+                && !self.entries.iter().any(|e| &e.0 == task)
+        }) {
             self.filter = None;
         }
-        ui.columns(2, |cols| {
-            self.breakdown(&mut cols[1]);
+        let columns = if ui.available_width() < 880. { 1 } else { 2 };
+        ui.columns(columns, |cols| {
+            self.breakdown(&mut cols[columns - 1]);
             self.sessions(&mut cols[0]);
         });
     }
@@ -175,7 +175,7 @@ impl TaskLog {
         ScrollArea::vertical()
             .id_salt("sessions")
             .min_scrolled_height(0.)
-            .max_height((ui.available_height() - 42.).max(85.))
+            .max_height((ui.clip_rect().height() - 185.).max(85.))
             .show_rows(ui, 36., indices.len(), |ui, rows| {
                 for row in rows {
                     let index = indices[row];

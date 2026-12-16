@@ -3,7 +3,7 @@ mod frames;
 mod world;
 use super::view;
 use calendar::Dates;
-use egui::{Align, Label, Layout, RichText, vec2};
+use egui::{Label, RichText, vec2};
 use world::Clocks;
 mod log;
 mod timers;

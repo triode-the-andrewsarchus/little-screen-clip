@@ -14,6 +14,7 @@ pub(super) struct Words {
     page: Option<Page>,
     error: Option<String>,
     initialized: bool,
+    focused_once: bool,
     sources: bool,
     query: String,
     history: Vec<String>,
@@ -87,7 +88,8 @@ impl Words {
                 Err(error) => self.error = Some(error),
             }
         }
-        self.toolbar(ui, palette, first);
+        self.toolbar(ui, palette, !self.focused_once);
+        self.focused_once = true;
         ui.separator();
         if self.pending.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(25));
@@ -373,31 +375,65 @@ fn group(
             ui.strong(title);
             ui.weak(words.len().to_string());
         });
+        // Reserve every row in the existing scroll area. Only construct the
+        // buttons that intersect the viewport, without a nested scrollbar.
+        if words.len() > 96 {
+            let width = ui.available_width();
+            let columns = ((width / 126.) as usize).max(1);
+            let step = (width + 5.) / columns as f32;
+            let rows = words.len().div_ceil(columns);
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(width, rows as f32 * 32.), egui::Sense::hover());
+            let first = ((ui.clip_rect().top() - rect.top()) / 32.).floor() as usize;
+            let end = ((ui.clip_rect().bottom() - rect.top()) / 32.).ceil() as usize;
+            for row in first..end.min(rows) {
+                let start = row * columns;
+                for (col, word) in words[start..(start + columns).min(words.len())]
+                    .iter()
+                    .enumerate()
+                {
+                    let pos = rect.min + egui::vec2(col as f32 * step, row as f32 * 32.);
+                    let cell = egui::Rect::from_min_size(pos, egui::vec2((step - 5.).max(1.), 27.));
+                    let response = ui
+                        .new_child(egui::UiBuilder::new().id_salt(start + col).max_rect(cell))
+                        .place(cell, Button::new(word).truncate());
+                    word_action(response, word, context, next);
+                }
+            }
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(5., 5.);
             ui.spacing_mut().button_padding = egui::vec2(6., 3.);
             ui.spacing_mut().interact_size.y = 26.;
             for word in words {
-                let response = ui
-                    .add(Button::new(word).stroke(egui::Stroke::NONE))
-                    .on_hover_ui(|ui| {
-                        if let Some(meaning) =
-                            context.and_then(|p| p.contexts.get(&word.to_lowercase()))
-                        {
-                            ui.label(meaning);
-                        }
-                        ui.weak("Click to look up · Right-click to copy");
-                    });
-                if response.clicked() {
-                    *next = Some(word.clone());
-                }
-                if response.secondary_clicked() {
-                    ui.ctx().copy_text(word.clone());
-                }
+                let response = ui.add(Button::new(word).stroke(egui::Stroke::NONE));
+                word_action(response, word, context, next);
             }
         });
         ui.add_space(5.);
     });
+}
+
+fn word_action(
+    response: egui::Response,
+    word: &str,
+    context: Option<&Page>,
+    next: &mut Option<String>,
+) {
+    let response = response.on_hover_ui(|ui| {
+        ui.strong(word);
+        if let Some(meaning) = context.and_then(|p| p.contexts.get(&word.to_lowercase())) {
+            ui.label(meaning);
+        }
+        ui.weak("Click to look up · Right-click to copy");
+    });
+    if response.clicked() {
+        *next = Some(word.to_owned());
+    }
+    if response.secondary_clicked() {
+        response.ctx.copy_text(word.to_owned());
+    }
 }
 
 #[cfg(test)]
@@ -413,6 +449,17 @@ mod tests {
         assert!(!night.sounds.perfect.contains(&"knight".into()));
         assert!(night.sounds.perfect.contains(&"light".into()));
         assert!(!night.sounds.rime.is_empty());
+        for word in ["day", "sky", "blue", "see", "go"] {
+            let result = dict.search(word).unwrap();
+            assert!(!result.sounds.near.is_empty(), "{word}");
+            assert!(
+                !result
+                    .sounds
+                    .near
+                    .iter()
+                    .any(|near| result.sounds.perfect.contains(near))
+            );
+        }
         assert!(
             dict.search("quick")
                 .unwrap()

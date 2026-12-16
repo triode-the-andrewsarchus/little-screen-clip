@@ -147,16 +147,21 @@ struct Document {
 
 impl Translation {
     pub(super) fn show(&mut self, ui: &mut Ui, height: f32, hand: Option<&str>) {
-        let Some(packs) = self.packs.get(ui, false, (), list) else {
-            return;
-        };
-        if packs.is_empty() {
+        let Some(packs) = self
+            .packs
+            .get(ui, false, (), list)
+            .filter(|packs| !packs.is_empty())
+        else {
+            if self.packs.is_pending() {
+                ui.spinner();
+                return;
+            }
             setup(ui);
             if ui.button("Refresh packs").clicked() {
                 self.packs = Cache::default();
             }
             return;
-        }
+        };
         let current = packs
             .iter()
             .position(|p| p.id == self.selected)

@@ -197,7 +197,7 @@ impl Persistence {
                 Ok(None) => {}
                 Err(e) => {
                     self.error = Some(e);
-                    self.dirty = false;
+                    self.dirty = self.loaded;
                 }
             }
         }

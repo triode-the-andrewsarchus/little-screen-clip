@@ -373,6 +373,7 @@ impl Report {
 
 #[derive(Default)]
 pub(super) struct Inspector {
+    undo: egui::util::undoer::Undoer<String>,
     text: String,
     cache: Cache<String, Inspection>,
     hide_spaces: bool,
@@ -419,7 +420,10 @@ fn display(c: char) -> String {
 }
 impl Inspector {
     pub(super) fn show(&mut self, ui: &mut Ui, height: f32, hand: Option<&str>) {
-        super::text_actions(ui, hand, &mut self.text, 16_384);
+        ui.horizontal_wrapped(|ui| {
+            crate::tools::history(ui, &mut self.undo, &mut self.text);
+            super::text_actions(ui, hand, &mut self.text, 16_384);
+        });
         editor(
             ui,
             &mut self.text,
@@ -470,10 +474,14 @@ impl Inspector {
             }
         });
         ui.separator();
-        ui.columns(2, |cols| {
-            data.forms(&mut cols[0], &mut self.text);
+        let columns = if ui.available_width() < 980. { 1 } else { 2 };
+        ui.columns(columns, |cols| {
+            if let Some(form) = data.forms(&mut cols[0], &self.text) {
+                self.undo.add_undo(&self.text);
+                self.text.clone_from(form);
+            }
             data.table(
-                &mut cols[1],
+                &mut cols[columns - 1],
                 &mut self.hide_spaces,
                 (height - 282.).max(160.),
             );
@@ -481,7 +489,7 @@ impl Inspector {
     }
 }
 impl Inspection {
-    fn forms(&self, ui: &mut Ui, text: &mut String) {
+    fn forms(&self, ui: &mut Ui, text: &str) -> Option<&String> {
         ui.strong("Normalization");
         let mut choice = None;
         for ((name, detail), form) in [
@@ -494,7 +502,8 @@ impl Inspection {
         .zip(&self.forms)
         {
             let changed = form != text;
-            ui.horizontal(|ui| {
+            let fits = form.chars().count() <= 16_384;
+            ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new(name).strong().color(if changed {
                     ui.visuals().hyperlink_color
                 } else {
@@ -502,23 +511,23 @@ impl Inspection {
                 }));
                 ui.label(detail);
                 ui.weak(format!("{} B", form.len()));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    view::copy(ui, "Copy", form);
-                    if ui
-                        .add_enabled(changed, egui::Button::new("Apply"))
-                        .on_disabled_hover_text("Already in this normalization form")
-                        .clicked()
-                    {
-                        choice = Some(form);
-                    }
-                });
+                view::copy(ui, "Copy", form);
+                if ui
+                    .add_enabled(changed && fits, egui::Button::new("Apply"))
+                    .on_disabled_hover_text(if fits {
+                        "Already in this normalization form"
+                    } else {
+                        "Exceeds the 16,384 character editor limit. Copy to keep the full result."
+                    })
+                    .clicked()
+                {
+                    choice = Some(form);
+                }
             });
             ui.add(egui::Label::new(form).truncate())
                 .on_hover_text(format!("{} code points", form.chars().count()));
         }
-        if let Some(form) = choice {
-            text.clone_from(form);
-        }
+        choice
     }
 
     fn table(&self, ui: &mut Ui, hide_spaces: &mut bool, height: f32) {

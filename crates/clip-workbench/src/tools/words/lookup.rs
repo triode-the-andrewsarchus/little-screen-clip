@@ -149,9 +149,10 @@ impl Dictionary {
 
     fn suggest(&self, word: &str) -> Vec<String> {
         let mut candidates = Vec::new();
-        let limit = (word.chars().count() / 3 + 1).min(3);
+        let count = word.chars().count();
+        let limit = (count / 3 + 1).min(3);
         for candidate in &self.known {
-            if candidate.len().abs_diff(word.len()) > limit {
+            if candidate.chars().count().abs_diff(count) > limit {
                 continue;
             }
             let distance = strsim::levenshtein(word, candidate);

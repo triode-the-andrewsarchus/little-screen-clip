@@ -182,7 +182,7 @@ impl Clocks {
         let mut base = None;
         for &tz in &self.zones {
             let local = when.with_timezone(&tz);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let w = (ui.available_width() * 0.24).clamp(175., 300.);
                 if ui
                     .add_sized(
@@ -197,22 +197,19 @@ impl Clocks {
                 }
                 display(ui, &local.format("%T").to_string(), 24.);
                 ui.label(local.format("%a %d %b   %Z   %:z").to_string());
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .add_enabled(tz != self.base, egui::Button::new("Remove"))
-                        .on_hover_text(
-                            "Select another planning zone before removing the active one",
-                        )
-                        .clicked()
-                    {
-                        remove = Some(tz);
-                    }
-                    view::copy(
-                        ui,
-                        "Copy",
-                        &local.to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
-                    );
-                });
+
+                if ui
+                    .add_enabled(tz != self.base, egui::Button::new("Remove"))
+                    .on_hover_text("Select another planning zone before removing the active one")
+                    .clicked()
+                {
+                    remove = Some(tz);
+                }
+                view::copy(
+                    ui,
+                    "Copy",
+                    &local.to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
+                );
             });
             if let Some(t) = ruler(ui, anchor, when, tz) {
                 select = Some(t);

@@ -50,8 +50,9 @@ impl Dates {
         ui.add_space(3.);
         self.calendar(ui);
         ui.add_space(4.);
-        ui.columns(2, |cols| {
-            let [l, r] = cols else { return };
+        let columns = if ui.available_width() < 920. { 1 } else { 2 };
+        ui.columns(columns, |cols| {
+            let l = &mut cols[0];
             view::panel(l, |ui| {
                 match (
                     self.start.parse::<NaiveDate>(),
@@ -59,19 +60,18 @@ impl Dates {
                 ) {
                     (Ok(a), Ok(b)) => {
                         let n = (b - a).num_days();
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             display(ui, &format!("{n} days"), 32.);
                             ui.label(format!("{} weekdays", weekdays(a, b)));
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                view::copy(
-                                    ui,
-                                    "Copy",
-                                    &format!("{n} days · {} weekdays", weekdays(a, b)),
-                                );
-                                if ui.button("Swap").clicked() {
-                                    std::mem::swap(&mut self.start, &mut self.end);
-                                }
-                            });
+
+                            view::copy(
+                                ui,
+                                "Copy",
+                                &format!("{n} days · {} weekdays", weekdays(a, b)),
+                            );
+                            if ui.button("Swap").clicked() {
+                                std::mem::swap(&mut self.start, &mut self.end);
+                            }
                         });
                         ui.weak("Counts the earlier date and excludes the later date.");
                     }
@@ -82,12 +82,12 @@ impl Dates {
             });
             l.add_space(7.);
             view::panel(l, |ui| self.offset(ui));
-            view::panel(r, |ui| self.duration(ui));
+            view::panel(&mut cols[columns - 1], |ui| self.duration(ui));
         });
     }
     fn endpoint(&mut self, ui: &mut Ui, end: bool) {
         let text = if end { &mut self.end } else { &mut self.start };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let select = ui
                 .add_sized(
                     [78., 32.],
@@ -120,7 +120,7 @@ impl Dates {
         });
     }
     fn calendar(&mut self, ui: &mut Ui) {
-        let height = (ui.clip_rect().bottom() - ui.cursor().top() - 256.).clamp(214., 452.);
+        let height = (ui.clip_rect().height() - 312.).clamp(214., 452.);
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         let months = months(self.month, rect);
@@ -208,7 +208,7 @@ Drag to select a range",
             ui.selectable_value(&mut self.subtract, true, "Subtract");
         });
         for (i, amount) in self.intervals.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.add_sized(
                     [33., 28.],
                     Label::new(if i == 0 {
@@ -230,7 +230,7 @@ Drag to select a range",
                 self.intervals[1]
             };
         ui.separator();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             display(ui, &stamp(total), 28.);
             view::copy(ui, "Copy", &stamp(total));
             ui.weak(format!("{total} seconds"));
@@ -314,10 +314,12 @@ impl Month {
             FontId::proportional(19.),
             if self.first == focus { accent } else { ink },
         );
-        for (i, d) in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-            .into_iter()
-            .enumerate()
-        {
+        let days = if self.size().x < 36. {
+            ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+        } else {
+            ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        };
+        for (i, d) in days.into_iter().enumerate() {
             let x = self.rect.left() + self.size().x * (i as f32 + 0.5);
             p.text(
                 egui::pos2(x, self.rect.top() + 45.),

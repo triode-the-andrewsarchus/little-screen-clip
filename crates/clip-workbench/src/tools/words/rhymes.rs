@@ -85,7 +85,17 @@ impl Sound {
             return Ok(Some(0));
         }
         let coda: String = row.get(2)?;
-        if coda == self.coda && !coda.is_empty() && candidate.len() >= 3 {
+        if self.coda.is_empty() {
+            let nucleus = row.get::<_, String>(4)?;
+            // For an open syllable, favor a shared vowel plus a light final
+            // consonant or a neighboring vowel without an ending consonant.
+            if coda.is_empty() {
+                let cost = vowel_distance(&self.nucleus, &nucleus);
+                return Ok((cost <= 5).then_some(cost));
+            }
+            return Ok((nucleus == self.nucleus && coda.chars().count() == 1).then_some(3));
+        }
+        if coda == self.coda && candidate.chars().count() >= 3 {
             return Ok(Some(vowel_distance(
                 &self.nucleus,
                 &row.get::<_, String>(4)?,
