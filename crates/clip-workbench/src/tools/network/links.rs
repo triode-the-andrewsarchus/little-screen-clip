@@ -37,7 +37,7 @@ struct Sampler {
 impl Sampler {
     fn start(ctx: egui::Context) -> Self {
         let (sender, readings) = mpsc::sync_channel(10);
-        let task = Task::start_unbounded(&super::JOBS, move |cancel| {
+        let task = Task::start_unbounded(&super::STREAMS, move |cancel| {
             let mut next = Instant::now();
             while !cancel.load(Ordering::Relaxed) {
                 let devices = Query::traffic().map_err(|e| e.to_string())?;

@@ -78,3 +78,28 @@ fn a_tall_library_exposes_later_devices_with_the_editor_still_visible() {
     h.get_by_label("Local suggestions");
     assert!(h.state().history.is_empty());
 }
+
+#[test]
+fn device_save_completes_without_rendering_the_wake_page_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("devices.json");
+    let mut wake = super::Wake {
+        book: Some(Book::read(&path).unwrap()),
+        edit: Host {
+            name: "Studio".into(),
+            mac: "02:11:22:33:44:55".into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let ctx = egui::Context::default();
+    wake.store(&ctx);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while wake.poll_save(&ctx) {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(wake.writer.error, None);
+    assert_eq!(wake.selected, Some(0));
+    assert_eq!(Book::read(&path).unwrap().hosts[0].name, "Studio");
+}

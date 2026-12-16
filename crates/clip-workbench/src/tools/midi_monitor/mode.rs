@@ -1,7 +1,10 @@
 //! Presentation and bend defaults are local to each instrument. The raw log,
 //! controller history and decoder always retain their original channel numbers.
 use super::Ui;
-use crate::tools::{BackgroundJobs, Task, settings::JsonFile};
+use crate::tools::{
+    Task,
+    settings::{JsonFile, STORAGE},
+};
 use little_clip_core::config::get_user_config_path;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -42,7 +45,7 @@ impl Modes {
     pub(super) fn connect(&mut self) {
         self.demo = None;
         if self.file.is_none() && self.job.is_none() && self.error.is_none() {
-            self.job = Some(Task::start_unbounded(BackgroundJobs::global(), |_| {
+            self.job = Some(Task::start_unbounded(&STORAGE, |_| {
                 let path = get_user_config_path()
                     .ok_or("No user configuration directory")?
                     .with_file_name("midi-modes.json");
@@ -80,7 +83,7 @@ impl Modes {
         {
             let choices = self.live.clone();
             self.dirty = false;
-            self.job = Some(Task::start_unbounded(BackgroundJobs::global(), move |_| {
+            self.job = Some(Task::start_unbounded(&STORAGE, move |_| {
                 file.write(&choices)?;
                 Ok((file, choices))
             }));

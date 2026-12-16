@@ -168,9 +168,10 @@ impl Target {
 }
 
 #[derive(Default)]
-pub(super) struct Wake {
+pub(in crate::tools) struct Wake {
     book: Option<Book>,
     storage: Job<Book>,
+    writer: crate::tools::settings::Writer<Book>,
     inventory: Job<discover::Inventory>,
     edit: Host,
     selected: Option<usize>,
@@ -210,7 +211,7 @@ impl Attempt {
 }
 
 impl Wake {
-    pub fn leave(&mut self) {
+    pub(super) fn leave(&mut self) {
         self.inventory = Job::default();
     }
     fn select(&mut self, host: Host, index: Option<usize>) {
@@ -226,23 +227,6 @@ impl Wake {
         if self.storage.poll(ui)
             && let Some(Ok(loaded)) = self.storage.result.take_if(|result| result.is_ok())
         {
-            if self.book.is_some() {
-                self.notice = Some(
-                    if self.removing {
-                        "Device removed"
-                    } else {
-                        "Device saved"
-                    }
-                    .into(),
-                );
-                if self.removing {
-                    self.edit = Host::default();
-                    self.selected = None;
-                } else {
-                    self.selected = loaded.hosts.iter().position(|h| h.mac == self.edit.mac);
-                }
-            }
-            self.removing = false;
             self.book = Some(loaded);
         }
         if self.inventory.task.is_none() && self.inventory.result.is_none() {
@@ -297,7 +281,26 @@ impl Wake {
         );
         self.history.truncate(8);
     }
-    fn store(&mut self) {
+    pub(in crate::tools) fn poll_save(&mut self, ctx: &egui::Context) -> bool {
+        if let Some(saved) = self.writer.poll(ctx) {
+            self.notice = Some(
+                if self.removing {
+                    self.edit = Host::default();
+                    self.selected = None;
+                    "Device removed"
+                } else {
+                    self.selected = saved.hosts.iter().position(|h| h.mac == self.edit.mac);
+                    "Device saved"
+                }
+                .into(),
+            );
+            self.removing = false;
+            self.book = Some(saved);
+        }
+        self.writer.busy()
+    }
+
+    fn store(&mut self, ctx: &egui::Context) {
         let Some(mut book) = self.book.clone() else {
             return;
         };
@@ -323,13 +326,13 @@ impl Wake {
             }
         }
         self.storage.result = None;
-        self.storage.start(move |_| book.write());
+        self.writer.start(ctx, move || book.write());
     }
-    pub fn show(&mut self, ui: &mut Ui, links: &Links, palette: &AppPalette) {
+    pub(super) fn show(&mut self, ui: &mut Ui, links: &Links, palette: &AppPalette) {
         self.poll(ui);
         let lans = links.lans();
         super::two_panels(ui, |i, ui| {
-            ui.add_enabled_ui(self.storage.task.is_none(), |ui| {
+            ui.add_enabled_ui(self.storage.task.is_none() && !self.writer.busy(), |ui| {
                 if i == 0 {
                     egui::ScrollArea::vertical()
                         .id_salt("wake_library")
@@ -346,7 +349,13 @@ impl Wake {
     }
     fn feedback(&mut self, ui: &mut Ui) {
         self.storage.status(ui);
-        if self.storage.result.is_some() && ui.button("Reload saved devices").clicked() {
+        if let Some(message) = &self.writer.error {
+            ui.colored_label(ui.visuals().error_fg_color, message);
+        }
+        if (self.storage.result.is_some() || self.writer.error.is_some())
+            && ui.button("Reload saved devices").clicked()
+        {
+            self.writer.error = None;
             self.select(Host::default(), None);
             self.book = None;
             self.storage.result = None;
@@ -473,7 +482,7 @@ impl Wake {
             ui.horizontal(|ui| {
                 ui.label("Remove this saved device?");
                 if ui.button("Confirm").clicked() {
-                    self.store();
+                    self.store(ui.ctx());
                 }
                 if ui.button("Cancel").clicked() {
                     self.removing = false;
@@ -511,7 +520,7 @@ impl Wake {
                 .clicked()
             {
                 self.removing = false;
-                self.store();
+                self.store(ui.ctx());
             }
             if self.selected.is_some() && ui.button("Remove").clicked() {
                 self.removing = true;

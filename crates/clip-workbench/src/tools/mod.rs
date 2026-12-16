@@ -135,6 +135,7 @@ impl Tools {
         let saving_timers = self.time.saving(ctx);
         self.hardware.camera.export.poll(ctx);
         self.extra.geometry.export.poll(ctx);
+        let saving_devices = self.network.wake.poll_save(ctx);
         let saving_modes = self.midi.modes.poll(ctx);
         let saving_audio = self.audio.poll_settings(ctx);
         let requested = ctx.input(|i| i.viewport().close_requested());
@@ -145,6 +146,7 @@ impl Tools {
         self.closing = self.audio.stop_for_close()
             || self.sampler.busy()
             || saving_audio
+            || saving_devices
             || saving_modes
             || saving_timers
             || self.hardware.camera.export.saving()

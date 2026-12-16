@@ -1,7 +1,10 @@
 //! Countdown persistence and delivery. A short file transaction serializes
 //! edits with expiry claims. Only the headless worker delivers notifications.
 use super::{Duration, Timer};
-use crate::tools::{BackgroundJobs, Task, settings::JsonFile};
+use crate::tools::{
+    Task,
+    settings::{JsonFile, STORAGE},
+};
 use little_clip_core::{config::get_user_config_path, ipc::RuntimeDirectory};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -201,9 +204,7 @@ impl Persistence {
         if self.job.is_none() && self.error.is_none() && (!self.loaded || self.dirty) {
             let edit = self.loaded.then(|| timers.clone());
             self.dirty = false;
-            self.job = Some(Task::start_unbounded(BackgroundJobs::global(), move |_| {
-                synchronize(edit)
-            }));
+            self.job = Some(Task::start_unbounded(&STORAGE, move |_| synchronize(edit)));
         }
         if self.job.is_some() {
             ctx.request_repaint_after(Duration::from_millis(40));

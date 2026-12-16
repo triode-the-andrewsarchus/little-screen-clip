@@ -27,7 +27,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-static JOBS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(6, 12));
+// The traffic sampler and up to three simultaneous health probes run until
+// cancelled. Keep them off the shared pool used for finite requests.
+static STREAMS: LazyLock<BackgroundJobs> = LazyLock::new(|| BackgroundJobs::new(4, 12));
+static JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::External, 3, 12));
 type Result<T> = std::result::Result<T, String>;
 
 struct Job<T> {
@@ -124,7 +128,7 @@ pub(super) struct Network {
     connections: inspect::Connections,
     dns: dns::Dns,
     speed: lan::Speed,
-    wake: wake::Wake,
+    pub(super) wake: wake::Wake,
     calculators: calc::Calculators,
 }
 const PAGES: [(Page, &str); 15] = {

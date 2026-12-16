@@ -1,6 +1,6 @@
 //! One outstanding request per target. Linux ping datagrams let the kernel
 //! supply the identifier and checksum without raw socket privileges.
-use super::{AtomicBool, Duration, Instant, JOBS, Result, Task, Ui, chart::Series, command};
+use super::{AtomicBool, Duration, Instant, Result, STREAMS, Task, Ui, chart::Series, command};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::{
     net::{IpAddr, SocketAddr, UdpSocket},
@@ -112,7 +112,7 @@ impl Stream {
     pub fn start(target: Option<String>, period: u64, payload: usize) -> Self {
         let (tx, rx) = sync_channel(256);
         let name = target.clone().unwrap_or_else(|| "DNS resolver".into());
-        let worker = Task::start_unbounded(&JOBS, move |cancel| {
+        let worker = Task::start_unbounded(&STREAMS, move |cancel| {
             let mut endpoint = match target {
                 Some(target) => Endpoint::open(&target, payload, cancel)?,
                 None => Endpoint::Resolver,

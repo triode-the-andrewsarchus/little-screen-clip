@@ -1,54 +1,7 @@
 //! Audio configuration writes complete across tab switches and delayed close.
 use super::*;
-use crate::tools::{BackgroundJobs, Task};
+pub(super) use crate::tools::settings::Writer;
 use little_clip_core::config::AppConfig;
-
-pub(super) struct Writer<T> {
-    job: Option<Task<Result<T, String>>>,
-    pub error: Option<String>,
-}
-
-impl<T> Default for Writer<T> {
-    fn default() -> Self {
-        Self {
-            job: None,
-            error: None,
-        }
-    }
-}
-impl<T: Send + 'static> Writer<T> {
-    pub fn busy(&self) -> bool {
-        self.job.is_some()
-    }
-
-    pub fn start(
-        &mut self,
-        ctx: &egui::Context,
-        save: impl FnOnce() -> Result<T, String> + Send + 'static,
-    ) {
-        self.error = None;
-        self.job = Some(Task::start_unbounded(BackgroundJobs::global(), move |_| {
-            save()
-        }));
-        ctx.request_repaint();
-    }
-
-    pub fn poll(&mut self, ctx: &egui::Context) -> Option<T> {
-        let job = self.job.as_ref()?;
-        let Some(result) = job.poll() else {
-            ctx.request_repaint_after(Duration::from_millis(25));
-            return None;
-        };
-        self.job = None;
-        match result.map_err(|e| e.to_string()).and_then(|v| v) {
-            Ok(saved) => Some(saved),
-            Err(e) => {
-                self.error = Some(e);
-                None
-            }
-        }
-    }
-}
 
 type Routing = BTreeMap<String, String>;
 
