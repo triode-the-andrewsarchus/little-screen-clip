@@ -1,8 +1,10 @@
 //! Geometric optics in a meridional section. Dimensions are millimeters.
 //! Angles increase clockwise in the local, y-down canvas coordinates.
+use super::light::{Settings, Stokes};
 use nalgebra::Vector2;
+use serde::{Deserialize, Serialize};
 pub(super) type V = Vector2<f64>;
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 pub(super) enum Kind {
     Source,
     Thin,
@@ -11,9 +13,21 @@ pub(super) enum Kind {
     Prism,
     Stop,
     Plate,
+    Flat,
+    Slab,
+    Filter,
+    Slide,
+    Polarizer,
+    Retarder,
+    Rotator,
+    Depolarizer,
+    Splitter,
+    CopyBeam,
+    PolarSplit,
+    Dichroic,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
 pub(super) enum Emission {
     #[default]
     Collimated,
@@ -21,10 +35,12 @@ pub(super) enum Emission {
     Photo,
 }
 use Kind::*;
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
 pub(super) struct Part {
     pub kind: Kind,
+    #[serde(with = "position")]
     pub pos: V,
+    pub light: Settings,
     pub half: f64,
     pub focal: f64,
     pub radius: f64,
@@ -36,9 +52,26 @@ pub(super) struct Part {
     pub apex: f64,
     pub half_angle: f64,
 }
+mod position {
+    use super::*;
+    pub fn serialize<S: serde::Serializer>(v: &V, s: S) -> Result<S::Ok, S::Error> {
+        [v.x, v.y].serialize(s)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<V, D::Error> {
+        Ok(V::from(<[f64; 2]>::deserialize(d)?))
+    }
+}
 impl Part {
     pub fn new(kind: Kind, x: f64) -> Self {
+        let mut light = Settings::default();
+        match kind {
+            Filter | Dichroic => light.tint = [255, 150, 40],
+            Retarder => light.axis = 45.,
+            Rotator => light.axis = 30.,
+            _ => {}
+        }
         Self {
+            light,
             kind,
             pos: V::new(x, 0.),
             half: if matches!(kind, Source | Plate) {
@@ -51,7 +84,11 @@ impl Part {
             focal: 95.,
             radius: 90.,
             thick: 14.,
-            angle: 0.,
+            angle: if matches!(kind, Flat | Splitter | PolarSplit | CopyBeam | Dichroic) {
+                45.
+            } else {
+                0.
+            },
             glass: 0,
             emission: Emission::Collimated,
             negative: false,
@@ -59,29 +96,41 @@ impl Part {
             half_angle: 0.4_f64.atan().to_degrees(),
         }
     }
-    pub fn name(self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         match self.kind {
             Source => "Source",
             Thin => "Thin lens",
             Thick => "Thick lens",
-            Mirror => "Mirror",
+            Mirror => "Curved mirror",
+            Flat => "Plane mirror",
+            Slab => "Glass block",
+            Filter => "Color filter",
+            Slide => "Photo slide",
+            Polarizer => "Polarizer",
+            Retarder => "Wave plate",
+            Rotator => "Optical rotator",
+            Depolarizer => "Depolarizer",
+            Splitter => "Beam splitter",
+            PolarSplit => "Polarizing splitter",
+            Dichroic => "Dichroic splitter",
+            CopyBeam => "Beam copier",
             Prism => "Prism",
             Stop => "Aperture",
             Plate => "Plate",
         }
     }
-    pub fn axis(self) -> V {
+    pub fn axis(&self) -> V {
         let (s, c) = self.angle.to_radians().sin_cos();
         V::new(c, s)
     }
-    pub fn tangent(self) -> V {
+    pub fn tangent(&self) -> V {
         let d = self.axis();
         V::new(-d.y, d.x)
     }
-    pub fn world(self, x: f64, y: f64) -> V {
+    pub fn world(&self, x: f64, y: f64) -> V {
         self.pos + self.axis() * x + self.tangent() * y
     }
-    pub fn curv(self) -> f64 {
+    pub fn curv(&self) -> f64 {
         let radius = self.radius.max(self.half + 0.01);
         if self.negative {
             return -radius;
@@ -94,11 +143,11 @@ impl Part {
         }
         radius
     }
-    pub fn sag(self, y: f64) -> f64 {
+    pub fn sag(&self, y: f64) -> f64 {
         let r = self.curv();
         y * y / (r + (r * r - y * y).max(0.).sqrt().copysign(r))
     }
-    pub fn triangle(self) -> [V; 3] {
+    pub fn triangle(&self) -> [V; 3] {
         let b = 2. * self.half * (self.apex.to_radians() / 2.).tan();
         [
             self.world(0., -self.half),
@@ -106,7 +155,7 @@ impl Part {
             self.world(-b, self.half),
         ]
     }
-    pub fn launch(self, t: f64) -> Ray {
+    pub fn launch(&self, t: f64) -> Ray {
         if self.emission == Emission::Photo {
             return self.photo_ray(0., t * self.photo_slope());
         }
@@ -123,16 +172,16 @@ impl Part {
             }
         }
     }
-    pub fn photo_slope(self) -> f64 {
+    pub fn photo_slope(&self) -> f64 {
         self.half_angle.to_radians().tan()
     }
-    pub fn photo_ray(self, row: f64, slope: f64) -> Ray {
+    pub fn photo_ray(&self, row: f64, slope: f64) -> Ray {
         Ray {
             p: self.world(0., row * self.half),
             d: (self.axis() + self.tangent() * slope).normalize(),
         }
     }
-    fn cap(self, ray: Ray, vertex: V, r: f64) -> Option<Hit> {
+    fn cap(&self, ray: Ray, vertex: V, r: f64) -> Option<Hit> {
         let center = vertex + self.axis() * r;
         let q = ray.p - center;
         let proj = q.dot(&ray.d);
@@ -155,11 +204,25 @@ impl Part {
         }
         None
     }
-    fn hit(self, ray: Ray) -> Option<Hit> {
+    fn hit(&self, ray: Ray) -> Option<Hit> {
         match self.kind {
             Source => None,
             Mirror => self.cap(ray, self.pos, -self.curv()),
-            Thin | Stop | Plate => {
+            Slab => {
+                let x = self.thick / 2.;
+                let y = self.half;
+                let corners = [
+                    self.world(-x, -y),
+                    self.world(x, -y),
+                    self.world(x, y),
+                    self.world(-x, y),
+                ];
+                (0..4)
+                    .filter_map(|i| segment(ray, corners[i], corners[(i + 1) % 4], false))
+                    .min_by(|a, b| a.distance.total_cmp(&b.distance))
+            }
+            Thin | Stop | Plate | Flat | Filter | Slide | Polarizer | Retarder | Rotator
+            | Depolarizer | Splitter | PolarSplit | Dichroic | CopyBeam => {
                 let denom = ray.d.dot(&self.axis());
                 if denom.abs() < 1e-10 {
                     return None;
@@ -259,78 +322,152 @@ fn transmit(ray: &mut Ray, normal: V, ratio: f64) -> bool {
         true
     }
 }
-pub(super) enum End {
-    Escaped(Ray),
-    Plate(f64),
+#[derive(Clone)]
+pub(super) struct Path {
+    pub ray: Ray,
+    pub light: Stokes,
+    pub slides: Vec<(f64, bool)>,
+    glass: Option<usize>,
 }
-
-pub(super) fn trace(scene: &[Part], ray: Ray, nm: f64, draw: impl FnMut(V, V)) -> Option<Ray> {
-    match propagate(scene, ray, nm, draw)? {
-        End::Escaped(out) => Some(out),
-        End::Plate(_) => None,
+impl Path {
+    pub fn launch(source: &Part, ray: Ray, row: f64, nm: f64) -> Self {
+        Self {
+            ray,
+            light: Stokes::emit(source, row, nm),
+            slides: Vec::new(),
+            glass: None,
+        }
+    }
+    fn reflect(&mut self, normal: V) {
+        self.ray.d -= 2. * self.ray.d.dot(&normal) * normal;
+    }
+    fn lens(&mut self, p: &Part, h: f64) {
+        let axis = p.axis();
+        let tangent = p.tangent();
+        let facing = axis.dot(&self.ray.d);
+        let slope = tangent.dot(&self.ray.d) / facing.abs()
+            - h / if p.negative { -p.focal } else { p.focal };
+        self.ray.d = (axis * facing.signum() + tangent * slope).normalize();
+    }
+    fn refract(&mut self, p: &Part, i: usize, normal: V, nm: f64) {
+        let n = p.ior(nm);
+        let ratio = if self.glass.is_some() { n } else { 1. / n };
+        let cos = self.ray.d.dot(&normal).abs();
+        let transmitted = transmit(&mut self.ray, normal, ratio);
+        self.light.glass(
+            ratio,
+            cos,
+            transmitted.then(|| self.ray.d.dot(&normal).abs()),
+        );
+        if transmitted {
+            self.glass = self.glass.is_none().then_some(i);
+        }
+    }
+    fn interact(
+        &mut self,
+        p: &Part,
+        i: usize,
+        hit: Hit,
+        nm: f64,
+        branches: &mut Vec<Self>,
+    ) -> Option<End> {
+        let h = (self.ray.p - p.pos).dot(&p.tangent());
+        match p.kind {
+            Stop | Source => return Some(End::Blocked),
+            Plate => return Some(End::Plate(h / p.half)),
+            Thin => self.lens(p, h),
+            Mirror | Flat => {
+                self.reflect(hit.normal);
+                self.light.mirror();
+            }
+            Thick | Prism | Slab => self.refract(p, i, hit.normal, nm),
+            Splitter | CopyBeam | PolarSplit | Dichroic => {
+                let mut side = self.clone();
+                side.light = self.light.split(p, nm);
+                side.reflect(hit.normal);
+                if side.light.i > 1e-10 {
+                    branches.push(side);
+                }
+            }
+            Slide => self.slides.push((h / p.half, p.negative)),
+            _ => self.light.filter(p, h / p.half, nm),
+        }
+        None
     }
 }
+pub(super) enum End {
+    Escaped,
+    Plate(f64),
+    Blocked,
+}
 
+pub(super) fn trace(scene: &[Part], ray: Ray, nm: f64) -> Option<Ray> {
+    let mut escaped = None;
+    propagate(
+        scene,
+        Path::launch(&scene[0], ray, 0., nm),
+        nm,
+        |_, _, _| {},
+        |end, path| {
+            if matches!(end, End::Escaped) && escaped.is_none() {
+                escaped = Some(path.ray);
+            }
+        },
+    );
+    escaped
+}
+fn nearest(scene: &[Part], ray: Ray) -> Option<(usize, Hit)> {
+    scene
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| p.hit(ray).map(|hit| (i, hit)))
+        .min_by(|a, b| a.1.distance.total_cmp(&b.1.distance))
+}
+// One shared interaction budget bounds cyclic mirror and active splitter networks.
+// Finish the straight-through branch before visiting reflected branches.
 pub(super) fn propagate(
     scene: &[Part],
-    mut ray: Ray,
+    initial: Path,
     nm: f64,
-    mut draw: impl FnMut(V, V),
-) -> Option<End> {
-    let mut glass = None;
-    for _ in 0..32 {
-        let nearest = scene
-            .iter()
-            .enumerate()
-            .filter_map(|(i, part)| part.hit(ray).map(|hit| (i, hit)))
-            .min_by(|a, b| a.1.distance.total_cmp(&b.1.distance));
-        let Some((i, hit)) = nearest else {
-            draw(ray.p, ray.p + ray.d * 1000.);
-            return glass.is_none().then_some(End::Escaped(ray));
-        };
-        let part = scene[i];
-        let start = ray.p;
-        ray.p += ray.d * hit.distance;
-        draw(start, ray.p);
-        if hit.rim {
-            return None;
-        }
-        match part.kind {
-            Stop | Source => return None,
-            Plate => {
-                let offset = (ray.p - part.pos).dot(&part.tangent());
-                return glass.is_none().then_some(End::Plate(offset / part.half));
+    mut draw: impl FnMut(V, V, f64),
+    mut end: impl FnMut(End, &Path),
+) {
+    let mut pending = Vec::new();
+    let mut next = Some(initial);
+    let mut budget = 192;
+    while let Some(mut path) = next.take() {
+        while path.light.i > 1e-10 {
+            if budget == 0 {
+                return;
             }
-            Thin => {
-                let axis = part.axis();
-                let tangent = part.tangent();
-                let facing = axis.dot(&ray.d);
-                let p = (ray.p - part.pos).dot(&tangent);
-                let slope = tangent.dot(&ray.d) / facing.abs()
-                    - p / if part.negative {
-                        -part.focal
-                    } else {
-                        part.focal
-                    };
-                ray.d = (axis * facing.signum() + tangent * slope).normalize();
-            }
-            Mirror => ray.d -= 2. * ray.d.dot(&hit.normal) * hit.normal,
-            Thick | Prism => {
-                let n = index(part.glass, nm);
-                if glass.is_some_and(|prev| prev != i) {
-                    return None;
+            budget -= 1;
+            let start = path.ray.p;
+            let Some((i, hit)) = nearest(scene, path.ray) else {
+                if path.glass.is_none() {
+                    draw(start, start + path.ray.d * 50000., path.light.i);
+                    end(End::Escaped, &path);
                 }
-                if transmit(
-                    &mut ray,
-                    hit.normal,
-                    if glass.is_some() { n } else { 1. / n },
-                ) {
-                    glass = if glass.is_none() { Some(i) } else { None };
+                break;
+            };
+            let p = &scene[i];
+            path.ray.p += path.ray.d * hit.distance;
+            draw(start, path.ray.p, path.light.i);
+            if hit.rim || path.glass.is_some_and(|other| other != i) {
+                break;
+            }
+            if path.glass.is_some() {
+                let t = p.transmission(nm);
+                if t < 1. {
+                    path.light.scale(t.powf(hit.distance / 10.));
                 }
             }
+            if let Some(result) = path.interact(p, i, hit, nm, &mut pending) {
+                end(result, &path);
+                break;
+            }
         }
+        next = pending.pop();
     }
-    None
 }
 pub(super) fn crossing(a: Ray, b: Ray) -> Option<(V, bool)> {
     let den = a.d.perp(&b.d);
@@ -344,7 +481,7 @@ pub(super) fn crossing(a: Ray, b: Ray) -> Option<(V, bool)> {
 mod tests {
     use super::*;
     fn image(scene: &[Part], nm: f64) -> (V, bool) {
-        let ray = |t| trace(scene, scene[0].launch(t), nm, |_, _| {}).unwrap();
+        let ray = |t| trace(scene, scene[0].launch(t), nm).unwrap();
         crossing(ray(-0.2), ray(0.2)).unwrap()
     }
     #[test]
@@ -373,17 +510,12 @@ mod tests {
         let prism = Part::new(Prism, 120.);
         let [a, b, c] = prism.triangle();
         assert!(((b - a).angle(&(c - a)).to_degrees() - prism.apex).abs() < 1e-8);
-        let bend = |nm| {
-            trace(&[source, prism], source.launch(0.), nm, |_, _| {})
-                .unwrap()
-                .d
-                .y
-        };
+        let bend = |nm| trace(&[source, prism], source.launch(0.), nm).unwrap().d.y;
         assert!(bend(486.) > bend(656.) && bend(656.) > 0.);
         let stop = Part::new(Stop, 40.);
         for (t, passes) in [(0., true), (1., false)] {
             assert_eq!(
-                trace(&[source, stop], source.launch(t), 550., |_, _| {}).is_some(),
+                trace(&[source, stop], source.launch(t), 550.).is_some(),
                 passes
             );
         }

@@ -1,6 +1,6 @@
 //! Trace one vertical section and reuse its energy transfer for every column.
 //! The bench models cylindrical optics, invariant along the horizontal axis.
-use super::trace::{End, Kind, Part, propagate};
+use super::trace::{Emission, End, Kind, Part, Path, propagate};
 use egui::ecolor::{gamma_u8_from_linear_f32, linear_f32_from_gamma_u8};
 use image::RgbaImage;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,48 +31,151 @@ pub(super) struct Exposure {
     pub fraction: f32,
 }
 
-struct Impulse {
-    weights: Vec<[u16; 3]>,
-    touched: Vec<usize>,
-}
+type Energy = [f32; 3];
+type Masks = Vec<(usize, bool)>;
 
+struct Impulse {
+    weights: Vec<Energy>,
+    touched: Vec<usize>,
+    masked: std::collections::HashMap<(usize, Masks), Energy>,
+    received: f64,
+}
+fn bin(y: f64, n: usize) -> usize {
+    (((y + 1.) * 0.5 * n as f64) as usize).min(n - 1)
+}
 impl Impulse {
-    // Stratification in slope gives uniform illumination on an untilted
-    // parallel pupil. At 2f every accepted slope reaches the same plate row.
-    fn sample(&mut self, scene: &[Part], row: f64, single: Option<f64>, samples: usize) {
-        let source = scene[0];
-        let slope = source.photo_slope();
-        for i in 0..samples {
-            let t = (i as f64 + 0.5) * 2. / samples as f64 - 1.;
-            // Distribute samples across the height of the emitting pixel so a
-            // magnified sharp image does not resolve into isolated scan lines.
+    fn record(&mut self, end: End, path: &Path, c: Option<usize>) {
+        let End::Plate(y) = end else { return };
+        let n = self.weights.len();
+        let dest = bin(y, n);
+        let w = if path.slides.is_empty() {
+            let w = &mut self.weights[dest];
+            if *w == [0.; 3] {
+                self.touched.push(dest);
+            }
+            w
+        } else {
+            let masks = path
+                .slides
+                .iter()
+                .map(|&(h, neg)| (bin(h, n), neg))
+                .collect();
+            self.masked.entry((dest, masks)).or_default()
+        };
+        let i = path.light.i as f32;
+        match c {
+            Some(c) => w[c] += i,
+            None => w.iter_mut().for_each(|v| *v += i),
+        }
+        self.received += if c.is_some() { 1. } else { 3. };
+    }
+    fn sample(&mut self, setup: &Setup<'_>, row: f64) {
+        let source = setup.source;
+        for i in 0..setup.samples {
+            let t = (i as f64 + 0.5) * 2. / setup.samples as f64 - 1.;
             let subrow = ((i % 8) as f64 - 3.5) / (4. * self.weights.len() as f64);
-            let ray = source.photo_ray(row + subrow, t * slope);
-            if let Some(nm) = single {
-                self.record(propagate(scene, ray, nm, |_, _| {}), None);
+            let ray = match source.emission {
+                Emission::Photo => source.photo_ray(row + subrow, t * source.photo_slope()),
+                _ => source.launch(row),
+            };
+            let mut send = |nm, c| {
+                propagate(
+                    setup.scene,
+                    Path::launch(source, ray, row, nm),
+                    nm,
+                    |_, _, _| {},
+                    |end, path| self.record(end, path, c),
+                );
+            };
+            if let Some(nm) = setup.single {
+                send(nm, None);
             } else {
                 for (c, nm) in RGB.into_iter().enumerate() {
-                    self.record(propagate(scene, ray, nm, |_, _| {}), Some(c));
+                    send(nm, Some(c));
                 }
             }
         }
     }
-
-    fn record(&mut self, end: Option<End>, channel: Option<usize>) {
-        let Some(End::Plate(y)) = end else { return };
-        let n = self.weights.len();
-        let bin = (((y + 1.) * 0.5 * n as f64) as usize).min(n - 1);
-        let weights = &mut self.weights[bin];
-        if *weights == [0; 3] {
-            self.touched.push(bin);
+}
+struct Setup<'a> {
+    source: &'a Part,
+    scene: &'a [Part],
+    samples: usize,
+    single: Option<f64>,
+    gain: f32,
+}
+struct Film {
+    width: usize,
+    image: Vec<Energy>,
+    negative: Vec<Energy>,
+    out: Vec<Energy>,
+}
+impl Film {
+    fn new(photo: &RgbaImage) -> Self {
+        let mut image = Vec::new();
+        let mut negative = Vec::new();
+        for p in photo.pixels() {
+            let [r, g, b, a] = p.0;
+            let linear = |c| linear_f32_from_gamma_u8(c) * (a as f32 / 255.);
+            image.push([r, g, b].map(linear));
+            negative.push([r, g, b].map(|v| linear(255 - v)));
         }
-        match channel {
-            Some(c) => weights[c] += 1,
-            None => weights.iter_mut().for_each(|w| *w += 1),
+        Self {
+            width: photo.width() as usize,
+            out: vec![[0.; 3]; image.len()],
+            image,
+            negative,
         }
     }
+    fn row(&self, y: usize, neg: bool) -> &[Energy] {
+        let data = if neg { &self.negative } else { &self.image };
+        &data[y * self.width..][..self.width]
+    }
+    fn accumulate(&mut self, dest: usize, line: &[Energy], weights: Energy) {
+        for (pixel, src) in self.out[dest * self.width..].iter_mut().zip(line) {
+            for c in 0..3 {
+                pixel[c] += src[c] * weights[c];
+            }
+        }
+    }
+    fn project(&mut self, setup: Setup<'_>, cancel: &AtomicBool) -> Option<f64> {
+        let h = self.out.len() / self.width;
+        let mut impulse = Impulse {
+            weights: vec![[0.; 3]; h],
+            touched: Vec::new(),
+            masked: Default::default(),
+            received: 0.,
+        };
+        let mut line = vec![[1.; 3]; self.width];
+        let mut filtered = line.clone();
+        for y in 0..h {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            let row = (y as f64 + 0.5) * 2. / h as f64 - 1.;
+            impulse.sample(&setup, row);
+            if setup.source.emission == Emission::Photo {
+                line.copy_from_slice(self.row(y, setup.source.negative));
+            }
+            for dest in impulse.touched.drain(..) {
+                let weights = std::mem::take(&mut impulse.weights[dest]);
+                self.accumulate(dest, &line, weights.map(|w| w * setup.gain));
+            }
+            for ((dest, masks), weights) in impulse.masked.drain() {
+                filtered.copy_from_slice(&line);
+                for (mask, neg) in masks {
+                    for (pixel, m) in filtered.iter_mut().zip(self.row(mask, neg)) {
+                        for c in 0..3 {
+                            pixel[c] *= m[c];
+                        }
+                    }
+                }
+                self.accumulate(dest, &filtered, weights.map(|w| w * setup.gain));
+            }
+        }
+        Some(impulse.received / (h * setup.samples * 3) as f64)
+    }
 }
-
 pub(super) fn expose(
     scene: &[Part],
     single: Option<f64>,
@@ -81,11 +184,9 @@ pub(super) fn expose(
     cancel: &AtomicBool,
 ) -> Option<Exposure> {
     let plate = scene.iter().find(|p| p.kind == Kind::Plate)?;
-    let glass = scene
-        .iter()
-        .any(|p| matches!(p.kind, Kind::Thick | Kind::Prism));
-    let single = if glass { single } else { Some(RGB[1]) };
-    let (width, height, samples) = quality.budget(glass);
+    let spectral = scene.iter().any(Part::dispersive);
+    let single = single.or((!spectral).then_some(RGB[1]));
+    let (width, height, samples) = quality.budget(single.is_none());
     let scale = (width / photo.width() as f64)
         .min(height / photo.height() as f64)
         .min(1.);
@@ -98,51 +199,49 @@ pub(super) fn expose(
     } else {
         photo
     };
-    let mut impulse = Impulse {
-        weights: vec![[0; 3]; h as usize],
-        touched: Vec::new(),
-    };
-    let mut light = vec![[0_f32; 3]; w as usize * h as usize];
-    let mut total = 0_u64;
-    // Reference exposure for the default 58 mm pupil at 140 mm.
-    let gain = (scene[0].half / plate.half * 2. * scene[0].photo_slope() * 140. / 58.) as f32
-        / samples as f32;
-    let mut line = Vec::with_capacity(w as usize);
-    for (y, pixels) in photo.rows().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            return None;
-        }
-        let row = (y as f64 + 0.5) * 2. / h as f64 - 1.;
-        impulse.sample(scene, row, single, samples);
-        line.clear();
-        line.extend(pixels.map(|p| {
-            let [r, g, b, a] = p.0;
-            [r, g, b].map(|c| linear_f32_from_gamma_u8(c) * (a as f32 / 255.))
-        }));
-        for dest in impulse.touched.drain(..) {
-            let hits = std::mem::take(&mut impulse.weights[dest]);
-            total += hits.iter().copied().map(u64::from).sum::<u64>();
-            let weight = hits.map(|n| n as f32 * gain);
-            let start = dest * w as usize;
-            for (out, src) in light[start..].iter_mut().zip(&line) {
-                for c in 0..3 {
-                    out[c] += src[c] * weight[c];
-                }
-            }
-        }
+    let mut film = Film::new(photo);
+    let mut total = 0.;
+    let sources = scene.iter().filter(|p| p.kind == Kind::Source);
+    let count = sources.clone().count();
+    for source in sources {
+        let photo = source.emission == Emission::Photo;
+        let samples = if !photo {
+            1
+        } else if quality == Quality::Live {
+            (samples / (count * scene.len().div_ceil(6)) / 8).max(1) * 8
+        } else {
+            samples
+        };
+        // Reference exposure for the default 58 mm pupil at 140 mm.
+        let aperture = if photo {
+            2. * source.photo_slope() * 140. / 58.
+        } else {
+            1.
+        };
+        let gain =
+            (source.half / plate.half * aperture / samples as f64 * plate.light.power) as f32;
+        total += film.project(
+            Setup {
+                source,
+                scene,
+                samples,
+                single,
+                gain,
+            },
+            cancel,
+        )?;
     }
     let mut pixels = RgbaImage::new(w, h);
-    for (p, rgb) in pixels.pixels_mut().zip(light) {
+    for (p, rgb) in pixels.pixels_mut().zip(film.out) {
         let [r, g, b] = rgb.map(gamma_u8_from_linear_f32);
         p.0 = [r, g, b, 255];
     }
     Some(Exposure {
         pixels,
         height_ratio: (plate.half / scene[0].half) as f32,
-        fraction: total as f32 / (h as usize * samples * 3) as f32,
+        fraction: (total / count as f64) as f32,
     })
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,5 +346,41 @@ mod tests {
             )
             .is_none()
         );
+    }
+    #[test]
+    fn reflected_copy_reaches_perpendicular_plate_at_full_power() {
+        let mut scene = Bench::default().scene;
+        scene.push(Part::new(Kind::CopyBeam, 230.));
+        scene[3].half = 65.;
+        let mut stop = Part::new(Kind::Stop, 159.999);
+        stop.half = 29.;
+        scene.push(stop);
+        scene[2].pos = super::super::V::new(230., -70.);
+        scene[2].angle = -90.;
+        let white = RgbaImage::from_pixel(2, 16, Rgba([255; 4]));
+        let copy = capture(&scene, &white);
+        assert!(copy.pixels[(0, 8)][0] > 245);
+        scene[3].kind = Kind::Splitter;
+        let half = capture(&scene, &white);
+        assert!((180..=193).contains(&half.pixels[(0, 8)][0]));
+    }
+
+    #[test]
+    fn transmitted_negative_and_additive_sources() {
+        let mut scene = vec![
+            Part::new(Kind::Source, 0.),
+            Part::new(Kind::Slide, 20.),
+            Part::new(Kind::Plate, 40.),
+        ];
+        scene[1].half = 21.;
+        let image = RgbaImage::from_pixel(1, 2, Rgba([200, 55, 0, 255]));
+        assert_eq!(capture(&scene, &image).pixels, image);
+        scene[1].negative = true;
+        assert_eq!(
+            capture(&scene, &image).pixels[(0, 0)].0,
+            [55, 200, 255, 255]
+        );
+        scene.push(scene[0]);
+        assert!(capture(&scene, &image).pixels[(0, 0)][0] > 70);
     }
 }

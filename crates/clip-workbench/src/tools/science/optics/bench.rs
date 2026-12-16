@@ -1,4 +1,5 @@
 //! Small-angle and geometric rays share the same interactive work surface.
+mod light;
 mod plate;
 mod preview;
 mod trace;
@@ -243,12 +244,21 @@ impl Bench {
                 } else {
                     source.launch(t)
                 };
-                trace(&self.scene, ray, wavelength, |a, b| {
-                    surface.paint.line_segment(
-                        [surface.map(a), surface.map(b)],
-                        (1.2, color.gamma_multiply(0.53)),
-                    );
-                });
+                trace::propagate(
+                    &self.scene,
+                    trace::Path::launch(&source, ray, row, wavelength),
+                    wavelength,
+                    |a, b, power| {
+                        surface.paint.line_segment(
+                            [surface.map(a), surface.map(b)],
+                            (
+                                1.2,
+                                color.gamma_multiply(0.53 * power.sqrt().min(1.) as f32),
+                            ),
+                        );
+                    },
+                    |_, _| {},
+                );
             }
         }
     }
@@ -304,7 +314,7 @@ impl Bench {
             let input = optics[0].launch(t);
             // An untouched ray still intersects other rays at the source.
             // That is not a virtual image or a measure of aberration.
-            trace(&optics, input, lambda, |_, _| {}).filter(|r| r.p != input.p)
+            trace(&optics, input, lambda).filter(|r| r.p != input.p)
         };
         let focus = |t: f64, lambda| crossing(out(-t, lambda)?, out(t, lambda)?);
         let Some((p, back)) = focus(0.01, nm) else {
