@@ -169,6 +169,29 @@ async fn run_dbus_monitor(ctx: Arc<DaemonContext>) {
     }
 }
 
+fn shell_lock_state(bytes: &[u8]) -> Option<bool> {
+    let reply: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    reply.get("state")?.get("lockScreenActive")?.as_bool()
+}
+
+fn query_shell_lock() -> Option<bool> {
+    // Look up the optional shell off the async executor. A missing binary
+    // must not cause a fork on every retry, or clear the last known lock.
+    let program = little_clip_core::command_available("qs")?;
+    let output = little_clip_core::CommandRequest::new(program)
+        .args(["-c", "noctalia-shell", "ipc", "call", "state", "all"])
+        .timeout(Duration::from_secs(2))
+        .max_output_bytes(1024 * 1024)
+        .own_process_group()
+        .die_with_parent()
+        .run()
+        .ok()?;
+    if !output.status.success() || output.stdout_truncated {
+        return None;
+    }
+    shell_lock_state(&output.stdout)
+}
+
 async fn run_noctalia_watchdog(ctx: Arc<DaemonContext>) {
     let mut was_noctalia_locked = false;
     let mut consecutive_failures: u32 = 0;
@@ -183,49 +206,43 @@ async fn run_noctalia_watchdog(ctx: Arc<DaemonContext>) {
 
         tokio::time::sleep(sleep_duration).await;
 
-        let output = tokio::task::spawn_blocking(|| {
-            little_clip_core::CommandRequest::new("qs")
-                .args(["-c", "noctalia-shell", "ipc", "call", "state", "all"])
-                .timeout(Duration::from_secs(2))
-                .max_output_bytes(1024 * 1024)
-                .own_process_group()
-                .die_with_parent()
-                .run()
-        })
-        .await
-        .ok()
-        .and_then(Result::ok);
+        let state = tokio::task::spawn_blocking(query_shell_lock)
+            .await
+            .ok()
+            .flatten();
+        let Some(active) = state else {
+            consecutive_failures = consecutive_failures.saturating_add(1);
+            if consecutive_failures == 1 {
+                debug!("Noctalia lock state unavailable, backing off polling");
+            }
+            continue;
+        };
+        consecutive_failures = 0;
+        if active != was_noctalia_locked {
+            info!(locked = active, "Noctalia lock state changed");
+            was_noctalia_locked = active;
+            ctx.set_lock_source(LockSource::Shell, active).await;
+        }
+    }
+}
 
-        match output {
-            Some(out) if out.status.success() && !out.stdout_truncated => {
-                consecutive_failures = 0;
-                if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&out.stdout)
-                    && let Some(is_active) = val
-                        .get("state")
-                        .and_then(|s| s.get("lockScreenActive"))
-                        .and_then(|b| b.as_bool())
-                {
-                    if is_active && !was_noctalia_locked {
-                        info!(
-                            "Noctalia watchdog: lockScreenActive became true -> Blanking display"
-                        );
-                        was_noctalia_locked = true;
-                        ctx.set_lock_source(LockSource::Shell, true).await;
-                    } else if !is_active && was_noctalia_locked {
-                        info!(
-                            "Noctalia watchdog: lockScreenActive became false -> Restoring display"
-                        );
-                        was_noctalia_locked = false;
-                        ctx.set_lock_source(LockSource::Shell, false).await;
-                    }
-                }
-            }
-            _ => {
-                consecutive_failures = consecutive_failures.saturating_add(1);
-                if consecutive_failures == 1 {
-                    debug!("Noctalia watchdog: 'qs' IPC call unavailable, backing off polling");
-                }
-            }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_shell_replies_never_indicate_unlock() {
+        for reply in [
+            "",
+            "{}",
+            r#"{"state":{"lockScreenActive":"false"}}"#,
+            "not running",
+        ] {
+            assert_eq!(shell_lock_state(reply.as_bytes()), None);
+        }
+        for active in [true, false] {
+            let reply = serde_json::json!({"state": {"lockScreenActive": active}});
+            assert_eq!(shell_lock_state(reply.to_string().as_bytes()), Some(active));
         }
     }
 }
