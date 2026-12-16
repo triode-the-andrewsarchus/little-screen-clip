@@ -34,7 +34,7 @@ from ui_acceptance_fixtures import pdf_fixture
 REPO_ROOT = Path(__file__).resolve().parent.parent
 APP_ID = "little-clip-workbench"
 STARTUP_SECONDS = 20.0
-FALLBACK_WINDOW_SIZE = (960, 540)
+WINDOW_PROPORTION = 0.92
 IMAGE_TOOL_KEYS = {
     "view": "v",
     "crop": "c",
@@ -969,12 +969,8 @@ def inspect_geometry(
     logical_size: tuple[int, int],
     hints: dict[str, list[int] | None],
     report: dict[str, Any],
-    expected_size: tuple[int, int] | None = None,
 ) -> None:
-    expected = list(expected_size or (
-        math.floor(logical_size[0] * 0.92),
-        math.floor(logical_size[1] * 0.92),
-    ))
+    expected = [math.floor(axis * WINDOW_PROPORTION) for axis in logical_size]
     first = first_windows[0] if first_windows else {}
     final = final_windows[0] if final_windows else {}
     initial_event = next((event for event in layout_events if event.get("_event_type") == "WindowOpenedOrChanged"), {})
@@ -990,7 +986,7 @@ def inspect_geometry(
         "final_window_size_matches_expected": final_observation["window_size"] == expected,
         "first_and_final_window_size_stable": first_observation["window_size"] is not None
         and first_observation["window_size"] == final_observation["window_size"],
-        "initial_wayland_min_max_hints_match_expected_size": hints["min_size"] == expected and hints["max_size"] == expected,
+        "wayland_hints_allow_resizing": hints["min_size"] == [640, 400] and hints["max_size"] in (None, [0, 0]),
         "initial_window_opened_event_size_matches_expected": initial_observation.get("window_size") == expected,
         "initial_window_opened_event_centered_within_1_logical_pixel": initial_observation.get("centered") is True,
         "first_observed_tile_centered_within_1_logical_pixel": first_observation["centered"],
@@ -1005,7 +1001,7 @@ def inspect_geometry(
     report["initial_wayland_size_hints"] = hints
     report["geometry"] = {
         "expected_window_size": expected,
-        "size_source": "fixed fallback" if expected_size is not None else "92 percent of focused output",
+        "size_source": "private Niri window rule",
         "first_observed": first_observation,
         "final": final_observation,
         "initial_event": initial_observation,
@@ -1117,7 +1113,12 @@ graph:
             "hotkey-overlay { skip-at-startup; }\n",
             "" if args.allow_server_decorations else "prefer-no-csd\n",
             f'output "winit" {{ scale {args.scale}; }}\n',
-            'window-rule { match app-id="little-clip-workbench"; open-floating true; }\n',
+            'window-rule {\n'
+            '    match app-id="^little-clip-workbench$"\n'
+            '    open-floating true\n'
+            f'    default-column-width {{ proportion {WINDOW_PROPORTION}; }}\n'
+            f'    default-window-height {{ proportion {WINDOW_PROPORTION}; }}\n'
+            '}\n',
         )),
         encoding="utf-8",
     )
@@ -1495,30 +1496,12 @@ def capture_workbench(
 
     layout_events = window_layout_events(output / "niri-events.jsonl", app.pid)
     hints = wayland_size_hints(output / "workbench.log")
-    expected_size = FALLBACK_WINDOW_SIZE if args.fail_startup_output_query else None
-    inspect_geometry(
-        first_windows, final_windows, layout_events, logical_size, hints, report,
-        expected_size=expected_size,
-    )
+    inspect_geometry(first_windows, final_windows, layout_events, logical_size, hints, report)
     if args.fail_startup_output_query:
-        marker = config["startup_query_failure_marker"]
-        marker_seen = marker.is_file() and "focused-output query failed as requested" in marker.read_text(
-            encoding="utf-8", errors="replace"
-        )
-        observed_size = layout_size(first_windows[0]) if first_windows else None
-        fallback_pass = marker_seen and observed_size == FALLBACK_WINDOW_SIZE
-        report["startup_fallback"] = {
-            "forced_focused_output_query_failure": marker_seen,
-            "expected_fallback_size": list(FALLBACK_WINDOW_SIZE),
-            "observed_window_size": list(observed_size) if observed_size else None,
-            "fixed_size_hints": hints,
-            "visible_workbench_capture": report["screenshots"]["first_observed"]["path"],
-            "pass": fallback_pass,
-        }
-        if not fallback_pass:
-            report["failures"].append(
-                "startup output-query failure did not open the workbench at the fixed fallback size"
-            )
+        queried = config["startup_query_failure_marker"].is_file()
+        report["checks"]["no_startup_output_query"] = not queried
+        if queried:
+            report["failures"].append("workbench queried the focused output during startup")
 
     if args.verify_return:
         run_checked(["wtype", "-k", "Escape"], env=niri_env)
@@ -1622,7 +1605,7 @@ def create_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--fail-startup-output-query", action="store_true",
-        help="privately fail the workbench's focused-output query to verify its fixed-size startup fallback",
+        help="reject and report any startup focused-output query by the workbench",
     )
     route = parser.add_mutually_exclusive_group()
     route.add_argument("--component-gallery", action="store_true", help="open the workbench component gallery directly")
