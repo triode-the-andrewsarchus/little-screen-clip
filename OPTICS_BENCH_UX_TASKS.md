@@ -70,7 +70,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
   - Add `"Save PNG"` export via `ToolExport`, `{zoom}%` readout, `"1:1"` native pixel zoom button, live hover pixel `(x, y)` / `RGB` inspector, animated `spinner()` on background jobs, hover-to-trace-row across all compare modes with click/Shift-click row pinning, quick `"Flip plate"` hint, and clickable `"Isolated ghost"` warning badge.
   - Tests: RGBA image extraction matches exposure dimensions.
 
-- [ ] **OB-11: Non-wiping Optimize/Tolerances study & interactive tolerance histogram**
+- [x] **OB-11: Non-wiping Optimize/Tolerances study & interactive tolerance histogram**
   - Files: `bench/imaging/study.rs`, `bench.rs`
   - Preserve checked variables, extents, and options across edits and `Optimize ↔ Tolerances` switches (only invalidating stale results); add `"All"`/`"None"` toggles and nominal value readouts.
   - Add spinner + progress bar + live best merit, `%` delta indicators, interactive click/drag histogram to set `Pass below`, and re-enable the Study split divider.

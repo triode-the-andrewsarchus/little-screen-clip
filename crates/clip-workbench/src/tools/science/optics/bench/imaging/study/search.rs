@@ -1,7 +1,7 @@
 use super::super::{super::V, spots::Spot, train::Train};
 use super::{Options, Project, Variable};
 use rand::{Rng, SeedableRng, rngs::StdRng};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Metrics {
@@ -77,6 +77,7 @@ struct Run<'a> {
     original: &'a Project,
     cancel: &'a AtomicBool,
     progress: &'a AtomicUsize,
+    best_bits: &'a AtomicU64,
 }
 pub(super) fn run(
     p: &Project,
@@ -84,6 +85,7 @@ pub(super) fn run(
     o: &Options,
     cancel: &AtomicBool,
     progress: &AtomicUsize,
+    best_bits: &AtomicU64,
 ) -> Result<Report, String> {
     let job = Run {
         original: p,
@@ -91,6 +93,7 @@ pub(super) fn run(
         options: o,
         cancel,
         progress,
+        best_bits,
     };
     let base=Metrics::measure(p,192).ok_or("Some field points are blocked or have no magnification. Check the apertures and source cone.")?;
     let mut report = Report {
@@ -125,6 +128,7 @@ impl Run<'_> {
             .evaluate(self.original)?
             .ok_or("The starting field is blocked.")?;
         let mut score = base.cost(o, base);
+        self.best_bits.store(score.to_bits(), Relaxed);
         let mut step = 0.5;
         out.samples.push(score);
         for _ in 0..o.iterations {
@@ -145,6 +149,7 @@ impl Run<'_> {
                         let cost = m.cost(o, base);
                         if cost < score {
                             score = cost;
+                            self.best_bits.store(score.to_bits(), Relaxed);
                             out.project = trial;
                         }
                     }

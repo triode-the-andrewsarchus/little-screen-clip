@@ -9,13 +9,14 @@ use egui::{DragValue, Ui};
 use little_clip_core::jobs::task::Task;
 use search::Report;
 use std::{
+    collections::HashMap,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
-use variables::Variable;
+use variables::{Param, Variable};
 
 #[derive(Clone, PartialEq)]
 struct Options {
@@ -52,28 +53,57 @@ impl Default for Options {
 pub(in super::super) struct Study {
     original: Option<Project>,
     vars: Vec<Variable>,
+    saved_enabled: HashMap<(usize, Param), bool>,
+    saved_extents: [HashMap<(usize, Param), f64>; 2],
     options: Options,
     job: Option<Task<Result<Report, String>>>,
     progress: Arc<AtomicUsize>,
+    best_bits: Arc<AtomicU64>,
+    expected_evals: usize,
     report: Option<Report>,
     error: Option<String>,
     candidate: bool,
     limit: f64,
 }
 impl Study {
-    pub fn config(&mut self, ui: &mut Ui, p: &Project, tolerance: bool) {
-        if self.original.as_ref() != Some(p) || self.options.tolerance != tolerance {
-            *self = Self {
-                original: Some(p.clone()),
-                vars: Variable::list(p, tolerance),
-                options: Options {
-                    tolerance,
-                    ..Default::default()
-                },
-                limit: 100.,
-                ..Default::default()
-            };
+    pub fn sync(&mut self, p: &Project, tolerance: bool) {
+        if self.original.as_ref() == Some(p) && self.options.tolerance == tolerance {
+            return;
         }
+        let initialized = self.original.is_some();
+        if initialized {
+            let mode = usize::from(self.options.tolerance);
+            for v in &self.vars {
+                let key = (v.part, v.param);
+                self.saved_enabled.insert(key, v.enabled);
+                self.saved_extents[mode].insert(key, v.extent);
+            }
+        } else {
+            self.limit = 100.;
+        }
+        let mut next = Variable::list(p, tolerance);
+        if initialized {
+            let mode = usize::from(tolerance);
+            for v in &mut next {
+                let key = (v.part, v.param);
+                if let Some(&en) = self.saved_enabled.get(&key) {
+                    v.enabled = en;
+                }
+                if let Some(&ex) = self.saved_extents[mode].get(&key) {
+                    v.extent = ex;
+                }
+            }
+        }
+        self.original = Some(p.clone());
+        self.options.tolerance = tolerance;
+        self.vars = next;
+        self.job = None;
+        self.report = None;
+        self.error = None;
+        self.candidate = false;
+    }
+    pub fn config(&mut self, ui: &mut Ui, p: &Project, tolerance: bool) {
+        self.sync(p, tolerance);
         self.run_controls(ui, p, tolerance);
         ui.separator();
         let old = self.options.clone();
@@ -101,20 +131,35 @@ impl Study {
                 self.options.targets(ui);
             }
             ui.separator();
-            ui.strong(if tolerance {
-                "Tolerance ±"
-            } else {
-                "Adjust within ±"
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                ui.strong(if tolerance {
+                    "Tolerance ±"
+                } else {
+                    "Adjust within ±"
+                });
+                if ui.small_button("All").clicked() {
+                    for v in &mut self.vars {
+                        v.enabled = true;
+                    }
+                    changed = true;
+                }
+                if ui.small_button("None").clicked() {
+                    for v in &mut self.vars {
+                        v.enabled = false;
+                    }
+                    changed = true;
+                }
             });
             ui.weak("Unchecked values stay fixed.");
             let mut previous = usize::MAX;
-            let mut changed = false;
             for v in &mut self.vars {
                 let name = v.name();
                 if v.part != previous {
                     previous = v.part;
                     ui.strong(format!("{}   {}", v.part + 1, p.scene[v.part].name()));
                 }
+                let nominal = v.value(p);
                 ui.horizontal(|ui| {
                     changed |= ui.checkbox(&mut v.enabled, name).changed();
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -128,6 +173,7 @@ impl Study {
                                     .max_decimals(6),
                             )
                             .changed();
+                        ui.weak(format!("{nominal:.2}"));
                     });
                 });
             }
@@ -151,15 +197,26 @@ impl Study {
                 }
             } else {
                 ui.ctx().request_repaint_after(Duration::from_millis(25));
+                let evals = self.progress.load(Ordering::Relaxed);
+                let frac = if self.expected_evals > 0 {
+                    (evals as f32 / self.expected_evals as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let best = f64::from_bits(self.best_bits.load(Ordering::Relaxed));
+                let best_text = if !tolerance && best.is_finite() {
+                    format!(" · best {best:.2}")
+                } else {
+                    String::new()
+                };
                 ui.horizontal(|ui| {
+                    ui.spinner();
                     if ui.button("Stop").clicked() {
                         self.job = None;
                     }
-                    ui.weak(format!(
-                        "{} evaluations",
-                        self.progress.load(Ordering::Relaxed)
-                    ));
+                    ui.weak(format!("{evals} evals{best_text}"));
                 });
+                ui.add(egui::ProgressBar::new(frac).animate(true));
             }
         } else if view::primary(
             ui,
@@ -187,11 +244,18 @@ impl Study {
             .filter(|v| v.enabled)
             .collect::<Vec<_>>();
         let options = self.options.clone();
+        self.expected_evals = if options.tolerance {
+            1 + vars.len() * 2 + options.trials
+        } else {
+            1 + options.iterations * vars.len() * 2
+        };
         self.progress = Arc::default();
+        self.best_bits = Arc::new(AtomicU64::new(f64::INFINITY.to_bits()));
         let progress = self.progress.clone();
+        let best_bits = self.best_bits.clone();
         self.job = Some(Task::start_unbounded(
             BackgroundJobs::global(),
-            move |stop| search::run(&original, &vars, &options, stop, &progress),
+            move |stop| search::run(&original, &vars, &options, stop, &progress, &best_bits),
         ));
     }
     pub fn review(&mut self, ui: &mut Ui, h: f32) -> Option<Project> {
@@ -225,7 +289,7 @@ impl Study {
         ui.columns(3, |cols| {
             compare(&mut cols[0], r);
             if tolerance {
-                distribution(&mut cols[1], r, self.limit, h);
+                distribution(&mut cols[1], r, &mut self.limit, h);
                 cols[2].strong("Largest RMS change · one at a time");
                 egui::ScrollArea::vertical()
                     .id_salt("rank")
@@ -261,7 +325,12 @@ impl Study {
                             let a = v.value(self.original.as_ref().unwrap());
                             let b = v.value(&r.project);
                             if a != b {
-                                metric(ui, &v.label(), format!("{a:.5} → {b:.5}"));
+                                let pct = if a.abs() > 1e-9 {
+                                    format!(" ({:+.1}%)", (b - a) / a.abs() * 100.)
+                                } else {
+                                    String::new()
+                                };
+                                metric(ui, &v.label(), format!("{a:.4} → {b:.4}{pct}"));
                             }
                         }
                     });
@@ -326,12 +395,21 @@ fn compare(ui: &mut Ui, r: &Report) {
         ("Length · mm", a.length, b.length),
         ("Working f/#", a.working_f, b.working_f),
     ] {
-        metric(ui, name, format!("{x:.3} → {y:.3}"));
+        metric(
+            ui,
+            name,
+            if x.abs() > 1e-9 {
+                let pct = (y - x) / x.abs() * 100.;
+                format!("{x:.3} → {y:.3} ({pct:+.1}%)")
+            } else {
+                format!("{x:.3} → {y:.3}")
+            },
+        );
     }
 }
-fn distribution(ui: &mut Ui, r: &Report, limit: f64, h: f32) {
+fn distribution(ui: &mut Ui, r: &Report, limit: &mut f64, h: f32) {
     let s = &r.samples;
-    let pass = s.partition_point(|v| *v <= limit);
+    let pass = s.partition_point(|v| *v <= *limit);
     ui.strong(format!(
         "Yield {:.1}%  ·  {} invalid",
         100. * pass as f64 / (s.len() + r.invalid) as f64,
@@ -349,14 +427,17 @@ fn distribution(ui: &mut Ui, r: &Report, limit: f64, h: f32) {
     for v in s {
         bins[(((v - lo) / (hi - lo) * 32.) as usize).min(31)] += 1.;
     }
-    let _ = Chart {
+    if let Some(new_limit) = (Chart {
         title: "Trial count",
-        x: "Worst RMS · µm",
+        x: "Worst RMS · µm (click/drag limit)",
         range: [lo, hi],
-        cursor: (lo..=hi).contains(&limit).then_some(limit),
+        cursor: (lo..=hi).contains(limit).then_some(*limit),
         lines: vec![(GOLD, bins)],
+    })
+    .draw_scrub(ui, (h - 65.).max(140.))
+    {
+        *limit = new_limit.clamp(0.01, 50000.);
     }
-    .draw(ui, (h - 65.).max(140.));
 }
 
 #[cfg(test)]
@@ -377,6 +458,7 @@ mod tests {
             &Options::default(),
             &AtomicBool::new(false),
             &AtomicUsize::new(0),
+            &AtomicU64::new(f64::INFINITY.to_bits()),
         )
         .unwrap();
         assert_eq!(p.scene[2].pos.x, 307.);
@@ -403,6 +485,7 @@ mod tests {
                 &opts,
                 &AtomicBool::new(c),
                 &AtomicUsize::new(0),
+                &AtomicU64::new(f64::INFINITY.to_bits()),
             )
         };
         let r = run(false).unwrap();
@@ -410,5 +493,57 @@ mod tests {
         assert_eq!(r.samples.len() + r.invalid, 20);
         assert!(r.after.worst() > 0. && r.sensitivity[0].1 > 0.);
         assert!(run(true).is_err());
+    }
+
+    #[test]
+    fn study_preserves_variable_selections_extents_and_options_across_edits_and_mode_switches() {
+        let mut p = Project::default();
+        let mut study = Study::default();
+        study.sync(&p, false);
+        study.options.iterations = 40;
+        study.limit = 55.;
+        let target_idx = 0;
+        let was = study.vars[target_idx].enabled;
+        study.vars[target_idx].enabled = !was;
+        study.vars[target_idx].extent = 42.5;
+        let tracked = (study.vars[target_idx].part, study.vars[target_idx].param);
+
+        // Switching Optimize -> Tolerances preserves options, limit, and check state.
+        study.sync(&p, true);
+        assert_eq!(study.options.iterations, 40);
+        assert_eq!(study.limit, 55.);
+        let v_tol = study
+            .vars
+            .iter()
+            .find(|v| (v.part, v.param) == tracked)
+            .unwrap();
+        assert_eq!(v_tol.enabled, !was);
+        let custom_tol = 0.75;
+        study
+            .vars
+            .iter_mut()
+            .find(|v| (v.part, v.param) == tracked)
+            .unwrap()
+            .extent = custom_tol;
+
+        // Tweak project & switch back to Optimize: both modes retain their custom extents!
+        p.scene[2].pos.x += 5.;
+        study.sync(&p, false);
+        assert_eq!(study.options.iterations, 40);
+        let v_opt = study
+            .vars
+            .iter()
+            .find(|v| (v.part, v.param) == tracked)
+            .unwrap();
+        assert_eq!(v_opt.enabled, !was);
+        assert_eq!(v_opt.extent, 42.5);
+
+        study.sync(&p, true);
+        let v_tol_again = study
+            .vars
+            .iter()
+            .find(|v| (v.part, v.param) == tracked)
+            .unwrap();
+        assert_eq!(v_tol_again.extent, custom_tol);
     }
 }

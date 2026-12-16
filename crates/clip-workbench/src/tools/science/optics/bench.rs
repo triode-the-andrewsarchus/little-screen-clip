@@ -532,9 +532,7 @@ impl Bench {
         save: &mut super::ToolExport,
     ) {
         if has_plate && self.project.scene.iter().any(|p| p.kind == Source) {
-            if !self.studying() {
-                self.divider(ui, available);
-            }
+            self.divider(ui, available);
             let space = bottom - ui.cursor().top();
             let source = self.capture.source().or_else(|| {
                 photo.input.art.as_ref().map(|art| preview::Source {

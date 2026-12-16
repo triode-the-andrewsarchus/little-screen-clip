@@ -13,6 +13,14 @@ pub(super) struct Chart<'a> {
 }
 impl Chart<'_> {
     pub fn draw(&self, ui: &mut Ui, height: f32) -> Option<f64> {
+        self.draw_inner(ui, height, false)
+    }
+
+    pub fn draw_scrub(&self, ui: &mut Ui, height: f32) -> Option<f64> {
+        self.draw_inner(ui, height, true)
+    }
+
+    fn draw_inner(&self, ui: &mut Ui, height: f32, scrub_drag: bool) -> Option<f64> {
         let (rect, response) = ui.allocate_exact_size(
             vec2(ui.available_width(), height),
             egui::Sense::click_and_drag(),
@@ -84,7 +92,11 @@ impl Chart<'_> {
         let t = ((mouse.x - graph.left()) / graph.width()).clamp(0., 1.) as f64;
         let value = start + t * dx;
         p.vline(x(t), graph.y_range(), (1., ink));
-        let click = response.clicked() || response.drag_stopped();
+        let click = if scrub_drag {
+            response.clicked() || response.dragged()
+        } else {
+            response.clicked() || response.drag_stopped()
+        };
         response.on_hover_ui(|ui| {
             ui.label(format!("{value:.3} {}", self.x));
             for (c, d) in &self.lines {

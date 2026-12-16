@@ -1,7 +1,7 @@
 use super::super::super::{Kind::*, Part, Project};
 use Param::*;
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Param {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Param {
     Axial,
     Decenter,
     Tilt,
@@ -16,7 +16,7 @@ enum Param {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Variable {
     pub part: usize,
-    param: Param,
+    pub param: Param,
     pub extent: f64,
     pub enabled: bool,
 }
@@ -99,8 +99,8 @@ impl Variable {
                     add(Thickness, 5., 0.05);
                     add(Index, 0.02, 0.0005);
                     if let Some(lens) = element.lens {
-                        for i in 0..=lens.layers {
-                            let r = lens.faces[i].radius.abs();
+                        for (i, face) in lens.faces.iter().enumerate().take(lens.layers + 1) {
+                            let r = face.radius.abs();
                             if r > 0. {
                                 add(Face(i), r * 0.25, r * 0.001);
                                 add(Conic(i), 1., 0.005);
