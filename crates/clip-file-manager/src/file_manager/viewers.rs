@@ -90,7 +90,7 @@ enum ViewerSession {
     Embroidery(Box<super::embroidery::Viewer>),
     Eda(Box<super::eda::Viewer>),
     VcvPatch(Box<super::vcv_strip::Viewer>),
-    Multisample(super::multisample::Viewer),
+    Multisample(Box<super::multisample::Viewer>),
     Signals(Box<super::signal_view::Viewer>),
     Touchstone(Box<super::touchstone_view::Viewer>),
     RfComparison(Box<super::touchstone_view::compare::Viewer>),
@@ -1454,7 +1454,7 @@ fn session(
         Loaded::Book(viewer) => ViewerSession::Book(viewer),
         Loaded::Multisample(mut viewer) => {
             viewer.set_check(check);
-            ViewerSession::Multisample(*viewer)
+            ViewerSession::Multisample(viewer)
         }
         Loaded::Embroidery(viewer) => ViewerSession::Embroidery(viewer),
         Loaded::Signals(mut viewer) => {
