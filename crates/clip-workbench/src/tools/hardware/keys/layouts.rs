@@ -74,7 +74,7 @@ pub(super) const MAIN_ISO: &[&str] = &[
     "Escape _:1 F1 F2 F3 F4 _:0.5 F5 F6 F7 F8 _:0.5 F9 F10 F11 F12",
     "Backquote Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal Backspace:2",
     "Tab:1.5 KeyQ KeyW KeyE KeyR KeyT KeyY KeyU KeyI KeyO KeyP BracketLeft BracketRight Enter:1.5",
-    "CapsLock:1.75 KeyA KeyS KeyD KeyF KeyG KeyH KeyJ KeyK KeyL Semicolon Quote Backslash:1 Enter:1.25",
+    "CapsLock:1.75 KeyA KeyS KeyD KeyF KeyG KeyH KeyJ KeyK KeyL Semicolon Quote Backslash:1 _:1.25",
     "ShiftLeft:1.25 IntlBackslash:1 KeyZ KeyX KeyC KeyV KeyB KeyN KeyM Comma Period Slash ShiftRight:2.75",
     "ControlLeft:1.25 SuperLeft:1.25 AltLeft:1.25 Space:6.25 AltRight:1.25 SuperRight:1.25 ContextMenu:1.25 ControlRight:1.25",
 ];
@@ -267,11 +267,11 @@ fn alpha_caption(layout: LayoutId, name: &str) -> Option<&'static str> {
             "KeyS" => "R",
             "KeyD" => "S",
             "KeyF" => "T",
-            "KeyJ" => "M",
-            "KeyK" => "N",
-            "KeyL" => "E",
-            "Semicolon" => "I",
-            "Quote" => "O",
+            "KeyH" => "M",
+            "KeyJ" => "N",
+            "KeyK" => "E",
+            "KeyL" => "I",
+            "Semicolon" => "O",
             "KeyC" => "C",
             "KeyV" => "D",
             "KeyB" => "V",
@@ -405,7 +405,7 @@ fn load_prefs_at(path: &Path) -> Result<Prefs, String> {
 }
 
 fn save_prefs_at(path: &Path, prefs: Prefs) -> Result<(), String> {
-    let (mut file, _) = JsonFile::read::<Prefs>(path)?;
+    let (mut file, _) = JsonFile::snapshot(path)?;
     file.write(&prefs)
 }
 
@@ -482,7 +482,13 @@ pub(super) fn parse_niri_layouts(json: &str) -> Option<(LayoutId, String)> {
 
 pub(super) fn parse_hyprctl_devices(json: &str) -> Option<(LayoutId, String)> {
     let val: serde_json::Value = serde_json::from_str(json).ok()?;
-    for kb in val.get("keyboards")?.as_array()? {
+    let keyboards = val.get("keyboards")?.as_array()?;
+    let main = |kb: &&serde_json::Value| kb.get("main").and_then(|v| v.as_bool()) == Some(true);
+    for kb in keyboards
+        .iter()
+        .filter(main)
+        .chain(keyboards.iter().filter(|kb| !main(kb)))
+    {
         if let Some(name) = kb.get("active_keymap").and_then(|v| v.as_str())
             && let Some(id) = parse_layout_hint(name, "")
         {
@@ -581,7 +587,7 @@ pub(super) fn detect_system_layout() -> Option<(LayoutId, String)> {
     }
     if let Ok(layout) = std::env::var("XKB_DEFAULT_LAYOUT") {
         let variant = std::env::var("XKB_DEFAULT_VARIANT").unwrap_or_default();
-        if let Some(id) = parse_layout_hint(&layout, &variant) {
+        if let Some(id) = parse_layout_hint(layout.split(',').next()?, variant.split(',').next()?) {
             return Some((id, id.label().to_owned()));
         }
     }
@@ -631,6 +637,7 @@ mod tests {
             Some(LayoutId::ColemakDh)
         );
         assert_eq!(parse_layout_hint("German", ""), Some(LayoutId::QwertzDe));
+        assert_eq!(parse_hyprctl_devices(r#"{"keyboards":[{"active_keymap":"English (US)"},{"active_keymap":"German","main":true}]}"#).unwrap().0,LayoutId::QwertzDe);
         assert_eq!(
             parse_sway_inputs(r#"[{"type":"keyboard","xkb_active_layout_name":"French"}]"#),
             Some((LayoutId::AzertyFr, "French".to_owned()))
@@ -651,6 +658,9 @@ mod tests {
 
     #[test]
     fn layout_captions_remap_physical_keys() {
+        let home = ["KeyH", "KeyJ", "KeyK", "KeyL", "Semicolon", "Quote"]
+            .map(|key| LayoutId::ColemakDh.caption(key));
+        assert_eq!(home, ["M", "N", "E", "I", "O", "'"]);
         assert_eq!(LayoutId::Dvorak.caption("KeyS"), "O");
         assert_eq!(LayoutId::Colemak.caption("Semicolon"), "O");
         assert_eq!(LayoutId::QwertzDe.caption("KeyY"), "Z");
@@ -663,6 +673,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("keyboard_tester.json");
         assert_eq!(load_prefs_at(&path).unwrap().manual_layout, None);
+        std::fs::write(&path, b"broken").unwrap();
+        assert!(load_prefs_at(&path).is_err());
         save_prefs_at(
             &path,
             Prefs {

@@ -28,6 +28,14 @@ impl Viewport {
         source: Vec2,
         split: bool,
     ) -> (Rect, Rect) {
+        if !outer.is_positive()
+            || !outer.is_finite()
+            || !source.is_finite()
+            || source.min_elem() <= 0.
+        {
+            let empty = Rect::from_min_size(egui::Pos2::ZERO, Vec2::ZERO);
+            return (empty, empty);
+        }
         let size = source * (outer.size() / source).min_elem();
         if response.hovered()
             && let Some(pointer) = response.hover_pos()
@@ -48,6 +56,7 @@ impl Viewport {
                 .interact(handle, ui.scope_id().with("divider"), Sense::drag())
                 .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
             if grab.dragged()
+                && old.intersect(outer).width() > 0.
                 && let Some(pos) = grab.interact_pointer_pos()
             {
                 self.split = egui::remap_clamp(pos.x, old.intersect(outer).x_range(), 0.0..=1.0);

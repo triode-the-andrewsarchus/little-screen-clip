@@ -63,7 +63,7 @@ impl eframe::App for WorkbenchApp {
             None
         };
         self.tools
-            .poll_files(ctx, active.filter(|_| self.viewer.is_none()));
+            .poll_files(ctx, active.filter(|_| !self.modal_active()));
         // Apply the fixed appearance to egui on the first frame or mode changes.
         if !self.appearance_applied {
             ui_appearance::apply_visuals(ctx, &self.ui_palette);
@@ -171,6 +171,7 @@ impl eframe::App for WorkbenchApp {
         let mut host_action = None;
 
         if self.view == WorkbenchView::Palette
+            && !self.tools.finder.open
             && let Some(strip) = &mut self.rolling_audio_strip
         {
             let strip_colors =
@@ -458,6 +459,7 @@ impl eframe::App for WorkbenchApp {
                         );
                         let audio_region_active = self.is_audio_region_active();
                         let mut text_edit = egui::TextEdit::singleline(&mut self.search_query)
+                            .id(egui::Id::unique("wb_palette_search"))
                             .hint_text("Search actions or type / for recipes…");
                         if audio_region_active {
                             text_edit = text_edit.interactive(false);
@@ -531,9 +533,14 @@ impl WorkbenchApp {
         }
     }
 
-    fn render_tools(&mut self, ui: &mut egui::Ui, category: tools::Category) {
+    pub(crate) fn render_tools(&mut self, ui: &mut egui::Ui, category: tools::Category) {
         // Let selected controls use the foreground paired with their fill.
         ui.visuals_mut().override_text_color = None;
+        // Give focused edits, popups and tool-specific cancellation first refusal.
+        let ctx = ui.ctx().clone();
+        let escape = !ctx.text_edit_focused()
+            && !egui::Popup::is_any_open(&ctx)
+            && ctx.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::Escape));
         if self.tools.show(
             category,
             ui,
@@ -543,6 +550,8 @@ impl WorkbenchApp {
         ) {
             self.view = WorkbenchView::Tools(tools::Category::Calculator);
             ui.ctx().request_repaint();
+        } else if escape && self.handle_escape_shortcut(&ctx, false) {
+            ctx.request_repaint();
         }
     }
 

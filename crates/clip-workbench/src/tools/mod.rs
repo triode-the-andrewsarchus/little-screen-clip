@@ -133,7 +133,7 @@ impl Tools {
     pub(super) fn closing(&mut self, ctx: &egui::Context) -> bool {
         self.sampler.poll(ctx);
         let saving_timers = self.time.saving(ctx);
-        self.hardware.camera.export.poll(ctx);
+        let saving_hardware = self.hardware.poll_saves(ctx);
         self.extra.geometry.export.poll(ctx);
         let saving_devices = self.network.wake.poll_save(ctx);
         let saving_modes = self.midi.modes.poll(ctx);
@@ -149,8 +149,9 @@ impl Tools {
             || saving_devices
             || saving_modes
             || saving_timers
-            || self.hardware.camera.export.saving()
+            || saving_hardware
             || self.extra.geometry.export.saving()
+            || self.art.saving()
             || self.science.saving();
         if self.closing {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -286,6 +287,7 @@ struct Characters {
     forward: Vec<char>,
     drawing: bool,
     sketch: sketch::Sketch,
+    accept_pending: bool,
     preview: preview::Preview,
     map_previews: preview::MapPreviews,
     textures: HashMap<char, egui::TextureHandle>,
@@ -311,6 +313,7 @@ impl Default for Characters {
             forward: Vec::new(),
             drawing: false,
             sketch: Default::default(),
+            accept_pending: false,
             preview: Default::default(),
             map_previews: Default::default(),
             textures: HashMap::new(),
@@ -323,6 +326,7 @@ impl Default for Characters {
 
 impl Characters {
     fn request(&mut self, query: Query) {
+        self.accept_pending = false;
         self.error = None;
         self.query = query.clone();
         let catalog = self.data.as_ref().map(|d| d.catalog.clone());
@@ -377,6 +381,9 @@ impl Characters {
                     }
                     self.data = Some(data);
                     self.reset_scroll = true;
+                    if std::mem::take(&mut self.accept_pending) {
+                        self.accept_first();
+                    }
                 }
                 Err(e) => self.error = Some(e.to_string()),
             }
@@ -445,13 +452,12 @@ impl Characters {
                 self.drawing = false;
                 self.request(Query::Text(self.text.clone()));
             }
-            if input.lost_focus()
-                && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                && self.pending.is_none()
-                && let Some(data) = &self.data
-                && let Some(&id) = data.indices.first()
-            {
-                self.select(data.catalog[id].ch);
+            if input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                if self.pending.is_some() {
+                    self.accept_pending = true;
+                } else {
+                    self.accept_first();
+                }
             }
             let previous = self.category;
             egui::ComboBox::from_id_salt("glyph_category")
@@ -530,12 +536,12 @@ impl Characters {
             hex_to_c32(&palette.colors.surface_recessed),
         );
         if self.drawing {
-            if let Some(shape) = self.sketch.show(ui, rect, ink) {
-                self.request(Query::Sketch(shape));
-            }
-            if ui.button("Clear drawing").clicked() {
-                self.sketch = Default::default();
-                self.request(Query::Similar(self.selected, self.language));
+            if self.sketch.show(ui, rect, ink) {
+                self.request(
+                    self.sketch
+                        .shape()
+                        .map_or(Query::Similar(self.selected, self.language), Query::Sketch),
+                );
             }
             ui.label("Release to search. Add another stroke to refine.");
             return;
@@ -614,16 +620,24 @@ impl Characters {
         }
     }
 
+    fn accept_first(&mut self) {
+        if let Some(data) = &self.data
+            && let Some(&id) = data.indices.first()
+        {
+            self.select(data.catalog[id].ch);
+        }
+    }
+
     fn similarity_control(&mut self, ui: &mut Ui) {
         ui.spacing_mut().slider_width = (ui.available_width() * 0.37).clamp(120., 380.);
         ui.label("Visual");
         let slider = ui.add(egui::Slider::new(&mut self.language, 0..=100).show_value(false));
-        if slider.double_clicked() {
+        let reset = view::slider_double_clicked(ui, &slider);
+        if reset {
             self.language = 50;
         }
         ui.label("Language");
-        if (slider.changed() || slider.double_clicked()) && matches!(self.query, Query::Similar(..))
-        {
+        if (slider.changed() || reset) && matches!(self.query, Query::Similar(..)) {
             self.request(Query::Similar(self.selected, self.language));
         }
         slider.on_hover_text(format!(

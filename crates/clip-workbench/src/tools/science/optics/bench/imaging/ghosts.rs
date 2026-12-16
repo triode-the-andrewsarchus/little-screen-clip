@@ -13,6 +13,7 @@ pub(in super::super) struct Stray {
     pub scatter: f64,
     pub barrel: f64,
     pub boost: f64,
+    prior_boost: Option<f64>,
     pub only: Option<[usize; 2]>,
 }
 impl Default for Stray {
@@ -23,6 +24,7 @@ impl Default for Stray {
             barrel: 0.,
             boost: 1.,
             only: None,
+            prior_boost: None,
         }
     }
 }
@@ -31,6 +33,7 @@ impl Stray {
         (0.0..=0.5).contains(&self.scatter)
             && (0.0..=0.5).contains(&self.barrel)
             && (1.0..=2000.).contains(&self.boost)
+            && self.prior_boost.is_none_or(|b| (1.0..=2000.).contains(&b))
     }
     pub fn controls(&mut self, ui: &mut Ui) {
         let d = Self::default();
@@ -94,24 +97,25 @@ fn name(s: Surface) -> String {
     format!("{}.{} {}", s.number + 1, s.face + 1, s.part.name())
 }
 
-pub(super) fn apply_isolation(
-    stray: &mut Stray,
-    choice: Option<[usize; 2]>,
-    prior_boost: &mut Option<f64>,
-) {
-    if stray.only != choice {
-        if stray.only.is_none() && choice.is_some() {
-            *prior_boost = Some(stray.boost);
-            if stray.boost == 1. {
-                stray.boost = 100.;
+impl Stray {
+    pub fn isolate(&mut self, choice: Option<[usize; 2]>) {
+        if self.only == choice {
+            return;
+        }
+        if self.only.is_none() {
+            self.prior_boost = Some(self.boost);
+            if self.boost == 1. {
+                self.boost = 100.;
             }
         } else if choice.is_none()
-            && let Some(prev) = prior_boost.take()
+            && let Some(prev) = self.prior_boost.take()
         {
-            stray.boost = prev;
+            self.boost = prev;
         }
-        stray.only = choice;
-        stray.active = true;
+        self.only = choice;
+        if choice.is_some() {
+            self.active = true;
+        }
     }
 }
 pub(super) fn rank(t: &Train) -> Vec<([usize; 2], f64)> {
@@ -201,10 +205,7 @@ pub(in super::super) fn paths(ui: &mut Ui, p: &mut Project, h: f32, selected: &m
         }
     });
     ui.data_mut(|d| d.insert_temp(field_id, field_frac));
-    let boost_id = ui.make_persistent_id("ghost_prior_boost");
-    let mut prior_boost = ui.data(|d| d.get_temp::<Option<f64>>(boost_id)).flatten();
-    apply_isolation(&mut p.imaging.stray, choice, &mut prior_boost);
-    ui.data_mut(|d| d.insert_temp(boost_id, prior_boost));
+    p.imaging.stray.isolate(choice);
 }
 fn draw(ui: &mut Ui, t: &Train, path: [usize; 2], field_frac: f64, h: f32) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
@@ -278,16 +279,15 @@ mod tests {
     fn isolation_toggle_saves_and_restores_prior_boost() {
         let mut stray = Stray::default();
         assert_eq!(stray.boost, 1.);
-        let mut prior = None;
 
-        apply_isolation(&mut stray, Some([0, 1]), &mut prior);
+        stray.isolate(Some([0, 1]));
         assert_eq!(stray.only, Some([0, 1]));
         assert_eq!(stray.boost, 100.);
-        assert_eq!(prior, Some(1.));
+        assert_eq!(stray.prior_boost, Some(1.));
 
-        apply_isolation(&mut stray, None, &mut prior);
+        stray.isolate(None);
         assert_eq!(stray.only, None);
         assert_eq!(stray.boost, 1.);
-        assert_eq!(prior, None);
+        assert_eq!(stray.prior_boost, None);
     }
 }

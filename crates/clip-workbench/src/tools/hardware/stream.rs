@@ -119,7 +119,11 @@ fn pump(
                     return Err(io::Error::other("No data from the device for six seconds."));
                 }
                 let mut fds = [PollFd::new(&pipe, PollFlags::IN)];
-                poll(&mut fds, Some(&timeout))?;
+                if let Err(error) = poll(&mut fds, Some(&timeout))
+                    && error != rustix::io::Errno::INTR
+                {
+                    return Err(error.into());
+                }
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e),

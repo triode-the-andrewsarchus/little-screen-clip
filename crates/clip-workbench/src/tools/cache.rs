@@ -47,7 +47,10 @@ impl<K: PartialEq + Clone + Send + 'static, V: Send + 'static> Cache<K, V> {
         if let Some((k, task)) = &self.pending
             && let Some(result) = task.poll()
         {
-            if *k == key && !task.token.load(Ordering::Relaxed) {
+            if *k == key
+                && !task.token.load(Ordering::Relaxed)
+                && !matches!(result, Err(little_clip_core::JobError::QueueFull))
+            {
                 self.ready = Some((k.clone(), result.unwrap_or_else(|e| Err(e.to_string()))));
             }
             self.pending = None;

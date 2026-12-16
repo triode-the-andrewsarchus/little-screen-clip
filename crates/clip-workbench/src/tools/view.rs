@@ -18,6 +18,19 @@ pub(super) fn number_size(ui: &Ui, widest: &str) -> egui::Vec2 {
     ))
 }
 
+/// egui slider tracks sense drags, so a double click does not always reach Response.
+pub(crate) fn slider_double_clicked(ui: &Ui, r: &egui::Response) -> bool {
+    r.enabled()
+        && (r.double_clicked()
+            || r.middle_clicked()
+            || (r.contains_pointer()
+                && ui.input(|i| {
+                    i.pointer
+                        .button_double_clicked(egui::PointerButton::Primary)
+                        || i.pointer.button_clicked(egui::PointerButton::Middle)
+                })))
+}
+
 /// A slider's built-in number editor takes its minimum width from the UI.
 pub(super) fn value_slider(ui: &mut Ui, widest: &str, slider: egui::Slider<'_>) -> egui::Response {
     let size = number_size(ui, widest);
@@ -237,42 +250,55 @@ pub(crate) fn grid(
     let widths = column_widths(ui, names, rows);
     let h = ui.available_height().max(90.);
     let row_height = 24.;
-    ScrollArea::horizontal().id_salt("columns").show(ui, |ui| {
+    let width = 42. + widths.iter().sum::<f32>() + gap * names.len() as f32;
+    let (header, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), row_height), Sense::hover());
+    ui.separator();
+    let mut area = ScrollArea::both().id_salt("records").max_height(h - 52.);
+    if let Some(col) = reveal.filter(|&col| col < widths.len()) {
+        let left = 42. + gap + widths[..col].iter().sum::<f32>() + gap * col as f32;
+        area = area.horizontal_scroll_offset(
+            (left - (header.width() - widths[col]) * 0.5)
+                .clamp(0., (width - header.width()).max(0.)),
+        );
+    }
+    let body = area.show_rows(ui, row_height, rows.len(), |ui, range| {
         ui.spacing_mut().interact_size.y = row_height;
-        ui.set_width(50. + widths.iter().sum::<f32>() + gap * names.len() as f32);
-        ui.horizontal(|ui| {
-            cell(ui, "#", 42., true);
-            for (index, (name, &width)) in names.iter().zip(&widths).enumerate() {
-                if Some(index) == reveal {
-                    let rect = egui::Rect::from_min_size(ui.cursor().min, vec2(width, row_height));
-                    ui.scroll_to_rect(rect, None);
+        ui.set_width(width);
+        let left = ui.cursor().left();
+        for i in range {
+            ui.horizontal(|ui| {
+                if i.is_multiple_of(2) {
+                    let rect = egui::Rect::from_min_size(
+                        ui.cursor().min,
+                        vec2(ui.available_width(), row_height),
+                    );
+                    ui.painter()
+                        .rect_filled(rect, 3., ui.visuals().faint_bg_color);
                 }
-                cell(ui, name, width, true);
-            }
-        });
-        ui.separator();
-        ScrollArea::vertical()
-            .id_salt("records")
-            .max_height(h - 52.)
-            .show_rows(ui, row_height, rows.len(), |ui, range| {
-                for i in range {
-                    ui.horizontal(|ui| {
-                        if i.is_multiple_of(2) {
-                            let rect = egui::Rect::from_min_size(
-                                ui.cursor().min,
-                                vec2(ui.available_width(), row_height),
-                            );
-                            ui.painter()
-                                .rect_filled(rect, 3., ui.visuals().faint_bg_color);
-                        }
-                        cell(ui, &(i + 1).to_string(), 42., true);
-                        for (col, &width) in widths.iter().enumerate() {
-                            cell(ui, rows[i].get(col).unwrap_or_default(), width, false);
-                        }
-                    });
+                cell(ui, &(i + 1).to_string(), 42., true);
+                for (col, &width) in widths.iter().enumerate() {
+                    cell(ui, rows[i].get(col).unwrap_or_default(), width, false);
                 }
             });
+        }
+        left
     });
+    // Follow the body's painted origin, including kinetic scrolling.
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(body.inner, header.top()),
+        vec2(width, row_height),
+    );
+    let mut labels = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    labels.shrink_clip_rect(header);
+    cell(&mut labels, "#", 42., true);
+    for (name, &width) in names.iter().zip(&widths) {
+        cell(&mut labels, name, width, true);
+    }
 }
 fn cell(ui: &mut Ui, value: &str, width: f32, header: bool) {
     let display =

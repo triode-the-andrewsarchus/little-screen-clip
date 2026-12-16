@@ -739,7 +739,20 @@ fn tool_shortcuts_select_categories_and_escape_returns_to_palette() {
             WorkbenchView::Tools(crate::tools::Category::Calculator),
         ),
     ] {
-        press_shortcut(&ctx, &mut app, key);
+        let _ = ctx.run_ui(
+            egui::RawInput {
+                events: vec![key_press_event(key)],
+                ..Default::default()
+            },
+            |ui| {
+                app.handle_global_shortcuts(ui.ctx());
+                if key == egui::Key::Escape
+                    && let WorkbenchView::Tools(category) = app.view
+                {
+                    app.render_tools(ui, category);
+                }
+            },
+        );
         assert_eq!(app.view, expected);
     }
 }

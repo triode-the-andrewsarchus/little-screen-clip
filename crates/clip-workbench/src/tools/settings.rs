@@ -16,6 +16,9 @@ pub(super) static STORAGE: LazyLock<BackgroundJobs> =
 
 pub(super) struct Writer<T> {
     job: Option<AcceptedWrite<Result<T, String>>>,
+    // Only submitted work is accepted. During a save, coalesce newer snapshots
+    // of the same settings document without dropping the current completion.
+    pending: Option<Box<dyn FnOnce() -> Result<T, String> + Send>>,
     pub error: Option<String>,
 }
 
@@ -23,6 +26,7 @@ impl<T> Default for Writer<T> {
     fn default() -> Self {
         Self {
             job: None,
+            pending: None,
             error: None,
         }
     }
@@ -38,7 +42,11 @@ impl<T: Send + 'static> Writer<T> {
         save: impl FnOnce() -> Result<T, String> + Send + 'static,
     ) {
         self.error = None;
-        self.job = Some(AcceptedWrite::start(&STORAGE, save));
+        if self.busy() {
+            self.pending = Some(Box::new(save));
+        } else {
+            self.job = Some(AcceptedWrite::start(&STORAGE, save));
+        }
         ctx.request_repaint();
     }
 
@@ -48,7 +56,10 @@ impl<T: Send + 'static> Writer<T> {
             ctx.request_repaint_after(Duration::from_millis(25));
             return None;
         };
-        self.job = None;
+        self.job = self.pending.take().map(|save| {
+            ctx.request_repaint();
+            AcceptedWrite::start(&STORAGE, save)
+        });
         match result.map_err(|e| e.to_string()).and_then(|v| v) {
             Ok(saved) => Some(saved),
             Err(e) => {
@@ -69,12 +80,21 @@ pub(super) struct JsonFile {
 
 impl JsonFile {
     pub fn read<T: DeserializeOwned + Default>(path: &Path) -> Result<(Self, T), String> {
-        let (value, source) = match read_file_snapshot_with_source(path, LIMIT) {
-            Ok((bytes, source)) => (
-                serde_json::from_slice(&bytes).map_err(|e| format!("Invalid settings · {e}"))?,
-                Some(source),
-            ),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (T::default(), None),
+        let (file, bytes) = Self::snapshot(path)?;
+        let value = match bytes {
+            Some(bytes) => {
+                serde_json::from_slice(&bytes).map_err(|e| format!("Invalid settings · {e}"))?
+            }
+            None => T::default(),
+        };
+        Ok((file, value))
+    }
+
+    // A full replacement can recover invalid JSON, but still needs a pinned revision.
+    pub fn snapshot(path: &Path) -> Result<(Self, Option<Vec<u8>>), String> {
+        let (bytes, source) = match read_file_snapshot_with_source(path, LIMIT) {
+            Ok((bytes, source)) => (Some(bytes), Some(source)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (None, None),
             Err(e) => return Err(e.to_string()),
         };
         Ok((
@@ -82,7 +102,7 @@ impl JsonFile {
                 path: path.to_owned(),
                 source,
             },
-            value,
+            bytes,
         ))
     }
 
@@ -100,4 +120,28 @@ impl JsonFile {
         });
         Ok(())
     }
+}
+
+#[test]
+fn writer_finishes_accepted_save_before_latest_snapshot() {
+    let ctx = egui::Context::default();
+    let mut writer = Writer::default();
+    let (tx, rx) = std::sync::mpsc::channel();
+    writer.start(&ctx, move || {
+        rx.recv().unwrap();
+        Err("first".into())
+    });
+    writer.start(&ctx, || Ok(2));
+    writer.start(&ctx, || Ok(3));
+    assert_eq!(writer.poll(&ctx), None);
+    tx.send(()).unwrap();
+    let start = std::time::Instant::now();
+    let mut saved = Vec::new();
+    while writer.busy() {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        saved.extend(writer.poll(&ctx));
+        std::thread::yield_now();
+    }
+    assert_eq!(saved, [3]);
+    assert_eq!(writer.error.as_deref(), Some("first"));
 }

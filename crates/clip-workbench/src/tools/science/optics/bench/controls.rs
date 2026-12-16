@@ -64,16 +64,7 @@ pub(super) fn reset_field(
     });
 }
 
-pub(super) fn slider_double_clicked(ui: &Ui, r: &egui::Response) -> bool {
-    r.double_clicked()
-        || r.middle_clicked()
-        || (!ui.ctx().text_edit_focused()
-            && ui.input(|i| {
-                i.pointer
-                    .button_double_clicked(egui::PointerButton::Primary)
-                    && i.pointer.interact_pos().is_some_and(|p| r.rect.contains(p))
-            }))
-}
+pub(super) use crate::tools::view::slider_double_clicked;
 
 /// Standard `egui::Slider` wrapper that resets to `default` on double-click.
 pub(super) fn reset_slider<T: Numeric + PartialEq + std::fmt::Display>(

@@ -94,7 +94,10 @@ impl Tools {
             ui.weak("No tools match. Try a task like “rhymes”, “stress” or “time zones”.");
             return true;
         }
-        let chosen = f.results(ui, &entries, r.changed() || opening, suggested);
+        let keys = (r.has_focus() || r.lost_focus())
+            && !egui::Popup::is_any_open(ui.ctx())
+            && ui.input(|i| i.modifiers.is_none());
+        let chosen = f.results(ui, &entries, r.changed() || opening, suggested, keys);
         if let Some(entry) = chosen.and_then(|i| entries.get(i)) {
             let (category, index) = (entry.category, entry.index);
             match category {
@@ -118,22 +121,22 @@ impl Finder {
         entries: &[&Entry],
         changed: bool,
         suggested: Option<&str>,
+        keys: bool,
     ) -> Option<usize> {
         let n = entries.len();
-        let moved = ui.input_mut(|i| {
-            if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
-                self.index = (self.index + 1) % n;
-                true
-            } else if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
-                self.index = (self.index + n - 1) % n;
-                true
-            } else {
-                false
-            }
-        });
-        let mut chosen = ui
-            .input(|i| i.key_pressed(Key::Enter))
-            .then_some(self.index);
+        let moved = keys
+            && ui.input_mut(|i| {
+                if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                    self.index = (self.index + 1) % n;
+                    true
+                } else if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                    self.index = (self.index + n - 1) % n;
+                    true
+                } else {
+                    false
+                }
+            });
+        let mut chosen = (keys && ui.input(|i| i.key_pressed(Key::Enter))).then_some(self.index);
         egui::ScrollArea::vertical()
             .id_salt("tool_finder")
             .show(ui, |ui| {
@@ -161,6 +164,10 @@ impl Finder {
 }
 impl Entry {
     fn row(&self, ui: &mut Ui, first: bool, selected: bool, suggested: bool) -> egui::Response {
+        let background = ui.painter().add(egui::Shape::Noop);
+        let width = ui.available_width();
+        let section = (width * 0.21).min(176.);
+        let name = (width * 0.32).min(225.);
         let row = ui
             .allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), 34.),
@@ -168,29 +175,41 @@ impl Entry {
                 |ui| {
                     ui.set_min_width(ui.available_width());
                     ui.add_space(10.);
-                    ui.allocate_ui(egui::vec2(176., 28.), |ui| {
-                        ui.set_min_width(176.);
-                        if first {
-                            ui.weak(self.section);
-                        }
-                    });
-                    ui.allocate_ui(egui::vec2(225., 28.), |ui| {
-                        ui.set_min_width(225.);
-                        if selected {
-                            ui.strong(self.name);
-                        } else {
-                            ui.label(self.name);
-                        }
-                    });
-                    let w = ui.available_width() - if suggested { 196. } else { 0. };
-                    ui.allocate_ui(egui::vec2(w, 28.), |ui| {
-                        ui.set_min_width(w);
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(self.purpose).weak()).truncate(),
-                        );
-                    });
+                    let section_text = if first { self.section } else { "" };
+                    view::aligned(
+                        ui,
+                        section,
+                        28.,
+                        egui::Label::new(egui::RichText::new(section_text).weak()).truncate(),
+                    );
+                    let label = egui::RichText::new(self.name);
+                    view::aligned(
+                        ui,
+                        name,
+                        28.,
+                        egui::Label::new(if selected { label.strong() } else { label }).truncate(),
+                    );
+                    let available = ui.available_width();
+                    let purpose = egui::RichText::new(self.purpose).weak();
                     if suggested {
-                        ui.colored_label(ui.visuals().hyperlink_color, "Suggested for left hand");
+                        if available > 320. {
+                            view::aligned(
+                                ui,
+                                available - 208.,
+                                28.,
+                                egui::Label::new(purpose).truncate(),
+                            );
+                        }
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new("Suggested for left hand")
+                                    .color(ui.visuals().hyperlink_color),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(self.purpose);
+                    } else {
+                        ui.add(egui::Label::new(purpose).truncate());
                     }
                 },
             )
@@ -207,15 +226,20 @@ impl Entry {
         });
         if selected {
             let accent = ui.visuals().selection.bg_fill;
-            ui.painter()
-                .rect_filled(row.rect, 4., accent.gamma_multiply(0.18));
+            ui.painter().set(
+                background,
+                egui::Shape::rect_filled(row.rect, 4., accent.gamma_multiply(0.18)),
+            );
             ui.painter()
                 .vline(row.rect.left() + 2., row.rect.y_range(), (3., accent));
         } else if row.hovered() {
-            ui.painter().rect_filled(
-                row.rect,
-                4.,
-                ui.visuals().weak_text_color().gamma_multiply(0.08),
+            ui.painter().set(
+                background,
+                egui::Shape::rect_filled(
+                    row.rect,
+                    4.,
+                    ui.visuals().weak_text_color().gamma_multiply(0.08),
+                ),
             );
         }
         row

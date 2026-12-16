@@ -54,6 +54,7 @@ pub(super) struct Tester {
     prefs: Prefs,
     detected: Option<(LayoutId, String)>,
     init_started: bool,
+    edited: bool,
     init_job: Option<Task<InitResult>>,
     detect_job: Option<Task<Option<(LayoutId, String)>>>,
     writer: Writer<()>,
@@ -93,13 +94,16 @@ impl Tester {
                 self.init_job = None;
                 match res {
                     Ok(InitResult { prefs, detected }) => {
-                        match prefs {
-                            Ok(p) => self.prefs = p,
-                            Err(e) => self.storage_error = Some(e),
+                        if !self.edited {
+                            match prefs {
+                                Ok(p) => self.prefs = p,
+                                Err(e) => self.storage_error = Some(e),
+                            }
                         }
                         self.detected = detected;
                     }
-                    Err(e) => self.storage_error = Some(e.to_string()),
+                    Err(e) if !self.edited => self.storage_error = Some(e.to_string()),
+                    Err(_) => {}
                 }
             } else {
                 ctx.request_repaint_after(Duration::from_millis(25));
@@ -115,7 +119,11 @@ impl Tester {
                 ctx.request_repaint_after(Duration::from_millis(25));
             }
         }
+    }
+
+    pub(super) fn poll_save(&mut self, ctx: &Context) -> bool {
         self.writer.poll(ctx);
+        self.writer.busy()
     }
 
     fn record(&mut self, key: String, pressed: bool) {
@@ -149,7 +157,15 @@ impl Tester {
     pub fn show(&mut self, ui: &mut Ui) {
         self.poll_state(ui.ctx());
         self.collect_keys();
+        let height = ui.available_height();
+        egui::ScrollArea::vertical()
+            .id_salt("keyboard_test")
+            .show(ui, |ui| self.controls(ui, height));
+    }
+
+    fn controls(&mut self, ui: &mut Ui, height: f32) {
         let layout = self.active_layout();
+        let top = ui.cursor().top();
         ui.horizontal_wrapped(|ui| {
             let testing = self.capture.is_some();
             if ui
@@ -192,6 +208,7 @@ impl Tester {
                     }
                 });
             if next_manual != self.prefs.manual_layout {
+                self.edited = true;
                 self.prefs.manual_layout = next_manual;
                 self.storage_error = None;
                 let prefs = self.prefs;
@@ -200,7 +217,10 @@ impl Tester {
             }
             if self.prefs.manual_layout.is_none()
                 && ui
-                    .add_enabled(self.detect_job.is_none(), egui::Button::new("Re-detect"))
+                    .add_enabled(
+                        self.init_job.is_none() && self.detect_job.is_none(),
+                        egui::Button::new("Re-detect"),
+                    )
                     .on_hover_text("Re-query OS / compositor active keyboard layout")
                     .clicked()
             {
@@ -244,7 +264,7 @@ impl Tester {
             "Start test, then press each key. System shortcuts may be intercepted by the desktop."
         });
         ui.add_space(16.);
-        self.draw_map(ui, layout);
+        self.draw_map(ui, layout, height - (ui.cursor().top() - top) - 58.);
         ui.add_space(12.);
         ui.horizontal_wrapped(|ui| {
             ui.label("Held");
@@ -274,10 +294,10 @@ impl Tester {
         }
     }
 
-    fn draw_map(&self, ui: &mut Ui, layout: LayoutId) {
+    fn draw_map(&self, ui: &mut Ui, layout: LayoutId, height: f32) {
         let main = if layout.is_iso() { MAIN_ISO } else { MAIN_ANSI };
         let w = ui.available_width();
-        let unit = (w / 23.).min(104.);
+        let unit = (w / 23.).min((height / 6.5).clamp(28., 104.));
         let (r, _) = ui.allocate_exact_size(vec2(w, unit * 6.5), Sense::hover());
         for (offset, block) in [(0., main), (15.5, NAV), (19., PAD)] {
             for (i, row) in block.iter().enumerate() {
@@ -326,20 +346,38 @@ impl Tester {
         let fs = (unit * 0.34)
             .min(21.)
             .min(r.width() * 1.48 / label.chars().count().max(1) as f32);
-        ui.painter().rect(
-            r,
-            unit * 0.11,
-            fill,
-            (
-                1.,
-                if hit > 0 {
-                    a
-                } else {
-                    v.widgets.noninteractive.bg_stroke.color
-                },
-            ),
-            StrokeKind::Inside,
+        let stroke = (
+            1.,
+            if hit > 0 {
+                a
+            } else {
+                v.widgets.noninteractive.bg_stroke.color
+            },
         );
+        let r = if key == "Enter" && layout.is_iso() {
+            // The two-row return key has a narrower lower stem on ISO boards.
+            let mut stem = r.translate(vec2(0., unit));
+            stem.min.x += unit * 0.25;
+            stem.min.y = r.bottom();
+            ui.painter().rect_filled(r, 0., fill);
+            ui.painter().rect_filled(stem, 0., fill);
+            ui.painter().add(egui::Shape::closed_line(
+                vec![
+                    r.left_top(),
+                    r.right_top(),
+                    stem.right_bottom(),
+                    stem.left_bottom(),
+                    stem.left_top(),
+                    r.left_bottom(),
+                ],
+                stroke,
+            ));
+            r.union(stem)
+        } else {
+            ui.painter()
+                .rect(r, unit * 0.11, fill, stroke, StrokeKind::Inside);
+            r
+        };
         ui.painter().text(
             r.center(),
             Align2::CENTER_CENTER,

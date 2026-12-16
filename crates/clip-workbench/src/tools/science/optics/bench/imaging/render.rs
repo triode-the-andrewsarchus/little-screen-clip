@@ -167,7 +167,7 @@ impl Target<'_> {
         } else {
             Vec::new()
         };
-        stray.only = stray.only.filter(|path| pairs.iter().any(|v| v.0 == *path));
+        stray.isolate(stray.only.filter(|path| pairs.iter().any(|v| v.0 == *path)));
         let (mut image, mut fraction) = if stray.active && stray.only.is_some() {
             (vec![0.; source.len()], 0.)
         } else {

@@ -7,7 +7,9 @@ impl WorkbenchApp {
             return;
         }
         let audio_active = self.is_audio_region_active();
-        if self.handle_escape_shortcut(ctx, audio_active) {
+        if !matches!(self.view, WorkbenchView::Tools(_))
+            && self.handle_escape_shortcut(ctx, audio_active)
+        {
             return;
         }
         self.handle_audio_strip_shortcuts(ctx, audio_active);
@@ -41,7 +43,6 @@ impl WorkbenchApp {
             }
             WorkbenchEscapeRoute::CloseWorkbench => {
                 if self.daemon_mutation.is_none()
-                    && !self.tools.art.saving()
                     && !self
                         .rolling_audio_strip
                         .as_ref()
@@ -145,6 +146,14 @@ impl WorkbenchApp {
             return;
         }
 
+        if egui::Popup::is_any_open(ctx)
+            || ctx.memory(|m| {
+                m.focused()
+                    .is_some_and(|id| id != egui::Id::unique("wb_palette_search"))
+            })
+        {
+            return;
+        }
         if self.search_query.is_empty() {
             self.handle_empty_search_shortcuts(ctx, audio_region_active);
         } else {
@@ -172,7 +181,9 @@ impl WorkbenchApp {
         audio_region_active: bool,
         mut swap_slots: impl FnMut(&mut Self),
     ) {
-        if ctx.input(|i| i.key_pressed(egui::Key::Tab)) {
+        if !ctx.egui_wants_keyboard_input()
+            && ctx.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::Tab))
+        {
             self.view = WorkbenchView::NodeMachine;
             return;
         }

@@ -310,15 +310,23 @@ impl Bench {
         self.handle_shortcuts(ui);
     }
     fn handle_shortcuts(&mut self, ui: &Ui) {
-        if ui.ctx().text_edit_focused() {
+        if ui.ctx().text_edit_focused() || egui::Popup::is_any_open(ui.ctx()) {
             return;
         }
         let scene_len = self.project.scene.len();
         ui.input_mut(|i| {
-            if i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
+            if (self.picker.pending_kind.is_some()
+                || self.picker.pending_emission.is_some()
+                || self.project.imaging.stray.only.is_some())
+                && i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+            {
                 self.picker.pending_kind = None;
                 self.picker.pending_emission = None;
-                self.project.imaging.stray.only = None;
+                self.project.imaging.stray.isolate(None);
+                return;
+            }
+            if self.page != imaging::Page::Diagram {
+                return;
             }
             if i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
                 || i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
@@ -569,7 +577,7 @@ impl Bench {
                 &self.project
             };
             if self.preview.show(ui, p, source, space, save) {
-                self.project.imaging.stray.only = None;
+                self.project.imaging.stray.isolate(None);
             }
         } else {
             self.preview.clear();
@@ -603,6 +611,35 @@ impl Bench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn escape_cancels_placement_and_analysis_pages_ignore_delete() {
+        let ctx = egui::Context::default();
+        let mut bench = Bench::default();
+        let original = bench.project.clone();
+        bench.picker.pending_kind = Some(Thin);
+        for key in [egui::Key::Escape, egui::Key::Delete] {
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                },
+                |ui| {
+                    bench.handle_shortcuts(ui);
+                    assert!(!ui.input(|i| i.key_pressed(egui::Key::Escape)));
+                },
+            );
+            assert!(bench.picker.pending_kind.is_none());
+            assert!(bench.project == original);
+            bench.page = imaging::Page::Ghosts;
+        }
+    }
 
     #[test]
     fn show_renders_section_and_all_full_field_pages() {

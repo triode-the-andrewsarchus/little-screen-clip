@@ -44,13 +44,19 @@ fn file_manager_request(target: MapTarget) -> std::io::Result<little_clip_core::
 }
 
 impl WorkbenchApp {
-    pub(crate) fn retire_hidden_rolling_audio(&mut self) {
-        let hidden = self.view != WorkbenchView::Palette
-            || self.viewer.is_some()
+    pub(crate) fn modal_active(&self) -> bool {
+        self.viewer.is_some()
             || self.in_app_prompt.is_some()
             || self.image_load_job.is_some()
             || self.text_load_job.is_some()
-            || self.office_load_job.is_some();
+            || self.office_load_job.is_some()
+            || self.spreadsheet_load_job.is_some()
+            || self.midi_load_job.is_some()
+    }
+
+    pub(crate) fn retire_hidden_rolling_audio(&mut self) {
+        let hidden =
+            self.view != WorkbenchView::Palette || self.tools.finder.open || self.modal_active();
         if hidden && let Some(strip) = &mut self.rolling_audio_strip {
             strip.stop();
         }

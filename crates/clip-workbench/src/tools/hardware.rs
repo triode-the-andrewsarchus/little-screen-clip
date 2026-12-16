@@ -16,6 +16,11 @@ pub(super) struct State {
 }
 
 impl State {
+    pub fn poll_saves(&mut self, ctx: &egui::Context) -> bool {
+        self.camera.export.poll(ctx);
+        self.keyboard.poll_save(ctx) || self.camera.export.saving()
+    }
+
     pub fn suspend(&mut self) {
         self.keyboard.stop();
         self.camera.stop();
