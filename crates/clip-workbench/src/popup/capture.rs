@@ -3,13 +3,12 @@
 //! copying the screen. Keep all compositor IPC off the UI thread.
 use serde::Deserialize;
 use serde_json::json;
-use std::{thread, time::Duration};
-
 use std::{
     io::{Read, Write},
     os::unix::net::UnixStream,
     path::PathBuf,
-    time::Instant,
+    thread,
+    time::{Duration, Instant},
 };
 #[derive(Deserialize)]
 struct Output {
@@ -40,8 +39,7 @@ fn niri_request(request: &serde_json::Value, limit: usize) -> Result<NiriRespons
     let path = std::env::var_os("NIRI_SOCKET").ok_or("Niri IPC is unavailable")?;
     let address =
         rustix::net::SocketAddrUnix::new(PathBuf::from(path)).map_err(|error| error.to_string())?;
-    // A full Unix-socket backlog must fail promptly rather than block popup
-    // creation. No subprocess or visible probe window is needed.
+    // A full Unix-socket backlog must fail promptly to avoid stalling capture.
     let socket = rustix::net::socket_with(
         rustix::net::AddressFamily::UNIX,
         rustix::net::SocketType::STREAM,
@@ -291,4 +289,102 @@ fn only_parks_on_an_unused_hidden_workspace_of_the_same_output() {
     assert_eq!(spare(&list, 1), Some(4));
     assert_eq!(spare(&list[..3], 1), None);
     assert_eq!(spare(&list, 3), None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_ipc_frames_requests_and_decodes_split_replies() {
+        use std::io::{BufRead, BufReader};
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let worker = std::thread::spawn(move || {
+            let mut line = String::new();
+            BufReader::new(server.try_clone().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&line).unwrap(),
+                serde_json::json!({"Action": {"FocusWindow": {"id": 42}}})
+            );
+            server.write_all(br#"{"Ok":"Han"#).unwrap();
+            server.write_all(b"dled\"}\n").unwrap();
+        });
+        assert!(matches!(
+            niri_exchange(
+                client,
+                &serde_json::json!({"Action": {"FocusWindow": {"id": 42}}}),
+                4096,
+                Instant::now() + Duration::from_secs(1)
+            ),
+            Ok(NiriResponse::Handled)
+        ));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn native_ipc_reports_errors_bad_json_and_unterminated_or_oversized_replies() {
+        for (reply, limit, expected) in [
+            (b"{\"Err\":\"denied\"}\n".as_slice(), 4096, "denied"),
+            (b"invalid\n".as_slice(), 4096, "expected"),
+            (b"{\"Ok\":\"Handled\"}".as_slice(), 4096, "disconnected"),
+            (b"xxxxxxxxxxxxxxxx".as_slice(), 8, "size limit"),
+        ] {
+            let (client, mut server) = UnixStream::pair().unwrap();
+            let worker = std::thread::spawn(move || {
+                // Consume the request so closing the peer does not reset unread data.
+                let mut request = [0; 64];
+                let _ = server.read(&mut request);
+                server.write_all(reply).unwrap();
+            });
+            let error = niri_exchange(
+                client,
+                &serde_json::json!("Windows"),
+                limit,
+                Instant::now() + Duration::from_secs(1),
+            )
+            .err()
+            .unwrap();
+            assert!(error.contains(expected), "{error}");
+            worker.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn native_ipc_has_a_total_deadline_even_when_bytes_keep_arriving() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let worker = std::thread::spawn(move || {
+            for _ in 0..50 {
+                if server.write_all(b" ").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let started = Instant::now();
+        assert!(
+            niri_exchange(
+                client,
+                &serde_json::json!("Windows"),
+                4096,
+                started + Duration::from_millis(60)
+            )
+            .is_err()
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn capture_targets_only_the_current_workbench_regardless_of_window_size() {
+        let pid = std::process::id();
+        let windows = serde_json::from_value(json!([
+            {"id":1, "app_id":"little-clip-workbench", "pid":pid + 1},
+            {"id":2, "app_id":"little-clip-art", "pid":pid},
+            {"id":3, "app_id":"little-clip-workbench", "pid":pid, "workspace_id":42}
+        ]))
+        .unwrap();
+        let popup = workbench_window(windows).unwrap();
+        assert_eq!((popup.id, popup.workspace_id), (3, Some(42)));
+    }
 }
