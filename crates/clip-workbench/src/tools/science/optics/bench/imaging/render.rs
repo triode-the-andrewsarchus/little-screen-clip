@@ -107,7 +107,7 @@ impl Target<'_> {
         let ray = t.launch(object, pupil, depth)?;
         let row = object.y / t.source.half;
         let trace = |light| t.follow(ray, nm, light, self.path, |_| {});
-        let mut src = *t.source;
+        let mut src = t.source.clone();
         if self.measured {
             src.light.degree = 0.;
             src.light.ellipticity = 0.;

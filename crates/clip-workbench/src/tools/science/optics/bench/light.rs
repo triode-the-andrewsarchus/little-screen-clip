@@ -52,7 +52,10 @@ impl Default for Settings {
 
 impl Part {
     pub fn refractive(&self) -> bool {
-        matches!(self.kind, Kind::Thick | Kind::Prism | Kind::Slab)
+        matches!(
+            self.kind,
+            Kind::Thick | Kind::Prism | Kind::Slab | Kind::GlassShape
+        )
     }
     pub fn dispersive(&self) -> bool {
         self.refractive()

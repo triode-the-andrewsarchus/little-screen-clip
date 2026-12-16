@@ -80,6 +80,8 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Two-mirror periscope",
             "Diffraction grating",
             "Beam blocker",
+            "Custom arc lens",
+            "Formula lens f(x)<y<g(x)",
         ],
     ),
     (
@@ -161,6 +163,8 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
         (4, 11) => "Two flat mirrors forming a vertical periscope",
         (4, 12) => "500 lines/mm diffraction grating splitting white light by order",
         (4, 13) => "Opaque physical blocker casting a crisp shadow in a parallel beam",
+        (4, 14) => "Custom D-shaped glass built from a straight edge and circular arc",
+        (4, 15) => "Freeform lens bounded by parabolic inequality curves f(x) < y < g(x)",
         (5, 0) => "Plano-convex singlet focused with front stop",
         (5, 1) => "Positive meniscus singlet with front stop",
         (5, 2) => "Parabolic asphere with 4th-order departure term",
@@ -210,13 +214,13 @@ fn image(s: &mut Vec<Part>, i: usize) {
         8 => {
             s[0].light.tint = [255, 80, 30];
             add(s, Splitter, 220.).half = 52.;
-            let mut second = s[0];
+            let mut second = s[0].clone();
             second.pos.x = 220.;
             second.pos.y = 200.;
             second.angle = -90.;
             second.light.tint = [30, 170, 255];
             s.push(second);
-            let mut lens = s[1];
+            let mut lens = s[1].clone();
             lens.pos.x = 220.;
             lens.pos.y = 60.;
             lens.angle = -90.;
@@ -369,7 +373,7 @@ fn slides(s: &mut Vec<Part>, i: usize) {
     s[1].half = 21.;
     s[1].negative = i == 1;
     if i >= 2 {
-        let mut second = s[1];
+        let mut second = s[1].clone();
         second.pos.x = 210.;
         second.negative = i == 3;
         s.push(second);
@@ -384,7 +388,7 @@ fn rays(s: &mut Vec<Part>, i: usize) {
     };
     let kind = [
         Thin, Thin, Mirror, Mirror, Flat, Prism, Slab, Splitter, CopyBeam, PolarSplit, Dichroic,
-        Flat, Grating, Blocker,
+        Flat, Grating, Blocker, GlassShape, GlassShape,
     ][i];
     let p = add(s, kind, 160.);
     p.negative = matches!(i, 1 | 3);
@@ -409,6 +413,13 @@ fn rays(s: &mut Vec<Part>, i: usize) {
         13 => {
             p.half = 9.;
             s[0].half = 26.;
+        }
+        14 => {
+            p.custom_glass = Some(super::custom_glass::CustomGlass::d_lens());
+        }
+        15 => {
+            p.custom_glass = Some(super::custom_glass::CustomGlass::parabolic_lens());
+            s[0].half = 18.;
         }
         _ => {}
     }

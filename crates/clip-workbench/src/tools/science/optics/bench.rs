@@ -3,6 +3,7 @@ mod canvas;
 mod capture;
 mod catalog;
 mod controls;
+mod custom_glass;
 mod imaging;
 mod inspector;
 mod lens;
@@ -324,7 +325,7 @@ impl Bench {
             let duplicate_key = i.consume_key(egui::Modifiers::CTRL, egui::Key::D)
                 || i.consume_key(egui::Modifiers::MAC_CMD, egui::Key::D);
             if duplicate_key
-                && let Some(&p) = self.project.scene.get(self.selected)
+                && let Some(p) = self.project.scene.get(self.selected).cloned()
                 && p.kind != Plate
             {
                 self.insert(p, true);

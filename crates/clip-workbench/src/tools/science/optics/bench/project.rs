@@ -72,11 +72,11 @@ impl Project {
             .iter()
             .map(|part| {
                 if part.refractive() {
-                    let mut p = *part;
+                    let mut p = part.clone();
                     p.index_offset += p.ior(nm) * (factor - 1.0);
                     p
                 } else {
-                    *part
+                    part.clone()
                 }
             })
             .collect();
@@ -139,6 +139,10 @@ impl Part {
                 .lens
                 .as_ref()
                 .is_none_or(|l| self.kind == Thick && l.valid())
+            && self
+                .custom_glass
+                .as_ref()
+                .is_none_or(|g| self.kind == GlassShape && g.valid())
     }
     fn valid_dims(&self) -> bool {
         self.group <= 32

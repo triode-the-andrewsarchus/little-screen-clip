@@ -172,7 +172,7 @@ impl Film {
         }
         // A Stokes transfer is linear, so two endpoint exposures suffice for
         // every pixel's mixture of diffuse and polarized emission.
-        let mut diffuse = *setup.source;
+        let mut diffuse = setup.source.clone();
         diffuse.light.degree = 0.;
         let a = self.pass(
             Setup {
@@ -189,7 +189,7 @@ impl Film {
     // per row, then combine their responses per pixel using signed coefficients.
     // (I,Q,U,0) = (I-Q-U) unpolarized + Q horizontal + U diagonal.
     fn measured_pass(&mut self, setup: Setup<'_>, cancel: &AtomicBool) -> Option<f64> {
-        let mut source = *setup.source;
+        let mut source = setup.source.clone();
         source.light.gradient = 0.;
         source.light.ellipticity = 0.;
         let mut received = 0.;
@@ -624,7 +624,7 @@ mod tests {
             capture(&scene, &image).pixels[(0, 0)].0,
             [55, 200, 255, 255]
         );
-        scene.push(scene[0]);
+        scene.push(scene[0].clone());
         assert!(capture(&scene, &image).pixels[(0, 0)][0] > 70);
     }
 

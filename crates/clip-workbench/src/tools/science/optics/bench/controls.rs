@@ -133,6 +133,7 @@ mod tests {
             Kind::Thick,
             Kind::Mirror,
             Kind::Prism,
+            Kind::GlassShape,
             Kind::Stop,
             Kind::Blocker,
             Kind::Grating,

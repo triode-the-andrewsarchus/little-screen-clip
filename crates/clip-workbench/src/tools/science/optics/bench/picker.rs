@@ -46,6 +46,14 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
         keywords: "dispersion rainbow spectrum wedge",
     },
     ComponentMeta {
+        kind: GlassShape,
+        emission: None,
+        category: "Imaging",
+        name: "Custom glass",
+        subtitle: "Arc contour or formula",
+        keywords: "custom contour polygon arc inequality f(x) g(x) freeform lens",
+    },
+    ComponentMeta {
         kind: Mirror,
         emission: None,
         category: "Imaging",
@@ -455,6 +463,26 @@ fn paint_preview(
                 Stroke::new(1.8, ink),
             ));
         }
+        GlassShape => {
+            for dy in [-8., 0., 8.] {
+                p.line_segment([pos2(left, cy + dy), pos2(cx + 2., cy + dy)], (1.2, ray));
+                p.line_segment([pos2(cx + 2., cy + dy), pos2(right - 4., cy)], (1.2, ray));
+            }
+            let arc: Vec<Pos2> = (0..=10)
+                .map(|i| {
+                    let t = i as f32 / 10. * 2. - 1.;
+                    pos2(cx - 4. + 10. * (1. - t * t), cy + t * 12.)
+                })
+                .collect();
+            let mut pts = vec![pos2(cx - 4., cy - 12.)];
+            pts.extend(arc);
+            pts.push(pos2(cx - 4., cy + 12.));
+            p.add(Shape::convex_polygon(
+                pts,
+                ink.gamma_multiply(0.12),
+                Stroke::new(1.8, ink),
+            ));
+        }
         Mirror => {
             for dy in [-9., 0., 9.] {
                 p.line_segment([pos2(left, cy + dy), pos2(cx + 6., cy + dy)], (1.2, ray));
@@ -641,6 +669,7 @@ mod tests {
             Thick,
             Mirror,
             Prism,
+            GlassShape,
             Stop,
             Blocker,
             Grating,

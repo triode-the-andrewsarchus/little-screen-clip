@@ -140,7 +140,7 @@ impl Bench {
             self.imaging_controls(ui);
         }
         let scene = &self.project.scene;
-        if let Some(&p) = scene.get(self.selected) {
+        if let Some(p) = scene.get(self.selected).cloned() {
             ui.strong("Optical train");
             ui.horizontal_wrapped(|ui| {
                 for (i, part) in scene.iter().enumerate() {
@@ -176,23 +176,26 @@ impl Bench {
                             ),
                         );
                     }
-                    let resp = ui.selectable_label(selected, job).on_hover_text(format!(
-                        "{} · X = {:.1} mm · {:+.1}°{}{}",
-                        part.name(),
-                        part.pos.x,
-                        part.angle,
-                        if part.group > 0 {
-                            format!(" · group {}", part.group)
-                        } else {
-                            String::new()
-                        },
-                        if part.muted {
-                            " (bypassed — M to enable)"
-                        } else {
-                            ""
-                        },
-                    ));
-                    if resp.clicked() {
+                    if ui
+                        .selectable_label(selected, job)
+                        .on_hover_text(format!(
+                            "{} · X = {:.1} mm · {:+.1}°{}{}",
+                            part.name(),
+                            part.pos.x,
+                            part.angle,
+                            if part.group > 0 {
+                                format!(" · group {}", part.group)
+                            } else {
+                                String::new()
+                            },
+                            if part.muted {
+                                " (bypassed — M to enable)"
+                            } else {
+                                ""
+                            },
+                        ))
+                        .clicked()
+                    {
                         self.selected = i;
                     }
                 }
@@ -361,7 +364,9 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool) {
             "°",
             0.5,
         );
-    } else if !(p.kind == Source && p.emission == Emission::SingleRay) {
+    } else if !matches!(p.kind, GlassShape)
+        && !(p.kind == Source && matches!(p.emission, Emission::Point | Emission::SingleRay))
+    {
         reset_field(
             ui,
             if p.kind == Stop {
@@ -426,6 +431,7 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool) {
             "°",
             0.5,
         ),
+        GlassShape => custom_glass_controls(ui, p),
         Thin => {
             reset_field(
                 ui,
@@ -444,6 +450,122 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool) {
         material(ui, p, &defaults, nm);
     }
 }
+fn custom_glass_controls(ui: &mut Ui, p: &mut Part) {
+    use super::custom_glass::{ContourNode, CustomGlass, parse_expr};
+    let shape = p.custom_glass.get_or_insert_with(CustomGlass::default);
+    let is_contour = matches!(shape, CustomGlass::Contour { .. });
+    ui.horizontal(|ui| {
+        if ui.selectable_label(is_contour, "Polygon / arcs").clicked() && !is_contour {
+            *shape = CustomGlass::d_lens();
+        }
+        if ui
+            .selectable_label(!is_contour, "Formula f(x) < y < g(x)")
+            .clicked()
+            && is_contour
+        {
+            *shape = CustomGlass::parabolic_lens();
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        for (label, builder) in [
+            ("D-lens", CustomGlass::d_lens as fn() -> CustomGlass),
+            ("Crescent", CustomGlass::crescent),
+            ("Pentaprism", CustomGlass::pentaprism),
+            ("Parabolic", CustomGlass::parabolic_lens),
+            ("Sine wave", CustomGlass::sine_wave),
+        ] {
+            if ui.small_button(label).clicked() {
+                *shape = builder();
+            }
+        }
+    });
+    match shape {
+        CustomGlass::Contour { nodes } => {
+            ui.weak("Drag circles for vertices, diamonds for arc bulge (double-click to flatten).");
+            let mut remove_idx = None;
+            let len = nodes.len();
+            for (idx, node) in nodes.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.weak(format!("#{}", idx + 1));
+                    ui.add(
+                        egui::DragValue::new(&mut node.x)
+                            .range(-500.0..=500.)
+                            .speed(0.3)
+                            .prefix("X:"),
+                    );
+                    ui.add(
+                        egui::DragValue::new(&mut node.y)
+                            .range(-500.0..=500.)
+                            .speed(0.3)
+                            .prefix("Y:"),
+                    );
+                    ui.add(
+                        egui::DragValue::new(&mut node.bulge)
+                            .range(-0.95..=0.95)
+                            .speed(0.01)
+                            .prefix("Arc:"),
+                    );
+                    if len > 2
+                        && ui
+                            .small_button("×")
+                            .on_hover_text("Remove vertex")
+                            .clicked()
+                    {
+                        remove_idx = Some(idx);
+                    }
+                });
+            }
+            if let Some(i) = remove_idx {
+                nodes.remove(i);
+            }
+            if nodes.len() < 64 && ui.button("+ Add vertex").clicked() {
+                let last = nodes.last().cloned().unwrap_or(ContourNode {
+                    x: 10.,
+                    y: 0.,
+                    bulge: 0.,
+                });
+                let first = nodes.first().cloned().unwrap_or_else(|| last.clone());
+                nodes.push(ContourNode {
+                    x: 0.5 * (last.x + first.x),
+                    y: 0.5 * (last.y + first.y),
+                    bulge: 0.,
+                });
+            }
+        }
+        CustomGlass::Inequality {
+            lower,
+            upper,
+            x_min,
+            x_max,
+        } => {
+            ui.weak("Supports x, pi, tau, e, ^, sin/cos/tan/sqrt/abs/exp/ln/min/max/clamp");
+            ui.horizontal(|ui| {
+                ui.label("f(x) < y:");
+                ui.text_edit_singleline(lower);
+            });
+            if let Err(err) = parse_expr(lower) {
+                ui.colored_label(ui.visuals().warn_fg_color, format!("f(x): {err}"));
+            }
+            ui.horizontal(|ui| {
+                ui.label("y < g(x):");
+                ui.text_edit_singleline(upper);
+            });
+            if let Err(err) = parse_expr(upper) {
+                ui.colored_label(ui.visuals().warn_fg_color, format!("g(x): {err}"));
+            }
+            ui.horizontal(|ui| {
+                ui.label("X bounds:");
+                ui.add(egui::DragValue::new(x_min).range(-500.0..=500.).speed(0.5));
+                ui.label("..");
+                ui.add(egui::DragValue::new(x_max).range(-500.0..=500.).speed(0.5));
+                if *x_max < *x_min + 0.5 {
+                    *x_max = (*x_min + 0.5).min(500.);
+                }
+            });
+        }
+    }
+}
+
 fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64) {
     ui.separator();
     if p.lens.is_none() {
@@ -786,7 +908,7 @@ pub(super) fn apply_glass_choice(p: &mut Part, before: usize) {
         if p.glass == catalog::CUSTOM {
             let prev = Part {
                 glass: before,
-                ..*p
+                ..p.clone()
             };
             p.light.nd = prev.ior(587.56);
             p.light.abbe = (p.light.nd - 1.) / (prev.ior(486.1) - prev.ior(656.3));

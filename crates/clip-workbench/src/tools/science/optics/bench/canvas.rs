@@ -10,6 +10,12 @@ pub(super) enum DragMode {
     },
     Aperture,
     Focal,
+    ContourVertex {
+        vertex: usize,
+    },
+    ContourBulge {
+        edge: usize,
+    },
     Measure {
         start: V,
         current: V,
@@ -64,6 +70,17 @@ impl Camera {
         let mut hi = -lo;
         for p in scene {
             let width = match p.kind {
+                GlassShape => {
+                    if let Some(shape) = &p.custom_glass {
+                        let (a, b) = shape.bounds();
+                        let mx = a.x.abs().max(b.x.abs());
+                        let my = a.y.abs().max(b.y.abs());
+                        let pad = p.tangent().abs() * my + p.axis().abs() * mx;
+                        lo = lo.inf(&(p.pos - pad));
+                        hi = hi.sup(&(p.pos + pad));
+                    }
+                    continue;
+                }
                 Prism => 2. * p.half * (p.apex.to_radians() / 2.).tan(),
                 Slab | Thick => p.thick / 2. + p.sag(p.half).abs(),
                 Mirror => p.sag(p.half).abs(),
@@ -174,10 +191,11 @@ impl Bench {
             if part.muted {
                 ink = ink.gamma_multiply(0.32);
             }
-            surface.draw_part(*part, ink);
+            surface.draw_part(part, ink);
         }
         self.draw_rotation_handle(ui, &response, &surface, color);
         self.draw_aperture_and_focal_handles(ui, &response, &surface, color);
+        self.draw_contour_handles(ui, &response, &surface, color);
         self.draw_snap_hud(ui, &response, &surface, color);
         self.draw_measure_hud(ui, &surface, color);
         self.draw_placement_ghost(ui, &response, &surface, color, sys_focus, reference);
@@ -201,13 +219,13 @@ impl Bench {
                 .iter()
                 .filter(|s| s.kind == Source && !s.muted)
             {
-                self.draw_rays(&surface, *wavelength, ray_color, *source);
+                self.draw_rays(&surface, *wavelength, ray_color, source);
             }
         }
         self.image(ui, &surface, reference);
         let handles = surface.handles(&self.project.scene);
         for (i, &point) in handles.iter().enumerate() {
-            let part = self.project.scene[i];
+            let part = &self.project.scene[i];
             let center = surface.map(part.pos);
             if center != point {
                 surface.paint.line_segment([center, point], (1., neutral));
@@ -283,7 +301,7 @@ impl Bench {
             "Drag: move · Shift+drag/knob: rotate · Alt+drag: measure · Right-click: menu{cursor_xy}"
         ));
     }
-    fn draw_rays(&self, surface: &Surface, wavelength: f64, color: Color32, source: Part) {
+    fn draw_rays(&self, surface: &Surface, wavelength: f64, color: Color32, source: &Part) {
         let color = if !self.project.rgb {
             let [tr, tg, tb] = source.light.tint;
             Color32::from_rgb(
@@ -351,8 +369,8 @@ impl Bench {
             .position(|&nm| nm == wavelength)
             .filter(|_| self.project.rgb);
         for &row in rows {
-            let source = self.capture.diagram_source(source, row, channel);
-            let (lo, hi) = fan_slopes(&self.project.scene, source, row);
+            let source = self.capture.diagram_source(source.clone(), row, channel);
+            let (lo, hi) = fan_slopes(&self.project.scene, &source, row);
             for i in -count..=count {
                 let t = i as f64 / count as f64;
                 let ray = if photo {
@@ -451,7 +469,7 @@ impl Bench {
                     }
                 }
                 ghost.pos = pos;
-                s.draw_part(ghost, color.gamma_multiply(0.65));
+                s.draw_part(&ghost, color.gamma_multiply(0.65));
                 if let Some(guide) = guide {
                     paint_snap_guide(ui, s, guide, snap_label.as_deref(), color, pointer);
                 }
@@ -497,14 +515,18 @@ impl Bench {
                     start: at,
                     current: at,
                 });
+            } else if let Some(hit_contour) = self.contour_handle_hit(s, p, r.double_clicked()) {
+                if let Some(grab) = hit_contour {
+                    self.grab = Some(grab);
+                }
             } else if let Some(knob) = self
                 .project
                 .scene
                 .get(self.selected)
-                .map(|part| s.rotation_handle(*part))
+                .map(|part| s.rotation_handle(part))
                 && knob.distance(p) <= 10.
             {
-                let part = self.project.scene[self.selected];
+                let part = &self.project.scene[self.selected];
                 let delta = p - s.map(part.pos);
                 let start_pointer_angle = (delta.length() >= 6.)
                     .then(|| (at.y - part.pos.y).atan2(at.x - part.pos.x).to_degrees());
@@ -516,7 +538,7 @@ impl Bench {
                 .project
                 .scene
                 .get(self.selected)
-                .and_then(|part| s.aperture_handle(*part))
+                .and_then(|part| s.aperture_handle(part))
                 && grip.distance(p) <= 9.
             {
                 self.grab = Some(DragMode::Aperture);
@@ -524,13 +546,13 @@ impl Bench {
                 .project
                 .scene
                 .get(self.selected)
-                .and_then(|part| s.focal_handle(*part))
+                .and_then(|part| s.focal_handle(part))
                 && grip.distance(p) <= 10.
             {
                 self.grab = Some(DragMode::Focal);
             } else if let Some(i) = s.select(&self.project.scene, p) {
                 self.selected = i;
-                let part = self.project.scene[i];
+                let part = &self.project.scene[i];
                 if shift {
                     let delta = p - s.map(part.pos);
                     let start_pointer_angle = (delta.length() >= 6.)
@@ -616,6 +638,44 @@ impl Bench {
                         }
                     }
                 }
+                Some(DragMode::ContourVertex { vertex }) => {
+                    if let Some(part) = self.project.scene.get_mut(self.selected) {
+                        let d = s.unmap(point) - part.pos;
+                        let mut lx = d.dot(&part.axis());
+                        let mut ly = d.dot(&part.tangent());
+                        if !bypass_snap {
+                            lx = lx.round();
+                            ly = ly.round();
+                        }
+                        if let Some(super::custom_glass::CustomGlass::Contour { nodes }) =
+                            &mut part.custom_glass
+                            && let Some(node) = nodes.get_mut(vertex)
+                        {
+                            node.x = lx.clamp(-500., 500.);
+                            node.y = ly.clamp(-500., 500.);
+                        }
+                    }
+                }
+                Some(DragMode::ContourBulge { edge }) => {
+                    if let Some(part) = self.project.scene.get_mut(self.selected) {
+                        let d = s.unmap(point) - part.pos;
+                        let local = V::new(d.dot(&part.axis()), d.dot(&part.tangent()));
+                        if let Some(super::custom_glass::CustomGlass::Contour { nodes }) =
+                            &mut part.custom_glass
+                            && nodes.len() >= 2
+                            && edge < nodes.len()
+                        {
+                            let a = V::new(nodes[edge].x, nodes[edge].y);
+                            let next = &nodes[(edge + 1) % nodes.len()];
+                            let b = V::new(next.x, next.y);
+                            let mut bulge = super::custom_glass::bulge_from_point(a, b, local);
+                            if !bypass_snap && bulge.abs() < 0.03 {
+                                bulge = 0.;
+                            }
+                            nodes[edge].bulge = bulge;
+                        }
+                    }
+                }
                 Some(DragMode::Measure { start, .. }) => {
                     self.grab = Some(DragMode::Measure {
                         start,
@@ -643,7 +703,7 @@ impl Bench {
         let Some(part) = self.project.scene.get(self.selected) else {
             return;
         };
-        if let Some(grip) = s.aperture_handle(*part) {
+        if let Some(grip) = s.aperture_handle(part) {
             let hovered = r.hover_pos().is_some_and(|p| p.distance(grip) <= 9.);
             let active = matches!(self.grab, Some(DragMode::Aperture));
             if hovered {
@@ -662,7 +722,7 @@ impl Bench {
                 egui::StrokeKind::Inside,
             );
         }
-        if let Some(grip) = s.focal_handle(*part) {
+        if let Some(grip) = s.focal_handle(part) {
             let hovered = r.hover_pos().is_some_and(|p| p.distance(grip) <= 10.);
             let active = matches!(self.grab, Some(DragMode::Focal));
             if hovered {
@@ -679,6 +739,101 @@ impl Bench {
                 grip,
                 if hovered || active { 7.5 } else { 5.5 },
                 Stroke::new(1.4, color),
+            );
+        }
+    }
+    fn contour_handle_hit(
+        &mut self,
+        s: &Surface,
+        p: Pos2,
+        double_clicked: bool,
+    ) -> Option<Option<DragMode>> {
+        let part = self.project.scene.get_mut(self.selected)?;
+        if part.kind != GlassShape {
+            return None;
+        }
+        let axis = part.axis();
+        let tangent = part.tangent();
+        let pos = part.pos;
+        let to_world = |x: f64, y: f64| pos + axis * x + tangent * y;
+        let super::custom_glass::CustomGlass::Contour { nodes } = part.custom_glass.as_mut()?
+        else {
+            return None;
+        };
+        for (i, node) in nodes.iter().enumerate() {
+            if s.map(to_world(node.x, node.y)).distance(p) <= 9. {
+                return Some(Some(DragMode::ContourVertex { vertex: i }));
+            }
+        }
+        let n = nodes.len();
+        for i in 0..n {
+            let a = V::new(nodes[i].x, nodes[i].y);
+            let b = V::new(nodes[(i + 1) % n].x, nodes[(i + 1) % n].y);
+            let mid = super::custom_glass::arc_midpoint(a, b, nodes[i].bulge);
+            if s.map(to_world(mid.x, mid.y)).distance(p) <= 9. {
+                if double_clicked {
+                    nodes[i].bulge = 0.;
+                    return Some(None);
+                }
+                return Some(Some(DragMode::ContourBulge { edge: i }));
+            }
+        }
+        None
+    }
+    fn draw_contour_handles(&self, ui: &Ui, r: &egui::Response, s: &Surface, color: Color32) {
+        let Some(part) = self.project.scene.get(self.selected) else {
+            return;
+        };
+        if part.kind != GlassShape {
+            return;
+        }
+        let Some(super::custom_glass::CustomGlass::Contour { nodes }) = &part.custom_glass else {
+            return;
+        };
+        let n = nodes.len();
+        for i in 0..n {
+            let a = V::new(nodes[i].x, nodes[i].y);
+            let b = V::new(nodes[(i + 1) % n].x, nodes[(i + 1) % n].y);
+            let mid = super::custom_glass::arc_midpoint(a, b, nodes[i].bulge);
+            let gm = s.map(part.world(mid.x, mid.y));
+            let mh = r.hover_pos().is_some_and(|p| p.distance(gm) <= 9.);
+            if mh {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                r.clone().on_hover_text(format!(
+                    "Edge {} bulge {:.2} · Drag to curve, double-click to flatten",
+                    i + 1,
+                    nodes[i].bulge
+                ));
+            }
+            let rad = if mh { 5.2 } else { 4. };
+            let diamond = vec![
+                gm + vec2(0., -rad),
+                gm + vec2(rad, 0.),
+                gm + vec2(0., rad),
+                gm + vec2(-rad, 0.),
+            ];
+            s.paint.add(Shape::convex_polygon(
+                diamond,
+                view::plot_bg(ui),
+                Stroke::new(1.3, color),
+            ));
+
+            let gv = s.map(part.world(nodes[i].x, nodes[i].y));
+            let vh = r.hover_pos().is_some_and(|p| p.distance(gv) <= 9.);
+            if vh {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                r.clone().on_hover_text(format!(
+                    "Vertex {} ({:.1}, {:.1}) mm · Drag to reshape",
+                    i + 1,
+                    nodes[i].x,
+                    nodes[i].y
+                ));
+            }
+            s.paint.circle(
+                gv,
+                if vh { 6. } else { 4.5 },
+                view::plot_bg(ui),
+                Stroke::new(1.5, color),
             );
         }
     }
@@ -713,7 +868,7 @@ impl Bench {
     }
     fn component_context_menu(&mut self, r: &egui::Response, sys_focus: Option<(V, bool)>) {
         r.context_menu(|ui| {
-            let Some(&p) = self.project.scene.get(self.selected) else {
+            let Some(p) = self.project.scene.get(self.selected).cloned() else {
                 ui.weak("No component selected");
                 return;
             };
@@ -726,7 +881,7 @@ impl Bench {
                 )
                 .clicked()
             {
-                self.insert(p, true);
+                self.insert(p.clone(), true);
                 ui.close();
             }
             if ui
@@ -795,7 +950,7 @@ impl Bench {
         } else {
             s.map(part.world(0., -part.half))
         };
-        let knob = s.rotation_handle(*part);
+        let knob = s.rotation_handle(part);
         let hovered = r.hover_pos().is_some_and(|p| p.distance(knob) <= 10.);
         let active = matches!(self.grab, Some(DragMode::Rotate { .. }));
         if hovered && !active {
@@ -926,8 +1081,8 @@ impl Bench {
             .project
             .scene
             .iter()
-            .copied()
             .filter(|p| p.kind != Plate)
+            .cloned()
             .collect();
         if optics.first().is_none_or(|p| p.kind != Source) {
             ui.weak("Choose a source to start tracing.");
@@ -1018,7 +1173,7 @@ impl Bench {
 
 // For the diagram, distribute the sample rays over the first pupil. The
 // exposure always samples the full cone, including light that misses the pupil.
-fn fan_slopes(scene: &[Part], src: Part, row: f64) -> (f64, f64) {
+fn fan_slopes(scene: &[Part], src: &Part, row: f64) -> (f64, f64) {
     let origin = src.world(0., row * src.half);
     let limit = src.photo_slope();
     let depth = |p: &Part| (p.pos - origin).dot(&src.axis());
@@ -1086,8 +1241,16 @@ impl Surface {
         let at = self.unmap(point);
         let distance = |p: &Part| {
             let v = at - p.pos;
-            let y = v.dot(&p.tangent()).abs();
-            let x = v.dot(&p.axis()).abs();
+            let y = v.dot(&p.tangent());
+            let x = v.dot(&p.axis());
+            if p.kind == GlassShape
+                && let Some(shape) = &p.custom_glass
+            {
+                let (lo, hi) = shape.bounds();
+                let dx = (lo.x - x).max(x - hi.x).max(0.);
+                let dy = (lo.y - y).max(y - hi.y).max(0.);
+                return dx.hypot(dy) * self.scale;
+            }
             let edge = if p.kind == Source
                 && matches!(p.emission, Emission::Point | Emission::SingleRay)
             {
@@ -1095,7 +1258,7 @@ impl Surface {
             } else {
                 p.half
             };
-            x.hypot((y - edge).max(0.)) * self.scale
+            x.abs().hypot((y.abs() - edge).max(0.)) * self.scale
         };
         scene
             .iter()
@@ -1150,11 +1313,16 @@ impl Surface {
         let delta = (v - self.center) * self.scale;
         self.rect.center() + vec2(delta.x as f32, delta.y as f32)
     }
-    fn rotation_handle(&self, p: Part) -> Pos2 {
+    fn rotation_handle(&self, p: &Part) -> Pos2 {
         let center = self.map(p.pos);
         let tip = if p.kind == Source && matches!(p.emission, Emission::Point | Emission::SingleRay)
         {
             center
+        } else if p.kind == GlassShape
+            && let Some(shape) = &p.custom_glass
+        {
+            let (lo, _) = shape.bounds();
+            self.map(p.world(0., lo.y))
         } else {
             self.map(p.world(0., -p.half))
         };
@@ -1166,13 +1334,15 @@ impl Surface {
         };
         tip + dir * 22.
     }
-    fn aperture_handle(&self, p: Part) -> Option<Pos2> {
-        if p.kind == Source && matches!(p.emission, Emission::Point | Emission::SingleRay) {
+    fn aperture_handle(&self, p: &Part) -> Option<Pos2> {
+        if p.kind == GlassShape
+            || (p.kind == Source && matches!(p.emission, Emission::Point | Emission::SingleRay))
+        {
             return None;
         }
         Some(self.map(p.world(0., p.half)))
     }
-    fn focal_handle(&self, p: Part) -> Option<Pos2> {
+    fn focal_handle(&self, p: &Part) -> Option<Pos2> {
         if p.kind != Thin {
             return None;
         }
@@ -1183,7 +1353,7 @@ impl Surface {
         let d = p - self.rect.center();
         self.center + V::new(d.x as f64, d.y as f64) / self.scale
     }
-    fn draw_part(&self, p: Part, ink: Color32) {
+    fn draw_part(&self, p: &Part, ink: Color32) {
         let point = |x, y| self.map(p.world(x, y));
         let stroke = Stroke::new(2., ink);
         let h = p.half;
@@ -1239,7 +1409,7 @@ impl Surface {
                 let face = |i, sign: f64| {
                     (0..=64).filter_map(move |k| {
                         let y = h * sign * (k as f64 / 32. - 1.);
-                        lens.section(&p, i, y).map(|x| point(x, y))
+                        lens.section(p, i, y).map(|x| point(x, y))
                     })
                 };
                 for i in 1..lens.layers {
@@ -1257,6 +1427,23 @@ impl Surface {
                 ink.gamma_multiply(0.08),
                 stroke,
             ),
+            GlassShape => {
+                if let Some(shape) = &p.custom_glass {
+                    let pts: Vec<Pos2> = shape
+                        .outline()
+                        .into_iter()
+                        .map(|v| point(v.x, v.y))
+                        .collect();
+                    if pts.len() >= 2 {
+                        self.paint.add(Shape::closed_line(
+                            pts.clone(),
+                            Stroke::new(5., ink.gamma_multiply(0.12)),
+                        ));
+                        self.paint.add(Shape::closed_line(pts, stroke));
+                    }
+                }
+                return;
+            }
             Stop => {
                 for sign in [-1., 1.] {
                     self.paint.line_segment(
@@ -1424,9 +1611,9 @@ mod tests {
     #[test]
     fn duplicate_offsets_along_x_and_muted_parts_bypass_full_field() {
         let mut bench = Bench::default();
-        let original = bench.project.scene[1];
-        bench.insert(original, true);
-        let dup = *bench.project.scene.last().unwrap();
+        let original = bench.project.scene[1].clone();
+        bench.insert(original.clone(), true);
+        let dup = bench.project.scene.last().unwrap().clone();
         assert!(dup.pos.x > original.pos.x);
         assert_eq!(dup.pos.y, original.pos.y);
 

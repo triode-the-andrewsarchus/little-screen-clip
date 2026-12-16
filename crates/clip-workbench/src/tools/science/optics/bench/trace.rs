@@ -14,6 +14,7 @@ pub(super) enum Kind {
     Thick,
     Mirror,
     Prism,
+    GlassShape,
     Stop,
     Blocker,
     Grating,
@@ -41,11 +42,13 @@ pub(super) enum Emission {
     SingleRay,
 }
 use Kind::*;
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub(super) struct Part {
     pub kind: Kind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lens: Option<Prescription>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_glass: Option<super::custom_glass::CustomGlass>,
     #[serde(default)]
     pub group: u8,
     #[serde(with = "position")]
@@ -101,6 +104,7 @@ impl Part {
         Self {
             light,
             lens: None,
+            custom_glass: (kind == GlassShape).then(Default::default),
             group: 0,
             kind,
             pos: V::new(x, 0.),
@@ -151,6 +155,7 @@ impl Part {
             Dichroic => "Dichroic splitter",
             CopyBeam => "Beam copier",
             Prism => "Prism",
+            GlassShape => "Custom glass",
             Stop => "Aperture",
             Blocker => "Blocker",
             Grating => "Diffraction grating",
@@ -344,6 +349,21 @@ impl Part {
                     .filter_map(|i| segment(ray, tri[i], tri[(i + 1) % 3], false))
                     .min_by(|a, b| a.distance.total_cmp(&b.distance))
             }
+            GlassShape => {
+                let shape = self.custom_glass.as_ref()?;
+                let axis = self.axis();
+                let tangent = self.tangent();
+                let delta = ray.p - self.pos;
+                let local_origin = V::new(delta.dot(&axis), delta.dot(&tangent));
+                let local_dir = V::new(ray.d.dot(&axis), ray.d.dot(&tangent));
+                let (distance, n_local) = shape.intersect(local_origin, local_dir)?;
+                Some(Hit {
+                    distance,
+                    normal: (axis * n_local.x + tangent * n_local.y).normalize(),
+                    rim: false,
+                    face: None,
+                })
+            }
         }
     }
 }
@@ -477,7 +497,7 @@ impl Path {
             }
         } else {
             let n = p.ior(nm);
-            if self.glass.is_some() {
+            if self.glass == Some(i) {
                 (n, false)
             } else {
                 (1. / n, true)
@@ -511,7 +531,7 @@ impl Path {
                 self.reflect(hit.normal);
                 self.light.mirror();
             }
-            Thick | Prism | Slab => self.refract(p, i, hit, nm),
+            Thick | Prism | Slab | GlassShape => self.refract(p, i, hit, nm),
             Grating => {
                 if !self.diffract(p, nm, branches) {
                     return Some(End::Blocked);
@@ -656,7 +676,7 @@ mod tests {
             }
             let mut energy = 0.;
             propagate(
-                &[p],
+                std::slice::from_ref(&p),
                 Path::launch(&source, ray, 0., 550.),
                 550.,
                 |_, _, _| {},
@@ -677,18 +697,30 @@ mod tests {
         let prism = Part::new(Prism, 120.);
         let [a, b, c] = prism.triangle();
         assert!(((b - a).angle(&(c - a)).to_degrees() - prism.apex).abs() < 1e-8);
-        let bend = |nm| trace(&[source, prism], source.launch(0.), nm).unwrap().d.y;
+        let bend = |nm| {
+            trace(&[source.clone(), prism.clone()], source.launch(0.), nm)
+                .unwrap()
+                .d
+                .y
+        };
         assert!(bend(486.) > bend(656.) && bend(656.) > 0.);
         let stop = Part::new(Stop, 40.);
         for (t, passes) in [(0., true), (1., false)] {
             assert_eq!(
-                trace(&[source, stop], source.launch(t), 550.).is_some(),
+                trace(&[source.clone(), stop.clone()], source.launch(t), 550.).is_some(),
                 passes
             );
         }
-        let mut muted_stop = stop;
+        let mut muted_stop = stop.clone();
         muted_stop.muted = true;
-        assert!(trace(&[source, muted_stop], source.launch(1.), 550.).is_some());
+        assert!(
+            trace(
+                &[source, muted_stop],
+                Part::new(Source, 10.).launch(1.),
+                550.
+            )
+            .is_some()
+        );
         let json = serde_json::to_string(&stop).unwrap();
         assert!(!json.contains("muted"));
     }
@@ -698,16 +730,16 @@ mod tests {
         source.half = 20.;
         let mut blocker = Part::new(Blocker, 40.);
         blocker.half = 10.;
-        assert!(trace(&[source, blocker], source.launch(0.), 550.).is_none());
-        assert!(trace(&[source, blocker], source.launch(0.8), 550.).is_some());
+        assert!(trace(&[source.clone(), blocker.clone()], source.launch(0.), 550.).is_none());
+        assert!(trace(&[source.clone(), blocker], source.launch(0.8), 550.).is_some());
 
         let mut grating = Part::new(Grating, 50.);
         grating.grating_lines = 500.;
         grating.grating_orders = 1;
-        let collect = |g: Part, nm: f64| -> Vec<(Ray, f64)> {
+        let collect = |g: &Part, nm: f64| -> Vec<(Ray, f64)> {
             let mut outs = Vec::new();
             propagate(
-                &[g],
+                std::slice::from_ref(g),
                 Path::launch(&source, source.launch(0.), 0., nm),
                 nm,
                 |_, _, _| {},
@@ -719,23 +751,33 @@ mod tests {
             );
             outs
         };
-        let outs_550 = collect(grating, 550.);
+        let outs_550 = collect(&grating, 550.);
         assert_eq!(outs_550.len(), 3);
         let total_power: f64 = outs_550.iter().map(|(_, p)| *p).sum();
         assert!((total_power - 1.0).abs() < 1e-9);
-        let sin_1_blue: f64 = collect(grating, 486.)
+        let sin_1_blue: f64 = collect(&grating, 486.)
             .into_iter()
             .map(|(r, _)| r.d.y)
             .fold(0., f64::max);
-        let sin_1_red: f64 = collect(grating, 656.)
+        let sin_1_red: f64 = collect(&grating, 656.)
             .into_iter()
             .map(|(r, _)| r.d.y)
             .fold(0., f64::max);
         assert!(sin_1_red > sin_1_blue && sin_1_blue > 0.2);
 
         grating.grating_reflective = true;
-        let refl = collect(grating, 550.);
+        let refl = collect(&grating, 550.);
         assert_eq!(refl.len(), 3);
         assert!(refl.iter().all(|(r, _)| r.d.x < 0.));
+    }
+    #[test]
+    fn custom_glass_focuses_and_refracts_according_to_shape() {
+        let mut source = Part::new(Source, 0.);
+        source.half = 18.;
+        let mut custom = Part::new(GlassShape, 80.);
+        custom.custom_glass = Some(super::super::custom_glass::CustomGlass::d_lens());
+        let ray_top = trace(&[custom.clone()], source.launch(0.8), 550.).unwrap();
+        let ray_bot = trace(&[custom], source.launch(-0.8), 550.).unwrap();
+        assert!(ray_top.d.y < -0.05 && ray_bot.d.y > 0.05);
     }
 }

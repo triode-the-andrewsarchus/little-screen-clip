@@ -14,7 +14,7 @@ pub(super) enum SnapGuide {
 }
 
 pub(super) fn system_focus(scene: &[Part], nm: f64) -> Option<(V, bool)> {
-    let optics: Vec<_> = scene.iter().copied().filter(|p| p.kind != Plate).collect();
+    let optics: Vec<_> = scene.iter().filter(|p| p.kind != Plate).cloned().collect();
     if optics.first().is_none_or(|p| p.kind != Source) {
         return None;
     }
@@ -91,8 +91,10 @@ fn prescription_focals(p: &Part, nm: f64) -> Vec<FocalPoint> {
             p: p.world(-sign * offset, y),
             d: dir,
         };
-        if let (Some(a), Some(b)) = (trace(&[*p], launch(-h), nm), trace(&[*p], launch(h), nm))
-            && let Some((focus, _)) = crossing(a, b)
+        if let (Some(a), Some(b)) = (
+            trace(&[p.clone()], launch(-h), nm),
+            trace(&[p.clone()], launch(h), nm),
+        ) && let Some((focus, _)) = crossing(a, b)
             && focus.iter().all(|v| v.is_finite())
             && (focus - p.pos).norm() <= 5000.
         {
@@ -114,7 +116,7 @@ pub(super) fn snap_translation(
     if dragged_index >= scene.len() {
         return (raw, None, None);
     }
-    let dragged = scene[dragged_index];
+    let dragged = &scene[dragged_index];
     snap_position(
         raw,
         dragged.kind,
@@ -273,7 +275,8 @@ mod tests {
         let tf = component_focals(&thick, 550.);
         assert_eq!(tf.len(), 2);
         let src = Part::new(Source, 0.);
-        let ray = |t| trace(&[src, thick], src.launch(t), 550.).unwrap();
+        let pair = [src.clone(), thick];
+        let ray = |t| trace(&pair, src.launch(t), 550.).unwrap();
         let (traced_f, _) = crossing(ray(-0.01), ray(0.01)).unwrap();
         assert!((tf[1].pos.x - traced_f.x).abs() < 0.05);
 

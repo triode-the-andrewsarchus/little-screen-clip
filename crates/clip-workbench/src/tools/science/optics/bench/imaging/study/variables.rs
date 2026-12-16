@@ -53,7 +53,7 @@ impl Variable {
         }
     }
     pub fn value(self, p: &Project) -> f64 {
-        let mut part = p.scene[self.part];
+        let mut part = p.scene[self.part].clone();
         *self.entry(&mut part)
     }
     pub fn set(self, p: &mut Project, value: f64) -> bool {
