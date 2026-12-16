@@ -1202,6 +1202,26 @@ fn run_prompt_modal(
     )
 }
 
+fn workbench_viewport(session: little_clip_core::SessionKind) -> egui::ViewportBuilder {
+    let wayland = session == little_clip_core::SessionKind::Wayland;
+    let viewport = egui::ViewportBuilder::default()
+        .with_min_inner_size([640.0, 400.0])
+        .with_resizable(true)
+        .with_decorations(false)
+        .with_transparent(wayland)
+        .with_app_id("little-clip-workbench")
+        .with_window_type(egui::viewport::X11WindowType::Dialog)
+        .with_title("Little Screen Clip — Crafting Workbench");
+
+    // egui-winit reapplies an explicit inner size after the first Wayland
+    // configure, overriding the size chosen by the compositor's window rules.
+    if wayland {
+        viewport
+    } else {
+        viewport.with_inner_size([960.0, 540.0])
+    }
+}
+
 pub fn run_workbench() -> Result<(), eframe::Error> {
     if worker_cli::run() {
         return Ok(());
@@ -1310,17 +1330,7 @@ pub fn run_workbench() -> Result<(), eframe::Error> {
     };
 
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([960.0, 540.0])
-            .with_min_inner_size([640.0, 400.0])
-            .with_resizable(true)
-            .with_decorations(false)
-            .with_transparent(
-                little_clip_core::detect_session_kind() == little_clip_core::SessionKind::Wayland,
-            )
-            .with_app_id("little-clip-workbench")
-            .with_window_type(egui::viewport::X11WindowType::Dialog)
-            .with_title("Little Screen Clip — Crafting Workbench"),
+        viewport: workbench_viewport(little_clip_core::detect_session_kind()),
         persist_window: false,
         ..Default::default()
     };

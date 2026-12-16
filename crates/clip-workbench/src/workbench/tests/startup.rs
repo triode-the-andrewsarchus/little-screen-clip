@@ -937,3 +937,16 @@ fn preview_takeover_waits_for_slow_jobs_and_resets_between_requests() {
         assert_eq!(took_over, expected, "frame at {time}");
     }
 }
+
+#[test]
+fn wayland_respects_compositor_sizing_without_reapplying_the_x11_default() {
+    use little_clip_core::SessionKind;
+    let wayland = workbench_viewport(SessionKind::Wayland);
+    assert_eq!(wayland.app_id.as_deref(), Some("little-clip-workbench"));
+    assert_eq!(wayland.resizable, Some(true));
+    assert_eq!(wayland.inner_size, None);
+    assert_eq!(wayland.max_inner_size, None);
+    let x11 = workbench_viewport(SessionKind::X11);
+    assert_eq!(x11.inner_size, Some(egui::vec2(960.0, 540.0)));
+    assert_eq!(x11.resizable, Some(true));
+}
