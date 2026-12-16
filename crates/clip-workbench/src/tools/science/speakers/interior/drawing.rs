@@ -8,6 +8,7 @@ pub(super) struct Drawing {
     drag: Option<Drag>,
 }
 struct Drag {
+    adding: bool,
     start: V,
     original: Divider,
     handle: Option<usize>,
@@ -67,34 +68,43 @@ impl Drawing {
         };
         c.text(rect.center_bottom() - vec2(0., 15.), hint);
         if !edit {
+            self.drag = None;
             return false;
         }
         if response.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
             self.drag = None;
         }
         let s = g.section();
-        let started = response.drag_started() || response.clicked();
+        let drawing = response.drag_started_by(egui::PointerButton::Primary);
+        let started = drawing || response.clicked_by(egui::PointerButton::Primary);
         if started
             && let Some(origin) =
                 ui.input(|i| i.pointer.press_origin().or(i.pointer.interact_pos()))
         {
-            self.begin(
-                &mut p.interior,
-                s,
-                c.world(origin),
-                10. / scale as f64,
-                response.drag_started(),
-            );
+            self.begin(&p.interior, s, c.world(origin), 10. / scale as f64, drawing);
         }
-        if let Some(d) = &self.drag
-            && let Some(pos) = response.interact_pointer_pos()
-            && self.selected < p.interior.count
-        {
-            p.interior.panels[self.selected] = d.moved(s, c.world(pos));
+        if let Some(pos) = response.interact_pointer_pos() {
+            self.update_drag(&mut p.interior, s, c.world(pos));
         }
         started
     }
-    fn begin(&mut self, inside: &mut Interior, s: Section, at: V, tol: f64, draw: bool) {
+    fn update_drag(&mut self, inside: &mut Interior, s: Section, at: V) {
+        let Some(d) = &mut self.drag else { return };
+        let board = d.moved(s, at);
+        if d.adding {
+            if board.full(s).length() < s.wall || inside.count == MAX {
+                return;
+            }
+            self.selected = inside.count;
+            inside.push(board.ends[0], board.ends[1], 0.);
+            d.adding = false;
+        } else if self.selected < inside.count
+            && (d.original.ends[0] != d.original.ends[1] || board.full(s).length() >= s.wall)
+        {
+            inside.panels[self.selected] = board;
+        }
+    }
+    fn begin(&mut self, inside: &Interior, s: Section, at: V, tol: f64, draw: bool) {
         let near = inside.panels[..inside.count]
             .iter()
             .enumerate()
@@ -108,16 +118,19 @@ impl Drawing {
                 .iter()
                 .position(|v| (s.point(*v) - at).norm() < tol);
             self.drag = draw.then_some(Drag {
+                adding: false,
                 start: at,
                 original,
                 handle,
             });
         } else if draw && inside.count < MAX && (s.point(s.fraction(at)) - at).norm() <= s.wall {
-            self.selected = inside.count;
-            inside.push(s.fraction(at), s.fraction(at), 0.);
             self.drag = Some(Drag {
+                adding: true,
                 start: at,
-                original: inside.panels[self.selected],
+                original: Divider {
+                    ends: [s.fraction(at); 2],
+                    gap: 0.,
+                },
                 handle: Some(1),
             });
         }
@@ -164,6 +177,9 @@ impl Canvas {
             self.ink,
         );
     }
+    fn rear(&self, s: Section) -> impl Iterator<Item = Pos2> + '_ {
+        (0..=64).map(move |i| self.pos(s.point([1., i as f64 / 64.])))
+    }
     fn cabinet(&self, g: &Geometry) {
         let outer = Section {
             wall: 0.,
@@ -174,9 +190,7 @@ impl Canvas {
             (g.section(), self.bg),
         ] {
             let mut path = vec![self.pos(s.point([0., 0.]))];
-            for i in 0..=64 {
-                path.push(self.pos(s.point([1., i as f64 / 64.])));
-            }
+            path.extend(self.rear(s));
             path.push(self.pos(s.point([0., 1.])));
             self.painter
                 .add(Shape::convex_polygon(path, color, egui::Stroke::NONE));
@@ -191,13 +205,18 @@ impl Canvas {
             (2, [[0., 0.], [1., 0.]]),
             (3, [[0., 1.], [1., 1.]]),
             (4, [[0., 0.], [0., 1.]]),
-            (5, [[1., 0.], [1., 1.]]),
         ] {
             if l.walls[wall] {
                 let line = points.map(|p| self.pos(s.point(p)));
                 self.painter
                     .line_segment(line, (l.thickness as f32 * self.scale, color));
             }
+        }
+        if l.walls[5] {
+            self.painter.add(Shape::line(
+                self.rear(s).collect(),
+                (l.thickness as f32 * self.scale, color),
+            ));
         }
     }
     fn hardware(&self, g: &Geometry) {
@@ -332,4 +351,20 @@ impl Geometry {
 
         Some(points)
     }
+}
+
+#[test]
+fn drawing_commits_only_a_usable_panel() {
+    let mut p = Project::default();
+    let g = Geometry::new(&p, p.size().unwrap());
+    let s = g.section();
+    let at = s.point([0.5, 0.5]);
+    let mut d = Drawing::default();
+    d.begin(&p.interior, s, at, 5., true);
+    d.update_drag(&mut p.interior, s, at + V::x());
+    assert_eq!(p.interior.count, 0);
+    d.update_drag(&mut p.interior, s, at + V::x() * 40.);
+    assert_eq!(p.interior.count, 1);
+    d.update_drag(&mut p.interior, s, at);
+    assert!(p.interior.panels[0].full(s).length() >= s.wall);
 }

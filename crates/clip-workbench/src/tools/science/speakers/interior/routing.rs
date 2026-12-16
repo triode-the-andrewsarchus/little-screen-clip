@@ -43,29 +43,99 @@ impl Route {
         self.legs == 3 && point.x >= d.x && point.x <= c.x && (point.y - c.y).abs() <= r
     }
 }
+impl Segment {
+    fn basket_gap(self, depth: f64, y: f64, half: f64) -> f64 {
+        let top = y - half;
+        let bottom = y + half;
+        let inside = |v: V| (0.0..=depth).contains(&v.x) && (top..=bottom).contains(&v.y);
+        if inside(self.a) || inside(self.b) {
+            return 0.;
+        }
+        let corners = [
+            V::new(0., top),
+            V::new(depth, top),
+            V::new(depth, bottom),
+            V::new(0., bottom),
+            V::new(0., top),
+        ];
+        corners
+            .windows(2)
+            .map(|w| self.separation(Segment { a: w[0], b: w[1] }))
+            .fold(f64::INFINITY, f64::min)
+    }
+}
 impl Geometry {
     pub fn folded(&self) -> bool {
-        self.length > 0. && self.interior.bends > 0
+        self.length > self.wall && self.interior.bends > 0
     }
     pub fn route(&self, o: Opening) -> Route {
-        let turns = self.interior.bends;
-        let first = if turns == 0 {
+        // A partial route stops where the available tube runs out. Never
+        // reverse the last leg to compensate for an impossible bend.
+        let length = if self.length > self.wall {
             self.length
         } else {
-            self.interior.turn
+            0.
         };
-        let vertical = if turns == 2 {
-            self.interior.rise
+        let turns = self.interior.bends;
+        let first = if turns == 0 {
+            length
         } else {
-            self.length - first
+            self.interior.turn.min(length)
         };
+        let remaining = length - first;
+        let vertical = if turns == 2 {
+            self.interior.rise.min(remaining)
+        } else {
+            remaining
+        };
+        let last = remaining - vertical;
         let a = V::new(0., o.center[1]);
         let b = V::new(first, a.y);
         let c = b - V::y() * vertical;
-        let d = c - V::x() * (self.length - first - vertical);
+        let d = c - V::x() * last;
         Route {
             nodes: [a, b, c, d],
-            legs: turns + 1,
+            legs: usize::from(first > 0.) + usize::from(vertical > 0.) + usize::from(last > 0.),
+        }
+    }
+
+    // A side driver is a circle in the depth/height view, but only extends
+    // one basket depth across the box. Full-width panels always reach it.
+    pub(in crate::tools::science::speakers) fn beside_motors(&self, duct: Opening) -> bool {
+        let x = duct.center[0];
+        x.min(self.width - x) <= self.basket + duct.outer[0] / 2.
+    }
+    fn mouth_clearance(&self, duct: Opening, driver: Opening, end: V, up: bool) -> f64 {
+        let [x, y] = driver.center;
+        let r = duct.outer[1] * 0.5;
+        if !self.opposed {
+            let half = driver.cut[1] * 0.5;
+            if up && end.x - r < self.basket && end.y >= y - half {
+                return end.y - y - half;
+            }
+            if !up && (end.y - y).abs() < half + r {
+                return end.x - self.basket;
+            }
+            return f64::INFINITY;
+        }
+        if !self.beside_motors(duct) {
+            return f64::INFINITY;
+        }
+        let (axial, offset) = if up {
+            (end.y - y, end.x - x)
+        } else {
+            (end.x - x, end.y - y)
+        };
+        let side = (offset.abs() - r).max(0.);
+        let radius = driver.cut[0] / 2.;
+        if side >= radius {
+            return f64::INFINITY;
+        }
+        let reach = (radius * radius - side * side).sqrt();
+        if axial < -reach {
+            f64::INFINITY
+        } else {
+            axial - reach
         }
     }
     pub fn port_gap(&self, o: Opening) -> f64 {
@@ -74,37 +144,20 @@ impl Geometry {
         }
         let path = self.route(o);
         let end = path.end();
-        let r = o.outer[1] / 2.;
-        if path.legs == 2 {
-            end.y - self.wall
-        } else {
-            end.x - self.wall
-        }
-        .min(
-            self.openings
-                .iter()
-                .filter(|a| a.driver())
-                .map(|a| {
-                    let y = a.center[1] + a.cut[1] / 2.;
-                    if path.legs == 2 && end.x - r < self.basket {
-                        end.y - y
-                    } else if path.legs == 3
-                        && end.y - r < y
-                        && end.y + r > a.center[1] - a.cut[1] / 2.
-                    {
-                        end.x - self.basket
-                    } else {
-                        f64::INFINITY
-                    }
-                })
-                .fold(f64::INFINITY, f64::min),
-        )
+        let up = path.legs == 2;
+        let wall_gap = if up { end.y } else { end.x } - self.wall;
+        self.openings
+            .iter()
+            .filter(|a| a.driver())
+            .map(|a| self.mouth_clearance(o, *a, end, up))
+            .fold(wall_gap, f64::min)
     }
     pub fn bend_error(&self, o: Opening) -> Option<&'static str> {
         let route = self.route(o);
         let [_, b, c, d] = route.nodes;
         let radius = o.outer[1] * 0.5;
-        if b.x < self.wall + radius
+        if route.legs != self.interior.bends + 1
+            || b.x < self.wall + radius
             || b.y - c.y < radius * (route.legs - 1) as f64
             || (route.legs == 3 && c.x - d.x < radius)
         {
@@ -128,30 +181,22 @@ impl Geometry {
         }
         None
     }
-    fn obstacles(&self, line: Segment, radius: f64) -> Option<&'static str> {
+    fn obstacles(&self, line: Segment, radius: f64, duct: Option<Opening>) -> Option<&'static str> {
         if !self.ribs.is_empty()
             && line.a.x.min(line.b.x) - radius < self.brace_z + self.wall
             && line.a.x.max(line.b.x) + radius > self.brace_z
         {
             return Some("Crosses the brace plane. Move it or choose Bracing → None.");
         }
+        if self.opposed && duct.is_some_and(|o| !self.beside_motors(o)) {
+            return None;
+        }
         for driver in self.openings.iter().filter(|o| o.driver()) {
             let [x, y] = driver.center;
             let clearance = if self.opposed {
                 line.distance(V::new(x, y)) - driver.cut[0] / 2.
             } else {
-                let top = y - driver.cut[1] / 2.;
-                let bottom = y + driver.cut[1] / 2.;
-                let edge = Segment {
-                    a: V::new(self.basket, top),
-                    b: V::new(self.basket, bottom),
-                };
-                let inside = |v: V| v.x < self.basket && (top..=bottom).contains(&v.y);
-                if inside(line.a) || inside(line.b) {
-                    0.
-                } else {
-                    edge.separation(line)
-                }
+                line.basket_gap(self.basket, y, driver.cut[1] * 0.5)
             };
             if clearance < radius {
                 return Some("Hits a woofer. Move it clear of the basket.");
@@ -164,7 +209,7 @@ impl Geometry {
         if s.length() < self.wall {
             return Some("Too short. Extend the panel or reduce its opening.");
         }
-        if let Some(issue) = self.obstacles(s, r) {
+        if let Some(issue) = self.obstacles(s, r, None) {
             return Some(issue);
         }
         for vent in self.openings.iter().filter(|o| !o.driver()) {
@@ -201,7 +246,7 @@ impl Geometry {
                 let path = self.route(o);
                 let issue = self.bend_error(o).or_else(|| {
                     path.legs()
-                        .find_map(|leg| self.obstacles(leg, o.outer[1] / 2.))
+                        .find_map(|leg| self.obstacles(leg, o.outer[1] / 2., Some(o)))
                 });
                 if let Some(msg) = issue {
                     errors.push(format!("{} · {msg}", o.name()));
@@ -228,5 +273,77 @@ impl Geometry {
             };
             self.route(o).contains(V::new(z, y), radius)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Project;
+    use super::*;
+    #[test]
+    fn basket_has_four_faces_even_when_both_endpoints_are_outside() {
+        for dx in [0., 40.] {
+            let line = Segment {
+                a: V::new(10., 0.),
+                b: V::new(10. + dx, 200.),
+            };
+            assert_eq!(line.basket_gap(100., 100., 40.), 0.);
+        }
+        let line = Segment {
+            a: V::new(10., 58.),
+            b: V::new(20., 58.),
+        };
+        assert_eq!(line.basket_gap(100., 100., 40.), 2.);
+    }
+    #[test]
+    fn return_gap_uses_side_baskets_only_where_the_duct_reaches_them() {
+        let p = Project {
+            opposed: true,
+            count: 2,
+            width: 800.,
+            fixed: true,
+            depth: 600.,
+            length: 510.,
+            ..Default::default()
+        };
+        let mut g = Geometry::new(&p, p.size().unwrap());
+        g.interior.bends = 2;
+        g.interior.turn = 300.;
+        g.interior.rise = 120.;
+        let mut vent = *g.openings.last().unwrap();
+        vent.center = [400., 320.];
+        let end = g.route(vent).end();
+        for d in g.openings.iter_mut().filter(|a| a.driver()) {
+            d.center = [end.x, end.y];
+        }
+        assert_eq!(g.port_gap(vent), end.x - g.wall);
+        vent.center[0] = g.basket;
+        assert!(g.port_gap(vent) < 0.);
+    }
+    #[test]
+    fn impossible_lengths_cannot_reverse_legs_or_generate_negative_stock() {
+        let mut p = Project {
+            fixed: true,
+            length: 260.,
+            ..Default::default()
+        };
+        p.interior.bends = 2;
+        let g = Geometry::new(&p, p.size().unwrap());
+        let vent = *g.openings.last().unwrap();
+        assert!(g.bend_error(vent).is_some());
+        let path = g.route(vent);
+        assert_eq!(path.legs, 2);
+        assert_eq!(path.legs().map(|l| l.length()).sum::<f64>(), p.length);
+        p.fixed = false;
+        p.fb = 300.;
+        for slot in [false, true] {
+            p.vent.slot = slot;
+            let g = Geometry::new(&p, p.size().unwrap());
+            assert!(g.length < 0.);
+            assert_eq!(g.route(*g.openings.last().unwrap()).legs, 0);
+            let stock = g.stock_csv();
+            assert!(!stock.contains("Duct") && !stock.contains("tube leg"));
+            assert!(!g.faults(&p).is_empty());
+        }
     }
 }

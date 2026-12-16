@@ -119,7 +119,7 @@ fn stock(ui: &mut Ui, g: &Geometry, u: Units) {
             }
         });
     let tubes = g.openings.iter().filter(|o| !o.slot && !o.driver()).count();
-    if tubes > 0 {
+    if tubes > 0 && g.length > g.wall {
         ui.label(format!(
             "{tubes} × tube · ID {} · length {}",
             u.length(g.bore),

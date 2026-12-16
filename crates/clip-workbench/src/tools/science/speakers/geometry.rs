@@ -288,13 +288,10 @@ impl Geometry {
     // Axis-aligned conservative motor envelope, narrowed by the circular
     // basket section at the nearest vertical edge of the duct.
     fn motor_limit(&self, duct: Opening) -> f64 {
-        if !self.opposed {
+        if !self.opposed || !self.beside_motors(duct) {
             return f64::INFINITY;
         }
-        let [x, y] = duct.center;
-        if x.min(self.width - x) > self.basket + duct.outer[0] / 2. {
-            return f64::INFINITY;
-        }
+        let y = duct.center[1];
         self.openings
             .iter()
             .filter(|o| o.driver())

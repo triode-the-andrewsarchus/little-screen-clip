@@ -295,7 +295,19 @@ fn duct(ui: &mut Ui, p: &mut Project, u: Units) {
         let g = Geometry::new(p, size);
         if let Some(o) = g.openings.iter().find(|o| !o.driver()) {
             ui.separator();
-            ui.strong(format!("Total {}", u.length(g.length)));
+            if g.length <= g.wall {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    "No usable duct. Increase port area or lower tuning.",
+                );
+            } else {
+                ui.strong(format!("Total {}", u.length(g.length)));
+            }
+            if g.folded()
+                && let Some(msg) = g.bend_error(*o)
+            {
+                ui.colored_label(ui.visuals().warn_fg_color, msg);
+            }
             for (i, leg) in g.route(*o).legs().enumerate() {
                 super::super::read(ui, ["Inward", "Up", "Return"][i], u.length(leg.length()));
             }
