@@ -59,7 +59,7 @@ impl<'a> Surface<'a> {
     fn intersect(&self, ray: &mut Ray) -> Option<(Vec3, Vec3)> {
         let start = self.local(ray.point - self.origin);
         let d = self.local(ray.direction);
-        let half = if self.part.kind == Plate {
+        let half = if matches!(self.part.kind, Plate | Blocker) {
             f64::INFINITY
         } else {
             self.part.half
@@ -155,6 +155,7 @@ impl<'a> Train<'a> {
                 Thin | Thick
                     | Slab
                     | Stop
+                    | Blocker
                     | Filter
                     | Polarizer
                     | Depolarizer
@@ -223,6 +224,7 @@ impl<'a> Train<'a> {
                 Thin | Thick
                     | Slab
                     | Stop
+                    | Blocker
                     | Filter
                     | Polarizer
                     | Depolarizer
@@ -309,6 +311,9 @@ impl<'a> Train<'a> {
             {
                 return None;
             }
+            if p.kind == Blocker && aperture(self.settings, point, p.half) {
+                return None;
+            }
             let distance = (ray.point - start).norm();
             surface.interact(
                 &mut ray,
@@ -361,6 +366,7 @@ impl Surface<'_> {
                 };
                 interface(ray, n, [a, b], light, coating, nm, reflect)?;
             }
+            Stop | Blocker => {}
             _ => light.oblique_filter(p, point.y / p.half, nm, normal.dot(&ray.direction).abs()),
         }
         Some(())

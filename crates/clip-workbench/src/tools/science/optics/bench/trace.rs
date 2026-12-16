@@ -15,6 +15,8 @@ pub(super) enum Kind {
     Mirror,
     Prism,
     Stop,
+    Blocker,
+    Grating,
     Plate,
     Flat,
     Slab,
@@ -64,6 +66,18 @@ pub(super) struct Part {
     pub negative: bool,
     pub apex: f64,
     pub half_angle: f64,
+    #[serde(default = "default_grating_lines")]
+    pub grating_lines: f64,
+    #[serde(default = "default_grating_orders")]
+    pub grating_orders: u8,
+    #[serde(default)]
+    pub grating_reflective: bool,
+}
+fn default_grating_lines() -> f64 {
+    500.
+}
+fn default_grating_orders() -> u8 {
+    1
 }
 mod position {
     use super::*;
@@ -91,7 +105,7 @@ impl Part {
             pos: V::new(x, 0.),
             half: if matches!(kind, Source | Plate) {
                 21.
-            } else if kind == Stop {
+            } else if matches!(kind, Stop | Blocker) {
                 12.
             } else {
                 29.
@@ -112,6 +126,9 @@ impl Part {
             negative: false,
             apex: 48.,
             half_angle: 0.4_f64.atan().to_degrees(),
+            grating_lines: default_grating_lines(),
+            grating_orders: default_grating_orders(),
+            grating_reflective: false,
         }
     }
     pub fn name(&self) -> &'static str {
@@ -134,6 +151,8 @@ impl Part {
             CopyBeam => "Beam copier",
             Prism => "Prism",
             Stop => "Aperture",
+            Blocker => "Blocker",
+            Grating => "Diffraction grating",
             Plate => "Plate",
         }
     }
@@ -272,8 +291,8 @@ impl Part {
                     .filter_map(|i| segment(ray, corners[i], corners[(i + 1) % 4], false))
                     .min_by(|a, b| a.distance.total_cmp(&b.distance))
             }
-            Thin | Stop | Plate | Flat | Filter | Slide | Polarizer | Retarder | Rotator
-            | Depolarizer | Splitter | PolarSplit | Dichroic | CopyBeam => {
+            Thin | Stop | Blocker | Grating | Plate | Flat | Filter | Slide | Polarizer
+            | Retarder | Rotator | Depolarizer | Splitter | PolarSplit | Dichroic | CopyBeam => {
                 let denom = ray.d.dot(&self.axis());
                 if denom.abs() < 1e-10 {
                     return None;
@@ -385,6 +404,61 @@ impl Path {
             - h / if p.negative { -p.focal } else { p.focal };
         self.ray.d = (axis * facing.signum() + tangent * slope).normalize();
     }
+    fn diffract(&mut self, p: &Part, nm: f64, branches: &mut Vec<Self>) -> bool {
+        let axis = p.axis();
+        let tangent = p.tangent();
+        let facing = axis.dot(&self.ray.d);
+        if facing.abs() < 1e-8 {
+            return false;
+        }
+        let in_sign = facing.signum();
+        let out_sign = if p.grating_reflective {
+            -in_sign
+        } else {
+            in_sign
+        };
+        let sin_i = tangent.dot(&self.ray.d);
+        let period_nm = 1_000_000.0 / p.grating_lines.max(1.0);
+        let max_order = p.grating_orders.min(3) as i32;
+        let mut orders: Vec<(f64, V)> = Vec::new();
+        for m in -max_order..=max_order {
+            let sin_m = sin_i + (m as f64) * nm / period_nm;
+            if sin_m.abs() >= 0.999 {
+                continue;
+            }
+            let cos_m = (1.0 - sin_m * sin_m).max(0.0).sqrt();
+            let dir = (axis * (out_sign * cos_m) + tangent * sin_m).normalize();
+            let raw_w = if m == 0 {
+                0.45
+            } else {
+                0.55 / (m.abs() as f64).powi(2)
+            };
+            orders.push((raw_w, dir));
+        }
+        let total: f64 = orders.iter().map(|(w, _)| *w).sum();
+        if total <= 0. || orders.is_empty() {
+            return false;
+        }
+        let base = self.clone();
+        let (w0, dir0) = orders[0];
+        self.ray.d = dir0;
+        self.light.scale(w0 / total);
+        if p.grating_reflective {
+            self.light.mirror();
+        }
+        for &(w, dir) in &orders[1..] {
+            let mut branch = base.clone();
+            branch.ray.d = dir;
+            branch.light.scale(w / total);
+            if p.grating_reflective {
+                branch.light.mirror();
+            }
+            if branch.light.i > 1e-10 {
+                branches.push(branch);
+            }
+        }
+        true
+    }
     fn refract(&mut self, p: &Part, i: usize, hit: Hit, nm: f64) {
         let normal = hit.normal;
         let (ratio, inside) = if let (Some(face), Some(lens)) = (hit.face, &p.lens) {
@@ -423,7 +497,7 @@ impl Path {
     ) -> Option<End> {
         let h = (self.ray.p - p.pos).dot(&p.tangent());
         match p.kind {
-            Stop | Source => return Some(End::Blocked),
+            Stop | Source | Blocker => return Some(End::Blocked),
             Plate => return Some(End::Plate(h / p.half)),
             Thin => self.lens(p, h),
             Mirror | Flat => {
@@ -431,6 +505,11 @@ impl Path {
                 self.light.mirror();
             }
             Thick | Prism | Slab => self.refract(p, i, hit, nm),
+            Grating => {
+                if !self.diffract(p, nm, branches) {
+                    return Some(End::Blocked);
+                }
+            }
             Splitter | CopyBeam | PolarSplit | Dichroic => {
                 let mut side = self.clone();
                 side.light = self.light.split(p, nm);
@@ -605,5 +684,51 @@ mod tests {
         assert!(trace(&[source, muted_stop], source.launch(1.), 550.).is_some());
         let json = serde_json::to_string(&stop).unwrap();
         assert!(!json.contains("muted"));
+    }
+    #[test]
+    fn blocker_and_grating_behave_physically() {
+        let mut source = Part::new(Source, 0.);
+        source.half = 20.;
+        let mut blocker = Part::new(Blocker, 40.);
+        blocker.half = 10.;
+        assert!(trace(&[source, blocker], source.launch(0.), 550.).is_none());
+        assert!(trace(&[source, blocker], source.launch(0.8), 550.).is_some());
+
+        let mut grating = Part::new(Grating, 50.);
+        grating.grating_lines = 500.;
+        grating.grating_orders = 1;
+        let collect = |g: Part, nm: f64| -> Vec<(Ray, f64)> {
+            let mut outs = Vec::new();
+            propagate(
+                &[g],
+                Path::launch(&source, source.launch(0.), 0., nm),
+                nm,
+                |_, _, _| {},
+                |end, path| {
+                    if matches!(end, End::Escaped) {
+                        outs.push((path.ray, path.light.i));
+                    }
+                },
+            );
+            outs
+        };
+        let outs_550 = collect(grating, 550.);
+        assert_eq!(outs_550.len(), 3);
+        let total_power: f64 = outs_550.iter().map(|(_, p)| *p).sum();
+        assert!((total_power - 1.0).abs() < 1e-9);
+        let sin_1_blue: f64 = collect(grating, 486.)
+            .into_iter()
+            .map(|(r, _)| r.d.y)
+            .fold(0., f64::max);
+        let sin_1_red: f64 = collect(grating, 656.)
+            .into_iter()
+            .map(|(r, _)| r.d.y)
+            .fold(0., f64::max);
+        assert!(sin_1_red > sin_1_blue && sin_1_blue > 0.2);
+
+        grating.grating_reflective = true;
+        let refl = collect(grating, 550.);
+        assert_eq!(refl.len(), 3);
+        assert!(refl.iter().all(|(r, _)| r.d.x < 0.));
     }
 }

@@ -255,6 +255,11 @@ impl Bench {
                 ),
                 Mirror | Thick if p.lens.is_none() => format!(" · R = {:.1} mm", p.curv()),
                 Prism => format!(" · apex {:.1}°", p.apex),
+                Grating => format!(
+                    " · {:.0}/mm{}",
+                    p.grating_lines,
+                    if p.grating_reflective { " · refl" } else { "" }
+                ),
                 _ => String::new(),
             };
             response.clone().on_hover_text(format!(
@@ -1192,6 +1197,43 @@ impl Surface {
                     self.paint.line_segment(
                         [point(0., sign * h), point(0., sign * 50000.)],
                         Stroke::new(5., ink),
+                    );
+                }
+                return;
+            }
+            Blocker => {
+                let pts = vec![
+                    point(-1.6, -h),
+                    point(1.6, -h),
+                    point(1.6, h),
+                    point(-1.6, h),
+                ];
+                self.paint
+                    .add(Shape::convex_polygon(pts, ink.gamma_multiply(0.45), stroke));
+                for k in -4..=4 {
+                    let y = h * (k as f64 / 4.5);
+                    self.paint.line_segment(
+                        [point(-1.6, y - 0.04 * h), point(1.6, y + 0.04 * h)],
+                        (1.2, ink),
+                    );
+                }
+                return;
+            }
+            Grating => {
+                self.paint
+                    .line_segment([point(0., -h), point(0., h)], (2.2, ink));
+                let ticks = 12;
+                for k in -ticks..=ticks {
+                    let y = h * (k as f64 / ticks as f64);
+                    let w = (0.045 * h).clamp(1.2, 4.);
+                    self.paint
+                        .line_segment([point(-w, y), point(w, y)], (1.2, ink));
+                }
+                if p.grating_reflective {
+                    let back = (0.055 * h).clamp(1.8, 5.);
+                    self.paint.line_segment(
+                        [point(back, -h), point(back, h)],
+                        (1.5, ink.gamma_multiply(0.65)),
                     );
                 }
                 return;

@@ -174,6 +174,8 @@ fn snap_position(
         kind,
         Plate
             | Stop
+            | Blocker
+            | Grating
             | Filter
             | Slide
             | Polarizer

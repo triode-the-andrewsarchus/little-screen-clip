@@ -62,6 +62,13 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
         keywords: "stop diaphragm iris pupil",
     },
     ComponentMeta {
+        kind: Blocker,
+        category: "Imaging",
+        name: "Blocker",
+        subtitle: "Absorbs rays inside span",
+        keywords: "baffle opaque shield card dump",
+    },
+    ComponentMeta {
         kind: Plate,
         category: "Imaging",
         name: "Plate",
@@ -88,6 +95,13 @@ pub(super) const CATALOG: &[ComponentMeta] = &[
         name: "Photo slide",
         subtitle: "Modulates beam image",
         keywords: "transparency mask pattern",
+    },
+    ComponentMeta {
+        kind: Grating,
+        category: "Light & color",
+        name: "Diffraction grating",
+        subtitle: "Splits orders by color",
+        keywords: "diffract spectrum interference lines ruling",
     },
     ComponentMeta {
         kind: Polarizer,
@@ -420,6 +434,41 @@ fn paint_preview(ui: &Ui, p: &Painter, r: Rect, kind: Kind, allowed: bool) {
             p.line_segment([pos2(cx, top - 1.), pos2(cx, cy - 6.)], (3.2, ink));
             p.line_segment([pos2(cx, cy + 6.), pos2(cx, bot + 1.)], (3.2, ink));
         }
+        Blocker => {
+            for dy in [-11., 11.] {
+                p.line_segment([pos2(left, cy + dy), pos2(right, cy + dy)], (1.2, ray));
+            }
+            for dy in [-5., 0., 5.] {
+                p.line_segment(
+                    [pos2(left, cy + dy), pos2(cx - 2., cy + dy)],
+                    (1.2, ray.gamma_multiply(0.5)),
+                );
+            }
+            p.rect(
+                Rect::from_center_size(pos2(cx, cy), vec2(5., 16.)),
+                1.,
+                ink.gamma_multiply(0.75),
+                Stroke::new(1.5, ink),
+                egui::StrokeKind::Inside,
+            );
+        }
+        Grating => {
+            p.line_segment(
+                [pos2(left, cy), pos2(right, cy)],
+                (1.2, ray.gamma_multiply(0.6)),
+            );
+            for (k, &(col, _)) in CHANNELS.iter().enumerate() {
+                let c = view::trace_color(ui, col).gamma_multiply(alpha);
+                let fan = (k as f32 - 1.) * 5. - 6.;
+                p.line_segment([pos2(cx, cy), pos2(right, cy + fan)], (1.2, c));
+                p.line_segment([pos2(cx, cy), pos2(right, cy - fan)], (1.2, c));
+            }
+            p.line_segment([pos2(cx, top), pos2(cx, bot)], (2., ink));
+            for i in -3..=3 {
+                let y = cy + i as f32 * 3.8;
+                p.line_segment([pos2(cx - 3., y), pos2(cx + 3., y)], (1.2, ink));
+            }
+        }
         Plate => {
             for dy in [-10., 0., 10.] {
                 p.line_segment([pos2(left, cy + dy), pos2(cx + 8., cy)], (1.2, ray));
@@ -519,6 +568,8 @@ mod tests {
             Mirror,
             Prism,
             Stop,
+            Blocker,
+            Grating,
             Plate,
             Flat,
             Slab,

@@ -32,7 +32,8 @@ pub(super) struct PresetBrowser {
 
 impl Default for PresetBrowser {
     fn default() -> Self {
-        let mut entries = Vec::with_capacity(53);
+        let total = presets::GROUPS.iter().map(|(_, items)| items.len()).sum();
+        let mut entries = Vec::with_capacity(total);
         for (group, &(group_name, names)) in presets::GROUPS.iter().enumerate() {
             for (index, &name) in names.iter().enumerate() {
                 let sample = presets::make(group, index);
@@ -86,7 +87,7 @@ impl PresetBrowser {
         ui.horizontal(|ui| {
             let search = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
-                    .hint_text("Search 53 presets…")
+                    .hint_text(format!("Search {} presets…", self.entries.len()))
                     .desired_width(240.),
             );
             if self.query.is_empty() && !ui.ctx().text_edit_focused() {
@@ -198,16 +199,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn preset_search_filters_across_all_53_presets() {
+    fn preset_search_filters_across_all_presets() {
+        let total: usize = presets::GROUPS.iter().map(|(_, items)| items.len()).sum();
         let mut browser = PresetBrowser::default();
-        assert_eq!(browser.entries.len(), 53);
+        assert_eq!(browser.entries.len(), total);
         let group_sum: usize = (0..presets::GROUPS.len())
             .map(|g| {
                 browser.category = Some(g);
                 browser.filter().len()
             })
             .sum();
-        assert_eq!(group_sum, 53);
+        assert_eq!(group_sum, total);
 
         browser.category = None;
         browser.query = "triplet".into();

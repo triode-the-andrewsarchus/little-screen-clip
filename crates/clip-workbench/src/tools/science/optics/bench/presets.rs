@@ -77,6 +77,8 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Polarizing split",
             "Dichroic split",
             "Two-mirror periscope",
+            "Diffraction grating",
+            "Beam blocker",
         ],
     ),
     (
@@ -155,6 +157,8 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
         (4, 9) => "Polarizing beamsplitter separating s and p components",
         (4, 10) => "Dichroic beamsplitter routing wavelengths by color",
         (4, 11) => "Two flat mirrors forming a vertical periscope",
+        (4, 12) => "500 lines/mm diffraction grating splitting white light by order",
+        (4, 13) => "Opaque physical blocker casting a crisp shadow in a parallel beam",
         (5, 0) => "Plano-convex singlet focused with front stop",
         (5, 1) => "Positive meniscus singlet with front stop",
         (5, 2) => "Parabolic asphere with 4th-order departure term",
@@ -360,7 +364,7 @@ fn rays(s: &mut Vec<Part>, i: usize) {
     };
     let kind = [
         Thin, Thin, Mirror, Mirror, Flat, Prism, Slab, Splitter, CopyBeam, PolarSplit, Dichroic,
-        Flat,
+        Flat, Grating, Blocker,
     ][i];
     let p = add(s, kind, 160.);
     p.negative = matches!(i, 1 | 3);
@@ -376,6 +380,15 @@ fn rays(s: &mut Vec<Part>, i: usize) {
         11 => {
             let second = add(s, Flat, 160.);
             second.pos.y = -110.;
+        }
+        12 => {
+            p.grating_lines = 500.;
+            p.grating_orders = 2;
+            s[0].half = 10.;
+        }
+        13 => {
+            p.half = 9.;
+            s[0].half = 26.;
         }
         _ => {}
     }

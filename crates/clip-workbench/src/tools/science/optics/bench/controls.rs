@@ -134,6 +134,8 @@ mod tests {
             Kind::Mirror,
             Kind::Prism,
             Kind::Stop,
+            Kind::Blocker,
+            Kind::Grating,
             Kind::Plate,
             Kind::Flat,
             Kind::Slab,

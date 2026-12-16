@@ -577,6 +577,41 @@ fn optical_controls(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool) 
         Depolarizer => {
             ui.weak("Removes polarization while preserving intensity.");
         }
+        Blocker => {
+            ui.weak("Opaque physical beam stop. Blocks every ray within its half-height.");
+        }
+        Grating => {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut p.grating_reflective, false, "Transmission");
+                ui.selectable_value(&mut p.grating_reflective, true, "Reflection");
+            });
+            reset_field(
+                ui,
+                "Lines/mm",
+                &mut p.grating_lines,
+                defaults.grating_lines,
+                50.0..=2400.,
+                " /mm",
+                5.,
+            );
+            ui.horizontal(|ui| {
+                ui.label("Max order");
+                for k in 0..=3_u8 {
+                    let label = if k == 0 {
+                        "0".to_owned()
+                    } else {
+                        format!("±{k}")
+                    };
+                    if ui.selectable_label(p.grating_orders == k, label).clicked() {
+                        p.grating_orders = k;
+                    }
+                }
+            });
+            ui.weak(format!(
+                "Grating pitch d = {:.3} µm",
+                1000.0 / p.grating_lines.max(1.)
+            ));
+        }
         PolarSplit | Retarder | Polarizer | Rotator => polarization(ui, p, defaults),
         _ => {}
     }
