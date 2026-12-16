@@ -142,6 +142,7 @@ impl Bench {
         self.camera = Default::default();
         self.preview.clear();
         self.grab = None;
+        self.snap_hud = None;
     }
     pub fn open(&mut self, path: Option<PathBuf>) {
         self.files.error = None;

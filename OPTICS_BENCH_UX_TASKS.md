@@ -17,7 +17,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
   - Draw protractor arc HUD, 10° reference ticks, and angle pill during rotation; update canvas hint bar.
   - Tests: angle normalization and `snap_angle` (10° grid, 45°/135° detents, ±180° wrap, `Ctrl` bypass).
 
-- [ ] **OB-3: Focal-point & optical-axis magnetic snapping + focal markers**
+- [x] **OB-3: Focal-point & optical-axis magnetic snapping + focal markers**
   - Files: `bench/snap.rs`, `bench.rs`, `bench/canvas.rs`
   - Compute per-component focal points (`Thin`, `Mirror`, symmetric `Thick` lensmaker, and prescription `Thick` paraxial ray-trace) plus combined system focus.
   - Draw `F` / `F'` ticks along component axes on canvas; magnetically snap dragged components to system focus, component `F`/`F'`, `Y = 0` axis, and neighbor `X`/`Y` (`Ctrl` bypasses) with snap ring & alignment guide HUD.

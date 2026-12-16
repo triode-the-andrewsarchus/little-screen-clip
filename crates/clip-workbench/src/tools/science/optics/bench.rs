@@ -12,6 +12,7 @@ mod prescription;
 mod presets;
 mod preview;
 mod project;
+mod snap;
 mod trace;
 
 use super::{CHANNELS, accent, field, value, view};
@@ -27,6 +28,7 @@ pub(super) struct Bench {
     undo: egui::util::undoer::Undoer<Project>,
     selected: usize,
     grab: Option<canvas::DragMode>,
+    snap_hud: Option<(snap::SnapGuide, String)>,
     picker: picker::Picker,
     camera: canvas::Camera,
     fraction: f32,
@@ -44,6 +46,7 @@ impl Default for Bench {
             undo: Default::default(),
             selected: 1,
             grab: None,
+            snap_hud: None,
             picker: Default::default(),
             camera: Default::default(),
             fraction: 0.52,
@@ -90,6 +93,7 @@ impl Bench {
         }
         self.selected = self.selected.saturating_sub(1);
         self.grab = None;
+        self.snap_hud = None;
     }
     fn insert(&mut self, mut part: Part, duplicate: bool) {
         let scene = &mut self.project.scene;
@@ -173,6 +177,7 @@ impl Bench {
             ui.separator();
             if crate::tools::history(ui, &mut self.undo, &mut self.project) {
                 self.grab = None;
+                self.snap_hud = None;
                 self.camera = Default::default();
             }
             ui.separator();

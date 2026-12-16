@@ -113,22 +113,27 @@ impl Bench {
         if self.camera.zoom == 0. || response.double_clicked() {
             self.camera.fit(&self.project.scene);
         }
+        let reference = if self.project.rgb { 546.1 } else { nm };
+        let sys_focus = snap::system_focus(&self.project.scene, reference);
         let before = Surface::new(ui, rect, &self.camera);
-        if self.handle_placement(ui, &response, &before) {
+        if self.handle_placement(ui, &response, &before, sys_focus, reference) {
+            self.snap_hud = None;
             self.camera.zoom_under_pointer(ui, &response, &before);
         } else {
-            self.drag(ui, &response, &before);
+            self.drag(ui, &response, &before, sys_focus, reference);
             self.camera.zoom_under_pointer(ui, &response, &before);
         }
         let surface = Surface::new(ui, rect, &self.camera);
         surface.grid(ui);
         let color = accent(ui);
         let neutral = ui.visuals().text_color();
+        self.draw_focal_markers(ui, &surface, reference, color);
         for (i, part) in self.project.scene.iter().enumerate() {
             surface.draw_part(*part, if self.selected == i { color } else { neutral });
         }
         self.draw_rotation_handle(ui, &response, &surface, color);
-        self.draw_placement_ghost(ui, &response, &surface, color);
+        self.draw_snap_hud(ui, &response, &surface, color);
+        self.draw_placement_ghost(ui, &response, &surface, color, sys_focus, reference);
         let wavelengths = if self.project.rgb {
             plate::RGB.to_vec()
         } else {
@@ -147,7 +152,6 @@ impl Bench {
                 self.draw_rays(&surface, *wavelength, ray_color, *source);
             }
         }
-        let reference = if self.project.rgb { 546.1 } else { nm };
         self.image(ui, &surface, reference);
         let handles = surface.handles(&self.project.scene);
         for (i, &point) in handles.iter().enumerate() {
@@ -169,7 +173,7 @@ impl Bench {
         }
         self.draw_rotation_hud(ui, &response, &surface, color);
         ui.weak(
-            "Drag part: move · Shift+drag or tip knob: rotate (10°/45° snap, Ctrl: free) · Drag space: pan · Scroll: zoom",
+            "Drag part: move (F/F'/axis snap, Ctrl: free) · Shift+drag or knob: rotate (10°/45° snap) · Drag space: pan · Scroll: zoom",
         );
     }
     fn draw_rays(&self, surface: &Surface, wavelength: f64, color: Color32, source: Part) {
@@ -212,15 +216,35 @@ impl Bench {
             }
         }
     }
-    fn placement_pos(ui: &Ui, s: &Surface, pointer: Pos2) -> V {
-        let mut p = s.unmap(pointer);
+    fn placement_pos(
+        &self,
+        ui: &Ui,
+        s: &Surface,
+        pointer: Pos2,
+        kind: Kind,
+        sys_focus: Option<(V, bool)>,
+        nm: f64,
+    ) -> (V, Option<snap::SnapGuide>, Option<String>) {
         let bypass = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
-        if !bypass && (p.y * s.scale).abs() <= 8. {
-            p.y = 0.;
-        }
-        bounded(p)
+        let (snapped, guide, label) = snap::snap_new_part(
+            s.unmap(pointer),
+            kind,
+            &self.project.scene,
+            sys_focus,
+            s.scale,
+            nm,
+            bypass,
+        );
+        (bounded(snapped), guide, label)
     }
-    fn handle_placement(&mut self, ui: &Ui, r: &egui::Response, s: &Surface) -> bool {
+    fn handle_placement(
+        &mut self,
+        ui: &Ui,
+        r: &egui::Response,
+        s: &Surface,
+        sys_focus: Option<(V, bool)>,
+        nm: f64,
+    ) -> bool {
         let Some(kind) = self.picker.pending_kind else {
             return false;
         };
@@ -231,7 +255,7 @@ impl Bench {
         if r.clicked()
             && let Some(pointer) = r.interact_pointer_pos()
         {
-            let pos = Self::placement_pos(ui, s, pointer);
+            let (pos, _, _) = self.placement_pos(ui, s, pointer, kind, sys_focus, nm);
             self.place_kind(kind, Some(pos));
             if !ui.input(|i| i.modifiers.shift) || self.project.scene.len() >= MAX_PARTS {
                 self.picker.pending_kind = None;
@@ -239,21 +263,28 @@ impl Bench {
         }
         true
     }
-    fn draw_placement_ghost(&self, ui: &Ui, r: &egui::Response, s: &Surface, color: Color32) {
+    fn draw_placement_ghost(
+        &self,
+        ui: &Ui,
+        r: &egui::Response,
+        s: &Surface,
+        color: Color32,
+        sys_focus: Option<(V, bool)>,
+        nm: f64,
+    ) {
         let Some(kind) = self.picker.pending_kind else {
             return;
         };
         if r.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
             if let Some(pointer) = r.hover_pos() {
-                let pos = Self::placement_pos(ui, s, pointer);
+                let (pos, guide, snap_label) =
+                    self.placement_pos(ui, s, pointer, kind, sys_focus, nm);
                 let mut ghost = Part::new(kind, 0.);
                 ghost.pos = pos;
                 s.draw_part(ghost, color.gamma_multiply(0.65));
-                if pos.y == 0. {
-                    let y0 = s.map(V::new(pos.x, 0.)).y;
-                    s.paint
-                        .hline(s.rect.x_range(), y0, (1., color.gamma_multiply(0.45)));
+                if let Some(guide) = guide {
+                    paint_snap_guide(ui, s, guide, snap_label.as_deref(), color, pointer);
                 }
                 s.paint.text(
                     pointer + vec2(12., -12.),
@@ -270,9 +301,17 @@ impl Bench {
             }
         }
     }
-    fn drag(&mut self, ui: &Ui, r: &egui::Response, s: &Surface) {
+    fn drag(
+        &mut self,
+        ui: &Ui,
+        r: &egui::Response,
+        s: &Surface,
+        sys_focus: Option<(V, bool)>,
+        nm: f64,
+    ) {
         let shift = ui.input(|i| i.modifiers.shift);
         let bypass_snap = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
+        self.snap_hud = None;
         if r.drag_started() || r.clicked() {
             self.grab = None;
             let Some(p) = r
@@ -323,8 +362,20 @@ impl Bench {
         {
             match self.grab {
                 Some(DragMode::Translate { offset }) => {
-                    let p = s.unmap(point) + offset;
-                    self.project.move_component(self.selected, bounded(p));
+                    let raw = bounded(s.unmap(point) + offset);
+                    let (snapped, guide, label) = snap::snap_translation(
+                        raw,
+                        self.selected,
+                        &self.project.scene,
+                        sys_focus,
+                        s.scale,
+                        nm,
+                        bypass_snap,
+                    );
+                    self.project.move_component(self.selected, bounded(snapped));
+                    if let (Some(guide), Some(label)) = (guide, label) {
+                        self.snap_hud = Some((guide, label));
+                    }
                 }
                 Some(DragMode::Rotate {
                     mut start_pointer_angle,
@@ -449,6 +500,50 @@ impl Bench {
             egui::StrokeKind::Inside,
         );
         s.paint.galley(pos, galley, color);
+    }
+    fn draw_focal_markers(&self, ui: &Ui, s: &Surface, nm: f64, color: Color32) {
+        let weak = ui.visuals().weak_text_color();
+        for (i, part) in self.project.scene.iter().enumerate() {
+            let selected = i == self.selected;
+            let ink = if selected {
+                color.gamma_multiply(0.85)
+            } else {
+                weak.gamma_multiply(0.55)
+            };
+            for fp in snap::component_focals(part, nm) {
+                let px = s.map(fp.pos);
+                if !s.rect.expand(12.).contains(px) {
+                    continue;
+                }
+                s.paint
+                    .line_segment([px - vec2(4., 0.), px + vec2(4., 0.)], (1.2, ink));
+                s.paint
+                    .line_segment([px - vec2(0., 4.), px + vec2(0., 4.)], (1.2, ink));
+                if (px - s.map(part.pos)).length() >= 18. {
+                    s.paint.text(
+                        px + vec2(0., -7.),
+                        Align2::CENTER_BOTTOM,
+                        if selected {
+                            fp.label.to_owned()
+                        } else {
+                            format!("{}{}", i + 1, fp.label)
+                        },
+                        FontId::monospace(10.),
+                        ink,
+                    );
+                }
+            }
+        }
+    }
+    fn draw_snap_hud(&self, ui: &Ui, r: &egui::Response, s: &Surface, color: Color32) {
+        let Some((guide, label)) = &self.snap_hud else {
+            return;
+        };
+        let pointer = r
+            .interact_pointer_pos()
+            .or_else(|| r.hover_pos())
+            .unwrap_or_else(|| s.rect.center());
+        paint_snap_guide(ui, s, *guide, Some(label.as_str()), color, pointer);
     }
     fn image(&mut self, ui: &mut Ui, s: &Surface, nm: f64) {
         // Continue beyond a detector only for the ideal focus readout.
@@ -793,6 +888,81 @@ impl Surface {
             _ => Shape::line_segment([point(0., -h), point(0., h)], stroke),
         };
         self.paint.add(shape);
+    }
+}
+
+fn paint_snap_guide(
+    ui: &Ui,
+    s: &Surface,
+    guide: snap::SnapGuide,
+    label: Option<&str>,
+    color: Color32,
+    pointer: Pos2,
+) {
+    match guide {
+        snap::SnapGuide::Point(target) => {
+            let p = s.map(target);
+            s.paint.circle_stroke(p, 11., (1.8, color));
+            s.paint.extend(Shape::dashed_line(
+                &[
+                    egui::pos2(p.x, s.rect.top()),
+                    egui::pos2(p.x, s.rect.bottom()),
+                ],
+                Stroke::new(1., color.gamma_multiply(0.45)),
+                5.,
+                5.,
+            ));
+            s.paint.extend(Shape::dashed_line(
+                &[
+                    egui::pos2(s.rect.left(), p.y),
+                    egui::pos2(s.rect.right(), p.y),
+                ],
+                Stroke::new(1., color.gamma_multiply(0.45)),
+                5.,
+                5.,
+            ));
+        }
+        snap::SnapGuide::Axes { x, y } => {
+            if let Some(wx) = x {
+                let px = s.map(V::new(wx, 0.)).x;
+                s.paint.extend(Shape::dashed_line(
+                    &[
+                        egui::pos2(px, s.rect.top()),
+                        egui::pos2(px, s.rect.bottom()),
+                    ],
+                    Stroke::new(1.2, color.gamma_multiply(0.6)),
+                    5.,
+                    5.,
+                ));
+            }
+            if let Some(wy) = y {
+                let py = s.map(V::new(0., wy)).y;
+                s.paint.extend(Shape::dashed_line(
+                    &[
+                        egui::pos2(s.rect.left(), py),
+                        egui::pos2(s.rect.right(), py),
+                    ],
+                    Stroke::new(1.2, color.gamma_multiply(0.6)),
+                    5.,
+                    5.,
+                ));
+            }
+        }
+    }
+    if let Some(text) = label {
+        let pill_pos = pointer + vec2(14., 16.);
+        let galley = s
+            .paint
+            .layout_no_wrap(format!("Snap: {text}"), FontId::monospace(11.), color);
+        let pill = Rect::from_min_size(pill_pos - vec2(5., 3.), galley.size() + vec2(10., 6.));
+        s.paint.rect(
+            pill,
+            4.,
+            view::plot_bg(ui).gamma_multiply(0.92),
+            Stroke::new(1., color.gamma_multiply(0.7)),
+            egui::StrokeKind::Inside,
+        );
+        s.paint.galley(pill_pos, galley, color);
     }
 }
 
