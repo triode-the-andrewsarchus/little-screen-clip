@@ -125,11 +125,7 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool) {
 fn material(ui: &mut Ui, p: &mut Part, nm: f64) {
     ui.separator();
     let before = p.glass;
-    egui::ComboBox::from_id_salt("glass")
-        .width(ui.available_width())
-        .show_index(ui, &mut p.glass, light::GLASSES.len(), |i| {
-            light::GLASSES[i]
-        });
+    catalog::select(ui, &mut p.glass, true);
     if before != p.glass {
         if p.glass == 4 {
             let prev = Part {

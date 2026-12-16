@@ -1,6 +1,9 @@
 //! Stokes vectors in the local s/p frame, with s perpendicular to the bench.
 //! A retarder changes phase within a ray. Independent paths sum incoherently.
-use super::trace::{Kind, Part, index};
+use super::{
+    catalog::{AGED, CUSTOM, index},
+    trace::{Kind, Part},
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -35,13 +38,6 @@ impl Default for Settings {
     }
 }
 
-pub(super) const GLASSES: [&str; 5] = [
-    "N-BK7",
-    "N-SF11",
-    "Fused silica",
-    "Aged thoriated · model",
-    "Custom",
-];
 impl Part {
     pub fn refractive(&self) -> bool {
         matches!(self.kind, Kind::Thick | Kind::Prism | Kind::Slab)
@@ -53,9 +49,9 @@ impl Part {
     }
     pub fn ior(&self, nm: f64) -> f64 {
         match self.glass {
-            0..=2 => index(self.glass, nm),
-            3 => cauchy(1.70, 48., nm),
-            _ => cauchy(self.light.nd, self.light.abbe, nm),
+            AGED => cauchy(1.70, 48., nm),
+            CUSTOM => cauchy(self.light.nd, self.light.abbe, nm),
+            _ => index(self.glass, nm),
         }
     }
     pub fn transmission(&self, nm: f64) -> f64 {

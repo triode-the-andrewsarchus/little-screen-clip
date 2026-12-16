@@ -1,6 +1,7 @@
 //! Small-angle and geometric rays share the same interactive work surface.
 mod canvas;
 mod capture;
+mod catalog;
 mod inspector;
 mod light;
 mod plate;

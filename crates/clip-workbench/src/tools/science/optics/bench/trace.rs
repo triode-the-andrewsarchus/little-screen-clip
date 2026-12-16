@@ -1,5 +1,7 @@
 //! Geometric optics in a meridional section. Dimensions are millimeters.
 //! Angles increase clockwise in the local, y-down canvas coordinates.
+#[cfg(test)]
+use super::catalog::index;
 use super::light::{Settings, Stokes};
 use nalgebra::Vector2;
 use serde::{Deserialize, Serialize};
@@ -292,27 +294,6 @@ struct Hit {
 pub(super) struct Ray {
     pub p: V,
     pub d: V,
-}
-pub(super) fn index(glass: usize, nm: f64) -> f64 {
-    let l2 = (nm / 1000.).powi(2);
-    let data = match glass {
-        0 => [
-            (1.03961212, 0.00600069867),
-            (0.231792344, 0.0200179144),
-            (1.01046945, 103.560653),
-        ],
-        1 => [
-            (1.73759695, 0.013188707),
-            (0.313747346, 0.0623068142),
-            (1.89878101, 155.23629),
-        ],
-        _ => [
-            (0.6961663, 0.0684043_f64.powi(2)),
-            (0.4079426, 0.1162414_f64.powi(2)),
-            (0.8974794, 9.896161_f64.powi(2)),
-        ],
-    };
-    (1. + data.iter().map(|(b, c)| b * l2 / (l2 - c)).sum::<f64>()).sqrt()
 }
 fn transmit(ray: &mut Ray, normal: V, ratio: f64) -> bool {
     let v = (ray.d - normal * normal.dot(&ray.d)) * ratio;

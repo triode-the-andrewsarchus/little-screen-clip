@@ -57,7 +57,7 @@ impl Project {
             return Err("Unsupported layout version, source order or component count".into());
         }
         for (i, p) in scene.iter().enumerate() {
-            if !p.valid_dims() || !p.light.valid() || p.glass >= super::light::GLASSES.len() {
+            if !p.valid_dims() || !p.light.valid() || p.glass >= super::catalog::GLASSES.len() {
                 return Err(format!("Component {} has invalid optical settings", i + 1));
             }
         }

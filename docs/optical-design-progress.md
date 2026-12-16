@@ -1,0 +1,18 @@
+# Optical bench implementation and verification
+
+All additions use the editable bench layout. Keep old projects readable and retain the fast meridional diagram for day-to-day editing. Check off a section after testing the integrated feature.
+
+- [ ] **Full-field imaging** — trace a two-dimensional pupil in 3D, render a spatially varying blur map, support shaped stops, anamorphic optics, bokeh and depth from Depth Anything 3.
+- [ ] **Image quality** — field spots and point spread, contrast transfer, through-focus, field curvature, distortion, vignetting and aberration diagnostics from the actual scene.
+- [ ] **Lens geometry** — searchable dispersion catalog, independent faces, conics and aspheres, cylinders, cemented assemblies and movable groups.
+- [ ] **Optimization** — choose adjustable variables, bounded targets, background search, before/after review and undoable application.
+- [ ] **Ghosts and coatings** — Fresnel reflection paths, identify contributing surfaces, single, multiple and editable coating layers, flare, scatter and barrel reflection.
+- [ ] **Spectral imaging** — 3/9/31/81 wavelengths, spectral filters and illuminants, birefringence, polarization and thin films. Document the assumptions behind reconstructed RGB spectra.
+- [ ] **Camera** — sensor area and sampling, color filter patterns, optical low-pass, noise, exposure limits, quantization, demosaicing, white balance and color.
+- [ ] **Tolerances** — individual sensitivities and seeded Monte Carlo variation of placement, angle, curvature, thickness and glass with yield and image-quality distributions.
+
+## Checks
+
+- Test analytic and limiting cases and regression-test old layouts.
+- Exercise the controls and review rendered workbench captures for ordinary and polarization photos. Keep screenshots out of the repository.
+- Verify formats, static analysis, the release application, tests, projected image correctness and the remote branch.
