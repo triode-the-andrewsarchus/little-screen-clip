@@ -89,6 +89,8 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "GRIN mirage & lens",
             "Stepped Fresnel lens",
             "Corner-cube retroreflector",
+            "Porro TIR prism",
+            "Axicon ring beam",
         ],
     ),
     (
@@ -182,6 +184,10 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
         (4, 19) => "Gradient-index glass block curving rays continuously via Fermat's principle",
         (4, 20) => "8-zone stepped Fresnel lens focusing and dispersing collimated light",
         (4, 21) => "90-degree corner-cube retroreflector returning tilted rays antiparallel",
+        (4, 22) => "Porro 90-degree roof prism reversing beams via dual total internal reflection",
+        (4, 23) => {
+            "Conical glass axicon bending upper and lower beams into a symmetric crossing zone"
+        }
         (5, 0) => "Plano-convex singlet focused with front stop",
         (5, 1) => "Positive meniscus singlet with front stop",
         (5, 2) => "Parabolic asphere with 4th-order departure term",
@@ -440,6 +446,8 @@ fn rays(s: &mut Vec<Part>, i: usize) {
         Grin,
         Fresnel,
         Retroreflector,
+        GlassShape,
+        GlassShape,
     ][i];
     let p = add(s, kind, 160.);
     p.negative = matches!(i, 1 | 3);
@@ -502,6 +510,15 @@ fn rays(s: &mut Vec<Part>, i: usize) {
             p.half = 34.;
             s[0].emission = Emission::SingleRay;
             s[0].pos.y = -12.;
+        }
+        22 => {
+            p.custom_glass = Some(super::custom_glass::CustomGlass::porro_prism());
+            s[0].emission = Emission::SingleRay;
+            s[0].pos.y = 8.;
+        }
+        23 => {
+            p.custom_glass = Some(super::custom_glass::CustomGlass::axicon());
+            s[0].half = 22.;
         }
         _ => {}
     }

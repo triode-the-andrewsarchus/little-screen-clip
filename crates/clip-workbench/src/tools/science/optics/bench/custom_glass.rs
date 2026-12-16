@@ -99,6 +99,99 @@ impl CustomGlass {
         }
     }
 
+    pub fn right_angle_prism() -> Self {
+        Self::Contour {
+            nodes: vec![
+                ContourNode {
+                    x: -18.0,
+                    y: -18.0,
+                    bulge: 0.0,
+                },
+                ContourNode {
+                    x: 18.0,
+                    y: -18.0,
+                    bulge: 0.0,
+                },
+                ContourNode {
+                    x: -18.0,
+                    y: 18.0,
+                    bulge: 0.0,
+                },
+            ],
+        }
+    }
+
+    pub fn dove_prism() -> Self {
+        Self::Contour {
+            nodes: vec![
+                ContourNode {
+                    x: -26.0,
+                    y: 12.0,
+                    bulge: 0.0,
+                },
+                ContourNode {
+                    x: 26.0,
+                    y: 12.0,
+                    bulge: 0.0,
+                },
+                ContourNode {
+                    x: 14.0,
+                    y: -12.0,
+                    bulge: 0.0,
+                },
+                ContourNode {
+                    x: -14.0,
+                    y: -12.0,
+                    bulge: 0.0,
+                },
+            ],
+        }
+    }
+
+    pub fn porro_prism() -> Self {
+        Self::Contour {
+            nodes: vec![
+                ContourNode {
+                    x: -12.0,
+                    y: -24.0,
+                    bulge: 0.0,
+                },
+                ContourNode {
+                    x: 12.0,
+                    y: 0.0,
+                    bulge: 0.0,
+                },
+                ContourNode {
+                    x: -12.0,
+                    y: 24.0,
+                    bulge: 0.0,
+                },
+            ],
+        }
+    }
+
+    pub fn axicon() -> Self {
+        Self::Contour {
+            nodes: vec![
+                ContourNode {
+                    x: -8.0,
+                    y: -26.0,
+                    bulge: 0.0,
+                },
+                ContourNode {
+                    x: 10.0,
+                    y: 0.0,
+                    bulge: 0.0,
+                },
+                ContourNode {
+                    x: -8.0,
+                    y: 26.0,
+                    bulge: 0.0,
+                },
+            ],
+        }
+    }
+
     pub fn parabolic_lens() -> Self {
         Self::Inequality {
             lower: "-24 + 0.015 * x^2".to_owned(),

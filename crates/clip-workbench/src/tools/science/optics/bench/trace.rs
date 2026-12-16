@@ -1165,4 +1165,33 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn custom_porro_prism_and_axicon_refract_as_expected() {
+        use super::super::custom_glass::CustomGlass;
+        for preset in [
+            CustomGlass::right_angle_prism(),
+            CustomGlass::dove_prism(),
+            CustomGlass::porro_prism(),
+            CustomGlass::axicon(),
+        ] {
+            assert!(preset.valid());
+        }
+
+        let mut source = Part::new(Source, 0.);
+        source.emission = Emission::SingleRay;
+        source.pos.y = 8.;
+        let mut porro = Part::new(GlassShape, 80.);
+        porro.custom_glass = Some(CustomGlass::porro_prism());
+        let out = trace(std::slice::from_ref(&porro), source.launch(0.), 550.).unwrap();
+        assert!(out.d.x < -0.999, "Porro TIR reversal: {:?}", out.d);
+
+        let mut beam = Part::new(Source, 0.);
+        beam.half = 20.;
+        let mut axicon = Part::new(GlassShape, 80.);
+        axicon.custom_glass = Some(CustomGlass::axicon());
+        let top = trace(std::slice::from_ref(&axicon), beam.launch(0.5), 550.).unwrap();
+        let bot = trace(std::slice::from_ref(&axicon), beam.launch(-0.5), 550.).unwrap();
+        assert!(top.d.y < -0.05 && bot.d.y > 0.05);
+        assert!((top.d.y + bot.d.y).abs() < 1e-6);
+    }
 }

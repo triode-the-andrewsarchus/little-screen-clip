@@ -43,7 +43,7 @@ Workspace: `/home/vcarlson/little-screen-clip` (`crates/clip-workbench/src/tools
   - Add `Kind::Retroreflector` modeling 90° dual-bounce orthogonal mirror faces returning rays antiparallel regardless of tilt, with V-mirror canvas rendering, picker card, and `"Corner-cube retroreflector"` preset.
   - Tests: `(out.d + in.d).norm() < 1e-8` across tilt angles.
 
-- [ ] **OC-8: Classic TIR prism & axicon presets in Custom Glass**
+- [x] **OC-8: Classic TIR prism & axicon presets in Custom Glass**
   - Files: `bench/custom_glass.rs`, `bench/inspector.rs`, `bench/presets.rs`
   - Add `right_angle_prism()`, `dove_prism()`, `porro_prism()`, and `axicon()` presets to `CustomGlass` and inspector buttons, plus `"Axicon ring beam"` preset.
   - Tests: validity checks, Porro 180° TIR beam reversal, and symmetric axicon beam crossing.

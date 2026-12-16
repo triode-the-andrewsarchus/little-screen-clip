@@ -570,6 +570,10 @@ fn custom_glass_controls(ui: &mut Ui, p: &mut Part) {
             ("D-lens", CustomGlass::d_lens as fn() -> CustomGlass),
             ("Crescent", CustomGlass::crescent),
             ("Pentaprism", CustomGlass::pentaprism),
+            ("Right-angle", CustomGlass::right_angle_prism),
+            ("Dove", CustomGlass::dove_prism),
+            ("Porro", CustomGlass::porro_prism),
+            ("Axicon", CustomGlass::axicon),
             ("Parabolic", CustomGlass::parabolic_lens),
             ("Sine wave", CustomGlass::sine_wave),
         ] {
