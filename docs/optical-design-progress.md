@@ -3,7 +3,7 @@
 All additions use the editable bench layout. Keep old projects readable and retain the fast meridional diagram for day-to-day editing. Check off a section after testing the integrated feature.
 
 - [x] **Full-field imaging** — trace a two-dimensional pupil in 3D, render a spatially varying blur map, support shaped stops, anamorphic optics, bokeh and depth from Depth Anything 3.
-- [ ] **Image quality** — field spots and point spread, contrast transfer, through-focus, field curvature, distortion, vignetting and aberration diagnostics from the actual scene.
+- [x] **Image quality** — field spots and point spread, contrast transfer, through-focus, field curvature, distortion, vignetting and aberration diagnostics from the actual scene.
 - [x] **Lens geometry** — searchable dispersion catalog, independent faces, conics and aspheres, cylinders, cemented assemblies and movable groups.
 - [ ] **Optimization** — choose adjustable variables, bounded targets, background search, before/after review and undoable application.
 - [ ] **Ghosts and coatings** — Fresnel reflection paths, identify contributing surfaces, single, multiple and editable coating layers, flare, scatter and barrel reflection.
@@ -24,3 +24,7 @@ Catalog coverage, analytic spherical normals, paraboloid sag, cylinder orientati
 ### Full-field checks
 
 Off-axis rays meet at the inverted 2f conjugate. A point image checks output orientation, defocus with a depth map and cancellation. A rotated four-blade pupil checks both area and axis ratio. The 1080p release build produced depth-dependent images from the synth photo and measured car-window CPL source with the installed DA3 model.
+
+### Image quality checks
+
+The focus solver recovers a deliberately displaced 2f receiver. Tests check normalized DC contrast, diffraction cutoff, defocus, distortion and off-axis falloff. Inspected the 1080p diagram and intensity views on the ideal lens and cemented doublet.

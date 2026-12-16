@@ -20,8 +20,12 @@ impl Sampling {
     }
     fn contrast(self, n: f64) -> f64 {
         let q = (self.nyquist() / self.cutoff(n)).min(1.);
-        (2. / PI) * (q.acos() - q * (1. - q * q).sqrt())
+        circular_contrast(q)
     }
+}
+pub(super) fn circular_contrast(q: f64) -> f64 {
+    let q = q.clamp(0., 1.);
+    (2. / PI) * (q.acos() - q * (1. - q * q).sqrt())
 }
 // Series for 2 J1(x) / x. Only draw the central disk and first few rings.
 fn airy(x: f64) -> f64 {

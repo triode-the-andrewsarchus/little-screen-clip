@@ -33,6 +33,14 @@ Try moving the receiver off focus, selecting **Blades**, and rotating a four-sid
 
 The interactive preview uses eight pupil samples, then refines up to 800 pixels on the long side. Each sample traces a grid across the photo and interpolates the landing coordinates, throughput and optionally three depth planes in linear light. Sharp caustics, extreme magnification, clipped pupils and depth edges can show sampling artifacts. The entrance is sampled at the first stop or lens vertex, so complex pupil imaging is approximate.
 
+### Image quality
+
+Choose **Full field → Image quality**. The nine spots follow the object plane from its center to an edge or corner. All frames use the same scale, centered on their own energy centroid. Select a spot for the contrast and focus plots. Switch to **Point spread** for a binned intensity view. The measurements use the nominal source plane and the emitter settings before texture, depth and camera effects.
+
+The RMS radius weights traced rays by power. **Focus here** moves the receiver along its normal to minimize the selected spot's variance. Click the focus curve to try any other shift. Horizontal and vertical best focus are independent minima. A tilted or asymmetric system can separate them. The edge versus inner focus figure compares marginal and central pupil zones. The coma indicator uses normalized third moments. These are diagnostics, not a wavefront decomposition.
+
+The MTF estimate multiplies the geometric spot's Fourier magnitude by the incoherent diffraction contrast of a circular pupil with equivalent angular variance. Fine structure near the sampling floor, diffraction spikes and interference between spatially distinct paths are outside this model. Distortion is relative to the magnification in the first field interval. Throughput includes angular falloff and attenuation before cropping by the detector.
+
 ### Lens prescriptions
 
 In **Layouts → Lens assemblies** start with a singlet, cemented doublet or triplet. Select the lens and choose **Edit surfaces** to enter signed radii. The reference axis runs left to right before tilt. A positive radius places the center of curvature after the vertex. Zero gives a plane. **From front** measures the axial distance to a glass interface from the first vertex. Changing the overall thickness scales those distances proportionally. The diagram shows the cemented faces and rays refract directly between the adjacent glasses.

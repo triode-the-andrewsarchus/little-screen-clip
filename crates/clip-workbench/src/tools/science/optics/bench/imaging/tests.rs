@@ -90,3 +90,22 @@ fn assemblies_pass_axial_rays_in_three_dimensions() {
         assert!(hit.point.norm() < 1e-6 && hit.flux > 0.);
     }
 }
+
+#[test]
+fn image_quality_recovers_known_focus_and_contrast() {
+    let mut p = Project::default();
+    p.scene[2].pos.x += 4.;
+    let t = Train::build(&p.scene, &p.imaging).unwrap();
+    let a = super::spots::Spot::trace(&t, V::zeros(), None, 512).unwrap();
+    assert!((a.fit.focus() + 4.).abs() < 1e-7);
+    assert!(a.fit.rms(-4.) < 1e-6);
+    assert!((a.contrast(0.).x - 1.).abs() < 1e-8);
+    assert!(a.contrast(1.).x < 0.25);
+    assert!(a.contrast(10000.).norm() < 1e-9);
+    let ideal = Project::default();
+    let b =
+        super::spots::measure(&ideal, V::new(0., 21.), 8, 256, &AtomicBool::new(false)).unwrap();
+    let edge = b.last().unwrap().as_ref().unwrap();
+    assert!(edge.distortion.abs() < 1e-6);
+    assert!(edge.throughput < b[0].as_ref().unwrap().throughput);
+}

@@ -29,6 +29,8 @@ pub(super) struct Bench {
     camera: canvas::Camera,
     fraction: f32,
     preview: preview::Preview,
+    page: imaging::Page,
+    quality: imaging::QualityPanel,
 }
 impl Default for Bench {
     fn default() -> Self {
@@ -42,6 +44,8 @@ impl Default for Bench {
             camera: Default::default(),
             fraction: 0.52,
             preview: Default::default(),
+            page: Default::default(),
+            quality: Default::default(),
         }
     }
 }
@@ -197,6 +201,11 @@ impl Bench {
                 .on_hover_text("Vertical section with branching, reflectors and slides");
             ui.selectable_value(&mut self.project.imaging.active, true, "Full field")
                 .on_hover_text("Trace a 3D camera pupil across the photo");
+            if self.project.imaging.active {
+                ui.separator();
+                ui.selectable_value(&mut self.page, imaging::Page::Diagram, "Bench");
+                ui.selectable_value(&mut self.page, imaging::Page::Quality, "Image quality");
+            }
             save.export_status(ui, &["optics.json"]);
         });
         self.selected = self
@@ -283,6 +292,20 @@ impl Bench {
         } else {
             photo.poll_input(ui);
             photo.input.show(ui, item);
+        }
+        if self.project.imaging.active && self.page == imaging::Page::Quality {
+            let source = self
+                .capture
+                .source()
+                .map(|s| s.full)
+                .or_else(|| photo.input.art.as_ref().map(|a| &a.full));
+            let aspect = source.map_or(1., |s| s.width() as f64 / s.height() as f64);
+            let h = bottom - ui.cursor().top();
+            egui::ScrollArea::vertical()
+                .id_salt("quality")
+                .max_height(h)
+                .show(ui, |ui| self.quality.show(ui, &mut self.project, aspect, h));
+            return;
         }
         let available = (bottom - ui.cursor().top() - 132.).max(160.);
         let has_plate = self.project.scene.iter().any(|p| p.kind == Plate);

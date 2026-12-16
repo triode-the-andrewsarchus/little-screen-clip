@@ -1,5 +1,15 @@
 //! Full-field camera simulation alongside the non-sequential bench section.
 mod depth;
+mod plots;
+mod quality;
+mod spots;
+pub(super) use quality::QualityPanel;
+#[derive(Default, PartialEq, Clone, Copy)]
+pub(super) enum Page {
+    #[default]
+    Diagram,
+    Quality,
+}
 mod render;
 mod train;
 use super::field as number;
