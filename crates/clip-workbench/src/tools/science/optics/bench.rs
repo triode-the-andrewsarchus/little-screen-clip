@@ -360,6 +360,9 @@ impl Bench {
         {
             p.muted = !p.muted;
         }
+        self.nudge_selection(i);
+    }
+    fn nudge_selection(&mut self, i: &mut egui::InputState) {
         if let Some(p) = self.project.scene.get(self.selected) {
             let mods = i.modifiers;
             let fine = mods.ctrl || mods.command;
@@ -647,17 +650,25 @@ mod tests {
             (true, imaging::Page::Tolerances),
             (true, imaging::Page::Ghosts),
         ];
-        for (active, page) in pages {
-            bench.project.imaging.active = active;
-            bench.page = page;
-            let mut raw = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280., 760.))),
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(raw.take(), |ui| {
-                bench.show(ui, 740., &mut save, &mut photo, None);
-            });
-            out.textures_delta.clear();
+        for (width, height) in [(640., 400.), (960., 540.), (1920., 1080.), (3840., 2160.)] {
+            for (active, page) in pages {
+                bench.project.imaging.active = active;
+                bench.page = page;
+                let raw = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, height))),
+                    ..Default::default()
+                };
+                let out = ctx.run_ui(raw, |ui| {
+                    bench.show(ui, height - 20., &mut save, &mut photo, None);
+                });
+                let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
+                assert!(!primitives.is_empty());
+                for item in primitives {
+                    if let egui::epaint::Primitive::Mesh(mesh) = item.primitive {
+                        assert!(mesh.vertices.iter().all(|v| v.pos.is_finite()));
+                    }
+                }
+            }
         }
     }
 

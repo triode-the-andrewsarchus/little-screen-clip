@@ -466,26 +466,7 @@ fn interval(f: &Expr, g: &Expr, x: f64) -> Option<(f64, f64)> {
         .then_some((lo.max(-500.), hi.min(500.)))
 }
 
-fn intersect_inequality(
-    origin: V,
-    dir: V,
-    lower_src: &str,
-    upper_src: &str,
-    x_min: f64,
-    x_max: f64,
-) -> Option<(f64, V)> {
-    if x_min >= x_max {
-        return None;
-    }
-    let f = parse_cached(lower_src).ok()?;
-    let g = parse_cached(upper_src).ok()?;
-    let mut best: Option<(f64, V)> = None;
-    let mut consider = |t: f64, normal: V| {
-        if t > 1e-6 && best.is_none_or(|(bt, _)| t < bt) {
-            best = Some((t, normal));
-        }
-    };
-
+fn ray_domain(origin: V, dir: V, x_min: f64, x_max: f64) -> Option<(f64, f64)> {
     // Only search within the local domain. Clipping both axes keeps
     // grazing rays well conditioned regardless of the launch distance.
     let (mut t_lo, mut t_hi) = (1e-6_f64, f64::INFINITY);
@@ -507,6 +488,64 @@ fn intersect_inequality(
     if t_hi < t_lo || !t_hi.is_finite() {
         return None;
     }
+    Some((t_lo, t_hi))
+}
+
+fn curve_root(
+    eval: &impl Fn(f64) -> f64,
+    (mut a, va): (f64, f64),
+    (mut b, vb): (f64, f64),
+) -> Option<f64> {
+    if va == 0. {
+        return Some(a);
+    }
+    if vb == 0. {
+        return Some(b);
+    }
+    if !va.is_finite() || !vb.is_finite() || va.is_sign_negative() == vb.is_sign_negative() {
+        return None;
+    }
+    for _ in 0..36 {
+        let mid = 0.5 * (a + b);
+        let v = eval(mid);
+        if !v.is_finite() {
+            return None;
+        }
+        if v == 0. {
+            return Some(mid);
+        }
+        if va.is_sign_negative() == v.is_sign_negative() {
+            a = mid;
+        } else {
+            b = mid;
+        }
+    }
+    // A sign change across a discontinuity is not a surface.
+    let t = 0.5 * (a + b);
+    (eval(t).abs() < 1e-4).then_some(t)
+}
+
+fn intersect_inequality(
+    origin: V,
+    dir: V,
+    lower_src: &str,
+    upper_src: &str,
+    x_min: f64,
+    x_max: f64,
+) -> Option<(f64, V)> {
+    if x_min >= x_max {
+        return None;
+    }
+    let f = parse_cached(lower_src).ok()?;
+    let g = parse_cached(upper_src).ok()?;
+    let mut best: Option<(f64, V)> = None;
+    let mut consider = |t: f64, normal: V| {
+        if t > 1e-6 && best.is_none_or(|(bt, _)| t < bt) {
+            best = Some((t, normal));
+        }
+    };
+
+    let (t_lo, t_hi) = ray_domain(origin, dir, x_min, x_max)?;
     if dir.x.abs() >= 1e-14 {
         for x in [x_min, x_max] {
             let t = (x - origin.x) / dir.x;
@@ -530,33 +569,11 @@ fn intersect_inequality(
         for k in 1..=STEPS {
             let cur_t = t_lo + (t_hi - t_lo) * (k as f64 / STEPS as f64);
             let cur_v = eval_phi(cur_t);
-            if prev_v.is_finite()
-                && cur_v.is_finite()
-                && (prev_v == 0. || cur_v == 0. || (prev_v < 0.) != (cur_v < 0.))
+            if let Some(t_hit) = curve_root(&eval_phi, (prev_t, prev_v), (cur_t, cur_v))
+                && t_hit > 1e-6
             {
-                let mut a = prev_t;
-                let mut b = if prev_v == 0. { prev_t } else { cur_t };
-                let mut va = prev_v;
-                for _ in 0..28 {
-                    let mid = 0.5 * (a + b);
-                    let vm = eval_phi(mid);
-                    if !vm.is_finite() {
-                        break;
-                    }
-                    if (va < 0.) == (vm < 0.) {
-                        a = mid;
-                        va = vm;
-                    } else {
-                        b = mid;
-                    }
-                }
-                let t_hit = 0.5 * (a + b);
                 let x = origin.x + dir.x * t_hit;
-                if x >= x_min - 1e-5
-                    && x <= x_max + 1e-5
-                    && interval(&f, &g, x).is_some()
-                    && eval_phi(t_hit).abs() < 1e-4
-                {
+                if x >= x_min - 1e-5 && x <= x_max + 1e-5 && interval(&f, &g, x).is_some() {
                     let h = 1e-4;
                     let df = (curve.eval(x + h).clamp(-500., 500.)
                         - curve.eval(x - h).clamp(-500., 500.))
@@ -1075,6 +1092,19 @@ mod tests {
 
         let mid = arc_midpoint(V::new(-6., -26.), V::new(-6., 26.), 0.45);
         assert!((bulge_from_point(V::new(-6., -26.), V::new(-6., 26.), mid) - 0.45).abs() < 1e-9);
+    }
+
+    #[test]
+    fn inequality_hits_the_last_sample_on_a_clipped_surface() {
+        let glass = CustomGlass::Inequality {
+            lower: "-500".into(),
+            upper: "10".into(),
+            x_min: -10.,
+            x_max: 10.,
+        };
+        let (t, normal) = glass.intersect(V::new(0., 0.), -V::y()).unwrap();
+        assert_eq!(t, 500.);
+        assert!(normal.y.abs() > 0.999);
     }
 
     #[test]

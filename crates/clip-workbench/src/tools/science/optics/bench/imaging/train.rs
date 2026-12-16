@@ -127,24 +127,41 @@ fn aperture(settings: &Settings, ray: Vec3, half: f64) -> bool {
 }
 
 impl<'a> Train<'a> {
-    pub fn build(parts: &'a [Part], settings: &'a Settings) -> Result<Self, String> {
-        let source =
-            Part::active_photo(parts).ok_or("Select a photo source to form a full-field image.")?;
-        let plate = parts
+    pub fn build(
+        parts: &'a [Part],
+        settings: &'a Settings,
+    ) -> Result<Self, (Option<usize>, String)> {
+        let source = Part::active_photo(parts).ok_or_else(|| {
+            (
+                parts
+                    .iter()
+                    .position(|p| p.kind == Source)
+                    .or_else(|| (!parts.is_empty()).then_some(0)),
+                "Select a photo source to form a full-field image.".into(),
+            )
+        })?;
+        let (plate_idx, plate) = parts
             .iter()
-            .find(|p| p.kind == Plate)
-            .ok_or("Add a receiving plate.")?;
+            .enumerate()
+            .find(|(_, p)| p.kind == Plate)
+            .ok_or_else(|| (None, String::from("Add a receiving plate.")))?;
+        if plate.muted {
+            return Err((
+                Some(plate_idx),
+                "Enable the receiving plate to form a full-field image.".into(),
+            ));
+        }
         if plate.pos.x <= source.pos.x {
-            return Err("Place the receiving plate to the right of the source.".into());
+            return Err((
+                Some(plate_idx),
+                "Place the receiving plate to the right of the source.".into(),
+            ));
         }
         let mut sorted = parts.iter().enumerate().collect::<Vec<_>>();
         sorted.sort_by(|a, b| a.1.pos.x.total_cmp(&b.1.pos.x));
         let mut surfaces = Vec::new();
         for (i, p) in sorted {
-            if std::ptr::eq(source, p) || matches!(p.kind, Source | Probe) {
-                continue;
-            }
-            if p.muted && p.kind != Plate {
+            if matches!(p.kind, Source | Probe) || p.muted {
                 continue;
             }
             if !matches!(
@@ -164,22 +181,28 @@ impl<'a> Train<'a> {
                 || p.pos.x <= source.pos.x
                 || p.pos.x > plate.pos.x
             {
-                return Err(format!(
-                    "Component {} · {} needs the section tracer. Full field follows one left-to-right camera path.",
-                    i + 1,
-                    p.name()
+                return Err((
+                    Some(i),
+                    format!(
+                        "Component {} · {} needs the section tracer. Full field follows one left-to-right camera path.",
+                        i + 1,
+                        p.name()
+                    ),
                 ));
             }
             if let Some(lens) = p.lens {
-                lens.check(p)?;
+                lens.check(p).map_err(|message| (Some(i), message))?;
             }
             expand(&mut surfaces, p, i);
         }
         if let Some(pair) = surfaces.windows(2).find(|s| s[0].origin.x >= s[1].origin.x) {
-            return Err(format!(
-                "Separate the vertices of components {} and {} along X, or use cemented faces.",
-                pair[0].number + 1,
-                pair[1].number + 1
+            return Err((
+                Some(pair[1].number),
+                format!(
+                    "Separate the vertices of components {} and {} along X, or use cemented faces.",
+                    pair[0].number + 1,
+                    pair[1].number + 1
+                ),
             ));
         }
         // Aim rays at the first power surface or an earlier stop. Every
@@ -195,58 +218,6 @@ impl<'a> Train<'a> {
             settings,
             pupil,
         })
-    }
-    pub fn offending_part(parts: &[Part]) -> Option<usize> {
-        let Some(source) = Part::active_photo(parts) else {
-            return parts
-                .iter()
-                .position(|p| p.kind == Source)
-                .or(if parts.is_empty() { None } else { Some(0) });
-        };
-        let (plate_idx, plate) = parts.iter().enumerate().find(|(_, p)| p.kind == Plate)?;
-        if plate.pos.x <= source.pos.x {
-            return Some(plate_idx);
-        }
-        let mut sorted = parts.iter().enumerate().collect::<Vec<_>>();
-        sorted.sort_by(|a, b| a.1.pos.x.total_cmp(&b.1.pos.x));
-        let mut surfaces = Vec::new();
-        for (i, p) in sorted {
-            if std::ptr::eq(source, p)
-                || matches!(p.kind, Source | Probe)
-                || (p.muted && p.kind != Plate)
-            {
-                continue;
-            }
-            if !matches!(
-                p.kind,
-                Thin | Thick
-                    | Slab
-                    | Stop
-                    | Blocker
-                    | SlitMask
-                    | Filter
-                    | Polarizer
-                    | Depolarizer
-                    | Rotator
-                    | Retarder
-                    | Plate
-            ) || p.angle.abs() >= 89.
-                || p.pos.x <= source.pos.x
-                || p.pos.x > plate.pos.x
-            {
-                return Some(i);
-            }
-            if let Some(lens) = p.lens
-                && lens.check(p).is_err()
-            {
-                return Some(i);
-            }
-            expand(&mut surfaces, p, i);
-        }
-        surfaces
-            .windows(2)
-            .find(|s| s[0].origin.x >= s[1].origin.x)
-            .map(|pair| pair[1].number)
     }
     pub fn entrance(&self) -> (f64, f64) {
         let pupil = self.surfaces[self.pupil];

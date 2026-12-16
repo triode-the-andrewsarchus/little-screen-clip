@@ -166,18 +166,22 @@ impl Bench {
             None
         };
         self.draw_focal_markers(ui, &surface, reference, color);
-        for (i, part) in self.project.scene.iter().enumerate() {
-            let mut ink = if self.selected == i {
+        let selected = self.selected;
+        let ink_for = |i| {
+            if selected == i {
                 color
             } else if hovered_part == Some(i) {
                 color.gamma_multiply(0.75)
             } else {
                 neutral
-            };
-            if part.muted {
-                ink = ink.gamma_multiply(0.32);
             }
-            surface.draw_part(part, ink);
+        };
+        // Filters and probes also have intrinsic colors. Dim the whole drawing.
+        let mut muted = surface.clone();
+        muted.paint.multiply_opacity(0.32);
+        for (i, part) in self.project.scene.iter().enumerate() {
+            let layer = if part.muted { &muted } else { &surface };
+            layer.draw_part(part, ink_for(i));
         }
         self.draw_beams(ui, &surface, nm, color);
         self.image(ui, &surface, reference);
@@ -188,13 +192,7 @@ impl Bench {
             if center != point {
                 surface.paint.line_segment([center, point], (1., neutral));
             }
-            let mut ink = if i == self.selected {
-                color
-            } else if hovered_part == Some(i) {
-                color.gamma_multiply(0.75)
-            } else {
-                neutral
-            };
+            let mut ink = ink_for(i);
             if part.muted {
                 ink = ink.gamma_multiply(0.45);
             }
@@ -548,6 +546,15 @@ impl Bench {
                 return;
             };
             let at = s.unmap(p);
+            let rotate = |part: &Part| {
+                let delta = p - s.map(part.pos);
+                let start_pointer_angle = (delta.length() >= 6.)
+                    .then(|| (at.y - part.pos.y).atan2(at.x - part.pos.x).to_degrees());
+                DragMode::Rotate {
+                    start_pointer_angle,
+                    start_part_angle: part.angle,
+                }
+            };
             if alt && r.drag_started() {
                 self.grab = Some(DragMode::Measure {
                     start: at,
@@ -569,14 +576,7 @@ impl Bench {
                 .map(|part| s.rotation_handle(part))
                 && knob.distance(p) <= 10.
             {
-                let part = &self.project.scene[self.selected];
-                let delta = p - s.map(part.pos);
-                let start_pointer_angle = (delta.length() >= 6.)
-                    .then(|| (at.y - part.pos.y).atan2(at.x - part.pos.x).to_degrees());
-                self.grab = Some(DragMode::Rotate {
-                    start_pointer_angle,
-                    start_part_angle: part.angle,
-                });
+                self.grab = Some(rotate(&self.project.scene[self.selected]));
             } else if let Some(grip) = self
                 .project
                 .scene
@@ -596,19 +596,13 @@ impl Bench {
             } else if let Some(i) = s.select(&self.project.scene, p) {
                 self.selected = i;
                 let part = &self.project.scene[i];
-                if shift {
-                    let delta = p - s.map(part.pos);
-                    let start_pointer_angle = (delta.length() >= 6.)
-                        .then(|| (at.y - part.pos.y).atan2(at.x - part.pos.x).to_degrees());
-                    self.grab = Some(DragMode::Rotate {
-                        start_pointer_angle,
-                        start_part_angle: part.angle,
-                    });
+                self.grab = Some(if shift {
+                    rotate(part)
                 } else {
-                    self.grab = Some(DragMode::Translate {
+                    DragMode::Translate {
                         offset: part.pos - at,
-                    });
-                }
+                    }
+                });
             } else if r.drag_started() {
                 self.grab = Some(DragMode::Pan);
             }
@@ -1253,6 +1247,7 @@ fn fan_slopes(scene: &[Part], src: &Part, row: f64) -> (f64, f64) {
     (-limit, limit)
 }
 
+#[derive(Clone)]
 struct Surface {
     paint: Painter,
     rect: Rect,
@@ -1588,17 +1583,18 @@ impl Surface {
                 stroke,
             ),
             GlassShape => {
-                if let Some(shape) = &p.custom_glass {
-                    for outline in shape.outlines() {
-                        let pts: Vec<Pos2> = outline.into_iter().map(|v| point(v.x, v.y)).collect();
-                        if pts.len() >= 2 {
-                            self.paint.add(Shape::closed_line(
-                                pts.clone(),
-                                Stroke::new(5., ink.gamma_multiply(0.12)),
-                            ));
-                            self.paint.add(Shape::closed_line(pts, stroke));
-                        }
-                    }
+                let Some(glass) = &p.custom_glass else { return };
+                for outline in glass
+                    .outlines()
+                    .into_iter()
+                    .filter(|points| points.len() >= 2)
+                {
+                    let pts: Vec<_> = outline.into_iter().map(|v| point(v.x, v.y)).collect();
+                    self.paint.add(Shape::closed_line(
+                        pts.clone(),
+                        Stroke::new(5., ink.gamma_multiply(0.12)),
+                    ));
+                    self.paint.add(Shape::closed_line(pts, stroke));
                 }
                 return;
             }
@@ -1830,5 +1826,9 @@ mod tests {
         assert!(proj.imaging.check(&proj.scene).is_err());
         proj.scene[1].muted = true;
         assert!(proj.imaging.check(&proj.scene).is_ok());
+        let plate = proj.scene.iter().position(|p| p.kind == Plate).unwrap();
+        proj.scene[plate].muted = true;
+        assert!(proj.imaging.check(&proj.scene).is_err());
+        assert_eq!(proj.imaging.offending_part(&proj.scene), Some(plate));
     }
 }

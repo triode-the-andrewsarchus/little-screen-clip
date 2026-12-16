@@ -323,6 +323,46 @@ fn blackbody_bins(kelvin: f64) -> [f64; BINS] {
     normalize_peak(bins)
 }
 
+fn paint_cones(p: &egui::Painter, graph: egui::Rect) {
+    let cones = cone_table();
+    let specs = [
+        (2, "S", 442.0_f64, Color32::from_rgb(80, 155, 255)),
+        (1, "M", 543.0_f64, Color32::from_rgb(70, 215, 115)),
+        (0, "L", 570.0_f64, Color32::from_rgb(255, 100, 90)),
+    ];
+    for (ch, label, peak_nm, col) in specs {
+        let mut pts = Vec::with_capacity(BINS);
+        for (i, row) in cones.iter().enumerate() {
+            pts.push(graph.lerp_inside(egui::vec2(
+                i as f32 / (BINS - 1) as f32,
+                1. - row[ch] as f32,
+            )));
+        }
+        let mut fill = egui::Mesh::default();
+        let tint = col.gamma_multiply(0.07);
+        for (i, &point) in pts.iter().enumerate() {
+            fill.colored_vertex(point, tint);
+            fill.colored_vertex(pos2(point.x, graph.bottom()), tint);
+            if i > 0 {
+                let k = 2 * i as u32;
+                fill.add_triangle(k - 2, k - 1, k);
+                fill.add_triangle(k, k - 1, k + 1);
+            }
+        }
+        p.add(fill);
+        p.add(Shape::line(pts, (1.4, col.gamma_multiply(0.85))));
+        let label_x =
+            graph.left() + graph.width() * ((peak_nm - MIN_NM) / (MAX_NM - MIN_NM)) as f32;
+        p.text(
+            pos2(label_x, graph.top() + 2.0),
+            Align2::CENTER_TOP,
+            label,
+            FontId::proportional(9.5),
+            col,
+        );
+    }
+}
+
 impl SpectralCurve {
     pub fn is_default(&self) -> bool {
         self.0 == [1.0; BINS]
@@ -684,40 +724,7 @@ impl SpectralCurve {
 
         // Draw human L, M, S cone sensitivity curves.
         if show_cones {
-            let cones = cone_table();
-            let specs = [
-                (2, "S", 442.0_f64, Color32::from_rgb(80, 155, 255)),
-                (1, "M", 543.0_f64, Color32::from_rgb(70, 215, 115)),
-                (0, "L", 570.0_f64, Color32::from_rgb(255, 100, 90)),
-            ];
-            for (ch, label, peak_nm, col) in specs {
-                let mut pts = Vec::with_capacity(BINS);
-                for (i, row) in cones.iter().enumerate() {
-                    pts.push(pos2(x_of(i), y_of(row[ch])));
-                }
-                let mut fill = egui::Mesh::default();
-                let tint = col.gamma_multiply(0.07);
-                for (i, &point) in pts.iter().enumerate() {
-                    fill.colored_vertex(point, tint);
-                    fill.colored_vertex(pos2(point.x, graph.bottom()), tint);
-                    if i > 0 {
-                        let k = 2 * i as u32;
-                        fill.add_triangle(k - 2, k - 1, k);
-                        fill.add_triangle(k, k - 1, k + 1);
-                    }
-                }
-                p.add(fill);
-                p.add(Shape::line(pts, (1.4, col.gamma_multiply(0.85))));
-                let label_x =
-                    graph.left() + graph.width() * ((peak_nm - MIN_NM) / (MAX_NM - MIN_NM)) as f32;
-                p.text(
-                    pos2(label_x, graph.top() + 2.0),
-                    Align2::CENTER_TOP,
-                    label,
-                    FontId::proportional(9.5),
-                    col,
-                );
-            }
+            paint_cones(&p, graph);
         }
 
         // Translucent fill under editable curve.

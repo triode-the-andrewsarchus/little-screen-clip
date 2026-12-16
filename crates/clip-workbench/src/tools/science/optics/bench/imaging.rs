@@ -178,10 +178,10 @@ impl Settings {
         }
     }
     pub fn offending_part(&self, scene: &[super::Part]) -> Option<usize> {
-        train::Train::offending_part(scene)
+        train::Train::build(scene, self).err()?.0
     }
     pub fn check(&self, scene: &[super::Part]) -> Result<(), String> {
-        let train = train::Train::build(scene, self)?;
+        let train = train::Train::build(scene, self).map_err(|(_, message)| message)?;
         if self.depth && self.span * (1. - self.focus) >= train.entrance().1 {
             return Err(
                 "The foreground reaches the pupil. Reduce depth span or increase the reference."

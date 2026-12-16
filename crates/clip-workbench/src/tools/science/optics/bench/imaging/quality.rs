@@ -49,78 +49,8 @@ impl QualityPanel {
             return;
         }
         self.index = self.index.min(self.spots.len().saturating_sub(1));
-        let row_h = (h * 0.21).clamp(100., 220.);
-        let radius = self
-            .spots
-            .iter()
-            .flatten()
-            .map(|s| (s.fit.rms(0.) * 2.4).max(s.airy_radius_mm() * 1.25))
-            .fold(0.005, f64::max);
-        ui.horizontal(|ui| {
-            let width = (ui.available_width() - ui.spacing().item_spacing.x * STEPS as f32)
-                / (STEPS + 1) as f32;
-            for (i, s) in self.spots.iter().enumerate() {
-                let (r, response) = ui.allocate_exact_size(vec2(width, row_h), Sense::click());
-                if response.clicked() {
-                    if self.enlarged == Some(i) {
-                        self.enlarged = None;
-                    } else {
-                        self.index = i;
-                        self.enlarged = Some(i);
-                    }
-                }
-                let painter = ui.painter_at(r);
-                painter.rect_filled(r, 5., view::plot_bg(ui));
-                if i == self.index || self.enlarged == Some(i) || response.hovered() {
-                    painter.rect_stroke(
-                        r,
-                        5.,
-                        (1.5, super::super::accent(ui)),
-                        egui::StrokeKind::Inside,
-                    );
-                }
-                let ink = ui.visuals().text_color();
-                painter.text(
-                    r.center_top() + vec2(0., 5.),
-                    Align2::CENTER_TOP,
-                    format!("{:.1}%", 100. * i as f64 / STEPS as f64),
-                    FontId::proportional(13.),
-                    ink,
-                );
-                let description = if let Some(s) = s {
-                    let scale = (r.width() - 8.).min(r.height() - 48.);
-                    paint_spot(
-                        ui,
-                        s,
-                        Rect::from_center_size(r.center(), vec2(scale, scale)),
-                        radius,
-                        self.psf,
-                    );
-                    format!("{:.2} µm", s.fit.rms(0.) * 1000.)
-                } else {
-                    "Blocked".into()
-                };
-                painter.text(
-                    r.center_bottom() - vec2(0., 5.),
-                    Align2::CENTER_BOTTOM,
-                    description,
-                    FontId::monospace(12.),
-                    ink,
-                );
-                response.on_hover_text(if let Some(s) = s {
-                    format!(
-                        "Field {:.1}% · RMS {:.2} µm · GEO {:.2} µm · Airy {:.2} µm\nClick to {} enlarged view",
-                        100. * i as f64 / STEPS as f64,
-                        s.fit.rms(0.) * 1000.,
-                        s.geo_radius_mm() * 1000.,
-                        s.airy_radius_mm() * 1000.,
-                        if self.enlarged == Some(i) { "close" } else { "open" }
-                    )
-                } else {
-                    "Blocked field position".into()
-                });
-            }
-        });
+        let top = ui.cursor().top();
+        let radius = self.spot_grid(ui, h);
         ui.horizontal_wrapped(|ui| {
             ui.weak(format!(
                 "RMS radius   ·   frame ±{:.2} µm   ·   dashed ring = Airy disk",
@@ -193,7 +123,7 @@ impl QualityPanel {
                 self.enlarged = None;
             }
         }
-        let dh = (h - row_h - 190.).max(300.) / 2.;
+        let dh = (h - (ui.cursor().top() - top) - 140.).max(300.) / 2.;
         if let Some(s) = &self.spots[self.index] {
             let max = (1.5 / (s.fit.rms(0.) + 1e-6)).clamp(0.1, 200.);
             if self.transfer.as_ref().is_none_or(|(i, _)| *i != self.index) {
@@ -215,6 +145,86 @@ impl QualityPanel {
             ui.weak("This field is blocked. Check the source cone, alignment and apertures.");
         }
         self.field_charts(ui, dh);
+    }
+    fn spot_grid(&mut self, ui: &mut Ui, h: f32) -> f64 {
+        let row_h = (h * 0.21).clamp(100., 220.);
+        let radius = self
+            .spots
+            .iter()
+            .flatten()
+            .map(|s| (s.fit.rms(0.) * 2.4).max(s.airy_radius_mm() * 1.25))
+            .fold(0.005, f64::max);
+        let gap = ui.spacing().item_spacing.x;
+        let count = ((ui.available_width() + gap) / (90. + gap))
+            .floor()
+            .clamp(1., (STEPS + 1) as f32) as usize;
+        let rows = (STEPS + 1).div_ceil(count);
+        let columns = (STEPS + 1).div_ceil(rows);
+        let width = ((ui.available_width() + gap) / columns as f32 - gap).max(1.);
+        ui.horizontal_wrapped(|ui| {
+            for (i, s) in self.spots.iter().enumerate() {
+                let (r, response) = ui.allocate_exact_size(vec2(width, row_h), Sense::click());
+                if response.clicked() {
+                    if self.enlarged == Some(i) {
+                        self.enlarged = None;
+                    } else {
+                        self.index = i;
+                        self.enlarged = Some(i);
+                    }
+                }
+                let painter = ui.painter_at(r);
+                painter.rect_filled(r, 5., view::plot_bg(ui));
+                if i == self.index || self.enlarged == Some(i) || response.hovered() {
+                    painter.rect_stroke(
+                        r,
+                        5.,
+                        (1.5, super::super::accent(ui)),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                let ink = ui.visuals().text_color();
+                painter.text(
+                    r.center_top() + vec2(0., 5.),
+                    Align2::CENTER_TOP,
+                    format!("{:.1}%", 100. * i as f64 / STEPS as f64),
+                    FontId::proportional(13.),
+                    ink,
+                );
+                let description = if let Some(s) = s {
+                    let scale = (r.width() - 8.).min(r.height() - 48.).max(1.);
+                    paint_spot(
+                        ui,
+                        s,
+                        Rect::from_center_size(r.center(), vec2(scale, scale)),
+                        radius,
+                        self.psf,
+                    );
+                    format!("{:.2} µm", s.fit.rms(0.) * 1000.)
+                } else {
+                    "Blocked".into()
+                };
+                painter.text(
+                    r.center_bottom() - vec2(0., 5.),
+                    Align2::CENTER_BOTTOM,
+                    description,
+                    FontId::monospace(12.),
+                    ink,
+                );
+                response.on_hover_text(if let Some(s) = s {
+                    format!(
+                        "Field {:.1}% · RMS {:.2} µm · GEO {:.2} µm · Airy {:.2} µm\nClick to {} enlarged view",
+                        100. * i as f64 / STEPS as f64,
+                        s.fit.rms(0.) * 1000.,
+                        s.geo_radius_mm() * 1000.,
+                        s.airy_radius_mm() * 1000.,
+                        if self.enlarged == Some(i) { "close" } else { "open" }
+                    )
+                } else {
+                    "Blocked field position".into()
+                });
+            }
+        });
+        radius
     }
     fn refresh(&mut self, ui: &mut Ui, p: &Project, end: V) -> bool {
         if self.key.as_ref().is_none_or(|(q, v)| p != q || *v != end) {

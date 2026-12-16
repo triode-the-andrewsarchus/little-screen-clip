@@ -72,6 +72,57 @@ impl Chart<'_> {
         bottom + 13.
     }
 
+    fn plot_series(&self, ui: &Ui, p: &egui::Painter, graph: Rect, x: impl Fn(f64) -> f32) {
+        let (lo, hi) = self
+            .lines
+            .iter()
+            .flat_map(|l| &l.2)
+            .filter(|n| n.is_finite())
+            .fold((0_f64, 0_f64), |(a, b), &v| (a.min(v), b.max(v)));
+        let hi = if hi - lo < 1e-9 { lo + 1. } else { hi };
+        let span = hi - lo;
+        let y = |v: f64| graph.bottom() - graph.height() * ((v - lo) / span) as f32;
+        for i in 0..=4 {
+            let t = i as f64 / 4.;
+            let v = lo + t * span;
+            p.hline(graph.x_range(), y(v), (1., view::plot_grid(ui)));
+            p.text(
+                pos2(graph.left() - 7., y(v)),
+                Align2::RIGHT_CENTER,
+                format_tick(v, span),
+                FontId::proportional(13.),
+                ui.visuals().weak_text_color(),
+            );
+        }
+        for (color, _, data) in &self.lines {
+            let stroke = (1.8, view::trace_color(ui, *color));
+            let mut path = Vec::new();
+            let flush = |path: &mut Vec<egui::Pos2>| match path.as_slice() {
+                [] => (),
+                [point] => {
+                    p.circle_filled(*point, 2.5, stroke.1);
+                    path.clear();
+                }
+                _ => {
+                    p.add(Shape::line(std::mem::take(path), stroke));
+                }
+            };
+            for (i, &v) in data.iter().enumerate() {
+                if v.is_finite() {
+                    let t = if data.len() == 1 {
+                        0.5
+                    } else {
+                        i as f64 / (data.len() - 1) as f64
+                    };
+                    path.push(pos2(x(t), y(v)));
+                } else {
+                    flush(&mut path);
+                }
+            }
+            flush(&mut path);
+        }
+    }
+
     fn draw_inner(&self, ui: &mut Ui, height: f32, scrub_drag: bool) -> Option<f64> {
         let (rect, response) = ui.allocate_exact_size(
             vec2(ui.available_width(), height),
@@ -88,46 +139,8 @@ impl Chart<'_> {
         if !graph.is_positive() {
             return None;
         }
-        let (lo, hi) = self
-            .lines
-            .iter()
-            .flat_map(|l| &l.2)
-            .filter(|n| n.is_finite())
-            .fold((0_f64, 0_f64), |(a, b), &v| (a.min(v), b.max(v)));
-        let hi = if hi - lo < 1e-9 { lo + 1. } else { hi };
-        let span = hi - lo;
-        let y = |v: f64| graph.bottom() - graph.height() * ((v - lo) / span) as f32;
         let x = |t: f64| graph.left() + graph.width() * t as f32;
-        for i in 0..=4 {
-            let t = i as f64 / 4.;
-            let v = lo + t * span;
-            p.hline(graph.x_range(), y(v), (1., view::plot_grid(ui)));
-            label(
-                pos2(graph.left() - 7., y(v)),
-                Align2::RIGHT_CENTER,
-                format_tick(v, span),
-            );
-        }
-        for (color, _, data) in &self.lines {
-            let mut path = vec![];
-            let stroke = (1.8, view::trace_color(ui, *color));
-            if let [v] = data.as_slice() {
-                if v.is_finite() {
-                    p.circle_filled(pos2(x(0.5), y(*v)), 2.5, stroke.1);
-                }
-                continue;
-            }
-            for (i, &v) in data.iter().enumerate() {
-                if v.is_finite() {
-                    path.push(pos2(x(i as f64 / (data.len() - 1) as f64), y(v)));
-                } else if !path.is_empty() {
-                    p.add(Shape::line(std::mem::take(&mut path), stroke));
-                }
-            }
-            if !path.is_empty() {
-                p.add(Shape::line(path, stroke));
-            }
-        }
+        self.plot_series(ui, &p, graph, x);
         let [start, end] = self.range;
         let dx = end - start;
         let base = graph.bottom() + 8.;
@@ -158,17 +171,15 @@ impl Chart<'_> {
         };
         response.on_hover_ui(|ui| {
             ui.label(format!("{value:.3} {}", self.x));
-            for (c, name, d) in &self.lines {
-                if d.is_empty() {
-                    continue;
+            for (c, name, data) in &self.lines {
+                let idx = (t * data.len().saturating_sub(1) as f64).round() as usize;
+                if let Some(&v) = data.get(idx).filter(|v| v.is_finite()) {
+                    let separator = if name.is_empty() { "" } else { ": " };
+                    ui.colored_label(
+                        view::trace_color(ui, *c),
+                        format!("{name}{separator}{v:.4}"),
+                    );
                 }
-                let idx = (t * (d.len() - 1) as f64).round() as usize;
-                let prefix = if name.is_empty() {
-                    String::new()
-                } else {
-                    format!("{name}: ")
-                };
-                ui.colored_label(view::trace_color(ui, *c), format!("{prefix}{:.4}", d[idx]));
             }
         });
         click.then_some(value)
