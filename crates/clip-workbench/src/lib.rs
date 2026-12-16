@@ -136,6 +136,26 @@ fn show_workbench_footer(
     status_msg: &mut ui_ext::StatusToast,
     palette: &AppPalette,
 ) -> egui::Rect {
+    let captions_rect = workbench_footer_hint(ui, view, palette);
+    status_msg.render_overlay(
+        ui.ctx(),
+        ui.scope_id().with("workbench_status"),
+        egui::Align2::CENTER_BOTTOM,
+        egui::vec2(
+            0.0,
+            captions_rect.top() - ui.ctx().content_rect().bottom() - ui_ext::SPACE_SM,
+        ),
+        ui_ext::feedback_time(),
+        palette,
+    );
+    captions_rect
+}
+
+fn workbench_footer_hint(
+    ui: &mut egui::Ui,
+    view: WorkbenchView,
+    palette: &AppPalette,
+) -> egui::Rect {
     let hint = match view {
         WorkbenchView::Palette => {
             "[Enter] Execute & Paste  |  [F3 / Tab] Node Flows  |  [Esc] Dismiss"
@@ -144,12 +164,7 @@ fn show_workbench_footer(
             "[Right/Mid Drag] Pan Canvas  |  [Scroll] Zoom  |  [F1] Quick Palette  |  [Esc] Dismiss"
         }
         WorkbenchView::Tools(_) => {
-            let bottom = egui::Rect::from_min_size(ui.max_rect().left_bottom(), egui::Vec2::ZERO);
-            status_msg.render_overlay(
-                ui.ctx(), ui.scope_id().with("workbench_status"), egui::Align2::CENTER_BOTTOM,
-                egui::vec2(0., -ui_ext::SPACE_SM), ui_ext::feedback_time(), palette,
-            );
-            return bottom;
+            return egui::Rect::from_min_size(ui.max_rect().left_bottom(), egui::Vec2::ZERO);
         }
         WorkbenchView::AutoActions => "[Click] Toggle Setting  |  [Esc] Dismiss",
     };
@@ -192,17 +207,6 @@ fn show_workbench_footer(
                 .galley(rect.min, hint_galley.clone(), egui::Color32::PLACEHOLDER);
             captions_rect = captions_rect.union(rect);
         });
-    status_msg.render_overlay(
-        ui.ctx(),
-        ui.scope_id().with("workbench_status"),
-        egui::Align2::CENTER_BOTTOM,
-        egui::vec2(
-            0.0,
-            captions_rect.top() - ui.ctx().content_rect().bottom() - ui_ext::SPACE_SM,
-        ),
-        ui_ext::feedback_time(),
-        palette,
-    );
     captions_rect
 }
 

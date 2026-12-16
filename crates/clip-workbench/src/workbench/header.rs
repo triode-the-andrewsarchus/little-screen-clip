@@ -1,5 +1,20 @@
 use super::*;
 
+fn mirror_height_scale(content_height: f32, has_audio_strip: bool) -> f32 {
+    let base: f32 = if content_height < 640.0 {
+        0.65
+    } else if content_height < 780.0 {
+        0.80
+    } else {
+        1.0
+    };
+    if has_audio_strip {
+        (base * 0.80).max(0.50)
+    } else {
+        base
+    }
+}
+
 impl WorkbenchApp {
     pub(crate) const SECTIONS: [(egui::Key, WorkbenchView, &'static str, Icon); 13] = [
         (
@@ -124,7 +139,13 @@ impl WorkbenchApp {
                     .clicked()
                 {
                     ui.ctx().copy_text(conv.primary_conversion.clone());
-                    self.status_msg = Some(format!("Copied: {}", conv.primary_conversion));
+                    self.status_msg.set(
+                        ui_ext::StatusMessage::new(
+                            icons::Icon::Copy,
+                            format!("Copied: {}", conv.primary_conversion),
+                        ),
+                        ui_ext::feedback_time(),
+                    );
                 }
             } else if let Some(net) = detect_network_preview(trimmed) {
                 ui.add_space(crate::ui_ext::SPACE_SM);
@@ -145,7 +166,13 @@ impl WorkbenchApp {
                 {
                     let lines = net.summary_lines().join("\n");
                     ui.ctx().copy_text(lines.clone());
-                    self.status_msg = Some("Copied network info".to_string());
+                    self.status_msg.set(
+                        ui_ext::StatusMessage::new(
+                            icons::Icon::Copy,
+                            "Copied network info".to_string(),
+                        ),
+                        ui_ext::feedback_time(),
+                    );
                 }
             } else if let Some(ts) = detect_timestamp(trimmed) {
                 ui.add_space(crate::ui_ext::SPACE_SM);
@@ -164,66 +191,51 @@ impl WorkbenchApp {
                     .clicked()
                 {
                     ui.ctx().copy_text(ts.utc_iso.clone());
-                    self.status_msg = Some(format!("Copied ISO 8601: {}", ts.utc_iso));
+                    self.status_msg.set(
+                        ui_ext::StatusMessage::new(
+                            icons::Icon::Copy,
+                            format!("Copied ISO 8601: {}", ts.utc_iso),
+                        ),
+                        ui_ext::feedback_time(),
+                    );
                 }
             }
         }
     }
 
-    fn loading_status(&self, ui: &mut egui::Ui) {
-        if !self.state_loaded
-            || (self.view == WorkbenchView::Palette
-                && self.mirror_texture.is_none()
-                && self.mirror_job.is_some())
-        {
-            ui.spinner();
-            ui.label(if self.state_loaded {
-                "Preparing preview…"
-            } else {
-                "Loading clipboard…"
-            });
-        }
-        if let Some(error) = &self.mirror_error {
-            ui.label(format!("Preview unavailable: {error}"));
-        }
-        if self.spreadsheet_load_job.is_some() {
-            ui.spinner();
-            ui.label("Opening spreadsheet…");
-        }
-    }
     pub(crate) fn render_workbench_header(&mut self, root: &mut egui::Ui) {
         let ctx = &root.ctx().clone();
         if self.view == WorkbenchView::Palette && (self.dirty_mirror || self.mirror_job.is_some()) {
             self.update_mirror_texture(ctx);
         }
-        let header_bg = hex_to_c32(&self.ui_palette.colors.surface_panel);
-        egui::Panel::top("header_panel")
+        // Top Header Panel: Mirror of Trofeo Screen + Tabs
+        let colors = crate::ui_appearance::WorkbenchColors::from_palette(&self.ui_palette);
+
+        let header = egui::Panel::top("header_panel")
             .frame(
                 egui::Frame::NONE
-                    .fill(header_bg)
-                    .inner_margin(egui::Margin::symmetric(crate::ui_ext::PANEL_INSET as i8, 6)),
+                    .fill(colors.panel)
+                    .inner_margin(egui::Margin::from(egui::vec2(
+                        crate::ui_ext::PANEL_INSET,
+                        crate::ui_ext::SPACE_SM,
+                    ))),
             )
             .show(root, |ui| {
-                // Keep the navigation strip stationary when the clipboard mirror opens.
-                self.navigation(ui, header_bg);
-                if self.view == WorkbenchView::Palette
-                    || !self.state_loaded
-                    || self.mirror_error.is_some()
-                    || self.spreadsheet_load_job.is_some()
-                {
-                    ui.horizontal_wrapped(|ui| {
-                        self.render_mirror_presentation_controls(ui);
-                        self.loading_status(ui);
-                    });
-                }
+                self.navigation(ui, &colors);
                 if self.view == WorkbenchView::Palette && !self.tools.finder.open {
+                    self.render_mirror_presentation_controls(ui);
                     ui.add_space(crate::ui_ext::SPACE_SM);
+                    let height_scale = mirror_height_scale(
+                        ui.ctx().content_rect().height(),
+                        self.rolling_audio_strip.is_some(),
+                    );
                     let mirror_action = ScreenMirrorWidget::new(
                         self.mirror_texture.as_ref(),
                         self.config.slots.left_priors,
                         &mut self.dragging_slot,
                         &self.selected_slots,
                     )
+                    .with_height_scale(height_scale)
                     .with_native(
                         (self.native_mirror_mode
                             == Some(shell::native_mirror::MirrorPresentation::Native))
@@ -234,10 +246,43 @@ impl WorkbenchApp {
                     self.handle_mirror_action(mirror_action);
                 }
             });
+        let hr = header.response.rect;
+        root.painter().line_segment(
+            [hr.left_bottom(), hr.right_bottom()],
+            egui::Stroke::new(1.0_f32, colors.border_subtle),
+        );
     }
-    fn navigation(&mut self, ui: &mut egui::Ui, bg: egui::Color32) {
+
+    fn header_status(&self, ui: &mut egui::Ui, colors: &ui_appearance::WorkbenchColors) {
+        if let Some(error) = &self.mirror_error {
+            Icon::Alert
+                .ui(ui, ui_ext::CONTROL_ICON_SIZE, colors.warning)
+                .on_hover_text(format!("Preview unavailable: {error}"));
+            return;
+        }
+        let mirror_pending = !self.state_loaded
+            || (self.view == WorkbenchView::Palette
+                && self.mirror_texture.is_none()
+                && self.mirror_job.is_some());
+        let header_busy = mirror_pending || self.spreadsheet_load_job.is_some();
+        let header_busy_tip = if self.spreadsheet_load_job.is_some() {
+            "Opening spreadsheet…"
+        } else if self.state_loaded {
+            "Preparing preview…"
+        } else {
+            "Loading clipboard…"
+        };
+        ui_ext::loading_icon_slot(
+            ui,
+            egui::Id::unique("wb_header_busy"),
+            header_busy,
+            header_busy_tip,
+        );
+    }
+
+    fn navigation(&mut self, ui: &mut egui::Ui, colors: &ui_appearance::WorkbenchColors) {
         let roomy = ui.available_width() > 1270.;
-        let actions = if roomy { 212. } else { 88. };
+        let actions = if roomy { 240. } else { 110. };
         let tabs = (ui.available_width() - actions - ui.spacing().item_spacing.x).max(1.);
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
@@ -256,7 +301,7 @@ impl WorkbenchApp {
                         ui_ext::icon_button(
                             icon,
                             ui_ext::CONTROL_ICON_SIZE,
-                            bg,
+                            colors.raised,
                             None,
                             &self.ui_palette,
                         )
@@ -283,6 +328,7 @@ impl WorkbenchApp {
                     if search.on_hover_text("Find a tool  ·  Ctrl+K").clicked() {
                         self.tools.finder.toggle();
                     }
+                    self.header_status(ui, colors);
                     if switch {
                         self.toggle_appearance(ui.ctx());
                     }
@@ -325,5 +371,60 @@ impl WorkbenchApp {
             self.tools.finder.dismiss();
             self.view = view;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    #[test]
+    fn mirror_height_scale_caps_compact_and_audio_strip_windows() {
+        assert!((mirror_height_scale(560.0, false) - 0.65).abs() < 1e-5);
+        assert!((mirror_height_scale(700.0, false) - 0.80).abs() < 1e-5);
+        assert!((mirror_height_scale(900.0, false) - 1.0).abs() < 1e-5);
+        assert!((mirror_height_scale(560.0, true) - 0.52).abs() < 1e-5);
+        assert!((mirror_height_scale(900.0, true) - 0.80).abs() < 1e-5);
+    }
+
+    #[test]
+    fn workbench_header_keeps_navigation_and_finder_on_one_row_at_wide_width() {
+        let mut app = crate::workbench_layout_tests::test_workbench_app(None, VecDeque::new());
+        let ctx = egui::Context::default();
+        ui_ext::configure_workbench_style(&ctx);
+        let output = clip_ui::test_support::run_frame(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(2400.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.root_ui(|ui| {
+                    app.render_workbench_header(ui);
+                });
+            },
+        );
+        let find_rect = |needle: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == needle => {
+                        Some(text.galley.rect.translate(text.pos.to_vec2()))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing header text {needle:?}"))
+        };
+        let finder_rect = find_rect("Find tool    Ctrl+K");
+        let tab_rect = find_rect("Quick Palette [F1]");
+        assert!(
+            (finder_rect.center().y - tab_rect.center().y).abs() < 6.0,
+            "expected finder {finder_rect:?} and tab {tab_rect:?} on one row"
+        );
     }
 }

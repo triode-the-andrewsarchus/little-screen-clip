@@ -603,12 +603,12 @@ impl<'a, T: Copy + PartialEq> TabBar<'a, T> {
                     let prev_sel_id = self.id.with("overflow_prev_selected");
                     let mut scroll_x: f32 = ui.data(|data| data.get_temp(scroll_id)).unwrap_or(0.0);
                     let selected_idx = self.tabs.iter().position(|t| t.value == self.selected);
-                    let prev_idx: Option<usize> = ui.data(|data| data.get_temp(prev_sel_id));
-
-                    if let Some(sel_idx) = selected_idx
-                        && prev_idx != Some(sel_idx)
+                    // Reveal a new selection or a resized tab, then leave manual scrolling
+                    // alone. egui's temporary storage must read and write the same type.
+                    let selection = selected_idx.map(|idx| (idx, offsets[idx], viewport_w));
+                    if let Some((_, (tab_start, tab_w), _)) = selection
+                        && ui.data(|data| data.get_temp(prev_sel_id)) != Some(selection)
                     {
-                        let (tab_start, tab_w) = offsets[sel_idx];
                         scroll_x = scroll_tab_into_view(
                             scroll_x, tab_start, tab_w, viewport_w, max_scroll,
                         );
@@ -817,7 +817,7 @@ impl<'a, T: Copy + PartialEq> TabBar<'a, T> {
 
                     ui.data_mut(|data| {
                         data.insert_temp(scroll_id, scroll_x);
-                        data.insert_temp(prev_sel_id, selected_idx);
+                        data.insert_temp(prev_sel_id, selection);
                     });
 
                     row_rect
@@ -1321,6 +1321,23 @@ mod tests {
             !painted_narrow.iter().any(|t| t == "Creative FX"),
             "expected overflow below compact width {narrow_width}: {painted_narrow:?}"
         );
+    }
+
+    #[test]
+    fn overflow_keeps_manual_scroll_until_selection_or_width_changes() {
+        let ctx = egui::Context::default();
+        let scroll = Id::unique("test_tabs").with("overflow_scroll_x");
+        let offset = || ctx.data(|d| d.get_temp::<f32>(scroll).unwrap());
+        render(&ctx, 2, 160., false, vec![]);
+        assert!(offset() > 0.);
+        // Moving back towards the first tab must survive the next idle frame.
+        ctx.data_mut(|d| d.insert_temp(scroll, 0_f32));
+        render(&ctx, 2, 160., false, vec![]);
+        assert_eq!(offset(), 0.);
+        render(&ctx, 2, 150., false, vec![]);
+        assert!(offset() > 0.);
+        render(&ctx, 0, 150., false, vec![]);
+        assert_eq!(offset(), 0.);
     }
 
     #[test]
