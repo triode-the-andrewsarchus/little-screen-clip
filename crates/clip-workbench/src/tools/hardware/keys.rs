@@ -1,16 +1,17 @@
-//! Physical US reference layout. Extended keys still register outside the map.
+//! Physical ANSI/ISO keyboard tester with system layout auto-detection
+//! and persistent manual layout override.
+mod layouts;
+
+use crate::tools::settings::{STORAGE, Writer};
 use egui::{Align2, Context, FontId, Rect, Sense, StrokeKind, Ui, pos2, vec2};
 use egui_winit::{key_test, winit::keyboard::PhysicalKey};
-use std::collections::{BTreeMap, BTreeSet};
+use layouts::{ALL_LAYOUTS, LayoutId, MAIN_ANSI, MAIN_ISO, Prefs};
+use little_clip_core::jobs::task::Task;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
-const MAIN: &[&str] = &[
-    "Escape _:1 F1 F2 F3 F4 _:0.5 F5 F6 F7 F8 _:0.5 F9 F10 F11 F12",
-    "Backquote Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal Backspace:2",
-    "Tab:1.5 KeyQ KeyW KeyE KeyR KeyT KeyY KeyU KeyI KeyO KeyP BracketLeft BracketRight Backslash:1.5",
-    "CapsLock:1.75 KeyA KeyS KeyD KeyF KeyG KeyH KeyJ KeyK KeyL Semicolon Quote Enter:2.25",
-    "ShiftLeft:2.25 KeyZ KeyX KeyC KeyV KeyB KeyN KeyM Comma Period Slash ShiftRight:2.75",
-    "ControlLeft:1.25 SuperLeft:1.25 AltLeft:1.25 Space:6.25 AltRight:1.25 SuperRight:1.25 ContextMenu:1.25 ControlRight:1.25",
-];
 const NAV: &[&str] = &[
     "PrintScreen ScrollLock Pause",
     "Insert Home PageUp",
@@ -28,46 +29,19 @@ const PAD: &[&str] = &[
     "Numpad0:2 NumpadDecimal",
 ];
 
-fn caption(name: &str) -> &str {
-    let short = name
-        .trim_start_matches("Key")
-        .trim_start_matches("Digit")
-        .trim_start_matches("Numpad");
-    match short {
-        "Escape" => "Esc",
-        "Backquote" => "`",
-        "Minus" | "Subtract" => "−",
-        "Equal" => "=",
-        "Add" => "+",
-        "Divide" | "Slash" => "/",
-        "Multiply" => "×",
-        "BracketLeft" => "[",
-        "BracketRight" => "]",
-        "Backslash" => "\\",
-        "Semicolon" => ";",
-        "Quote" => "'",
-        "Comma" => ",",
-        "Period" | "Decimal" => ".",
-        "Backspace" => "Backspace",
-        "CapsLock" => "Caps",
-        "ControlLeft" | "ControlRight" => "Ctrl",
-        "AltLeft" | "AltRight" => "Alt",
-        "SuperLeft" | "SuperRight" => "Super",
-        "ShiftLeft" | "ShiftRight" => "Shift",
-        "ContextMenu" => "Menu",
-        "ArrowLeft" => "←",
-        "ArrowRight" => "→",
-        "ArrowUp" => "↑",
-        "ArrowDown" => "↓",
-        "PrintScreen" => "Prt",
-        "ScrollLock" => "Scr",
-        "NumLock" => "Num",
-        "PageUp" => "PgUp",
-        "PageDown" => "PgDn",
-        "Insert" => "Ins",
-        "Delete" => "Del",
-        _ => short,
+fn caption(layout: LayoutId, name: &str) -> &str {
+    let mapped = layout.caption(name);
+    if !mapped.is_empty() {
+        return mapped;
     }
+    name.trim_start_matches("Key")
+        .trim_start_matches("Digit")
+        .trim_start_matches("Numpad")
+}
+
+struct InitResult {
+    prefs: Result<Prefs, String>,
+    detected: Option<(LayoutId, String)>,
 }
 
 #[derive(Default)]
@@ -77,6 +51,13 @@ pub(super) struct Tester {
     hits: BTreeMap<String, usize>,
     peak: usize,
     last: String,
+    prefs: Prefs,
+    detected: Option<(LayoutId, String)>,
+    init_started: bool,
+    init_job: Option<Task<InitResult>>,
+    detect_job: Option<Task<Option<(LayoutId, String)>>>,
+    writer: Writer<()>,
+    storage_error: Option<String>,
 }
 
 impl Tester {
@@ -85,6 +66,56 @@ impl Tester {
             key_test::stop(&ctx);
         }
         self.down.clear();
+    }
+
+    fn active_layout(&self) -> LayoutId {
+        self.prefs
+            .manual_layout
+            .or(self.detected.as_ref().map(|(id, _)| *id))
+            .unwrap_or(LayoutId::QwertyUs)
+    }
+
+    fn poll_state(&mut self, ctx: &Context) {
+        if !self.init_started {
+            self.init_started = true;
+            let ctx = ctx.clone();
+            self.init_job = Some(Task::start_unbounded(&STORAGE, move |_| {
+                let res = InitResult {
+                    prefs: layouts::load_prefs(),
+                    detected: layouts::detect_system_layout(),
+                };
+                ctx.request_repaint();
+                res
+            }));
+        }
+        if let Some(job) = &self.init_job {
+            if let Some(res) = job.poll() {
+                self.init_job = None;
+                match res {
+                    Ok(InitResult { prefs, detected }) => {
+                        match prefs {
+                            Ok(p) => self.prefs = p,
+                            Err(e) => self.storage_error = Some(e),
+                        }
+                        self.detected = detected;
+                    }
+                    Err(e) => self.storage_error = Some(e.to_string()),
+                }
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(25));
+            }
+        }
+        if let Some(job) = &self.detect_job {
+            if let Some(res) = job.poll() {
+                self.detect_job = None;
+                if let Ok(detected) = res {
+                    self.detected = detected;
+                }
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(25));
+            }
+        }
+        self.writer.poll(ctx);
     }
 
     fn record(&mut self, key: String, pressed: bool) {
@@ -114,8 +145,11 @@ impl Tester {
             }
         }
     }
+
     pub fn show(&mut self, ui: &mut Ui) {
+        self.poll_state(ui.ctx());
         self.collect_keys();
+        let layout = self.active_layout();
         ui.horizontal_wrapped(|ui| {
             let testing = self.capture.is_some();
             if ui
@@ -135,6 +169,49 @@ impl Tester {
                 self.peak = self.down.len();
             }
             ui.separator();
+            ui.label("Layout");
+            let selected_text = match self.prefs.manual_layout {
+                Some(id) => id.label().to_owned(),
+                None => match &self.detected {
+                    Some((id, raw)) => format!("Auto ({} · {raw})", id.label()),
+                    None => format!("Auto ({})", LayoutId::QwertyUs.label()),
+                },
+            };
+            let mut next_manual = self.prefs.manual_layout;
+            egui::ComboBox::from_id_salt("keyboard_layout")
+                .selected_text(selected_text)
+                .show_ui(ui, |ui| {
+                    let auto_text = match &self.detected {
+                        Some((id, raw)) => format!("Auto (detected: {} · {raw})", id.label()),
+                        None => format!("Auto (fallback: {})", LayoutId::QwertyUs.label()),
+                    };
+                    ui.selectable_value(&mut next_manual, None, auto_text);
+                    ui.separator();
+                    for &id in ALL_LAYOUTS {
+                        ui.selectable_value(&mut next_manual, Some(id), id.label());
+                    }
+                });
+            if next_manual != self.prefs.manual_layout {
+                self.prefs.manual_layout = next_manual;
+                self.storage_error = None;
+                let prefs = self.prefs;
+                self.writer
+                    .start(ui.ctx(), move || layouts::save_prefs(prefs));
+            }
+            if self.prefs.manual_layout.is_none()
+                && ui
+                    .add_enabled(self.detect_job.is_none(), egui::Button::new("Re-detect"))
+                    .on_hover_text("Re-query OS / compositor active keyboard layout")
+                    .clicked()
+            {
+                let ctx = ui.ctx().clone();
+                self.detect_job = Some(Task::start_unbounded(&STORAGE, move |_| {
+                    let res = layouts::detect_system_layout();
+                    ctx.request_repaint();
+                    res
+                }));
+            }
+            ui.separator();
             ui.strong(format!("{} tested", self.hits.len()));
             ui.label(format!(
                 "{} held    ·    {} simultaneous peak",
@@ -142,13 +219,32 @@ impl Tester {
                 self.peak
             ));
             if !self.last.is_empty() {
-                ui.monospace(format!("{}   ×{}", self.last, self.hits[&self.last]));
+                ui.monospace(format!(
+                    "{} ({})   ×{}",
+                    caption(layout, &self.last),
+                    self.last,
+                    self.hits[&self.last]
+                ));
             }
         });
+        if let Some(err) = self
+            .storage_error
+            .as_deref()
+            .or(self.writer.error.as_deref())
+        {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                format!("Layout settings · {err}"),
+            );
+        }
         ui.add_space(10.);
-        ui.weak(if self.capture.is_some() {"Testing physical keys, including Esc and F keys. Click Stop test or switch windows to finish."} else {"Start test, then press each key. System shortcuts may be intercepted by the desktop."});
+        ui.weak(if self.capture.is_some() {
+            "Testing physical keys, including Esc and F keys. Click Stop test or switch windows to finish."
+        } else {
+            "Start test, then press each key. System shortcuts may be intercepted by the desktop."
+        });
         ui.add_space(16.);
-        self.draw_map(ui);
+        self.draw_map(ui, layout);
         ui.add_space(12.);
         ui.horizontal_wrapped(|ui| {
             ui.label("Held");
@@ -156,14 +252,15 @@ impl Tester {
                 ui.weak("—");
             }
             for name in &self.down {
-                ui.strong(name);
+                ui.strong(format!("{} ({name})", caption(layout, name)));
             }
         });
+        let main = if layout.is_iso() { MAIN_ISO } else { MAIN_ANSI };
         let extra = self
             .hits
             .keys()
             .filter(|name| {
-                !MAIN
+                !main
                     .iter()
                     .chain(NAV)
                     .chain(PAD)
@@ -177,11 +274,12 @@ impl Tester {
         }
     }
 
-    fn draw_map(&self, ui: &mut Ui) {
+    fn draw_map(&self, ui: &mut Ui, layout: LayoutId) {
+        let main = if layout.is_iso() { MAIN_ISO } else { MAIN_ANSI };
         let w = ui.available_width();
         let unit = (w / 23.).min(104.);
         let (r, _) = ui.allocate_exact_size(vec2(w, unit * 6.5), Sense::hover());
-        for (offset, block) in [(0., MAIN), (15.5, NAV), (19., PAD)] {
+        for (offset, block) in [(0., main), (15.5, NAV), (19., PAD)] {
             for (i, row) in block.iter().enumerate() {
                 let mut x = offset;
                 for code in row.split_ascii_whitespace() {
@@ -198,14 +296,15 @@ impl Tester {
                     let keycap =
                         Rect::from_min_size(corner, vec2(width, h) * unit).shrink(unit * 0.045);
                     if key != "_" {
-                        self.cap(ui, keycap, key, unit);
+                        self.cap(ui, keycap, key, unit, layout);
                     }
                     x += width;
                 }
             }
         }
     }
-    fn cap(&self, ui: &mut Ui, r: Rect, key: &str, unit: f32) {
+
+    fn cap(&self, ui: &mut Ui, r: Rect, key: &str, unit: f32, layout: LayoutId) {
         let v = ui.visuals();
         let a = v.selection.bg_fill;
         let bg = v.widgets.inactive.bg_fill;
@@ -223,10 +322,10 @@ impl Tester {
         } else {
             v.text_color()
         };
-        let label = caption(key);
+        let label = caption(layout, key);
         let fs = (unit * 0.34)
             .min(21.)
-            .min(r.width() * 1.48 / label.chars().count() as f32);
+            .min(r.width() * 1.48 / label.chars().count().max(1) as f32);
         ui.painter().rect(
             r,
             unit * 0.11,
@@ -253,15 +352,17 @@ impl Tester {
                 .circle_filled(r.center_bottom() - vec2(0., unit * 0.1), unit * 0.034, a);
         }
         ui.interact(r, ui.scope_id().with(key), Sense::hover())
-            .on_hover_text(format!("{key}   ×{hit}"));
+            .on_hover_text(format!("{label} ({key})   ×{hit}"));
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn rollover_counts_physical_presses_once() {
-        let mut t = super::Tester::default();
+        let mut t = Tester::default();
         for key in ["ShiftLeft", "KeyA", "KeyA", "ShiftRight"] {
             t.record(key.into(), true);
         }
@@ -271,5 +372,25 @@ mod tests {
         assert_eq!(t.down.len(), 2);
         t.stop();
         assert!(t.down.is_empty());
+    }
+
+    #[test]
+    fn renders_ansi_and_iso_layouts_cleanly() {
+        let ctx = Context::default();
+        let mut tester = Tester {
+            init_started: true,
+            detected: Some((LayoutId::Dvorak, "English (Dvorak)".to_owned())),
+            ..Default::default()
+        };
+        assert_eq!(tester.active_layout(), LayoutId::Dvorak);
+        tester.prefs.manual_layout = Some(LayoutId::QwertzDe);
+        assert_eq!(tester.active_layout(), LayoutId::QwertzDe);
+        tester.record("IntlBackslash".to_owned(), true);
+        let mut raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1000., 600.))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw.take(), |ui| tester.show(ui));
+        out.textures_delta.clear();
     }
 }
