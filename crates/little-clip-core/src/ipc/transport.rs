@@ -32,32 +32,33 @@ pub fn request_on_send(
     let mut stream = UnixStream::connect(runtime.socket_path())?;
     stream.set_read_timeout(timeout)?;
     stream.set_write_timeout(timeout)?;
-    // Probe on the same stream. An old daemon rejects the read-only
-    // command, so we can safely choose the legacy encoding before handoff.
-    if let IpcRequest::PushImage { bytes, mime, hand } = request {
-        stream.write_all(&encode_request(
-            &IpcRequest::GetCapabilities,
-            max_request_bytes,
-        )?)?;
-        match read_response(BufReader::new(&stream), 4096)? {
-            IpcResponse::Capabilities {
-                base64_images: true,
-                ..
-            } => {}
-            IpcResponse::Capabilities { .. } | IpcResponse::Error { .. } => {
-                let legacy = Legacy::PushImage {
-                    bytes,
-                    mime,
-                    hand: *hand,
-                };
-                encoded = BoundedRequest::encode(&legacy, max_request_bytes)?.bytes;
-            }
-            _ => return Err("Unexpected daemon capability response".into()),
-        }
+    if let IpcRequest::PushImage { bytes, mime, hand } = request
+        && !supports_base64(&mut stream, max_request_bytes)?
+    {
+        let legacy = Legacy::PushImage {
+            bytes,
+            mime,
+            hand: *hand,
+        };
+        encoded = BoundedRequest::encode(&legacy, max_request_bytes)?.bytes;
     }
     on_send();
     stream.write_all(&encoded)?;
     read_response(BufReader::new(stream), max_bytes)
+}
+
+// Negotiate on the same connection before the ownership handoff. Legacy
+// daemons reject the read-only probe and accept the subsequent array frame.
+fn supports_base64(
+    stream: &mut UnixStream,
+    limit: usize,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    stream.write_all(&encode_request(&IpcRequest::GetCapabilities, limit)?)?;
+    match read_response(BufReader::new(stream), 4096)? {
+        IpcResponse::Capabilities { base64_images, .. } => Ok(base64_images),
+        IpcResponse::Error { .. } => Ok(false),
+        _ => Err("Unexpected daemon capability response".into()),
+    }
 }
 
 fn read_response(
@@ -190,6 +191,43 @@ mod tests {
         let invalid = br#"{"PushImage":{"bytes":"**","mime":"image/png"}}"#;
         assert!(serde_json::from_slice::<IpcRequest>(invalid).is_err());
     }
+    #[test]
+    fn negotiation_only_selects_compact_encoding_with_explicit_support() {
+        for (response, expected) in [
+            (
+                IpcResponse::Capabilities {
+                    version: 1,
+                    base64_images: true,
+                },
+                true,
+            ),
+            (
+                IpcResponse::Capabilities {
+                    version: 1,
+                    base64_images: false,
+                },
+                false,
+            ),
+            (
+                IpcResponse::Error {
+                    error: "Unknown command".into(),
+                },
+                false,
+            ),
+        ] {
+            let (mut client, mut daemon) = UnixStream::pair().unwrap();
+            serde_json::to_writer(&daemon, &response).unwrap();
+            daemon.write_all(b"\n").unwrap();
+            assert_eq!(supports_base64(&mut client, 1024).unwrap(), expected);
+            let mut probe = String::new();
+            BufReader::new(daemon).read_line(&mut probe).unwrap();
+            assert!(matches!(
+                serde_json::from_str(&probe),
+                Ok(IpcRequest::GetCapabilities)
+            ));
+        }
+    }
+
     #[test]
     fn request_limit_includes_newline_before_handoff() {
         let request = IpcRequest::GetState;
