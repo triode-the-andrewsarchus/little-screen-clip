@@ -9,10 +9,10 @@ pub(super) struct Editor {
     tree: bool,
     swap: transform::Swap,
     compact: bool,
-    cache: Cache<(String, usize, usize), (Value, Result<String>)>,
+    cache: Cache<(String, usize, usize, bool), (Value, Result<String>)>,
 }
 fn convert(
-    (text, from, to): (String, usize, usize),
+    (text, from, to, compact): (String, usize, usize, bool),
     _: &AtomicBool,
 ) -> Result<(Value, Result<String>)> {
     let value: Value = match from {
@@ -48,6 +48,7 @@ fn convert(
         }
     };
     let out = match to {
+        0 if compact => serde_json::to_string(&value).map_err(|e| e.to_string()),
         0 => serde_json::to_string_pretty(&value).map_err(|e| e.to_string()),
         1 => serde_saphyr::to_string(&value).map_err(|e| e.to_string()),
         2 => toml::to_string_pretty(&value).map_err(|e| e.to_string()),
@@ -144,21 +145,29 @@ impl Editor {
             }
             if self.text.trim().is_empty() {
                 let ex = EXAMPLES[self.from];
-                let result = convert((ex.into(), self.from, self.to), &AtomicBool::new(false))
-                    .and_then(|(_, v)| v)
-                    .unwrap_or_else(|e| e);
+                let result = convert(
+                    (ex.into(), self.from, self.to, self.compact),
+                    &AtomicBool::new(false),
+                )
+                .and_then(|(_, v)| v)
+                .unwrap_or_else(|e| e);
                 transform::reference(r, "Document conversion", ex, &result);
                 return;
             }
-            let key = (self.text.clone(), self.from, self.to);
+            r.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut self.tree, false, "Output");
+                ui.selectable_value(&mut self.tree, true, "Tree");
+                if !self.tree && self.to == 0 {
+                    ui.checkbox(&mut self.compact, "Minify");
+                }
+            });
+            let key = (
+                self.text.clone(),
+                self.from,
+                self.to,
+                self.compact && self.to == 0,
+            );
             if let Some((v, out)) = self.cache.get(r, false, key, convert) {
-                r.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut self.tree, false, "Output");
-                    ui.selectable_value(&mut self.tree, true, "Tree");
-                    if !self.tree && self.to == 0 {
-                        ui.checkbox(&mut self.compact, "Minify");
-                    }
-                });
                 if self.tree {
                     ScrollArea::both()
                         .id_salt("document")
@@ -166,14 +175,7 @@ impl Editor {
                     return;
                 }
                 match out {
-                    Ok(full) => {
-                        let compact;
-                        let text = if self.compact && self.to == 0 {
-                            compact = v.to_string();
-                            &compact
-                        } else {
-                            full
-                        };
+                    Ok(text) => {
                         r.horizontal_wrapped(|ui| {
                             copy(ui, "Copy", text);
                             if ui
@@ -202,7 +204,7 @@ impl Editor {
 #[test]
 fn preserves_csv_quoting() {
     let (_, csv) = convert(
-        ("name,tags\nAda,\"x,y\"\n".into(), 4, 4),
+        ("name,tags\nAda,\"x,y\"\n".into(), 4, 4, false),
         &AtomicBool::new(false),
     )
     .unwrap();

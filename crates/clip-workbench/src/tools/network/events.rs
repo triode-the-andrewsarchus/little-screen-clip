@@ -77,8 +77,9 @@ impl Log {
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
                     .hint_text("Filter interface, address or event")
-                    .desired_width(305.),
+                    .desired_width((305_f32).min((ui.available_width() - 72.).max(80.))),
             );
+            view::clear_text(ui, &mut self.filter);
             ui.selectable_value(&mut self.changes_only, false, "All");
             ui.selectable_value(&mut self.changes_only, true, "Changes only");
             ui.separator();

@@ -12,6 +12,7 @@ mod resolver;
 mod services;
 mod wake;
 mod web;
+pub(crate) use web::run_network_probe;
 
 use super::view;
 use crate::{
@@ -49,6 +50,11 @@ impl<T> Default for Job<T> {
 impl<T: Send + 'static> Job<T> {
     fn start(&mut self, f: impl FnOnce(&AtomicBool) -> Result<T> + Send + 'static) {
         self.task = Some(Task::start_unbounded(&JOBS, f));
+    }
+    fn cancel(&mut self) {
+        if self.task.take().is_some() {
+            self.result = Some(Err("Stopped when leaving this tool".into()));
+        }
     }
     fn poll(&mut self, ui: &Ui) -> bool {
         let Some(task) = &self.task else { return false };
@@ -166,6 +172,8 @@ impl Network {
         }
         self.speed.leave();
         self.wake.leave();
+        self.dns.leave();
+        self.web.leave();
         self.links.suspend();
         self.connections.suspend();
         self.services.stop();
@@ -194,7 +202,7 @@ impl Network {
             self.page,
             Info | Health | Latency | Ping | Wake | Calculators | Events
         ) {
-            self.links.poll(ui, self.page);
+            self.links.poll(ui, self.page, self.monitors[1].frozen());
         }
         egui::ScrollArea::vertical()
             .id_salt(("net", self.page as usize))

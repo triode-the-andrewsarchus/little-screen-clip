@@ -34,7 +34,7 @@ pub(super) struct Generator {
     builder: Builder,
     undo: egui::util::undoer::Undoer<Config>,
     output: Cache<Schema, Output>,
-    plain: Option<(Config, String)>,
+    plain: Cache<Config, String>,
     raw: bool,
 }
 impl Generator {
@@ -54,6 +54,7 @@ impl Generator {
             if history(ui, &mut self.undo, &mut self.settings) || mode != self.settings.mode {
                 self.builder = Builder::default();
                 self.output.cancel();
+                self.plain.cancel();
             }
         });
         ui.separator();
@@ -174,10 +175,7 @@ impl Generator {
                     .labelled_by(label.id);
             }
         });
-        if self.plain.as_ref().is_none_or(|(key, _)| key != cfg) {
-            self.plain = Some((cfg.clone(), cfg.plain_text()));
-        }
-        if let Some((_, text)) = &self.plain {
+        if let Some(text) = self.plain.get(ui, false, cfg.clone(), Config::plain_text) {
             ui.horizontal(|ui| {
                 copy(ui, "Copy output", text);
                 ui.weak(format!("{} bytes", text.len()));
@@ -211,17 +209,24 @@ fn counts(ui: &mut Ui, schema: &mut Schema, paragraphs: bool, seed: bool) {
 }
 
 impl Config {
-    fn plain_text(&self) -> String {
+    fn plain_text(self, cancel: &AtomicBool) -> Result<String> {
         let mut rng = StdRng::seed_from_u64(self.schema.seed);
         let separator = if self.mode == 3 { "\n\n" } else { "\n" };
-        (0..self.schema.rows)
-            .map(|i| match self.mode {
+        let mut text = String::new();
+        for i in 0..self.schema.rows {
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("Cancelled".into());
+            }
+            if i > 0 {
+                text.push_str(separator);
+            }
+            text.push_str(&match self.mode {
                 1 => (i128::from(self.first) + i128::from(self.step) * i as i128).to_string(),
                 2 => rng.random::<f64>().to_string(),
                 _ => lorem_paragraph(&mut rng, i == 0),
-            })
-            .collect::<Vec<_>>()
-            .join(separator)
+            });
+        }
+        Ok(text)
     }
 }
 
@@ -310,13 +315,16 @@ mod tests {
             ..Config::default()
         };
         config.schema.rows = 3;
-        let short = config.plain_text();
+        let short = config.clone().plain_text(&AtomicBool::new(false)).unwrap();
         assert!(short.starts_with("Lorem ipsum dolor sit amet, consectetur adipiscing elit."));
         assert_eq!(short.split("\n\n").count(), 3);
-        assert_eq!(short, config.plain_text());
+        assert_eq!(
+            short,
+            config.clone().plain_text(&AtomicBool::new(false)).unwrap()
+        );
 
         config.schema.rows = 5000;
-        let long = config.plain_text();
+        let long = config.clone().plain_text(&AtomicBool::new(false)).unwrap();
         assert!(long.strip_prefix(&short).unwrap().starts_with("\n\n"));
         let paragraphs: Vec<_> = long.split("\n\n").collect();
         assert_eq!(paragraphs.len(), 5000);
@@ -335,6 +343,9 @@ mod tests {
 
         config.schema.rows = 3;
         config.schema.seed += 1;
-        assert_ne!(config.plain_text(), short);
+        assert_ne!(
+            config.clone().plain_text(&AtomicBool::new(false)).unwrap(),
+            short
+        );
     }
 }

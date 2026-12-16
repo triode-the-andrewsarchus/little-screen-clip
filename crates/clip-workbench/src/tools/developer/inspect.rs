@@ -196,9 +196,23 @@ impl Timestamp {
                     ui.weak("Use Now to freeze this instant");
                 } else {
                     let offset = (time - Utc::now()).num_seconds();
-                    ui.weak(elapsed_label(offset))
-                        .on_hover_text(format!("UTC difference {offset:+} s"));
-                    ui.ctx().request_repaint_after(Duration::from_secs(1));
+                    let hovered = ui
+                        .weak(elapsed_label(offset))
+                        .on_hover_text(format!("UTC difference {offset:+} s"))
+                        .hovered();
+                    let quantum = match offset.unsigned_abs() {
+                        _ if hovered => 1,
+                        0..3600 => 1,
+                        3600..86400 => 60,
+                        _ => 3600,
+                    };
+                    let remainder = offset.unsigned_abs() % quantum;
+                    let delay = if offset > 0 {
+                        remainder + 1
+                    } else {
+                        quantum - remainder
+                    };
+                    ui.ctx().request_repaint_after(Duration::from_secs(delay));
                 }
             });
         });
@@ -294,7 +308,7 @@ impl Ids {
             ui.add(
                 TextEdit::singleline(&mut self.inspect)
                     .font(egui::TextStyle::Monospace)
-                    .desired_width(ui.available_width() - 133.)
+                    .desired_width((ui.available_width() - 133.).max(80.))
                     .hint_text("Paste a UUID or choose one below")
                     .char_limit(80),
             );
@@ -367,7 +381,7 @@ impl Ids {
                     ui.horizontal(|ui| {
                         if ui
                             .add_sized(
-                                vec2(ui.available_width() - 90., 32.),
+                                vec2((ui.available_width() - 90.).max(0.), 32.),
                                 egui::Button::selectable(
                                     current == Some(id),
                                     RichText::new(&s).monospace(),

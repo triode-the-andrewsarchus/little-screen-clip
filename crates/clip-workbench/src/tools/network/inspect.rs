@@ -1,4 +1,4 @@
-use super::{Duration, Instant, Job, Ui, command};
+use super::{Duration, Instant, Job, Ui, command, view};
 use egui::TextEdit;
 use egui_extras::Column;
 
@@ -59,9 +59,13 @@ impl Connections {
             ui.strong("Local sockets");
             ui.add(
                 TextEdit::singleline(&mut self.filter)
-                    .desired_width((ui.available_width() - 680.).clamp(185., 350.))
+                    .desired_width(
+                        ((ui.available_width() - 740.).clamp(185., 350.))
+                            .min((ui.available_width() - 72.).max(80.)),
+                    )
                     .hint_text("Address, port, process or PID"),
             );
+            view::clear_text(ui, &mut self.filter);
             for (i, name) in ["All", "Listening / bound", "Connected"].iter().enumerate() {
                 ui.selectable_value(&mut self.mode, i, *name);
             }
@@ -88,9 +92,14 @@ impl Connections {
                     .collect())
             });
             self.next = Some(Instant::now() + Duration::from_secs(2));
+            ui.ctx().request_repaint();
         }
-        if !self.paused {
-            ui.ctx().request_repaint_after(Duration::from_millis(500));
+        if !self.paused
+            && self.job.task.is_none()
+            && let Some(next) = self.next
+        {
+            ui.ctx()
+                .request_repaint_after(next.saturating_duration_since(Instant::now()));
         }
         let Some(Ok(all)) = &self.job.result else {
             self.job.status(ui);

@@ -1,8 +1,8 @@
 use super::*;
 use crate::tools::layout;
 
-#[derive(Default, Clone)]
-pub(super) struct Request {
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+pub(in crate::tools::network) struct Request {
     method: usize,
     url: String,
     headers: String,
@@ -11,8 +11,9 @@ pub(super) struct Request {
 const METHODS: [&str; 5] = ["GET", "HEAD", "POST", "PUT", "PATCH"];
 const BODY_LIMIT: usize = 512 * 1024;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Reply {
-    status: ureq::http::StatusCode,
+    status: u16,
     ms: u128,
     bytes: usize,
     source: String,
@@ -22,7 +23,7 @@ pub(super) struct Reply {
     formatted: Option<String>,
     binary: bool,
 }
-fn send(req: Request) -> Result<Reply> {
+pub(super) fn send(req: Request) -> Result<Reply> {
     let start = Instant::now();
     let url = Url::parse(req.url.trim()).map_err(|e| e.to_string())?;
     if !matches!(url.scheme(), "https" | "http")
@@ -32,7 +33,7 @@ fn send(req: Request) -> Result<Reply> {
         return Err("Use an HTTP(S) URL without embedded credentials.".into());
     }
     let mut request = ureq::http::Request::builder()
-        .method(METHODS[req.method])
+        .method(*METHODS.get(req.method).ok_or("Unknown HTTP method")?)
         .uri(&url[..url::Position::AfterQuery]);
     for line in req.headers.lines().filter(|s| !s.trim().is_empty()) {
         let (key, value) = line
@@ -86,7 +87,7 @@ fn send(req: Request) -> Result<Reply> {
             .and_then(|v| serde_json::to_string_pretty(&v).ok())
     };
     Ok(Reply {
-        status: response.status(),
+        status: response.status().as_u16(),
         ms: start.elapsed().as_millis(),
         bytes: bytes.len(),
         source: format!(
@@ -146,17 +147,25 @@ impl Request {
 }
 
 impl Reply {
+    fn text(&self, pretty: bool) -> &str {
+        self.formatted
+            .as_deref()
+            .filter(|_| pretty)
+            .unwrap_or(&self.body)
+    }
+
     fn show(&self, ui: &mut Ui, height: f32, headers: &mut bool, pretty: &mut bool) {
         ui.horizontal_wrapped(|ui| {
-            let color = if self.status.is_success() {
+            let status = ureq::http::StatusCode::from_u16(self.status).unwrap_or_default();
+            let color = if status.is_success() {
                 ui.visuals().hyperlink_color
-            } else if self.status.is_redirection() {
+            } else if status.is_redirection() {
                 ui.visuals().warn_fg_color
             } else {
                 ui.visuals().error_fg_color
             };
             ui.label(
-                RichText::new(self.status.to_string())
+                RichText::new(status.to_string())
                     .strong()
                     .color(color)
                     .size(21.),
@@ -182,7 +191,7 @@ impl Reply {
                 if self.formatted.is_some() {
                     ui.toggle_value(pretty, "Format JSON");
                 }
-                view::copy(ui, "Copy text", &self.body);
+                view::copy(ui, "Copy text", self.text(*pretty));
             }
         });
         if *headers {
@@ -199,12 +208,7 @@ impl Reply {
             if self.binary {
                 ui.weak("Text preview · invalid UTF-8 is replaced.");
             }
-            let shown = self
-                .formatted
-                .as_deref()
-                .filter(|_| *pretty)
-                .unwrap_or(&self.body);
-            view::code(ui, shown, height - 155.);
+            view::code(ui, self.text(*pretty), height - 155.);
         }
     }
 }
@@ -239,7 +243,8 @@ impl Web {
                 || enabled && submitted(ui, r)
             {
                 let request = self.request.clone();
-                self.response.start(move |_| send(request));
+                self.response.start(move |c| probe(Probe::Http(request), c));
+                ui.ctx().request_repaint();
             }
         });
         ui.add_space(8.);
@@ -289,7 +294,7 @@ fn loopback_http_reports_status_and_text() {
         ..Default::default()
     })
     .unwrap();
-    assert_eq!(reply.status.as_u16(), 404);
+    assert_eq!(reply.status, 404);
     assert_eq!(reply.body, "abc");
     server.join().unwrap();
 }

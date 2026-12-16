@@ -35,6 +35,12 @@ const DATA: &str = "region,units\nEast,15\nWest,12\nEast,22\nNorth,31";
 const QUERY: &str =
     "SELECT region, sum(units) AS total\nFROM data GROUP BY region\nORDER BY total DESC";
 impl Sql {
+    pub(super) fn cancel(&mut self) {
+        if self.job.take().is_some() {
+            self.dirty = true;
+        }
+    }
+
     pub(super) fn show(&mut self, ui: &mut Ui, hand: Option<&str>) {
         if let Some(result) = self.job.as_ref().and_then(Task::poll) {
             self.job = None;
@@ -50,6 +56,7 @@ impl Sql {
             let [l, r] = cols else { return };
             heading(l, "Table · data", |ui| {
                 self.dirty |= view::left_hand(ui, hand, &mut self.data, 1_000_000);
+                self.dirty |= view::clear_text(ui, &mut self.data);
                 ui.weak("CSV or TSV with headers");
             });
             self.dirty |= editor(
@@ -65,12 +72,16 @@ impl Sql {
                     "Run query",
                     self.job.is_none() && !needs_table && !self.query.trim().is_empty(),
                 );
+                self.dirty |= view::clear_text(ui, &mut self.query);
                 ui.weak("Ctrl + Enter");
             });
             self.dirty |= editor(l, &mut self.query, l.available_height(), "SELECT …");
             if self.job.is_some() {
                 r.ctx().request_repaint_after(Duration::from_millis(32));
                 r.spinner();
+                if r.button("Cancel query").clicked() {
+                    self.cancel();
+                }
             } else if needs_table {
                 start = false;
                 transform::reference(r, "Group rows by region", DATA, QUERY);
@@ -80,9 +91,10 @@ impl Sql {
         });
         if start && self.job.is_none() && !self.query.trim().is_empty() {
             let (data, sql) = (self.data.clone(), self.query.clone());
-            self.job = Some(Task::start_unbounded(BackgroundJobs::global(), move |_| {
-                run(&data, &sql).map_err(|e| e.to_string())
-            }));
+            self.job = Some(Task::start_unbounded(
+                BackgroundJobs::global(),
+                move |cancel| run(&data, &sql, cancel).map_err(|e| e.to_string()),
+            ));
             self.dirty = false;
             ui.ctx().request_repaint();
         }
@@ -114,21 +126,23 @@ impl Sql {
         }
     }
 }
-fn run(data: &str, sql: &str) -> SqlResult<String> {
+fn run(data: &str, sql: &str, cancel: &AtomicBool) -> SqlResult<String> {
     let mut db = Connection::open_in_memory()?;
     db.execute_batch("PRAGMA temp_store=MEMORY; PRAGMA trusted_schema=OFF;")?;
     db.set_limit(Limit::SQLITE_LIMIT_LENGTH, 1_048_576)?;
     db.set_limit(Limit::SQLITE_LIMIT_COLUMN, 128)?;
     db.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
     db.set_limit(Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 128)?;
+    let deadline = Instant::now() + Duration::from_secs(1);
+    db.progress_handler(500, Some(move || Instant::now() >= deadline))?;
     if !data.trim().is_empty() {
-        load(&mut db, data)?;
+        load(&mut db, data, cancel, deadline)?;
     }
     restrict(&mut db)?;
     query(&db, sql)
 }
 type SqlResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-fn load(db: &mut Connection, data: &str) -> SqlResult<()> {
+fn load(db: &mut Connection, data: &str, cancel: &AtomicBool, deadline: Instant) -> SqlResult<()> {
     let sep = if data.lines().next().unwrap_or("").contains('\t') {
         b'\t'
     } else {
@@ -153,6 +167,9 @@ fn load(db: &mut Connection, data: &str) -> SqlResult<()> {
         vec!["?"; headers.len()].join(",")
     ))?;
     for record in reader.records() {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) || Instant::now() >= deadline {
+            return Err("CSV import cancelled or timed out".into());
+        }
         let record = record?;
         insert.execute(rusqlite::params_from_iter(record.iter()))?;
     }
@@ -172,8 +189,6 @@ fn restrict(db: &mut Connection) -> SqlResult<()> {
         }
         _ => Authorization::Deny,
     }))?;
-    let start = Instant::now();
-    db.progress_handler(500, Some(move || start.elapsed() > Duration::from_secs(1)))?;
     Ok(())
 }
 fn query(db: &Connection, sql: &str) -> SqlResult<String> {
@@ -208,9 +223,11 @@ fn display_value(v: ValueRef<'_>) -> String {
 }
 #[test]
 fn sandbox_aggregates_pasted_rows_only() {
+    let cancel = AtomicBool::new(false);
+    assert!(run("x\n1", "SELECT * FROM data", &AtomicBool::new(true)).is_err());
     assert_eq!(
-        run("x,y\n1,4\n2,5", "SELECT sum(y) AS total FROM data").unwrap(),
+        run("x,y\n1,4\n2,5", "SELECT sum(y) AS total FROM data", &cancel).unwrap(),
         "total\n9\n"
     );
-    assert!(run("", "ATTACH ':memory:' AS other").is_err());
+    assert!(run("", "ATTACH ':memory:' AS other", &cancel).is_err());
 }

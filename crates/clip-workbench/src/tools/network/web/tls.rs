@@ -7,6 +7,7 @@ use openssl::{
 };
 use std::net::{IpAddr, TcpStream, ToSocketAddrs};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Connection {
     endpoint: String,
     protocol: String,
@@ -14,6 +15,7 @@ pub(super) struct Connection {
     chain: Vec<Certificate>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Certificate {
     name: String,
     days: Option<i32>,
@@ -97,7 +99,7 @@ fn target(text: &str, port: u16) -> Result<(String, u16)> {
     Ok((host, port))
 }
 
-fn certificate(host: String, port: u16) -> Result<Connection> {
+pub(super) fn certificate(host: String, port: u16) -> Result<Connection> {
     let timeout = Duration::from_secs(5);
     let stream = (host.as_str(), port)
         .to_socket_addrs()
@@ -241,7 +243,8 @@ impl Web {
                         self.host = host.clone();
                         self.port = port;
                         self.tls.result = None;
-                        self.tls.start(move |_| certificate(host, port));
+                        self.tls.start(move |c| probe(Probe::Tls(host, port), c));
+                        ui.ctx().request_repaint();
                     }
                     Err(e) => self.tls.result = Some(Err(e)),
                 }

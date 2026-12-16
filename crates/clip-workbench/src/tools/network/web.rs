@@ -20,6 +20,57 @@ pub(super) struct Web {
     encoded: bool,
 }
 
+impl Web {
+    pub(super) fn leave(&mut self) {
+        self.response.cancel();
+        self.tls.cancel();
+    }
+}
+
+// Blocking system resolution and TLS handshakes cannot be interrupted by a
+// Rust cancellation token. Isolate each explicit request in a bounded child.
+// Bodies, headers and URLs travel over stdin, never in the process list.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) enum Probe {
+    Http(http::Request),
+    Tls(String, u16),
+    Dns(String, String, String),
+}
+
+pub(super) fn probe<T: serde::de::DeserializeOwned>(
+    request: Probe,
+    cancel: &AtomicBool,
+) -> Result<T> {
+    let bytes = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
+    let output = CommandRequest::new(std::env::current_exe().map_err(|e| e.to_string())?)
+        .arg("--internal-network-probe")
+        .stdin_bytes(bytes)
+        .die_with_parent()
+        .timeout(Duration::from_secs(26))
+        .max_output_bytes(12 * 1024 * 1024)
+        .run_cancellable(cancel)
+        .map_err(|e| e.to_string())?;
+    if output.stdout_truncated {
+        return Err("Probe response too large".into());
+    }
+    serde_json::from_slice(&output.stdout).map_err(|e| format!("Network worker failed · {e}"))?
+}
+
+pub(crate) fn run_network_probe() {
+    use std::io::Read;
+    let input = std::io::stdin().lock().take(16 * 1024 * 1024);
+    let out = std::io::stdout().lock();
+    let _ = match serde_json::from_reader(input) {
+        Ok(Probe::Http(req)) => serde_json::to_writer(out, &http::send(req)),
+        Ok(Probe::Tls(host, port)) => serde_json::to_writer(out, &tls::certificate(host, port)),
+        Ok(Probe::Dns(name, kind, server)) => serde_json::to_writer(
+            out,
+            &dns::lookup(&name, &kind, &server, &AtomicBool::new(false)),
+        ),
+        Err(e) => serde_json::to_writer(out, &Err::<(), _>(e.to_string())),
+    };
+}
+
 type Fields = Vec<(String, String)>;
 
 fn submitted(ui: &Ui, response: egui::Response) -> bool {

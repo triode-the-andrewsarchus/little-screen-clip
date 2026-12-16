@@ -62,11 +62,24 @@ fn run(input: Input, cancel: &AtomicBool) -> Result<Matches> {
         }
         let range = cap.get(0).unwrap().range();
         m.result.push_str(&input.text[prev..range.start]);
-        if input.replacement.len().saturating_mul(range.len().max(1)) > 4_000_000 {
-            return Err("Replacement too large".into());
-        }
-        cap.expand(&input.replacement, &mut m.result);
-        if m.result.len() > 4_000_000 {
+        // Check each capture before appending it. A short pattern such as
+        // "$0$0" may expand to megabytes, while a long literal stays small.
+        let mut overflow = false;
+        regex_automata::util::interpolate::string(
+            &input.replacement,
+            |index, out| {
+                if let Some(group) = cap.get(index) {
+                    if out.len() + group.len() <= 4_000_000 {
+                        out.push_str(group.as_str());
+                    } else {
+                        overflow = true;
+                    }
+                }
+            },
+            |name| re.capture_names().position(|n| n == Some(name)),
+            &mut m.result,
+        );
+        if overflow || m.result.len() > 4_000_000 {
             return Err("Result exceeds 4 MB".into());
         }
         // Store offsets rather than duplicating potentially long or nested captures.
@@ -300,4 +313,16 @@ fn capture_navigation_retains_offsets_past_the_first_hundred_matches() {
     assert_eq!(&text[m.ranges[144].clone()], "π=100");
     assert_eq!(&text[m.captures[144][0].clone().unwrap()], "π");
     assert_eq!(excerpt(""), "∅");
+}
+
+#[test]
+fn replacement_limit_counts_actual_expansion() {
+    let mut input = Patterns::default().input;
+    input.text = "a".repeat(1_000_000);
+    input.pattern = "(?P<all>.+)".into();
+    input.replacement = "hello".into();
+    let cancel = AtomicBool::new(false);
+    assert_eq!(run(input.clone(), &cancel).unwrap().result, "hello");
+    input.replacement = "$all$1$0${all}!".into();
+    assert!(run(input, &cancel).is_err());
 }

@@ -404,7 +404,12 @@ impl Links {
             }
         }
     }
-    pub fn poll(&mut self, ui: &mut Ui, page: Page) {
+    pub fn poll(&mut self, ui: &mut Ui, page: Page, frozen: bool) {
+        let continuous = matches!(page, Page::Info | Page::Health | Page::Events)
+            || (page == Page::Latency && !frozen);
+        if !continuous {
+            self.sampler = None;
+        }
         if self.pending.poll(ui) {
             match self.pending.result.take() {
                 Some(Ok(data)) => self.accept(data),
@@ -415,10 +420,14 @@ impl Links {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
         let now = Instant::now();
-        if self.pending.task.is_none() && self.next.is_none_or(|at| now >= at) {
+        if self.pending.task.is_none() && self.next.is_none_or(|at| continuous && now >= at) {
             self.pending.start(move |cancel| sample(page, cancel));
+            ui.ctx().request_repaint();
             self.next = Some(now + Duration::from_secs(5));
             self.traffic_error = None;
+        }
+        if !continuous {
+            return;
         }
         if matches!(page, Page::Info | Page::Health | Page::Latency) {
             self.poll_traffic(ui);

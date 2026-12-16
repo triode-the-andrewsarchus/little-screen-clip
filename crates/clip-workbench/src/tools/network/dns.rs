@@ -28,8 +28,8 @@ pub(super) struct Dns {
     job: Job<Results>,
     submitted: String,
 }
-#[derive(Default)]
-struct Results {
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub(super) struct Results {
     answers: Vec<Row>,
     authorities: Vec<Row>,
     notes: Vec<String>,
@@ -44,7 +44,7 @@ fn row(record: &Record, server: &str) -> Row {
         server.into(),
     ]
 }
-fn lookup(name: &str, kind: &str, server: &str, cancel: &AtomicBool) -> Result<Results> {
+pub(super) fn lookup(name: &str, kind: &str, server: &str, cancel: &AtomicBool) -> Result<Results> {
     let servers = resolver::servers(server)?;
     let mut results = Results::default();
     for part in kind.split(" + ") {
@@ -73,6 +73,9 @@ fn lookup(name: &str, kind: &str, server: &str, cancel: &AtomicBool) -> Result<R
     Ok(results)
 }
 impl Dns {
+    pub(super) fn leave(&mut self) {
+        self.job.cancel();
+    }
     pub fn show(&mut self, ui: &mut Ui) {
         self.job.poll(ui);
         self.query_form(ui);
@@ -156,7 +159,10 @@ impl Dns {
                 let server = self.server.trim().to_owned();
                 self.submitted = format!("{name}   ·   {kind}");
                 self.job.result = None;
-                self.job.start(move |c| lookup(&name, kind, &server, c));
+                self.job.start(move |c| {
+                    super::web::probe(super::web::Probe::Dns(name, kind.into(), server), c)
+                });
+                ui.ctx().request_repaint();
             }
         });
     }

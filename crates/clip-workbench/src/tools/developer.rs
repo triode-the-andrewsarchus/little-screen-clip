@@ -42,6 +42,9 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn suspend(&mut self) {
+        self.sql.cancel();
+    }
     pub(super) fn hash_drop(&mut self, path: Option<std::path::PathBuf>, hovered: bool) {
         self.hashes.hovered = hovered;
         if let Some(path) = path {
@@ -49,6 +52,9 @@ impl State {
         }
     }
     pub(super) fn show(&mut self, ui: &mut Ui, index: usize, hand: Option<&str>) {
+        if index != 7 {
+            self.sql.cancel();
+        }
         ui.push_id(("developer", index), |ui| match index {
             0 => self.patterns.show(ui, hand),
             1 => self.structured.show(ui, hand),

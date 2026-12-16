@@ -147,9 +147,10 @@ impl Browser {
             }
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
-                    .desired_width(335.)
+                    .desired_width((335_f32).min((ui.available_width() - 72.).max(80.)))
                     .hint_text("Name, service, host, port or address"),
             );
+            view::clear_text(ui, &mut self.filter);
             if let Some((started, rx)) = &self.updates {
                 if let Ok(partial) = rx.try_recv() {
                     self.job.result = Some(Ok(partial));

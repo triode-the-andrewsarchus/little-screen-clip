@@ -32,6 +32,9 @@ impl Default for Monitor {
     }
 }
 impl Monitor {
+    pub(super) fn frozen(&self) -> bool {
+        self.frozen.is_some()
+    }
     pub fn stop(&mut self) {
         if self.streams.iter().any(Stream::running) {
             self.frozen = Some(Instant::now());
@@ -313,7 +316,7 @@ impl Monitor {
             });
             for (stream, ink) in self.streams.iter().zip([GREEN, BLUE]) {
                 ui.colored_label(
-                    ink,
+                    crate::tools::view::trace_color(ui, ink),
                     loaded_latency(&stream.samples, links, self.threshold, end, self.window),
                 );
             }

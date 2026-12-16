@@ -213,6 +213,9 @@ impl Attempt {
 impl Wake {
     pub(super) fn leave(&mut self) {
         self.inventory = Job::default();
+        for attempt in &mut self.history {
+            attempt.result.cancel();
+        }
     }
     fn select(&mut self, host: Host, index: Option<usize>) {
         self.edit = host;
@@ -262,8 +265,13 @@ impl Wake {
             target.port
         );
         let checking = target.check.is_some();
-        let mut result = Job::default();
-        result.start(move |cancel| {
+        // Reachability checks must not occupy the shared external command queue.
+        static WAKE: std::sync::LazyLock<little_clip_core::BackgroundJobs> =
+            std::sync::LazyLock::new(|| little_clip_core::BackgroundJobs::new(2, 8));
+        let task = super::Task::start_unbounded(&WAKE, move |cancel| {
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("Cancelled".into());
+            }
             let Some(ip) = target.send().map_err(|e| format!("Send failed · {e}"))? else {
                 return Ok("Packet sent · wake unconfirmed".into());
             };
@@ -276,7 +284,10 @@ impl Wake {
                 description,
                 mac: host.mac.clone(),
                 checking,
-                result,
+                result: Job {
+                    task: Some(task),
+                    result: None,
+                },
             },
         );
         self.history.truncate(8);
@@ -541,18 +552,20 @@ fn editor_fields(ui: &mut Ui, h: &mut Host, lans: &[Lan]) -> bool {
                 ("Device IPv4", &mut h.ip, "Optional for reachability"),
             ] {
                 ui.label(label);
-                changed |= ui
-                    .add(
-                        TextEdit::singleline(value)
-                            .desired_width(width)
-                            .char_limit(96)
-                            .hint_text(placeholder),
-                    )
-                    .changed();
+                let field = ui.add(
+                    TextEdit::singleline(&mut *value)
+                        .desired_width(width)
+                        .char_limit(96)
+                        .hint_text(placeholder),
+                );
+                changed |= field.changed();
+                if label == "MAC address"
+                    && field.lost_focus()
+                    && let Some(mac) = canonical(value)
+                {
+                    *value = mac;
+                }
                 ui.end_row();
-            }
-            if let Some(mac) = canonical(&h.mac) {
-                h.mac = mac;
             }
             changed |= network_picker(ui, h, lans, width);
             ui.end_row();

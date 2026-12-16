@@ -23,6 +23,7 @@ mod multisample;
 use history::history;
 mod map;
 mod network;
+pub(crate) use network::run_network_probe;
 mod preview;
 mod reflow;
 mod roots;
@@ -118,6 +119,7 @@ fn tool_tabs(ui: &mut Ui, palette: &AppPalette, id: &str, selected: &mut usize, 
 impl Tools {
     pub(super) fn suspend(&mut self) {
         self.hardware.suspend();
+        self.developer.suspend();
         self.sampler.suspend();
         self.midi.suspend();
         self.audio.suspend();

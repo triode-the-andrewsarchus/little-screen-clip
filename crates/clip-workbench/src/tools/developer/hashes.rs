@@ -199,6 +199,7 @@ impl Hashes {
             controls(ui, &mut self.mode, &["Text", "File"]);
             if self.mode == 0 {
                 view::left_hand(ui, hand, &mut self.text, 1_000_000);
+                view::clear_text(ui, &mut self.text);
                 ui.weak(format!("{} UTF-8 bytes", self.text.len()));
             }
             if self.hovered {
@@ -276,7 +277,7 @@ fn digest_rows(ui: &mut Ui, expected: &str, digests: &[String; 4]) {
                             ui.colored_label(ui.visuals().hyperlink_color, "Matches");
                         }
                     });
-                    let w = ui.available_width() - 90.;
+                    let w = (ui.available_width() - 90.).max(0.);
                     view::aligned(
                         ui,
                         w,

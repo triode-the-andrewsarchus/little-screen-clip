@@ -49,7 +49,11 @@ impl Speed {
         {
             self.phase = None;
             if i == 0 {
-                self.run(1, address, config);
+                if matches!(self.jobs[0].result, Some(Ok(_))) {
+                    self.run(1, address, config);
+                } else {
+                    self.jobs[1].result = Some(Err("Skipped because upload failed".into()));
+                }
             }
         }
         ui.horizontal_wrapped(|ui| {

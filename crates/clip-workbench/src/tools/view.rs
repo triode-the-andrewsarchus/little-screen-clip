@@ -70,6 +70,16 @@ pub(super) fn left_hand(ui: &mut Ui, hand: Option<&str>, text: &mut String, limi
     false
 }
 
+pub(super) fn clear_text(ui: &mut Ui, text: &mut String) -> bool {
+    let clear = ui
+        .add_enabled(!text.is_empty(), egui::Button::new("Clear"))
+        .clicked();
+    if clear {
+        text.clear();
+    }
+    clear
+}
+
 pub(crate) fn primary(ui: &mut Ui, title: &str, enabled: bool) -> bool {
     let selection = ui.visuals().selection;
     ui.add_enabled(
