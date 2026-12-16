@@ -466,9 +466,20 @@ fn native_renderer_reuses_tiles_on_camera_changes_and_retires_resources() {
             glow::UNSIGNED_BYTE,
             glow::PixelPackData::Slice(Some(&mut detail_pixel)),
         );
+        // At zoom 10 the vegetation tint is fully applied while flat terrain
+        // still matches the overview luminance (see geography_gpu_acceptance.py).
+        // The Natural style applies 0.84 exposure to this [80, 160, 60] tile.
+        let overview = [67, 134, 50, 255];
+        let luma = |[r, g, b, _]: [u8; 4]| {
+            0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)
+        };
         assert!(
-            (35..45).contains(&detail_pixel[0]) && (65..76).contains(&detail_pixel[1]),
-            "Natural detail did not use the original close-zoom biome palette: {detail_pixel:?}"
+            (luma(detail_pixel) - luma(overview)).abs() <= 1.0
+                && detail_pixel[0] > overview[0] + 10
+                && detail_pixel[1] > detail_pixel[0].saturating_add(20)
+                && detail_pixel[1] > detail_pixel[2].saturating_add(20)
+                && detail_pixel[3] == 255,
+            "Natural detail must tint vegetation without darkening flat land: {detail_pixel:?}"
         );
         // Observed water remains true black in Oilslick, even above sea level.
         Arc::get_mut(&mut frame.tiles[0]).unwrap().water.fill(255);
@@ -534,10 +545,12 @@ fn native_renderer_reuses_tiles_on_camera_changes_and_retires_resources() {
                 glow::UNSIGNED_BYTE,
                 glow::PixelPackData::Slice(Some(&mut detail_pixel)),
             );
-            assert_eq!(
-                detail_pixel,
-                [80, 160, 60, 255],
-                "Flat map left background exposed at x={x}"
+            assert!(
+                detail_pixel
+                    .iter()
+                    .zip(overview)
+                    .all(|(&actual, expected)| actual.abs_diff(expected) <= 1),
+                "Flat map did not cover x={x} with the exposed land color: {detail_pixel:?}"
             );
         }
         renderer.destroy(&gl);
