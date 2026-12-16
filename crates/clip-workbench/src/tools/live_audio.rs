@@ -3,7 +3,11 @@ mod backend;
 mod calibration;
 pub(super) mod capture;
 mod compressor;
+// Without libpipewire-0.3-dev, backend::stub::Graph drops Engine without invoking
+// Engine::process, leaving real-time DSP and feedback internals unused outside tests.
+#[cfg_attr(not(live_pipewire), allow(dead_code))]
 mod effects;
+#[cfg_attr(not(live_pipewire), allow(dead_code))]
 mod engine;
 mod meter;
 mod music;
