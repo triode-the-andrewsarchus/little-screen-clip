@@ -157,38 +157,45 @@ fn available_bytes() -> Option<u64> {
     let line = info
         .lines()
         .find_map(|line| line.strip_prefix("MemAvailable:"))?;
-    let mut free = line
+    let free = line
         .split_whitespace()
         .next()?
         .parse::<u64>()
         .ok()?
         .checked_mul(1024)?;
     let cgroup = std::fs::read_to_string("/proc/self/cgroup").ok()?;
-    if let Some(path) = cgroup.lines().find_map(|line| line.strip_prefix("0::/")) {
-        let root = std::path::Path::new("/sys/fs/cgroup");
-        for relative in std::path::Path::new(path).ancestors() {
-            if !relative
-                .components()
-                .all(|c| matches!(c, std::path::Component::Normal(_)))
-            {
-                return None;
-            }
-            let dir = root.join(relative);
-            let Ok(limit) = std::fs::read_to_string(dir.join("memory.max")) else {
-                continue;
-            };
-            if limit.trim() == "max" {
-                continue;
-            }
-            let used = std::fs::read_to_string(dir.join("memory.current")).ok()?;
-            free = free.min(
-                limit
-                    .trim()
-                    .parse::<u64>()
-                    .ok()?
-                    .saturating_sub(used.trim().parse().ok()?),
-            );
+    let Some(path) = cgroup.lines().find_map(|line| line.strip_prefix("0::/")) else {
+        return Some(free);
+    };
+    cgroup_headroom(std::path::Path::new("/sys/fs/cgroup"), path, free)
+}
+
+fn cgroup_headroom(root: &std::path::Path, path: &str, mut free: u64) -> Option<u64> {
+    let path = std::path::Path::new(path);
+    if !path
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    for relative in path.ancestors() {
+        let dir = root.join(relative);
+        let limit = match std::fs::read_to_string(dir.join("memory.max")) {
+            Ok(limit) => limit,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        if limit.trim() == "max" {
+            continue;
         }
+        let used = std::fs::read_to_string(dir.join("memory.current")).ok()?;
+        free = free.min(
+            limit
+                .trim()
+                .parse::<u64>()
+                .ok()?
+                .saturating_sub(used.trim().parse().ok()?),
+        );
     }
     Some(free)
 }
@@ -196,6 +203,21 @@ fn available_bytes() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cpu_headroom_accounts_for_ancestors_and_rejects_unreadable_limits() {
+        let root = tempfile::tempdir().unwrap();
+        let group = root.path().join("session");
+        std::fs::create_dir_all(group.join("app")).unwrap();
+        std::fs::write(group.join("app/memory.max"), "max").unwrap();
+        std::fs::write(group.join("memory.max"), "300").unwrap();
+        std::fs::write(group.join("memory.current"), "190").unwrap();
+        assert_eq!(cgroup_headroom(root.path(), "session/app", 500), Some(110));
+        assert_eq!(cgroup_headroom(root.path(), "session/app", 20), Some(20));
+        assert_eq!(cgroup_headroom(root.path(), "../session", 500), None);
+        std::fs::create_dir(root.path().join("memory.max")).unwrap();
+        assert_eq!(cgroup_headroom(root.path(), "session/app", 500), None);
+    }
+
     #[test]
     fn cancellation_precedes_reservation() {
         assert_eq!(
