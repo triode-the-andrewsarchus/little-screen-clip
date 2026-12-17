@@ -650,3 +650,11 @@ Filter each overhead pair to 2–9.5 kHz and align at 5% of peak. Measure the la
 | Studio after | 161 ms | 0.15 | 108 ms | 0.11 |
 
 This only addresses part of the difference. In the 320–1,600 Hz band the overhead kick still falls away in 83 ms against 143 and 152 ms, and the first part of the simulated snare is still more alike in the two channels. In the full mix the change is subtle.
+
+### A ride should keep its voice between taps
+
+The initial stick tip was audible but a fresh noise draw dominated much of the sound behind it. Compare repeated bow taps with a 20-inch medium ride and play the same change under the MusicDelta jazz performances. For the solid ride, send part of the contact through four paths across the cymbal. Reuse the crash scattering matrix, with a dispersive return and travel loss appropriate to the ride. The stored waves continue through the next tap. Bell and edge strokes from rest and drilled practice rides retain their previous response.
+
+One useful check is whether narrow peaks in the wash persist. Use 80 ms Hann windows at 32–112 and 112–192 ms, average stereo power, subtract the 180 Hz smoothed log spectrum from the 20 Hz smoothed one and correlate the residuals. In 3.9–8 kHz the median on 31 simulated Jazz strokes from the FreeJazz pattern went from 0.11 to 0.81. Both isolated comparisons (120 Sweetwater strokes and 26 ENST strokes) gave 0.78. The 87 MusicDelta jazz examples only gave 0.44. Other instruments and earlier strokes share the recorded channels. Check the strongest individual time lag too. A version without dispersion had a conspicuous repeated echo.
+
+Hand damping is about 3 dB stronger at 250–270 ms. The first millisecond on the ENST timing test is now 9.0 dB above the later tap against 7.6 recorded. The recorded player also accents the rhythm more than the near-constant FreeJazz ride velocities imply.

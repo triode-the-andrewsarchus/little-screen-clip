@@ -316,7 +316,7 @@ impl Voice {
         }
     }
     pub(super) fn plate_contact(&mut self, p: Piece, impulse: f32) {
-        let [mut attack, rasp, mut wash] = self.excitation;
+        let [mut attack, mut rasp, mut wash] = self.excitation;
         if self.id == RIDE {
             // The tip rebounds quickly on the bow. Separate its short
             // direct impulse from the quieter spray of bending waves.
@@ -324,6 +324,7 @@ impl Voice {
             self.wash
                 .bow_contact(attack * impulse * (1. + 0.57 * bow), wash * impulse);
             attack *= 1. - 0.55 * bow;
+            rasp *= 1. - 0.62 * bow;
             wash *= 1. - 0.39 * bow;
         }
         self.attack = (self.attack + attack * impulse).min(2.);
@@ -988,6 +989,41 @@ mod tests {
     }
 
     #[test]
+    fn ride_bow_wash_has_persistent_partials_without_a_single_strong_echo() {
+        for p in [Kit::default().pieces[RIDE], Kit::preset(1).pieces[RIDE]] {
+            let mut v = Voice::new(RIDE, p);
+            v.hit(p, 0.57, 0.65, 0.2);
+            for _ in 0..32 * 48 {
+                v.frame(p, 0.);
+            }
+            // First differences emphasise the upper partials. In the next
+            // 160 ms, look for many weak returns across 1–13.5 ms lags.
+            let mut last = v.frame(p, 0.)[1];
+            let treble = (1..160 * 48)
+                .map(|_| {
+                    let y = v.frame(p, 0.)[1];
+                    let delta = y - last;
+                    last = y;
+                    delta
+                })
+                .collect::<Vec<_>>();
+            let power: f32 = treble.iter().map(|x| x * x).sum();
+            let mut sum = 0.;
+            for lag in 48..650 {
+                let corr = treble[lag..]
+                    .iter()
+                    .zip(&treble)
+                    .map(|(a, b)| a * b)
+                    .sum::<f32>()
+                    / power;
+                assert!(corr.abs() < 0.30, "{lag} {corr}");
+                sum += corr * corr;
+            }
+            assert!(sum > 0.85, "{sum}");
+        }
+    }
+
+    #[test]
     fn even_an_unclamped_ride_settles_continuously_before_voice_retirement() {
         let mut p = Kit::default().pieces[RIDE];
         p.damping = 0.;
@@ -1071,7 +1107,7 @@ mod tests {
 #[derive(Clone, Default)]
 pub(super) struct Wash {
     bands: [Mode; 4],
-    scatter: Option<Box<CrashScatter>>,
+    scatter: Option<Box<PlateScatter>>,
     transfer: f32,
     pub(super) pair_contact: f32,
     edge: f32,
@@ -1093,11 +1129,13 @@ impl Wash {
     pub fn new(id: usize) -> Self {
         // Switching between drilled and solid stock is a live control.
         Self {
-            scatter: (id == CRASH).then(|| {
-                Box::new(CrashScatter {
+            scatter: matches!(id, CRASH | RIDE).then(|| {
+                Box::new(PlateScatter {
                     memory: [[0.; 4]; PATH_BUFFER],
                     path: [0; 4],
                     head: 0,
+                    impulse: 0.,
+                    phase: [0.; 4],
                 })
             }),
             ..Self::default()
@@ -1105,7 +1143,7 @@ impl Wash {
     }
     pub fn rest(&mut self) {
         if let Some(scatter) = &mut self.scatter {
-            scatter.memory.fill([0.; 4]);
+            scatter.clear();
         }
         // Keep the configured frequencies and damping. An idle voice
         // must not restart the previous wash when the pedal opens.
@@ -1148,6 +1186,16 @@ impl Wash {
             self.directional = 0.;
         }
         self.directional
+    }
+
+    pub fn ride(&mut self, hiss: f32, ring: f32, loss: f32, loss_rate: f32) -> Pair {
+        let mut out = [hiss * ring, 0.];
+        if let Some(scatter) = self.scatter.as_mut().filter(|s| s.path[0] > 0) {
+            let [plate, bright] = scatter.ride(self.directional, hiss, loss, loss_rate);
+            out[0] += plate;
+            out[1] = bright;
+        }
+        out
     }
 
     pub fn ping(&mut self, noise: f32, attack: f32, loss: f32, loss_rate: f32) -> Pair {
@@ -1316,6 +1364,9 @@ impl Wash {
         } else {
             self.configure_bands(id, p);
         }
+        if let Some(scatter) = &mut self.scatter {
+            scatter.configure(p, &self.bands);
+        }
     }
 
     fn configure_bands(&mut self, id: usize, p: Piece) {
@@ -1385,9 +1436,6 @@ impl Wash {
             m.tune(1.);
             m.weight = (2. * (1. - m.loss * m.loss)).sqrt() * gains[i];
         }
-        if let Some(scatter) = &mut self.scatter {
-            scatter.configure(p, &self.bands);
-        }
     }
 
     pub fn frame(
@@ -1439,13 +1487,21 @@ impl Wash {
 const PATH_BUFFER: usize = 1024;
 
 #[derive(Clone)]
-struct CrashScatter {
+struct PlateScatter {
     memory: [[f32; 4]; PATH_BUFFER],
     path: [usize; 4],
     head: usize,
+    impulse: f32,
+    phase: [f32; 4],
 }
 
-impl CrashScatter {
+impl PlateScatter {
+    fn clear(&mut self) {
+        self.memory.fill([0.; 4]);
+        self.impulse = 0.;
+        self.phase = [0.; 4];
+    }
+
     fn configure(&mut self, p: Piece, bands: &[Mode; 4]) {
         let path = if p.holes == 0 {
             std::array::from_fn(|i| {
@@ -1462,10 +1518,48 @@ impl CrashScatter {
         };
         if path != self.path {
             self.path = path;
-            self.memory.fill([0.; 4]);
+            self.clear();
         }
     }
 
+    fn returns(&self) -> [f32; 4] {
+        let [a, b, c, d] = std::array::from_fn(|i| {
+            self.memory[(self.head + PATH_BUFFER - self.path[i]) % PATH_BUFFER][i]
+        });
+        // Hadamard scattering. Each feedback path supplies the 1/2
+        // normalization needed to preserve energy.
+        [a + b + c + d, a - b + c - d, a + b - c - d, a - b - c + d]
+    }
+    // A short spray of bending waves follows a bow contact. Return the
+    // same waves on subsequent passes, even across changes of articulation.
+    fn ride(&mut self, contact: f32, hiss: f32, loss: f32, loss_rate: f32) -> Pair {
+        self.impulse = (self.impulse * 0.9975 + contact * 0.036).min(1.5) * loss;
+        if self.impulse < 1e-9 {
+            self.impulse = 0.;
+        }
+        let force = 0.35 * self.impulse * hiss;
+        let mix = self.returns();
+        let previous = self.memory[(self.head + PATH_BUFFER - 1) % PATH_BUFFER];
+        let attenuation = 0.91 * loss_rate + (1. - loss);
+        let next = std::array::from_fn(|i| {
+            // Apply the per-sample loss over a whole traversal. A short
+            // allpass delays longer waves more than the fast treble.
+            let feedback = (1. - attenuation * self.path[i] as f32).max(0.);
+            let wave = 0.5 * mix[i] * feedback;
+            let incident = self.phase[i] - 0.54 * wave;
+            self.phase[i] = wave + 0.54 * incident;
+            // Lose a little high end at each reflection.
+            incident + 0.012 * (previous[i] - incident) + [1., 1., -1., -1.][i] * force
+        });
+        self.advance(next);
+        // Use different projections for the filtered and direct sound.
+        [1.67 * mix[0], 0.27 * mix[3]]
+    }
+
+    fn advance(&mut self, input: [f32; 4]) {
+        self.memory[self.head] = input;
+        self.head = (self.head + 1) % PATH_BUFFER;
+    }
     fn frame(
         &mut self,
         seed: u32,
@@ -1474,12 +1568,8 @@ impl CrashScatter {
         moving: f32,
         loss: f32,
     ) -> [f32; 4] {
-        let [a, b, c, d] = std::array::from_fn(|i| {
-            self.memory[(self.head + PATH_BUFFER - self.path[i]) % PATH_BUFFER][i]
-        });
-        // Orthogonal Hadamard scattering. At high amplitudes fresh
-        // excitation replaces more of the returning energy.
-        let mix = [a + b + c + d, a - b + c - d, a + b - c - d, a - b - c + d];
+        let mix = self.returns();
+        // At high amplitudes fresh excitation replaces more of the return.
         let feedback = (0.88 - 0.12 * moving).clamp(0.1, 0.95);
         let gain = (1. - feedback * feedback).sqrt();
         let input = std::array::from_fn(|i| {
@@ -1487,8 +1577,7 @@ impl CrashScatter {
             let drive = noise * (1.24 * amplitudes[i] + 0.45 * smooth);
             0.5 * mix[i] * feedback * loss + gain * drive
         });
-        self.memory[self.head] = input;
-        self.head = (self.head + 1) % PATH_BUFFER;
+        self.advance(input);
         input
     }
 }

@@ -1243,11 +1243,11 @@ impl Voice {
         let clash =
             (1. + p.plate.lip * 2.6) * (0.62 + 0.8 * p.plate.hammer + 0.20 * p.plate.grooves);
         let ring = self.rasp.min(1.4) + body.abs() * (0.41 + pressure * 0.32);
-        let [spray, pedal] = if self.id == HAT {
+        let [spray, direct] = if self.id == HAT {
             let burst = self.rim_contact.sound(loss);
             self.wash.hat(hiss, ring, bright_loss, p.open, burst)
         } else {
-            [hiss * ring, 0.]
+            self.wash.ride(hiss, ring, bright_loss, loss_rate)
         };
         detail += clash * spray;
         let rate = if self.id == RIDE {
@@ -1273,7 +1273,7 @@ impl Voice {
             [0.; 2]
         };
         self.bow_onset = onset;
-        self.filtered[1] * 1.55 + ping + pedal
+        self.filtered[1] * 1.55 + ping + direct
     }
 }
 
