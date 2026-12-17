@@ -7,6 +7,7 @@ use std::sync::Mutex;
 #[derive(Default)]
 struct Contacts {
     pads: Pads,
+    present: Option<u32>,
     hold: bool,
     open: f32,
     pedal_open: Option<f32>,
@@ -21,6 +22,12 @@ struct Contacts {
 }
 
 impl Contacts {
+    fn target(&self, index: usize) -> Option<(usize, f32)> {
+        self.present.map_or_else(
+            || Some(pad_target(PAD_KEYS[index])),
+            |mask| assignment(mask, index),
+        )
+    }
     fn gap(&self) -> f32 {
         if self.hold {
             0.
@@ -74,7 +81,7 @@ impl Contacts {
                 if value > 0
                     && let Some(i) = self.pads.notes.iter().position(|n| *n == key)
                 {
-                    let id = pad_target(PAD_KEYS[i]).0;
+                    let (id, _) = self.target(i)?;
                     if !metal(id) {
                         self.update_pressure();
                         return Some(Action::Choke(id));
@@ -101,28 +108,30 @@ impl Contacts {
         self.last = Some((key, value, hit));
         let i = hit.filter(|_| value >= self.pads.threshold)?;
         let v = (f32::from(value) / 127.).powf(self.pads.curve);
+        let target = self.target(i)?;
         let controlled = self
             .pedal_source
             .as_ref()
             .is_some_and(|(d, c, cc)| *cc && *d == device && *c == channel);
-        if !controlled && pad_target(PAD_KEYS[i]).0 == HAT {
+        if !controlled && target.0 == HAT {
             self.pedal_source = Some((device, channel, false));
         }
         if self.follow {
             self.focus = Some(i);
         }
-        Some(pad_action(i, v, controlled, &mut self.pedal_open))
+        Some(pad_action(i, target, v, controlled, &mut self.pedal_open))
     }
 }
 
 pub(super) fn pad_action(
     i: usize,
+    (id, r): (usize, f32),
     velocity: f32,
     controlled: bool,
     pedal: &mut Option<f32>,
 ) -> Action {
     let key = PAD_KEYS[i];
-    let (id, r) = pad_target(key);
+
     if id == HAT && !controlled {
         *pedal = Some(if key == 46 { 1. } else { 0. });
     }
@@ -227,8 +236,10 @@ impl Update {
     pub fn apply(&self, kit: &mut Kit, play: &mut Play) {
         kit.pieces[HAT].open = self.gap;
         play.grips = self.pressure;
-        if let Some(i) = self.focus {
-            play.selected = pad_target(PAD_KEYS[i]).0;
+        if let Some(i) = self.focus
+            && let Some((id, _)) = assignment(kit.present, i)
+        {
+            play.selected = id;
         }
     }
 }
@@ -343,6 +354,13 @@ impl Drums {
         if live.displayed_pedal != self.pedal_open {
             c.pedal_open = self.pedal_open;
             live.displayed_pedal = self.pedal_open;
+        }
+        if c.present != Some(self.kit.present) {
+            c.present = Some(self.kit.present);
+            c.last = None;
+            c.grips.clear();
+            c.update_pressure();
+            c.focus = None;
         }
         c.hold = self.hold;
         c.open = self.kit.pieces[HAT].open;

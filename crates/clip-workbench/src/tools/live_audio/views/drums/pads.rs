@@ -35,7 +35,45 @@ pub(super) struct PadView {
     pub visible: bool,
     pub follow: bool,
     pub learning: Option<usize>,
-    last: Option<(u8, u8, Option<usize>)>,
+    pub(super) last: Option<(u8, u8, Option<usize>)>,
+}
+
+// Preserve pad assignments when a second kick, crash or more toms
+// occupy the positions used by extra articulations on smaller kits.
+fn assignment(mask: u32, index: usize) -> Option<(usize, f32)> {
+    let key = PAD_KEYS[index];
+    let has = |i: usize| mask & (1 << i) != 0;
+    let result = match key {
+        35 if has(LEFT_KICK) => (LEFT_KICK, 0.12),
+        57 if has(CRASH_2) => (CRASH_2, 0.92),
+        41 | 43 | 45 | 47 | 48 | 50 if has(FLOOR_2) => {
+            // Ascending GM tom notes run from the lowest floor to the high rack.
+            let id = match key {
+                50 => 2,
+                48 if has(3) => 3,
+                48 => 2,
+                47 if has(RACK_3) => RACK_3,
+                47 if has(3) => 3,
+                47 => 2,
+                45 if has(RACK_4) => RACK_4,
+                45 => 4,
+                43 if has(FLOOR_3) => FLOOR_2,
+                43 => 4,
+                _ if has(FLOOR_3) => FLOOR_3,
+                _ => FLOOR_2,
+            };
+            (id, 0.32)
+        }
+        _ => pad_target(key),
+    };
+    has(result.0).then_some(result)
+}
+fn label(mask: u32, index: usize) -> &'static str {
+    match assignment(mask, index) {
+        None => "Unassigned",
+        Some(target) if target == pad_target(PAD_KEYS[index]) => LABELS[index],
+        Some((id, _)) => NAMES[id],
+    }
 }
 
 mod input;
@@ -44,7 +82,9 @@ pub(super) use input::Link;
 impl Drums {
     fn select_pad(&mut self, index: usize) {
         let key = PAD_KEYS[index];
-        let (id, radius) = pad_target(key);
+        let Some((id, radius)) = assignment(self.kit.present, index) else {
+            return;
+        };
         self.select(id);
         self.play.stroke = match key {
             37 => Stroke::CrossStick,
@@ -147,7 +187,7 @@ impl Drums {
         .on_hover_text("Below 1 boosts softer hits. Above 1 gives more room for loud accents.");
         ui.checkbox(&mut pads.reversed, "Reverse CC4 pedal");
         if let Some((n, v, i)) = self.pad_view.last {
-            let name = i.map_or("Unassigned", |i| LABELS[i]);
+            let name = i.map_or("Unassigned", |i| label(self.kit.present, i));
             ui.colored_label(ink, format!("Note {n}  ·  {name}  ·  velocity {v}"));
         } else {
             ui.weak("Play a pad to check the input level.");
@@ -158,7 +198,9 @@ impl Drums {
     }
     fn pad_row(&mut self, ui: &mut Ui, i: usize) {
         let learning = self.pad_view.learning == Some(i);
-        let id = pad_target(PAD_KEYS[i]).0;
+        let Some((id, r)) = assignment(self.kit.present, i) else {
+            return;
+        };
         let active = self.pad_view.last.is_some_and(|(_, _, k)| k == Some(i));
         let ink = trace_color(ui, if metal(id) { GOLD } else { AQUA });
         let fill = if active {
@@ -175,7 +217,7 @@ impl Drums {
                     let w = ui.available_width();
                     ui.add_sized(
                         [w - 230., 30.],
-                        egui::Label::new(RichText::new(LABELS[i]).color(ink))
+                        egui::Label::new(RichText::new(label(self.kit.present, i)).color(ink))
                             .halign(egui::Align::LEFT),
                     );
                     let mut note = self.kit.pads.notes[i];
@@ -198,8 +240,13 @@ impl Drums {
                     }
                     if ui.button("Play").clicked() {
                         self.select_pad(i);
-                        let action =
-                            input::pad_action(i, self.play.strength, false, &mut self.pedal_open);
+                        let action = input::pad_action(
+                            i,
+                            (id, r),
+                            self.play.strength,
+                            false,
+                            &mut self.pedal_open,
+                        );
                         self.trigger(action);
                     }
                 });
@@ -216,7 +263,7 @@ mod tests {
         let kit = d.kit;
         let edge = PAD_KEYS.iter().position(|&n| n == 26).unwrap();
         let mut pedal = Some(0.25);
-        let action = input::pad_action(edge, 0.8, true, &mut pedal);
+        let action = input::pad_action(edge, pad_target(26), 0.8, true, &mut pedal);
         assert!(matches!(action, Action::Shoulder(0.96, 0.8)));
         assert_eq!(pedal, Some(0.25));
         d.select_pad(edge);
@@ -242,4 +289,24 @@ mod tests {
         assert_eq!(d.play.angle[SNARE], 1.4);
         assert!(d.kit == kit);
     }
+}
+
+#[test]
+fn expanded_kits_reassign_alternate_zones_to_independent_instruments() {
+    let target = |kit: usize, note| {
+        assignment(
+            Kit::preset(kit).present,
+            PAD_KEYS.iter().position(|&n| n == note).unwrap(),
+        )
+        .map(|v| v.0)
+    };
+    assert_eq!(target(0, 35), Some(KICK));
+    assert_eq!(target(8, 35), Some(LEFT_KICK));
+    assert_eq!(target(8, 36), Some(KICK));
+    assert_eq!(target(8, 57), Some(CRASH_2));
+    assert_eq!(target(6, 49), None);
+    assert_eq!(
+        [50, 48, 47, 45, 43, 41].map(|n| target(9, n)),
+        [2, 3, RACK_3, RACK_4, 4, FLOOR_2].map(Some)
+    );
 }

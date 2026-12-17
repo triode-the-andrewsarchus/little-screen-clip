@@ -95,7 +95,7 @@ impl Console {
         for (i, (strip, c)) in self.strips.iter_mut().zip(&k.channels).enumerate() {
             strip.set(
                 c,
-                i == MASTER || solos == 0 || solos & (1 << i) != 0,
+                (i >= N || k.has(i)) && (i == MASTER || solos == 0 || solos & (1 << i) != 0),
                 i >= OVERHEAD,
             );
         }
@@ -189,7 +189,9 @@ impl Incidence {
 impl Spill {
     pub fn between(source: usize, dest: usize, k: &Kit, listen: usize, bottom: bool) -> Self {
         if source == dest
-            || (source < TIMP) != (dest < TIMP)
+            || percussion(source) != percussion(dest)
+            || !k.has(source)
+            || !k.has(dest)
             || (listen != 0 && listen != 1 + usize::from(bottom))
         {
             return Self::default();
@@ -215,7 +217,7 @@ impl Spill {
         // Effective source radii and off-axis losses from reciprocal
         // close-mic comparisons. See drum-calibration.md. Only the heads
         // store a low-band history. The ride uses that slot for its ping.
-        let (radius, cancellation, bright) = match source {
+        let (radius, cancellation, bright) = match kind(source) {
             KICK => (18., 1. - path.axial, DISTANT_IMPACT),
             SNARE..HAT => (18., 0.66, 1.86),
             _ => (16., 0., 1.05),

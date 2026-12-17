@@ -14,6 +14,7 @@ pub(super) struct Guide {
 }
 impl Guide {
     pub fn new(p: &Piece, id: usize, side: usize) -> Self {
+        let id = kind(id);
         let bottom = side == 1;
         // Diameters in inches times lug Hz. Interpolate by constant
         // membrane wave speed, with separate targets for each head.

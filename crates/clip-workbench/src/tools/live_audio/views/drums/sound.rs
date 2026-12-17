@@ -46,6 +46,9 @@ impl Default for Play {
             radius[id] = r;
         }
         radius[SNARE] = 0.29;
+        for i in LEFT_KICK..N {
+            radius[i] = radius[kind(i)];
+        }
         Self {
             selected: SNARE,
             groove: Pattern::Backbeat,
@@ -201,6 +204,17 @@ impl Mics {
         }
     }
     // This buffer holds the raw radiation, upstream of all microphone processing.
+    fn retire(&mut self) {
+        for path in &mut self.scatter {
+            path.clear();
+        }
+        self.pressure.fill([0.; 2]);
+        self.line.fill([0.; 6]);
+        self.bass.fill(0.);
+        self.raw = 0.;
+        self.direct = 0.;
+        self.pair = [0.; 2];
+    }
     fn pressure(&self, delay: usize) -> f32 {
         self.wave(delay)[0]
     }
@@ -263,7 +277,7 @@ impl Mics {
             2,
             back,
             p.bottom * self.capsule_gain[1] * if p.invert { -1. } else { 1. },
-            match i {
+            match kind(i) {
                 SNARE => 2.1,
                 KICK => 1.,
                 _ => 0.21,
@@ -296,7 +310,7 @@ impl Mics {
             self.taps[2].bow = (1. - bias) * norm - 1.;
             self.taps[3].bow = (1. + bias) * norm - 1.;
         }
-        if (KICK..=CHINA).contains(&i) {
+        if !percussion(i) {
             self.overhead_paths(i, k, paths);
         }
         self.early.set(i, k);
@@ -309,7 +323,7 @@ impl Mics {
         // surface. Project one radius onto their two sight lines.
         let aperture = (paths[0].lateral - paths[1].lateral).abs();
         let dx = (k.positions.0[i][0] - 0.5) * 180. - k.bar.offset;
-        if i == KICK && aperture == 0. {
+        if kind(i) == KICK && aperture == 0. {
             // When collapsing a spaced pair, discard the old side signal.
             self.bass[3] = 0.5 * (self.bass[3] + self.bass[4]);
             self.bass[4] = self.bass[3];
@@ -318,8 +332,8 @@ impl Mics {
         let span = radius * RATE / 34300. * aperture;
         for (side, path) in self.scatter.iter_mut().enumerate() {
             let near = side == usize::from(dx > 0.);
-            path.set(span, near, i == KICK);
-            if i == KICK {
+            path.set(span, near, kind(i) == KICK);
+            if kind(i) == KICK {
                 // The lowest mode radiates mainly along the drum axis.
                 // Concentric rings contribute even over the side of the drum.
                 let dy = (k.positions.0[i][1] - 0.36) * 180.;
@@ -346,13 +360,13 @@ impl Mics {
                 // A tip collision projects most strongly along the
                 // cymbal axis. Leave the edge wash on the diffuse path.
                 self.taps[side + 2].bow = (k.height - 30.) / paths[side].distance;
-            } else if (2..HAT).contains(&i) {
+            } else if tom(i) {
                 // Distant tom mics pick up much less of the coherent low
                 // head motion than close capsules. Roll off below ka ≈ 1.
                 self.taps[side + 2].cancellation = 1.;
             }
         }
-        self.corner = if i < HAT {
+        self.corner = if kind(i) < HAT {
             1. - (-34300. / (RATE * radius)).exp()
         } else {
             0.
@@ -415,11 +429,11 @@ impl Mics {
         let pressure = (body + 0.22 * detail).clamp(-1., 1.);
         // The early wave at a neighbouring tom depends on acceleration.
         // Its scale and the 120 ms taper are estimates from close captures.
-        let front = if id < HAT {
+        let front = if kind(id) < HAT {
             // The kick's low-band energy arrives earlier than the toms'.
             // A shorter pulse limits coherent buildup close to unison.
             let attack = source.onset().powi(2);
-            let weight = match id {
+            let weight = match kind(id) {
                 KICK => 6. * attack.powi(4),
                 SNARE => 0.30 * attack,
                 _ => attack,
@@ -432,7 +446,7 @@ impl Mics {
         self.line[self.pos] = radiation;
         // Store the low component once at emission. Use the same history
         // slot as the ride's bow onset. Its delay tracks each overhead.
-        if id == KICK {
+        if kind(id) == KICK {
             // Use only the translation mode for directional cancellation.
             // Filtering the whole kick also removed its higher rings.
             self.line[self.pos][5] = body - source.kick_overtones;
@@ -481,7 +495,7 @@ impl Mics {
                 };
                 let click = t.bright * (hi + t.rear * rear);
                 let body = low - t.cancellation * directional;
-                let head = if id == KICK {
+                let head = if kind(id) == KICK {
                     // Convert the projected head velocity to far-field
                     // pressure. Below ka = 1 the radiation falls at
                     // 6 dB/octave, in addition to the off-axis loss.
@@ -546,7 +560,7 @@ impl Engine {
             for (j, g) in self.transfer[i].iter_mut().enumerate() {
                 let [x, y, z] = k.positions.relative_cm(i, j);
                 let cm = x.hypot(y).hypot(z);
-                *g = if i == j || (i < TIMP) != (j < TIMP) {
+                *g = if i == j || percussion(i) != percussion(j) || !k.has(i) || !k.has(j) {
                     (1, 0.)
                 } else {
                     (
@@ -574,7 +588,10 @@ impl Engine {
                 voice.grip.set(pressure);
             }
         }
-        if new.play.looping != last.play.looping || new.play.groove != last.play.groove {
+        if new.kit.present != last.kit.present
+            || new.play.looping != last.play.looping
+            || new.play.groove != last.play.groove
+        {
             self.step = 0;
             self.next = 0.;
         }
@@ -587,6 +604,10 @@ impl Engine {
                 self.pedal(aperture);
             }
             for (i, p) in new.kit.pieces.iter().enumerate() {
+                if last.kit.has(i) && !new.kit.has(i) {
+                    self.voices[i].retire();
+                    self.mics[i].retire();
+                }
                 if *p != last.kit.pieces[i] {
                     self.voices[i].configure(*p);
                 }
@@ -597,6 +618,14 @@ impl Engine {
         self.state = new;
     }
     fn articulate(&mut self, action: Action, offset: f32, duplicate: bool) {
+        let target = match action {
+            Action::Hit(i, ..) | Action::Choke(i) => Some(i),
+            Action::Sweep { .. } => Some(self.state.play.selected),
+            _ => None,
+        };
+        if target.is_some_and(|i| !self.state.kit.has(i)) {
+            return;
+        }
         self.contacts.add(action, offset, duplicate);
         let angle = |id: usize| self.state.play.angle[id] + offset;
         let id = match action {
@@ -691,8 +720,8 @@ impl Engine {
                 .map(|(&(delay, gain), source)| gain * source.pressure(delay))
                 .sum::<f32>()
         });
-        for i in 2..HAT {
-            let pulse: f32 = self.transfer[i][..HAT]
+        for i in TOMS.into_iter().filter(|&i| self.state.kit.has(i)) {
+            let pulse: f32 = self.transfer[i]
                 .iter()
                 .zip(&self.mics)
                 .map(|(&(delay, gain), source)| gain * source.wave(delay)[1])
@@ -703,13 +732,18 @@ impl Engine {
         }
         let mut source = 0.;
         let mut kick = [0.; 2];
-        for (i, drive) in drives.into_iter().enumerate() {
+        // Both kicks feed the same reflection field, each from its own position.
+        let order = [KICK, LEFT_KICK]
+            .into_iter()
+            .chain((1..N).filter(|&i| i != LEFT_KICK));
+        for i in order.filter(|&i| self.state.kit.has(i)) {
+            let drive = drives[i];
             let audio = self.voices[i].frame(self.state.kit.pieces[i], drive);
             self.mics[i].capture(i, audio, &self.voices[i], &mut buses);
-            // The kick is captured first. Keep its reflection send
-            // separate until both spectra reach the same diffuse field.
-            if i == KICK {
-                kick = std::mem::take(&mut buses[OVERHEAD]);
+            if kind(i) == KICK {
+                for (sum, mic) in kick.iter_mut().zip(&mut buses[OVERHEAD]) {
+                    *sum += std::mem::take(mic);
+                }
             }
             source += self.mics[i].raw;
         }

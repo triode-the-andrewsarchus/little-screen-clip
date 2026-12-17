@@ -1,7 +1,6 @@
 //! Change the stage on release. Rewriting the acoustic delay lines on
 //! every pointer event would introduce clicks and fragment undo history.
 use super::*;
-use mix::bank;
 
 fn destination(kit: &Kit, id: usize, cursor: Vec2) -> (Option<usize>, [f32; 2]) {
     let r = LAYOUT[id].2;
@@ -9,7 +8,7 @@ fn destination(kit: &Kit, id: usize, cursor: Vec2) -> (Option<usize>, [f32; 2]) 
     let y = cursor.y.clamp(r, 0.72 - r);
     let mut target = None;
     let mut nearest = f32::INFINITY;
-    for j in bank(id >= TIMP).filter(|&i| i != id) {
+    for j in kit.bank(percussion(id)).filter(|&i| i != id) {
         let [a, b] = kit.positions.0[j];
         let d = (x - a).hypot(y - b);
         if d < r.max(LAYOUT[j].2) && d < nearest {
@@ -22,7 +21,7 @@ fn destination(kit: &Kit, id: usize, cursor: Vec2) -> (Option<usize>, [f32; 2]) 
 
 impl Drums {
     fn arrange_tools(&mut self, ui: &mut Ui) {
-        let ids = bank(self.play.percussion);
+        let ids = self.kit.bank(self.play.percussion);
         ui.horizontal_wrapped(|ui| {
             if ui
                 .button("Mirror")
@@ -35,7 +34,7 @@ impl Drums {
                 }
             }
             if ui.button("Reset positions").clicked() {
-                let default = Positions::default();
+                let default = self.kit.home_positions();
                 for i in ids.clone() {
                     self.kit.move_piece(i, default.0[i]);
                 }
@@ -63,7 +62,8 @@ impl Drums {
         faces: &[Face; N],
     ) -> Kit {
         let hovered = |pt: Pos2| {
-            bank(self.play.percussion)
+            self.kit
+                .bank(self.play.percussion)
                 .filter(|&i| (pt - faces[i].c).length() <= faces[i].r)
                 .min_by(|&i, &j| {
                     (pt - faces[i].c)
@@ -146,7 +146,12 @@ impl Drums {
                 (1., grid),
             );
         }
-        for i in bank(self.play.percussion).filter(|&i| i != id).chain([id]) {
+        for i in self
+            .kit
+            .bank(self.play.percussion)
+            .filter(|&i| i != id)
+            .chain([id])
+        {
             let f = face(i, &preview);
             f.paint(&p, preview.pieces[i], i);
         }
@@ -171,7 +176,7 @@ impl Drums {
             );
             badge(&p, anchor + vec2(side * 13., 0.), label, 14., true);
         }
-        for i in bank(self.play.percussion) {
+        for i in self.kit.bank(self.play.percussion) {
             self.mark(ui, &p, i, face(i, &preview), now);
         }
         let [x, y] = preview.positions.0[id];
@@ -187,7 +192,9 @@ impl Drums {
             ui.label("Overheads");
             ui.monospace(format!("L {l:.2} ms   R {r:.2} ms"));
             if self.moving.is_some()
-                && let Some(j) = bank(self.play.percussion)
+                && let Some(j) = self
+                    .kit
+                    .bank(self.play.percussion)
                     .find(|&j| j != id && self.kit.positions.0[j] == [x, y])
             {
                 ui.colored_label(trace_color(ui, GOLD), format!("Swap with {}", NAMES[j]));

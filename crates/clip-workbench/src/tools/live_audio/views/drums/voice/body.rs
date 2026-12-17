@@ -55,6 +55,9 @@ impl Body {
         let (gain, time) = match id {
             SNARE => (0.000884, 0.51),
             KICK => (0.000090, 0.210),
+            _ if tom(id) && !p.two_heads(id) => {
+                (0.0011 * self.transfer, 0.39 * (12. / p.size).powf(0.5))
+            }
             _ => (0.000105 * self.transfer, 0.45 * (12. / p.size).powf(0.8)),
         };
         let reference = if id == KICK { 0.40 } else { 0.19 };

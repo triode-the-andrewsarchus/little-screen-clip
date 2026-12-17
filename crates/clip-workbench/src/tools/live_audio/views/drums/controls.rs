@@ -2,7 +2,7 @@ use super::*;
 use egui::{ComboBox, Slider};
 
 fn hardware_panel(ui: &mut Ui, id: usize, title: &str, ink: Color32, body: impl FnOnce(&mut Ui)) {
-    let key = egui::Id::unique(("drums-part", id));
+    let key = egui::Id::unique(("drums-part", kind(id)));
     let rect = ui.scope(|ui| panel(ui, title, ink, body)).response.rect;
     let now = ui.input(|i| i.time);
     if let Some((start, scroll)) = ui.data(|data| data.get_temp::<(f64, bool)>(key))
@@ -25,7 +25,9 @@ impl Drums {
         self.page = 0;
         self.tuner.stop();
         let now = ui.input(|i| i.time);
-        ui.data_mut(|data| data.insert_temp(egui::Id::unique(("drums-part", id)), (now, true)));
+        ui.data_mut(|data| {
+            data.insert_temp(egui::Id::unique(("drums-part", kind(id))), (now, true))
+        });
         ui.ctx().request_repaint();
     }
 }
@@ -140,7 +142,7 @@ fn heads(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
 }
 // Typical build envelopes, not manufacturing constraints. Diameter is
 // inches. A new diameter also changes the suggested shell aspect ratio.
-const DIAMETERS: [[f32; 2]; N] = [
+const DIAMETERS: [[f32; 2]; ROTO + 1] = [
     [18., 24.],
     [12., 15.],
     [8., 12.],
@@ -156,7 +158,7 @@ const DIAMETERS: [[f32; 2]; N] = [
     [6., 16.],
 ];
 fn diameter(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
-    let [lo, hi] = DIAMETERS[id];
+    let [lo, hi] = DIAMETERS[kind(id)];
     guided(
         ui,
         "Diameter",
@@ -214,7 +216,7 @@ pub(super) fn overheads(ui: &mut Ui, k: &mut Kit, id: usize) {
     slider(ui, "Left / right", &mut k.bar.offset, -90., 90., 0., " cm");
     ui.horizontal_wrapped(|ui| {
         ui.label("Center on");
-        let reference = if id >= TIMP { TIMP } else { SNARE };
+        let reference = if percussion(id) { TIMP } else { SNARE };
         if ui.button("Kit").clicked() {
             k.bar.offset = 0.;
         }
@@ -243,7 +245,7 @@ fn dimensions(ui: &mut Ui, id: usize, p: &mut Piece, b: &Piece) {
     let old = p.size;
     diameter(ui, id, p, b);
     if id != ROTO {
-        let (lo, hi) = match id {
+        let (lo, hi) = match kind(id) {
             SNARE => (0.24, 0.60),
             TIMP => (0.45, 0.74),
             TAIKO => (0.7, 1.5),
@@ -251,17 +253,17 @@ fn dimensions(ui: &mut Ui, id: usize, p: &mut Piece, b: &Piece) {
         };
         guided(ui,"Depth",&mut p.depth,1.0..=24.,b.depth,"″",[lo*p.size,hi*p.size,32.]).on_hover_text("Green covers common proportions for this diameter. Amber allows shallower or deeper builds.");
     }
-    if id < TIMP {
+    if !percussion(id) {
         pick(ui, "Shell", &mut p.material, &SHELLS);
     }
-    let name = match id {
+    let name = match kind(id) {
         SNARE => "Wires",
         TIMP => "Bowl",
         TAIKO => "Wood",
         ROTO => "Frame",
         _ => "Hoop",
     };
-    if id != KICK {
+    if kind(id) != KICK {
         pick(ui, name, &mut p.variant, &choices(id));
     }
     if id == TIMP {
@@ -497,7 +499,7 @@ fn wire_controls(ui: &mut Ui, p: &mut Piece, base: &Piece) {
 }
 
 fn options(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
-    if id == KICK {
+    if kind(id) == KICK {
         ui.horizontal_wrapped(|ui| {
             if ui.selectable_label(p.port == 0., "Sealed").clicked() {
                 p.port = 0.;
@@ -523,14 +525,18 @@ fn options(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
     }
     slider(
         ui,
-        if id == KICK { "Muffling" } else { "Damping" },
+        if kind(id) == KICK {
+            "Muffling"
+        } else {
+            "Damping"
+        },
         &mut p.damping,
         0.,
         1.,
         base.damping,
         "",
     );
-    if id == KICK {
+    if kind(id) == KICK {
         pillow(ui, &mut p.liner);
     }
     dampers(ui, &mut p.gels);
@@ -608,24 +614,32 @@ fn dampers(ui: &mut Ui, pads: &mut [Gel; 2]) {
 impl Drums {
     fn toms(&mut self, ui: &mut Ui, reference: f32) {
         panel(ui, "Tom intervals", BLUE, |ui| {
+            let order: Vec<_> = TOMS
+                .into_iter()
+                .rev()
+                .filter(|&i| self.kit.has(i))
+                .collect();
             ui.horizontal_wrapped(|ui| {
-                ui.label("From floor tom");
+                ui.label("From lowest tom");
                 for (name, steps) in [("Thirds", 4.), ("Fourths", 5.), ("Fifths", 7.)] {
                     if ui
                         .button(name)
-                        .on_hover_text("Retune both rack toms, keeping the current head ratios")
+                        .on_hover_text("Retune the other toms, keeping their head ratios")
                         .clicked()
                     {
-                        let base = self.kit.pieces[4].pitch(4);
-                        for i in [2, 3] {
-                            let hz = base * 2f32.powf(steps * (4 - i) as f32 / 12.);
+                        let Some(&low) = order.first() else {
+                            continue;
+                        };
+                        let base = self.kit.pieces[low].pitch(low);
+                        for (step, &i) in order.iter().enumerate().skip(1) {
+                            let hz = base * 2f32.powf(steps * step as f32 / 12.);
                             self.kit.pieces[i].transpose(i, hz);
                         }
                     }
                 }
             });
             ui.horizontal_wrapped(|ui| {
-                for i in [4, 3, 2] {
+                for i in order {
                     let hz = self.kit.pieces[i].pitch(i);
                     if ui
                         .selectable_label(
@@ -642,7 +656,7 @@ impl Drums {
     }
     fn playing_controls(&mut self, ui: &mut Ui, id: usize) {
         let p = &mut self.kit.pieces[id];
-        match id {
+        match kind(id) {
             KICK => return pedal(ui, p),
             TIMP | TAIKO => return,
             _ => {}
@@ -661,7 +675,7 @@ impl Drums {
         if apply {
             let (stick, tip) = (p.stick, p.tip);
             for (i, piece) in self.kit.pieces.iter_mut().enumerate() {
-                if !matches!(i, KICK | TIMP | TAIKO) {
+                if !matches!(kind(i), KICK | TIMP | TAIKO) && self.kit.present & (1 << i) != 0 {
                     piece.stick = stick;
                     piece.tip = tip;
                 }
@@ -688,7 +702,7 @@ impl Drums {
                 ui.weak(format!("Last hit  −40 dB  {last}"))
                     .on_hover_text("Direct mics, relative to the strongest 10 ms block. ≥ means the sound was still above the threshold. Compare hits in Focus → Decay.");
             } else if !metal(id) {
-                let label = if p.liner != [0.; 2] { "without pillow" } else if id == KICK { "quiet free ring" } else { "free ring" };
+                let label = if p.liner != [0.; 2] { "without pillow" } else if kind(id) == KICK { "quiet free ring" } else { "free ring" };
                 ui.weak(format!("≈ {:.2} s {label}", p.decay(id)))
                     .on_hover_text("Estimated time for the sustained mode to fall 60 dB. Hard strikes, foot pressure and gel pads can shorten it.");
             }
@@ -712,7 +726,7 @@ impl Drums {
             }
         });
         ui.add_space(6.);
-        if (2..=4).contains(&id) && self.page == 1 {
+        if tom(id) && self.page == 1 {
             self.toms(ui, reference);
         }
         if self.page == 0 {
@@ -780,6 +794,7 @@ impl Drums {
             p,
             &default.pieces[id],
             &k.positions,
+            k.present,
             &mut self.reject,
         );
         panel(ui, "Whole kit", GOLD, |ui| {
@@ -806,7 +821,7 @@ impl Drums {
 fn target(ui: &mut Ui, p: &mut Piece, id: usize, reference: f32) {
     panel(ui, "Target note", AQUA, |ui| {
         pitch_control(ui, p, id, reference);
-        if (2..=4).contains(&id) && p.two_heads(id) {
+        if tom(id) && p.two_heads(id) {
             ui.horizontal_wrapped(|ui| {
                 for (k, n) in ["Even", "Reso higher", "Short", "Batter higher"]
                     .iter()

@@ -839,3 +839,28 @@ the head is lifted. There is no fixed onset delay. The first 2 ms are still
 comparatively bright on strong hits and these recordings disagree on how
 the peak moves with dynamics. Treat the comparison as a check on the range
 of behavior, not an identification of wire tension from a microphone signal.
+
+### Layout checks and single-headed toms
+
+The [Metal Machinery instrument list](https://www.toontrack.com/product/metal-machinery-sdx/)
+informed the double-kick layout and nominal sizes. Each head has its own
+state, so a second pedal on one head and a pair of drums are different tests.
+The exact placement, tuning, materials and microphone positions are estimates.
+
+The [ArtOfDrumming demonstration](https://www.youtube.com/watch?v=hf7Na9fpdI8&t=200s)
+has a descending run with compression and reverb switched off. At 120–350 ms
+the six dominant peaks were approximately 245, 203, 174, 130, 92 and 71 Hz.
+The former open-shell model lost 44–50 dB by 300 ms on five of the six drums.
+All six used a shared decay formula independent of size and tuning. A single
+head drives air through the open end. The new model adds effective air mass
+to the fundamental and uses the first diametric tap as the anchor for the
+higher partials. Compare [Fletcher and Rossing, section 18.11, table 18.7](https://csclub.uwaterloo.ca/~pbarfuss/The_Physics_of_Musical_Instruments.pdf#page=524).
+The depth dependence, mode weights and transient losses are approximations.
+They also affect a tom set to Concert in a different kit.
+
+With nine strike positions per tom and the same mic mix, the median level
+in a 30 ms window starting at 300 ms was 15–28 dB below the first 30 ms.
+The video gave 17–27 dB with a 10 ms onset search. The small drums still
+have less energy in the 0.9–2.8 kHz band than the recording.
+The room, head tensions and microphone gains are unknown. These six strokes
+are a calibration reference, not an independent validation set.

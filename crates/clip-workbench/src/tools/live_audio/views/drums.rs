@@ -67,17 +67,17 @@ impl Drums {
         self.error.clear();
     }
     fn select(&mut self, i: usize) {
-        if self.play.percussion != (i >= TIMP) {
+        if self.play.percussion != percussion(i) {
             self.play.solos = 0;
         }
-        if !self.mix_mode || (self.mix_channel < N && self.play.percussion != (i >= TIMP)) {
+        if !self.mix_mode || (self.mix_channel < N && self.play.percussion != percussion(i)) {
             self.mix_channel = i;
         }
         if self.play.selected != i {
             self.play.stroke = Stroke::Surface;
         }
         self.play.selected = i;
-        self.play.percussion = i >= TIMP;
+        self.play.percussion = percussion(i);
         if self.play.percussion && Pattern::KIT.contains(&self.play.groove) {
             self.play.groove = Pattern::Repeat;
         }
@@ -125,7 +125,7 @@ impl Drums {
                 && ui.input_mut(|i| i.consume_key(i.modifiers, key))
         };
         for (i, &key) in stage::KEYS.iter().enumerate() {
-            if pressed(key) {
+            if self.kit.has(i) && pressed(key) {
                 self.select(i);
                 self.strike();
             }
@@ -184,6 +184,52 @@ impl Drums {
         }
         ui.separator();
     }
+    fn reconcile_layout(&mut self) {
+        self.play.solos = 0;
+        if !self.play.groove.available(&self.kit) {
+            self.play.groove = Pattern::Backbeat;
+        }
+        if !self.kit.has(self.play.selected) {
+            self.select(SNARE);
+        }
+        if self.mix_channel < N && !self.kit.has(self.mix_channel) {
+            self.mix_channel = self.play.selected;
+        }
+        self.pad_view.learning = None;
+        self.pad_view.last = None;
+    }
+
+    fn pattern_choice(&mut self, ui: &mut Ui) {
+        egui::ComboBox::from_id_salt("beat")
+            .width(162.)
+            .height(415.)
+            .selected_text(self.play.groove.title())
+            .show_ui(ui, |ui| {
+                let mut list = |ui: &mut Ui, title: &str, patterns: &[Pattern]| {
+                    ui.vertical(|ui| {
+                        ui.set_width(150.);
+                        ui.weak(title);
+                        for &pattern in patterns {
+                            if !pattern.available(&self.kit) {
+                                continue;
+                            }
+                            ui.selectable_value(&mut self.play.groove, pattern, pattern.title())
+                                .on_hover_text(pattern.description());
+                        }
+                    });
+                };
+                ui.horizontal_top(|ui| {
+                    if !self.play.percussion {
+                        list(ui, "Drum kit", &Pattern::KIT);
+                        ui.separator();
+                    }
+                    list(ui, "Selected instrument", &Pattern::SOLO);
+                });
+            })
+            .response
+            .on_hover_text(self.play.groove.description());
+    }
+
     fn transport(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             if ui
@@ -219,31 +265,7 @@ impl Drums {
                 &mut self.play.looping,
                 if playing { "Stop loop" } else { "Play loop" },
             );
-            egui::ComboBox::from_id_salt("beat")
-                .width(162.)
-                .height(340.)
-                .selected_text(self.play.groove.title())
-                .show_ui(ui, |ui| {
-                    let mut list = |ui: &mut Ui, title: &str, patterns: &[Pattern]| {
-                        ui.vertical(|ui| {
-                            ui.set_width(150.);
-                            ui.weak(title);
-                            for &pattern in patterns {
-                                ui.selectable_value(&mut self.play.groove, pattern, pattern.title())
-                                    .on_hover_text(pattern.description());
-                            }
-                        });
-                    };
-                    ui.horizontal_top(|ui| {
-                        if !self.play.percussion {
-                            list(ui, "Drum kit", &Pattern::KIT);
-                            ui.separator();
-                        }
-                        list(ui, "Selected instrument", &Pattern::SOLO);
-                    });
-                })
-                .response
-                .on_hover_text(self.play.groove.description());
+            self.pattern_choice(ui);
             ui.add(
                 egui::DragValue::new(&mut self.play.bpm)
                     .range(35.0..=240.)
@@ -578,7 +600,11 @@ impl Drums {
         }
         ui.spacing_mut().interact_size.y = 26.;
         ui.spacing_mut().item_spacing = vec2(7., 5.);
+        let previous = self.kit.present;
         self.header(ui);
+        if self.kit.present != previous {
+            self.reconcile_layout();
+        }
         self.motion.capture(self.play.selected, &mut self.audio);
         self.analysis.collect(self.play.selected, &mut self.audio);
         let height = ui.available_height().clamp(610., 2000.);

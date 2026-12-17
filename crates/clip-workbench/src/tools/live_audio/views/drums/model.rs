@@ -12,12 +12,20 @@ pub const CHINA: usize = 9;
 pub const TIMP: usize = 10;
 pub const TAIKO: usize = 11;
 pub const ROTO: usize = 12;
-pub const N: usize = 13;
+mod layout;
+pub use layout::*;
+pub const LEFT_KICK: usize = 13;
+pub const RACK_3: usize = 14;
+pub const RACK_4: usize = 15;
+pub const FLOOR_2: usize = 16;
+pub const FLOOR_3: usize = 17;
+pub const CRASH_2: usize = 18;
+pub const N: usize = 19;
 pub fn metal(i: usize) -> bool {
-    (HAT..=CHINA).contains(&i)
+    (HAT..=CHINA).contains(&kind(i))
 }
 pub fn double(i: usize) -> bool {
-    i < HAT || i == TAIKO
+    kind(i) < HAT || i == TAIKO
 }
 pub const NAMES: [&str; N] = [
     "Kick",
@@ -33,9 +41,15 @@ pub const NAMES: [&str; N] = [
     "Timpani",
     "Taiko",
     "Rototom",
+    "Left kick",
+    "Rack 3",
+    "Rack 4",
+    "Floor 2",
+    "Floor 3",
+    "Crash 2",
 ];
 pub fn choices(i: usize) -> [&'static str; 5] {
-    match i {
+    match kind(i) {
         SNARE => WIRES,
         KICK => ["Felt", "Plastic", "Wood", "Hard rubber", "Fleece"],
         TIMP => ["Copper", "Fiberglass", "Aluminum", "Brass", "Steel"],
@@ -141,12 +155,17 @@ pub const WIRES: [&str; 5] = [
     "Cable",
     "Gut style",
 ];
-pub const KITS: [&str; 5] = [
+pub const KITS: [&str; 10] = [
     "Studio maple",
     "Bop club",
     "Arena birch",
     "Dry funk",
     "Quiet practice",
+    "Small hours",
+    "Pocket trio",
+    "Roadhouse",
+    "Twin engine",
+    "Concert six",
 ];
 pub const LAYOUT: [(f32, f32, f32); N] = [
     (0.50, 0.155, 0.144),
@@ -162,12 +181,18 @@ pub const LAYOUT: [(f32, f32, f32); N] = [
     (0.20, 0.34, 0.187),
     (0.55, 0.34, 0.153),
     (0.84, 0.34, 0.105),
+    (0.32, 0.15, 0.144),
+    (0.52, 0.30, 0.102),
+    (0.71, 0.32, 0.11),
+    (0.86, 0.56, 0.13),
+    (0.93, 0.35, 0.14),
+    (0.71, 0.115, 0.122),
 ];
 
 // The stage spans 180 cm horizontally, seen from the drummer's seat.
 // Separate positions from construction so changing a cymbal leaves its stand in place.
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Positions(pub [[f32; 2]; N]);
+pub struct Positions(#[serde(deserialize_with = "layout::positions")] pub [[f32; 2]; N]);
 impl Default for Positions {
     fn default() -> Self {
         Self(LAYOUT.map(|(x, y, _)| [x, y]))
@@ -290,12 +315,15 @@ impl StereoBar {
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Kit {
+    #[serde(default = "layout::original")]
+    pub present: u32,
     #[serde(default)]
     pub positions: Positions,
     #[serde(default)]
     pub pads: Pads,
-    #[serde(default = "channels")]
+    #[serde(default = "channels", deserialize_with = "layout::mixer")]
     pub channels: [Channel; CHANNELS],
+    #[serde(deserialize_with = "layout::pieces")]
     pub pieces: [Piece; N],
     pub overhead: f32,
     #[serde(default)]
@@ -336,6 +364,9 @@ impl Kit {
         self.positions.0[id] = point;
     }
     pub fn preset(preset: usize) -> Self {
+        if (5..KITS.len()).contains(&preset) {
+            return layout::collection(preset);
+        }
         let (sizes, depths, notes, wood, damp) = match preset {
             1 => (
                 [18., 14., 10., 12., 14., 14., 16., 20.],
@@ -367,6 +398,7 @@ impl Kit {
             ),
         };
         let pieces = std::array::from_fn(|i| {
+            let i = kind(i);
             let mut p = Piece::factory(i, preset, wood, damp, sizes, depths);
             if i >= TIMP {
                 p.tune(i, [110., 103., 221.][i - TIMP], 0);
@@ -388,6 +420,7 @@ impl Kit {
             p
         });
         let mut kit = Self {
+            present: layout::original(),
             pieces,
             positions: Positions::default(),
             pads: Pads::default(),
@@ -413,7 +446,7 @@ impl Kit {
     // explicit mixer requests, leaving the master and percussion alone.
     pub fn studio_balance(&mut self) {
         for (i, channel) in self.channels.iter_mut().enumerate() {
-            (channel.trim, channel.low_cut) = match i {
+            (channel.trim, channel.low_cut) = match kind(i) {
                 KICK => (-5., 33.),
                 SNARE => (4., 105.),
                 2..HAT => (-1.5, 65.),
@@ -425,9 +458,14 @@ impl Kit {
         }
     }
     pub fn valid(&self) -> bool {
-        self.space.valid()
+        self.valid_roster()
+            && self.space.valid()
             && self.pads.valid()
-            && self.pieces.iter().enumerate().all(|(i, p)| p.valid(i))
+            && self
+                .pieces
+                .iter()
+                .enumerate()
+                .all(|(i, p)| p.valid(kind(i)))
             && self.channels.iter().all(Channel::valid)
             && self.positions.valid()
             && [
@@ -578,8 +616,9 @@ impl Piece {
         }
     }
     pub fn tune(&mut self, i: usize, hz: f32, profile: usize) {
+        let i = kind(i);
         let ratios = match i {
-            2..=4 if self.variant == 3 => [1.593, 1.593],
+            2..=4 if self.variant == 3 => [self.concert_ratio(); 2],
             TIMP | ROTO => [1., 1.],
             TAIKO => [1.62, 1.67],
             SNARE => [1.36, 2.04],
@@ -595,8 +634,18 @@ impl Piece {
             self.transpose(i, hz);
         }
     }
+    // In the fundamental the head moves a column of air through the
+    // open shell. The first diametric mode has nearly zero net flow.
+    // Approximate the extra moving mass with a flanged mouth correction
+    // and effective area fitted to single-head tom modal measurements.
+    pub fn concert_ratio(&self) -> f32 {
+        let length = 0.0254 * (self.depth + 0.40 * self.size);
+        let load = 0.84 * 1.20 * length / self.head_mass(2, 0);
+        1.593 * (1. + load.min(1.65)).sqrt()
+    }
+
     pub fn two_heads(&self, i: usize) -> bool {
-        double(i) && !((2..=4).contains(&i) && self.variant == 3)
+        double(i) && !(tom(i) && self.variant == 3)
     }
     pub fn volume(&self) -> f32 {
         std::f32::consts::PI * (self.size * 0.0127).powi(2) * self.depth * 25.4
@@ -642,6 +691,7 @@ impl Piece {
             * (self.head_pitch(side) * std::f32::consts::PI * self.size * 0.0254 / zero).powi(2)
     }
     pub fn pitch(&self, i: usize) -> f32 {
+        let i = kind(i);
         let [a, b] = [self.head_pitch(0), self.head_pitch(1)];
         let gm = (a * b).sqrt();
         let mismatch = (a / b).ln().abs();
@@ -649,7 +699,7 @@ impl Piece {
         // The two isolated membrane modes are not the note of the assembled drum.
         match i {
             TIMP | ROTO => a,
-            2..=4 if self.variant == 3 => a / 1.593,
+            2..=4 if self.variant == 3 => a / self.concert_ratio(),
             TAIKO => gm / 1.645,
             KICK => gm / 1.60,
             SNARE => gm / 1.665,
@@ -685,6 +735,7 @@ impl Piece {
         }
     }
     pub fn decay(&self, i: usize) -> f32 {
+        let i = kind(i);
         if metal(i) {
             let sustain = match i {
                 HAT => 0.72 + 7.5 * self.open.powf(1.75),
@@ -721,7 +772,10 @@ impl Piece {
             return cycles / self.pitch(i).max(90.) / (1. + 5. * self.damping);
         }
         if !self.two_heads(i) {
-            return 0.64 / (1. + 4. * self.damping);
+            // Open shells lose energy through the mouth. The deep floor
+            // drums sustain low motion much longer than small concert toms.
+            let seconds = (1.0 + self.depth * 0.068) * (150. / self.pitch(i)).powf(0.28);
+            return seconds / (1. + 4. * self.damping);
         }
         if i == TAIKO {
             return (1.25 + 0.044 * self.depth) / (1. + 5. * self.damping);
@@ -931,6 +985,7 @@ pub struct Channel {
     pub air: f32,
     pub overhead: f32,
     pub room: f32,
+    #[serde(deserialize_with = "layout::spill")]
     pub spill: [f32; N],
 }
 impl Default for Channel {
@@ -1111,7 +1166,7 @@ impl Room {
         [
             self.width * 0.5 + 1.8 * (x - 0.5),
             1.4 + 1.8 * (0.36 - y),
-            match id {
+            match kind(id) {
                 KICK => 0.33,
                 _ if metal(id) => 1.23,
                 _ => 0.85,
@@ -1262,7 +1317,7 @@ impl Piece {
     }
 
     pub fn mic_names(self, id: usize) -> [&'static str; 2] {
-        if id == KICK {
+        if kind(id) == KICK {
             [
                 if self.inside.is_some() {
                     "Inside"

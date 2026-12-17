@@ -41,7 +41,7 @@ impl Radiation {
     // from both faces, especially the wires on the bottom of a snare.
     // These are effective pressure weights, independent of mic controls.
     fn new(id: usize, along: f32, up: f32, brightness: f32) -> Self {
-        let (cancellation, front, back) = match id {
+        let (cancellation, front, back) = match kind(id) {
             KICK => (1. - 0.65 * along.abs(), 1.36, 0.84),
             SNARE => (0.39 - 0.27 * up, 0.74, 2.10 - 1.11 * up),
             2..HAT => (1. - 0.25 * up.abs(), 1.48, 0.),

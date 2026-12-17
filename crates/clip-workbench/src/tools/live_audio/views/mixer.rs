@@ -166,9 +166,12 @@ impl<'a> Strip<'a> {
                 }
             });
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-        let width = (r.width() * 0.26).clamp(24., 48.);
+        // Reserve space for both the gain and dBFS scales on dense consoles.
+        let width = (r.width() * 0.26)
+            .min(r.width() * 0.5 - 24.)
+            .clamp(16., 48.);
         let fader = Rect::from_min_size(
-            pos2(r.center().x - width - 3., r.top()),
+            pos2(r.center().x - width - 1., r.top()),
             vec2(width, height),
         );
         let span = r.y_range().shrink(width * 0.24);
@@ -299,10 +302,10 @@ fn scale(ui: &Ui, r: Rect, top: f32, gain: bool) {
                 tick.to_string()
             };
             p.text(
-                pos2(x + 6. * d, y),
+                pos2(x + 5. * d, y),
                 align,
                 label,
-                FontId::monospace(10.5),
+                FontId::monospace(if r.width() < 21. { 9.5 } else { 10.5 }),
                 ink,
             );
         }

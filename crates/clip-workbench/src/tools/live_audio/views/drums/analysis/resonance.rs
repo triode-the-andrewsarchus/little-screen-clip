@@ -38,7 +38,7 @@ fn measure(kit: Kit, play: Play, cancel: &AtomicBool) -> Result<Vec<Ring>, &'sta
     });
     let mut rings = Vec::new();
     for (id, mut wave) in tracks.into_iter().enumerate() {
-        if id == play.selected || (id >= TIMP) != play.percussion {
+        if id == play.selected || !kit.has(id) || percussion(id) != play.percussion {
             continue;
         }
         let peak = wave.iter().map(|x| x.abs()).fold(0., f32::max);

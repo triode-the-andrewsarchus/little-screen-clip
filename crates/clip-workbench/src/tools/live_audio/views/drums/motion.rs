@@ -644,7 +644,7 @@ impl Drums {
         p.rect_filled(area, 10., plot_bg(ui));
         let mics = self.motion.show_mics;
         let wires = id == SNARE && self.kit.pieces[id].wires > 0;
-        let (vertical, offset) = match id {
+        let (vertical, offset) = match kind(id) {
             SNARE if wires => ([0.53, 0.41], [-0.085; 2]),
             KICK => ([0.51; 2], [0.13; 2]),
             HAT => ([0.55, 0.44], [0., 0.06]),
@@ -657,7 +657,7 @@ impl Drums {
         let project = |point: Vec2| grid::Sample::at(point.length(), point.angle()).point(&nodes);
         let frame = self.motion.frames.get(self.motion.cursor as usize);
         let piece = self.kit.pieces[id];
-        let hardware = match id {
+        let hardware = match kind(id) {
             SNARE if wires => wire_bed(ui, &p, c, r, piece, frame),
             KICK => beater(ui, &p, c, r, piece, frame),
             _ => false,
@@ -863,7 +863,7 @@ impl Drums {
             let room = (anchor.y - edge).abs().max(20.);
             // For a kick reserve the first half below the batter for
             // the cavity and the rest for the external microphone.
-            let (start, space, limit) = match (id, bottom, mic.inside) {
+            let (start, space, limit) = match (kind(id), bottom, mic.inside) {
                 (KICK, true, _) => (room * 0.5, room * 0.5, 100.),
                 (KICK, false, Some(_)) => (0., room * 0.5, mic.shell_cm()),
                 _ => (0., room, 100.),

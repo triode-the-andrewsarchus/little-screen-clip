@@ -13,7 +13,9 @@ pub(super) enum View {
 
 pub const KEYS: [egui::Key; N] = {
     use egui::Key::*;
-    [A, S, D, F, G, H, J, K, L, Semicolon, Q, W, E]
+    [
+        A, S, D, F, G, H, J, K, L, Semicolon, Q, W, E, Z, R, T, Y, U, I,
+    ]
 };
 
 // A shallow oblique view keeps all head surfaces playable. Vertical
@@ -31,7 +33,7 @@ impl Face {
         let r = LAYOUT[i].2;
         let piece = kit.pieces[i];
         if angled {
-            match i {
+            match kind(i) {
                 SPLASH => x -= 0.02,
                 2 | 3 => y += 0.03,
                 KICK => y += 0.047,
@@ -78,7 +80,11 @@ impl Face {
         }
     }
     fn normal(self, i: usize) -> f32 {
-        if i == KICK { -self.lift } else { self.lift }
+        if kind(i) == KICK {
+            -self.lift
+        } else {
+            self.lift
+        }
     }
 
     fn project(self, uv: Vec2) -> Vec2 {
@@ -91,7 +97,7 @@ impl Face {
         self.project(vec2(1., 1.))
     }
     fn depth(self, piece: Piece, i: usize) -> f32 {
-        match i {
+        match kind(i) {
             ROTO => self.r * 0.09,
             _ if metal(i) => 0.,
             _ => self.normal(i) * 2.54 * piece.depth,
@@ -240,7 +246,7 @@ fn skin(p: &Painter, face: Face, piece: Piece, i: usize) {
         rgb(159, 172, 178),
         rgb(207, 161, 74),
     ][piece.material];
-    let skin_color = match i {
+    let skin_color = match kind(i) {
         TAIKO => rgb(225, 190, 145),
         KICK => rgb(91, 93, 94),
         _ if piece.heads[0] == 1 => rgb(224, 220, 211),
@@ -276,7 +282,7 @@ fn skin(p: &Painter, face: Face, piece: Piece, i: usize) {
         p.circle_filled(pos, r * 0.051, Color32::from_gray(58));
         p.circle_filled(pos, r * 0.029, Color32::from_gray(220));
     }
-    if i == KICK && face.lift == 0. && piece.port > 0. {
+    if kind(i) == KICK && face.lift == 0. && piece.port > 0. {
         let radius = face.radii() * (piece.port / piece.size);
         let pos = c + face.project(vec2(0.46, 0.30));
         p.add(egui::Shape::ellipse_filled(
@@ -369,8 +375,16 @@ impl Drums {
                     if reversed { -dir } else { dir }
                 } else {
                     let (sin, cos) = mic.angle.to_radians().sin_cos();
-                    (dir * sin + vec2(0., if reversed == (id != KICK) { cos } else { -cos }))
-                        .normalized()
+                    (dir * sin
+                        + vec2(
+                            0.,
+                            if reversed == (kind(id) != KICK) {
+                                cos
+                            } else {
+                                -cos
+                            },
+                        ))
+                    .normalized()
                 },
                 if bottom { GOLD } else { AQUA },
             );
@@ -453,10 +467,10 @@ impl Drums {
     fn footprint(&self, base: &Kit, angled: bool, pedals: bool) -> Vec2 {
         let mid = vec2(0.5, if angled { 0.42 } else { 0.36 });
         let mut extent = mid;
-        for i in mix::bank(self.play.percussion) {
+        for i in self.kit.bank(self.play.percussion) {
             let f = Face::place(i, &self.kit, base.pieces[i], angled, Pos2::ZERO, 1.);
             let center = f.c.to_vec2() - mid;
-            let below = if pedals && matches!(i, HAT | KICK) {
+            let below = if pedals && matches!(kind(i), HAT | KICK) {
                 f.r * 0.76
             } else {
                 0.
@@ -492,37 +506,40 @@ impl Drums {
         let order: &[usize] = if self.play.percussion {
             &[TIMP, TAIKO, ROTO]
         } else {
-            &[CRASH, RIDE, KICK, 2, 3, SPLASH, CHINA, HAT, 4, SNARE]
+            &[
+                CRASH, CRASH_2, RIDE, KICK, LEFT_KICK, 2, 3, RACK_3, RACK_4, SPLASH, CHINA, HAT, 4,
+                FLOOR_2, FLOOR_3, SNARE,
+            ]
         };
-        let mut hovered = None;
-        for &i in order {
-            let face = at(i);
-            let piece = self.kit.pieces[i];
-            let depth = face.depth(piece, i);
-            face.paint(&p, piece, i);
-            self.mark(ui, &p, i, face, now);
-            if let Some(pt) = response.hover_pos() {
+        let visible = order.iter().copied().filter(|&i| self.kit.has(i));
+        let hovered = response.hover_pos().and_then(|pt| {
+            // A nearer shell can obscure a playable head behind it.
+            for i in visible.clone().rev() {
+                let face = at(i);
                 let delta = face.local(pt - face.c);
                 if delta.length_sq() <= 1. {
-                    hovered = Some((i, delta, face));
-                } else if face
-                    .local(
-                        pt - face.c
-                            - vec2(0., (pt.y - face.c.y).clamp(depth.min(0.), depth.max(0.))),
-                    )
-                    .length_sq()
-                    <= 1.
-                {
-                    hovered = None;
+                    return Some((i, delta, face));
+                }
+                let depth = face.depth(self.kit.pieces[i], i);
+                let dy = (pt.y - face.c.y).clamp(depth.min(0.), depth.max(0.));
+                if face.local(pt - face.c - vec2(0., dy)).length_sq() <= 1. {
+                    break;
                 }
             }
+            None
+        });
+        for i in visible {
+            let face = at(i);
+            face.paint(&p, self.kit.pieces[i], i);
+            self.mark(ui, &p, i, face, now);
         }
-        let pedals = [KICK, HAT].map(&at);
+
+        let pedals = [KICK, LEFT_KICK, HAT].map(|i| self.kit.has(i).then(|| (i, at(i))));
         if self.motion.show_mics {
             self.mic_placement(ui, &p, at(self.play.selected), area);
         }
         if !self.play.percussion {
-            for (i, face) in [KICK, HAT].into_iter().zip(pedals) {
+            for (i, face) in pedals.into_iter().flatten() {
                 if footboard(ui, &p, face.c, face.r * face.aspect, i) {
                     self.inspect_hardware(ui, i);
                     return;
@@ -624,7 +641,7 @@ impl Drums {
         };
         badge(
             p,
-            c + face.project(vec2(0., 0.35)),
+            c + face.project(vec2(0., if kind(i) == KICK { -0.29 } else { 0.35 })),
             &title,
             (r * 0.19).clamp(11., 17.),
             selected,
@@ -639,7 +656,7 @@ impl Drums {
 
 // Deliberately give the hardware its own click target outside the head.
 fn footboard(ui: &mut Ui, p: &Painter, c: Pos2, r: f32, id: usize) -> bool {
-    let kick = id == KICK;
+    let kick = kind(id) == KICK;
     let h = (r * 0.76).clamp(35., 84.);
     let top = c + vec2(0., r + 2.);
     let rect = Rect::from_center_size(top + vec2(0., h * 0.5), vec2((0.43 * h).max(24.), h));
@@ -669,7 +686,7 @@ fn footboard(ui: &mut Ui, p: &Painter, c: Pos2, r: f32, id: usize) -> bool {
         if ui
             .interact(
                 Rect::from_center_size(ball, vec2(26., 26.)),
-                ui.scope_id().with("kick-beater"),
+                ui.scope_id().with(("kick-beater", id)),
                 Sense::click(),
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand)

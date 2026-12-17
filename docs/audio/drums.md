@@ -9,6 +9,18 @@ Open **Audio → Drums** or run `clip-workbench --tool drums` in its own window.
 3. Choose **Copy A → B**, switch to B and change one thing. Try releasing the kick beater, opening the port, taking the wires off a snare or drilling a cymbal. Switch between A and B without restarting the beat. The gold lines mark resonances of the other setup. The output plot shows stereo peaks over the last two seconds in dBFS.
 4. Use **Save kit** to store a named setup in `drum-kits.json` next to the user configuration. Presets remain available. Select an existing custom name to update it. Each side keeps an independent history. To recover the setup overwritten by **Copy A → B**, switch to B and undo. A dot before the name marks unsaved edits.
 
+### Compare different layouts
+
+| Kit | What to try |
+| --- | --- |
+| Small hours | One rack tom, one floor tom and an unported 18-inch kick with the beater released. Play Jazz swing and listen for the kick between ride notes. |
+| Pocket trio | Kick, snare and hi-hat only. Use Ghost pocket to check how much the wires respond to the kick. |
+| Roadhouse | One rack, two floors and two crashes. Compare both crashes in Cymbal tour. |
+| Twin engine | Two 22-inch kicks. Start Double kick and change the beater or tuning on just the left drum. Switch to Studio maple to hear alternating strokes on one head. |
+| Concert six | Four single-headed racks and two open floors. Start Tom run, then change shell depth while keeping the lug settings fixed. |
+
+Use **A** for the main kick and **Z** for the left kick. MIDI notes 36 and 35 play those same drums. On a single-kick kit both notes drive one head. With two crashes, 49 and 57 play different cymbals. On Concert six the toms descend through notes 50, 48, 47, 45, 43 and 41. **Pad mapping** shows the assignments for the loaded kit. Replaying recorded strokes on a smaller layout skips missing instruments.
+
 Use **Bypass all mics** beside **Mixer** to hear the simulated instruments directly. This sums their body and attack signals in mono before mic placement, spill, room effects and channel processing. Master level, mute and peak protection still apply. The kit keeps vibrating, including sympathetic response. Set **Sympathy** to zero to isolate a strike. The mic mix stays live in the background, so you can switch back during a hit. Choose any listening position in **Microphones** to return to the mic path.
 
 New recordings capture what you hear. **Play take** plays the already recorded sound. Replay the hits to compare the other signal path. The mic pair display and individual channel meters still show microphone signals. Bypass is a listening choice shared by A and B and leaves saved kits unchanged.

@@ -318,7 +318,7 @@ impl Tuner {
                                 rate,
                                 target,
                                 continuous,
-                                self.side == 2 && (2..=4).contains(&id) && p.two_heads(id),
+                                self.side == 2 && tom(id) && p.two_heads(id),
                             ));
                         }
                     }

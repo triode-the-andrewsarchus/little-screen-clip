@@ -35,12 +35,14 @@ pub(super) fn controls(
     p: &mut Piece,
     default: &Piece,
     positions: &Positions,
+    present: u32,
     target: &mut Option<usize>,
 ) {
-    if id == KICK {
+    if kind(id) == KICK {
         kick_pair(ui, p);
     }
-    let other = |&src: &usize| src != id && (src < TIMP) == (id < TIMP);
+    let other =
+        |&src: &usize| src != id && present & (1 << src) != 0 && percussion(src) == percussion(id);
     let mut source = target.filter(other).unwrap_or(match id {
         SNARE => HAT,
         TIMP => TAIKO,

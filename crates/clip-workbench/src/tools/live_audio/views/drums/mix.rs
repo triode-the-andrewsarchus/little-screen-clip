@@ -27,8 +27,12 @@ impl MixPreset {
             Self::Bright => Ambience::Wood,
             Self::BigRoom => Ambience::Wide,
         };
+        let ids = kit.bank(false);
+        let plates = kit.bank(false).filter(|&i| metal(i));
+        let kicks = ids.clone().filter(|&i| kind(i) == KICK);
+        let crashes = ids.clone().filter(|&i| kind(i) == CRASH);
         let channels = &mut kit.channels;
-        for i in (0..TIMP).chain([OVERHEAD, ROOM]) {
+        for i in ids.chain([OVERHEAD, ROOM]) {
             let c = &mut channels[i];
             c.dynamics = Default::default();
             c.air = 0.;
@@ -54,19 +58,25 @@ impl MixPreset {
             Self::Bright => {
                 strip(OVERHEAD, 3., 150., 0., 2., 0.2, 1.);
                 strip(ROOM, 1., 220., -2., 1., 0.62, 1.);
-                strip(KICK, -2., 37., 0., 6., 0.42, 0.25);
+                for i in kicks {
+                    strip(i, -2., 37., 0., 6., 0.42, 0.25);
+                }
                 strip(SNARE, 2., 110., 1., 4., 0.38, 1.);
                 strip(HAT, 4., 210., 0., -1., 0.24, 0.3);
-                strip(CRASH, 4., 195., 0., 0., 0., 0.7);
+                for i in crashes {
+                    strip(i, 4., 195., 0., 0., 0., 0.7);
+                }
             }
             Self::BigRoom => {
                 strip(OVERHEAD, -2., 220., -2., 0., 0., 1.);
                 strip(ROOM, 5., 320., -9., -8., 0.42, 1.);
-                strip(KICK, 0., 35., 1., 6., 0.33, 0.42);
+                for i in kicks {
+                    strip(i, 0., 35., 1., 6., 0.33, 0.42);
+                }
                 strip(SNARE, -4., 210., -5., 1., 0., 1.);
                 channels[SNARE].overhead = 0.48;
-                for c in &mut channels[HAT..TIMP] {
-                    c.room = 0.24;
+                for i in plates {
+                    channels[i].room = 0.24;
                 }
             }
         }
@@ -107,9 +117,7 @@ fn reduction_meter(ui: &mut Ui, db: f32, enabled: bool) {
         "Gain reduction  {amount:.1} dB · ticks at 3, 6 and 12 dB"
     ));
 }
-pub(super) fn bank(percussion: bool) -> std::ops::Range<usize> {
-    if percussion { TIMP..N } else { 0..TIMP }
-}
+
 impl Drums {
     pub fn mixer(&mut self, ui: &mut Ui, height: f32) {
         self.transport(ui);
@@ -164,7 +172,7 @@ impl Drums {
                 ui.close();
             }
             if ui.button("0 dB · No low cuts").clicked() {
-                for i in (0..TIMP).chain([OVERHEAD, ROOM]) {
+                for i in self.kit.bank(false).chain([OVERHEAD, ROOM]) {
                     let c = &mut self.kit.channels[i];
                     c.trim = 0.;
                     c.low_cut = 0.;
@@ -206,14 +214,16 @@ impl Drums {
                 ui.weak("Solo listens to the mic, including bleed.");
             }
         });
-        let bank = bank(self.play.percussion);
-        let count = bank.len() + 3;
+        let bank = self.kit.bank(self.play.percussion);
+        let count = bank.clone().count() + 3;
         let gap = if ui.available_width() < 120. * count as f32 {
             3.
         } else {
             6.
         };
-        let width = ((ui.available_width() + gap) / count as f32 - gap).clamp(91., 202.);
+        let width = ((ui.available_width() + gap) / count as f32 - gap)
+            .floor()
+            .clamp(81., 202.);
         let rail = (h * 0.55 - 105.).clamp(175., 620.);
         ScrollArea::horizontal()
             .id_salt("drum_console")
@@ -284,7 +294,7 @@ impl Drums {
         reduction_meter(ui, self.audio.reductions[i], channel.dynamics.enabled);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.;
-            ui.spacing_mut().button_padding.x = 5.;
+            ui.spacing_mut().button_padding.x = if ui.available_width() < 82. { 3. } else { 5. };
             ui.toggle_value(&mut channel.mute, "M")
                 .on_hover_text("Mute");
             if i != MASTER {
@@ -309,7 +319,13 @@ impl Drums {
         if clip_ui::sliders::slider_double_clicked(ui, &pan) {
             channel.pan = 0.;
         }
-        let label = if i < N { "Pan" } else { "Balance" };
+        let label = if i < N {
+            "Pan"
+        } else if ui.available_width() < 105. {
+            "Bal"
+        } else {
+            "Balance"
+        };
         ui.monospace(format!("{label} {:+.0}", channel.pan * 100.));
         if i < N && ui.button("Strike").clicked() {
             if self.mix_channel < N {
@@ -321,13 +337,14 @@ impl Drums {
     }
     fn mix_inspector(&mut self, ui: &mut Ui) {
         let id = self.mix_channel;
+        let sources = self.kit.bank(self.play.percussion);
         ui.heading(name(id));
         if id < N {
             let p = &mut self.kit.pieces[id];
             let base = Kit::default().pieces[id];
             let mut place = false;
             panel(ui, "Microphones", color(id), |ui| {
-                if id == KICK {
+                if kind(id) == KICK {
                     pickup::kick_pair(ui, p);
                 }
                 let [front, rear] = p.mic_names(id);
@@ -401,7 +418,7 @@ impl Drums {
                         channel.spill.fill(0.);
                     }
                 });
-                for src in bank(self.play.percussion).filter(|&i| i != id) {
+                for src in sources.filter(|&i| i != id) {
                     slider(ui, name(src), &mut channel.spill[src], 0., 1., 1., "");
                 }
             });
@@ -447,6 +464,7 @@ impl Drums {
         if self.kit.ambience != Ambience::Modeled {
             return;
         }
+        let ids = self.kit.bank(self.play.percussion);
         let s = &mut self.kit.space;
         let base = Room::default();
         panel(ui, "Live room", BLUE, |ui| {
@@ -457,7 +475,7 @@ impl Drums {
                     }
                 }
             });
-            room_plan(ui, s, self.play.selected, &self.kit.positions);
+            room_plan(ui, s, self.play.selected, &self.kit.positions, ids);
             slider(
                 ui,
                 "Distance",
@@ -499,7 +517,13 @@ impl Drums {
     }
 }
 
-fn room_plan(ui: &mut Ui, s: &mut Room, selected: usize, positions: &Positions) {
+fn room_plan(
+    ui: &mut Ui,
+    s: &mut Room,
+    selected: usize,
+    positions: &Positions,
+    ids: impl Iterator<Item = usize>,
+) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 209.), Sense::hover());
     let p = ui.painter_at(rect);
     let scale = ((rect.width() - 12.) / s.width).min((rect.height() - 14.) / s.depth);
@@ -520,7 +544,7 @@ fn room_plan(ui: &mut Ui, s: &mut Room, selected: usize, positions: &Positions) 
     hit.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text(
         "Drag either room mic to set distance and spacing. The other mic mirrors it.",
     );
-    for i in bank(selected >= TIMP) {
+    for i in ids {
         let point = pos(s.source(i, positions));
         let radius = (LAYOUT[i].2 * 1.6 * scale).max(2.);
         p.circle_filled(
@@ -573,8 +597,8 @@ impl Drums {
         });
         let (rect, _) = graph(ui, h);
         let p = ui.painter_at(rect);
-        let ids = bank(self.play.percussion);
-        let row = rect.height() / (ids.len() + 1) as f32;
+        let ids = self.kit.bank(self.play.percussion);
+        let row = rect.height() / (ids.clone().count() + 1) as f32;
         let width = (rect.width() - 100.) * 0.5;
         let x = rect.left() + 98.;
         let half = (width - 92.) * 0.5;

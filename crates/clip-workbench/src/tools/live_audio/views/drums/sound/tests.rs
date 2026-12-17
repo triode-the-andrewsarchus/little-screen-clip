@@ -2319,3 +2319,107 @@ fn kick_translation_cancels_across_the_shell_but_its_rings_remain_audible() {
     m.capture(KICK, [0.; 2], &voice, &mut buses);
     assert_eq!(buses[OVERHEAD][0], buses[OVERHEAD][1]);
 }
+
+#[test]
+fn independent_kicks_and_missing_mics_follow_the_kit() {
+    let mut e = engine(Kit::preset(8));
+    e.state.play.groove = Pattern::TwinKicks;
+    e.beat();
+    assert_eq!(e.voices[KICK].serial, 1);
+    assert_eq!(e.voices[LEFT_KICK].serial, 0);
+    for _ in 0..2500 {
+        e.frame();
+    }
+    e.beat();
+    assert_eq!(e.voices[LEFT_KICK].serial, 1);
+    assert!(e.voices[KICK].age() >= 2500);
+    assert_ne!(
+        e.state.kit.pieces[KICK].edge,
+        e.state.kit.pieces[LEFT_KICK].edge
+    );
+    assert!((0..1200).any(|_| {
+        e.frame();
+        e.mics[LEFT_KICK].direct.abs() > 0.00001
+    }));
+    e.apply(
+        Setup {
+            kit: Kit::preset(6),
+            ..Default::default()
+        },
+        false,
+    );
+    e.strike(LEFT_KICK, 0.3, 1.);
+    for _ in 0..5000 {
+        e.frame();
+    }
+    assert_eq!(e.voices[LEFT_KICK].serial, 1);
+    assert_eq!(e.mics[LEFT_KICK].raw, 0.);
+    assert_eq!(e.mics[LEFT_KICK].direct, 0.);
+    assert!(e.transfer.iter().all(|paths| paths[LEFT_KICK].1 == 0.));
+    assert!(e.transfer[LEFT_KICK].iter().all(|p| p.1 == 0.));
+}
+
+#[test]
+fn legacy_kit_keeps_bus_levels_and_mic_spill() {
+    let mut kit = Kit::default();
+    kit.channels[ROOM].trim = -7.;
+    kit.channels[MASTER].trim = -3.;
+    kit.channels[KICK].spill[ROTO] = 0.123;
+    let mut v = serde_json::to_value(kit).unwrap();
+    v.as_object_mut().unwrap().remove("present");
+    for field in ["positions", "pieces"] {
+        v[field].as_array_mut().unwrap().truncate(LEFT_KICK);
+    }
+    let channels = v["channels"].as_array_mut().unwrap();
+    channels.drain(LEFT_KICK..N);
+    for channel in channels {
+        channel["spill"].as_array_mut().unwrap().truncate(LEFT_KICK);
+    }
+    let loaded: Kit = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(loaded.channels[ROOM].trim, -7.);
+    assert_eq!(loaded.channels[MASTER].trim, -3.);
+    assert_eq!(loaded.channels[KICK].spill[ROTO], 0.123);
+    assert!(!loaded.has(LEFT_KICK) && loaded.valid());
+    v["pieces"].as_array_mut().unwrap().pop();
+    assert!(serde_json::from_value::<Kit>(v).is_err());
+}
+
+#[test]
+fn single_head_run_plays_all_six_toms_in_descending_order() {
+    let kit = Kit::preset(9);
+    let mut e = engine(kit);
+    e.state.play.groove = Pattern::TomRun;
+    let mut last = 500.;
+    for i in kit.bank(false).filter(|&i| tom(i)) {
+        let p = kit.pieces[i];
+        assert!(!p.two_heads(i));
+        assert!(p.pitch(i) < last);
+        last = p.pitch(i);
+        for _ in 0..4 {
+            e.beat();
+        }
+        assert_eq!(e.voices[i].serial, 4);
+        assert!((0..1400).any(|_| {
+            e.frame();
+            e.mics[i].direct.abs() > 0.001
+        }));
+    }
+    assert_eq!(e.voices[SNARE].serial, 0);
+    e.beat();
+    assert_eq!(e.voices[SNARE].serial, 1);
+}
+
+#[test]
+fn concert_tom_air_loading_lowers_the_note_with_depth_and_lighter_film() {
+    let mut p = Kit::preset(9).pieces[RACK_3];
+    let tap = p.head_pitch(0);
+    let original = p.pitch(RACK_3);
+    p.depth += 4.;
+    let deep = p.pitch(RACK_3);
+    assert!(deep < original);
+    p.heads[0] = 3;
+    assert!(p.pitch(RACK_3) < deep);
+    assert_eq!(p.head_pitch(0), tap);
+    p.tune(RACK_3, original, 0);
+    assert!((p.pitch(RACK_3) - original).abs() < 0.01);
+}

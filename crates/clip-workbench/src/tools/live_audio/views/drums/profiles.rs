@@ -316,7 +316,7 @@ pub const SPLASHES: [Design; 4] = [
     ),
 ];
 pub fn designs(id: usize) -> &'static [Design] {
-    match id {
+    match kind(id) {
         HAT => &HATS,
         RIDE => &RIDES,
         CRASH => &CRASHES,

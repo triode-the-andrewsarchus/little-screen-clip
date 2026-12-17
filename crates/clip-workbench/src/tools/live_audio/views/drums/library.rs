@@ -132,12 +132,24 @@ impl Library {
     }
     fn choose(&mut self, ui: &mut Ui, kit: &mut Kit) {
         egui::ComboBox::from_id_salt("drum shelf")
-            .width(225.)
+            .width(255.)
+            .height(525.)
             .truncate()
             .selected_text(self.title(&self.selected, kit))
             .show_ui(ui, |ui| {
                 for (i, name) in KITS.iter().enumerate() {
-                    if ui.selectable_label(self.selected == *name, *name).clicked() {
+                    let detail = match i {
+                        5 => " · 1 up, 1 down",
+                        6 => " · Kick, snare, hats",
+                        7 => " · 2 floors",
+                        8 => " · 2 kicks, 5 toms",
+                        9 => " · Open toms",
+                        _ => "",
+                    };
+                    if ui
+                        .selectable_label(self.selected == *name, format!("{name}{detail}"))
+                        .clicked()
+                    {
                         self.selected = name.to_string();
                         *kit = Kit::preset(i);
                         self.editing = false;

@@ -242,7 +242,8 @@ pub struct Voice {
     pub force: f32,
 }
 impl Voice {
-    pub fn new(id: usize, p: Piece) -> Self {
+    pub fn new(slot: usize, p: Piece) -> Self {
+        let id = kind(slot);
         let mut v = Self {
             modes: [Mode::default(); PARTS],
             hoop: [Mode::default(); 5],
@@ -257,7 +258,7 @@ impl Voice {
             count: 0,
             moving: 0,
             id,
-            noise: 7361 + id as u32,
+            noise: 7361 + slot as u32,
             attack: 0.,
             attack_decay: 0.,
             glide: 0.,
@@ -462,7 +463,12 @@ impl Voice {
                 1., 1.593, 2.136, 2.296, 2.653, 2.918, 3.156, 3.50, 3.60, 3.647,
             ],
         };
-        let double_tom = (2..=4).contains(&i) && p.two_heads(i);
+        let concert = tom(i) && !p.two_heads(i);
+        let column = if concert {
+            p.concert_ratio() / 1.593
+        } else {
+            1.
+        };
         let mass = p.relative_mass(i, 0);
         for (k, r) in ratios.into_iter().enumerate() {
             let strength = if k == 0 { 1. } else { 0.55 / (r * mass.sqrt()) };
@@ -471,20 +477,30 @@ impl Voice {
                 // The dipole and quadrupole move less air through the
                 // cavity and can outlast the wire-loaded central mode.
                 (SNARE, 1..=2) => (strength, 1.28),
+                // The single-head strokes have a prominent longer-lived
+                // ring near three times the note, especially off centre.
+                (2..=4, 2) if concert => (strength * 15., 1.1),
+                (2..=4, 1..=5) if concert => (strength * 2.7, 0.85),
                 // With similar resistance the dipole's decay time scales
                 // with areal mass. Bound extrapolation to very thin heads.
                 (ROTO, 1) => (strength * 1.48, 1.28 * mass.clamp(0.7, 1.4)),
                 (ROTO, 2) => (strength * 1.48, 1.28),
                 (TAIKO, 1) => (strength * 1.3, 0.88),
                 (TAIKO, 2) => (strength * 11., 1.05),
-                (TAIKO, 3) => (strength * 10., 1.05),
+                (TAIKO, 3) => (strength * 15., 1.1),
                 (TAIKO, 4..) => (3.0 / mass.sqrt(), 1. / (1. + 0.12 * (r - 1.))),
                 _ => (strength, 1. / r),
             };
             // The diametric mode displaces little net air. Its pitch
             // follows the batter lug taps even as the other head moves.
             let (hz, tail) = match (i, k) {
-                (_, 1) if double_tom => (p.head_pitch(0), tail),
+                (_, 1) if tom(i) => (p.head_pitch(0), tail),
+                // Scale from the tap rather than the air-loaded lowest
+                // note. Higher orders carry progressively less air.
+                (_, 2..) if concert => {
+                    let correction = 1. + 0.38 * (column - 1.) * (r - 1.593).min(1.);
+                    (pitch * r * column * correction, tail)
+                }
                 (ROTO, 1) => Self::rototom_dipole(p, pitch, r, tail),
                 _ => (pitch * r, tail),
             };
@@ -562,8 +578,8 @@ impl Voice {
         if (2..=4).contains(&i) {
             self.modes[10].configure(
                 9200. * wood / p.size * [1., 1.4, 0.75, 1., 0.85][p.variant],
-                0.17 * wood,
-                [0.15, 0.23, 0.18, 0.12, 0.05][p.variant],
+                if p.two_heads(i) { 0.17 } else { 0.34 } * wood,
+                [0.15, 0.23, 0.18, 0.33, 0.05][p.variant],
             );
             self.dipole_load = 0.;
             if !p.two_heads(i) {
@@ -1041,7 +1057,7 @@ impl Voice {
                 // The two-head tom recordings bend most at low tension.
                 // The effective compliance is fitted to isolated strikes.
                 2..=4 if p.two_heads(self.id) => 64.,
-                2..=4 => 16.,
+                2..=4 => 150.,
                 ROTO => 150.,
                 TAIKO => 52.,
                 TIMP => 55.,
@@ -1067,6 +1083,12 @@ impl Voice {
                 std::iter::once(shifted(depth)).chain((depth > 1e-6).then(|| shifted(-depth)))
             })
     }
+    pub(super) fn retire(&mut self) {
+        self.ring = 0.;
+        self.contact = 0.;
+        self.settle();
+    }
+
     fn settle(&mut self) {
         // An idle voice sends no more samples. Invalidate its capture
         // clock so a stale last frame can never be queued repeatedly.
@@ -1113,6 +1135,8 @@ impl Voice {
             // Small excess loss during large excursions. Because glide
             // tracks the running strain, a soft tap cannot reset it.
             1. - 0.00032 * self.glide
+        } else if tom(self.id) {
+            1. - 0.0030 * self.glide
         } else if self.id == TIMP {
             // Larger excursions transfer energy out of the pitched family
             // fastest during the attack. Leave the small-signal tail intact.
@@ -1258,6 +1282,13 @@ impl Voice {
             .body
             .as_mut()
             .map_or(0., |shell| shell.sample(impact, shell_loss));
+        // Open shells have less low-frequency reinforcement. Use the
+        // same pressure change for the direct feed and both close mics.
+        if tom(self.id) && !p.two_heads(self.id) {
+            detail *= 6.1;
+            body *= 0.91;
+            self.local = self.local.map(|x| 0.91 * x);
+        }
         detail += resonance + hoop + self.brush.sound + sweep;
         self.under_detail = if let Some(bed) = &mut self.bed {
             // Use the low bits of the same uniform draw for diffuse

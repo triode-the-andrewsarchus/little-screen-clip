@@ -537,7 +537,7 @@ impl Drums {
             for (id, &name) in NAMES
                 .iter()
                 .enumerate()
-                .filter(|(i, _)| (*i >= TIMP) == self.play.percussion)
+                .filter(|(i, _)| self.kit.has(*i) && percussion(*i) == self.play.percussion)
             {
                 ui.selectable_value(&mut selected, id, name);
             }

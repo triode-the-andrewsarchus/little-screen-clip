@@ -22,6 +22,7 @@ pub enum Pattern {
     Swing,
     Ballad,
     SideStick,
+    TwinKicks,
     TomRun,
     Tour,
     Repeat,
@@ -33,13 +34,14 @@ pub enum Pattern {
 }
 
 impl Pattern {
-    pub const KIT: [Self; 8] = [
+    pub const KIT: [Self; 9] = [
         Self::Backbeat,
         Self::Pocket,
         Self::Shuffle,
         Self::Swing,
         Self::Ballad,
         Self::SideStick,
+        Self::TwinKicks,
         Self::TomRun,
         Self::Tour,
     ];
@@ -63,14 +65,24 @@ impl Pattern {
                 "One brush sweeps the snare under light taps from the other. Uses the selected brush width or a 95 mm fan"
             }
             Self::SideStick => "Rest the tip on the snare and strike the hoop on two and four",
+            Self::TwinKicks => {
+                "Alternating sixteenths with a half-time backbeat. Both pedals share one head on single-kick kits."
+            }
             Self::TomRun => "Sixteenths down the toms and back to the snare",
-            Self::Tour => "Compare the hi-hat, crash, ride, splash and china in turn",
+            Self::Tour => "Compare all the cymbals on this kit in turn",
             Self::Dynamics => "Eight hits from soft to the selected velocity",
             Self::Sweep => "Eight surface hits from center to edge, regardless of articulation",
             Self::Doubles => "Two hits per hand, with a softer rebound",
             Self::Flam => "A soft grace stroke before each accent, alternating hands",
             Self::Roll => "32 alternating strokes, then a beat to hear the decay",
             Self::Repeat => "Repeat the current articulation once per beat",
+        }
+    }
+    pub fn available(self, kit: &Kit) -> bool {
+        match self {
+            Self::TomRun => TOMS.into_iter().any(|i| kit.has(i)),
+            Self::Tour => kit.bank(false).filter(|&i| metal(i)).nth(1).is_some(),
+            _ => true,
         }
     }
     pub fn title(self) -> &'static str {
@@ -81,6 +93,7 @@ impl Pattern {
             Self::Swing => "Jazz swing",
             Self::Ballad => "Brush ballad",
             Self::SideStick => "Cross-stick",
+            Self::TwinKicks => "Double kick",
             Self::TomRun => "Tom run",
             Self::Tour => "Cymbal tour",
             Self::Repeat => "Repeat selected",
@@ -153,7 +166,7 @@ impl Play {
         };
         // Small tangential offset left and right of the chosen playing
         // point, retaining its distance from the rim for both hands.
-        let angle = if self.selected == KICK {
+        let angle = if kind(self.selected) == KICK {
             0.
         } else {
             side * 0.23
@@ -169,8 +182,37 @@ impl Engine {
         let s = n % 16;
         let quarter = f64::from(RATE) * 60. / f64::from(play.bpm);
         let frames = match play.groove {
+            Pattern::TwinKicks => {
+                let left = !n.is_multiple_of(2);
+                let kick = if left && self.state.kit.has(LEFT_KICK) {
+                    LEFT_KICK
+                } else {
+                    KICK
+                };
+                self.strike(
+                    kick,
+                    if left { 0.17 } else { 0.12 },
+                    play.strength * if left { 0.84 } else { 0.98 },
+                );
+                if s == 8 {
+                    self.strike(SNARE, 0.29, play.strength);
+                }
+                if s.is_multiple_of(4) {
+                    let cymbal = if n.is_multiple_of(32) && self.state.kit.has(CRASH) {
+                        CRASH
+                    } else {
+                        HAT
+                    };
+                    self.strike(cymbal, 0.78, play.strength * 0.68);
+                }
+                quarter * 0.25
+            }
             Pattern::TomRun => {
-                let id = [2, 3, 4, SNARE][s / 4];
+                let ids = TOMS
+                    .into_iter()
+                    .filter(|&i| self.state.kit.has(i))
+                    .chain([SNARE]);
+                let id = ids.clone().nth((n / 4) % ids.count()).unwrap_or(SNARE);
                 self.strike(
                     id,
                     play.radius[id],
@@ -186,8 +228,9 @@ impl Engine {
                 quarter / BRUSH_STEPS as f64
             }
             Pattern::Tour => {
+                let ids = self.state.kit.bank(false).filter(|&i| metal(i));
                 self.strike(
-                    [HAT, CRASH, RIDE, SPLASH, CHINA][n % 5],
+                    ids.clone().nth(n % ids.count()).unwrap_or(HAT),
                     0.76,
                     play.strength * 0.9,
                 );
@@ -208,7 +251,7 @@ impl Engine {
         let (tick, offset, touch, relative) = notes[index];
         let v = relative * self.state.play.strength;
         let stroke = match touch {
-            Surface(id, r) => Action::Hit(id, r, v),
+            Surface(id, r) => Action::Hit(if self.state.kit.has(id) { id } else { HAT }, r, v),
             Shoulder(r) => Action::Shoulder(r, v),
             Foot => Action::Foot(v),
             Rim => Action::Rim {
@@ -264,7 +307,7 @@ impl Engine {
                 KICK => (KICK, 0.14, 1.),
                 SNARE => (SNARE, 0.35, 1.),
                 _ => {
-                    let cymbal = if play.groove == Pattern::Shuffle {
+                    let cymbal = if play.groove == Pattern::Shuffle && self.state.kit.has(RIDE) {
                         RIDE
                     } else {
                         HAT
