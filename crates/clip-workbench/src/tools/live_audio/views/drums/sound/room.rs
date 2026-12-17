@@ -94,9 +94,17 @@ impl Path {
         }
     }
 
-    fn sample(&self, mic: &Mics) -> f32 {
+    #[inline]
+    fn sample<const OMNI: bool>(&self, mic: &Mics) -> f32 {
         let j = mic.pos.wrapping_sub(self.delay);
-        let at = |i: usize| self.radiation.sample(mic.line[i & 4095]);
+        let at = |i: usize| {
+            let frame = mic.line[i & 4095];
+            if OMNI {
+                frame[0] + self.radiation.front * frame[1]
+            } else {
+                self.radiation.sample(frame)
+            }
+        };
         let a = at(j);
         self.level * (a + self.fraction * (at(j.wrapping_sub(1)) - a))
     }
@@ -106,6 +114,7 @@ impl Path {
 pub(super) struct Early {
     paths: [[Path; 7]; 2],
     active: bool,
+    omni: bool,
     recorded_send: Option<(f32, Radiation)>,
 }
 impl Early {
@@ -143,6 +152,13 @@ impl Early {
                 }
             }
         }
+        // Many instruments have no directional or rear path. Choose once
+        // per routing change, outside the 28 delayed reads per sample.
+        self.omni = self
+            .paths
+            .iter()
+            .flatten()
+            .all(|p| p.radiation.cancellation == 0. && p.radiation.back == 0.);
     }
     pub fn feed(&self, mic: &Mics, pair: &mut [f32; 2]) {
         if !self.active || mic.quiet >= 4096 {
@@ -157,7 +173,11 @@ impl Early {
             return;
         }
         for (out, paths) in pair.iter_mut().zip(&self.paths) {
-            *out += paths.iter().map(|p| p.sample(mic)).sum::<f32>();
+            *out += if self.omni {
+                paths.iter().map(|p| p.sample::<true>(mic)).sum::<f32>()
+            } else {
+                paths.iter().map(|p| p.sample::<false>(mic)).sum::<f32>()
+            };
         }
     }
 }

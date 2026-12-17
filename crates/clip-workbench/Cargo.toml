@@ -98,6 +98,7 @@ cc = "1"
 pkg-config = "0.3"
 
 [dev-dependencies]
+rustix = { workspace = true, features = ["time"] }
 clip-ui = { path = "../clip-ui", features = ["test-support"] }
 egui_kittest.workspace = true
 little-clip-render = { path = "../little-clip-render", features = ["test-support"] }

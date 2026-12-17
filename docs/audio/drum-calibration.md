@@ -980,3 +980,22 @@ For line metrics take 140 ms Hann windows at 90 and 350 ms, with a second window
 **Cost.** Ryzen 9 5900XT, optimized Rust, 1,200 blocks of 128 frames at 48 kHz, five voices ringing and restruck every 90 blocks. This times voice work only. The 512-family run peaked at 3,116 µs against a 2,667 µs block budget before room and mixing. A separate native-code microbenchmark of split oscillator stepping plus three pickup sums at 256 families took 155, 38 and 20 µs per voice per block in scalar, four-lane and eight-lane layouts. Disassembly confirmed packed vector operations. That excludes gathering, scattering, nonlinear contact and state synchronization. A second packed state representation is hard to justify at the retained size.
 
 A separate full-engine stress run triggered all six cymbal slots together with alternating kick and snare every 45 blocks on preset 8. Include the kit's microphones, coupling, room and mixer, excluding device I/O and UI. Across three interleaved runs per version of 2,400 blocks each, the median of run medians moved from 710 to 720 µs and the median of p99s from 832 to 880 µs. Initial engine construction in a fresh process took about 2 ms longer to populate the shape table. These are host-specific timings.
+
+### Full kit SIMD at 48 families
+
+Run `cargo test --release --locked -p clip-workbench --lib drum_render_blocks -- --ignored --nocapture`. This times each 128-frame block at 48 kHz from strikes through Stream, including coupling, nonlinear contact, microphone paths, room, bus processing, peak and motion delivery. It excludes opening a device, waiting for a buffer, the device callback itself and hashing the output. The render thread supplies a queue, so a late block need not produce an audible gap.
+
+Eight alternating runs of the scalar build (a707bf34) and the vector build on one logical CPU of a Ryzen 9 5900XT, Rust 1.98.1, release, default target. Each run had 2,400 blocks per workload. Times are in µs, medians of per-run percentiles and the largest single wall time. The block budget is 2,667 µs.
+
+| Workload | Version | Median | p99 | p99.9 | Maximum | Late / 19,200 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Backbeat | Scalar | 429 | 498 | 617 | 837 | 0 |
+| Backbeat | SIMD | 364 | 426 | 551 | 706 | 0 |
+| Six cymbals plus kick or snare | Scalar | 740 | 869 | 1,069 | 1,353 | 0 |
+| Six cymbals plus kick or snare | SIMD | 549 | 724 | 1,013 | 4,886 | 1 |
+| All 19 pieces together | Scalar | 1,235 | 1,544 | 1,734 | 2,269 | 0 |
+| All 19 pieces together | SIMD | 846 | 1,193 | 1,376 | 1,818 | 0 |
+
+The isolated 4.89 ms stall is included. In eight additional runs with a thread CPU clock for each block, the maximum CPU times were 714, 2,003 and 1,667 µs, with no late blocks. That cannot establish the cause of the original outlier or guarantee a worst-case bound. The manual test now reports both clocks.
+
+All three full-length stereo fingerprints matched across builds. The kernel tests also compare every modal coordinate against scalar stepping, including partial vectors and a separately filtered fundamental. The motion, contact and microphone projections share one set of columns. Accumulation order is significant because pressure feeds the next strike. Disassembly of the release test binary shows packed YMM multiply, add and subtract in render, contact, impulse and shell stepping, with no fused multiply-add contraction. The 21 structural pairs occupy 24 lanes with the last three silent. Fixed scalar resonators remain appropriate for individual ports, hoops and very small contact groups. The mixer prepares only active bleed paths, and room reflections skip directional terms only when all corresponding coefficients are zero. Combining the sympathetic pressure and attack passes cost more on the dense kit and was discarded.

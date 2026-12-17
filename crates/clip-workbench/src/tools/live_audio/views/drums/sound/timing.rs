@@ -1,6 +1,7 @@
 //! Manual release-mode comparison. Exercise the same iterator as playback,
 //! without opening a device or sleeping for an available output buffer.
 use super::*;
+use rustix::time::{ClockId, clock_gettime};
 use std::hash::{DefaultHasher, Hasher};
 use std::time::Instant;
 
@@ -83,11 +84,21 @@ fn measure(load: Load) {
     };
     let mut times = Vec::with_capacity(BLOCKS);
     let mut hash = DefaultHasher::new();
+    let mut cpu_peak = 0f64;
+    let mut slowest = (0., 0., 0);
     for block in 0..BLOCKS {
+        let cpu = clock_gettime(ClockId::ThreadCPUTime);
         let start = Instant::now();
         load.play(&mut stream.engine, block);
         let chunk: [[f32; 2]; CHUNK] = std::array::from_fn(|_| stream.next().unwrap());
-        times.push(start.elapsed().as_nanos() as f64 / 1000.);
+        let wall = start.elapsed().as_nanos() as f64 / 1000.;
+        let cost = clock_gettime(ClockId::ThreadCPUTime) - cpu;
+        let micros = cost.tv_sec as f64 * 1e6 + cost.tv_nsec as f64 * 0.001;
+        cpu_peak = cpu_peak.max(micros);
+        if wall > slowest.0 {
+            slowest = (wall, micros, block);
+        }
+        times.push(wall);
         for sample in chunk.as_flattened() {
             assert!(sample.is_finite());
             hash.write_u32(sample.to_bits());
@@ -102,8 +113,10 @@ fn measure(load: Load) {
     let [p50, p99, p999, max] =
         [500, 990, 999, 1000].map(|p| times[(BLOCKS * p).div_ceil(1000) - 1]);
     println!(
-        "{load:?} {BLOCKS} x {CHUNK} frames, µs median {p50:.1} p99 {p99:.1} p99.9 {p999:.1} max {max:.1} late {late} PCM {:016x}",
-        hash.finish()
+        "{load:?} {BLOCKS} x {CHUNK} frames, µs median {p50:.1} p99 {p99:.1} p99.9 {p999:.1} max {max:.1} late {late} PCM {:016x} CPU peak {cpu_peak:.1}, {:.1} in slowest block {}",
+        hash.finish(),
+        slowest.1,
+        slowest.2
     );
 }
 
