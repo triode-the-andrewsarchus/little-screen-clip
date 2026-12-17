@@ -8,6 +8,7 @@ mod decay;
 mod matching;
 mod pair;
 mod reference;
+mod resonance;
 use voice::RATE;
 
 #[derive(Default, Clone)]
@@ -67,6 +68,7 @@ pub(super) struct Comparison {
     pinned: Option<Hit>,
     pending: Hit,
     show_decay: bool,
+    rings: resonance::Check,
     pair_window: pair::Window,
     match_peaks: bool,
     reference: reference::Reference,
@@ -78,11 +80,15 @@ pub(super) struct Comparison {
 impl Comparison {
     pub(super) fn stop(&mut self) {
         self.reference.stop();
+        self.rings.cancel();
         self.tuner.fit = None;
         self.follow_pin = false;
         self.pending = Hit::default();
     }
-    pub(super) fn overlay(&self, ui: &Ui, area: Rect) {
+    pub(super) fn overlay(&mut self, ui: &Ui, area: Rect, focused: bool) {
+        if !focused || !self.rings.visible {
+            self.rings.cancel();
+        }
         if self.reference.hovering {
             crate::tools::file_input::drop_overlay(ui, area, "Compare a drum recording in Focus");
         }
@@ -491,6 +497,10 @@ impl Drums {
             {
                 ui.selectable_value(&mut selected, id, name);
             }
+            ui.separator();
+            ui.toggle_value(&mut self.analysis.rings.visible, "Ring check").on_hover_text(
+                "Strike this piece from rest and listen to the others vibrate. Excludes mic bleed and room reflections."
+            );
         });
         if selected != self.play.selected {
             self.select(selected);
@@ -499,6 +509,13 @@ impl Drums {
         let height = (ui.available_height() * 0.57).max(300.);
         ui.columns(2, |cols| {
             self.closeup(&mut cols[0], height);
+            if self.analysis.rings.visible {
+                let kit = self.playing_kit();
+                self.analysis
+                    .rings
+                    .show(&mut cols[1], height, kit, self.play);
+                return;
+            }
             let chart = height * 0.5 - 38.;
             if !self.motion.pedal_plot(&mut cols[1], chart) {
                 self.analysis

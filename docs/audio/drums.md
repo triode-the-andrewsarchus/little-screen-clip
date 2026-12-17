@@ -290,3 +290,13 @@ Under **Mixer → Room → Edit bus**, choose **Adjustable room** for simulated 
 In **Kit**, use **Angled** to see shell depth or **Top** for circular playing surfaces. With **Mics** visible, drag either overhead left or right for spacing and vertically in Angled for height. The kick faces the player. Its port is on the far head. Drum sizes and stand travel are compressed to keep the kit playable. The dimensions in the inspector drive the sound.
 
 For a **wire brush**, choose the narrow or wide fan under **Build → Playing → Stick**. Click a head or cymbal for a tap. Drag on the kit or its enlarged mesh for a sweep. Move faster to accent the scrape and change Velocity to adjust pressure. For a closer look at contact, enable **Slow on hit** before tapping.
+
+## Find a sympathetic ring
+
+In **Focus**, select the drum you want to strike and turn on **Ring check**. The test renders one stroke from rest using the current articulation, strike point, strength and kit settings. It runs separately from live playback. Changing a setting repeats the test after you pause.
+
+Each row follows a different instrument's close mics for 800 ms. Click a row to audition the response alone at a raised listening level. Stop a running groove first if you want silence around the audition. Mixer processing, room sound and mic bleed are excluded. A muted close pair or cancellation between its two capsules can still hide vibration.
+
+Try the kick, press **Hold levels** and turn **Sympathy** down. The gold column shows how much each response changed. To compare tunings, hold levels and recall a second setup with the same striking instrument. Changing the strike source clears the comparison.
+
+Levels compare each neighbor's RMS from 110 to 390 ms with the source's first 80 ms. The frequency is the strongest peak in the ringing sound. It may be an upper partial or wire noise. A dash marks a response below −96 dB. These are relative model measurements.

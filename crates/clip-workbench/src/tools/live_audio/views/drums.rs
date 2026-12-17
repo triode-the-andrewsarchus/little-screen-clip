@@ -578,7 +578,11 @@ impl Drums {
         if self.page != 1 {
             self.tuner.stop();
         }
-        self.analysis.overlay(ui, area);
+        self.analysis.overlay(
+            ui,
+            area,
+            !self.pad_view.visible && !self.mix_mode && self.motion.focused,
+        );
         self.publish_pads();
         self.audio.send(self.playing_kit(), self.play, None);
         if self.audio.pending() {

@@ -615,6 +615,30 @@ impl Engine {
         self.console.mix(buses, self.state.kit.mono)
     }
 }
+// One controlled hit from rest. Collect direct close pairs upstream of
+// routed spill, faders, room reflections and the bus compressor.
+pub(super) fn coupled_strike(
+    kit: Kit,
+    mut play: Play,
+    samples: usize,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Option<[Vec<f32>; N]> {
+    play.looping = false;
+    let mut engine = Engine::new(Setup { kit, play }, Arc::new(AtomicU32::new(0)));
+    engine.articulate(play.repeat(), 0., false);
+    let mut tracks = std::array::from_fn(|_| Vec::with_capacity(samples));
+    for i in 0..samples {
+        if i % 256 == 0 && cancel.load(Relaxed) {
+            return None;
+        }
+        engine.frame();
+        for (track, mic) in tracks.iter_mut().zip(&engine.mics) {
+            track.push(mic.direct * console::INPUT_GAIN);
+        }
+    }
+    Some(tracks)
+}
+
 // Isolate the direct close pair as in Focus. Trial strikes for the tuner
 // have no live kit, room, UI queues or audio device.
 pub(super) fn trial_strike(kit: &Kit, play: Play) -> Vec<f32> {

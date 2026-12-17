@@ -120,20 +120,25 @@ impl Capture {
             size: HIT_SAMPLES,
             window: SpectrumWindow::Hann,
         }));
-        let gain = 0.25 / self.peaks[channel].max(1e-4);
-        let playback: Vec<_> = samples.iter().map(|x| x * gain).collect();
+        let playback = audition(samples, self.peaks[channel]);
         hit.recording = Some(Recording {
             label: self.label.clone(),
             channel,
             source: self.clone(),
-            audio: SamplesBuffer::new(
-                1.try_into().unwrap(),
-                (RATE as u32).try_into().unwrap(),
-                playback,
-            ),
+            audio: playback,
         });
         hit
     }
+}
+
+pub(super) fn audition(samples: &[f32], peak: f32) -> SamplesBuffer {
+    let gain = 0.25 / peak.max(1e-4);
+    let playback: Vec<_> = samples.iter().map(|x| x * gain).collect();
+    SamplesBuffer::new(
+        1.try_into().unwrap(),
+        (RATE as u32).try_into().unwrap(),
+        playback,
+    )
 }
 
 impl Reference {
