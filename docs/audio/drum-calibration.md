@@ -710,3 +710,18 @@ Keep 80sRock, CoolJazz, Country1, FusionJazz, Punk, Reggae and Shadows separate 
 | Same tracks, revised | 0.4 | 1.9 | 3.0 | 2.5 | 1.0 | 2.9 | 0.5 |
 
 These numbers miss audible flaws. The Country1 cross-stick has a pitched metallic ping, the brush pattern on CoolJazz lacks the soft sweep between notes, and 80sRock has much more space behind the recorded backbeat. Once used to investigate those problems the seven tracks can no longer serve as an independent check.
+
+### The cross-stick ping in Country1
+
+Compare Country1 at 2–5.6 seconds with the same placements through Studio. Listen to Reggae with the wires released as a separate check. The sharp, pitched sound persists even when the main note is near the reference frequency. In the earlier model a resting tip produced no force peak, so the direct hoop strike bypassed the shell resonances used for normal taps.
+
+The shaft now drives the shell and the hoop together. Most of the initial motion is along the second axis of those split modes. The head remains heavily damped under the hand, the shell less so. A short contact band near 5.35 kHz follows the stick hardness. These are effective parameters fitted to recordings. The [Zildjian playing exercise](https://ae.zildjian.com/wp-content/uploads/Zildjian_Drum_Method_Lesson_10.pdf#page=8) illustrates the resting tip, and [Woodhouse's stick measurements](https://euphonics.org/12-1-the-mechanics-of-bouncing/) show the effect of grip location on bending modes.
+
+Measure the largest absolute normalized correlation between the close signal and itself delayed by 20–289 frames at 48 kHz, normalizing each overlapping pair separately. A strong repeated waveform gives a value near one. Use medians over 16 Studio strokes (four strengths by four angles) and the cross-stick groups above.
+
+| Window | Virtuosity | Wires off | Big Rusty | Earlier | Revised |
+|---|---:|---:|---:|---:|---:|
+| 0–16 ms | 0.42 | 0.34 | 0.47 | 0.65 | 0.43 |
+| 18–80 ms | 0.26 | 0.37 | 0.31 | 0.72 | 0.40 |
+
+The revised click still peaks earlier than most recorded examples and has less low body than Big Rusty. Variations in the recording space are especially audible in Country1.

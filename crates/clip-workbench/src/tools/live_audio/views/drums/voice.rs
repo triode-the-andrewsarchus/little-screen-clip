@@ -16,6 +16,9 @@ pub use wires::Positions;
 pub const RATE: f32 = super::super::stereo::RATE as f32;
 // Head radiation at the microphone. Calibrated with a lossy kick face.
 const KICK_RESPONSE: f32 = 1.;
+// A lateral blow drives mostly the second axis of the split modes.
+// Fitted to the buildup of the first few ms in cross-stick recordings.
+const RIM_AXIS: f32 = 1.21;
 
 // Four short Schroeder allpasses for unresolved propagation paths
 // inside a drum and out to the microphones.
@@ -196,6 +199,7 @@ impl Mode {
 pub struct Voice {
     modes: [Mode; PARTS],
     hoop: [Mode; 5],
+    cross_stick: bool,
     body: Option<Box<body::Body>>,
     brush: brush::Brush,
     pads: Box<[gel::Pad; 2]>,
@@ -241,6 +245,7 @@ impl Voice {
         let mut v = Self {
             modes: [Mode::default(); PARTS],
             hoop: [Mode::default(); 5],
+            cross_stick: false,
             body: (id < HAT).then(Box::default),
             brush: Default::default(),
             pads: Box::default(),
@@ -617,6 +622,11 @@ impl Voice {
     }
     fn begin(&mut self, r: f32, angle: f32, v: f32) {
         self.pedal_rim = None;
+        if self.cross_stick {
+            // Lift the palm before the next head stroke, even in a flam.
+            self.contact = 0.;
+            self.cross_stick = false;
+        }
         self.pressed = false;
         self.moving = self.count;
         self.age = 0;
@@ -769,12 +779,16 @@ impl Voice {
             self.choke();
             self.begin(0.98, angle, v);
             self.force = 0.;
+            self.cross_stick = true;
+            if let Some(body) = &mut self.body {
+                body.cross_stick(self.strike, p.hardness());
+            }
             // The palm damps the batter, but the reaction at the stick's
             // resting end still moves the head and drives the wire bed.
-            self.modes[0].y[0] += 1.06 * v * (1. - p.damping);
+            self.modes[0].y[0] += 0.85 * v * (1. - p.damping);
             self.modes[10].y[0] += 0.45 * v;
-            self.attack = 0.32 * v * p.hardness();
-            self.attack_decay = (-1. / (RATE * 0.008)).exp();
+            self.attack = 0.40 * v * p.hardness();
+            self.attack_decay = (-1. / (RATE * 0.016)).exp();
         } else {
             self.hit(p, 0.48, v, angle);
         }
@@ -792,8 +806,8 @@ impl Voice {
         ];
         let (decay, strength) = if side {
             (
-                [0.24, 0.28, 0.30, 0.29, 0.26],
-                [0.265, 0.16, 0.33, 0.27, 0.19],
+                [0.21, 0.18, 0.192, 0.145, 0.127],
+                [0.18, 0.12, 0.25, 0.123, 0.085],
             )
         } else {
             (
@@ -806,7 +820,7 @@ impl Voice {
             m.asymmetry = [-0.01, [0.08, 0.12, 0.11, 0.12, 0.10][i]];
             m.configure(hz[i], decay[i] / (1. + 2. * p.damping), 1.);
             // Successive circular harmonics resolve the shoulder position.
-            let (sin, cos) = (angle * i.max(1) as f32).sin_cos();
+            let (sin, cos) = (angle * i.max(1) as f32 + if side { RIM_AXIS } else { 0. }).sin_cos();
             m.y[0] = (m.y[0] + impulse * strength[i] * cos).clamp(-1.8, 1.8);
             m.y[1] = (m.y[1] + impulse * strength[i] * sin).clamp(-1.8, 1.8);
         }
@@ -865,6 +879,7 @@ impl Voice {
             self.grip.grab();
             return;
         }
+        self.cross_stick = false;
         self.contact = 2.;
         self.stick = Stick::default();
         if let Some(bed) = &mut self.bed {
@@ -1017,6 +1032,7 @@ impl Voice {
             self.kick_load = 0.;
             self.beater_deflection = 0.;
             self.age = u32::MAX;
+            self.cross_stick = false;
         }
         self.local = [0.; 2];
         self.under_detail = 0.;
@@ -1126,6 +1142,10 @@ impl Voice {
         let detail = self.low * self.attack * 0.45;
         match self.id {
             KICK => 0.,
+            SNARE if self.cross_stick => self.body.as_mut().map_or(detail, |body| {
+                let ramp = (self.age as f32 / (RATE * 0.0018)).min(1.);
+                body.tip_sample(0, self.low * self.attack * ramp)
+            }),
             2..=4 => {
                 // Bright collisions feed a quieter ring across strokes.
                 self.filtered[0] += (self.attack - self.filtered[0]) / (0.05 * RATE);
@@ -1164,10 +1184,12 @@ impl Voice {
         } else {
             self.force
         };
+        // A hand on the head absorbs much less of the shell motion.
+        let shell_loss = if self.cross_stick { 0.9995 } else { loss };
         let resonance = self
             .body
             .as_mut()
-            .map_or(0., |shell| shell.sample(impact, loss));
+            .map_or(0., |shell| shell.sample(impact, shell_loss));
         detail += resonance + hoop + self.brush.sound;
         self.under_detail = if let Some(bed) = &mut self.bed {
             // Use the low bits of the same uniform draw for diffuse
@@ -1358,6 +1380,22 @@ impl Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cross_stick_releases_the_batter_when_the_next_stroke_lands() {
+        let p = Kit::default().pieces[SNARE];
+        let mut voice = Voice::new(SNARE, p);
+        voice.rim(p, true, 0.8, 0.);
+        for _ in 0..480 {
+            voice.frame(p, 0.);
+        }
+        assert!(voice.contact > 1.);
+        let hoop = voice.hoop[2].x;
+        assert_ne!(hoop, [0.; 2]);
+        voice.hit(p, 0.32, 0.75, 0.);
+        assert_eq!(voice.contact, 0.);
+        assert_eq!(voice.hoop[2].x, hoop);
+    }
 
     #[test]
     fn tom_tip_texture_falls_quickly_and_keeps_a_quieter_ring() {

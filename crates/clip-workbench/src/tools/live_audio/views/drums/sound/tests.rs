@@ -943,6 +943,37 @@ fn cross_stick_drives_the_head_without_a_tip_collision_and_rings_near_one_khz() 
 }
 
 #[test]
+fn cross_stick_ring_does_not_repeat_as_a_single_metallic_note() {
+    let mut e = engine(Kit::preset(0));
+    e.articulate(
+        Action::Rim {
+            side: true,
+            velocity: 0.67,
+        },
+        0.,
+        false,
+    );
+    let samples: Vec<_> = (0..80 * 48)
+        .map(|_| {
+            e.frame();
+            e.mics[SNARE].pair[0]
+        })
+        .skip(18 * 48)
+        .collect();
+    // Compare the ringing close signal with delayed copies over the
+    // 0.42–6 ms range. A pure sinusoid would approach unity.
+    for lag in 20..290 {
+        let (mut aa, mut ab, mut bb) = (0., 0., 0.);
+        for (&a, &b) in samples.iter().zip(&samples[lag..]) {
+            aa += a * a;
+            ab += a * b;
+            bb += b * b;
+        }
+        assert!(ab.abs() < 0.57 * (aa * bb).sqrt(), "lag {lag}");
+    }
+}
+
+#[test]
 fn hard_kick_strokes_fade_faster_relative_to_the_attack_with_either_foot_technique() {
     for buried in [false, true] {
         let p = Piece {

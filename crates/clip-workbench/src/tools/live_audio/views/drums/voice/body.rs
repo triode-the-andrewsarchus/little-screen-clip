@@ -231,7 +231,19 @@ impl Body {
         ];
     }
 
-    fn tip_sample(&mut self, side: usize, sample: f32) -> f32 {
+    pub(super) fn cross_stick(&mut self, strike: [f32; 3], hardness: f32) {
+        // The shaft hits the hoop directly. Use the shell bank even
+        // though the tip is resting on the head and produces no impact.
+        // Finish an interrupted tap at its own orientation. This
+        // releases the old contact without clearing the ringing modes.
+        self.release_tip();
+        self.silence_tip();
+        self.orient(strike[0], strike[1], RIM_AXIS);
+        self.configure_tip(5350. * hardness.sqrt(), 1., 1.85);
+        self.excite(100. * strike[2] * hardness.sqrt());
+    }
+
+    pub(super) fn tip_sample(&mut self, side: usize, sample: f32) -> f32 {
         let [gain, a, b] = self.tip;
         let state = &mut self.texture[side];
         let input = sample * gain;
@@ -289,11 +301,15 @@ impl Body {
         if (2..=4).contains(&id) {
             self.coupling *= (2. * strength).sqrt();
         }
+        self.orient(radius, angle, 0.);
+    }
+
+    fn orient(&mut self, radius: f32, angle: f32, axis: f32) {
         // Rotate the incoming impulse only. Moving the next strike
         // cannot turn the existing vibration or the receiver with it.
         let phase_per_hz = self.impact_phase * radius * angle.sin();
         let orient = |mode: &mut Mode, travel: f32| {
-            let (sin, cos) = (mode.hz * phase_per_hz * travel).sin_cos();
+            let (sin, cos) = (mode.hz * phase_per_hz * travel + axis).sin_cos();
             mode.tip = [cos, sin];
         };
         for mode in &mut self.modes {
@@ -320,6 +336,22 @@ impl Body {
         }
     }
 
+    fn excite(&mut self, force: f32) {
+        for mode in &mut self.modes {
+            let impulse = mode.weight * force;
+            mode.y[0] += impulse * mode.tip[0];
+            mode.y[1] += impulse * mode.tip[1];
+        }
+        self.active = RATE as u32 * 2;
+    }
+
+    fn release_tip(&mut self) {
+        if self.peak > 0. {
+            self.excite(self.peak.min(300.) * self.coupling);
+        }
+        self.peak = 0.;
+    }
+
     pub(super) fn sample(&mut self, force: f32, loss: f32) -> f32 {
         // The Hertz tangent stiffness rises with the cube root of force.
         // Estimate a weaker dependence for the radiated component.
@@ -332,12 +364,7 @@ impl Body {
         // The compression peak drives a short impulse. A second contact
         // adds to the running bank, including each bounce of a press roll.
         if self.peak > force {
-            for mode in &mut self.modes {
-                let impulse = mode.weight * self.peak.min(300.) * self.coupling;
-                mode.y[0] += impulse * mode.tip[0];
-                mode.y[1] += impulse * mode.tip[1];
-            }
-            self.active = RATE as u32 * 2;
+            self.release_tip();
             // Ignore force fluctuations until the tip actually lifts.
             self.peak = -1.;
         }
