@@ -60,3 +60,9 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Compare intermediate hat openings with labeled tip strikes and check fast pedal closure.
 - [x] Compare sympathetic snare response against paired wires-on and wires-off kick recordings. Check decay after five repeated kicks with microphone spill disabled.
 - [x] Give kick pillows separate contact on each head. At 1080p with the held beater, the same strike dropped 20 dB in 190 ms with no contact and 110 ms touching both heads at 25%. Taking the pillow out restored the 190 ms decay.
+
+## Render queue checks
+
+- [x] Keep the pads playable during loops. The old loop queue added 3,072 frames unconditionally. The producer now measures render time and late wakes, keeps at least 384 extra frames during loops, and progressively releases extra protection after a gap. The simulation still runs at 48 kHz.
+- [x] Check air-pressure history at the largest legal stage separation and through two full microphone buffer wraps. A fixed 20-second pattern took 38.4 billion retired instructions in the offline render harness, down from 40.3 billion before caching the projected mode gains and pressure.
+- [x] Inject 12 snare notes at each stage of a quiet repeat loop in a private PipeWire session with a virtual 128-frame sink. Median input-to-monitor onsets before, during and after the loop were 41, 41 and 42 ms. The old loop median was 78 ms over ten detectable onsets. Both the loop and a separate 144 BPM groove with 64 doubles at 32 ms spacing finished without reported gaps in the final runs. Earlier, more aggressive settings dropped audio. These are desktop runs with software graphics and scheduling jitter. They exclude physical controller and interface latency.

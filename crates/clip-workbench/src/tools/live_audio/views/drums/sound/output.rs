@@ -1,7 +1,7 @@
 //! Keep the simulation on its own thread. Prefer a native low-latency
 //! stereo stream when session policy can actually route it to an output.
 use super::super::super::stereo;
-use super::{Arc, AtomicU32, CHUNK, LOOP_RESERVE, Relaxed};
+use super::{Arc, AtomicU32, CHUNK, MAX_RESERVE, Relaxed};
 #[cfg(live_pipewire)]
 use crate::tools::live_audio::backend::Playback;
 #[cfg(live_pipewire)]
@@ -33,7 +33,7 @@ impl Output {
             return Some(output);
         }
         let reserve = stereo::reserve(clip_studios::shared_output_period()?);
-        let (tx, rx) = rtrb::RingBuffer::new(reserve.max(LOOP_RESERVE) + CHUNK);
+        let (tx, rx) = rtrb::RingBuffer::new(reserve + MAX_RESERVE + CHUNK);
         let player = stereo::buffered(rx, reserve, move || {
             gaps.fetch_add(1, Relaxed);
         });
@@ -94,7 +94,7 @@ mod tests {
             assert!(out.write(&[[level, -level]; CHUNK]));
         }
         assert_eq!(out.ready(0, &gaps), Some(false));
-        assert_eq!(out.ready(LOOP_RESERVE, &gaps), Some(true));
+        assert_eq!(out.ready(MAX_RESERVE, &gaps), Some(true));
         assert!(out.write(&[[0.01, -0.02]; 17]));
         for level in [0.1, 0.2] {
             for _ in 0..CHUNK {

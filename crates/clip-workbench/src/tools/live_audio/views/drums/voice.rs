@@ -251,8 +251,6 @@ impl Voice {
             if !metal(self.id) {
                 m.asymmetry = surface::split(self.id, k, &p);
             }
-            m.mic = surface::pickup(self.id, k, p);
-            m.under = surface::pickup(self.id, k, under);
             if !metal(self.id) && m.hz > 0. {
                 let mass = area * p.mass(0) * surface::mass_fraction(self.id, k);
                 m.inverse_mass = 1. / mass.max(0.0004);
@@ -287,6 +285,11 @@ impl Voice {
                 (true, _) => 0.32,
                 _ => 1.,
             };
+            // The projection of each mode is fixed until the next edit.
+            let bottom = m.radiation * m.underside;
+            m.radiation *= m.participation;
+            m.mic = surface::pickup(self.id, k, p).map(|v| v * m.radiation);
+            m.under = surface::pickup(self.id, k, under).map(|v| v * bottom);
             if self.id == KICK && p.liner != [0.; 2] {
                 m.pillow(k, p.liner);
             }
@@ -945,7 +948,6 @@ impl Voice {
         let mut local = [0.; 2];
         for m in &mut self.modes[..self.moving] {
             m.step(loss * (1. - m.absorption * self.grip.loss));
-            let scale = m.radiation;
             // A slowly displaced patch radiates very little while the
             // stick follows it. Use normal velocity for membrane pickup.
             let motion = if !metal(self.id) && m.inverse_mass > 0. {
@@ -953,10 +955,9 @@ impl Voice {
             } else {
                 m.x
             };
-            let far = dot(motion, [1., 0.42]) * scale;
-            body += far * m.participation;
-            local[0] += dot(motion, m.mic) * scale * m.participation;
-            local[1] += dot(motion, m.under) * scale * m.underside;
+            body += dot(motion, [1., 0.42]) * m.radiation;
+            local[0] += dot(motion, m.mic);
+            local[1] += dot(motion, m.under);
         }
         if metal(self.id) {
             // Direct sound from the nearest patch plus diffuse plate radiation.

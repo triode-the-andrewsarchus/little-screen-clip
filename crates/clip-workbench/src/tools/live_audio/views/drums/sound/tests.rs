@@ -161,6 +161,25 @@ fn partial_pedal_controls_a_ringing_hat_and_fast_release_splashes() {
 }
 
 #[test]
+fn cached_pressure_matches_raw_radiation_across_the_stage_and_buffer_wraps() {
+    let mut k = Kit::default();
+    k.positions.0[SNARE] = [0., 0.];
+    k.positions.0[RIDE] = [1., 0.72];
+    let mut e = engine(k);
+    let (delay, _) = e.transfer[SNARE][RIDE];
+    assert!((300..=PRESSURE_HISTORY).contains(&delay));
+    e.strike(RIDE, 0.4, 0.9);
+    for _ in 0..8192 {
+        e.frame();
+        let m = &e.mics[RIDE];
+        for lag in [1, delay, PRESSURE_HISTORY] {
+            let [body, detail, ..] = m.line[m.pos.wrapping_sub(lag) & 4095];
+            assert_eq!(m.pressure(lag), (body + 0.22 * detail).clamp(-1., 1.));
+        }
+    }
+}
+
+#[test]
 fn pressure_excites_snare_independently_of_mic_bleed_and_decays() {
     for coupling in [0., 1.] {
         let mut e = engine(Kit {
@@ -1560,16 +1579,29 @@ fn quiet_microphones_keep_delayed_local_motion_and_reawaken_in_time() {
 fn direct_play_builds_reserve_before_a_gap_and_releases_it_when_idle() {
     use std::time::Duration;
     let normal = Duration::from_micros(600);
-    assert_eq!(pressure_margin(0, normal), 0);
-    let busy = pressure_margin(0, Duration::from_millis(3));
-    assert!(busy >= 4 * CHUNK);
-    let peak = pressure_margin(busy, Duration::from_secs(2));
-    assert!(peak > busy && peak < LOOP_RESERVE);
-    let mut margin = peak;
-    for _ in 0..peak {
-        margin = pressure_margin(margin, normal);
+    let mut h = Headroom::new(true, 2);
+    h.observe(normal, normal, 2, 128);
+    assert_eq!(h.extra(false), 0);
+    assert_eq!(h.extra(true), 3 * CHUNK);
+    assert!(Headroom::new(false, 0).extra(false) > h.extra(true));
+    h.observe(normal, Duration::from_millis(6), 2, 256);
+    assert!(h.extra(false) >= 2 * CHUNK);
+    h.observe(Duration::from_millis(3), normal, 2, 384);
+    assert!(h.extra(false) >= 2 * CHUNK);
+    h.observe(Duration::from_secs(2), normal, 2, 512);
+    let peak = h.extra(false);
+    assert!(peak > 2 * CHUNK && peak < MAX_RESERVE);
+    h.observe(normal, normal, 3, 512);
+    assert!(h.extra(false) > peak);
+    for gaps in 4..14 {
+        h.observe(normal, normal, gaps, 640);
     }
-    assert_eq!(margin, 0);
+    assert_eq!(h.extra(true), MAX_RESERVE);
+    for i in 1..=8 * MAX_RESERVE {
+        h.observe(normal, normal, 13, (i * CHUNK) as u64);
+    }
+    assert_eq!(h.extra(false), 0);
+    assert!(h.extra(true) < peak);
 }
 
 #[test]

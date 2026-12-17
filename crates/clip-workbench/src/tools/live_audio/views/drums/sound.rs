@@ -98,6 +98,10 @@ struct Tap {
     focus: f32,
     bow: f32,
 }
+// Opposite stage corners, including stand height, are under 225 cm
+// apart (315 samples at 48 kHz). Mic paths use the longer history below.
+const PRESSURE_HISTORY: usize = 512;
+
 struct Mics {
     direct: f32,
     close_gain: [f32; 2],
@@ -107,6 +111,7 @@ struct Mics {
     early: room::Early,
     quiet: usize,
     spill: [[Spill; 2]; N],
+    pressure: Box<[f32; PRESSURE_HISTORY]>,
     line: Vec<[f32; 6]>,
     pos: usize,
 }
@@ -121,14 +126,15 @@ impl Mics {
             early: Default::default(),
             quiet: 4096,
             spill: Default::default(),
+            pressure: Box::new([0.; PRESSURE_HISTORY]),
             line: vec![[0.; 6]; 4096],
             pos: 0,
         }
     }
     // This buffer holds the raw radiation, upstream of all microphone processing.
     fn pressure(&self, delay: usize) -> f32 {
-        let [body, detail, ..] = self.line[self.pos.wrapping_sub(delay) & 4095];
-        (body + 0.22 * detail).clamp(-1., 1.)
+        debug_assert!((1..=PRESSURE_HISTORY).contains(&delay));
+        self.pressure[self.pos.wrapping_sub(delay) % PRESSURE_HISTORY]
     }
     fn set(&mut self, i: usize, k: &Kit, solo: usize) {
         let p = k.pieces[i].close_mic();
@@ -235,6 +241,8 @@ impl Mics {
         } else {
             self.quiet = 0;
         }
+        // All sympathetic paths read the same source at different delays.
+        self.pressure[self.pos % PRESSURE_HISTORY] = (body + 0.22 * detail).clamp(-1., 1.);
         self.line[self.pos] = radiation;
         self.early.feed(self, &mut buses[ROOM]);
         for (tap, bus) in self.spill.iter().zip(buses.iter_mut()) {
@@ -543,19 +551,55 @@ fn capture_tick(tick: u32, pressed: bool) -> bool {
 }
 // Keep model, trace, IR preparation and destruction off the desktop callback.
 const CHUNK: usize = 128;
-const LOOP_RESERVE: usize = 3072;
+const MAX_RESERVE: usize = 3072;
 
-// Allow four slow chunks in a row when a busy desktop starts taking
-// more than half the render budget. Shed one frame of margin per chunk
-// as the load clears. Tiny changes only affect when the worker sleeps.
-fn pressure_margin(previous: usize, elapsed: std::time::Duration) -> usize {
-    let frames = (elapsed.as_secs_f32() * RATE) as usize;
-    let requested = if frames > CHUNK / 2 {
-        4 * frames.min(3 * CHUNK)
-    } else {
-        0
-    };
-    previous.saturating_sub(1).max(requested)
+// The producer can run ahead when computation spikes. A missed deadline
+// also signals scheduler pressure, which can persist across many fast blocks.
+// Only vary when the producer sleeps, never skip or retime samples.
+struct Headroom {
+    render: usize,
+    protection: usize,
+    gaps: u32,
+}
+
+impl Headroom {
+    fn new(armed: bool, gaps: u32) -> Self {
+        // MIDI arms before the first hit. Manual starts have to warm up.
+        Self {
+            render: if armed { 0 } else { 6 * CHUNK },
+            protection: 0,
+            gaps,
+        }
+    }
+
+    fn extra(&self, looping: bool) -> usize {
+        let minimum = if looping { 3 * CHUNK } else { 0 };
+        self.render.max(self.protection).max(minimum)
+    }
+
+    fn observe(
+        &mut self,
+        render: std::time::Duration,
+        interval: std::time::Duration,
+        gaps: u32,
+        frames: u64,
+    ) {
+        // A late wake can eat into the reserve even when rendering was fast.
+        let late = (interval.as_secs_f32() * RATE) as usize;
+        let cost = ((render.as_secs_f32() * RATE) as usize).max(late.saturating_sub(CHUNK));
+        self.render = self.render.saturating_sub(1);
+        if cost > CHUNK / 2 {
+            self.render = self.render.max(4 * cost.min(3 * CHUNK));
+        }
+        if gaps != self.gaps {
+            self.gaps = gaps;
+            self.protection = (self.protection + 6 * CHUNK)
+                .max(self.render + 3 * CHUNK)
+                .min(MAX_RESERVE);
+        } else if frames.is_multiple_of(4 * CHUNK as u64) {
+            self.protection = self.protection.saturating_sub(1);
+        }
+    }
 }
 
 type MeterFrame = ([f32; 2], Levels, [f32; CHANNELS]);
@@ -692,19 +736,11 @@ impl Stream {
         if self.rx.is_abandoned() {
             return;
         }
-        // A manual hit starts a cold renderer. Build up to 16 ms of
-        // headroom after the first samples have gone to the device.
-        // MIDI arms the renderer in advance and needs no startup cushion.
-        let mut margin = if self.midi.enabled() { 0 } else { 6 * CHUNK };
+        let mut headroom = Headroom::new(self.midi.enabled(), gaps.load(Relaxed));
         let mut last_write = Instant::now();
         let mut block = [[0.; 2]; CHUNK];
         loop {
-            // A scheduled loop can render ahead without delaying its beat.
-            let extra = if self.engine.state.play.looping {
-                LOOP_RESERVE
-            } else {
-                margin.max(gaps.load(Relaxed).min(4) as usize * 512)
-            };
+            let extra = headroom.extra(self.engine.state.play.looping);
             match output.ready(extra, &gaps) {
                 None => return,
                 Some(false) => {
@@ -729,8 +765,14 @@ impl Stream {
             if !output.write(&block) {
                 return;
             }
-            margin = pressure_margin(margin, start.elapsed());
-            last_write = Instant::now();
+            let now = Instant::now();
+            headroom.observe(
+                now - start,
+                now - last_write,
+                gaps.load(Relaxed),
+                self.frames,
+            );
+            last_write = now;
         }
     }
 }
