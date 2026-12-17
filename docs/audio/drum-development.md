@@ -44,3 +44,6 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [ ] Reduce output latency under load. Key injection through a nested desktop to the virtual sink monitor still took a median 108 ms with screenshots between hits. This includes UI scheduling, audio buffers and monitor delay.
 - [x] Compare strike dynamics on closed and open hats and on the snare wires.
 - [x] Compare the two kick microphone paths with simultaneous inside and outside recordings.
+- [x] Match the cross-stick body and rimshot attack against labeled snare sessions.
+- [x] Compare hi-hat pedal closure and splash, including release after sustained pressure.
+- [x] Check loud and soft kick decay for both rebound and buried beater techniques.

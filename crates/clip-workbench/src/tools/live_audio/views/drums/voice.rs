@@ -113,6 +113,7 @@ pub struct Voice {
     attack: f32,
     attack_decay: f32,
     glide: f32,
+    kick_load: f32,
     age: u32,
     ring: f32,
     rasp: f32,
@@ -150,6 +151,7 @@ impl Voice {
             attack: 0.,
             attack_decay: 0.,
             glide: 0.,
+            kick_load: 0.,
             // Only a direct strike starts the stick and wire attack envelopes.
             age: u32::MAX,
             ring: 0.,
@@ -453,7 +455,14 @@ impl Voice {
             KICK => 2.5 * (v / 0.73).powf(3. - hardness),
             _ => 1.,
         };
-        self.attack = (self.attack + v * hardness * texture).min(2.);
+        // Hard kick beaters need enough headroom to keep the click
+        // distinct from felt even at the top of the velocity range.
+        let limit = if self.id == KICK && hardness >= 0.7 {
+            4.
+        } else {
+            2.
+        };
+        self.attack = (self.attack + v * hardness * texture).min(limit);
         let seconds = if self.id == TAIKO {
             0.092
         } else {
@@ -488,6 +497,9 @@ impl Voice {
             _ => p.stick_mass(),
         };
         let radius = if self.id == KICK {
+            // Empirical extra loss after a hard attack. A quiet follow-up
+            // adds to the remaining load without erasing the first stroke.
+            self.kick_load += (1. - self.kick_load) * v.min(1.).powi(2);
             p.beater.patch_mm * 0.0005
         } else {
             0.006 + (1. - hardness.min(1.)) * 0.013
@@ -656,7 +668,8 @@ impl Voice {
             }
             impulse
         } else {
-            p.beater.drag(speed, inverse_mass, 1. / RATE)
+            p.beater
+                .drag(speed, inverse_mass, self.kick_load, 1. / RATE)
         };
         for m in &mut self.modes[..self.count] {
             for i in 0..2 {
@@ -738,6 +751,7 @@ impl Voice {
                 pad.rest();
             }
             self.moving = 0;
+            self.kick_load = 0.;
             self.age = u32::MAX;
         }
         self.local = [0.; 2];
@@ -746,6 +760,8 @@ impl Voice {
     fn damping(&self, p: Piece, drive: f32) -> f32 {
         let loss = if self.contact > 1. {
             0.984
+        } else if self.id == KICK {
+            1. - 0.00022 * (0.4 + 1.5 * p.damping.min(0.4)) * self.kick_load
         } else if self.id == TIMP {
             // Larger excursions transfer energy out of the pitched family
             // fastest during the attack. Leave the small-signal tail intact.
@@ -782,6 +798,8 @@ impl Voice {
         self.modes[0].y[0] += incoming;
         self.modes[1].y[0] += incoming * 1.3;
         self.ring = (self.ring * 0.999973).max(drive.abs().min(1.));
+        // About 385 ms for the excess kick loss to fall by a factor of e.
+        self.kick_load *= 0.999946;
         let loss = self.damping(p, drive);
         self.contact *= if self.contact > 1. { 0.9995 } else { 0.99972 };
         if self.id == HAT {
@@ -948,6 +966,24 @@ impl Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_soft_double_preserves_the_first_kick_load_without_exceeding_the_limit() {
+        let p = Kit::default().pieces[KICK];
+        let mut voice = Voice::new(KICK, p);
+        voice.hit(p, 0.1, 1., 0.);
+        for _ in 0..4800 {
+            voice.frame(p, 0.);
+        }
+        let remaining = voice.kick_load;
+        assert!(remaining > 0.5 && remaining < 1.);
+        voice.hit(p, 0.1, 0.2, 0.);
+        assert!(voice.kick_load > remaining && voice.kick_load < 1.);
+        voice.hit(p, 0.1, 1., 0.);
+        assert_eq!(voice.kick_load, 1.);
+        voice.settle();
+        assert_eq!(voice.kick_load, 0.);
+    }
 
     #[test]
     fn airborne_excitation_matches_the_full_bank_through_a_direct_strike() {

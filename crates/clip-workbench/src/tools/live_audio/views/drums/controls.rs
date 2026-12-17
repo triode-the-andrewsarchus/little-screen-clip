@@ -580,14 +580,12 @@ impl Drums {
             }
         }
     }
-    pub fn inspector(&mut self, ui: &mut Ui, setup: &Setup, reference: f32) {
-        let id = self.play.selected;
-        let base = Kit::default().pieces[id];
+    fn piece_summary(&self, ui: &mut Ui, id: usize, reference: f32) {
         ui.horizontal_wrapped(|ui| {
             ui.heading(NAMES[id]);
             let p = self.kit.pieces[id];
-            let hz = p.pitch(id);
             if !metal(id) {
+                let hz = p.pitch(id);
                 ui.label(
                     RichText::new(format!("≈ {}  ·  {hz:.1} Hz", note(hz, reference)))
                         .color(trace_color(ui, AQUA)),
@@ -596,16 +594,23 @@ impl Drums {
                     "Estimated whole-drum pitch. Measure the actual instrument in Tune.",
                 );
             } else {
-                ui.weak(format!("{:.1}″ · {}",p.size,ALLOYS[p.material]));
+                ui.weak(format!("{:.1}″ · {}", p.size, ALLOYS[p.material]));
             }
             if let Some(last) = self.analysis.last_decay(id) {
                 ui.weak(format!("Last hit  −40 dB  {last}"))
                     .on_hover_text("Direct mics, relative to the strongest 10 ms block. ≥ means the sound was still above the threshold. Compare hits in Focus → Decay.");
             } else if !metal(id) {
-                ui.weak(format!("≈ {:.2} s free ring", p.decay(id)))
-                    .on_hover_text("Estimated decay of the sustained mode by 60 dB before extra damping from foot pressure or gel pads.");
+                let label = if id == KICK { "quiet free ring" } else { "free ring" };
+                ui.weak(format!("≈ {:.2} s {label}", p.decay(id)))
+                    .on_hover_text("Estimated time for the sustained mode to fall 60 dB. Hard strikes, foot pressure and gel pads can shorten it.");
             }
         });
+    }
+
+    pub fn inspector(&mut self, ui: &mut Ui, setup: &Setup, reference: f32) {
+        let id = self.play.selected;
+        let base = Kit::default().pieces[id];
+        self.piece_summary(ui, id, reference);
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.page, 0, "Build");
             if !metal(id) {

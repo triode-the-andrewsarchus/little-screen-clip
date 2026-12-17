@@ -513,7 +513,9 @@ impl Piece {
                 * (self.size / 18.).sqrt();
         }
         if i == KICK {
-            return 2.75 * (1.55 + 0.025 * self.depth)
+            // Quiet-limit sustain. Heavy muffling masks the extra ring.
+            let sustain = 1. + 0.54 * (1.9 - 2. * self.damping).clamp(0., 1.);
+            return sustain * 2.75 * (1.55 + 0.025 * self.depth)
                 / (1.
                     + 5. * self.damping
                     + 15. * (self.damping - 0.45).max(0.)
@@ -976,8 +978,8 @@ impl Beater {
     // Linearized resistance around the static foot load. The dashpot
     // sees only the velocity averaged over the contact patch. Solve
     // implicitly to keep even a small, light head passive.
-    pub fn drag(self, speed: f32, inverse_mass: f32, dt: f32) -> f32 {
-        let resistance = 0.95 * self.pressure * (self.patch_mm / 28.).sqrt();
+    pub fn drag(self, speed: f32, inverse_mass: f32, load: f32, dt: f32) -> f32 {
+        let resistance = (0.8 + 0.4 * load) * self.pressure * (self.patch_mm / 28.).sqrt();
         -speed * resistance * dt / (1. + inverse_mass * resistance * dt)
     }
 }

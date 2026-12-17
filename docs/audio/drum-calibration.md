@@ -215,3 +215,16 @@ In a cross-stick the hand damps the batter while the resting end still moves it.
 The pedal study used 47 Paiste development chicks with 12 reserved, ten [Crocell](https://www.drumgizmo.org/wiki/doku.php?id=kits:crocellkit) chicks and all 20 pedal chicks and 16 foot splashes in [Big Rusty](https://github.com/sfzinstruments/karoryfer.big-rusty-drums/tree/f07ce00df34a46b6b08375be56fe116cf15782bc/Samples/hihat_14). We measured the loudest 2 ms interval after a fourth-order 1.5 kHz high-pass filter. This peak arrived 20–29 ms into the three recorded groups. The model shifted from 6 to 16 ms. Faster closing speeds now build a brighter, shorter burst as the rim sectors touch.
 
 Opening fully 10 ms after a foot stroke, the simulated level fell 10 dB in 200 ms, down from 350 ms. The recorded median was 180 ms. Above 8 kHz the time to drop 20 dB moved from 440 to 300 ms against 340 ms recorded. The simulated attack is still bright. The recordings do not identify pedal travel or release speed. The 10 ms hold is a test case. A separate 400 ms hold checks that releasing the pedal after contact pressure has dissipated produces very little sound.
+
+## Kick dynamics and pedal technique
+
+The [DRSKit](https://www.drumgizmo.org/wiki/doku.php?id=kits:drskit) audience channel has 28 held and 29 released hits. Sort each technique by the library's power metadata, divide into thirds and compare the median time to fall 20 dB. The Studio maple comparison uses the solo close signal with no bleed or coupling, radius 0.10, and velocities 0.25, 0.32, 0.40, 0.48, 0.56, 0.64, 0.73, 0.82, 0.91 and 1.00. The groups rank loudness within each source. Absolute force is unknown.
+
+| Technique | Recorded quiet / medium / loud (ms) | Previous (ms) | Revised (ms) |
+|---|---|---|---|
+| Bury | 325 / 260 / 180 | 270 / 270 / 270 | 325 / 240 / 180 |
+| Rebound | 660 / 410 / 300 | 520 / 520 / 530 | 650 / 460 / 280 |
+
+A separate check used [quartertone's 12 nylon hits](https://freesound.org/people/quartertone/packs/8586/) on an unmuffled 22 × 16 inch kick with a six-inch port. A 44 Hz model with plastic as a proxy, inside mic halfway in and free rebound gave 1,215 / 970 / 700 ms versus 1,250 / 920 / 670 ms recorded. The previews have a looped tail, so we excluded the late decay. The extra loss is an empirical, decaying load. Another strike adds to what remains. Foot pressure acts at the contact patch.
+
+The previous attack ceiling made a loud plastic hit as dark as felt. The revised limit preserves its click. [Surfjira's 19 paired-session examples](https://freesound.org/people/Surfjira/packs/3595/) have a coin on the plastic setup, which prevents isolating material. The nylon recording also combines close and overhead sound. The model still underestimates the increase in broadband brightness with velocity and the late sustain on buried hits.

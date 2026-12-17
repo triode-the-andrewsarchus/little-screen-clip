@@ -637,9 +637,33 @@ fn cross_stick_drives_the_head_without_a_tip_collision_and_rings_near_one_khz() 
 }
 
 #[test]
+fn hard_kick_strokes_fade_faster_relative_to_the_attack_with_either_foot_technique() {
+    for buried in [false, true] {
+        let p = Piece {
+            buried,
+            ..Kit::default().pieces[KICK]
+        };
+        let [soft, medium, hard] = [0.4, 0.73, 1.].map(|v| {
+            let mut voice = Voice::new(KICK, p);
+            voice.hit(p, 0.10, v, 0.);
+            let initial = energy(&mut voice, p, 2400);
+            energy(&mut voice, p, 9600);
+            energy(&mut voice, p, 2400) / initial
+        });
+        assert!(
+            soft > medium && medium > hard * 1.5,
+            "{buried} {soft} {medium} {hard}"
+        );
+    }
+}
+
+#[test]
 fn felt_beater_has_a_softer_click_relative_to_the_note_at_low_velocity() {
-    let p = Kit::default().pieces[KICK];
-    let [soft, hard] = [0.4, 1.].map(|speed| {
+    let [soft, hard, plastic] = [(0.4, 0), (1., 0), (1., 1)].map(|(speed, variant)| {
+        let p = Piece {
+            variant,
+            ..Kit::default().pieces[KICK]
+        };
         let mut voice = Voice::new(KICK, p);
         voice.hit(p, 0.1, speed, 0.);
         let mut note = 0.;
@@ -652,6 +676,7 @@ fn felt_beater_has_a_softer_click_relative_to_the_note_at_low_velocity() {
         click / note
     });
     assert!(hard > 10. * soft, "{hard} {soft}");
+    assert!(plastic > hard * 1.5, "{plastic} {hard}");
 }
 
 #[test]

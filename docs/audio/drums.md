@@ -27,6 +27,8 @@ Drag across the waveform to select a shorter section for playback and export. Do
 
 Select **Kick → Build**. Set the beater material, assembled weight and the diameter of the part of the beater that touches the batter head. A rounded face can touch a much smaller area than a flat one. **Rebound** lets the head ring freely. With **Bury beater**, raise **Foot pressure** to damp motion at the point of impact. In Focus, the gold ellipse shows the nominal contact patch on the last strike. It fills while the impact is compressing the tip. Before you strike, the inspector estimates free ring with the pedal released. Afterward it shows the last hit’s measured −40 dB time.
 
+To compare dynamics, choose **Soft to loud** and start the loop. The quiet free-ring estimate assumes a gentle hit and a released pedal. A stronger hit loses energy faster. Use **Focus → Decay** to compare actual simulated hits.
+
 The range draws on [published beater weights](https://dynamicbeaters.com/pages/common-beater-weights) and [interchangeable beater faces](https://www.dwdrums.com/products/dwsm110-control-bass-drum-beater/). The simulator estimates the mass acting at the head as 72% of the assembly weight to allow for the pivoting shaft. Foot pressure controls a local resistance around the resting load. It is a relative setting. The latest 48 kHz close-mic comparisons gave 230 ms buried and 470 ms released to drop 20 dB. The corresponding DRSKit medians were 255 and 430 ms.
 
 ## Damp a head
