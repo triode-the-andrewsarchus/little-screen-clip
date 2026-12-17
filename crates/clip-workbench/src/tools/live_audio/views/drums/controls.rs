@@ -138,7 +138,7 @@ fn metal_controls(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
         panel(ui, "Pedal", AQUA, |ui| {
             slider(ui, "Open", &mut p.open, 0., 1., base.open, "");
             ui.horizontal_wrapped(|ui| {
-                for (name, v) in [("Tight", 0.), ("Chick", 0.1), ("Loose", 0.4), ("Open", 1.)] {
+                for (name, v) in [("Tight", 0.), ("Closed", 0.1), ("Loose", 0.4), ("Open", 1.)] {
                     ui.selectable_value(&mut p.open, v, name);
                 }
             });
@@ -410,30 +410,7 @@ impl Drums {
 
 fn target(ui: &mut Ui, p: &mut Piece, id: usize, reference: f32) {
     panel(ui, "Target note", AQUA, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            let mut hz = p.pitch(id);
-            let a = ui.button("−").clicked();
-            let changed = ui
-                .add(
-                    egui::DragValue::new(&mut hz)
-                        .range(32.0..=400.)
-                        .speed(0.3)
-                        .suffix(" Hz"),
-                )
-                .changed();
-            let b = ui.button("+").clicked();
-            if a || b {
-                hz = reference
-                    * 2f32.powf(
-                        ((12. * (hz / reference).log2()).round() + if a { -1. } else { 1. }) / 12.,
-                    );
-            }
-            if changed || a || b {
-                p.transpose(id, hz);
-            }
-            ui.label(note(p.pitch(id), reference));
-            ui.weak("± one semitone");
-        });
+        pitch_control(ui, p, id, reference);
         if (2..=4).contains(&id) && p.two_heads(id) {
             ui.horizontal_wrapped(|ui| {
                 for (k, n) in ["Even", "Reso higher", "Short", "Batter higher"]
@@ -462,5 +439,30 @@ fn target(ui: &mut Ui, p: &mut Piece, id: usize, reference: f32) {
                 }
             });
         }
+    });
+}
+
+fn pitch_control(ui: &mut Ui, p: &mut Piece, id: usize, reference: f32) {
+    ui.horizontal_wrapped(|ui| {
+        let mut hz = p.pitch(id);
+        let lower = ui.button("−").clicked();
+        let edited = ui
+            .add(
+                egui::DragValue::new(&mut hz)
+                    .range(20.0..=600.)
+                    .fixed_decimals(1)
+                    .speed(0.3)
+                    .suffix(" Hz"),
+            )
+            .changed();
+        let raise = ui.button("+").clicked();
+        if lower || raise {
+            let step = (12. * (hz / reference).log2()).round() + if lower { -1. } else { 1. };
+            p.transpose(id, reference * 2f32.powf(step / 12.));
+        } else if edited {
+            p.transpose(id, hz);
+        }
+        ui.label(note(p.pitch(id), reference));
+        ui.weak("± one semitone");
     });
 }

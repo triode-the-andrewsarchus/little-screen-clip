@@ -72,17 +72,18 @@ struct Tap {
     delay: usize,
     level: [f32; 2],
     bright: f32,
+    focus: f32,
 }
 struct Mics {
     taps: [Tap; 7],
-    line: Vec<[f32; 2]>,
+    line: Vec<[f32; 3]>,
     pos: usize,
 }
 impl Mics {
     fn new() -> Self {
         Self {
             taps: Default::default(),
-            line: vec![[0.; 2]; 4096],
+            line: vec![[0.; 3]; 4096],
             pos: 0,
         }
     }
@@ -99,6 +100,14 @@ impl Mics {
                 delay: delay(cm),
                 level: stereo.map(|v| if on { v * level } else { 0. }),
                 bright: b,
+                // At the head, moving away from the centre favours higher
+                // modes. A distant capsule averages over the whole surface.
+                focus: if n == 0 && !metal(i) {
+                    let radius = p.size * 1.27;
+                    (p.radial - 0.65) * radius / (radius + p.close)
+                } else {
+                    0.
+                },
             };
         };
         add(
@@ -145,12 +154,12 @@ impl Mics {
         }
         add(6, 1, 56. + x * 44., k.bleed * 0.6, 0.58, [pan[1], pan[0]]);
     }
-    fn frame(&mut self, input: [f32; 2]) -> [f32; 2] {
-        self.line[self.pos] = input;
+    fn frame(&mut self, [body, detail]: [f32; 2], fundamental: f32) -> [f32; 2] {
+        self.line[self.pos] = [body, detail, fundamental];
         let mut mix = [0.; 2];
         for t in &self.taps {
-            let [low, hi] = self.line[self.pos.wrapping_sub(t.delay) & 4095];
-            let sample = low + hi * t.bright;
+            let [low, hi, root] = self.line[self.pos.wrapping_sub(t.delay) & 4095];
+            let sample = low + hi * t.bright + (low - 2. * root) * t.focus;
             mix[0] += sample * t.level[0];
             mix[1] += sample * t.level[1];
         }
@@ -297,7 +306,7 @@ impl Engine {
             // Only sound pressure drives neighbours. Microphone gains and room
             // returns must never feed back into the membranes.
             *force = (audio[0] + 0.22 * audio[1]).clamp(-1., 1.);
-            let [l, r] = self.mics[i].frame(audio);
+            let [l, r] = self.mics[i].frame(audio, self.voices[i].fundamental());
             sum[0] += l;
             sum[1] += r;
         }

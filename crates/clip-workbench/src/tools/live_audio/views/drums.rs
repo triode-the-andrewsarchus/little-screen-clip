@@ -30,7 +30,7 @@ pub(in crate::tools::live_audio) struct Drums {
     midi_on: bool,
     ports: usize,
     error: String,
-    hold: Option<f32>,
+    hold: bool,
 }
 impl Drums {
     pub(in crate::tools::live_audio) fn poll(&mut self, ctx: &egui::Context) -> bool {
@@ -42,9 +42,8 @@ impl Drums {
         self.pedal_source = None;
         self.midi = None;
         self.tuner.stop();
-        if let Some(o) = self.hold.take() {
-            self.kit.pieces[HAT].open = o;
-        }
+        self.hold = false;
+        self.error.clear();
     }
     fn select(&mut self, i: usize) {
         self.play.selected = i;
@@ -57,7 +56,11 @@ impl Drums {
         }
     }
     fn trigger(&mut self, a: Action) {
-        self.audio.send(self.kit, self.play, Some(a));
+        let mut kit = self.kit;
+        if self.hold && !matches!(a, Action::Pedal(_)) {
+            kit.pieces[HAT].open = 0.;
+        }
+        self.audio.send(kit, self.play, Some(a));
     }
     fn strike(&mut self) {
         self.trigger(Action::Hit(
@@ -67,15 +70,15 @@ impl Drums {
         ));
     }
     fn keys(&mut self, ui: &Ui) {
-        if !ui.is_enabled() || ui.ctx().text_edit_focused() || egui::Popup::is_any_open(ui.ctx()) {
-            return;
+        let enabled =
+            ui.is_enabled() && !ui.ctx().text_edit_focused() && !egui::Popup::is_any_open(ui.ctx());
+        let pedal = enabled && ui.input(|i| i.modifiers.shift_only() && i.focused);
+        if pedal && !self.hold {
+            self.trigger(Action::Pedal(0.));
         }
-        let pedal = ui.input(|i| i.modifiers.shift_only() && i.focused);
-        if pedal && self.hold.is_none() {
-            self.hold = Some(self.kit.pieces[HAT].open);
-            self.kit.pieces[HAT].open = 0.;
-        } else if !pedal && let Some(o) = self.hold.take() {
-            self.kit.pieces[HAT].open = o;
+        self.hold = pedal;
+        if !enabled {
+            return;
         }
         let pressed = |key| {
             ui.input_mut(|i| !i.modifiers.any() || i.modifiers.shift_only())
@@ -123,7 +126,9 @@ impl Drums {
         let v = f32::from(value) / 127.;
         if status & 0xf0 == 0xb0 && key == 4 {
             self.pedal_source = Some((device_id.clone(), status & 15));
-            self.trigger(Action::Pedal(1. - v));
+            if !self.hold {
+                self.trigger(Action::Pedal(1. - v));
+            }
             self.kit.pieces[HAT].open = 1. - v;
         }
         if status & 0xf0 == 0xa0
@@ -253,10 +258,15 @@ impl Drums {
                 }
             }
         });
-        ui.horizontal_wrapped(|ui|{
-            ui.spacing_mut().slider_width=(ui.available_width()*0.21).clamp(75.,220.);
-            value_slider(ui,"0.00",&mut self.play.strength,0.76,|v|egui::Slider::new(v,0.05..=1.).text("Force"));
-            value_slider(ui,"0.00",&mut self.kit.coupling,0.38,|v|egui::Slider::new(v,0.0..=1.).text("Sympathy")).on_hover_text("How strongly the vibrating instruments excite each other. Independent of microphone bleed.");
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().slider_width = (ui.available_width()*0.21).clamp(75.,220.);
+            value_slider(ui,"0.00",&mut self.play.strength,0.76,|v|{
+                egui::Slider::new(v,0.05..=1.).fixed_decimals(2).text("Force")
+            });
+            let response = value_slider(ui,"0.00",&mut self.kit.coupling,0.38,|v|{
+                egui::Slider::new(v,0.0..=1.).fixed_decimals(2).text("Sympathy")
+            });
+            response.on_hover_text("How strongly the vibrating instruments excite each other. Independent of microphone bleed.");
         });
     }
     fn scope(&self, ui: &mut Ui, h: f32) {
@@ -398,7 +408,11 @@ impl Drums {
         if self.page != 1 {
             self.tuner.stop();
         }
-        self.audio.send(self.kit, self.play, None);
+        let mut kit = self.kit;
+        if self.hold {
+            kit.pieces[HAT].open = 0.;
+        }
+        self.audio.send(kit, self.play, None);
         if self.audio.pending() {
             ui.ctx().request_repaint_after(Duration::from_millis(25));
         }

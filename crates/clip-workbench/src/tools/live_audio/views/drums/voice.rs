@@ -165,15 +165,27 @@ impl Voice {
         let hardness = [0.14, 0.56, 0.74, 1.][p.mallet];
         for (k, m) in self.modes[..10].iter_mut().enumerate() {
             m.weight = match k {
-                0 => 0.22,
-                1 => 0.11 + hardness * 0.19,
-                2..=4 => 0.055 + hardness * 0.055,
+                0 => 0.09,
+                1 => 0.043 + hardness * 0.08,
+                2..=4 => 0.025 + hardness * 0.025,
                 _ => 0.08 + hardness * 0.32,
             };
         }
         self.modes[11].configure(343. / (4. * p.depth * 0.0254), 0.32, 0.15);
-        self.modes[12].configure(pitch, tail * 0.15, 0.85);
-        self.count = 13;
+        self.modes[12].configure(pitch, tail * 0.12, 0.85);
+        // Short upper membrane partials carry mallet hardness. Their
+        // relative response increases near the edge.
+        for (k, ratio) in [4.8, 5.52, 6.43, 9.82, 12.4, 14.7, 17.3]
+            .into_iter()
+            .enumerate()
+        {
+            self.modes[13 + k].configure(
+                pitch * ratio,
+                0.44 / (1. + p.damping),
+                0.092 + 0.3 * hardness,
+            );
+        }
+        self.count = 20;
     }
     fn cymbal(&mut self, p: Piece) {
         let i = self.id;
@@ -191,7 +203,14 @@ impl Voice {
                 + t * (8. + 36. * t)
                 + irregular * (0.17 + cut + if p.variant == 3 { 0.34 } else { 0. }))
                 * [1., 0.87, 1.16, 0.94, 1.05][p.variant];
-            let hz = base * ratio;
+            // Two plates split into pairs when separated. Pedal pressure
+            // brings the modes together and adds contact losses in frame().
+            let split = if i == HAT {
+                1. + 0.035 * p.open * if k % 2 == 0 { 1. } else { -1. }
+            } else {
+                1.
+            };
+            let hz = base * ratio * split;
             let weight = (1. + cut * irregular)
                 * [1., 1.15, 0.88, 0.91][p.material]
                 * (0.95 + t.sqrt())
@@ -266,9 +285,10 @@ impl Voice {
         // Pressure damps stored energy. A fast rebound excites the upper
         // plate while the two edges are still in contact.
         self.contact = (self.contact + close * speed).min(1.);
-        let splash = release * speed * (self.contact + energy * 0.5).min(1.);
+        let spring = 0.08 * (1. - old).powi(3);
+        let splash = release * speed * (spring + self.contact + energy * 0.5).min(1.);
         self.rasp = (self.rasp + close * speed * 0.45 + splash).min(1.65);
-        self.ring = self.ring.max(splash);
+        self.ring = self.ring.max(splash).max(close * speed);
         for k in 0..self.count {
             let scatter = self.rand();
             let m = &mut self.modes[k];
@@ -279,6 +299,14 @@ impl Voice {
         self.contact = 2.;
         self.wire = 0.;
         self.attack = 0.;
+    }
+    pub fn fundamental(&self) -> f32 {
+        self.modes[0].x
+            + if self.id == TIMP {
+                self.modes[12].x
+            } else {
+                0.
+            }
     }
     pub fn modes(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
         self.modes[..self.count].iter().map(|m| (m.hz, m.weight))
@@ -333,7 +361,7 @@ impl Voice {
         let grit = [0.62, 0.36, 0.78, 0.25, 0.13][v];
         self.colour += grit * (hiss - self.colour);
         (self.colour * 1.1 + hiss * 0.14)
-            * (0.06 + 0.79 * (self.age as f32 / 2400.).min(1.).powi(2))
+            * (0.052 + 0.58 * (self.age as f32 / 2400.).min(1.).powi(2))
             * self.wire.min(1.)
             * (p.wires as f32 / 20.).sqrt()
             * (0.6 + p.wire_tension)
@@ -345,9 +373,9 @@ impl Voice {
         detail += hiss * clash * (self.rasp.min(1.4) + body.abs() * (0.41 + pressure * 0.32));
         let attack = (1. - self.age as f32 / 1800.).max(0.);
         let rate = match self.id {
-            RIDE => 0.32 + 0.45 * attack,
-            CRASH => 0.65 - 0.59 * attack,
-            HAT => 0.59 + 0.10 * (1. - p.open),
+            RIDE => 0.37 + 0.31 * attack,
+            CRASH => 0.48 - 0.44 * attack,
+            HAT => 0.606 + 0.065 * (1. - p.open),
             _ => 0.51,
         };
         self.filtered[0] += rate * (detail - self.filtered[0]);

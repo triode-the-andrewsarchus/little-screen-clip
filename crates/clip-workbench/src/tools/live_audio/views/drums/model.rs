@@ -258,16 +258,12 @@ impl Piece {
             } else {
                 wood
             },
-            heads: [
-                if i == SNARE || preset == 1 {
-                    1
-                } else if i == KICK || preset == 2 {
-                    2
-                } else {
-                    0
-                },
-                if i == SNARE { 4 } else { 0 },
-            ],
+            heads: match (i, preset) {
+                (SNARE, _) => [1, 4],
+                (_, 1) => [1, 0],
+                (KICK, _) | (_, 2) => [2, 0],
+                _ => [0, 0],
+            },
             edge: [150.; 2],
             lugs: [10, 10, 6, 6, 8, 8, 8, 8, 8, 8, 8, 12, 6][i],
             damping: if i == KICK { damp + 0.21 } else { damp },
@@ -384,11 +380,11 @@ impl Piece {
                 * (self.size / 18.).sqrt();
         }
         if i == KICK {
-            return (if self.buried { 1.15 } else { 2.75 }) * (1.55 + 0.025 * self.depth)
+            return (if self.buried { 1.65 } else { 2.75 }) * (1.55 + 0.025 * self.depth)
                 / (1. + 5. * self.damping + 0.16 * self.port);
         }
         if i == TIMP {
-            return [4.8, 5.1, 5.7, 4.3][self.mallet] / (1. + 6. * self.damping);
+            return [5.4, 5.8, 6.3, 4.8][self.mallet] / (1. + 6. * self.damping);
         }
         if i == ROTO {
             return [0.75, 0.44, 1.15, 0.16, 0.95][self.variant] / (1. + 5. * self.damping);

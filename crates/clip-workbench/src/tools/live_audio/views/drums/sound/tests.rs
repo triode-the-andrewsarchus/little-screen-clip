@@ -208,3 +208,71 @@ fn render_drum_comparisons() {
         }
     }
 }
+
+#[test]
+fn radial_position_balances_fundamental_and_overtones() {
+    let mut mic = Mics::new();
+    let mut kit = Kit::default();
+    let levels = [0., 1.].map(|radial| {
+        kit.pieces[2].radial = radial;
+        mic.set(2, &kit, 1);
+        mic.taps[0].delay = 0;
+        let root = mic.frame([1., 0.], 1.)[0];
+        let overtone = mic.frame([1., 0.], 0.)[0];
+        root / overtone
+    });
+    assert!(levels[0] > 1. && levels[1] < 1.);
+}
+
+#[test]
+fn kick_contact_port_and_cymbal_holes_reduce_sustain() {
+    let kit = Kit::default();
+    let mut kick = kit.pieces[KICK];
+    kick.port = 0.;
+    kick.buried = false;
+    let ringing = kick.decay(KICK);
+    kick.port = 5.;
+    let vented = kick.decay(KICK);
+    kick.buried = true;
+    assert!(ringing > vented && vented > kick.decay(KICK));
+    let mut crash = kit.pieces[CRASH];
+    let solid = crash.decay(CRASH);
+    crash.holes = 4;
+    assert!(crash.decay(CRASH) < solid * 0.5);
+}
+
+#[test]
+fn changing_mic_gain_does_not_change_sympathetic_motion() {
+    let kit = Kit::default();
+    let mut a = engine(kit);
+    let mut b = engine(kit);
+    b.state.kit.pieces[SNARE].level = 0.;
+    b.state.kit.pieces[SNARE].bottom = 0.;
+    b.route();
+    for e in [&mut a, &mut b] {
+        e.strike(SNARE, 0.38, 0.9);
+    }
+    let mut diff = 0.;
+    for _ in 0..4800 {
+        diff += (a.frame()[0] - b.frame()[0]).abs();
+        assert_eq!(a.radiation, b.radiation);
+    }
+    assert!(diff > 1.);
+}
+
+#[test]
+fn opening_from_rest_has_less_energy_than_an_immediate_rebound() {
+    let mut p = Kit::default().pieces[HAT];
+    p.open = 0.;
+    let resting = Voice::new(HAT, p);
+    let mut rebound = resting.clone();
+    rebound.pedal(1., 0., 1.);
+    energy(&mut rebound, p, 800);
+    p.open = 1.;
+    let [lift, splash] = [resting, rebound].each_mut().map(|voice| {
+        voice.pedal(0., 1., 1.);
+        voice.configure(p);
+        energy(voice, p, 4800)
+    });
+    assert!(lift > 0. && splash > lift * 2.);
+}

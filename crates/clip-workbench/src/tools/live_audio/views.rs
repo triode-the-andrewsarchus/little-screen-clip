@@ -1,5 +1,5 @@
-mod dynamics;
 pub(super) mod drums;
+mod dynamics;
 mod flow;
 pub(super) mod fretboard;
 mod mixer;
