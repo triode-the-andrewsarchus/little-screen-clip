@@ -131,6 +131,10 @@ pub struct Piece {
     pub level: f32,
     pub close: f32,
     pub radial: f32,
+    #[serde(default)]
+    pub azimuth: f32,
+    #[serde(default)]
+    pub under: UnderMic,
     pub angle: f32,
     pub bottom: f32,
     pub invert: bool,
@@ -278,6 +282,8 @@ impl Piece {
             level: if i < HAT { 0.81 } else { 0.48 },
             close: if i < HAT { 6. } else { 22. },
             radial: 0.65,
+            azimuth: -45.,
+            under: UnderMic::default(),
             angle: 38.,
             bottom: if i == SNARE { 0.36 } else { 0. },
             invert: true,
@@ -307,6 +313,10 @@ impl Piece {
                 (self.size, 6., 30.),
                 (self.depth, 1., 24.),
                 (self.close, 2., 100.),
+                (self.azimuth, -180., 180.),
+                (self.under.distance, 2., 100.),
+                (self.under.angle, 0., 90.),
+                (self.under.radial, 0., 1.),
                 (self.angle, 0., 90.),
                 (self.port, 0., 10.),
                 (self.thickness, 0.4, 3.),
@@ -411,4 +421,20 @@ pub fn note(hz: f32, reference: f32) -> String {
         ][n.rem_euclid(12) as usize],
         n.div_euclid(12) - 1
     )
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct UnderMic {
+    pub distance: f32,
+    pub angle: f32,
+    pub radial: f32,
+}
+impl Default for UnderMic {
+    fn default() -> Self {
+        Self {
+            distance: 6.,
+            angle: 25.,
+            radial: 0.45,
+        }
+    }
 }

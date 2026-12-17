@@ -2078,6 +2078,7 @@ dependencies = [
  "image 0.25.10",
  "ipnet",
  "libc",
+ "libm",
  "little-clip-core",
  "little-clip-ops",
  "little-clip-render",

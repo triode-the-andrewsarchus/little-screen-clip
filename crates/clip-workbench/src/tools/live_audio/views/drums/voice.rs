@@ -1,15 +1,25 @@
 //! Reduced-order instrument model. Mode positions start from membrane or
 //! plate families. Loading, contact losses and shell colour are estimates.
 //! A strike adds momentum to the live bank; it never restarts a sample.
-use super::model::*;
+use super::{
+    model::*,
+    surface::{self, Field, HEAD_PARTS, PARTS, Pair, Stick, dot},
+};
 use std::f32::consts::{PI, TAU};
 
 pub const RATE: f32 = super::super::stereo::RATE as f32;
-const PARTS: usize = 48;
+
 #[derive(Default, Clone, Copy)]
 struct Mode {
-    x: f32,
-    y: f32,
+    // Generalized displacement times angular frequency, and velocity.
+    x: Pair,
+    y: Pair,
+    tip: Pair,
+    mic: Pair,
+    under: Pair,
+    inverse_mass: f32,
+    radiation: f32,
+    participation: f32,
     s: f32,
     c: f32,
     hz: f32,
@@ -20,6 +30,7 @@ struct Mode {
 impl Mode {
     fn configure(&mut self, hz: f32, t60: f32, weight: f32) {
         self.hz = hz.clamp(18., 19000.);
+        self.participation = 1.;
         self.weight = if hz < 19500. { weight } else { 0. };
         self.loss = (-6.908 / (RATE * t60.max(0.015))).exp();
         self.tune(1.);
@@ -29,12 +40,13 @@ impl Mode {
         self.s = s * self.loss;
         self.c = c * self.loss;
     }
-    fn step(&mut self) -> f32 {
-        (self.x, self.y) = (
-            self.x * self.c + self.y * self.s,
-            self.y * self.c - self.x * self.s,
-        );
-        self.x
+    fn step(&mut self, loss: f32) {
+        for j in 0..2 {
+            let x = self.x[j] * loss;
+            let y = self.y[j] * loss;
+            self.x[j] = x * self.c + y * self.s;
+            self.y[j] = y * self.c - x * self.s;
+        }
     }
 }
 
@@ -55,6 +67,12 @@ pub struct Voice {
     colour: f32,
     filtered: [f32; 2],
     contact: f32,
+    stick: Stick,
+    pub local: Pair,
+    pub strike: [f32; 3],
+    pub serial: u32,
+
+    pub force: f32,
 }
 impl Voice {
     pub fn new(id: usize, p: Piece) -> Self {
@@ -75,15 +93,66 @@ impl Voice {
             colour: 0.,
             filtered: [0.; 2],
             contact: 0.,
+            stick: Stick::default(),
+            local: [0.; 2],
+            serial: 0,
+
+            strike: [0.; 3],
+            force: 0.,
         };
         v.configure(p);
         v
     }
     pub fn configure(&mut self, p: Piece) {
         if metal(self.id) {
-            self.cymbal(p)
+            self.cymbal(p);
         } else {
-            self.drum(p)
+            self.drum(p);
+            if self.id != TIMP {
+                for k in self.count..15 {
+                    self.modes[k] = Mode::default();
+                }
+                self.count = HEAD_PARTS;
+                for k in 15..self.count {
+                    let ratio = surface::ratio(k - 5);
+                    self.modes[k].configure(
+                        p.pitch(self.id) * ratio,
+                        p.decay(self.id) / ratio,
+                        0.52 / ratio,
+                    );
+                }
+            }
+        }
+        let area = PI * (p.size * 0.0127).powi(2);
+        let under = Piece {
+            close: p.under.distance,
+            radial: p.under.radial,
+            angle: p.under.angle,
+            ..p
+        };
+        for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
+            m.mic = surface::pickup(self.id, k, p);
+            m.under = surface::pickup(self.id, k, under);
+            if !metal(self.id) && m.hz > 0. {
+                let mass = area * p.mass(0) * surface::mass_fraction(self.id, k);
+                m.inverse_mass = 1. / mass.max(0.0004);
+                // Displacement falls as 1/omega for the same momentum.
+                let response = match self.id {
+                    TIMP => match k {
+                        12 => 0.92,
+                        0 => 1.7,
+                        13.. => 7.,
+                        _ => 1.2,
+                    },
+                    SNARE => 1.1,
+                    2..=4 => 5.8,
+                    _ => 3.15,
+                };
+                m.radiation =
+                    response * mass / (0.016 + 0.06 * area) * (p.pitch(self.id) / m.hz).min(1.);
+            } else {
+                m.radiation = 1.;
+            }
         }
     }
     fn drum(&mut self, p: Piece) {
@@ -96,7 +165,7 @@ impl Voice {
             TIMP => [1., 1.519, 2.01, 2.51, 3.02, 0.72, 3.51, 3.94, 4.6, 5.52],
             TAIKO => [1., 1.54, 1.92, 2.27, 2.59, 2.97, 3.46, 3.89, 4.28, 4.76],
             _ => [
-                1., 1.593, 2.136, 2.296, 2.653, 2.918, 3.156, 3.50, 3.60, 4.058,
+                1., 1.593, 2.136, 2.296, 2.653, 2.918, 3.156, 3.50, 3.60, 3.647,
             ],
         };
         let mass = p.mass(0) / 0.353;
@@ -158,6 +227,11 @@ impl Voice {
             tail * 0.35,
             0.23 / (1. + vent * 15.),
         );
+        // Eigenvectors of the two mass-normalised heads. The companion
+        // compresses the cavity, so its far head moves in the opposite direction.
+        let top = (0.5 * (1. - (a - b + delta) / split.max(1e-6))).clamp(0., 1.);
+        self.modes[0].participation = top.sqrt();
+        self.modes[14].participation = (1. - top).sqrt();
         self.count = 15;
     }
     // The Berlin array captures a fast initial drop and a much longer,
@@ -226,46 +300,11 @@ impl Voice {
         self.noise ^= self.noise << 5;
         (self.noise as i32) as f32 / 2147483648.
     }
-    fn impulse(&mut self, k: usize, r: f32, velocity: f32) -> f32 {
-        let m = self.modes[k];
-        let bright = velocity.sqrt();
-        let excitation = if metal(self.id) {
-            let bell = if r < 0.24 && (k == 5 || k == 11) {
-                4.5
-            } else {
-                0.
-            };
-            (bell + 0.2 + r) * (0.5 + 0.5 * bright) * self.rand()
-        } else if self.id == TIMP && (k < 5 || k == 12) {
-            (PI * r).sin().abs().sqrt()
-        } else if k == 0 {
-            1. - 0.64 * r * r
-        } else if k == 3 || k >= 10 {
-            (m.hz * 0.001 * r).cos() * bright
-        } else {
-            ((1. + k as f32 * 0.44) * r * 2.2).sin() * bright
-        };
-        excitation * velocity * m.weight
-    }
-    pub fn hit(&mut self, p: Piece, r: f32, v: f32) {
+    pub fn hit(&mut self, p: Piece, r: f32, v: f32, angle: f32) {
         self.age = 0;
+        self.serial = self.serial.wrapping_add(1);
+        self.strike = [r, angle, v];
         self.ring = 1.;
-        self.glide = v
-            * v
-            * if self.id == KICK {
-                0.51
-            } else if self.id == TIMP {
-                0.012
-            } else if metal(self.id) {
-                0.003
-            } else {
-                0.085
-            };
-        for k in 0..self.count {
-            let impulse = self.impulse(k, r, v);
-            let m = &mut self.modes[k];
-            m.y = (m.y + impulse).clamp(-2., 2.);
-        }
         let hardness = match self.id {
             KICK => [0.29, 0.54, 0.83, 1., 0.15][p.variant] * (1. + 0.08 * p.port),
             TIMP => [0.18, 0.37, 0.65, 0.84][p.mallet],
@@ -273,6 +312,21 @@ impl Voice {
             _ if metal(self.id) => 0.48 + r * 0.45,
             _ => 0.44 + r * r * 0.47,
         };
+        if metal(self.id) {
+            self.metal_hit(r, angle, v);
+        } else {
+            self.stick = Stick::new(self.id, hardness, v);
+            // Average the strike over a finite tip patch near the hoop.
+            let patch = (0.006 + (1. - hardness.min(1.)) * 0.013) / (p.size * 0.0127);
+            for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
+                let spot = surface::basis(self.id, k, r.min(1. - 0.5 * patch), angle);
+                let rolloff = 1. / (1. + (patch * m.hz / p.pitch(self.id)).powi(2));
+                m.tip = spot.map(|x| x * m.participation * rolloff);
+                if k == 10 || k == 11 || (self.id != TIMP && (12..=13).contains(&k)) {
+                    m.y[0] = (m.y[0] + v * m.weight * (0.18 + r * 0.38)).min(2.);
+                }
+            }
+        }
         self.attack = (self.attack + v * hardness).min(2.);
         self.attack_decay = (-1. / (RATE * (0.009 + 0.012 * (1. - hardness.min(1.))))).exp();
         if metal(self.id) {
@@ -293,39 +347,107 @@ impl Voice {
         for k in 0..self.count {
             let scatter = self.rand();
             let m = &mut self.modes[k];
-            m.y = (m.y + scatter * m.weight * (close * speed + splash)).clamp(-2., 2.);
+            m.y[0] = (m.y[0] + scatter * m.weight * (close * speed + splash)).clamp(-2., 2.);
         }
     }
     pub fn choke(&mut self) {
         self.contact = 2.;
+        self.stick = Stick::default();
         self.wire = 0.;
         self.attack = 0.;
     }
-    pub fn fundamental(&self) -> f32 {
-        self.modes[0].x
-            + if self.id == TIMP {
-                self.modes[12].x
+    fn metal_hit(&mut self, r: f32, angle: f32, v: f32) {
+        self.glide = v * v * 0.003;
+        for k in 0..self.count {
+            let bell = if r < 0.24 && (k == 5 || k == 11) {
+                4.5
             } else {
                 0.
+            };
+            let level = v * (bell + 0.2 + r) * (0.5 + 0.5 * v.sqrt()) * self.rand();
+            let m = &mut self.modes[k];
+            let (s, c) = (angle * (k % 8) as f32).sin_cos();
+            for (y, a) in m.y.iter_mut().zip([c, s]) {
+                *y = (*y + level * a * m.weight).clamp(-2., 2.);
             }
+        }
+    }
+    fn impact(&mut self, p: Piece) {
+        self.force = 0.;
+        let pinned = self.id == KICK && p.buried && self.age < 48000;
+        if !self.stick.active() && !pinned {
+            return;
+        }
+        let mut speed = 0.;
+        let mut inverse_mass = 0.;
+        for m in &self.modes[..self.count] {
+            speed += dot(m.y, m.tip);
+            inverse_mass += dot(m.tip, m.tip) * m.inverse_mass;
+        }
+        // A held foot damps the struck patch. Modes with a node under
+        // the beater lose no energy to it, unlike a global decay change.
+        let j = if self.stick.active() {
+            self.stick.advance(speed, inverse_mass, 1. / RATE)
+        } else {
+            -speed * (0.0008 + 0.001 * p.mass(0)) / inverse_mass.max(1.)
+        };
+        self.force = j * RATE;
+        for m in &mut self.modes[..self.count] {
+            for i in 0..2 {
+                m.y[i] += j * m.inverse_mass * m.tip[i];
+            }
+        }
+    }
+    pub fn field(&self) -> Field {
+        let mut field = [[0.; 2]; PARTS];
+        let pitch = self.modes[0].hz;
+        for (q, m) in field.iter_mut().zip(&self.modes[..self.count]) {
+            *q = m.x.map(|x| x * m.participation * pitch / m.hz.max(1.));
+        }
+        field
+    }
+    pub fn age(&self) -> u32 {
+        self.age
+    }
+    fn bend(&mut self, p: Piece) {
+        if !metal(self.id) {
+            // Extra tension scales with integrated squared slope. Smooth
+            // over a few audio blocks to suppress twice-frequency ripple.
+            let strain = self.modes[..self.count]
+                .iter()
+                .map(|m| dot(m.x, m.x) / m.inverse_mass.max(1.))
+                .sum::<f32>();
+            let tension = p.tension(0) * PI * (0.0127 * p.size).powi(2);
+            let stretch = match self.id {
+                KICK => 2100.,
+                TIMP => 55.,
+                _ => 510.,
+            };
+            let target = (1. + (strain * stretch / tension.max(1.)).min(0.85)).sqrt() - 1.;
+            self.glide += (target - self.glide) * 0.22;
+        } else {
+            self.glide *= 0.943;
+        }
+        for mode in &mut self.modes[..self.count] {
+            mode.tune(1. + self.glide);
+        }
     }
     pub fn modes(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
         self.modes[..self.count].iter().map(|m| (m.hz, m.weight))
     }
     pub fn frame(&mut self, p: Piece, drive: f32) -> [f32; 2] {
         if self.ring < 0.00001 && self.contact < 0.001 && drive.abs() < 1e-6 {
+            self.local = [0.; 2];
             return [0.; 2];
         }
+        self.impact(p);
         if self.age.is_multiple_of(64) {
-            for mode in &mut self.modes[..self.count] {
-                mode.tune(1. + self.glide);
-            }
-            self.glide *= 0.943;
+            self.bend(p);
         }
         self.age = self.age.saturating_add(1);
         let incoming = drive * ((1. - self.modes[0].loss) * 0.32).min(0.00023);
-        self.modes[0].y += incoming;
-        self.modes[1].y += incoming * 1.3;
+        self.modes[0].y[0] += incoming;
+        self.modes[1].y[0] += incoming * 1.3;
         self.ring = (self.ring * 0.999973).max(drive.abs().min(1.));
         let loss = if self.contact > 1. {
             0.984
@@ -335,12 +457,7 @@ impl Voice {
             1.
         };
         self.contact *= if self.contact > 1. { 0.9995 } else { 0.99972 };
-        let mut body = 0.;
-        for m in &mut self.modes[..self.count] {
-            m.x *= loss;
-            m.y *= loss;
-            body += m.step();
-        }
+        let mut body = self.radiate(p, loss);
         let noise = self.rand();
         self.low += 0.42 * (noise - self.low);
         let hiss = noise - self.low;
@@ -355,11 +472,51 @@ impl Voice {
         }
         [body, detail]
     }
+    fn radiate(&mut self, p: Piece, loss: f32) -> f32 {
+        let mut body = 0.;
+        let mut local = [0.; 2];
+        let double = p.two_heads(self.id);
+        let ratio = if double {
+            (p.mass(0) / p.mass(1)).sqrt()
+        } else {
+            1.
+        };
+        let lower = self.modes[0].participation;
+        let upper = self.modes[14].participation;
+        for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
+            m.step(loss);
+            let scale = if m.inverse_mass > 0.
+                && k != 10
+                && k != 11
+                && (self.id == TIMP || !(12..=13).contains(&k))
+            {
+                m.radiation * m.weight
+            } else {
+                1.
+            };
+            let far = dot(m.x, [1., 0.42]) * scale;
+            body += far * m.participation;
+            local[0] += dot(m.x, m.mic) * scale * m.participation;
+            let reso = match (double, k) {
+                (true, 0) => ratio * upper,
+                (true, 14) => -ratio * lower,
+                (true, _) => 0.32,
+                _ => 1.,
+            };
+            local[1] += dot(m.x, m.under) * scale * reso;
+        }
+        if metal(self.id) {
+            // Direct sound from the nearest patch plus diffuse plate radiation.
+            local = local.map(|patch| body * 0.82 + patch * 0.32);
+        }
+        self.local = local;
+        body
+    }
     fn wires(&mut self, p: Piece, body: f32, hiss: f32) -> f32 {
         let v = p.variant;
         // Neighbouring drums already excite the head modes. Feeding their
         // pressure straight to the wires would bypass the head's selectivity.
-        let impulse = body.abs() * 0.64;
+        let impulse = body.abs() * 0.48;
         self.wire = (self.wire * (0.99973 - p.wire_tension * 0.001)).max(impulse);
         let grit = [0.62, 0.36, 0.78, 0.25, 0.13][v];
         self.colour += grit * (hiss - self.colour);

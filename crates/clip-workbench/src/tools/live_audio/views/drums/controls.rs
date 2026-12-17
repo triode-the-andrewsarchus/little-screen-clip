@@ -265,7 +265,12 @@ impl Drums {
             if !metal(id) {
                 ui.selectable_value(&mut self.page, 1, "Tune");
             }
-            ui.selectable_value(&mut self.page, 2, "Microphones");
+            if ui
+                .selectable_value(&mut self.page, 2, "Microphones")
+                .clicked()
+            {
+                self.motion.show_mics = true;
+            }
         });
         ui.add_space(6.);
         if (2..=4).contains(&id) && self.page == 1 {
@@ -302,55 +307,9 @@ impl Drums {
             }
         });
         panel(ui, "Close mic", AQUA, |ui| {
-            ui.weak("Drag the capsule to set distance and position.");
-            let (rect, response) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 130.), Sense::click_and_drag());
-            let at = |x: f32, y: f32| {
-                pos2(
-                    rect.left() + 12. + x * (rect.width() - 24.),
-                    rect.bottom() - 16. - y.sqrt() * 94.,
-                )
-            };
-            let pa = ui.painter_at(rect);
-            for height in [10., 40., 100.] {
-                let pt = at(0., height / 100.);
-                pa.hline(at(0., 0.).x..=at(1., 0.).x, pt.y, (1., plot_grid(ui)));
-                pa.text(
-                    pt,
-                    Align2::LEFT_BOTTOM,
-                    format!("{height} cm"),
-                    FontId::monospace(11.),
-                    ui.visuals().weak_text_color(),
-                );
-            }
-            pa.line_segment(
-                [at(0., 0.), at(1., 0.)],
-                (4., ui.visuals().weak_text_color()),
-            );
-            if let Some(pointer) = response.interact_pointer_pos() {
-                p.radial = ((pointer.x - at(0., 0.).x) / (rect.width() - 24.)).clamp(0., 1.);
-                p.close = (((at(0., 0.).y - pointer.y) / 94.).clamp(0., 1.).powi(2) * 100.).max(2.);
-            }
-            let c = at(p.radial, p.close / 100.);
-            let axis = egui::Vec2::angled((p.angle + 90.).to_radians());
-            let end = c + axis * ((at(0., 0.).y - c.y) / axis.y.max(0.001)).min(300.);
-            pa.line_segment([c, end], (1., trace_color(ui, GOLD)));
-            pa.line_segment([c, c - axis * 23.], (8., trace_color(ui, AQUA)));
-            pa.circle_filled(c, 6., trace_color(ui, GOLD));
-            pa.text(
-                at(0., 0.) + vec2(0., 3.),
-                Align2::LEFT_TOP,
-                "Center",
-                FontId::proportional(12.),
-                ui.visuals().text_color(),
-            );
-            pa.text(
-                at(1., 0.) + vec2(0., 3.),
-                Align2::RIGHT_TOP,
-                "Rim",
-                FontId::proportional(12.),
-                ui.visuals().text_color(),
-            );
+            ui.weak("Drag the mic on the kit to place it. Drag its tip or handle in the side view to set height or angle.");
+            slider(ui, "Radius", &mut p.radial, 0., 1., 0.65, "");
+            slider(ui, "Azimuth", &mut p.azimuth, -180., 180., -45., "°");
             slider(
                 ui,
                 "Distance",
@@ -370,16 +329,21 @@ impl Drums {
                 default.pieces[id].level,
                 "",
             );
+        });
+        panel(ui, "Under mic", GOLD, |ui| {
             slider(
                 ui,
-                "Under mic",
+                "Level",
                 &mut p.bottom,
                 0.,
                 1.,
                 default.pieces[id].bottom,
                 "",
             );
-            ui.checkbox(&mut p.invert, "Reverse under-mic polarity");
+            slider(ui, "Radius", &mut p.under.radial, 0., 1., 0.45, "");
+            slider(ui, "Distance", &mut p.under.distance, 2., 100., 6., " cm");
+            slider(ui, "Angle", &mut p.under.angle, 0., 90., 25., "°");
+            ui.checkbox(&mut p.invert, "Reverse polarity");
         });
         panel(ui, "Whole kit", GOLD, |ui| {
             slider(

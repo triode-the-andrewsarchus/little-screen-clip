@@ -19,7 +19,7 @@ fn every_kit_round_trips_and_all_pieces_ring() {
         assert!(serde_json::from_str::<Kit>(&saved).unwrap() == kit);
         for (id, p) in kit.pieces.into_iter().enumerate() {
             let mut voice = Voice::new(id, p);
-            voice.hit(p, 0.45, 0.8);
+            voice.hit(p, 0.45, 0.8, 0.);
             let energy: f32 = (0..4800)
                 .flat_map(|_| voice.frame(p, 0.))
                 .map(|x| x * x)
@@ -49,12 +49,12 @@ fn new_strike_preserves_existing_motion_and_choking_damps_it() {
     let p = Kit::default().pieces[2];
     let mut a = Voice::new(2, p);
     let mut b = a.clone();
-    a.hit(p, 0.22, 0.84);
+    a.hit(p, 0.22, 0.84, 0.);
     for _ in 0..960 {
         a.frame(p, 0.);
     }
-    a.hit(p, 0.22, 0.84);
-    b.hit(p, 0.22, 0.84);
+    a.hit(p, 0.22, 0.84, 0.);
+    b.hit(p, 0.22, 0.84, 0.);
     assert_ne!(a.frame(p, 0.)[0], b.frame(p, 0.)[0]);
     a.choke();
     for _ in 0..2400 {
@@ -71,7 +71,7 @@ fn partial_pedal_controls_a_ringing_hat_and_fast_release_splashes() {
     let mut p = Kit::default().pieces[HAT];
     p.open = 1.;
     let mut v = Voice::new(HAT, p);
-    v.hit(p, 0.78, 0.86);
+    v.hit(p, 0.78, 0.86, 0.);
     energy(&mut v, p, 2400);
     let tails = [0., 0.5, 1.].map(|o| {
         let mut w = v.clone();
@@ -211,15 +211,14 @@ fn render_drum_comparisons() {
 
 #[test]
 fn radial_position_balances_fundamental_and_overtones() {
-    let mut mic = Mics::new();
-    let mut kit = Kit::default();
-    let levels = [0., 1.].map(|radial| {
-        kit.pieces[2].radial = radial;
-        mic.set(2, &kit, 1);
-        mic.taps[0].delay = 0;
-        let root = mic.frame([1., 0.], 1.)[0];
-        let overtone = mic.frame([1., 0.], 0.)[0];
-        root / overtone
+    let mut p = Kit::default().pieces[2];
+    let levels = [0., 0.85].map(|radial| {
+        p.radial = radial;
+        p.angle = 0.;
+        p.azimuth = 0.;
+        let root = super::super::surface::pickup(2, 0, p)[0];
+        let overtone = super::super::surface::pickup(2, 1, p)[0];
+        root / (overtone.abs() + 1e-6)
     });
     assert!(levels[0] > 1. && levels[1] < 1.);
 }
@@ -304,4 +303,71 @@ fn sympathetic_wire_rattle_stays_well_below_direct_hits() {
             assert!(db.is_finite() && db < -40., "{} wires {db} dB", NAMES[id]);
         }
     }
+}
+
+#[test]
+fn circular_modes_have_fixed_rims_and_rotate_with_the_strike() {
+    use super::super::surface::{PARTS, basis, dot};
+    let p = Kit::default().pieces[2];
+    let sample = |angle: f32| {
+        let mut v = Voice::new(2, p);
+        v.hit(p, 0.58, 0.76, angle);
+        for _ in 0..82 {
+            v.frame(p, 0.);
+        }
+        let field = v.field();
+        let at = |radius, azimuth| {
+            (0..PARTS)
+                .map(|k| dot(field[k], basis(2, k, radius, azimuth)))
+                .sum::<f32>()
+        };
+        assert_eq!(at(1., angle), 0.);
+        [at(0.58, 0.), at(0.58, std::f32::consts::FRAC_PI_2)]
+    };
+    let a = sample(0.);
+    let b = sample(std::f32::consts::FRAC_PI_2);
+    assert!(
+        (a[0] - b[1]).abs() < 1e-4 && (a[1] - b[0]).abs() < 1e-4,
+        "{a:?} {b:?}"
+    );
+    assert!((a[0] - a[1]).abs() > 0.01);
+}
+
+#[test]
+fn beater_material_changes_the_force_history() {
+    let mut p = Kit::default().pieces[KICK];
+    p.buried = false;
+    let forces = [4, 2].map(|variant| {
+        p.variant = variant;
+        let mut v = Voice::new(KICK, p);
+        v.hit(p, 0.14, 0.82, 0.);
+        let mut peak = 0f32;
+        for _ in 0..500 {
+            v.frame(p, 0.);
+            peak = peak.max(v.force);
+        }
+        assert_eq!(v.force, 0.);
+        peak
+    });
+    assert!(forces[0] > 0. && forces[1] > forces[0], "{forces:?}");
+}
+
+#[test]
+fn moving_a_mic_changes_the_signal_but_never_the_vibration() {
+    let mut p = Kit::default().pieces[3];
+    let mut a = Voice::new(3, p);
+    let mut b = a.clone();
+    a.hit(p, 0.52, 0.7, 0.3);
+    b.hit(p, 0.52, 0.7, 0.3);
+    p.azimuth = 165.;
+    b.configure(p);
+    let mut delta = 0.;
+    for _ in 0..960 {
+        let x = a.frame(p, 0.);
+        let y = b.frame(p, 0.);
+        assert_eq!(x, y);
+        delta += (a.local[0] - b.local[0]).abs();
+    }
+    assert!(delta > 1.);
+    assert_eq!(a.field(), b.field());
 }

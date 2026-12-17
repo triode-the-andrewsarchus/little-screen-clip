@@ -11,6 +11,7 @@ ui-inspection = ["eframe/inspection"]
 
 [dependencies]
 rtrb = "0.3.6"
+libm = "0.2"
 nam-rs = "0.5.1"
 ebur128 = "0.1.11"
 midir = "0.11"

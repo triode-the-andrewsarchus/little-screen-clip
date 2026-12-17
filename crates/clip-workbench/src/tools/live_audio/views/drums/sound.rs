@@ -22,6 +22,7 @@ pub struct Play {
     pub groove: usize,
     pub bpm: f32,
     pub radius: f32,
+    pub angle: f32,
     pub strength: f32,
     pub looping: bool,
     pub solo: usize,
@@ -34,6 +35,7 @@ impl Default for Play {
             groove: 0,
             bpm: 96.,
             radius: 0.29,
+            angle: 0.,
             strength: 0.76,
             looping: false,
             solo: 0,
@@ -76,14 +78,14 @@ struct Tap {
 }
 struct Mics {
     taps: [Tap; 7],
-    line: Vec<[f32; 3]>,
+    line: Vec<[f32; 4]>,
     pos: usize,
 }
 impl Mics {
     fn new() -> Self {
         Self {
             taps: Default::default(),
-            line: vec![[0.; 3]; 4096],
+            line: vec![[0.; 4]; 4096],
             pos: 0,
         }
     }
@@ -100,13 +102,10 @@ impl Mics {
                 delay: delay(cm),
                 level: stereo.map(|v| if on { v * level } else { 0. }),
                 bright: b,
-                // At the head, moving away from the centre favours higher
-                // modes. A distant capsule averages over the whole surface.
-                focus: if n == 0 && !metal(i) {
-                    let radius = p.size * 1.27;
-                    (p.radial - 0.65) * radius / (radius + p.close)
-                } else {
-                    0.
+                focus: match n {
+                    0 => 1. / (1. + p.close / (p.size * 1.27)),
+                    1 => 1. / (1. + p.under.distance / (p.size * 1.27)),
+                    _ => 0.,
                 },
             };
         };
@@ -118,13 +117,13 @@ impl Mics {
             0.28 + 0.68 * p.radial + 0.45 * p.angle.to_radians().cos(),
             pan,
         );
-        let back = p.close + 2.54 * p.depth;
+        let back = p.under.distance + 2.54 * p.depth;
         add(
             1,
             2,
             back,
-            p.bottom * near * if p.invert { 1. } else { -1. },
-            if i == SNARE { 2.1 } else { 0.21 },
+            p.bottom * (10. / (4. + p.under.distance)).sqrt() * if p.invert { 1. } else { -1. },
+            (if i == SNARE { 2.1 } else { 0.21 }) * (0.5 + 0.5 * p.under.angle.to_radians().cos()),
             pan,
         );
         let aligned = if k.align {
@@ -154,12 +153,13 @@ impl Mics {
         }
         add(6, 1, 56. + x * 44., k.bleed * 0.6, 0.58, [pan[1], pan[0]]);
     }
-    fn frame(&mut self, [body, detail]: [f32; 2], fundamental: f32) -> [f32; 2] {
-        self.line[self.pos] = [body, detail, fundamental];
+    fn frame(&mut self, [body, detail]: [f32; 2], local: [f32; 2]) -> [f32; 2] {
+        self.line[self.pos] = [body, detail, local[0], local[1]];
         let mut mix = [0.; 2];
-        for t in &self.taps {
-            let [low, hi, root] = self.line[self.pos.wrapping_sub(t.delay) & 4095];
-            let sample = low + hi * t.bright + (low - 2. * root) * t.focus;
+        for (i, t) in self.taps.iter().enumerate() {
+            let [low, hi, top, under] = self.line[self.pos.wrapping_sub(t.delay) & 4095];
+            let patch = if i == 0 { top } else { under };
+            let sample = low + (patch - low) * t.focus + hi * t.bright;
             mix[0] += sample * t.level[0];
             mix[1] += sample * t.level[1];
         }
@@ -246,7 +246,7 @@ impl Engine {
         self.pedal_age = 0;
     }
     fn strike(&mut self, i: usize, r: f32, v: f32) {
-        self.voices[i].hit(self.state.kit.pieces[i], r, v);
+        self.voices[i].hit(self.state.kit.pieces[i], r, v, self.state.play.angle);
         self.lights.fetch_or(1 << i, Relaxed);
     }
     fn beat(&mut self) {
@@ -306,7 +306,7 @@ impl Engine {
             // Only sound pressure drives neighbours. Microphone gains and room
             // returns must never feed back into the membranes.
             *force = (audio[0] + 0.22 * audio[1]).clamp(-1., 1.);
-            let [l, r] = self.mics[i].frame(audio, self.voices[i].fundamental());
+            let [l, r] = self.mics[i].frame(audio, self.voices[i].local);
             sum[0] += l;
             sum[1] += r;
         }
@@ -321,7 +321,16 @@ impl Engine {
     }
 }
 // 4 ms peak buckets retain the attack of a stick even at low UI frame rates.
+pub struct Snapshot {
+    pub id: usize,
+    pub serial: u32,
+    pub tick: u32,
+    pub force: f32,
+    pub strike: [f32; 3],
+    pub field: super::surface::Field,
+}
 struct Stream {
+    motion: rtrb::Producer<Snapshot>,
     scope: rtrb::Producer<[f32; 2]>,
     peak: [f32; 2],
     frames: usize,
@@ -342,6 +351,19 @@ impl Iterator for Stream {
             self.engine.change(msg);
         }
         let [l, r] = self.engine.frame();
+        let id = self.engine.state.play.selected;
+        let v = &self.engine.voices[id];
+        let tick = v.age();
+        if tick <= 3072 && tick.is_multiple_of(2) {
+            let _ = self.motion.push(Snapshot {
+                id,
+                serial: v.serial,
+                tick,
+                force: v.force,
+                strike: v.strike,
+                field: v.field(),
+            });
+        }
         self.peak[0] = self.peak[0].max(l.abs());
         self.peak[1] = self.peak[1].max(r.abs());
         self.frames += 1;
@@ -355,6 +377,7 @@ impl Iterator for Stream {
 }
 #[derive(Default)]
 pub struct Audio {
+    pub motion: Option<rtrb::Consumer<Snapshot>>,
     scope: Option<rtrb::Consumer<[f32; 2]>>,
     pub peaks: std::collections::VecDeque<[f32; 2]>,
     activity: Option<std::time::Instant>,
@@ -399,7 +422,9 @@ impl Audio {
             }
             let (tx, rx) = rtrb::RingBuffer::new(128);
             let (scope, peaks) = rtrb::RingBuffer::new(512);
+            let (motion, frames) = rtrb::RingBuffer::new(2048);
             let stream = Stream {
+                motion,
                 scope,
                 peak: [0.; 2],
                 frames: 0,
@@ -414,6 +439,7 @@ impl Audio {
                 return;
             }
             self.tx = Some(tx);
+            self.motion = Some(frames);
             self.scope = Some(peaks);
         }
         if action.is_some()

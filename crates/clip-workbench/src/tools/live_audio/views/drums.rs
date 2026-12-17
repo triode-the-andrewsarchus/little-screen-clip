@@ -2,8 +2,10 @@
 mod controls;
 mod library;
 mod model;
+mod motion;
 mod sound;
 mod stage;
+mod surface;
 mod tune;
 mod voice;
 use super::*;
@@ -20,7 +22,7 @@ pub(in crate::tools::live_audio) struct Drums {
     other_name: String,
     b: bool,
     play: Play,
-    angle: f32,
+    motion: motion::Motion,
     flash: [f64; N],
     page: usize,
     pedal_source: Option<(std::sync::Arc<str>, u8)>,
@@ -39,6 +41,7 @@ impl Drums {
     pub(in crate::tools::live_audio) fn stop(&mut self) {
         self.play.looping = false;
         self.audio.stop();
+        self.motion.clear();
         self.pedal_source = None;
         self.midi = None;
         self.tuner.stop();
@@ -389,7 +392,7 @@ impl Drums {
             let h = (available * 0.64)
                 .min(right.available_width() * 0.72)
                 .max(290.);
-            self.stage(right, h);
+            self.surfaces(right, h);
             self.perform(right);
             let remaining = right.available_height();
             if right.available_width() >= 910. {

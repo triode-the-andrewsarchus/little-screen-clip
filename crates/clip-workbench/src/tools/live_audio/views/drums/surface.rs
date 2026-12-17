@@ -1,0 +1,174 @@
+//! Galerkin basis on the unit disc. Both angular components are needed:
+//! rotating a previous hit when a second one arrives destroys interference.
+use super::model::*;
+use std::f32::consts::PI;
+
+pub const PARTS: usize = 48;
+pub const HEAD_PARTS: usize = 37;
+pub type Pair = [f32; 2];
+pub type Field = [Pair; PARTS];
+
+// (azimuthal order, positive zero of J_m, reciprocal peak magnitude).
+// J_m(z r) vanishes at r = 1. The acoustic shell and cavity aren't mesh nodes.
+const ROOTS: [(i32, f32, f32); 32] = [
+    (0, 2.40483, 1.00000),
+    (1, 3.83171, 1.71861),
+    (2, 5.13562, 2.05550),
+    (0, 5.52008, 1.00000),
+    (3, 6.38016, 2.30206),
+    (1, 7.01559, 1.71861),
+    (4, 7.58834, 2.50218),
+    (2, 8.41724, 2.05550),
+    (0, 8.65373, 1.00000),
+    (5, 8.77148, 2.67313),
+    (3, 9.76102, 2.30206),
+    (6, 9.93611, 2.82374),
+    (1, 10.17347, 1.71861),
+    (4, 11.06471, 2.50218),
+    (7, 11.08637, 2.95918),
+    (2, 11.61984, 2.05550),
+    (0, 11.79153, 1.00000),
+    (8, 12.22509, 3.08280),
+    (5, 12.3386, 2.67314),
+    (3, 13.0152, 2.30206),
+    (1, 13.32369, 1.71861),
+    (9, 13.3543, 3.19690),
+    (6, 13.58929, 2.82374),
+    (4, 14.37254, 2.50218),
+    (10, 14.4755, 3.30313),
+    (2, 14.79595, 2.05551),
+    (7, 14.82127, 2.95918),
+    (0, 14.93092, 1.00000),
+    (11, 15.58985, 3.40273),
+    (5, 15.70017, 2.67314),
+    (8, 16.03777, 3.08280),
+    (3, 16.22347, 2.30206),
+];
+
+pub fn ratio(n: usize) -> f32 {
+    ROOTS[n].1 / ROOTS[0].1
+}
+
+fn root(id: usize, k: usize) -> Option<usize> {
+    match (id, k) {
+        (TIMP, 0..=4) => Some([1, 2, 4, 6, 9][k]),
+        (TIMP, 5) => Some(0),
+        (TIMP, 6..=9) => Some([11, 14, 17, 21][k - 6]),
+        (TIMP, 12) => Some(1),
+        (TIMP, 13..=19) => Some([7, 8, 10, 15, 20, 24, 30][k - 13]),
+        (_, 0..=9) => Some(k),
+        (_, 14) => Some(0),
+        (_, 15..HEAD_PARTS) => Some(k - 5),
+        _ => None,
+    }
+}
+
+// For the cymbal use a free-edge bending approximation with a fixed hub.
+// These are trial functions, not exact modes of a hammered plate.
+pub fn radial(id: usize, k: usize, r: f32) -> (i32, f32) {
+    if metal(id) {
+        let n = (k % 8) as i32;
+        let bend = (PI * (0.5 + (k / 8) as f32) * r).sin();
+        return (n, bend * r.powi(n.min(3)));
+    }
+    let Some(index) = root(id, k) else {
+        return (0, 0.);
+    };
+    let (order, z, scale) = ROOTS[index];
+    (
+        order,
+        if r >= 1. {
+            0.
+        } else {
+            scale * libm::jn(order, (z * r) as f64) as f32
+        },
+    )
+}
+
+pub fn basis(id: usize, k: usize, r: f32, theta: f32) -> Pair {
+    let (m, a) = radial(id, k, r);
+    let (sin, cos) = (theta * m as f32).sin_cos();
+    [a * cos, a * sin]
+}
+
+pub fn dot(a: Pair, b: Pair) -> f32 {
+    a[0] * b[0] + a[1] * b[1]
+}
+
+// Integral of the squared shape over the disc, divided by disc area.
+// Non-axisymmetric modes integrate cos² or sin² over the circumference.
+pub fn mass_fraction(id: usize, k: usize) -> f32 {
+    let Some(index) = root(id, k) else { return 1. };
+    let (m, z, scale) = ROOTS[index];
+    (scale * libm::jn(m + 1, z as f64) as f32).powi(2) * if m == 0 { 1. } else { 0.5 }
+}
+
+// Approximate a cardioid observing a patch of the head. Project the inclined
+// axis part way toward the centre; distance averages out shorter wavelengths.
+pub fn pickup(id: usize, k: usize, p: Piece) -> Pair {
+    if !metal(id) && root(id, k).is_none() {
+        return [1., 0.];
+    }
+    let radius = p.size * 1.27;
+    let height = p.close / radius;
+    let angle = p.angle.to_radians();
+    let local = (p.radial - 0.45 * height * angle.sin()).max(0.);
+    let mut weight = basis(id, k, local, p.azimuth.to_radians());
+    let order = if metal(id) {
+        (k as f32 + 1.).sqrt()
+    } else {
+        ratio(root(id, k).unwrap_or(0))
+    };
+    let focus = 1. / (1. + height * order * 0.62);
+    let directivity = 0.5 + 0.5 * (angle - p.radial.atan2(height)).cos();
+    for x in &mut weight {
+        *x *= focus * directivity;
+    }
+    weight
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct Stick {
+    pub speed: f32,
+    pub compression: f32,
+    mass: f32,
+    stiffness: f32,
+    remaining: u32,
+}
+impl Stick {
+    pub fn new(id: usize, hardness: f32, v: f32) -> Self {
+        Self {
+            speed: v * 7.,
+            compression: 0.,
+            mass: match id {
+                KICK => 0.065,
+                TAIKO => 0.055,
+                TIMP => 0.028,
+                _ => 0.016,
+            },
+            stiffness: 0.65e6 * (1. + 24. * hardness.powi(3)),
+            remaining: 480,
+        }
+    }
+    pub fn active(self) -> bool {
+        self.remaining > 0
+    }
+    // Hertz F = K delta^(3/2). Integrate only compression; an outgoing
+    // stick cannot pull on the membrane. Substep the light head / hard tip.
+    pub fn advance(&mut self, mut velocity: f32, inverse_mass: f32, dt: f32) -> f32 {
+        let mut impulse = 0.;
+        self.remaining -= 1;
+        for _ in 0..4 {
+            self.compression += (self.speed - velocity) * (dt * 0.25);
+            if self.compression <= 0. {
+                self.remaining = 0;
+                break;
+            }
+            let j = self.stiffness * self.compression * self.compression.sqrt() * (dt * 0.25);
+            self.speed -= j / self.mass;
+            velocity += j * inverse_mass;
+            impulse += j;
+        }
+        impulse
+    }
+}

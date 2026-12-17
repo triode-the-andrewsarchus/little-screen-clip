@@ -133,11 +133,76 @@ fn badge(p: &Painter, pos: Pos2, label: &str, font: f32, active: bool) {
     p.galley(rect.min, text, Color32::WHITE);
 }
 impl Drums {
+    fn mic_placement(&mut self, ui: &mut Ui, p: &Painter, c: Pos2, r: f32, area: Rect) {
+        let id = self.play.selected;
+        let piece = &mut self.kit.pieces[id];
+        let dir = Vec2::angled(piece.azimuth.to_radians());
+        let tip = c + dir * r * piece.radial;
+        let handle = ui
+            .interact(
+                Rect::from_center_size(tip, vec2(22., 22.)),
+                ui.scope_id().with("mic-top"),
+                Sense::drag(),
+            )
+            .on_hover_cursor(egui::CursorIcon::Grab)
+            .on_hover_text("Drag across the head to move the top mic");
+        if handle.dragged()
+            && let Some(pt) = handle.interact_pointer_pos()
+        {
+            let d = (pt - c) / r;
+            piece.radial = d.length().min(1.);
+            piece.azimuth = d.angle().to_degrees();
+        }
+        motion::capsule(p, tip, dir, AQUA);
+        if piece.bottom > 0. {
+            let below = c + dir * piece.under.radial * r;
+            p.circle_stroke(below, 8., (2., GOLD));
+        }
+
+        let y = area.top() - 24.;
+        let scale = (area.width() * 0.5 - 40.) / 120.;
+        p.hline(
+            area.left() + 12. ..=area.right() - 12.,
+            y,
+            (1., plot_grid(ui)),
+        );
+        for sign in [-1., 1.] {
+            let start = pos2(area.center().x + sign * scale * self.kit.spread * 0.5, y);
+            let pt = start + vec2(sign * 8., 0.);
+            motion::capsule(p, pt, vec2(sign, 0.), GOLD);
+            let response = ui
+                .interact(
+                    Rect::from_center_size(pt, vec2(25., 25.)),
+                    ui.scope_id().with(("overhead", sign > 0.)),
+                    Sense::drag(),
+                )
+                .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+                .on_hover_text("Drag to change overhead spacing");
+            if response.dragged()
+                && let Some(mouse) = response.interact_pointer_pos()
+            {
+                self.kit.spread =
+                    (((mouse.x - area.center().x) * sign - 8.) * 2. / scale).clamp(0., 240.);
+            }
+        }
+        p.text(
+            pos2(area.center().x, y - 6.),
+            Align2::CENTER_BOTTOM,
+            format!("Overheads   {:.0} cm apart", self.kit.spread),
+            FontId::proportional(12.),
+            ui.visuals().text_color(),
+        );
+    }
     pub fn stage(&mut self, ui: &mut Ui, h: f32) {
         let (area, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
         let p = ui.painter_at(area);
         p.rect_filled(area, 10., plot_bg(ui));
+        let area = if self.motion.show_mics {
+            Rect::from_min_max(area.min + vec2(0., 48.), area.max)
+        } else {
+            area
+        };
         let size = area.width().min(area.height() / 0.72);
         let origin = area.center() - vec2(0.5, 0.36) * size;
         let now = ui.input(|i| i.time);
@@ -182,9 +247,13 @@ impl Drums {
                 ));
             }
         }
+        if self.motion.show_mics {
+            let (c, r) = at(self.play.selected);
+            self.mic_placement(ui, &p, c, r, area);
+        }
         if let Some((i, r, a)) = hit {
             self.select(i);
-            self.angle = a;
+            self.play.angle = a;
             self.play.radius = r;
             if response.secondary_clicked() {
                 self.trigger(Action::Choke(i));
@@ -238,7 +307,7 @@ impl Drums {
             selected,
         );
         if selected {
-            let dot = c + Vec2::angled(self.angle) * (self.play.radius * r);
+            let dot = c + Vec2::angled(self.play.angle) * (self.play.radius * r);
             p.circle_stroke(dot, 5., (2., Color32::BLACK));
             p.circle_stroke(dot, 7., (1.5, Color32::WHITE));
         }

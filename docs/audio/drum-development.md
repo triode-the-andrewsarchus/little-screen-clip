@@ -1,0 +1,10 @@
+# Drum workbench development
+
+Each pass should check the result in the running workbench or on rendered audio. Keep the WAVs, external measurements and screenshots outside git.
+
+- [x] Replace point-independent resonances with a spatial membrane, mallet interaction, paired heads and position-sensitive pickups. Recheck against the recorded kits and test repeated strokes.
+- [x] Show captured displacement from the audio solver with slow playback, freeze, scrubbing and a selectable strike point. Make microphone placement visible and adjustable from the kit.
+- [ ] Expand plate construction, bell and edge geometry, cutouts, stick choice, nonlinear wash and the hat pair. Provide contrasting, editable instruments. Check bell, bow and edge against recordings.
+- [ ] Build a mixer with meters, channel isolation, pan and separate source-to-mic bleed. Verify routing, mono and phase relationships.
+- [ ] Refine focused tuning and strike analysis. Check dynamics, changing tension and microphone placement with matched hits.
+- [ ] Check kit performance, MIDI articulations, presets and editing workflows. Review captures at desktop sizes and repeat.
