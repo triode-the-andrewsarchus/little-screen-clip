@@ -848,14 +848,20 @@ fn beater_material_changes_the_force_history() {
         let mut v = Voice::new(KICK, p);
         v.hit(p, 0.14, 0.82, 0.);
         let mut peak = 0f32;
-        for _ in 0..500 {
+        let mut last = 0;
+        for frame in 0..1440 {
             v.frame(p, 0.);
             peak = peak.max(v.force);
+            if v.force > 0. {
+                last = frame;
+            }
         }
         assert_eq!(v.force, 0.);
-        peak
+        (peak, last)
     });
-    assert!(forces[0] > 0. && forces[1] > forces[0], "{forces:?}");
+    let [(fleece, soft_end), (wood, hard_end)] = forces;
+    assert!(fleece > 0. && wood > fleece, "{forces:?}");
+    assert!(hard_end < soft_end && soft_end > 480, "{forces:?}");
 }
 
 #[test]

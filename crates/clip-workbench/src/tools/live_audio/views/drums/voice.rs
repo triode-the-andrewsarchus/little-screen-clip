@@ -653,10 +653,10 @@ impl Voice {
                 body.beater(p.variant, v);
             }
         }
-        self.stick = if self.id == TAIKO {
-            Stick::bachi(hardness, v, mass)
-        } else {
-            Stick::new(hardness, v, mass)
+        self.stick = match self.id {
+            KICK => Stick::beater(hardness, v, mass, RATE),
+            TAIKO => Stick::bachi(hardness, v, mass),
+            _ => Stick::new(hardness, v, mass),
         };
         let patch = radius / (p.size * 0.0127);
         self.patch = patch;
@@ -1438,6 +1438,28 @@ mod tests {
         let held = pitch(true, 0.55);
         assert_eq!(free, pitch(true, 0.));
         assert!((1.05..1.14).contains(&(held / free)), "{held} / {free}");
+    }
+
+    #[test]
+    fn a_soft_beater_unloads_before_the_held_foot_takes_over() {
+        for material in [0, 4] {
+            let mut p = Kit::default().pieces[KICK];
+            p.variant = material;
+            let mut v = Voice::new(KICK, p);
+            v.hit(p, 0.14, 0.22, 0.);
+            let mut last = 0.;
+            let mut frames = 0;
+            while v.stick.active() {
+                v.frame(p, 0.);
+                if v.force > 0. {
+                    last = v.force;
+                }
+                frames += 1;
+                assert!(frames < 2400);
+            }
+            assert!(frames > 480 && last < 1., "{frames} frames, {last} N");
+            assert!(v.tip_speed() <= 0.);
+        }
     }
 
     #[test]

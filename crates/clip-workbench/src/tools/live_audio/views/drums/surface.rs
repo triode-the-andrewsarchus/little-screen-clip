@@ -272,6 +272,15 @@ impl Stick {
             ..Self::default()
         }
     }
+    pub fn beater(hardness: f32, v: f32, mass: f32, rate: f32) -> Self {
+        // The beater can still be compressing the head after the stick's
+        // 10 ms window, particularly with fleece and a low tuning. Let
+        // advance() find separation. Keep a bound for a trapped beater.
+        Self {
+            remaining: (0.060 * rate) as u32,
+            ..Self::new(hardness, v, mass)
+        }
+    }
     pub fn bachi(hardness: f32, v: f32, mass: f32) -> Self {
         let mut stick = Self::new(hardness, v, mass);
         // Estimated Hunt–Crossley loss at the wooden tip.
