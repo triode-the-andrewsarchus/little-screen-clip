@@ -213,10 +213,17 @@ impl Voice {
                 self.count = HEAD_PARTS;
                 for k in 15..self.count {
                     let ratio = surface::ratio(k - 5);
+                    // The thick hide carries a much stronger and longer-lived
+                    // group of upper partials than a light kit head.
+                    let (time, gain) = if self.id == TAIKO {
+                        (1. + 0.12 * (ratio - 1.), 6.0)
+                    } else {
+                        (ratio, 0.52 / ratio)
+                    };
                     self.modes[k].configure(
                         p.pitch(self.id) * ratio,
-                        p.decay(self.id) / ratio,
-                        0.52 / ratio,
+                        p.decay(self.id) / time,
+                        gain,
                     );
                 }
             }
@@ -240,7 +247,7 @@ impl Voice {
         let under = p.underside();
         let double = p.two_heads(self.id);
         let ratio = if double {
-            (p.mass(0) / p.mass(1)).sqrt()
+            (p.head_mass(self.id, 0) / p.head_mass(self.id, 1)).sqrt()
         } else {
             1.
         };
@@ -252,7 +259,7 @@ impl Voice {
                 m.asymmetry = surface::split(self.id, k, &p);
             }
             if !metal(self.id) && m.hz > 0. {
-                let mass = area * p.mass(0) * surface::mass_fraction(self.id, k);
+                let mass = area * p.head_mass(self.id, 0) * surface::mass_fraction(self.id, k);
                 m.inverse_mass = 1. / mass.max(0.0004);
                 // Displacement falls as 1/omega for the same momentum.
                 let response = match self.id {
@@ -265,7 +272,7 @@ impl Voice {
                     SNARE => 1.1,
                     2..=4 => 1.55,
                     KICK => 0.82,
-                    TAIKO => 0.88,
+                    TAIKO => 0.14,
                     _ => 3.15,
                 };
                 // Shell and air resonances receive their weight in head_hit.
@@ -306,7 +313,7 @@ impl Voice {
         // The symmetric mode compresses kettle air. Effective area
         // and moving mass use the (0,1) membrane shape and an
         // estimated entrained air mass per area proportional to radius.
-        let mass = p.mass(0) + 0.85 * p.size * 0.0127;
+        let mass = p.head_mass(TIMP, 0) + 0.85 * p.size * 0.0127;
         let air =
             1.4 * 101325. * 0.432_f32.powi(2) / (0.2695 * mass * p.depth * 0.0254 * TAU * TAU);
         let piston = (0.54_f32.powi(2) + air / pitch.powi(2)).sqrt();
@@ -329,7 +336,7 @@ impl Voice {
         let radius = p.size * 0.0127;
         let cutoff = 343. / (4. * PI * radius);
         let air = 8. * 1.2 * radius / (3. * PI);
-        let loaded = |f: f32| p.mass(0) + air * (cutoff / f).min(1.).powi(2);
+        let loaded = |f: f32| p.head_mass(ROTO, 0) + air * (cutoff / f).min(1.).powi(2);
         // Avoid crossing the next partial on oversized thin heads.
         let shift = (loaded(pitch) / loaded(pitch * r)).sqrt().min(1.2);
         // Opposite lobes largely cancel at the central support.
@@ -347,13 +354,13 @@ impl Voice {
         // contribute strongly to the initial attack away from the centre.
         let ratios = match i {
             TIMP => Self::kettle_ratios(p, pitch),
-            TAIKO => [1., 1.54, 2.14, 2.27, 2.59, 2.97, 3.46, 3.89, 4.28, 4.76],
+            TAIKO => [1., 1.54, 2.14, 2.27, 2.59, 3.11, 3.46, 3.89, 4.28, 4.76],
             _ => [
                 1., 1.593, 2.136, 2.296, 2.653, 2.918, 3.156, 3.50, 3.60, 3.647,
             ],
         };
         let double_tom = (2..=4).contains(&i) && p.two_heads(i);
-        let mass = p.mass(0) / 0.353;
+        let mass = p.relative_mass(i, 0);
         for (k, r) in ratios.into_iter().enumerate() {
             let strength = if k == 0 { 1. } else { 0.55 / (r * mass.sqrt()) };
             let (strength, sustained) = match (i, k) {
@@ -366,7 +373,9 @@ impl Voice {
                 (ROTO, 1) => (strength * 1.48, 1.28 * mass.clamp(0.7, 1.4)),
                 (ROTO, 2) => (strength * 1.48, 1.28),
                 (TAIKO, 1) => (strength * 1.3, 0.88),
-                (TAIKO, 2..=3) => (strength * 10., 0.84),
+                (TAIKO, 2) => (strength * 11., 1.05),
+                (TAIKO, 3) => (strength * 10., 1.05),
+                (TAIKO, 4..) => (3.0 / mass.sqrt(), 1. / (1. + 0.12 * (r - 1.))),
                 _ => (strength, 1. / r),
             };
             // The diametric mode displaces little net air. Its pitch
@@ -424,7 +433,7 @@ impl Voice {
         self.modes[12].configure(
             p.head_pitch(1),
             tail * 0.8,
-            0.22 * (0.353 / p.mass(1)).sqrt(),
+            0.22 * p.relative_mass(i, 1).sqrt().recip(),
         );
         if (2..=4).contains(&i) {
             // The actual batter dipole above replaces this auxiliary tone.
@@ -437,7 +446,7 @@ impl Voice {
         // Effective radiating area and moving mass use the (0,1) shape.
         let area = PI * (p.size * 0.0127).powi(2);
         let k = 1.4 * 101325. * (area * 0.432).powi(2) / (p.volume() * 0.001);
-        let stiff = |side| k / (0.2695 * area * p.mass(side) * TAU * TAU);
+        let stiff = |side| k / (0.2695 * area * p.head_mass(i, side) * TAU * TAU);
         let a = stiff(0);
         let b = stiff(1);
         let delta = (p.head_pitch(0).powi(2) - p.head_pitch(1).powi(2)) / 1.593_f32.powi(2);
@@ -529,7 +538,7 @@ impl Voice {
             self.head_attack(v, hardness);
         }
         let seconds = if self.id == TAIKO {
-            0.092
+            0.103
         } else {
             0.009 + 0.012 * (1. - hardness.min(1.))
         };
@@ -578,7 +587,11 @@ impl Voice {
                 body.beater(p.variant, v);
             }
         }
-        self.stick = Stick::new(hardness, v, mass);
+        self.stick = if self.id == TAIKO {
+            Stick::bachi(hardness, v, mass)
+        } else {
+            Stick::new(hardness, v, mass)
+        };
         let patch = radius / (p.size * 0.0127);
         self.patch = patch;
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
@@ -924,6 +937,13 @@ impl Voice {
         } else {
             self.low * self.attack * 0.45
         };
+        if self.id == TAIKO {
+            // Concentrate the short stick texture in the low kilohertz.
+            // The longer ring comes from the moving head above.
+            self.filtered[0] += 0.22 * (detail - self.filtered[0]);
+            self.filtered[1] += 0.22 * (self.filtered[0] - self.filtered[1]);
+            detail = self.filtered[1] * 2.85;
+        }
         if metal(self.id) {
             detail = self.metal_detail(p, body, detail, hiss, loss);
             if self.id == HAT {
@@ -1071,6 +1091,27 @@ impl Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nagado_preserves_the_note_and_radiates_upper_partials_at_two_tunings() {
+        let mut p = Kit::default().pieces[TAIKO];
+        for hz in [103., 133.] {
+            p.transpose(TAIKO, hz);
+            let mut v = Voice::new(TAIKO, p);
+            v.hit(p, 0.35, 0.73, 0.);
+            for _ in 0..4800 {
+                v.frame(p, 0.);
+            }
+            let power = |n: usize| {
+                let m = &v.modes[n];
+                (m.x[0].powi(2) + m.y[0].powi(2)) * m.radiation.powi(2)
+            };
+            let second = power(2) / power(0);
+            let third = power(5) / power(0);
+            assert!(second > 0.05 && second < 1., "{hz} {second}");
+            assert!(third > 0.015 && third < 1., "{hz} {third}");
+        }
+    }
 
     #[test]
     fn a_soft_double_preserves_the_first_kick_load_without_exceeding_the_limit() {

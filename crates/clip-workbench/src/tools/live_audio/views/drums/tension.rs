@@ -38,7 +38,7 @@ impl Guide {
         };
         let nominal_lugs = match id {
             KICK | SNARE => 10.,
-            TIMP => 12.,
+            TIMP | TAIKO => 12.,
             _ => 8.,
         };
         let diameter = match id {
@@ -49,22 +49,22 @@ impl Guide {
             ROTO => 8.,
             _ => 13.,
         };
-        let film = if id == SNARE && bottom {
-            3.
+        let reference = if id == SNARE && bottom {
+            0.3
         } else if id == KICK && !bottom {
-            14.
+            1.4
         } else {
-            10.
+            1.
         };
         let load = (allowance
             * (p.lugs as f32 / nominal_lugs)
             * (diameter / p.size)
-            * (film * 0.0000254 * 1390. / p.mass(side)))
+            * (reference / p.relative_mass(id, side)))
         .sqrt();
         let target = high / p.size;
         let mut typical = target * load.clamp(0.6, 1.0);
         let mut extreme = target * (load * 1.43).clamp(0.86, 1.55);
-        if p.heads[side] == 4 {
+        if id != TAIKO && p.heads[side] == 4 {
             typical = typical.min(5400. / p.size).min(385.);
             extreme = extreme.min(5600. / p.size).min(400.);
         }
@@ -177,14 +177,34 @@ pub fn target(ui: &mut Ui, p: &mut Piece, base: &Piece, id: usize, side: usize) 
     ui.horizontal_wrapped(|ui| {
         ui.colored_label(trace_color(ui, ink), label)
             .on_hover_text(guide.tooltip());
-        let mut info = format!("≈ {:.0}–{:.0} Hz", ticks[0], ticks[1]);
-        if id != TAIKO {
-            info.push_str(&format!("  ·  {:.0} N/m", p.tension(id, side)));
-        }
+        let info = format!(
+            "≈ {:.0}–{:.0} Hz  ·  {:.0} N/m",
+            ticks[0],
+            ticks[1],
+            p.tension(id, side)
+        );
         ui.weak(info).on_hover_text(
             "Estimated target range accounts for the highest lug. N/m is mean membrane tension.",
         );
     });
+}
+
+#[test]
+fn taiko_hide_changes_load_without_moving_the_opposite_target() {
+    let mut p = Kit::default().pieces[TAIKO];
+    let standard = p.tension(TAIKO, 0);
+    let pitch = p.pitch(TAIKO);
+    let bottom = p.tension(TAIKO, 1);
+    let guide = Guide::new(&p, TAIKO, 0);
+    p.heads[0] = 2;
+    assert!(Guide::new(&p, TAIKO, 0).typical < guide.typical);
+    for material in 0..5 {
+        p.heads[0] = material;
+        let ratio = p.tension(TAIKO, 0) / standard;
+        assert!((ratio - p.head_mass(TAIKO, 0) / 4.).abs() < 1e-5);
+        assert_eq!(p.tension(TAIKO, 1), bottom);
+        assert_eq!(p.pitch(TAIKO), pitch);
+    }
 }
 
 #[test]

@@ -67,7 +67,8 @@ impl Body {
         // and resonant head contribute restoring forces. The coefficients
         // below are fitted to paired inside/outside kick captures.
         let hz = air_hz.hypot(p.head_pitch(1) / 1.593);
-        let mass = PI * (p.size * 0.0127).powi(2) * surface::mass_fraction(KICK, 0) * p.mass(0);
+        let mass =
+            PI * (p.size * 0.0127).powi(2) * surface::mass_fraction(KICK, 0) * p.head_mass(KICK, 0);
         self.port
             .configure(hz, 0.12, self.opening / mass.max(0.016));
     }

@@ -65,6 +65,9 @@ pub fn choices(i: usize) -> [&'static str; 5] {
 }
 pub const SHELLS: [&str; 6] = ["Maple", "Birch", "Mahogany", "Oak", "Steel", "Brass"];
 pub const ALLOYS: [&str; 4] = ["B20 bronze", "B8 bronze", "Brass", "Nickel silver"];
+// Preserve the original head slots in saved kits. The studio setup
+// uses slot zero on both sides.
+pub const HIDES: [f32; 5] = [4., 3., 5., 2.07, 1.38];
 pub const HEADS: [&str; 5] = [
     "Clear · 10 mil",
     "Coated · 10 mil",
@@ -479,9 +482,23 @@ impl Piece {
     pub fn volume(&self) -> f32 {
         std::f32::consts::PI * (self.size * 0.0127).powi(2) * self.depth * 25.4
     }
-    pub fn mass(&self, side: usize) -> f32 {
-        [10., 10.6, 14., 7., 3.][self.heads[side]] * 0.0000254 * 1390.
+    // Surface density in kg/m². Suzuki et al. measured approximately
+    // 2 mm at 2,000 kg/m³ on nagado. Ono et al. found lighter skins.
+    pub fn head_mass(&self, id: usize, side: usize) -> f32 {
+        let material = self.heads[side];
+        if id == TAIKO {
+            HIDES[material]
+        } else {
+            [10., 10.6, 14., 7., 3.][material] * 0.0000254 * 1390.
+        }
     }
+
+    // Response gains are calibrated to either the reference hide or
+    // a 10 mil film. Physical forces always use the absolute density.
+    pub fn relative_mass(&self, id: usize, side: usize) -> f32 {
+        self.head_mass(id, side) / if id == TAIKO { 4. } else { 0.353 }
+    }
+
     pub fn tap(&self, side: usize, n: usize) -> f32 {
         self.edge[side] * 2_f32.powf(self.offsets[side][n] as f32 / 1200.)
     }
@@ -502,7 +519,7 @@ impl Piece {
         // Rototoms use the open head's fundamental. A lug tap or
         // kettle pitch instead represents the first diametric mode.
         let zero = if id == ROTO { 2.40483 } else { 3.83171 };
-        self.mass(side)
+        self.head_mass(id, side)
             * (self.head_pitch(side) * std::f32::consts::PI * self.size * 0.0254 / zero).powi(2)
     }
     pub fn pitch(&self, i: usize) -> f32 {

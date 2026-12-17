@@ -43,6 +43,14 @@ The pillow represents stationary contact over a broad area. Pressure is relative
 
 Select a drum, then use **Build → Response → + Gel 1**. Drag the numbered pad on the vibrating mesh. Move it near the rim to tame ringing, or toward the center to change the main pitch too. Add a second pad to reach modes that barely move under the first. Each mass can be adjusted from 0.5 to 10 g. **Remove** lifts that pad. The free ring estimate excludes the pads, which act on local motion during playback.
 
+## Try a concert drum
+
+In **Focus → Percussion**, choose the instrument, then use **Build** to compare its construction. Copy the starting point to B first to compare just one change.
+
+- **Timpani** — Strike about a third of the way in from the rim to hear the selected pitch. Switch to the centre and vary depth to hear the mode that compresses the air in the bowl. The short central note can lie below the selected pitch.
+- **Rototom** — Compare an open and a muted frame with the same two-ply head. Strike off centre and listen for the second mode outlasting the fundamental. The practice mute damps both.
+- **Taiko** — Select the mass per square metre of hide separately for each side. Heavier hide needs more tension at the same pitch and changes how the bachi rebounds. The lug targets represent positions around the head, including for a tacked hide. The ranges are simulation guides, never structural ratings.
+
 ## Compare strokes
 
 With a regular stick on the hi-hat, open the pedal about a quarter and alternate **Tip** and **Shoulder** at the edge. The shoulder rocks the plates together, so the sound swells after the initial tap. Keep that stroke selected and click across the plate to hear how it changes. Close with Shift during the wash. MIDI note 26 plays a shoulder stroke and follows the current CC4 position. Without pedal control it plays closed.

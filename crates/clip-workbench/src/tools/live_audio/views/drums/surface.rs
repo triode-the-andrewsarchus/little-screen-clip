@@ -259,6 +259,12 @@ impl Stick {
             ..Self::default()
         }
     }
+    pub fn bachi(hardness: f32, v: f32, mass: f32) -> Self {
+        let mut stick = Self::new(hardness, v, mass);
+        // Estimated Hunt–Crossley loss at the wooden tip.
+        stick.shaft.loss = 0.05;
+        stick
+    }
     pub fn plate(p: Piece, v: f32) -> Self {
         // Samejima (2021), Table 1, gives a felt mallet law. A wooden
         // or polymer tip is a much smaller, harder Hertzian contact.

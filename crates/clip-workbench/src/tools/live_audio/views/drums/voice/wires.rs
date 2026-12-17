@@ -98,7 +98,7 @@ impl Bed {
         // Reconstruct the opposite face of the coupled (0,1) pair. Higher
         // order shapes transmit less energy across the cavity.
         let q = |k: usize| modes[k].x.map(|x| x * (RATE / TAU) / modes[k].hz);
-        let ratio = (p.mass(0) / p.mass(1)).sqrt();
+        let ratio = (p.head_mass(SNARE, 0) / p.head_mass(SNARE, 1)).sqrt();
         let lower = ratio * (q(0)[0] * modes[14].participation - q(14)[0] * modes[0].participation);
         let shape = [lower, 0.32 * q(1)[0], 0.32 * q(1)[1], 0.32 * q(3)[0]];
         let mut impact = 0.;

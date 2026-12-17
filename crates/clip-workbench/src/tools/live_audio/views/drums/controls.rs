@@ -121,7 +121,17 @@ fn heads(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
             "Resonant"
         };
         ui.push_id(side, |ui| {
-            if id != TAIKO {
+            if id == TAIKO {
+                // Offer increasing mass, independent of the saved slot order.
+                let slots = [4, 3, 1, 0, 2];
+                let mut index = slots
+                    .iter()
+                    .position(|&slot| slot == p.heads[side])
+                    .unwrap_or(3);
+                let names = slots.map(|slot| format!("Hide · {} kg/m²", HIDES[slot]));
+                pick(ui, name, &mut index, &names.each_ref().map(String::as_str));
+                p.heads[side] = slots[index];
+            } else {
                 pick(ui, name, &mut p.heads[side], &HEADS);
             }
             tension::target(ui, p, base, id, side);
