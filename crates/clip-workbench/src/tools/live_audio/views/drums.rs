@@ -211,6 +211,11 @@ impl Drums {
             ui.separator();
             self.takes
                 .controls(ui, &mut self.audio, self.b as usize, &mut self.play.looping);
+            let gaps = self.audio.gaps.load(Relaxed);
+            if gaps > 0 {
+                ui.colored_label(ui.visuals().warn_fg_color, format!("Playback gaps · {gaps}"))
+                    .on_hover_text("The renderer fell behind the audio device. Recorded takes use the uninterrupted render.");
+            }
         });
         self.takes.status(ui);
         if !self.pad_view.visible || !self.midi_on {

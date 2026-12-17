@@ -48,6 +48,18 @@ pub fn new_shared_audio_player() -> Option<rodio::Player> {
         .map(|s| rodio::Player::connect_new(s.mixer()))
 }
 
+/// Requested device period and playback rate. The fallback device can
+/// negotiate a much larger block than the interactive stream requests.
+pub fn shared_output_period() -> Option<(u32, u32)> {
+    let config = SHARED_AUDIO_SINK.as_ref()?.config();
+    let rate = config.sample_rate().get();
+    let frames = match config.buffer_size() {
+        rodio::cpal::BufferSize::Fixed(n) => *n,
+        rodio::cpal::BufferSize::Default => rate / 20,
+    };
+    Some((frames, rate))
+}
+
 /// Sample rate negotiated by the output stream used for desktop playback.
 pub fn shared_output_sample_rate() -> Option<u32> {
     Some(SHARED_AUDIO_SINK.as_ref()?.config().sample_rate().get())

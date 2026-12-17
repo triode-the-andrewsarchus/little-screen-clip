@@ -187,18 +187,26 @@ impl Mics {
         }
     }
     fn capture(&mut self, id: usize, [body, detail]: [f32; 2], source: &Voice, buses: &mut Levels) {
-        self.line[self.pos] = [
+        let radiation = [
             body,
             detail,
             source.local[0],
             source.local[1],
             source.under_detail,
         ];
-        self.quiet = if body == 0. && detail == 0. {
-            self.quiet.saturating_add(1)
+        if radiation == [0.; 5] {
+            // Once the entire circular history is empty, its position is
+            // immaterial. Keep the proximity filters alive through the tail.
+            if self.quiet >= self.line.len() && self.bass.iter().all(|v| v.abs() < 1e-20) {
+                self.bass = [0.; 2];
+                self.direct = 0.;
+                return;
+            }
+            self.quiet = self.quiet.saturating_add(1);
         } else {
-            0
-        };
+            self.quiet = 0;
+        }
+        self.line[self.pos] = radiation;
         self.early.feed(self, &mut buses[ROOM]);
         for (tap, bus) in self.spill.iter().zip(buses.iter_mut()) {
             for path in tap {
@@ -569,6 +577,51 @@ impl Iterator for Stream {
         Some(output)
     }
 }
+
+// Keep model, trace, IR preparation and destruction off the desktop callback.
+const CHUNK: usize = 128;
+const LOOP_RESERVE: usize = 3072;
+
+impl Stream {
+    fn render(
+        mut self,
+        mut output: rtrb::Producer<[f32; 2]>,
+        reserve: usize,
+        gaps: Arc<AtomicU32>,
+    ) {
+        let capacity = output.buffer().capacity();
+        while !output.is_abandoned() {
+            // Direct hits favour short latency. A scheduled loop can render
+            // ahead without delaying its beat. On a slow device, add one
+            // more interactive period per actual gap until the same limit.
+            let extra = if self.engine.state.play.looping {
+                LOOP_RESERVE
+            } else {
+                gaps.load(Relaxed).min(4) as usize * 512
+            };
+            let target = (reserve + extra + CHUNK).min(capacity);
+            let required = capacity - target + CHUNK;
+            if output.slots() < required {
+                if self.rx.is_abandoned() {
+                    // A suspended device must not keep a closed kit alive.
+                    std::thread::sleep(std::time::Duration::from_millis(12));
+                    if output.slots() < required {
+                        break;
+                    }
+                } else {
+                    std::thread::sleep(std::time::Duration::from_micros(500));
+                    continue;
+                }
+            }
+            for _ in 0..CHUNK {
+                let Some(frame) = self.next() else {
+                    return;
+                };
+                let _ = output.push(frame);
+            }
+        }
+    }
+}
 #[derive(Default)]
 pub struct Audio {
     pub input: super::take::Input,
@@ -583,6 +636,7 @@ pub struct Audio {
     last: Option<Setup>,
     pub lights: Arc<AtomicU32>,
     pub error: Option<&'static str>,
+    pub gaps: Arc<AtomicU32>,
 }
 impl Audio {
     pub fn stop(&mut self) {
@@ -617,6 +671,62 @@ impl Audio {
         }
         true
     }
+    fn start(&mut self, setup: Setup, action: Option<Action>) -> Result<(), &'static str> {
+        let (mut tx, rx) = rtrb::RingBuffer::new(128);
+        let (scope, peaks) = rtrb::RingBuffer::new(512);
+        let (motion, frames) = rtrb::RingBuffer::new(2048);
+        let (trace, samples) = rtrb::RingBuffer::new(HIT_SAMPLES * 2);
+        // The first event can itself be a pedal movement. Start with
+        // the previous gap so it produces the same impulse as a warm stream.
+        let mut initial = setup;
+        if let Some(Action::Pedal { from }) = action {
+            initial.kit.pieces[HAT].open = from;
+        }
+
+        let period = clip_studios::shared_output_period().ok_or("No desktop audio output")?;
+        let reserve = super::super::stereo::reserve(period);
+        // An underrun can fall midway through a producer chunk. Allow the
+        // next complete chunk to cross the priming threshold in that case.
+        let (output, queue) = rtrb::RingBuffer::new(reserve.max(LOOP_RESERVE) + CHUNK);
+        let gaps = self.gaps.clone();
+        let player = super::super::stereo::buffered(queue, reserve, move || {
+            gaps.fetch_add(1, Relaxed);
+        });
+        if clip_studios::connect_shared_audio_source(player).is_none() {
+            return Err("No desktop audio output");
+        }
+        let render_gaps = self.gaps.clone();
+        let tap = self.input.connect();
+        let lights = self.lights.clone();
+        let _ = tx.push(Message { setup, action });
+        std::thread::Builder::new()
+            .name("drum-kit".into())
+            .spawn(move || {
+                Stream {
+                    tap,
+                    trace,
+                    envelope: Envelope::default(),
+                    motion,
+                    last_motion: None,
+                    scope,
+                    peak: [0.; 2],
+                    frames: 0,
+                    engine: Engine::new(initial, lights),
+                    rx,
+                    fade: 1.,
+                }
+                .render(output, reserve, render_gaps);
+            })
+            .map_err(|_| "Could not start drum renderer")?;
+        self.tx = Some(tx);
+        self.motion = Some(frames);
+        self.trace = Some(samples);
+        self.scope = Some(peaks);
+
+        self.last = Some(setup);
+        self.activity = Some(std::time::Instant::now());
+        Ok(())
+    }
     pub fn send(&mut self, kit: Kit, play: Play, action: Option<Action>) {
         let setup = Setup { kit, play };
         if self.tx.is_none() {
@@ -626,39 +736,8 @@ impl Audio {
             if self.error.is_some() && action.is_none() {
                 return;
             }
-            let (tx, rx) = rtrb::RingBuffer::new(128);
-            let (scope, peaks) = rtrb::RingBuffer::new(512);
-            let (motion, frames) = rtrb::RingBuffer::new(2048);
-            let (trace, samples) = rtrb::RingBuffer::new(HIT_SAMPLES * 2);
-            // The first event can itself be a pedal movement. Start with
-            // the previous gap so it produces the same impulse as a warm stream.
-            let mut initial = setup;
-            if let Some(Action::Pedal { from }) = action {
-                initial.kit.pieces[HAT].open = from;
-            }
-            let stream = Stream {
-                tap: self.input.connect(),
-                trace,
-                envelope: Envelope::default(),
-                motion,
-                last_motion: None,
-                scope,
-                peak: [0.; 2],
-                frames: 0,
-                engine: Engine::new(initial, self.lights.clone()),
-                rx,
-                fade: 1.,
-            };
-            if clip_studios::connect_shared_audio_source(super::super::stereo::Stereo::new(stream))
-                .is_none()
-            {
-                self.error = Some("No desktop audio output");
-                return;
-            }
-            self.tx = Some(tx);
-            self.motion = Some(frames);
-            self.trace = Some(samples);
-            self.scope = Some(peaks);
+            self.error = self.start(setup, action).err();
+            return;
         }
         if action.is_some()
             || play.looping

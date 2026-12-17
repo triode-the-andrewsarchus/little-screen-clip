@@ -1276,3 +1276,25 @@ fn fan_width_changes_the_head_and_a_louder_sweep_adds_more_energy() {
     });
     assert!(fast > slow * 3.);
 }
+
+#[test]
+fn quiet_microphones_keep_delayed_local_motion_and_reawaken_in_time() {
+    let k = Kit::default();
+    let mut v = Voice::new(SNARE, k.pieces[SNARE]);
+    let mut mic = Mics::new();
+    mic.set(SNARE, &k, 0);
+    let mut impulses = Vec::new();
+    for tick in 0..14_000 {
+        // A mode can cancel in the far field yet still reach a close mic.
+        v.local[0] = f32::from(tick == 0 || tick == 7000);
+        let mut buses = Levels::default();
+        mic.capture(SNARE, [0.; 2], &v, &mut buses);
+        if mic.direct.abs() > 0.1 {
+            impulses.push(tick);
+        }
+    }
+    let delay = mic.taps[0].delay;
+    assert_eq!(impulses, [delay, 7000 + delay]);
+    assert_eq!(mic.direct, 0.);
+    assert!(mic.line.iter().all(|f| *f == [0.; 5]));
+}

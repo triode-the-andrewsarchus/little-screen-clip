@@ -13,6 +13,8 @@ Set the hi-hat opening, strike the hat and hold Shift to close it. Release quick
 
 For a cymbal choke, press **Grab** while the plate rings. The next strike releases the hand. On a pad, polyphonic pressure controls the strength of the grip, including during a new strike. Release with pressure zero. If you squeeze two zones, the strongest pressure wins until released. The **Grip** readout shows the active MIDI value.
 
+If **Playback gaps** appears, the audio device ran out of queued drum sound. The counter resets when you stop playback with **Stop all**. Recording taps the renderer before the playback queue, so a playback gap does not cut a hole in the saved take.
+
 ## Compare recorded takes
 
 Press **Record** before playing or starting a loop. Recording starts with the first audible sample from the drum master, including any tails already ringing. **Finish A** or **Finish B** keeps up to 60 seconds on the side where you armed it. A take contains the actual stereo mix, including any changes you make during the performance. Playback stops the running loop. Changing the kit afterwards leaves recorded audio alone.

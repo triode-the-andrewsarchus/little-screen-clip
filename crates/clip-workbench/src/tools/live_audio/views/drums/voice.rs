@@ -26,6 +26,7 @@ struct Mode {
     radiation: f32,
     absorption: f32,
     participation: f32,
+    underside: f32,
     asymmetry: Pair,
     rotation: Pair,
     split_cos: f32,
@@ -34,6 +35,10 @@ struct Mode {
     hz: f32,
     loss: f32,
     weight: f32,
+}
+
+fn auxiliary(id: usize, k: usize) -> bool {
+    matches!(k, 10 | 11) || (id != TIMP && (12..=13).contains(&k))
 }
 
 impl Mode {
@@ -185,8 +190,23 @@ impl Voice {
         if let Some(bed) = &mut self.bed {
             bed.configure(p);
         }
+        self.configure_radiation(p);
+        for (pad, gel) in self.pads.iter_mut().zip(p.gels) {
+            pad.configure(self.id, p.size, gel, &self.modes[..self.count]);
+        }
+    }
+    fn configure_radiation(&mut self, p: Piece) {
         let area = PI * (p.size * 0.0127).powi(2);
         let under = p.underside();
+        let double = p.two_heads(self.id);
+        let ratio = if double {
+            (p.mass(0) / p.mass(1)).sqrt()
+        } else {
+            1.
+        };
+        let lower = self.modes[0].participation;
+        let upper = self.modes[14].participation;
+
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
             if !metal(self.id) {
                 m.asymmetry = surface::split(self.id, k, &p);
@@ -211,12 +231,23 @@ impl Voice {
                     TAIKO => 0.88,
                     _ => 3.15,
                 };
-                m.radiation =
-                    response * mass / (0.016 + 0.06 * area) * (p.pitch(self.id) / m.hz).min(1.);
+                // Shell and air resonances receive their weight in head_hit.
+                m.radiation = if auxiliary(self.id, k) {
+                    1.
+                } else {
+                    response * mass / (0.016 + 0.06 * area)
+                        * (p.pitch(self.id) / m.hz).min(1.)
+                        * m.weight
+                };
+            } else if !metal(self.id) {
+                m.radiation = 1.;
             }
-        }
-        for (pad, gel) in self.pads.iter_mut().zip(p.gels) {
-            pad.configure(self.id, p.size, gel, &self.modes[..self.count]);
+            m.underside = match (double, k) {
+                (true, 0) => ratio * upper,
+                (true, 14) => -ratio * lower,
+                (true, _) => 0.32,
+                _ => 1.,
+            };
         }
     }
     fn drum(&mut self, p: Piece) {
@@ -439,7 +470,7 @@ impl Voice {
                     *y += texture * contact;
                 }
             }
-            if k == 10 || k == 11 || (self.id != TIMP && (12..=13).contains(&k)) {
+            if auxiliary(self.id, k) {
                 m.y[0] = (m.y[0] + v * m.weight * (0.18 + r * 0.38)).min(2.);
             }
         }
@@ -702,7 +733,7 @@ impl Voice {
         for pad in &mut *self.pads {
             pad.advance(&mut self.modes[..self.count]);
         }
-        let body = self.radiate(p, loss);
+        let body = self.radiate(loss);
         self.output(p, loss, body)
     }
     fn output(&mut self, p: Piece, loss: f32, mut body: f32) -> [f32; 2] {
@@ -743,29 +774,12 @@ impl Voice {
         };
         [body, detail]
     }
-    fn radiate(&mut self, p: Piece, loss: f32) -> f32 {
+    fn radiate(&mut self, loss: f32) -> f32 {
         let mut body = 0.;
         let mut local = [0.; 2];
-        let double = p.two_heads(self.id);
-        let ratio = if double {
-            (p.mass(0) / p.mass(1)).sqrt()
-        } else {
-            1.
-        };
-        let lower = self.modes[0].participation;
-        let upper = self.modes[14].participation;
-        for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
+        for m in &mut self.modes[..self.count] {
             m.step(loss * (1. - m.absorption * self.grip.loss));
-            let scale = if m.inverse_mass > 0.
-                && k != 10
-                && k != 11
-                && (self.id == TIMP || !(12..=13).contains(&k))
-            {
-                m.radiation * m.weight
-            } else {
-                1.
-            };
-            let scale = if metal(self.id) { m.radiation } else { scale };
+            let scale = m.radiation;
             // A slowly displaced patch radiates very little while the
             // stick follows it. Use normal velocity for membrane pickup.
             let motion = if !metal(self.id) && m.inverse_mass > 0. {
@@ -776,13 +790,7 @@ impl Voice {
             let far = dot(motion, [1., 0.42]) * scale;
             body += far * m.participation;
             local[0] += dot(motion, m.mic) * scale * m.participation;
-            let reso = match (double, k) {
-                (true, 0) => ratio * upper,
-                (true, 14) => -ratio * lower,
-                (true, _) => 0.32,
-                _ => 1.,
-            };
-            local[1] += dot(motion, m.under) * scale * reso;
+            local[1] += dot(motion, m.under) * scale * m.underside;
         }
         if metal(self.id) {
             // Direct sound from the nearest patch plus diffuse plate radiation.
