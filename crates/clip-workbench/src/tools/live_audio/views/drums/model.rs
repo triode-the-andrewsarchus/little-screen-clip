@@ -13,6 +13,7 @@ pub const TIMP: usize = 10;
 pub const TAIKO: usize = 11;
 pub const ROTO: usize = 12;
 mod layout;
+pub mod metalwork;
 pub use layout::*;
 pub const LEFT_KICK: usize = 13;
 pub const RACK_3: usize = 14;
@@ -998,9 +999,30 @@ impl Plate {
             && (0.0..=3.0).contains(&self.tilt_deg)
     }
     pub fn elevation(self, r: f32) -> f32 {
-        let cup = (1. - (r / self.bell.max(0.001)).powi(2)).max(0.).powi(2) * self.bell * 0.45;
-        let flange = (r - 1. + self.lip).max(0.) / self.lip.max(0.001);
-        cup + self.bow * 0.22 * (1. - r * r) + self.lip * 0.84 * flange.powi(2)
+        self.section(f64::from(r))[0] as f32
+    }
+    /// Height, slope and second radial derivative of the metal midsurface,
+    /// in units of the outer radius. Shared by the mesh and the drawing.
+    pub fn section(self, r: f64) -> [f64; 3] {
+        let bow = f64::from(self.bow) * 0.22;
+        let bell = f64::from(self.bell);
+        let lip = f64::from(self.lip);
+        let mut height = bow * (1. - r * r);
+        let mut slope = -2. * bow * r;
+        let mut second = -2. * bow;
+        if r < bell {
+            let t = r / bell;
+            height += 0.45 * bell * (1. - t * t).powi(2);
+            slope -= 1.8 * t * (1. - t * t);
+            second -= 1.8 * (1. - 3. * t * t) / bell;
+        }
+        if lip > 0. && r > 1. - lip {
+            let t = (r - 1. + lip) / lip;
+            height += 0.84 * lip * t * t;
+            slope += 1.68 * t;
+            second += 1.68 / lip;
+        }
+        [height, slope, second]
     }
 }
 
