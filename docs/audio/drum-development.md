@@ -41,7 +41,10 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Keep the strike position for each piece when moving around the kit.
 - [x] Reduce playback gaps during direct playing. After skipping silent modes and adapting the queue to render times, the private PipeWire test ran 12 repeated snare hits and a separate seven-note MIDI sequence with no reported gaps. Previously both produced two gaps.
 - [x] Route MIDI directly to the audio producer and preserve spacing within rolls. With a verified virtual ALSA controller and private PipeWire sink, the median delay across 18 snare hits fell from 110 to 92 ms and the maximum from 232 to 109 ms. These include the monitor buffer and exclude physical pad and speaker latency. Verified a held choke releases on unplug and Stop all disarms MIDI.
-- [ ] Reduce output latency under load. Key injection through a nested desktop to the virtual sink monitor still took a median 108 ms with screenshots between hits. This includes UI scheduling, audio buffers and monitor delay.
+- [x] Use native PipeWire for drum playback when available. With a 128-frame graph and a dedicated monitor callback on the virtual sink, 18 isolated MIDI snare strikes measured a median 36 ms from injection to capture, versus 72 ms on the desktop fallback. The same 144 BPM groove and doubles also played through a 256-frame recorder with median follow-up hit latency dropping from 92 ms to 51 ms. These are end-to-end software timings and vary with system load.
+- [ ] Improve worst-case latency when other work competes for CPU. A stress run during compilation reported two gaps. Keep checking close doubles, simultaneous hits, and the unarmed first strike.
+- [ ] Keep the Focus plots live during rapid pad changes.
+- [ ] Compare a recorded drum hit with the current model directly in Focus.
 - [x] Compare strike dynamics on closed and open hats and on the snare wires.
 - [x] Compare the two kick microphone paths with simultaneous inside and outside recordings.
 - [x] Match the cross-stick body and rimshot attack against labeled snare sessions.

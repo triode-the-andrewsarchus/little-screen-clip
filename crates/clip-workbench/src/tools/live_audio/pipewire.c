@@ -4,6 +4,19 @@
 #include <pipewire/pipewire.h>
 #include <pthread.h>
 #include <spa/utils/result.h>
+#include <spa/utils/ringbuffer.h>
+#include <spa/param/audio/format-utils.h>
+#include <stdatomic.h>
+
+enum { FRAME_BYTES = 2 * sizeof(float), PLAY_FRAMES = 16384 };
+struct playback {
+    struct pw_stream *stream;
+    struct spa_hook hook;
+    struct spa_ringbuffer ring;
+    uint8_t pcm[PLAY_FRAMES * FRAME_BYTES];
+    _Atomic uint32_t period, gaps;
+    bool primed;
+};
 
 enum { CHANNELS = 6, MAX_PORTS = 4096 };
 struct port_info {
@@ -17,6 +30,7 @@ struct graph {
     struct pw_core *core;
     struct pw_registry *registry;
     struct pw_filter *filter;
+    struct playback *play;
     struct spa_hook registry_hook, filter_hook, core_hook;
     struct port_info ports[MAX_PORTS];
     size_t count;
@@ -115,6 +129,8 @@ static int roundtrip(struct graph *g) {
     return g->done == seq ? 0 : -ETIMEDOUT;
 }
 void clip_release(struct graph *g) {
+    if (g->play && g->play->stream)
+        pw_stream_destroy(g->play->stream);
     if (g->filter)
         pw_filter_destroy(g->filter);
     for (int i = 0; i < CHANNELS; i++) {
@@ -132,10 +148,12 @@ void clip_release(struct graph *g) {
         pw_main_loop_destroy(g->loop);
     while (g->count)
         remove_port(g, g->ports[g->count - 1].id);
+    // The context and its data loop are gone before we release callback state.
+    free(g->play);
     free(g);
 }
 static void initialize(void) { pw_init(NULL, NULL); }
-struct graph *clip_graph(void) {
+static struct graph *connect_core(void) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, initialize);
     struct graph *g = calloc(1, sizeof(*g));
@@ -148,6 +166,16 @@ struct graph *clip_graph(void) {
     if (!(g->core = pw_context_connect(g->context, NULL, 0)))
         goto error;
     pw_core_add_listener(g->core, &g->core_hook, &core_events, g);
+    return g;
+error:
+    clip_release(g);
+    return NULL;
+}
+
+struct graph *clip_graph(void) {
+    struct graph *g = connect_core();
+    if (!g)
+        return NULL;
     if (!(g->registry = pw_core_get_registry(g->core, PW_VERSION_REGISTRY, 0)))
         goto error;
     pw_registry_add_listener(g->registry, &g->registry_hook, &registry_events, g);
@@ -231,4 +259,107 @@ int clip_start(struct graph *g, void *state, const char **targets, unsigned rate
     if ((res = roundtrip(g)) < 0)
         return res;
     return pw_filter_set_active(g->filter, true);
+}
+
+// One producer (the kit worker), one PipeWire data thread. SPA publishes
+// completed copies with release/acquire index updates in both directions.
+// A power-of-two byte capacity keeps offsets correct across uint32_t wrap.
+static uint32_t prime_frames(uint32_t period) {
+    return SPA_MAX(384u, period * 2);
+}
+static void play_process(void *data) {
+    struct playback *p = data;
+    struct pw_buffer *b = pw_stream_dequeue_buffer(p->stream);
+    if (!b)
+        return;
+    struct spa_data *d = b->buffer->n_datas ? b->buffer->datas : NULL;
+    if (!d || !d->data || !d->chunk) {
+        pw_stream_queue_buffer(p->stream, b);
+        return;
+    }
+    uint32_t n = SPA_MIN(b->requested ? b->requested : 128, d->maxsize / FRAME_BYTES);
+    atomic_store_explicit(&p->period, n, memory_order_relaxed);
+    uint32_t pos;
+    uint32_t available = spa_ringbuffer_get_read_index(&p->ring, &pos) / FRAME_BYTES;
+    if (available >= prime_frames(n))
+        p->primed = true;
+    uint32_t bytes = p->primed ? SPA_MIN(available, n) * FRAME_BYTES : 0;
+    if (bytes) {
+        spa_ringbuffer_read_data(&p->ring, p->pcm, sizeof(p->pcm), pos % sizeof(p->pcm),
+                                 d->data, bytes);
+        spa_ringbuffer_read_update(&p->ring, pos + bytes);
+    }
+    if (bytes < n * FRAME_BYTES) {
+        memset((uint8_t *)d->data + bytes, 0, n * FRAME_BYTES - bytes);
+        if (p->primed)
+            atomic_fetch_add_explicit(&p->gaps, 1, memory_order_relaxed);
+        p->primed = false;
+    }
+    d->chunk->offset = 0;
+    d->chunk->stride = FRAME_BYTES;
+    d->chunk->size = n * FRAME_BYTES;
+    b->size = n;
+    pw_stream_queue_buffer(p->stream, b);
+}
+static const struct pw_stream_events play_events = {
+    PW_VERSION_STREAM_EVENTS, .process = play_process};
+
+struct graph *clip_playback(void) {
+    struct graph *g = connect_core();
+    if (!g)
+        return NULL;
+    struct playback *p = g->play = calloc(1, sizeof(*p));
+    if (!p)
+        goto error;
+    atomic_init(&p->period, 0);
+    atomic_init(&p->gaps, 0);
+    spa_ringbuffer_init(&p->ring);
+    struct pw_properties *props = pw_properties_new(
+        PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Playback",
+        PW_KEY_MEDIA_ROLE, "Music", PW_KEY_NODE_NAME, "little-clip-drums",
+        PW_KEY_NODE_LATENCY, "128/48000", NULL);
+    if (!props || !(p->stream = pw_stream_new(g->core, "Drum kit", props)))
+        goto error;
+    pw_stream_add_listener(p->stream, &p->hook, &play_events, p);
+    uint8_t storage[1024];
+    struct spa_pod_builder builder = SPA_POD_BUILDER_INIT(storage, sizeof(storage));
+    const struct spa_audio_info_raw info = {
+        .format = SPA_AUDIO_FORMAT_F32, .channels = 2, .rate = 48000,
+        .position = {SPA_AUDIO_CHANNEL_FL, SPA_AUDIO_CHANNEL_FR}};
+    const struct spa_pod *format = spa_format_audio_raw_build(&builder, SPA_PARAM_EnumFormat, &info);
+    if (!format || pw_stream_connect(p->stream, PW_DIRECTION_OUTPUT, PW_ID_ANY,
+        PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS,
+        &format, 1) < 0)
+        goto error;
+    return g;
+error:
+    clip_release(g);
+    return NULL;
+}
+
+// A zero reserve means policy has not routed us to a working sink yet.
+int clip_play_status(struct graph *g, uint32_t *queued, uint32_t *gaps) {
+    struct playback *p = g->play;
+    if (clip_iterate(g, 0) < 0 || pw_stream_get_state(p->stream, NULL) == PW_STREAM_STATE_ERROR)
+        return -EIO;
+    uint32_t pos;
+    *queued = spa_ringbuffer_get_write_index(&p->ring, &pos) / FRAME_BYTES;
+    *gaps = atomic_load_explicit(&p->gaps, memory_order_relaxed);
+    uint32_t period = atomic_load_explicit(&p->period, memory_order_relaxed);
+    if (period > PLAY_FRAMES / 4)
+        return -EOVERFLOW;
+    return period ? (int)prime_frames(period) : 0;
+}
+
+bool clip_play_write(struct graph *g, const void *frames, size_t count) {
+    struct playback *p = g->play;
+    uint32_t pos;
+    uint32_t queued = spa_ringbuffer_get_write_index(&p->ring, &pos) / FRAME_BYTES;
+    if (queued > PLAY_FRAMES || count > PLAY_FRAMES - queued || !count)
+        return false;
+    uint32_t bytes = count * FRAME_BYTES;
+    spa_ringbuffer_write_data(&p->ring, p->pcm, sizeof(p->pcm), pos % sizeof(p->pcm),
+                              frames, bytes);
+    spa_ringbuffer_write_update(&p->ring, pos + bytes);
+    return true;
 }

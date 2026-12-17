@@ -24,7 +24,7 @@ mod stub {
     }
 }
 #[cfg(live_pipewire)]
-pub use native::Graph;
+pub use native::{Graph, Playback};
 #[cfg(not(live_pipewire))]
 pub use stub::Graph;
 
@@ -38,6 +38,20 @@ mod native {
     };
 
     unsafe extern "C" {
+        /// # Safety
+        /// No caller inputs. Returns null or a fresh playback graph owned by
+        /// this thread until released once with clip_release.
+        fn clip_playback() -> *mut c_void;
+        /// # Safety
+        /// The caller must drive a live clip_playback graph exclusively on its
+        /// creating thread. Both outputs must point to distinct writable u32s
+        /// for this call. The graph stays live and no outputs are retained.
+        fn clip_play_status(g: *mut c_void, queued: *mut u32, gaps: *mut u32) -> i32;
+        /// # Safety
+        /// Same graph requirements as clip_play_status. The caller supplies
+        /// count contiguous initialized stereo f32 pairs readable for the call.
+        /// The C producer copies or rejects the entire block and retains no borrow.
+        fn clip_play_write(g: *mut c_void, frames: *const c_void, count: usize) -> bool;
         fn clip_graph() -> *mut c_void;
         fn clip_release(g: *mut c_void);
         fn clip_port(g: *mut c_void, index: usize, out: *mut bool) -> *const c_char;
@@ -51,13 +65,49 @@ mod native {
         fn clip_iterate(g: *mut c_void, ms: i32) -> i32;
     }
 
+    // Safety invariant: only constructed from a successful clip_playback.
+    // The inner Graph never escapes, cannot cross threads and owns the
+    // connection and C-side queue until its destructor calls clip_release.
+    pub struct Playback(Graph);
+
+    impl Playback {
+        pub fn open() -> Option<Self> {
+            // SAFETY: clip_playback takes no Rust data. Transfer each non-null
+            // result immediately into one Graph with no engine allocation.
+            let raw = NonNull::new(unsafe { clip_playback() })?;
+            Some(Self(Graph { raw, engine: None }))
+        }
+
+        pub fn status(&mut self) -> Option<(usize, usize, u32)> {
+            let (mut queued, mut gaps) = (0, 0);
+            // SAFETY: the Playback invariant and exclusive borrow give this
+            // thread the live control handle. Separate stack locals give C two
+            // distinct aligned u32 outputs for the duration of clip_play_status.
+            let reserve = unsafe { clip_play_status(self.0.raw.as_ptr(), &mut queued, &mut gaps) };
+            Some((usize::try_from(reserve).ok()?, queued as usize, gaps))
+        }
+
+        pub fn write(&mut self, frames: &[[f32; 2]]) -> bool {
+            if frames.is_empty() {
+                return true;
+            }
+            // SAFETY: same exclusive Playback invariant. Rust array layout
+            // gives two adjacent f32s per pair, with the whole nonempty slice
+            // initialized in one allocation. Its shared borrow covers the
+            // synchronous copy and usize matches the C size_t frame count.
+            unsafe { clip_play_write(self.0.raw.as_ptr(), frames.as_ptr().cast(), frames.len()) }
+        }
+    }
+
     pub struct Graph {
+        // Safety invariant: uniquely owns a live connection created by
+        // clip_graph or clip_playback on this thread until Drop.
         raw: NonNull<c_void>,
         engine: Option<NonNull<Engine>>,
     }
     impl Drop for Graph {
         fn drop(&mut self) {
-            // SAFETY: the graph was created by clip_graph and is owned only here.
+            // SAFETY: Graph owns this live connection exclusively on its creator thread.
             // clip_release synchronizes with in-flight process callbacks.
             unsafe {
                 clip_release(self.raw.as_ptr());

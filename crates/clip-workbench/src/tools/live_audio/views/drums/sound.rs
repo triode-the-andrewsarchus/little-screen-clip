@@ -13,6 +13,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering::Relaxed},
 };
+mod output;
 mod pattern;
 pub use pattern::{Pattern, Stroke};
 #[derive(Clone, Copy, PartialEq)]
@@ -538,8 +539,7 @@ impl Iterator for Stream {
             if self.fade <= 0. {
                 return None;
             }
-        }
-        if let Some(message) = self.next_message() {
+        } else if let Some(message) = self.next_message() {
             self.engine.change(message);
         }
         let [l, r] = self.engine.frame();
@@ -635,45 +635,51 @@ impl Stream {
         })
     }
 
-    fn render(
-        mut self,
-        mut output: rtrb::Producer<[f32; 2]>,
-        reserve: usize,
-        gaps: Arc<AtomicU32>,
-    ) {
-        let capacity = output.buffer().capacity();
-        let mut margin: usize = 0;
-        while !output.is_abandoned() {
-            // Direct hits favour short latency. A scheduled loop can render
-            // ahead without delaying its beat. On a slow device, add one
-            // more interactive period per actual gap until the same limit.
+    fn render(mut self, gaps: Arc<AtomicU32>) {
+        use std::time::{Duration, Instant};
+        let Some(mut output) = output::Output::open(gaps.clone()) else {
+            return;
+        };
+        // A stop during device negotiation cancels the queued first hit.
+        if self.rx.is_abandoned() {
+            return;
+        }
+        let mut margin = 0;
+        let mut last_write = Instant::now();
+        let mut block = [[0.; 2]; CHUNK];
+        loop {
+            // A scheduled loop can render ahead without delaying its beat.
             let extra = if self.engine.state.play.looping {
                 LOOP_RESERVE
             } else {
                 margin.max(gaps.load(Relaxed).min(4) as usize * 512)
             };
-            let target = (reserve + extra + CHUNK).min(capacity);
-            let required = capacity - target + CHUNK;
-            if output.slots() < required {
-                if self.rx.is_abandoned() {
-                    // A suspended device must not keep a closed kit alive.
-                    std::thread::sleep(std::time::Duration::from_millis(12));
-                    if output.slots() < required {
-                        break;
+            match output.ready(extra, &gaps) {
+                None => return,
+                Some(false) => {
+                    let timeout = if self.rx.is_abandoned() { 30 } else { 1500 };
+                    if last_write.elapsed() > Duration::from_millis(timeout) {
+                        return;
                     }
-                } else {
-                    std::thread::sleep(std::time::Duration::from_micros(500));
+                    std::thread::sleep(Duration::from_micros(500));
                     continue;
                 }
+                Some(true) => {}
             }
-            let start = std::time::Instant::now();
-            for _ in 0..CHUNK {
+            let start = Instant::now();
+            for i in 0..CHUNK {
                 let Some(frame) = self.next() else {
+                    output.write(&block[..i]);
+                    output.drain();
                     return;
                 };
-                let _ = output.push(frame);
+                block[i] = frame;
+            }
+            if !output.write(&block) {
+                return;
             }
             margin = pressure_margin(margin, start.elapsed());
+            last_write = Instant::now();
         }
     }
 }
@@ -717,10 +723,14 @@ impl Audio {
         let Some(rx) = &mut self.scope else {
             return false;
         };
+        if rx.is_abandoned() {
+            self.stop();
+            self.error = Some("Audio output unavailable · strike again to retry");
+            return false;
+        }
         if !self.input.recording()
             && !self.midi.enabled()
             && self.activity.is_some_and(|t| t.elapsed().as_secs() > 12)
-            || rx.is_abandoned()
         {
             self.stop();
             return false;
@@ -751,18 +761,6 @@ impl Audio {
             initial.kit.pieces[HAT].open = from;
         }
 
-        let period = clip_studios::shared_output_period().ok_or("No desktop audio output")?;
-        let reserve = super::super::stereo::reserve(period);
-        // An underrun can fall midway through a producer chunk. Allow the
-        // next complete chunk to cross the priming threshold in that case.
-        let (output, queue) = rtrb::RingBuffer::new(reserve.max(LOOP_RESERVE) + CHUNK);
-        let gaps = self.gaps.clone();
-        let player = super::super::stereo::buffered(queue, reserve, move || {
-            gaps.fetch_add(1, Relaxed);
-        });
-        if clip_studios::connect_shared_audio_source(player).is_none() {
-            return Err("No desktop audio output");
-        }
         let render_gaps = self.gaps.clone();
         let midi = self.midi.clone();
         let tap = self.input.connect();
@@ -785,7 +783,7 @@ impl Audio {
                     rx,
                     fade: 1.,
                 }
-                .render(output, reserve, render_gaps);
+                .render(render_gaps);
             })
             .map_err(|_| "Could not start drum renderer")?;
         self.tx = Some(tx);

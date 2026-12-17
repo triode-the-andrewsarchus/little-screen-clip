@@ -15,6 +15,8 @@ Arming MIDI starts the audio renderer before the first strike. Pads, pressure an
 
 For a cymbal choke, press **Grab** while the plate rings. The next strike releases the hand. On a pad, polyphonic pressure controls the strength of the grip, including during a new strike. Release with pressure zero. If you squeeze two zones, the strongest pressure wins until released. The **Grip** readout shows the active MIDI value.
 
+On Linux the kit requests a stereo PipeWire stream at 48 kHz with a 128-frame period. Your session manager chooses the output and can grant a different period. If no working stream appears at startup, the kit uses the shared desktop player. **Stop all** closes the kit stream. Strike a piece to reconnect after changing devices.
+
 If **Playback gaps** appears, the audio device ran out of queued drum sound. The counter resets when you stop playback with **Stop all**. Recording taps the renderer before the playback queue, so a playback gap does not cut a hole in the saved take.
 
 ## Compare recorded takes
