@@ -50,6 +50,27 @@ impl Mode {
         self.loss = (-6.908 / (RATE * t60.max(0.015))).exp();
         self.tune(1.);
     }
+    // Stationary pillow against the lower part of one or both heads.
+    // Average the squared mode over a broad patch. Non-axisymmetric
+    // modes also average sin² or cos² over the contact arc. Resistance
+    // dissipates energy proportional to local normal velocity squared.
+    fn pillow(&mut self, k: usize, [batter, front]: Pair) {
+        let (shape, resistance) = match k {
+            10 | 11 => return, // shell and air
+            12 => (1, front),
+            13 => (1, batter),
+            _ => (
+                k,
+                batter * self.participation.powi(2) + front * self.underside.powi(2),
+            ),
+        };
+        let [(order, a), (_, b), (_, c)] =
+            [0.50, 0.67, 0.84].map(|r| surface::radial(KICK, shape, r));
+        let overlap = (a * a + b * b + c * c) / if order == 0 { 3. } else { 6. };
+        let rate = 0.5 * self.inverse_mass * overlap * resistance;
+        self.loss *= (-rate / RATE).exp();
+    }
+
     fn tune(&mut self, scale: f32) {
         let mut angle = TAU * self.hz * scale / RATE;
         let [a, b] = self.asymmetry;
@@ -225,7 +246,6 @@ impl Voice {
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
             if !metal(self.id) {
                 m.asymmetry = surface::split(self.id, k, &p);
-                m.tune(1.);
             }
             m.mic = surface::pickup(self.id, k, p);
             m.under = surface::pickup(self.id, k, under);
@@ -263,6 +283,12 @@ impl Voice {
                 (true, _) => 0.32,
                 _ => 1.,
             };
+            if self.id == KICK && p.liner != [0.; 2] {
+                m.pillow(k, p.liner);
+            }
+            if !metal(self.id) {
+                m.tune(1.);
+            }
         }
     }
     fn membrane(&mut self, p: Piece, pitch: f32, tail: f32) {
@@ -1085,5 +1111,80 @@ mod tests {
         assert!((a.x[1] - b.x[0]).abs() < 0.0001);
         let power = dot(a.x, a.x) + dot(a.y, a.y);
         assert!((power - 2. * a.loss.powi(3000)).abs() < 0.0005);
+    }
+    #[test]
+    fn old_kits_have_no_contact_and_new_kits_validate_both_sides() {
+        let mut kit = Kit::default();
+        let mut old = serde_json::to_value(kit.pieces[KICK]).unwrap();
+        old.as_object_mut().unwrap().remove("liner");
+        assert!(serde_json::from_value::<Piece>(old).unwrap() == kit.pieces[KICK]);
+        kit.pieces[KICK].liner = [2., 0.3];
+        assert!(kit.valid());
+        assert!(serde_json::from_value::<Kit>(serde_json::to_value(kit).unwrap()).unwrap() == kit);
+        for bad in [-1., 8.1, f32::NAN, f32::INFINITY] {
+            kit.pieces[KICK].liner = [1., bad];
+            assert!(!kit.valid());
+        }
+        kit.pieces[KICK].liner = [0., 1.];
+        kit.pieces[SNARE].liner = [0., 1.];
+        assert!(!kit.valid());
+    }
+    #[test]
+    fn pressing_each_head_shortens_its_own_tap_and_leaves_shell_air_alone() {
+        let mut p = Kit::default().pieces[KICK];
+        let loss = |p| Voice::new(KICK, p).modes.map(|m| m.loss);
+        let initial = loss(p);
+        p.liner = [2., 0.];
+        let top = loss(p);
+        p.liner = [0., 2.];
+        let front = loss(p);
+        p.liner = [2., 2.];
+        let both = loss(p);
+        assert!(front[12] < top[12]);
+        assert!(top[13] < front[13]);
+        assert!(both[0] < front[0] && both[0] < top[0]);
+        for k in [10, 11] {
+            assert_eq!(initial[k], both[k]);
+        }
+        let mut v = Voice::new(KICK, p);
+        v.hit(p, 0.10, 0.80, 0.);
+        for _ in 0..1000 {
+            v.frame(p, 0.);
+        }
+        let xy = (v.modes[0].x, v.modes[0].y);
+        p.close = 13.;
+        v.configure(p);
+        assert_eq!(xy, (v.modes[0].x, v.modes[0].y));
+        assert_eq!(v.modes.map(|m| m.loss), both);
+        p.liner = [0., 0.];
+        v.configure(p);
+        assert_eq!(v.modes.map(|m| m.loss), initial);
+    }
+    #[test]
+    fn internal_resistance_is_passive_and_finite_at_extremes() {
+        for size in [6., 22., 30.] {
+            let mut p = Kit::default().pieces[KICK];
+            p.size = size;
+            p.gels[0] = Gel {
+                xy: [0.35, 0.],
+                grams: 10.,
+            };
+            for damp in [0., 1.] {
+                p.damping = damp;
+                p.liner = [0.; 2];
+                let base = Voice::new(KICK, p);
+                p.liner = [8.; 2];
+                let mut v = Voice::new(KICK, p);
+                for k in 0..v.count {
+                    assert!(v.modes[k].loss > 0. && v.modes[k].loss <= base.modes[k].loss);
+                }
+                for t in 0..20000 {
+                    if t % 4300 == 0 {
+                        v.hit(p, 0.10, 1., 0.);
+                    }
+                    assert!(v.frame(p, 0.).into_iter().all(f32::is_finite));
+                }
+            }
+        }
     }
 }

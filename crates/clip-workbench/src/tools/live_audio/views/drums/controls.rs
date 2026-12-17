@@ -472,7 +472,37 @@ fn options(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
         base.damping,
         "",
     );
+    if id == KICK {
+        pillow(ui, &mut p.liner);
+    }
     dampers(ui, &mut p.gels);
+}
+
+fn pillow(ui: &mut Ui, liner: &mut [f32; 2]) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Pillow").on_hover_text("Choose which heads the filling touches. Pressure controls how strongly it damps each one.");
+        let active = liner.map(|r| r > 0.);
+        for (name, faces) in [("Out", [false, false]), ("Batter", [true,false]), ("Front", [false,true]), ("Both", [true,true])] {
+            if ui.selectable_label(active == faces, name).clicked() {
+                for (amount, enabled) in liner.iter_mut().zip(faces) {
+                    if !enabled { *amount = 0.; } else if *amount == 0. { *amount = 2.; }
+                }
+            }
+        }
+    });
+    for (label, amount) in ["Batter contact", "Front contact"].into_iter().zip(liner) {
+        if *amount > 0. {
+            let mut value = *amount * 12.5;
+            if guided(ui, label, &mut value, 1.0..=100., 25., "%", [1., 50., 80.])
+                .on_hover_text(
+                    "Relative pressure on the head. Higher settings can choke its sustain.",
+                )
+                .changed()
+            {
+                *amount = value / 12.5;
+            }
+        }
+    }
 }
 
 fn dampers(ui: &mut Ui, pads: &mut [Gel; 2]) {
@@ -600,7 +630,7 @@ impl Drums {
                 ui.weak(format!("Last hit  −40 dB  {last}"))
                     .on_hover_text("Direct mics, relative to the strongest 10 ms block. ≥ means the sound was still above the threshold. Compare hits in Focus → Decay.");
             } else if !metal(id) {
-                let label = if id == KICK { "quiet free ring" } else { "free ring" };
+                let label = if p.liner != [0.; 2] { "without pillow" } else if id == KICK { "quiet free ring" } else { "free ring" };
                 ui.weak(format!("≈ {:.2} s {label}", p.decay(id)))
                     .on_hover_text("Estimated time for the sustained mode to fall 60 dB. Hard strikes, foot pressure and gel pads can shorten it.");
             }

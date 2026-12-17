@@ -138,6 +138,9 @@ pub struct Piece {
     pub offsets: [[i16; 12]; 2],
     #[serde(default)]
     pub gels: [Gel; 2],
+    /// Effective resistance of soft filling at the batter and front heads.
+    #[serde(default)]
+    pub liner: [f32; 2],
     pub damping: f32,
     pub wires: usize,
     #[serde(default)]
@@ -323,6 +326,7 @@ impl Piece {
             edge: [150.; 2],
             offsets: [[0; 12]; 2],
             gels: [Gel::default(); 2],
+            liner: [0.; 2],
             lugs: [10, 10, 6, 6, 8, 8, 8, 8, 8, 8, 8, 12, 6][i],
             damping: if i == KICK { damp + 0.21 } else { damp },
             wires: if preset == 3 { 16 } else { 20 },
@@ -376,6 +380,8 @@ impl Piece {
                 .flatten()
                 .all(|v| (-300..=300).contains(v))
             && self.gels.iter().all(|g| g.valid(i))
+            && (self.liner == [0.; 2]
+                || (i == KICK && self.liner.iter().all(|r| (0.0..=8.).contains(r))))
             && self.wires <= 42
             && [
                 self.damping,

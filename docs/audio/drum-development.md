@@ -55,3 +55,4 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Tune a head toward a recorded partial. At 1080p the mid tom landed at 111.4 Hz against an EXA target of 111.7 Hz. The DRSKit snare target of 172.6 Hz fell between dominant low modes in a head-only sweep. Allowing wire adjustment gave 172.3 Hz with the strainer at 0.40. Verified that Undo restored both original head values and 0.55 wire tension.
 - [x] Compare intermediate hat openings with labeled tip strikes and check fast pedal closure.
 - [x] Compare sympathetic snare response against paired wires-on and wires-off kick recordings. Check decay after five repeated kicks with microphone spill disabled.
+- [x] Give kick pillows separate contact on each head. At 1080p with the held beater, the same strike dropped 20 dB in 190 ms with no contact and 110 ms touching both heads at 25%. Taking the pillow out restored the 190 ms decay.

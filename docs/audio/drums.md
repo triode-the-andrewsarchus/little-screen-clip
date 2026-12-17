@@ -33,6 +33,12 @@ To compare dynamics, choose **Soft to loud** and start the loop. The quiet free-
 
 The range draws on [published beater weights](https://dynamicbeaters.com/pages/common-beater-weights) and [interchangeable beater faces](https://www.dwdrums.com/products/dwsm110-control-bass-drum-beater/). The simulator estimates the mass acting at the head as 72% of the assembly weight to allow for the pivoting shaft. Foot pressure controls a local resistance around the resting load. It is a relative setting. The latest 48 kHz close-mic comparisons gave 230 ms buried and 470 ms released to drop 20 dB. The corresponding DRSKit medians were 255 and 430 ms.
 
+## Place a kick pillow
+
+Under **Kick → Build → Response**, choose **Batter** to rest the filling against the playing head, **Front** for the resonant head or **Both**. Set the contact on each face independently. Start at 25% and compare the decay with **Out**. Try releasing the beater and listening to the outside mic to hear how the front head rings. The separate **Muffling** control sets overall damping regardless of the pillow.
+
+The pillow represents stationary contact over a broad area. Pressure is relative. The model omits loose stuffing moving inside the shell and the change in air volume. Gel pads work differently because they add mass at a specific point on the head.
+
 ## Damp a head
 
 Select a drum, then use **Build → Response → + Gel 1**. Drag the numbered pad on the vibrating mesh. Move it near the rim to tame ringing, or toward the center to change the main pitch too. Add a second pad to reach modes that barely move under the first. Each mass can be adjusted from 0.5 to 10 g. **Remove** lifts that pad. The free ring estimate excludes the pads, which act on local motion during playback.
