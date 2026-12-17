@@ -22,9 +22,8 @@ use sound::{Action, Audio, Pattern, Play, Stroke};
 pub(in crate::tools::live_audio) struct Drums {
     kit: Kit,
     library: library::Library,
-    undo: egui::util::undoer::Undoer<Kit>,
-    other: Option<Kit>,
-    other_name: String,
+    undo: [egui::util::undoer::Undoer<library::Snapshot>; 2],
+    other: Option<library::Snapshot>,
     b: bool,
     play: Play,
     motion: motion::Motion,
@@ -47,7 +46,7 @@ pub(in crate::tools::live_audio) struct Drums {
 }
 impl Drums {
     pub(in crate::tools::live_audio) fn poll(&mut self, ctx: &egui::Context) -> bool {
-        self.library.poll(ctx)
+        self.library.poll(ctx, self.b, &self.kit, &mut self.other)
     }
     pub(in crate::tools::live_audio) fn stop(&mut self) {
         self.play.looping = false;
@@ -162,7 +161,10 @@ impl Drums {
             self.library.controls(ui, &mut self.kit);
             ui.separator();
             self.compare_kits(ui);
-            crate::tools::history(ui, &mut self.undo, &mut self.kit);
+            let mut state = self.library.snapshot(self.kit);
+            if crate::tools::history(ui, &mut self.undo[self.b as usize], &mut state) {
+                self.library.restore(state, &mut self.kit);
+            }
             ui.separator();
             let label = if self.midi_on {
                 format!("MIDI · {}", self.ports)
@@ -181,7 +183,7 @@ impl Drums {
         if !self.pad_view.visible || !self.midi_on {
             self.pad_view.learning = None;
         }
-        self.library.save(ui, self.kit);
+        self.library.save(ui, self.kit, self.b);
         if let Some(e) = self.audio.error {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
@@ -451,8 +453,8 @@ impl Drums {
                 }
             }
         };
-        if let Some(k) = self.other {
-            bars(&voice::Voice::new(i, k.pieces[i]), GOLD, -3.);
+        if let Some(k) = &self.other {
+            bars(&voice::Voice::new(i, k.kit.pieces[i]), GOLD, -3.);
         }
         bars(&voice, AQUA, 0.);
     }
@@ -536,24 +538,49 @@ impl Drums {
             } else {
                 "Copy A → B"
             })
+            .on_hover_text(
+                "Replace the other setup. Switch to it and undo to restore its previous settings.",
+            )
             .clicked()
         {
-            self.other = Some(self.kit);
-            self.other_name.clone_from(&self.library.selected);
+            self.copy_setup();
         }
         for (b, name) in [(false, "A"), (true, "B")] {
-            if ui.selectable_label(self.b == b, name).clicked() && self.b != b {
-                if self.other.is_none() {
-                    self.other_name.clone_from(&self.library.selected);
-                }
-                std::mem::swap(&mut self.other_name, &mut self.library.selected);
-                self.library.name.clear();
-                let other = self.other.get_or_insert(self.kit);
-                std::mem::swap(&mut self.kit, other);
-                self.b = b;
-                self.undo = Default::default();
+            let title = if self.b == b {
+                self.library.title(&self.library.selected, &self.kit)
+            } else if let Some(other) = &self.other {
+                self.library.title(&other.name, &other.kit)
+            } else {
+                "Start with a copy of the current setup".into()
+            };
+            if ui
+                .selectable_label(self.b == b, name)
+                .on_hover_text(title)
+                .clicked()
+                && self.b != b
+            {
+                self.swap_setup();
             }
         }
+    }
+    fn copy_setup(&mut self) {
+        let undo = &mut self.undo[(!self.b) as usize];
+        if let Some(old) = &self.other {
+            undo.add_undo(old);
+        }
+        let copy = self.library.snapshot(self.kit);
+        undo.add_undo(&copy);
+        self.other = Some(copy);
+    }
+    fn swap_setup(&mut self) {
+        let here = self.library.snapshot(self.kit);
+        self.undo[self.b as usize].add_undo(&here);
+        if let Some(next) = self.other.replace(here) {
+            self.library.restore(next, &mut self.kit);
+        } else {
+            self.library.editing = false;
+        }
+        self.b = !self.b;
     }
 }
 

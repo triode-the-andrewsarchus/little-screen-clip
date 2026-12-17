@@ -17,5 +17,5 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Couple the stick to a ringing cymbal over a finite contact time. Check the attack against bell, bow and edge measurements and expose the contact trace.
 - [x] Refine kick beater mass, contact patch and sustained pressure. Check open rebounds against buried strokes.
 - [x] Give each close microphone an independent polar pattern and azimuth. Verify underside bleed, off-axis rejection, proximity and polarity.
-- [ ] Keep kit names, save targets and separate undo histories accurate across A/B changes and save failures.
+- [x] Keep kit names, save targets and separate undo histories accurate across A/B changes and save failures.
 - [ ] Make it possible to capture a passage for playback, comparison and stereo WAV export. Verify with an offline loop and check that capture remains bounded.

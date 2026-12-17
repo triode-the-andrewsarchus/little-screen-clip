@@ -7,18 +7,60 @@ use little_clip_core::config::get_user_config_path;
 
 type Shelf = BTreeMap<String, Kit>;
 type Document = (JsonFile, Shelf);
+#[derive(Clone, PartialEq)]
+pub(super) struct Snapshot {
+    pub name: String,
+    pub kit: Kit,
+}
+
+struct Saved {
+    doc: Document,
+    side: bool,
+    previous: Snapshot,
+    name: String,
+}
 #[derive(Default)]
 pub struct Library {
     read: Option<Task<Result<Document, String>>>,
     doc: Option<Document>,
-    write: Writer<Document>,
+    write: Writer<Saved>,
     pub name: String,
     pub selected: String,
     pub editing: bool,
     error: Option<String>,
 }
 impl Library {
-    pub fn poll(&mut self, ctx: &egui::Context) -> bool {
+    pub fn snapshot(&self, kit: Kit) -> Snapshot {
+        Snapshot {
+            name: self.selected.clone(),
+            kit,
+        }
+    }
+    pub fn restore(&mut self, state: Snapshot, kit: &mut Kit) {
+        self.selected = state.name;
+        *kit = state.kit;
+        self.editing = false;
+    }
+    fn original(&self, name: &str) -> Option<Kit> {
+        if let Some(i) = KITS.iter().position(|&s| s == name) {
+            return Some(Kit::preset(i));
+        }
+        self.doc.as_ref()?.1.get(name).copied()
+    }
+    pub fn title(&self, name: &str, kit: &Kit) -> String {
+        if self.original(name).as_ref() == Some(kit) {
+            name.to_owned()
+        } else {
+            format!("• {name}  (edited)")
+        }
+    }
+    pub fn poll(
+        &mut self,
+        ctx: &egui::Context,
+        side: bool,
+        kit: &Kit,
+        other: &mut Option<Snapshot>,
+    ) -> bool {
         if let Some(result) = self.read.as_ref().and_then(Task::poll) {
             self.read = None;
             match result.map_err(|e| e.to_string()).and_then(|v| v) {
@@ -26,8 +68,19 @@ impl Library {
                 Err(e) => self.error = Some(e),
             }
         }
-        if let Some(doc) = self.write.poll(ctx) {
-            self.doc = Some(doc);
+        if let Some(saved) = self.write.poll(ctx) {
+            // A background completion owns the shelf update. It can rename
+            // only the exact comparison side that initiated the save.
+            self.doc = Some(saved.doc);
+            if side == saved.side {
+                if self.snapshot(*kit) == saved.previous {
+                    self.selected = saved.name;
+                }
+            } else if let Some(previous) = other
+                && *previous == saved.previous
+            {
+                previous.name = saved.name;
+            }
         }
         if self.read.is_some() {
             ctx.request_repaint_after(Duration::from_millis(40));
@@ -40,14 +93,25 @@ impl Library {
             self.selected = KITS[0].into();
         }
         self.choose(ui, kit);
-        ui.toggle_value(
-            &mut self.editing,
-            if self.write.busy() {
-                "Saving…"
+        if ui
+            .add_enabled(
+                !self.write.busy(),
+                egui::Button::new(if self.write.busy() {
+                    "Saving…"
+                } else {
+                    "Save kit…"
+                })
+                .selected(self.editing),
+            )
+            .clicked()
+        {
+            self.editing = !self.editing;
+            self.name = if KITS.contains(&self.selected.as_str()) {
+                String::new()
             } else {
-                "Save kit…"
-            },
-        );
+                self.selected.clone()
+            };
+        }
         if let Some(e) = self.error.as_ref().or(self.write.error.as_ref()) {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
@@ -68,14 +132,15 @@ impl Library {
     }
     fn choose(&mut self, ui: &mut Ui, kit: &mut Kit) {
         egui::ComboBox::from_id_salt("drum shelf")
-            .width(172.)
-            .selected_text(&self.selected)
+            .width(225.)
+            .truncate()
+            .selected_text(self.title(&self.selected, kit))
             .show_ui(ui, |ui| {
                 for (i, name) in KITS.iter().enumerate() {
                     if ui.selectable_label(self.selected == *name, *name).clicked() {
                         self.selected = name.to_string();
                         *kit = Kit::preset(i);
-                        self.name.clear();
+                        self.editing = false;
                     }
                 }
                 if let Some((_, shelf)) = &self.doc
@@ -85,14 +150,14 @@ impl Library {
                     for (name, k) in shelf {
                         if ui.selectable_label(self.selected == *name, name).clicked() {
                             self.selected = name.clone();
-                            self.name = name.clone();
+                            self.editing = false;
                             *kit = *k;
                         }
                     }
                 }
             });
     }
-    pub fn save(&mut self, ui: &mut Ui, kit: Kit) {
+    pub fn save(&mut self, ui: &mut Ui, kit: Kit, side: bool) {
         if !self.editing {
             return;
         }
@@ -121,11 +186,16 @@ impl Library {
             {
                 let mut file = file.clone();
                 let mut data = shelf.clone();
-                self.selected = name.clone();
-                data.insert(name, kit);
+                let previous = self.snapshot(kit);
+                data.insert(name.clone(), kit);
                 self.write.start(ui.ctx(), move || {
                     file.write(&data)?;
-                    Ok((file, data))
+                    Ok(Saved {
+                        doc: (file, data),
+                        side,
+                        previous,
+                        name,
+                    })
                 });
                 self.editing = false;
             }
@@ -133,5 +203,52 @@ impl Library {
                 self.editing = false;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edits_and_undo_belong_to_each_side_and_copy_preserves_the_destination() {
+        let mut d = Drums::default();
+        d.library.selected = KITS[0].into();
+        let original = d.library.snapshot(d.kit);
+        d.undo[0].add_undo(&original);
+        d.kit.pieces[SNARE].damping = 0.91;
+        assert!(d.library.title(KITS[0], &d.kit).contains("edited"));
+        let adjusted = d.library.snapshot(d.kit);
+        d.swap_setup();
+        d.library.selected = KITS[1].into();
+        d.kit = Kit::preset(1);
+        let contrast = d.library.snapshot(d.kit);
+        d.swap_setup();
+        assert!(d.library.snapshot(d.kit) == adjusted);
+        d.copy_setup();
+        d.swap_setup();
+        assert!(d.undo[1].undo(&adjusted) == Some(&contrast));
+        assert!(d.undo[0].undo(&adjusted) == Some(&original));
+        assert!(d.undo[1].redo(&contrast) == Some(&adjusted));
+    }
+
+    #[test]
+    fn a_failed_save_keeps_the_previous_name_and_the_edit() {
+        let mut bank = Library {
+            selected: KITS[0].into(),
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        let mut edit = Kit::default();
+        edit.pieces[SNARE].damping = 0.97;
+        bank.write.start(&ctx, || Err("Failed".into()));
+        let start = std::time::Instant::now();
+        while bank.poll(&ctx, false, &edit, &mut None) {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::yield_now();
+        }
+        assert_eq!(bank.selected, KITS[0]);
+        assert!(bank.title(&bank.selected, &edit).contains("edited"));
+        assert_eq!(bank.write.error.as_deref(), Some("Failed"));
     }
 }
