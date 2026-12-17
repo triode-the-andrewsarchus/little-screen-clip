@@ -123,6 +123,24 @@ Use **Strike** under a strip to bring up its two direct microphone waveforms bes
 
 To hear the kick through the snare mic, solo the snare strip, then strike the kick. Adjust **Kick** under **Bleed into this mic**. The **Kit bleed** control sets the overall strength. The overhead and room sends work independently of close-mic mutes. Each channel has a low cut and two broad shelves. Channel settings follow the saved kit, while solos are temporary.
 
+### Set up stereo overheads
+
+In **Mixer**, choose **Edit bus** on **Overheads**. Try a snare and a cymbal on opposite sides of the kit. The **Overhead image** rows let you strike each piece and compare which capsule receives it first and which picks up the stronger direct signal. The marks use the source position, capsule distance and pickup pattern. Ø means the capsules hear opposite polarities. The timing scale follows microphone spacing. The level scale covers ±18 dB and larger differences still appear numerically.
+
+Choose a starting geometry, or set the pattern, spacing and angle yourself. The pair looks down at the kit. The angle is the full angle between its two axes. Directional patterns can favor one side even when both mics receive sound at the same time.
+
+| Setup | Capsules | Spacing | Angle |
+|---|---|---:|---:|
+| A/B | Omni | 90 cm | Parallel |
+| X/Y | Cardioid | 0 cm | 90° |
+| ORTF | Cardioid | 17 cm | 110° |
+| NOS | Cardioid | 30 cm | 90° |
+| Blumlein | Figure 8 | 0 cm | 90° |
+
+Drag the front view to move both mics together. **Center on** shifts the pair sideways, keeping height and spacing. Try matching the paths from the snare, then checking the kick. The small diagram shows arrival before alignment and gain due to angle alone. The mixer includes distance loss in its level comparison. These are geometric estimates, so resonances, reflections, bleed and bus processing can all change the sound you hear. **Align first arrival** moves both overheads in time together for each source, preserving their difference.
+
+The A/B spacing is a starting choice. For the directional setups see [DPA's stereo microphone guide](https://www.dpamicrophones.com/mic-university/audio-production/stereo-recording-techniques-and-setups/) and [Shure's drum recording examples](https://www.shure.com/en-US/insights/five-techniques-for-stereo-miking-drums).
+
 ### Place the room pair
 
 In **Mixer**, choose **Edit bus** on the Room strip. Pick a room or change the dimensions, then drag either mic in the plan to set distance and spacing. The other mic mirrors it. Compare the arrival times for the selected instrument. Solo Room, play a loop, then stop the loop to hear how the tail fades. The decay control sets a nominal low-frequency time to −60 dB. HF damping shortens the bright part of the tail.

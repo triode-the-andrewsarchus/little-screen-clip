@@ -218,11 +218,11 @@ fn repositioning_moves_the_acoustic_source_and_keeps_the_same_instrument() {
     let old = k.pieces[HAT];
     let before = engine(k);
     let [x, y] = k.positions.0[HAT];
-    let [l, r] = distances(HAT, &k);
+    let [l, r] = overheads(HAT, &k).map(|p| p.distance);
     let source = k.space.source(HAT, &k.positions);
     k.move_piece(HAT, [1. - x, y]);
     let after = engine(k);
-    let [a, b] = distances(HAT, &k);
+    let [a, b] = overheads(HAT, &k).map(|p| p.distance);
     assert!((a - r).abs() < 0.001 && (b - l).abs() < 0.001);
     assert!(source[0] < k.space.source(HAT, &k.positions)[0]);
     assert!(k.pieces[HAT] == old && k.channels[HAT].pan > 0.);
@@ -1806,4 +1806,49 @@ fn snare_underside_keeps_the_upper_wire_band_after_the_initial_impact() {
     };
     let ratio = 10. * (band(120..270) / band(45..120)).log10();
     assert!((-2.0..5.0).contains(&ratio), "wire balance {ratio} dB");
+}
+
+#[test]
+fn crossed_mics_localize_by_level_and_spaced_pairs_add_arrival_time() {
+    let mut kit = Kit::default();
+    kit.positions.0[HAT] = [0.12, 0.36];
+    kit.height = 80.;
+    for (label, pattern, spacing, angle) in StereoBar::SETUPS {
+        kit.bar = StereoBar {
+            pattern,
+            angle,
+            offset: 0.,
+        };
+        kit.spread = spacing;
+        let [l, r] = overheads(HAT, &kit);
+        assert_eq!(l.distance == r.distance, spacing == 0., "{label}");
+        assert_eq!(l.response == r.response, pattern == Polar::Omni, "{label}");
+        let mic = &engine(kit).mics[HAT];
+        let [left, right] = [mic.taps[2].level[0], mic.taps[3].level[1]];
+        assert!(left > right.abs(), "{label}");
+        assert_eq!(right < 0., pattern == Polar::Eight, "{label}");
+        kit.bar.offset = (kit.positions.0[HAT][0] - 0.5) * 180.;
+        let [l, r] = overheads(HAT, &kit);
+        assert_eq!(l.distance, r.distance);
+        assert_eq!(l.response, r.response);
+        let json = serde_json::to_string(&kit).unwrap();
+        let restored: Kit = serde_json::from_str(&json).unwrap();
+        assert!(kit == restored && restored.valid());
+    }
+}
+
+#[test]
+fn old_kits_have_an_omni_pair_and_invalid_geometry_is_rejected() {
+    let mut data = serde_json::to_value(Kit::default()).unwrap();
+    data.as_object_mut().unwrap().remove("bar");
+    let mut k: Kit = serde_json::from_value(data).unwrap();
+    assert!(k == Kit::default());
+    for i in 0..N {
+        assert_eq!(overheads(i, &k).map(|p| p.response), [1.; 2]);
+    }
+    k.bar.angle = f32::NAN;
+    assert!(!k.valid());
+    k.bar.angle = 90.;
+    k.bar.offset = 91.;
+    assert!(!k.valid());
 }

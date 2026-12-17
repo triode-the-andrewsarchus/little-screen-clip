@@ -82,13 +82,34 @@ struct Message {
     action: Option<Action>,
 }
 
-pub fn distances(i: usize, k: &Kit) -> [f32; 2] {
+#[derive(Clone, Copy)]
+pub struct Overhead {
+    pub distance: f32,
+    pub response: f32,
+    lateral: f32,
+}
+
+impl Overhead {
+    // Match the geometric pickup displayed in the mixer to the direct
+    // sound path. Cap near-field gain for unusually low stands.
+    pub fn gain(self, send: f32) -> f32 {
+        send * 74. / self.distance.max(40.) * self.response
+    }
+}
+
+pub fn overheads(i: usize, k: &Kit) -> [Overhead; 2] {
     let [x, y] = k.positions.0[i];
-    [-0.5, 0.5].map(|s| {
-        ((k.height - if metal(i) { 30. } else { 0. }).powi(2)
-            + ((x - 0.5) * 180. - k.spread * s).powi(2)
-            + ((y - 0.36) * 180.).powi(2))
-        .sqrt()
+    let height = k.height - if metal(i) { 30. } else { 0. };
+    let (sin, cos) = (0.5 * k.bar.angle.to_radians()).sin_cos();
+    [-1., 1.].map(|side| {
+        let dx = (x - 0.5) * 180. - k.bar.offset - side * k.spread * 0.5;
+        let distance = (height.powi(2) + dx.powi(2) + ((y - 0.36) * 180.).powi(2)).sqrt();
+        let incidence = (cos * height + side * sin * dx) / distance;
+        Overhead {
+            distance,
+            response: k.bar.pattern.response(incidence),
+            lateral: dx / distance,
+        }
     })
 }
 
@@ -195,7 +216,8 @@ impl Mics {
         let under = p.underside();
         self.lift = [p.bass_lift(), under.bass_lift()];
         let sends = k.channels[i];
-        let distances = distances(i, k);
+        let paths = overheads(i, k);
+        let distances = paths.map(|path| path.distance);
         let delay = |cm: f32| (cm * RATE / 34300.).round() as usize;
         let pan = [1.; 2];
         let near = (10. / (4. + p.close)).sqrt();
@@ -257,7 +279,7 @@ impl Mics {
                 2 + side,
                 3,
                 (d - aligned).max(0.),
-                k.overhead * sends.overhead * 74. / d.max(40.),
+                paths[side].gain(k.overhead * sends.overhead),
                 1.1,
                 stereo,
             );
@@ -272,20 +294,18 @@ impl Mics {
             self.taps[3].bow = (1. + bias) * norm - 1.;
         }
         if (KICK..=CHINA).contains(&i) {
-            self.overhead_paths(i, k, distances);
+            self.overhead_paths(i, k, paths);
         }
         self.early.set(i, k);
         for (dest, tap) in self.spill.iter_mut().enumerate() {
             *tap = [false, true].map(|bottom| Spill::between(i, dest, k, solo, bottom));
         }
     }
-    fn overhead_paths(&mut self, i: usize, k: &Kit, distances: [f32; 2]) {
+    fn overhead_paths(&mut self, i: usize, k: &Kit, paths: [Overhead; 2]) {
         // The microphones see different regions of the same moving
         // surface. Project one radius onto their two sight lines.
-        let dx = (k.positions.0[i][0] - 0.5) * 180.;
-        let left = (dx + 0.5 * k.spread) / distances[0];
-        let right = (dx - 0.5 * k.spread) / distances[1];
-        let aperture = (left - right).abs();
+        let aperture = (paths[0].lateral - paths[1].lateral).abs();
+        let dx = (k.positions.0[i][0] - 0.5) * 180. - k.bar.offset;
         let radius = k.pieces[i].size * 1.27;
         let span = radius * RATE / 34300. * aperture;
         for (side, path) in self.scatter.iter_mut().enumerate() {
@@ -296,7 +316,7 @@ impl Mics {
                 // Blend that dipole projection into a broad response at ka ≈ 1.
                 let dy = (k.positions.0[i][1] - 0.36) * 180.;
                 let tap = &mut self.taps[side + 2];
-                tap.cancellation = 1. - dy.abs() / distances[side];
+                tap.cancellation = 1. - dy.abs() / paths[side].distance;
                 // The far head provides a second view of the impact.
                 let difference = aperture.min(1.);
                 tap.rear = if near { difference } else { -difference };

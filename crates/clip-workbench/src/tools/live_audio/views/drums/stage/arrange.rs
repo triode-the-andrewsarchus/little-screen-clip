@@ -120,8 +120,11 @@ impl Drums {
         p.rect_filled(area, 10., plot_bg(ui));
         let base = Kit::default();
         let extent = self.footprint(&base, false, false);
-        let size = ((area.width() - 64.) / extent.x.max(self.kit.spread / 180.))
-            .min((area.height() - 70.) / extent.y);
+        let size = ((area.width() - 64.)
+            / extent
+                .x
+                .max((self.kit.spread + self.kit.bar.offset.abs() * 2.) / 180.))
+        .min((area.height() - 70.) / extent.y);
         let origin = area.center() - vec2(0.5, 0.36) * size;
         let face = |i, kit: &Kit| Face::place(i, kit, base.pieces[i], false, origin, size);
         let faces = std::array::from_fn(|i| face(i, &self.kit));
@@ -149,7 +152,11 @@ impl Drums {
         }
         let source = face(id, &preview).c;
         for (side, label) in [(-1., "L"), (1., "R")] {
-            let mic = area.center() + vec2(side * size * preview.spread / 360., 0.);
+            let mic = area.center()
+                + vec2(
+                    size * (preview.bar.offset + side * preview.spread * 0.5) / 180.,
+                    0.,
+                );
             p.add(egui::Shape::dashed_line(
                 &[source, mic],
                 (1.5, Color32::from_white_alpha(175)),
@@ -168,7 +175,7 @@ impl Drums {
             self.mark(ui, &p, i, face(i, &preview), now);
         }
         let [x, y] = preview.positions.0[id];
-        let [l, r] = sound::distances(id, &preview).map(|cm| cm / 34.3);
+        let [l, r] = sound::overheads(id, &preview).map(|p| p.distance / 34.3);
         ui.horizontal_wrapped(|ui| {
             ui.strong(NAMES[id]);
             ui.monospace(format!(

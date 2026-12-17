@@ -171,7 +171,27 @@ fn diameter(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
         NAMES[id]
     ));
 }
-pub(super) fn overheads(ui: &mut Ui, k: &mut Kit) {
+pub(super) fn overheads(ui: &mut Ui, k: &mut Kit, id: usize) {
+    ui.horizontal_wrapped(|ui| {
+        for (name, pattern, spacing, angle) in StereoBar::SETUPS {
+            let active = k.bar.pattern == pattern && k.spread == spacing && k.bar.angle == angle;
+            if ui
+                .selectable_label(active, name)
+                .on_hover_text(format!("{spacing} cm spacing · {angle}° between axes"))
+                .clicked()
+            {
+                k.bar.pattern = pattern;
+                k.spread = spacing;
+                k.bar.angle = angle;
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        pickup::polar(ui, &mut k.bar.pattern, AQUA);
+    });
+    if k.bar.pattern != Polar::Omni {
+        slider(ui, "Pair angle", &mut k.bar.angle, 0., 180., 90., "°");
+    }
     let clearance = k.space.ceiling * 100. - 85.;
     guided(
         ui,
@@ -190,6 +210,33 @@ pub(super) fn overheads(ui: &mut Ui, k: &mut Kit) {
         );
     }
     slider(ui, "Spacing", &mut k.spread, 0., 240., 90., " cm");
+    slider(ui, "Left / right", &mut k.bar.offset, -90., 90., 0., " cm");
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Center on");
+        let reference = if id >= TIMP { TIMP } else { SNARE };
+        if ui.button("Kit").clicked() {
+            k.bar.offset = 0.;
+        }
+        let targets = std::iter::once(reference).chain((id != reference).then_some(id));
+        for i in targets {
+            let label = NAMES[i];
+            let offset = (k.positions.0[i][0] - 0.5) * 180.;
+            if ui
+                .button(label)
+                .on_hover_text("Move the stereo pair sideways to equalize both path lengths")
+                .clicked()
+            {
+                k.bar.offset = offset;
+            }
+        }
+    });
+    if k.spread * 0.5 + k.bar.offset.abs() > k.space.width * 50. {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            "Beyond side wall · reduce spacing or offset",
+        );
+    }
+    pickup::bar_view(ui, k, id);
 }
 fn dimensions(ui: &mut Ui, id: usize, p: &mut Piece, b: &Piece) {
     let old = p.size;
@@ -732,18 +779,13 @@ impl Drums {
                 default.overhead,
                 "",
             );
-            overheads(ui, k);
+            overheads(ui, k, id);
             slider(ui, "Room", &mut k.room, 0., 1., default.room, "");
             slider(ui, "Mic bleed", &mut k.bleed, 0., 1., default.bleed, "");
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut k.mono, "Check mono");
                 ui.checkbox(&mut k.align, "Align first arrival");
             });
-            let [a, b] = sound::distances(id, k);
-            ui.weak(format!(
-                "Overhead paths   L {a:.0} cm   R {b:.0} cm   Δ {:.2} ms",
-                (a - b).abs() / 34.3
-            ));
         });
     }
 }

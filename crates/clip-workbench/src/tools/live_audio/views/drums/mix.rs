@@ -116,11 +116,15 @@ impl Drums {
                 });
             });
         let h = (ui.available_height() - 35.).clamp(120., 350.);
-        if self.mix_channel < N {
+        if self.mix_channel <= OVERHEAD {
             ui.columns(2, |cols| {
                 let id = self.mix_channel;
-                self.analysis
-                    .pair_view(&mut cols[0], h, id, &mut self.kit.pieces[id]);
+                if id == OVERHEAD {
+                    self.overhead_image(&mut cols[0], h);
+                } else {
+                    self.analysis
+                        .pair_view(&mut cols[0], h, id, &mut self.kit.pieces[id]);
+                }
                 self.scope(&mut cols[1], h);
             });
         } else {
@@ -176,7 +180,9 @@ impl Drums {
         let label = if i < N { "Pan" } else { "Balance" };
         ui.monospace(format!("{label} {:+.0}", channel.pan * 100.));
         if i < N && ui.button("Strike").clicked() {
-            self.mix_channel = i;
+            if self.mix_channel < N {
+                self.mix_channel = i;
+            }
             self.select(i);
             self.strike();
         }
@@ -269,7 +275,7 @@ impl Drums {
         let k = &mut self.kit;
         panel(ui, "Pickup", BLUE, |ui| {
             slider(ui, "Overheads", &mut k.overhead, 0., 1., 0.45, "");
-            controls::overheads(ui, k);
+            controls::overheads(ui, k, self.play.selected);
             if i != OVERHEAD {
                 slider(ui, "Room", &mut k.room, 0., 1., 0.19, "");
             }
@@ -417,4 +423,100 @@ fn room_plan(ui: &mut Ui, s: &mut Room, selected: usize, positions: &Positions) 
         ms[0],
         ms[1]
     ));
+}
+
+impl Drums {
+    fn overhead_image(&mut self, ui: &mut Ui, h: f32) {
+        ui.horizontal(|ui| {
+            ui.strong("Overhead image");
+            ui.weak("Click a row to strike");
+        });
+        let (rect, _) = graph(ui, h);
+        let p = ui.painter_at(rect);
+        let ids = bank(self.play.percussion);
+        let row = rect.height() / (ids.len() + 1) as f32;
+        let width = (rect.width() - 100.) * 0.5;
+        let x = rect.left() + 98.;
+        let half = (width - 92.) * 0.5;
+        // The microphones cannot differ in path length by more than
+        // their separation. Keep near-coincident delays visible.
+        let limit_ms = (self.kit.spread / 34.3).max(0.1);
+        let font = FontId::proportional(row.clamp(10., 14.));
+        let label = ui.visuals().text_color();
+        for (column, title) in ["Earlier mic", "Stronger mic"].into_iter().enumerate() {
+            let center = pos2(
+                x + width * column as f32 + 8. + half,
+                rect.top() + row * 0.5,
+            );
+            p.text(center, Align2::CENTER_CENTER, title, font.clone(), label);
+            for (side, name, ink) in [(-1., "L", AQUA), (1., "R", GOLD)] {
+                p.text(
+                    center + vec2(side * half, 0.),
+                    Align2::CENTER_CENTER,
+                    name,
+                    font.clone(),
+                    trace_color(ui, ink),
+                );
+            }
+        }
+        for (n, id) in ids.enumerate() {
+            let top = rect.top() + (n + 1) as f32 * row;
+            let area = egui::Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), row));
+            let response = ui
+                .interact(area, ui.scope_id().with(("overhead-source", id)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("Direct arrivals and geometric level difference before mixing. Ø indicates opposite capsule polarities.");
+            if response.clicked() {
+                self.select(id);
+                self.strike();
+            }
+            if response.hovered() || self.play.selected == id {
+                p.rect_filled(area, 3., ui.visuals().faint_bg_color);
+            }
+            let [l, r] = sound::overheads(id, &self.kit);
+            let lag = (l.distance - r.distance) / 34.3;
+            let difference = db(r.gain(1.)) - db(l.gain(1.));
+            let y = area.center().y;
+            let phase = if l.response * r.response < 0. {
+                " Ø"
+            } else {
+                ""
+            };
+            p.text(
+                pos2(rect.left() + 7., y),
+                Align2::LEFT_CENTER,
+                format!("{}{phase}", name(id)),
+                font.clone(),
+                label,
+            );
+            for (origin, value, limit, text) in [
+                (x, lag, limit_ms, format!("{:.2} ms", lag.abs())),
+                (
+                    x + width,
+                    difference,
+                    18.,
+                    format!("{:.1} dB", difference.abs()),
+                ),
+            ] {
+                let mid = origin + 8. + half;
+                let point = mid + half * (value / limit).clamp(-1., 1.);
+                let ink = trace_color(ui, if value < 0. { AQUA } else { GOLD });
+                p.hline(mid - half..=mid + half, y, (1., plot_grid(ui)));
+                p.vline(mid, y - 5.0..=y + 5., (1., plot_grid(ui)));
+                p.line_segment([pos2(mid, y), pos2(point, y)], (3., ink));
+                p.circle_filled(
+                    pos2(point, y),
+                    3.,
+                    if value.abs() < 0.005 { label } else { ink },
+                );
+                p.text(
+                    pos2(origin + width - 12., y),
+                    Align2::RIGHT_CENTER,
+                    text,
+                    FontId::monospace(row.clamp(10., 12.)),
+                    label,
+                );
+            }
+        }
+    }
 }

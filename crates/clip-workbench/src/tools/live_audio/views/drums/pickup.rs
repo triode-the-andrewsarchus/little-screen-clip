@@ -112,7 +112,7 @@ pub(super) fn controls(
     }
 }
 
-fn polar(ui: &mut Ui, pattern: &mut Polar, ink: Color32) {
+pub(super) fn polar(ui: &mut Ui, pattern: &mut Polar, ink: Color32) {
     let (rect, response) = ui.allocate_exact_size(vec2(62., 46.), egui::Sense::hover());
     let center = rect.center() - vec2(6., 0.);
     let points = (0..=80)
@@ -181,6 +181,85 @@ fn aim(offset: [f32; 3], mic: Piece, bottom: bool) -> Piece {
         }
     }
     best
+}
+
+/// Front elevation. The trace lengths and pattern gains use the actual
+/// 3D paths, including displacement along the stage depth.
+pub(super) fn bar_view(ui: &mut Ui, k: &mut Kit, id: usize) {
+    let paths = sound::overheads(id, k);
+    let (r, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 168.), egui::Sense::drag());
+    let p = ui.painter_at(r);
+    p.rect_filled(r, 6., plot_bg(ui));
+    let base = pos2(r.center().x, r.bottom() - 20.);
+    let unit = ((r.width() - 26.) / 420.).min((r.height() - 55.) / 250.);
+    let source = base
+        + vec2(
+            (k.positions.0[id][0] - 0.5) * 180.,
+            if metal(id) { -30. } else { 0. },
+        ) * unit;
+    let center = base + vec2(k.bar.offset, -k.height) * unit;
+    let half = 0.5 * k.spread * unit;
+    p.hline(r.shrink(9.).x_range(), base.y, (1., plot_grid(ui)));
+    p.hline(
+        center.x - half..=center.x + half,
+        center.y,
+        (3., ui.visuals().weak_text_color()),
+    );
+    for (i, side) in [-1., 1.].into_iter().enumerate() {
+        let mic = center + vec2(side * half, 0.);
+        let ink = trace_color(ui, [AQUA, GOLD][i]);
+        let axis = std::f32::consts::FRAC_PI_2 - side * k.bar.angle.to_radians() * 0.5;
+        let outline = (0..=64)
+            .map(|n| {
+                let a = n as f32 * std::f32::consts::TAU / 64.;
+                mic + egui::Vec2::angled(a + axis) * k.bar.pattern.response(a.cos()).abs() * 30.
+            })
+            .collect();
+        p.add(egui::Shape::line(outline, (1., ink.gamma_multiply(0.65))));
+        p.line_segment([mic, source], (1.5, ink));
+        p.circle_filled(mic + vec2(3. * side, 0.), 4., ink);
+        let path = paths[i];
+        let level = if path.response.abs() < 0.001 {
+            "null".into()
+        } else {
+            format!(
+                "{:.1} dB{}",
+                db(path.response.abs()),
+                if path.response < 0. { " Ø" } else { "" }
+            )
+        };
+        let (label, anchor, align) = if i == 0 {
+            ("L", r.left_top() + vec2(6., 5.), Align2::LEFT_TOP)
+        } else {
+            ("R", r.right_top() + vec2(-6., 5.), Align2::RIGHT_TOP)
+        };
+        p.text(
+            anchor,
+            align,
+            format!("{label}  {:.2} ms  {level}", path.distance / 34.3),
+            FontId::monospace(11.),
+            ink,
+        );
+    }
+    p.circle_filled(source, 4., ui.visuals().text_color());
+    p.text(
+        base + vec2(0., 4.),
+        Align2::CENTER_TOP,
+        format!(
+            "{}   Δ {:.2} ms",
+            NAMES[id],
+            (paths[0].distance - paths[1].distance).abs() / 34.3
+        ),
+        FontId::proportional(12.),
+        ui.visuals().text_color(),
+    );
+    let response = response.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text("Drag the pair sideways or up and down. Times are acoustic arrivals before alignment. Gain shows directional pickup alone. Ø marks a reversed rear lobe.");
+    if response.dragged() {
+        let delta = response.drag_delta() / unit;
+        k.bar.offset = (k.bar.offset + delta.x).clamp(-90., 90.);
+        k.height = (k.height - delta.y).clamp(40., 250.);
+    }
 }
 
 #[cfg(test)]

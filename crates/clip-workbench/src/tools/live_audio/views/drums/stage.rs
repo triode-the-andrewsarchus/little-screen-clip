@@ -392,14 +392,15 @@ impl Drums {
         } else {
             area.top() - 24.
         };
-        let scale = (area.width() * 0.5 - 40.) / 120.;
+        let scale = (area.width() * 0.5 - 45.) / (120. + self.kit.bar.offset.abs());
+        let center = area.center().x + self.kit.bar.offset * scale;
         p.hline(
             area.left() + 12. ..=area.right() - 12.,
             y,
             (1., plot_grid(ui)),
         );
         for sign in [-1., 1.] {
-            let start = pos2(area.center().x + sign * scale * self.kit.spread * 0.5, y);
+            let start = pos2(center + sign * scale * self.kit.spread * 0.5, y);
             let pt = start + vec2(sign * 13., 0.);
             if angled {
                 let foot = pos2(
@@ -440,8 +441,7 @@ impl Drums {
                     self.kit.height =
                         (self.kit.height - response.drag_delta().y / height_scale).clamp(40., 250.);
                 }
-                self.kit.spread =
-                    (((mouse.x - area.center().x) * sign - 13.) * 2. / scale).clamp(0., 240.);
+                self.kit.spread = (((mouse.x - center) * sign - 13.) * 2. / scale).clamp(0., 240.);
             }
         }
         p.text(

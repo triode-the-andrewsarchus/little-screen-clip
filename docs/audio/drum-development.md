@@ -81,3 +81,8 @@ Each pass should check the result in the running workbench or on rendered audio.
 ## Close microphone pairs
 
 - [x] Reconstruct the direct signal of the kick, snare and ride from both capsules at matching gain and polarity, including a muted second mic. At 1080p flipping the snare changed reinforcement from +2.2 dB to −4.6 dB on the same 20 ms attack. The predicted and actual values swapped. Verify the 5 and 80 ms windows and a kick with the second mic off.
+
+## Stereo microphone placement
+
+- [x] Check direction, relative level, signed rear response, arrival differences and saved kit round trips for A/B, X/Y, ORTF, NOS and Blumlein. The 30 one-second shell comparison renders retained identical WAV bytes using the default pair.
+- [x] At 1080p switch from A/B to ORTF, center on the snare, drag the bar, select Blumlein and play the floor tom through the image display. Centered ORTF gave 3.66 ms on both snare paths. Switching to Blumlein preserved coincident arrivals and gave the off-axis China a polarity warning.

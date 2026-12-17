@@ -208,6 +208,35 @@ pub struct Piece {
     pub bottom: f32,
     pub invert: bool,
 }
+
+/// A horizontal stereo bar looking down on the kit. Angle is the full
+/// included angle between the two outward-facing microphone axes.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct StereoBar {
+    pub pattern: Polar,
+    pub angle: f32,
+    pub offset: f32,
+}
+impl Default for StereoBar {
+    fn default() -> Self {
+        Self {
+            pattern: Polar::Omni,
+            angle: 0.,
+            offset: 0.,
+        }
+    }
+}
+
+impl StereoBar {
+    pub const SETUPS: [(&'static str, Polar, f32, f32); 5] = [
+        ("A/B", Polar::Omni, 90., 0.),
+        ("X/Y", Polar::Cardioid, 0., 90.),
+        ("ORTF", Polar::Cardioid, 17., 110.),
+        ("NOS", Polar::Cardioid, 30., 90.),
+        ("Blumlein", Polar::Eight, 0., 90.),
+    ];
+}
+
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Kit {
     #[serde(default)]
@@ -220,6 +249,8 @@ pub struct Kit {
     pub overhead: f32,
     pub height: f32,
     pub spread: f32,
+    #[serde(default)]
+    pub bar: StereoBar,
     pub coupling: f32,
     pub room: f32,
     #[serde(default)]
@@ -306,6 +337,7 @@ impl Kit {
             overhead: 0.45,
             height: 120.,
             spread: 90.,
+            bar: StereoBar::default(),
             room: 0.19,
             space: Room::default(),
             ambience: Ambience::default(),
@@ -325,6 +357,8 @@ impl Kit {
                 .all(|v| (0.0..=1.).contains(v))
             && (40.0..=250.).contains(&self.height)
             && (0.0..=240.).contains(&self.spread)
+            && (-90.0..=90.).contains(&self.bar.offset)
+            && (0.0..=180.).contains(&self.bar.angle)
     }
 }
 impl Piece {
