@@ -277,6 +277,9 @@ fn render_drum_comparisons() {
         (KICK, 0.1, "released"),
         (SNARE, 0.3, "snare"),
         (SNARE, 0.3, "snareoff"),
+        (SNARE, 0.3, "buzzshort"),
+        (SNARE, 0.3, "buzzmedium"),
+        (SNARE, 0.3, "buzzlong"),
         (SNARE, 0.7, "snareouter"),
         (SNARE, 0.3, "brush"),
         (4, 0.27, "brushfloor"),
@@ -319,6 +322,14 @@ fn render_drum_comparisons() {
             match n {
                 "rimshot" | "side" => e.voices[id].rim(kit.pieces[id], n == "side", velocity, 0.),
                 "foot" => e.voices[id].foot(velocity),
+                "buzzshort" | "buzzmedium" | "buzzlong" => {
+                    let grip = match n {
+                        "buzzshort" => Buzz::Short,
+                        "buzzlong" => Buzz::Long,
+                        _ => Buzz::Medium,
+                    };
+                    e.articulate(Action::Press(grip, r, velocity), 0., false);
+                }
                 _ => e.strike(id, if id == HAT { 0.64 } else { r }, velocity),
             }
             let mut writer =
@@ -898,6 +909,52 @@ fn foot_note_produces_a_chick_without_a_stick_or_second_cc4_collision() {
     });
     assert_eq!(standalone.voices[HAT].serial, 1);
     assert!((0..4800).any(|_| standalone.frame()[0].abs() > 0.0001));
+}
+
+#[test]
+fn grip_changes_rebound_spacing_without_retriggering_the_snare() {
+    for (kind, gap, last) in [
+        (Buzz::Short, 26., 65.),
+        (Buzz::Medium, 42., 170.),
+        (Buzz::Long, 55., 285.),
+    ] {
+        let mut e = engine(Kit::default());
+        let play = Play {
+            stroke: Stroke::Buzz(kind),
+            ..Play::default()
+        };
+        e.articulate(play.repeat(), 0., false);
+        let mut peaks = Vec::new();
+        for tick in 0..(RATE * 0.36) as usize {
+            let audio = e.frame();
+            assert!(audio.into_iter().all(f32::is_finite));
+            let force = e.voices[SNARE].force;
+            let ms = 1000. * tick as f32 / RATE;
+            if force > 3. && peaks.last().is_none_or(|t| ms - t > 10.) {
+                peaks.push(ms);
+            }
+        }
+        assert_eq!(e.voices[SNARE].serial, 1);
+        assert!(peaks.len() >= 4, "{kind:?}: {peaks:?}");
+        assert!((peaks[1] - gap).abs() < 6., "{kind:?}: {peaks:?}");
+        assert!(
+            (peaks.last().unwrap() - last).abs() < 35.,
+            "{kind:?}: {peaks:?}"
+        );
+    }
+}
+
+#[test]
+fn damping_cancels_a_press_before_the_next_rebound() {
+    let p = Kit::default().pieces[SNARE];
+    let mut voice = Voice::new(SNARE, p);
+    voice.buzz(p, 0.3, 0.8, 0., Buzz::Long);
+    energy(&mut voice, p, 650);
+    voice.choke();
+    for _ in 0..16000 {
+        voice.frame(p, 0.);
+        assert_eq!(voice.force, 0.);
+    }
 }
 
 #[test]

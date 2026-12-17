@@ -8,6 +8,7 @@ pub enum Stroke {
     Surface,
     Rimshot,
     CrossStick,
+    Buzz(Buzz),
     Pedal,
 }
 
@@ -70,6 +71,7 @@ impl Play {
                 side: self.stroke == Stroke::CrossStick,
                 velocity,
             },
+            (SNARE, Stroke::Buzz(kind)) => Action::Press(kind, self.radius, velocity),
             (HAT, Stroke::Pedal) => Action::Foot(velocity),
             _ => Action::Hit(self.selected, self.radius, velocity),
         }

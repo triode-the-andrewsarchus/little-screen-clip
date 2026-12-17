@@ -111,6 +111,7 @@ pub struct Voice {
     filtered: [f32; 2],
     contact: f32,
     stick: Stick,
+    pub pressed: bool,
     pub local: Pair,
     pub strike: [f32; 3],
     pub patch: f32,
@@ -144,6 +145,7 @@ impl Voice {
             filtered: [0.; 2],
             contact: 0.,
             stick: Stick::default(),
+            pressed: false,
             local: [0.; 2],
             serial: 0,
             pedal_rim: None,
@@ -345,6 +347,7 @@ impl Voice {
     }
     fn begin(&mut self, r: f32, angle: f32, v: f32) {
         self.pedal_rim = None;
+        self.pressed = false;
         self.age = 0;
         self.serial = self.serial.wrapping_add(1);
         self.strike = [r, angle, v];
@@ -434,6 +437,14 @@ impl Voice {
             if k == 10 || k == 11 || (self.id != TIMP && (12..=13).contains(&k)) {
                 m.y[0] = (m.y[0] + v * m.weight * (0.18 + r * 0.38)).min(2.);
             }
+        }
+    }
+
+    pub fn buzz(&mut self, p: Piece, r: f32, v: f32, angle: f32, buzz: surface::Buzz) {
+        self.hit(p, r, v, angle);
+        if p.brush_span().is_none() {
+            self.pressed = true;
+            self.stick.press(buzz, RATE);
         }
     }
 
@@ -536,6 +547,12 @@ impl Voice {
         let j = if self.stick.active() {
             let impulse = self.stick.advance(speed, inverse_mass, 1. / RATE);
             self.force = impulse * RATE;
+            // Later impacts renew the tip noise in proportion to transferred
+            // momentum. The original attack already includes the first one.
+            if self.pressed && self.age > 480 && impulse > 0. {
+                self.attack =
+                    (self.attack + impulse * p.hardness() / (7. * p.stick_mass())).min(2.);
+            }
             impulse
         } else {
             p.beater.drag(speed, inverse_mass, 1. / RATE)
@@ -556,6 +573,9 @@ impl Voice {
     }
     pub fn wire_positions(&self) -> Option<Positions> {
         self.bed.as_ref().map(|bed| bed.displacement_mm())
+    }
+    pub fn press_lift_mm(&self) -> Option<f32> {
+        (self.pressed && self.stick.active()).then_some((-1000. * self.stick.compression).max(0.))
     }
     pub fn beater_speed(&self) -> f32 {
         self.stick.speed

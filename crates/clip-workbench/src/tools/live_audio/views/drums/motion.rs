@@ -96,7 +96,7 @@ impl Motion {
                 if ui
                     .selectable_label(self.replay, "Slow replay")
                     .on_hover_text(
-                        "Inspect the first 64 ms of the last strike, then return to live motion",
+                        "Inspect the attack or the full buzz stroke, then return to live motion",
                     )
                     .clicked()
                 {
@@ -123,6 +123,22 @@ impl Motion {
             .get(self.cursor as usize)
             .filter(|f| Some(f.serial) == serial)
             .map_or(0, |f| f.tick as usize)
+    }
+    pub(super) fn seek(&mut self, tick: u32) {
+        let next = self.frames.partition_point(|f| f.tick < tick);
+        let Some(prev) = next.checked_sub(1) else {
+            self.cursor = 0.;
+            self.paused = true;
+            return;
+        };
+        self.cursor = if let Some(f) = self.frames.get(next)
+            && f.tick - tick < tick - self.frames[prev].tick
+        {
+            next as f32
+        } else {
+            prev as f32
+        };
+        self.paused = true;
     }
     // Sample the leading edge of both plates using the very same shape
     // functions as the wireframe. One shared scale preserves relative motion.
@@ -272,14 +288,17 @@ impl Motion {
             trace_color(ui, AQUA),
         );
         if !self.paused && self.replay {
-            if frame.tick >= 3072 || self.cursor >= end {
+            let last = if frame.pressed { 16_384 } else { 3072 };
+            if frame.tick >= last || self.cursor >= end {
                 self.replay = false;
                 self.cursor = end;
                 ui.ctx().request_repaint();
                 return;
             }
+            let stride = if frame.tick < 3072 { 2. } else { 8. };
             self.cursor = (self.cursor
-                + ui.input(|i| i.stable_dt.min(0.05)) * voice::RATE * 0.5
+                + ui.input(|i| i.stable_dt.min(0.05)) * voice::RATE
+                    / stride
                     / [100., 250., 40.][self.speed])
                 .min(end);
             ui.ctx().request_repaint();
@@ -394,30 +413,42 @@ impl Motion {
                 }
                 return;
             }
-            let j = (f.strike[0] * RINGS as f32).round() as usize;
-            let k = (f.strike[1].rem_euclid(TAU) / TAU * SPOKES as f32).round() as usize % SPOKES;
-            let pt = nodes[j.min(RINGS) * SPOKES + k].0;
-            let width = f.patch * r;
-            if f.brush {
-                draw_brush(p, f, &nodes, pt, width);
-                return;
-            }
-            if width > 0. {
-                let radii = vec2(width, width * layer.tilt());
-                let fill = if f.force > 0. { 0.8 } else { 0.16 };
-                p.add(egui::Shape::ellipse_filled(
-                    pt,
-                    radii,
-                    GOLD.gamma_multiply(fill),
-                ));
-                p.add(egui::Shape::ellipse_stroke(pt, radii, (1.5, GOLD)));
-            } else {
-                p.circle_stroke(pt, 10., (1.5, GOLD));
-            }
-            p.circle_filled(pt, 3., Color32::BLACK);
-            p.circle_filled(pt, 2., GOLD);
+            draw_contact(p, f, &nodes, r, layer.tilt());
         }
     }
+}
+
+fn draw_contact(p: &Painter, f: &sound::Snapshot, nodes: &[(Pos2, Color32)], r: f32, tilt: f32) {
+    let j = (f.strike[0] * RINGS as f32).round() as usize;
+    let k = (f.strike[1].rem_euclid(TAU) / TAU * SPOKES as f32).round() as usize % SPOKES;
+    let pt = nodes[j.min(RINGS) * SPOKES + k].0;
+    let width = f.patch * r;
+    if f.brush {
+        draw_brush(p, f, nodes, pt, width);
+        return;
+    }
+    if let Some(gap) = f.lift_mm {
+        // Draw a foreshortened shaft from the moving tip. Both the
+        // head and gap are exaggerated for slow-motion inspection.
+        let tip = pt - vec2(0., gap.min(100.) * r * 0.004);
+        let handle = tip + vec2(0.29, -0.34) * r;
+        p.line_segment([tip, handle], (5., GOLD));
+        p.circle_filled(tip, 4., GOLD);
+    }
+    if width > 0. {
+        let radii = vec2(width, width * tilt);
+        let fill = if f.force > 0. { 0.8 } else { 0.16 };
+        p.add(egui::Shape::ellipse_filled(
+            pt,
+            radii,
+            GOLD.gamma_multiply(fill),
+        ));
+        p.add(egui::Shape::ellipse_stroke(pt, radii, (1.5, GOLD)));
+    } else {
+        p.circle_stroke(pt, 10., (1.5, GOLD));
+    }
+    p.circle_filled(pt, 3., Color32::BLACK);
+    p.circle_filled(pt, 2., GOLD);
 }
 
 fn draw_brush(

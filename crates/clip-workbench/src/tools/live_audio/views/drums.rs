@@ -320,6 +320,34 @@ impl Drums {
             ));
         }
     }
+    fn snare_controls(&mut self, ui: &mut Ui) {
+        use surface::Buzz;
+        let sticks = self.kit.pieces[SNARE].brush_span().is_none();
+        if !sticks && matches!(self.play.stroke, Stroke::Buzz(_)) {
+            self.play.stroke = Stroke::Surface;
+        }
+        let mut stroke_button = |ui: &mut Ui, stroke, title: &str| {
+            if ui
+                .selectable_label(self.play.stroke == stroke, title)
+                .clicked()
+            {
+                self.play.stroke = stroke;
+                self.trigger(self.play.repeat());
+            }
+        };
+        stroke_button(ui, Stroke::Rimshot, "Rimshot");
+        stroke_button(ui, Stroke::CrossStick, "Side stick");
+        if sticks {
+            ui.separator();
+            ui.label("Buzz")
+                .on_hover_text("One press with several rebounds at the last strike position.");
+            stroke_button(ui, Stroke::Buzz(Buzz::Short), "Short");
+            stroke_button(ui, Stroke::Buzz(Buzz::Medium), "Medium");
+            stroke_button(ui, Stroke::Buzz(Buzz::Long), "Long");
+        }
+        ui.separator();
+        controls::strainer(ui, &mut self.kit.pieces[SNARE]);
+    }
     fn perform(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             if ui.button("Strike  ·  Space").clicked() {
@@ -353,20 +381,7 @@ impl Drums {
                 }
             }
             if i == SNARE {
-                for (stroke, title) in [
-                    (Stroke::Rimshot, "Rimshot"),
-                    (Stroke::CrossStick, "Side stick"),
-                ] {
-                    if ui
-                        .selectable_label(self.play.stroke == stroke, title)
-                        .clicked()
-                    {
-                        self.play.stroke = stroke;
-                        self.trigger(self.play.repeat());
-                    }
-                }
-                ui.separator();
-                controls::strainer(ui, &mut self.kit.pieces[i]);
+                self.snare_controls(ui);
             }
             if i == HAT {
                 self.pedal_controls(ui);

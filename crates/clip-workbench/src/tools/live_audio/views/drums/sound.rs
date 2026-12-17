@@ -4,6 +4,7 @@ mod console;
 mod room;
 use super::{
     model::*,
+    surface::Buzz,
     voice::{RATE, Voice},
 };
 pub use console::Incidence;
@@ -50,6 +51,7 @@ impl Default for Play {
 #[derive(Clone, Copy)]
 pub enum Action {
     Hit(usize, f32, f32),
+    Press(Buzz, f32, f32),
     Sweep { speed: f32 },
     Pedal { from: f32 },
     Foot(f32),
@@ -317,6 +319,16 @@ impl Engine {
                 self.voices[i].hit(self.state.kit.pieces[i], r, v, angle);
                 i
             }
+            Action::Press(buzz, radius, velocity) => {
+                self.voices[SNARE].buzz(
+                    self.state.kit.pieces[SNARE],
+                    radius,
+                    velocity,
+                    angle,
+                    buzz,
+                );
+                SNARE
+            }
             Action::Rim { side, velocity } => {
                 self.voices[SNARE].rim(self.state.kit.pieces[SNARE], side, velocity, angle);
                 SNARE
@@ -384,6 +396,8 @@ pub struct Snapshot {
     pub field: super::surface::Field,
     pub wires: Option<super::voice::Positions>,
     pub brush: bool,
+    pub pressed: bool,
+    pub lift_mm: Option<f32>,
     pub beater_speed: f32,
     pub held: bool,
 }
@@ -430,6 +444,7 @@ impl Envelope {
 }
 
 pub struct Reading {
+    pub end: bool,
     pub serial: u32,
     pub id: usize,
     pub tick: u32,
@@ -437,10 +452,11 @@ pub struct Reading {
     pub force: f32,
 }
 // Keep the attack dense enough to inspect impact, then decimate the
-// remaining movement. Fewer than 4,000 snapshots per uninterrupted hit.
-fn capture_tick(tick: u32) -> bool {
+// remaining movement. Keep later rebounds at 6 kHz for buzz strokes.
+fn capture_tick(tick: u32, pressed: bool) -> bool {
     match tick {
         1..=3072 => tick.is_multiple_of(2),
+        3073..=16_384 if pressed => tick.is_multiple_of(8),
         3073..=24_000 => tick.is_multiple_of(48),
         24_001..=480_000 => tick.is_multiple_of(240),
         _ => false,
@@ -477,8 +493,14 @@ impl Iterator for Stream {
         let v = &self.engine.voices[id];
         let tick = v.age();
         let sample = self.engine.mics[id].direct * console::INPUT_GAIN;
-        if tick <= HIT_SAMPLES as u32 {
+        let length = if v.pressed {
+            2 * HIT_SAMPLES
+        } else {
+            HIT_SAMPLES
+        } as u32;
+        if tick <= length {
             let _ = self.trace.push(Trace::Attack(Reading {
+                end: tick == length,
                 serial: v.serial,
                 id,
                 tick,
@@ -493,7 +515,7 @@ impl Iterator for Stream {
         let final_tick = self
             .last_motion
             .filter(|&(i, s, _)| settled && id == i && s == v.serial);
-        if capture_tick(tick) || final_tick.is_some() {
+        if capture_tick(tick, v.pressed) || final_tick.is_some() {
             let tick = final_tick.map_or(tick, |(_, _, t)| t + 1);
             if self
                 .motion
@@ -509,6 +531,8 @@ impl Iterator for Stream {
                     wires: v.wire_positions(),
                     held: self.engine.state.kit.pieces[id].buried,
                     brush: v.brushing(),
+                    pressed: v.pressed,
+                    lift_mm: v.press_lift_mm(),
                     beater_speed: v.beater_speed(),
                 })
                 .is_ok()

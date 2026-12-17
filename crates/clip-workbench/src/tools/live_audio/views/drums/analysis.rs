@@ -40,7 +40,7 @@ pub(super) struct Comparison {
     pending: Hit,
     show_decay: bool,
     follow_pin: bool,
-    plans: [Option<meter::Plan>; 4],
+    plans: [Option<meter::Plan>; 5],
 }
 
 impl Comparison {
@@ -102,12 +102,12 @@ impl Comparison {
         }
         h.wave.push(r.sample);
         h.contact.push(r.force.max(0.));
-        if h.wave.len() == HIT_SAMPLES {
+        if r.end {
             self.finish_hit();
         }
     }
     fn finish_hit(&mut self) {
-        // A roll can retrigger before 171 ms. Analyze a complete shorter
+        // A roll can retrigger before the full window. Analyze a complete shorter
         // attack window and retain the actual length in the display.
         let len = self.pending.wave.len();
         if len < 1024 {
@@ -168,7 +168,7 @@ impl Comparison {
             }
         });
     }
-    fn direct_plot(&mut self, ui: &mut Ui, h: f32, tick: usize) {
+    fn direct_plot(&mut self, ui: &mut Ui, h: f32, motion: &mut motion::Motion) {
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.show_decay,false,"Waveform").on_hover_text("Direct mics during the attack");
             ui.selectable_value(&mut self.show_decay,true,"Decay").on_hover_text("Time since the strike to the last 10 ms block above each threshold, relative to the strongest block. ≥ marks an unfinished tail.");
@@ -184,10 +184,10 @@ impl Comparison {
         if self.show_decay {
             self.decay_plot(ui, h);
         } else {
-            self.timeline(ui, h, false, tick);
+            self.timeline(ui, h, false, motion);
         }
     }
-    fn timeline(&self, ui: &mut Ui, h: f32, force: bool, tick: usize) {
+    fn timeline(&self, ui: &mut Ui, h: f32, force: bool, motion: &mut motion::Motion) {
         let samples: fn(&Hit) -> &[f32] = if force { |h| &h.contact } else { |h| &h.wave };
         // Resolve short hard-tip contacts without cutting off a soft
         // mallet or the tail of a pinned strike in a comparison.
@@ -197,7 +197,7 @@ impl Comparison {
                 .filter_map(|(h, _)| h.contact.iter().rposition(|&f| f > 0.))
                 .max()
                 .unwrap_or(479);
-            [24, 48, 96, 240, 480, 960, 2400, 4800]
+            [24, 48, 96, 240, 480, 960, 2400, 4800, 9600, 16384]
                 .into_iter()
                 .find(|&end| end > last + 2)
                 .unwrap_or(HIT_SAMPLES)
@@ -234,6 +234,20 @@ impl Comparison {
                 .map(|(i, v)| pos2(x(i), base - scale * v))
                 .collect();
             p.add(egui::Shape::line(points, (1.3, trace_color(ui, ink))));
+        }
+        let tick = motion.tick(self.current.as_ref().map(|hit| hit.serial));
+        if tick > 0 {
+            let response = ui
+                .interact(
+                    rect,
+                    ui.scope_id().with(("strike-time", force)),
+                    Sense::click_and_drag(),
+                )
+                .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+            if let Some(pt) = response.interact_pointer_pos() {
+                let sample = egui::remap_clamp(pt.x, plot.x_range(), 1.0..=n as f32);
+                motion.seek(sample.round() as u32);
+            }
         }
         if tick > 0 && tick <= n {
             p.vline(x(tick - 1), plot.y_range(), (1., ui.visuals().text_color()));
@@ -330,14 +344,13 @@ impl Drums {
         let height = (ui.available_height() * 0.57).max(300.);
         ui.columns(2, |cols| {
             self.closeup(&mut cols[0], height);
-            let tick = self
-                .motion
-                .tick(self.analysis.current.as_ref().map(|hit| hit.serial));
             let chart = height * 0.5 - 38.;
             if !self.motion.pedal_plot(&mut cols[1], chart) {
-                self.analysis.timeline(&mut cols[1], chart, true, tick);
+                self.analysis
+                    .timeline(&mut cols[1], chart, true, &mut self.motion);
             }
-            self.analysis.direct_plot(&mut cols[1], chart, tick);
+            self.analysis
+                .direct_plot(&mut cols[1], chart, &mut self.motion);
         });
         self.perform(ui);
         self.analysis
@@ -359,6 +372,7 @@ mod tests {
 
     fn sine(serial: u32, tick: u32, hz: f32) -> Reading {
         Reading {
+            end: tick == HIT_SAMPLES as u32,
             id: SNARE,
             serial,
             tick,
@@ -387,6 +401,24 @@ mod tests {
         }
         assert_eq!(view.pinned.unwrap().peak, Some((hz, level)));
         assert!((view.current.unwrap().peak.unwrap().0 - 267.).abs() < 0.15);
+    }
+
+    #[test]
+    fn extended_contact_window_includes_late_rebounds() {
+        let mut view = Comparison::default();
+        let end = 2 * HIT_SAMPLES as u32;
+        for tick in 1..=end {
+            let mut sample = sine(1, tick, 212.);
+            sample.end = tick == end;
+            if tick == 13824 {
+                sample.force = 4.;
+            }
+            view.ingest(sample);
+        }
+        let hit = view.current.unwrap();
+        assert_eq!(hit.contact[13823], 4.);
+        assert_eq!(hit.wave.len(), end as usize);
+        assert!((hit.peak.unwrap().0 - 212.).abs() < 0.15);
     }
 
     #[test]

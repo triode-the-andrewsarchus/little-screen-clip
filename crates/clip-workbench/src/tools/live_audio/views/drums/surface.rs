@@ -164,15 +164,27 @@ pub fn pickup(id: usize, k: usize, p: Piece) -> Pair {
     weight
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Buzz {
+    Short,
+    #[default]
+    Medium,
+    Long,
+}
+
 #[derive(Default, Clone, Copy)]
 pub struct Stick {
     pub speed: f32,
     // Negative values are a gap, positive values compress the tip.
-    compression: f32,
+    pub(super) compression: f32,
     mass: f32,
     stiffness: f32,
     remaining: u32,
     felt: bool,
+    spring: f32,
+    preload: f32,
+    squeeze: f32,
+    limit: f32,
 }
 impl Stick {
     pub fn new(hardness: f32, v: f32, mass: f32) -> Self {
@@ -182,7 +194,7 @@ impl Stick {
             mass,
             stiffness: 0.65e6 * (1. + 24. * hardness.powi(3)),
             remaining: 480,
-            felt: false,
+            ..Self::default()
         }
     }
     pub fn plate(p: Piece, v: f32) -> Self {
@@ -200,8 +212,23 @@ impl Stick {
             stiffness,
             felt,
             remaining: 480,
-            compression: 0.,
+            ..Self::default()
         }
+    }
+    // Project the grip's restoring torque and finger pressure onto the tip.
+    // A looser grip lets the stick travel farther. Contact times and speeds
+    // emerge from the collisions with the moving head.
+    pub fn press(&mut self, buzz: Buzz, rate: f32) {
+        let (duration, omega, limit, load) = match buzz {
+            Buzz::Short => (0.078, 48., 167., 252.),
+            Buzz::Medium => (0.186, 50., 106., 91.),
+            Buzz::Long => (0.3, 57., 67., 14.),
+        };
+        self.remaining = (duration * rate) as u32;
+        self.spring = omega * omega;
+        self.limit = limit * limit;
+        self.squeeze = (self.limit - self.spring) / (duration * rate * 0.5);
+        self.preload = load * self.speed / 5.32;
     }
     pub fn active(self) -> bool {
         self.remaining > 0
@@ -211,10 +238,14 @@ impl Stick {
     pub fn advance(&mut self, mut velocity: f32, inverse_mass: f32, dt: f32) -> f32 {
         let mut impulse = 0.;
         self.remaining -= 1;
+        if self.spring > 0. {
+            self.spring = (self.spring + self.squeeze).min(self.limit);
+            self.speed += dt * (self.preload - self.spring * self.compression - 10. * self.speed);
+        }
         for _ in 0..4 {
             self.compression += (self.speed - velocity) * (dt * 0.25);
             if self.compression <= 0. {
-                if self.speed <= 0. {
+                if self.speed <= 0. && self.spring == 0. {
                     self.remaining = 0;
                     break;
                 }

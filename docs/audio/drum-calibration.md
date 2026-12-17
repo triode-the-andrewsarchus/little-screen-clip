@@ -84,3 +84,9 @@ For the high tom struck at 27% radius at three velocities, the median dominant 3
 | 3 g at center | 102 | 170 ms | 520 ms |
 
 These are simulated changes. A separate direction test excites two perpendicular modes together. A pad on the stationary diameter of one leaves that component unchanged while braking the other.
+
+## Press strokes
+
+Across 288 MDLib snare buzzes and 24 Virtuosity buzzes we used the wires-off recordings to estimate rebound spacing. The detector used 1 ms energy above 10 kHz, peaks at least 10 ms apart within 27 dB of the strongest, with 8 dB prominence. It found at least three peaks in 142 out of 144 MDLib buzzes and only two of the 96 ordinary controls. The first gaps were 26, 42 and 55 ms for short, medium and long. Secondary acoustic peaks are proxies for tip contacts. Grip forces and coefficients of restitution are unknown.
+
+The stick has a spring and preload at the grip that tighten as the player presses. The same moving membrane drives every collision. [Oss’s free rebound experiment](https://iris.unitn.it/retrieve/8e75e667-bae9-4b03-9889-bb8919eaf733/Oss_2022_Phys._Educ._57_065021.pdf) covers the unforced case. At 29% radius and velocity 0.76 the studio snare gives major force peaks about 25, 42 and 56 ms after first contact. A medium press reaches −20 and −40 dB at 180 and 240 ms versus 215 and 475 ms recorded. Long presses still lack some quiet sustain. The same player does not produce identical bounces on every drum.
