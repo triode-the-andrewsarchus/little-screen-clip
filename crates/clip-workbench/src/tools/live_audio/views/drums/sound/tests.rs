@@ -273,6 +273,66 @@ fn ride_bow_attack_follows_the_nearer_overhead_without_changing_coincident_mics(
 }
 
 #[test]
+fn spaced_cymbal_pickups_spread_the_impulse_without_changing_energy_or_arrival() {
+    let mut m = Mics::new();
+    let mut kit = Kit::default();
+    m.set(RIDE, &kit, 3);
+    let mut energy = [0.; 2];
+    let mut moment = [0.; 2];
+    let mut cross = 0.;
+    for n in 0..4096 {
+        let input = f32::from(n == 0);
+        let [a, b] = m.scatter.each_mut().map(|s| s.phase(input, n));
+        assert!(n > 0 || (a > 0. && b > 0.));
+        cross += a * b;
+        for (i, v) in [a, b].into_iter().enumerate() {
+            energy[i] += v * v;
+            moment[i] += n as f32 * v;
+        }
+    }
+    assert!(energy.into_iter().all(|x| (x - 1.).abs() < 1e-4));
+    assert!((moment[0] - moment[1]).abs() < 0.001);
+    assert!(cross.abs() < 0.5);
+    kit.spread = 0.;
+    m.set(RIDE, &kit, 3);
+    for (n, sample) in [0.25, -0.9, 0.].into_iter().enumerate() {
+        assert_eq!(
+            m.scatter.each_mut().map(|s| s.phase(sample, n)),
+            [sample; 2]
+        );
+    }
+}
+
+#[test]
+fn overheads_keep_the_pitched_tom_arrival_and_reset_when_the_pair_collapses() {
+    let mut m = Mics::new();
+    let mut kit = Kit::default();
+    let v = Voice::new(2, kit.pieces[2]);
+    m.set(2, &kit, 3);
+    let arrival = [m.taps[2], m.taps[3]];
+    for n in 0..512 {
+        let mut buses = Levels::default();
+        m.capture(2, [f32::from(n == 0), 0.], &v, &mut buses);
+        for (side, t) in arrival.iter().enumerate() {
+            let expected = if n == t.delay { t.level[side] } else { 0. };
+            assert_eq!(buses[OVERHEAD][side], expected);
+        }
+    }
+    for n in 0..512 {
+        m.capture(2, [0., f32::from(n == 0)], &v, &mut Levels::default());
+    }
+    kit.spread = 0.;
+    m.set(2, &kit, 3);
+    kit.spread = 90.;
+    m.set(2, &kit, 3);
+    for _ in 0..64 {
+        let mut buses = Levels::default();
+        m.capture(2, [0.; 2], &v, &mut buses);
+        assert_eq!(buses[OVERHEAD], [0.; 2]);
+    }
+}
+
+#[test]
 fn overhead_alignment_respects_distance_and_preserves_stereo_difference() {
     let mut m = Mics::new();
     let mut kit = Kit::default();

@@ -98,6 +98,42 @@ struct Tap {
     focus: f32,
     bow: f32,
 }
+// Short Schroeder allpasses approximate the different paths across
+// a vibrating surface. The two delay sums match, so low frequencies
+// retain the geometric arrival difference. No crossfeed or extra noise.
+#[derive(Default)]
+struct Scatter {
+    history: [[f32; 32]; 4],
+    gain: f32,
+    wet: f32,
+    delays: [usize; 4],
+}
+impl Scatter {
+    fn set(&mut self, span: f32, near: bool) {
+        // Span is the projected rim-to-centre path difference in samples.
+        // Bound the feedback at small spacings and blend to coincident.
+        self.wet = (span / 4.).min(1.);
+        self.gain = (1. - 0.44 * span / 20.).clamp(0.56, 0.9);
+        self.delays = if near { [4, 9, 15, 22] } else { [5, 7, 14, 24] };
+        if self.wet == 0. {
+            self.history = [[0.; 32]; 4];
+        }
+    }
+    fn phase(&mut self, input: f32, pos: usize) -> f32 {
+        if self.wet == 0. {
+            return input;
+        }
+        let mut sample = input;
+        for (buf, lag) in self.history.iter_mut().zip(self.delays) {
+            let prev = buf[pos.wrapping_sub(lag) & 31];
+            let next = self.gain * sample + prev;
+            buf[pos & 31] = sample - self.gain * next;
+            sample = next;
+        }
+        input + self.wet * (sample - input)
+    }
+}
+
 // Opposite stage corners, including stand height, are under 225 cm
 // apart (315 samples at 48 kHz). Mic paths use the longer history below.
 const PRESSURE_HISTORY: usize = 512;
@@ -109,6 +145,7 @@ struct Mics {
     lift: [f32; 2],
     taps: [Tap; 4],
     early: room::Early,
+    scatter: [Scatter; 2],
     quiet: usize,
     spill: [[Spill; 2]; N],
     pressure: Box<[f32; PRESSURE_HISTORY]>,
@@ -124,6 +161,7 @@ impl Mics {
             lift: [0.; 2],
             taps: Default::default(),
             early: Default::default(),
+            scatter: Default::default(),
             quiet: 4096,
             spill: Default::default(),
             pressure: Box::new([0.; PRESSURE_HISTORY]),
@@ -215,6 +253,16 @@ impl Mics {
             self.taps[2].bow = (1. - bias) * norm - 1.;
             self.taps[3].bow = (1. + bias) * norm - 1.;
         }
+        if (SNARE..=CHINA).contains(&i) {
+            // The microphones see different regions of the same moving
+            // surface. Project one radius onto their two sight lines.
+            let dx = (k.positions.0[i][0] - 0.5) * 180.;
+            let left = (dx + 0.5 * k.spread) / distances[0];
+            let right = (dx - 0.5 * k.spread) / distances[1];
+            let span = p.size * 1.27 * RATE / 34300. * (left - right).abs();
+            self.scatter[0].set(span, dx <= 0.);
+            self.scatter[1].set(span, dx > 0.);
+        }
         self.early.set(i, k);
         for (dest, tap) in self.spill.iter_mut().enumerate() {
             *tap = [false, true].map(|bottom| Spill::between(i, dest, k, solo, bottom));
@@ -261,6 +309,15 @@ impl Mics {
                 self.bass[i] += (sample - self.bass[i]) * 0.02073;
                 sample += self.lift[i] * self.bass[i];
                 self.direct += sample * self.close_gain[i];
+            } else {
+                // On shells keep the pitched head in phase with the close
+                // mics. Only the wires, hoop and attack are distributed.
+                let scatter = &mut self.scatter[i - 2];
+                sample = if metal(id) {
+                    scatter.phase(sample, self.pos)
+                } else {
+                    low + scatter.phase(hi * t.bright, self.pos)
+                };
             }
             let mix = &mut buses[if i < 2 { id } else { OVERHEAD }];
             mix[0] += sample * t.level[0];
