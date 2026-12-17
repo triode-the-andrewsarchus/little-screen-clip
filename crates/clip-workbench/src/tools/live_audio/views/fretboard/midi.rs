@@ -1,6 +1,6 @@
 //! One independent ringing voice per playable string or linked course.
 use super::*;
-use crate::tools::midi_monitor::input::Worker;
+use crate::tools::midi_monitor::input::{Filter, Worker};
 use std::{
     collections::BTreeSet,
     sync::{Arc, atomic::Ordering::Relaxed},
@@ -190,7 +190,7 @@ impl Midi {
             return;
         }
         if self.worker.is_none() && self.error.is_empty() {
-            match Worker::instrument(ui.ctx()) {
+            match Worker::instrument(ui.ctx(), Filter::Fretboard) {
                 Ok(w) => self.worker = Some(w),
                 Err(e) => self.error = e,
             }

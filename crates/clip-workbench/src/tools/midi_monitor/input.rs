@@ -64,6 +64,47 @@ pub struct Inventory {
     pub active: BTreeSet<String>,
     pub errors: Vec<String>,
 }
+#[derive(Clone, Copy)]
+pub enum Filter {
+    Monitor,
+    Fretboard,
+    Drums,
+}
+
+impl Filter {
+    fn accepts(self, bytes: &[u8]) -> bool {
+        match self {
+            Self::Monitor => true,
+            Self::Fretboard => matches!(
+                bytes,
+                [0x80..=0x9f, _, _] | [0xb0..=0xbf, 64 | 120 | 121 | 123, _] | [0xff]
+            ),
+            Self::Drums => matches!(
+                bytes,
+                [0x90..=0xaf, _, _] | [0xb0..=0xbf, 4 | 120 | 121 | 123, _] | [0xff]
+            ),
+        }
+    }
+}
+
+#[test]
+fn drum_controls_reach_the_kit_without_flooding_the_fretboard() {
+    for status in [0x90, 0x99, 0x9f] {
+        for v in [0, 64, 127] {
+            let note = [status, 49, v];
+            assert!(Filter::Drums.accepts(&note) && Filter::Fretboard.accepts(&note));
+            for event in [[status + 16, 49, v], [status + 32, 4, v]] {
+                assert!(Filter::Drums.accepts(&event));
+                assert!(!Filter::Fretboard.accepts(&event));
+            }
+        }
+    }
+    assert!(Filter::Fretboard.accepts(&[0xb9, 64, 127]));
+    assert!(!Filter::Drums.accepts(&[0xb9, 64, 127]));
+    assert!(!Filter::Drums.accepts(&[0xf8]));
+    assert!(Filter::Monitor.accepts(&[0xf8]));
+}
+
 pub struct Worker {
     requests: Sender<Selection>,
     pub ports: Receiver<Inventory>,
@@ -72,19 +113,19 @@ pub struct Worker {
 }
 impl Worker {
     pub fn start(selection: Selection, ctx: &egui::Context) -> Result<Self, String> {
-        Self::listen(selection, ctx.clone(), false)
+        Self::listen(selection, ctx.clone(), Filter::Monitor)
     }
-    pub fn instrument(ctx: &egui::Context) -> Result<Self, String> {
+    pub fn instrument(ctx: &egui::Context, filter: Filter) -> Result<Self, String> {
         Self::listen(
             Selection {
                 all: true,
                 ..Default::default()
             },
             ctx.clone(),
-            true,
+            filter,
         )
     }
-    fn listen(selection: Selection, ctx: egui::Context, instrument: bool) -> Result<Self, String> {
+    fn listen(selection: Selection, ctx: egui::Context, filter: Filter) -> Result<Self, String> {
         let (requests, rx) = mpsc::channel();
         let (inventory, ports) = mpsc::channel();
         let (tx, events) = mpsc::sync_channel(4096);
@@ -105,7 +146,7 @@ impl Worker {
                         &output,
                         start,
                         &ctx,
-                        instrument,
+                        filter,
                     );
                     if previous.as_ref() != Some(&snapshot) {
                         if inventory.send(snapshot.clone()).is_err() {
@@ -142,7 +183,7 @@ fn refresh(
     dropped: &Arc<AtomicU64>,
     start: Instant,
     ctx: &egui::Context,
-    instrument: bool,
+    filter: Filter,
 ) -> Inventory {
     let mut snapshot = Inventory {
         names: Default::default(),
@@ -171,14 +212,7 @@ fn refresh(
             continue;
         }
         let name = snapshot.names[&id].clone();
-        match subscribe(
-            p,
-            tx.clone(),
-            dropped.clone(),
-            start,
-            ctx.clone(),
-            instrument,
-        ) {
+        match subscribe(p, tx.clone(), dropped.clone(), start, ctx.clone(), filter) {
             Ok(c) => {
                 connections.insert(id, (name, c));
             }
@@ -194,7 +228,7 @@ fn subscribe(
     dropped: Arc<AtomicU64>,
     start: Instant,
     ctx: egui::Context,
-    instrument: bool,
+    filter: Filter,
 ) -> Result<MidiInputConnection<()>, String> {
     let mut input = MidiInput::new("Little Clip MIDI").map_err(|e| e.to_string())?;
     input.ignore(Ignore::None);
@@ -204,12 +238,7 @@ fn subscribe(
             &port,
             "Monitor",
             move |timestamp, bytes, _| {
-                if instrument
-                    && !matches!(
-                        bytes,
-                        [0x80..=0x9f, _, _] | [0xb0..=0xbf, 64 | 120 | 121 | 123, _] | [0xff]
-                    )
-                {
+                if !filter.accepts(bytes) {
                     return;
                 }
                 let packet = Packet {

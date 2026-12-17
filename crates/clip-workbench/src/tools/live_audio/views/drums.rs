@@ -16,7 +16,7 @@ mod tension;
 mod tune;
 mod voice;
 use super::*;
-use crate::tools::midi_monitor::input::Worker;
+use crate::tools::midi_monitor::input::{Filter, Worker};
 use model::*;
 use sound::{Action, Audio, Pattern, Play, Stroke};
 
@@ -139,7 +139,7 @@ impl Drums {
             return;
         }
         if self.midi.is_none() {
-            match Worker::instrument(ui.ctx()) {
+            match Worker::instrument(ui.ctx(), Filter::Drums) {
                 Ok(w) => self.midi = Some(w),
                 Err(e) => {
                     self.error = e;
