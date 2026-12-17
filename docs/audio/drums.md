@@ -1,0 +1,85 @@
+# Drums
+
+Open **Audio → Drums** or run `clip-workbench --tool drums` in its own window.
+
+## Start with a sound
+
+1. Pick a kit. Strike a head or cymbal anywhere on its surface. Move from the center toward the rim to hear the attack change. Right-click to damp it. The letter on each instrument plays it, and Space repeats the last selection. **Percussion** switches to timpani, taiko and rototom.
+2. Start **Repeat selected** for a steady comparison, or **Backbeat** to hear the snare react to the kick. Turn **Sympathy** down to isolate acoustic coupling. **Mic bleed** controls how much the other close mics pick up. Those two effects are independent.
+3. Choose **Copy A → B**, switch to B and change one thing. Try releasing the kick beater, opening the port, taking the wires off a snare or drilling a cymbal. Switch between A and B without restarting the beat. The gold lines mark resonances of the other setup. The output plot shows stereo peaks over the last two seconds in dBFS.
+4. Use **Save kit** to store a named setup in `drum-kits.json` next to the user configuration. Presets remain available. Select an existing custom name to update it. Undo and redo apply to edits within the current comparison.
+
+Set the hi-hat opening, strike the hat and hold Shift to close it. Release quickly for a splash. For a partial close use the **Open** control or a MIDI pedal. Enable **MIDI** for all inputs. The kit accepts common GM drum notes, note velocity, polyphonic pressure to choke and CC4 for continuous hi-hat pressure. With CC4, the pedal sets the gap even when the pad sends a closed-hat note. Notes 65–67 are local extensions for the three percussion pieces. **Stop all** turns off the loop, MIDI and audio.
+
+## Match your kit
+
+Set dimensions and construction first. Changing diameter rescales pitch at constant ideal tension. When changing the head material at a fixed lug target, the estimated tension changes instead. **Tune** shifts the target by semitones while preserving the relative tuning of the two heads within the available range. In the tom view, choose an interval to tune the two higher toms from the floor tom. Click the pitch readouts to audition the run.
+
+For a real drum, pause playback. In **Tune**, choose a PipeWire input and select a head. Mute the opposite head, click a lug, press **Listen for tap**, wait a moment for the noise reading, then tap near that lug. The tuner looks for a sustained spectral peak near the target and displays a correction in Hz. **Next opposite** walks the drum in opposing pairs. For **Whole drum**, let the instrument ring freely. A detected peak can be an overtone, particularly on timpani. Treat corrections as guidance and recheck after adjustments.
+
+In **Microphones**, drag the capsule to change its distance and radial position. Check mono while changing polarity and moving overheads. Alignment advances each instrument's overhead pair to its first close arrival, preserving the stereo delay between capsules. Room sound is a pair of early reflections. The under mic uses a depth delay and different balance of attack and body. These are virtual listening positions, with no stored microphone impulse responses or room survey.
+
+## Design and model
+
+The playable overhead view draws on the supplied video. [Tune-Bot](https://tune-bot.com/tuning-guide/) informed the separation of lug pitch and overall pitch. [MODO DRUM](https://www.ikmultimedia.com/products/mododrum/) and [Superior Drummer](https://www.toontrack.com/blog/how-to-achieve-a-realistic-programmed-drum-sound-with-bleed-in-superior-drummer-3/) informed the construction and bleed controls. [Shure's microphone guide](https://www.shure.com/en-US/docs/education/Microphone-Techniques-for-Recording) provides practical placement context.
+
+Each strike adds momentum to a running bank of damped oscillators at 48 kHz. The reduced model combines circular membrane mode ratios, empirical assembled pitch, an air spring between heads, a vent resonance, shell modes, a short pitch glide, stochastic stick noise and wire excitation. Cymbals use dispersive modes with material, profile and cutout adjustments. Pedal movement changes damping and mode spacing. Contact and residual motion contribute to the sound on release. The pressure proxy from each radiating body excites its neighbors before microphone mixing. The kit and the three auxiliary instruments occupy separate groups.
+
+Relevant acoustics include [coupled drumheads](https://huskiecommons.lib.niu.edu/allgraduate-thesesdissertations/974/), [strike intensity](https://pubs.aip.org/asa/jasa/article/150/1/202/606515/The-evolution-of-drum-modes-with-strike-intensity), [hi-hat contact](https://www.jstage.jst.go.jp/article/ast/44/5/44_E2293/_article) and [preferred timpani modes](https://wtt.pauken.org/chapter-3/preferred-modes). The model simplifies contact, radiation and losses. Material names, shell dimensions, hole patterns and wire varieties give comparative estimates. Predicting an exact instrument would require its measured geometry, individual head and wire properties, tension field and acoustic environment.
+
+## Comparing against recordings
+
+These reference recordings stay outside the project. The app synthesizes every hit locally.
+
+* [TU Berlin anechoic array database](https://depositonce.tu-berlin.de/items/b194da8b-e98c-4761-9100-2b0bb6ba93e8), [technical documentation](https://api-depositonce.tu-berlin.de/server/api/core/bitstreams/8d25bc14-a882-4f45-be0d-7e0c0035221c/content) and [instrument notes](https://api-depositonce.tu-berlin.de/server/api/core/bitstreams/d774aa3c-50f6-4170-bc14-67d7ab1b44be/content). The 19 hand-crank and 18 pedal timpani recordings have 32 calibrated, frequency-compensated microphone channels. Compare capsules 13, 1, 29 and 19 at different elevations. Capsule 13 faces the head at 2.06 m. The SOFA metadata says D2 with A at 430 Hz. The dominant measured partial directly above the head is near 142 Hz. The comparison render targets that observed peak, without equating it with the score pitch. Mallet and strike location affect the overtone balance. A single close-mic model only approximates the directional differences.
+* [M. Cheshire, Kick Drum Microphone Taxonomy, AES 159th Convention](https://github.com/Matthew-Cheshire/kick-taxonomy-aes-159th). Four strikes for each of 46 configurations using 32 microphones, with the kick-out position centered on the port. The same drum and tuning help isolate microphone variation. The supplied files are loudness-normalized.
+* [DrumGizmo DRSKit 2.1](https://www.drumgizmo.org/wiki/doku.php?id=kits:drskit), recorded in 13 channels. For the snare and toms use the Shure SM57, for kick the audience-side AKG D112, for hi-hat and ride the Beyerdynamic MCE 86 II and for left crash the left Røde NT5 overhead. The WAV channel index comes from each instrument's XML. The mixer lists the channels in a different order. The recorded kit includes two floor toms and uses a thin crash as its ride, so pitches and tails can differ substantially.
+
+For each hit find the first sample exceeding 5.5% of peak amplitude. Compute Hann-windowed spectral peak, power centroid and fraction of power above 1.5 kHz in dB for 0–30 ms and 30–220 ms. Report the start of the last 10 ms block above −20 and −40 dB relative to the loudest block. These durations depend on room noise and recording length. They are not reverberation times. Compare medians across takes. The figures describe timbre and decay, without measuring absolute SPL or perceptual realism.
+
+### What changed after measurement
+
+The first render put too much energy into broadband cymbal noise. The engine now rolls off the higher plate modes, colors the stick and wire noise separately, and uses a different transient and sustain envelope for each cymbal family. The initial toms lost energy too quickly. Their losses now account for head type, detuning, depth and damping. Comparing held and rebounding kick strokes prompted a separate beater-contact control. Timpani have a fast initial decay and a quieter pitched tail, with additional upper modes excited by hard mallets.
+
+The table compares the original synthesized sound, the revised sound and the full reference groups. Frequencies are power centroids in the 30–220 ms window. Times are the last block above −20 dB. The original kick had a single articulation. The released-beater comparison uses the new control.
+
+| Piece | Recorded hits | Initial Hz | Revised Hz | Recorded Hz | Initial ms | Revised ms | Recorded ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Closed hat | 24 | 12,701 | 8,647 | 8,330 | 20 | 120 | 110 |
+| Half-open hat | 18 | 13,831 | 6,402 | 6,536 | 130 | 720 | 595 |
+| Open hat | 18 | 13,351 | 5,005 | 5,072 | 280 | 1,700 | 1,765 |
+| Ride tip | 15 | 11,457 | 2,114 | 2,045 | 430 | 1,720 | 1,790 |
+| Crash | 11 | 11,942 | 2,988 | 3,160 | 350 | 1,480 | 1,240 |
+| Kick, beater held | 28 | 56 | 57 | 82 | 150 | 230 | 255 |
+| Kick, released | 29 | — | 58 | 61 | — | 420 | 430 |
+| Snare | 29 | 5,623 | 840 | 870 | 130 | 140 | 50 |
+| High tom | 27 | 136 | 148 | 132 | 160 | 550 | 460 |
+| Mid tom | 30 | 102 | 111 | 93 | 160 | 560 | 1,280 |
+| Floor tom | 30 | 76 | 86 | 101 | 200 | 750 | 650 |
+
+These are tuning comparisons against the same data used during development. Similar averages can conceal very different modal peaks. For example, the recorded kit’s ride has a strong low mode around 344 Hz and the simulated ride has one around 745 Hz. The snare rings longer and the middle tom dies out sooner in the model. The anechoic soft-felt timpani track has a 143 Hz dominant peak and a 395 ms decay at capsule 13, compared with about 142 Hz and 560 ms in the comparison render. The benchmark does not establish an exact acoustic match. Taiko, rototom, splash and china lack direct reference matches in these sets.
+
+### Reproduce locally
+
+The optional script uses Python with NumPy and SciPy. Reading the TU Berlin ZIP files also requires h5py. Run from the repository root. The ignored Rust test creates a new directory for its output and refuses to reuse an existing one. It renders four seconds at 48 kHz at three velocities, with sympathetic excitation and bleed off. It uses the close mic except for crash, which uses overheads.
+
+```bash
+export DRUM_RENDER_DIR="$(mktemp -d)/drum-renders"
+cargo test --release --locked -p clip-workbench render_drum_comparisons -- --ignored
+python3 scripts/compare_drums.py sim "$DRUM_RENDER_DIR"
+python3 scripts/compare_drums.py kick /path/to/kick-taxonomy-aes-159th
+python3 scripts/compare_drums.py timpani /path/to/2_Timpani_recordings.zip
+python3 scripts/compare_drums.py timpani /path/to/2_Pedal_timpani_recordings.zip
+```
+
+For DRSKit, unpack version 2.1 into a separate directory and set `DRS` to the directory containing `DRSKit_full.xml`. The following Bash commands collect links to the 293 comparison strikes without copying the audio.
+
+```bash
+hits="$(mktemp -d)"
+for name in Snare Snare_rim Kdrum_with_contact Kdrum_without_contact Tom1 Tom2 Tom3 \
+            Hihat_closed Hihat_open Hihat_semi_open Hihat_foot Ride_tip Ride_tip_bell Crash_left_shank
+do
+    ln -s "$(realpath "$DRS")/$name/samples/"*.wav "$hits/"
+done
+python3 scripts/compare_drums.py drs "$hits"
+```

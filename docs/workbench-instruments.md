@@ -10,6 +10,7 @@ Use **Ctrl+K** to find a tool by name. The [full workbench review](workbench-ui-
 | [Noise](#live-rig-and-noise) | Tune the filter and change Q while watching the preview | Compared the running filter with the plotted response |
 | [Spectrum](#spectrum) | Hover a note to locate its octaves in both plots | Checked A1 through A9 at four sample rates |
 | [Fretboard](#fretboard) | Retune a course partner and move a pickup | Checked chords, course playback, winding, string loads and partials |
+| [Drums](audio/drums.md) | Play a kit, compare tuning and mic placement, check lug pitches | Tested sympathetic ringing, successive strikes, pedal motion and an offline recording comparison |
 | [Charts](#charts-and-meters) | Read axes, labels and overlays in both appearances | Reviewed desktop and compact layouts |
 | [Elements](#elements) | Change layouts and find the same element | Checked all 118 targets in every layout |
 | [Optics](#optics) | Load, distort, compare and save a photo | Checked folded and off-center images |
