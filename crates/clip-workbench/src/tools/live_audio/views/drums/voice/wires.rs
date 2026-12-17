@@ -29,7 +29,7 @@ pub(super) struct Bed {
     colour: f32,
     shell: f32,
     underside: f32,
-    presence: f32,
+    previous_coil: f32,
     coil: f32,
     last: f32,
 }
@@ -90,7 +90,7 @@ impl Bed {
         self.colour = 0.;
         self.shell = 0.;
         self.underside = 0.;
-        self.presence = 0.;
+        self.previous_coil = 0.;
         self.coil = 0.;
         self.last = 0.;
     }
@@ -128,12 +128,17 @@ impl Bed {
         // Keep the transient and the much shorter wavelength texture separate.
         // The near face hears individual coils with less screening by
         // the shell. Both views share the collisions and their envelope.
+        let previous = self.underside;
         self.underside += (0.14 + 0.52 * self.tone) * (bottom - self.underside);
-        self.coil += (0.10 + 0.35 * self.tone) * (self.underside - self.coil);
-        self.presence += 0.15 * (self.coil - self.presence);
+        // Broad coil resonance at 5.52 kHz (pole radius 0.8 at 48 kHz).
+        // Calibrated against the bottom mic only. Keep the shell path independent.
+        let drive = self.underside - 0.20 * previous;
+        let mode = drive + 1.20 * self.coil - 0.64 * self.previous_coil;
+        self.previous_coil = self.coil;
+        self.coil = mode;
         [
             self.gain * (0.036 * high + 0.19 * self.diffusion * self.shell),
-            self.under_gain * (0.023 * high + 0.365 * self.diffusion * (self.coil - self.presence)),
+            self.under_gain * (0.023 * high + 0.10 * self.diffusion * self.coil),
         ]
     }
 }

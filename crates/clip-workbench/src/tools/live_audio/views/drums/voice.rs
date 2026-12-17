@@ -531,8 +531,8 @@ impl Voice {
             _ => (0.44 + r * r * 0.47) * p.hardness(),
         };
         if metal(self.id) {
-            self.metal_hit(p, r, angle, v);
             self.plate_excitation(p, r, v, hardness);
+            self.metal_hit(p, r, angle, v);
         } else {
             self.head_hit(p, r, v, angle, hardness);
             self.head_attack(v, hardness);

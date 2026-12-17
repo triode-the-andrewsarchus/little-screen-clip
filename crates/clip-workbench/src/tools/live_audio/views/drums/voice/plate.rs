@@ -177,6 +177,13 @@ impl Voice {
         let response = if self.id == RIDE { 2. } else { 1.38 };
         let scale = 1. / (7. * response * (0.016 * p.stick_mass()).sqrt());
         self.excitation = [hardness * attack, rasp, rasp * wash].map(|x| x * scale);
+        // Sample incidence before drawing the per-mode surface texture.
+        // A broader patch excites less top end. The spread is empirical.
+        let tilt = if p.stick < 4 {
+            (self.noise >> 4) as i16 as f32 / 32768.
+        } else {
+            0.
+        };
         if self.id == RIDE {
             // Moving off the cup trades the short tap for rasp. The outer
             // bow also drives a slower wash that can survive the next hit.
@@ -184,9 +191,16 @@ impl Voice {
             let rim = rim * rim * (3. - 2. * rim);
             self.wash.edge = rim;
             self.wash.bow = ((r - p.plate.bell) / 0.18).clamp(0., 1.) * (1. - rim * rim);
-            self.wash.tip_band = 0.77 - 0.49 * (1. - bow);
+            self.wash.tip_band = 0.77 - 0.49 * (1. - bow) + 0.075 * tilt * bow;
             self.excitation[0] *= (1. + 0.30 * rim) * (1. + 2.5 * (1. - bow));
             self.excitation[1] *= (1. - 0.78 * rim) * (0.1 + 0.9 * bow);
+            self.excitation[0] *= 1. + 0.18 * tilt;
+            self.excitation[1] *= 1. + 0.12 * tilt;
+            self.excitation[2] *= 1. + 0.18 * tilt;
+        } else if self.id == CRASH {
+            self.excitation[0] *= 1. + 0.24 * tilt;
+            self.excitation[1] *= 1. - 0.18 * tilt;
+            self.excitation[2] *= 1. + 0.42 * tilt;
         }
     }
     pub(super) fn plate_contact(&mut self, p: Piece, impulse: f32) {
@@ -205,6 +219,15 @@ impl Voice {
 
     pub(super) fn metal_hit(&mut self, p: Piece, r: f32, angle: f32, v: f32) {
         self.grip.manual = false;
+        // Allow a few millimeters of contact spread about the selected
+        // point. Use it for both impulse and feedback, keeping the played
+        // articulation, input velocity and the plate's tuning intact.
+        let r = if matches!(self.id, RIDE | CRASH) && p.stick < 4 {
+            let offset = self.noise as i32 as f32 / 2147483648.;
+            (r + 0.005 * offset / (p.size * 0.0127)).clamp(0., 1.)
+        } else {
+            r
+        };
         let g = p.plate;
         let bell = if g.bell > 0. {
             (1. - (r / g.bell).powi(2)).max(0.)
@@ -291,6 +314,28 @@ impl Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repeated_stick_hits_vary_the_contact_without_changing_the_played_velocity() {
+        for id in [CRASH, RIDE] {
+            let p = Kit::default().pieces[id];
+            let mut v = Voice::new(id, p);
+            v.hit(p, 0.68, 0.73, 0.);
+            let initial = v.excitation;
+            let speed = v.stick.speed;
+            for _ in 0..4800 {
+                v.frame(p, 0.);
+            }
+            let mut replay = v.clone();
+            for voice in [&mut v, &mut replay] {
+                voice.hit(p, 0.68, 0.73, 0.);
+                assert_eq!(voice.stick.speed, speed);
+                assert_eq!(voice.strike, [0.68, 0., 0.73]);
+                assert_ne!(voice.excitation, initial);
+            }
+            assert_eq!(v.excitation, replay.excitation);
+        }
+    }
+
     #[test]
     fn soft_hat_strokes_are_darker_and_open_plates_lose_the_sizzle_first() {
         for open in [0., 0.5, 1.] {

@@ -99,6 +99,8 @@ struct Tap {
     bright: f32,
     focus: f32,
     bow: f32,
+    cancellation: f32,
+    rear: f32,
 }
 // Short Schroeder allpasses approximate the different paths across
 // a vibrating surface. The two delay sums match, so low frequencies
@@ -111,12 +113,18 @@ struct Scatter {
     delays: [usize; 4],
 }
 impl Scatter {
-    fn set(&mut self, span: f32, near: bool) {
+    fn set(&mut self, span: f32, near: bool, kick: bool) {
         // Span is the projected rim-to-centre path difference in samples.
         // Bound the feedback at small spacings and blend to coincident.
         self.wet = (span / 4.).min(1.);
         self.gain = (1. - 0.44 * span / 20.).clamp(0.56, 0.9);
-        self.delays = if near { [4, 9, 15, 22] } else { [5, 7, 14, 24] };
+        self.delays = match (kick, near) {
+            // Wider separations around the kick's lower click band.
+            (true, true) => [8, 13, 15, 17],
+            (true, false) => [4, 7, 12, 30],
+            (false, true) => [4, 9, 15, 22],
+            (false, false) => [5, 7, 14, 24],
+        };
         if self.wet == 0. {
             self.history = [[0.; 32]; 4];
         }
@@ -145,7 +153,8 @@ struct Mics {
     close_gain: [f32; 2],
     capsule_gain: [f32; 2],
     pair: [f32; 2],
-    bass: [f32; 2],
+    bass: [f32; 4],
+    corner: f32,
     lift: [f32; 2],
     taps: [Tap; 4],
     early: room::Early,
@@ -163,7 +172,8 @@ impl Mics {
             close_gain: [0.; 2],
             capsule_gain: [0.; 2],
             pair: [0.; 2],
-            bass: [0.; 2],
+            bass: [0.; 4],
+            corner: 0.,
             lift: [0.; 2],
             taps: Default::default(),
             early: Default::default(),
@@ -199,6 +209,8 @@ impl Mics {
                 level: stereo.map(|v| if on { v * level } else { 0. }),
                 bright: b,
                 bow: 0.,
+                cancellation: 0.,
+                rear: 0.,
                 focus: match n {
                     0 => 1. / (1. + p.close / (p.size * 1.27)),
                     1 => 1. / (1. + p.under.distance / (p.size * 1.27)),
@@ -259,19 +271,42 @@ impl Mics {
             self.taps[2].bow = (1. - bias) * norm - 1.;
             self.taps[3].bow = (1. + bias) * norm - 1.;
         }
-        if (SNARE..=CHINA).contains(&i) {
-            // The microphones see different regions of the same moving
-            // surface. Project one radius onto their two sight lines.
-            let dx = (k.positions.0[i][0] - 0.5) * 180.;
-            let left = (dx + 0.5 * k.spread) / distances[0];
-            let right = (dx - 0.5 * k.spread) / distances[1];
-            let span = p.size * 1.27 * RATE / 34300. * (left - right).abs();
-            self.scatter[0].set(span, dx <= 0.);
-            self.scatter[1].set(span, dx > 0.);
+        if (KICK..=CHINA).contains(&i) {
+            self.overhead_paths(i, k, distances);
         }
         self.early.set(i, k);
         for (dest, tap) in self.spill.iter_mut().enumerate() {
             *tap = [false, true].map(|bottom| Spill::between(i, dest, k, solo, bottom));
+        }
+    }
+    fn overhead_paths(&mut self, i: usize, k: &Kit, distances: [f32; 2]) {
+        // The microphones see different regions of the same moving
+        // surface. Project one radius onto their two sight lines.
+        let dx = (k.positions.0[i][0] - 0.5) * 180.;
+        let left = (dx + 0.5 * k.spread) / distances[0];
+        let right = (dx - 0.5 * k.spread) / distances[1];
+        let aperture = (left - right).abs();
+        let radius = k.pieces[i].size * 1.27;
+        let span = radius * RATE / 34300. * aperture;
+        for (side, path) in self.scatter.iter_mut().enumerate() {
+            let near = side == usize::from(dx > 0.);
+            path.set(span, near, i == KICK);
+            if i == KICK {
+                // The lowest mode radiates mainly along the drum axis.
+                // Blend that dipole projection into a broad response at ka ≈ 1.
+                let dy = (k.positions.0[i][1] - 0.36) * 180.;
+                let tap = &mut self.taps[side + 2];
+                tap.cancellation = 1. - dy.abs() / distances[side];
+                // The far head provides a second view of the impact.
+                let difference = aperture.min(1.);
+                tap.rear = if near { difference } else { -difference };
+            }
+        }
+        if i == KICK {
+            self.corner = 1. - (-34300. / (RATE * radius)).exp();
+            if k.spread == 0. {
+                self.bass[3] = self.bass[2];
+            }
         }
     }
     fn capture(&mut self, id: usize, [body, detail]: [f32; 2], source: &Voice, buses: &mut Levels) {
@@ -287,7 +322,7 @@ impl Mics {
             // Once the entire circular history is empty, its position is
             // immaterial. Keep the proximity filters alive through the tail.
             if self.quiet >= self.line.len() && self.bass.iter().all(|v| v.abs() < 1e-20) {
-                self.bass = [0.; 2];
+                self.bass = [0.; 4];
                 self.direct = 0.;
                 self.pair = [0.; 2];
                 return;
@@ -305,33 +340,44 @@ impl Mics {
                 path.feed(self, bus);
             }
         }
-        self.direct = 0.;
-        for (i, t) in self.taps.iter().enumerate() {
-            let [low, hi, top, under, back, onset] =
-                self.line[self.pos.wrapping_sub(t.delay) & 4095];
-            let hi = if i == 1 { back } else { hi + t.bow * onset };
-            let patch = if i == 0 { top } else { under };
-            let mut sample = low + (patch - low) * t.focus + hi * t.bright;
-            if i < 2 {
-                self.bass[i] += (sample - self.bass[i]) * 0.02073;
-                sample += self.lift[i] * self.bass[i];
-                self.direct += sample * self.close_gain[i];
-                self.pair[i] = sample * self.capsule_gain[i];
-            } else {
-                // On shells keep the pitched head in phase with the close
-                // mics. Only the wires, hoop and attack are distributed.
-                let scatter = &mut self.scatter[i - 2];
-                sample = if metal(id) {
-                    scatter.phase(sample, self.pos)
-                } else {
-                    low + scatter.phase(hi * t.bright, self.pos)
-                };
-            }
-            let mix = &mut buses[if i < 2 { id } else { OVERHEAD }];
-            mix[0] += sample * t.level[0];
-            mix[1] += sample * t.level[1];
-        }
+        self.capture_pair(&mut buses[id]);
+        self.capture_overheads(id, &mut buses[OVERHEAD]);
         self.pos = (self.pos + 1) & 4095;
+    }
+
+    fn capture_pair(&mut self, bus: &mut [f32; 2]) {
+        self.direct = 0.;
+        for (i, t) in self.taps[..2].iter().enumerate() {
+            let [low, hi, top, under, back, _] = self.line[self.pos.wrapping_sub(t.delay) & 4095];
+            let (patch, detail) = if i == 0 { (top, hi) } else { (under, back) };
+            let mut sample = low + (patch - low) * t.focus + detail * t.bright;
+            self.bass[i] += (sample - self.bass[i]) * 0.02073;
+            sample += self.lift[i] * self.bass[i];
+            self.direct += sample * self.close_gain[i];
+            self.pair[i] = sample * self.capsule_gain[i];
+            bus[0] += sample * t.level[0];
+            bus[1] += sample * t.level[1];
+        }
+    }
+
+    fn capture_overheads(&mut self, id: usize, bus: &mut [f32; 2]) {
+        // One tap per side. Keep pitched snare and tom heads aligned with
+        // their close mics. Kick radiation also depends on its axial angle.
+        for (side, t) in self.taps[2..].iter().enumerate() {
+            let [low, hi, _, _, back, onset] = self.line[self.pos.wrapping_sub(t.delay) & 4095];
+            let scatter = &mut self.scatter[side];
+            let sample = if metal(id) {
+                scatter.phase(low + (hi + t.bow * onset) * t.bright, self.pos)
+            } else if id == KICK {
+                let bass = &mut self.bass[side + 2];
+                *bass += (low - *bass) * self.corner;
+                let click = t.bright * (hi + t.rear * back);
+                low - t.cancellation * *bass + scatter.phase(click, self.pos)
+            } else {
+                low + scatter.phase(hi * t.bright, self.pos)
+            };
+            bus[side] += sample * t.level[side];
+        }
     }
 }
 struct Engine {

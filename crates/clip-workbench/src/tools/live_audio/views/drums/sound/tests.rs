@@ -333,6 +333,39 @@ fn overheads_keep_the_pitched_tom_arrival_and_reset_when_the_pair_collapses() {
 }
 
 #[test]
+fn kick_overheads_reduce_off_axis_bass_and_keep_the_geometric_arrival() {
+    let mut k = Kit::default();
+    k.pieces[KICK].inside = Some(0.5);
+    let v = Voice::new(KICK, k.pieces[KICK]);
+    let mut m = Mics::new();
+    let [near, far] = [45., 220.].map(|height| {
+        k.height = height;
+        m.set(KICK, &k, 3);
+        let tap = m.taps[2];
+        let mut energy = 0.;
+        for n in 0..4800 {
+            let x = (std::f32::consts::TAU * 55. * n as f32 / RATE).cos();
+            let mut buses = Levels::default();
+            m.capture(KICK, [x, 0.], &v, &mut buses);
+            if n >= 2400 {
+                energy += (buses[OVERHEAD][0] / tap.level[0]).powi(2);
+            }
+        }
+        energy
+    });
+    assert!(far > 0. && far < near * 0.55);
+    k.align = true;
+    k.spread = 0.;
+    m.set(KICK, &k, 3);
+    assert_eq!(m.taps[2].delay, m.taps[0].delay);
+    for _ in 0..512 {
+        let mut buses = Levels::default();
+        m.capture(KICK, [0., 1.], &v, &mut buses);
+        assert_eq!(buses[OVERHEAD][0], buses[OVERHEAD][1]);
+    }
+}
+
+#[test]
 fn overhead_alignment_respects_distance_and_preserves_stereo_difference() {
     let mut m = Mics::new();
     let mut kit = Kit::default();
@@ -1741,4 +1774,36 @@ fn close_pair_preview_reconstructs_the_signed_signal_and_keeps_the_muted_capsule
             assert!(peak > 1e-6);
         }
     }
+}
+
+#[test]
+fn snare_underside_keeps_the_upper_wire_band_after_the_initial_impact() {
+    // The 10–40 ms bottom-mic spectrum on three kits had at least
+    // as much energy from 4 to 9 kHz as from 1.5 to 4 kHz.
+    let mut e = engine(Kit::default());
+    e.strike(SNARE, 0.22, 0.8);
+    for _ in 0..480 {
+        e.frame();
+    }
+    let signal: Vec<_> = (480..1920)
+        .map(|_| {
+            e.frame();
+            e.mics[SNARE].pair[1]
+        })
+        .collect();
+    let band = |bins: std::ops::Range<usize>| {
+        bins.map(|bin| {
+            let w = std::f32::consts::TAU * bin as f32 / signal.len() as f32;
+            let (mut real, mut imag) = (0., 0.);
+            for (i, value) in signal.iter().enumerate() {
+                let (sin, cos) = (w * i as f32).sin_cos();
+                real += value * cos;
+                imag += value * sin;
+            }
+            real * real + imag * imag
+        })
+        .sum::<f32>()
+    };
+    let ratio = 10. * (band(120..270) / band(45..120)).log10();
+    assert!((-2.0..5.0).contains(&ratio), "wire balance {ratio} dB");
 }
