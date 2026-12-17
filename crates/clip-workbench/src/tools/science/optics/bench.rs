@@ -22,7 +22,7 @@ mod snap;
 mod spectrum;
 mod trace;
 
-use super::{CHANNELS, accent, field, value, view};
+use super::{CHANNELS, accent, value, view};
 use Kind::*;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, vec2};
 use project::{MAX_PARTS, Project};

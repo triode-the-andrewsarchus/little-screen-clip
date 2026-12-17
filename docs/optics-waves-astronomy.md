@@ -18,16 +18,20 @@ Choose **Layouts → Image FX** to experiment with the current photo. Each layou
 - **Carbon relief** stacks a positive slide and an offset negative. Move the negative through Y = 0 to reverse which edges catch the light.
 - **Midnight matinee** projects a warm reflection over a cool negative. Adjust the splitter to balance the two exposures, then try bypassing the slit mask at the intermediate image.
 
+Click a component on the diagram to edit it. Tab and Shift+Tab cycle through components, including overlapping or bypassed parts. For a simple tint, choose a swatch or drag the hue strip and the OKLCH plane. Lightness increases upward. Chroma increases to the right up to the sRGB limit for the current hue and lightness. Graduated filters have separate top and bottom colors.
+
 ### Comparing the receiving plate
 
-**Flip output vertically** turns an inverted image upright for comparison. It only changes the preview. **Side by side** keeps both photos in view and lets you hover over the source to trace a row. In **Slider**, drag the divider to reveal the source on the left and the plate on the right. **Blink** shows the plate until you hold Space to see the source. Scroll over either photo to zoom, drag to pan and double-click to fit both. The views share a scale so changes in plate height and magnification stay visible.
+**Flip output vertically** turns an inverted image upright for comparison. Saving a PNG also applies the flip. **Side by side** keeps both photos in view and lets you hover over the source to trace a row. In **Slider**, drag the divider to reveal the source on the left and the plate on the right. **Blink** shows the plate until you hold Space to see the source. Scroll over either photo to zoom, drag to pan and double-click to fit both. The views share a scale so changes in plate height and magnification stay visible.
+
+Use the **Plate** menu next to zoom to set the final render size. The default limits the longer edge to 960 pixels. **Source** uses all pixels in the loaded image. A quick preview runs during edits. The progress bar counts work within each stage, including source rows in Section, pupil samples in Full field, lamp rows and sensor processing. **Save PNG** becomes available when the final render finishes. A simulated sensor can change the exported dimensions through cropping or binning.
 
 ### Measuring polarization from photos
 
 Open **CPL capture** and choose **Car window** to try the [four-angle OPID example](../crates/clip-workbench/assets/optics/README.md). Compare **0°** and **90°** on the side window, then drag the virtual CPL through intermediate angles. **Use and add polarizer** puts the measured source and an analyzer at that angle on the bench. **Use as source** leaves the analyzer out, useful when a layout already has one.
 
 1. Keep a photographic circular polarizer on the lens. Use a tripod, a still subject and fixed focus, white balance and manual exposure. Avoid clipped highlights. Take the first frame at any orientation, then rotate the ring another 45° in the same direction before each of the remaining three shots. No unfiltered frame is needed.
-2. Open the four matching photos in order or drop them one at a time. Use **sRGB** for ordinary JPEGs and **Linear** for linear RGB exports such as PNG or TIFF. Develop camera RAW files with the same settings first. The bench works at up to 960 × 640 pixels. Alignment corrects small translations and crops to the overlap. It cannot undo camera rotation or moving water.
+2. Open the four matching photos in order or drop them one at a time. Use **sRGB** for ordinary JPEGs and **Linear** for linear RGB exports such as PNG or TIFF. Develop camera RAW files with the same settings first. The four-photo reconstruction works at up to 960 × 640 pixels. Alignment corrects small translations and crops to the overlap. It cannot undo camera rotation or moving water.
 3. Inspect **Confidence** for motion, clipping and inconsistent exposures. **Match exposures** estimates four global gains from opposing pairs. Leave it off for locked exposures. Suppression reduces the polarized fraction in unreliable areas. **Reverse rotation direction** exchanges the diagonal readings.
 4. Hover to read the strength and axis. **Minimum** and **Maximum** choose an analyzer orientation separately at each pixel. The virtual CPL uses one angle across the photo, like a physical filter.
 
@@ -35,13 +39,13 @@ The first shot defines zero. For each linear RGB channel the bench estimates tot
 
 ### Full-field camera
 
-Use **Full field** for a single photo, forward-facing optics and a plate. **Section** keeps the quick vertical simulation for folded paths, multiple emitters and slides. In full field the upper drawing is still a section, while the photograph samples both axes of a three-dimensional pupil. The plate is viewed from behind so a 2f image flips vertically. Plate height determines the vertical crop. The default plate width matches the source width.
+Use **Full field** for a single photo, forward-facing optics and a plate. Transmissive gratings and diffusers can sit in the imaging path or on a separate lamp path. Auxiliary lamps use the same vertical section in both modes and add light before the sensor stage. Try **Ember leak** for a warm diffuse wash. Use **Section** for folded paths, multiple photos and slides. In full field the upper drawing is still a section, while the photograph samples both axes of a three-dimensional pupil. The plate is viewed from behind so a 2f image flips vertically. Plate height determines the vertical crop. The default plate width matches the source width.
 
 Try moving the receiver off focus, selecting **Blades**, and rotating a four-sided aperture. **Height / width** squeezes it before rotation. Light through smaller openings drops with area. Compensate with plate exposure. A cylinder changes focus along only one axis. Increase **Rays** to reduce grain in out-of-focus highlights.
 
 **Depth from photo** runs the shared Depth Anything 3 model once per source. **Depth span** maps relative depth into millimetres. A pixel at **Reference** stays on the source plane, while nearer features move toward the optics. This is an inferred surface without hidden background content. It cannot recover absolute distance or reveal occluded objects.
 
-The interactive preview uses eight pupil samples, then refines up to 800 pixels on the long side. Each sample traces a grid across the photo and interpolates the landing coordinates, throughput and optionally three depth planes in linear light. Sharp caustics, extreme magnification, clipped pupils and depth edges can show sampling artifacts. The entrance is sampled at the first stop or lens vertex, so complex pupil imaging is approximate.
+The interactive preview uses eight pupil samples, then refines at the selected plate resolution. Each sample traces a grid across the photo and interpolates the landing coordinates, throughput and optionally three depth planes in linear light. Sharp caustics, extreme magnification, clipped pupils and depth edges can show sampling artifacts. The entrance is sampled at the first stop or lens vertex, so complex pupil imaging is approximate.
 
 ### Image quality
 
@@ -103,7 +107,7 @@ Use **Save JSON** to write a reusable layout and **Open** or drop a JSON file to
 
 ### Section model and limits
 
-During edits the preview uses up to 112 angular samples per photo row, or 56 with spectral effects. After 120 ms without edits it refines the current view with 896 samples per photo row at up to 960 × 640 pixels. Each photo column passes through the same vertical section of cylindrical optics. This gives a vertical flip at unit magnification without reversing left and right. Single wavelength applies one optical response to all color channels. The received fraction counts paths relative to launched samples, including missed rays in the denominator. Copies can raise it above 100%. It is not a light meter.
+During edits the preview uses up to 112 angular samples per photo row, or 56 with spectral effects. After 120 ms without edits it refines the current view with 896 samples per photo row at the selected plate resolution. Each photo column passes through the same vertical section of cylindrical optics. This gives a vertical flip at unit magnification without reversing left and right. Single wavelength applies one optical response to all color channels. The received percentage counts launched samples that reach the plate through at least one path. A diffuser or copier can contribute light along multiple paths while counting only once per launch.
 
 The model uses [Stokes polarization](https://pypolar.readthedocs.io/en/latest/pypolar.html) with wavelength-dependent [wave plate phase](https://doc.comsol.com/6.4/doc/com.comsol.help.models.roptics.linear_wave_retarder/linear_wave_retarder.html). It omits coherent interference between paths, horizontal blur, diffraction and sensor response. The focus readout follows the first emitter's central rays and favors the straight-through arm of a splitter. Keep glass solids disjoint and sources in air.
 

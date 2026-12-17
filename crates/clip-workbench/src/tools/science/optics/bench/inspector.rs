@@ -152,66 +152,9 @@ impl Bench {
         }
         let scene = &self.project.scene;
         if let Some(p) = scene.get(self.selected).cloned() {
-            ui.strong("Optical train");
+            ui.strong(format!("{}  {}", self.selected + 1, p.name()))
+                .on_hover_text("Click a component on the bench or cycle with Tab and Shift+Tab.");
             ui.horizontal_wrapped(|ui| {
-                for (i, part) in scene.iter().enumerate() {
-                    let selected = i == self.selected;
-                    let mut job = egui::text::LayoutJob::default();
-                    let text_color = if part.muted {
-                        ui.visuals().weak_text_color()
-                    } else if selected {
-                        ui.visuals().strong_text_color()
-                    } else {
-                        ui.visuals().text_color()
-                    };
-                    let mut fmt = egui::TextFormat::simple(
-                        egui::TextStyle::Button.resolve(ui.style()),
-                        text_color,
-                    );
-                    if part.muted {
-                        fmt.strikethrough = egui::Stroke::new(1., ui.visuals().weak_text_color());
-                    }
-                    let chip = if part.group > 0 {
-                        format!("{} {} [G{}]", i + 1, part.name(), part.group)
-                    } else {
-                        format!("{} {}", i + 1, part.name())
-                    };
-                    job.append(&chip, 0.0, fmt);
-                    if part.muted {
-                        job.append(
-                            " · off",
-                            0.0,
-                            egui::TextFormat::simple(
-                                egui::TextStyle::Small.resolve(ui.style()),
-                                ui.visuals().warn_fg_color,
-                            ),
-                        );
-                    }
-                    if ui
-                        .selectable_label(selected, job)
-                        .on_hover_text(format!(
-                            "{} · X = {:.1} mm · {:+.1}°{}{}",
-                            part.name(),
-                            part.pos.x,
-                            part.angle,
-                            if part.group > 0 {
-                                format!(" · group {}", part.group)
-                            } else {
-                                String::new()
-                            },
-                            if part.muted {
-                                " (bypassed — M to enable)"
-                            } else {
-                                ""
-                            },
-                        ))
-                        .clicked()
-                    {
-                        self.selected = i;
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
                 if ui
                     .add_enabled(
                         p.kind != Plate && self.project.scene.len() < MAX_PARTS,
@@ -239,7 +182,6 @@ impl Bench {
                 {
                     self.remove();
                 }
-                ui.weak(format!("{} / {MAX_PARTS}", self.project.scene.len()));
             });
             ui.separator();
             let nm = if self.project.rgb {
@@ -432,7 +374,7 @@ impl Bench {
 fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool, enable_rgb: &mut bool) {
     let mut defaults = Part::new(p.kind, p.pos.x);
     defaults.emission = p.emission;
-    field(ui, "X", &mut p.pos.x, -10000.0..=10000., "mm", 0.5);
+    reset_field(ui, "X", &mut p.pos.x, 0., -10000.0..=10000., "mm", 0.5);
     reset_field(ui, "Y", &mut p.pos.y, 0., -10000.0..=10000., "mm", 0.5);
     reset_field(
         ui,
@@ -837,18 +779,7 @@ fn tint(
         p.light.spd.editor(ui, role);
         return;
     }
-    ui.horizontal(|ui| {
-        ui.weak("Tint");
-        ui.color_edit_button_srgb(&mut p.light.tint);
-        if p.light.tint != default_tint
-            && ui
-                .small_button("↺")
-                .on_hover_text("Reset tint to default")
-                .clicked()
-        {
-            p.light.tint = default_tint;
-        }
-    });
+    edit_tint(ui, "Tint", &mut p.light.tint, default_tint);
     if p.light.curve != imaging::Curve::default() {
         ui.colored_label(
             crate::tools::science::accent(ui),
@@ -856,40 +787,64 @@ fn tint(
         )
         .on_hover_text("Edited in Full-Field Spectrum drawer");
     }
-    ui.horizontal_wrapped(|ui| {
-        for &(name, rgb) in GEL_PRESETS {
-            let [r, g, b] = rgb;
-            let mut job = egui::text::LayoutJob::default();
-            job.append(
-                "■ ",
-                0.0,
-                egui::TextFormat::simple(
-                    egui::TextStyle::Small.resolve(ui.style()),
-                    Color32::from_rgb(r, g, b),
-                ),
-            );
-            job.append(
-                name,
-                0.0,
-                egui::TextFormat::simple(
-                    egui::TextStyle::Small.resolve(ui.style()),
-                    ui.visuals().text_color(),
-                ),
-            );
-            if ui.selectable_label(p.light.tint == rgb, job).clicked() {
-                p.light.tint = rgb;
+    let gap = ui.spacing().item_spacing.x;
+    let columns = if ui.available_width() >= 4. * 72. + 3. * gap {
+        4
+    } else {
+        3
+    };
+    let width = (ui.available_width() + gap) / columns as f32 - gap;
+    for row in GEL_PRESETS.chunks(columns) {
+        ui.horizontal(|ui| {
+            for &(name, rgb) in row {
+                let [r, g, b] = rgb;
+                let selected = p.light.tint == rgb;
+                let mut button =
+                    egui::Button::new(egui::RichText::new(format!("   {name}")).small())
+                        .min_size(vec2(width, ui.spacing().interact_size.y))
+                        .fill(ui.visuals().faint_bg_color);
+                if selected {
+                    button = button.stroke(Stroke::new(1.5, ui.visuals().strong_text_color()));
+                }
+                let response = ui.add(button);
+                let swatch = Rect::from_center_size(
+                    egui::pos2(response.rect.left() + 11., response.rect.center().y),
+                    vec2(12., 12.),
+                );
+                ui.painter()
+                    .rect_filled(swatch, 2., Color32::from_rgb(r, g, b));
+                ui.painter().rect_stroke(
+                    swatch,
+                    2.,
+                    ui.visuals().widgets.noninteractive.bg_stroke,
+                    egui::StrokeKind::Outside,
+                );
+                if response.clicked() {
+                    p.light.tint = rgb;
+                }
             }
-        }
-    });
-    for ((v, d), label) in p
-        .light
-        .tint
-        .iter_mut()
-        .zip(default_tint)
-        .zip(["Red", "Green", "Blue"])
-    {
-        reset_slider(ui, v, d, 0..=255, label);
+        });
     }
+}
+
+fn edit_tint(ui: &mut Ui, label: &str, rgb: &mut [u8; 3], default: [u8; 3]) {
+    ui.push_id(label, |ui| {
+        ui.horizontal(|ui| {
+            ui.strong(label);
+            let [r, g, b] = *rgb;
+            let (rect, _) = ui.allocate_exact_size(vec2(56., 20.), Sense::hover());
+            ui.painter()
+                .rect_filled(rect, 3., Color32::from_rgb(r, g, b));
+            ui.weak("OKLCH");
+            if ui
+                .add_enabled(*rgb != default, egui::Button::new("Reset"))
+                .clicked()
+            {
+                *rgb = default;
+            }
+        });
+        crate::tools::art::oklch_picker(ui, rgb);
+    });
 }
 fn optical_controls(
     ui: &mut Ui,
@@ -913,7 +868,7 @@ fn optical_controls(
             ui,
             p,
             defaults.light.tint,
-            "Transmission · RGB",
+            "Transmission",
             spectrum::SpectrumRole::Transmission,
             enable_rgb,
         ),
@@ -967,7 +922,7 @@ fn optical_controls(
                 p,
                 defaults.light.tint,
                 if p.filter_grad {
-                    "Top tint · RGB"
+                    "Top tint"
                 } else {
                     "Transmission"
                 },
@@ -987,18 +942,12 @@ fn optical_controls(
             );
             if p.filter_grad {
                 ui.separator();
-                ui.horizontal(|ui| {
-                    ui.strong("Bottom tint · RGB");
-                    ui.color_edit_button_srgb(&mut p.filter_tint_b);
-                    if p.filter_tint_b != defaults.filter_tint_b
-                        && ui
-                            .small_button("↺")
-                            .on_hover_text("Reset bottom tint")
-                            .clicked()
-                    {
-                        p.filter_tint_b = defaults.filter_tint_b;
-                    }
-                });
+                edit_tint(
+                    ui,
+                    "Bottom tint",
+                    &mut p.filter_tint_b,
+                    defaults.filter_tint_b,
+                );
                 reset_slider(
                     ui,
                     &mut p.filter_density_b,

@@ -18,11 +18,19 @@ pub(super) fn reset_field(
     let unit = unit.trim();
     let inline = ui.layout().main_dir().is_horizontal();
     let changed = (*number - default).abs() > 1e-6;
+    let number_size = view::number_size(ui, "−8888.8888 mm");
+    let reset_size = egui::Vec2::splat(number_size.y);
+    let gutter = reset_size.x + 2. * ui.spacing().item_spacing.x;
     ui.horizontal(|ui| {
         let mut lbl_resp = None;
         if !inline {
-            let w = (ui.available_width() - 126.).clamp(112., 196.);
-            let resp = view::aligned(ui, w, 28., Label::new(label).sense(Sense::click()));
+            let w = (ui.available_width() - number_size.x - gutter).max(1.);
+            let resp = view::aligned(
+                ui,
+                w,
+                number_size.y,
+                Label::new(label).wrap().sense(Sense::click()),
+            );
             lbl_resp = Some(resp);
         } else if !label.is_empty() {
             let resp = ui.add(Label::new(label).sense(Sense::click()));
@@ -41,7 +49,7 @@ pub(super) fn reset_field(
 
         let r = ui.add(
             DragValue::new(number)
-                .min_size(view::number_size(ui, "−8888.8888"))
+                .min_size(number_size)
                 .range(range)
                 .speed(speed)
                 .max_decimals(6)
@@ -56,7 +64,7 @@ pub(super) fn reset_field(
         }
         if changed
             && ui
-                .small_button("↺")
+                .add_sized(reset_size, egui::Button::new("↺").frame(false))
                 .on_hover_text(format!(
                     "Reset to {default:.4}{}{}",
                     if unit.is_empty() { "" } else { " " },
@@ -179,50 +187,30 @@ mod tests {
 
         // Simulate double-click on the slider track/handle area.
         let slider_pt = slider_rect.left_center() + egui::vec2(30., 0.);
-        for (pressed, t) in [(true, 0.01), (false, 0.02), (true, 0.05), (false, 0.06)] {
-            let input = egui::RawInput {
-                time: Some(t),
-                events: vec![
-                    egui::Event::PointerMoved(slider_pt),
-                    egui::Event::PointerButton {
-                        pos: slider_pt,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-                ..Default::default()
-            };
-            let mut o = ctx.run_ui(input, |ui| {
-                reset_field(ui, "Tilt", &mut val, 0.0, -180.0..=180., "°", 0.5);
-                let _ = reset_slider(ui, &mut s_val, 0.5, 0.0..=1., "Split");
-            });
-            o.textures_delta.clear();
+        let label_pt = label_rect.left_center() + egui::vec2(10., 0.);
+        for (pos, start) in [(slider_pt, 0.), (label_pt, 1.)] {
+            for (pressed, t) in [(true, 0.01), (false, 0.02), (true, 0.05), (false, 0.06)] {
+                let input = egui::RawInput {
+                    time: Some(t + start),
+                    events: vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                };
+                let mut o = ctx.run_ui(input, |ui| {
+                    reset_field(ui, "Tilt", &mut val, 0.0, -180.0..=180., "°", 0.5);
+                    let _ = reset_slider(ui, &mut s_val, 0.5, 0.0..=1., "Split");
+                });
+                o.textures_delta.clear();
+            }
         }
         assert!((s_val - 0.5).abs() < 1e-6);
-
-        // Simulate double-click on the field label ("Tilt"), well after the previous click.
-        let label_pt = label_rect.left_center() + egui::vec2(10., 0.);
-        for (pressed, t) in [(true, 1.01), (false, 1.02), (true, 1.05), (false, 1.06)] {
-            let input = egui::RawInput {
-                time: Some(t),
-                events: vec![
-                    egui::Event::PointerMoved(label_pt),
-                    egui::Event::PointerButton {
-                        pos: label_pt,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-                ..Default::default()
-            };
-            let mut o = ctx.run_ui(input, |ui| {
-                reset_field(ui, "Tilt", &mut val, 0.0, -180.0..=180., "°", 0.5);
-                let _ = reset_slider(ui, &mut s_val, 0.5, 0.0..=1., "Split");
-            });
-            o.textures_delta.clear();
-        }
         assert!((val - 0.0).abs() < 1e-6);
     }
 }
