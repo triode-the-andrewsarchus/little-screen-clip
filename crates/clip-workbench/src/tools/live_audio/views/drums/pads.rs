@@ -203,6 +203,7 @@ impl Drums {
         ui.add(egui::Slider::new(&mut pads.threshold, 1..=126).text("Minimum velocity"));
         ui.add(
             egui::Slider::new(&mut pads.curve, 0.4..=2.5)
+                .clamping(egui::SliderClamping::Edits)
                 .fixed_decimals(2)
                 .text("Velocity curve"),
         )

@@ -1,0 +1,439 @@
+//! Post-master stereo takes. The callback only tags and queues frames. Trimming,
+//! waveform reduction and file encoding never run on the output callback.
+use super::super::stereo::{RATE, Stereo};
+use super::{AQUA, Audio, GOLD, Ui, trace_color};
+use crate::tools::art::ToolExport;
+use std::{
+    ops::Range,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed},
+    },
+};
+
+type Frame = [f32; 2];
+const LIMIT: usize = 60 * RATE as usize;
+const BLOCK: usize = 256;
+const FILE: &str = "drums.wav";
+
+#[derive(Default)]
+pub struct Input {
+    request: Arc<AtomicU32>,
+    receiver: Option<rtrb::Consumer<(u32, Frame)>>,
+}
+pub struct Tap {
+    request: Arc<AtomicU32>,
+    started: u32,
+    sender: rtrb::Producer<(u32, Frame)>,
+}
+impl Input {
+    pub fn connect(&mut self) -> Tap {
+        let (sender, receiver) = rtrb::RingBuffer::new(131_072);
+        self.receiver = Some(receiver);
+        Tap {
+            request: self.request.clone(),
+            started: 0,
+            sender,
+        }
+    }
+    pub fn recording(&self) -> bool {
+        self.request.load(Relaxed) != 0
+    }
+}
+impl Tap {
+    pub fn write(&mut self, frame: Frame) {
+        let id = self.request.load(Relaxed);
+        if id == 0 {
+            return;
+        }
+        if self.started != id {
+            if frame[0].abs().max(frame[1].abs()) < 1e-6 {
+                return;
+            }
+            self.started = id;
+        }
+        // A full queue ends this take at the gap. Never splice a later
+        // measure onto the end, or cancel a newly armed take.
+        if self.sender.push((id, frame)).is_err() {
+            let _ = self.request.compare_exchange(id, 0, Relaxed, Relaxed);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Passage {
+    data: Vec<Frame>,
+    peaks: Vec<f32>,
+}
+impl Passage {
+    fn push(&mut self, frame: Frame) {
+        let i = self.data.len() / BLOCK;
+        if i == self.peaks.len() {
+            self.peaks.push(0.);
+        }
+        self.peaks[i] = self.peaks[i].max(frame[0].abs()).max(frame[1].abs());
+        self.data.push(frame);
+    }
+}
+
+struct Playback {
+    data: Arc<Passage>,
+    position: Arc<AtomicUsize>,
+    range: Range<usize>,
+}
+impl Iterator for Playback {
+    type Item = Frame;
+    fn next(&mut self) -> Option<Frame> {
+        let k = self.range.next()?;
+        if Arc::strong_count(&self.position) == 1 {
+            return None;
+        }
+        self.position.store(k + 1, Relaxed);
+        Some(self.data.data[k])
+    }
+}
+#[derive(Default)]
+struct Clip {
+    passage: Arc<Passage>,
+    trim: Range<usize>,
+}
+impl Clip {
+    fn wav(passage: &Passage, trim: Range<usize>, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: RATE,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut out = std::io::Cursor::new(Vec::with_capacity(128 + trim.len() * 8));
+        let mut writer = hound::WavWriter::new(&mut out, spec).map_err(|e| e.to_string())?;
+        for chunk in passage.data[trim].chunks(4096) {
+            if cancel.load(Relaxed) {
+                return Err("Export cancelled".into());
+            }
+            for &sample in chunk.iter().flatten() {
+                writer.write_sample(sample).map_err(|e| e.to_string())?;
+            }
+        }
+        writer.finalize().map_err(|e| e.to_string())?;
+        Ok(out.into_inner())
+    }
+}
+#[derive(Default)]
+pub struct Takes {
+    clips: [Clip; 2],
+    side: usize,
+    active: Option<Passage>,
+    serial: u32,
+    position: Option<Arc<AtomicUsize>>,
+    notice: &'static str,
+    files: ToolExport,
+}
+impl Takes {
+    pub fn poll(&mut self, ctx: &egui::Context) -> bool {
+        self.files.poll(ctx);
+        self.files.saving()
+    }
+    fn arm(&mut self, input: &Input, side: usize) {
+        self.position = None;
+        self.side = side;
+        self.notice = "";
+        self.serial = self.serial.wrapping_add(1).max(1);
+        self.active = Some(Passage::default());
+        input.request.store(self.serial, Relaxed);
+    }
+    fn drain(&mut self, input: &mut Input) {
+        let (Some(buf), Some(rx)) = (&mut self.active, &mut input.receiver) else {
+            return;
+        };
+        for _ in 0..rx.slots() {
+            let Ok((id, frame)) = rx.pop() else { break };
+            if id == self.serial && buf.data.len() < LIMIT {
+                buf.push(frame);
+            }
+        }
+    }
+    pub fn stop(&mut self, input: &mut Input) {
+        self.position = None;
+        if self.active.is_none() {
+            return;
+        }
+        if input.request.swap(0, Relaxed) == 0 {
+            self.notice = "Take cut short · capture overrun";
+        }
+        self.drain(input);
+        if let Some(passage) = self.active.take()
+            && !passage.data.is_empty()
+        {
+            let trim = 0..passage.data.len();
+            self.clips[self.side] = Clip {
+                passage: Arc::new(passage),
+                trim,
+            };
+        }
+    }
+    pub fn update(&mut self, input: &mut Input) {
+        self.drain(input);
+        if let Some(p) = &self.active {
+            if p.data.len() == LIMIT {
+                self.notice = "60 s limit reached";
+            }
+            if !input.recording()
+                || p.data.len() == LIMIT
+                || input.receiver.as_ref().is_some_and(|r| r.is_abandoned())
+            {
+                self.stop(input);
+            }
+        }
+    }
+}
+
+impl Passage {
+    fn waveform(
+        &self,
+        ui: &mut Ui,
+        trim: &mut Range<usize>,
+        playhead: Option<usize>,
+        recording: bool,
+    ) {
+        let len = self.data.len();
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(214., 26.), egui::Sense::click_and_drag());
+        let px = |x: usize| rect.left() + rect.width() * x as f32 / len as f32;
+        let index = |p: egui::Pos2| {
+            ((p.x - rect.left()) / rect.width() * len as f32).clamp(0., len as f32) as usize
+        };
+        if !recording {
+            if response.dragged()
+                && let Some(from) = ui.input(|i| i.pointer.press_origin())
+                && let Some(to) = response.interact_pointer_pos()
+            {
+                let (a, b) = (index(from), index(to));
+                if a != b {
+                    *trim = a.min(b)..a.max(b);
+                }
+            }
+            if response.double_clicked() {
+                *trim = 0..len;
+            }
+            response.on_hover_text("Drag across the take to trim playback and WAV export · double-click for the full take");
+        }
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 3., ui.visuals().extreme_bg_color);
+        painter.rect_filled(
+            rect.with_min_x(px(trim.start)).with_max_x(px(trim.end)),
+            2.,
+            AQUA.gamma_multiply(0.14),
+        );
+        let color = trace_color(ui, if recording { GOLD } else { AQUA });
+        let width = rect.width() as usize;
+        for i in 0..width {
+            let start = i * self.peaks.len() / width;
+            let end = ((i + 1) * self.peaks.len()).div_ceil(width);
+            let peak = self.peaks[start..end].iter().copied().fold(0., f32::max);
+            let h = (peak.sqrt() * rect.height() * 0.49).max(0.6);
+            let active = trim.contains(&(i * len / width));
+            painter.vline(
+                rect.left() + i as f32,
+                rect.center().y - h..=rect.center().y + h,
+                (
+                    1.,
+                    if active {
+                        color
+                    } else {
+                        ui.visuals().weak_text_color()
+                    },
+                ),
+            );
+        }
+        if let Some(i) = playhead {
+            painter.vline(px(i), rect.y_range(), (2., trace_color(ui, GOLD)));
+        }
+        ui.monospace(format!("{:5.2} s", trim.len() as f32 / RATE as f32));
+    }
+}
+
+impl Takes {
+    pub fn controls(&mut self, ui: &mut Ui, audio: &mut Audio, side: usize, looping: &mut bool) {
+        if self.active.is_some() {
+            self.recording(ui, &mut audio.input);
+            return;
+        }
+        if self.side != side {
+            self.position = None;
+            self.notice = "";
+            self.side = side;
+        }
+        let clip = &mut self.clips[side];
+        let label = if clip.trim.is_empty() {
+            "Record"
+        } else {
+            "Retake"
+        };
+        if ui.button(label).on_hover_text("Capture the stereo mix from the first sound for up to 60 seconds. Each side keeps one take until you close the window.").clicked() {
+            self.arm(&audio.input, side);
+            return;
+        }
+        if clip.trim.is_empty() {
+            return;
+        }
+        self.position = self.position.take().filter(|p| Arc::strong_count(p) > 1);
+        let old = clip.trim.clone();
+        clip.passage.waveform(
+            ui,
+            &mut clip.trim,
+            self.position.as_ref().map(|p| p.load(Relaxed)),
+            false,
+        );
+        if old != clip.trim {
+            self.position = None;
+        }
+        if self.position.is_some() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(25));
+            if ui.button("Stop take").clicked() {
+                self.position = None;
+            }
+        } else if ui.button("Play take").clicked() {
+            *looping = false;
+            audio.stop();
+            let position = Arc::new(AtomicUsize::new(clip.trim.start));
+            let playback = Playback {
+                data: clip.passage.clone(),
+                position: position.clone(),
+                range: clip.trim.clone(),
+            };
+            if clip_studios::connect_shared_audio_source(Stereo::new(playback)).is_some() {
+                self.position = Some(position);
+                ui.ctx().request_repaint();
+            } else {
+                audio.error = Some("No desktop audio output");
+            }
+        }
+        let data = clip.passage.clone();
+        let trim = clip.trim.clone();
+        self.files.bytes_export_named(
+            ui,
+            FILE,
+            if side == 0 {
+                "drums-A.wav"
+            } else {
+                "drums-B.wav"
+            },
+            move |cancel| Clip::wav(&data, trim, cancel),
+        );
+    }
+
+    fn recording(&mut self, ui: &mut Ui, input: &mut Input) {
+        let Some(p) = &self.active else { return };
+        let label = if self.side == 0 {
+            "Finish A"
+        } else {
+            "Finish B"
+        };
+        let done = ui
+            .button(
+                egui::RichText::new(if p.data.is_empty() { "Cancel" } else { label })
+                    .color(trace_color(ui, GOLD)),
+            )
+            .clicked();
+        if p.data.is_empty() {
+            ui.weak("Waiting for a hit…");
+        } else {
+            p.waveform(ui, &mut (0..p.data.len()), None, true);
+        }
+        if done {
+            self.stop(input);
+        }
+    }
+    pub fn status(&mut self, ui: &mut Ui) {
+        if !self.notice.is_empty() {
+            ui.colored_label(ui.visuals().warn_fg_color, self.notice);
+        }
+        self.files.export_status(ui, &[FILE]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bar_replays_and_exports_same_stereo_selection() {
+        let mut input = Input::default();
+        let mut takes = Takes::default();
+        takes.arm(&input, 0);
+        let mut tap = input.connect();
+        tap.write([0.; 2]);
+        let bar = super::super::sound::offline_bar();
+        for &frame in &bar {
+            tap.write(frame);
+        }
+        takes.stop(&mut input);
+        let clip = &takes.clips[0];
+        assert!(clip.trim.len() > 95_500);
+        assert_eq!(clip.passage.data, bar[bar.len() - clip.trim.len()..]);
+        let trim = 400..82_000;
+        let position = Arc::new(AtomicUsize::new(trim.start));
+        let play = Playback {
+            data: clip.passage.clone(),
+            position: position.clone(),
+            range: trim.clone(),
+        };
+        let wav = Clip::wav(&clip.passage, trim.clone(), &AtomicBool::new(false)).unwrap();
+        let mut reader = hound::WavReader::new(std::io::Cursor::new(wav)).unwrap();
+        assert_eq!(reader.spec().sample_rate, RATE);
+        assert_eq!(reader.spec().channels, 2);
+        assert!(
+            reader
+                .samples::<f32>()
+                .map(Result::unwrap)
+                .eq(play.flatten())
+        );
+        assert_eq!(position.load(Relaxed), trim.end);
+        assert!(Clip::wav(&clip.passage, trim, &AtomicBool::new(true)).is_err());
+    }
+    #[test]
+    fn retake_rejects_late_frames_and_silent_cancel_preserves_side() {
+        let mut input = Input::default();
+        let mut tap = input.connect();
+        let mut takes = Takes::default();
+        takes.arm(&input, 0);
+        tap.write([0.3; 2]);
+        takes.stop(&mut input);
+        let _ = tap.sender.push((takes.serial, [0.; 2]));
+        takes.arm(&input, 1);
+        tap.write([0.1; 2]);
+        tap.write([0.; 2]);
+        takes.stop(&mut input);
+        takes.arm(&input, 0);
+        tap.write([0.; 2]);
+        takes.stop(&mut input);
+        assert_eq!(takes.clips[0].passage.data, [[0.3; 2]]);
+        assert_eq!(takes.clips[1].passage.data, [[0.1; 2], [0.; 2]]);
+    }
+    #[test]
+    fn stalled_ui_cannot_splice_or_grow_capture() {
+        let mut input = Input::default();
+        let mut tap = input.connect();
+        let mut takes = Takes::default();
+        takes.arm(&input, 0);
+        let n = tap.sender.slots();
+        for _ in 0..n + 1 {
+            tap.write([0.4; 2]);
+        }
+        assert!(!input.recording());
+        takes.update(&mut input);
+        assert_eq!(takes.clips[0].trim.len(), n);
+        assert!(takes.notice.contains("overrun"));
+        takes.arm(&input, 1);
+        for _ in 0..=(LIMIT / 4096) {
+            for _ in 0..4096 {
+                tap.write([0.2; 2]);
+            }
+            takes.update(&mut input);
+        }
+        assert_eq!(takes.clips[1].trim.len(), LIMIT);
+        assert!(!input.recording());
+    }
+}

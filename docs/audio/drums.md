@@ -11,6 +11,12 @@ Open **Audio → Drums** or run `clip-workbench --tool drums` in its own window.
 
 Set the hi-hat opening, strike the hat and hold Shift to close it. Release quickly for a splash. For a partial close use the **Open** control or a MIDI pedal. Enable **MIDI** for all inputs. The kit accepts common GM drum notes, note velocity, polyphonic pressure to choke and CC4 for continuous hi-hat pressure. With CC4, the pedal sets the gap even when the pad sends a closed-hat note. Notes 65–67 are local extensions for the three percussion pieces. **Stop all** turns off the loop, MIDI and audio.
 
+## Compare recorded takes
+
+Press **Record** before playing or starting a loop. Recording starts with the first audible sample from the drum master, including any tails already ringing. **Finish A** or **Finish B** keeps up to 60 seconds on the side where you armed it. A take contains the actual stereo mix, including any changes you make during the performance. Playback stops the running loop. Changing the kit afterwards leaves recorded audio alone.
+
+Drag across the waveform to select a shorter section for playback and export. Double-click it to restore the whole take. **Save WAV** writes 48 kHz stereo floating-point audio to a new file. Takes stay in memory only. **Retake** replaces that side's audio when sound is captured. Cancelling while waiting for a hit preserves the previous recording. If capture falls behind, the take ends at the last uninterrupted frame.
+
 ## Dial in a kick pedal
 
 Select **Kick → Build**. Set the beater material, assembled weight and the diameter of the part of the beater that touches the batter head. A rounded face can touch a much smaller area than a flat one. **Rebound** lets the head ring freely. With **Bury beater**, raise **Foot pressure** to damp motion at the point of impact. In Focus, the gold ellipse shows the nominal contact patch on the last strike. It fills while the impact is compressing the tip. The ring time in the inspector describes the drum with the pedal released.

@@ -378,6 +378,7 @@ pub struct Reading {
     pub force: f32,
 }
 struct Stream {
+    tap: super::take::Tap,
     trace: rtrb::Producer<Reading>,
     motion: rtrb::Producer<Snapshot>,
     scope: rtrb::Producer<([f32; 2], Levels)>,
@@ -433,11 +434,14 @@ impl Iterator for Stream {
             self.peak = [0.; 2];
             self.frames = 0;
         }
-        Some([l * self.fade, r * self.fade])
+        let output = [l * self.fade, r * self.fade];
+        self.tap.write(output);
+        Some(output)
     }
 }
 #[derive(Default)]
 pub struct Audio {
+    pub input: super::take::Input,
     pub trace: Option<rtrb::Consumer<Reading>>,
     pub motion: Option<rtrb::Consumer<Snapshot>>,
     scope: Option<rtrb::Consumer<([f32; 2], Levels)>>,
@@ -462,7 +466,9 @@ impl Audio {
         let Some(rx) = &mut self.scope else {
             return false;
         };
-        if self.activity.is_some_and(|t| t.elapsed().as_secs() > 12) || rx.is_abandoned() {
+        if !self.input.recording() && self.activity.is_some_and(|t| t.elapsed().as_secs() > 12)
+            || rx.is_abandoned()
+        {
             self.stop();
             return false;
         }
@@ -499,6 +505,7 @@ impl Audio {
                 initial.kit.pieces[HAT].open = from;
             }
             let stream = Stream {
+                tap: self.input.connect(),
                 trace,
                 motion,
                 scope,
@@ -539,6 +546,15 @@ impl Audio {
             }
         }
     }
+}
+
+#[cfg(test)]
+pub(super) fn offline_bar() -> Vec<[f32; 2]> {
+    let mut state = Setup::default();
+    state.play.looping = true;
+    state.play.bpm = 120.;
+    let mut engine = Engine::new(state, Default::default());
+    (0..2 * RATE as usize).map(|_| engine.frame()).collect()
 }
 
 #[cfg(test)]

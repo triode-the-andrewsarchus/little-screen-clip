@@ -18,4 +18,6 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Refine kick beater mass, contact patch and sustained pressure. Check open rebounds against buried strokes.
 - [x] Give each close microphone an independent polar pattern and azimuth. Verify underside bleed, off-axis rejection, proximity and polarity.
 - [x] Keep kit names, save targets and separate undo histories accurate across A/B changes and save failures.
-- [ ] Make it possible to capture a passage for playback, comparison and stereo WAV export. Verify with an offline loop and check that capture remains bounded.
+- [x] Make it possible to capture a passage for playback, comparison and stereo WAV export. Verify with an offline loop and check that capture remains bounded.
+- [x] Verify that visiting instrument controls leaves the kit untouched, including fractional tuning and cymbal dimensions.
+- [ ] Compare pedal-only hi-hat closures and ride bell transients against the recorded examples. Check rebound, pressure and stick hits independently.

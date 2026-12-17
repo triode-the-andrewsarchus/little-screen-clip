@@ -32,7 +32,9 @@ pub(super) fn slider(
             egui::Label::new(label).halign(egui::Align::LEFT),
         );
         ui.spacing_mut().slider_width = (ui.available_width() - 112.).clamp(50., 330.);
-        let decimals = if matches!(suffix, " Hz" | " dB" | "″") {
+        let decimals = if label == "Bell Ø" {
+            2
+        } else if matches!(suffix, " Hz" | " dB" | "″") {
             1
         } else if matches!(suffix, "" | " mm" | " m" | " s") {
             2
@@ -40,7 +42,9 @@ pub(super) fn slider(
             0
         };
         value_slider(ui, "600.0 Hz", v, reset, |v| {
+            // Rendering a loaded kit must not quantize a measured pitch or bell diameter.
             Slider::new(v, min..=max)
+                .clamping(egui::SliderClamping::Edits)
                 .suffix(suffix)
                 .fixed_decimals(decimals)
         });
@@ -546,4 +550,23 @@ fn pitch_control(ui: &mut Ui, p: &mut Piece, id: usize, reference: f32) {
         ui.label(note(p.pitch(id), reference));
         ui.weak("± one semitone");
     });
+}
+
+#[test]
+fn inspecting_an_instrument_never_retunes_it() {
+    let ctx = egui::Context::default();
+    let kit = Kit::default();
+    for (id, original) in kit.pieces.iter().enumerate() {
+        let mut piece = *original;
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            if metal(id) {
+                metal_controls(ui, id, &mut piece, original);
+            } else {
+                dimensions(ui, id, &mut piece, original);
+                heads(ui, id, &mut piece, original);
+                options(ui, id, &mut piece, original);
+            }
+        });
+        assert!(piece == *original, "{} changed in Build", NAMES[id]);
+    }
 }

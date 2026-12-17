@@ -11,6 +11,7 @@ mod profiles;
 mod sound;
 mod stage;
 mod surface;
+mod take;
 mod tune;
 mod voice;
 use super::*;
@@ -37,6 +38,7 @@ pub(in crate::tools::live_audio) struct Drums {
     pedal_source: Option<(std::sync::Arc<str>, u8)>,
     tuner: tune::Tuner,
     audio: Audio,
+    takes: take::Takes,
     midi: Option<Worker>,
     midi_on: bool,
     pad_view: pads::PadView,
@@ -46,11 +48,13 @@ pub(in crate::tools::live_audio) struct Drums {
 }
 impl Drums {
     pub(in crate::tools::live_audio) fn poll(&mut self, ctx: &egui::Context) -> bool {
-        self.library.poll(ctx, self.b, &self.kit, &mut self.other)
+        let exporting = self.takes.poll(ctx);
+        self.library.poll(ctx, self.b, &self.kit, &mut self.other) || exporting
     }
     pub(in crate::tools::live_audio) fn stop(&mut self) {
         self.play.looping = false;
         self.pad_view.learning = None;
+        self.takes.stop(&mut self.audio.input);
         self.audio.stop();
         self.motion.clear();
         self.pedal_source = None;
@@ -179,7 +183,11 @@ impl Drums {
                 self.midi_on = false;
                 self.stop();
             }
+            ui.separator();
+            self.takes
+                .controls(ui, &mut self.audio, self.b as usize, &mut self.play.looping);
         });
+        self.takes.status(ui);
         if !self.pad_view.visible || !self.midi_on {
             self.pad_view.learning = None;
         }
@@ -358,12 +366,12 @@ impl Drums {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().slider_width = (ui.available_width()*0.21).clamp(75.,220.);
             value_slider(ui,"0.00",&mut self.play.strength,0.76,|v|{
-                egui::Slider::new(v,0.05..=1.).fixed_decimals(2).text("Velocity")
+                egui::Slider::new(v,0.05..=1.).clamping(egui::SliderClamping::Edits).fixed_decimals(2).text("Velocity")
             });
             self.velocity_pads(ui);
             ui.separator();
             let response = value_slider(ui,"0.00",&mut self.kit.coupling,0.38,|v|{
-                egui::Slider::new(v,0.0..=1.).fixed_decimals(2).text("Sympathy")
+                egui::Slider::new(v,0.0..=1.).clamping(egui::SliderClamping::Edits).fixed_decimals(2).text("Sympathy")
             });
             response.on_hover_text("How strongly the vibrating instruments excite each other. Independent of microphone bleed.");
         });
@@ -504,6 +512,7 @@ impl Drums {
                 *t = now;
             }
         }
+        self.takes.update(&mut self.audio.input);
         if self.audio.poll() || self.play.looping {
             ui.ctx().request_repaint_after(Duration::from_millis(25));
         }
