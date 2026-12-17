@@ -27,7 +27,7 @@ struct Capture {
 #[derive(Default)]
 pub(super) struct Reference {
     job: Option<Task<Result<Option<Hit>, String>>>,
-    pub(super) player: Option<rodio::Player>,
+    pub(super) player: Option<(bool, rodio::Player)>,
     path: String,
     error: Option<String>,
     pub(super) hovering: bool,
@@ -220,7 +220,7 @@ impl Reference {
         }
     }
 
-    pub(super) fn listen(&mut self, ui: &mut Ui, recording: &Recording) {
+    pub(super) fn channel(&mut self, ui: &mut Ui, recording: &Recording) {
         let source = &recording.source;
         let mut index = recording.channel;
         if source.channels.len() > 1 {
@@ -244,28 +244,80 @@ impl Reference {
                 Ok(Some(data.analyze(index)))
             }));
             ui.ctx().request_repaint();
-            return;
         }
-        if self.player.as_ref().is_some_and(|p| !p.empty()) {
-            if ui.button("Stop").clicked() {
-                self.player = None;
-            }
+    }
+
+    pub(super) fn listen(&mut self, ui: &mut Ui, hit: &Hit, pin: bool) {
+        let playing = self
+            .player
+            .as_ref()
+            .is_some_and(|(side, p)| *side == pin && !p.empty());
+        let label = match (pin, playing) {
+            (true, false) => "Hear pin",
+            (true, true) => "Stop pin",
+            (false, false) => "Hear hit",
+            (false, true) => "Stop hit",
+        };
+        if playing {
             ui.ctx().request_repaint_after(Duration::from_millis(80));
-        } else if ui.button("Listen").on_hover_text(format!("Play the measured channel from {} ms. Playback peaks near −12 dBFS. Measurements keep the original level.",recording.source.offset / MS)).clicked() {
-            if let Some(player) = clip_studios::new_shared_audio_player() {
-                player.append(recording.audio.clone());
-                self.player = Some(player);
-            } else {
-                self.error = Some("No desktop audio output".into());
+        }
+        let duration = hit.recording.as_ref().map_or_else(
+            || (hit.wave.len() + hit.sustain.len()) as f32 / RATE,
+            |r| r.audio.total_duration().map_or(0., |d| d.as_secs_f32()),
+        );
+        let response = ui.add_enabled(playing || duration > 0., egui::Button::new(label));
+        if response.on_hover_text(format!("Replay {duration:.2} s captured so far. Playback peaks near −12 dBFS. Measurements keep the original level.")).clicked() {
+            self.player = None;
+            if !playing {
+                if let Some(player) = clip_studios::new_shared_audio_player() {
+                    player.append(hit.playback());
+                    self.player = Some((pin, player));
+                } else {
+                    self.error = Some("No desktop audio output".into());
+                }
             }
             ui.ctx().request_repaint();
         }
     }
 }
 
+impl Hit {
+    fn playback(&self) -> SamplesBuffer {
+        if let Some(r) = &self.recording {
+            return r.audio.clone();
+        }
+        let mut audio = Vec::with_capacity(self.wave.len() + self.sustain.len());
+        audio.extend_from_slice(&self.wave);
+        audio.extend_from_slice(&self.sustain);
+        // The user may audition while the tail is still being captured.
+        // Soften just the cut and leave the measured samples untouched.
+        for (i, v) in audio.iter_mut().rev().take(5 * MS).enumerate() {
+            *v *= i as f32 / (5 * MS) as f32;
+        }
+        let peak = audio.iter().map(|v| v.abs()).fold(0., f32::max);
+        audition(&audio, peak)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playback_matches_peaks_across_the_full_strike_without_mutating_the_plot() {
+        let hit = Hit {
+            wave: vec![0.5; 1024],
+            sustain: vec![-1.; 5000],
+            ..Default::default()
+        };
+        let samples: Vec<_> = hit.playback().collect();
+        assert_eq!(samples.len(), 6024);
+        assert_eq!(samples[0], 0.125);
+        assert_eq!(samples[1024], -0.25);
+        assert_eq!(samples[6023], 0.);
+        assert_eq!(hit.sustain[4999], -1.);
+        assert_eq!(hit.wave[0], 0.5);
+    }
 
     #[test]
     fn common_onset_preserves_mic_delay_polarity_and_unscaled_peaks() {

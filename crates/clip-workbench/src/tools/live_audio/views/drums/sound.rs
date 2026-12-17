@@ -709,6 +709,12 @@ pub struct Snapshot {
 pub const HIT_SAMPLES: usize = 8192;
 pub enum Trace {
     Attack(Reading),
+    Sustain {
+        serial: u32,
+        id: usize,
+        tick: u32,
+        sample: f32,
+    },
     Level {
         serial: u32,
         id: usize,
@@ -908,6 +914,15 @@ impl Stream {
                 sample,
                 force: v.force,
             }));
+        } else if tick <= 10 * RATE as u32 {
+            // The same bounded queue and time limit as the decay trace.
+            // Capturing a tail never allocates or blocks the renderer.
+            let _ = self.trace.push(Trace::Sustain {
+                serial: v.serial,
+                id,
+                tick,
+                sample,
+            });
         }
         if let Some(level) = self.envelope.push(id, v.serial, tick, sample) {
             let _ = self.trace.push(level);

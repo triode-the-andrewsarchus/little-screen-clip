@@ -21,6 +21,9 @@ struct Hit {
     serial: u32,
     recording: Option<reference::Recording>,
     wave: Vec<f32>,
+    // Preserve sound beyond the FFT window for listening, including
+    // the remainder of a short strike between powers of two.
+    sustain: Vec<f32>,
     pair: Vec<[f32; 2]>,
     tail: decay::Tail,
     contact: Vec<f32>,
@@ -30,6 +33,15 @@ struct Hit {
 }
 
 impl Hit {
+    fn extend(&mut self, id: usize, serial: u32, tick: u32, sample: f32) {
+        if self.id == id
+            && self.serial == serial
+            && self.wave.len() + self.sustain.len() + 1 == tick as usize
+        {
+            self.sustain.push(sample);
+        }
+    }
+
     fn measure(&mut self, plan: &mut meter::Plan) {
         // Keep quiet captures clear of the transform's numerical floor.
         // Restore absolute levels before storing any measurement.
@@ -105,6 +117,14 @@ impl Comparison {
                 // MIDI can switch pieces after the UI reads its selection.
                 // Keep the leading edge of the next piece for the next frame.
                 Trace::Attack(attack) => self.ingest(attack),
+                Trace::Sustain {
+                    id,
+                    serial,
+                    tick,
+                    sample,
+                } => {
+                    self.extend_audio(id, serial, tick, sample);
+                }
                 Trace::Level {
                     id: piece,
                     serial,
@@ -154,9 +174,21 @@ impl Comparison {
         }
     }
 
+    fn extend_audio(&mut self, id: usize, serial: u32, tick: u32, sample: f32) {
+        if let Some(hit) = &mut self.current {
+            hit.extend(id, serial, tick, sample);
+        }
+        if self.follow_pin
+            && let Some(pin) = &mut self.pinned
+        {
+            pin.extend(id, serial, tick, sample);
+        }
+    }
+
     fn ingest(&mut self, r: Reading) {
         if r.tick == 1 {
             self.follow_pin = false;
+            self.reference.player = None;
             if self.pending.id == r.id && r.serial == self.pending.serial.wrapping_add(1) {
                 self.finish_hit();
             }
@@ -171,6 +203,9 @@ impl Comparison {
             h.tail = decay::Tail::default();
             h.contact.clear();
         }
+        // Pinning while the attack is still in progress freezes the plot,
+        // but keep collecting the rest of this hit for playback.
+        self.extend_audio(r.id, r.serial, r.tick, r.sample);
         let h = &mut self.pending;
         // A changed selection, dropped packet or retrigger must never
         // splice the end of one event onto the start of another.
@@ -203,7 +238,7 @@ impl Comparison {
                 window: SpectrumWindow::Hann,
             })
         });
-        hit.wave.truncate(fft.settings.size);
+        hit.sustain = hit.wave.split_off(fft.settings.size);
         hit.measure(fft);
         self.current = Some(hit);
     }
@@ -235,8 +270,9 @@ impl Comparison {
                     .on_hover_text(label);
                 ui.colored_label(trace_color(ui, GOLD), hit.summary());
                 if let Some(recording) = &hit.recording {
-                    self.reference.listen(ui, recording);
+                    self.reference.channel(ui, recording);
                 }
+                self.reference.listen(ui, hit, true);
                 if ui.button("Unpin").clicked() {
                     self.reference.stop();
                     self.tuner.fit = None;
@@ -373,6 +409,7 @@ impl Comparison {
 
             if let Some(hit) = &self.current {
                 ui.colored_label(trace_color(ui, AQUA), hit.summary());
+                self.reference.listen(ui, hit, false);
             } else {
                 ui.weak("Strike the surface or press Space");
             }
@@ -562,6 +599,47 @@ mod tests {
             sample: 0.25 * (tick as f32 * std::f32::consts::TAU * hz / RATE).sin(),
             force: if tick == 30 { 75. } else { 0. },
         }
+    }
+
+    #[test]
+    fn pin_during_attack_keeps_the_complete_strike_until_a_gap_or_retrigger() {
+        let mut view = Comparison::default();
+        let mut audio = Audio::default();
+        let (mut tx, rx) = rtrb::RingBuffer::new(HIT_SAMPLES * 2);
+        audio.trace = Some(rx);
+        for tick in 1..=HIT_SAMPLES as u32 {
+            let _ = tx.push(Trace::Attack(sine(12, tick, 230.)));
+            if tick == 1200 || tick == 1580 {
+                view.collect(SNARE, &mut audio);
+            }
+            if tick == 1580 {
+                view.pinned.clone_from(&view.current);
+                view.follow_pin = true;
+            }
+        }
+        let sustain = |n| Trace::Sustain {
+            serial: 12,
+            id: SNARE,
+            tick: HIT_SAMPLES as u32 + n,
+            sample: n as f32,
+        };
+        for n in [1, 2, 4, 5] {
+            let _ = tx.push(sustain(n));
+        }
+        view.collect(SNARE, &mut audio);
+        let current = view.current.as_ref().unwrap();
+        let pin = view.pinned.as_ref().unwrap();
+        assert_eq!(current.sustain, [1., 2.]);
+        assert_eq!(pin.wave.len(), 1024);
+        assert!(
+            pin.wave
+                .iter()
+                .chain(&pin.sustain)
+                .eq(current.wave.iter().chain(&current.sustain))
+        );
+        view.ingest(sine(12, 1, 172.));
+        view.extend_audio(SNARE, 12, HIT_SAMPLES as u32 + 3, 3.);
+        assert_eq!(view.pinned.unwrap().sustain.last(), Some(&2.));
     }
 
     #[test]
