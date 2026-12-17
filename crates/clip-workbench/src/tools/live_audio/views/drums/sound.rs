@@ -1315,3 +1315,6 @@ pub(super) fn offline_bar(tap: &mut super::take::Tap) -> Vec<[f32; 2]> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod timing;

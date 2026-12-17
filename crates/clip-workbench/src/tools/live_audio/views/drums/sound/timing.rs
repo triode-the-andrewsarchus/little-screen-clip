@@ -1,0 +1,116 @@
+//! Manual release-mode comparison. Exercise the same iterator as playback,
+//! without opening a device or sleeping for an available output buffer.
+use super::*;
+use std::hash::{DefaultHasher, Hasher};
+use std::time::Instant;
+
+const BLOCKS: usize = 2400;
+
+#[derive(Clone, Copy, Debug)]
+enum Load {
+    Groove,
+    Cymbals,
+    Kit,
+}
+
+impl Load {
+    fn setup(self) -> Setup {
+        let mut state = Setup::default();
+        match self {
+            Self::Groove => state.play.looping = true,
+            Self::Cymbals => state.kit = Kit::preset(8),
+            Self::Kit => {
+                state.kit.present = (1 << N) - 1;
+                state.kit.pieces[KICK].buried = true;
+                state.kit.pieces[SNARE].offsets[0][2] = 83;
+                state.kit.pieces[4].offsets[1][1] = -54;
+            }
+        }
+        state
+    }
+
+    fn play(self, engine: &mut Engine, block: usize) {
+        if !block.is_multiple_of(45) {
+            return;
+        }
+        match self {
+            Self::Groove => {}
+            Self::Cymbals => {
+                for id in [HAT, RIDE, CRASH, CHINA, SPLASH, CRASH_2] {
+                    assert!(engine.state.kit.has(id));
+                    engine.strike(id, 0.86, 0.74);
+                }
+                engine.strike(
+                    if block.is_multiple_of(90) {
+                        KICK
+                    } else {
+                        SNARE
+                    },
+                    0.3,
+                    0.75,
+                );
+            }
+            Self::Kit => {
+                for id in 0..N {
+                    engine.strike(id, if metal(id) { 0.81 } else { 0.35 }, 0.74);
+                }
+            }
+        }
+    }
+}
+
+fn measure(load: Load) {
+    let mut audio = Audio::default();
+    let (_tx, rx) = rtrb::RingBuffer::new(128);
+    let (scope, mut meters) = rtrb::RingBuffer::new(512);
+    let (motion, mut snapshots) = rtrb::RingBuffer::new(2048);
+    let (trace, mut samples) = rtrb::RingBuffer::new(HIT_SAMPLES * 2);
+    let mut stream = Stream {
+        replay: None,
+        midi: audio.midi.clone(),
+        tap: audio.input.connect(),
+        trace,
+        envelope: Envelope::default(),
+        raw_trace: false,
+        motion,
+        last_motion: None,
+        scope,
+        peak: [0.; 2],
+        frames: 0,
+        engine: Engine::new(load.setup(), Default::default()),
+        rx,
+        fade: 1.,
+    };
+    let mut times = Vec::with_capacity(BLOCKS);
+    let mut hash = DefaultHasher::new();
+    for block in 0..BLOCKS {
+        let start = Instant::now();
+        load.play(&mut stream.engine, block);
+        let chunk: [[f32; 2]; CHUNK] = std::array::from_fn(|_| stream.next().unwrap());
+        times.push(start.elapsed().as_nanos() as f64 / 1000.);
+        for sample in chunk.as_flattened() {
+            assert!(sample.is_finite());
+            hash.write_u32(sample.to_bits());
+        }
+        while samples.pop().is_ok() {}
+        while snapshots.pop().is_ok() {}
+        while meters.pop().is_ok() {}
+    }
+    times.sort_unstable_by(f64::total_cmp);
+    let budget = 1e6 * CHUNK as f64 / RATE as f64;
+    let late = times.iter().filter(|&&t| t > budget).count();
+    let [p50, p99, p999, max] =
+        [500, 990, 999, 1000].map(|p| times[(BLOCKS * p).div_ceil(1000) - 1]);
+    println!(
+        "{load:?} {BLOCKS} x {CHUNK} frames, µs median {p50:.1} p99 {p99:.1} p99.9 {p999:.1} max {max:.1} late {late} PCM {:016x}",
+        hash.finish()
+    );
+}
+
+#[test]
+#[ignore = "manual render timing, run in release mode with --nocapture"]
+fn drum_render_blocks() {
+    for load in [Load::Groove, Load::Cymbals, Load::Kit] {
+        measure(load);
+    }
+}
