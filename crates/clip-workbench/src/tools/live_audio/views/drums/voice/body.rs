@@ -9,7 +9,10 @@ pub(super) struct Body {
     coupling: f32,
     peak: f32,
     active: u32,
-    pub(super) outside: f32,
+    outside: f32,
+    port: Mode,
+    opening: f32,
+    exterior: f32,
 }
 
 impl Body {
@@ -52,6 +55,48 @@ impl Body {
         }
     }
 
+    pub(super) fn configure_port(&mut self, p: Piece, air_hz: f32) {
+        self.opening = (p.port / 5.).clamp(0., 1.);
+        if self.opening == 0. {
+            self.port = Mode::default();
+            return;
+        }
+        // Effective pressure pickup, not another moving head. The vent
+        // and resonant head contribute restoring forces. The coefficients
+        // below are fitted to paired inside/outside kick captures.
+        let hz = air_hz.hypot(p.head_pitch(1) / 1.593);
+        let mass = PI * (p.size * 0.0127).powi(2) * surface::mass_fraction(KICK, 0) * p.mass(0);
+        self.port
+            .configure(hz, 0.12, self.opening / mass.max(0.016));
+    }
+
+    pub(super) fn pressure(&mut self, force: f32, loss: f32, inside: bool, local: &mut Pair) {
+        let m = &mut self.port;
+        if self.opening == 0. {
+            return;
+        }
+        m.y[0] += force / RATE;
+        m.step(loss);
+        // Different pressure and velocity contributions on either side
+        // of the vent produce frequency-dependent phase, even at equal gain.
+        let [x, y] = [m.x[0], m.y[0]];
+        if inside {
+            local[0] += m.weight * (0.82 * y - 0.15 * x);
+        }
+        local[1] = (1. - 0.57 * self.opening) * local[1] + m.weight * (1.38 * y + 0.92 * x);
+        if x.abs() + y.abs() < 1e-20 {
+            m.x[0] = 0.;
+            m.y[0] = 0.;
+        }
+    }
+
+    pub(super) fn outside_detail(&mut self, scatter: f32, low: f32, attack: f32) -> f32 {
+        self.exterior += 0.40 * (scatter - self.exterior);
+        let click =
+            (0.111 + 0.185 * self.opening) * self.exterior + (0.019 + 0.027 * self.opening) * low;
+        attack * click + (1.45 - 0.65 * self.opening) * self.outside
+    }
+
     pub(super) fn place(&mut self, id: usize, radius: f32) {
         // Near the bearing edge the tip can see a large reaction force
         // despite moving very little film. Use the overlap of the first
@@ -61,6 +106,8 @@ impl Body {
     }
 
     pub(super) fn rest(&mut self) {
+        self.port.x = [0.; 2];
+        self.port.y = [0.; 2];
         self.active = 0;
         self.peak = 0.;
         for mode in &mut self.modes {
@@ -105,6 +152,37 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn port_tracks_impulses_and_resets_when_the_opening_is_closed() {
+        let mut p = Kit::default().pieces[KICK];
+        let mut shell = Body::default();
+        p.port = 5.;
+        shell.configure_port(p, 42.);
+        let mut pair = [0.; 2];
+        shell.pressure(60., 1., true, &mut pair);
+        assert!(pair[1] > pair[0] && pair[0] > 0.);
+        let mut outside = shell.clone();
+        let mut far_only = [0.; 2];
+        let mut second = [0.; 2];
+        outside.pressure(0., 1., false, &mut far_only);
+        shell.pressure(0., 1., true, &mut second);
+        assert_eq!(far_only, [0., second[1]]);
+        assert!(second[0] > 0.);
+        p.port = 0.;
+        shell.configure_port(p, 0.);
+        let mut dry = [0.31, -0.5];
+        shell.pressure(60., 1., true, &mut dry);
+        assert_eq!(dry, [0.31, -0.5]);
+        p.port = 5.;
+        shell.configure_port(p, 42.);
+        let mut silent = [0.; 2];
+        shell.pressure(0., 1., true, &mut silent);
+        assert_eq!(silent, [0.; 2]);
+        outside.rest();
+        outside.pressure(0., 1., true, &mut silent);
+        assert_eq!(silent, [0.; 2]);
+    }
 
     #[test]
     fn upper_modes_keep_ringing_between_impacts_and_stop_at_rest() {

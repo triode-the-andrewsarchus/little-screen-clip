@@ -189,3 +189,15 @@ We measured 21 splash and 21 China catalogue demos, then checked another three s
 | China, 4–8 kHz power fraction | 2.1 dB | 0.3 dB |
 
 There are tradeoffs. Splash centroid error rose from 588 to 739 Hz, and the quiet tail remains too bright. The single strongest China partial was less predictable, with error increasing from 2,912 to 3,596 Hz. The measured examples cover edge hits. Cup behavior is a simulation check. There were too few otherwise matched perforated examples to isolate the contribution of holes.
+
+## Bass response at the port
+
+Using the same 100 Crocell pairs, we repeated the pressure comparison at 13 simulated strike strengths from 0.30 to 1.00. The kick now has a damped pressure response driven by the live contact force. Its frequency combines the existing port resonance and the estimated free front-head fundamental in quadrature. The contribution to each mic mixes pressure and velocity differently. It fades out as the opening closes. This is an empirical approximation for pickup at the port. It does not add a membrane eigenmode or change the mechanical motion when moving a microphone.
+
+| Measurement | Earlier Studio | Updated Studio | Crocell |
+| --- | ---: | ---: | ---: |
+| Peak correlation, 25–120 Hz | 1.00 | 0.82 | 0.83 |
+| Inside bass change, 0–50 to 110–240 ms | −9.4 dB | −9.9 dB | −12.7 dB |
+| Outside bass change, same windows | −8.9 dB | −15.4 dB | −21.8 dB |
+
+Compare peak correlation over ±3 ms in the first 100 ms. With the revised model the quiet, middle and loud thirds reached 0.80, 0.82 and 0.83 versus 0.78, 0.83 and 0.86 when sorting the recordings by kit power. The high-band absolute correlation was 0.28 versus 0.26 recorded. The reference has a lower bass peak near 38 Hz. Using a 38 Hz tuning and damping of 0.60 gave −13.9 and −20.3 dB decay. Relative phase around 50 and 145 Hz still differs and the 110–180 Hz band dies away too quickly. These recordings represent one instrument and microphone arrangement.

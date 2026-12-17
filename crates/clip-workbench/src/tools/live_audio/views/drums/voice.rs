@@ -118,7 +118,6 @@ pub struct Voice {
     rasp: f32,
     bed: Option<Box<wires::Bed>>,
     low: f32,
-    exterior: f32,
     filtered: [f32; 2],
     contact: f32,
     stick: Stick,
@@ -157,7 +156,6 @@ impl Voice {
             rasp: 0.,
             bed: (id == SNARE).then(Box::default),
             low: 0.,
-            exterior: 0.,
             filtered: [0.; 2],
             contact: 0.,
             stick: Stick::default(),
@@ -199,6 +197,9 @@ impl Voice {
         }
         if let Some(body) = &mut self.body {
             body.configure(self.id, p);
+            if self.id == KICK {
+                body.configure_port(p, self.modes[11].hz);
+            }
         }
         self.configure_radiation(p.close_mic());
         for (pad, gel) in self.pads.iter_mut().zip(p.gels) {
@@ -260,10 +261,8 @@ impl Voice {
             };
         }
     }
-    fn drum(&mut self, p: Piece) {
+    fn membrane(&mut self, p: Piece, pitch: f32, tail: f32) {
         let i = self.id;
-        let pitch = p.pitch(i);
-        let tail = p.decay(i);
         // J_m roots relative to J_0's first zero. Higher radial modes
         // contribute strongly to the initial attack away from the centre.
         let ratios = match i {
@@ -296,6 +295,13 @@ impl Voice {
             };
             self.modes[k].configure(hz, tail * sustained, strength);
         }
+    }
+
+    fn drum(&mut self, p: Piece) {
+        let i = self.id;
+        let pitch = p.pitch(i);
+        let tail = p.decay(i);
+        self.membrane(p, pitch, tail);
         self.count = 10;
         if i == ROTO {
             return;
@@ -337,7 +343,7 @@ impl Voice {
             tail * 0.8,
             0.22 * (0.353 / p.mass(1)).sqrt(),
         );
-        if double_tom {
+        if (2..=4).contains(&i) {
             // The actual batter dipole above replaces this auxiliary tone.
             self.modes[13] = Mode::default();
         } else {
@@ -824,12 +830,12 @@ impl Voice {
                 + 0.5 * hoop
                 + 0.08 * scatter * self.attack
                 + 0.35 * self.brush.sound
-        } else if self.id == KICK {
-            // Same impact envelope, different texture at the front head.
+        } else if self.id == KICK
+            && let Some(shell) = &mut self.body
+        {
+            shell.pressure(impact, loss, p.inside.is_some(), &mut self.local);
             let scatter = self.noise as i16 as f32 / 32768.;
-            self.exterior += 0.40 * (scatter - self.exterior);
-            let ring = self.body.as_ref().map_or(0., |b| b.outside);
-            self.attack * (0.111 * self.exterior + 0.019 * self.low) + 1.45 * ring
+            shell.outside_detail(scatter, self.low, self.attack)
         } else {
             detail
         };
