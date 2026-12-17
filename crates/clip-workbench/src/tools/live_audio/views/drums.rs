@@ -37,14 +37,12 @@ pub(in crate::tools::live_audio) struct Drums {
     top_down: bool,
     mix_channel: usize,
     pedal_open: Option<f32>,
-    pedal_source: Option<(std::sync::Arc<str>, u8, bool)>,
     tuner: tune::Tuner,
     audio: Audio,
     takes: take::Takes,
-    midi: Option<Worker>,
     midi_on: bool,
     pad_view: pads::PadView,
-    ports: std::collections::BTreeSet<String>,
+    ports: usize,
     error: String,
     hold: bool,
 }
@@ -60,8 +58,8 @@ impl Drums {
         self.audio.stop();
         self.motion.clear();
         self.pedal_open = None;
-        self.release_inputs(|_, _| false);
-        self.midi = None;
+        self.play.grips = [0; N];
+        self.ports = 0;
         self.tuner.stop();
         self.hold = false;
         self.error.clear();
@@ -97,6 +95,7 @@ impl Drums {
         kit
     }
     fn trigger(&mut self, a: Action) {
+        self.publish_pads();
         self.audio.send(self.playing_kit(), self.play, Some(a));
     }
     fn strike(&mut self) {
@@ -129,61 +128,6 @@ impl Drums {
             self.trigger(self.play.repeat());
         }
     }
-    fn release_inputs(&mut self, keep: impl Fn(&str, u8) -> bool) {
-        if self
-            .pedal_source
-            .as_ref()
-            .is_some_and(|(d, ch, _)| !keep(d, *ch))
-        {
-            self.pedal_source = None;
-            self.pedal_open = None;
-        }
-        self.pad_view.retain_inputs(&mut self.play, keep);
-    }
-
-    fn midi(&mut self, ui: &Ui) {
-        if !self.midi_on {
-            self.pad_view.follow = false;
-            self.pad_view.learning = None;
-            self.release_inputs(|_, _| false);
-            self.midi = None;
-            return;
-        }
-        if self.midi.is_none() {
-            match Worker::instrument(ui.ctx(), Filter::Drums) {
-                Ok(w) => self.midi = Some(w),
-                Err(e) => {
-                    self.error = e;
-                    self.midi_on = false;
-                    return;
-                }
-            }
-        }
-        let Some(w) = &self.midi else { return };
-        if w.dropped.swap(0, Relaxed) > 0 {
-            // A lost zero-pressure message would leave an edge clamped.
-            self.midi = None;
-            self.release_inputs(|_, _| false);
-            self.error = "MIDI overflow · reconnecting".into();
-            ui.ctx().request_repaint();
-            return;
-        }
-        let inventory = w.ports.try_iter().last();
-        let events: Vec<_> = w.events.try_iter().take(128).collect();
-        if let Some(ports) = inventory {
-            self.error = ports.errors.join(" · ");
-            self.release_inputs(|d, _| ports.active.contains(d));
-            self.ports = ports.active;
-        }
-        if events.len() == 128 {
-            ui.ctx().request_repaint();
-        }
-        for event in events {
-            if self.ports.contains(event.device.as_ref()) {
-                self.handle_packet(event);
-            }
-        }
-    }
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             self.views(ui);
@@ -197,7 +141,7 @@ impl Drums {
             }
             ui.separator();
             let label = if self.midi_on {
-                format!("MIDI · {}", self.ports.len())
+                format!("MIDI · {}", self.ports)
             } else {
                 "MIDI off".into()
             };
@@ -581,7 +525,7 @@ impl Drums {
             }
         }
         self.takes.update(&mut self.audio.input);
-        if self.audio.poll() || self.play.looping {
+        if self.audio.poll() || self.play.looping || self.midi_on {
             ui.ctx().request_repaint_after(Duration::from_millis(25));
         }
         ui.spacing_mut().interact_size.y = 26.;
@@ -601,6 +545,7 @@ impl Drums {
         if self.page != 1 {
             self.tuner.stop();
         }
+        self.publish_pads();
         self.audio.send(self.playing_kit(), self.play, None);
         if self.audio.pending() {
             ui.ctx().request_repaint_after(Duration::from_millis(25));

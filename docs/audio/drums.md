@@ -11,6 +11,8 @@ Open **Audio → Drums** or run `clip-workbench --tool drums` in its own window.
 
 Set the hi-hat opening, strike the hat and hold Shift to close it. Release quickly for a splash. For a partial close use the **Open** control or a MIDI pedal. Enable **MIDI** for all inputs. The kit accepts common GM drum notes, note velocity, polyphonic pressure to choke and CC4 for continuous hi-hat pressure. With CC4, the pedal sets the gap even when the pad sends a closed-hat note. Notes 65–67 are local extensions for the three percussion pieces. **Stop all** turns off the loop, MIDI and audio.
 
+Arming MIDI starts the audio renderer before the first strike. Pads, pressure and pedal messages go directly to that renderer, even while you drag a mixer control. Switching MIDI off or unplugging a controller releases its pedal and grip. The MIDI number counts connected inputs.
+
 For a cymbal choke, press **Grab** while the plate rings. The next strike releases the hand. On a pad, polyphonic pressure controls the strength of the grip, including during a new strike. Release with pressure zero. If you squeeze two zones, the strongest pressure wins until released. The **Grip** readout shows the active MIDI value.
 
 If **Playback gaps** appears, the audio device ran out of queued drum sound. The counter resets when you stop playback with **Stop all**. Recording taps the renderer before the playback queue, so a playback gap does not cut a hole in the saved take.

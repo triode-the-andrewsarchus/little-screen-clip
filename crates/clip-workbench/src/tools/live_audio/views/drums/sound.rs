@@ -517,6 +517,7 @@ fn pressure_margin(previous: usize, elapsed: std::time::Duration) -> usize {
 
 type MeterFrame = ([f32; 2], Levels, [f32; CHANNELS]);
 struct Stream {
+    midi: super::pads::Link,
     tap: super::take::Tap,
     trace: rtrb::Producer<Trace>,
     envelope: Envelope,
@@ -524,7 +525,7 @@ struct Stream {
     last_motion: Option<(usize, u32, u32)>,
     scope: rtrb::Producer<MeterFrame>,
     peak: [f32; 2],
-    frames: usize,
+    frames: u64,
     engine: Engine,
     rx: rtrb::Consumer<Message>,
     fade: f32,
@@ -538,8 +539,8 @@ impl Iterator for Stream {
                 return None;
             }
         }
-        if let Ok(msg) = self.rx.pop() {
-            self.engine.change(msg);
+        if let Some(message) = self.next_message() {
+            self.engine.change(message);
         }
         let [l, r] = self.engine.frame();
         let id = self.engine.state.play.selected;
@@ -596,14 +597,13 @@ impl Iterator for Stream {
         self.peak[0] = self.peak[0].max(l.abs());
         self.peak[1] = self.peak[1].max(r.abs());
         self.frames += 1;
-        if self.frames == 192 {
+        if self.frames.is_multiple_of(192) {
             let _ = self.scope.push((
                 self.peak,
                 std::mem::take(&mut self.engine.console.peaks),
                 self.engine.console.reductions(),
             ));
             self.peak = [0.; 2];
-            self.frames = 0;
         }
         let output = [l * self.fade, r * self.fade];
         self.tap.write(output);
@@ -612,6 +612,29 @@ impl Iterator for Stream {
 }
 
 impl Stream {
+    // Preserve every queued gesture. MIDI owns the live contacts even
+    // when a concurrent mixer or tuning edit supplies a new kit.
+    fn next_message(&mut self) -> Option<Message> {
+        if !self.rx.is_empty() {
+            let overlay = self.midi.controls().ok()?;
+            let mut msg = self.rx.pop().ok()?;
+            if let Some(update) = overlay {
+                update.apply(&mut msg.setup.kit, &mut msg.setup.play);
+            }
+            return Some(msg);
+        }
+        if !self.frames.is_multiple_of(16) {
+            return None;
+        }
+        let update = self.midi.poll(self.frames)?;
+        let mut setup = self.engine.state;
+        update.apply(&mut setup.kit, &mut setup.play);
+        Some(Message {
+            setup,
+            action: update.action,
+        })
+    }
+
     fn render(
         mut self,
         mut output: rtrb::Producer<[f32; 2]>,
@@ -656,6 +679,7 @@ impl Stream {
 }
 #[derive(Default)]
 pub struct Audio {
+    pub midi: super::pads::Link,
     pub input: super::take::Input,
     pub trace: Option<rtrb::Consumer<Trace>>,
     pub motion: Option<rtrb::Consumer<Snapshot>>,
@@ -671,10 +695,20 @@ pub struct Audio {
     pub gaps: Arc<AtomicU32>,
 }
 impl Audio {
+    pub fn release_midi(&mut self) {
+        self.midi.disconnect();
+        // The producer may have received a grip or pedal change since
+        // the last UI frame. Always send the physical controls again.
+        self.last = None;
+    }
     pub fn stop(&mut self) {
+        self.midi.disconnect();
         if self.tx.is_some() || self.error.is_some() {
             *self = Self::default();
         }
+    }
+    pub fn output_failed(&self) -> bool {
+        self.error.is_some() && self.tx.is_none()
     }
     pub fn pending(&self) -> bool {
         self.scope.is_some() && self.peaks.is_empty()
@@ -683,7 +717,9 @@ impl Audio {
         let Some(rx) = &mut self.scope else {
             return false;
         };
-        if !self.input.recording() && self.activity.is_some_and(|t| t.elapsed().as_secs() > 12)
+        if !self.input.recording()
+            && !self.midi.enabled()
+            && self.activity.is_some_and(|t| t.elapsed().as_secs() > 12)
             || rx.is_abandoned()
         {
             self.stop();
@@ -728,6 +764,7 @@ impl Audio {
             return Err("No desktop audio output");
         }
         let render_gaps = self.gaps.clone();
+        let midi = self.midi.clone();
         let tap = self.input.connect();
         let lights = self.lights.clone();
         let _ = tx.push(Message { setup, action });
@@ -735,6 +772,7 @@ impl Audio {
             .name("drum-kit".into())
             .spawn(move || {
                 Stream {
+                    midi,
                     tap,
                     trace,
                     envelope: Envelope::default(),
@@ -762,7 +800,7 @@ impl Audio {
     pub fn send(&mut self, kit: Kit, play: Play, action: Option<Action>) {
         let setup = Setup { kit, play };
         if self.tx.is_none() {
-            if action.is_none() && !play.looping {
+            if action.is_none() && !play.looping && !self.midi.enabled() {
                 return;
             }
             if self.error.is_some() && action.is_none() {

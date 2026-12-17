@@ -251,7 +251,12 @@ fn subscribe(
                 if tx.try_send(packet).is_err() {
                     dropped.fetch_add(1, Relaxed);
                 }
-                ctx.request_repaint();
+                // The armed drum renderer polls this queue directly. Its
+                // meter refresh also covers pad feedback. Taking the UI
+                // lock here would hold up the next strike in a fast roll.
+                if !matches!(filter, Filter::Drums) {
+                    ctx.request_repaint();
+                }
             },
             (),
         )
