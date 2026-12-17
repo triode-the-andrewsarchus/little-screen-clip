@@ -253,12 +253,14 @@ impl Voice {
         };
         let rasp = (0.5 + 0.65 * r) * p.hardness().sqrt() * edge;
         let (attack, wash) = if self.id == HAT {
-            // Even a light tap can excite short waves on a loose
-            // pair. Keep a component proportional to contact impulse
-            // as speed falls, until the pedal clamps the rims.
+            // Even a light tap launches short waves. The pedal suppresses
+            // much of the edge motion but the upper bow is still free.
             let drive = v.powf(1.15);
             let loose = 1. - self.wash.pair_contact;
-            (0.45 + 0.55 * v, drive + 0.34 * loose * (1. - drive).powi(2))
+            (
+                0.45 + 0.55 * v,
+                drive + (0.03 + 0.31 * loose) * (1. - drive).powi(2),
+            )
         } else {
             (1., bow)
         };
@@ -307,7 +309,10 @@ impl Voice {
                 let grazing = ((r - 0.45) * 2.5 + 0.68 * tilt).clamp(0., 1.);
                 self.excitation[0] *= 1. - pressed * (0.14 + 0.73 * grazing);
                 self.excitation[2] *= 1. + pressed * (0.22 - 0.12 * grazing);
-                self.wash.pressure_loss = pressed * 0.00032 * (1. - grazing);
+                // A light tap leaves the contact patch clamped. Stronger
+                // strikes briefly unload it, letting the shimmer carry.
+                self.wash.pressure_loss =
+                    pressed * (0.00032 * (1. - grazing) + 0.00033 * (1. - v).powi(2));
             } else if p.tip != SHOULDER {
                 self.wash.pressure_loss = 0.;
             }
@@ -789,6 +794,27 @@ mod tests {
             });
             assert!(hard > soft * 1.2, "gap {open}, soft {soft}, hard {hard}");
         }
+    }
+
+    #[test]
+    fn a_light_tip_on_closed_hats_loses_more_shimmer_between_strokes() {
+        let mut p = Kit::default().pieces[HAT];
+        p.open = 0.;
+        let [soft, loud] = [0.14, 0.72].map(|speed| {
+            let mut voice = Voice::new(HAT, p);
+            voice.hit(p, 0.66, speed, 0.);
+            let mut previous = 0.;
+            let mut energy = [0.; 7];
+            for window in &mut energy {
+                for _ in 0..480 {
+                    let x = voice.frame(p, 0.)[1];
+                    *window += (x - previous).powi(2);
+                    previous = x;
+                }
+            }
+            energy[4..].iter().sum::<f32>() / (energy[0] + energy[1])
+        });
+        assert!(soft > 0.01 && soft < 0.75 * loud, "{soft} vs {loud}");
     }
 
     #[test]
@@ -1431,7 +1457,10 @@ impl Wash {
             * (1. - 0.00012 * self.pair_contact - self.pressure_loss * contact);
         let touch = self.tip_band.clamp(0., 1.);
         let scatter = contact * (1. - touch);
-        let spray = self.hat_ring * (1. - 0.16 * free) * (1. + 1.76 * scatter * scatter);
+        let spray = self.hat_ring
+            * (1. - 0.16 * free)
+            * (1. + 1.76 * scatter * scatter)
+            * (1. - 0.08 * contact);
         let tip_drive = 1.32 * spray + 1.85 * tip;
         let stick_drive = tip_drive + 0.91 * self.radiated;
         let drive = hiss * (stick_drive * (1. - 0.08 * contact) + 0.86 * sizzle);
@@ -1465,11 +1494,13 @@ impl Wash {
         let mut reflected = 0.;
         if let Some(scatter) = self.scatter.as_mut().filter(|s| s.path[0] != 0) {
             let travel = (1. - contact) * (0.67 + 0.33 * open);
-            let damping = 0.00024 + 0.00176 * contact;
-            let edge = contact * (0.24 * tip + 0.066 * spray);
+            // Even with closed rims, part of the bending wave returns
+            // across the bow. A hard clamp costs energy on every pass.
+            let damping = 0.00024 + (0.00031 + 4. * self.pressure_loss) * contact;
+            let edge = contact * (0.29 * tip + 0.058 * spray);
             let bow = 0.017 * travel * (spray + 0.5 * sizzle);
             returned = scatter.reflect::<2>(edge + bow, hiss, loss, damping);
-            reflected = 0.58 * travel;
+            reflected = 0.58 * travel + 0.34 * contact;
         }
         let diffuse = 1. - reflected;
         let stick = shoulder
