@@ -330,3 +330,25 @@ At 0–30 ms, compare the same high band against 25–120 Hz in each signal, the
 Compare hits in the same velocity layer within 3 dB RMS over 0–220 ms. For the unlayered Crocell crashes use the level criterion alone. Compute median absolute differences between pairs of spectral centroids. With up to 5 mm of contact spread and a small variation of tip incidence on solid sticks, the 22-inch ride bow attack difference at 0–30 ms rose from 250 to 556 Hz. [Big Rusty](https://github.com/sfzinstruments/karoryfer.big-rusty-drums/tree/f07ce00df34a46b6b08375be56fe116cf15782bc/Samples/ride_22) and [Virtuosity](https://github.com/sfzinstruments/virtuosity_drums/tree/9f04cf9a734527edfbb0a4eee1f674e45bbf71bc/Samples/oh) gave 489 and 693 Hz. The 17-inch crash difference at 30–220 ms rose from 83 to 323 Hz against 358 and 541 Hz on the two Crocell crashes. At separate 21 and 18 inch settings the model reached 499 and 495 Hz. The played velocity, nominal pad coordinate and strike time stay fixed. The incidence and effective radius are estimates. The original recordings lack individual force and position measurements.
 
 For ongoing strokes compare four intervals at 630 ms and eight at 315 ms with the 13 rides and five Wild Crashes from the repeated strike study. Median within-section level differences were 0.68 / 0.77 dB for the rides and 1.28 / 0.84 dB for crashes. The model changed from 0.21 / 0.28 to 0.64 / 0.69 dB on rides and 0.43 / 0.32 to 0.77 / 0.52 dB on crashes. Fast crashes still vary too little. Isolated ride body colour varies too much.
+
+## Sympathetic toms
+
+We compared 112 tom, 157 kick and 118 snare strikes from [DRSKit](https://www.drumgizmo.org/wiki/doku.php?id=kits:drskit) and [CrocellKit](https://www.drumgizmo.org/wiki/doku.php?id=kits:crocellkit). Find each receiving tom's pitch from quiet direct hits. Measure its close mic within 5 Hz either side of that pitch from 110 to 390 ms, relative to the striking mic's mean square over the first 80 ms. Use the louder two thirds of each source group and take the median of pair medians. In a separate check normalized by each mic's 75th percentile direct attack, the unstruck rack's 101 Hz peak stood 19 dB above the striking rack's mic in Crocell. The analogous 77 Hz peak in DRS stood 15 dB above the source floor tom.
+
+| Source | DRS | Crocell | Previous model | Revised model |
+| --- | ---: | ---: | ---: | ---: |
+| Kick | −39 dB | −41 dB | −89 dB | −47 dB |
+| Snare | −53 dB | −60 dB | −79 dB | −55 dB |
+| Another tom | −50 dB | −43 dB | −82 dB | −51 dB |
+
+The model uses pre-mic radiation with spill disabled for the comparison. A delayed pressure difference excites the receiving head's first two modes, with a 120 ms taper keyed only to direct hits. Taper and gains are estimates. The recordings include [spill and sympathetic vibration](https://dafx12.york.ac.uk/papers/dafx12_submission_5.pdf#page=2) and cannot isolate transmission through shared stands. Closely matched kick and tom can overreact. Tom-to-tom upper partials still run about 14 dB low.
+
+## Snare shell colour
+
+A [comparison of fourteen shell materials](https://www.riss.kr/link?id=T12816388) held heads, tuning, edge and hardware setup, playing force and recording conditions consistent. It supports stronger metal mids and highs, steel leaning toward mids and brass toward highs. We changed the contribution of six upper structural resonances. Brass exceeded steel in the 1.5–4 kHz top-mic band in 25 of 30 paired renders, up from 10. The stereo difference remained small at +0.02 dB. The study supplies directions only. The gains are estimates. Shell thickness alone would miss the [influence of edge reinforcement](https://doi.org/10.3390/ma12244069).
+
+## Crash cutouts
+
+An [18-inch solid](https://sabian.com/product/11806xeb-18-inch-hhx-evolution-crash/) and [cutout](https://sabian.com/product/11800xeb-18-inch-hhx-evolution-o-zone-crash/) pair, plus three thin B20 Meinl pairs (Vintage 16, Traditional 18 and Brilliant 18), informed a faster bright wash and less low-frequency projection. The late ring can persist. The four drilled attack centroids at 0–30 ms had a mean absolute error of 618 Hz, down from 2,178 Hz. Compare close captures with coupling and bleed disabled at 82% radius, median of 40%, 73% and full velocity. Solid crash and splash controls were unchanged across 36 renders.
+
+Recording gain, strike, exact weight and geometry vary. Slots and mixed hole sizes have only approximate counterparts. Error in the drilled-minus-solid change in 8 kHz high-pass decay to −20 dB grew from 160 to 273 ms. The held-out [Vintage 18](https://meinlcymbals.com/en/products/b18vc-m3958.html) and [Vintage Trash](https://meinlcymbals.com/en/products/b18trc-m3954.html) attacks rose from 2,065 to 4,264 Hz against 1,486 to 3,501 Hz simulated. Both recorded early decay times lengthened, a direction the model missed. [Placement affects individual modes differently](https://doi.org/10.1121/1.3588691).

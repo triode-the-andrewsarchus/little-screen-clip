@@ -50,6 +50,11 @@ fn cup_response(hz: f32, p: Piece) -> f32 {
     1. / (1. + ((hz - center) / (0.18 * center)).powi(2))
 }
 
+// Relative venting fitted to crash demos, not open area percentages.
+// Six and eight large cutouts remove comparable fractions of the disc.
+// Dense practice plates remain an extrapolation.
+const CRASH_VENTS: [f32; 5] = [0., 1., 1.1, 1.2, 2.5];
+
 // Low-frequency motion cancels between the two faces of a free plate.
 // Scale the displaced air to an 18-inch reference. Paired hats retain
 // their low-frequency pulse from the air trapped between the plates.
@@ -59,7 +64,10 @@ fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
         SPLASH => (0.58, 2550. * 18. / p.size),
         CHINA => (0.70, 3150. * 18. / p.size),
         RIDE => (0.70, 500. * 21. / p.size),
-        _ => (0.8, 940. * (18. / p.size) * (1. + p.plate.lip)),
+        _ => (
+            0.8,
+            940. * (18. / p.size) * (1. + p.plate.lip) * (1. + 0.75 * CRASH_VENTS[p.holes]),
+        ),
     };
     gain * hz / (cutoff * cutoff + hz * hz).sqrt() * (p.size / 18.).powi(2)
 }
@@ -333,6 +341,22 @@ mod tests {
                 assert_ne!(voice.excitation, initial);
             }
             assert_eq!(v.excitation, replay.excitation);
+        }
+    }
+
+    #[test]
+    fn crash_cutouts_quicken_the_bright_wash_and_leave_a_quiet_ring() {
+        let mut p = Kit::default().pieces[CRASH];
+        let solid = Voice::new(CRASH, p);
+        let low = radiation(CRASH, p, 600.);
+        let high = radiation(CRASH, p, 8000.);
+        for holes in 1..=3 {
+            p.holes = holes;
+            let cut = Voice::new(CRASH, p);
+            assert!(cut.wash.transfer > solid.wash.transfer);
+            assert!(cut.wash.fast_loss < solid.wash.fast_loss);
+            assert!(cut.modes[0].loss >= solid.modes[0].loss);
+            assert!(radiation(CRASH, p, 600.) / low < radiation(CRASH, p, 8000.) / high);
         }
     }
 
@@ -705,12 +729,15 @@ impl Wash {
         }
         let g = p.plate;
         let travel = (p.size / 18.).powi(2) / p.thickness;
+        // The cutout crashes bloom earlier but shed their brightest
+        // partials sooner than the low plate ring.
+        let vent = CRASH_VENTS[p.holes];
         let rise = if id == RIDE {
             0.23
         } else if id == SPLASH {
             0.026
         } else if id == CRASH {
-            0.035
+            0.035 / (1. + vent)
         } else {
             0.015 + 0.022 * g.lip
         };
@@ -720,7 +747,7 @@ impl Wash {
         let seconds = if id == RIDE {
             0.10
         } else if id == CRASH {
-            0.65 / (1. + g.hammer)
+            0.65 / (1. + g.hammer + 0.80 * vent)
         } else {
             0.59 * (p.size / 18.) / (1. + 1.8 * g.hammer + p.holes as f32 * 0.45)
         };

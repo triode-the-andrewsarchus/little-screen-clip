@@ -590,6 +590,16 @@ impl Piece {
         let knee = self.wire_knee();
         ((self.wire_tension - knee) / (1. - knee)).max(0.).powi(2)
     }
+    // Large crash cutouts reduce low-frequency projection but the
+    // residual ring can last as long as on a solid plate. Only the dense
+    // practice pattern carries the full broadband damping on crashes.
+    pub fn ring_damping_index(&self, id: usize) -> usize {
+        if id == CRASH && self.holes < 4 {
+            0
+        } else {
+            self.holes
+        }
+    }
     pub fn decay(&self, i: usize) -> f32 {
         if metal(i) {
             let sustain = match i {
@@ -600,7 +610,7 @@ impl Piece {
                 _ => 9.6,
             };
             return sustain
-                * [1., 0.75, 0.63, 0.53, 0.24][self.holes]
+                * [1., 0.75, 0.63, 0.53, 0.24][self.ring_damping_index(i)]
                 * (1. - 0.67 * self.damping)
                 * (1.18 - 0.60 * self.plate.mount)
                 * (1.14 - 0.40 * self.plate.hammer)

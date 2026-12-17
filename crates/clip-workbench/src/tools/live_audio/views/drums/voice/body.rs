@@ -39,16 +39,23 @@ impl Body {
         let loading = (1. + 2. * reference) / (1. + 2. * p.damping);
         let time = time * loading * [1., 0.98, 0.80, 1.06, 1.][p.heads[0]];
         let brightness = if id == KICK { 0.65 } else { 0.34 };
+        // Only the inharmonic structural groups above 1.5 kHz. Direction
+        // from a matched-snare experiment. Relative levels are estimates.
+        let upper = if id == SNARE {
+            [0.84, 0.84, 0.84, 0.94, 1., 1.12][p.material]
+        } else {
+            1.
+        };
         let bands = [
             (lower * material, 1.1, 2.2),
             (1230. * head, 1., -1.91),
-            (1630. * structure.sqrt(), 1.04, 0.93),
-            (1780. * material, 0.92, -0.85),
-            (2040. * structure.sqrt(), 0.96, 0.98),
+            (1630. * structure.sqrt(), 1.04, 0.93 * upper),
+            (1780. * material, 0.92, -0.85 * upper),
+            (2040. * structure.sqrt(), 0.96, 0.98 * upper),
             (2460. * head, 0.99, -0.93),
-            (2730. * material, 0.87, 0.88),
-            (3490. * structure, 0.85, -brightness),
-            (4360. * material, 0.75, brightness),
+            (2730. * material, 0.87, 0.88 * upper),
+            (3490. * structure, 0.85, -brightness * upper),
+            (4360. * material, 0.75, brightness * upper),
         ];
         for (mode, (hz, sustain, level)) in self.modes.iter_mut().zip(bands) {
             // Resolve each group as a pair instead of one whistling tone.

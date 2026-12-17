@@ -878,6 +878,24 @@ impl Voice {
             loss
         }
     }
+    // Passive ringing never restarts this 120 ms window.
+    pub(super) fn onset(&self) -> f32 {
+        1. - (self.age as f32 / (0.12 * RATE)).min(1.)
+    }
+
+    pub(super) fn tom_pulse(&mut self, wave: f32) {
+        // Fade the extra response back in after a direct strike so
+        // stacked rolls do not repeatedly amplify the same motion.
+        let pulse = wave * (1. - self.onset());
+        // A pressure zero crossing can still have a large slope.
+        // Keep the receiving head awake without resetting its strike age.
+        self.ring = self.ring.max(pulse.abs().min(1.));
+        // Fit the fundamental and first diametric mode separately.
+        // Limit sensitivity on very small or unusually light heads.
+        self.modes[0].y[0] += pulse * self.modes[0].inverse_mass.min(200.) * 0.00067;
+        self.modes[1].y[0] += pulse * self.modes[1].inverse_mass.min(600.) * 0.00305;
+    }
+
     pub fn frame(&mut self, p: Piece, drive: f32) -> [f32; 2] {
         if self.ring < 0.00001 && self.contact < 0.001 && drive.abs() < 1e-6 {
             self.settle();
@@ -1040,8 +1058,9 @@ impl Voice {
             CHINA => 0.000034,
             _ => 0.000030,
         };
-        let loss_rate =
-            base_loss * (18. / p.size).max(1.) + 0.000035 * p.holes as f32 + 0.00006 * p.damping;
+        let loss_rate = base_loss * (18. / p.size).max(1.)
+            + 0.000035 * p.ring_damping_index(self.id) as f32
+            + 0.00006 * p.damping;
         let bright_loss = loss * (1. - 2.05 * self.grip.loss);
         let loss = loss * (1. - self.grip.loss);
         self.rasp *= loss * (1. - loss_rate);

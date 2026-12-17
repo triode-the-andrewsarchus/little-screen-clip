@@ -182,7 +182,7 @@ struct Mics {
     scatter: [Scatter; 2],
     quiet: usize,
     spill: [[Spill; 2]; N],
-    pressure: Box<[f32; PRESSURE_HISTORY]>,
+    pressure: Box<[[f32; 2]; PRESSURE_HISTORY]>,
     line: Vec<[f32; 6]>,
     pos: usize,
 }
@@ -201,13 +201,16 @@ impl Mics {
             scatter: Default::default(),
             quiet: 4096,
             spill: Default::default(),
-            pressure: Box::new([0.; PRESSURE_HISTORY]),
+            pressure: Box::new([[0.; 2]; PRESSURE_HISTORY]),
             line: vec![[0.; 6]; 4096],
             pos: 0,
         }
     }
     // This buffer holds the raw radiation, upstream of all microphone processing.
     fn pressure(&self, delay: usize) -> f32 {
+        self.wave(delay)[0]
+    }
+    fn wave(&self, delay: usize) -> [f32; 2] {
         debug_assert!((1..=PRESSURE_HISTORY).contains(&delay));
         self.pressure[self.pos.wrapping_sub(delay) % PRESSURE_HISTORY]
     }
@@ -352,7 +355,16 @@ impl Mics {
             self.quiet = 0;
         }
         // All sympathetic paths read the same source at different delays.
-        self.pressure[self.pos % PRESSURE_HISTORY] = (body + 0.22 * detail).clamp(-1., 1.);
+        let pressure = (body + 0.22 * detail).clamp(-1., 1.);
+        // The early wave at a neighbouring tom depends on acceleration.
+        // Its scale and the 120 ms taper are estimates from close captures.
+        let front = if id < HAT {
+            let strength = [5., 0.40, 1., 1., 1.][id];
+            strength * (pressure - self.pressure(1)) * source.onset().powi(2)
+        } else {
+            0.
+        };
+        self.pressure[self.pos % PRESSURE_HISTORY] = [pressure, front];
         self.line[self.pos] = radiation;
         self.early.feed(self, &mut buses[ROOM]);
         for (tap, bus) in self.spill.iter().zip(buses.iter_mut()) {
@@ -578,6 +590,16 @@ impl Engine {
                 .map(|(&(delay, gain), source)| gain * source.pressure(delay))
                 .sum::<f32>()
         });
+        for i in 2..HAT {
+            let pulse: f32 = self.transfer[i][..HAT]
+                .iter()
+                .zip(&self.mics)
+                .map(|(&(delay, gain), source)| gain * source.wave(delay)[1])
+                .sum();
+            if pulse != 0. {
+                self.voices[i].tom_pulse(pulse);
+            }
+        }
         for (i, drive) in drives.into_iter().enumerate() {
             let audio = self.voices[i].frame(self.state.kit.pieces[i], drive);
             self.mics[i].capture(i, audio, &self.voices[i], &mut buses);

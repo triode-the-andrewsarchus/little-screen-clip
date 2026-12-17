@@ -180,6 +180,64 @@ fn cached_pressure_matches_raw_radiation_across_the_stage_and_buffer_wraps() {
 }
 
 #[test]
+fn a_tom_rings_most_when_a_neighbour_matches_its_pitch() {
+    let response = |pitch, coupling| {
+        let mut kit = Kit {
+            bleed: 0.,
+            coupling,
+            ..Default::default()
+        };
+        kit.pieces[3].transpose(3, pitch);
+        let mut e = engine(kit);
+        e.strike(3, 0.23, 0.73);
+        let delay = e.transfer[2][3].0;
+        let mut source = 0.;
+        let mut receiver = 0.;
+        for n in 0..18720 {
+            e.frame();
+            if n < delay {
+                assert_eq!(e.mics[2].pressure(1), 0.);
+            }
+            if n < 3840 {
+                source += e.mics[3].direct.powi(2);
+            } else if n >= 5280 {
+                receiver += e.mics[2].direct.powi(2);
+            }
+        }
+        receiver / (3.5 * source)
+    };
+    assert_eq!(response(131., 0.), 0.);
+    let matched = response(131., 0.38);
+    assert!((0.0001..0.02).contains(&matched), "{matched}");
+    assert!(matched > 10. * response(100., 0.38));
+}
+
+#[test]
+fn stacked_tom_rolls_settle_at_full_sympathy() {
+    let mut kit = Kit {
+        coupling: 1.,
+        bleed: 0.,
+        ..Default::default()
+    };
+    for i in 2..HAT {
+        kit.pieces[i].transpose(i, 131.);
+        kit.positions.0[i] = [0.5, 0.5];
+    }
+    let mut e = engine(kit);
+    for n in 0..144000 {
+        if n < 24000 && n % 1200 == 0 {
+            for i in 2..HAT {
+                e.strike(i, 0.23, 1.);
+            }
+        }
+        assert!(e.frame().iter().all(|v| v.is_finite()));
+    }
+    for mic in &e.mics[2..HAT] {
+        assert!(mic.pressure(1).abs() < 0.005);
+    }
+}
+
+#[test]
 fn pressure_excites_snare_independently_of_mic_bleed_and_decays() {
     for coupling in [0., 1.] {
         let mut e = engine(Kit {
