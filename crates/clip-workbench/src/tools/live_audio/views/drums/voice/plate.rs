@@ -558,6 +558,38 @@ mod tests {
     }
 
     #[test]
+    fn closed_hat_stick_wash_spreads_above_the_lowest_treble_cluster() {
+        for (tip, radius) in [(0, 0.58), (SHOULDER, 0.89)] {
+            let mut p = Kit::default().pieces[HAT];
+            p.open = 0.;
+            p.tip = tip;
+            let mut v = Voice::new(HAT, p);
+            v.hit(p, radius, 0.64, 0.);
+            // From 10 to 58 ms, project each 3 ms block onto the
+            // first upper cluster. It should not sound like one note.
+            let phase = TAU * v.wash.bands[0].hz / RATE;
+            for _ in 0..480 {
+                v.frame(p, 0.);
+            }
+            let mut band = 0.;
+            let mut total = 0.;
+            for _ in 0..16 {
+                let mut z = [0.; 2];
+                for i in 0..144 {
+                    let [body, detail] = v.frame(p, 0.);
+                    let x = body + detail;
+                    let (s, c) = (phase * i as f32).sin_cos();
+                    z[0] += c * x;
+                    z[1] += s * x;
+                    total += x * x;
+                }
+                band += 2. * dot(z, z) / 144.;
+            }
+            assert!(band < 0.03 * total, "{tip}: {band} vs {total}");
+        }
+    }
+
+    #[test]
     fn hat_and_ride_tips_add_a_brief_treble_attack_before_the_ring() {
         for (id, open) in [(HAT, 0.), (HAT, 1.), (RIDE, 0.)] {
             let mut p = Kit::default().pieces[id];
@@ -1153,11 +1185,24 @@ impl Wash {
         let shoulder = self.shoulder_noise(hiss, loss);
         let tip = self.contact(0.963 * loss);
         self.hat_ring *= self.fast_loss * loss * (1. - 0.00012 * self.pair_contact);
-        let spray = self.hat_ring * (1. - 0.16 * free);
-        let drive = hiss * (1.32 * spray + 1.85 * tip + 0.91 * self.radiated + 0.86 * sizzle);
+        let contact = self.pair_contact * (1. - open);
+        let touch = self.tip_band.clamp(0., 1.);
+        let scatter = contact * (1. - touch);
+        let spray = self.hat_ring * (1. - 0.16 * free) * (1. + 1.76 * scatter * scatter);
+        let stick_drive = 1.32 * spray + 1.85 * tip + 0.91 * self.radiated;
+        let drive = hiss * (stick_drive * (1. - 0.08 * contact) + 0.86 * sizzle);
+        // Short waves scatter from touching edges. The local rattle
+        // depends on the closure and survives a soft stroke.
+        let rubbing = contact
+            * ((1.52 - 0.68 * touch) * spray + 0.88 * self.radiated + (6.1 - 5.4 * touch) * tip);
+        let grain = foot_noise + (hiss - foot_noise) * (2.48 * touch - 0.81);
+        let rattle = rubbing * (grain - self.smooth);
         // The foot and stick excite the same upper bending clusters.
         // Keep the rim response out of the stick hardness filter.
         let rim = 0.65 * burst * hiss;
+        // The lowest group of bending waves is constrained by the
+        // other plate. Its short-wave neighbours remain mobile.
+        self.bands[0].y[0] -= self.bands[0].weight * 0.83 * contact * hiss * stick_drive;
         let mut paired = 0.;
         let mut pedal = 0.;
         for m in &mut self.bands {
@@ -1173,7 +1218,10 @@ impl Wash {
             + (0.40 + 0.30 * open * open + 0.14 * loose)
                 * (self.bright_out - 0.4 * self.bright)
                 * ring;
-        [stick, pedal + 0.77 * burst * (foot_noise - self.smooth)]
+        [
+            stick,
+            pedal + 0.77 * burst * (foot_noise - self.smooth) + rattle,
+        ]
     }
 
     pub fn configure(&mut self, id: usize, p: Piece) {

@@ -130,12 +130,15 @@ impl Body {
         };
         if id != KICK {
             let bands = if self.snare {
+                // Signed pressure from the three contact groups. Estimate
+                // polarity from the first 3 ms of close hits. Coherent
+                // reinforcement at initial compression was too strong.
                 // The upper groups remain audible after 35 ms even
                 // with the wires off. The low bend releases sooner.
                 [
-                    (424. * structure, 56., 0.13),
+                    (424. * structure, -56., 0.13),
                     (543. * head, 0.88 * 78., 0.20),
-                    (701. * structure, -0.72 * 78., 0.20),
+                    (701. * structure, 0.72 * 78., 0.20),
                 ]
             } else {
                 // A short pressure pulse near the first concentric

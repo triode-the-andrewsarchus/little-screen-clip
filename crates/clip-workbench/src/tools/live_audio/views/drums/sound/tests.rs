@@ -1970,6 +1970,29 @@ fn close_pair_preview_reconstructs_the_signed_signal_and_keeps_the_muted_capsule
 }
 
 #[test]
+fn snare_top_pressure_builds_after_first_contact() {
+    // Close center strokes generally have more power at 1–3 ms
+    // than in the first millisecond. Compare equal-time averages.
+    for velocity in [0.38, 0.76] {
+        let mut energy = [0.; 3];
+        for radius in [0.16, 0.32, 0.46] {
+            let mut e = engine(Kit::preset(0));
+            e.strike(SNARE, radius, velocity);
+            for _ in 0..e.mics[SNARE].taps[0].delay {
+                e.frame();
+            }
+            for power in &mut energy {
+                for _ in 0..48 {
+                    e.frame();
+                    *power += e.mics[SNARE].pair[0].powi(2);
+                }
+            }
+        }
+        assert!(2. * energy[0] < energy[1] + energy[2], "{energy:?}");
+    }
+}
+
+#[test]
 fn snare_underside_keeps_the_upper_wire_band_after_the_initial_impact() {
     // The 10–40 ms bottom-mic spectrum on three kits had at least
     // as much energy from 4 to 9 kHz as from 1.5 to 4 kHz.
