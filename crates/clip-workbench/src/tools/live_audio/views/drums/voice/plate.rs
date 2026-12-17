@@ -290,6 +290,18 @@ impl Voice {
                 self.excitation[2] *= 1. + 2. * (1. - bow);
             }
         } else if self.id == HAT {
+            if p.tip != SHOULDER && p.stick < 4 {
+                // A glancing strike near the rim trades a sharp tick
+                // for a wider patch of rubbing edges. The local angle
+                // varies with the same incidence drawn for tip colour.
+                let pressed = self.wash.pair_contact * (1. - p.open);
+                let grazing = ((r - 0.45) * 2.5 + 0.68 * tilt).clamp(0., 1.);
+                self.excitation[0] *= 1. - pressed * (0.14 + 0.73 * grazing);
+                self.excitation[2] *= 1. + pressed * (0.22 - 0.12 * grazing);
+                self.wash.pressure_loss = pressed * 0.00032 * (1. - grazing);
+            } else if p.tip != SHOULDER {
+                self.wash.pressure_loss = 0.;
+            }
             self.wash.tip_band = if p.tip == SHOULDER {
                 0.
             } else {
@@ -569,6 +581,43 @@ mod tests {
             assert!(cut.wash.fast_loss < solid.wash.fast_loss);
             assert!(cut.modes[0].loss >= solid.modes[0].loss);
             assert!(radiation(CRASH, p, 600.) / low < radiation(CRASH, p, 8000.) / high);
+        }
+    }
+
+    #[test]
+    fn closed_hat_tips_vary_the_tick_and_decay_at_fixed_strength() {
+        let mut p = Kit::default().pieces[HAT];
+        p.open = 0.;
+        let mut v = Voice::new(HAT, p);
+        // First differences of the stick signal emphasise the treble.
+        // Compare attack and decay as shares of the same 20 ms burst
+        // so a simple change in volume cannot supply the variation.
+        let mut ratios = [[f32::MAX, 0.0_f32]; 2];
+        for _ in 0..20 {
+            v.hit(p, 0.58, 0.55, 0.);
+            let mut previous = 0.;
+            let mut energy = |ms| {
+                let mut sum = 0.;
+                for _ in 0..ms * 48 {
+                    let sample = v.frame(p, 0.)[1];
+                    sum += (sample - previous).powi(2);
+                    previous = sample;
+                }
+                sum
+            };
+            let attack = energy(3);
+            let reference = attack + energy(17);
+            energy(20);
+            let tail = energy(30);
+            energy(110);
+            for ([min, max], part) in ratios.iter_mut().zip([attack, tail]) {
+                let share = part / reference;
+                *min = min.min(share);
+                *max = max.max(share);
+            }
+        }
+        for ([min, max], lower) in ratios.into_iter().zip([1.5, 2.]) {
+            assert!(max > lower * min && max < 10. * min, "{min} to {max}");
         }
     }
 
@@ -1114,6 +1163,7 @@ pub(super) struct Wash {
     pub(super) tip_band: f32,
     bow: f32,
     hat_ring: f32,
+    pressure_loss: f32,
     pub(super) rebound: f32,
     directional: f32,
     moving: f32,
@@ -1129,7 +1179,7 @@ impl Wash {
     pub fn new(id: usize) -> Self {
         // Switching between drilled and solid stock is a live control.
         Self {
-            scatter: matches!(id, CRASH | RIDE).then(|| {
+            scatter: matches!(id, CRASH | RIDE | HAT).then(|| {
                 Box::new(PlateScatter {
                     memory: [[0.; 4]; PATH_BUFFER],
                     path: [0; 4],
@@ -1152,6 +1202,7 @@ impl Wash {
             m.y = [0.; 2];
         }
         self.hat_ring = 0.;
+        self.pressure_loss = 0.;
         self.rebound = 0.;
         self.directional = 0.;
         self.moving = 0.;
@@ -1191,7 +1242,7 @@ impl Wash {
     pub fn ride(&mut self, hiss: f32, ring: f32, loss: f32, loss_rate: f32) -> Pair {
         let mut out = [hiss * ring, 0.];
         if let Some(scatter) = self.scatter.as_mut().filter(|s| s.path[0] > 0) {
-            let [plate, bright] = scatter.ride(self.directional, hiss, loss, loss_rate);
+            let [plate, bright] = scatter.reflect(self.directional, hiss, loss, loss_rate);
             out[0] += plate;
             out[1] = bright;
         }
@@ -1255,7 +1306,7 @@ impl Wash {
         self.radiated * ((hiss - self.smooth * 0.8) * (2.10 - 0.72 * contact))
     }
 
-    pub fn hat(&mut self, hiss: f32, ring: f32, loss: f32, open: f32, burst: f32) -> Pair {
+    pub fn hat(&mut self, hiss: f32, ring: f32, loss: f32, open: f32, burst: f32) -> (Pair, f32) {
         // The two plates rub and rattle in contact. When separated the
         // short wavelengths die away first, exposing a darker wash.
         // At the end of the pedal travel the plates separate completely.
@@ -1276,12 +1327,15 @@ impl Wash {
         let loose = 4. * open * (1. - open).powi(2);
         let shoulder = self.shoulder_noise(hiss, loss);
         let tip = self.contact(0.963 * loss);
-        self.hat_ring *= self.fast_loss * loss * (1. - 0.00012 * self.pair_contact);
         let contact = self.pair_contact * (1. - open);
+        self.hat_ring *= self.fast_loss
+            * loss
+            * (1. - 0.00012 * self.pair_contact - self.pressure_loss * contact);
         let touch = self.tip_band.clamp(0., 1.);
         let scatter = contact * (1. - touch);
         let spray = self.hat_ring * (1. - 0.16 * free) * (1. + 1.76 * scatter * scatter);
-        let stick_drive = 1.32 * spray + 1.85 * tip + 0.91 * self.radiated;
+        let tip_drive = 1.32 * spray + 1.85 * tip;
+        let stick_drive = tip_drive + 0.91 * self.radiated;
         let drive = hiss * (stick_drive * (1. - 0.08 * contact) + 0.86 * sizzle);
         // Short waves scatter from touching edges. The local rattle
         // depends on the closure and survives a soft stroke.
@@ -1295,6 +1349,7 @@ impl Wash {
         // The lowest group of bending waves is constrained by the
         // other plate. Its short-wave neighbours remain mobile.
         self.bands[0].y[0] -= self.bands[0].weight * 0.83 * contact * hiss * stick_drive;
+        self.bands[1].y[0] -= self.bands[1].weight * 0.33 * contact * hiss * tip_drive;
         let mut paired = 0.;
         let mut pedal = 0.;
         for m in &mut self.bands {
@@ -1304,22 +1359,36 @@ impl Wash {
             paired += m.x[0];
             pedal += m.x[1];
         }
+        // Travel across the touching pair colours a tip stroke over
+        // several passes. Return less per pass than on a free ride.
+        let mut returned = [0.; 2];
+        if let Some(scatter) = self.scatter.as_mut().filter(|s| s.path[0] != 0) {
+            returned = scatter.reflect(contact * (0.24 * tip + 0.066 * spray), hiss, loss, 0.002);
+        }
         let stick = shoulder
+            + 0.25 * returned[0]
             + paired
             + (hiss - 0.74 * self.smooth) * (sizzle + 1.14 * spray + 4.4 * tip)
             + (0.40 + 0.30 * open * open + 0.14 * loose)
                 * (self.bright_out - 0.4 * self.bright)
                 * ring;
-        [
-            stick,
-            pedal + 0.77 * burst * (foot_noise - self.smooth) + rattle,
-        ]
+        let onset = contact * tip * foot_noise * (8. - 6. * touch);
+        (
+            [
+                stick,
+                pedal + 0.77 * burst * (foot_noise - self.smooth) + rattle + 1.65 * returned[1],
+            ],
+            onset,
+        )
     }
 
     pub fn configure(&mut self, id: usize, p: Piece) {
         if id == HAT {
             self.pair_contact = 1. / (1. + (p.open * 13.).powi(2));
             self.configure_bands(id, p);
+            if let Some(scatter) = &mut self.scatter {
+                scatter.configure(p, &self.bands);
+            }
             self.fast_loss = 1. - 0.000032 - 0.000029 * p.open.powi(6) - 0.00006 * p.damping;
             return;
         }
@@ -1532,7 +1601,7 @@ impl PlateScatter {
     }
     // A short spray of bending waves follows a bow contact. Return the
     // same waves on subsequent passes, even across changes of articulation.
-    fn ride(&mut self, contact: f32, hiss: f32, loss: f32, loss_rate: f32) -> Pair {
+    fn reflect(&mut self, contact: f32, hiss: f32, loss: f32, loss_rate: f32) -> Pair {
         self.impulse = (self.impulse * 0.9975 + contact * 0.036).min(1.5) * loss;
         if self.impulse < 1e-9 {
             self.impulse = 0.;

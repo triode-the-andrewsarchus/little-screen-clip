@@ -259,6 +259,12 @@ impl Motion {
                 frame.tick as f32 * 1000. / voice::RATE,
                 mask.count_ones()
             )
+        } else if frame.cross_stick {
+            format!(
+                "{:.2} ms  ·  Cross-stick  ·  vel {}",
+                frame.tick as f32 * 1000. / voice::RATE,
+                (frame.strike[2] * 127.).round()
+            )
         } else {
             format!(
                 "{:.2} ms  ·  {:.0}% radius  ·  vel {}",
@@ -445,6 +451,20 @@ fn draw_contact(p: &Painter, f: &sound::Snapshot, nodes: &[(Pos2, Color32)], r: 
         return;
     }
     let pt = grid::Sample::at(f.strike[0], f.strike[1]).point(nodes);
+    if f.cross_stick {
+        // Show the resting bead on the mesh and the shaft extending
+        // past the actual rim contact. The pivot location is schematic.
+        let bead = grid::Sample::at(0.62, f.strike[1] + std::f32::consts::PI).point(nodes);
+        let butt = pt + (pt - bead) * 0.075;
+        let neck = bead.lerp(butt, 0.20);
+        p.line_segment([bead, butt], (9., Color32::from_black_alpha(170)));
+        p.line_segment([bead, neck], (4., GOLD));
+        p.line_segment([neck, butt], (7., GOLD));
+        p.circle_filled(bead, 5., GOLD);
+        p.circle_stroke(bead, 5., (1., Color32::BLACK));
+        p.circle_stroke(pt, 9., (2., GOLD));
+        return;
+    }
     let width = f.patch * r;
     if let Some([gap, bend]) = f.stick_pose {
         // Draw a foreshortened shaft from the moving tip. Both the

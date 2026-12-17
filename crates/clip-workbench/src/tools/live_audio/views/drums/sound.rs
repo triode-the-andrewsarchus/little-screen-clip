@@ -338,6 +338,10 @@ impl Mics {
                     - distance;
                 tap.rear_delay = (extra * RATE / 34300.).round() as usize;
                 tap.rear = 0.62;
+            } else if i == HAT {
+                // A tip collision projects most strongly along the
+                // cymbal axis. Leave the edge wash on the diffuse path.
+                self.taps[side + 2].bow = (k.height - 30.) / paths[side].distance;
             } else if (2..HAT).contains(&i) {
                 // Distant tom mics pick up much less of the coherent low
                 // head motion than close capsules. Roll off below ka ≈ 1.
@@ -761,6 +765,7 @@ pub struct Snapshot {
     pub wires: Option<super::voice::Positions>,
     pub brush: bool,
     pub sweep: Option<[f32; 3]>,
+    pub cross_stick: bool,
     pub pressed: bool,
     pub stick_pose: Option<[f32; 2]>,
     pub tip_speed: f32,
@@ -1009,6 +1014,7 @@ impl Stream {
                     held: self.engine.state.kit.pieces[id].buried,
                     brush: v.brushing(),
                     sweep: v.sweep_patch(),
+                    cross_stick: v.cross_stick,
                     pressed: v.pressed,
                     stick_pose: v.stick_pose(),
                     tip_speed: v.tip_speed(),

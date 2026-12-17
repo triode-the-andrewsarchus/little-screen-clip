@@ -304,36 +304,41 @@ fn repositioning_moves_the_acoustic_source_and_keeps_the_same_instrument() {
     assert!(!k.valid());
 }
 #[test]
-fn ride_bow_attack_follows_the_nearer_overhead_without_changing_coincident_mics() {
-    let capture = |x: f32, spread: f32, radius: f32| {
+fn bow_and_hat_attacks_follow_the_nearer_overhead_without_changing_coincident_mics() {
+    let capture = |id, x: f32, spread: f32, radius: f32| {
         let mut k = Kit {
             spread,
             ..Kit::default()
         };
-        k.move_piece(RIDE, [x, 0.15]);
-        let p = k.pieces[RIDE];
-        let mut v = Voice::new(RIDE, p);
+        k.move_piece(id, [x, 0.15]);
+        let p = k.pieces[id];
+        let mut v = Voice::new(id, p);
         let mut m = Mics::new();
-        m.set(RIDE, &k, 3);
+        m.set(id, &k, 3);
         v.hit(p, radius, 0.73, 0.);
         let mut energy = [[0.; 2]; 2];
         for n in 0..4800 {
             let mut buses = Levels::default();
             let audio = v.frame(p, 0.);
-            m.capture(RIDE, audio, &v, &mut buses);
+            m.capture(id, audio, &v, &mut buses);
             for (side, value) in buses[OVERHEAD].into_iter().enumerate() {
                 energy[usize::from(n >= 900)][side] += value * value;
             }
         }
         energy.map(|[l, r]| 10. * (r / l).log10())
     };
-    let [early, late] = capture(0.85, 90., 0.59);
+    let [early, late] = capture(RIDE, 0.85, 90., 0.59);
     assert!(early > late + 2. && late > 1., "{early} {late}");
-    let [other, _] = capture(0.15, 90., 0.59);
+    let [other, _] = capture(RIDE, 0.15, 90., 0.59);
     assert!((early + other).abs() < 0.05);
-    let [bell, tail] = capture(0.85, 90., 0.12);
+    let [bell, tail] = capture(RIDE, 0.85, 90., 0.12);
     assert!((bell - tail).abs() < 1.);
-    assert_eq!(capture(0.85, 0., 0.59), [0., 0.]);
+    assert_eq!(capture(RIDE, 0.85, 0., 0.59), [0., 0.]);
+    let [attack, wash] = capture(HAT, 0.85, 90., 0.59);
+    let [opposite, _] = capture(HAT, 0.15, 90., 0.59);
+    assert!(attack > wash && wash > 0., "{attack} {wash}");
+    assert!((attack + opposite).abs() < 0.05);
+    assert_eq!(capture(HAT, 0.85, 0., 0.59), [0., 0.]);
 }
 
 #[test]

@@ -199,7 +199,7 @@ impl Mode {
 pub struct Voice {
     modes: [Mode; PARTS],
     hoop: [Mode; 5],
-    cross_stick: bool,
+    pub(super) cross_stick: bool,
     body: Option<Box<body::Body>>,
     brush: brush::Brush,
     sweeper: Option<Box<brush::Sweeper>>,
@@ -1349,11 +1349,11 @@ impl Voice {
         let clash =
             (1. + p.plate.lip * 2.6) * (0.62 + 0.8 * p.plate.hammer + 0.20 * p.plate.grooves);
         let ring = self.rasp.min(1.4) + body.abs() * (0.41 + pressure * 0.32);
-        let [spray, direct] = if self.id == HAT {
+        let ([spray, direct], hat_onset) = if self.id == HAT {
             let burst = self.rim_contact.sound(loss);
             self.wash.hat(hiss, ring, bright_loss, p.open, burst)
         } else {
-            self.wash.ride(hiss, ring, bright_loss, loss_rate)
+            (self.wash.ride(hiss, ring, bright_loss, loss_rate), 0.)
         };
         detail += clash * spray;
         let rate = if self.id == RIDE {
@@ -1376,7 +1376,7 @@ impl Voice {
             self.wash
                 .ping(hiss + 0.56 * self.low, self.attack, bright_loss, loss_rate)
         } else {
-            [0.; 2]
+            [0., hat_onset]
         };
         self.bow_onset = onset;
         self.filtered[1] * 1.55 + ping + direct
