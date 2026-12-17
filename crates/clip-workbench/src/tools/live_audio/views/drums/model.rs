@@ -147,6 +147,8 @@ pub struct Piece {
 }
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Kit {
+    #[serde(default)]
+    pub pads: Pads,
     #[serde(default = "channels")]
     pub channels: [Channel; CHANNELS],
     pub pieces: [Piece; N],
@@ -220,6 +222,7 @@ impl Kit {
         });
         Self {
             pieces,
+            pads: Pads::default(),
             channels: channels(),
             coupling: 0.38,
             overhead: 0.45,
@@ -232,7 +235,8 @@ impl Kit {
         }
     }
     pub fn valid(&self) -> bool {
-        self.pieces.iter().enumerate().all(|(i, p)| p.valid(i))
+        self.pads.valid()
+            && self.pieces.iter().enumerate().all(|(i, p)| p.valid(i))
             && self.channels.iter().all(Channel::valid)
             && [self.coupling, self.overhead, self.room, self.bleed]
                 .iter()
@@ -604,5 +608,45 @@ impl Channel {
             && (0.0..=1.).contains(&self.overhead)
             && (0.0..=1.).contains(&self.room)
             && self.spill.iter().all(|v| (0.0..=1.).contains(v))
+    }
+}
+
+pub const PAD_KEYS: [u8; 25] = [
+    36, 35, 38, 37, 40, 48, 50, 45, 47, 41, 43, 42, 46, 44, 26, 49, 57, 51, 53, 59, 55, 52, 65, 66,
+    67,
+];
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Pads {
+    pub notes: [u8; PAD_KEYS.len()],
+    pub curve: f32,
+    pub threshold: u8,
+    pub reversed: bool,
+}
+impl Default for Pads {
+    fn default() -> Self {
+        Self {
+            notes: PAD_KEYS,
+            curve: 1.,
+            threshold: 1,
+            reversed: false,
+        }
+    }
+}
+impl Pads {
+    fn valid(&self) -> bool {
+        self.notes
+            .iter()
+            .enumerate()
+            .all(|(i, n)| *n < 128 && !self.notes[..i].contains(n))
+            && (0.4..=2.5).contains(&self.curve)
+            && (1..=126).contains(&self.threshold)
+    }
+    pub fn assign(&mut self, index: usize, note: u8) {
+        if let Some(prev) = self.notes.iter().position(|&n| n == note) {
+            self.notes.swap(index, prev);
+        } else {
+            self.notes[index] = note;
+        }
     }
 }

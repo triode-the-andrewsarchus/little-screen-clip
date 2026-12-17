@@ -462,6 +462,7 @@ fn close_mute_does_not_remove_the_drum_from_overheads() {
 fn old_kit_documents_load_with_flat_channel_strips() {
     let mut document = serde_json::to_value(Kit::default()).unwrap();
     document.as_object_mut().unwrap().remove("channels");
+    document.as_object_mut().unwrap().remove("pads");
     for p in document["pieces"].as_array_mut().unwrap() {
         for field in ["plate", "stick", "tip", "azimuth", "under"] {
             p.as_object_mut().unwrap().remove(field);
@@ -586,4 +587,70 @@ fn snare_strainer_loads_the_head_and_releases_when_switched_off() {
     energy(&mut live, off, 480);
     live.configure(p);
     assert!(energy(&mut live, p, 4800).is_finite());
+}
+
+#[test]
+fn duplicate_pad_assignment_swaps_and_persists_across_a_kit_round_trip() {
+    let mut kit = Kit::default();
+    kit.pads.assign(0, 38);
+    assert!(kit.valid());
+    assert_eq!(kit.pads.notes[2], 36);
+    let saved = serde_json::to_string(&kit).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Kit>(&saved).unwrap().pads.notes[0],
+        38
+    );
+    kit.pads.notes[0] = 36;
+    assert!(!kit.valid());
+}
+
+#[test]
+fn foot_note_produces_a_chick_without_a_stick_or_second_cc4_collision() {
+    let mut kit = Kit::default();
+    kit.pieces[HAT].open = 1.;
+    let mut e = engine(kit);
+    let mut setup = e.state;
+    setup.kit.pieces[HAT].open = 0.;
+    e.change(Message {
+        setup,
+        action: Some(Action::Pedal(0.)),
+    });
+    assert!(e.frame()[0].is_finite());
+    let baseline = e.voices[HAT].field();
+    e.change(Message {
+        setup,
+        action: Some(Action::Foot(0.75)),
+    });
+    assert_eq!(e.voices[HAT].field(), baseline);
+    assert_eq!(e.voices[HAT].serial, 0);
+    let mut standalone = engine(setup.kit);
+    standalone.change(Message {
+        setup,
+        action: Some(Action::Foot(0.75)),
+    });
+    assert_eq!(standalone.voices[HAT].serial, 1);
+    assert!((0..4800).any(|_| standalone.frame()[0].abs() > 0.0001));
+}
+
+#[test]
+fn side_stick_resting_on_the_head_has_no_tip_force() {
+    let mut e = engine(Kit::default());
+    let setup = e.state;
+    for side in [true, false] {
+        e.change(Message {
+            setup,
+            action: Some(Action::Rim {
+                side,
+                velocity: 0.75,
+            }),
+        });
+        let mut peak = 0f32;
+        let mut force = 0f32;
+        for _ in 0..1200 {
+            peak = peak.max(e.frame()[0].abs());
+            force = force.max(e.voices[SNARE].force);
+        }
+        assert!(peak > 0.001);
+        assert_eq!(force == 0., side);
+    }
 }

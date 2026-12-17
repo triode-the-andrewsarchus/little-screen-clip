@@ -51,6 +51,8 @@ impl Default for Play {
 pub enum Action {
     Hit(usize, f32, f32),
     Pedal(f32),
+    Foot(f32),
+    Rim { side: bool, velocity: f32 },
     Choke(usize),
 }
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -225,7 +227,7 @@ impl Engine {
             next: 0.,
             step: 0,
             lights,
-            pedal_age: 0,
+            pedal_age: u32::MAX,
         };
         s.route();
         s.console.settle();
@@ -263,7 +265,8 @@ impl Engine {
             || new.play.solos != last.play.solos
         {
             let aperture = new.kit.pieces[HAT].open;
-            if aperture != last.kit.pieces[HAT].open {
+            if aperture != last.kit.pieces[HAT].open && !matches!(msg.action, Some(Action::Foot(_)))
+            {
                 self.pedal(aperture);
             }
             for (i, p) in new.kit.pieces.iter().enumerate() {
@@ -277,6 +280,22 @@ impl Engine {
         self.state = new;
         match msg.action {
             Some(Action::Hit(i, r, v)) => self.strike(i, r, v),
+            Some(Action::Rim { side, velocity }) => {
+                self.voices[SNARE].rim(
+                    self.state.kit.pieces[SNARE],
+                    side,
+                    velocity,
+                    self.state.play.angle,
+                );
+                self.lights.fetch_or(1 << SNARE, Relaxed);
+            }
+            Some(Action::Foot(speed)) => {
+                // Some controllers emit a chick note alongside the final CC4.
+                if self.pedal_age > 1920 || last.kit.pieces[HAT].open > 0.12 {
+                    self.voices[HAT].foot(speed);
+                }
+                self.lights.fetch_or(1 << HAT, Relaxed);
+            }
             Some(Action::Choke(i)) => self.voices[i].choke(),
             Some(Action::Pedal(o)) => self.pedal(o),
             None => {}
@@ -284,6 +303,9 @@ impl Engine {
     }
     fn pedal(&mut self, o: f32) {
         let p = &mut self.state.kit.pieces[HAT];
+        if o == p.open {
+            return;
+        }
         let speed =
             ((o - p.open).abs() * RATE / (self.pedal_age.min(4800) + 1) as f32 / 9.).min(1.);
         self.voices[HAT].pedal(p.open, o, speed);

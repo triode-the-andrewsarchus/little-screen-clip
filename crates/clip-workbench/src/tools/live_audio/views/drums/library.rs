@@ -36,7 +36,7 @@ impl Library {
     }
     pub fn controls(&mut self, ui: &mut Ui, kit: &mut Kit) {
         self.load();
-        {
+        if self.selected.is_empty() {
             self.selected = KITS[0].into();
         }
         self.choose(ui, kit);

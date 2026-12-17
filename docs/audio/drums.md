@@ -11,6 +11,12 @@ Open **Audio → Drums** or run `clip-workbench --tool drums` in its own window.
 
 Set the hi-hat opening, strike the hat and hold Shift to close it. Release quickly for a splash. For a partial close use the **Open** control or a MIDI pedal. Enable **MIDI** for all inputs. The kit accepts common GM drum notes, note velocity, polyphonic pressure to choke and CC4 for continuous hi-hat pressure. With CC4, the pedal sets the gap even when the pad sends a closed-hat note. Notes 65–67 are local extensions for the three percussion pieces. **Stop all** turns off the loop, MIDI and audio.
 
+## Set up drum pads
+
+Open **Pad mapping**. Press **Learn** beside an articulation, then hit the matching pad. An existing assignment swaps places with the one you just changed. Use **Play** to hear a row without sending MIDI. The curve shows how stick velocity maps to the model. Lower the minimum velocity to keep ghost notes and raise it to suppress false triggers. A pedal that opens the hat when pressed needs **Reverse CC4 pedal**. **Save kit** stores the assignments and response controls. The [Addictive Drums MIDI mapping guide](https://support.xlnaudio.com/hc/en-us/articles/16593408783389-MIDI-Mapping-Window) informed this workflow.
+
+The default acoustic mapping uses 37 for side stick, 38 for an ordinary snare hit and 40 for a rimshot. In a rimshot the stick hits the head and excites the hoop. Side stick damps the head and excites the hoop directly. Note 44 plays a foot chick. Notes 42 and 46 select closed and open hi-hat sounds until the device sends continuous pedal data. The extended map uses 26 for the hi-hat edge.
+
 ## Inspect one strike
 
 Choose **Focus**, strike the mesh and scrub the timeline. The vertical cursor connects surface motion with the simulated stick force and direct waveform. **Pin hit** holds the completed measurement in gold. Change one setting, then press Space for another hit at the same position and velocity. Compare the gold and teal traces at the same scale. For cymbals only the waveform and spectrum are shown because the stick excites plate modes with an impulse.

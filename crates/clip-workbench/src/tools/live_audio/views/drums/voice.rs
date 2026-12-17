@@ -55,6 +55,7 @@ impl Mode {
 #[derive(Clone)]
 pub struct Voice {
     modes: [Mode; PARTS],
+    hoop: [Mode; 5],
     count: usize,
     id: usize,
     noise: u32,
@@ -79,6 +80,7 @@ impl Voice {
     pub fn new(id: usize, p: Piece) -> Self {
         let mut v = Self {
             modes: [Mode::default(); PARTS],
+            hoop: [Mode::default(); 5],
             count: 0,
             id,
             noise: 7361 + id as u32,
@@ -276,11 +278,14 @@ impl Voice {
         self.noise ^= self.noise << 5;
         (self.noise as i32) as f32 / 2147483648.
     }
-    pub fn hit(&mut self, p: Piece, r: f32, v: f32, angle: f32) {
+    fn begin(&mut self, r: f32, angle: f32, v: f32) {
         self.age = 0;
         self.serial = self.serial.wrapping_add(1);
         self.strike = [r, angle, v];
         self.ring = 1.;
+    }
+    pub fn hit(&mut self, p: Piece, r: f32, v: f32, angle: f32) {
+        self.begin(r, angle, v);
         let hardness = match self.id {
             KICK => [0.29, 0.54, 0.83, 1., 0.15][p.variant] * (1. + 0.08 * p.port),
             TIMP => [0.18, 0.37, 0.65, 0.84][p.mallet],
@@ -291,25 +296,7 @@ impl Voice {
         if metal(self.id) {
             self.metal_hit(p, r, angle, v);
         } else {
-            self.stick = Stick::new(self.id, hardness, v, p.stick_mass());
-            // Average the strike over a finite tip patch near the hoop.
-            let patch = (0.006 + (1. - hardness.min(1.)) * 0.013) / (p.size * 0.0127);
-            for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
-                let spot = surface::basis(self.id, k, r.min(1. - 0.5 * patch), angle);
-                let rolloff = 1. / (1. + (patch * m.hz / p.pitch(self.id)).powi(2));
-                m.tip = spot.map(|x| x * m.participation * rolloff);
-                // The felt's finite patch suppresses high bending modes,
-                // but surface texture adds a small broadband impulse.
-                if self.id == TIMP && k >= 13 {
-                    let texture = (0.046 + 0.08 * hardness) * v;
-                    for (y, contact) in m.y.iter_mut().zip(spot) {
-                        *y += texture * contact;
-                    }
-                }
-                if k == 10 || k == 11 || (self.id != TIMP && (12..=13).contains(&k)) {
-                    m.y[0] = (m.y[0] + v * m.weight * (0.18 + r * 0.38)).min(2.);
-                }
-            }
+            self.head_hit(p, r, v, angle, hardness);
         }
         // Felt compresses gradually. Its short fibre noise is quieter
         // than the hard stick contact on a kit drum.
@@ -319,6 +306,68 @@ impl Voice {
         if metal(self.id) {
             self.rasp = (self.rasp + v * (0.5 + 0.65 * r) * p.hardness().sqrt()).min(1.65);
         }
+    }
+    fn head_hit(&mut self, p: Piece, r: f32, v: f32, angle: f32, hardness: f32) {
+        self.stick = Stick::new(self.id, hardness, v, p.stick_mass());
+        // Average the strike over a finite tip patch near the hoop.
+        let patch = (0.006 + (1. - hardness.min(1.)) * 0.013) / (p.size * 0.0127);
+        for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
+            let spot = surface::basis(self.id, k, r.min(1. - 0.5 * patch), angle);
+            let rolloff = 1. / (1. + (patch * m.hz / p.pitch(self.id)).powi(2));
+            m.tip = spot.map(|x| x * m.participation * rolloff);
+            // The felt's finite patch suppresses high bending modes,
+            // but surface texture adds a small broadband impulse.
+            if self.id == TIMP && k >= 13 {
+                let texture = (0.046 + 0.08 * hardness) * v;
+                for (y, contact) in m.y.iter_mut().zip(spot) {
+                    *y += texture * contact;
+                }
+            }
+            if k == 10 || k == 11 || (self.id != TIMP && (12..=13).contains(&k)) {
+                m.y[0] = (m.y[0] + v * m.weight * (0.18 + r * 0.38)).min(2.);
+            }
+        }
+    }
+
+    pub fn rim(&mut self, p: Piece, side: bool, v: f32, angle: f32) {
+        // In a rimshot the tip contacts the head and the shoulder
+        // simultaneously excites the hoop. A cross-stick rests on the
+        // head, transferring little normal momentum and damping it.
+        if side {
+            self.choke();
+            self.begin(0.98, angle, v);
+            self.force = 0.;
+            self.modes[10].y[0] += 0.17 * v;
+        } else {
+            self.hit(p, 0.48, v, angle);
+        }
+        let wood = [1., 0.91, 1.11, 1.15, 0.84, 0.72][p.stick];
+        let shell = [1., 1.04, 0.94, 1.13, 1.36, 1.24][p.material];
+        let base = (14. / p.size).powf(1.4) * shell;
+        for (i, m) in self.hoop.iter_mut().enumerate() {
+            let hz = [
+                560. * base,
+                1220. * base,
+                2210. * wood,
+                3700. * wood,
+                5540. * base,
+            ][i];
+            let duration = [0.18, 0.12, 0.084, 0.061, 0.045][i] / (1. + 2. * p.damping);
+            m.configure(hz, duration, 1.);
+            let strength = if side {
+                [0.15, 0.44, 0.58, 0.21, 0.08]
+            } else {
+                [0.33, 0.32, 0.49, 0.44, 0.28]
+            };
+            m.y[0] = (m.y[0] + v * strength[i] * p.hardness().sqrt()).min(1.8);
+        }
+    }
+
+    pub fn foot(&mut self, speed: f32) {
+        self.begin(1., 0., speed);
+        // GM pedal notes can arrive without a separate controller stream.
+        // A press still collides at the edge even if the resting gap is zero.
+        self.pedal(0.82, 0., speed);
     }
     pub fn pedal(&mut self, old: f32, new: f32, speed: f32) {
         let close = (old - new).max(0.);
@@ -439,7 +488,10 @@ impl Voice {
         if metal(self.id) && self.age.is_multiple_of(8) {
             self.scatter(p);
         }
-        let mut body = self.radiate(p, loss);
+        let body = self.radiate(p, loss);
+        self.output(p, loss, body)
+    }
+    fn output(&mut self, p: Piece, loss: f32, mut body: f32) -> [f32; 2] {
         let noise = self.rand();
         self.low += 0.42 * (noise - self.low);
         let hiss = noise - self.low;
@@ -453,6 +505,12 @@ impl Voice {
         if metal(self.id) {
             detail = self.metal_detail(p, body, detail, hiss, loss);
             body *= 0.92;
+        }
+        if self.id == SNARE {
+            for mode in &mut self.hoop {
+                mode.step(1.);
+                detail += mode.x[0];
+            }
         }
         [body, detail]
     }

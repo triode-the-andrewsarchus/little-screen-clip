@@ -5,6 +5,7 @@ mod library;
 mod mix;
 mod model;
 mod motion;
+mod pads;
 mod profiles;
 mod sound;
 mod stage;
@@ -36,6 +37,7 @@ pub(in crate::tools::live_audio) struct Drums {
     audio: Audio,
     midi: Option<Worker>,
     midi_on: bool,
+    pad_view: pads::PadView,
     ports: usize,
     error: String,
     hold: bool,
@@ -46,6 +48,7 @@ impl Drums {
     }
     pub(in crate::tools::live_audio) fn stop(&mut self) {
         self.play.looping = false;
+        self.pad_view.learning = None;
         self.audio.stop();
         self.motion.clear();
         self.pedal_source = None;
@@ -109,6 +112,7 @@ impl Drums {
     }
     fn midi(&mut self, ui: &Ui) {
         if !self.midi_on {
+            self.pad_view.learning = None;
             self.pedal_source = None;
             self.midi = None;
             return;
@@ -135,56 +139,9 @@ impl Drums {
             }
         }
     }
-    fn midi_message(&mut self, device_id: Arc<str>, status: u8, key: u8, value: u8) {
-        let v = f32::from(value) / 127.;
-        if status & 0xf0 == 0xb0 && key == 4 {
-            self.pedal_source = Some((device_id.clone(), status & 15));
-            if !self.hold {
-                self.trigger(Action::Pedal(1. - v));
-            }
-            self.kit.pieces[HAT].open = 1. - v;
-        }
-        if status & 0xf0 == 0xa0
-            && value > 0
-            && let Some((id, _)) = mapping(key)
-        {
-            self.trigger(Action::Choke(id));
-        }
-        if status & 0xf0 == 0x90
-            && value > 0
-            && let Some((id, r)) = mapping(key)
-        {
-            let pedal = self
-                .pedal_source
-                .as_ref()
-                .is_some_and(|(device, ch)| *device == device_id && *ch == status & 15);
-            if id == HAT && !pedal {
-                self.kit.pieces[HAT].open = if key == 46 { 1. } else { 0. };
-            }
-            self.trigger(Action::Hit(id, r, v));
-        }
-    }
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            for (focus, label) in [(false, "Kit"), (true, "Focus")] {
-                if ui
-                    .selectable_label(!self.mix_mode && self.motion.focused == focus, label)
-                    .clicked()
-                {
-                    self.mix_mode = false;
-                    self.motion.focused = focus;
-                }
-            }
-            if ui.selectable_label(self.mix_mode, "Mixer").clicked() {
-                self.mix_mode = true;
-                self.mix_channel = self.play.selected;
-                self.play.solo = 0;
-                self.tuner.stop();
-            }
-            if (self.play.solos != 0 || self.play.solo != 0) && ui.button("Clear solo").clicked() {
-                self.play.solos = 0;
-                self.play.solo = 0;
-            }
+            self.views(ui);
             ui.separator();
             self.library.controls(ui, &mut self.kit);
             ui.separator();
@@ -199,11 +156,15 @@ impl Drums {
             ui.toggle_value(&mut self.midi_on, label).on_hover_text(
                 "All MIDI inputs · GM percussion, CC4 pedal and poly pressure choke",
             );
+            ui.toggle_value(&mut self.pad_view.visible, "Pad mapping");
             if ui.button("Stop all").clicked() {
                 self.midi_on = false;
                 self.stop();
             }
         });
+        if !self.pad_view.visible || !self.midi_on {
+            self.pad_view.learning = None;
+        }
         self.library.save(ui, self.kit);
         if let Some(e) = self.audio.error {
             ui.colored_label(ui.visuals().error_fg_color, e);
@@ -275,6 +236,20 @@ impl Drums {
                     self.play.radius = r;
                     self.strike();
                 }
+            }
+            if i == SNARE {
+                for (side, title) in [(false, "Rimshot"), (true, "Side stick")] {
+                    if ui.button(title).clicked() {
+                        self.trigger(Action::Rim {
+                            side,
+                            velocity: self.play.strength,
+                        });
+                    }
+                }
+            }
+            if i == HAT && ui.button("Foot chick").clicked() {
+                self.kit.pieces[HAT].open = 0.;
+                self.trigger(Action::Foot(self.play.strength));
             }
         });
         ui.horizontal_wrapped(|ui| {
@@ -433,7 +408,10 @@ impl Drums {
         self.motion.capture(self.play.selected, &mut self.audio);
         self.analysis.collect(self.play.selected, &mut self.audio);
         let height = ui.available_height().clamp(610., 2000.);
-        if self.mix_mode {
+        if self.pad_view.visible {
+            self.tuner.stop();
+            self.mapping_view(ui);
+        } else if self.mix_mode {
             self.mixer(ui, height);
         } else {
             self.kit_view(ui, height, setup, reference);
@@ -451,27 +429,6 @@ impl Drums {
         }
     }
 }
-fn mapping(note: u8) -> Option<(usize, f32)> {
-    Some(match note {
-        35 | 36 => (KICK, 0.12),
-        37 | 40 => (SNARE, 0.97),
-        38 => (SNARE, 0.23),
-        41 | 43 => (4, 0.45),
-        45 | 47 => (3, 0.42),
-        48 | 50 => (2, 0.31),
-        42 | 44 | 46 => (HAT, 0.72),
-        49 | 57 => (CRASH, 0.92),
-        51 | 59 => (RIDE, 0.59),
-        53 => (RIDE, 0.12),
-        52 => (CHINA, 0.84),
-        55 => (SPLASH, 0.8),
-        65 => (TIMP, 0.64),
-        66 => (TAIKO, 0.32),
-        67 => (ROTO, 0.34),
-        _ => return None,
-    })
-}
-
 impl Drums {
     fn compare_kits(&mut self, ui: &mut Ui) {
         if ui
@@ -497,6 +454,38 @@ impl Drums {
                 self.b = b;
                 self.undo = Default::default();
             }
+        }
+    }
+}
+
+impl Drums {
+    fn views(&mut self, ui: &mut Ui) {
+        for (focus, label) in [(false, "Kit"), (true, "Focus")] {
+            if ui
+                .selectable_label(
+                    !self.pad_view.visible && !self.mix_mode && self.motion.focused == focus,
+                    label,
+                )
+                .clicked()
+            {
+                self.pad_view.visible = false;
+                self.mix_mode = false;
+                self.motion.focused = focus;
+            }
+        }
+        if ui
+            .selectable_label(!self.pad_view.visible && self.mix_mode, "Mixer")
+            .clicked()
+        {
+            self.pad_view.visible = false;
+            self.mix_mode = true;
+            self.mix_channel = self.play.selected;
+            self.play.solo = 0;
+            self.tuner.stop();
+        }
+        if (self.play.solos != 0 || self.play.solo != 0) && ui.button("Clear solo").clicked() {
+            self.play.solos = 0;
+            self.play.solo = 0;
         }
     }
 }
