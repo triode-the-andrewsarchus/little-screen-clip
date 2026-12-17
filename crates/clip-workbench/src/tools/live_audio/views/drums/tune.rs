@@ -2,7 +2,7 @@ use super::super::super::capture;
 use super::*;
 use crate::{BackgroundJobs, tools::Task};
 use rustfft::{FftPlanner, num_complex::Complex32};
-use std::sync::atomic::AtomicBool;
+mod listen;
 
 // Estimate the strongest narrow peak near the requested mode after the
 // stick transient. Reject unrelated, clipped or broadband captures.
@@ -29,38 +29,23 @@ fn measure(data: &[f32], rate: u32, target: f32) -> Result<f32, String> {
     let [a, b, c] = [peak - 1, peak, peak + 1].map(|i| power(i).max(1e-18).ln());
     Ok(hz * (peak as f32 + 0.5 * (a - c) / (a - 2. * b + c).min(-1e-9)))
 }
-fn listen(port: String, rate: u32, target: f32, cancel: &AtomicBool) -> Result<f32, String> {
-    let mut data = Vec::new();
-    let mut elapsed = 0;
-    let mut floor = 0_f32;
-    let mut start = None;
-    let count = rate as usize;
-    capture::run(&port, None, rate, cancel, |[v, _]| {
-        elapsed += 1;
-        if elapsed < count / 4 {
-            floor = floor.max(v.abs());
-        } else if start.is_none() && v.abs() > (floor * 2.2).max(0.015) {
-            start = Some(elapsed);
-        }
-        if start.is_some_and(|s| elapsed >= s + count / 80) {
-            data.push(v);
-        }
-        elapsed < 8 * count && data.len() < count / 4
-    })?;
-    if data.len() < count / 4 {
-        return Err("No tap detected. Check the input and try again.".into());
+fn opposite(lug: usize, count: usize) -> usize {
+    let half = count / 2;
+    if lug < half {
+        lug + half
+    } else {
+        (lug + 1) % half
     }
-    if data.iter().filter(|v| v.abs() > 0.996).count() > 4 {
-        return Err("Input clipped. Lower the mic gain.".into());
-    }
-    measure(&data, rate, target)
 }
+
 #[derive(Default)]
 pub struct Tuner {
     ports: Vec<String>,
     port: String,
     scan: Option<Task<Result<Vec<String>, String>>>,
-    job: Option<Task<Result<f32, String>>>,
+    job: Option<listen::Session>,
+    advance: bool,
+    passed: usize,
     message: String,
     side: usize,
     lug: usize,
@@ -130,7 +115,7 @@ impl Tuner {
                             format!("{offset:+}")
                         }
                     },
-                    |v| format!("{v:.0}"),
+                    |v| format!("{v:.1}"),
                 ),
                 FontId::proportional(15.),
                 if n == self.lug {
@@ -140,20 +125,40 @@ impl Tuner {
                 },
             );
         }
-        painter.text(
-            center - vec2(0., 12.),
-            Align2::CENTER_CENTER,
-            format!("{target:.1} Hz"),
-            FontId::proportional(24.),
-            ui.visuals().text_color(),
-        );
-        painter.text(
-            center + vec2(0., 16.),
-            Align2::CENTER_CENTER,
-            format!("Target · lug {}", self.lug + 1),
-            FontId::proportional(15.),
-            ui.visuals().weak_text_color(),
-        );
+        let label = |dy, text: String, size, color| {
+            painter.text(
+                center + vec2(0., dy),
+                Align2::CENTER_CENTER,
+                text,
+                FontId::proportional(size),
+                color,
+            )
+        };
+        let selected = self.measurements[id][self.side][self.lug];
+        let text = ui.visuals().text_color();
+        let weak = ui.visuals().weak_text_color();
+        label(-34., format!("Lug {}", self.lug + 1), 16., text);
+        if let Some(hz) = selected {
+            let d = hz - target;
+            let ink = if d.abs() < 2. {
+                AQUA
+            } else if d < 0. {
+                BLUE
+            } else {
+                GOLD
+            };
+            label(-6., format!("{hz:.1} Hz"), 25., text);
+            let difference = if d.abs() < 0.05 {
+                "On target".into()
+            } else {
+                format!("{d:+.1} Hz")
+            };
+            label(20., difference, 18., trace_color(ui, ink));
+            label(44., format!("Target {target:.1}"), 14., weak);
+        } else {
+            label(0., format!("{target:.1} Hz"), 25., text);
+            label(26., "Target".into(), 15., weak);
+        }
     }
     fn balance(&mut self, ui: &mut Ui, p: &mut Piece, id: usize) -> bool {
         let side = self.side;
@@ -265,63 +270,125 @@ impl Tuner {
         let key = (id, self.side, self.lug, target);
         if self.current != Some(key) {
             self.current = Some(key);
+            self.passed = 0;
             self.job = None;
             self.message.clear();
         }
         let port = self.port.clone();
         self.ports(ui);
-        if port != self.port {
+        if port != self.port || self.job.as_ref().is_some_and(|j| j.rate != setup.rate) {
+            self.passed = 0;
+            self.message.clear();
             self.job = None;
         }
         self.listen_controls(ui, id, p, setup.rate, target);
         if self.scan.is_some() || self.job.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(40));
         }
-        if !self.message.is_empty() {
+        if self.message.is_empty() {
+            self.reading(ui, p, (id, self.side, self.lug, target));
+        } else {
             ui.colored_label(ui.visuals().warn_fg_color, &self.message);
         }
-        self.reading(ui, p, key);
         tap
     }
     fn listen_controls(&mut self, ui: &mut Ui, id: usize, p: &Piece, rate: u32, target: f32) {
-        let center = self.side == 2;
-        if let Some(v) = self.job.as_ref().and_then(Task::poll) {
-            self.job = None;
-            match v.map_err(|e| e.to_string()).and_then(|v| v) {
-                Ok(hz) => self.measurements[id][self.side][self.lug] = Some(hz),
-                Err(e) => self.message = e,
+        if let Some(session) = &self.job {
+            let (reading, finished) = session.poll();
+            let advance = self.advance && self.side != 2 && session.continuous;
+            if finished {
+                self.job = None;
+            }
+            if let Some(value) = reading {
+                self.accept(value, id, p.lugs, target, advance);
+                ui.ctx().request_repaint();
             }
         }
         ui.horizontal_wrapped(|ui| {
             if self.job.is_some() {
-                if ui.button("Cancel").clicked() {
+                if ui.button("Stop mic").clicked() {
                     self.job = None;
                 }
-                ui.label("Tap once…");
-            } else if ui
-                .add_enabled(!self.port.is_empty(), egui::Button::new("Listen for tap"))
-                .clicked()
-            {
-                let port = self.port.clone();
-                self.message.clear();
-                self.job = Some(Task::start(
-                    BackgroundJobs::global(),
-                    Duration::from_secs(12),
-                    move |cancel| listen(port, rate, target, cancel),
-                ));
-            }
-            if !center && ui.button("Next opposite").clicked() {
-                self.lug = if self.lug < p.lugs / 2 {
-                    self.lug + p.lugs / 2
-                } else {
-                    (self.lug + 1) % (p.lugs / 2)
-                };
+                ui.colored_label(
+                    trace_color(ui, AQUA),
+                    if self.side == 2 {
+                        "Listening · tap the head".into()
+                    } else {
+                        format!("Listening · tap lug {}", self.lug + 1)
+                    },
+                );
+            } else {
+                ui.add_enabled_ui(!self.port.is_empty(), |ui| {
+                    for (label, continuous) in [("Listen once", false), ("Keep listening", true)] {
+                        if ui.button(label).clicked() {
+                            self.message.clear();
+                            self.passed = 0;
+                            self.job = Some(listen::Session::start(
+                                self.port.clone(),
+                                rate,
+                                target,
+                                continuous,
+                            ));
+                        }
+                    }
+                });
             }
             if ui.button("Clear readings").clicked() {
                 self.job = None;
+                self.message.clear();
+                self.passed = 0;
                 self.measurements[id][self.side] = [None; 12];
             }
         });
+        if self.side != 2 {
+            self.lug_sequence(ui, p.lugs);
+        }
+    }
+
+    fn lug_sequence(&mut self, ui: &mut Ui, count: usize) {
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Next opposite").clicked() {
+                self.lug = opposite(self.lug, count);
+            }
+            let advance = ui.checkbox(&mut self.advance, "Advance on target");
+            if advance.on_hover_text("Keep listening moves to the opposite lug after a tap within 2 Hz. Stops after a full pass.").changed() {
+                self.passed = 0;
+            }
+            if self.passed == count {
+                ui.colored_label(trace_color(ui, AQUA), "All lugs within 2 Hz");
+            } else if self.advance && self.job.as_ref().is_some_and(|s| s.continuous) {
+                ui.weak(format!("{} / {count}", self.passed));
+            }
+        });
+    }
+
+    fn accept(
+        &mut self,
+        reading: Result<f32, String>,
+        id: usize,
+        count: usize,
+        target: f32,
+        advance: bool,
+    ) {
+        let hz = match reading {
+            Ok(hz) => hz,
+            Err(message) => {
+                self.message = message;
+                return;
+            }
+        };
+        self.message.clear();
+        self.measurements[id][self.side][self.lug] = Some(hz);
+        if !advance || (hz - target).abs() >= 2. {
+            return;
+        }
+        self.passed += 1;
+        if self.passed == count {
+            self.job = None;
+        } else {
+            self.lug = opposite(self.lug, count);
+            self.current = Some((id, self.side, self.lug, target));
+        }
     }
     fn reading(&mut self, ui: &mut Ui, p: &mut Piece, key: (usize, usize, usize, f32)) {
         let (id, side, lug, target) = key;
@@ -335,7 +402,10 @@ impl Tuner {
             } else {
                 "Loosen slightly"
             };
-            ui.heading(format!("{v:.1} Hz   {delta:+.1} Hz"));
+            if center {
+                let delta = if delta.abs() < 0.05 { 0. } else { delta };
+                ui.heading(format!("{v:.1} Hz   {delta:+.1} Hz"));
+            }
             ui.label(hint);
             if !center {
                 let cents = (1200. * (v / target).log2()).round();
@@ -359,6 +429,33 @@ impl Tuner {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_pass_requires_a_clear_in_tune_tap_at_every_lug() {
+        for count in [4, 6, 8, 10, 12] {
+            for first in 0..count {
+                let mut tuner = Tuner {
+                    lug: first,
+                    ..Tuner::default()
+                };
+                for completed in 0..count {
+                    let n = tuner.lug;
+                    assert_eq!(tuner.measurements[0][0][n], None);
+                    tuner.accept(Ok(210.), 0, count, 220., true);
+                    tuner.accept(Err("Clipped".into()), 0, count, 220., true);
+                    assert_eq!((tuner.lug, tuner.passed), (n, completed));
+                    assert_eq!(tuner.measurements[0][0][n], Some(210.));
+                    tuner.accept(Ok(221.), 0, count, 220., true);
+                    assert_eq!(tuner.passed, completed + 1);
+                    assert!(tuner.message.is_empty());
+                    if tuner.passed < count {
+                        assert_eq!(tuner.current, Some((0, 0, opposite(n, count), 220.)));
+                    }
+                }
+                assert_eq!(opposite(tuner.lug, count), first);
+            }
+        }
+    }
+
     #[test]
     fn gated_peak_distinguishes_lug_from_louder_overtone() {
         let data: Vec<_> = (0..12000)
