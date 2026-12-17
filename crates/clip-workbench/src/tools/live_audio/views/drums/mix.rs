@@ -56,6 +56,30 @@ impl Drums {
             },
         );
     }
+    fn balance_menu(&mut self, ui: &mut Ui) {
+        ui.menu_button("Balance", |ui| {
+            if ui.button("Reset all faders to 0 dB").clicked() {
+                for c in &mut self.kit.channels {
+                    c.trim = 0.;
+                }
+                ui.close();
+            }
+            ui.separator();
+            ui.weak("Kit, overhead and room faders + low cuts");
+            if ui.button("Studio balance").clicked() {
+                self.kit.studio_balance();
+                ui.close();
+            }
+            if ui.button("0 dB · No low cuts").clicked() {
+                for i in (0..TIMP).chain([OVERHEAD, ROOM]) {
+                    let c = &mut self.kit.channels[i];
+                    c.trim = 0.;
+                    c.low_cut = 0.;
+                }
+                ui.close();
+            }
+        });
+    }
     fn channel_bank(&mut self, ui: &mut Ui, h: f32) {
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.kit.mono, "Mono");
@@ -66,11 +90,7 @@ impl Drums {
                     c.mute = false;
                 }
             }
-            if ui.button("Reset faders").clicked() {
-                for c in &mut self.kit.channels {
-                    c.trim = 0.;
-                }
-            }
+            self.balance_menu(ui);
             ui.separator();
             if self.play.bypass_mics {
                 ui.colored_label(
@@ -259,7 +279,15 @@ impl Drums {
                 slider(ui, "Room", &mut channel.room, 0., 1., 1., "");
             });
             panel(ui, "Bleed into this mic", GOLD, |ui| {
-                slider(ui, "Kit bleed", &mut self.kit.bleed, 0., 1., 0.08, "");
+                slider(
+                    ui,
+                    "Kit bleed",
+                    &mut self.kit.bleed,
+                    0.,
+                    1.,
+                    Kit::MIC_BLEED,
+                    "",
+                );
                 ui.horizontal(|ui| {
                     if ui.button("All").clicked() {
                         channel.spill.fill(1.);

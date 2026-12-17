@@ -129,6 +129,8 @@ Use **Strike** under a strip to bring up its two direct microphone waveforms bes
 
 **Sum** shows how much the mic signals reinforce or cancel each other in the displayed interval, compared with the power of two uncorrelated signals at those levels. **Flip** previews the other value and reverses the second mic when clicked. Both values exclude bleed, EQ and compression. Check longer and shorter windows before choosing a polarity. A louder initial tap can come with a thinner body.
 
+Factory kits start with the kick pulled back, the snare lifted and low cuts on the kit and stereo pairs to keep bass spill under control. In **Mixer → Balance**, choose **0 dB · No low cuts** to hear those channels without that shaping. **Studio balance** restores the starting faders and cuts. Both leave pan, mutes, compressors, tone shelves, the three percussion strips and the master alone. **Reset all faders to 0 dB** also resets the master and percussion faders and leaves the filters as set.
+
 To hear the kick through the snare mic, solo the snare strip, then strike the kick. Adjust **Kick** under **Bleed into this mic**. The **Kit bleed** control sets the overall strength. The overhead and room sends work independently of close-mic mutes. Each channel has a low cut and two broad shelves. Channel settings follow the saved kit, while solos are temporary.
 
 ### Set up stereo overheads

@@ -319,6 +319,7 @@ impl Default for Kit {
     }
 }
 impl Kit {
+    pub const MIC_BLEED: f32 = 0.80;
     pub fn move_piece(&mut self, id: usize, point: [f32; 2]) {
         let pan = &mut self.channels[id].pan;
         // Leave an intentional mixer override alone.
@@ -379,7 +380,7 @@ impl Kit {
             }
             p
         });
-        Self {
+        let mut kit = Self {
             pieces,
             positions: Positions::default(),
             pads: Pads::default(),
@@ -392,9 +393,26 @@ impl Kit {
             room: 0.19,
             space: Room::default(),
             ambience: Ambience::default(),
-            bleed: 0.08,
+            bleed: Self::MIC_BLEED,
             mono: false,
             align: false,
+        };
+        kit.studio_balance();
+        kit
+    }
+    // Keep deserialization of older kits flat. Balance only new kits or
+    // explicit mixer requests, leaving the master and percussion alone.
+    pub fn studio_balance(&mut self) {
+        for (i, channel) in self.channels.iter_mut().enumerate() {
+            (channel.trim, channel.low_cut) = match i {
+                KICK => (-5., 33.),
+                SNARE => (4., 105.),
+                2..HAT => (-1.5, 65.),
+                HAT..=CHINA => (-2., 225.),
+                OVERHEAD => (1., 125.),
+                ROOM => (0., 86.),
+                _ => continue,
+            };
         }
     }
     pub fn valid(&self) -> bool {

@@ -1138,6 +1138,38 @@ fn close_mic_spill_is_a_delayed_receiver_path_independent_of_source_fader() {
 }
 
 #[test]
+fn floor_spill_follows_the_receiving_mic_even_when_the_room_pair_is_muted() {
+    let mut kit = Kit {
+        room: 0.,
+        ..Kit::default()
+    };
+    let v = Voice::new(HAT, kit.pieces[HAT]);
+    let impulse = |kit: &Kit| {
+        let mut m = Mics::new();
+        m.set(HAT, kit, 1);
+        (0..720)
+            .filter_map(|n| {
+                let mut buses = Levels::default();
+                m.capture(HAT, [0., f32::from(n == 0)], &v, &mut buses);
+                let sample = buses[SNARE][0];
+                (sample != 0.).then_some((n, sample))
+            })
+            .collect::<Vec<_>>()
+    };
+    kit.space.damping = 0.;
+    let hard = impulse(&kit);
+    assert_eq!(hard.len(), 2);
+    assert!(hard[1].0 > hard[0].0 + 100);
+    kit.space.damping = 1.;
+    let soft = impulse(&kit);
+    assert_eq!(soft[0], hard[0]);
+    assert_eq!(soft[1].0, hard[1].0);
+    assert!(soft[1].1.abs() < hard[1].1.abs());
+    kit.bleed = 0.;
+    assert!(impulse(&kit).is_empty());
+}
+
+#[test]
 fn close_mute_does_not_remove_the_drum_from_overheads() {
     let mut kit = Kit {
         coupling: 0.,
@@ -1170,6 +1202,22 @@ fn old_kit_documents_load_with_flat_channel_strips() {
     assert!(kit.valid());
     assert_eq!(kit.channels[SNARE].trim, 0.);
     assert_eq!(kit.pieces[SNARE].under.distance, 6.);
+}
+
+#[test]
+fn restoring_studio_balance_preserves_other_mix_decisions() {
+    let mut kit = Kit::default();
+    let channels = &mut kit.channels;
+    channels[SNARE].pan = 0.4;
+    channels[KICK].spill[SNARE] = 0.;
+    channels[MASTER].trim = -10.;
+    channels[TAIKO].low_cut = 40.;
+    channels[ROOM].mute = true;
+    let saved = kit.channels;
+    kit.channels[SNARE].trim = 0.;
+    kit.channels[OVERHEAD].low_cut = 0.;
+    kit.studio_balance();
+    assert!(kit.channels == saved);
 }
 
 #[test]
@@ -1667,6 +1715,9 @@ fn drum_compressor_links_the_detector_after_eq_and_before_the_fader() {
     let mut k = Kit::default();
     let mut console = Console::default();
     let mut buses = Levels::default();
+    // This detector fixture holds a constant level. The factory low cut
+    // would remove that DC input before it reaches the compressor.
+    k.channels[ROOM].low_cut = 0.;
     buses[ROOM] = [1., 0.01];
     let sample = |console: &mut Console| console.mix(buses, false, 0., false);
     console.set(&k, 0);

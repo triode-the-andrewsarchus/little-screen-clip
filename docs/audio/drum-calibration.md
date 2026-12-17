@@ -485,3 +485,20 @@ For consecutive hits use 110–210 ms for the later pitch. Three [Tama 16×14 pa
 Compare the first six taps of [24 rides played by Nick D’Virgilio](https://www.sweetwater.com/insync/ride-cymbal-shootout-with-sound-samples/). The same wood tips and overheads let us compare the initial contact and low ringing sound across diameters. The low band already responded to edge hits. Exciting the existing bending modes from the bow and more weakly from the cup made the Studio bow's 20 dB decay grow from 780 to 1670 ms in a first trial. Increasing loss in that band brought it back to 780 ms. Two short groups of higher partials colour the stick sound. The model estimates group centres from size and thickness.
 
 For repeated taps the 260–672 Hz share rose from −14.6 to −8.2 dB against −6.4 dB on 18 rides and −4.3 dB on six more used to check the initial design. The final revision used feedback from both sets. For 188 matched bow events in FreeJazz, LatinJazz and ModalJazz, the Studio mix rose from −14.2 to −9.3 dB against −9.3 dB recorded. The spectral centroid still averaged higher, about 5.2 vs 3.5 kHz. Seven FreeJazz bell hits showed the opposite problem, with more low ring than recorded. Bell position, previous notes and model choice matter. Perforated practice rides skip the extra low coupling.
+
+## Kit balance and microphone spill
+
+Use the [ENST-Drums archive](https://zenodo.org/records/7432188) and [recording notes](https://archives.ismir.net/ismir2006/paper/000027.pdf) alongside DRSKit and CrocellKit. Measure the first 120 ms of isolated kick, snare, second rack and first floor tom hits on all four close mics. For each pair, compare the unwanted mic level with the intended one, then swap drums and average the two dB differences. That cancels fixed preamp offsets. It still includes resonant neighbours, placement, clipping and the room. Use the median of the three strongest ENST hits by overhead level, the upper two thirds by close level in the two libraries and Studio strengths 0.54, 0.72 and 0.90. The simulated snare includes its bottom mic. Measure upstream of strip processing.
+
+| Median separation over six pairs | Broadband | Above 1.6 kHz |
+| --- | ---: | ---: |
+| ENST drummer 1 | 17.4 | 10.2 |
+| DRSKit | 18.0 | 15.0 |
+| CrocellKit | 19.2 | 11.8 |
+| Previous Studio | 37.2 | 36.8 |
+| Revised Studio | 19.5 | 15.6 |
+| ENST drummer 2, checked afterwards | 18.4 | 14.6 |
+
+The close mic now receives a floor reflection as well as the direct sound. Each arrival has its own delay and capsule angle. The effective source radius, damping and off-axis weights are estimates. Studio bleed starts at 0.80. With just the previous bleed control at maximum the broadband median was 17.4 dB, but two nearby pairs were only 9–10 dB apart. The revised model still has more kick in the mid tom and less snare in the toms than ENST. No recorded impulse or sample from these sets ships with the model.
+
+The extra coherent bass across many mics obscured the backbeat in level-matched playback. We compared flat strips, low cuts alone and low cuts with fader changes on Rock, Britpop, Grunge, FunkJazz, LatinJazz, SpeedMetal, Disco and ModalJazz from [MDB Drums](https://github.com/CarlSouthall/MDBDrums). Relative to the recorded kit stems, the median absolute difference in the 320–850 Hz share was 5.3 dB before, 6.3 with revised bleed alone, 5.0 with cuts and 2.6 with the factory balance. The 850–2100 Hz range still fell short by 6.9 dB. Median peak-to-RMS error grew from 2.0 to 2.9 dB. These are listening aids for rough performance reconstructions. They do not establish the original mixer settings.
