@@ -206,35 +206,28 @@ fn cymbal(p: &Painter, face: Face, piece: Piece) {
         (1., shade(0.19)),
     ));
     p.circle_filled(c, 3., Color32::from_gray(45));
-    let holes = |distance: f32, n: usize, size: f32| {
-        for pt in ring(
-            Face {
-                r: r * distance,
-                ..face
-            },
-            n,
-        ) {
-            p.add(egui::Shape::ellipse_filled(
-                pt,
-                face.radii() * size,
-                Color32::from_gray(33),
-            ));
-        }
-    };
-    match piece.holes {
-        1 => holes(0.69, 6, 0.12),
-        2 => holes(0.74, 8, 0.09),
-        3 => {
-            holes(0.74, 12, 0.065);
-            holes(0.49, 8, 0.048);
-        }
-        4 => {
-            for n in 3..9 {
-                holes(n as f32 * 0.105, n * 5, 0.021);
-            }
-        }
-        _ => {}
+    for (center, size) in cutout_centers(piece.holes) {
+        p.add(egui::Shape::ellipse_filled(
+            c + face.project(center),
+            face.radii() * size,
+            Color32::from_gray(33),
+        ));
     }
+}
+
+pub(super) fn cutout_centers(pattern: usize) -> impl Iterator<Item = (Vec2, f32)> {
+    cutouts(pattern).iter().flat_map(|&(count, offset, size)| {
+        let pitch = TAU / count as f32;
+        (0..count).map(move |j| (Vec2::angled((j as f32 + 0.5) * pitch) * offset, size))
+    })
+}
+
+pub(super) fn contact(i: usize, piece: Piece, uv: Vec2) -> Vec2 {
+    if !metal(i) || piece.holes == 0 {
+        return uv;
+    }
+    let (r, angle) = nearest_metal(piece.holes, uv.length(), uv.angle());
+    Vec2::angled(angle) * r
 }
 fn skin(p: &Painter, face: Face, piece: Piece, i: usize) {
     let Face { c, r, .. } = face;
@@ -511,7 +504,7 @@ impl Drums {
             if let Some(pt) = response.hover_pos() {
                 let delta = face.local(pt - face.c);
                 if delta.length_sq() <= 1. {
-                    hovered = Some((i, delta, pt, face));
+                    hovered = Some((i, delta, face));
                 } else if face
                     .local(
                         pt - face.c
@@ -536,7 +529,9 @@ impl Drums {
                 }
             }
         }
-        if let Some((i, delta, pt, face)) = hovered {
+        if let Some((i, delta, face)) = hovered {
+            let delta = contact(i, self.kit.pieces[i], delta);
+            let pt = face.c + face.project(delta);
             self.sweep_at(ui, &response, i, delta, face.local(response.drag_delta()));
             self.play_at(ui, response, i, delta, pt);
         }

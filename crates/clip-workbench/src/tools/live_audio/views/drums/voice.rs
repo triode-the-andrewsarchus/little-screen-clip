@@ -514,6 +514,11 @@ impl Voice {
         self.ring = 1.;
     }
     pub fn hit(&mut self, p: Piece, r: f32, v: f32, angle: f32) {
+        let (r, angle) = if metal(self.id) {
+            nearest_metal(p.holes, r, angle)
+        } else {
+            (r, angle)
+        };
         self.begin(r, angle, v);
         self.brush = brush::Brush::default();
         if let Some(span) = p.brush_span()

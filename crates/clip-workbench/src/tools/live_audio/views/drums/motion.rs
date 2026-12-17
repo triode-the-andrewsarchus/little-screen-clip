@@ -5,12 +5,15 @@ use egui::{Painter, Pos2, Vec2};
 use std::f32::consts::TAU;
 use surface::{Field, PARTS, dot};
 
+mod grid;
+
 pub(super) const PAD_COLOR: Color32 = Color32::from_rgb(211, 157, 255);
 const RINGS: usize = 22;
 const SPOKES: usize = 64;
 
 #[derive(Default)]
 pub struct Motion {
+    grid: grid::Grid,
     basis: Vec<Field>,
     frames: Vec<sound::Snapshot>,
     id: Option<usize>,
@@ -387,7 +390,7 @@ impl Motion {
         }
         busy
     }
-    fn mesh(&self, ui: &Ui, p: &Painter, c: Pos2, r: f32, layer: Layer) {
+    fn mesh(&self, ui: &Ui, p: &Painter, c: Pos2, r: f32, layer: Layer) -> Vec<(Pos2, Color32)> {
         let fg = trace_color(ui, if layer.lower() { BLUE } else { AQUA });
         let accent = trace_color(ui, GOLD);
         let frame = self.frames.get(self.cursor as usize);
@@ -397,8 +400,7 @@ impl Motion {
         let mut nodes = Vec::with_capacity(self.basis.len());
         for (j, shape) in self.basis.iter().enumerate() {
             let d = frame.map_or(0., |f| layer.displacement(shape, &f.field));
-            let a = TAU * (j % SPOKES) as f32 / SPOKES as f32;
-            let uv = Vec2::angled(a) * ((j / SPOKES) as f32 / RINGS as f32);
+            let uv = grid::uv(j);
             let displacement = (d * scale * gain).tanh();
             let lift = layer.height(uv);
             // Amplify motion while keeping a closed pair on opposite
@@ -412,16 +414,7 @@ impl Motion {
             let ink = fg.lerp_to_gamma(accent, (displacement.abs() * 1.65).min(1.));
             nodes.push((pt, ink));
         }
-        for j in 0..RINGS * SPOKES {
-            let (a, color) = nodes[j];
-            let next = (j / SPOKES) * SPOKES + (j + 1) % SPOKES;
-            p.line_segment([a, nodes[j + SPOKES].0], (1., color.gamma_multiply(0.7)));
-            let (b, color) = nodes[j + SPOKES];
-            p.line_segment(
-                [b, nodes[next + SPOKES].0],
-                (if j / SPOKES == RINGS - 1 { 2. } else { 1. }, color),
-            );
-        }
+        self.grid.paint(p, &nodes);
         if let Some(f) = frame
             && !layer.lower()
         {
@@ -432,17 +425,16 @@ impl Motion {
                         p.circle_filled(node, 4., accent);
                     }
                 }
-                return;
+            } else {
+                draw_contact(p, f, &nodes, r, layer.tilt());
             }
-            draw_contact(p, f, &nodes, r, layer.tilt());
         }
+        nodes
     }
 }
 
 fn draw_contact(p: &Painter, f: &sound::Snapshot, nodes: &[(Pos2, Color32)], r: f32, tilt: f32) {
-    let j = (f.strike[0] * RINGS as f32).round() as usize;
-    let k = (f.strike[1].rem_euclid(TAU) / TAU * SPOKES as f32).round() as usize % SPOKES;
-    let pt = nodes[j.min(RINGS) * SPOKES + k].0;
+    let pt = grid::Sample::at(f.strike[0], f.strike[1]).point(nodes);
     let width = f.patch * r;
     if f.brush {
         draw_brush(p, f, nodes, pt, width);
@@ -568,29 +560,6 @@ impl Layer {
             .map(|i| dot(shape[i], field[i]))
             .sum()
     }
-    fn pick(self, local: Vec2) -> Option<Vec2> {
-        // Intersect a vertical screen column with the resting curved surface.
-        // Search front to back so the near lip wins when the bow occludes
-        // part of the bell. Ignore the exaggerated replay deformation.
-        if local.x.abs() > 1. {
-            return None;
-        }
-        let limit = (1. - local.x.powi(2)).sqrt();
-        let error = |y: f32| self.tilt() * y - self.height(vec2(local.x, y)) - local.y;
-        let mut front = limit;
-        let mut from = error(front);
-        for k in 1..=64 {
-            let back = limit * (1. - k as f32 / 32.);
-            let to = error(back);
-            if from * to <= 0. {
-                let offset = if from == to { 0. } else { from / (from - to) };
-                return Some(vec2(local.x, front + (back - front) * offset));
-            }
-            front = back;
-            from = to;
-        }
-        None
-    }
 }
 
 fn cycle(ui: &mut Ui, title: &str, index: &mut usize, values: &[&str]) {
@@ -610,6 +579,33 @@ impl Drums {
             self.stage(ui, h * 0.7);
             self.closeup(ui, (h * 0.6).max(330.));
         }
+    }
+    fn surface_layers(&mut self, ui: &Ui, p: &Painter, c: Pos2, r: f32) -> Layer {
+        let id = self.play.selected;
+        self.motion.grid.set(if metal(id) {
+            self.kit.pieces[id].holes
+        } else {
+            0
+        });
+        let mut layer = Layer {
+            plate: metal(id).then_some(self.kit.pieces[id].plate),
+            ..Default::default()
+        };
+        if id == HAT {
+            let gap = self.playing_kit().pieces[id].open;
+            layer.gap = 0.30 * gap.sqrt();
+            layer.hat = Some(1);
+            self.motion.mesh(ui, p, c, r, layer);
+            layer.hat = Some(0);
+            p.text(
+                p.clip_rect().right_top() + vec2(-9., 8.),
+                Align2::RIGHT_TOP,
+                format!("Pedal  {:.0}% open", gap * 100.),
+                FontId::proportional(14.),
+                ui.visuals().text_color(),
+            );
+        }
+        layer
     }
     pub(super) fn closeup(&mut self, ui: &mut Ui, h: f32) {
         let id = self.play.selected;
@@ -634,25 +630,9 @@ impl Drums {
         };
         let r = (area.width() * 0.45).min(height * vertical[mics as usize]);
         let c = area.center() + vec2(0., offset[mics as usize] * height);
-        let mut layer = Layer {
-            plate: metal(id).then_some(self.kit.pieces[id].plate),
-            ..Default::default()
-        };
-        if id == HAT {
-            let gap = self.playing_kit().pieces[id].open;
-            layer.gap = 0.30 * gap.sqrt();
-            layer.hat = Some(1);
-            self.motion.mesh(ui, &p, c, r, layer);
-            layer.hat = Some(0);
-            p.text(
-                area.right_top() + vec2(-9., 8.),
-                Align2::RIGHT_TOP,
-                format!("Pedal  {:.0}% open", gap * 100.),
-                FontId::proportional(14.),
-                ui.visuals().text_color(),
-            );
-        }
-        self.motion.mesh(ui, &p, c, r, layer);
+        let layer = self.surface_layers(ui, &p, c, r);
+        let nodes = self.motion.mesh(ui, &p, c, r, layer);
+        let project = |point: Vec2| grid::Sample::at(point.length(), point.angle()).point(&nodes);
         let frame = self.motion.frames.get(self.motion.cursor as usize);
         let piece = self.kit.pieces[id];
         let hardware = match id {
@@ -670,10 +650,12 @@ impl Drums {
             .motion
             .move_pads(ui, &p, c, r, &mut self.kit.pieces[id])
             && let Some(cursor) = res.hover_pos()
-            && let Some(delta) = layer.pick((cursor - c) / r)
+            && let Some(delta) = grid::pick((cursor.x - c.x) / r, cursor.y, |pt| project(pt).y)
         {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-            p.circle_stroke(cursor, 6., (2., GOLD));
+            let delta = stage::contact(id, piece, delta);
+            let target = project(delta);
+            p.circle_stroke(target, 6., (2., GOLD));
             let travel = res.drag_delta() / vec2(r, r * layer.tilt());
             self.sweep_at(ui, &res, id, delta, travel);
             if res.clicked() && !hardware {
@@ -950,8 +932,9 @@ mod tests {
             plate: Some(plate),
             gap: 0.,
         };
-        let uv = layer.pick(vec2(0., -plate.elevation(0.))).unwrap();
+        let displaced = |pt: Vec2| layer.tilt() * pt.y - layer.height(pt) + 0.12;
+        let uv = grid::pick(0., 0.12 - plate.elevation(0.), displaced).unwrap();
         assert!(uv.length() < 0.001);
-        assert!(layer.pick(vec2(0., 0.65)).is_none());
+        assert!(grid::pick(0., 0.65, displaced).is_none());
     }
 }

@@ -82,6 +82,56 @@ pub const HOLES: [&str; 5] = [
     "Double ring",
     "Perforated",
 ];
+/// Count, offset and bore radius, in fractions of the outer radius.
+/// The first hole is half a pitch from the positive x-axis.
+pub fn cutouts(pattern: usize) -> &'static [(usize, f32, f32)] {
+    match pattern {
+        1 => &[(6, 0.72, 0.132)],
+        2 => &[(8, 0.72, 0.117)],
+        3 => &[(12, 0.74, 0.065), (8, 0.49, 0.048)],
+        // Coarsen the thousands of bores on a practice cymbal for display,
+        // retaining the radial graduation and about a quarter open area.
+        4 => &[
+            (14, 0.14, 0.018),
+            (20, 0.20, 0.019),
+            (23, 0.27, 0.022),
+            (26, 0.35, 0.025),
+            (31, 0.44, 0.027),
+            (35, 0.53, 0.028),
+            (40, 0.63, 0.029),
+            (46, 0.73, 0.030),
+            (52, 0.83, 0.030),
+            (59, 0.93, 0.030),
+        ],
+        _ => &[],
+    }
+}
+
+/// Keep a stroke over a cutout playable. Only the closest hole in each
+/// ring can intersect the tip, including on dense practice plates.
+pub fn nearest_metal(pattern: usize, r: f32, angle: f32) -> (f32, f32) {
+    for &(n, offset, size) in cutouts(pattern) {
+        if (r - offset).abs() >= size {
+            continue;
+        }
+        let pitch = std::f32::consts::TAU / n as f32;
+        let center = ((angle / pitch).floor() + 0.5) * pitch;
+        let (s, c) = (angle - center).sin_cos();
+        let dx = r * c - offset;
+        let dy = r * s;
+        let distance = dx.hypot(dy);
+        if distance < 1e-6 {
+            return (offset + size, center);
+        }
+        if distance < size {
+            let x = offset + dx * size / distance;
+            let y = dy * size / distance;
+            return (x.hypot(y), center + y.atan2(x));
+        }
+    }
+    (r, angle)
+}
+
 pub const MALLETS: [&str; 4] = ["Soft felt", "Hard felt", "Leather", "Wood"];
 pub const WIRES: [&str; 5] = [
     "Steel coil",

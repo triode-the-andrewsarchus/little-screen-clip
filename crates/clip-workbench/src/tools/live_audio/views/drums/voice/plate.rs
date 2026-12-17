@@ -236,6 +236,10 @@ impl Voice {
         } else {
             r
         };
+        let (r, angle) = nearest_metal(p.holes, r, angle);
+        if p.holes != 0 {
+            self.strike = [r, angle, v];
+        }
         let g = p.plate;
         let bell = if g.bell > 0. {
             (1. - (r / g.bell).powi(2)).max(0.)
