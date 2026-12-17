@@ -21,7 +21,6 @@ pub(super) struct Bed {
     loss: f32,
     tone: f32,
     gain: f32,
-    under_gain: f32,
     spring: f32,
     node_mass: f32,
     contact_power: f32,
@@ -65,7 +64,6 @@ impl Bed {
         self.tone = [0.62, 0.58, 0.78, 0.25, 0.13][kind];
         self.loss = 1. - (0.0018 + 0.004 * t) * (1.35 - self.tone);
         self.gain = (p.wires as f32 / 20.).sqrt() * (0.66 + 0.7 * t) * (1. - 0.72 * p.wire_choke());
-        self.under_gain = self.gain * surface::bed_pickup(p.underside());
         // Effective mobile fraction per strand, distributed over the cells.
         self.node_mass = 0.000095 * (p.size / 14.) * p.wires as f32 / (POINTS - 1) as f32;
         self.spring = 0.032 + 0.045 * self.tone;
@@ -173,7 +171,7 @@ impl Bed {
         self.coil = mode;
         [
             self.gain * (0.036 * high + 0.19 * texture * self.shell),
-            self.under_gain * (0.023 * high + 0.10 * texture * self.coil),
+            self.gain * (0.023 * high + 0.10 * texture * self.coil),
         ]
     }
 }

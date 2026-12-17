@@ -612,3 +612,18 @@ At the top snare mic, compare mean square in the first millisecond after crossin
 Two short pressure components were reinforcing too strongly at contact. Changing their relative polarity brought Studio accents from +6.6 to −2.0 dB and quieter strokes from +5.1 to −2.2. The strongest peak moves from 4 to 7 ms. The full-mix level of a 0.08 stroke relative to 0.76 changes by only 0.2 dB. This fits the interference in the recorded pressure. Actual mechanical phase and the mic transfer function cannot be recovered separately from these recordings.
 
 For closed hats in MDB Britpop, compare 3,260–3,800 Hz with the mean of 2,500–3,060 and 3,900–4,400 Hz. Average channel powers from five 10 ms Hann frames starting 10 ms after local treble onset. A narrow tick sat 5.4 dB above its neighbours versus −1.7 dB recorded. Letting touching rims constrain this cluster and scatter some of the tip motion into diffuse rattle gives −0.2 dB. The 10.6–15.5 kHz share of 300–15,500 Hz rises from −7.3 to −5.0 dB versus −4.1 recorded. The overall hat is still quieter in this mix. Gospel provides a secondary check with overlapping kick or snare on every stroke. The extra rattle falls away as the plates separate.
+
+### What reaches the room
+
+Use the upper half of the snare strokes by overhead level in [CrocellKit](https://www.drumgizmo.org/wiki/doku.php?id=kits:crocellkit) and [DRSKit](https://www.drumgizmo.org/wiki/doku.php?id=kits:drskit). Compare AmbLeft/Right or AmbL/R, independent of the spot mix. For Studio, take the three loudest overhead captures at radius 0.27 and strengths 0.44, 0.57, 0.67, 0.76, 0.88 and 0.96. Keep the room and overhead sends at unity and measure the stereo pairs before the mixer.
+
+| Room mic median | Crocell (49) | DRS (15) | Previous | Revised |
+|---|---:|---:|---:|---:|
+| 2.5–6.5 kHz relative to broadband, first 300 ms | −9 dB | −17 dB | −27 dB | −14 dB |
+| 30–110 ms relative to first 30 ms | −1 dB | −3 dB | −11 dB | −3 dB |
+| 110–210 ms relative to first 30 ms | −12 dB | −15 dB | −21 dB | −8 dB |
+| Left/right similarity, first 30 ms | 0.22 | 0.23 | 0.83 | 0.17 |
+
+Align each pair on the first crossing of 5.5% of its peak. Similarity is the maximum absolute normalized cross-correlation up to about 1.1 ms either way after a 350 Hz–12 kHz bandpass. The simulated room remains lively at 110–210 ms. On the kick, the 320–900 Hz body remains weak. These two particular rooms do not cover the range of real spaces.
+
+The adjustable room projects long head motion along the drum axis and includes the underside, with different weights on floor and ceiling paths. Compare the directivity measurements in [Pavill, chapter 2](https://physics.byu.edu/docs/thesis/1793). The concert bass drum and open snare there inform the geometry only. Gains are estimates from listening and level comparisons. Four staggered allpasses per receiver spread the first reflections and the late return. See [Schlecht and Habets on feedback networks and reflection density](https://acris.aalto.fi/ws/portalfiles/portal/44331990/ScatteringFDN.pdf). Recorded room responses retain their own reflections and fixed source geometry. The spot mic's local wire weighting stays out of both the overhead and room sends.

@@ -31,18 +31,57 @@ fn prepare(bytes: &[u8]) -> [Convolver; 2] {
 }
 
 #[derive(Default, Clone, Copy)]
+struct Radiation {
+    cancellation: f32,
+    front: f32,
+    back: f32,
+}
+impl Radiation {
+    // Low head motion is directional. The short waves reach the room
+    // from both faces, especially the wires on the bottom of a snare.
+    // These are effective pressure weights, independent of mic controls.
+    fn new(id: usize, along: f32, up: f32, brightness: f32) -> Self {
+        let (cancellation, front, back) = match id {
+            KICK => (1. - 0.65 * along.abs(), 1.36, 0.84),
+            SNARE => (0.39 - 0.27 * up, 0.74, 2.10 - 1.11 * up),
+            2..HAT => (1. - 0.25 * up.abs(), 1.48, 0.),
+            _ => (0., 1., 0.),
+        };
+        Self {
+            cancellation,
+            front: brightness * front,
+            back: brightness * back,
+        }
+    }
+    fn sample(self, [body, detail, _, _, back, low]: [f32; 6]) -> f32 {
+        body - self.cancellation * low + self.front * detail + self.back * back
+    }
+}
+
+#[derive(Default, Clone, Copy)]
 struct Path {
     delay: usize,
     fraction: f32,
     level: f32,
-    detail: f32,
+    radiation: Radiation,
 }
-
 impl Path {
-    fn new(mic: [f32; 3], source: [f32; 3], gain: f32, detail: f32) -> Self {
+    fn new(
+        id: usize,
+        mic: [f32; 3],
+        source: [f32; 3],
+        gain: f32,
+        brightness: f32,
+        reflected_vertical: bool,
+    ) -> Self {
         let distance = (mic[0] - source[0])
             .hypot(mic[1] - source[1])
             .hypot(mic[2] - source[2]);
+        // A floor or ceiling image also mirrors the drum's normal.
+        let norm = distance.max(1e-6);
+        let along = (mic[1] - source[1]) / norm;
+        let up = (mic[2] - source[2]) / norm;
+        let up = if reflected_vertical { -up } else { up };
         let samples = distance * RATE / 343.;
         // The most distant first-order image in the largest room
         // is within the existing 4096-frame (29.26 m) source history.
@@ -51,16 +90,13 @@ impl Path {
             delay: samples as usize,
             fraction: samples.fract(),
             level: gain / distance.max(0.75),
-            detail,
+            radiation: Radiation::new(id, along, up, brightness),
         }
     }
 
     fn sample(&self, mic: &Mics) -> f32 {
         let j = mic.pos.wrapping_sub(self.delay);
-        let at = |i: usize| {
-            let [body, detail, ..] = mic.line[i & 4095];
-            body + detail * self.detail
-        };
+        let at = |i: usize| self.radiation.sample(mic.line[i & 4095]);
         let a = at(j);
         self.level * (a + self.fraction * (at(j.wrapping_sub(1)) - a))
     }
@@ -70,7 +106,7 @@ impl Path {
 pub(super) struct Early {
     paths: [[Path; 7]; 2],
     active: bool,
-    recorded_send: Option<f32>,
+    recorded_send: Option<(f32, Radiation)>,
 }
 impl Early {
     pub fn set(&mut self, id: usize, k: &Kit) {
@@ -79,7 +115,10 @@ impl Early {
         let size = [room.width, room.depth, room.ceiling];
         let send = k.channels[id].room;
         self.active = send > 0.;
-        self.recorded_send = (k.ambience != Ambience::Modeled).then_some(send);
+        // The recorded spaces have one fixed source position. Use a
+        // representative radiation angle regardless of adjustable geometry.
+        self.recorded_send =
+            (k.ambience != Ambience::Modeled).then(|| (send, Radiation::new(id, 0.65, 0., 1.)));
         if self.recorded_send.is_some() {
             return;
         }
@@ -88,16 +127,18 @@ impl Early {
         let mean = 2. / size.iter().map(|x| 1. / x).sum::<f32>();
         let reflect = (-6.908 * mean / (343. * room.rt60)).exp();
         for (paths, receiver) in self.paths.iter_mut().zip(room.pair()) {
-            paths[0] = Path::new(receiver, source, send, 0.88);
+            paths[0] = Path::new(id, receiver, source, send, 1., false);
             for axis in 0..3 {
                 for wall in 0..2 {
                     let mut image = source;
                     image[axis] = 2. * wall as f32 * size[axis] - source[axis];
                     paths[1 + 2 * axis + wall] = Path::new(
+                        id,
                         receiver,
                         image,
                         send * reflect,
-                        0.88 * (1. - room.damping * 0.8),
+                        1. - room.damping * 0.52,
+                        axis == 2,
                     );
                 }
             }
@@ -107,11 +148,10 @@ impl Early {
         if !self.active || mic.quiet >= 4096 {
             return;
         }
-        if let Some(send) = self.recorded_send {
+        if let Some((send, radiation)) = self.recorded_send {
             // One source position per capture. Preserve the measured
             // left/right arrival times and avoid a second early field.
-            let [body, detail, ..] = mic.line[mic.pos];
-            let dry = send * (body + 0.88 * detail);
+            let dry = send * radiation.sample(mic.line[mic.pos]);
             pair[0] += dry;
             pair[1] += dry;
             return;
@@ -130,6 +170,8 @@ struct Line {
 }
 pub(super) struct Tail {
     lines: [Line; 8],
+    reflections: [Scatter<512>; 2],
+    pos: usize,
     spaces: Vec<[Convolver; 2]>,
     active: Option<usize>,
     damping: f32,
@@ -148,6 +190,15 @@ impl Tail {
         });
         Self {
             lines,
+            // Equal total path lengths on both sides, different individual
+            // reflections. Preserve arrival time and spread the first echoes.
+            reflections: [[41, 97, 179, 313], [61, 79, 131, 359]].map(|delays| Scatter {
+                gain: 0.64,
+                wet: 1.,
+                delays,
+                ..Default::default()
+            }),
+            pos: 0,
             spaces: CAPTURES.into_iter().map(prepare).collect(),
             active: None,
             damping: 0.,
@@ -165,6 +216,9 @@ impl Tail {
                     convolution.reset();
                 }
             } else {
+                for path in &mut self.reflections {
+                    path.history.fill([0.; 512]);
+                }
                 for line in &mut self.lines {
                     line.data.fill(0.);
                     line.low = 0.;
@@ -175,7 +229,7 @@ impl Tail {
         self.gain = if matches!(solo, 0 | 4) { k.room } else { 0. };
         self.damping = 1. - (-std::f32::consts::TAU * (17500. - 16200. * r.damping) / RATE).exp();
         self.width = 1. - (-3. * r.spacing).exp();
-        self.diffuse = 0.48 * (r.rt60 / 0.62).sqrt().min(1.5);
+        self.diffuse = 0.72 * (r.rt60 / 0.62).sqrt().min(1.5);
         for line in &mut self.lines {
             line.gain = (-6.908 * line.data.len() as f32 / (RATE * r.rt60)).exp();
         }
@@ -201,11 +255,13 @@ impl Tail {
             line.data[line.index] = if sample.abs() < 1e-20 { 0. } else { sample };
             line.index = (line.index + 1) % line.data.len();
         }
+        for side in 0..2 {
+            let pressure = 0.68 * input[side] + self.diffuse * out[side];
+            out[side] = self.reflections[side].phase(pressure, self.pos);
+        }
+        self.pos = self.pos.wrapping_add(1);
         let mid = (out[0] + out[1]) * 0.5;
-        [0, 1].map(|side| {
-            let late = mid + self.width * (out[side] - mid);
-            self.gain * (input[side] + self.diffuse * late)
-        })
+        [0, 1].map(|side| self.gain * (mid + self.width * (out[side] - mid)))
     }
 }
 
@@ -235,6 +291,66 @@ mod tests {
             k.space.spacing = 0.;
             early.set(HAT, &k);
             assert_eq!(early.paths[0][0].delay, early.paths[1][0].delay);
+        }
+    }
+
+    #[test]
+    fn room_hears_the_wire_bed_and_the_floor_sees_more_of_it() {
+        let mut k = Kit::default();
+        let mut mic = Mics::new();
+        // Isolate the underside without the top or the low-band history.
+        let mut underside = [0.; 6];
+        underside[4] = 1.;
+        mic.line.fill(underside);
+        mic.quiet = 0;
+        for (space, _) in Ambience::ALL {
+            k.ambience = space;
+            mic.early.set(SNARE, &k);
+            let mut pair = [0.; 2];
+            mic.early.feed(&mic, &mut pair);
+            assert!(pair.iter().all(|v| *v > 0.));
+            if space == Ambience::Modeled {
+                let paths = mic.early.paths[0];
+                let floor = paths[5].radiation.sample(underside);
+                let ceiling = paths[6].radiation.sample(underside);
+                assert!(floor > ceiling && ceiling > 0.);
+            } else {
+                // The capture is already stereo and has its own flight time.
+                k.space = Room::PRESETS[3].1;
+                mic.early.set(SNARE, &k);
+                let mut moved = [0.; 2];
+                mic.early.feed(&mic, &mut moved);
+                assert_eq!(moved, pair);
+            }
+        }
+        mic.early.set(CRASH, &k);
+        let mut pair = [0.; 2];
+        mic.early.feed(&mic, &mut pair);
+        assert_eq!(pair, [0.; 2]);
+    }
+
+    #[test]
+    fn early_room_reflections_spread_before_the_late_field_and_clear_on_switch() {
+        let mut k = Kit {
+            room: 1.,
+            ..Kit::default()
+        };
+        let mut tail = Tail::new();
+        tail.set(&k, 0);
+        let mut side = 0.;
+        let mut energy = 0.;
+        for i in 0..850 {
+            let [l, r] = tail.process([f32::from(i == 0); 2]);
+            side += (l - r).powi(2);
+            energy += l * l + r * r;
+        }
+        assert!(energy > 0.1 && side > 0.4 * energy);
+        k.ambience = Ambience::Wood;
+        tail.set(&k, 0);
+        k.ambience = Ambience::Modeled;
+        tail.set(&k, 0);
+        for _ in 0..2400 {
+            assert_eq!(tail.process([0.; 2]), [0.; 2]);
         }
     }
 

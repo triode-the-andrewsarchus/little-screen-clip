@@ -1291,14 +1291,27 @@ fn under_mic_hears_local_wire_texture_without_moving_the_head() {
         v.hit(piece, 0.3, 0.73, 0.);
         (piece, v)
     });
+    let mut mics = pair.each_ref().map(|(piece, _)| {
+        let mut kit = Kit::default();
+        kit.pieces[SNARE] = *piece;
+        let mut mic = Mics::new();
+        mic.set(SNARE, &kit, 0);
+        mic
+    });
     let mut power = [0.; 2];
     let mut top = 0.;
     let mut cross = 0.;
     for tick in 0..4800 {
         let [a, b] = pair.each_mut().map(|(piece, v)| v.frame(*piece, 0.));
         assert_eq!(a, b);
+        let mut buses = [Levels::default(); 2];
+        for i in 0..2 {
+            mics[i].capture(SNARE, a, &pair[i].1, &mut buses[i]);
+        }
+        assert_eq!(buses[0][OVERHEAD], buses[1][OVERHEAD]);
+        assert_eq!(buses[0][ROOM], buses[1][ROOM]);
         if tick >= 480 {
-            let [near, far] = pair.each_ref().map(|(_, v)| v.under_detail);
+            let [near, far] = mics.each_ref().map(|m| m.pair[1]);
             power[0] += near * near;
             power[1] += far * far;
             top += a[1].powi(2);

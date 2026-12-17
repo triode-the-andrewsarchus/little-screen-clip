@@ -4,7 +4,7 @@ mod console;
 mod room;
 use super::{
     model::*,
-    surface::Buzz,
+    surface::{Buzz, bed_pickup},
     voice::{RATE, Voice},
 };
 pub use console::Incidence;
@@ -129,17 +129,27 @@ struct Tap {
     rear: f32,
     rear_delay: usize,
 }
-// Short Schroeder allpasses approximate the different paths across
-// a vibrating surface. The two delay sums match, so low frequencies
-// retain the geometric arrival difference. No crossfeed or extra noise.
-#[derive(Default)]
-struct Scatter {
-    history: [[f32; 32]; 4],
+// Four short Schroeder allpasses, shared by the overhead surface
+// projection and the longer room reflection paths.
+struct Scatter<const LEN: usize = 32> {
+    history: [[f32; LEN]; 4],
     gain: f32,
     wet: f32,
     delays: [usize; 4],
 }
+impl<const LEN: usize> Default for Scatter<LEN> {
+    fn default() -> Self {
+        Self {
+            history: [[0.; LEN]; 4],
+            gain: 0.,
+            wet: 0.,
+            delays: [0; 4],
+        }
+    }
+}
+
 impl Scatter {
+    // Matched delay sums retain the geometric arrival difference at low frequencies.
     fn set(&mut self, span: f32, near: bool, kick: bool) {
         // Span is the projected rim-to-centre path difference in samples.
         // Bound the feedback at small spacings and blend to coincident.
@@ -156,15 +166,18 @@ impl Scatter {
             self.history = [[0.; 32]; 4];
         }
     }
+}
+
+impl<const LEN: usize> Scatter<LEN> {
     fn phase(&mut self, input: f32, pos: usize) -> f32 {
         if self.wet == 0. {
             return input;
         }
         let mut sample = input;
         for (buf, lag) in self.history.iter_mut().zip(self.delays) {
-            let prev = buf[pos.wrapping_sub(lag) & 31];
+            let prev = buf[pos.wrapping_sub(lag) % LEN];
             let next = self.gain * sample + prev;
-            buf[pos & 31] = sample - self.gain * next;
+            buf[pos % LEN] = sample - self.gain * next;
             sample = next;
         }
         input + self.wet * (sample - input)
@@ -180,6 +193,7 @@ struct Mics {
     direct: f32,
     close_gain: [f32; 2],
     capsule_gain: [f32; 2],
+    wire_focus: f32,
     pair: [f32; 2],
     bass: [f32; 3],
     corner: f32,
@@ -200,6 +214,7 @@ impl Mics {
             direct: 0.,
             close_gain: [0.; 2],
             capsule_gain: [0.; 2],
+            wire_focus: 0.,
             pair: [0.; 2],
             bass: [0.; 3],
             corner: 0.,
@@ -225,6 +240,11 @@ impl Mics {
     fn set(&mut self, i: usize, k: &Kit, solo: usize) {
         let p = k.pieces[i].close_mic();
         let under = p.underside();
+        self.wire_focus = if i == SNARE {
+            bed_pickup(under) - 1.
+        } else {
+            0.
+        };
         self.lift = [p.bass_lift(), under.bass_lift()];
         let sends = k.channels[i];
         let paths = overheads(i, k);
@@ -369,11 +389,21 @@ impl Mics {
 
     fn capture(&mut self, id: usize, [body, detail]: [f32; 2], source: &Voice, buses: &mut Levels) {
         self.raw = body + detail;
+        // Store each close projection at emission, before its flight delay.
+        // Only the underside capsule hears local variation across the wires.
+        // The room and overheads always receive the same radiated pressure.
+        let close = |i: usize, sound: f32| {
+            let tap = self.taps[i];
+            body + (source.local[i] - body) * tap.focus + sound * tap.bright
+        };
         let radiation = [
             body,
             detail,
-            source.local[0],
-            source.local[1],
+            close(0, detail),
+            close(
+                1,
+                source.under_detail + self.wire_focus * source.wire_pressure,
+            ),
             source.under_detail,
             source.bow_onset,
         ];
@@ -429,9 +459,7 @@ impl Mics {
     fn capture_pair(&mut self, bus: &mut [f32; 2]) {
         self.direct = 0.;
         for (i, t) in self.taps[..2].iter().enumerate() {
-            let [low, hi, top, under, back, _] = self.line[self.pos.wrapping_sub(t.delay) & 4095];
-            let (patch, detail) = if i == 0 { (top, hi) } else { (under, back) };
-            let mut sample = low + (patch - low) * t.focus + detail * t.bright;
+            let mut sample = self.line[self.pos.wrapping_sub(t.delay) & 4095][2 + i];
             self.bass[i] += (sample - self.bass[i]) * 0.02073;
             sample += self.lift[i] * self.bass[i];
             self.direct += sample * self.close_gain[i];

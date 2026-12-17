@@ -181,6 +181,7 @@ pub struct Voice {
     pub pressed: bool,
     pub local: Pair,
     pub under_detail: f32,
+    pub wire_pressure: f32,
     pub bow_onset: f32,
     pub strike: [f32; 3],
     pub patch: f32,
@@ -224,6 +225,7 @@ impl Voice {
             pressed: false,
             local: [0.; 2],
             under_detail: 0.,
+            wire_pressure: 0.,
             bow_onset: 0.,
             serial: 0,
             pedal_rim: None,
@@ -948,6 +950,7 @@ impl Voice {
         }
         self.local = [0.; 2];
         self.under_detail = 0.;
+        self.wire_pressure = 0.;
         self.bow_onset = 0.;
     }
     fn damping(&self, p: Piece, drive: f32) -> f32 {
@@ -1111,6 +1114,7 @@ impl Voice {
                 [0.; 2]
             };
             detail += top;
+            self.wire_pressure = bottom;
             bottom
                 + 0.28 * resonance
                 + 0.5 * hoop
