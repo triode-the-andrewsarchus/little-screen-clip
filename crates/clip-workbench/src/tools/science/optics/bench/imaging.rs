@@ -177,16 +177,50 @@ impl Settings {
             ui.weak("Far 0 · Near 1. This depth lies on the source plane.");
         }
     }
-    pub fn offending_part(&self, scene: &[super::Part]) -> Option<usize> {
-        train::Train::build(scene, self).err()?.0
+    pub fn sequential(&self, scene: &[super::Part]) -> bool {
+        train::Train::build(scene, self).is_ok()
     }
-    pub fn check(&self, scene: &[super::Part]) -> Result<(), String> {
-        let train = train::Train::build(scene, self).map_err(|(_, message)| message)?;
-        if self.depth && self.span * (1. - self.focus) >= train.entrance().1 {
-            return Err(
-                "The foreground reaches the pupil. Reduce depth span or increase the reference."
-                    .into(),
-            );
+}
+
+impl super::Project {
+    pub fn check_image(&self) -> Result<(), (Option<usize>, &'static str)> {
+        use super::Kind::{Plate, Slide, Source};
+        if !self.photo() {
+            return Ok(());
+        }
+        let scene = &self.scene;
+        let plate = scene
+            .iter()
+            .position(|p| p.kind == Plate)
+            .ok_or((None, "Add a receiving plate."))?;
+        if scene[plate].muted {
+            return Err((Some(plate), "Enable the receiving plate."));
+        }
+        if !scene.iter().any(|p| p.kind == Source && !p.muted) {
+            return Err((
+                scene.iter().position(|p| p.kind == Source),
+                "Add or enable a light source.",
+            ));
+        }
+        if super::Part::active_photo(scene).is_none()
+            && !scene.iter().any(|p| p.kind == Slide && !p.muted)
+        {
+            let part = scene.iter().position(|p| {
+                p.muted
+                    && (p.kind == Slide
+                        || (p.kind == Source && p.emission == super::Emission::Photo))
+            });
+            return Err((part, "Enable a photo source or a slide to form an image."));
+        }
+        let settings = &self.imaging;
+        if settings.depth
+            && let Ok(train) = train::Train::build(scene, settings)
+            && settings.span * (1. - settings.focus) >= train.entrance().1
+        {
+            return Err((
+                None,
+                "The foreground reaches the pupil. Reduce depth span or increase the reference.",
+            ));
         }
         Ok(())
     }

@@ -10,7 +10,7 @@ The initial photo and receiving plate are each 140 mm from a 70 mm thin lens. Ho
 
 ### Photographic effects
 
-Choose **Layouts → Image FX** to experiment with the current photo. Each layout selects a component you can adjust straight away. Try these in **Section** to see where the light goes.
+Choose **Layouts → Image FX** to experiment with the current photo. Each layout selects a component you can adjust straight away. Layouts keep your choice of **Section** or **Full field**.
 
 - **After the rain** sends daylight through a grating above the main lens path. Drag the grating vertically to move the lamp and grating together, or change the groove density to spread the rainbow.
 - **Three-strip print** combines three projections through dichroic splitters. Move the selected source along X by a fraction of a millimetre to shift the blue image against the other two.
@@ -39,13 +39,19 @@ The first shot defines zero. For each linear RGB channel the bench estimates tot
 
 ### Full-field camera
 
-Use **Full field** for a single photo, forward-facing optics and a plate. Transmissive gratings and diffusers can sit in the imaging path or on a separate lamp path. Auxiliary lamps use the same vertical section in both modes and add light before the sensor stage. Try **Ember leak** for a warm diffuse wash. Use **Section** for folded paths, multiple photos and slides. In full field the upper drawing is still a section, while the photograph samples both axes of a three-dimensional pupil. The plate is viewed from behind so a 2f image flips vertically. Plate height determines the vertical crop. The default plate width matches the source width.
+**Section** traces a vertical slice and applies it to every column of the image. Use it to follow the beams and adjust a layout quickly. **Full field** samples both image axes through a three-dimensional pupil. Use it to judge horizontal blur, corner shading and the shape of out-of-focus highlights. The diagram above the photos always shows a section.
+
+Both modes support the photo layouts, including folded paths, multiple projectors and stacked slides. Full field follows each split beam to the next surface and combines exposures in linear light before simulating the sensor. The back of the plate faces the viewer, so a 2f image flips vertically. Plate height sets the vertical crop. The default plate width matches the source width.
+
+The **Image quality**, **Optimize**, **Tolerances** and **Ghosts** workspaces require one left-to-right lens train. Switching to a layout with branches returns to the bench and keeps rendering the photo. Beam-only layouts still show a diagram.
 
 Try moving the receiver off focus, selecting **Blades**, and rotating a four-sided aperture. **Height / width** squeezes it before rotation. Light through smaller openings drops with area. Compensate with plate exposure. A cylinder changes focus along only one axis. Increase **Rays** to reduce grain in out-of-focus highlights.
 
 **Depth from photo** runs the shared Depth Anything 3 model once per source. **Depth span** maps relative depth into millimetres. A pixel at **Reference** stays on the source plane, while nearer features move toward the optics. This is an inferred surface without hidden background content. It cannot recover absolute distance or reveal occluded objects.
 
-The interactive preview uses eight pupil samples, then refines at the selected plate resolution. Each sample traces a grid across the photo and interpolates the landing coordinates, throughput and optionally three depth planes in linear light. Sharp caustics, extreme magnification, clipped pupils and depth edges can show sampling artifacts. The entrance is sampled at the first stop or lens vertex, so complex pupil imaging is approximate.
+The interactive preview uses eight pupil samples, then refines at the selected plate resolution. Each sample traces a grid across the photo and interpolates the landing coordinates, throughput and optionally three depth planes in linear light. Sharp caustics, extreme magnification, clipped pupils and depth edges can show sampling artifacts. Pupil aiming follows the central ray through flat mirrors. Complex pupils and very narrow secondary paths can be undersampled. Each launched ray has a shared limit of 192 interactions across branches to bound mirror loops.
+
+Prisms, custom glass and Fresnel profiles extend the drawn section across the image width. Graded-index glass approximates horizontal drift along its curved section path. Auxiliary lamps without slides add the same vertical light pattern in both modes, as in **Ember leak**.
 
 ### Image quality
 

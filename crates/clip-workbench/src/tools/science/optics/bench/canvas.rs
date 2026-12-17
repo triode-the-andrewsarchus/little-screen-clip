@@ -1819,15 +1819,14 @@ mod tests {
         assert!(dup.pos.x > original.pos.x);
         assert_eq!(dup.pos.y, original.pos.y);
 
-        // Muting an incompatible part (Mirror) lets Full-Field train ignore it cleanly.
+        // A bypassed mirror restores the sequential analysis path.
         let mut proj = Project::default();
         proj.scene.insert(1, Part::new(Mirror, 90.));
-        assert!(proj.imaging.check(&proj.scene).is_err());
+        assert!(!proj.imaging.sequential(&proj.scene));
         proj.scene[1].muted = true;
-        assert!(proj.imaging.check(&proj.scene).is_ok());
+        assert!(proj.imaging.sequential(&proj.scene));
         let plate = proj.scene.iter().position(|p| p.kind == Plate).unwrap();
         proj.scene[plate].muted = true;
-        assert!(proj.imaging.check(&proj.scene).is_err());
-        assert_eq!(proj.imaging.offending_part(&proj.scene), Some(plate));
+        assert_eq!(proj.check_image().unwrap_err().0, Some(plate));
     }
 }

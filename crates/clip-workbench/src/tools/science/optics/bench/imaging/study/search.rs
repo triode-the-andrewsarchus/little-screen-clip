@@ -118,7 +118,7 @@ impl Run<'_> {
             return Err("Stopped".into());
         }
         self.progress.fetch_add(1, Relaxed);
-        if p.imaging.check(&p.scene).is_err() {
+        if p.check_image().is_err() {
             return Ok(None);
         }
         Ok(Metrics::measure(p, 64))

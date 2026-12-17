@@ -489,7 +489,7 @@ impl Part {
             .chain(edges)
             .min_by(|a, b| a.distance.total_cmp(&b.distance))
     }
-    fn hit(&self, ray: Ray) -> Option<Hit> {
+    pub(super) fn hit(&self, ray: Ray) -> Option<Hit> {
         if self.muted {
             return None;
         }
@@ -610,9 +610,9 @@ fn segment(ray: Ray, a: V, b: V, rim: bool) -> Option<Hit> {
         face: None,
     })
 }
-struct Hit {
-    distance: f64,
-    normal: V,
+pub(super) struct Hit {
+    pub distance: f64,
+    pub normal: V,
     rim: bool,
     face: Option<usize>,
 }

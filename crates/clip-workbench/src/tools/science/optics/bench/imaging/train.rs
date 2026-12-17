@@ -7,6 +7,8 @@ use super::super::{
     light::Stokes,
 };
 use super::Settings;
+mod open;
+pub(super) use open::Arrival;
 use std::f64::consts::{PI, TAU};
 
 #[derive(Clone, Copy)]
@@ -73,10 +75,12 @@ impl<'a> Surface<'a> {
             // For grooves parallel to Z, conserve that direction cosine.
             let order = super::super::trace::sample_order(p, nm, d.y, d.z, sample)?;
             d.y = order;
-            d.x = (1. - d.y * d.y - d.z * d.z).sqrt();
+            d.x = d.x.signum()
+                * (if p.grating_reflective { -1. } else { 1. })
+                * (1. - d.y * d.y - d.z * d.z).sqrt();
         }
         ray.direction = self.vector(d);
-        (d.x > 0. && ray.direction.x > 0.).then_some(())
+        (d.x.abs() > 1e-10).then_some(())
     }
     fn intersect(&self, ray: &mut Ray) -> Option<(Vec3, Vec3)> {
         let start = self.local(ray.point - self.origin);
@@ -114,6 +118,12 @@ fn expand<'a>(out: &mut Vec<Surface<'a>>, p: &'a Part, id: usize) {
                 lens.form,
             ));
         }
+    } else if p.kind == Mirror {
+        let profile = Face {
+            conic: p.mirror_conic,
+            ..Face::spherical(-p.curv())
+        };
+        out.push(Surface::new(p, id, 0, 0., profile, Form::Round));
     } else if p.kind == Slab {
         for (face, x) in [-0.5 * p.thick, 0.5 * p.thick].into_iter().enumerate() {
             out.push(Surface::new(p, id, face, x, Face::default(), Form::Round));
@@ -129,6 +139,7 @@ pub(super) struct Train<'a> {
     pub surfaces: Vec<Surface<'a>>,
     pub settings: &'a Settings,
     pupil: usize,
+    aim: Option<Surface<'a>>,
 }
 
 #[derive(Clone, Copy)]
@@ -170,13 +181,13 @@ impl<'a> Train<'a> {
                     .iter()
                     .position(|p| p.kind == Source)
                     .or_else(|| (!parts.is_empty()).then_some(0)),
-                "Select a photo source to form a full-field image.".into(),
+                "Select a photo source for sequential analysis.".into(),
             )
         })?;
         if let Some((i, _)) = photos.next() {
             return Err((
                 Some(i),
-                "Full field follows one photo source. Use Section to combine exposures.".into(),
+                "Sequential analysis requires one photo source.".into(),
             ));
         }
         Ok(source)
@@ -219,7 +230,7 @@ impl<'a> Train<'a> {
                 return Err((
                     Some(i),
                     format!(
-                        "Component {} · {} needs the section tracer. Full field follows one left-to-right camera path.",
+                        "Component {} · {} is outside a single left-to-right camera path.",
                         i + 1,
                         p.name()
                     ),
@@ -252,6 +263,7 @@ impl<'a> Train<'a> {
             surfaces,
             settings,
             pupil,
+            aim: None,
         })
     }
     pub fn entrance(&self) -> (f64, f64) {

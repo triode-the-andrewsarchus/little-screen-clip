@@ -188,28 +188,22 @@ impl Bench {
             if let Some(action) = self.presets.show(ui) {
                 match action {
                     preset_browser::Action::NewBench => {
-                        self.install(Project::default());
+                        let mut fresh = Project::default();
+                        fresh.imaging.active = self.project.imaging.active;
+                        self.install(fresh);
                         self.presets.active_preset = None;
-                        self.presets.section_notice = None;
                         self.files.loaded_name = None;
                     }
                     preset_browser::Action::Load {
                         group,
                         index,
                         name,
-                        full_field,
                         mut project,
                     } => {
-                        let was_full_field = self.project.imaging.active;
-                        project.imaging.active = was_full_field && full_field;
+                        project.imaging.active = self.project.imaging.active;
                         self.install(*project);
                         self.presets.active_preset = Some(name.to_owned());
                         self.files.loaded_name = Some(name.to_owned());
-                        self.presets.section_notice = (was_full_field && !full_field).then(|| {
-                            format!(
-                                "Switched to Section: \"{name}\" uses elements outside Full field."
-                            )
-                        });
                         self.selected =
                             presets::initial_selection(group, index, &self.project.scene);
                     }
@@ -277,32 +271,28 @@ impl Bench {
             }
             ui.separator();
             ui.selectable_value(&mut self.project.imaging.active, false, "Section")
-                .on_hover_text("Vertical section with branching, reflectors and slides");
+                .on_hover_text("Trace one vertical slice and reuse it across the width of the photo");
             ui.selectable_value(&mut self.project.imaging.active, true, "Full field")
-                .on_hover_text("Trace a 3D camera pupil across the photo");
+                .on_hover_text("Trace both image axes through the pupil, following folds and split beams");
             save.export_status(ui, &["optics.json"]);
         });
         if self.project.imaging.active {
-            self.presets.section_notice = None;
-            ui.horizontal_wrapped(|ui| {
-                ui.weak("Workspace");
-                ui.selectable_value(&mut self.page, imaging::Page::Diagram, "Bench");
-                ui.selectable_value(&mut self.page, imaging::Page::Quality, "Image quality");
-                ui.selectable_value(&mut self.page, imaging::Page::Optimize, "Optimize");
-                ui.selectable_value(&mut self.page, imaging::Page::Tolerances, "Tolerances");
-                ui.selectable_value(&mut self.page, imaging::Page::Ghosts, "Ghosts");
-            });
-        }
-        if let Some(notice) = self.presets.section_notice.take() {
-            let mut dismiss = false;
-            ui.horizontal(|ui| {
-                ui.colored_label(ui.visuals().warn_fg_color, &notice);
-                if ui.button("×").on_hover_text("Dismiss notice").clicked() {
-                    dismiss = true;
-                }
-            });
-            if !dismiss {
-                self.presets.section_notice = Some(notice);
+            let sequential = self.project.imaging.sequential(&self.project.scene);
+            if !sequential {
+                self.page = imaging::Page::Diagram;
+            }
+            if self.project.photo() && !sequential {
+                ui.weak("Full field · Following individual paths").on_hover_text("Image quality, optimization, tolerances and lens ghosts require one sequential lens train.");
+            }
+            if sequential {
+                ui.horizontal_wrapped(|ui| {
+                    ui.weak("Workspace");
+                    ui.selectable_value(&mut self.page, imaging::Page::Diagram, "Bench");
+                    ui.selectable_value(&mut self.page, imaging::Page::Quality, "Image quality");
+                    ui.selectable_value(&mut self.page, imaging::Page::Optimize, "Optimize");
+                    ui.selectable_value(&mut self.page, imaging::Page::Tolerances, "Tolerances");
+                    ui.selectable_value(&mut self.page, imaging::Page::Ghosts, "Ghosts");
+                });
             }
         }
         if !self.project.imaging.active {
@@ -442,11 +432,11 @@ impl Bench {
                 }
             }
             if self.project.imaging.active
-                && let Err(msg) = self.project.imaging.check(&self.project.scene)
+                && let Err((part, msg)) = self.project.check_image()
             {
                 right.horizontal_wrapped(|ui| {
                     ui.colored_label(ui.visuals().warn_fg_color, msg);
-                    if let Some(bad) = self.project.imaging.offending_part(&self.project.scene)
+                    if let Some(bad) = part
                         && let Some(p) = self.project.scene.get(bad)
                         && ui
                             .button(format!("Select {} · {}", bad + 1, p.name()))
@@ -712,13 +702,13 @@ mod tests {
     }
 
     #[test]
-    fn full_field_offending_part_identifies_mirror_in_train() {
+    fn folded_layout_keeps_full_field_without_sequential_analysis() {
         let mut proj = presets::make(0, 0);
         proj.imaging.active = true;
-        assert!(proj.imaging.check(&proj.scene).is_ok());
+        assert!(proj.check_image().is_ok());
         let mirror = Part::new(Mirror, 50.);
         proj.scene.insert(1, mirror);
-        assert!(proj.imaging.check(&proj.scene).is_err());
-        assert_eq!(proj.imaging.offending_part(&proj.scene), Some(1));
+        assert!(proj.check_image().is_ok());
+        assert!(!proj.imaging.sequential(&proj.scene));
     }
 }

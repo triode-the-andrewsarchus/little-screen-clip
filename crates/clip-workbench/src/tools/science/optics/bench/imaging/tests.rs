@@ -7,7 +7,7 @@ use image::{GrayImage, Rgba, RgbaImage};
 use std::sync::atomic::AtomicBool;
 
 #[test]
-fn full_field_cannot_silently_discard_a_second_photo() {
+fn sequential_analysis_requires_one_photo() {
     let mut p = Project::default();
     p.scene.push(p.scene[0].clone());
     assert_eq!(Train::build(&p.scene, &p.imaging).err().unwrap().0, Some(3));
@@ -339,4 +339,85 @@ fn full_field_renders_multi_slit_gobo_pattern() {
         bright > 0 && dark > 0,
         "expected gobo stripes: bright={bright}, dark={dark}"
     );
+}
+
+#[test]
+fn every_image_layout_exposes_a_full_field_plate() {
+    let photo = RgbaImage::from_pixel(32, 24, Rgba([120, 115, 110, 255]));
+    for (g, (_, names)) in presets::GROUPS.iter().enumerate() {
+        for (i, name) in names.iter().enumerate() {
+            let p = presets::make(g, i);
+            if !p.photo() {
+                continue;
+            }
+            assert!(p.check_image().is_ok(), "{name}");
+            let out = live_camera(&p, &photo);
+            assert!((0.0..=1.).contains(&out.fraction), "{name}");
+            assert_eq!(out.pixels.dimensions(), photo.dimensions(), "{name}");
+            if *name == "Three-strip print" {
+                for c in 0..3 {
+                    let sum: usize = out.pixels.pixels().map(|v| v[c] as usize).sum();
+                    assert!(sum > 20 * 32 * 24, "missing projector {c}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn second_projector_adds_light_until_bypassed() {
+    let mut p = Project::default();
+    let photo = RgbaImage::from_pixel(32, 24, Rgba([90, 90, 90, 255]));
+    let center = |p: &Project| live_camera(p, &photo).pixels[(16, 12)][0];
+    let single = center(&p);
+    p.scene.push(p.scene[0].clone());
+    assert!(center(&p) > single + 20);
+    p.scene[3].muted = true;
+    assert_eq!(center(&p), single);
+}
+
+#[test]
+fn folded_arm_and_direct_arm_reach_separate_plate_locations() {
+    use super::super::{Kind::*, Part};
+    let mut p = Project::default();
+    p.scene[0].pos = V::zeros();
+    p.scene[1] = Part::new(Splitter, 30.);
+    p.scene[1].light.split = 0.4;
+    p.scene.push(Part::new(Flat, 30.));
+    p.scene[3].pos.y = -10.;
+    for i in [1, 3] {
+        p.scene[i].half = 4.;
+        p.scene[i].angle = 45.;
+    }
+    for (kind, flux) in [(Splitter, [0.6, 0.4]), (CopyBeam, [1., 1.])] {
+        p.scene[1].kind = kind;
+        let t = Train::open(&p.scene, &p.scene[0], &p.scene[2], &p.imaging);
+        let ray = t.emit(V::new(4., 0.), V::zeros(), 0.).unwrap();
+        let mut hits = Vec::new();
+        t.arrivals(ray, 550., Stokes::emit(t.source, 0., 550.), |a| {
+            hits.push(a)
+        });
+        assert_eq!(hits.len(), 2);
+        assert_ne!(hits[0].route, hits[1].route);
+        for (i, a) in hits.iter().enumerate() {
+            assert!((a.hit.point - V::new(4., -10. * i as f64)).norm() < 1e-7);
+            assert!((a.hit.flux - flux[i]).abs() < 1e-7);
+        }
+    }
+}
+
+#[test]
+fn positive_negative_and_stacked_slides_modulate_both_axes() {
+    let photo = RgbaImage::from_fn(32, 24, |x, y| Rgba([(32 + 3 * x + 4 * y) as u8, 0, 0, 255]));
+    let slide = |i| live_camera(&presets::make(3, i), &photo).pixels;
+    let (pos, neg, stack) = (slide(0), slide(1), slide(2));
+    for (x, y) in [(6, 4), (22, 4), (6, 18), (22, 18)] {
+        let value = pos[(x, y)][0];
+        assert!(
+            value.abs_diff(photo[(31 - x, y)][0]) <= 1,
+            "{x} {y} got {value}"
+        );
+        assert!(neg[(x, y)][0].abs_diff(255 - value) <= 1);
+        assert!(stack[(x, y)][0] < value);
+    }
 }

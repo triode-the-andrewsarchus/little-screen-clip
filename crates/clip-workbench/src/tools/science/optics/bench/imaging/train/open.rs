@@ -1,0 +1,335 @@
+//! Non-sequential full-field paths. Each interaction finds the next physical
+//! surface in the outgoing direction, including after a fold or a split.
+use super::super::super::{Emission, grin, trace};
+use super::*;
+
+#[derive(Clone)]
+struct Beam {
+    ray: Ray,
+    light: Stokes,
+    glass: Option<usize>,
+    route: u64,
+    slides: Vec<(V, bool)>,
+}
+
+pub(in super::super) struct Arrival {
+    pub hit: Hit,
+    pub route: u64,
+    pub slides: Vec<(V, bool)>,
+}
+
+struct Contact {
+    distance: f64,
+    point: Vec3,
+    normal: Vec3,
+}
+
+impl Surface<'_> {
+    fn contact(&self, ray: Ray) -> Option<Contact> {
+        let p = self.part;
+        let start = self.local(ray.point - self.origin);
+        let d = self.local(ray.direction);
+        let (distance, normal) = match p.kind {
+            Thick | Mirror | Thin => {
+                let (t, n) = self.profile.intersect(start, d, p.half, self.form)?;
+                (t, self.vector(n))
+            }
+            // These components have a user-defined vertical profile, extruded
+            // along Z. Intersect its section but keep the true 3D path length.
+            Prism | GlassShape | Fresnel | Retroreflector | Grin => {
+                let hit = p.hit(trace::Ray {
+                    p: ray.point.xy(),
+                    d: ray.direction.xy(),
+                })?;
+                (hit.distance, hit.normal.push(0.))
+            }
+            _ => {
+                if d.x.abs() < 1e-10 {
+                    return None;
+                }
+                let t = -start.x / d.x;
+                if t <= 1e-6 {
+                    return None;
+                }
+                let h = start.y + t * d.y;
+                if !matches!(p.kind, Stop | Blocker | SlitMask) && h.abs() > p.half + 1e-8 {
+                    return None;
+                }
+                (t, self.axis)
+            }
+        };
+        Some(Contact {
+            distance,
+            point: start + d * distance,
+            normal,
+        })
+    }
+}
+
+impl Beam {
+    fn reflect(&mut self, n: Vec3) {
+        self.ray.direction -= n * (2. * self.ray.direction.dot(&n));
+    }
+    fn visit(&mut self, number: usize, reflected: bool) {
+        // Field interpolation must never join different branches of a splitter.
+        self.route =
+            self.route.wrapping_mul(0x100000001b3) ^ (2 * number as u64 + 1 + u64::from(reflected));
+    }
+    fn glass_edge(&mut self, s: Surface<'_>, hit: &Contact, nm: f64) -> Option<()> {
+        let entering = self.glass.is_none();
+        let n = s.part.ior(nm);
+        let mut normal = hit.normal;
+        let cos = normal.dot(&self.ray.direction);
+        if cos < 0. {
+            normal = -normal;
+        }
+        let tir = !entering && n * n * (1. - cos * cos) > 1.;
+        if !entering {
+            self.light
+                .scale(s.part.transmission(nm).powf(hit.distance / 10.));
+        }
+        let media = if entering { [1., n] } else { [n, 1.] };
+        interface(
+            &mut self.ray,
+            normal,
+            media,
+            &mut self.light,
+            s.part.film,
+            nm,
+            tir,
+        )?;
+        if !tir {
+            self.glass = entering.then_some(s.number);
+        }
+        Some(())
+    }
+    fn gradient(&mut self, p: &Part, nm: f64) -> Option<()> {
+        // The GRIN editor specifies an XY index distribution. Keep the
+        // out-of-plane direction cosine and integrate its drift along the path.
+        let scale = self.ray.direction.xy().norm();
+        if scale < 1e-9 {
+            return None;
+        }
+        let mut section = trace::Ray {
+            p: self.ray.point.xy(),
+            d: self.ray.direction.xy() / scale,
+        };
+        let mut length = 0.;
+        grin::trace_grin(p, nm, &mut section, &mut self.light, &mut |a, b, _| {
+            length += (b - a).norm()
+        })
+        .then_some(())?;
+        let dz = self.ray.direction.z;
+        self.ray.point = section.p.push(self.ray.point.z + length * dz / scale);
+        self.ray.direction = (section.d * scale).push(dz);
+        Some(())
+    }
+    fn cross(
+        &mut self,
+        s: Surface<'_>,
+        hit: Contact,
+        nm: f64,
+        pending: &mut Vec<Self>,
+    ) -> Option<()> {
+        let p = s.part;
+        let backward = self.ray.direction.dot(&hit.normal) < 0.;
+        match p.kind {
+            Mirror | Flat | Retroreflector => {
+                self.reflect(hit.normal);
+                self.light.mirror();
+            }
+            Splitter | PolarSplit | Dichroic | CopyBeam => {
+                let mut reflected = self.clone();
+                reflected.light = self.light.split(p, nm);
+                reflected.reflect(hit.normal);
+                reflected.visit(s.number, true);
+                if reflected.light.i > 1e-10 {
+                    pending.push(reflected);
+                }
+            }
+            Slide => self
+                .slides
+                .push((V::new(hit.point.z, hit.point.y) / p.half, p.negative)),
+            Grating | Diffuser => s.scatter(&mut self.ray, &mut self.light, nm)?,
+            Prism | GlassShape | Fresnel => self.glass_edge(s, &hit, nm)?,
+            Grin => self.gradient(p, nm)?,
+            _ => {
+                s.interact(
+                    &mut self.ray,
+                    &mut self.light,
+                    nm,
+                    (backward, false),
+                    (hit.point, hit.normal, hit.distance),
+                )?;
+                if matches!(p.kind, Thick | Slab) {
+                    let (a, b) = s.media(nm);
+                    self.glass = ((if backward { a } else { b }) > 1.).then_some(s.number);
+                }
+            }
+        }
+        self.visit(s.number, false);
+        Some(())
+    }
+}
+
+// Locate a projector's pupil in its own coordinate frame. Unfold the
+// chief ray through plane mirrors to aim at a virtual copy of the pupil.
+// The actual rays still interact with every surface in physical space.
+fn entrance<'a>(source: &Part, surfaces: &[Surface<'a>]) -> Option<(usize, Surface<'a>)> {
+    let mut ray = Ray {
+        point: source.pos.push(0.),
+        direction: source.axis().push(0.),
+        sample: 0.,
+    };
+    let mut folds: Vec<(Vec3, Vec3)> = Vec::new();
+    for _ in 0..=surfaces.len() {
+        let (i, s, hit) = surfaces
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| matches!(s.part.kind, Thin | Thick | Stop | Mirror | Flat))
+            .filter_map(|(i, s)| Some((i, *s, s.contact(ray)?)))
+            .min_by(|a, b| a.2.distance.total_cmp(&b.2.distance))?;
+        if s.part.kind != Flat {
+            let mut target = s;
+            for (origin, n) in folds.into_iter().rev() {
+                target.origin -= n * (2. * (target.origin - origin).dot(&n));
+                target.tangent -= n * (2. * target.tangent.dot(&n));
+            }
+            return Some((i, target));
+        }
+        folds.push((s.origin, s.axis));
+        ray.point += hit.distance * ray.direction;
+        ray.direction -= s.axis * (2. * s.axis.dot(&ray.direction));
+    }
+    None
+}
+
+impl<'a> Train<'a> {
+    pub(in super::super) fn open(
+        scene: &'a [Part],
+        source: &'a Part,
+        plate: &'a Part,
+        settings: &'a Settings,
+    ) -> Self {
+        let mut surfaces = Vec::new();
+        for (i, p) in scene.iter().enumerate() {
+            if !p.muted && !matches!(p.kind, Source | Probe) {
+                expand(&mut surfaces, p, i);
+            }
+        }
+        let (pupil, aim) =
+            entrance(source, &surfaces).map_or((surfaces.len(), None), |(i, s)| (i, Some(s)));
+        Self {
+            source,
+            plate,
+            surfaces,
+            settings,
+            pupil,
+            aim,
+        }
+    }
+    pub(in super::super) fn open_gain(&self) -> f64 {
+        if !self.source.is_photo_source() {
+            return self.source.half / self.plate.half;
+        }
+        let slope = self.aim.map_or(self.source.photo_slope(), |s| {
+            let d = (s.origin.xy() - self.source.pos).dot(&self.source.axis());
+            (s.part.half / d).min(self.source.photo_slope())
+        });
+        (slope * 140. / 29.).powi(2)
+    }
+    pub(in super::super) fn emit(&self, obj: V, sample: V, depth: f64) -> Option<Ray> {
+        let p = self.source;
+        let axis = p.axis().push(0.);
+        let mut point = p.world(depth, obj.y).push(obj.x);
+        let direction = match p.emission {
+            Emission::Photo => {
+                if let Some(s) = self.aim {
+                    (s.position(sample * s.part.half) - point).try_normalize(1e-9)?
+                } else {
+                    (axis
+                        + p.tangent().push(0.) * (sample.y * p.photo_slope())
+                        + Vec3::z() * (sample.x * p.photo_slope()))
+                    .normalize()
+                }
+            }
+            Emission::Point => {
+                point = p.pos.push(0.);
+                (axis
+                    + (p.tangent().push(0.) * obj.y + Vec3::z() * obj.x)
+                        * (p.photo_slope() / p.half))
+                    .normalize()
+            }
+            Emission::SingleRay => {
+                point = p.pos.push(0.);
+                axis
+            }
+            Emission::Collimated => axis,
+        };
+        if direction.dot(&axis) < p.half_angle.to_radians().cos() {
+            return None;
+        }
+        Some(Ray {
+            point,
+            direction,
+            sample: sample.norm_squared().fract(),
+        })
+    }
+    fn nearest(&self, ray: Ray) -> Option<(usize, Contact)> {
+        self.surfaces
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| s.contact(ray).map(|hit| (i, hit)))
+            .min_by(|a, b| a.1.distance.total_cmp(&b.1.distance))
+    }
+    pub(in super::super) fn arrivals(
+        &self,
+        ray: Ray,
+        nm: f64,
+        light: Stokes,
+        mut receive: impl FnMut(Arrival),
+    ) {
+        let mut stack = vec![Beam {
+            ray,
+            light,
+            glass: None,
+            route: 0,
+            slides: vec![],
+        }];
+        // Match the diagram's shared budget, even for lossless mirror loops.
+        let mut remaining = 192;
+        while let Some(mut b) = stack.pop() {
+            while b.light.i > 1e-10 {
+                if remaining == 0 {
+                    return;
+                }
+                remaining -= 1;
+                let Some((i, hit)) = self.nearest(b.ray) else {
+                    break;
+                };
+                let s = self.surfaces[i];
+                if b.glass.is_some_and(|owner| owner != s.number) || !self.admits(i, hit.point) {
+                    break;
+                }
+                b.ray.point += b.ray.direction * hit.distance;
+                if s.part.kind == Plate {
+                    let d = s.local(b.ray.direction);
+                    let hit = Hit {
+                        point: V::new(hit.point.z, hit.point.y),
+                        slope: V::new(d.z, d.y) / d.x,
+                        flux: b.light.i,
+                    };
+                    receive(Arrival {
+                        hit,
+                        slides: b.slides,
+                        route: b.route,
+                    });
+                    break;
+                }
+                if b.cross(s, hit, nm, &mut stack).is_none() {
+                    break;
+                }
+            }
+        }
+    }
+}

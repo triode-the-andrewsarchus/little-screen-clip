@@ -1,6 +1,6 @@
 use super::{presets, project::Project};
 use crate::tools::science::accent;
-use egui::{Color32, RichText, Stroke, Ui, vec2};
+use egui::{Color32, Stroke, Ui, vec2};
 
 pub(super) struct PresetEntry {
     pub group: usize,
@@ -9,7 +9,7 @@ pub(super) struct PresetEntry {
     pub name: &'static str,
     pub description: &'static str,
     pub parts: usize,
-    pub full_field: bool,
+    pub photo: bool,
 }
 
 pub(super) enum Action {
@@ -17,7 +17,6 @@ pub(super) enum Action {
         group: usize,
         index: usize,
         name: &'static str,
-        full_field: bool,
         project: Box<Project>,
     },
     NewBench,
@@ -27,7 +26,6 @@ pub(super) struct PresetBrowser {
     query: String,
     category: Option<usize>,
     pub active_preset: Option<String>,
-    pub section_notice: Option<String>,
     entries: Vec<PresetEntry>,
 }
 
@@ -38,9 +36,6 @@ impl Default for PresetBrowser {
         for (group, &(group_name, names)) in presets::GROUPS.iter().enumerate() {
             for (index, &name) in names.iter().enumerate() {
                 let sample = presets::make(group, index);
-                let mut check = sample.imaging;
-                check.active = true;
-                let full_field = check.check(&sample.scene).is_ok();
                 entries.push(PresetEntry {
                     group,
                     index,
@@ -48,7 +43,7 @@ impl Default for PresetBrowser {
                     name,
                     description: presets::description(group, index),
                     parts: sample.scene.len(),
-                    full_field,
+                    photo: sample.photo(),
                 });
             }
         }
@@ -56,7 +51,6 @@ impl Default for PresetBrowser {
             query: String::new(),
             category: None,
             active_preset: None,
-            section_notice: None,
             entries,
         }
     }
@@ -174,20 +168,11 @@ impl PresetBrowser {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if entry.full_field {
-                                            ui.label(
-                                                RichText::new("Full field")
-                                                    .small()
-                                                    .color(accent(ui)),
-                                            );
-                                        } else {
-                                            ui.label(
-                                                RichText::new("Section")
-                                                    .small()
-                                                    .color(ui.visuals().weak_text_color()),
-                                            );
-                                        }
-                                        ui.weak(format!("{} parts ·", entry.parts));
+                                        ui.weak(format!(
+                                            "{} parts · {}",
+                                            entry.parts,
+                                            if entry.photo { "Image" } else { "Beams" }
+                                        ));
                                     },
                                 );
                             });
@@ -203,7 +188,6 @@ impl PresetBrowser {
                             group: entry.group,
                             index: entry.index,
                             name: entry.name,
-                            full_field: entry.full_field,
                             project: Box::new(presets::make(entry.group, entry.index)),
                         });
                     }
@@ -239,7 +223,7 @@ mod tests {
         let matches = browser.filter();
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].name, "Two-mirror periscope");
-        assert!(!matches[0].full_field);
+        assert!(!matches[0].photo);
 
         browser.query = "malus".into();
         assert!(

@@ -2,7 +2,7 @@
 //! A point's ensemble of landings is its local PSF. Splat in linear light,
 //! preserving relative throughput rather than normalizing away vignetting.
 use super::super::{
-    Part, V,
+    Kind, Part, V,
     capture::solve::{Map, Pixel},
     light::Stokes,
     plate::{Exposure, Progress, Quality},
@@ -12,6 +12,7 @@ use super::{
     train::{Train, pupil_sample},
 };
 use egui::ecolor::{gamma_u8_from_linear_f32, linear_f32_from_gamma_u8};
+mod paths;
 use image::{GrayImage, RgbaImage};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -101,6 +102,8 @@ struct Target<'a> {
     layers: usize,
     rays: usize,
     measured: bool,
+    general: bool,
+    plate_width: f64,
     spectral: bool,
     path: Option<[usize; 2]>,
 }
@@ -130,17 +133,28 @@ impl Target<'_> {
             let diffuse = trace(Stokes::emit(&src, row, nm))?.flux;
             weight = [diffuse, hit.flux - diffuse, 0.];
         }
-        let pitch = 2. * t.source.half / self.height as f64;
-        Some(Landing {
+        Some(self.landing(hit, weight, ray.direction.dot(&t.source.axis().push(0.))))
+    }
+    fn landing(&self, hit: super::train::Hit, weight: [f64; 3], cos: f64) -> Landing {
+        let pitch = self.plate_width / self.width as f64;
+        Landing {
             // Looking from the back of the plate reverses its horizontal axis.
             x: ((self.width - 1) as f64 * 0.5 - hit.point.x / pitch) as f32,
             y: ((self.height - 1) as f64 * 0.5
-                + hit.point.y * self.height as f64 / (2. * t.plate.half)) as f32,
-            weight: weight.map(|a| {
-                (a * ray.direction.x.powi(3) / (1. + hit.slope.norm_squared()).sqrt()) as f32
-            }),
+                + hit.point.y * self.height as f64 / (2. * self.camera.plate.half))
+                as f32,
+            weight: weight
+                .map(|a| (a * cos.powi(3) / (1. + hit.slope.norm_squared()).sqrt()) as f32),
             valid: 1.,
-        })
+        }
+    }
+    fn depth(&self, i: usize) -> f64 {
+        let settings = self.camera.settings;
+        if self.layers == 1 {
+            0.
+        } else {
+            (i as f64 / (self.layers - 1) as f64 - settings.focus) * settings.span
+        }
     }
     fn grid_plane(&self, nm: f64, pupil: V, depth: f64) -> Vec<Landing> {
         let scale = self.camera.source.half;
@@ -213,13 +227,6 @@ impl Target<'_> {
             .map(|p| [p.i[channel], p.q[channel], p.u[channel]])
             .collect();
         let mut accepted = 0_f64;
-        let z = |i: usize| {
-            if self.layers == 1 {
-                0.
-            } else {
-                (i as f64 / (self.layers - 1) as f64 - camera.settings.focus) * camera.settings.span
-            }
-        };
         let mut spec = camera.settings.spectrum;
         if self.spectral && single.is_none() && spec.bands == 3 {
             spec.bands = 31;
@@ -231,8 +238,13 @@ impl Target<'_> {
                 return None;
             }
             let pupil = pupil_sample(i, n);
+            if self.general {
+                accepted += self.paths((nm, power), pupil, &pixels, depth, &mut out, cancel)?;
+                self.progress.advance();
+                continue;
+            }
             let mut grid: Vec<_> = (0..self.layers)
-                .map(|l| self.grid_plane(nm, pupil, z(l)))
+                .map(|l| self.grid_plane(nm, pupil, self.depth(l)))
                 .collect();
             for v in grid.iter_mut().flatten() {
                 v.weight = v.weight.map(|x| x * power as f32);
@@ -240,9 +252,13 @@ impl Target<'_> {
             accepted += self.project(&grid, &pixels, depth, &mut out);
             self.progress.advance();
         }
-        let (radius, distance) = camera.entrance();
-        let gain =
-            (camera.plate.light.power * (radius / distance * 140. / 29.).powi(2) / n as f64) as f32;
+        let aperture = if self.general {
+            camera.open_gain()
+        } else {
+            let (radius, distance) = camera.entrance();
+            (radius / distance * 140. / 29.).powi(2)
+        };
+        let gain = (camera.plate.light.power * aperture / n as f64) as f32;
         for v in &mut out {
             *v *= gain;
         }
@@ -257,6 +273,23 @@ impl Target<'_> {
         out: &mut [f32],
     ) -> f64 {
         let mut accepted = 0.;
+        self.raster(grids, depth, |idx, p| {
+            if self.on_plate(p) {
+                accepted += f64::from(p.valid);
+            }
+            p.deposit(src[idx], out, self.width);
+        });
+        accepted
+    }
+
+    fn on_plate(&self, p: Landing) -> bool {
+        p.x >= -0.5
+            && p.x < self.width as f32 - 0.5
+            && p.y >= -0.5
+            && p.y < self.height as f32 - 0.5
+    }
+
+    fn raster(&self, grids: &[Vec<Landing>], depth: &[u8], mut visit: impl FnMut(usize, Landing)) {
         let stride = self.grid + 1;
         let mut lines = vec![Landing::default(); stride * self.layers];
         for y in 0..self.height {
@@ -281,17 +314,9 @@ impl Target<'_> {
                     let near = (z as usize + 1).min(self.layers - 1);
                     at(z as usize).lerp(at(near), z.fract())
                 };
-                if p.x >= -0.5
-                    && p.x < self.width as f32 - 0.5
-                    && p.y >= -0.5
-                    && p.y < self.height as f32 - 0.5
-                {
-                    accepted += f64::from(p.valid);
-                }
-                p.deposit(src[idx], out, self.width);
+                visit(idx, p);
             }
         }
-        accepted
     }
 }
 
@@ -343,6 +368,153 @@ pub(in super::super) struct Input<'a> {
     pub depth: Option<&'a GrayImage>,
 }
 
+type Channels = [(Vec<f32>, f32); 3];
+
+struct Sampling {
+    rays: usize,
+    static_rays: usize,
+    grid: usize,
+    spectral: bool,
+}
+
+impl Sampling {
+    fn new(scene: &[Part], settings: &Settings, quality: Quality, single: Option<f64>) -> Self {
+        let spectral = super::super::spectrum::uses_spectral(scene);
+        let bands = if spectral && settings.spectrum.bands == 3 {
+            31
+        } else {
+            settings.spectrum.bands
+        };
+        let live = quality == Quality::Live;
+        let required = if single.is_some() { 1 } else { bands };
+        let rays = if live { 8 } else { settings.rays.max(required) };
+        // A parallel slide projector sends the same ray through every pupil
+        // sample. Trace it once per wavelength unless an element scatters it.
+        let scatter = scene
+            .iter()
+            .any(|p| !p.muted && matches!(p.kind, Kind::Grating | Kind::Diffuser));
+        let static_rays = if scatter {
+            rays
+        } else if required <= 3 {
+            1
+        } else {
+            rays.min(required)
+        };
+        let grid = if live { 4 } else { 10 };
+        let mask = scene.iter().any(|p| !p.muted && p.kind == Kind::SlitMask);
+        Self {
+            rays,
+            static_rays,
+            grid: if mask { grid * 4 } else { grid },
+            spectral,
+        }
+    }
+}
+
+impl Target<'_> {
+    fn samples(&self) -> usize {
+        let isolated = self
+            .pairs
+            .iter()
+            .any(|v| Some(v.0) == self.camera.settings.stray.only);
+        if isolated {
+            self.rays
+        } else {
+            self.rays + self.pairs.len() * self.rays.clamp(4, 12)
+        }
+    }
+    fn channels(
+        &self,
+        source: &[Pixel],
+        single: Option<f64>,
+        depth: &[u8],
+        cancel: &AtomicBool,
+    ) -> Option<Channels> {
+        std::thread::scope(|scope| {
+            let jobs = std::array::from_fn::<_, 3, _>(|c| {
+                scope.spawn(move || self.composite(source, c, single, depth, cancel))
+            });
+            jobs.into_iter()
+                .map(|job| job.join().ok().flatten())
+                .collect::<Option<Vec<_>>>()
+        })?
+        .try_into()
+        .ok()
+    }
+}
+
+fn combine(
+    targets: &[Target<'_>],
+    photo: &RgbaImage,
+    map: Option<&Map>,
+    depth: &[u8],
+    single: Option<f64>,
+    cancel: &AtomicBool,
+) -> Option<Channels> {
+    let mut sum: Option<Channels> = None;
+    for target in targets {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let src = pixels(
+            photo,
+            map.filter(|_| target.measured),
+            target.camera.source,
+            target.width as u32,
+            target.height as u32,
+        );
+        let channels = target.channels(&src, single, depth, cancel)?;
+        if let Some(total) = &mut sum {
+            for ((dst, fraction), (add, f)) in total.iter_mut().zip(channels) {
+                for (a, b) in dst.iter_mut().zip(add) {
+                    *a += b;
+                }
+                *fraction += f;
+            }
+        } else {
+            sum = Some(channels);
+        }
+    }
+    let mut channels = sum?;
+    for (_, f) in &mut channels {
+        *f /= targets.len() as f32;
+    }
+    Some(channels)
+}
+
+struct Projectors<'a> {
+    cameras: Vec<Train<'a>>,
+    general: bool,
+    slides: bool,
+    reference: &'a Part,
+    plate: &'a Part,
+}
+impl<'a> Projectors<'a> {
+    fn new(scene: &'a [Part], settings: &'a Settings) -> Option<Self> {
+        let plate = scene.iter().find(|p| p.kind == Kind::Plate && !p.muted)?;
+        let slides = scene.iter().any(|p| p.kind == Kind::Slide && !p.muted);
+        let sequential = Train::build(scene, settings).ok();
+        let general = sequential.is_none();
+        let cameras = if let Some(t) = sequential {
+            vec![t]
+        } else {
+            scene
+                .iter()
+                .filter(|p| p.is_photo_source() || (slides && p.kind == Kind::Source && !p.muted))
+                .map(|p| Train::open(scene, p, plate, settings))
+                .collect()
+        };
+        let reference = Part::active_photo(scene).unwrap_or(cameras.first()?.source);
+        Some(Self {
+            cameras,
+            general,
+            slides,
+            reference,
+            plate,
+        })
+    }
+}
+
 pub(in super::super) fn expose(
     scene: &[Part],
     settings: &Settings,
@@ -352,83 +524,64 @@ pub(in super::super) fn expose(
     cancel: &AtomicBool,
     progress: &Progress,
 ) -> Option<Exposure> {
-    let camera = Train::build(scene, settings).ok()?;
-    let spectral = super::super::spectrum::uses_spectral(scene);
+    let setup = Projectors::new(scene, settings)?;
+    let plate = setup.plate;
+    let reference = setup.reference;
+    let plate_width = 2. * reference.half * photo.width() as f64 / photo.height() as f64;
+    let sampling = Sampling::new(scene, settings, quality, single);
     let (w, h) = quality.dimensions(photo);
-    let (grid, rays) = match quality {
-        Quality::Live => (4, 8),
-        Quality::Full | Quality::Limit(_) => {
-            let bands = if spectral && settings.spectrum.bands == 3 {
-                31
-            } else {
-                settings.spectrum.bands
-            };
-            (
-                10,
-                if single.is_none() {
-                    settings.rays.max(bands)
-                } else {
-                    settings.rays
-                },
-            )
-        }
-    };
-    let src = pixels(photo, map, camera.source, w, h);
     let depth = depth
         .map(|d| image::imageops::resize(d, w, h, image::imageops::FilterType::Triangle).into_raw())
         .unwrap_or_default();
-    let pairs = if settings.stray.active {
-        super::ghosts::rank(&camera)
+    let pairs = if settings.stray.active && !setup.general {
+        super::ghosts::rank(&setup.cameras[0])
     } else {
-        Vec::new()
+        vec![]
     };
-    let isolated = pairs.iter().any(|v| Some(v.0) == settings.stray.only);
-    let extra = if isolated {
-        0
-    } else {
-        pairs.len() * rays.clamp(4, 12)
-    };
-    progress.begin("Pupil samples", 3 * (rays + extra));
-    let target = Target {
-        progress,
-        pairs: &pairs,
-        camera: &camera,
-        width: w as usize,
-        height: h as usize,
-        grid,
-        layers: if depth.is_empty() { 1 } else { 3 },
-        rays,
-        measured: map.is_some(),
-        spectral,
-        path: None,
-    };
-    let mut channels: [(Vec<f32>, f32); 3] = std::thread::scope(|scope| {
-        let jobs = std::array::from_fn::<_, 3, _>(|c| {
-            let target = &target;
-            let src = &src;
-            let depth = &depth;
-            scope.spawn(move || target.composite(src, c, single, depth, cancel))
-        });
-        jobs.into_iter()
-            .map(|job| job.join().ok().flatten())
-            .collect::<Option<Vec<_>>>()
-    })?
-    .try_into()
-    .ok()?;
-    super::super::plate::bleed_aux_sources(
-        scene,
-        single,
-        (w as usize, h as usize),
-        &mut channels,
-        quality,
-        cancel,
-        progress,
-    )?;
+    let targets: Vec<_> = setup
+        .cameras
+        .iter()
+        .map(|camera| {
+            let photo = camera.source.is_photo_source();
+            Target {
+                progress,
+                pairs: &pairs,
+                camera,
+                general: setup.general,
+                plate_width,
+                width: w as usize,
+                height: h as usize,
+                grid: sampling.grid,
+                layers: if !depth.is_empty() && photo { 3 } else { 1 },
+                rays: if photo {
+                    sampling.rays
+                } else {
+                    sampling.static_rays
+                },
+                measured: map.is_some() && photo,
+                spectral: sampling.spectral,
+                path: None,
+            }
+        })
+        .collect();
+    progress.begin(
+        "Pupil samples",
+        3 * targets.iter().map(Target::samples).sum::<usize>(),
+    );
+    let mut channels = combine(&targets, photo, map, &depth, single, cancel)?;
+    if !setup.slides {
+        super::super::plate::bleed_aux_sources(
+            scene,
+            single,
+            (w as usize, h as usize),
+            &mut channels,
+            quality,
+            cancel,
+            progress,
+        )?;
+    }
     if settings.camera.active {
-        let mm = [
-            2. * camera.source.half * w as f64 / h as f64,
-            2. * camera.plate.half,
-        ];
+        let mm = [plate_width, 2. * plate.half];
         return settings.camera.capture(
             super::sensor::Plate {
                 progress,
@@ -448,7 +601,7 @@ pub(in super::super) fn expose(
     });
     Some(Exposure {
         pixels,
-        height_ratio: (camera.plate.half / camera.source.half) as f32,
+        height_ratio: (plate.half / reference.half) as f32,
         fraction: channels.iter().map(|c| c.1).sum::<f32>() / 3.,
     })
 }

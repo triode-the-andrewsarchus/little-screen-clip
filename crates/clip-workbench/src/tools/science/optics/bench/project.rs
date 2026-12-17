@@ -309,7 +309,6 @@ impl Bench {
                     self.install(candidate);
                     self.files.loaded_name = name;
                     self.presets.active_preset = None;
-                    self.presets.section_notice = None;
                 }
                 Some(false) => {}
                 None => self.files.pending_replace = Some((candidate, name)),
@@ -341,7 +340,6 @@ impl Bench {
                 self.install(p);
                 self.files.loaded_name = name;
                 self.presets.active_preset = None;
-                self.presets.section_notice = None;
             }
             Ok(Some((p, name))) => {
                 self.files.pending_replace = Some((p, name));
