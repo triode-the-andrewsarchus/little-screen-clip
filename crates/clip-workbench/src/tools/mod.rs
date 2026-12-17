@@ -30,6 +30,7 @@ mod roots;
 mod science;
 mod settings;
 mod sketch;
+pub(crate) mod standalone;
 mod time_tools;
 mod view;
 mod words;
@@ -78,6 +79,8 @@ pub(super) enum Category {
 #[derive(Default)]
 pub(super) struct Tools {
     category: Category,
+    standalone: bool,
+    launch_error: Option<String>,
     pub(super) finder: finder::Finder,
     language_extra: language_extra::State,
     developer: developer::State,
@@ -129,7 +132,9 @@ impl Tools {
     }
 
     pub(super) fn tick(&mut self, root: &mut Ui) {
-        self.time.tick(root);
+        if self.uses_timers() {
+            self.time.tick(root);
+        }
         self.sampler.close_bar(root);
     }
     pub(super) fn closing(&mut self, ctx: &egui::Context) -> bool {
@@ -139,7 +144,7 @@ impl Tools {
         let closing = self.closing || requested;
         // Poll every independent writer even while a different one is busy.
         let pending = [
-            self.time.saving(ctx),
+            self.uses_timers() && self.time.saving(ctx),
             self.hardware.poll_saves(ctx),
             self.network.wake.poll_save(ctx),
             self.midi.modes.poll(ctx),
@@ -213,17 +218,24 @@ impl Tools {
             _ => Vec::new(),
         }
     }
-    pub(super) fn show(
-        &mut self,
-        category: Category,
-        ui: &mut Ui,
-        palette: &AppPalette,
-        config: &little_clip_core::config::WorkbenchConfig,
-        slots: Option<&crate::SlotManager>,
-    ) -> bool {
-        if self.category != category {
-            self.suspend();
-            self.category = category;
+    fn navigation(&mut self, category: Category, ui: &mut Ui, palette: &AppPalette) -> usize {
+        if let Some(err) = &self.launch_error
+            && ui
+                .horizontal(|ui| {
+                    ui.colored_label(ui.visuals().error_fg_color, err);
+                    ui.small_button("Dismiss").clicked()
+                })
+                .inner
+        {
+            self.launch_error = None;
+        }
+        if self.standalone && category != Category::Data {
+            return self.selected.get(&category).copied().unwrap_or_default();
+        }
+        match category {
+            Category::Art => self.art.tool_tabs(ui, palette),
+            Category::Networking => self.network.tool_tabs(ui, palette),
+            _ => {}
         }
         let selected = self.selected.entry(category).or_default();
         let labels = Self::labels(category);
@@ -241,6 +253,21 @@ impl Tools {
         if category == Category::Calculator && old != i {
             self.difference.suspend();
         }
+        i
+    }
+    pub(super) fn show(
+        &mut self,
+        category: Category,
+        ui: &mut Ui,
+        palette: &AppPalette,
+        config: &little_clip_core::config::WorkbenchConfig,
+        slots: Option<&crate::SlotManager>,
+    ) -> bool {
+        if self.category != category {
+            self.suspend();
+            self.category = category;
+        }
+        let i = self.navigation(category, ui, palette);
         ui.push_id((category, i), |ui| match category {
             Category::Developer => self.developer.show(ui, i, view::hand_text(slots)),
             Category::Data => self.data.show(ui, i, slots),
@@ -248,7 +275,7 @@ impl Tools {
             Category::Time => self.time.show(ui, i),
             Category::Science => self.science.show(ui, i, slots),
             Category::Audio => self.audio_page(ui, i, config),
-            Category::Art => self.art.show(ui, palette, slots),
+            Category::Art => self.art.show(ui, palette, slots, self.standalone),
             Category::Networking => self.network.show(ui, palette, config),
             Category::Calculator => match i {
                 0 => self.calculator.show(ui, palette),
@@ -262,12 +289,24 @@ impl Tools {
                 _ => self.language_extra.show(ui, i - 2, view::hand_text(slots)),
             },
         });
+        self.follow_link(ui)
+    }
+
+    fn follow_link(&mut self, ui: &mut Ui) -> bool {
         if let Some(word) = self.language_extra.take_lookup() {
+            if self.standalone {
+                self.launch_error = standalone::spawn("word-lookup", Some(&word)).err();
+                return false;
+            }
             self.words.visit(&word);
             self.selected.insert(Category::Language, 1);
             ui.ctx().request_repaint();
         }
         if let Some(value) = self.science.take_expression() {
+            if self.standalone {
+                self.launch_error = standalone::spawn("standard", Some(&value)).err();
+                return false;
+            }
             self.calculator.insert_constant(value);
             self.selected.insert(Category::Calculator, 0);
             return true;

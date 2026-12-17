@@ -16,6 +16,20 @@ pub(super) const TABS: &[&str] = &[
     "Geometry",
 ];
 
+use super::standalone::Subtools;
+pub(super) const GROUPS: &[Subtools] = &[
+    Subtools {
+        parent: "Electronics",
+        labels: electronics::PAGES,
+        page: |tools| &mut tools.extra.electronics.tab,
+    },
+    Subtools {
+        parent: "Programmer",
+        labels: programmer::PAGES,
+        page: |tools| &mut tools.extra.programmer.tab,
+    },
+];
+
 #[derive(Default)]
 pub(super) struct State {
     electronics: electronics::Electronics,

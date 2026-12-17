@@ -21,6 +21,25 @@ pub(super) const TABS: &[&str] = &[
     "Speaker box",
 ];
 
+use super::standalone::Subtools;
+pub(super) const GROUPS: &[Subtools] = &[
+    Subtools {
+        parent: "Astronomy",
+        labels: astronomy::PAGES,
+        page: |tools| &mut tools.science.sky.page,
+    },
+    Subtools {
+        parent: "Optics",
+        labels: optics::PAGES,
+        page: |tools| &mut tools.science.optics.diagram,
+    },
+    Subtools {
+        parent: "Waves",
+        labels: waves::PAGES,
+        page: |tools| &mut tools.science.waves.page,
+    },
+];
+
 #[derive(Default)]
 pub(super) struct State {
     chemistry: chemistry::Chemistry,
@@ -33,6 +52,9 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn separate_previews(&mut self) {
+        self.optics.bench.detached = true;
+    }
     pub(super) fn poll_files(
         &mut self,
         ctx: &egui::Context,

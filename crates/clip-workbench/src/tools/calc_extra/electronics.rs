@@ -183,8 +183,21 @@ fn bracket(x: f64, stride: usize) -> (f64, f64) {
     (lower, decade * 10.)
 }
 
+pub(super) const PAGES: &[&str] = &[
+    "Part markings",
+    "Ohm’s law",
+    "Voltage divider",
+    "LED resistor",
+    "RC & reactance",
+    "Filters & amplifiers",
+    "PCB & power",
+    "555 & converters",
+    "Resistor pairs",
+    "Reference",
+];
+
 pub(super) struct Electronics {
-    tab: usize,
+    pub(super) tab: crate::tools::standalone::Page,
     active: active::Designer,
     network: network::Network,
     power: power::Power,
@@ -202,7 +215,7 @@ pub(super) struct Electronics {
 impl Default for Electronics {
     fn default() -> Self {
         Self {
-            tab: 0,
+            tab: Default::default(),
             active: Default::default(),
             network: Default::default(),
             power: Default::default(),
@@ -221,24 +234,11 @@ impl Default for Electronics {
 }
 impl Electronics {
     pub(super) fn show(&mut self, ui: &mut Ui) {
-        choice(
-            ui,
-            &mut self.tab,
-            &[
-                "Part markings",
-                "Ohm’s law",
-                "Voltage divider",
-                "LED resistor",
-                "RC & reactance",
-                "Filters & amplifiers",
-                "PCB & power",
-                "555 & converters",
-                "Resistor pairs",
-                "Reference",
-            ],
-        );
-        ui.add_space(8.);
-        match self.tab {
+        if !self.tab.fixed {
+            choice(ui, &mut self.tab.index, PAGES);
+            ui.add_space(8.);
+        }
+        match self.tab.index {
             0 => self.markings(ui),
             1 => self.ohm(ui),
             2 => self.divider(ui),

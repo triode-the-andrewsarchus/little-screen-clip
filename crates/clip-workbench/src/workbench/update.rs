@@ -45,13 +45,7 @@ impl eframe::App for WorkbenchApp {
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
-        if let (Some(runtime), Some(gl)) = (&mut self.vector_runtime, gl) {
-            // SAFETY: eframe retains this application's current context through
-            // on_exit. Runtime checks the identity before releasing GPU objects.
-            if let Err(error) = unsafe { runtime.destroy(gl) } {
-                tracing::error!(%error, "Native vector cleanup failed");
-            }
-        }
+        crate::release_vectors(&mut self.vector_runtime, gl);
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {

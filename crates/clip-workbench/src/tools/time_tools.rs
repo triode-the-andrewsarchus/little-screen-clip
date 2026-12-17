@@ -11,6 +11,7 @@ use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Utc
 use chrono_tz::Tz;
 use egui::{DragValue, TextEdit, Ui};
 pub(crate) use timers::run_countdown_worker;
+pub(super) const TIMERS: usize = 2;
 pub(super) const TABS: &[&str] = &[
     "Date math",
     "World clocks",
@@ -40,7 +41,7 @@ impl State {
             .show(ui, |ui| match i {
                 0 => self.dates.show(ui),
                 1 => self.clocks.show(ui),
-                2 => self.timers.show(ui),
+                TIMERS => self.timers.show(ui),
                 3 => self.tasks.show(ui),
                 _ => self.frames.show(ui),
             });

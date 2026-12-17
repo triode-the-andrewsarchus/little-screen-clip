@@ -111,7 +111,13 @@ fn matches_workbench_window(
     else {
         return false;
     };
-    if !wm_class_matches(&reply.value) {
+    // Capture may hide a standalone tool only when we also verify its PID.
+    let tool = expected_pid.is_some()
+        && reply
+            .value
+            .split(|b| *b == 0)
+            .any(|part| part.starts_with(b"little-clip-tool-"));
+    if !tool && !wm_class_matches(&reply.value) {
         return false;
     }
     if let Some(pid) = expected_pid

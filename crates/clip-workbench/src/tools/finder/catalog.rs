@@ -89,7 +89,9 @@ const DESCRIPTIONS: &[(&str, &str, &str)] = &[
     ("Curve fit", "Fit a linear or quadratic model and inspect residuals", "regression predict"),
 ];
 
-pub(super) struct Entry {
+pub(in crate::tools) struct Entry {
+    pub id: String,
+    pub subpage: Option<(&'static crate::tools::standalone::Subtools, usize)>,
     pub category: Category,
     pub index: usize,
     pub section: &'static str,
@@ -98,7 +100,7 @@ pub(super) struct Entry {
     searchable: String,
 }
 
-static ENTRIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
+pub(in crate::tools) static ENTRIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
     let mut entries = Vec::new();
     for (_, section, title, _) in crate::WorkbenchApp::SECTIONS {
         let WorkbenchView::Tools(category) = section else {
@@ -116,6 +118,8 @@ static ENTRIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
                 .find(|item| item.0 == name)
                 .unwrap_or((name, "", ""));
             entries.push(Entry {
+                id: super::standalone::slug(name),
+                subpage: None,
                 category,
                 index,
                 section: title,
@@ -123,6 +127,20 @@ static ENTRIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
                 purpose,
                 searchable: format!("{name} {title} {purpose} {aliases}").to_lowercase(),
             });
+            if let Some(group) = super::standalone::group(name) {
+                for (page, &label) in group.labels.iter().enumerate() {
+                    entries.push(Entry {
+                        id: super::standalone::slug(label),
+                        subpage: Some((group, page)),
+                        category,
+                        index,
+                        section: title,
+                        name: label,
+                        purpose: name,
+                        searchable: format!("{label} {name} {title}").to_lowercase(),
+                    });
+                }
+            }
         }
     }
     entries
@@ -132,9 +150,10 @@ pub(super) fn matches(query: &str, suggested: Option<&str>) -> Vec<&'static Entr
     let mut entries: Vec<_> = ENTRIES
         .iter()
         .filter(|entry| {
-            query
-                .split_whitespace()
-                .all(|word| entry.searchable.contains(word))
+            (!query.is_empty() || entry.subpage.is_none())
+                && query
+                    .split_whitespace()
+                    .all(|word| entry.searchable.contains(word))
         })
         .collect();
     if query.is_empty() {
@@ -152,7 +171,7 @@ pub(super) fn matches(query: &str, suggested: Option<&str>) -> Vec<&'static Entr
 
 #[test]
 fn every_result_explains_its_purpose_and_can_be_found_by_its_tab_name() {
-    assert_eq!(ENTRIES.len(), DESCRIPTIONS.len());
+    assert_eq!(matches("", None).len(), DESCRIPTIONS.len());
     for entry in ENTRIES.iter() {
         assert!(!entry.purpose.is_empty(), "{}", entry.name);
         let found = matches(&entry.name.to_lowercase(), None);

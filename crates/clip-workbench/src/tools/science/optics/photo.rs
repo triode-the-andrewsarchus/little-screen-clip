@@ -43,7 +43,7 @@ impl Optics {
         self.bench.poll(ctx);
         self.photo.hovering = hovered;
         if let Some(path) = path {
-            if self.diagram == 2 {
+            if self.diagram.index == 2 {
                 if path
                     .extension()
                     .is_some_and(|s| s.eq_ignore_ascii_case("json"))
@@ -55,7 +55,10 @@ impl Optics {
                     return;
                 }
             } else {
-                self.diagram = 0;
+                if self.diagram.fixed && self.diagram.index != 0 {
+                    return;
+                }
+                self.diagram.index = 0;
             }
             self.photo.input.open(ctx, path);
         }

@@ -23,7 +23,10 @@ struct NiriWindow {
 }
 fn workbench_window(windows: Vec<NiriWindow>) -> Option<NiriWindow> {
     windows.into_iter().find(|w| {
-        w.app_id.as_deref() == Some("little-clip-workbench") && w.pid == Some(std::process::id())
+        w.pid == Some(std::process::id())
+            && w.app_id.as_deref().is_some_and(|id| {
+                id == "little-clip-workbench" || id.starts_with("little-clip-tool-")
+            })
     })
 }
 #[derive(Deserialize)]

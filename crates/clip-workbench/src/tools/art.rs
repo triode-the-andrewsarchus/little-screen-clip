@@ -273,7 +273,30 @@ impl Art {
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         ctx.request_repaint();
     }
-    fn tool_tabs(&mut self, ui: &mut Ui, palette: &AppPalette) {
+    fn open_lab(&mut self, index: usize, color: egui::Color32, standalone: bool) {
+        if standalone {
+            let value = format!("{index}:{}", measure::hex(color));
+            self.error = super::standalone::spawn("color-lab", Some(&value)).err();
+        } else {
+            self.extra.lab_color(index, color);
+            self.select(TOOLS.len());
+        }
+    }
+    pub(super) fn receive_color(&mut self, input: &str) {
+        if let Some((slot, value)) = input.split_once(':')
+            && let Ok(index @ 0..=1) = slot.parse::<usize>()
+            && let Ok(color) = egui::Color32::from_hex(value)
+        {
+            self.extra.lab_color(index, color);
+        }
+    }
+    pub(super) fn selected(&self) -> usize {
+        match self.tool {
+            Tool::Extra(i) => TOOLS.len() + i,
+            tool => TOOLS.iter().position(|t| *t == tool).unwrap_or_default(),
+        }
+    }
+    pub(super) fn tool_tabs(&mut self, ui: &mut Ui, palette: &AppPalette) {
         use crate::ui_tabs::{Tab, TabBar};
         let labels = Self::labels();
         let make_tabs = |compact: bool, narrow: bool| {
@@ -313,8 +336,8 @@ impl Art {
         ui: &mut Ui,
         palette: &AppPalette,
         slots: Option<&crate::SlotManager>,
+        standalone: bool,
     ) {
-        self.tool_tabs(ui, palette);
         ui.add_space(3.);
         self.poll(ui);
         if let Tool::Extra(i) = self.tool {
@@ -381,8 +404,7 @@ impl Art {
                 }
                 Tool::Picker => {
                     if let Some((index, color)) = self.colors.picker(ui) {
-                        self.extra.lab_color(index, color);
-                        self.select(TOOLS.len());
+                        self.open_lab(index, color, standalone);
                     }
                 }
                 _ => {}

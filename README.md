@@ -303,6 +303,9 @@ niri msg action load-config-file
 ./launch.sh restart         # Restart daemon
 ./launch.sh status          # View status and current 7-slot buffer state
 ./launch.sh ui              # Open Crafting Workbench modal
+./launch.sh tools           # List standalone tool IDs
+./launch.sh tool standard   # Open only the standard calculator
+./launch.sh tool optical-bench --separate-previews  # Bench and live previews
 ./launch.sh diff            # Open text / image diff viewer
 ./launch.sh bdiff           # Open binary hex diff viewer
 ./launch.sh copy-right      # Capture selection to Right Hand buffer
@@ -329,6 +332,14 @@ clipctl unlock                       # Restore physical screen
 ```
 
 ---
+
+### Standalone tools
+
+Choose **New window** while using a tool, or use **Ctrl+K** and press **Shift+Enter** on a search result. Each launch starts a fresh, resizable window. Escape stays available for cancelling edits and dismissing menus. Close the window through your desktop as usual. Closing the workbench leaves independent tools running.
+
+For shortcuts, use `clip-workbench --tool ID` or `clip-workbench --list-tools`. The Data views share one window so they can use the same table. Open `data` or start on a particular tab such as `curve-fit`. Choose `optics` for the whole group, or launch `lens-distortion`, `focus-depth-of-field`, `optical-bench` or `diffraction` individually.
+
+On the optical bench, **Preview window** moves the live source and plate views out of the bench. Closing that window docks them again. For two windows from startup, use `clip-workbench --tool optical-bench --separate-previews`.
 
 ## Configuration (`config.toml`)
 

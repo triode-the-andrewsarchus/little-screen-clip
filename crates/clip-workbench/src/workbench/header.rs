@@ -286,7 +286,16 @@ impl WorkbenchApp {
 
     fn navigation(&mut self, ui: &mut egui::Ui, colors: &ui_appearance::WorkbenchColors) {
         let roomy = ui.available_width() > 1270.;
-        let actions = if roomy { 240. } else { 110. };
+        let tool = match self.view {
+            WorkbenchView::Tools(category) if !self.tools.finder.open => Some(category),
+            _ => None,
+        };
+        let actions = match (roomy, tool.is_some()) {
+            (true, true) => 385.,
+            (true, false) => 240.,
+            (false, true) => 158.,
+            (false, false) => 110.,
+        };
         let tabs = (ui.available_width() - actions - ui.spacing().item_spacing.x).max(1.);
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
@@ -331,6 +340,9 @@ impl WorkbenchApp {
                     };
                     if search.on_hover_text("Find a tool  ·  Ctrl+K").clicked() {
                         self.tools.finder.toggle();
+                    }
+                    if let Some(category) = tool {
+                        self.tools.new_window_button(ui, category, roomy);
                     }
                     self.header_status(ui, colors);
                     if switch {

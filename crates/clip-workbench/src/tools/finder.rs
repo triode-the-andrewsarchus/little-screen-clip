@@ -1,4 +1,4 @@
-mod catalog;
+pub(super) mod catalog;
 use super::*;
 use crate::WorkbenchView;
 use catalog::{Entry, matches};
@@ -76,11 +76,10 @@ impl Tools {
             }
             _ => None,
         });
-        let r = ui.add(
-            TextEdit::singleline(&mut f.query)
-                .desired_width(f32::INFINITY)
-                .hint_text("Find a tool, task or category"),
-        );
+        let (r, new_window) = f.search_field(ui);
+        if let Some(error) = &self.launch_error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
         let opening = std::mem::take(&mut f.focus);
         if opening {
             r.request_focus();
@@ -94,27 +93,62 @@ impl Tools {
             ui.weak("No tools match. Try a task like “rhymes”, “stress” or “time zones”.");
             return true;
         }
-        let keys = (r.has_focus() || r.lost_focus())
-            && !egui::Popup::is_any_open(ui.ctx())
-            && ui.input(|i| i.modifiers.is_none());
-        let chosen = f.results(ui, &entries, r.changed() || opening, suggested, keys);
-        if let Some(entry) = chosen.and_then(|i| entries.get(i)) {
-            let (category, index) = (entry.category, entry.index);
-            match category {
-                Category::Art => self.art.select(index),
-                Category::Networking => self.network.select(index),
-                _ => {
-                    self.selected.insert(category, index);
+        if let Some((entry, independent)) =
+            f.selection(ui, &r, opening, suggested, &entries, new_window)
+        {
+            if independent {
+                self.launch_error = standalone::spawn(&entry.id, None).err();
+                if self.launch_error.is_some() {
+                    return true;
                 }
+            } else {
+                self.select(entry);
+                *view = WorkbenchView::Tools(entry.category);
             }
             self.finder.dismiss();
-            *view = WorkbenchView::Tools(category);
             ui.ctx().request_repaint();
         }
         true
     }
 }
 impl Finder {
+    fn search_field(&mut self, ui: &mut Ui) -> (egui::Response, bool) {
+        ui.horizontal(|ui| {
+            let r = ui.add(
+                TextEdit::singleline(&mut self.query)
+                    .desired_width((ui.available_width() - 184.).max(150.))
+                    .hint_text("Find a tool, task or category"),
+            );
+            let open = ui
+                .button("New window ↗")
+                .on_hover_text(
+                    "Open the highlighted tool independently · Shift+Enter or Shift+click",
+                )
+                .clicked();
+            (r, open)
+        })
+        .inner
+    }
+
+    fn selection<'a>(
+        &mut self,
+        ui: &mut Ui,
+        r: &egui::Response,
+        opening: bool,
+        suggested: Option<&str>,
+        entries: &[&'a Entry],
+        new_window: bool,
+    ) -> Option<(&'a Entry, bool)> {
+        let modifiers = ui.input(|i| i.modifiers);
+        let keys = (r.has_focus() || r.lost_focus())
+            && !egui::Popup::is_any_open(ui.ctx())
+            && (modifiers.is_none() || modifiers == Modifiers::SHIFT);
+        let chosen = self
+            .results(ui, entries, r.changed() || opening, suggested, keys)
+            .or(new_window.then_some(self.index))?;
+        Some((*entries.get(chosen)?, new_window || modifiers.shift))
+    }
+
     fn results(
         &mut self,
         ui: &mut Ui,

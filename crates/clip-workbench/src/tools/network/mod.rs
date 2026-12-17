@@ -178,7 +178,13 @@ impl Network {
         self.connections.suspend();
         self.services.stop();
     }
-    pub fn show(&mut self, ui: &mut Ui, palette: &AppPalette, config: &WorkbenchConfig) {
+    pub(super) fn selected(&self) -> usize {
+        PAGES
+            .iter()
+            .position(|(page, _)| *page == self.page)
+            .unwrap_or_default()
+    }
+    pub(super) fn tool_tabs(&mut self, ui: &mut Ui, palette: &AppPalette) {
         use Page::*;
         let mut tabs = PAGES.map(|(page, name)| Tab::new(page, name));
         if !Tab::row_fits(ui, &tabs) {
@@ -198,6 +204,9 @@ impl Network {
             self.page = page;
         }
         ui.add_space(3.);
+    }
+    pub fn show(&mut self, ui: &mut Ui, palette: &AppPalette, config: &WorkbenchConfig) {
+        use Page::*;
         if matches!(
             self.page,
             Info | Health | Latency | Ping | Wake | Calculators | Events

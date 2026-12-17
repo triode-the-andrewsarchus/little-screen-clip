@@ -21,8 +21,10 @@ const PREFIXES: [(&str, f64); 11] = [
     ("P", 1e15),
 ];
 
+pub(super) const PAGES: &[&str] = &["Wavelength", "Ripple tank", "Doppler", "Refraction"];
+
 pub(super) struct Waves {
-    page: usize,
+    pub(super) page: crate::tools::standalone::Page,
     tank: tank::Tank,
     boundary: boundary::Boundary,
     medium: usize,
@@ -42,7 +44,7 @@ pub(super) struct Waves {
 impl Default for Waves {
     fn default() -> Self {
         Self {
-            page: 0,
+            page: Default::default(),
             tank: Default::default(),
             boundary: Default::default(),
             medium: 0,
@@ -161,13 +163,11 @@ impl Waves {
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui) {
-        choices(
-            ui,
-            &mut self.page,
-            &["Wavelength", "Ripple tank", "Doppler", "Refraction"],
-        );
-        ui.separator();
-        if self.page == 3 {
+        if !self.page.fixed {
+            choices(ui, &mut self.page.index, PAGES);
+            ui.separator();
+        }
+        if self.page.index == 3 {
             return self.boundary.refraction(ui);
         }
         self.source(ui);
@@ -181,10 +181,10 @@ impl Waves {
             value(ui, "Wavelength", format_unit(lambda, "m"));
             value(ui, "Period", format_unit(1. / f, "s"));
         });
-        if self.page == 1 {
+        if self.page.index == 1 {
             return self.tank.show(ui, lambda);
         }
-        if self.page == 2 {
+        if self.page.index == 2 {
             return self.boundary.doppler(ui, speed, f, self.medium);
         }
         ui.horizontal_wrapped(|ui| {

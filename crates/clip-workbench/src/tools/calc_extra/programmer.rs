@@ -5,8 +5,10 @@ use num_bigint::{BigInt, BigUint, Sign};
 use num_traits::{One, Signed, ToPrimitive, Zero};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub(super) const PAGES: &[&str] = &["Integers", "Modular arithmetic", "Combinatorics"];
+
 pub(super) struct Programmer {
-    tab: usize,
+    pub(super) tab: crate::tools::standalone::Page,
     a: String,
     b: String,
     modulus: String,
@@ -22,7 +24,7 @@ pub(super) struct Programmer {
 impl Default for Programmer {
     fn default() -> Self {
         Self {
-            tab: 0,
+            tab: Default::default(),
             a: "65535".into(),
             b: "12".into(),
             modulus: "101".into(),
@@ -119,13 +121,11 @@ fn combinatorics(
 
 impl Programmer {
     pub(super) fn show(&mut self, ui: &mut Ui) {
-        choice(
-            ui,
-            &mut self.tab,
-            &["Integers", "Modular arithmetic", "Combinatorics"],
-        );
-        ui.add_space(2.);
-        if self.tab == 2 {
+        if !self.tab.fixed {
+            choice(ui, &mut self.tab.index, PAGES);
+            ui.add_space(2.);
+        }
+        if self.tab.index == 2 {
             self.combinations(ui);
             return;
         }
@@ -133,7 +133,7 @@ impl Programmer {
             card(&mut cols[0], "Operands", |ui| {
                 field(ui, "A", &mut self.a);
                 field(ui, "B", &mut self.b);
-                if self.tab == 1 {
+                if self.tab.index == 1 {
                     field(ui, "Modulus m", &mut self.modulus);
                 }
                 ui.horizontal_wrapped(|ui| {
@@ -158,7 +158,7 @@ impl Programmer {
             }) else {
                 return;
             };
-            if self.tab == 0 {
+            if self.tab.index == 0 {
                 self.radices(&mut cols[0], &a);
             }
             let Ok(b) = parse(&self.b, self.base).inspect_err(|e| {
@@ -186,7 +186,7 @@ impl Programmer {
                     );
                 }
             });
-            if self.tab == 0 {
+            if self.tab.index == 0 {
                 self.primes(&mut cols[1], &a);
             } else {
                 match parse(&self.modulus, self.base) {

@@ -567,6 +567,15 @@ case "${1:-}" in
         shift
         run_workbench --text "$@"
         ;;
+    tool)
+        shift
+        build_if_needed
+        "$WORKBENCH_BIN" --tool "$@"
+        ;;
+    tools)
+        build_if_needed
+        "$WORKBENCH_BIN" --list-tools
+        ;;
     gallery|component-gallery)
         shift
         run_workbench --component-gallery "$@"
@@ -624,6 +633,8 @@ case "${1:-}" in
         echo "  restart         - Stop and restart little-clipd"
         echo "  reload          - Hot reload configuration file and refresh screen"
         echo "  status          - Show daemon status and current clipboard slots"
+        echo "  tools           - List standalone tool IDs"
+        echo "  tool ID         - Open a standalone window (e.g. tool optical-bench --separate-previews)"
         echo "  ui              - Open the main monitor Crafting Workbench modal (supports --last)"
         echo "  files [folder]  - Open the standalone file manager (defaults to home)"
         echo "  copy-right      - Capture active window selection to the Right-Hand buffer"

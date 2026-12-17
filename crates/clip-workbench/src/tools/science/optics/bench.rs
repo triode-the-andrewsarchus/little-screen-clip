@@ -28,7 +28,7 @@ use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, U
 use project::{MAX_PARTS, Project};
 use trace::{Emission, Kind, Part, V, crossing, trace};
 
-pub(super) struct Bench {
+pub(in crate::tools::science) struct Bench {
     capture: capture::Capture,
     project: Project,
     files: project::Files,
@@ -40,6 +40,7 @@ pub(super) struct Bench {
     presets: preset_browser::PresetBrowser,
     camera: canvas::Camera,
     fraction: f32,
+    pub(in crate::tools::science) detached: bool,
     preview: preview::Preview,
     page: imaging::Page,
     quality: imaging::QualityPanel,
@@ -59,6 +60,7 @@ impl Default for Bench {
             presets: preset_browser::PresetBrowser::default(),
             camera: Default::default(),
             fraction: 0.52,
+            detached: false,
             preview: Default::default(),
             page: Default::default(),
             quality: Default::default(),
@@ -271,6 +273,10 @@ impl Bench {
                 self.camera = Default::default();
             }
             self.capture.toolbar(ui);
+            if self.project.photo() || self.detached {
+                ui.toggle_value(&mut self.detached, "Preview window")
+                    .on_hover_text("Show the source and plate in a separate window. Close it to dock them here.");
+            }
             ui.separator();
             ui.selectable_value(&mut self.project.imaging.active, false, "Section")
                 .on_hover_text("Vertical section with branching, reflectors and slides");
@@ -392,7 +398,7 @@ impl Bench {
             }
         }
     }
-    pub fn show(
+    pub(super) fn show(
         &mut self,
         ui: &mut Ui,
         h: f32,
@@ -408,6 +414,7 @@ impl Bench {
         let top = ui.cursor().top();
         self.toolbar(ui, save);
         let height = (h - ui.cursor().top() + top).max(250.);
+        let mut preview_ready = false;
         crate::tools::layout::panes(ui, height, 326., |left, right| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -463,11 +470,43 @@ impl Bench {
             }
             let nm = self.project.nm;
             if self.project.photo() {
+                preview_ready = true;
                 self.photo_bench(right, height, nm, photo, item, save);
             } else {
                 self.preview.clear();
                 self.canvas(right, (height - 112.).max(120.), nm);
             }
+        });
+        if self.detached {
+            self.preview_window(ui.ctx(), photo, save, preview_ready);
+        }
+    }
+
+    fn preview_window(
+        &mut self,
+        ctx: &egui::Context,
+        photo: &super::photo::Photo,
+        save: &mut super::ToolExport,
+        ready: bool,
+    ) {
+        let id = egui::ViewportId::from_hash_of("optical_bench_previews");
+        let viewport =
+            crate::tools::standalone::viewport("Optical bench · Previews", "optical-previews");
+        ctx.show_viewport_immediate(id, viewport, |root, _| {
+            if root.ctx().input(|i| i.viewport().close_requested()) {
+                self.detached = false;
+                ctx.request_repaint_of(egui::ViewportId::ROOT);
+                return;
+            }
+            egui::CentralPanel::default().show(root, |ui| {
+                if ready {
+                    self.plate_preview(ui, photo, ui.available_height(), save);
+                } else if self.project.photo() {
+                    ui.label("Correct the highlighted bench settings to resume the preview.");
+                } else {
+                    ui.label("Choose Photo on the optical bench to preview the source and plate.");
+                }
+            });
         });
     }
     fn studying(&self) -> bool {
@@ -516,8 +555,7 @@ impl Bench {
             return;
         }
         let available = (bottom - ui.cursor().top() - 132.).max(160.);
-        let has_plate = self.project.scene.iter().any(|p| p.kind == Plate);
-        let diagram = if has_plate {
+        let diagram = if !self.detached && self.receives_image() {
             available * self.fraction
         } else {
             available
@@ -533,7 +571,12 @@ impl Bench {
         } else {
             self.canvas(ui, diagram, nm);
         }
-        self.plate_preview(ui, photo, has_plate, available, bottom, save);
+        if !self.detached {
+            if self.receives_image() {
+                self.divider(ui, available);
+            }
+            self.plate_preview(ui, photo, bottom - ui.cursor().top(), save);
+        }
         if photo.hovering {
             crate::tools::file_input::drop_overlay(
                 ui,
@@ -542,18 +585,19 @@ impl Bench {
             );
         }
     }
+    fn receives_image(&self) -> bool {
+        self.project.scene.iter().any(|p| p.kind == Plate)
+            && self.project.scene.iter().any(|p| p.kind == Source)
+    }
+
     fn plate_preview(
         &mut self,
         ui: &mut Ui,
         photo: &super::photo::Photo,
-        has_plate: bool,
-        available: f32,
-        bottom: f32,
+        space: f32,
         save: &mut super::ToolExport,
     ) {
-        if has_plate && self.project.scene.iter().any(|p| p.kind == Source) {
-            self.divider(ui, available);
-            let space = bottom - ui.cursor().top();
+        if self.receives_image() {
             let source = self.capture.source().or_else(|| {
                 photo.input.art.as_ref().map(|art| preview::Source {
                     original: &art.original,

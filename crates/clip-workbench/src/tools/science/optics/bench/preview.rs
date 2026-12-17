@@ -275,7 +275,7 @@ impl Preview {
         let mut clear_ghost = false;
         let blink = ui
             .horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut self.mode, Compare::Pair, "Side by side");
+                ui.selectable_value(&mut self.mode, Compare::Pair, "Pair");
                 ui.selectable_value(&mut self.mode, Compare::Slider, "Slider");
                 ui.selectable_value(&mut self.mode, Compare::Blink, "Blink");
                 ui.separator();
@@ -316,7 +316,7 @@ impl Preview {
                 };
                 match self.mode {
                     Compare::Pair => {
-                        ui.weak(format!("{source} on left · Hover to trace · Click to pin"))
+                        ui.weak(format!("{source} first · Hover to trace · Click to pin"))
                     }
                     Compare::Slider => {
                         ui.weak(format!("{source} on left · Drag wipe · Click to pin"))
@@ -403,22 +403,18 @@ impl Preview {
         let p = ui.painter_at(outer);
         let pair = self.mode == Compare::Pair;
         let slider = self.mode == Compare::Slider;
-        let mut left = outer;
-        let mut right = outer;
-        if pair {
-            let gap = ui.spacing().item_spacing.x * 0.5;
-            left.max.x = outer.center().x - gap;
-            right.min.x = outer.center().x + gap;
-        }
-        p.rect_filled(left, 5., view::plot_bg(ui));
-        if pair {
-            p.rect_filled(right, 5., view::plot_bg(ui));
-        }
-
         // Both planes have the same physical width. Fit their union and use
         // the same scale and pan even when the output is taller or shorter.
         let ratio = self.last.as_ref().map_or(1., |f| f.height_ratio);
         let size = original.size_vec2() * vec2(1., ratio.max(1.));
+        let (mut left, mut right) = if pair {
+            let panes = pair_rects(outer, size, ui.spacing().item_spacing.x);
+            p.rect_filled(panes.1, 5., view::plot_bg(ui));
+            panes
+        } else {
+            (outer, outer)
+        };
+        p.rect_filled(left, 5., view::plot_bg(ui));
         let active = if response.hover_pos().is_some_and(|at| right.contains(at)) {
             right
         } else {
@@ -501,6 +497,17 @@ impl Preview {
     }
 }
 
+// A second monitor may be portrait or a single column in a tiling layout.
+// Split the less constrained dimension so both pictures fit at the larger scale.
+fn pair_rects(outer: Rect, size: egui::Vec2, gap: f32) -> (Rect, Rect) {
+    let axis = usize::from(outer.width() * size.y < outer.height() * size.x);
+    let mut first = outer;
+    let mut second = outer;
+    first.max[axis] = outer.center()[axis] - gap * 0.5;
+    second.min[axis] = outer.center()[axis] + gap * 0.5;
+    (first, second)
+}
+
 fn plate_pixel(
     image: &RgbaImage,
     rect: Rect,
@@ -562,6 +569,19 @@ fn plane_rects(bounds: Rect, ratio: f32) -> (Rect, Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pair_uses_more_of_a_tall_preview_window() {
+        let image = vec2(1536., 1152.);
+        let tall = Rect::from_min_size(egui::Pos2::ZERO, vec2(1000., 1400.));
+        let (top, bottom) = pair_rects(tall, image, 8.);
+        assert_eq!(top.size(), vec2(1000., 696.));
+        assert_eq!(bottom.top() - top.bottom(), 8.);
+        let wide = Rect::from_min_size(egui::Pos2::ZERO, vec2(1800., 600.));
+        let (left, right) = pair_rects(wide, image, 8.);
+        assert_eq!(left.size(), vec2(896., 600.));
+        assert_eq!(right.left() - left.right(), 8.);
+    }
+
     #[test]
     fn comparing_different_plate_heights_preserves_scale_and_center() {
         let bounds = Rect::from_min_size(egui::pos2(-30., 20.), vec2(360., 200.));

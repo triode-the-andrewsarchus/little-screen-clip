@@ -1222,15 +1222,53 @@ fn workbench_viewport(session: little_clip_core::SessionKind) -> egui::ViewportB
     }
 }
 
+fn install_vectors(cc: &eframe::CreationContext<'_>) -> Option<clip_ui::vectors::Runtime> {
+    cc.gl
+        .as_ref()
+        .zip(cc.get_proc_address.as_deref())
+        .and_then(|(gl, loader)| {
+            // SAFETY: eframe invokes its creator with this window's context
+            // current. Its matching loader is used only here, and on_exit
+            // releases the UI-thread runtime before eframe destroys the context.
+            unsafe { clip_ui::vectors::Runtime::install(&cc.egui_ctx, gl, loader) }
+                .map_err(|error| tracing::warn!(%error, "Native vector initialization failed"))
+                .ok()
+        })
+}
+
+fn release_vectors(
+    runtime: &mut Option<clip_ui::vectors::Runtime>,
+    gl: Option<&eframe::glow::Context>,
+) {
+    if let (Some(runtime), Some(gl)) = (runtime, gl) {
+        // SAFETY: eframe retains this application's current context through
+        // on_exit. Runtime checks the identity before releasing GPU objects.
+        if let Err(error) = unsafe { runtime.destroy(gl) } {
+            tracing::error!(%error, "Native vector cleanup failed");
+        }
+    }
+}
+
 pub fn run_workbench() -> Result<(), eframe::Error> {
     if worker_cli::run() {
         return Ok(());
     }
     let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("--tool") => return tools::standalone::run(&args[2..]),
+        Some("--list-tools") => {
+            tools::standalone::list();
+            return Ok(());
+        }
+        _ => {}
+    }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("Little Screen Clip — Crafting Workbench");
         println!("\nUsage: clip-workbench [OPTIONS]");
         println!("\nOptions:");
+        println!("      --list-tools     List standalone tool IDs");
+        println!("      --tool <ID>      Open a resizable tool window");
+        println!("                       Add --separate-previews for optical-bench");
         println!("  -d, --diff           Open diff comparison viewer directly");
         println!("  -b, --binary         Open interactive binary diff viewer directly");
         println!("  -a, --audio <PATH>   Open audio waveform preview & slicer directly");
@@ -1253,42 +1291,19 @@ pub fn run_workbench() -> Result<(), eframe::Error> {
     let is_binary_diff = args
         .iter()
         .any(|a| a == "--binary-diff" || a == "--binary" || a == "-b");
-    let initial_audio = args
-        .iter()
-        .position(|a| a == "--audio" || a == "-a")
-        .and_then(|idx| args.get(idx + 1))
-        .map(PathBuf::from);
-    let initial_image = args
-        .iter()
-        .position(|a| a == "--image" || a == "-i")
-        .and_then(|idx| args.get(idx + 1))
-        .map(PathBuf::from);
-    let initial_pdf = args
-        .iter()
-        .position(|a| a == "--pdf")
-        .and_then(|idx| args.get(idx + 1))
-        .map(PathBuf::from);
-    let initial_midi = args
-        .iter()
-        .position(|a| a == "--midi")
-        .and_then(|idx| args.get(idx + 1))
-        .map(PathBuf::from);
+    let input_path = |flags: &[&str]| {
+        args.windows(2)
+            .find(|pair| flags.contains(&pair[0].as_str()))
+            .map(|pair| PathBuf::from(&pair[1]))
+    };
+    let initial_audio = input_path(&["--audio", "-a"]);
+    let initial_image = input_path(&["--image", "-i"]);
+    let initial_pdf = input_path(&["--pdf"]);
+    let initial_midi = input_path(&["--midi"]);
     let open_component_gallery = args.iter().any(|a| a == "--component-gallery");
-    let initial_scene = args
-        .iter()
-        .position(|argument| argument == "--scene")
-        .and_then(|index| args.get(index + 1))
-        .map(PathBuf::from);
-    let initial_sheet = args
-        .iter()
-        .position(|a| a == "--sheet" || a == "--spreadsheet")
-        .and_then(|idx| args.get(idx + 1))
-        .map(PathBuf::from);
-    let initial_text = args
-        .iter()
-        .position(|a| a == "--text" || a == "-t")
-        .and_then(|idx| args.get(idx + 1))
-        .map(PathBuf::from);
+    let initial_scene = input_path(&["--scene"]);
+    let initial_sheet = input_path(&["--sheet", "--spreadsheet"]);
+    let initial_text = input_path(&["--text", "-t"]);
     let start_node_machine = args.iter().any(|a| a == "--nodes" || a == "--node-machine");
     let start_auto_actions = args
         .iter()
@@ -1340,18 +1355,7 @@ pub fn run_workbench() -> Result<(), eframe::Error> {
         options,
         Box::new(move |cc| {
             ui_ext::configure_workbench_style(&cc.egui_ctx);
-            let vector_runtime =
-                cc.gl
-                    .as_ref()
-                    .zip(cc.get_proc_address.as_deref())
-                    .and_then(|(gl, loader)| {
-                        // SAFETY: eframe invokes its creator with this window's context
-                        // current. Its matching loader is used only here, and on_exit
-                        // releases the UI-thread runtime before eframe destroys the context.
-                        unsafe { clip_ui::vectors::Runtime::install(&cc.egui_ctx, gl, loader) }
-                    .map_err(|error| tracing::warn!(%error, "Native vector initialization failed"))
-                    .ok()
-                    });
+            let vector_runtime = install_vectors(cc);
             let mut app = WorkbenchApp::new(
                 cc.egui_ctx.clone(),
                 is_diff,

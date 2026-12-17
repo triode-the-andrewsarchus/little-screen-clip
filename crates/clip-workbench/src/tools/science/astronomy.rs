@@ -11,8 +11,15 @@ use std::sync::LazyLock;
 const SUN: Color32 = Color32::from_rgb(247, 169, 46);
 const MOON: Color32 = Color32::from_rgb(139, 152, 223);
 
+pub(super) const PAGES: &[&str] = &[
+    "Day & eclipses",
+    "Sky map",
+    "Sun & shadow",
+    "Satellite passes",
+];
+
 pub(super) struct Sky {
-    page: usize,
+    pub(super) page: crate::tools::standalone::Page,
     map: map::Map,
     satellite: satellite::Satellite,
     stick: f64,
@@ -30,7 +37,7 @@ impl Default for Sky {
     fn default() -> Self {
         let now = Utc::now().naive_utc();
         Self {
-            page: 0,
+            page: Default::default(),
             map: Default::default(),
             satellite: Default::default(),
             stick: 1.,
@@ -328,16 +335,9 @@ impl Sky {
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui) {
-        super::choices(
-            ui,
-            &mut self.page,
-            &[
-                "Day & eclipses",
-                "Sky map",
-                "Sun & shadow",
-                "Satellite passes",
-            ],
-        );
+        if !self.page.fixed {
+            super::choices(ui, &mut self.page.index, PAGES);
+        }
         self.controls(ui);
         ui.separator();
         let start = self.day();
@@ -346,7 +346,7 @@ impl Sky {
                 .map(|i| sky(start + f64::from(i) / 288., self.latitude, self.longitude))
                 .collect(),
         };
-        if self.page != 0 {
+        if self.page.index != 0 {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Local time");
                 ui.add(
@@ -386,7 +386,7 @@ impl Sky {
             });
             day.light_bar(ui, &mut self.minute);
             let height = (ui.clip_rect().bottom() - ui.cursor().top() - 8.).max(355.);
-            match self.page {
+            match self.page.index {
                 1 => self.map.show(
                     ui,
                     &day,

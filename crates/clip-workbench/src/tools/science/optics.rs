@@ -6,6 +6,13 @@ use super::{accent, field, ratio, value};
 use crate::tools::{art::ToolExport, view};
 use egui::{Align2, Color32, FontId, Sense, Ui, pos2, vec2};
 
+pub(super) const PAGES: &[&str] = &[
+    "Lens distortion",
+    "Focus & depth of field",
+    "Optical bench",
+    "Diffraction",
+];
+
 pub(super) struct Optics {
     focal: f64,
     aperture: f64,
@@ -14,9 +21,9 @@ pub(super) struct Optics {
     height: f64,
     coc: f64,
     wavelength: f64,
-    diagram: usize,
+    pub(super) diagram: crate::tools::standalone::Page,
     pitch: f64,
-    bench: bench::Bench,
+    pub(super) bench: bench::Bench,
     photo: photo::Photo,
     pub(super) export: ToolExport,
     dispersion: f64,
@@ -32,7 +39,7 @@ impl Default for Optics {
             height: 24.,
             coc: 0.03,
             wavelength: 550.,
-            diagram: 0,
+            diagram: Default::default(),
             pitch: 4.,
             bench: bench::Bench::default(),
             photo: photo::Photo::with_barrel(),
@@ -86,20 +93,27 @@ const CHANNELS: [(Color32, f32); 3] = [
 impl Optics {
     pub(super) fn show(&mut self, ui: &mut Ui, item: Option<&crate::ClipItem>, height: f32) {
         let top = ui.cursor().top();
+        if self.diagram.fixed && self.diagram.index == 2 {
+            return self
+                .bench
+                .show(ui, height, &mut self.export, &mut self.photo, item);
+        }
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.diagram, 0, "Lens distortion");
-            ui.selectable_value(&mut self.diagram, 1, "Focus & depth of field");
-            ui.selectable_value(&mut self.diagram, 2, "Optical bench");
-            ui.selectable_value(&mut self.diagram, 3, "Diffraction");
-            if self.diagram == 2 {
+            if !self.diagram.fixed {
+                for (i, label) in PAGES.iter().enumerate() {
+                    ui.selectable_value(&mut self.diagram.index, i, *label);
+                }
+                if self.diagram.index != 2 {
+                    ui.separator();
+                }
+            }
+            if self.diagram.index == 2 {
                 return;
             }
-            if self.diagram == 0 {
-                ui.separator();
+            if self.diagram.index == 0 {
                 self.save_photo(ui);
                 return;
             }
-            ui.separator();
             for (name, w, h, c) in [
                 ("Full frame", 36., 24., 0.03),
                 ("APS-C", 23.6, 15.7, 0.02),
@@ -128,12 +142,12 @@ impl Optics {
         });
         ui.separator();
         let remaining = height - (ui.cursor().top() - top) - 2.;
-        if self.diagram == 0 {
+        if self.diagram.index == 0 {
             self.distortion(ui, item, remaining);
-        } else if self.diagram == 2 {
+        } else if self.diagram.index == 2 {
             self.bench
                 .show(ui, remaining, &mut self.export, &mut self.photo, item);
-        } else if self.diagram == 3 {
+        } else if self.diagram.index == 3 {
             self.diffraction(ui, remaining);
         } else {
             let left = (ui.available_width() * 0.45).clamp(350., 680.);
