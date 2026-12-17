@@ -52,7 +52,7 @@ fn cup_response(hz: f32, p: Piece) -> f32 {
 
 // Relative venting fitted to crash demos, not open area percentages.
 // Six and eight large cutouts remove comparable fractions of the disc.
-// Dense practice plates remain an extrapolation.
+// Dense bores vent the plate even near the cup.
 const CRASH_VENTS: [f32; 5] = [0., 1., 1.1, 1.2, 2.5];
 
 // Low-frequency motion cancels between the two faces of a free plate.
@@ -199,12 +199,18 @@ impl Voice {
             let rim = rim * rim * (3. - 2. * rim);
             self.wash.edge = rim;
             self.wash.bow = ((r - p.plate.bell) / 0.18).clamp(0., 1.) * (1. - rim * rim);
-            self.wash.tip_band = 0.77 - 0.49 * (1. - bow) + 0.075 * tilt * bow;
-            self.excitation[0] *= (1. + 0.30 * rim) * (1. + 2.5 * (1. - bow));
+            // Perforated cups spread the impulse into the wash instead
+            // of concentrating the contact sound in a dark ping.
+            let cup = if p.holes == PRACTICE { 0. } else { 1. - bow };
+            self.wash.tip_band = 0.77 - 0.49 * cup + 0.075 * tilt * bow;
+            self.excitation[0] *= (1. + 0.30 * rim) * (1. + 2.5 * cup);
             self.excitation[1] *= (1. - 0.78 * rim) * (0.1 + 0.9 * bow);
             self.excitation[0] *= 1. + 0.18 * tilt;
             self.excitation[1] *= 1. + 0.12 * tilt;
             self.excitation[2] *= 1. + 0.18 * tilt;
+            if p.holes == PRACTICE {
+                self.excitation[2] *= 1. + 2. * (1. - bow);
+            }
         } else if self.id == CRASH {
             self.excitation[0] *= 1. + 0.24 * tilt;
             self.excitation[1] *= 1. - 0.18 * tilt;
@@ -345,6 +351,37 @@ mod tests {
                 assert_ne!(voice.excitation, initial);
             }
             assert_eq!(v.excitation, replay.excitation);
+        }
+    }
+
+    #[test]
+    fn practice_cymbals_project_less_sound_but_keep_a_tail() {
+        for id in [CRASH, SPLASH, CHINA, RIDE, HAT] {
+            let [solid, quiet] = [0, 4].map(|holes| {
+                let mut p = Kit::default().pieces[id];
+                p.holes = holes;
+                let mut v = Voice::new(id, p);
+                v.hit(p, if id == RIDE { 0.55 } else { 0.82 }, 0.73, 0.);
+                let mut block = || {
+                    (0..480)
+                        .map(|_| {
+                            let [body, detail] = v.frame(p, 0.);
+                            (body + detail).powi(2) + (v.local[0] + detail).powi(2)
+                        })
+                        .sum::<f32>()
+                };
+                let early = (0..25).map(|_| block()).fold(0., f32::max);
+                for _ in 0..44 {
+                    block();
+                }
+                let late = block();
+                (early, late)
+            });
+            let ratio = quiet.0 / solid.0;
+            assert!((0.0003..0.03).contains(&ratio), "{id}: {ratio}");
+            if matches!(id, CRASH | CHINA) {
+                assert!(quiet.1 > 0.002 * quiet.0, "{id}");
+            }
         }
     }
 
@@ -748,12 +785,13 @@ impl Wash {
         self.transfer = 1. / (RATE * rise * travel.clamp(0.25, 3.));
         // High partials shed energy more rapidly than the lower shimmer.
         // Impacts replenish the short-lived band without restarting its clock.
-        let seconds = if id == RIDE {
-            0.10
-        } else if id == CRASH {
-            0.65 / (1. + g.hammer + 0.80 * vent)
-        } else {
-            0.59 * (p.size / 18.) / (1. + 1.8 * g.hammer + p.holes as f32 * 0.45)
+        let seconds = match (id, p.holes) {
+            (RIDE, PRACTICE) => 0.21,
+            (CRASH, PRACTICE) => 0.46 * p.size / 18.,
+            (_, PRACTICE) => 0.35 * p.size / 18.,
+            (RIDE, _) => 0.10,
+            (CRASH, _) => 0.65 / (1. + g.hammer + 0.80 * vent),
+            _ => 0.59 * (p.size / 18.) / (1. + 1.8 * g.hammer + p.holes as f32 * 0.45),
         };
         self.fast_loss = (-1. / (RATE * seconds)).exp();
         if id == RIDE {

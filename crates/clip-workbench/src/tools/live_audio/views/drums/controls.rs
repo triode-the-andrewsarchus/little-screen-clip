@@ -483,7 +483,7 @@ fn wire_controls(ui: &mut Ui, p: &mut Piece, base: &Piece) {
             return;
         }
         let (state, ink) = if p.wire_tension < 0.22 {
-            ("Loose · more buzz", GOLD)
+            ("Loose · longer buzz", GOLD)
         } else if p.wire_choke() > 0.36 {
             ("Choked · less sustain", Color32::LIGHT_RED)
         } else if p.wire_tension > knee {

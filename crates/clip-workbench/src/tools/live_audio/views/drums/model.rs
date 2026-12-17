@@ -75,12 +75,13 @@ pub const HEADS: [&str; 5] = [
     "Thin · 7 mil",
     "Snare side · 3 mil",
 ];
+pub const PRACTICE: usize = 4;
 pub const HOLES: [&str; 5] = [
     "Solid",
     "Six large",
     "Eight large",
     "Double ring",
-    "Perforated",
+    "Perforated · quiet",
 ];
 /// Count, offset and bore radius, in fractions of the outer radius.
 /// The first hole is half a pitch from the positive x-axis.
@@ -91,7 +92,7 @@ pub fn cutouts(pattern: usize) -> &'static [(usize, f32, f32)] {
         3 => &[(12, 0.74, 0.065), (8, 0.49, 0.048)],
         // Coarsen the thousands of bores on a practice cymbal for display,
         // retaining the radial graduation and about a quarter open area.
-        4 => &[
+        PRACTICE => &[
             (14, 0.14, 0.018),
             (20, 0.20, 0.019),
             (23, 0.27, 0.022),
@@ -462,7 +463,7 @@ impl Piece {
             mallet: 0,
             port: if preset == 1 { 0. } else { 5. },
             thickness: [1.0, 1., 1., 1., 1., 1.15, 0.94, 1.4, 0.72, 0.93, 1., 1., 1.][i],
-            holes: if preset == 4 { 4 } else { 0 },
+            holes: if preset == 4 { PRACTICE } else { 0 },
             open: 0.09,
             stick: 0,
             tip: 0,
@@ -640,11 +641,10 @@ impl Piece {
         let knee = self.wire_knee();
         ((self.wire_tension - knee) / (1. - knee)).max(0.).powi(2)
     }
-    // Large crash cutouts reduce low-frequency projection but the
-    // residual ring can last as long as on a solid plate. Only the dense
-    // practice pattern carries the full broadband damping on crashes.
+    // Large cutouts still allow a quiet crash ring. Practice ride bells
+    // also retain their low register well after the bright tap fades.
     pub fn ring_damping_index(&self, id: usize) -> usize {
-        if id == CRASH && self.holes < 4 {
+        if (id == CRASH && self.holes < PRACTICE) || (id == RIDE && self.holes == PRACTICE) {
             0
         } else {
             self.holes

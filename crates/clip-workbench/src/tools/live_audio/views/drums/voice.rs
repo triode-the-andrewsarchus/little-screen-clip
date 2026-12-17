@@ -135,6 +135,7 @@ pub struct Voice {
     attack_decay: f32,
     glide: f32,
     kick_load: f32,
+    dipole_load: f32,
     age: u32,
     ring: f32,
     rasp: f32,
@@ -176,6 +177,7 @@ impl Voice {
             attack_decay: 0.,
             glide: 0.,
             kick_load: 0.,
+            dipole_load: 0.,
             // Only a direct strike starts the stick and wire attack envelopes.
             age: u32::MAX,
             ring: 0.,
@@ -415,9 +417,16 @@ impl Voice {
                 0.17 * wood,
                 [0.15, 0.23, 0.18, 0.12, 0.05][p.variant],
             );
+            self.dipole_load = 0.;
             if !p.two_heads(i) {
                 return;
             }
+            // Estimate the weak-signal dipole loss from the late ring.
+            // Limit the reduction to preserve damping on muffled heads.
+            let dipole = &mut self.modes[1];
+            let rate = 1. - dipole.loss;
+            self.dipole_load = (0.7 * rate).min((rate - 0.00003).clamp(0., 0.000092));
+            dipole.loss += self.dipole_load;
         }
         if i == TIMP {
             self.kettle(p, pitch, tail);
@@ -1014,7 +1023,25 @@ impl Voice {
         } else {
             detail
         };
-        [body, detail]
+        if metal(self.id) && p.holes == PRACTICE {
+            self.practice_output(body, detail)
+        } else {
+            [body, detail]
+        }
+    }
+    // Closely spaced bores vent both faces. Reduce all radiation paths
+    // without muting the plate motion or the stick's rebound.
+    fn practice_output(&mut self, body: f32, detail: f32) -> [f32; 2] {
+        const PRESSURE: f32 = 0.077; // About 22 dB below solid.
+        let plate = if self.id == HAT {
+            PRESSURE
+        } else {
+            PRESSURE * 0.22
+        };
+        self.local = self.local.map(|x| x * plate);
+        self.under_detail *= PRESSURE;
+        self.bow_onset *= PRESSURE;
+        [body * plate, detail * PRESSURE]
     }
     // Most surfaces receive pressure in two modes. An untouched surface
     // stays in that subspace until another contact can transfer momentum.
@@ -1035,6 +1062,16 @@ impl Voice {
     fn radiate(&mut self, loss: f32) -> f32 {
         let mut body = 0.;
         let mut local = [0.; 2];
+        if self.dipole_load > 0. {
+            // Restore the usual strong-strike loss as the first two
+            // modes build up. The receiving mic never enters this estimate.
+            let power = |m: &Mode| (dot(m.x, m.x) + dot(m.y, m.y)) * m.radiation.powi(2);
+            let movement = power(&self.modes[0]) + power(&self.modes[1]);
+            let gain = 1. - self.dipole_load * movement / (movement + 0.0016);
+            let dipole = &mut self.modes[1];
+            dipole.x = dipole.x.map(|v| v * gain);
+            dipole.y = dipole.y.map(|v| v * gain);
+        }
         for m in &mut self.modes[..self.moving] {
             m.step(loss * (1. - m.absorption * self.grip.loss));
             // A slowly displaced patch radiates very little while the
@@ -1055,17 +1092,30 @@ impl Voice {
         self.local = local;
         body
     }
-    fn metal_detail(&mut self, p: Piece, body: f32, mut detail: f32, hiss: f32, loss: f32) -> f32 {
-        let pressure = if self.id == HAT { 1. - p.open } else { 0. };
-        let base_loss = match self.id {
+    fn wash_loss(id: usize, p: Piece, practice: bool) -> f32 {
+        let base_loss = match id {
             CRASH => 0.000019,
             RIDE => 0.000044,
             CHINA => 0.000034,
             _ => 0.000030,
         };
-        let loss_rate = base_loss * (18. / p.size).max(1.)
-            + 0.000035 * p.ring_damping_index(self.id) as f32
-            + 0.00006 * p.damping;
+        let extra = if practice {
+            0
+        } else {
+            p.ring_damping_index(id)
+        };
+
+        base_loss * (18. / p.size).max(1.) + 0.000035 * extra as f32 + 0.00006 * p.damping
+    }
+    fn metal_detail(&mut self, p: Piece, body: f32, mut detail: f32, hiss: f32, loss: f32) -> f32 {
+        // On dense plates less of the low stick sound projects. The
+        // quiet diffuse band still rings after the bright attack.
+        let practice = p.holes == PRACTICE && self.id != HAT;
+        if practice {
+            detail = 0.3 * detail + 0.68 * hiss * self.attack;
+        }
+        let pressure = if self.id == HAT { 1. - p.open } else { 0. };
+        let loss_rate = Self::wash_loss(self.id, p, practice);
         let bright_loss = loss * (1. - 2.05 * self.grip.loss);
         let loss = loss * (1. - self.grip.loss);
         self.rasp *= loss * (1. - loss_rate);
@@ -1086,7 +1136,7 @@ impl Voice {
                 hiss * ring
             };
         let rate = if self.id == RIDE {
-            0.38
+            if practice { 0.54 } else { 0.38 }
         } else {
             0.625 + 0.046 * (1. - p.open)
         };
@@ -1115,6 +1165,26 @@ impl Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_quiet_tom_dipole_decays_slowly_but_remains_passive() {
+        let retention = |level: f32, damping| {
+            let mut p = Kit::default().pieces[2];
+            p.damping = damping;
+            let mut voice = Voice::new(2, p);
+            voice.moving = 2;
+            voice.modes[1].y[0] = level;
+            for _ in 0..13440 {
+                voice.radiate(1.);
+            }
+            let mode = &voice.modes[1];
+            mode.x[0].hypot(mode.y[0]) / level
+        };
+        let quiet = retention(0.001, 0.19);
+        assert!((0.35..0.8).contains(&quiet), "{quiet}");
+        assert!(retention(10., 0.19) < quiet * 0.6);
+        assert!(retention(0.001, 0.9) < quiet * 0.6);
+    }
 
     #[test]
     fn nagado_preserves_the_note_and_radiates_upper_partials_at_two_tunings() {

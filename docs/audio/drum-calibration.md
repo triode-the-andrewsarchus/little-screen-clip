@@ -354,3 +354,17 @@ An [18-inch solid](https://sabian.com/product/11806xeb-18-inch-hhx-evolution-cra
 Recording gain, strike, exact weight and geometry vary. Slots and mixed hole sizes have only approximate counterparts. Error in the drilled-minus-solid change in 8 kHz high-pass decay to −20 dB grew from 160 to 273 ms. The held-out [Vintage 18](https://meinlcymbals.com/en/products/b18vc-m3958.html) and [Vintage Trash](https://meinlcymbals.com/en/products/b18trc-m3954.html) attacks rose from 2,065 to 4,264 Hz against 1,486 to 3,501 Hz simulated. Both recorded early decay times lengthened, a direction the model missed. [Placement affects individual modes differently](https://doi.org/10.1121/1.3588691).
 
 Measurements of 40 holes across six Sabian photos put the ring near 72% of the radius. Six openings at 13.2% radius or eight at 11.7% remove roughly 10–11% of the disc. Smaller splashes vary more. For the denser pattern, photos from the [L80 series](https://zildjian.com/products/l80-low-volume-16-crash) suggest 23–28% open area and thousands of graduated holes. The view uses 346 larger holes at 26.4% open area. These proportions include uncertainty from curvature and camera angle.
+
+## Practice cymbals
+
+A [three-set comparison](https://www.drumsundpercussion.de/tests/wie-leise-gehts-drei-low-volume-beckensaetze-im-vergleich-mit-video/) measured maximum differences of 18.5 to 25 dB from conventional cymbals. Weighting and stroke force are uncertain. A pressure factor of 0.077 and weaker low projection on single plates gave reductions of 20–22.5 dB in the simulated 10 ms peaks of nine articulations. This is a relative listening control and cannot predict room SPL.
+
+Measure the last distinct hit in the official [10-inch splash](https://zildjian.com/products/l80-low-volume-10-splash), [16-inch crash](https://zildjian.com/products/l80-low-volume-16-crash), [18-inch China](https://zildjian.com/products/l80-low-volume-18-china) and [20-inch ride](https://zildjian.com/products/l80-low-volume-20-ride) demos. Repeating three edge or five bell strokes at those spacings brought mean absolute errors at −20 and −40 dB from 553 and 1,705 ms to 103 and 560 ms. The 20-inch ride bell still fades too quickly. Gain in the individual clips is unknown. Hi-hats share the pressure estimate without a matched decay measurement.
+
+## Strainer and strand count
+
+[Seven same-drum strainer comparisons](https://www.sweetwater.com/insync/do-snare-wires-really-change-your-sound/) include four loud and four soft hits each. In the 10–100 ms window compare 4–9 kHz with 100–350 Hz. Brass minus steel on 20 strands was −0.2 and +0.9 dB. The 14 × 6.5 steel model with lug taps of 275 and 360 Hz changed from −8.8 and −10.2 dB to about −0.6 dB for both. The adjusted transverse speed is an effective value for a coil. The strainer setting in the recordings is unknown. The mild extension of high-frequency decay above 20 strands also reflects construction differences in the 30 and 42 strand comparisons.
+
+## Follow-up on quiet toms
+
+The first pass above let the kick feed an almost identically tuned floor tom too strongly. Concentrating the kick pulse near the strike changed the unison response from −23.3 to −31.5 dB and the median 12–24 Hz away by just −0.4 dB. Retuned toward DRS and Crocell, the tom-to-tom upper band moved from −53 and −52 dB to −47 and −46 dB after reducing the dipole loss at small amplitudes. The observed bands were −42 and −41 dB. The studio model's snare-to-tom upper response now runs high at −42 dB against −46 and −52 dB.

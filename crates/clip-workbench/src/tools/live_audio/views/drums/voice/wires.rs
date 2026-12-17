@@ -40,7 +40,7 @@ impl Bed {
         let kind = p.variant;
         // Effective transverse wave speeds and brightness for coiled steel,
         // brass, twisted steel, cable and gut. These are engineering estimates.
-        let c = [68., 57., 83., 102., 51.][kind] * (0.28 + 1.2 * t).sqrt();
+        let c = [68., 68., 83., 102., 51.][kind] * (0.28 + 1.2 * t).sqrt();
         for (lane, s) in self.lanes.iter_mut().enumerate() {
             let fraction = (lane as f32 + 0.5) / LANES as f32 - 0.5;
             let x = fraction * (0.0022 * p.wires as f32 / (0.0127 * p.size)).min(1.3);
@@ -60,7 +60,7 @@ impl Bed {
                 ];
             }
         }
-        self.tone = [0.62, 0.36, 0.78, 0.25, 0.13][kind];
+        self.tone = [0.62, 0.58, 0.78, 0.25, 0.13][kind];
         self.loss = 1. - (0.0018 + 0.004 * t) * (1.35 - self.tone);
         self.gain = (p.wires as f32 / 20.).sqrt() * (0.66 + 0.7 * t) * (1. - 0.72 * p.wire_choke());
         self.under_gain = self.gain * surface::bed_pickup(p.underside());
@@ -70,7 +70,9 @@ impl Bed {
         // Coiled wires have short-wavelength resonances below the
         // spacing of the discrete string. Their decay time is separate
         // from the loss of the moving bed and falls with strainer tension.
-        self.tail = 0.99950 + 0.00017 * (1. - t);
+        // More independent strands can sustain a diffuse tail after the
+        // main impact. Small empirical change around a 20-strand set.
+        self.tail = 0.99950 + 0.00017 * (1. - t) + 0.0000025 * (p.wires.saturating_sub(20) as f32);
         if !p.wires_engaged() {
             self.damp();
         }

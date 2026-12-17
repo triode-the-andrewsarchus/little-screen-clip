@@ -359,8 +359,15 @@ impl Mics {
         // The early wave at a neighbouring tom depends on acceleration.
         // Its scale and the 120 ms taper are estimates from close captures.
         let front = if id < HAT {
-            let strength = [5., 0.40, 1., 1., 1.][id];
-            strength * (pressure - self.pressure(1)) * source.onset().powi(2)
+            // The kick's low-band energy arrives earlier than the toms'.
+            // A shorter pulse limits coherent buildup close to unison.
+            let attack = source.onset().powi(2);
+            let weight = match id {
+                KICK => 6. * attack.powi(4),
+                SNARE => 0.30 * attack,
+                _ => attack,
+            };
+            weight * (pressure - self.pressure(1))
         } else {
             0.
         };

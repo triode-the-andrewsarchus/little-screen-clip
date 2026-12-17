@@ -181,35 +181,41 @@ fn cached_pressure_matches_raw_radiation_across_the_stage_and_buffer_wraps() {
 
 #[test]
 fn a_tom_rings_most_when_a_neighbour_matches_its_pitch() {
-    let response = |pitch, coupling| {
+    let response = |from: usize, to: usize, pitch, coupling| {
         let mut kit = Kit {
             bleed: 0.,
             coupling,
             ..Default::default()
         };
-        kit.pieces[3].transpose(3, pitch);
+        kit.pieces[from].transpose(from, pitch);
         let mut e = engine(kit);
-        e.strike(3, 0.23, 0.73);
-        let delay = e.transfer[2][3].0;
+        e.strike(from, if from == KICK { 0.1 } else { 0.23 }, 0.73);
+        let delay = e.transfer[to][from].0;
         let mut source = 0.;
         let mut receiver = 0.;
         for n in 0..18720 {
             e.frame();
             if n < delay {
-                assert_eq!(e.mics[2].pressure(1), 0.);
+                assert_eq!(e.mics[to].pressure(1), 0.);
             }
             if n < 3840 {
-                source += e.mics[3].direct.powi(2);
+                source += e.mics[from].direct.powi(2);
             } else if n >= 5280 {
-                receiver += e.mics[2].direct.powi(2);
+                receiver += e.mics[to].direct.powi(2);
             }
         }
         receiver / (3.5 * source)
     };
-    assert_eq!(response(131., 0.), 0.);
-    let matched = response(131., 0.38);
+    assert_eq!(response(3, 2, 131., 0.), 0.);
+    let matched = response(3, 2, 131., 0.38);
     assert!((0.0001..0.02).contains(&matched), "{matched}");
-    assert!(matched > 10. * response(100., 0.38));
+    assert!(matched > 10. * response(3, 2, 100., 0.38));
+
+    // A unison kick still excites the floor tom, with less coherent
+    // buildup than the longer wave from another tom.
+    let note = Kit::default().pieces[4].pitch(4);
+    let db = 10. * response(KICK, 4, note, 0.38).log10();
+    assert!((-39.0..-26.0).contains(&db), "{db} dB");
 }
 
 #[test]
@@ -1838,32 +1844,40 @@ fn close_pair_preview_reconstructs_the_signed_signal_and_keeps_the_muted_capsule
 fn snare_underside_keeps_the_upper_wire_band_after_the_initial_impact() {
     // The 10–40 ms bottom-mic spectrum on three kits had at least
     // as much energy from 4 to 9 kHz as from 1.5 to 4 kHz.
-    let mut e = engine(Kit::default());
-    e.strike(SNARE, 0.22, 0.8);
-    for _ in 0..480 {
-        e.frame();
-    }
-    let signal: Vec<_> = (480..1920)
-        .map(|_| {
+    let balance = |variant| {
+        let mut kit = Kit::default();
+        kit.pieces[SNARE].variant = variant;
+        let mut e = engine(kit);
+        e.strike(SNARE, 0.22, 0.8);
+        for _ in 0..480 {
             e.frame();
-            e.mics[SNARE].pair[1]
-        })
-        .collect();
-    let band = |bins: std::ops::Range<usize>| {
-        bins.map(|bin| {
-            let w = std::f32::consts::TAU * bin as f32 / signal.len() as f32;
-            let (mut real, mut imag) = (0., 0.);
-            for (i, value) in signal.iter().enumerate() {
-                let (sin, cos) = (w * i as f32).sin_cos();
-                real += value * cos;
-                imag += value * sin;
-            }
-            real * real + imag * imag
-        })
-        .sum::<f32>()
+        }
+        let signal: Vec<_> = (480..1920)
+            .map(|_| {
+                e.frame();
+                e.mics[SNARE].pair[1]
+            })
+            .collect();
+        let band = |bins: std::ops::Range<usize>| {
+            bins.map(|bin| {
+                let w = std::f32::consts::TAU * bin as f32 / signal.len() as f32;
+                let (mut real, mut imag) = (0., 0.);
+                for (i, value) in signal.iter().enumerate() {
+                    let (sin, cos) = (w * i as f32).sin_cos();
+                    real += value * cos;
+                    imag += value * sin;
+                }
+                real * real + imag * imag
+            })
+            .sum::<f32>()
+        };
+        [band(45..120), band(120..270)]
     };
-    let ratio = 10. * (band(120..270) / band(45..120)).log10();
+    let [mid, upper] = balance(0);
+    let ratio = 10. * (upper / mid).log10();
     assert!((-2.0..5.0).contains(&ratio), "wire balance {ratio} dB");
+    let brass = 10. * (balance(1)[1] / upper).log10();
+    assert!(brass.abs() < 3., "brass vs steel upper band {brass} dB");
 }
 
 #[test]
