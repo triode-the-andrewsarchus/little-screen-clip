@@ -941,3 +941,9 @@ The hoop now excites the shell and snare anchors while its reaction changes
 the speed and bending of the stick. The flex frequencies and losses are
 effective estimates. The shallow ping still has a more uniform pitch than
 the recorded examples.
+
+### Kick felt strips
+
+In the [ArtOfDrumming comparison at 10m20s](https://www.youtube.com/watch?v=QFWwD8uH5-Y&t=620s) the empty kick passage repeats an earlier take at a different level. Count it once. Compare the median ratio of late energy (215–375 ms) to attack energy (0–65 ms) over hits 1, 2, 5, 6 and 7 of each passage. The front strip reduces that ratio by 1.5 dB at 26–55 Hz and 5.5 dB at 110–190 Hz. A sealed 22 × 16 inch simulation with released beater, 35 Hz tuning and a front capsule at 19% radius gives 1.2 and 0.7 dB respectively. These dimensions and pickup settings are assumptions. The upper partials are already quiet in this simulation and it underestimates the change there.
+
+Use a [2¼ inch strip](https://gibraltarhardware.com/products/sc-bf-bass-drum-felt-damping-strip) at 58% of head radius as a starting point. Integrate squared velocity shapes over the chord on each loaded head. The frequency-dependent drag is empirical and assumes continuous contact.

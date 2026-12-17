@@ -134,6 +134,29 @@ pub fn basis(id: usize, k: usize, r: f32, theta: f32) -> Pair {
     [a * cos, a * sin]
 }
 
+// Integrate squared motion over a vertical chord, in square metres.
+// Reflection across the horizontal diameter cancels the sine/cosine
+// cross term. Sample the upper half and account for its mirror below.
+pub fn strip_overlap(felt: Felt, size: f32, shape: usize) -> Pair {
+    let offset = felt.offset * 0.01;
+    let half = felt.width / size;
+    let start = offset - half;
+    let dx = ((offset + half).min(1.) - start) / 3.;
+    let mut area = [0.; 2];
+    for i in 0..3 {
+        let x = start + (i as f32 + 0.5) * dx;
+        let dy = (1. - x * x).sqrt() / 8.;
+        for j in 0..8 {
+            let y = (j as f32 + 0.5) * dy;
+            let basis = basis(KICK, shape, x.hypot(y), y.atan2(x));
+            for (sum, value) in area.iter_mut().zip(basis) {
+                *sum += value * value * dy;
+            }
+        }
+    }
+    area.map(|value| value * 2. * dx * (size * 0.0127).powi(2))
+}
+
 pub fn dot(a: Pair, b: Pair) -> f32 {
     a[0] * b[0] + a[1] * b[1]
 }

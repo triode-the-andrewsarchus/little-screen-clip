@@ -72,6 +72,7 @@ struct Mode {
     inverse_mass: f32,
     radiation: f32,
     absorption: f32,
+    strip_drag: Pair,
     participation: f32,
     underside: f32,
     asymmetry: Pair,
@@ -133,16 +134,29 @@ impl Mode {
     // Average the squared mode over a broad patch. Non-axisymmetric
     // modes also average sin² or cos² over the contact arc. Resistance
     // dissipates energy proportional to local normal velocity squared.
-    fn pillow(&mut self, k: usize, [batter, front]: Pair) {
-        let (shape, resistance) = match k {
+    fn muffle(&mut self, k: usize, p: &Piece) {
+        self.strip_drag = [0.; 2];
+        let (shape, motion) = match k {
             10 | 11 => return, // shell and air
-            12 => (1, front),
-            13 => (1, batter),
-            _ => (
-                k,
-                batter * self.participation.powi(2) + front * self.underside.powi(2),
-            ),
+            12 => (1, [0., 1.]),
+            13 => (1, [1., 0.]),
+            _ => (k, [self.participation.powi(2), self.underside.powi(2)]),
         };
+        if p.felt.active() {
+            let load = dot(motion, p.felt.heads.map(f32::from));
+            // Felt follows slow excursions more readily than short waves.
+            // Fit the loss per area to the bass note and the much stronger
+            // loss in the 110–190 Hz ring of a single-ply resonant head.
+            let f2 = (self.hz / 68.).powi(2);
+            let resistance = 15. * (1. + f2) / (1. + f2 / 12.);
+            let drag = -resistance * load * self.inverse_mass / RATE;
+            self.strip_drag =
+                surface::strip_overlap(p.felt, p.size, shape).map(|area| 1. - (drag * area).exp());
+        }
+        if p.liner == [0.; 2] {
+            return;
+        }
+        let resistance = dot(motion, p.liner);
         let [(order, a), (_, b), (_, c)] =
             [0.50, 0.67, 0.84].map(|r| surface::radial(KICK, shape, r));
         let overlap = (a * a + b * b + c * c) / if order == 0 { 3. } else { 6. };
@@ -370,8 +384,8 @@ impl Voice {
             m.radiation *= m.participation;
             m.mic = surface::pickup(self.id, k, p).map(|v| v * m.radiation);
             m.under = surface::pickup(self.id, k, under).map(|v| v * bottom);
-            if self.id == KICK && p.liner != [0.; 2] {
-                m.pillow(k, p.liner);
+            if self.id == KICK {
+                m.muffle(k, &p);
             }
             if !metal(self.id) {
                 m.tune(1.);
@@ -1285,15 +1299,27 @@ impl Voice {
         if metal(self.id) && self.age.is_multiple_of(8) {
             self.scatter(p);
         }
+        self.apply_dampers(p);
+        let body = self.radiate(loss);
+        self.output(p, loss, body, sweep)
+    }
+
+    fn apply_dampers(&mut self, p: Piece) {
         for pad in &mut *self.pads {
             pad.advance(&mut self.modes[..self.count]);
         }
         if self.moving < self.count {
             self.moving = self.moving.max(self.driven_modes(p));
         }
-        let body = self.radiate(loss);
-        self.output(p, loss, body, sweep)
+        if self.id == KICK && p.felt.active() {
+            for mode in &mut self.modes[..self.moving] {
+                for (velocity, drag) in mode.y.iter_mut().zip(mode.strip_drag) {
+                    *velocity *= 1. - drag;
+                }
+            }
+        }
     }
+
     fn strike_texture(&mut self, noise: f32) -> f32 {
         self.attack *= self.attack_decay;
         let detail = self.low * self.attack * 0.45;
@@ -2122,8 +2148,10 @@ mod tests {
         let mut kit = Kit::default();
         let mut old = serde_json::to_value(kit.pieces[KICK]).unwrap();
         old.as_object_mut().unwrap().remove("liner");
+        old.as_object_mut().unwrap().remove("felt");
         assert!(serde_json::from_value::<Piece>(old).unwrap() == kit.pieces[KICK]);
         kit.pieces[KICK].liner = [2., 0.3];
+        kit.pieces[KICK].felt.heads = [false, true];
         assert!(kit.valid());
         assert!(serde_json::from_value::<Kit>(serde_json::to_value(kit).unwrap()).unwrap() == kit);
         for bad in [-1., 8.1, f32::NAN, f32::INFINITY] {
@@ -2166,6 +2194,27 @@ mod tests {
         assert_eq!(v.modes.map(|m| m.loss), initial);
     }
     #[test]
+    fn felt_strip_follows_its_chord_and_the_chosen_head() {
+        let mut p = Kit::default().pieces[KICK];
+        p.felt.heads = [false, true];
+        let mut v = Voice::new(KICK, p);
+        assert!(v.modes[12].strip_drag[0] > 0.);
+        assert_eq!(v.modes[13].strip_drag, [0.; 2]);
+        let off_center = v.modes[0].strip_drag[0];
+        p.felt.offset = 0.;
+        p.felt.heads = [true, false];
+        v.configure(p);
+        assert!(v.modes[0].strip_drag[0] > off_center);
+        let [across, along] = v.modes[13].strip_drag;
+        assert!(along > across);
+        assert_eq!(v.modes[12].strip_drag, [0.; 2]);
+        p.felt = Felt::default();
+        v.configure(p);
+        assert!(v.modes.iter().all(|m| m.strip_drag == [0.; 2]));
+        p.felt.width = f32::NAN;
+        assert!(!p.felt.valid(KICK));
+    }
+    #[test]
     fn internal_resistance_is_passive_and_finite_at_extremes() {
         for size in [6., 22., 30.] {
             let mut p = Kit::default().pieces[KICK];
@@ -2179,6 +2228,11 @@ mod tests {
                 p.liner = [0.; 2];
                 let base = Voice::new(KICK, p);
                 p.liner = [8.; 2];
+                p.felt = Felt {
+                    heads: [true; 2],
+                    width: 4.,
+                    offset: 90.,
+                };
                 let mut v = Voice::new(KICK, p);
                 for k in 0..v.count {
                     assert!(v.modes[k].loss > 0. && v.modes[k].loss <= base.modes[k].loss);

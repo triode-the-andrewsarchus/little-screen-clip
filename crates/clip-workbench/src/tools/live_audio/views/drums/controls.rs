@@ -79,7 +79,7 @@ pub(super) fn guided(
         ui.spacing_mut().slider_width = (ui.available_width() - 112.).clamp(50., 330.);
         let decimals = if suffix == "°" {
             1
-        } else if label == "Bell Ø" {
+        } else if matches!(label, "Bell Ø" | "Strip width") {
             2
         } else if matches!(suffix, " cm" | " Hz" | " g" | " dB" | "″") {
             1
@@ -540,22 +540,109 @@ fn options(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
     );
     if kind(id) == KICK {
         pillow(ui, &mut p.liner);
+        felt_strip(ui, &mut p.felt, p.size);
     }
     dampers(ui, &mut p.gels);
 }
 
-fn pillow(ui: &mut Ui, liner: &mut [f32; 2]) {
+fn faces(ui: &mut Ui, label: &str, hint: &str, mut active: [bool; 2]) -> [bool; 2] {
     ui.horizontal_wrapped(|ui| {
-        ui.label("Pillow").on_hover_text("Choose which heads the filling touches. Pressure controls how strongly it damps each one.");
-        let active = liner.map(|r| r > 0.);
-        for (name, faces) in [("Out", [false, false]), ("Batter", [true,false]), ("Front", [false,true]), ("Both", [true,true])] {
-            if ui.selectable_label(active == faces, name).clicked() {
-                for (amount, enabled) in liner.iter_mut().zip(faces) {
-                    if !enabled { *amount = 0.; } else if *amount == 0. { *amount = 2.; }
-                }
-            }
+        ui.add_sized(
+            [105., 24.],
+            egui::Label::new(label).halign(egui::Align::LEFT),
+        )
+        .on_hover_text(hint);
+        for (name, pair) in [
+            ("Out", [false, false]),
+            ("Batter", [true, false]),
+            ("Front", [false, true]),
+            ("Both", [true, true]),
+        ] {
+            ui.selectable_value(&mut active, pair, name);
         }
     });
+    active
+}
+
+fn felt_strip(ui: &mut Ui, felt: &mut Felt, size: f32) {
+    felt.heads = faces(
+        ui,
+        "Felt strip",
+        "Stretch felt across the inside of the head to soften the ring.",
+        felt.heads,
+    );
+    if !felt.active() {
+        return;
+    }
+    ui.horizontal(|ui| {
+        let (rect, response) = ui.allocate_exact_size(vec2(88., 88.), Sense::click_and_drag());
+        let c = rect.center();
+        let r = rect.width() * 0.48;
+        if let Some(at) = response.interact_pointer_pos() {
+            felt.offset = (100. * (at.x - c.x).abs() / r).min(90.).round();
+        }
+        response.on_hover_text("Drag toward the middle to damp more of the low note.");
+        let painter = ui.painter();
+        painter.circle(
+            c,
+            r,
+            ui.visuals().extreme_bg_color,
+            (1., ui.visuals().weak_text_color()),
+        );
+        let span = felt.width / size;
+        let x = felt.offset * 0.01;
+        let mut strip = Vec::new();
+        for sign in [-1., 1.] {
+            for j in -12..=12 {
+                let dx = (x - span)
+                    + (1. - sign * j as f32 / 12.) * 0.5 * ((x + span).min(1.) - (x - span));
+                strip.push(c + vec2(dx, sign * (1. - dx * dx).sqrt()) * r);
+            }
+        }
+        painter.add(egui::Shape::convex_polygon(
+            strip,
+            trace_color(ui, GOLD),
+            egui::Stroke::NONE,
+        ));
+        ui.vertical(|ui| {
+            let reset = Felt::default();
+            slider(
+                ui,
+                "Strip width",
+                &mut felt.width,
+                0.5,
+                4.,
+                reset.width,
+                "″",
+            );
+            slider(
+                ui,
+                "From center",
+                &mut felt.offset,
+                0.,
+                90.,
+                reset.offset,
+                "%",
+            );
+            ui.weak(format!("{:.1}″ from center", size * 0.005 * felt.offset));
+        });
+    });
+}
+
+fn pillow(ui: &mut Ui, liner: &mut [f32; 2]) {
+    let active = faces(
+        ui,
+        "Pillow",
+        "Choose which heads the filling touches. Pressure controls how strongly it damps each one.",
+        liner.map(|r| r > 0.),
+    );
+    for (amount, enabled) in liner.iter_mut().zip(active) {
+        if !enabled {
+            *amount = 0.;
+        } else if *amount == 0. {
+            *amount = 2.;
+        }
+    }
     for (label, amount) in ["Batter contact", "Front contact"].into_iter().zip(liner) {
         if *amount > 0. {
             let mut value = *amount * 12.5;
@@ -728,7 +815,7 @@ impl Drums {
                 ui.weak(format!("Last hit  −40 dB  {last}"))
                     .on_hover_text("Direct mics, relative to the strongest 10 ms block. ≥ means the sound was still above the threshold. Compare hits in Focus → Decay.");
             } else if !metal(id) {
-                let label = if p.liner != [0.; 2] { "without pillow" } else if kind(id) == KICK { "quiet free ring" } else { "free ring" };
+                let label = if p.felt.active() || p.liner != [0.; 2] { "before muffling inserts" } else if kind(id) == KICK { "quiet free ring" } else { "free ring" };
                 ui.weak(format!("≈ {:.2} s {label}", p.decay(id)))
                     .on_hover_text("Estimated time for the sustained mode to fall 60 dB. Hard strikes, foot pressure and gel pads can shorten it.");
             }

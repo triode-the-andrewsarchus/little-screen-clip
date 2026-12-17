@@ -59,6 +59,8 @@ Under **Kick → Build → Response**, choose **Batter** to rest the filling aga
 
 The pillow represents stationary contact over a broad area. Pressure is relative. The model omits loose stuffing moving inside the shell and the change in air volume. Gel pads work differently because they add mass at a specific point on the head.
 
+For a narrower contact, select a head under **Felt strip**. Drag the strip across the head diagram or adjust **From center**. Moving felt toward the rim usually leaves more of the bass note. A strip across the center can also suppress one direction of a vibration more than another. Width and offset apply to both faces when **Both** is selected.
+
 ## Damp a head
 
 Select a drum, then use **Build → Response → + Gel 1**. Drag the numbered pad on the vibrating mesh. Move it near the rim to tame ringing, or toward the center to change the main pitch too. Add a second pad to reach modes that barely move under the first. Each mass can be adjusted from 0.5 to 10 g. **Remove** lifts that pad. The free ring estimate excludes the pads, which act on local motion during playback.

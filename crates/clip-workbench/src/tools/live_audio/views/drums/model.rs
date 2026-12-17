@@ -230,6 +230,33 @@ impl Gel {
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Felt {
+    pub heads: [bool; 2],
+    pub width: f32,  // inches
+    pub offset: f32, // percent of head radius
+}
+impl Default for Felt {
+    fn default() -> Self {
+        Self {
+            heads: [false; 2],
+            width: 2.25,
+            offset: 58.,
+        }
+    }
+}
+impl Felt {
+    pub fn active(self) -> bool {
+        self.heads != [false; 2]
+    }
+
+    pub(super) fn valid(self, id: usize) -> bool {
+        (!self.active() || id == KICK)
+            && (0.5..=4.).contains(&self.width)
+            && (0.0..=90.).contains(&self.offset)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Piece {
     pub variant: usize,
     pub size: f32,
@@ -246,6 +273,8 @@ pub struct Piece {
     /// Effective resistance of soft filling at the batter and front heads.
     #[serde(default)]
     pub liner: [f32; 2],
+    #[serde(default)]
+    pub felt: Felt,
     pub damping: f32,
     pub wires: usize,
     /// Additional space between the two central snare strands, in mm.
@@ -534,6 +563,7 @@ impl Piece {
             offsets: [[0; 12]; 2],
             gels: [Gel::default(); 2],
             liner: [0.; 2],
+            felt: Felt::default(),
             lugs: [10, 10, 6, 6, 8, 8, 8, 8, 8, 8, 8, 12, 6][i],
             damping: if i == KICK { damp + 0.21 } else { damp },
             wires: if preset == 3 { 16 } else { 20 },
@@ -589,6 +619,7 @@ impl Piece {
                 .flatten()
                 .all(|v| (-300..=300).contains(v))
             && self.gels.iter().all(|g| g.valid(i))
+            && self.felt.valid(i)
             && (self.liner == [0.; 2]
                 || (i == KICK && self.liner.iter().all(|r| (0.0..=8.).contains(r))))
             && self.wires <= 42
