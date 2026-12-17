@@ -298,12 +298,55 @@ impl Voice {
             }
         }
     }
+    fn kettle_ratios(p: Piece, pitch: f32) -> [f32; 10] {
+        // Christian et al. (1984), first preferred family at 0.14 m³
+        // and half volume. Scale shape by depth relative to radius.
+        let shallow = (0.62 * p.size / p.depth - 1.).clamp(0., 1.);
+        let spread = 1. + 0.055 * shallow;
+        // The symmetric mode compresses kettle air. Effective area
+        // and moving mass use the (0,1) membrane shape and an
+        // estimated entrained air mass per area proportional to radius.
+        let mass = p.mass(0) + 0.85 * p.size * 0.0127;
+        let air =
+            1.4 * 101325. * 0.432_f32.powi(2) / (0.2695 * mass * p.depth * 0.0254 * TAU * TAU);
+        let piston = (0.54_f32.powi(2) + air / pitch.powi(2)).sqrt();
+        [
+            1.,
+            1.5 * spread,
+            1.97 * spread,
+            2.45 * spread,
+            2.91 * spread,
+            piston,
+            3.4,
+            3.94,
+            4.6,
+            5.52,
+        ]
+    }
+    fn rototom_dipole(p: Piece, pitch: f32, r: f32, tail: f32) -> (f32, f32) {
+        // Relative air loading (Marogna & Avanzini, eqs. 13–14).
+        // The specified fundamental already includes its air load.
+        let radius = p.size * 0.0127;
+        let cutoff = 343. / (4. * PI * radius);
+        let air = 8. * 1.2 * radius / (3. * PI);
+        let loaded = |f: f32| p.mass(0) + air * (cutoff / f).min(1.).powi(2);
+        // Avoid crossing the next partial on oversized thin heads.
+        let shift = (loaded(pitch) / loaded(pitch * r)).sqrt().min(1.2);
+        // Opposite lobes largely cancel at the central support.
+        // Keep the global practice mute on both modes.
+        let free = if p.variant == 3 {
+            tail
+        } else {
+            Piece { variant: 0, ..p }.decay(ROTO)
+        };
+        (pitch * r * shift, free)
+    }
     fn membrane(&mut self, p: Piece, pitch: f32, tail: f32) {
         let i = self.id;
         // J_m roots relative to J_0's first zero. Higher radial modes
         // contribute strongly to the initial attack away from the centre.
         let ratios = match i {
-            TIMP => [1., 1.519, 2.01, 2.51, 3.02, 0.72, 3.51, 3.94, 4.6, 5.52],
+            TIMP => Self::kettle_ratios(p, pitch),
             TAIKO => [1., 1.54, 2.14, 2.27, 2.59, 2.97, 3.46, 3.89, 4.28, 4.76],
             _ => [
                 1., 1.593, 2.136, 2.296, 2.653, 2.918, 3.156, 3.50, 3.60, 3.647,
@@ -314,21 +357,24 @@ impl Voice {
         for (k, r) in ratios.into_iter().enumerate() {
             let strength = if k == 0 { 1. } else { 0.55 / (r * mass.sqrt()) };
             let (strength, sustained) = match (i, k) {
-                (TIMP, 0..=4) => (strength, 1.),
+                (TIMP, 0..=4) => (strength, [0.64, 1.05, 1.20, 1.1, 1.][k]),
                 // The dipole and quadrupole move less air through the
                 // cavity and can outlast the wire-loaded central mode.
                 (SNARE, 1..=2) => (strength, 1.28),
-                (ROTO, 1..=2) => (strength * 1.48, 1.28),
+                // With similar resistance the dipole's decay time scales
+                // with areal mass. Bound extrapolation to very thin heads.
+                (ROTO, 1) => (strength * 1.48, 1.28 * mass.clamp(0.7, 1.4)),
+                (ROTO, 2) => (strength * 1.48, 1.28),
                 (TAIKO, 1) => (strength * 1.3, 0.88),
                 (TAIKO, 2..=3) => (strength * 10., 0.84),
                 _ => (strength, 1. / r),
             };
             // The diametric mode displaces little net air. Its pitch
             // follows the batter lug taps even as the other head moves.
-            let hz = if double_tom && k == 1 {
-                p.head_pitch(0)
-            } else {
-                pitch * r
+            let (hz, tail) = match (i, k) {
+                (_, 1) if double_tom => (p.head_pitch(0), tail),
+                (ROTO, 1) => Self::rototom_dipole(p, pitch, r, tail),
+                _ => (pitch * r, tail),
             };
             self.modes[k].configure(hz, tail * sustained, strength);
         }
@@ -416,14 +462,14 @@ impl Voice {
             m.weight = match k {
                 0 => 0.145 + hardness * 0.1,
                 1 => 0.23 + hardness * 0.45,
-                2..=4 => 0.025 + hardness * 0.025,
-                // The axisymmetric subharmonic rapidly loses energy to
+                2..=4 => (0.32 + hardness * 0.24) * (2. / k as f32),
+                // The axisymmetric mode rapidly loses energy to
                 // radiation. The near-harmonic family sustains the pitch.
                 5 => 0.08,
                 _ => 0.08 + hardness * 0.32,
             };
         }
-        self.modes[5].loss = (-6.908 / (RATE * 0.64)).exp();
+        self.modes[5].loss = (-6.908 / (RATE * 0.40)).exp();
         self.modes[5].tune(1.);
         self.modes[11].configure(343. / (4. * p.depth * 0.0254), 0.32, 0.15);
         self.modes[12].configure(pitch, tail * 0.15, 1.03);
@@ -435,7 +481,7 @@ impl Voice {
         {
             self.modes[13 + k].configure(
                 pitch * ratio,
-                0.88 / (1. + p.damping),
+                (if k == 1 { 0.36 } else { 0.88 }) / (1. + p.damping),
                 (0.50 + 0.95 * hardness) * (4.8 / ratio).sqrt(),
             );
         }
@@ -1097,6 +1143,40 @@ mod tests {
         tom.edge[1] = 185.;
         voice.configure(tom);
         assert_eq!(voice.modes[1].hz, 185.);
+    }
+
+    #[test]
+    fn kettle_depth_moves_the_central_mode_without_retuning_the_principal() {
+        let mut p = Kit::default().pieces[TIMP];
+        p.transpose(TIMP, 145.);
+        let full = Voice::new(TIMP, p);
+        p.depth *= 0.5;
+        let shallow = Voice::new(TIMP, p);
+        assert!((full.modes[0].hz - 145.).abs() < 0.1);
+        assert_eq!(shallow.modes[0].hz, full.modes[0].hz);
+        assert!((125.0..131.0).contains(&full.modes[5].hz));
+        assert!(shallow.modes[5].hz > full.modes[5].hz + 20.);
+        assert!(shallow.modes[1].hz > full.modes[1].hz);
+        assert!(full.modes[5].loss < full.modes[0].loss);
+        assert!(full.modes[0].loss < full.modes[1].loss);
+        assert!(full.modes[1].loss < full.modes[2].loss);
+    }
+
+    #[test]
+    fn rototom_air_loading_keeps_the_note_and_a_heavier_dipole_rings_longer() {
+        let mut p = Kit::default().pieces[ROTO];
+        p.transpose(ROTO, 287.);
+        let clear = Voice::new(ROTO, p);
+        p.heads[0] = 2;
+        let twin = Voice::new(ROTO, p);
+        assert_eq!(twin.modes[0].hz, clear.modes[0].hz);
+        assert!((460.0..485.0).contains(&twin.modes[1].hz));
+        assert!(twin.modes[1].loss > clear.modes[1].loss);
+        assert_eq!(twin.modes[2].loss, clear.modes[2].loss);
+        p.variant = 1;
+        let muted = Voice::new(ROTO, p);
+        assert!(muted.modes[0].loss < twin.modes[0].loss);
+        assert_eq!(muted.modes[1].loss, twin.modes[1].loss);
     }
 
     #[test]
