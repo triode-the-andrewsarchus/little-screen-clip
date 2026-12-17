@@ -45,28 +45,43 @@ pub(super) struct Comparison {
 
 impl Comparison {
     pub(super) fn collect(&mut self, id: usize, audio: &mut Audio) {
-        if self.current.as_ref().is_some_and(|hit| hit.id != id) {
-            self.current = None;
-        }
-        let Some(q) = &mut audio.trace else { return };
-        while let Ok(r) = q.pop() {
+        while let Some(r) = audio.trace.as_mut().and_then(|q| q.pop().ok()) {
             match r {
-                Trace::Attack(attack) if attack.id == id => self.ingest(attack),
+                // MIDI can switch pieces after the UI reads its selection.
+                // Keep the leading edge of the next piece for the next frame.
+                Trace::Attack(attack) => self.ingest(attack),
                 Trace::Level {
                     id: piece,
                     serial,
                     block,
                     rms,
-                } if piece == id => self.level(id, serial, block, rms),
-                _ => {}
+                } => self.level(piece, serial, block, rms),
             }
         }
+        if self.current.as_ref().is_some_and(|hit| hit.id != id) {
+            self.current = None;
+        }
+        self.preview(id);
+    }
+
+    // Fast pad changes can end an attack before the full 171 ms window.
+    // Show the longest complete FFT window available, then refine it.
+    fn preview(&mut self, id: usize) {
+        let h = &self.pending;
+        if h.id != id || h.wave.len() < 1024 {
+            return;
+        }
+        if let Some(hit) = &self.current
+            && (hit.serial != h.serial || hit.wave.len() * 2 > h.wave.len())
+        {
+            return;
+        }
+        self.publish(self.pending.clone());
     }
 
     fn level(&mut self, id: usize, serial: u32, block: usize, rms: f32) {
         if self.pending.id == id && self.pending.serial == serial && !self.pending.wave.is_empty() {
             self.pending.tail.append(block, rms);
-            return;
         }
         if let Some(hit) = &mut self.current
             && hit.id == id
@@ -113,14 +128,17 @@ impl Comparison {
         if len < 1024 {
             return;
         }
-        let order = len.ilog2() as usize;
+        let hit = std::mem::take(&mut self.pending);
+        self.publish(hit);
+    }
+    fn publish(&mut self, mut hit: Hit) {
+        let order = hit.wave.len().ilog2() as usize;
         let fft = self.plans[order - 10].get_or_insert_with(|| {
             meter::Plan::new(meter::Transform {
                 size: 1 << order,
                 window: SpectrumWindow::Hann,
             })
         });
-        let mut hit = std::mem::take(&mut self.pending);
         hit.wave.truncate(fft.settings.size);
         hit.measure(fft);
         self.current = Some(hit);
@@ -401,6 +419,33 @@ mod tests {
         }
         assert_eq!(view.pinned.unwrap().peak, Some((hz, level)));
         assert!((view.current.unwrap().peak.unwrap().0 - 267.).abs() < 0.15);
+    }
+
+    #[test]
+    fn following_midi_keeps_the_attack_when_ui_selection_catches_up_one_frame_later() {
+        let mut view = Comparison::default();
+        let (mut tx, rx) = rtrb::RingBuffer::new(HIT_SAMPLES);
+        let mut audio = Audio::default();
+        audio.trace = Some(rx);
+        for tick in 1..=1560 {
+            assert!(tx.push(Trace::Attack(sine(5, tick, 750.))).is_ok());
+        }
+        view.collect(KICK, &mut audio);
+        assert!(view.current.is_none());
+        view.collect(SNARE, &mut audio);
+        let preview = view.current.as_ref().unwrap();
+        assert_eq!(preview.wave.len(), 1024);
+        assert_eq!(preview.contact[29], 75.);
+        assert!((preview.peak.unwrap().0 - 750.).abs() < 1.);
+        for tick in 1561..=HIT_SAMPLES as u32 {
+            assert!(tx.push(Trace::Attack(sine(5, tick, 750.))).is_ok());
+            if tick == 4096 {
+                view.collect(SNARE, &mut audio);
+                assert_eq!(view.current.as_ref().unwrap().wave.len(), 4096);
+            }
+        }
+        view.collect(SNARE, &mut audio);
+        assert_eq!(view.current.unwrap().wave.len(), HIT_SAMPLES);
     }
 
     #[test]
