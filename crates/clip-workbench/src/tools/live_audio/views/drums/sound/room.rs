@@ -253,6 +253,7 @@ impl Field {
 pub(super) struct OverheadField {
     field: Field,
     body: [f32; 2],
+    kick_body: [f32; 2],
     amount: f32,
 }
 impl OverheadField {
@@ -260,6 +261,7 @@ impl OverheadField {
         Self {
             field: Field::new([251, 317, 439, 503, 643, 743, 859, 1019]),
             body: [0.; 2],
+            kick_body: [0.; 2],
             amount: 0.,
         }
     }
@@ -272,20 +274,31 @@ impl OverheadField {
         if amount == 0. && self.amount != 0. {
             self.field.clear();
             self.body = [0.; 2];
+            self.kick_body = [0.; 2];
         }
         self.amount = amount;
         let rt60 = 0.425 * (k.space.rt60 / 0.62).sqrt();
+        if k.spread == 0. {
+            for history in [&mut self.body, &mut self.kick_body] {
+                *history = [0.5 * (history[0] + history[1]); 2];
+            }
+        }
         let width = 1. - (-0.06 * k.spread).exp();
         self.field
             .set(rt60, 0.4 * k.space.damping, width, 0.58, 0.76);
     }
-    pub fn process(&mut self, input: [f32; 2]) -> [f32; 2] {
+    pub fn process(&mut self, kit: [f32; 2], kick: [f32; 2]) -> [f32; 2] {
+        let input = [0, 1].map(|i| kit[i] + kick[i]);
         if self.amount == 0. {
             return input;
         }
         let presence = [0, 1].map(|i| {
-            self.body[i] += 0.11 * (input[i] - self.body[i]);
-            input[i] - self.body[i]
+            // More of the kick's low-mid energy reaches the diffuse field.
+            // Estimate the two corners from the early and late spectra of
+            // recorded overhead pairs. Both feed the same reflection paths.
+            self.body[i] += 0.11 * (kit[i] - self.body[i]);
+            self.kick_body[i] += 0.024 * (kick[i] - self.kick_body[i]);
+            input[i] - self.body[i] - self.kick_body[i]
         });
         let wet = self.field.process(presence);
         [0, 1].map(|i| input[i] + self.amount * (wet[i] - 0.32 * presence[i]))
@@ -346,27 +359,62 @@ mod tests {
         for spacing in [90., 0.] {
             k.spread = spacing;
             pair.set(&k, 3);
-            let first = pair.process([1.; 2]);
+            let first = pair.process([1.; 2], [0.; 2]);
             assert!(first[0] > 0.5);
             let mut stereo = 0.;
             let mut energy = 0.;
             for _ in 0..2400 {
-                let [l, r] = pair.process([0.; 2]);
+                let [l, r] = pair.process([0.; 2], [0.; 2]);
                 stereo += (l - r).abs();
                 energy += l * l + r * r;
             }
             assert!(energy > 0.1);
             assert_eq!(stereo > 0., spacing > 0.);
             pair.set(&k, 1);
-            assert_eq!(pair.process([0.; 2]), [0.; 2]);
+            assert_eq!(pair.process([0.; 2], [0.; 2]), [0.; 2]);
             pair.set(&k, 0);
             for _ in 0..2400 {
-                assert_eq!(pair.process([0.; 2]), [0.; 2]);
+                assert_eq!(pair.process([0.; 2], [0.; 2]), [0.; 2]);
             }
+        }
+        k.spread = 90.;
+        pair.set(&k, 3);
+        pair.process([1., 0.], [0., 1.]);
+        k.spread = 0.;
+        pair.set(&k, 3);
+        for _ in 0..1200 {
+            let [left, right] = pair.process([0.; 2], [0.; 2]);
+            assert_eq!(left, right);
         }
         k.reflections = 0.;
         pair.set(&k, 0);
-        assert_eq!(pair.process([0.8, -0.1]), [0.8, -0.1]);
+        assert_eq!(pair.process([0.8, -0.1], [0.; 2]), [0.8, -0.1]);
+    }
+
+    #[test]
+    fn kick_reflections_retain_more_upper_bass_on_the_same_paths() {
+        let mut field = OverheadField::new();
+        let kit = Kit::default();
+        let [other, kick] = [false, true].map(|is_kick| {
+            field.set(&kit, 3);
+            let mut tail = 0.;
+            for n in 0..7200 {
+                let sample = if n < 1600 {
+                    (std::f32::consts::TAU * 150. * n as f32 / RATE).sin()
+                } else {
+                    0.
+                };
+                let mut sends = [[0.; 2]; 2];
+                sends[usize::from(is_kick)] = [sample; 2];
+                let pair = field.process(sends[0], sends[1]);
+                if n >= 2400 {
+                    tail += pair[0].powi(2) + pair[1].powi(2);
+                }
+            }
+            field.set(&kit, 1);
+            tail
+        });
+        assert!(other > 0. && kick > 3. * other);
     }
 
     #[test]

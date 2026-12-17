@@ -109,6 +109,9 @@ impl Mode {
                 13.. => 7.,
                 _ => 1.2,
             },
+            // Inward motion sends a rarefaction toward the batter mic.
+            // The higher modes retain their fitted mixed polarities.
+            SNARE if k < 2 => -1.1,
             SNARE => 1.1,
             2..=4 => TOM_RESPONSE,
             KICK => KICK_RESPONSE,
@@ -206,6 +209,7 @@ pub struct Voice {
     attack: f32,
     attack_decay: f32,
     glide: f32,
+    dipole: [f32; 3],
     kick_load: f32,
     beater_deflection: f32,
     dipole_load: f32,
@@ -223,6 +227,7 @@ pub struct Voice {
     pub under_detail: f32,
     pub wire_pressure: f32,
     pub bow_onset: f32,
+    pub(super) kick_overtones: f32,
     pub strike: [f32; 3],
     pub patch: f32,
     pub shoulder: bool,
@@ -249,6 +254,7 @@ impl Voice {
             attack: 0.,
             attack_decay: 0.,
             glide: 0.,
+            dipole: [0.; 3],
             kick_load: 0.,
             beater_deflection: 0.,
             dipole_load: 0.,
@@ -267,6 +273,7 @@ impl Voice {
             under_detail: 0.,
             wire_pressure: 0.,
             bow_onset: 0.,
+            kick_overtones: 0.,
             serial: 0,
             pedal_rim: None,
 
@@ -462,6 +469,24 @@ impl Voice {
         let pitch = p.pitch(i);
         let tail = p.decay(i);
         self.membrane(p, pitch, tail);
+        if i == SNARE {
+            // The two heads move together in the lowest mode. Opposed
+            // outward normals cancel at long wavelengths. Approximate
+            // the radiating part by a translating sphere of head radius,
+            // H(s) = s² / (s² + 2qs + 2q²), q = sound speed / radius.
+            // Match gain at the note and limit compensation on slack film.
+            let note = (PI * pitch / RATE).tan();
+            let k = (343. / (2. * RATE * p.size * 0.0127)).min(1.75 * note);
+            let norm = 1. / (1. + 2. * k + 2. * k * k);
+            let gain = 1_f32.hypot(2. * (k / note).powi(2));
+            self.dipole = [
+                // Keep the measured wire-to-head balance. A swinging
+                // pitch and wire reactions also radiate above the note.
+                0.84 * gain * norm,
+                (2. - 4. * k * k) * norm,
+                (2. * k - 1. - 2. * k * k) * norm,
+            ];
+        }
         self.count = 10;
         if i == ROTO {
             return;
@@ -997,6 +1022,7 @@ impl Voice {
         self.under_detail = 0.;
         self.wire_pressure = 0.;
         self.bow_onset = 0.;
+        self.kick_overtones = 0.;
     }
     fn damping(&self, p: Piece, drive: f32) -> f32 {
         let loss = if self.contact > 1. {
@@ -1221,11 +1247,19 @@ impl Voice {
             dipole.x = dipole.x.map(|v| v * gain);
             dipole.y = dipole.y.map(|v| v * gain);
         }
-        for m in &mut self.modes[..self.moving] {
+        for (k, m) in self.modes[..self.moving].iter_mut().enumerate() {
             m.step(loss * (1. - m.absorption * self.grip.loss));
             // A slowly displaced patch radiates very little while the
             // stick follows it. Use normal velocity for membrane pickup.
-            let motion = if !metal(self.id) && m.inverse_mass > 0. {
+            let motion = if self.id == SNARE && k == 0 {
+                // Pressure only. Stick contact and wires use the
+                // unfiltered motion, including across repeated strikes.
+                let [gain, a, b] = self.dipole;
+                let v = gain * m.y[0];
+                let out = v + self.filtered[0];
+                self.filtered = [self.filtered[1] - 2. * v + a * out, v + b * out];
+                [out, m.y[1]]
+            } else if !metal(self.id) && m.inverse_mass > 0. {
                 m.y
             } else {
                 m.x
@@ -1237,6 +1271,11 @@ impl Voice {
         if metal(self.id) {
             // Direct sound from the nearest patch plus diffuse plate radiation.
             local = local.map(|patch| body * 0.82 + patch * 0.32);
+        }
+        if self.id == KICK {
+            // Split the normal velocity before either close-mic projection.
+            let fundamental = &self.modes[0];
+            self.kick_overtones = body - dot(fundamental.y, [1., 0.42]) * fundamental.radiation;
         }
         self.local = local;
         body

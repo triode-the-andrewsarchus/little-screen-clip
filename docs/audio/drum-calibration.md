@@ -688,3 +688,25 @@ For attack calibration, use the close channels of 112 DRS and Crocell tom strike
 | Model after | −15 dB | −27 dB |
 
 The contact spectrum now depends on tip hardness and speed. Actual pressure contributes to the buildup and rebounds feed the same short resonance. The strongest upper sound takes a few milliseconds to develop. The simulated roll still has less variation between neighboring hits and the recorded kits differ markedly above 8 kHz. The gain and bandwidth are estimates across the microphones and drums, not individual tip measurements.
+
+### What reaches the microphone on a backbeat
+
+Use the first 30 seconds of eleven ENST performances with close, overhead and dry mix tracks. Keep the original onset times. Estimate stroke strength from short bursts over the previous background in each close channel, scaled to that channel's 96th percentile. The stick positions, actual forces and recording chain are unknown.
+
+* Snare. On nine usable tracks with strong, separated strokes, compare signed mean top pressure at 0–1 and 2–3 ms after a 7.5% crossing. 166 of 193 recorded strokes reverse sign. The Studio snare went from 0 to 194 of 194. Model the lowest heads moving together using a translating sphere approximation at the batter face, retaining the mechanical velocities for stick and wire contact. The 150–1,200 Hz power in the first 3 ms relative to 20 ms on medium hits went from −6.2 to −1.9 dB (recorded −2.2). The model still reverses too consistently and the broad peak is late.
+* Kick. Over 265 strong events, the recorded overhead balance of 120–320 Hz relative to 25–120 Hz was +4.5, +1.3 and +7.8 dB for the three players. The model formerly projected every low mode as if it moved along the drum axis. Separate the lowest movement, preserve the other rings and let more upper bass reach the overhead reflections. With Studio's 125 Hz overhead low cut the ratios went from about −7 dB to +3.1, +3.6 and +3.5 dB. The kick's two direct capsules were unchanged on twenty setup checks. There is still too little upper midrange in the overheads.
+
+### Replaying MusicDelta
+
+Pair [MDB Drums](https://github.com/CarlSouthall/MDBDrums) onset labels with [MDB Drums++](https://github.com/xavriley/MDBDrumsPlusPlus) MIDI within 50 ms for relative accents. Use a fixed seed for variations in position and force, Studio for most songs and Jazz for the acoustic jazz pieces. Match the RMS of the stereo kit stem per excerpt before adding the other stems back. Check the isolated kit too. This reconstruction misses some soft playing, fills and footwork. Near-identical samples recur on several tracks, so these are references for a produced sound.
+
+Keep 80sRock, CoolJazz, Country1, FusionJazz, Punk, Reggae and Shadows separate during development. Compare the earlier render before the wire, cymbal and microphone revisions with the version including the pressure changes above. Measure mean-square level relative to the whole track after summing the drum channels to mono, with fourth-order Butterworth band passes. The table shows the median absolute gap from the drum stem, in dB.
+
+| Set | 30–100 Hz | 100–320 | 320–850 | 850–2,100 | 2,100–5,500 | 5,500–12,000 | Peak/RMS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 16 development tracks, earlier | 1.6 | 1.2 | 10.7 | 9.1 | 7.2 | 6.7 | 3.2 |
+| Same tracks, revised | 1.0 | 0.7 | 2.4 | 3.6 | 2.1 | 1.3 | 2.4 |
+| 7 held back, earlier | 1.1 | 4.5 | 9.0 | 7.2 | 4.9 | 4.9 | 3.6 |
+| Same tracks, revised | 0.4 | 1.9 | 3.0 | 2.5 | 1.0 | 2.9 | 0.5 |
+
+These numbers miss audible flaws. The Country1 cross-stick has a pitched metallic ping, the brush pattern on CoolJazz lacks the soft sweep between notes, and 80sRock has much more space behind the recorded backbeat. Once used to investigate those problems the seven tracks can no longer serve as an independent check.

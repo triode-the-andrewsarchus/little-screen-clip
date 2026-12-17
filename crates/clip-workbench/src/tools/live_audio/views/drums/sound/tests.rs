@@ -1988,20 +1988,24 @@ fn snare_top_pressure_builds_after_first_contact() {
     // than in the first millisecond. Compare equal-time averages.
     for velocity in [0.38, 0.76] {
         let mut energy = [0.; 3];
+        let mut signed = [0.; 3];
         for radius in [0.16, 0.32, 0.46] {
             let mut e = engine(Kit::preset(0));
             e.strike(SNARE, radius, velocity);
             for _ in 0..e.mics[SNARE].taps[0].delay {
                 e.frame();
             }
-            for power in &mut energy {
+            for (power, sum) in energy.iter_mut().zip(&mut signed) {
                 for _ in 0..48 {
                     e.frame();
                     *power += e.mics[SNARE].pair[0].powi(2);
+                    *sum += e.mics[SNARE].pair[0];
                 }
             }
         }
         assert!(2. * energy[0] < energy[1] + energy[2], "{energy:?}");
+        // The mean pressure changes sign within the next two ms.
+        assert!(signed[0] * signed[2] < 0., "{signed:?}");
     }
 }
 
@@ -2201,4 +2205,30 @@ fn switching_during_a_hit_restores_the_original_mix_and_room_tail() {
         }
     }
     assert!(difference > 0.01);
+}
+
+#[test]
+fn kick_translation_cancels_across_the_shell_but_its_rings_remain_audible() {
+    let mut kit = Kit::default();
+    kit.positions.0[KICK] = [0.25, 0.36];
+    let mut voice = Voice::new(KICK, kit.pieces[KICK]);
+    let mut m = Mics::new();
+    m.set(KICK, &kit, 3);
+    let mut energy = [0.; 2];
+    for n in 0..9600 {
+        let phase = std::f32::consts::TAU * n as f32 / RATE;
+        let translation = (55. * phase).sin();
+        let ring = if n < 4800 { 0. } else { (160. * phase).sin() };
+        voice.kick_overtones = ring;
+        let mut buses = Levels::default();
+        m.capture(KICK, [translation + ring, 0.], &voice, &mut buses);
+        energy[n / 4800] += (buses[OVERHEAD][0] / m.taps[2].level[0]).powi(2);
+    }
+    assert_eq!(energy[0], 0.);
+    assert!(energy[1] > 1000.);
+    kit.spread = 0.;
+    m.set(KICK, &kit, 3);
+    let mut buses = Levels::default();
+    m.capture(KICK, [0.; 2], &voice, &mut buses);
+    assert_eq!(buses[OVERHEAD][0], buses[OVERHEAD][1]);
 }

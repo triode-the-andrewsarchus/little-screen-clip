@@ -160,7 +160,7 @@ struct Mics {
     capsule_gain: [f32; 2],
     wire_focus: f32,
     pair: [f32; 2],
-    bass: [f32; 3],
+    bass: [f32; 5],
     corner: f32,
     lift: [f32; 2],
     taps: [Tap; 4],
@@ -181,7 +181,7 @@ impl Mics {
             capsule_gain: [0.; 2],
             wire_focus: 0.,
             pair: [0.; 2],
-            bass: [0.; 3],
+            bass: [0.; 5],
             corner: 0.,
             lift: [0.; 2],
             taps: Default::default(),
@@ -303,6 +303,11 @@ impl Mics {
         // surface. Project one radius onto their two sight lines.
         let aperture = (paths[0].lateral - paths[1].lateral).abs();
         let dx = (k.positions.0[i][0] - 0.5) * 180. - k.bar.offset;
+        if i == KICK && aperture == 0. {
+            // When collapsing a spaced pair, discard the old side signal.
+            self.bass[3] = 0.5 * (self.bass[3] + self.bass[4]);
+            self.bass[4] = self.bass[3];
+        }
         let radius = k.pieces[i].size * 1.27;
         let span = radius * RATE / 34300. * aperture;
         for (side, path) in self.scatter.iter_mut().enumerate() {
@@ -310,7 +315,7 @@ impl Mics {
             path.set(span, near, i == KICK);
             if i == KICK {
                 // The lowest mode radiates mainly along the drum axis.
-                // Blend that dipole projection into a broad response at ka ≈ 1.
+                // Concentric rings contribute even over the side of the drum.
                 let dy = (k.positions.0[i][1] - 0.36) * 180.;
                 let tap = &mut self.taps[side + 2];
                 tap.cancellation = 1. - dy.abs() / paths[side].distance;
@@ -376,7 +381,7 @@ impl Mics {
             // Once the entire circular history is empty, its position is
             // immaterial. Keep the proximity filters alive through the tail.
             if self.quiet >= self.line.len() && self.bass.iter().all(|v| v.abs() < 1e-20) {
-                self.bass = [0.; 3];
+                self.bass = [0.; 5];
                 self.direct = 0.;
                 self.pair = [0.; 2];
                 return;
@@ -406,7 +411,11 @@ impl Mics {
         self.line[self.pos] = radiation;
         // Store the low component once at emission. Use the same history
         // slot as the ride's bow onset. Its delay tracks each overhead.
-        if self.corner > 0. {
+        if id == KICK {
+            // Use only the translation mode for directional cancellation.
+            // Filtering the whole kick also removed its higher rings.
+            self.line[self.pos][5] = body - source.kick_overtones;
+        } else if self.corner > 0. {
             self.bass[2] += (body - self.bass[2]) * self.corner;
             self.line[self.pos][5] = self.bass[2];
         }
@@ -450,7 +459,19 @@ impl Mics {
                     self.line[self.pos.wrapping_sub(t.delay + t.rear_delay) & 4095][4]
                 };
                 let click = t.bright * (hi + t.rear * rear);
-                low - t.cancellation * directional + scatter.phase(click, self.pos)
+                let body = low - t.cancellation * directional;
+                let head = if id == KICK {
+                    // Convert the projected head velocity to far-field
+                    // pressure. Below ka = 1 the radiation falls at
+                    // 6 dB/octave, in addition to the off-axis loss.
+                    // The gain is fitted to close/overhead recordings.
+                    let bass = &mut self.bass[3 + side];
+                    *bass += self.corner * (body - *bass);
+                    1.45 * (body - *bass)
+                } else {
+                    body
+                };
+                head + scatter.phase(click, self.pos)
             };
             bus[side] += sample * t.level[side];
         }
@@ -650,13 +671,19 @@ impl Engine {
             }
         }
         let mut source = 0.;
+        let mut kick = [0.; 2];
         for (i, drive) in drives.into_iter().enumerate() {
             let audio = self.voices[i].frame(self.state.kit.pieces[i], drive);
             self.mics[i].capture(i, audio, &self.voices[i], &mut buses);
+            // The kick is captured first. Keep its reflection send
+            // separate until both spectra reach the same diffuse field.
+            if i == KICK {
+                kick = std::mem::take(&mut buses[OVERHEAD]);
+            }
             source += self.mics[i].raw;
         }
         buses[ROOM] = self.room.process(buses[ROOM]);
-        buses[OVERHEAD] = self.overhead.process(buses[OVERHEAD]);
+        buses[OVERHEAD] = self.overhead.process(buses[OVERHEAD], kick);
         self.console.mix(
             buses,
             self.state.kit.mono,
