@@ -166,6 +166,10 @@ fn render_drum_comparisons() {
         (HAT, 1., "open"),
         (CRASH, 0.82, "crash"),
         (RIDE, 0.6, "ride"),
+        (RIDE, 0.12, "bell"),
+        (SNARE, 0.48, "rimshot"),
+        (SNARE, 0.98, "side"),
+        (HAT, 0., "foot"),
         (SPLASH, 0.8, "splash"),
         (CHINA, 0.75, "china"),
         (TIMP, 0.66, "timpani"),
@@ -197,11 +201,19 @@ fn render_drum_comparisons() {
                 kit.pieces[id].open = r;
             }
             let play = Play {
-                solo: if id == CRASH { 3 } else { 1 },
+                solo: if matches!(id, CRASH | CHINA | SPLASH) {
+                    3
+                } else {
+                    1
+                },
                 ..Default::default()
             };
             let mut e = Engine::new(Setup { kit, play }, Default::default());
-            e.strike(id, if id == HAT { 0.64 } else { r }, velocity);
+            match n {
+                "rimshot" | "side" => e.voices[id].rim(kit.pieces[id], n == "side", velocity, 0.),
+                "foot" => e.voices[id].foot(velocity),
+                _ => e.strike(id, if id == HAT { 0.64 } else { r }, velocity),
+            }
             let mut writer =
                 hound::WavWriter::create(dir.join(format!("{n}-{j}.wav")), spec).unwrap();
             for _ in 0..spec.sample_rate * 4 {
@@ -377,6 +389,36 @@ fn moving_a_mic_changes_the_signal_but_never_the_vibration() {
     }
     assert!(delta > 1.);
     assert_eq!(a.field(), b.field());
+}
+
+#[test]
+fn plate_wash_rises_after_the_attack_and_chokes_while_rising() {
+    for id in [CHINA, SPLASH] {
+        let p = Kit::default().pieces[id];
+        let mut v = Voice::new(id, p);
+        v.hit(p, 0.9, 0.8, 0.);
+        let detail = |v: &mut Voice| (0..480).map(|_| v.frame(p, 0.)[1].powi(2)).sum::<f32>();
+        let attack = detail(&mut v);
+        let mut stopped = v.clone();
+        stopped.choke();
+        for _ in 0..4 {
+            detail(&mut v);
+            detail(&mut stopped);
+        }
+        let wash = detail(&mut v);
+        assert!(wash > attack && detail(&mut stopped) < wash * 0.001);
+    }
+}
+
+#[test]
+fn a_partial_pedal_press_far_from_contact_does_not_trigger_a_chick() {
+    let p = Kit::default().pieces[HAT];
+    let [air, contact] = [1., 0.2].map(|gap| {
+        let mut v = Voice::new(HAT, p);
+        v.pedal(gap, gap - 0.2, 0.9);
+        energy(&mut v, p, 2048)
+    });
+    assert!(air < contact * 0.01);
 }
 
 #[test]

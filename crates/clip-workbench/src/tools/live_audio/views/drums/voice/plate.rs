@@ -7,6 +7,14 @@ struct PlateMode {
     t60: f32,
     level: f32,
 }
+// A broader, heavier cup moves its strongest modes down in frequency.
+// Contact with the felt washer dissipates more of those modes' energy.
+fn cup_response(hz: f32, p: Piece) -> f32 {
+    let diameter = p.size * p.plate.bell;
+    let center = 7100. * (p.thickness / 1.4).sqrt() / (1. + (diameter / 5.04).powi(2));
+    1. / (1. + ((hz - center) / (0.18 * center)).powi(2))
+}
+
 fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
     let g = p.plate;
     let bottom = id == HAT && k % 2 == 1;
@@ -30,12 +38,21 @@ fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
     let efficiency = brightness * (0.95 + t.sqrt()) * 0.16 / (1. + (hz / center).powi(2));
     let level = efficiency * (1. + cut * irregular) * (1. + (g.grooves - 0.5) * t);
     let t60 = p.decay(id) * (1. - 0.72 * t) * (1. + irregular * 0.43 * g.hammer);
+    let near_mount = (g.bell * 4.).min(1.) * cup_response(hz, p);
+    let t60 = t60 / (1. + near_mount * (1.8 + 4.2 * g.mount));
     PlateMode { hz, t60, level }
 }
 
 impl Voice {
     pub(super) fn cymbal(&mut self, p: Piece) {
         self.count = PARTS;
+        self.wash.configure(p);
+        if self.id == HAT {
+            // Low mechanical stand resonance and the short air pulse
+            // between the plates. Both persist through a pedal rebound.
+            self.hoop[0].configure(78., 0.098, 0.42);
+            self.hoop[1].configure(235. * 14. / p.size, 0.155, 0.34);
+        }
         for (k, m) in self.modes.iter_mut().enumerate() {
             let mode = resonance(self.id, p, k);
             m.configure(mode.hz, mode.t60, mode.level);
@@ -52,18 +69,17 @@ impl Voice {
         let strength = v * (p.stick_mass() / 0.016).sqrt();
         let hardness = p.hardness();
         let cutoff = 12000. * hardness.powi(2);
-        let bell_hz = 4800. / (1. + (g.bell / 0.22).powi(2));
         self.glide = 0.002 * strength;
         for k in 0..self.count {
             let scatter = self.rand();
             let m = &mut self.modes[k];
             // A large bell radiates more in the middle band. Its presence
             // need not shift every frequency of the plate.
-            let ping = 1. / (1. + ((m.hz - bell_hz) / (0.24 * bell_hz)).powi(2));
-            let bell_gain = bell * (0.22 + 2.7 * ping);
+            let ping = cup_response(m.hz, p);
+            let bell_gain = bell * (0.04 + 3.6 * ping);
             let tip = 1. / (1. + (m.hz / cutoff).powi(2));
             let (order, spatial) = surface::radial(self.id, k, r);
-            let edge = spatial * (0.6 + r) * (1. + flange * 0.7);
+            let edge = spatial * (1. - bell * 0.86) * (0.6 + r) * (1. + flange * 0.7);
             let texture = 1. + scatter * (g.hammer * 0.36 + flange * 0.4);
             let pressure = (edge + bell_gain) * texture * strength * tip;
             let transfer = if self.id == HAT && k % 2 == 1 {
@@ -153,5 +169,51 @@ mod tests {
         assert!(b > 0. && a < 1.);
         assert!((a + b * p.plate.bottom_ratio - 1.).abs() < 1e-6);
         assert!(a * a + b * b * p.plate.bottom_ratio < 1.);
+    }
+}
+
+// Dense, unresolved partials of a thin bow or turned edge. Excitation
+// moves into the wash over time. Repeated strokes add to the existing
+// motion, including while the energy is still rising.
+#[derive(Clone, Default)]
+pub(super) struct Wash {
+    bands: [Mode; 4],
+    transfer: f32,
+    moving: f32,
+    radiated: f32,
+}
+impl Wash {
+    pub fn configure(&mut self, p: Piece) {
+        let g = p.plate;
+        let travel = (p.size / 18.).powi(2) / p.thickness;
+        self.transfer = 1. / (RATE * (0.015 + 0.043 * g.lip) * travel.clamp(0.25, 3.));
+        let center = (2400.
+            * (18. / p.size).powf(1.65)
+            * (1.1 - 0.86 * g.lip)
+            * (0.8 + 0.42 * g.grooves)
+            * p.thickness.sqrt())
+        .clamp(780., 7100.);
+        for (i, m) in self.bands.iter_mut().enumerate() {
+            let hz = (center * [0.74, 1., 1.35, 1.86][i]).min(16200.);
+            let q = (6. - 3.5 * g.hammer) * (1. + 0.3 * g.bow);
+            // Apply Q directly as a decay rate, including very short
+            // unresolved resonances below the main bank's 15 ms floor.
+            m.hz = hz;
+            m.loss = (-PI * hz / (q * RATE)).exp();
+            m.tune(1.);
+            m.weight = (2. * (1. - m.loss * m.loss)).sqrt() * [0.28, 0.76, 0.4, 0.24][i];
+        }
+    }
+
+    pub fn frame(&mut self, excitation: f32, noise: f32, loss: f32) -> f32 {
+        self.moving = (self.moving + self.transfer * (excitation - self.moving)) * loss;
+        self.radiated = (self.radiated + self.transfer * (self.moving - self.radiated)) * loss;
+        let mut total = 0.;
+        for m in &mut self.bands {
+            m.y[0] += m.weight * noise * self.radiated;
+            m.step(loss);
+            total += m.x[0];
+        }
+        total
     }
 }

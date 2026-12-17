@@ -56,6 +56,7 @@ impl Mode {
 pub struct Voice {
     modes: [Mode; PARTS],
     hoop: [Mode; 5],
+    wash: plate::Wash,
     count: usize,
     id: usize,
     noise: u32,
@@ -81,6 +82,7 @@ impl Voice {
         let mut v = Self {
             modes: [Mode::default(); PARTS],
             hoop: [Mode::default(); 5],
+            wash: Default::default(),
             count: 0,
             id,
             noise: 7361 + id as u32,
@@ -155,6 +157,11 @@ impl Voice {
                 };
                 m.radiation =
                     response * mass / (0.016 + 0.06 * area) * (p.pitch(self.id) / m.hz).min(1.);
+            } else if matches!(self.id, CHINA | SPLASH) {
+                // Long-wavelength motion cancels between the front and
+                // back of a free plate. A folded edge strengthens the mid band.
+                let cutoff = 940. * (18. / p.size) * (1. + p.plate.lip);
+                m.radiation = 0.8 * m.hz / (cutoff * cutoff + m.hz * m.hz).sqrt();
             } else {
                 m.radiation = 1.;
             }
@@ -370,7 +377,13 @@ impl Voice {
         self.pedal(0.82, 0., speed);
     }
     pub fn pedal(&mut self, old: f32, new: f32, speed: f32) {
-        let close = (old - new).max(0.);
+        // Gap movement well away from the bottom of the pedal travel
+        // should not trigger a chick. Integrate through the contact zone
+        // so a single foot note and a series of CC4 steps both work.
+        let close = ((1. - new).powi(5) - (1. - old).powi(5)).max(0.);
+        for m in &mut self.hoop[..2] {
+            m.y[0] = (m.y[0] + m.weight * close * speed).min(1.5);
+        }
         let release = (new - old).max(0.);
         let energy = (self.rasp + self.ring * 0.3).min(1.);
         // Pressure damps stored energy. A fast rebound excites the upper
@@ -506,9 +519,9 @@ impl Voice {
             detail = self.metal_detail(p, body, detail, hiss, loss);
             body *= 0.92;
         }
-        if self.id == SNARE {
+        if matches!(self.id, SNARE | HAT) {
             for mode in &mut self.hoop {
-                mode.step(1.);
+                mode.step(if self.id == HAT { loss } else { 1. });
                 detail += mode.x[0];
             }
         }
@@ -536,6 +549,7 @@ impl Voice {
             } else {
                 1.
             };
+            let scale = if metal(self.id) { m.radiation } else { scale };
             let far = dot(m.x, [1., 0.42]) * scale;
             body += far * m.participation;
             local[0] += dot(m.x, m.mic) * scale * m.participation;
@@ -556,7 +570,13 @@ impl Voice {
     }
     fn metal_detail(&mut self, p: Piece, body: f32, mut detail: f32, hiss: f32, loss: f32) -> f32 {
         let pressure = if self.id == HAT { 1. - p.open } else { 0. };
-        self.rasp *= loss * (0.99997 - 0.000035 * p.holes as f32 - 0.00006 * p.damping);
+        let loss_rate =
+            0.00003 * (18. / p.size).max(1.) + 0.000035 * p.holes as f32 + 0.00006 * p.damping;
+        self.rasp *= loss * (1. - loss_rate);
+        if matches!(self.id, CHINA | SPLASH) {
+            let wash = self.wash.frame(self.rasp.min(1.4), hiss + self.low, loss);
+            return wash * (0.22 + 0.21 * p.plate.hammer) + detail * 0.31;
+        }
         let clash =
             (1. + p.plate.lip * 2.6) * (0.62 + 0.8 * p.plate.hammer + 0.20 * p.plate.grooves);
         detail += hiss * clash * (self.rasp.min(1.4) + body.abs() * (0.41 + pressure * 0.32));

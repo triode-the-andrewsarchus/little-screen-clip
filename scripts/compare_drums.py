@@ -15,6 +15,13 @@ DRS = dict(Snare=9, Kdrum=3, Tom1=10, Tom2=11, Tom3=12,
            Hihat=2, Crash=5, Ride=7)
 
 
+# CrocellKit 1.1, zero-based indices from each instrument's XML.
+# OHCenter provides the same perspective on both sides of the kit.
+CROCELL = dict(ChinaL=7, ChinaR=7, SplashL=7, SplashR=7, CrashL=7,
+               RideR=10, RideRBell=10, SnareRim=12, SnareRimShot=12,
+               HihatPedal=4)
+
+
 def stats(audio, rate):
     """Attack and body power spectra plus relative decay times."""
     x = audio.astype(np.float64)
@@ -36,7 +43,8 @@ def stats(audio, rate):
         return (20 + np.argmax(power[20:]), power @ np.arange(len(power)),
                 10 * np.log10(power[1500:].sum() + 1e-10))
 
-    return [*spectrum(0, 0.03), *spectrum(0.03, 0.22), decay(20), decay(40)]
+    return [*spectrum(0, 0.03), *spectrum(0.03, 0.22), decay(20), decay(40),
+            10 * np.argmax(energy)]
 
 
 def timpani(archive, groups):
@@ -72,19 +80,24 @@ def compare(kind, path):
             if kind == "drs":
                 name = file.stem.split("-")[-1]
                 channel = DRS[name.split("_")[0]]
+            elif kind == "crocell":
+                name = file.stem.split("-")[-1]
+                if name not in CROCELL:
+                    continue
+                channel = CROCELL[name]
             if kind == "kick":
                 name = "kick"
             groups[name].append(stats(audio[:, channel] if audio.ndim == 2 else audio, rate))
     if not groups:
         raise ValueError(f"No {kind} recordings in {path}")
-    print(f"{kind:24}   n   attack (Hz, centroid, dB hi)   body   last -20 / -40 dB (ms)")
+    print(f"{kind:24}   n   attack (Hz, centroid, dB hi)   body   last -20 / -40 dB, peak time (ms)")
     for name, rows in sorted(groups.items()):
         print(f"{name:24} {len(rows):3}", np.rint(np.median(rows, axis=0)).astype(int))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=["timpani", "kick", "drs", "sim"])
+    parser.add_argument("kind", choices=["timpani", "kick", "drs", "crocell", "sim"])
     parser.add_argument("path", type=Path)
     args = parser.parse_args()
     compare(args.kind, args.path)
