@@ -133,11 +133,9 @@ fn measure(load: Load, plates: &Plates) {
         motion,
         last_motion: None,
         scope,
-        peak: [0.; 2],
         frames: 0,
         engine: Engine::new(setup, Default::default()),
         rx,
-        fade: 1.,
     };
     stream.engine.install(plates.clone());
     let mut times = Vec::with_capacity(BLOCKS);

@@ -81,6 +81,9 @@ impl Strip {
 pub(super) struct Console {
     strips: [Strip; CHANNELS],
     source_mix: f32,
+    protection: f32,
+    pub pre_peak: f32,
+    pub transport_gain: f32,
     width: f32,
     width_goal: f32,
     pub peaks: Levels,
@@ -103,14 +106,16 @@ impl Console {
     pub fn reductions(&self) -> [f32; CHANNELS] {
         self.strips.each_ref().map(|s| s.reduction)
     }
-    pub fn settle(&mut self, bypass: bool) {
-        self.source_mix = f32::from(bypass);
+    pub fn settle(&mut self, play: &Play) {
+        self.source_mix = f32::from(play.bypass_mics);
+        self.protection = f32::from(play.protect_output);
+        self.transport_gain = 1.;
         self.width = self.width_goal;
         for s in &mut self.strips {
             s.gain = s.target;
         }
     }
-    pub fn mix(&mut self, buses: Levels, source: f32, bypass: bool) -> [f32; 2] {
+    pub fn mix(&mut self, buses: Levels, source: f32, play: &Play) -> [f32; 2] {
         let mut sum = [0.; 2];
         for (i, signal) in buses.into_iter().take(MASTER).enumerate() {
             let pair = self.strips[i].sample(signal.map(|v| v * INPUT_GAIN), &mut self.peaks[i]);
@@ -129,20 +134,35 @@ impl Console {
             let mid = (pair[0] + pair[1]) * 0.5;
             pair = pair.map(|v| mid + self.width * (v - mid));
         }
-        let wet = pair.map(|v| v / (1. + v.abs()));
-        self.source_mix += (f32::from(bypass) - self.source_mix).clamp(-STEP, STEP);
-        // A fixed reference level keeps the relative source levels intact.
-        // Only the master fader and mute remain in the direct path.
+        // The raw monitor bypasses bus processing and pan, but follows
+        // master mute and level. Crossfade both paths in the linear domain.
+        self.source_mix += (f32::from(play.bypass_mics) - self.source_mix).clamp(-STEP, STEP);
         let raw = source * SOURCE_GAIN * master.gain.abs();
-        let dry = if raw.abs() <= 0.85 {
-            raw
-        } else {
-            raw.signum() * (1. - 0.15 / (1. + (raw.abs() - 0.85) / 0.15))
-        };
-        for (peak, v) in self.peaks[MASTER].iter_mut().zip(pair) {
-            *peak = peak.max((v * (1. - self.source_mix) + dry * self.source_mix).abs());
+        self.protection += (f32::from(play.protect_output) - self.protection).clamp(-STEP, STEP);
+        for (peak, v) in self.peaks[MASTER].iter_mut().zip(&mut pair) {
+            *v = *v * (1. - self.source_mix) + raw * self.source_mix;
+            self.pre_peak = self.pre_peak.max(v.abs());
+            *v = protect(*v, self.protection) * self.transport_gain;
+            *peak = peak.max(v.abs());
         }
-        wet.map(|v| v * (1. - self.source_mix) + dry * self.source_mix)
+        pair
+    }
+}
+
+// Unity gain and slope up to the knee, then approach full scale smoothly.
+// Avoid interpolating at the endpoints. In particular, linear rendering
+// must retain all available floating-point headroom and precision.
+fn protect(sample: f32, amount: f32) -> f32 {
+    const KNEE: f32 = 0.85;
+    if sample.abs() <= KNEE || amount == 0. {
+        return sample;
+    }
+    let span = 1. - KNEE;
+    let soft = sample.signum() * (1. - span / (1. + (sample.abs() - KNEE) / span));
+    if amount == 1. {
+        soft
+    } else {
+        sample * (1. - amount) + soft * amount
     }
 }
 

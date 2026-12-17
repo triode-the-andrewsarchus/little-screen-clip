@@ -1276,8 +1276,8 @@ fn master_width_folds_after_balance_and_restores_the_previous_image() {
     let mut input = Levels::default();
     input[ROOM] = [0.8, 0.4];
     desk.set(&kit, 0);
-    desk.settle(false);
-    let sample = |desk: &mut Console| desk.mix(input, 0., false);
+    desk.settle(&Play::default());
+    let sample = |desk: &mut Console| desk.mix(input, 0., &Play::default());
     let wide = sample(&mut desk);
     assert!(wide[0] > 0.);
     assert_eq!(wide[1], 0.);
@@ -1289,8 +1289,7 @@ fn master_width_folds_after_balance_and_restores_the_previous_image() {
         sample(&mut desk);
     }
     let half = sample(&mut desk);
-    let linear = |v: f32| v / (1. - v);
-    assert!((linear(half[0]) - 3. * linear(half[1])).abs() < 1e-6);
+    assert!((half[0] - 3. * half[1]).abs() < 1e-6);
     kit.mono = true;
     desk.set(&kit, 0);
     for _ in 0..128 {
@@ -1298,13 +1297,75 @@ fn master_width_folds_after_balance_and_restores_the_previous_image() {
     }
     let mono = sample(&mut desk);
     assert_eq!(mono[0], mono[1]);
-    assert!((2. * linear(mono[0]) - linear(wide[0])).abs() < 1e-6);
+    assert!((2. * mono[0] - wide[0]).abs() < 1e-6);
     kit.mono = false;
     desk.set(&kit, 0);
     for _ in 0..128 {
         sample(&mut desk);
     }
     assert_eq!(sample(&mut desk), half);
+}
+
+#[test]
+fn output_protection_and_metering_are_shared_by_linear_mix_and_raw_monitor() {
+    let mut desk = Console::default();
+    let kit = Kit {
+        channels: channels(),
+        ..Kit::default()
+    };
+    desk.set(&kit, 0);
+    for bypass_mics in [false, true] {
+        for protect_output in [true, false] {
+            let play = Play {
+                bypass_mics,
+                protect_output,
+                ..Play::default()
+            };
+            desk.settle(&play);
+            for amplitude in [0.5, 0.85, 1.25, -3.] {
+                let mut buses = Levels::default();
+                buses[OVERHEAD] = [amplitude / console::INPUT_GAIN; 2];
+                desk.pre_peak = 0.;
+                desk.peaks[MASTER] = [0.; 2];
+                let out = desk.mix(buses, amplitude / console::SOURCE_GAIN, &play);
+                assert!((desk.pre_peak - amplitude.abs()).abs() < 1e-6);
+                assert_eq!(desk.peaks[MASTER], out.map(f32::abs));
+                assert_eq!(out[0], out[1]);
+                if !protect_output || amplitude.abs() <= 0.85 {
+                    assert!((out[0] - amplitude).abs() < 1e-6);
+                } else {
+                    assert!(out[0].abs() < 1. && out[0].abs() > 0.85);
+                    assert_eq!(out[0].signum(), amplitude.signum());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn switching_protection_ramps_then_preserves_float_headroom_through_the_stop_fade() {
+    let mut play = Play {
+        bypass_mics: true,
+        ..Play::default()
+    };
+    let mut desk = Console::default();
+    desk.set(&Kit::default(), 0);
+    desk.settle(&play);
+    let input = 2. / console::SOURCE_GAIN;
+    let mut previous = desk.mix(Levels::default(), input, &play)[0];
+    assert!(previous < 1.);
+    play.protect_output = false;
+    for _ in 0..256 {
+        let next = desk.mix(Levels::default(), input, &play)[0];
+        assert!((0.0..0.005).contains(&(next - previous)));
+        previous = next;
+    }
+    assert_eq!(previous, 2.);
+    desk.peaks[MASTER] = [0.; 2];
+    desk.transport_gain = 0.25;
+    assert_eq!(desk.mix(Levels::default(), input, &play), [0.5; 2]);
+    assert_eq!(desk.peaks[MASTER], [0.5; 2]);
+    assert_eq!(desk.pre_peak, 2.);
 }
 
 #[test]
@@ -1327,8 +1388,8 @@ fn polarity_and_mono_apply_after_close_channel_pan() {
     let sample = |kit: &Kit| {
         let mut desk = Console::default();
         desk.set(kit, 0);
-        desk.settle(false);
-        desk.mix(input, 0., false)
+        desk.settle(&Play::default());
+        desk.mix(input, 0., &Play::default())
     };
     let left = sample(&kit);
     assert!(left[0] > 0.);
@@ -1846,9 +1907,9 @@ fn drum_compressor_links_the_detector_after_eq_and_before_the_fader() {
     // would remove that DC input before it reaches the compressor.
     k.channels[ROOM].low_cut = 0.;
     buses[ROOM] = [1., 0.01];
-    let sample = |console: &mut Console| console.mix(buses, 0., false);
+    let sample = |console: &mut Console| console.mix(buses, 0., &Play::default());
     console.set(&k, 0);
-    console.settle(false);
+    console.settle(&Play::default());
     let dry = sample(&mut console);
     let c = &mut k.channels[ROOM].dynamics;
     c.enabled = true;

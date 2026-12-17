@@ -31,6 +31,7 @@ pub struct Play {
     pub strength: f32,
     pub looping: bool,
     pub bypass_mics: bool,
+    pub protect_output: bool,
     pub solo: usize,
     pub solos: u32,
     pub percussion: bool,
@@ -61,6 +62,7 @@ impl Default for Play {
             strength: 0.76,
             looping: false,
             bypass_mics: false,
+            protect_output: true,
             solo: 0,
             solos: 0,
             percussion: false,
@@ -553,7 +555,7 @@ impl Engine {
             pedal_age: u32::MAX,
         };
         s.route();
-        s.console.settle(state.play.bypass_mics);
+        s.console.settle(&state.play);
         s
     }
     fn route(&mut self) {
@@ -772,7 +774,7 @@ impl Engine {
         }
         buses[ROOM] = self.room.process(buses[ROOM]);
         buses[OVERHEAD] = self.overhead.process(buses[OVERHEAD], kick);
-        self.console.mix(buses, source, self.state.play.bypass_mics)
+        self.console.mix(buses, source, &self.state.play)
     }
 }
 // One controlled hit from rest. Collect each instrument upstream of
@@ -964,7 +966,11 @@ impl Headroom {
     }
 }
 
-type MeterFrame = ([f32; 2], Levels, [f32; CHANNELS]);
+type MeterFrame = (f32, Levels, [f32; CHANNELS]);
+pub struct OutputPeak {
+    pub pre: f32,
+    pub sent: [f32; 2],
+}
 struct Update {
     message: Message,
     plates: Option<Plates>,
@@ -980,19 +986,17 @@ struct Stream {
     motion: rtrb::Producer<Snapshot>,
     last_motion: Option<(usize, u32, u32)>,
     scope: rtrb::Producer<MeterFrame>,
-    peak: [f32; 2],
     frames: u64,
     engine: Engine,
     rx: rtrb::Consumer<Update>,
-    fade: f32,
 }
 impl Iterator for Stream {
     type Item = [f32; 2];
     fn next(&mut self) -> Option<Self::Item> {
         self.engine.contacts = Contacts::default();
         if self.rx.is_abandoned() {
-            self.fade -= 1. / 240.;
-            if self.fade <= 0. {
+            self.engine.console.transport_gain -= 1. / 240.;
+            if self.engine.console.transport_gain <= 0. {
                 return None;
             }
         } else {
@@ -1003,20 +1007,18 @@ impl Iterator for Stream {
                 self.engine.change(message);
             }
         }
-        let [l, r] = self.engine.frame();
+        let output = self.engine.frame();
         self.monitor_selected();
-        self.peak[0] = self.peak[0].max(l.abs());
-        self.peak[1] = self.peak[1].max(r.abs());
         self.frames += 1;
-        if self.frames.is_multiple_of(192) {
+        if self.frames.is_multiple_of(192) && !self.scope.is_full() {
+            let console = &mut self.engine.console;
+            let levels = std::mem::take(&mut console.peaks);
             let _ = self.scope.push((
-                self.peak,
-                std::mem::take(&mut self.engine.console.peaks),
-                self.engine.console.reductions(),
+                std::mem::take(&mut console.pre_peak),
+                levels,
+                console.reductions(),
             ));
-            self.peak = [0.; 2];
         }
-        let output = [l * self.fade, r * self.fade];
         self.tap.write_input(output, || self.engine.gesture());
         Some(output)
     }
@@ -1191,7 +1193,7 @@ pub struct Audio {
     scope: Option<rtrb::Consumer<MeterFrame>>,
     pub meters: Levels,
     pub reductions: [f32; CHANNELS],
-    pub peaks: std::collections::VecDeque<[f32; 2]>,
+    pub peaks: std::collections::VecDeque<OutputPeak>,
     activity: Option<std::time::Instant>,
     tx: Option<rtrb::Producer<Update>>,
     plates: Plates,
@@ -1250,7 +1252,10 @@ impl Audio {
             if self.peaks.len() >= 500 {
                 self.peaks.pop_front();
             }
-            self.peaks.push_back(peak);
+            self.peaks.push_back(OutputPeak {
+                pre: peak,
+                sent: levels[MASTER],
+            });
         }
         true
     }
@@ -1288,11 +1293,9 @@ impl Audio {
                     motion,
                     last_motion: None,
                     scope,
-                    peak: [0.; 2],
                     frames: 0,
                     engine: Engine::new(initial, lights),
                     rx,
-                    fade: 1.,
                 }
                 .render(render_gaps);
             })

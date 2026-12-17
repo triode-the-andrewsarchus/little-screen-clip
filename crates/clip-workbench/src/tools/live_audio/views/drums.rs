@@ -149,7 +149,7 @@ impl Drums {
             self.views(ui);
             ui.separator();
             ui.toggle_value(&mut self.play.bypass_mics, "Bypass all mics")
-                .on_hover_text("Hear and record the raw instruments in mono, including sympathetic vibration. Master level and mute stay active. Switch back to hear the mic mix.");
+                .on_hover_text("Hear and record the raw instruments in mono, including sympathetic vibration. Master level, mute and output protection stay active. Switch back to hear the mic mix.");
             ui.separator();
             self.library.controls(ui, &mut self.kit);
             ui.separator();
@@ -465,7 +465,7 @@ impl Drums {
         ui.horizontal(|ui| {
             ui.strong("Output  ·  2 s");
             for (i, label, color) in [(0, "L", AQUA), (1, "R", GOLD)] {
-                let peak = self.audio.peaks.iter().map(|s| s[i]).fold(0f32, f32::max);
+                let peak = self.audio.peaks.iter().map(|s| s.sent[i]).fold(0f32, f32::max);
                 ui.colored_label(
                     trace_color(ui, color),
                     if peak > 1e-4 {
@@ -475,10 +475,27 @@ impl Drums {
                     },
                 );
             }
+            let pre = self.audio.peaks.iter().map(|s| s.pre).fold(0f32, f32::max);
+            if pre > 1. {
+                ui.colored_label(ui.visuals().warn_fg_color, format!("Pre  +{:.1} dBFS", db(pre)))
+                    .on_hover_text("Peak before output protection in the last two seconds. Lower the master fader for more headroom.");
+            }
         });
         let (rect, _) = graph(ui, h);
         let painter = ui.painter_at(rect);
-        let y = |v: f32| rect.bottom() - 10. - (rect.height() - 20.) * (1. + v / 60.).clamp(0., 1.);
+        let top = if self
+            .audio
+            .peaks
+            .iter()
+            .any(|s| s.sent[0].max(s.sent[1]) > 1.)
+        {
+            12.
+        } else {
+            0.
+        };
+        let y = |v: f32| {
+            rect.bottom() - 10. - (rect.height() - 20.) * ((v + 60.) / (60. + top)).clamp(0., 1.)
+        };
         for level in [0., -20., -40., -60.] {
             painter.hline(rect.x_range(), y(level), (1., plot_grid(ui)));
             painter.text(
@@ -499,7 +516,7 @@ impl Drums {
                 .map(|(n, v)| {
                     pos2(
                         rect.right() - n as f32 * (rect.width() - 38.) / 500.,
-                        y(db(v[i])),
+                        y(db(v.sent[i])),
                     )
                 })
                 .collect();

@@ -205,10 +205,13 @@ impl Drums {
             self.mix_menu(ui);
             self.balance_menu(ui);
             ui.separator();
+            ui.checkbox(&mut self.play.protect_output, "Protect output")
+                .on_hover_text("Soften peaks above −1.4 dBFS on both the mix and raw instruments. Turn off for linear floating-point takes. Levels above 0 dBFS may clip at the playback device.");
+            ui.separator();
             if self.play.bypass_mics {
                 ui.colored_label(
                     trace_color(ui, GOLD),
-                    "Raw instruments · Only master level and mute affect playback",
+                    "Raw instruments · Master level and mute are active",
                 );
             } else {
                 ui.weak("Solo listens to the mic, including bleed.");
