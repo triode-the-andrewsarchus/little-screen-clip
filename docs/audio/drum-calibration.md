@@ -209,3 +209,9 @@ We screened 334 snare hits and compared 254 labeled center, rimshot and cross-st
 For Studio maple, solo the close mic with no bleed or sympathetic coupling. Use velocities 0.40, 0.73 and 1.00 and take the median at each position. Comparing rimshots with center hits, the share of energy above 1.5 kHz rose by 5.1 dB in the first 30 ms and fell by 5.1 dB from 30 to 220 ms. The old model rose by 15.9 and 3.5 dB respectively. Recorded changes ranged from +4.6 to +6.0 dB for attack and −6.8 to −2.0 dB for sustain.
 
 In a cross-stick the hand damps the batter while the resting end still moves it. The strongest body peak shifted from 1,659 to 1,085 Hz, near 1,087–1,089 Hz in the three recorded cross-stick groups. The simulated tail still falls to −40 dB in 130 ms, sooner than the two wired groups at 155 and 265 ms.
+
+## Hi-hat footwork
+
+The pedal study used 47 Paiste development chicks with 12 reserved, ten [Crocell](https://www.drumgizmo.org/wiki/doku.php?id=kits:crocellkit) chicks and all 20 pedal chicks and 16 foot splashes in [Big Rusty](https://github.com/sfzinstruments/karoryfer.big-rusty-drums/tree/f07ce00df34a46b6b08375be56fe116cf15782bc/Samples/hihat_14). We measured the loudest 2 ms interval after a fourth-order 1.5 kHz high-pass filter. This peak arrived 20–29 ms into the three recorded groups. The model shifted from 6 to 16 ms. Faster closing speeds now build a brighter, shorter burst as the rim sectors touch.
+
+Opening fully 10 ms after a foot stroke, the simulated level fell 10 dB in 200 ms, down from 350 ms. The recorded median was 180 ms. Above 8 kHz the time to drop 20 dB moved from 440 to 300 ms against 340 ms recorded. The simulated attack is still bright. The recordings do not identify pedal travel or release speed. The 10 ms hold is a test case. A separate 400 ms hold checks that releasing the pedal after contact pressure has dissipated produces very little sound.

@@ -124,11 +124,11 @@ impl Voice {
             // between the plates. Both persist through a pedal rebound.
             self.rim_contact.configure(p);
             let vent = self.rim_contact.vent;
-            self.hoop[0].configure(61., 0.127, 0.16);
+            self.hoop[0].configure(61., 0.14, 0.085);
             self.hoop[1].configure(
                 (165. + 90. * vent) * 14. / p.size,
                 0.44 - 0.12 * vent,
-                0.18 - 0.08 * vent,
+                0.085 - 0.035 * vent,
             );
         }
         // Effective bending mass. Integrating a linear radial taper
@@ -621,6 +621,8 @@ pub(super) struct RimContact {
     sectors: [Sector; SECTORS],
     vent: f32,
     level: f32,
+    burst: f32,
+    speed: f32,
     active: bool,
     pub band: f32,
 }
@@ -640,7 +642,10 @@ impl RimContact {
             s.distance = slope * (1. - (TAU * i as f32 / SECTORS as f32).cos()) + ripple;
         }
     }
-    pub fn press(&mut self, force: f32, release: f32) {
+    pub fn press(&mut self, force: f32, release: f32, speed: f32) {
+        if force > 0. {
+            self.speed = speed;
+        }
         for s in &mut self.sectors {
             if release > 0. {
                 s.pending *= (1. - release * 6.).max(0.);
@@ -686,7 +691,14 @@ impl RimContact {
         touched
     }
     pub fn sound(&mut self, hiss: f32, loss: f32) -> f32 {
-        self.level *= loss * (0.99990 - 0.000065 * self.vent);
-        self.level * hiss * 1.55
+        // Plate contact builds over several milliseconds as the rim
+        // sectors meet. Faster closures brighten the burst and exhaust
+        // the contact energy sooner. Leave a slower, quieter tail.
+        let rate = 0.00008
+            + (0.00030 + 0.00072 * self.speed + 0.00016 * self.vent) * (104. * self.level).min(1.);
+        self.level *= loss * (1. - rate);
+        self.burst =
+            loss * (self.burst + rate * (self.level * (2.0 + 5.0 * self.speed) - self.burst));
+        self.burst * hiss
     }
 }

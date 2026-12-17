@@ -448,20 +448,38 @@ fn changing_mic_gain_does_not_change_sympathetic_motion() {
 }
 
 #[test]
+fn rim_contact_builds_after_pedal_closure_then_fades() {
+    let mut p = Kit::default().pieces[HAT];
+    p.open = 0.;
+    let mut voice = Voice::new(HAT, p);
+    voice.foot(0.73);
+    let mut windows = [0.; 13];
+    for e in &mut windows {
+        *e = (0..480).map(|_| voice.frame(p, 0.)[1].powi(2)).sum::<f32>();
+    }
+    let peak = windows.iter().copied().fold(0., f32::max);
+    assert!(windows[1] > 1.3 * windows[0]);
+    assert!(windows[12] < 0.008 * peak);
+}
+
+#[test]
 fn opening_from_rest_has_less_energy_than_an_immediate_rebound() {
     let mut p = Kit::default().pieces[HAT];
     p.open = 0.;
     let resting = Voice::new(HAT, p);
     let mut rebound = resting.clone();
     rebound.pedal(1., 0., 1.);
+    let mut held = rebound.clone();
     energy(&mut rebound, p, 800);
+    energy(&mut held, p, 19200);
     p.open = 1.;
-    let [lift, splash] = [resting, rebound].each_mut().map(|voice| {
+    let [lift, splash, delayed] = [resting, rebound, held].each_mut().map(|voice| {
         voice.pedal(0., 1., 1.);
         voice.configure(p);
         energy(voice, p, 4800)
     });
     assert!(lift > 0. && splash > lift * 2.);
+    assert!(delayed < splash * 0.01, "{delayed} vs {splash}");
 }
 
 #[test]

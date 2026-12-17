@@ -590,12 +590,14 @@ impl Voice {
             m.y[0] = (m.y[0] + m.weight * close * speed).min(1.5);
         }
         let release = (new - old).max(0.);
-        let energy = (self.rasp + self.ring * 0.3).min(1.);
+        // Only residual vibration and rim pressure can feed a rebound.
+        // The idle countdown can outlive an audible chick by seconds.
+        let energy = self.rasp.min(1.);
         // Pressure damps stored energy. A fast rebound excites the upper
         // plate while the two edges are still in contact.
         self.contact = (self.contact + close * speed).min(1.);
-        let spring = 0.08 * (1. - old).powi(3);
-        let splash = release * speed * (spring + self.contact + energy * 0.5).min(1.);
+        let spring = 0.018 * (1. - old).powi(3);
+        let splash = 0.58 * release * speed * (spring + self.contact + energy * 0.5).min(1.);
         // Mark the contact or separation once for the replay. Starting a
         // new capture must not reset the second plate or previous oscillation.
         if (old > 0.05 && new <= 0.05) || (old < 0.18 && new >= 0.18) {
@@ -604,7 +606,7 @@ impl Voice {
             self.pedal_rim = Some(0);
             self.ring = ring;
         }
-        self.rim_contact.press(close * speed, release);
+        self.rim_contact.press(close * speed, release, speed);
         self.rasp = (self.rasp + splash).min(1.65);
         self.wash.excite(splash);
         self.ring = self.ring.max(splash).max(close * speed);
