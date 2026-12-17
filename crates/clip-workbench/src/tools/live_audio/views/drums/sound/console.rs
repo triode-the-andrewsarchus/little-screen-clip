@@ -146,7 +146,6 @@ impl Console {
     }
 }
 
-#[derive(Default, Clone, Copy)]
 pub(super) struct Spill {
     floor_level: f32,
     floor_delay: usize,
@@ -187,14 +186,20 @@ impl Incidence {
 }
 
 impl Spill {
-    pub fn between(source: usize, dest: usize, k: &Kit, listen: usize, bottom: bool) -> Self {
+    pub fn between(
+        source: usize,
+        dest: usize,
+        k: &Kit,
+        listen: usize,
+        bottom: bool,
+    ) -> Option<Self> {
         if source == dest
             || percussion(source) != percussion(dest)
             || !k.has(source)
             || !k.has(dest)
             || (listen != 0 && listen != 1 + usize::from(bottom))
         {
-            return Self::default();
+            return None;
         }
         let p = k.pieces[dest];
         let mic = p.mic(bottom);
@@ -203,7 +208,7 @@ impl Spill {
         let polarity = if bottom && p.invert { -1. } else { 1. };
         let gain = k.channels[dest].spill[source] * k.bleed * mic.level * polarity;
         if gain == 0. {
-            return Self::default();
+            return None;
         }
         // A close mic hears the floor even with the room pair muted. Mirror
         // the source in the stage floor and evaluate the capsule again.
@@ -224,19 +229,17 @@ impl Spill {
         };
         let level = gain * radius;
         let delay = |cm: f32| (cm * RATE / 34300.).round() as usize;
-        Self {
+        let path = Self {
             floor_level: level * mic.polar.response(floor.cosine) * reflection / reflected.max(40.),
             floor_delay: delay(reflected),
             cancellation,
             bright,
             delay: delay(path.distance),
             level: level * mic.polar.response(path.cosine) / path.distance.hypot(2. * radius),
-        }
+        };
+        (path.level != 0. || path.floor_level != 0.).then_some(path)
     }
     pub fn feed(&self, mic: &Mics, bus: &mut [f32; 2]) {
-        if self.level == 0. && self.floor_level == 0. {
-            return;
-        }
         let sample = |delay, cancellation| {
             let [body, detail, _, _, _, low] = mic.line[mic.pos.wrapping_sub(delay) & 4095];
             body - cancellation * low + self.bright * detail

@@ -175,7 +175,7 @@ struct Mics {
     early: room::Early,
     scatter: [Scatter; 2],
     quiet: usize,
-    spill: [[Spill; 2]; N],
+    spill: Vec<(usize, Spill)>,
     pressure: Box<[[f32; 2]; PRESSURE_HISTORY]>,
     line: Vec<[f32; 6]>,
     pos: usize,
@@ -197,7 +197,8 @@ impl Mics {
             early: Default::default(),
             scatter: Default::default(),
             quiet: 4096,
-            spill: Default::default(),
+            // Two capsules per destination. Rerouting never grows this buffer.
+            spill: Vec::with_capacity(2 * N),
             pressure: Box::new([[0.; 2]; PRESSURE_HISTORY]),
             line: vec![[0.; 6]; 4096],
             pos: 0,
@@ -314,8 +315,13 @@ impl Mics {
             self.overhead_paths(i, k, paths);
         }
         self.early.set(i, k);
-        for (dest, tap) in self.spill.iter_mut().enumerate() {
-            *tap = [false, true].map(|bottom| Spill::between(i, dest, k, solo, bottom));
+        self.spill.clear();
+        for dest in 0..N {
+            for bottom in [false, true] {
+                if let Some(path) = Spill::between(i, dest, k, solo, bottom) {
+                    self.spill.push((dest, path));
+                }
+            }
         }
     }
     fn overhead_paths(&mut self, i: usize, k: &Kit, paths: [Overhead; 2]) {
@@ -455,10 +461,8 @@ impl Mics {
             self.line[self.pos][5] = self.bass[2];
         }
         self.early.feed(self, &mut buses[ROOM]);
-        for (tap, bus) in self.spill.iter().zip(buses.iter_mut()) {
-            for path in tap {
-                path.feed(self, bus);
-            }
+        for (dest, path) in &self.spill {
+            path.feed(self, &mut buses[*dest]);
         }
         self.capture_pair(&mut buses[id]);
         self.capture_overheads(id, &mut buses[OVERHEAD]);
