@@ -42,6 +42,9 @@ impl Hit {
         self.recording.as_ref().map_or(NAMES[self.id], |r| &r.label)
     }
     fn summary(&self) -> String {
+        if self.bins.is_empty() {
+            return "Collecting attack…".into();
+        }
         let Some((hz, level)) = self.peak else {
             return "No audible peak".into();
         };
@@ -96,15 +99,18 @@ impl Comparison {
     // Show the longest complete FFT window available, then refine it.
     fn preview(&mut self, id: usize) {
         let h = &self.pending;
-        if h.id != id || h.wave.len() < 1024 {
+        if h.id != id || h.wave.is_empty() {
             return;
         }
-        if let Some(hit) = &self.current
-            && (hit.serial != h.serial || hit.wave.len() * 2 > h.wave.len())
-        {
-            return;
+        // A second hit on the same pad must replace the first contact
+        // curve immediately, even before its first FFT window is ready.
+        if h.wave.len() < 1024 {
+            self.current = Some(h.clone());
+        } else if !self.current.as_ref().is_some_and(|hit| {
+            hit.serial == h.serial && !hit.bins.is_empty() && hit.wave.len() * 2 > h.wave.len()
+        }) {
+            self.publish(self.pending.clone());
         }
-        self.publish(self.pending.clone());
     }
 
     fn level(&mut self, id: usize, serial: u32, block: usize, rms: f32) {
@@ -134,6 +140,7 @@ impl Comparison {
             h.id = r.id;
             h.serial = r.serial;
             h.wave.clear();
+            h.amplitude = 0.;
             h.tail = decay::Tail::default();
             h.contact.clear();
         }
@@ -143,6 +150,7 @@ impl Comparison {
         if h.id != r.id || h.serial != r.serial || h.wave.len() + 1 != r.tick as usize {
             return;
         }
+        h.amplitude = h.amplitude.max(r.sample.abs());
         h.wave.push(r.sample);
         h.contact.push(r.force.max(0.));
         if r.end {
@@ -174,7 +182,10 @@ impl Comparison {
     fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(self.current.is_some(), egui::Button::new("Pin hit"))
+                .add_enabled(
+                    self.current.as_ref().is_some_and(|h| !h.bins.is_empty()),
+                    egui::Button::new("Pin hit"),
+                )
                 .on_hover_text("Keep this strike in gold while adjusting the kit")
                 .clicked()
             {
@@ -222,7 +233,8 @@ impl Comparison {
                 let peak = hit.contact.iter().copied().fold(0., f32::max);
                 let text = if peak > 0. {
                     let time = hit.contact.iter().filter(|&&x| x > 0.).count() as f32 * 1000. / RATE;
-                    format!("{}  ·  {time:.2} ms in contact", peak_force(peak))
+                    let impulse = hit.contact.iter().sum::<f32>() * 1000. / RATE;
+                    format!("{}  ·  {time:.2} ms in contact  ·  {impulse:.1} mN·s", peak_force(peak))
                 } else {
                     "No tip contact".to_string()
                 };
@@ -268,6 +280,7 @@ impl Comparison {
                 .map(|(h, _)| h.wave.len())
                 .max()
                 .unwrap_or(HIT_SAMPLES)
+                .max(2)
         };
         let max = self
             .traces()
@@ -365,6 +378,9 @@ impl Comparison {
             label(pos2(x, r.bottom()), Align2::CENTER_BOTTOM, format!("{hz}"));
         }
         for (hit, ink) in self.traces() {
+            if hit.bins.is_empty() {
+                continue;
+            }
             let reference = if self.match_peaks {
                 hit.peak.map_or(0., |(_, level)| level)
             } else {
@@ -389,6 +405,9 @@ impl Comparison {
             res.on_hover_ui(|ui| {
                 ui.strong(format!("{:.1} Hz", spectrum::frequency(t)));
                 for (hit, ink) in self.traces() {
+                    if hit.bins.is_empty() {
+                        continue;
+                    }
                     let value = hit.bins[(t * (hit.bins.len() - 1) as f32).round() as usize];
                     ui.colored_label(
                         trace_color(ui, ink),
@@ -578,6 +597,33 @@ mod tests {
         assert_eq!(hit.wave.len(), 1024);
         assert!((hit.peak.unwrap().0 - 750.).abs() < 1.);
         assert_eq!(view.pending.wave.len(), 1);
+    }
+
+    #[test]
+    fn soft_retrigger_replaces_the_previous_force_before_the_first_fft() {
+        let mut view = Comparison::default();
+        for n in 1..=HIT_SAMPLES as u32 {
+            view.ingest(sine(5, n, 750.));
+        }
+        view.pinned.clone_from(&view.current);
+        for tick in 1..=2200 {
+            let mut reading = sine(6, tick, 375.);
+            reading.force *= 0.3;
+            view.ingest(reading);
+            if matches!(tick, 1 | 36 | 1023 | 1024 | 2200) {
+                view.preview(SNARE);
+                let current = view.current.as_ref().unwrap();
+                assert_eq!(current.serial, 6);
+                if tick >= 30 {
+                    assert_eq!(current.contact[29], 22.5);
+                }
+                assert_eq!(current.bins.is_empty(), tick < 1024);
+            }
+        }
+        let hit = view.current.unwrap();
+        assert_eq!(hit.wave.len(), 2048);
+        assert!((hit.peak.unwrap().0 - 375.).abs() < 1.);
+        assert_eq!(view.pinned.unwrap().contact[29], 75.);
     }
 
     #[test]
