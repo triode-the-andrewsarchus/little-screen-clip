@@ -15,7 +15,9 @@ use std::sync::{
 };
 mod output;
 mod pattern;
+pub(super) mod performance;
 pub use pattern::{Pattern, Stroke};
+use performance::{Contacts, Replay};
 #[derive(Clone, Copy, PartialEq)]
 pub struct Play {
     pub selected: usize,
@@ -327,6 +329,7 @@ impl Mics {
     }
 }
 struct Engine {
+    contacts: Contacts,
     state: Setup,
     console: Console,
     room: room::Tail,
@@ -341,6 +344,7 @@ struct Engine {
 impl Engine {
     fn new(state: Setup, lights: Arc<AtomicU32>) -> Self {
         let mut s = Self {
+            contacts: Contacts::default(),
             voices: std::array::from_fn(|i| {
                 let mut voice = Voice::new(i, state.kit.pieces[i]);
                 voice.grip.set(state.play.grips[i]);
@@ -381,8 +385,15 @@ impl Engine {
         }
     }
     fn change(&mut self, msg: Message) {
+        let old_gap = self.state.kit.pieces[HAT].open;
+        self.apply(msg.setup, !matches!(msg.action, Some(Action::Foot(_))));
+        if let Some(action) = msg.action {
+            let duplicate = self.pedal_age <= 1920 && old_gap <= 0.12;
+            self.articulate(action, 0., duplicate);
+        }
+    }
+    fn apply(&mut self, new: Setup, pedal: bool) {
         let last = self.state;
-        let new = msg.setup;
         if new.play.grips != last.play.grips {
             for (voice, pressure) in self.voices.iter_mut().zip(new.play.grips) {
                 voice.grip.set(pressure);
@@ -397,8 +408,7 @@ impl Engine {
             || new.play.solos != last.play.solos
         {
             let aperture = new.kit.pieces[HAT].open;
-            if aperture != last.kit.pieces[HAT].open && !matches!(msg.action, Some(Action::Foot(_)))
-            {
+            if pedal && aperture != last.kit.pieces[HAT].open {
                 self.pedal(aperture);
             }
             for (i, p) in new.kit.pieces.iter().enumerate() {
@@ -410,12 +420,9 @@ impl Engine {
             self.route();
         }
         self.state = new;
-        if let Some(action) = msg.action {
-            let duplicate = self.pedal_age <= 1920 && last.kit.pieces[HAT].open <= 0.12;
-            self.articulate(action, 0., duplicate);
-        }
     }
     fn articulate(&mut self, action: Action, offset: f32, duplicate: bool) {
+        self.contacts.add(action, offset, duplicate);
         let angle = |id: usize| self.state.play.angle[id] + offset;
         let id = match action {
             Action::Sweep { speed } => {
@@ -661,6 +668,7 @@ impl Headroom {
 
 type MeterFrame = ([f32; 2], Levels, [f32; CHANNELS]);
 struct Stream {
+    replay: Option<Replay>,
     midi: super::pads::Link,
     tap: super::take::Tap,
     trace: rtrb::Producer<Trace>,
@@ -677,15 +685,41 @@ struct Stream {
 impl Iterator for Stream {
     type Item = [f32; 2];
     fn next(&mut self) -> Option<Self::Item> {
+        self.engine.contacts = Contacts::default();
         if self.rx.is_abandoned() {
             self.fade -= 1. / 240.;
             if self.fade <= 0. {
                 return None;
             }
-        } else if let Some(message) = self.next_message() {
-            self.engine.change(message);
+        } else {
+            let msg = self.next_message();
+            if let Some(replay) = &mut self.replay {
+                replay.advance(&mut self.engine, msg);
+            } else if let Some(message) = msg {
+                self.engine.change(message);
+            }
         }
         let [l, r] = self.engine.frame();
+        self.monitor_selected();
+        self.peak[0] = self.peak[0].max(l.abs());
+        self.peak[1] = self.peak[1].max(r.abs());
+        self.frames += 1;
+        if self.frames.is_multiple_of(192) {
+            let _ = self.scope.push((
+                self.peak,
+                std::mem::take(&mut self.engine.console.peaks),
+                self.engine.console.reductions(),
+            ));
+            self.peak = [0.; 2];
+        }
+        let output = [l * self.fade, r * self.fade];
+        self.tap.write_input(output, || self.engine.gesture());
+        Some(output)
+    }
+}
+
+impl Stream {
+    fn monitor_selected(&mut self) {
         let id = self.engine.state.play.selected;
         let v = &self.engine.voices[id];
         let tick = v.age();
@@ -743,24 +777,8 @@ impl Iterator for Stream {
                 self.last_motion = (!settled).then_some((id, v.serial, tick));
             }
         }
-        self.peak[0] = self.peak[0].max(l.abs());
-        self.peak[1] = self.peak[1].max(r.abs());
-        self.frames += 1;
-        if self.frames.is_multiple_of(192) {
-            let _ = self.scope.push((
-                self.peak,
-                std::mem::take(&mut self.engine.console.peaks),
-                self.engine.console.reductions(),
-            ));
-            self.peak = [0.; 2];
-        }
-        let output = [l * self.fade, r * self.fade];
-        self.tap.write(output);
-        Some(output)
     }
-}
 
-impl Stream {
     // Preserve every queued gesture. MIDI owns the live contacts even
     // when a concurrent mixer or tuning edit supplies a new kit.
     fn next_message(&mut self) -> Option<Message> {
@@ -835,6 +853,8 @@ impl Stream {
 }
 #[derive(Default)]
 pub struct Audio {
+    pub replay: Option<Replay>,
+    pub replay_position: Option<Arc<std::sync::atomic::AtomicUsize>>,
     pub midi: super::pads::Link,
     pub input: super::take::Input,
     pub trace: Option<rtrb::Consumer<Trace>>,
@@ -859,7 +879,7 @@ impl Audio {
     }
     pub fn stop(&mut self) {
         self.midi.disconnect();
-        if self.tx.is_some() || self.error.is_some() {
+        if self.tx.is_some() || self.error.is_some() || self.replay.is_some() {
             *self = Self::default();
         }
     }
@@ -877,6 +897,9 @@ impl Audio {
             self.stop();
             self.error = Some("Audio output unavailable · strike again to retry");
             return false;
+        }
+        if self.replay_position.is_some() {
+            self.activity = Some(std::time::Instant::now());
         }
         if !self.input.recording()
             && !self.midi.enabled()
@@ -914,12 +937,14 @@ impl Audio {
         let render_gaps = self.gaps.clone();
         let midi = self.midi.clone();
         let tap = self.input.connect();
+        let replay = self.replay.take();
         let lights = self.lights.clone();
         let _ = tx.push(Message { setup, action });
         std::thread::Builder::new()
             .name("drum-kit".into())
             .spawn(move || {
                 Stream {
+                    replay,
                     midi,
                     tap,
                     trace,
@@ -948,7 +973,7 @@ impl Audio {
     pub fn send(&mut self, kit: Kit, play: Play, action: Option<Action>) {
         let setup = Setup { kit, play };
         if self.tx.is_none() {
-            if action.is_none() && !play.looping && !self.midi.enabled() {
+            if self.replay.is_none() && action.is_none() && !play.looping && !self.midi.enabled() {
                 return;
             }
             if self.error.is_some() && action.is_none() {
@@ -980,12 +1005,19 @@ impl Audio {
 }
 
 #[cfg(test)]
-pub(super) fn offline_bar() -> Vec<[f32; 2]> {
+pub(super) fn offline_bar(tap: &mut super::take::Tap) -> Vec<[f32; 2]> {
     let mut state = Setup::default();
     state.play.looping = true;
     state.play.bpm = 120.;
     let mut engine = Engine::new(state, Default::default());
-    (0..2 * RATE as usize).map(|_| engine.frame()).collect()
+    (0..2 * RATE as usize)
+        .map(|_| {
+            engine.contacts = Contacts::default();
+            let frame = engine.frame();
+            tap.write_input(frame, || engine.gesture());
+            frame
+        })
+        .collect()
 }
 
 #[cfg(test)]

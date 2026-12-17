@@ -21,9 +21,13 @@ If **Playback gaps** appears, the audio device ran out of queued drum sound. The
 
 ## Compare recorded takes
 
-Press **Record** before playing or starting a loop. Recording starts with the first audible sample from the drum master, including any tails already ringing. **Finish A** or **Finish B** keeps up to 60 seconds on the side where you armed it. A take contains the actual stereo mix, including any changes you make during the performance. Playback stops the running loop. Changing the kit afterwards leaves recorded audio alone.
+Press **Record** before playing or starting a loop. Recording starts with the first strike or audible sample from the drum master, including any tails already ringing. **Finish A** or **Finish B** keeps up to 60 seconds on the side where you armed it. A take contains the actual stereo mix, including any changes you make during the performance. Playback stops the running loop. Changing the kit afterwards leaves recorded audio alone.
 
 Drag across the waveform to select a shorter section for playback and export. Double-click it to restore the whole take. **Save WAV** writes 48 kHz stereo floating-point audio to a new file. Takes stay in memory only. **Retake** replaces that side's audio when sound is captured. Cancelling while waiting for a hit preserves the previous recording. If capture falls behind, the take ends at the last uninterrupted frame.
+
+Use **Play take** to hear the original mix. For a controlled comparison, record a passage on A, switch to B and choose **Play A hits**. Change the tuning, mics or mix while it plays, or switch A and B during playback. Try the same comparison starting from B with **Play B hits**. A live strike or starting a loop takes over. Both stereo recordings stay intact.
+
+The new performance starts from rest. It uses only the strikes, pedal and grip movements in the waveform selection. Earlier ringing tails and changes to kit settings during recording stay in the original audio. If the event buffer fills, the stereo take remains available and the other side displays **Audio only**.
 
 ## Dial in a kick pedal
 

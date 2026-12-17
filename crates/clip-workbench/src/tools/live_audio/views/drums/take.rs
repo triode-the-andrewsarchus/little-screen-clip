@@ -1,6 +1,7 @@
 //! Post-master stereo takes. The callback only tags and queues frames. Trimming,
 //! waveform reduction and file encoding never run on the output callback.
 use super::super::stereo::{RATE, Stereo};
+use super::sound::performance::{Gesture, Replay};
 use super::{AQUA, Audio, GOLD, Ui, trace_color};
 use crate::tools::art::ToolExport;
 use std::{
@@ -14,14 +15,22 @@ use std::{
 type Frame = [f32; 2];
 const LIMIT: usize = 60 * RATE as usize;
 const BLOCK: usize = 256;
+const MAX_EVENTS: usize = 16_384;
 const FILE: &str = "drums.wav";
 
 #[derive(Default)]
 pub struct Input {
+    gestures: Option<rtrb::Consumer<(u32, Gesture)>>,
+    incomplete: Arc<AtomicU32>,
     request: Arc<AtomicU32>,
     receiver: Option<rtrb::Consumer<(u32, Frame)>>,
 }
 pub struct Tap {
+    gestures: rtrb::Producer<(u32, Gesture)>,
+    incomplete: Arc<AtomicU32>,
+    last: Option<Gesture>,
+    serial: u32,
+    frame: usize,
     request: Arc<AtomicU32>,
     started: u32,
     sender: rtrb::Producer<(u32, Frame)>,
@@ -29,8 +38,15 @@ pub struct Tap {
 impl Input {
     pub fn connect(&mut self) -> Tap {
         let (sender, receiver) = rtrb::RingBuffer::new(131_072);
+        let (gestures, events) = rtrb::RingBuffer::new(2048);
+        self.gestures = Some(events);
         self.receiver = Some(receiver);
         Tap {
+            gestures,
+            incomplete: self.incomplete.clone(),
+            last: None,
+            frame: 0,
+            serial: 0,
             request: self.request.clone(),
             started: 0,
             sender,
@@ -41,8 +57,34 @@ impl Input {
     }
 }
 impl Tap {
-    pub fn write(&mut self, frame: Frame) {
+    pub fn write_input(&mut self, frame: Frame, gesture: impl FnOnce() -> Gesture) {
         let id = self.request.load(Relaxed);
+        if id == 0 {
+            return;
+        }
+        if id != self.serial {
+            self.serial = id;
+            self.last = None;
+            self.frame = 0;
+        }
+        let mut event = gesture();
+        if event.active(self.last.as_ref()) {
+            event.frame = self.frame;
+            if self.gestures.push((id, event)).is_err() {
+                self.incomplete.store(id, Relaxed);
+            }
+            self.last = Some(event);
+            if event.struck() {
+                self.started = id;
+            }
+        }
+        self.write_frame(id, frame);
+    }
+    #[cfg(test)]
+    fn write(&mut self, frame: Frame) {
+        self.write_frame(self.request.load(Relaxed), frame);
+    }
+    fn write_frame(&mut self, id: u32, frame: Frame) {
         if id == 0 {
             return;
         }
@@ -52,6 +94,7 @@ impl Tap {
             }
             self.started = id;
         }
+        self.frame += 1;
         // A full queue ends this take at the gap. Never splice a later
         // measure onto the end, or cancel a newly armed take.
         if self.sender.push((id, frame)).is_err() {
@@ -62,6 +105,8 @@ impl Tap {
 
 #[derive(Default)]
 struct Passage {
+    gestures: Vec<Gesture>,
+    incomplete: bool,
     data: Vec<Frame>,
     peaks: Vec<f32>,
 }
@@ -122,6 +167,7 @@ impl Clip {
 #[derive(Default)]
 pub struct Takes {
     clips: [Clip; 2],
+    replay_source: usize,
     side: usize,
     active: Option<Passage>,
     serial: u32,
@@ -146,6 +192,19 @@ impl Takes {
         let (Some(buf), Some(rx)) = (&mut self.active, &mut input.receiver) else {
             return;
         };
+        if let Some(events) = &mut input.gestures {
+            for _ in 0..events.slots() {
+                let Ok((id, g)) = events.pop() else { break };
+                if id == self.serial {
+                    if buf.gestures.len() < MAX_EVENTS {
+                        buf.gestures.push(g);
+                    } else {
+                        buf.incomplete = true;
+                    }
+                }
+            }
+        }
+        buf.incomplete |= input.incomplete.load(Relaxed) == self.serial;
         for _ in 0..rx.slots() {
             let Ok((id, frame)) = rx.pop() else { break };
             if id == self.serial && buf.data.len() < LIMIT {
@@ -264,13 +323,17 @@ impl Takes {
             self.notice = "";
             self.side = side;
         }
+        self.performance(ui, audio, side, looping);
+        if audio.replay_position.is_some() {
+            return;
+        }
         let clip = &mut self.clips[side];
         let label = if clip.trim.is_empty() {
             "Record"
         } else {
             "Retake"
         };
-        if ui.button(label).on_hover_text("Capture the stereo mix from the first sound for up to 60 seconds. Each side keeps one take until you close the window.").clicked() {
+        if ui.button(label).on_hover_text("Record up to 60 seconds of stereo audio and strikes. Switch sides to try the strikes on the other kit.").clicked() {
             self.arm(&audio.input, side);
             return;
         }
@@ -294,7 +357,7 @@ impl Takes {
             if ui.button("Stop take").clicked() {
                 self.position = None;
             }
-        } else if ui.button("Play take").clicked() {
+        } else if ui.button("Play take").on_hover_text("Listen to the recorded mix. Switch sides to play these strikes through the other kit.").clicked() {
             *looping = false;
             audio.stop();
             let position = Arc::new(AtomicUsize::new(clip.trim.start));
@@ -322,6 +385,55 @@ impl Takes {
             },
             move |cancel| Clip::wav(&data, trim, cancel),
         );
+    }
+
+    fn performance(&mut self, ui: &mut Ui, audio: &mut Audio, side: usize, looping: &mut bool) {
+        if let Some(position) = &audio.replay_position {
+            if position.load(Relaxed) != usize::MAX && Arc::strong_count(position) > 1 {
+                let clip = &self.clips[self.replay_source];
+                let elapsed = position.load(Relaxed).saturating_sub(clip.trim.start);
+                let fraction = elapsed as f32 / clip.trim.len().max(1) as f32;
+                let label = if self.replay_source == 0 {
+                    "A hits"
+                } else {
+                    "B hits"
+                };
+                ui.label(label);
+                ui.add(egui::ProgressBar::new(fraction.min(1.)).desired_width(128.));
+                if ui.button("Stop hits").clicked() {
+                    audio.stop();
+                }
+                return;
+            }
+            audio.replay_position = None;
+        }
+        let source = 1 - side;
+        let clip = &self.clips[source];
+        if clip.passage.incomplete {
+            ui.weak("Audio only").on_hover_text("The other take exceeded the performance event limit. Its stereo recording is intact.");
+            return;
+        }
+        let events = &clip.passage.gestures;
+        if !events
+            .iter()
+            .any(|g| clip.trim.contains(&g.frame) && g.struck())
+        {
+            return;
+        }
+        let label = if source == 0 {
+            "Play A hits"
+        } else {
+            "Play B hits"
+        };
+        if ui.button(label).on_hover_text("Play the other take’s selected strikes through this kit and mixer. Both stereo takes stay intact.").clicked() {
+            self.position = None;
+            *looping = false;
+            audio.stop();
+            let position = Arc::new(AtomicUsize::new(clip.trim.start));
+            self.replay_source = source;
+            audio.replay = Some(Replay::new(events, clip.trim.clone(), position.clone()));
+            audio.replay_position = Some(position);
+        }
     }
 
     fn recording(&mut self, ui: &mut Ui, input: &mut Input) {
@@ -365,14 +477,23 @@ mod tests {
         takes.arm(&input, 0);
         let mut tap = input.connect();
         tap.write([0.; 2]);
-        let bar = super::super::sound::offline_bar();
-        for &frame in &bar {
-            tap.write(frame);
-        }
+        let bar = super::super::sound::offline_bar(&mut tap);
         takes.stop(&mut input);
         let clip = &takes.clips[0];
-        assert!(clip.trim.len() > 95_500);
-        assert_eq!(clip.passage.data, bar[bar.len() - clip.trim.len()..]);
+        assert_eq!(clip.trim.len(), 96_000);
+        assert_eq!(clip.passage.data, bar);
+        let hits: Vec<_> = clip
+            .passage
+            .gestures
+            .iter()
+            .filter(|g| g.struck())
+            .map(|g| g.frame)
+            .collect();
+        assert_eq!(
+            hits,
+            [0, 12000, 24000, 36000, 48000, 60000, 66000, 72000, 84000]
+        );
+        assert!(!clip.passage.incomplete);
         let trim = 400..82_000;
         let position = Arc::new(AtomicUsize::new(trim.start));
         let play = Playback {

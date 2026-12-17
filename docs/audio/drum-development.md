@@ -72,3 +72,8 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Compare the relative level of timpani partials with reserved configurations, vary bowl depth and verify centre and off-centre strokes.
 - [x] Test air loading and relative decay of the two lowest rototom modes at multiple diameters.
 - [x] Compare nagado strikes at two pitches and check the hide selector at 1080p. At 166.9 Hz the 4 to 5 kg/m² batter change raised estimated tension from 17,436 to 21,795 N/m and moved the upper guide from 179 to 160 Hz. Undo restored both values. The resonant side stayed at 4 kg/m² throughout.
+
+## Comparing a performance on two kits
+
+- [x] Replay simultaneous strikes at their recorded sample offsets. On an unchanged kit the first 26,000 stereo frames of a 120 BPM backbeat matched exactly, including simultaneous kick and hat, then snare and hat.
+- [x] Verify selected strike coordinates, pedal starting position, grip release, live tuning edits and takeover by a new strike. At 1080p, record three keyboard hits on A and play their timing on B in an isolated PipeWire session.
