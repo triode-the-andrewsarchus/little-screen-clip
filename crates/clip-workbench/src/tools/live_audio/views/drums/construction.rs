@@ -27,7 +27,7 @@ struct Ready {
 
 enum Status {
     Waiting(f64),
-    Playing,
+    Ready(Arc<Solution>),
     Error(String),
 }
 struct Choice {
@@ -61,6 +61,16 @@ impl Builder {
         }
     }
 
+    pub fn status(&self, ui: &mut egui::Ui, id: usize) {
+        if let Some(error) = self.error(id) {
+            ui.colored_label(ui.visuals().error_fg_color, error)
+                .on_hover_text("The previous sound is still in use.");
+        } else if self.pending(id) {
+            ui.weak("Solving modes…")
+                .on_hover_text("Playing the previous sound until the new plate is ready.");
+        }
+    }
+
     /// Compare side B without switching sides or queuing speculative work.
     pub fn lookup(&self, id: usize, p: Piece, d: &metalwork::Design) -> Option<&Arc<Solution>> {
         self.cache
@@ -77,7 +87,7 @@ impl Builder {
     }
 
     fn choose(&mut self, id: usize, p: Piece, d: Option<&metalwork::Design>, now: f64) {
-        let Some(d) = d.filter(|d| d.enabled) else {
+        let Some(d) = d else {
             self.choices[id] = None;
             self.plates.set(id, None);
             return;
@@ -92,10 +102,9 @@ impl Builder {
         if let Some(i) = self.cache.iter().position(|v| *v.request == key)
             && let Some(built) = self.cache.remove(i)
         {
-            self.plates.set(id, Some(built.solution.clone()));
             self.choices[id] = Some(Choice {
                 request: built.request.clone(),
-                status: Status::Playing,
+                status: Status::Ready(built.solution.clone()),
             });
             self.cache.push_front(built);
         } else {
@@ -142,15 +151,12 @@ impl Builder {
                 solution
             })
         });
-        for (id, choice) in self.choices.iter_mut().enumerate() {
+        for choice in &mut self.choices {
             let Some(c) = choice.as_mut().filter(|c| *c.request == *key) else {
                 continue;
             };
             c.status = match &result {
-                Ok(Some(s)) => {
-                    self.plates.set(id, Some(s.clone()));
-                    Status::Playing
-                }
+                Ok(Some(s)) => Status::Ready(s.clone()),
                 Ok(None) => Status::Error("Unstable blank. Reduce cuts or hammer depth.".into()),
                 Err(JobError::QueueFull) => Status::Waiting(now + 0.15),
                 Err(e) => Status::Error(e.to_string()),
@@ -164,12 +170,46 @@ impl Builder {
         kit: &Kit,
         designs: &BTreeMap<usize, metalwork::Design>,
         selected: usize,
+        preview: bool,
     ) {
         let now = ctx.input(|i| i.time);
         for (id, &piece) in kit.pieces.iter().enumerate().filter(|(id, _)| metal(*id)) {
-            self.choose(id, piece, designs.get(&id).filter(|_| kit.has(id)), now);
+            let study = preview && selected == id;
+            let draft;
+            let recipe = if study && !designs.contains_key(&id) {
+                draft = metalwork::Design::preview(id, piece);
+                Some(&draft)
+            } else {
+                designs.get(&id).filter(|d| study || d.enabled)
+            };
+            self.choose(id, piece, recipe.filter(|_| kit.has(id)), now);
         }
         self.collect(ctx, now);
+        self.publish(designs);
+        if self.job.is_none() {
+            self.start_next(kit, selected, now);
+        }
+        if (0..N).any(|i| self.pending(i)) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(28));
+        }
+    }
+
+    fn publish(&mut self, designs: &BTreeMap<usize, metalwork::Design>) {
+        for (id, choice) in self.choices.iter().enumerate() {
+            let Some(choice) = choice else {
+                continue;
+            };
+            if !designs.get(&id).is_some_and(|d| d.enabled) {
+                self.plates.set(id, None);
+            } else if let Status::Ready(solution) = &choice.status
+                && self.plates.serial(id) != solution.serial
+            {
+                self.plates.set(id, Some(solution.clone()));
+            }
+        }
+    }
+
+    fn start_next(&mut self, kit: &Kit, selected: usize, now: f64) {
         let next = std::iter::once(selected).chain(0..N).find(|&id| {
             self.choices[id]
                 .as_ref()
@@ -177,7 +217,6 @@ impl Builder {
         });
         if let Some(id) = next
             && let Some(choice) = &self.choices[id]
-            && self.job.is_none()
         {
             let q = choice.request.clone();
             let alloy = kit.pieces[id].material;
@@ -197,9 +236,6 @@ impl Builder {
                     Some((Arc::new(s), image))
                 }),
             ));
-        }
-        if (0..N).any(|i| self.pending(i)) {
-            ctx.request_repaint_after(std::time::Duration::from_millis(28));
         }
     }
 }

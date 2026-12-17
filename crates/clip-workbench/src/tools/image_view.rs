@@ -1,5 +1,11 @@
-//! One cursor-anchored view and draggable wipe shared by Art and Optics.
+//! Cursor-anchored image navigation shared by photos and editable surfaces.
 use egui::{Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
+
+enum Drag {
+    Pan,
+    Wipe,
+    Edit,
+}
 
 pub(super) struct Viewport {
     pub(super) zoom: f32,
@@ -28,6 +34,29 @@ impl Viewport {
         source: Vec2,
         split: bool,
     ) -> (Rect, Rect) {
+        let action = if split { Drag::Wipe } else { Drag::Pan };
+        self.interact(ui, outer, response, source, action)
+    }
+
+    /// Keep primary clicks and drags available for manipulating objects.
+    pub(super) fn edit(
+        &mut self,
+        ui: &mut Ui,
+        outer: Rect,
+        response: &egui::Response,
+        source: Vec2,
+    ) -> Rect {
+        self.interact(ui, outer, response, source, Drag::Edit).0
+    }
+
+    fn interact(
+        &mut self,
+        ui: &mut Ui,
+        outer: Rect,
+        response: &egui::Response,
+        source: Vec2,
+        action: Drag,
+    ) -> (Rect, Rect) {
         if !outer.is_positive()
             || !outer.is_finite()
             || !source.is_finite()
@@ -51,7 +80,7 @@ impl Viewport {
         let divider = egui::lerp(old.intersect(outer).x_range(), self.split);
         let handle =
             Rect::from_center_size(pos2(divider, outer.center().y), vec2(22., outer.height()));
-        let dragging = if split {
+        let dragging = if matches!(action, Drag::Wipe) {
             let grab = ui
                 .interact(handle, ui.scope_id().with("divider"), Sense::drag())
                 .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
@@ -65,10 +94,17 @@ impl Viewport {
         } else {
             false
         };
-        if response.dragged() && !dragging {
+        let (pan, reset) = match action {
+            Drag::Edit => (
+                response.dragged_by(egui::PointerButton::Middle),
+                response.double_clicked_by(egui::PointerButton::Middle),
+            ),
+            _ => (response.dragged() && !dragging, response.double_clicked()),
+        };
+        if pan {
             self.center -= response.drag_delta() / scaled;
         }
-        if response.double_clicked() {
+        if reset {
             self.fit();
         }
         let edge = (outer.size() * 0.5 / scaled).min(Vec2::splat(0.5));

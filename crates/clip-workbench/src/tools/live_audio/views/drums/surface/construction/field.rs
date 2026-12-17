@@ -76,7 +76,7 @@ impl Expansion {
             [c, s]
         });
         let mut smooth = [0.; 2 * MAX_TRIAL];
-        for (dest, p) in smooth.chunks_exact_mut(2).zip(&self.profiles) {
+        for (dest, p) in smooth.as_chunks_mut::<2>().0.iter_mut().zip(&self.profiles) {
             let [u, v] = [p.amplitude[index], p.amplitude[index + 1]];
             let y = u + (v - u) * t;
             let [c, s] = angular[p.order];
@@ -86,7 +86,7 @@ impl Expansion {
         for (a, rows) in field[first..]
             .iter_mut()
             .step_by(stride)
-            .zip(self.rows.chunks_exact(2))
+            .zip(self.rows.as_chunks::<2>().0.iter())
         {
             for (v, row) in a.iter_mut().zip(rows) {
                 *v = row.iter().map(|w| smooth[w.term] * w.coefficient).sum();

@@ -134,6 +134,20 @@ impl Template {
 }
 
 impl Design {
+    /// Preview a stock cymbal without opting its sound into the shell model.
+    pub fn preview(id: usize, p: Piece) -> Self {
+        let mut recipe = Self::from_piece(p);
+        recipe.enabled = false;
+        if id == super::HAT {
+            recipe.bottom = match p.plate.seat {
+                1 => Some(Template::Vent.face()),
+                2 => Some(Template::Wave.face()),
+                _ => None,
+            };
+        }
+        recipe
+    }
+
     /// When entering construction mode, preserve existing choices.
     /// The practice article uses actual fine bores rather than the
     /// coarse display rings used by the calibrated voice.

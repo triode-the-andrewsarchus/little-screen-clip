@@ -14,7 +14,7 @@ fn edits_coalesce_and_only_the_latest_live_request_can_replace_the_audible_blank
                 time: Some(time),
                 ..Default::default()
             },
-            |ui| b.update(ui.ctx(), k, designs, CRASH),
+            |ui| b.update(ui.ctx(), k, designs, CRASH, false),
         );
     };
     advance(&mut builder, &kit, &designs, 0.);
@@ -53,4 +53,44 @@ fn edits_coalesce_and_only_the_latest_live_request_can_replace_the_audible_blank
     kit.pieces[CRASH].thickness += 0.1;
     step(&mut builder, &kit, &designs);
     assert!(builder.pending(CRASH));
+}
+
+#[test]
+fn previewing_a_shape_never_installs_it_until_selected_and_switching_back_reuses_it() {
+    let mut builder = Builder::default();
+    let ctx = egui::Context::default();
+    let kit = Kit::default();
+    let start = std::time::Instant::now();
+    let step = |b: &mut Builder, designs: &_| {
+        let _ = ctx.run_ui(
+            egui::RawInput {
+                time: Some(start.elapsed().as_secs_f64()),
+                ..Default::default()
+            },
+            |ui| b.update(ui.ctx(), &kit, designs, CRASH, true),
+        );
+    };
+    let mut drafts = BTreeMap::new();
+    loop {
+        step(&mut builder, &drafts);
+        assert!(builder.plates.get(CRASH).is_none());
+        if !builder.pending(CRASH) {
+            break;
+        }
+        assert!(start.elapsed().as_secs_f64() < 90.);
+        std::thread::sleep(std::time::Duration::from_millis(4));
+    }
+    let p = kit.pieces[CRASH];
+    let mut d = Design::preview(CRASH, p);
+    let plate = builder.lookup(CRASH, p, &d).unwrap().clone();
+    for enabled in [true, false, true] {
+        d.enabled = enabled;
+        drafts.insert(CRASH, d.clone());
+        step(&mut builder, &drafts);
+        assert!(!builder.pending(CRASH));
+        assert_eq!(
+            builder.plates.serial(CRASH),
+            if enabled { plate.serial } else { 0 }
+        );
+    }
 }

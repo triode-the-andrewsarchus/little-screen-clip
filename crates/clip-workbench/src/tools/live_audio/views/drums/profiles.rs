@@ -325,7 +325,7 @@ pub fn designs(id: usize) -> &'static [Design] {
     }
 }
 
-pub fn profile(ui: &mut Ui, id: usize, p: &mut Piece) {
+pub fn profile(ui: &mut Ui, id: usize, p: &mut Piece, bottom: bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 102.), Sense::hover());
     let span = rect.width() * 0.465;
     let base = rect.bottom() - 24.;
@@ -347,7 +347,9 @@ pub fn profile(ui: &mut Ui, id: usize, p: &mut Piece) {
         paint.line_segment([last, next], (1.2 + 2.3 * thickness, color));
         last = next;
     }
-    let label = if id == HAT {
+    let label = if bottom {
+        "Bottom plate"
+    } else if id == HAT {
         "Top plate"
     } else {
         "Cross section"

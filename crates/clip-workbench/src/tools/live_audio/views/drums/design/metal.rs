@@ -24,14 +24,15 @@ struct Lamp<'a> {
 }
 
 impl Lamp<'_> {
-    fn normal(&self, p: Pt, r: f32, axis: Pt) -> Pt {
+    fn normal(&self, p: Pt, r: f32, axis: Pt) -> (Pt, f32) {
         let i = (r * (self.slopes.len() - 1) as f32).round() as usize;
         let mut n = axis * (-self.slopes[i]);
+        let mut indent = Pt::zeros();
         for mark in self.sheet.impressions(p) {
             let half = mark.diameter_mm * 0.5;
             let delta = (p - Pt::from(mark.center)) * (self.sheet.radius_mm / half);
             let w = (1. - delta.norm_squared()).max(0.);
-            n -= delta * (6. * w * w * mark.depth_mm / half);
+            indent -= delta * (6. * w * w * mark.depth_mm / half);
         }
         let edge = self.sheet.outline;
         if edge.waves > 0 && r > 0.64 {
@@ -39,12 +40,15 @@ impl Lamp<'_> {
             let slope = |d| (height(p + d) - height(p - d)) / (0.001 * self.sheet.radius_mm);
             n -= Pt::new(slope(Pt::new(0.0005, 0.)), slope(Pt::new(0., 0.0005)));
         }
-        n
+        // A grazing strip picks out the leading and trailing slopes
+        // of a small dent, even away from the main reflection.
+        let local = (4.7 * indent.dot(&Pt::new(-0.62, -0.78))).clamp(-0.28, 0.34);
+        (n + indent, local)
     }
 
     fn color(&self, p: Pt, r: f32, grain: f32) -> Color32 {
         let axis = p / r;
-        let n = self.normal(p, r, axis);
+        let (n, dent) = self.normal(p, r, axis);
         let lathe = self.sheet.lathe.at(r);
         let polished = 0.2 + 0.8 * lathe.sqrt();
         let grain_axis = Pt::new(-axis.y, axis.x);
@@ -66,7 +70,8 @@ impl Lamp<'_> {
         let fine = grain * (0.113 - 0.063 * polished) + rings * (0.024 + 0.046 * polished);
         let bloom = 0.96 * strip + 0.66 * rim + 0.48 * light;
         let value =
-            (0.54 + 0.10 * polished + fine + shade + bloom * (0.52 + 0.43 * polished)).max(0.10);
+            (0.54 + 0.10 * polished + dent + fine + shade + bloom * (0.52 + 0.43 * polished))
+                .max(0.10);
         let white = 75. * (bloom - 0.32).max(0.).powi(2) * polished;
         let [r, g, b] = self.tint.map(|v| (v * value + white).round() as u8);
         Color32::from_rgb(r, g, b)

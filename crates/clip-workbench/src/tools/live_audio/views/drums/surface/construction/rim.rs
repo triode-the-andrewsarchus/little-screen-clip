@@ -59,7 +59,7 @@ pub(super) fn meeting(top: &Skin, bottom: Option<&Skin>) -> Vec<Rim> {
         .map(|i| {
             // Try the sector centre first, then samples on either side.
             let j = i % SAMPLES;
-            let d = if j % 2 == 0 {
+            let d = if j.is_multiple_of(2) {
                 (j / 2) as f32
             } else {
                 -(j.div_ceil(2) as f32)
@@ -80,7 +80,7 @@ impl Solution {
         let mut min = f32::INFINITY;
         let mut mean = 0.;
         let mut first = f32::INFINITY;
-        for (i, sector) in self.rim.chunks_exact(SAMPLES).enumerate() {
+        for (i, sector) in self.rim.as_chunks::<SAMPLES>().0.iter().enumerate() {
             let mut best = f32::INFINITY;
             for (j, pt) in sector.iter().enumerate() {
                 mean += pt.height_mm;

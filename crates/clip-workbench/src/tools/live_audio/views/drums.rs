@@ -27,6 +27,7 @@ pub(in crate::tools::live_audio) struct Drums {
     kit: Kit,
     library: library::Library,
     builder: construction::Builder,
+    designer: design::Editor,
     undo: [egui::util::undoer::Undoer<library::Snapshot>; 2],
     other: Option<library::Snapshot>,
     b: bool,
@@ -61,6 +62,7 @@ impl Drums {
         self.takes.stop(&mut self.audio.input);
         self.audio.stop();
         self.builder.stop();
+        self.designer.stop();
         self.analysis.stop();
         self.motion.clear();
         self.pedal_open = None;
@@ -136,6 +138,9 @@ impl Drums {
             }
         }
         if pressed(egui::Key::Space) {
+            if self.designer.open && !self.pad_view.visible {
+                self.select(self.designer.slot);
+            }
             self.trigger(self.play.repeat());
         }
     }
@@ -152,6 +157,7 @@ impl Drums {
             let mut state = self.library.snapshot(self.kit);
             if crate::tools::history(ui, &mut self.undo[self.b as usize], &mut state) {
                 self.library.restore(state, &mut self.kit);
+            self.designer.clear_selection();
             }
             ui.separator();
             let label = if self.midi_on {
@@ -600,13 +606,7 @@ impl Drums {
             self.inspector(left, setup, reference);
         });
     }
-    pub(in crate::tools::live_audio) fn show(
-        &mut self,
-        ui: &mut Ui,
-        setup: &Setup,
-        reference: f32,
-    ) {
-        let area = ui.available_rect_before_wrap();
+    fn receive_events(&mut self, ui: &mut Ui) {
         self.receive_recording(ui);
         self.poll(ui.ctx());
         self.keys(ui);
@@ -622,6 +622,16 @@ impl Drums {
         if self.audio.poll() || self.play.looping || self.midi_on {
             ui.ctx().request_repaint_after(Duration::from_millis(25));
         }
+    }
+
+    pub(in crate::tools::live_audio) fn show(
+        &mut self,
+        ui: &mut Ui,
+        setup: &Setup,
+        reference: f32,
+    ) {
+        let area = ui.available_rect_before_wrap();
+        self.receive_events(ui);
         ui.spacing_mut().interact_size.y = 26.;
         ui.spacing_mut().item_spacing = vec2(7., 5.);
         let previous = self.kit.present;
@@ -629,11 +639,13 @@ impl Drums {
         if self.kit.present != previous {
             self.reconcile_layout();
         }
+        let priority = self.design_priority();
         self.builder.update(
             ui.ctx(),
             &self.kit,
             &self.library.designs,
-            self.play.selected,
+            priority,
+            self.designer.open && !self.pad_view.visible,
         );
         self.motion
             .capture(self.play.selected, &mut self.audio, &self.builder.plates);
@@ -644,6 +656,9 @@ impl Drums {
             self.mapping_view(ui);
         } else if self.mix_mode {
             self.mixer(ui, height);
+        } else if self.designer.open {
+            self.tuner.stop();
+            self.cymbal_design(ui);
         } else {
             self.kit_view(ui, height, setup, reference);
             // Advance only after the mesh, force and waveform share one sample.
@@ -655,7 +670,7 @@ impl Drums {
         self.analysis.overlay(
             ui,
             area,
-            !self.pad_view.visible && !self.mix_mode && self.motion.focused,
+            !self.pad_view.visible && !self.mix_mode && !self.designer.open && self.motion.focused,
         );
         self.publish_pads();
         self.audio
@@ -726,21 +741,33 @@ impl Drums {
         for (focus, label) in [(false, "Kit"), (true, "Focus")] {
             if ui
                 .selectable_label(
-                    !self.pad_view.visible && !self.mix_mode && self.motion.focused == focus,
+                    !self.pad_view.visible
+                        && !self.mix_mode
+                        && !self.designer.open
+                        && self.motion.focused == focus,
                     label,
                 )
                 .clicked()
             {
                 self.pad_view.visible = false;
                 self.mix_mode = false;
+                self.designer.open = false;
                 self.motion.focused = focus;
             }
+        }
+        if ui
+            .selectable_label(self.designer.open && !self.pad_view.visible, "Cymbals")
+            .on_hover_text("Shape a cymbal, cut holes, paint hammer marks and explore its modes")
+            .clicked()
+        {
+            self.design_metal(self.play.selected);
         }
         if ui
             .selectable_label(!self.pad_view.visible && self.mix_mode, "Mixer")
             .clicked()
         {
             self.pad_view.visible = false;
+            self.designer.open = false;
             self.mix_mode = true;
             self.mix_channel = self.play.selected;
             self.play.solo = 0;

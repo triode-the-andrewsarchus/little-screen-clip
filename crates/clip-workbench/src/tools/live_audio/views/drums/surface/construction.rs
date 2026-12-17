@@ -31,7 +31,10 @@ pub struct Request {
 }
 
 impl Request {
-    pub fn new(slot: usize, p: Piece, design: Design) -> Self {
+    pub fn new(slot: usize, p: Piece, mut design: Design) -> Self {
+        // Audition routing is not a material property. Preview and
+        // performance share the same solution, including in-flight jobs.
+        design.enabled = true;
         let hats = slot == HAT;
         Self {
             stock: Self::stock(p, hats),
@@ -41,7 +44,9 @@ impl Request {
     }
 
     pub fn matches(&self, p: Piece, d: &Design) -> bool {
-        self.stock == Self::stock(p, self.hats) && self.design == *d
+        self.stock == Self::stock(p, self.hats)
+            && self.design.top == d.top
+            && self.design.bottom == d.bottom
     }
 
     fn stock(p: Piece, hats: bool) -> blank::Stock {
@@ -95,7 +100,7 @@ impl Request {
                     ..Family::default()
                 };
             }
-            for (j, row) in grid.chunks_exact_mut(SPOKES).enumerate() {
+            for (j, row) in grid.as_chunks_mut::<SPOKES>().0.iter_mut().enumerate() {
                 if cancel() {
                     return None;
                 }

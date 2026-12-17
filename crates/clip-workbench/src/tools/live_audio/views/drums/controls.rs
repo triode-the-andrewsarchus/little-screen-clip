@@ -292,14 +292,85 @@ fn dimensions(ui: &mut Ui, id: usize, p: &mut Piece, b: &Piece) {
         }
     }
 }
-fn metal_controls(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
+
+pub(super) fn stock(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
+    diameter(ui, id, p, base);
+    let stock = base.thickness * (p.size / base.size).sqrt();
+    guided(ui,"Thickness",&mut p.thickness,0.4..=3.,base.thickness," mm",[stock*0.65,stock*1.5,3.])
+        .on_hover_text("Green is the design range around the stock plate, scaled for diameter. Very thin or heavy plates are experimental.");
+    pick(ui, "Alloy", &mut p.material, &ALLOYS);
+}
+fn fitted_plate(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
+    let old = p.variant;
+    pick(ui, "Profile", &mut p.variant, &choices(id));
+    if old != p.variant {
+        let g = &mut p.plate;
+        g.bell = [base.plate.bell, 0., 0.34, 0.16, 0.24][p.variant];
+        g.hammer = [base.plate.hammer, 0.48, 0.16, 0.86, 0.22][p.variant];
+        g.bow = [base.plate.bow, 0.12, 0.68, 0.34, 0.56][p.variant];
+        g.grooves = [base.plate.grooves, 0.25, 0.49, 0.18, 0.91][p.variant];
+    }
+    pick(ui, "Holes", &mut p.holes, &HOLES);
+}
+pub(super) fn seat(ui: &mut Ui, p: &mut Piece, base: &Piece) {
+    slider(
+        ui,
+        "Seat tilt",
+        &mut p.plate.tilt_deg,
+        0.,
+        3.,
+        base.plate.tilt_deg,
+        "°",
+    );
+    ui.weak(format!(
+        "≈ {:.1} mm across the rim at first contact",
+        p.size * 25.4 * p.plate.tilt_deg.to_radians().tan()
+    ));
+    slider(
+        ui,
+        "Bottom / top",
+        &mut p.plate.bottom_ratio,
+        0.65,
+        1.8,
+        1.24,
+        "",
+    );
+    slider(ui, "Open", &mut p.open, 0., 1., base.open, "");
+}
+pub(super) fn contour(ui: &mut Ui, p: &mut Piece, base: &Piece) {
+    let g = &mut p.plate;
+    let b = base.plate;
+    let mut bell = g.bell * p.size;
+    slider(
+        ui,
+        "Bell Ø",
+        &mut bell,
+        0.,
+        0.45 * p.size,
+        b.bell * p.size,
+        "″",
+    );
+    if (bell - g.bell * p.size).abs() > 1e-5 {
+        g.bell = (bell / p.size).min(0.45);
+    }
+    for (label, value, max, default) in [
+        ("Bow height", &mut g.bow, 1., b.bow),
+        ("Taper", &mut g.taper, 0.75, b.taper),
+        ("Turned lip", &mut g.lip, 0.4, b.lip),
+        ("Clamp", &mut g.mount, 1., b.mount),
+    ] {
+        slider(ui, label, value, 0., max, default, "");
+    }
+}
+fn metal_controls(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece, custom: bool) {
     panel(ui, "Cymbal", GOLD, |ui| {
-        let selection = profiles::designs(id).iter().find(|d| {
-            let mut candidate = *p;
-            d.apply(&mut candidate);
-            candidate == *p
-        });
-        ComboBox::from_id_salt("cymbal-designs")
+        if !custom {
+            let selection = profiles::designs(id).iter().find(|d| {
+                let mut candidate = *p;
+                d.apply(&mut candidate);
+                candidate == *p
+            });
+            ComboBox::from_id_salt("cymbal-designs")
             .width(ui.available_width())
             .selected_text(selection.map_or("Custom · load design…", |d| d.label))
             .show_ui(ui, |ui| {
@@ -317,55 +388,25 @@ fn metal_controls(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
             .on_hover_text(
                 "Replace plate geometry, alloy and mounting. Keep sticks and microphone settings.",
             );
-        profiles::profile(ui, id, p);
-        diameter(ui, id, p, base);
-        let stock = base.thickness * (p.size / base.size).sqrt();
-        guided(ui,"Thickness",&mut p.thickness,0.4..=3.,base.thickness," mm",[stock*0.65,stock*1.5,3.])
-        .on_hover_text("Green is the design range around the stock plate, scaled for diameter. Very thin or heavy plates are experimental.");
-        pick(ui, "Alloy", &mut p.material, &ALLOYS);
-        let old = p.variant;
-        pick(ui, "Profile", &mut p.variant, &choices(id));
-        if old != p.variant {
-            let g = &mut p.plate;
-            g.bell = [base.plate.bell, 0., 0.34, 0.16, 0.24][p.variant];
-            g.hammer = [base.plate.hammer, 0.48, 0.16, 0.86, 0.22][p.variant];
-            g.bow = [base.plate.bow, 0.12, 0.68, 0.34, 0.56][p.variant];
-            g.grooves = [base.plate.grooves, 0.25, 0.49, 0.18, 0.91][p.variant];
         }
-        pick(ui, "Holes", &mut p.holes, &HOLES);
+        profiles::profile(ui, id, p, false);
+        stock(ui, id, p, base);
+        if !custom {
+            fitted_plate(ui, id, p, base);
+        }
         slider(ui, "Damping", &mut p.damping, 0., 1., base.damping, "");
     });
     if id == HAT {
         hardware_panel(ui, HAT, "Pedal & bottom cymbal", AQUA, |ui| {
-            pick(
-                ui,
-                "Air release",
-                &mut p.plate.seat,
-                &["Plain edge", "Four vents", "Rippled edge"],
-            );
-            slider(
-                ui,
-                "Seat tilt",
-                &mut p.plate.tilt_deg,
-                0.,
-                3.,
-                base.plate.tilt_deg,
-                "°",
-            );
-            ui.weak(format!(
-                "≈ {:.1} mm across the rim at first contact",
-                p.size * 25.4 * p.plate.tilt_deg.to_radians().tan()
-            ));
-            slider(
-                ui,
-                "Bottom / top",
-                &mut p.plate.bottom_ratio,
-                0.65,
-                1.8,
-                1.24,
-                "",
-            );
-            slider(ui, "Open", &mut p.open, 0., 1., base.open, "");
+            if !custom {
+                pick(
+                    ui,
+                    "Air release",
+                    &mut p.plate.seat,
+                    &["Plain edge", "Four vents", "Rippled edge"],
+                );
+            }
+            seat(ui, p, base);
             ui.horizontal_wrapped(|ui| {
                 for (name, v) in [("Tight", 0.), ("Closed", 0.1), ("Loose", 0.4), ("Open", 1.)] {
                     ui.selectable_value(&mut p.open, v, name);
@@ -376,33 +417,38 @@ fn metal_controls(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
             );
         });
     }
-    panel(ui, "Shape & finish", AQUA, |ui| {
-        let g = &mut p.plate;
-        let b = base.plate;
-        let mut bell = g.bell * p.size;
-        slider(
-            ui,
-            "Bell Ø",
-            &mut bell,
-            0.,
-            0.45 * p.size,
-            b.bell * p.size,
-            "″",
-        );
-        if (bell - g.bell * p.size).abs() > 1e-5 {
-            g.bell = (bell / p.size).min(0.45);
-        }
-        for (label, value, max, default) in [
-            ("Bow height", &mut g.bow, 1., b.bow),
-            ("Taper", &mut g.taper, 0.75, b.taper),
-            ("Turned lip", &mut g.lip, 0.4, b.lip),
-            ("Hammering", &mut g.hammer, 1., b.hammer),
-            ("Lathing", &mut g.grooves, 1., b.grooves),
-            ("Clamp", &mut g.mount, 1., b.mount),
-        ] {
-            slider(ui, label, value, 0., max, default, "");
-        }
-    });
+    panel(
+        ui,
+        if custom {
+            "Profile & mount"
+        } else {
+            "Shape & finish"
+        },
+        AQUA,
+        |ui| {
+            contour(ui, p, base);
+            if !custom {
+                slider(
+                    ui,
+                    "Hammering",
+                    &mut p.plate.hammer,
+                    0.,
+                    1.,
+                    base.plate.hammer,
+                    "",
+                );
+                slider(
+                    ui,
+                    "Lathing",
+                    &mut p.plate.grooves,
+                    0.,
+                    1.,
+                    base.plate.grooves,
+                    "",
+                );
+            }
+        },
+    );
 }
 fn pedal(ui: &mut Ui, p: &mut Piece) {
     let base = Beater::default();
@@ -843,6 +889,9 @@ impl Drums {
             self.toms(ui, reference);
         }
         if self.page == 0 {
+            if metal(id) {
+                self.design_link(ui, id);
+            }
             self.playing_controls(ui, id);
         }
         let p = &mut self.kit.pieces[id];
@@ -862,7 +911,13 @@ impl Drums {
             2 => self.mics(ui),
             _ if metal(id) => {
                 let old = p.open;
-                metal_controls(ui, id, p, &base);
+                metal_controls(
+                    ui,
+                    id,
+                    p,
+                    &base,
+                    self.library.designs.get(&id).is_some_and(|d| d.enabled),
+                );
                 if id == HAT && old != p.open {
                     self.pedal_open = None;
                 }
@@ -1000,7 +1055,7 @@ fn inspecting_an_instrument_never_retunes_it() {
         let mut piece = *original;
         let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
             if metal(id) {
-                metal_controls(ui, id, &mut piece, original);
+                metal_controls(ui, id, &mut piece, original, false);
             } else {
                 dimensions(ui, id, &mut piece, original);
                 heads(ui, id, &mut piece, original);

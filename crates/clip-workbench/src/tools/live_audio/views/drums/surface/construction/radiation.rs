@@ -54,8 +54,8 @@ pub(super) fn project(
         if f.hz <= 0. {
             continue;
         }
-        for lane in 0..2 {
-            let ka = TAU * f.frequencies()[lane] * r / 343.;
+        for (lane, hz) in f.frequencies().into_iter().enumerate() {
+            let ka = TAU * hz * r / 343.;
             let (mut real, mut imag) = ([0.; VIEWS], [0.; VIEWS]);
             let mut power = 0.;
             for p in &points {
