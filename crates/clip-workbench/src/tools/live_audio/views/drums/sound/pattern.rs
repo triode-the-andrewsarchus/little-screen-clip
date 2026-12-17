@@ -516,7 +516,7 @@ mod tests {
                 for bar in 1..=16 {
                     let mut notes = 0;
                     while engine.step < bar * BACKBEAT.len() / 2 {
-                        engine.contacts = Contacts::default();
+                        engine.contacts.begin(&engine.state);
                         engine.frame();
                         let simultaneous = engine.lights.swap(0, Relaxed).count_ones();
                         if feel > 0. {
@@ -560,7 +560,7 @@ mod tests {
                 for &(tick, _, _, _) in notes {
                     let time = f64::from(8 * bar_pair) + f64::from(tick) / f64::from(PPQ);
                     assert!((frame - time * 60. * RATE as f64 / 137.).abs() < 1.05);
-                    engine.contacts = Contacts::default();
+                    engine.contacts.begin(&engine.state);
                     engine.frame();
                     assert_eq!(engine.lights.swap(0, Relaxed).count_ones(), 1);
                     let skip = engine.next.ceil();

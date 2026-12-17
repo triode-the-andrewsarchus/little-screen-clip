@@ -19,7 +19,7 @@ mod output;
 mod pattern;
 pub(super) mod performance;
 pub use pattern::{Pattern, Stroke};
-use performance::{Contacts, Replay};
+use performance::{Contacts, PedalMotion, PlayingControls, Replay};
 #[derive(Clone, Copy, PartialEq)]
 pub struct Play {
     pub selected: usize,
@@ -539,7 +539,7 @@ impl Engine {
     fn new(state: Setup, lights: Arc<AtomicU32>) -> Self {
         let mut s = Self {
             plates: None,
-            contacts: Contacts::default(),
+            contacts: Contacts::new(&state),
             voices: std::array::from_fn(|i| {
                 let mut voice = Voice::new(i, state.kit.pieces[i]);
                 voice.grip.set(state.play.grips[i]);
@@ -608,26 +608,43 @@ impl Engine {
             self.articulate(action, 0., duplicate);
         }
     }
-    fn apply(&mut self, new: Setup, pedal: bool) {
-        // Pedal motion changes the mechanics and radiation at the two
-        // plates, not the stand, capsules or propagation paths. Do this
-        // before the structural comparison, including on take playback.
-        let hat = new.kit.pieces[HAT];
-        if hat.open != self.state.kit.pieces[HAT].open {
-            if pedal {
-                self.pedal(hat.open);
-            }
-            self.state.kit.pieces[HAT].open = hat.open;
-            if hat == self.state.kit.pieces[HAT] {
-                self.voices[HAT].aperture(hat);
-            }
+    // Continuous controls share a single path for performance and
+    // recorded input. No kit copy, routing rebuild or structural diff.
+    fn touch(&mut self, touch: PlayingControls, motion: Option<PedalMotion>) {
+        let old = PlayingControls::of(&self.state);
+        if touch == old && motion.is_none() {
+            return;
         }
-        let last = &self.state;
-        if new.play.grips != last.play.grips {
-            for (voice, pressure) in self.voices.iter_mut().zip(new.play.grips) {
+        if touch.grips != old.grips {
+            for (voice, pressure) in self.voices.iter_mut().zip(touch.grips) {
                 voice.grip.set(pressure);
             }
+            self.state.play.grips = touch.grips;
         }
+        if let Some(m) = motion {
+            self.voices[HAT].pedal(m.from, touch.opening, m.speed);
+            self.pedal_age = 0;
+        }
+        if touch.opening != old.opening {
+            let hat = &mut self.state.kit.pieces[HAT];
+            hat.open = touch.opening;
+            self.voices[HAT].aperture(*hat);
+        }
+        self.contacts.control(touch, motion);
+    }
+    fn motion(&self, opening: f32, pedal: bool) -> Option<PedalMotion> {
+        let from = self.state.kit.pieces[HAT].open;
+        (pedal && from != opening).then(|| {
+            let speed =
+                ((opening - from).abs() * RATE / (self.pedal_age.min(4800) + 1) as f32 / 9.)
+                    .min(1.);
+            PedalMotion { from, speed }
+        })
+    }
+    fn apply(&mut self, new: Setup, pedal: bool) {
+        let controls = PlayingControls::of(&new);
+        self.touch(controls, self.motion(controls.opening, pedal));
+        let last = &self.state;
         if new.kit.present != last.kit.present
             || new.play.looping != last.play.looping
             || new.play.groove != last.play.groove
@@ -653,12 +670,6 @@ impl Engine {
         } else {
             self.state.play = new.play;
         }
-    }
-    fn pedal(&mut self, o: f32) {
-        let old = self.state.kit.pieces[HAT].open;
-        let speed = ((o - old).abs() * RATE / (self.pedal_age.min(4800) + 1) as f32 / 9.).min(1.);
-        self.voices[HAT].pedal(old, o, speed);
-        self.pedal_age = 0;
     }
     fn strike(&mut self, i: usize, r: f32, v: f32) {
         self.articulate(Action::Hit(i, r, v), 0., false);
@@ -937,7 +948,7 @@ struct Stream {
 impl Iterator for Stream {
     type Item = [f32; 2];
     fn next(&mut self) -> Option<Self::Item> {
-        self.engine.contacts = Contacts::default();
+        self.engine.contacts.begin(&self.engine.state);
         if self.rx.is_abandoned() {
             self.engine.console.transport_gain -= 1. / 240.;
             if self.engine.console.transport_gain <= 0. {
@@ -963,7 +974,7 @@ impl Iterator for Stream {
                 console.reductions(),
             ));
         }
-        self.tap.write_input(output, || self.engine.gesture());
+        self.tap.write_input(output, &self.engine.contacts);
         Some(output)
     }
 }
@@ -1307,9 +1318,9 @@ pub(super) fn offline_bar(tap: &mut super::take::Tap) -> Vec<[f32; 2]> {
     let mut engine = Engine::new(state, Default::default());
     (0..2 * RATE as usize)
         .map(|_| {
-            engine.contacts = Contacts::default();
+            engine.contacts.begin(&engine.state);
             let frame = engine.frame();
-            tap.write_input(frame, || engine.gesture());
+            tap.write_input(frame, &engine.contacts);
             frame
         })
         .collect()

@@ -89,7 +89,7 @@ impl Engine {
         if !self.state.kit.has(id) {
             return;
         }
-        self.contacts.add(strike);
+        self.contacts.add(strike, &self.state);
         strike.excite(&mut self.voices[id], self.state.kit.pieces[id]);
         if !matches!(
             strike.action,

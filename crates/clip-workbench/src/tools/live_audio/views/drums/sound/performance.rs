@@ -3,49 +3,99 @@
 use super::*;
 use std::{ops::Range, sync::atomic::AtomicUsize};
 
-// The scheduler can issue at most two hits alongside one live message.
-#[derive(Default)]
-pub(super) struct Contacts {
-    hits: [Option<Contact>; 3],
-    count: usize,
+// The sequencer alone can deliver three contacts on the same sample.
+// Reserve space for a burst of paired controller and pad updates too.
+// Keep one ordered log, without copying a whole Play for each event.
+pub(super) const INPUT_BURST: usize = 32;
+const FRAME_CAPACITY: usize = 2 * INPUT_BURST + 8;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct PlayingControls {
+    pub opening: f32,
+    pub grips: [u8; N],
 }
 
-impl Contacts {
-    pub(super) fn add(&mut self, contact: Contact) {
-        if let Some(slot) = self.hits.get_mut(self.count) {
-            *slot = Some(contact);
-            self.count += 1;
+impl PlayingControls {
+    pub(super) fn of(state: &Setup) -> Self {
+        Self {
+            opening: state.kit.pieces[HAT].open,
+            grips: state.play.grips,
         }
     }
 }
 
 #[derive(Clone, Copy)]
-pub(in super::super) struct Gesture {
-    pub frame: usize,
-    play: Play,
-    opening: f32,
-    hits: [Option<Contact>; 3],
+pub(super) struct PedalMotion {
+    pub from: f32,
+    pub speed: f32,
 }
 
-impl Engine {
-    pub(super) fn gesture(&self) -> Gesture {
-        Gesture {
-            frame: 0,
-            play: self.state.play,
-            opening: self.state.kit.pieces[HAT].open,
-            hits: self.contacts.hits,
+#[derive(Clone, Copy)]
+pub(in super::super) struct Gesture {
+    pub frame: usize,
+    touch: PlayingControls,
+    motion: Option<PedalMotion>,
+    contact: Option<Contact>,
+}
+
+pub(in super::super) struct Contacts {
+    pub initial: Gesture,
+    pub events: Vec<Gesture>,
+    pub incomplete: bool,
+}
+
+impl Contacts {
+    pub(super) fn new(state: &Setup) -> Self {
+        Self {
+            initial: Gesture::rest(PlayingControls::of(state)),
+            events: Vec::with_capacity(FRAME_CAPACITY),
+            incomplete: false,
         }
+    }
+
+    pub(super) fn begin(&mut self, state: &Setup) {
+        self.events.clear();
+        self.incomplete = false;
+        self.initial.touch = PlayingControls::of(state);
+    }
+
+    fn push(&mut self, event: Gesture) {
+        if self.events.len() < FRAME_CAPACITY {
+            self.events.push(event);
+        } else {
+            self.incomplete = true;
+        }
+    }
+
+    pub(super) fn add(&mut self, contact: Contact, state: &Setup) {
+        if !matches!(contact.action, Action::Pedal { .. }) {
+            self.push(Gesture {
+                contact: Some(contact),
+                ..Gesture::rest(PlayingControls::of(state))
+            });
+        }
+    }
+
+    pub(super) fn control(&mut self, touch: PlayingControls, motion: Option<PedalMotion>) {
+        self.push(Gesture {
+            motion,
+            ..Gesture::rest(touch)
+        });
     }
 }
 
 impl Gesture {
-    pub fn active(&self, previous: Option<&Self>) -> bool {
-        self.hits[0].is_some()
-            || previous.is_none_or(|g| g.opening != self.opening || g.play.grips != self.play.grips)
+    fn rest(touch: PlayingControls) -> Self {
+        Self {
+            frame: 0,
+            touch,
+            contact: None,
+            motion: None,
+        }
     }
 
     pub fn struck(&self) -> bool {
-        self.hits[0].is_some()
+        self.motion.is_some() || self.contact.is_some()
     }
 }
 
@@ -63,8 +113,21 @@ impl Replay {
     pub fn new(events: &[Gesture], frames: Range<usize>, position: Arc<AtomicUsize>) -> Self {
         let start = events.partition_point(|g| g.frame < frames.start);
         let end = events.partition_point(|g| g.frame < frames.end);
+        // Trimming in a sustained grip or between pedal events must
+        // retain the last control state without replaying its impulse.
+        let prior = if start > 0 {
+            Some(Gesture {
+                frame: frames.start,
+                ..Gesture::rest(events[start - 1].touch)
+            })
+        } else {
+            None
+        };
         Self {
-            events: events[start..end].to_vec(),
+            events: prior
+                .into_iter()
+                .chain(events[start..end].iter().copied())
+                .collect(),
             cursor: 0,
             frames,
             position,
@@ -120,32 +183,24 @@ impl Replay {
         self.position.store(self.frames.start, Relaxed);
         while let Some(&g) = self.events.get(self.cursor).filter(|e| e.frame == frame) {
             self.cursor += 1;
-            g.play_on(engine, self.cursor == 1);
+            g.play_on(engine);
         }
     }
 }
 
 impl Gesture {
-    fn play_on(self, engine: &mut Engine, first: bool) {
-        let foot = self
-            .hits
-            .iter()
-            .flatten()
-            .any(|c| matches!(c.action, Action::Foot(_)));
-        let pedal = self.hits.iter().flatten().find_map(|c| match c.action {
-            Action::Pedal { from } => Some(from),
-            _ => None,
-        });
-        if first && let Some(from) = pedal {
-            let mut before = engine.state;
-            before.kit.pieces[HAT].open = from;
-            engine.apply(before, false);
+    fn play_on(self, engine: &mut Engine) {
+        if let Some(motion) = self.motion {
+            // Even if the take starts with CC4, reconstruct the original
+            // gap *and* speed. A trimmed take starts from mechanical rest.
+            let before = PlayingControls {
+                opening: motion.from,
+                ..self.touch
+            };
+            engine.touch(before, None);
         }
-        let mut setup = engine.state;
-        setup.kit.pieces[HAT].open = self.opening;
-        setup.play.grips = self.play.grips;
-        engine.apply(setup, (!first || pedal.is_some()) && !foot);
-        for c in self.hits.into_iter().flatten() {
+        engine.touch(self.touch, self.motion);
+        if let Some(c) = self.contact {
             engine.perform(c);
         }
     }
@@ -159,13 +214,18 @@ mod tests {
         let mut events = Vec::new();
         let mut samples = Vec::new();
         for frame in 0..count {
-            engine.contacts = Contacts::default();
+            engine.contacts.begin(&engine.state);
             samples.push(engine.frame());
-            let mut event = engine.gesture();
-            if event.active(events.last()) {
-                event.frame = frame;
-                events.push(event);
+            if frame == 0 {
+                events.push(engine.contacts.initial);
             }
+            events.extend(
+                engine
+                    .contacts
+                    .events
+                    .iter()
+                    .map(|e| Gesture { frame, ..*e }),
+            );
         }
         (events, samples)
     }
@@ -183,7 +243,10 @@ mod tests {
             state.play.looping = true;
             state.play.bpm = 120.;
             let (events, samples) = record(&mut Engine::new(state, Default::default()), 26000);
-            assert_eq!(events[0].hits[1].is_some(), feel == 0.);
+            assert_eq!(
+                events.iter().filter(|e| e.frame == 0 && e.struck()).count() == 2,
+                feel == 0.
+            );
             assert_eq!(events.last().unwrap().frame, last_frame);
             let position = Arc::new(AtomicUsize::new(0));
             let mut replay = Replay::new(&events, 0..samples.len(), position.clone());
@@ -207,7 +270,7 @@ mod tests {
             setup: state,
             action: Some(Action::Pedal { from: 0.8 }),
         });
-        let g = source.gesture();
+        let g = source.contacts.events[0];
         let position = Arc::new(AtomicUsize::new(0));
         let mut target = Engine::new(Setup::default(), Default::default());
         let mut replay = Replay::new(&[g, Gesture { frame: 201, ..g }], 0..300, position.clone());
@@ -234,7 +297,7 @@ mod tests {
         state.play.grips[RIDE] = 91;
         let mut src = Engine::new(state, Default::default());
         src.strike(SNARE, 0.23, 0.8);
-        let mut g = src.gesture();
+        let mut g = src.contacts.events[0];
         g.frame = 12;
         let position = Arc::new(AtomicUsize::new(11));
         let mut replay = Replay::new(
@@ -272,5 +335,57 @@ mod tests {
         assert_eq!(engine.voices[SNARE].serial, 1);
         assert!(engine.state == live);
         assert_eq!(position.load(Relaxed), usize::MAX);
+    }
+}
+
+#[cfg(test)]
+mod burst_tests {
+    use super::*;
+
+    #[test]
+    fn live_hit_on_three_limb_step_preserves_every_contact_and_interleaved_controls() {
+        let mut state = Setup::default();
+        state.play.looping = true;
+        state.play.groove = Pattern::TwinKicks;
+        let mut live = Engine::new(state, Default::default());
+        live.step = 8;
+        live.strike(CRASH, 0.84, 0.78);
+        for gap in [0.05, 0.62] {
+            state.kit.pieces[HAT].open = gap;
+            state.play.grips[CRASH] = (gap * 127.) as u8;
+            live.apply(state, true);
+        }
+        let mut frame = live.frame();
+        let recorded = &live.contacts.events;
+        assert!(!live.contacts.incomplete);
+        let order: Vec<_> = recorded.iter().map(|e| e.contact.map(|c| c.id)).collect();
+        assert_eq!(
+            order,
+            [Some(CRASH), None, None, Some(KICK), Some(SNARE), Some(HAT)]
+        );
+        let mut restored = Engine::new(Setup::default(), Default::default());
+        let pos = Arc::new(AtomicUsize::default());
+        let mut replay = Replay::new(recorded, 0..4000, pos.clone());
+        for _ in 0..4000 {
+            replay.advance(&mut restored, None);
+            assert_eq!(restored.frame(), frame);
+            frame = live.frame();
+        }
+    }
+
+    #[test]
+    fn beyond_the_fixed_frame_budget_a_take_is_explicitly_audio_only() {
+        let state = Setup::default();
+        let mut events = Contacts::new(&state);
+        let capacity = events.events.capacity();
+        for _ in 0..FRAME_CAPACITY {
+            events.control(PlayingControls::of(&state), None);
+        }
+        assert!(!events.incomplete);
+        events.control(PlayingControls::of(&state), None);
+        assert!(events.incomplete);
+        assert_eq!(capacity, events.events.capacity());
+        events.begin(&state);
+        assert!(!events.incomplete && events.events.is_empty());
     }
 }

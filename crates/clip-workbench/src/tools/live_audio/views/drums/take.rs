@@ -1,7 +1,7 @@
 //! Post-master stereo takes. The callback only tags and queues frames. Trimming,
 //! waveform reduction and file encoding never run on the output callback.
 use super::super::stereo::{RATE, Stereo};
-use super::sound::performance::{Gesture, Replay};
+use super::sound::performance::{Contacts, Gesture, Replay};
 use super::{AQUA, Audio, GOLD, Ui, trace_color};
 use crate::tools::art::ToolExport;
 use std::{
@@ -15,7 +15,8 @@ use std::{
 type Frame = [f32; 2];
 const LIMIT: usize = 60 * RATE as usize;
 const BLOCK: usize = 256;
-const MAX_EVENTS: usize = 16_384;
+// One minute of 1 kHz continuous pedal traffic plus pad strikes.
+const MAX_EVENTS: usize = 65_536;
 const FILE: &str = "drums.wav";
 
 #[derive(Default)]
@@ -28,7 +29,6 @@ pub struct Input {
 pub struct Tap {
     gestures: rtrb::Producer<(u32, Gesture)>,
     incomplete: Arc<AtomicU32>,
-    last: Option<Gesture>,
     serial: u32,
     frame: usize,
     request: Arc<AtomicU32>,
@@ -44,7 +44,6 @@ impl Input {
         Tap {
             gestures,
             incomplete: self.incomplete.clone(),
-            last: None,
             frame: 0,
             serial: 0,
             request: self.request.clone(),
@@ -57,26 +56,30 @@ impl Input {
     }
 }
 impl Tap {
-    pub fn write_input(&mut self, frame: Frame, gesture: impl FnOnce() -> Gesture) {
+    fn send_gesture(&mut self, id: u32, mut event: Gesture) {
+        event.frame = self.frame;
+        if self.gestures.push((id, event)).is_err() {
+            self.incomplete.store(id, Relaxed);
+        }
+    }
+    pub fn write_input(&mut self, frame: Frame, contacts: &Contacts) {
         let id = self.request.load(Relaxed);
         if id == 0 {
             return;
         }
         if id != self.serial {
             self.serial = id;
-            self.last = None;
             self.frame = 0;
+            self.send_gesture(id, contacts.initial);
         }
-        let mut event = gesture();
-        if event.active(self.last.as_ref()) {
-            event.frame = self.frame;
-            if self.gestures.push((id, event)).is_err() {
-                self.incomplete.store(id, Relaxed);
-            }
-            self.last = Some(event);
-            if event.struck() {
-                self.started = id;
-            }
+        if contacts.incomplete {
+            self.incomplete.store(id, Relaxed);
+        }
+        // The first controller change starts the sample clock even if
+        // pressure alone has not yet produced audible output.
+        for &event in &contacts.events {
+            self.started = id;
+            self.send_gesture(id, event);
         }
         self.write_frame(id, frame);
     }
@@ -192,6 +195,10 @@ impl Takes {
         let (Some(buf), Some(rx)) = (&mut self.active, &mut input.receiver) else {
             return;
         };
+        // The writer publishes gestures before each sample. Take the
+        // audio frontier first so a concurrently arriving sample cannot
+        // be retained without the events which produced it.
+        let frames = rx.slots();
         if let Some(events) = &mut input.gestures {
             for _ in 0..events.slots() {
                 let Ok((id, g)) = events.pop() else { break };
@@ -205,7 +212,7 @@ impl Takes {
             }
         }
         buf.incomplete |= input.incomplete.load(Relaxed) == self.serial;
-        for _ in 0..rx.slots() {
+        for _ in 0..frames {
             let Ok((id, frame)) = rx.pop() else { break };
             if id == self.serial && buf.data.len() < LIMIT {
                 buf.push(frame);
@@ -225,6 +232,9 @@ impl Takes {
             && !passage.data.is_empty()
         {
             let trim = 0..passage.data.len();
+            if passage.incomplete {
+                self.notice = "Performance event overflow · stereo audio only";
+            }
             self.clips[self.side] = Clip {
                 passage: Arc::new(passage),
                 trim,
@@ -471,6 +481,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn event_queue_overrun_keeps_every_audio_frame_and_disables_hit_replay() {
+        let mut input = Input::default();
+        let mut tap = input.connect();
+        let (producer, consumer) = rtrb::RingBuffer::new(2);
+        tap.gestures = producer;
+        input.gestures = Some(consumer);
+        let mut takes = Takes::default();
+        takes.arm(&input, 0);
+        let bar = super::super::sound::offline_bar(&mut tap);
+        takes.stop(&mut input);
+        let clip = &takes.clips[0];
+        assert!(clip.passage.incomplete);
+        assert_eq!(clip.passage.data, bar);
+        assert!(takes.notice.contains("stereo audio only"));
+    }
+
+    #[test]
     fn bar_replays_and_exports_same_stereo_selection() {
         let mut input = Input::default();
         let mut takes = Takes::default();
@@ -491,7 +518,10 @@ mod tests {
             .collect();
         assert_eq!(
             hits,
-            [0, 12000, 24000, 36000, 48000, 60000, 66000, 72000, 84000]
+            [
+                0, 0, 12000, 24000, 24000, 36000, 36000, 48000, 48000, 60000, 66000, 72000, 72000,
+                84000
+            ]
         );
         assert!(!clip.passage.incomplete);
         let trim = 400..82_000;
