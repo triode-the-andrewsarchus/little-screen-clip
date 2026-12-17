@@ -157,7 +157,6 @@ pub struct Voice {
     pads: Box<[gel::Pad; 2]>,
     wash: plate::Wash,
     pub grip: plate::Grip,
-    pedal_noise: f32,
     rim_contact: plate::RimContact,
     count: usize,
     moving: usize,
@@ -200,7 +199,6 @@ impl Voice {
             pads: Box::default(),
             wash: Default::default(),
             grip: Default::default(),
-            pedal_noise: 0.,
             rim_contact: Default::default(),
             count: 0,
             moving: 0,
@@ -743,6 +741,11 @@ impl Voice {
         }
     }
 
+    pub fn pedal_covers(&self, speed: f32) -> bool {
+        // A tiny CC4 correction near the bottom can carry virtually no
+        // impulse. Only a substantial recent press can substitute for a note.
+        self.contact >= 0.38 * speed
+    }
     pub fn foot(&mut self, speed: f32) {
         // GM pedal notes can arrive without a separate controller stream.
         // A press still collides at the edge even if the resting gap is zero.
@@ -775,13 +778,13 @@ impl Voice {
         }
         self.rim_contact.press(close * speed, release, speed);
         self.rasp = (self.rasp + splash).min(1.65);
-        self.wash.excite(splash);
+        self.wash.rebound = (self.wash.rebound + 1.44 * splash).min(1.65);
         self.ring = self.ring.max(splash).max(close * speed);
         if splash > 0. {
             for k in 0..self.count {
                 let scatter = self.rand();
                 let m = &mut self.modes[k];
-                m.y[0] = (m.y[0] + scatter * m.weight * splash).clamp(-2., 2.);
+                m.y[0] = (m.y[0] + 1.26 * scatter * m.weight * splash).clamp(-2., 2.);
             }
         }
     }
@@ -1068,10 +1071,6 @@ impl Voice {
         let mut detail = self.strike_texture();
         if metal(self.id) {
             detail = self.metal_detail(p, body, detail, hiss, loss);
-            if self.id == HAT {
-                self.pedal_noise += self.rim_contact.band * (hiss - self.pedal_noise);
-                detail += self.rim_contact.sound(self.pedal_noise, loss);
-            }
             body *= 0.92;
         }
         let mut hoop = 0.;
@@ -1223,12 +1222,13 @@ impl Voice {
         let clash =
             (1. + p.plate.lip * 2.6) * (0.62 + 0.8 * p.plate.hammer + 0.20 * p.plate.grooves);
         let ring = self.rasp.min(1.4) + body.abs() * (0.41 + pressure * 0.32);
-        detail += clash
-            * if self.id == HAT {
-                self.wash.hat(hiss, ring, bright_loss, p.open)
-            } else {
-                hiss * ring
-            };
+        let [spray, pedal] = if self.id == HAT {
+            let burst = self.rim_contact.sound(loss);
+            self.wash.hat(hiss, ring, bright_loss, p.open, burst)
+        } else {
+            [hiss * ring, 0.]
+        };
+        detail += clash * spray;
         let rate = if self.id == RIDE {
             if practice { 0.54 } else { 0.38 }
         } else {
@@ -1252,7 +1252,7 @@ impl Voice {
             [0.; 2]
         };
         self.bow_onset = onset;
-        self.filtered[1] * 1.55 + ping
+        self.filtered[1] * 1.55 + ping + pedal
     }
 }
 

@@ -1418,24 +1418,39 @@ fn duplicate_pad_assignment_swaps_and_persists_across_a_kit_round_trip() {
 }
 
 #[test]
-fn foot_note_produces_a_chick_without_a_stick_or_second_cc4_collision() {
-    let mut kit = Kit::default();
-    kit.pieces[HAT].open = 1.;
-    let mut e = engine(kit);
-    let mut setup = e.state;
+fn only_a_substantial_cc4_closure_replaces_a_foot_note() {
+    for (from, delay, duplicate) in [(1., 1, true), (0.6, 192, true), (0.05, 192, false)] {
+        let mut kit = Kit::default();
+        kit.pieces[HAT].open = from;
+        let mut e = engine(kit);
+        let mut setup = e.state;
+        setup.kit.pieces[HAT].open = 0.;
+        e.change(Message {
+            setup,
+            action: Some(Action::Pedal { from }),
+        });
+        for _ in 0..delay {
+            assert!(e.frame()[0].is_finite());
+        }
+        let baseline = e.voices[HAT].field();
+        let serial = e.voices[HAT].serial;
+        e.change(Message {
+            setup,
+            action: Some(Action::Foot(0.83)),
+        });
+        if duplicate {
+            assert_eq!(e.voices[HAT].field(), baseline);
+            assert_eq!(e.voices[HAT].serial, 1);
+        } else {
+            assert_eq!(e.voices[HAT].serial, serial + 1);
+        }
+    }
+}
+
+#[test]
+fn foot_note_produces_a_chick_without_a_stick_or_controller() {
+    let mut setup = Setup::default();
     setup.kit.pieces[HAT].open = 0.;
-    e.change(Message {
-        setup,
-        action: Some(Action::Pedal { from: 1. }),
-    });
-    assert!(e.frame()[0].is_finite());
-    let baseline = e.voices[HAT].field();
-    e.change(Message {
-        setup,
-        action: Some(Action::Foot(0.75)),
-    });
-    assert_eq!(e.voices[HAT].field(), baseline);
-    assert_eq!(e.voices[HAT].serial, 1);
     let mut standalone = engine(setup.kit);
     standalone.change(Message {
         setup,

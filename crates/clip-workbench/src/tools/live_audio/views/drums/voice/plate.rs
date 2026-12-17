@@ -202,8 +202,8 @@ impl Voice {
             self.hoop[0].configure(61., 0.14, 0.085);
             self.hoop[1].configure(
                 (165. + 90. * vent) * 14. / p.size,
-                0.44 - 0.12 * vent,
-                0.085 - 0.035 * vent,
+                0.25 - 0.04 * vent,
+                0.186 - 0.016 * vent,
             );
         }
         // Effective bending mass. Integrating a linear radial taper
@@ -431,7 +431,13 @@ impl Voice {
         let sector = &self.rim_contact.sectors[self.noise as usize % SECTORS];
         let pairs = self.modes.as_chunks_mut::<2>().0;
         let noise = self.noise as i32 as f32 / 2147483648.;
-        let flex = noise * (self.wash.hat_ring + self.wash.fast) * 0.023 * p.open.powi(2);
+        // Rubbing can keep driving the long bending waves while the
+        // edges graze. As the pair separates, a broad shoulder stroke
+        // loses more of this drive than a localized tip hit. Keep both
+        // histories independent when alternating between articulations.
+        let free = p.open.powi(10);
+        let flex = self.wash.hat_ring * (1. - 0.14 * free) + self.wash.fast * (1. - 0.85 * free);
+        let flex = noise * flex * 0.023 * p.open.powi(2);
         let rough = noise * (self.wash.radiated + self.wash.hat_ring * 0.42);
         let impulse = sector.collision(pairs, p.open, self.wash.pair_contact, rough);
         // Only the upper plate receives diffuse stick excitation. A
@@ -637,6 +643,35 @@ mod tests {
         tilted.rim_contact.advance(&mut tilted.modes);
         assert!(!tilted.rim_contact.active);
     }
+    #[test]
+    fn foot_splash_keeps_upper_partials_after_the_first_collision() {
+        let mut p = Kit::default().pieces[HAT];
+        p.open = 0.;
+        let mut v = Voice::new(HAT, p);
+        v.foot(0.74);
+        for _ in 0..480 {
+            v.frame(p, 0.);
+        }
+        v.pedal(0., 1., 1.);
+        p.open = 1.;
+        v.configure(p);
+        let mut previous = 0.;
+        let mut total = 0.;
+        let mut change = 0.;
+        for n in 480..16320 {
+            let [body, detail] = v.frame(p, 0.);
+            let sample = body + detail;
+            // A continuing one-sided load leaves a nearly pure low note
+            // from 160 to 340 ms. A free pair still shimmers here.
+            if n >= 7680 {
+                total += sample * sample;
+                change += (sample - previous).powi(2);
+            }
+            previous = sample;
+        }
+        assert!(change > total * 0.12, "{change} vs {total}");
+    }
+
     #[test]
     fn air_release_changes_foot_chick_but_leaves_stick_excitation_alone() {
         let [plain, ports, ripple] = [0, 1, 2].map(|seat| {
@@ -897,6 +932,7 @@ pub(super) struct Wash {
     pub(super) tip_band: f32,
     bow: f32,
     hat_ring: f32,
+    pub(super) rebound: f32,
     directional: f32,
     moving: f32,
     radiated: f32,
@@ -905,6 +941,7 @@ pub(super) struct Wash {
     smooth: f32,
     bright: f32,
     bright_out: f32,
+    pedal_noise: f32,
 }
 impl Wash {
     pub fn rest(&mut self) {
@@ -915,6 +952,7 @@ impl Wash {
             m.y = [0.; 2];
         }
         self.hat_ring = 0.;
+        self.rebound = 0.;
         self.directional = 0.;
         self.moving = 0.;
         self.radiated = 0.;
@@ -922,6 +960,7 @@ impl Wash {
         self.smooth = 0.;
         self.bright = 0.;
         self.bright_out = 0.;
+        self.pedal_noise = 0.;
     }
 
     pub fn excite(&mut self, impulse: f32) {
@@ -1006,13 +1045,20 @@ impl Wash {
         self.radiated * ((hiss - self.smooth * 0.8) * (2.10 - 0.72 * contact))
     }
 
-    pub fn hat(&mut self, hiss: f32, ring: f32, loss: f32, open: f32) -> f32 {
+    pub fn hat(&mut self, hiss: f32, ring: f32, loss: f32, open: f32, burst: f32) -> Pair {
         // The two plates rub and rattle in contact. When separated the
         // short wavelengths die away first, exposing a darker wash.
         // At the end of the pedal travel the plates separate completely.
         // Stick attack survives even as the rubbing sound disappears.
         let free = open.powi(10);
-        let sizzle = self.decay_tip(loss).min(1.4) * (1. - 0.65 * free);
+        // Both rims unload together on a foot splash. The short waves
+        // radiate without continuing to bend just the upper plate.
+        self.rebound *= loss * self.fast_loss;
+        let sizzle = (self.decay_tip(loss) * (1. - 0.48 * free)
+            + self.rebound * (1. - 0.65 * free))
+            .min(1.4);
+        let foot_noise = 0.75 * hiss + 0.25 * self.pedal_noise;
+        self.pedal_noise = hiss;
         self.smooth += 0.38 * (hiss - self.smooth);
         self.bright += 0.38 * (self.smooth - self.bright);
         self.bright_out += 0.38 * (self.bright - self.bright_out);
@@ -1021,20 +1067,27 @@ impl Wash {
         let shoulder = self.shoulder_noise(hiss, loss);
         let tip = self.contact(0.963 * loss);
         self.hat_ring *= self.fast_loss * loss * (1. - 0.00012 * self.pair_contact);
-        let spray = self.hat_ring * (1. - 0.55 * free);
+        let spray = self.hat_ring * (1. - 0.16 * free);
         let drive = hiss * (1.32 * spray + 1.85 * tip + 0.91 * self.radiated + 0.86 * sizzle);
+        // The foot and stick excite the same upper bending clusters.
+        // Keep the rim response out of the stick hardness filter.
+        let rim = 0.65 * burst * hiss;
         let mut paired = 0.;
+        let mut pedal = 0.;
         for m in &mut self.bands {
             m.y[0] += m.weight * drive;
+            m.y[1] += m.weight * rim;
             m.step(loss);
             paired += m.x[0];
+            pedal += m.x[1];
         }
-        shoulder
+        let stick = shoulder
             + paired
             + (hiss - 0.74 * self.smooth) * (sizzle + 1.14 * spray + 4.4 * tip)
             + (0.40 + 0.30 * open * open + 0.14 * loose)
                 * (self.bright_out - 0.4 * self.bright)
-                * ring
+                * ring;
+        [stick, pedal + 0.77 * burst * (foot_noise - self.smooth)]
     }
 
     pub fn configure(&mut self, id: usize, p: Piece) {
@@ -1234,7 +1287,6 @@ pub(super) struct RimContact {
     burst: f32,
     speed: f32,
     active: bool,
-    pub band: f32,
 }
 impl RimContact {
     fn configure(&mut self, p: Piece) {
@@ -1242,7 +1294,6 @@ impl RimContact {
         let outlet = [0., 0.89, 0.72][p.plate.seat];
         let leak = (slope * 165. + 0.24 * p.holes as f32).min(1.);
         self.vent = outlet + (1. - outlet) * leak;
-        self.band = 0.22 + 0.35 * self.vent;
         for (i, s) in self.sectors.iter_mut().enumerate() {
             let ripple = if p.plate.seat == 2 && i % 2 == 1 {
                 0.0012
@@ -1297,7 +1348,9 @@ impl RimContact {
             let phi = TAU * i as f32 / SECTORS as f32;
             for (k, [top, bottom]) in modes.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                 let normal = surface::basis(HAT, 2 * k, 1., phi);
-                let drive = strength * top.weight * 0.65;
+                // A wide region of contact moves the lower bending
+                // families coherently. Short waves lose phase around the rim.
+                let drive = strength * top.weight * (0.66 + 4.3 / (1. + (top.hz / 1150.).powi(4)));
                 for (j, n) in normal.into_iter().enumerate() {
                     top.y[j] -= drive * n;
                     bottom.y[j] += drive * n * bottom.inverse_mass / top.inverse_mass;
@@ -1306,7 +1359,7 @@ impl RimContact {
         }
         touched
     }
-    pub fn sound(&mut self, hiss: f32, loss: f32) -> f32 {
+    pub fn sound(&mut self, loss: f32) -> f32 {
         // Plate contact builds over several milliseconds as the rim
         // sectors meet. Faster closures brighten the burst and exhaust
         // the contact energy sooner. Leave a slower, quieter tail.
@@ -1315,6 +1368,6 @@ impl RimContact {
         self.level *= loss * (1. - rate);
         self.burst =
             loss * (self.burst + rate * (self.level * (2.0 + 5.0 * self.speed) - self.burst));
-        self.burst * hiss
+        self.burst * (0.93 + 0.10 * self.vent)
     }
 }

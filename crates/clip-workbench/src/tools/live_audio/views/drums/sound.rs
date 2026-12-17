@@ -523,7 +523,9 @@ impl Engine {
         let old_gap = self.state.kit.pieces[HAT].open;
         self.apply(msg.setup, !matches!(msg.action, Some(Action::Foot(_))));
         if let Some(action) = msg.action {
-            let duplicate = self.pedal_age <= 1920 && old_gap <= 0.12;
+            let duplicate = self.pedal_age <= 1920
+                && old_gap <= 0.12
+                && matches!(action, Action::Foot(speed) if self.voices[HAT].pedal_covers(speed));
             self.articulate(action, 0., duplicate);
         }
     }
