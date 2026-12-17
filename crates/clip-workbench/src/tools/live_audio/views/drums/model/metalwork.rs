@@ -73,6 +73,46 @@ impl Outline {
         self.lift_mm * u * u * (3. - 2. * u) * (f32::from(self.waves) * angle).cos()
     }
 
+    /// Include every corner even if the drawing resolution is not a
+    /// multiple of the number of sides. Straight edges stay straight.
+    pub fn contour(self, samples: usize) -> impl Iterator<Item = Pt> {
+        let sides = usize::from(self.sides.max(1));
+        let steps = samples.max(sides).next_multiple_of(sides);
+        let offset = if self.sides == 0 {
+            0.
+        } else {
+            PI / sides as f32
+        };
+        (0..steps).map(move |j| {
+            let a = offset + TAU * j as f32 / steps as f32;
+            unit(a) * self.radius(a)
+        })
+    }
+
+    /// Parts of a segment outside the inscribed polygon. Radial and
+    /// circumferential mesh wires already lie within the circular blank.
+    fn clip(self, p: Pt, d: Pt, gaps: &mut Vec<(f32, f32)>) {
+        let n = usize::from(self.sides);
+        if n == 0 {
+            return;
+        }
+        let limit = (PI / n as f32).cos();
+        for j in 0..n {
+            let normal = unit(TAU * j as f32 / n as f32);
+            let a = p.dot(&normal) - limit;
+            let b = a + d.dot(&normal);
+            match (a > 0., b > 0.) {
+                (true, true) => {
+                    gaps.push((0., 1.));
+                    return;
+                }
+                (true, false) => gaps.push((0., a / (a - b))),
+                (false, true) => gaps.push((a / (a - b), 1.)),
+                _ => {}
+            }
+        }
+    }
+
     fn fits(self, bore: &Bore, web: f32) -> bool {
         if self.sides == 0 {
             if bore.center.norm() + bore.extent() + web <= 1. {

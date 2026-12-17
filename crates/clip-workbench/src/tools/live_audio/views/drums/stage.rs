@@ -48,7 +48,13 @@ impl Face {
             lift: if angled { size * 0.0024 } else { 0. },
         }
     }
-    fn paint(self, p: &Painter, piece: Piece, i: usize) {
+    fn perimeter(self, outline: metalwork::Outline, extra: f32) -> Vec<Pos2> {
+        outline
+            .contour(80)
+            .map(|v| self.c + vec2(v.x, v.y) * (self.radii() + Vec2::splat(extra)))
+            .collect()
+    }
+    fn paint(self, p: &Painter, piece: Piece, i: usize, builder: &construction::Builder) {
         let depth = self.depth(piece, i);
         if self.lift > 0. && metal(i) {
             let joint = self.c + vec2(0., self.r * 1.16);
@@ -61,6 +67,30 @@ impl Face {
             }
         }
         let shadow = self.c + vec2(2., 5. + depth);
+        if let Some(image) = builder.thumbnail(i) {
+            let outline = builder
+                .plates
+                .get(i)
+                .map(|s| s.top.sheet.outline)
+                .unwrap_or_default();
+            p.add(egui::Shape::convex_polygon(
+                Self { c: shadow, ..self }.perimeter(outline, 2.),
+                Color32::from_black_alpha(80),
+                egui::Stroke::NONE,
+            ));
+            p.image(
+                image,
+                Rect::from_center_size(self.c, 2. * self.radii()),
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                Color32::WHITE,
+            );
+            p.add(egui::Shape::closed_line(
+                self.perimeter(outline, 0.),
+                (1., Color32::from_white_alpha(86)),
+            ));
+            p.circle_filled(self.c, 3., Color32::from_gray(43));
+            return;
+        }
         p.add(egui::Shape::ellipse_filled(
             shadow,
             self.radii() + Vec2::splat(3.),
@@ -92,6 +122,15 @@ impl Face {
     }
     fn local(self, v: Vec2) -> Vec2 {
         vec2(v.x, v.y / self.aspect) / self.r
+    }
+    fn hit(self, pt: Pos2, outline: metalwork::Outline) -> Option<Vec2> {
+        let local = self.local(pt - self.c);
+        (local.length() <= outline.radius(local.angle())).then_some(local)
+    }
+    fn obscures(self, pt: Pos2, piece: Piece, i: usize) -> bool {
+        let depth = self.depth(piece, i);
+        let dy = (pt.y - self.c.y).clamp(depth.min(0.), depth.max(0.));
+        depth != 0. && self.local(pt - self.c - vec2(0., dy)).length_sq() <= 1.
     }
     fn radii(self) -> Vec2 {
         self.project(vec2(1., 1.))
@@ -228,12 +267,25 @@ pub(super) fn cutout_centers(pattern: usize) -> impl Iterator<Item = (Vec2, f32)
     })
 }
 
-pub(super) fn contact(i: usize, piece: Piece, uv: Vec2) -> Vec2 {
-    if !metal(i) || piece.holes == 0 {
-        return uv;
+impl Drums {
+    pub(super) fn contact(&self, i: usize, uv: Vec2) -> Vec2 {
+        let piece = self.kit.pieces[i];
+        let (r, angle) = if let Some(s) = self.builder.plates.get(i) {
+            s.top.sheet.nearest(uv.length(), uv.angle())
+        } else if metal(i) && piece.holes != 0 {
+            nearest_metal(piece.holes, uv.length(), uv.angle())
+        } else {
+            return uv;
+        };
+        Vec2::angled(angle) * r
     }
-    let (r, angle) = nearest_metal(piece.holes, uv.length(), uv.angle());
-    Vec2::angled(angle) * r
+    fn outline(&self, i: usize) -> metalwork::Outline {
+        self.builder
+            .plates
+            .get(i)
+            .map(|s| s.top.sheet.outline)
+            .unwrap_or_default()
+    }
 }
 fn skin(p: &Painter, face: Face, piece: Piece, i: usize) {
     let Face { c, r, .. } = face;
@@ -516,13 +568,10 @@ impl Drums {
             // A nearer shell can obscure a playable head behind it.
             for i in visible.clone().rev() {
                 let face = at(i);
-                let delta = face.local(pt - face.c);
-                if delta.length_sq() <= 1. {
+                if let Some(delta) = face.hit(pt, self.outline(i)) {
                     return Some((i, delta, face));
                 }
-                let depth = face.depth(self.kit.pieces[i], i);
-                let dy = (pt.y - face.c.y).clamp(depth.min(0.), depth.max(0.));
-                if face.local(pt - face.c - vec2(0., dy)).length_sq() <= 1. {
+                if face.obscures(pt, self.kit.pieces[i], i) {
                     break;
                 }
             }
@@ -530,7 +579,7 @@ impl Drums {
         });
         for i in visible {
             let face = at(i);
-            face.paint(&p, self.kit.pieces[i], i);
+            face.paint(&p, self.kit.pieces[i], i, &self.builder);
             self.mark(ui, &p, i, face, now);
         }
 
@@ -547,7 +596,7 @@ impl Drums {
             }
         }
         if let Some((i, delta, face)) = hovered {
-            let delta = contact(i, self.kit.pieces[i], delta);
+            let delta = self.contact(i, delta);
             let pt = face.c + face.project(delta);
             self.sweep_at(ui, &response, i, delta, face.local(response.drag_delta()));
             self.play_at(ui, response, i, delta, pt);
@@ -588,7 +637,7 @@ impl Drums {
         let response = response.on_hover_text(format!(
             "{} · {}  ·  Right-click to damp",
             NAMES[i],
-            zone(i, radial, self.kit.pieces[i])
+            zone(i, radial, self.playing_kit().pieces[i])
         ));
         if response.clicked() || response.secondary_clicked() {
             self.select(i);
@@ -624,11 +673,11 @@ impl Drums {
             1.
         };
         if selected || age < 0.20 {
-            p.add(egui::Shape::ellipse_stroke(
-                c,
-                face.radii() + Vec2::splat(3.),
+            p.add(egui::Shape::closed_line(
+                face.perimeter(self.outline(i), 3.),
                 (3., trace_color(ui, if age < 0.20 { GOLD } else { AQUA })),
             ));
+
             if age < 0.20 {
                 ui.ctx().request_repaint_after(Duration::from_millis(40));
             }
@@ -647,7 +696,8 @@ impl Drums {
             selected,
         );
         if selected {
-            let dot = c + face.project(Vec2::angled(self.play.angle[i]) * self.play.radius[i]);
+            let dot = c + face
+                .project(self.contact(i, Vec2::angled(self.play.angle[i]) * self.play.radius[i]));
             p.circle_stroke(dot, 5., (2., Color32::BLACK));
             p.circle_stroke(dot, 7., (1.5, Color32::WHITE));
         }

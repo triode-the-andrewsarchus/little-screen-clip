@@ -61,10 +61,11 @@ impl Drums {
         size: f32,
         faces: &[Face; N],
     ) -> Kit {
+        let outlines: [_; N] = std::array::from_fn(|i| self.outline(i));
         let hovered = |pt: Pos2| {
             self.kit
                 .bank(self.play.percussion)
-                .filter(|&i| (pt - faces[i].c).length() <= faces[i].r)
+                .filter(|&i| faces[i].hit(pt, outlines[i]).is_some())
                 .min_by(|&i, &j| {
                     (pt - faces[i].c)
                         .length_sq()
@@ -153,7 +154,7 @@ impl Drums {
             .chain([id])
         {
             let f = face(i, &preview);
-            f.paint(&p, preview.pieces[i], i);
+            f.paint(&p, preview.pieces[i], i, &self.builder);
         }
         let source = face(id, &preview).c;
         for (side, label) in [(-1., "L"), (1., "R")] {

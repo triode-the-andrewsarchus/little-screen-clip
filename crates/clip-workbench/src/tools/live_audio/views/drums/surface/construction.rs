@@ -15,6 +15,8 @@ mod element;
 mod field;
 mod finish;
 mod radiation;
+mod rim;
+pub use rim::{Rim, SECTORS};
 mod ritz;
 mod work;
 
@@ -127,13 +129,12 @@ impl Request {
         };
         let top = build(0)?;
         let bottom = if self.hats { Some(build(1)?) } else { None };
-        let (rim, air_gap_mm) = meeting(&top, bottom.as_ref());
+        let rim = rim::meeting(&top, bottom.as_ref());
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Some(Solution {
             stock: self.stock,
             serial: NEXT.fetch_add(1, Relaxed),
             rim,
-            air_gap_mm,
             top,
             bottom,
             families,
@@ -175,51 +176,10 @@ impl Family {
     }
 }
 
-pub struct Rim {
-    pub index: usize,
-    pub x: f32,
-    pub height_mm: f32,
-}
-
-/// Sample the two physical outlines at their common contact radius.
-/// Integrate leakage around the entire circumference, independently of
-/// the coarser pedal impulse sectors (e.g. 24 waves on 16 sectors).
-fn meeting(top: &Skin, bottom: Option<&Skin>) -> (Vec<Rim>, f32) {
-    let Some(lower) = bottom else {
-        return (Vec::new(), 0.);
-    };
-    let mut out = Vec::new();
-    let mut mean = 0.;
-    let mut min = f32::INFINITY;
-    for i in 0..SPOKES {
-        let a = (TAU * i as f64 / SPOKES as f64) as f32;
-        let r = top
-            .sheet
-            .outline
-            .radius(a)
-            .min(lower.sheet.outline.radius(a));
-        let p = metalwork::unit(a) * r;
-        let height = |s: &Skin| s.sheet.relief_mm(p) + s.profile.elevation(r) * s.sheet.radius_mm;
-        let z = height(top) + height(lower);
-        mean += z;
-        min = min.min(z);
-        if i % (SPOKES / 16) == 0 {
-            let index = (r * RINGS as f32).round() as usize * SPOKES + i;
-            out.push(Rim {
-                index,
-                x: p.x,
-                height_mm: z,
-            });
-        }
-    }
-    (out, (mean / SPOKES as f32 - min).max(0.))
-}
-
 pub struct Solution {
     stock: blank::Stock,
     pub serial: u64,
     pub rim: Vec<Rim>,
-    pub air_gap_mm: f32,
     pub top: Skin,
     pub bottom: Option<Skin>,
     pub families: [Family; PARTS],

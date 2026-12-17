@@ -17,7 +17,13 @@ use std::{
 // Enough for both sides of a full kit, including the extra crash.
 const LIMIT: usize = 12;
 const DEBOUNCE: f64 = 0.18;
-type Job = AsyncSlot<Arc<Request>, Option<Arc<Solution>>>;
+type Job = AsyncSlot<Arc<Request>, Option<(Arc<Solution>, egui::ColorImage)>>;
+
+struct Ready {
+    request: Arc<Request>,
+    solution: Arc<Solution>,
+    image: egui::TextureHandle,
+}
 
 enum Status {
     Waiting(f64),
@@ -32,7 +38,7 @@ struct Choice {
 #[derive(Default)]
 pub(super) struct Builder {
     pub plates: Plates,
-    cache: VecDeque<(Arc<Request>, Arc<Solution>)>,
+    cache: VecDeque<Ready>,
     choices: [Option<Choice>; N],
     job: Option<Job>,
 }
@@ -59,8 +65,15 @@ impl Builder {
     pub fn lookup(&self, id: usize, p: Piece, d: &metalwork::Design) -> Option<&Arc<Solution>> {
         self.cache
             .iter()
-            .find(|(q, _)| q.matches(p, d) && q.hats == (id == HAT))
-            .map(|(_, s)| s)
+            .find(|v| v.request.matches(p, d) && v.request.hats == (id == HAT))
+            .map(|v| &v.solution)
+    }
+    pub fn thumbnail(&self, id: usize) -> Option<egui::TextureId> {
+        let s = self.plates.get(id)?;
+        self.cache
+            .iter()
+            .find(|v| v.solution.serial == s.serial)
+            .map(|v| v.image.id())
     }
 
     fn choose(&mut self, id: usize, p: Piece, d: Option<&metalwork::Design>, now: f64) {
@@ -76,15 +89,15 @@ impl Builder {
             return;
         }
         let key = Request::new(id, p, d.clone());
-        if let Some(i) = self.cache.iter().position(|(q, _)| **q == key)
-            && let Some((request, solution)) = self.cache.remove(i)
+        if let Some(i) = self.cache.iter().position(|v| *v.request == key)
+            && let Some(built) = self.cache.remove(i)
         {
-            self.plates.set(id, Some(solution.clone()));
+            self.plates.set(id, Some(built.solution.clone()));
             self.choices[id] = Some(Choice {
-                request: request.clone(),
+                request: built.request.clone(),
                 status: Status::Playing,
             });
-            self.cache.push_front((request, solution));
+            self.cache.push_front(built);
         } else {
             // Leave the last complete sound and its matching motion live
             // until the replacement has actually finished.
@@ -95,7 +108,21 @@ impl Builder {
         }
     }
 
-    fn collect(&mut self, now: f64) {
+    fn remember(&mut self, v: Ready) {
+        // Sliding a control on one instrument must not evict the
+        // thumbnail or reusable basis of another live cymbal.
+        if self.cache.len() == LIMIT
+            && let Some(old) = self
+                .cache
+                .iter()
+                .rposition(|entry| (0..N).all(|id| self.plates.serial(id) != entry.solution.serial))
+        {
+            self.cache.remove(old);
+        }
+        self.cache.push_front(v);
+    }
+
+    fn collect(&mut self, ctx: &egui::Context, now: f64) {
         let wanted =
             |key: &Arc<Request>| self.choices.iter().flatten().any(|c| *c.request == **key);
         if self.job.as_ref().is_some_and(|j| !wanted(&j.key)) {
@@ -104,10 +131,17 @@ impl Builder {
         let Some((key, result)) = AsyncSlot::take_ready(&mut self.job) else {
             return;
         };
-        if let Ok(Some(s)) = &result {
-            self.cache.push_front((key.clone(), s.clone()));
-            self.cache.truncate(LIMIT);
-        }
+        let result = result.map(|opt| {
+            opt.map(|(solution, raster)| {
+                let image = ctx.load_texture("kit cymbal", raster, egui::TextureOptions::LINEAR);
+                self.remember(Ready {
+                    request: key.clone(),
+                    solution: solution.clone(),
+                    image,
+                });
+                solution
+            })
+        });
         for (id, choice) in self.choices.iter_mut().enumerate() {
             let Some(c) = choice.as_mut().filter(|c| *c.request == *key) else {
                 continue;
@@ -135,19 +169,32 @@ impl Builder {
         for (id, &piece) in kit.pieces.iter().enumerate().filter(|(id, _)| metal(*id)) {
             self.choose(id, piece, designs.get(&id).filter(|_| kit.has(id)), now);
         }
-        self.collect(now);
-        let next = std::iter::once(selected)
-            .chain(0..N)
-            .filter_map(|id| self.choices[id].as_ref())
-            .find(|c| matches!(c.status,Status::Waiting(due) if now>=due));
-        if let Some(choice) = next
+        self.collect(ctx, now);
+        let next = std::iter::once(selected).chain(0..N).find(|&id| {
+            self.choices[id]
+                .as_ref()
+                .is_some_and(|c| matches!(c.status,Status::Waiting(due) if now>=due))
+        });
+        if let Some(id) = next
+            && let Some(choice) = &self.choices[id]
             && self.job.is_none()
         {
             let q = choice.request.clone();
+            let alloy = kit.pieces[id].material;
             self.job = Some(AsyncSlot::new(
                 q.clone(),
                 Task::start_unbounded(BackgroundJobs::global(), move |stop| {
-                    q.solve(&|| stop.load(Relaxed)).map(Arc::new)
+                    let cancel = || stop.load(Relaxed);
+                    let s = q.solve(&cancel)?;
+                    let image = super::design::render(
+                        s.top.profile,
+                        alloy,
+                        &s.top.sheet,
+                        256,
+                        true,
+                        &cancel,
+                    )?;
+                    Some((Arc::new(s), image))
                 }),
             ));
         }

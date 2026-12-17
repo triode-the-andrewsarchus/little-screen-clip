@@ -10,12 +10,13 @@ mod grid;
 pub(super) const PAD_COLOR: Color32 = Color32::from_rgb(211, 157, 255);
 // Resolve the retained plate modes (up to 18 radial nodes and 39
 // angular cycles) without folding short waves into false low modes.
-const RINGS: usize = 40;
-const SPOKES: usize = 96;
+use surface::construction::{RINGS, SECTORS, SPOKES, Solution};
 
 #[derive(Default)]
 pub struct Motion {
-    grid: grid::Grid,
+    grids: [grid::Grid; 2],
+    solved: Option<std::sync::Arc<Solution>>,
+    tilt_deg: f32,
     basis: Vec<Field>,
     frames: Vec<sound::Snapshot>,
     id: Option<usize>,
@@ -46,17 +47,9 @@ impl Motion {
             self.plate = plates.serial(id);
             self.clear();
             self.id = Some(id);
-            self.basis.clear();
-            for j in 0..=RINGS {
-                let radius = j as f32 / RINGS as f32;
-                let radial: [_; PARTS] = std::array::from_fn(|k| surface::radial(id, k, radius));
-                for n in 0..SPOKES {
-                    let a = TAU * n as f32 / SPOKES as f32;
-                    self.basis.push(radial.map(|(order, scale)| {
-                        let (s, c) = (a * order as f32).sin_cos();
-                        [scale * c, scale * s]
-                    }));
-                }
+            self.solved = plates.get(id).cloned();
+            if self.solved.is_none() {
+                self.load_basis(id);
             }
         }
         let Some(rx) = &mut audio.motion else { return };
@@ -80,6 +73,40 @@ impl Motion {
             self.cursor = self.frames.len().saturating_sub(1) as f32;
         }
     }
+    fn load_basis(&mut self, id: usize) {
+        self.basis.clear();
+        for j in 0..=RINGS {
+            let radius = j as f32 / RINGS as f32;
+            let radial: [_; PARTS] = std::array::from_fn(|k| surface::radial(id, k, radius));
+            for n in 0..SPOKES {
+                let a = TAU * n as f32 / SPOKES as f32;
+                self.basis.push(radial.map(|(order, scale)| {
+                    let (s, c) = (a * order as f32).sin_cos();
+                    [scale * c, scale * s]
+                }));
+            }
+        }
+    }
+    fn shapes(&self) -> &[Field] {
+        self.solved.as_ref().map_or(&self.basis, |s| &s.grid)
+    }
+    fn leading_edge(&self) -> &Field {
+        if let Some(s) = &self.solved
+            && !s.rim.is_empty()
+        {
+            let first = s.contacts(self.tilt_deg).points;
+            let slope = self.tilt_deg.to_radians().tan() * s.top.sheet.radius_mm;
+            let gap = |j: usize| s.rim[j].height_mm - slope * s.rim[j].x;
+            let index = first
+                .into_iter()
+                .min_by(|a, b| gap(*a).total_cmp(&gap(*b)))
+                .unwrap_or(0);
+            &s.rim[index].field
+        } else {
+            &self.shapes()[RINGS * SPOKES]
+        }
+    }
+
     fn controls(&mut self, ui: &mut Ui, id: usize) {
         ui.horizontal_wrapped(|ui| {
             ui.strong(NAMES[id]);
@@ -158,7 +185,7 @@ impl Motion {
         if self.frames.first().is_none_or(|f| f.pedal_rim.is_none()) {
             return false;
         }
-        let shape = &self.basis[RINGS * SPOKES];
+        let shape = self.leading_edge();
         let closure = self
             .frames
             .iter()
@@ -409,6 +436,26 @@ impl Motion {
         }
         busy
     }
+    fn mark_contacts(&self, p: &Painter, nodes: &[(Pos2, Color32)], mask: u16, accent: Color32) {
+        let contacts = self
+            .solved
+            .as_ref()
+            .filter(|s| !s.rim.is_empty())
+            .map(|s| (s, s.contacts(self.tilt_deg)));
+        for i in 0..SECTORS {
+            if mask & (1 << i) == 0 {
+                continue;
+            }
+            let pt = if let Some((s, sectors)) = &contacts {
+                let rim = &s.rim[sectors.points[i]];
+                grid::Sample::at(rim.radius, rim.angle).point(nodes)
+            } else {
+                nodes[RINGS * SPOKES + i * SPOKES / SECTORS].0
+            };
+            p.circle_filled(pt, 4., accent);
+        }
+    }
+
     fn mesh(&self, ui: &Ui, p: &Painter, c: Pos2, r: f32, layer: Layer) -> Vec<(Pos2, Color32)> {
         let fg = trace_color(ui, if layer.lower() { BLUE } else { AQUA });
         let accent = trace_color(ui, GOLD);
@@ -416,12 +463,16 @@ impl Motion {
         let gain = [1., 2., 0.5][self.gain];
         let tilt = layer.tilt();
         let scale = if layer.plate.is_some() { 5.5 } else { 0.32 };
-        let mut nodes = Vec::with_capacity(self.basis.len());
-        for (j, shape) in self.basis.iter().enumerate() {
+        let grid = &self.grids[usize::from(layer.lower())];
+        let layer = layer.profile(self.solved.as_deref());
+        let shapes = self.shapes();
+        let mut nodes = Vec::with_capacity(shapes.len());
+        for (j, shape) in shapes.iter().enumerate() {
             let d = frame.map_or(0., |f| layer.displacement(shape, &f.field));
             let uv = grid::uv(j);
             let displacement = (d * scale * gain).tanh();
-            let lift = layer.height(uv);
+            let relief = grid.relief.get(j).copied().unwrap_or(0.);
+            let lift = layer.height(uv) + if layer.lower() { -relief } else { relief };
             // Amplify motion while keeping a closed pair on opposite
             // sides of its contact plane.
             let y = match layer.hat {
@@ -433,17 +484,12 @@ impl Motion {
             let ink = fg.lerp_to_gamma(accent, (displacement.abs() * 1.65).min(1.));
             nodes.push((pt, ink));
         }
-        self.grid.paint(p, &nodes);
+        grid.paint(p, &nodes);
         if let Some(f) = frame
             && !layer.lower()
         {
             if let Some(mask) = f.pedal_rim {
-                for i in 0..16 {
-                    let node = nodes[RINGS * SPOKES + i * SPOKES / 16].0;
-                    if mask & (1 << i) != 0 {
-                        p.circle_filled(node, 4., accent);
-                    }
-                }
+                self.mark_contacts(p, &nodes, mask, accent);
             } else {
                 draw_contact(p, f, &nodes, r, layer.tilt());
             }
@@ -569,6 +615,20 @@ struct Layer {
     gap: f32,
 }
 impl Layer {
+    fn profile(mut self, solution: Option<&Solution>) -> Self {
+        if let (Some(s), Some(p)) = (solution, self.plate) {
+            let mut plate = s.skin(self.lower()).profile;
+            plate.tilt_deg = p.tilt_deg;
+            // Custom undulations come from the same height field used
+            // by the contact solver. Do not add the factory ripple.
+            plate.seat = 0;
+            if self.lower() {
+                self.gap -= s.contacts(p.tilt_deg).seat_mm / s.top.sheet.radius_mm;
+            }
+            self.plate = Some(plate);
+        }
+        self
+    }
     fn lower(self) -> bool {
         self.hat == Some(1)
     }
@@ -621,11 +681,25 @@ impl Drums {
     }
     fn surface_layers(&mut self, ui: &Ui, p: &Painter, c: Pos2, r: f32) -> Layer {
         let id = self.play.selected;
-        self.motion.grid.set(if metal(id) {
+        let m = &mut self.motion;
+        m.tilt_deg = self.kit.pieces[id].plate.tilt_deg;
+        let pattern = if metal(id) {
             self.kit.pieces[id].holes
         } else {
             0
-        });
+        };
+        for (i, grid) in m
+            .grids
+            .iter_mut()
+            .enumerate()
+            .take(1 + usize::from(id == HAT))
+        {
+            grid.set(
+                pattern,
+                m.plate,
+                m.solved.as_ref().map(|s| &s.skin(i == 1).sheet),
+            );
+        }
         let mut layer = Layer {
             plate: metal(id).then_some(self.kit.pieces[id].plate),
             ..Default::default()
@@ -674,7 +748,7 @@ impl Drums {
         let nodes = self.motion.mesh(ui, &p, c, r, layer);
         let project = |point: Vec2| grid::Sample::at(point.length(), point.angle()).point(&nodes);
         let frame = self.motion.frames.get(self.motion.cursor as usize);
-        let piece = self.kit.pieces[id];
+        let piece = self.playing_kit().pieces[id];
         let hardware = match kind(id) {
             SNARE if wires => wire_bed(ui, &p, c, r, piece, frame),
             KICK => beater(ui, &p, c, r, piece, frame),
@@ -693,7 +767,7 @@ impl Drums {
             && let Some(delta) = grid::pick((cursor.x - c.x) / r, cursor.y, |pt| project(pt).y)
         {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-            let delta = stage::contact(id, piece, delta);
+            let delta = self.contact(id, delta);
             let target = project(delta);
             p.circle_stroke(target, 6., (2., GOLD));
             let travel = res.drag_delta() / vec2(r, r * layer.tilt());
@@ -881,7 +955,11 @@ impl Drums {
                 hat: layer.hat.map(|_| usize::from(bottom)),
                 ..layer
             };
-            let lift = mic_layer.height(dir * radius).abs() * r;
+            let lift = mic_layer
+                .profile(self.motion.solved.as_deref())
+                .height(dir * radius)
+                .abs()
+                * r;
             let anchor =
                 c + vec2(dir.x, dir.y * layer.tilt()) * (radius * r) + vec2(0., sign * lift);
             let edge = if below {

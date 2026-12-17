@@ -58,6 +58,24 @@ fn contact_motion_and_microphone_share_the_solved_axes_even_after_a_second_hit()
 }
 
 #[test]
+fn waves_at_the_sector_count_seat_at_troughs_with_an_open_air_path() {
+    let p = Kit::default().pieces[HAT];
+    let mut d = Design::from_piece(p);
+    let lower = d.face_mut(true);
+    *lower = Template::Wave.face();
+    lower.outline.waves = 16;
+    let s = Request::new(HAT, p, d).solve(&|| false).unwrap();
+    let c = s.contacts(0.);
+    assert!((c.air_gap_mm - 0.85).abs() < 0.01);
+    for j in c.points {
+        assert!((s.rim[j].height_mm - c.seat_mm).abs() < 0.001);
+    }
+    let tilt = s.contacts(1.8);
+    assert!(tilt.seat_mm > c.seat_mm && tilt.seat_mm < c.seat_mm + 0.3);
+    assert_eq!(tilt.air_gap_mm, c.air_gap_mm);
+}
+
+#[test]
 fn unpowered_collisions_with_a_flat_vented_lower_plate_transfer_but_cannot_add_energy() {
     let (mut p, mut v) = on_blank(HAT, Template::Vent);
     p.open = 0.;

@@ -1,12 +1,14 @@
 //! Clip the resting wire grid in plate coordinates. Reuse the intersections
 //! and the edge interpolation weights while the plate is moving.
 use super::*;
+use metalwork::{Bore, Cut, Cutter, Pt, Sheet};
 
 type Node = (Pos2, Color32);
 
 #[derive(Default)]
 pub(super) struct Grid {
-    pattern: Option<usize>,
+    pattern: Option<(usize, u64)>,
+    pub relief: Vec<f32>,
     wires: Vec<Wire>,
     bores: Vec<Vec<Sample>>,
 }
@@ -26,6 +28,10 @@ pub(super) struct Sample {
 }
 
 impl Sample {
+    fn from_point(pt: Pt) -> Self {
+        Self::at(pt.norm(), pt.y.atan2(pt.x))
+    }
+
     pub(super) fn at(r: f32, angle: f32) -> Self {
         let u = angle.rem_euclid(TAU) * SPOKES as f32 / TAU;
         let v = r.clamp(0., 1.) * RINGS as f32;
@@ -49,24 +55,46 @@ impl Sample {
 }
 
 impl Grid {
-    pub(super) fn set(&mut self, pattern: usize) {
-        if self.pattern == Some(pattern) {
+    pub(super) fn set(&mut self, pattern: usize, serial: u64, surface: Option<&Sheet>) {
+        if self.pattern == Some((pattern, serial)) {
             return;
         }
-        self.pattern = Some(pattern);
+        self.pattern = Some((pattern, serial));
         self.wires.clear();
         self.bores.clear();
-        let holes: Vec<_> = stage::cutout_centers(pattern).collect();
-        for &(center, size) in &holes {
-            let steps = (size * 230.).ceil().max(10.) as usize;
-            self.bores.push(
-                (0..steps)
-                    .map(|j| {
-                        let pt = center + Vec2::angled(TAU * j as f32 / steps as f32) * size;
-                        Sample::at(pt.length(), pt.angle())
-                    })
-                    .collect(),
-            );
+        self.relief.clear();
+        let round = |center: Vec2, size| {
+            Cut {
+                center: center.into(),
+                tool: Cutter::round(size),
+            }
+            .bore()
+        };
+        let holes = if let Some(sheet) = surface {
+            self.relief.extend((0..(RINGS + 1) * SPOKES).map(|j| {
+                let xy = uv(j);
+                sheet.relief_mm(Pt::new(xy.x, xy.y)) / sheet.radius_mm
+            }));
+            for cut in &sheet.cuts {
+                self.outline(&cut.bore);
+            }
+            if sheet.outline.sides > 0 {
+                self.bores.push(
+                    sheet
+                        .outline
+                        .contour(SPOKES)
+                        .map(Sample::from_point)
+                        .collect(),
+                );
+            }
+            vec![round(Vec2::ZERO, sheet.hub)]
+        } else {
+            stage::cutout_centers(pattern)
+                .map(|(c, r)| round(c, r))
+                .collect()
+        };
+        for bore in &holes {
+            self.outline(bore);
         }
         let mut gaps = Vec::new();
         for i in 0..RINGS * SPOKES {
@@ -75,21 +103,34 @@ impl Grid {
             // Sample along each wire at the full spatial resolution, but
             // leave room between adjacent wires to read the moving surface.
             if i.is_multiple_of(2) {
-                self.clip(i, outer, &holes, &mut gaps);
+                self.clip(i, outer, &holes, surface, &mut gaps);
             }
             if (outer / SPOKES).is_multiple_of(2) {
-                self.clip(outer, next, &holes, &mut gaps);
+                self.clip(outer, next, &holes, surface, &mut gaps);
             }
         }
     }
-    fn clip(&mut self, a: usize, b: usize, holes: &[(Vec2, f32)], gaps: &mut Vec<(f32, f32)>) {
+    fn outline(&mut self, bore: &Bore) {
+        let n = (bore.extent() * 230.).ceil() as usize;
+        self.bores
+            .push(bore.vertices(n).map(Sample::from_point).collect());
+    }
+
+    fn clip(
+        &mut self,
+        a: usize,
+        b: usize,
+        holes: &[Bore],
+        surface: Option<&Sheet>,
+        gaps: &mut Vec<(f32, f32)>,
+    ) {
         gaps.clear();
-        let origin = uv(a);
-        let line = uv(b) - origin;
-        for &(center, radius) in holes {
-            if let Some(gap) = gap_on_line(line, center - origin, radius) {
-                gaps.push(gap);
-            }
+        let start = uv(a);
+        let line = uv(b) - start;
+        let (p, d) = (Pt::new(start.x, start.y), Pt::new(line.x, line.y));
+        gaps.extend(holes.iter().filter_map(|h| h.interval(p, d)));
+        if let Some(sheet) = surface {
+            sheet.clip(p, d, gaps);
         }
         gaps.sort_unstable_by(|x, y| x.0.total_cmp(&y.0));
         let mut start: f32 = 0.;
@@ -133,6 +174,7 @@ pub(super) fn uv(i: usize) -> Vec2 {
     Vec2::angled(TAU * (i % SPOKES) as f32 / SPOKES as f32) * ((i / SPOKES) as f32 / RINGS as f32)
 }
 
+#[cfg(test)]
 fn gap_on_line(line: Vec2, center: Vec2, radius: f32) -> Option<(f32, f32)> {
     let norm = line.length_sq();
     let nearest = line.dot(center) / norm;
@@ -178,7 +220,7 @@ mod tests {
     fn the_drawn_bores_are_open_and_receive_contact_only_on_their_edges() {
         let mut grid = Grid::default();
         for pattern in [1, 2, 3, 4, 0] {
-            grid.set(pattern);
+            grid.set(pattern, 0, None);
             let holes: Vec<_> = stage::cutout_centers(pattern).collect();
             assert_eq!(grid.bores.len(), holes.len());
             for &(center, size) in &holes {
@@ -202,6 +244,26 @@ mod tests {
         assert_eq!(grid.wires.len(), RINGS * SPOKES);
         let rim = grid.wires.iter().filter(|w| w.a >= RINGS * SPOKES);
         assert_eq!(rim.count(), SPOKES);
+    }
+
+    #[test]
+    fn custom_wires_clear_the_hub_punches_and_an_octagonal_edge() {
+        let mut grid = Grid::default();
+        for (i, template) in [metalwork::Template::Vintage, metalwork::Template::Petals]
+            .into_iter()
+            .enumerate()
+        {
+            let mut face = template.face();
+            face.outline.sides = 8;
+            let sheet = face.resolve(212.);
+            grid.set(0, i as u64, Some(&sheet));
+            assert_eq!(grid.bores.len(), sheet.cuts.len() + 2);
+            assert!(grid.wires.len() > RINGS * SPOKES / 2);
+            for w in &grid.wires {
+                let p = uv(w.a) + (uv(w.b) - uv(w.a)) * ((w.start + w.end) * 0.5);
+                assert!(sheet.metal(Pt::new(p.x, p.y)), "wire through air at {p:?}");
+            }
+        }
     }
 
     #[test]

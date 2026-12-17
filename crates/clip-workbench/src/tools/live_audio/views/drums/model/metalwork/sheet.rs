@@ -165,6 +165,20 @@ impl Sheet {
             .find(|&i| self.cuts[i].bore.contains(p))
     }
 
+    /// Append intersections in segment coordinates. Test only the
+    /// nearby tiles even on a practice plate with thousands of bores.
+    /// The caller merges overlapping intervals, including tile repeats.
+    pub fn clip(&self, p: Pt, d: Pt, gaps: &mut Vec<(f32, f32)>) {
+        self.outline.clip(p, d, gaps);
+        for tile in Tiles::region(p + 0.5 * d, 0.5 * d.norm()) {
+            gaps.extend(
+                self.holes.0[tile]
+                    .iter()
+                    .filter_map(|&i| self.cuts[usize::from(i)].bore.interval(p, d)),
+            );
+        }
+    }
+
     pub fn metal(&self, p: Pt) -> bool {
         let r2 = p.norm_squared();
         r2 + 3. * f32::EPSILON * r2 >= self.hub * self.hub

@@ -1899,7 +1899,7 @@ impl PlateScatter {
 // from the first touching point and an effective closing velocity, allowing
 // for the clutch rocking into alignment. Sector loads are projected onto
 // both plates with opposite impulse. A stick hit has its own excitation.
-const SECTORS: usize = 16;
+use surface::construction::SECTORS;
 #[derive(Clone, Copy, Default)]
 struct Sector {
     // First three bending families on the rim, in the plate frame.
@@ -1988,16 +1988,16 @@ impl RimContact {
         let slope = p.plate.tilt_deg.to_radians().tan() * p.size * 0.0127;
         let vents = top.sheet.removed + bottom.sheet.removed;
         // Convert drilled area to the equivalent gap around the rim.
-        let gap = vents * top.sheet.radius_mm / TAU + solution.air_gap_mm;
+        let contacts = solution.contacts(p.plate.tilt_deg);
+        let gap = vents * top.sheet.radius_mm / TAU + contacts.air_gap_mm;
         self.vent = 1. - (-gap / 0.54).exp() * (1. - (165. * slope).min(1.));
         let ratio = bottom.mass / top.mass;
-        let mut first = f32::INFINITY;
-        for (s, rim) in self.sectors.iter_mut().zip(&solution.rim) {
-            s.edge = rim.index;
-            s.distance = rim.height_mm * 0.001 + slope * (1. - rim.x);
-            first = first.min(s.distance);
+        for (s, edge) in self.sectors.iter_mut().zip(contacts.points) {
+            let rim = &solution.rim[edge];
+            s.edge = edge;
+            s.distance = (rim.height_mm - contacts.seat_mm) * 0.001 + slope * (1. - rim.x);
             let mut mobility = 0.;
-            let field = &solution.grid[s.edge];
+            let field = &rim.field;
             for k in 0..3 {
                 let (a, b) = (field[2 * k], field[2 * k + 1]);
                 s.basis[k] = a;
@@ -2005,9 +2005,6 @@ impl RimContact {
                 mobility += ratio * dot(a, a) + dot(b, b);
             }
             s.leverage = 3. * (ratio + 1.) / mobility.max(1.);
-        }
-        for s in &mut self.sectors {
-            s.distance -= first;
         }
     }
 
@@ -2055,7 +2052,7 @@ impl RimContact {
             let phi = TAU * i as f32 / SECTORS as f32;
             for (k, top) in modes.iter().enumerate().step_by(2) {
                 let [upper, lower] = if let Some(solved) = solution {
-                    [solved.grid[s.edge][k], solved.grid[s.edge][k + 1]]
+                    [solved.rim[s.edge].field[k], solved.rim[s.edge].field[k + 1]]
                 } else {
                     [surface::basis(HAT, k, 1., phi); 2]
                 };

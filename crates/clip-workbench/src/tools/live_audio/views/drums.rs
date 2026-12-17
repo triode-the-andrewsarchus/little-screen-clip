@@ -2,6 +2,7 @@
 mod analysis;
 mod construction;
 mod controls;
+mod design;
 mod library;
 mod mix;
 mod model;
@@ -405,7 +406,7 @@ impl Drums {
             if ui.button(damp).clicked() {
                 self.trigger(Action::Choke(i));
             }
-            let piece = self.kit.pieces[i];
+            let piece = self.playing_kit().pieces[i];
             let start = if metal(i) {
                 piece.plate.bell * 0.55
             } else {
