@@ -221,20 +221,29 @@ impl Drums {
             );
             egui::ComboBox::from_id_salt("beat")
                 .width(162.)
+                .height(340.)
                 .selected_text(self.play.groove.title())
                 .show_ui(ui, |ui| {
-                    if !self.play.percussion {
-                        for groove in Pattern::KIT {
-                            ui.selectable_value(&mut self.play.groove, groove, groove.title());
+                    let mut list = |ui: &mut Ui, title: &str, patterns: &[Pattern]| {
+                        ui.vertical(|ui| {
+                            ui.set_width(150.);
+                            ui.weak(title);
+                            for &pattern in patterns {
+                                ui.selectable_value(&mut self.play.groove, pattern, pattern.title())
+                                    .on_hover_text(pattern.description());
+                            }
+                        });
+                    };
+                    ui.horizontal_top(|ui| {
+                        if !self.play.percussion {
+                            list(ui, "Drum kit", &Pattern::KIT);
+                            ui.separator();
                         }
-                        ui.separator();
-                    }
-                    ui.weak("Selected instrument");
-                    for groove in Pattern::SOLO {
-                        ui.selectable_value(&mut self.play.groove, groove, groove.title())
-                            .on_hover_text(groove.description());
-                    }
-                });
+                        list(ui, "Selected instrument", &Pattern::SOLO);
+                    });
+                })
+                .response
+                .on_hover_text(self.play.groove.description());
             ui.add(
                 egui::DragValue::new(&mut self.play.bpm)
                     .range(35.0..=240.)

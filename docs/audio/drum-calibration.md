@@ -540,3 +540,18 @@ Use isolated toms from all three ENST players, plus 16 layers per tom across DRS
 In 205 ENST runs of at least three strokes on the same tom, gaps 44–260 ms, keep 511 follow-ups clear of other hits by 40 ms. The median increase around the fundamental was 4.06 dB both recorded and simulated. These replays estimate strength from each recording's first 42 ms. The upper partials repeated too exactly. Compare magnitude spectra by cosine similarity in 500–1350 Hz on adjacent hits with a clear 23–63 ms window. Over 298 stick pairs, adding position-dependent phase to the new impulse moved the median from 0.879 to 0.810 against 0.807 recorded. The trial alternated left and right by 0.4 radians with up to 0.14 radians of variation. Results depend on the assumed hand positions. The pitched tail still sounds smoother than the recordings.
 
 For solid China and splash cymbals compare the [Meinl review](https://www.bonedo.de/artikel/meinl-soundcaster-fusion-becken-test/) and [Sabian effect packs](https://www.bonedo.de/artikel/sabian-paragon-und-hhx-effect-packs/) with ENST drummer 2 track 010 and drummer 3 track 019. The China can carry a rhythm or swell into a crash. Measure peak 1 ms power in the first 5 ms relative to mean 27–104 ms power in 4–15 kHz. For 41 China taps the recorded median was +13.1 dB. A simulated tap at 55% radius moved from −0.4 to +12.0 dB. For 22 splash taps the equivalent numbers were +12.0 dB recorded, −4.3 to +12.7 dB at 52% radius simulated. Actual radii and force are unknown. On seven additional China and five splash recordings the strongest late frequency was closer, but the early China centroid error rose from 0.81 to 1.04 kHz.
+
+## Quiet taps in a playing kit
+
+Compare 1.6–10 kHz power at 15–30 ms with broadband power at 0–30 ms. On [ENST](https://zenodo.org/records/7432188), exclude other labels within 50 ms and nearby snares within 75 ms before or 60 ms after. Subtract the 40–10 ms pre-hit power and screen the dry mixes for a 4 dB rise in both bands. Group by level within each performance, 18–28 dB below the 90th percentile for light taps and −3 to +6 dB for accents. Spill and the small light-hit groups still limit precision.
+
+| Mono dry mix | Light | Accent | Number in each group |
+|---|---:|---:|---:|
+| ENST 1 | −12.0 dB | −16.9 dB | 9 / 36 |
+| ENST 2 | −10.9 dB | −15.2 dB | 25 / 61 |
+| Studio maple before | −15.2 dB | −16.5 dB | 5 / 5 |
+| Studio maple revised | −11.0 dB | −16.1 dB | 5 / 5 |
+
+The simulation uses strengths 0.08 and 0.76 at radii 0.16, 0.26, 0.34, 0.41 and 0.48. Individual coil impacts are more audible before other coils build up. The contact forces are unchanged. On the close channel alone the light strokes remain 3–4 dB below the ENST examples. The underside mic's 4–10.5 kHz envelope already fluctuates more than in three paired reference kits on very soft strokes. The DRS isolated hits also vary in the opposite direction. A further blanket increase seems poorly justified.
+
+Ghost pocket and Jazz swing are original two-bar playing tests. Both use the regular hit and pedal paths. The timings, velocities, angles and positions repeat for comparing changes on the same performance. For context, measuring the first 42 ms at 300–1500 Hz on ENST snare channels across selected stick performances gave 10th-to-90th percentile spreads of about 18, 26 and 30 dB across the three players after normalizing within tracks. These are approximate playing contrasts, affected by bleed. In Ghost pocket the six light strikes span about 16–25 dB below the accents on the Studio close channel. A useful listening test is to compare the soft pair in bar two, then check how much remains audible under the hats after turning the tempo up.

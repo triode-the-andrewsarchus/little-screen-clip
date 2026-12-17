@@ -145,7 +145,14 @@ impl Bed {
         if self.contact_power < 1e-24 {
             self.contact_power = 0.;
         }
-        let texture = (0.65 * self.diffusion + 5.5 * self.contact_power.sqrt()).min(4.);
+        // Individual impacts stand out most on light strokes, before
+        // many coils ring together. Fit the 15–30 ms burst relative to
+        // the head. Both knees are empirical. The small power offset
+        // leaves faint sympathetic motion near its original gain.
+        let occupancy = 1. + 6.25 * self.energy.powi(2);
+        let isolated = self.contact_power / (0.000025 + occupancy * self.contact_power);
+        let texture =
+            (0.65 * self.diffusion + (5.5 + 10.0 * isolated) * self.contact_power.sqrt()).min(4.);
         (high, texture)
     }
 
@@ -208,6 +215,29 @@ impl Strand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_light_tap_exposes_more_wire_burst_relative_to_the_head() {
+        let p = Kit::default().pieces[SNARE];
+        let power = |velocity| {
+            let mut voice = Voice::new(SNARE, p);
+            voice.hit(p, 0.34, velocity, 0.);
+            let mut head = 0.;
+            let mut burst = 0.;
+            for n in 0..1440 {
+                head += voice.frame(p, 0.)[0].powi(2);
+                if n >= 720 {
+                    burst += voice.under_detail.powi(2);
+                }
+            }
+            (head, burst)
+        };
+        let (soft, light) = power(0.08);
+        let (hard, loud) = power(0.76);
+        assert!(light < loud && soft < hard);
+        let contrast = (light / soft) / (loud / hard);
+        assert!((2.0..7.0).contains(&contrast), "burst contrast {contrast}");
+    }
 
     #[test]
     fn local_contact_is_audible_even_when_the_total_load_is_constant() {
