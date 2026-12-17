@@ -10,5 +10,5 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Model inter-drum travel time and two-way wire contact. Compare snare and timpani spectra and decays with recordings.
 - [x] Check kit performance, MIDI articulations, preset recall and pad editing in desktop captures and tests. Physical e-kit input remains unverified.
 - [x] Compare China and splash recordings, bell vs bow and pedal actions. Recheck simulated attacks and room tails.
-- [ ] Bring per-lug tuning into the sound model. Test against rotated and even tension patterns and check the Tune view at 1080p.
+- [x] Bring per-lug tuning into the sound model. Test against rotated and even tension patterns and check the Tune view at 1080p.
 - [ ] Show both moving hi-hat plates and their gap, and check controller motion while playing.

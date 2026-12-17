@@ -64,6 +64,7 @@ pub struct Tuner {
     message: String,
     side: usize,
     lug: usize,
+    layout: [usize; N],
     measurements: [[[Option<f32>; 12]; 3]; N],
     current: Option<(usize, usize, usize, f32)>,
 }
@@ -72,7 +73,8 @@ impl Tuner {
         self.scan = None;
         self.job = None;
     }
-    fn circle(&mut self, ui: &mut Ui, id: usize, count: usize, target: f32) {
+    fn circle(&mut self, ui: &mut Ui, id: usize, p: &Piece, target: f32) {
+        let count = p.lugs;
         let r = ui.available_width().min(335.) * 0.5;
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), r * 2.), Sense::hover());
         let center = rect.center();
@@ -87,9 +89,14 @@ impl Tuner {
                 ui.scope_id().with(("lug", n)),
                 Sense::click(),
             );
+            let hit = hit.on_hover_cursor(egui::CursorIcon::PointingHand);
             if hit.clicked() {
                 self.lug = n;
             }
+            let offset = p.offsets[self.side][n];
+            let pitch = p.tap(self.side, n);
+            let hit =
+                hit.on_hover_text(format!("Lug {} · {pitch:.1} Hz · {offset:+} cents", n + 1));
             let sample = self.measurements[id][self.side][n];
             let color = match sample {
                 Some(v) if (v - target).abs() < 2. => AQUA,
@@ -101,11 +108,30 @@ impl Tuner {
             } else {
                 ui.visuals().widgets.inactive.bg_fill
             };
+            if offset != 0 {
+                let direction = egui::Vec2::angled(a);
+                let ink = if offset < 0 { BLUE } else { GOLD };
+                let base = center + direction * r * 0.54;
+                let length = 3. + 16. * (offset as f32 / 300.).abs();
+                painter.line_segment(
+                    [base, base - direction * length],
+                    (5., trace_color(ui, ink)),
+                );
+            }
             painter.rect_filled(hit.rect, 7., bg);
             painter.text(
                 pos,
                 Align2::CENTER_CENTER,
-                sample.map_or_else(|| format!("#{}", n + 1), |v| format!("{v:.0}")),
+                sample.map_or_else(
+                    || {
+                        if offset == 0 {
+                            format!("#{}", n + 1)
+                        } else {
+                            format!("{offset:+}")
+                        }
+                    },
+                    |v| format!("{v:.0}"),
+                ),
                 FontId::proportional(15.),
                 if n == self.lug {
                     ui.visuals().selection.stroke.color
@@ -128,6 +154,26 @@ impl Tuner {
             FontId::proportional(15.),
             ui.visuals().weak_text_color(),
         );
+    }
+    fn balance(&mut self, ui: &mut Ui, p: &mut Piece) -> bool {
+        let side = self.side;
+        let n = self.lug;
+        ui.horizontal(|ui| {
+            ui.label(format!("Lug {}   {:.1} Hz", n + 1, p.tap(side, n)));
+            ui.spacing_mut().slider_width = (ui.available_width() - 125.).clamp(65., 310.);
+            ui.add(egui::Slider::new(&mut p.offsets[side][n], -300..=300).suffix(" cents"))
+                .on_hover_text("Relative to the head target. Positive values tighten this lug.");
+        });
+        ui.horizontal_wrapped(|ui| {
+            let play = ui.button("Hear tap").on_hover_text("Strike the assembled drum near this lug on the playing side").clicked();
+            if ui.button("Reset lug").clicked() { p.offsets[side][n] = 0; }
+            if ui.button("Even head").clicked() { p.offsets[side].fill(0); }
+            let [a,b] = surface::imbalance(p, side, 1);
+            let d = a.hypot(b);
+            let hz = p.head_pitch(side) * ((1.+d).sqrt() - (1.-d).sqrt());
+            ui.weak(format!("Split ≈ {hz:.1} Hz")).on_hover_text("Estimated separation of the first pair of dipole modes on this head alone. Uneven tension can produce audible beats.");
+            play
+        }).inner
     }
     fn ports(&mut self, ui: &mut Ui) {
         if let Some(result) = self.scan.as_ref().and_then(Task::poll) {
@@ -168,9 +214,11 @@ impl Tuner {
                 .on_hover_text(&self.port);
         });
     }
-    pub fn show(&mut self, ui: &mut Ui, id: usize, p: &mut Piece, setup: &Setup) {
-        if self.current.is_none() {
-            self.port = setup.ports[0].clone();
+    fn choose_surface(&mut self, ui: &mut Ui, id: usize, p: &Piece) -> f32 {
+        if self.layout[id] != p.lugs {
+            self.measurements[id] = [[None; 12]; 3];
+            self.layout[id] = p.lugs;
+            self.job = None;
         }
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.side, 2, "Whole drum");
@@ -178,17 +226,27 @@ impl Tuner {
                 ui.selectable_value(&mut self.side, 0, "Batter");
                 ui.selectable_value(&mut self.side, 1, "Resonant");
             } else {
-                self.side = 2;
+                ui.selectable_value(&mut self.side, 0, "Head");
+                if self.side == 1 {
+                    self.side = 0;
+                }
             }
         });
         let center = self.side == 2;
         self.lug = if center { 0 } else { self.lug % p.lugs };
-        let target = if center {
+        if center {
             p.pitch(id)
         } else {
             p.edge[self.side]
-        };
-        if center {
+        }
+    }
+    pub fn show(&mut self, ui: &mut Ui, id: usize, p: &mut Piece, setup: &Setup) -> Option<f32> {
+        let mut tap = None;
+        if self.current.is_none() {
+            self.port = setup.ports[0].clone();
+        }
+        let target = self.choose_surface(ui, id, p);
+        if self.side == 2 {
             ui.label(match id {
                 TIMP => "Strike about a third of the way in from the rim. Let the kettle ring.",
                 _ if p.two_heads(id) => {
@@ -198,8 +256,12 @@ impl Tuner {
             });
             ui.heading(format!("Target  {target:.1} Hz"));
         } else {
-            ui.label("Mute the opposite head. Tap about an inch from the rim at the marked lug. Work in opposite pairs.");
-            self.circle(ui, id, p.lugs, target);
+            self.circle(ui, id, p, target);
+            if self.balance(ui, p) {
+                tap = Some(std::f32::consts::TAU * (self.lug as f32 / p.lugs as f32 - 0.25));
+            }
+            ui.separator();
+            ui.weak("For live measurements, mute any opposite head and tap an inch from the rim. Readings appear in Hz.");
         }
         let key = (id, self.side, self.lug, target);
         if self.current != Some(key) {
@@ -220,6 +282,7 @@ impl Tuner {
             ui.colored_label(ui.visuals().warn_fg_color, &self.message);
         }
         self.reading(ui, p, key);
+        tap
     }
     fn listen_controls(&mut self, ui: &mut Ui, id: usize, p: &Piece, rate: u32, target: f32) {
         let center = self.side == 2;
@@ -262,7 +325,7 @@ impl Tuner {
         });
     }
     fn reading(&mut self, ui: &mut Ui, p: &mut Piece, key: (usize, usize, usize, f32)) {
-        let (id, _, _, target) = key;
+        let (id, side, lug, target) = key;
         let center = key.1 == 2;
         if let Some(v) = self.measurements[id][key.1][key.2] {
             let delta = v - target;
@@ -275,8 +338,20 @@ impl Tuner {
             };
             ui.heading(format!("{v:.1} Hz   {delta:+.1} Hz"));
             ui.label(hint);
-            if !center && ui.button("Use measured pitch as head target").clicked() {
-                p.edge[self.side] = v.clamp(35., 600.);
+            if !center {
+                let cents = (1200. * (v / target).log2()).round();
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(cents.abs() <= 300., egui::Button::new("Match this lug"))
+                        .on_disabled_hover_text("Reading more than 300 cents from target")
+                        .clicked()
+                    {
+                        p.offsets[side][lug] = cents as i16;
+                    }
+                    if ui.button("Use as head target").clicked() {
+                        p.edge[side] = v.clamp(35., 600.);
+                    }
+                });
             }
         }
     }

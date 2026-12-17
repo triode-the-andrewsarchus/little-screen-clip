@@ -119,6 +119,9 @@ pub struct Piece {
     pub heads: [usize; 2],
     pub edge: [f32; 2],
     pub lugs: usize,
+    /// Per-head taps relative to the target, in cents, clockwise from noon.
+    #[serde(default)]
+    pub offsets: [[i16; 12]; 2],
     pub damping: f32,
     pub wires: usize,
     pub wire_tension: f32,
@@ -283,6 +286,7 @@ impl Piece {
                 _ => [0, 0],
             },
             edge: [150.; 2],
+            offsets: [[0; 12]; 2],
             lugs: [10, 10, 6, 6, 8, 8, 8, 8, 8, 8, 8, 12, 6][i],
             damping: if i == KICK { damp + 0.21 } else { damp },
             wires: if preset == 3 { 16 } else { 20 },
@@ -318,6 +322,11 @@ impl Piece {
             && self.variant < 5
             && self.mallet < MALLETS.len()
             && [4, 6, 8, 10, 12].contains(&self.lugs)
+            && self
+                .offsets
+                .iter()
+                .flatten()
+                .all(|v| (-300..=300).contains(v))
             && self.wires <= 42
             && [
                 self.damping,
@@ -375,13 +384,29 @@ impl Piece {
     pub fn mass(&self, side: usize) -> f32 {
         [10., 10.6, 14., 7., 3.][self.heads[side]] * 0.0000254 * 1390.
     }
+    pub fn tap(&self, side: usize, n: usize) -> f32 {
+        self.edge[side] * 2_f32.powf(self.offsets[side][n] as f32 / 1200.)
+    }
+
+    pub fn head_pitch(&self, side: usize) -> f32 {
+        if self.offsets[side] == [0; 12] {
+            return self.edge[side];
+        }
+        // Tension scales with squared frequency. Preserve its mean when
+        // decomposing the angular variation into pairs of standing waves.
+        let sum = (0..self.lugs)
+            .map(|n| self.tap(side, n).powi(2))
+            .sum::<f32>();
+        (sum / self.lugs as f32).sqrt()
+    }
+
     pub fn tension(&self, side: usize) -> f32 {
         // Ideal membrane (1,1) mode, 3.8317 is the first root of J1.
         self.mass(side)
-            * (self.edge[side] * std::f32::consts::PI * self.size * 0.0254 / 3.8317).powi(2)
+            * (self.head_pitch(side) * std::f32::consts::PI * self.size * 0.0254 / 3.8317).powi(2)
     }
     pub fn pitch(&self, i: usize) -> f32 {
-        let [a, b] = self.edge;
+        let [a, b] = [self.head_pitch(0), self.head_pitch(1)];
         let gm = (a * b).sqrt();
         let mismatch = (a / b).ln().abs();
         // Empirical loaded pitch, calibrated to common two-head lug ratios.
@@ -425,7 +450,7 @@ impl Piece {
         if !self.two_heads(i) {
             return 0.64 / (1. + 4. * self.damping);
         }
-        let mismatch = (self.edge[0] / self.edge[1]).ln().abs();
+        let mismatch = (self.head_pitch(0) / self.head_pitch(1)).ln().abs();
         (if (2..=4).contains(&i) {
             2.2 + 0.19 * self.depth
         } else {

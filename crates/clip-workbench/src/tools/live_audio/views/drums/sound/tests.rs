@@ -35,6 +35,20 @@ fn every_kit_round_trips_and_all_pieces_ring() {
 }
 
 #[test]
+fn existing_kits_start_even_and_retain_individual_tap_offsets() {
+    let mut kit = Kit::default();
+    let mut legacy = serde_json::to_value(kit).unwrap();
+    for piece in legacy["pieces"].as_array_mut().unwrap() {
+        piece.as_object_mut().unwrap().remove("offsets");
+    }
+    assert!(serde_json::from_value::<Kit>(legacy).unwrap() == kit);
+    kit.pieces[SNARE].offsets[1][3] = -45;
+    assert!(serde_json::from_slice::<Kit>(&serde_json::to_vec(&kit).unwrap()).unwrap() == kit);
+    kit.pieces[SNARE].offsets[0][0] = 301;
+    assert!(!kit.valid());
+}
+
+#[test]
 fn corrupt_kit_cannot_index_a_missing_alloy_or_load_nan() {
     let mut kit = Kit::default();
     kit.pieces[CHINA].material = ALLOYS.len();

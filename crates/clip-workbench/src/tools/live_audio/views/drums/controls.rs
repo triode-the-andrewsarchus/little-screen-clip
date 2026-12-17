@@ -367,9 +367,15 @@ impl Drums {
         match self.page {
             1 => {
                 target(ui, p, id, reference);
-                panel(ui, "Check your drum", GOLD, |ui| {
-                    self.tuner.show(ui, id, p, setup)
+                let mut tap = None;
+                panel(ui, "Balance & measure", GOLD, |ui| {
+                    tap = self.tuner.show(ui, id, p, setup);
                 });
+                if let Some(angle) = tap {
+                    self.play.angle = angle;
+                    self.play.radius = 1. - 2. / p.size;
+                    self.strike();
+                }
             }
             2 => self.mics(ui),
             _ if metal(id) => metal_controls(ui, id, p, &base),
@@ -483,13 +489,15 @@ fn target(ui: &mut Ui, p: &mut Piece, id: usize, reference: f32) {
                 "Batter {:.1} Hz    ·    Resonant {:.1} Hz",
                 p.edge[0], p.edge[1]
             ));
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Lugs");
-                for n in [4, 6, 8, 10, 12] {
-                    ui.selectable_value(&mut p.lugs, n, n.to_string());
-                }
-            });
         }
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Lugs");
+            for n in [4, 6, 8, 10, 12] {
+                if ui.selectable_value(&mut p.lugs, n, n.to_string()).changed() {
+                    p.offsets = [[0; 12]; 2];
+                }
+            }
+        });
     });
 }
 

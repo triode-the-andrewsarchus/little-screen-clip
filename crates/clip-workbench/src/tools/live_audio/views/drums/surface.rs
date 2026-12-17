@@ -63,6 +63,43 @@ fn root(id: usize, k: usize) -> Option<usize> {
     }
 }
 
+/// Normalized quadrupole of the tension in the angular basis of order m.
+/// Products of cos(mθ) and sin(mθ) select the 2m harmonic. Linear interpolation
+/// between lugs contributes a sinc² envelope and removes spatial aliases at
+/// integral multiples of the lug count.
+pub fn imbalance(p: &Piece, side: usize, order: i32) -> Pair {
+    if order == 0 || p.offsets[side] == [0; 12] {
+        return [0.; 2];
+    }
+    let mean = p.head_pitch(side);
+    let x = 2. * PI * order as f32 / p.lugs as f32;
+    let weight = (x.sin() / x).powi(2) / p.lugs as f32;
+    let mut moment = [0.; 2];
+    for n in 0..p.lugs {
+        let a = 2. * x * n as f32 - PI * order as f32;
+        let (s, c) = a.sin_cos();
+        let amount = ((p.tap(side, n) / mean).powi(2) - 1.) * weight;
+        moment[0] += c * amount;
+        moment[1] += s * amount;
+    }
+    moment
+}
+
+pub fn split(id: usize, k: usize, p: &Piece) -> Pair {
+    let Some(index) = root(id, k) else {
+        return [0.; 2];
+    };
+    let order = ROOTS[index].0;
+    let top = imbalance(p, 0, order);
+    if !p.two_heads(id) {
+        return top;
+    }
+    // Match the reduced transmission of non-axisymmetric waves to
+    // the opposite membrane used by radiate().
+    let bottom = imbalance(p, 1, order);
+    [0, 1].map(|i| (top[i] + 0.32 * bottom[i]) / 1.32)
+}
+
 // For the cymbal use a free-edge bending approximation with a fixed hub.
 // These are trial functions, not exact modes of a hammered plate.
 pub fn radial(id: usize, k: usize, r: f32) -> (i32, f32) {

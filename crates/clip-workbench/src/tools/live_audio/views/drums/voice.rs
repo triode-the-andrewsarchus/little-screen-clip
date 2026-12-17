@@ -22,6 +22,9 @@ struct Mode {
     inverse_mass: f32,
     radiation: f32,
     participation: f32,
+    asymmetry: Pair,
+    rotation: Pair,
+    split_cos: f32,
     s: f32,
     c: f32,
     hz: f32,
@@ -38,7 +41,21 @@ impl Mode {
         self.tune(1.);
     }
     fn tune(&mut self, scale: f32) {
-        let (s, c) = (TAU * self.hz * scale / RATE).sin_cos();
+        let mut angle = TAU * self.hz * scale / RATE;
+        let [a, b] = self.asymmetry;
+        let depth = a.hypot(b);
+        if depth > 1e-6 {
+            let hi = angle * (1. + depth).sqrt();
+            let lo = angle * (1. - depth).sqrt();
+            angle = 0.5 * (hi + lo);
+            let (s, c) = (0.5 * (hi - lo)).sin_cos();
+            self.rotation = [s * a / depth, s * b / depth];
+            self.split_cos = c;
+        } else {
+            self.split_cos = 1.;
+            self.rotation = [0.; 2];
+        }
+        let (s, c) = angle.sin_cos();
         self.s = s * self.loss;
         self.c = c * self.loss;
     }
@@ -48,6 +65,22 @@ impl Mode {
             let y = self.y[j] * loss;
             self.x[j] = x * self.c + y * self.s;
             self.y[j] = y * self.c - x * self.s;
+        }
+        if self.rotation != [0.; 2] {
+            // Advance the two principal axes by opposite extra phases.
+            // Keep the state in the instrument frame so a change of lug
+            // tension cannot rotate a previous strike or the microphone.
+            let [a, b] = self.rotation;
+            let [x, y] = [self.x, self.y];
+            let c = self.split_cos;
+            self.x = [
+                c * x[0] + a * y[0] + b * y[1],
+                c * x[1] + b * y[0] - a * y[1],
+            ];
+            self.y = [
+                c * y[0] - a * x[0] - b * x[1],
+                c * y[1] - b * x[0] + a * x[1],
+            ];
         }
     }
 }
@@ -138,6 +171,10 @@ impl Voice {
             ..p
         };
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
+            if !metal(self.id) {
+                m.asymmetry = surface::split(self.id, k, &p);
+                m.tune(1.);
+            }
             m.mic = surface::pickup(self.id, k, p);
             m.under = surface::pickup(self.id, k, under);
             if !metal(self.id) && m.hz > 0. {
@@ -222,8 +259,12 @@ impl Voice {
             343. / (2. * 0.0254 * p.depth)
         };
         self.modes[11].configure(air, tail * 0.46, if vent > 0. { 0.45 } else { 0.12 });
-        self.modes[12].configure(p.edge[1], tail * 0.8, 0.22 * (0.353 / p.mass(1)).sqrt());
-        self.modes[13].configure(p.edge[0], tail * 0.64, 0.21);
+        self.modes[12].configure(
+            p.head_pitch(1),
+            tail * 0.8,
+            0.22 * (0.353 / p.mass(1)).sqrt(),
+        );
+        self.modes[13].configure(p.head_pitch(0), tail * 0.64, 0.21);
         // Antisymmetric companion of the loaded fundamental. For two
         // membranes, cavity compression adds a rank-one stiffness matrix.
         // Effective radiating area and moving mass use the (0,1) shape.
@@ -232,7 +273,7 @@ impl Voice {
         let stiff = |side| k / (0.2695 * area * p.mass(side) * TAU * TAU);
         let a = stiff(0);
         let b = stiff(1);
-        let delta = (p.edge[0].powi(2) - p.edge[1].powi(2)) / 1.593_f32.powi(2);
+        let delta = (p.head_pitch(0).powi(2) - p.head_pitch(1).powi(2)) / 1.593_f32.powi(2);
         let split = (a - b + delta).hypot(2. * (a * b).sqrt());
         self.modes[14].configure(
             (pitch * pitch + split).sqrt(),
@@ -471,7 +512,11 @@ impl Voice {
         self.modes[..self.count]
             .iter()
             .filter(|m| m.hz > 0.)
-            .map(|m| (m.hz, m.weight))
+            .flat_map(|m| {
+                let depth = dot(m.asymmetry, m.asymmetry).sqrt();
+                let shifted = |delta: f32| (m.hz * (1. + delta).sqrt(), m.weight);
+                std::iter::once(shifted(depth)).chain((depth > 1e-6).then(|| shifted(-depth)))
+            })
     }
     pub fn frame(&mut self, p: Piece, drive: f32) -> [f32; 2] {
         if self.ring < 0.00001 && self.contact < 0.001 && drive.abs() < 1e-6 {
@@ -591,5 +636,46 @@ impl Voice {
         self.filtered[0] += rate * (detail - self.filtered[0]);
         self.filtered[1] += rate * (self.filtered[0] - self.filtered[1]);
         self.filtered[1] * 1.55
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn even_lug_changes_move_pitch_without_splitting_or_adding_a_direction() {
+        let mut p = Kit::default().pieces[ROTO];
+        let uniform = p.pitch(ROTO);
+        p.offsets[0].fill(100);
+        let v = Voice::new(ROTO, p);
+        assert!((v.modes[0].hz / uniform - 2_f32.powf(1. / 12.)).abs() < 1e-5);
+        for m in &v.modes[..v.count] {
+            assert_eq!(m.rotation, [0.; 2]);
+        }
+    }
+
+    #[test]
+    fn rotating_a_pair_of_tight_lugs_swaps_the_fast_and_slow_dipoles() {
+        let mut p = Kit::default().pieces[ROTO];
+        p.lugs = 8;
+        let [mut a, mut b] = [0, 2].map(|n| {
+            let mut q = p;
+            q.offsets[0][n] = 100;
+            q.offsets[0][n + 4] = 100;
+            Voice::new(ROTO, q).modes[1]
+        });
+        assert!(a.rotation[0] < 0. && b.rotation[0] > 0.);
+        a.y = [1., 1.];
+        b.y = a.y;
+        for _ in 0..1500 {
+            a.step(1.);
+            b.step(1.);
+        }
+        assert!((a.x[0] - a.x[1]).abs() > 0.01);
+        assert!((a.x[0] - b.x[1]).abs() < 0.0001);
+        assert!((a.x[1] - b.x[0]).abs() < 0.0001);
+        let power = dot(a.x, a.x) + dot(a.y, a.y);
+        assert!((power - 2. * a.loss.powi(3000)).abs() < 0.0005);
     }
 }
