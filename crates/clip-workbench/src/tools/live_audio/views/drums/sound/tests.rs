@@ -293,6 +293,10 @@ fn render_drum_comparisons() {
         (HAT, 0.5, "semi"),
         (HAT, 1., "open"),
         (CRASH, 0.82, "crash"),
+        (CRASH, 0.82, "crashgrab"),
+        (RIDE, 0.6, "ridegrab"),
+        (CHINA, 0.75, "chinagrab"),
+        (SPLASH, 0.8, "splashgrab"),
         (RIDE, 0.6, "ride"),
         (RIDE, 0.12, "bell"),
         (SNARE, 0.48, "rimshot"),
@@ -334,7 +338,10 @@ fn render_drum_comparisons() {
             }
             let mut writer =
                 hound::WavWriter::create(dir.join(format!("{n}-{j}.wav")), spec).unwrap();
-            for _ in 0..spec.sample_rate * if metal(id) { 9 } else { 4 } {
+            for tick in 0..spec.sample_rate * if metal(id) { 9 } else { 4 } {
+                if tick == spec.sample_rate * 290 / 1000 && n.ends_with("grab") {
+                    e.voices[id].choke();
+                }
                 let [a, b] = e.frame();
                 writer.write_sample((a + b) * 0.5).unwrap();
             }
@@ -607,8 +614,42 @@ fn plate_wash_rises_after_the_attack_and_chokes_while_rising() {
             detail(&mut stopped);
         }
         let wash = detail(&mut v);
-        assert!(wash > attack && detail(&mut stopped) < wash * 0.001);
+        // A hand grab is audible during the bloom. It should not act
+        // like Stop all or silence the wash in the first few frames.
+        let fraction = detail(&mut stopped) / wash;
+        assert!(
+            wash > attack && (0.001..0.65).contains(&fraction),
+            "{id} {fraction}"
+        );
     }
+}
+
+#[test]
+fn held_grip_damps_a_new_strike_and_release_preserves_the_tail() {
+    let p = Kit::default().pieces[CRASH];
+    let ring = |pressure| {
+        let mut v = Voice::new(CRASH, p);
+        v.grip.set(pressure);
+        v.hit(p, 0.9, 0.8, 0.);
+        energy(&mut v, p, 9600);
+        energy(&mut v, p, 960)
+    };
+    let [open, light, grabbed] = [0, 60, 127].map(ring);
+    assert!(open > light && light > grabbed);
+    let attenuation = 10. * (open / grabbed).log10();
+    assert!((12.0..23.0).contains(&attenuation), "{attenuation}");
+
+    let mut v = Voice::new(CRASH, p);
+    v.hit(p, 0.9, 0.8, 0.);
+    energy(&mut v, p, 9600);
+    v.grip.set(127);
+    energy(&mut v, p, 4800);
+    let mut held = v.clone();
+    v.grip.set(0);
+    assert_eq!(held.field(), v.field());
+    energy(&mut v, p, 9600);
+    energy(&mut held, p, 9600);
+    assert!(energy(&mut v, p, 960) > 4. * energy(&mut held, p, 960));
 }
 
 #[test]

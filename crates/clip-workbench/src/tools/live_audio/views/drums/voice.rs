@@ -24,6 +24,7 @@ struct Mode {
     under: Pair,
     inverse_mass: f32,
     radiation: f32,
+    absorption: f32,
     participation: f32,
     asymmetry: Pair,
     rotation: Pair,
@@ -95,6 +96,7 @@ pub struct Voice {
     brush: brush::Brush,
     pads: Box<[gel::Pad; 2]>,
     wash: plate::Wash,
+    pub grip: plate::Grip,
     pedal_noise: f32,
     rim_contact: plate::RimContact,
     count: usize,
@@ -129,6 +131,7 @@ impl Voice {
             brush: Default::default(),
             pads: Box::default(),
             wash: Default::default(),
+            grip: Default::default(),
             pedal_noise: 0.,
             rim_contact: Default::default(),
             count: 0,
@@ -525,6 +528,10 @@ impl Voice {
     }
     pub fn choke(&mut self) {
         self.brush = brush::Brush::default();
+        if metal(self.id) {
+            self.grip.grab();
+            return;
+        }
         self.contact = 2.;
         self.stick = Stick::default();
         if let Some(bed) = &mut self.bed {
@@ -688,6 +695,7 @@ impl Voice {
             }
             self.hat_contact(p);
         }
+        self.grip.advance();
         if metal(self.id) && self.age.is_multiple_of(8) {
             self.scatter(p);
         }
@@ -747,7 +755,7 @@ impl Voice {
         let lower = self.modes[0].participation;
         let upper = self.modes[14].participation;
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
-            m.step(loss);
+            m.step(loss * (1. - m.absorption * self.grip.loss));
             let scale = if m.inverse_mass > 0.
                 && k != 10
                 && k != 11
@@ -793,9 +801,13 @@ impl Voice {
         };
         let loss_rate =
             base_loss * (18. / p.size).max(1.) + 0.000035 * p.holes as f32 + 0.00006 * p.damping;
+        let bright_loss = loss * (1. - 2.05 * self.grip.loss);
+        let loss = loss * (1. - self.grip.loss);
         self.rasp *= loss * (1. - loss_rate);
         if matches!(self.id, CHINA | SPLASH | CRASH) {
-            let wash = self.wash.frame(self.rasp.min(1.4), hiss + self.low, loss);
+            let wash = self
+                .wash
+                .frame(self.rasp.min(1.4), hiss + self.low, loss, bright_loss);
             return wash * (0.49 + 0.25 * p.plate.hammer) + detail * 0.53;
         }
         let clash =
@@ -810,7 +822,8 @@ impl Voice {
         self.filtered[0] += rate * (detail - self.filtered[0]);
         self.filtered[1] += rate * (self.filtered[0] - self.filtered[1]);
         let ping = if self.id == RIDE {
-            self.wash.ping(hiss + 0.56 * self.low, self.attack, loss)
+            self.wash
+                .ping(hiss + 0.56 * self.low, self.attack, bright_loss)
         } else {
             0.
         };

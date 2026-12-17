@@ -11,6 +11,8 @@ Open **Audio → Drums** or run `clip-workbench --tool drums` in its own window.
 
 Set the hi-hat opening, strike the hat and hold Shift to close it. Release quickly for a splash. For a partial close use the **Open** control or a MIDI pedal. Enable **MIDI** for all inputs. The kit accepts common GM drum notes, note velocity, polyphonic pressure to choke and CC4 for continuous hi-hat pressure. With CC4, the pedal sets the gap even when the pad sends a closed-hat note. Notes 65–67 are local extensions for the three percussion pieces. **Stop all** turns off the loop, MIDI and audio.
 
+For a cymbal choke, press **Grab** while the plate rings. The next strike releases the hand. On a pad, polyphonic pressure controls the strength of the grip, including during a new strike. Release with pressure zero. If you squeeze two zones, the strongest pressure wins until released. The **Grip** readout shows the active MIDI value.
+
 ## Compare recorded takes
 
 Press **Record** before playing or starting a loop. Recording starts with the first audible sample from the drum master, including any tails already ringing. **Finish A** or **Finish B** keeps up to 60 seconds on the side where you armed it. A take contains the actual stereo mix, including any changes you make during the performance. Playback stops the running loop. Changing the kit afterwards leaves recorded audio alone.
@@ -91,7 +93,7 @@ The model follows the symmetry principle described in [Worland's work on nonunif
 
 For a real drum, pause playback. In **Tune**, choose a PipeWire input and select a head. Mute the opposite head, click a lug, press **Listen for tap**, wait a moment for the noise reading, then tap near that lug. The tuner looks for a sustained spectral peak near the target and displays a correction in Hz. **Match this lug** copies that reading into the model within ±300 cents of the target. **Next opposite** walks the drum in opposing pairs. For **Whole drum**, let the instrument ring freely. A detected peak can be an overtone, particularly on timpani. Treat corrections as guidance and recheck after adjustments.
 
-The wireframe replays the first 64 ms of the selected strike. Drag the timeline to freeze it, change the replay speed or exaggerate the motion. **Focus** gives that instrument the whole stage. The mesh shows relative displacement, with an exaggerated vertical scale. The force readout is a model estimate.
+The wireframe replays the first 64 ms of the selected strike, extending to 341 ms for a press stroke. Drag the timeline to freeze it, change the replay speed or exaggerate the motion. **Focus** gives that instrument the whole stage. The mesh shows relative displacement, with an exaggerated vertical scale. The force readout is a model estimate.
 
 In **Microphones**, drag the capsule on the kit to move around the head. In the side view drag the capsule up or down to set the distance and the handle to change the angle. Raise the under-mic level to see both. Drag the overhead pair horizontally to change spacing. Check mono while changing polarity and moving overheads. Alignment advances each instrument's overhead pair to its first close arrival, preserving the stereo delay between capsules. The under mic uses a depth delay and different balance of attack and body. These are virtual listening positions, with no stored microphone impulse responses or room survey.
 

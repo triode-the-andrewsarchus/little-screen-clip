@@ -29,6 +29,7 @@ pub struct Play {
     pub solo: usize,
     pub solos: u32,
     pub percussion: bool,
+    pub grips: [u8; N],
 }
 impl Default for Play {
     fn default() -> Self {
@@ -45,6 +46,7 @@ impl Default for Play {
             solo: 0,
             solos: 0,
             percussion: false,
+            grips: [0; N],
         }
     }
 }
@@ -236,7 +238,11 @@ struct Engine {
 impl Engine {
     fn new(state: Setup, lights: Arc<AtomicU32>) -> Self {
         let mut s = Self {
-            voices: std::array::from_fn(|i| Voice::new(i, state.kit.pieces[i])),
+            voices: std::array::from_fn(|i| {
+                let mut voice = Voice::new(i, state.kit.pieces[i]);
+                voice.grip.set(state.play.grips[i]);
+                voice
+            }),
             mics: std::array::from_fn(|_| Mics::new()),
             state,
             console: Console::default(),
@@ -275,6 +281,11 @@ impl Engine {
     fn change(&mut self, msg: Message) {
         let last = self.state;
         let new = msg.setup;
+        if new.play.grips != last.play.grips {
+            for (voice, pressure) in self.voices.iter_mut().zip(new.play.grips) {
+                voice.grip.set(pressure);
+            }
+        }
         if new.play.looping != last.play.looping || new.play.groove != last.play.groove {
             self.step = 0;
             self.next = 0.;

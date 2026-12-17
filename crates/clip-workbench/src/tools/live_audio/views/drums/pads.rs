@@ -35,6 +35,9 @@ pub(super) struct PadView {
     pub visible: bool,
     pub learning: Option<usize>,
     last: Option<(u8, u8, Option<usize>)>,
+    // Controllers may send the same grab on the edge and bow, or
+    // multiple pads may map to the same plate. Never sum their force.
+    grips: std::collections::BTreeMap<(Arc<str>, u8, u8), (usize, u8)>,
 }
 
 fn target(note: u8) -> (usize, f32) {
@@ -59,26 +62,62 @@ fn target(note: u8) -> (usize, f32) {
     }
 }
 
+impl PadView {
+    pub(super) fn retain_inputs(&mut self, play: &mut Play, keep: impl Fn(&str, u8) -> bool) {
+        self.grips.retain(|(port, ch, _), _| keep(port, *ch));
+        self.update_pressure(play);
+    }
+
+    fn update_pressure(&self, play: &mut Play) {
+        play.grips.fill(0);
+        for &(id, value) in self.grips.values() {
+            play.grips[id] = play.grips[id].max(value);
+        }
+    }
+}
+
 impl Drums {
+    pub(super) fn handle_packet(&mut self, event: crate::tools::midi_monitor::input::Packet) {
+        match *event.bytes {
+            [status, key, value] => self.midi_message(event.device, status, key, value),
+            [0xff] => self.release_inputs(|d, _| d != event.device.as_ref()),
+            _ => {}
+        }
+    }
+
+    fn pressure(&mut self, device: Arc<str>, channel: u8, key: u8, value: u8) {
+        let source = (device, channel, key);
+        self.pad_view.grips.remove(&source);
+        if value > 0
+            && let Some(i) = self.kit.pads.notes.iter().position(|n| *n == key)
+        {
+            let id = target(PAD_KEYS[i]).0;
+            if metal(id) {
+                self.pad_view.grips.insert(source, (id, value));
+            } else {
+                self.trigger(Action::Choke(id));
+            }
+        }
+        self.pad_view.update_pressure(&mut self.play);
+    }
+
     pub(super) fn midi_message(&mut self, device: Arc<str>, status: u8, key: u8, value: u8) {
         let channel = status & 15;
         let pads = &mut self.kit.pads;
-        let index = || pads.notes.iter().position(|n| *n == key);
         match (status & 0xf0, key, value) {
             (0xb0, 4, _) => {
                 let v = f32::from(value) / 127.;
                 let open = if pads.reversed { v } else { 1. - v };
-                self.pedal_source = Some((device, channel));
+                self.pedal_source = Some((device, channel, true));
                 let from = self.playing_kit().pieces[HAT].open;
                 self.pedal_open = Some(open);
                 if !self.hold {
                     self.trigger(Action::Pedal { from });
                 }
             }
-            (0xa0, _, 1..) => {
-                if let Some(i) = index() {
-                    self.trigger(Action::Choke(target(PAD_KEYS[i]).0));
-                }
+            (0xa0, _, _) => self.pressure(device, channel, key, value),
+            (0xb0, 120 | 121 | 123, _) => {
+                self.release_inputs(|d, ch| d != device.as_ref() || ch != channel);
             }
             (0x90, _, 1..) => {
                 if let Some(i) = self.pad_view.learning.take() {
@@ -93,7 +132,10 @@ impl Drums {
                     let controlled = self
                         .pedal_source
                         .as_ref()
-                        .is_some_and(|(d, c)| *d == device && *c == channel);
+                        .is_some_and(|(d, c, cc)| *cc && *d == device && *c == channel);
+                    if !controlled && target(PAD_KEYS[i]).0 == HAT {
+                        self.pedal_source = Some((device, channel, false));
+                    }
                     self.play_pad(i, v, controlled);
                 }
             }
@@ -280,6 +322,22 @@ impl Drums {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pressure_follows_the_strongest_active_zone_and_releases_by_device() {
+        let mut drums = Drums::default();
+        let one: Arc<str> = "kit".into();
+        drums.midi_message(one.clone(), 0xa9, 49, 127);
+        drums.midi_message(one.clone(), 0xa9, 57, 80);
+        drums.midi_message("pad".into(), 0xa9, 49, 43);
+        assert_eq!(drums.play.grips[CRASH], 127);
+        drums.midi_message(one.clone(), 0xa9, 49, 0);
+        assert_eq!(drums.play.grips[CRASH], 80);
+        drums.midi_message(one, 0xb9, 121, 0);
+        assert_eq!(drums.play.grips[CRASH], 43);
+        drums.release_inputs(|_, _| false);
+        assert_eq!(drums.play.grips, [0; N]);
+    }
+
     #[test]
     fn learn_only_consumes_nonzero_note_on_and_reversal_uses_the_same_pedal() {
         let mut drums = Drums::default();

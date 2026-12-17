@@ -2,6 +2,41 @@
 //! not measurements of a particular casting or a finite-element solution.
 use super::*;
 
+// A one-shot grab releases on the next strike. A pressure sensor keeps
+// the hand on the edge until the controller explicitly releases it.
+#[derive(Clone, Default)]
+pub(in super::super) struct Grip {
+    held: u8,
+    manual: bool,
+    initial: f32,
+    scale: f32,
+    pub loss: f32,
+}
+
+impl Grip {
+    pub fn set(&mut self, pressure: u8) {
+        if pressure > self.held {
+            self.initial = 1.;
+        }
+        self.held = pressure;
+    }
+    pub fn grab(&mut self) {
+        self.initial = 1.;
+        self.manual = true;
+    }
+    pub fn advance(&mut self) {
+        let force = if self.manual {
+            1.
+        } else {
+            self.held as f32 / 127.
+        };
+        // Short, bright modes dissipate first. The remaining oscillations
+        // couple less effectively to the gripped patch.
+        self.loss = self.scale * force * (0.32 + 0.68 * self.initial);
+        self.initial *= 0.99991;
+    }
+}
+
 struct PlateMode {
     hz: f32,
     t60: f32,
@@ -68,6 +103,16 @@ impl Voice {
     pub(super) fn cymbal(&mut self, p: Piece) {
         self.count = PARTS;
         self.wash.configure(self.id, p);
+        // Linearized amplitude loss per sample, relative to a crash at
+        // 100 dB/s. Larger, heavier plates retain more of their motion.
+        let rate = match self.id {
+            RIDE => 0.89,
+            SPLASH => 1.9,
+            CHINA => 1.12,
+            _ => 1.,
+        };
+        self.grip.scale =
+            rate * (18. / p.size).sqrt() * 100. * std::f32::consts::LN_10 / (20. * RATE);
         if self.id == HAT {
             // Low mechanical stand resonance and the short air pulse
             // between the plates. Both persist through a pedal rebound.
@@ -102,9 +147,11 @@ impl Voice {
             }
             m.configure(mode.hz, mode.t60, mode.level);
             m.radiation = radiation(self.id, p, m.hz);
+            m.absorption = 0.65 + 0.000118 * m.hz;
         }
     }
     pub(super) fn metal_hit(&mut self, p: Piece, r: f32, angle: f32, v: f32) {
+        self.grip.manual = false;
         let g = p.plate;
         let bell = if g.bell > 0. {
             (1. - (r / g.bell).powi(2)).max(0.)
@@ -460,13 +507,13 @@ impl Wash {
         }
     }
 
-    pub fn frame(&mut self, excitation: f32, noise: f32, loss: f32) -> f32 {
+    pub fn frame(&mut self, excitation: f32, noise: f32, loss: f32, bright_loss: f32) -> f32 {
         self.moving = (self.moving + self.transfer * (excitation - self.moving)) * loss;
         self.radiated = (self.radiated + self.transfer * (self.moving - self.radiated)) * loss;
-        let fast = self.decay_tip(loss);
-        self.bright = (self.bright + self.transfer * (fast - self.bright)) * loss;
+        let fast = self.decay_tip(bright_loss);
+        self.bright = (self.bright + self.transfer * (fast - self.bright)) * bright_loss;
         self.bright_out =
-            (self.bright_out + self.transfer * (self.bright - self.bright_out)) * loss;
+            (self.bright_out + self.transfer * (self.bright - self.bright_out)) * bright_loss;
         let mut total = 0.;
         for (i, m) in self.bands.iter_mut().enumerate() {
             let amplitude = if i < 2 {

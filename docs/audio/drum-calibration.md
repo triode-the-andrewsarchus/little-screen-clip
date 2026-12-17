@@ -98,3 +98,18 @@ We compared 340 matched top and bottom captures across [DRSKit](https://www.drum
 On 29 DRSKit and 98 CrocellKit snare strikes the bottom onset lagged by 0.41 and 0.39 ms. Median signed low-band peak correlation was −0.93 and −0.92 before polarity correction. Peak absolute high-band correlation was only 0.10 and 0.13. The original simulation gave 0.98–0.99. Giving the near and screened faces distinct diffuse coil radiation with a shared collision envelope brought this to 0.10, preserving the 0.42 ms delay. The modeled low band remains more strongly coupled than recorded.
 
 At 10–40 ms the ratio of high-band to low-band energy was 11 and 13 dB higher underneath on those kits. The studio model moved from about 5 to 10 dB. Big Rusty's 40 center strikes showed less than 1 dB difference, while 28 edge hits gave about 9 dB. Microphone placement, drum construction and performance all matter.
+
+## Cymbal grabs
+
+We compared 21 stopped crashes and 21 free hits in the centre overhead of [CrocellKit](https://www.drumgizmo.org/wiki/doku.php?id=kits:crocellkit). The change in broadband and high-frequency decay put the median grab around 290 ms after onset. That estimate sets the test event time only. A live grab acts immediately. Measure 10 ms RMS blocks relative to the 40 ms before contact.
+
+| Time after grab | Recorded crash loss | Model loss |
+| --- | ---: | ---: |
+| 50 ms | 5.3 dB | 6.7 dB |
+| 100 ms | 11 dB | 11.7 dB |
+| 200 ms | 20 dB | 19.2 dB |
+| 400 ms | 30.7 dB | 30.2 dB |
+
+The recorded crash fell 20 and 40 dB in 200 and 640 ms. The model took 220 and 620 ms. At 8–16 kHz the 20 dB times were 110 and 120 ms, versus 240 and 200 ms at 1.5–4 kHz. A grip damps the bright wash quickly and leaves low modes ringing. Pressure zero releases the remaining vibration. The [TD-27 MIDI implementation](https://static.roland.com/assets/media/pdf/TD-27_MIDI_Imple_eng04_W.pdf#page=6) describes pad pressure and release.
+
+[Big Rusty Drums](https://github.com/sfzinstruments/karoryfer.big-rusty-drums/tree/f07ce00df34a46b6b08375be56fe116cf15782bc/Samples) supplied paired close and overhead examples across five cymbals. The 18-inch China fell 20 and 40 dB in 150 and 340 ms against 140 and 400 ms rendered. The 22-inch ride took 350 and 1,650 ms against 320 and 1,080 ms. The quiet ride tail remains short. The rendered splash dropped 20 dB in 70 ms, close to the edited Paiste clips. Differences in mic position, editing and unknown hand pressure limit these comparisons.

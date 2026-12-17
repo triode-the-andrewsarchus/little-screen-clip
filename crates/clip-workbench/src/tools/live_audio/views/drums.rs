@@ -37,14 +37,14 @@ pub(in crate::tools::live_audio) struct Drums {
     top_down: bool,
     mix_channel: usize,
     pedal_open: Option<f32>,
-    pedal_source: Option<(std::sync::Arc<str>, u8)>,
+    pedal_source: Option<(std::sync::Arc<str>, u8, bool)>,
     tuner: tune::Tuner,
     audio: Audio,
     takes: take::Takes,
     midi: Option<Worker>,
     midi_on: bool,
     pad_view: pads::PadView,
-    ports: usize,
+    ports: std::collections::BTreeSet<String>,
     error: String,
     hold: bool,
 }
@@ -59,8 +59,8 @@ impl Drums {
         self.takes.stop(&mut self.audio.input);
         self.audio.stop();
         self.motion.clear();
-        self.pedal_source = None;
         self.pedal_open = None;
+        self.release_inputs(|_, _| false);
         self.midi = None;
         self.tuner.stop();
         self.hold = false;
@@ -129,12 +129,22 @@ impl Drums {
             self.trigger(self.play.repeat());
         }
     }
+    fn release_inputs(&mut self, keep: impl Fn(&str, u8) -> bool) {
+        if self
+            .pedal_source
+            .as_ref()
+            .is_some_and(|(d, ch, _)| !keep(d, *ch))
+        {
+            self.pedal_source = None;
+            self.pedal_open = None;
+        }
+        self.pad_view.retain_inputs(&mut self.play, keep);
+    }
+
     fn midi(&mut self, ui: &Ui) {
         if !self.midi_on {
             self.pad_view.learning = None;
-            if self.pedal_source.take().is_some() || self.midi.is_some() {
-                self.pedal_open = None;
-            }
+            self.release_inputs(|_, _| false);
             self.midi = None;
             return;
         }
@@ -149,14 +159,27 @@ impl Drums {
             }
         }
         let Some(w) = &self.midi else { return };
-        for ports in w.ports.try_iter() {
-            self.ports = ports.active.len();
-            self.error = ports.errors.join(" · ");
+        if w.dropped.swap(0, Relaxed) > 0 {
+            // A lost zero-pressure message would leave an edge clamped.
+            self.midi = None;
+            self.release_inputs(|_, _| false);
+            self.error = "MIDI overflow · reconnecting".into();
+            ui.ctx().request_repaint();
+            return;
         }
+        let inventory = w.ports.try_iter().last();
         let events: Vec<_> = w.events.try_iter().take(128).collect();
+        if let Some(ports) = inventory {
+            self.error = ports.errors.join(" · ");
+            self.release_inputs(|d, _| ports.active.contains(d));
+            self.ports = ports.active;
+        }
+        if events.len() == 128 {
+            ui.ctx().request_repaint();
+        }
         for event in events {
-            if let [status, key, value] = *event.bytes {
-                self.midi_message(event.device, status, key, value);
+            if self.ports.contains(event.device.as_ref()) {
+                self.handle_packet(event);
             }
         }
     }
@@ -173,7 +196,7 @@ impl Drums {
             }
             ui.separator();
             let label = if self.midi_on {
-                format!("MIDI · {}", self.ports)
+                format!("MIDI · {}", self.ports.len())
             } else {
                 "MIDI off".into()
             };
@@ -354,7 +377,8 @@ impl Drums {
                 self.trigger(self.play.repeat());
             }
             let i = self.play.selected;
-            if ui.button("Damp").clicked() {
+            let damp = if metal(i) { "Grab" } else { "Damp" };
+            if ui.button(damp).clicked() {
                 self.trigger(Action::Choke(i));
             }
             let piece = self.kit.pieces[i];
@@ -385,6 +409,12 @@ impl Drums {
             }
             if i == HAT {
                 self.pedal_controls(ui);
+            }
+            if self.play.grips[i] != 0 {
+                ui.colored_label(
+                    trace_color(ui, GOLD),
+                    format!("Grip {}", self.play.grips[i]),
+                );
             }
         });
         ui.horizontal_wrapped(|ui| {
