@@ -149,6 +149,7 @@ pub struct Voice {
     pub under_detail: f32,
     pub strike: [f32; 3],
     pub patch: f32,
+    pub shoulder: bool,
     pub serial: u32,
     pub pedal_rim: Option<u16>,
 
@@ -192,6 +193,7 @@ impl Voice {
 
             strike: [0.; 3],
             patch: 0.,
+            shoulder: false,
             force: 0.,
         };
         v.configure(p);
@@ -448,6 +450,7 @@ impl Voice {
         self.serial = self.serial.wrapping_add(1);
         self.strike = [r, angle, v];
         self.patch = 0.;
+        self.shoulder = false;
         self.ring = 1.;
     }
     pub fn hit(&mut self, p: Piece, r: f32, v: f32, angle: f32) {
@@ -678,7 +681,11 @@ impl Voice {
                 let [attack, rasp, wash] = self.excitation;
                 self.attack = (self.attack + attack * impulse).min(2.);
                 self.rasp = (self.rasp + rasp * impulse).min(1.65);
-                self.wash.excite(wash * impulse);
+                if self.shoulder {
+                    self.wash.shoulder(wash * impulse, p.open);
+                } else {
+                    self.wash.excite(wash * impulse);
+                }
             }
             // Later impacts renew the tip noise in proportion to transferred
             // momentum. The original attack already includes the first one.
@@ -987,7 +994,15 @@ impl Voice {
         } else {
             0.625 + 0.046 * (1. - p.open)
         };
-        let rate = (rate * (0.7 + 0.55 * p.plate.grooves) * p.hardness().sqrt()).min(0.98);
+        let mut stick = p;
+        if self.shoulder {
+            stick.tip = SHOULDER;
+        }
+        let mut rate = rate * (0.7 + 0.55 * p.plate.grooves) * stick.hardness().sqrt();
+        if self.shoulder {
+            rate += (0.10 + 0.09 * self.strike[2]) * self.wash.pair_contact;
+        }
+        let rate = rate.min(0.98);
         self.filtered[0] += rate * (detail - self.filtered[0]);
         self.filtered[1] += rate * (self.filtered[0] - self.filtered[1]);
         let ping = if self.id == RIDE {

@@ -49,6 +49,8 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Compare the two kick microphone paths with simultaneous inside and outside recordings.
 - [x] Match the cross-stick body and rimshot attack against labeled snare sessions.
 - [x] Compare hi-hat pedal closure and splash, including release after sustained pressure.
+
+- [x] Separate hi-hat tip and shoulder contacts in Focus, slow replay and MIDI. Measure the delayed wash and check pedal damping during a ringing shoulder hit.
 - [x] Check loud and soft kick decay for both rebound and buried beater techniques.
 - [x] Couple plate attack to shaft flex, contact loss and transferred impulse. Verify the force, velocity, stick and plate motion during replay and compare audio with the cymbal references.
 - [x] Check cold starts separately from continuous playing. A private PipeWire sink at 48 kHz reported gaps on 3 of 20 single starts and 2 of 20 pairs spaced about 320 ms apart. With a 768-frame initial render margin the same runs gave 0 and 0. Median key to monitor time for the second hit went from 76 to 83 ms. The margin does not raise the threshold to start playback and decays with the existing pressure estimate. MIDI arms with the original low latency target. These short tests include compositor, injection and capture jitter, and do not guarantee glitch-free performance.

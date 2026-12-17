@@ -187,6 +187,7 @@ impl Voice {
             0.
         };
         let flange = ((r - 1. + g.lip) / g.lip.max(0.001)).clamp(0., 1.);
+        self.shoulder = self.id == HAT && p.stick < 4 && p.tip == SHOULDER;
         self.stick = Stick::plate(p, v);
         let hardness = p.hardness();
         // A finite tip patch averages short bending wavelengths. The
@@ -535,6 +536,7 @@ mod tests {
 pub(super) struct Wash {
     bands: [Mode; 4],
     transfer: f32,
+    pub(super) pair_contact: f32,
     moving: f32,
     radiated: f32,
     fast: f32,
@@ -555,6 +557,28 @@ impl Wash {
         self.fast *= loss * self.fast_loss;
         self.fast
     }
+    // A shoulder strike rocks the pair. The short attack still comes
+    // from the stick, but a wider band of rubbing follows the impact.
+    // The moving and radiated envelopes otherwise serve unpaired plates.
+    pub fn shoulder(&mut self, impulse: f32, open: f32) {
+        self.moving = (self.moving + impulse * 1.24 * (1. - open * open)).min(1.6);
+        self.excite(impulse * (0.28 + 0.72 * open));
+    }
+
+    fn shoulder_noise(&mut self, hiss: f32, loss: f32) -> f32 {
+        if self.moving < 1e-8 && self.radiated < 1e-8 {
+            return 0.;
+        }
+        // The edges lose contact as motion subsides. Foot pressure
+        // and gripping the plates damp previously stored energy too.
+        let contact = self.pair_contact;
+        let tail = (1. - self.moving * 8.).max(0.);
+        let relaxation = 0.000034 + 0.00016 * contact * contact + tail * 0.000039 * (1. - contact);
+        self.moving *= (1. - relaxation) * (loss + 0.00027).min(1.);
+        self.radiated += (self.moving - self.radiated) * 0.0024;
+        self.radiated * (hiss * 1.2 + self.smooth * (2.73 - 2.48 * contact))
+    }
+
     pub fn hat(&mut self, hiss: f32, ring: f32, loss: f32, open: f32) -> f32 {
         // The two plates rub and rattle in contact. When separated the
         // short wavelengths die away first, exposing a darker wash.
@@ -564,11 +588,14 @@ impl Wash {
         self.bright_out += 0.38 * (self.bright - self.bright_out);
         // The loose pair sustains more midrange than a tight tick.
         let loose = 4. * open * (1. - open).powi(2);
-        hiss * sizzle + (0.88 + 1.32 * open * open + loose) * self.bright_out * ring
+        self.shoulder_noise(hiss, loss)
+            + hiss * sizzle
+            + (0.88 + 1.32 * open * open + loose) * self.bright_out * ring
     }
 
     pub fn configure(&mut self, id: usize, p: Piece) {
         if id == HAT {
+            self.pair_contact = 1. / (1. + (p.open * 13.).powi(2));
             self.fast_loss = 1. - 0.000032 - 0.000104 * p.open.powi(6) - 0.00006 * p.damping;
             return;
         }

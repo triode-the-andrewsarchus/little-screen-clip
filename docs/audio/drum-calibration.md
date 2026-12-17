@@ -245,6 +245,8 @@ The [Big Rusty 14-inch hat](https://github.com/sfzinstruments/karoryfer.big-rust
 
 We reduced loss for lightly touching plates and increased the sustained middle register. Across closed, quarter, half and open the simulated tip strikes went from 130/320/660/1,180 to 130/450/720/1,290 ms. On a 90 ms closing ramp the time from −10 to −30 dB remained 80 ms, compared with 70 ms across 47 Paiste abrupt endings. The two-second ramp still dies sooner than the slow-close recordings. Exact pedal trajectories are unavailable.
 
+The same set contains 88 shank strokes. For closed, loose and quarter open, the recorded median peak arrived at 20/35/30 ms and the level fell 20 dB in 240/805/1,215 ms. Just changing stick hardness gave immediate peaks and 110/220/410 ms in the model. Letting the impulse rock the pair and feed a delayed rubbing sound gave 10/30/30 ms and 260/820/1,200 ms at 95% radius and 73% velocity. The simulated quarter-open tail took 1,940 ms to fall 40 dB against 1,820 ms recorded. This is a comparison against a single instrument across velocity layers. Half and fully open shank hits are extrapolations. See [cymbal striking technique](https://drummagazine.com/the-art-of-cymbal-striking/) for the two contact surfaces.
+
 ## Kick-induced snare response
 
 The [Virtuosity kit](https://versilian-studios.com/Distro/VirtuosityDrumsManual.pdf#page=9) has parallel wires-on and wires-off takes. For 16 kick hits in each condition compare 4–9 kHz on the snare mic at 30–90 ms to 35–180 Hz at 0–120 ms. At the highest layer, enabling the wires raised this ratio by 24 dB. The simulation previously gave 7 dB.

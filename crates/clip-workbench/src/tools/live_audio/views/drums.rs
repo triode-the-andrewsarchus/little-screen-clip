@@ -72,8 +72,10 @@ impl Drums {
         if !self.mix_mode || (self.mix_channel < N && self.play.percussion != (i >= TIMP)) {
             self.mix_channel = i;
         }
+        if self.play.selected != i {
+            self.play.stroke = Stroke::Surface;
+        }
         self.play.selected = i;
-        self.play.stroke = Stroke::Surface;
         self.play.percussion = i >= TIMP;
         if self.play.percussion && Pattern::KIT.contains(&self.play.groove) {
             self.play.groove = Pattern::Repeat;
@@ -100,7 +102,9 @@ impl Drums {
         self.audio.send(self.playing_kit(), self.play, Some(a));
     }
     fn strike(&mut self) {
-        self.play.stroke = Stroke::Surface;
+        if self.play.selected != HAT || self.play.stroke != Stroke::Shoulder {
+            self.play.stroke = Stroke::Surface;
+        }
         self.trigger(self.play.repeat());
     }
     fn keys(&mut self, ui: &Ui) {
@@ -241,6 +245,21 @@ impl Drums {
         });
     }
     fn pedal_controls(&mut self, ui: &mut Ui) {
+        let piece = self.kit.pieces[HAT];
+        if piece.stick < 4 && piece.tip != SHOULDER {
+            ui.separator();
+            for (stroke, label) in [(Stroke::Surface, "Tip"), (Stroke::Shoulder, "Shoulder")] {
+                if ui.selectable_label(self.play.stroke == stroke, label)
+                    .on_hover_text("Strike at the current position. Try Shoulder near the edge with the hats slightly open.")
+                    .clicked() {
+                    self.play.stroke = stroke;
+                    self.trigger(self.play.repeat());
+                }
+            }
+        } else if self.play.stroke == Stroke::Shoulder {
+            self.play.stroke = Stroke::Surface;
+        }
+        ui.separator();
         if ui
             .selectable_label(self.play.stroke == Stroke::Pedal, "Foot chick")
             .clicked()
@@ -353,7 +372,7 @@ impl Drums {
                 let zone = stage::zone(i, r, piece);
                 if ui
                     .selectable_label(
-                        self.play.stroke == Stroke::Surface
+                        matches!(self.play.stroke, Stroke::Surface | Stroke::Shoulder)
                             && stage::zone(i, self.play.radius[i], piece) == zone,
                         zone,
                     )

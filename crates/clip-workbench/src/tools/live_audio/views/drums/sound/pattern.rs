@@ -10,6 +10,7 @@ pub enum Stroke {
     CrossStick,
     Buzz(Buzz),
     Pedal,
+    Shoulder,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -74,6 +75,7 @@ impl Play {
             (SNARE, Stroke::Buzz(kind)) => {
                 Action::Press(kind, self.radius[self.selected], velocity)
             }
+            (HAT, Stroke::Shoulder) => Action::Shoulder(self.radius[HAT], velocity),
             (HAT, Stroke::Pedal) => Action::Foot(velocity),
             _ => Action::Hit(self.selected, self.radius[self.selected], velocity),
         }

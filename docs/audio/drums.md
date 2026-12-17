@@ -45,6 +45,8 @@ Select a drum, then use **Build → Response → + Gel 1**. Drag the numbered pa
 
 ## Compare strokes
 
+With a regular stick on the hi-hat, open the pedal about a quarter and alternate **Tip** and **Shoulder** at the edge. The shoulder rocks the plates together, so the sound swells after the initial tap. Keep that stroke selected and click across the plate to hear how it changes. Close with Shift during the wash. MIDI note 26 plays a shoulder stroke and follows the current CC4 position. Without pedal control it plays closed.
+
 Press a bar beside **Velocity** to play the current articulation. Drag across the eight steps to hear how a light tap builds into an accent. Space repeats the chosen stroke, including side stick, rimshot or a pedal chick.
 
 Use the loop menu for a hands-free comparison. **Soft to loud** climbs to the chosen velocity in eight hits. **Center to edge** uses surface hits at eight radii. **Double strokes** alternate pairs with a softer rebound. **Flams** let you set the delay from grace note to accent. **Crescendo roll** alternates 32 hits and leaves a beat to hear the tail. These are listening exercises informed by the [PAS rudiments](https://pas.org/wp-content/uploads/2024/04/pas-rudiments.pdf).

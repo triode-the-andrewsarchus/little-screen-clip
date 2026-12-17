@@ -276,11 +276,12 @@ impl Motion {
             && frame.stick_pose.is_some()
             && frame.pedal_rim.is_none()
         {
+            let contact = if frame.shoulder { "Shoulder" } else { "Tip" };
             let direction = if frame.tip_speed >= 0. { "Down" } else { "Up" };
             p.text(
                 rect.right_top(),
                 Align2::RIGHT_TOP,
-                format!("Tip  ·  {direction} {:.2} m/s", frame.tip_speed.abs()),
+                format!("{contact}  ·  {direction} {:.2} m/s", frame.tip_speed.abs()),
                 FontId::proportional(13.),
                 trace_color(ui, GOLD),
             );
@@ -460,7 +461,8 @@ fn draw_contact(p: &Painter, f: &sound::Snapshot, nodes: &[(Pos2, Color32)], r: 
         } else {
             1.
         };
-        let handle = tip + vec2(0.38 * side, -0.34) * r;
+        let slope = if f.shoulder { -0.11 } else { -0.34 };
+        let handle = tip + vec2(0.38 * side, slope) * r;
         let curve = (0.055 * bend).clamp(-0.14, 0.14) * r;
         let shaft: Vec<_> = (0..=12)
             .map(|i| {
@@ -469,8 +471,16 @@ fn draw_contact(p: &Painter, f: &sound::Snapshot, nodes: &[(Pos2, Color32)], r: 
             })
             .collect();
         p.add(egui::Shape::line(shaft, (5., GOLD)));
-        p.circle_filled(tip, 5., GOLD);
-        p.circle_stroke(tip, 5., (1., Color32::BLACK));
+        // A shoulder strike contacts the wood behind the bead.
+        let bead = if f.shoulder {
+            let end = tip + vec2(-0.17 * side, -0.02) * r;
+            p.line_segment([tip, end], (4., GOLD));
+            end
+        } else {
+            tip
+        };
+        p.circle_filled(bead, 5., GOLD);
+        p.circle_stroke(bead, 5., (1., Color32::BLACK));
     }
     if width > 0. {
         let radii = vec2(width, width * tilt);

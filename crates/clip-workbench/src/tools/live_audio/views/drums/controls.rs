@@ -596,7 +596,7 @@ impl Drums {
                 ui.label("Tap to strike · Drag across the surface to sweep");
                 ui.weak("Velocity sets brush pressure during a sweep.");
             } else {
-                pick(ui, "Tip", &mut p.tip, &TIPS);
+                pick(ui, "Contact", &mut p.tip, &TIPS);
             }
             apply = ui.button("Apply to kit").clicked();
         });

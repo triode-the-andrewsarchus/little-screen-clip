@@ -132,6 +132,7 @@ pub(super) fn pad_action(
             velocity,
         },
         44 => Action::Foot(velocity),
+        26 => Action::Shoulder(r, velocity),
         _ => Action::Hit(id, r, velocity),
     }
 }

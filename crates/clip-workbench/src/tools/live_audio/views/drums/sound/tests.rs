@@ -103,6 +103,34 @@ fn energy(v: &mut Voice, p: Piece, n: usize) -> f32 {
     (0..n).flat_map(|_| v.frame(p, 0.)).map(|x| x * x).sum()
 }
 #[test]
+fn shoulder_wash_builds_and_closing_the_hat_quenches_it() {
+    let mut kit = Kit::default();
+    kit.pieces[HAT].open = 0.25;
+    let p = kit.pieces[HAT];
+    let mut e = engine(kit);
+    e.articulate(Action::Shoulder(0.95, 0.73), 0., false);
+    assert!(e.voices[HAT].shoulder);
+    assert!(e.state.kit == kit);
+    let v = &mut e.voices[HAT];
+    let onset = energy(v, p, 480);
+    energy(v, p, 960);
+    let peak = energy(v, p, 480);
+    let mut shut = v.clone();
+    shut.pedal(p.open, 0., 1.);
+    let closed = Piece { open: 0., ..p };
+    shut.configure(closed);
+    energy(&mut shut, closed, 12000);
+    let muted = energy(&mut shut, closed, 480);
+    energy(v, p, 12000);
+    let ringing = energy(v, p, 480);
+    energy(v, p, 33600);
+    let late = energy(v, p, 480);
+    e.articulate(Action::Hit(HAT, 0.95, 0.73), 0., false);
+    assert!(!e.voices[HAT].shoulder);
+    assert!(peak > onset && ringing > muted * 20.);
+    assert!(late > 0.005 * peak && late < 0.06 * peak);
+}
+#[test]
 fn partial_pedal_controls_a_ringing_hat_and_fast_release_splashes() {
     let mut p = Kit::default().pieces[HAT];
     p.open = 1.;

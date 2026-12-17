@@ -17,7 +17,7 @@ const LABELS: [&str; PAD_KEYS.len()] = [
     "Hat · closed",
     "Hat · open",
     "Hat · foot chick",
-    "Hat · edge",
+    "Hat · shoulder",
     "Crash",
     "Crash · bow",
     "Ride",
@@ -50,6 +50,10 @@ impl Drums {
             37 => Stroke::CrossStick,
             40 => Stroke::Rimshot,
             44 => Stroke::Pedal,
+            26 => {
+                self.play.radius[id] = radius;
+                Stroke::Shoulder
+            }
             _ => {
                 self.play.radius[id] = radius;
                 Stroke::Surface
@@ -206,6 +210,22 @@ impl Drums {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn edge_pad_keeps_pedal_position_and_repeats_the_shoulder_stroke() {
+        let mut d = Drums::default();
+        let kit = d.kit;
+        let edge = PAD_KEYS.iter().position(|&n| n == 26).unwrap();
+        let mut pedal = Some(0.25);
+        let action = input::pad_action(edge, 0.8, true, &mut pedal);
+        assert!(matches!(action, Action::Shoulder(0.96, 0.8)));
+        assert_eq!(pedal, Some(0.25));
+        d.select_pad(edge);
+        d.select(HAT);
+        assert!(matches!(d.play.repeat(), Action::Shoulder(0.96, _)));
+        d.select(CRASH);
+        assert!(matches!(d.play.repeat(), Action::Hit(CRASH, _, _)));
+        assert!(d.kit == kit);
+    }
     #[test]
     fn pad_focus_preserves_other_strike_positions_and_the_saved_kit() {
         let mut d = Drums::default();

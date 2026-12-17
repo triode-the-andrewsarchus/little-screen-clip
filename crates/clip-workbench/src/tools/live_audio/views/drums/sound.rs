@@ -66,6 +66,7 @@ pub enum Action {
     Sweep { speed: f32 },
     Pedal { from: f32 },
     Foot(f32),
+    Shoulder(f32, f32),
     Rim { side: bool, velocity: f32 },
     Choke(usize),
 }
@@ -370,6 +371,14 @@ impl Engine {
                 self.voices[SNARE].rim(self.state.kit.pieces[SNARE], side, velocity, angle(SNARE));
                 SNARE
             }
+            Action::Shoulder(radius, velocity) => {
+                let mut piece = self.state.kit.pieces[HAT];
+                if piece.stick < 4 {
+                    piece.tip = SHOULDER;
+                }
+                self.voices[HAT].hit(piece, radius, velocity, angle(HAT));
+                HAT
+            }
             Action::Foot(speed) => {
                 // Some controllers emit a chick alongside their final CC4.
                 if !duplicate {
@@ -448,6 +457,7 @@ pub struct Snapshot {
     pub force: f32,
     pub strike: [f32; 3],
     pub patch: f32,
+    pub shoulder: bool,
     pub pedal_rim: Option<u16>,
     pub field: super::surface::Field,
     pub wires: Option<super::voice::Positions>,
@@ -605,6 +615,7 @@ impl Iterator for Stream {
                     force: v.force,
                     strike: v.strike,
                     patch: v.patch,
+                    shoulder: v.shoulder,
                     pedal_rim: v.pedal_rim,
                     field: v.field(),
                     wires: v.wire_positions(),

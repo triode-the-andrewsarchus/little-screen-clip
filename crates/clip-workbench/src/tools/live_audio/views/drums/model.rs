@@ -606,6 +606,7 @@ pub const STICKS: [&str; 8] = [
     "Wire brush · 95 mm",
     "Wire brush · 127 mm",
 ];
+pub const SHOULDER: usize = 4;
 pub const TIPS: [&str; 5] = [
     "Wood acorn",
     "Nylon ball",
