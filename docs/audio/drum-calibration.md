@@ -826,3 +826,16 @@ At very low tip speed the tight pair lost much of its shimmer, exposing a pitche
 Compare 323 CHH events across the eleven ENST grooves, excluding other instruments from 54 ms before to 92 ms after the stroke. Use the close hat track filtered to 4.5–15.5 kHz. Compare RMS at 40–70 ms to the first 20 ms, split by estimated strength at 0.22 and 0.48. The three medians go from −12.1, −11.6, −12.0 dB to −15.5, −13.4, −12.2 dB against −17.0, −16.2, −11.3 dB recorded. The quietest group still sustains too long on the left overhead (−9.5 against −14.0 dB). Reducing reflection losses equally at every velocity made that group worse at −5.1 dB.
 
 In the close track, take 32 ms Hann windows starting 2 and 38 ms after onset. At 6–12.5 kHz compare the log spectrum smoothed at 18 Hz after subtracting the 210 Hz trend. The three median correlations move from 0.14, 0.13, 0.13 to 0.24, 0.19, 0.19 against 0.22, 0.21, 0.24. In the mono kit mix from the 16 qualifying MusicDelta tracks, the median song correlation remained 0.30 against 0.24. The decay measure moved from −7.6 to −8.1 dB against −9.7. The close mic, overheads and combined kit need separate checks.
+
+### Snare wire contact during the attack
+
+Tested 72 Studio maple strikes (six radial positions × twelve velocities) against
+paired top and underside microphones from Big Rusty, CrocellKit and DRSKit.
+For stronger hits, the median time of the loudest 1 ms burst at 2.4–11 kHz
+underneath moved from 19 to 24 ms. The three recorded medians were 44, 22 and
+17 ms. At lower velocity it moved from 19 to 16.5 ms (recordings 23, 13 and 43).
+The model now lets resonant head excursion suppress fine wire radiation while
+the head is lifted. There is no fixed onset delay. The first 2 ms are still
+comparatively bright on strong hits and these recordings disagree on how
+the peak moves with dynamics. Treat the comparison as a check on the range
+of behavior, not an identification of wire tension from a microphone signal.

@@ -25,6 +25,7 @@ pub(super) struct Bed {
     spring: f32,
     node_mass: f32,
     contact_power: f32,
+    excursion: f32,
     diffusion: f32,
     tail: f32,
     energy: f32,
@@ -149,6 +150,7 @@ impl Bed {
         self.cavity.clear();
         self.energy = 0.;
         self.contact_power = 0.;
+        self.excursion = 0.;
         self.diffusion = 0.;
         self.colour = 0.;
         self.shell = 0.;
@@ -196,7 +198,14 @@ impl Bed {
             m.y[1] += tangent * gain;
         }
         let (high, texture) = self.coils(impact, power);
-        self.radiate(high, texture, grain, bottom)
+        // A large excursion carries the bed away from the head. Fewer
+        // fine turns can radiate through it until the bed settles back.
+        // Use the recent central displacement as a proxy for contact
+        // area, retaining the individual collision pulses and reaction.
+        // Recovery ~4 ms, half the diffuse coupling at about 2.3 mm.
+        self.excursion = shape[0].abs().max(0.995 * self.excursion);
+        let coupled = texture / (1. + 0.009 * self.excursion);
+        self.radiate(high, coupled, grain, bottom)
     }
 
     fn coils(&mut self, impact: f32, power: f32) -> (f32, f32) {
@@ -209,11 +218,11 @@ impl Bed {
         self.energy = (self.energy * self.tail).max(excitation);
         self.diffusion += 0.0024 * (self.energy - self.diffusion);
         // Each new collision excites a burst before the slower wash
-        // develops. Smooth its power over ~0.31 ms at 48 kHz. Calibrate
+        // develops. Smooth its power over ~0.82 ms at 48 kHz. Calibrate
         // their blend from close pairs, separately from the wire forces.
         let drive = (power / LANES as f32).sqrt();
         let transient = drive / (1. + 0.34 * drive);
-        self.contact_power += 0.065 * (transient.powi(2) - self.contact_power);
+        self.contact_power += 0.025 * (transient.powi(2) - self.contact_power);
         if self.contact_power < 1e-24 {
             self.contact_power = 0.;
         }
@@ -364,6 +373,23 @@ mod tests {
         assert!(light < loud && soft < hard);
         let contrast = (light / soft) / (loud / hard);
         assert!((2.0..7.0).contains(&contrast), "burst contrast {contrast}");
+    }
+
+    #[test]
+    fn recent_head_excursion_reduces_the_fine_wire_sound_until_release() {
+        let p = Kit::default().pieces[SNARE];
+        let mut bed = Bed::default();
+        bed.configure(p);
+        let mut modes = Voice::new(SNARE, p).modes;
+        bed.energy = 0.5;
+        bed.diffusion = 0.5;
+        let mut lifted = bed.clone();
+        lifted.excursion = 0.002 * RATE;
+        let quiet = lifted.sound(&mut modes, 0., 1.)[1];
+        let normal = bed.sound(&mut modes, 0., 1.)[1];
+        assert!(quiet > 0. && quiet < 0.7 * normal);
+        lifted.damp();
+        assert_eq!(lifted.excursion, 0.);
     }
 
     #[test]

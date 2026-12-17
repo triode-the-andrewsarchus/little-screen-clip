@@ -163,6 +163,7 @@ struct Mics {
     close_gain: [f32; 2],
     capsule_gain: [f32; 2],
     wire_focus: f32,
+    lower_head: f32,
     pair: [f32; 2],
     bass: [f32; 5],
     corner: f32,
@@ -184,6 +185,7 @@ impl Mics {
             close_gain: [0.; 2],
             capsule_gain: [0.; 2],
             wire_focus: 0.,
+            lower_head: 0.,
             pair: [0.; 2],
             bass: [0.; 5],
             corner: 0.,
@@ -370,9 +372,20 @@ impl Mics {
         // Store each close projection at emission, before its flight delay.
         // Only the underside capsule hears local variation across the wires.
         // The room and overheads always receive the same radiated pressure.
-        let close = |i: usize, sound: f32| {
+        let mut close = |i: usize, sound: f32| {
             let tap = self.taps[i];
-            body + (source.local[i] - body) * tap.focus + sound * tap.bright
+            let mut head = body + (source.local[i] - body) * tap.focus;
+            if id == SNARE && i == 1 {
+                // The bottom skin averages the short waves arriving from
+                // the batter. Fit the rolloff near 1 kHz on a 14" snare.
+                // Coil radiation originates here and bypasses this loss.
+                self.lower_head += (3.2 * self.corner).min(1.) * (head - self.lower_head);
+                if self.lower_head.abs() < 1e-20 {
+                    self.lower_head = 0.;
+                }
+                head = self.lower_head;
+            }
+            head + sound * tap.bright
         };
         let radiation = [
             body,
