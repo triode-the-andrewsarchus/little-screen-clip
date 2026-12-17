@@ -523,11 +523,19 @@ impl Voice {
     pub(super) fn scatter(&mut self, p: Piece) {
         let g = p.plate;
         let amount = (0.08 + g.taper * 0.5 + g.hammer * 0.28 + g.lip) / (p.thickness * p.thickness);
-        for k in 0..PARTS - 8 {
+        let donors = self.moving.min(self.count.saturating_sub(8));
+        for k in 0..donors {
             if self.modes[k + 8].weight == 0. {
                 continue;
             }
             let t = (amount * self.bank.x.norm_squared(k)).min(0.24);
+            // Tiny rotations of a passive receiver would eventually wake
+            // the whole plate for sub-precision changes. Above this floor
+            // both sides of the exchange must actually be stepped.
+            if t < 1e-8 {
+                continue;
+            }
+            self.moving = self.moving.max(k + 9);
             let c = (1. - t * t) / (1. + t * t);
             let s = 2. * t / (1. + t * t);
             for (i, axis) in [&mut self.bank.y.first, &mut self.bank.y.second]
@@ -1136,12 +1144,14 @@ mod tests {
     fn nonlinear_scattering_redistributes_without_creating_energy() {
         let p = Kit::default().pieces[CRASH];
         let mut v = Voice::new(CRASH, p);
+        v.moving = 1;
         v.bank.x.set(0, [0.8, 0.3]);
         v.bank.y.set(0, [0.7, -0.4]);
         let energy = |v: &Voice| (0..PARTS).map(|i| v.bank.y.norm_squared(i)).sum::<f32>();
         let before = energy(&v);
         v.scatter(p);
         assert!(v.bank.y.first[8].abs() > 0.01);
+        assert!(v.moving >= 9);
         for _ in 0..2000 {
             v.scatter(p);
         }

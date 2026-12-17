@@ -213,6 +213,9 @@ pub struct Voice {
     beater_deflection: f32,
     dipole_load: f32,
     age: u32,
+    // Wrapping control clock for every active sample. Unlike strike age,
+    // this advances for passive receivers and is never reset by a flam.
+    control_clock: u8,
     ring: f32,
     rasp: f32,
     excitation: [f32; 3],
@@ -264,6 +267,7 @@ impl Voice {
             dipole_load: 0.,
             // Only a direct strike starts the stick and wire attack envelopes.
             age: u32::MAX,
+            control_clock: 0,
             ring: 0.,
             rasp: 0.,
             excitation: [0.; 3],
@@ -1157,7 +1161,13 @@ impl Voice {
     fn bend(&mut self, p: Piece) {
         let pair = tom(self.id) && p.two_heads(self.id);
         if metal(self.id) {
+            if self.glide == 0. {
+                return;
+            }
             self.glide *= 0.943;
+            if self.glide < f32::EPSILON * 0.5 {
+                self.glide = 0.;
+            }
         } else {
             let stretch = self.membrane_stretch(p, pair);
             let target = (1. + stretch.min(0.85)).sqrt() - 1.;
@@ -1217,7 +1227,13 @@ impl Voice {
             self.filtered = [0.; 2];
             self.moving = 0;
             self.kick_load = 0.;
-            self.glide = 0.;
+            self.control_clock = 0;
+            if self.glide != 0. {
+                self.glide = 0.;
+                for (k, mode) in self.modes[..self.count].iter().enumerate() {
+                    self.bank.phase.set(k, mode.rotation(1.));
+                }
+            }
             self.beater_deflection = 0.;
             self.age = u32::MAX;
             self.cross_stick = false;
@@ -1289,9 +1305,10 @@ impl Voice {
             self.impact(p);
         }
         let sweep = self.stroke_sweeper(p);
-        if self.age.is_multiple_of(64) {
+        if self.control_clock.is_multiple_of(64) {
             self.bend(p);
         }
+        self.control_clock = self.control_clock.wrapping_add(1);
         self.age = self.age.saturating_add(1);
         let incoming = drive * ((1. - self.modes[0].loss) * 0.32).min(0.00023);
         if self.id == SNARE {
@@ -1318,7 +1335,7 @@ impl Voice {
             self.hat_contact(p);
         }
         self.grip.advance();
-        if metal(self.id) && self.age.is_multiple_of(8) {
+        if metal(self.id) && self.control_clock.is_multiple_of(8) {
             self.scatter(p);
         }
         self.apply_dampers(p);
@@ -2077,6 +2094,33 @@ mod tests {
                 );
                 assert_eq!(receiver.local, reference.local);
             }
+        }
+    }
+
+    #[test]
+    fn passive_receivers_run_nonlinear_updates_without_a_direct_attack() {
+        for id in [4, CRASH] {
+            let p = Kit::default().pieces[id];
+            let mut v = Voice::new(id, p);
+            let rate = TAU * v.modes[0].hz / RATE;
+            for t in 0..4099 {
+                v.frame(p, (t as f32 * rate).cos());
+                assert_eq!(v.onset(), 0.);
+            }
+            assert_eq!(v.control_clock, 3);
+            assert_eq!(v.age(), u32::MAX);
+            assert_eq!(v.serial, 0);
+            if metal(id) {
+                assert!(v.moving > 8 && v.bank.motion_squared(8) > 0.);
+            } else {
+                assert!(v.glide > 0.);
+            }
+            v.hit(p, 0.5, 0.56, 0.1);
+            assert_eq!(v.age(), 0);
+            assert_eq!(v.control_clock, 3);
+            v.retire();
+            assert_eq!(v.control_clock, 0);
+            assert_eq!(v.age(), u32::MAX);
         }
     }
 
