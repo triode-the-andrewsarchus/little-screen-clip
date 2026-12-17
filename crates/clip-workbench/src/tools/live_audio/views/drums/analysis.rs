@@ -13,6 +13,7 @@ use voice::RATE;
 
 #[derive(Default, Clone)]
 struct Hit {
+    raw: bool,
     tuning: f32,
     partials: Vec<f32>,
     target: usize,
@@ -52,13 +53,18 @@ impl Hit {
         self.recording.as_ref().map_or(NAMES[self.id], |r| &r.label)
     }
     fn summary(&self) -> String {
+        let source = match (&self.recording, self.raw) {
+            (Some(_), _) => "",
+            (None, true) => "Raw · ",
+            (None, false) => "Mics · ",
+        };
         if self.bins.is_empty() {
-            return "Collecting attack…".into();
+            return format!("{source}Collecting attack…");
         }
         let Some((hz, level)) = self.peak else {
-            return "No audible peak".into();
+            return format!("{source}No audible peak");
         };
-        format!("{hz:.1} Hz  ·  {level:.1} dBFS")
+        format!("{source}{hz:.1} Hz  ·  {level:.1} dBFS")
     }
 }
 
@@ -157,6 +163,7 @@ impl Comparison {
             let h = &mut self.pending;
             h.id = r.id;
             h.serial = r.serial;
+            h.raw = r.raw;
             h.tuning = r.tuning;
             h.wave.clear();
             h.pair.clear();
@@ -267,7 +274,7 @@ impl Comparison {
     }
     fn direct_plot(&mut self, ui: &mut Ui, h: f32, motion: &mut motion::Motion) {
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.show_decay,false,"Waveform").on_hover_text("Direct mics during the attack");
+            ui.selectable_value(&mut self.show_decay,false,"Waveform").on_hover_text("Attack from the last strike. Bypass all mics switches the capture source for the next strike.");
             ui.selectable_value(&mut self.show_decay,true,"Decay").on_hover_text("Time since the strike to the last 10 ms block above each threshold, relative to the strongest block. ≥ marks an unfinished tail.");
             if self.show_decay {
                 for (hit,ink) in self.traces() {
@@ -362,7 +369,7 @@ impl Comparison {
     fn spectrum(&mut self, ui: &mut Ui, play: Play, kit: &mut Kit) -> bool {
         let id = play.selected;
         ui.horizontal_wrapped(|ui| {
-            ui.strong("Strongest partial").on_hover_text("Direct mics before bleed and EQ. The graph shows dB relative to each peak when Match peaks is on.");
+            ui.strong("Strongest partial").on_hover_text("Raw instrument or close mics before bleed and EQ, as selected at the strike. The graph shows dB relative to each peak when Match peaks is on.");
 
             if let Some(hit) = &self.current {
                 ui.colored_label(trace_color(ui, AQUA), hit.summary());
@@ -545,6 +552,7 @@ mod tests {
 
     fn sine(serial: u32, tick: u32, hz: f32) -> Reading {
         Reading {
+            raw: false,
             pair: [0.; 2],
             tuning: 180.,
             end: tick == HIT_SAMPLES as u32,

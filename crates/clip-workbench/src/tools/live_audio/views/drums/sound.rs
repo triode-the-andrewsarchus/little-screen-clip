@@ -175,6 +175,7 @@ impl Scatter {
 const PRESSURE_HISTORY: usize = 512;
 
 struct Mics {
+    raw: f32,
     direct: f32,
     close_gain: [f32; 2],
     capsule_gain: [f32; 2],
@@ -194,6 +195,7 @@ struct Mics {
 impl Mics {
     fn new() -> Self {
         Self {
+            raw: 0.,
             direct: 0.,
             close_gain: [0.; 2],
             capsule_gain: [0.; 2],
@@ -340,7 +342,17 @@ impl Mics {
             0.
         };
     }
+    // Focus, trial strikes and Ring check use the same pre-mixer tap.
+    fn monitor(&self, raw: bool) -> f32 {
+        if raw {
+            self.raw * console::SOURCE_GAIN
+        } else {
+            self.direct * console::INPUT_GAIN
+        }
+    }
+
     fn capture(&mut self, id: usize, [body, detail]: [f32; 2], source: &Voice, buses: &mut Levels) {
+        self.raw = body + detail;
         let radiation = [
             body,
             detail,
@@ -621,8 +633,8 @@ impl Engine {
         let mut source = 0.;
         for (i, drive) in drives.into_iter().enumerate() {
             let audio = self.voices[i].frame(self.state.kit.pieces[i], drive);
-            source += audio[0] + audio[1];
             self.mics[i].capture(i, audio, &self.voices[i], &mut buses);
+            source += self.mics[i].raw;
         }
         buses[ROOM] = self.room.process(buses[ROOM]);
         self.console.mix(
@@ -633,7 +645,7 @@ impl Engine {
         )
     }
 }
-// One controlled hit from rest. Collect direct close pairs upstream of
+// One controlled hit from rest. Collect each instrument upstream of
 // routed spill, faders, room reflections and the bus compressor.
 pub(super) fn coupled_strike(
     kit: Kit,
@@ -651,13 +663,13 @@ pub(super) fn coupled_strike(
         }
         engine.frame();
         for (track, mic) in tracks.iter_mut().zip(&engine.mics) {
-            track.push(mic.direct * console::INPUT_GAIN);
+            track.push(mic.monitor(play.bypass_mics));
         }
     }
     Some(tracks)
 }
 
-// Isolate the direct close pair as in Focus. Trial strikes for the tuner
+// Isolate the selected piece as in Focus. Trial strikes for the tuner
 // have no live kit, room, UI queues or audio device.
 pub(super) fn trial_strike(kit: &Kit, play: Play) -> Vec<f32> {
     let id = play.selected;
@@ -671,7 +683,7 @@ pub(super) fn trial_strike(kit: &Kit, play: Play) -> Vec<f32> {
         .map(|_| {
             let audio = voice.frame(piece, 0.);
             mics.capture(id, audio, &voice, &mut Levels::default());
-            mics.direct * console::INPUT_GAIN
+            mics.monitor(play.bypass_mics)
         })
         .collect()
 }
@@ -705,7 +717,7 @@ pub enum Trace {
     },
 }
 
-// One direct-mic RMS reading per 10 ms, including the attack. A selection
+// One isolated RMS reading per 10 ms, including the attack. A selection
 // change halfway through a block must never blend two different voices.
 #[derive(Default)]
 pub(super) struct Envelope {
@@ -737,6 +749,7 @@ impl Envelope {
 }
 
 pub struct Reading {
+    pub raw: bool,
     pub pair: [f32; 2],
     pub tuning: f32,
     pub end: bool,
@@ -817,6 +830,7 @@ struct Stream {
     tap: super::take::Tap,
     trace: rtrb::Producer<Trace>,
     envelope: Envelope,
+    raw_trace: bool,
     motion: rtrb::Producer<Snapshot>,
     last_motion: Option<(usize, u32, u32)>,
     scope: rtrb::Producer<MeterFrame>,
@@ -867,7 +881,12 @@ impl Stream {
         let id = self.engine.state.play.selected;
         let v = &self.engine.voices[id];
         let tick = v.age();
-        let sample = self.engine.mics[id].direct * console::INPUT_GAIN;
+        // Switching while a note rings should never splice two sources
+        // with different levels and arrival times into one measured hit.
+        if tick == 1 {
+            self.raw_trace = self.engine.state.play.bypass_mics;
+        }
+        let sample = self.engine.mics[id].monitor(self.raw_trace);
         let length = if v.pressed {
             2 * HIT_SAMPLES
         } else {
@@ -875,6 +894,7 @@ impl Stream {
         } as u32;
         if tick <= length {
             let _ = self.trace.push(Trace::Attack(Reading {
+                raw: self.raw_trace,
                 pair: self.engine.mics[id].pair,
                 tuning: if tick == 1 {
                     self.engine.state.kit.pieces[id].pitch(id)
@@ -1094,6 +1114,7 @@ impl Audio {
                     tap,
                     trace,
                     envelope: Envelope::default(),
+                    raw_trace: false,
                     motion,
                     last_motion: None,
                     scope,

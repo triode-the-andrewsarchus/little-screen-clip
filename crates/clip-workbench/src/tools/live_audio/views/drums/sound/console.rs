@@ -4,6 +4,7 @@
 use super::*;
 use crate::tools::live_audio::{compressor::Compressor, engine::mix::Mix};
 
+pub(super) const SOURCE_GAIN: f32 = 0.09;
 pub(super) const INPUT_GAIN: f32 = 0.28;
 pub type Levels = [[f32; 2]; CHANNELS];
 #[derive(Clone, Copy, Default)]
@@ -120,7 +121,7 @@ impl Console {
         self.source_mix += (f32::from(bypass) - self.source_mix).clamp(-STEP, STEP);
         // A fixed reference level keeps the relative source levels intact.
         // Only the master fader and mute remain in the direct path.
-        let raw = source * 0.09 * master.gain.abs();
+        let raw = source * SOURCE_GAIN * master.gain.abs();
         let dry = if raw.abs() <= 0.85 {
             raw
         } else {

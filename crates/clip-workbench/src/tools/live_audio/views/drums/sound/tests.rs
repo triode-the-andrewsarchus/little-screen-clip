@@ -1999,6 +1999,7 @@ fn bypass_hears_the_source_even_with_every_microphone_silent() {
             let [body, detail] = v.frame(p, 0.);
             let expected = (body + detail) * 0.09 * 10f32.powf(-6. / 20.);
             let pair = e.frame();
+            assert_eq!(e.mics[id].monitor(true), (body + detail) * 0.09);
             assert_eq!(pair[0], pair[1]);
             assert!(
                 (pair[0] - expected).abs() < 1e-6,

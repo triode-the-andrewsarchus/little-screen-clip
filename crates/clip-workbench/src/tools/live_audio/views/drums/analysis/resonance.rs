@@ -26,7 +26,11 @@ fn measure(kit: Kit, play: Play, cancel: &AtomicBool) -> Result<Vec<Ring>, &'sta
     let tracks = sound::coupled_strike(kit, play, BLOCKS * BLOCK, cancel).ok_or("Cancelled")?;
     let source = rms(&tracks[play.selected][..80 * MS]);
     if source < 1e-7 {
-        return Err("No signal at the striking mic. Check its level and polarity.");
+        return Err(if play.bypass_mics {
+            "No signal from the struck instrument. Check the strike strength."
+        } else {
+            "No signal at the striking mic. Check its level and polarity."
+        });
     }
     let mut plan = meter::Plan::new(meter::Transform {
         size: 16384,
@@ -73,7 +77,7 @@ pub(super) struct Check {
     ready_at: f64,
     job: Option<Task<Result<Vec<Ring>, &'static str>>>,
     current: Vec<Ring>,
-    held: Option<(usize, [f32; N])>,
+    held: Option<(usize, bool, [f32; N])>,
     player: Option<(usize, rodio::Player)>,
     error: Option<String>,
 }
@@ -90,7 +94,10 @@ impl Check {
     fn update(&mut self, ui: &Ui, kit: Kit, play: Play) {
         let now = ui.input(|i| i.time);
         if self.input.as_deref() != Some(&(kit, play)) {
-            if self.held.is_some_and(|(source, _)| source != play.selected) {
+            if self
+                .held
+                .is_some_and(|(source, raw, _)| source != play.selected || raw != play.bypass_mics)
+            {
                 self.held = None;
             }
             self.cancel();
@@ -123,7 +130,11 @@ impl Check {
         self.update(ui, kit, play);
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("{} strike", NAMES[play.selected]));
-            ui.weak("Direct mics · no bleed");
+            ui.weak(if play.bypass_mics {
+                "Raw instruments"
+            } else {
+                "Direct mics · no bleed"
+            });
             if self.held.is_none() {
                 if ui
                     .add_enabled(!self.current.is_empty(), egui::Button::new("Hold levels"))
@@ -134,7 +145,7 @@ impl Check {
                     for ring in &self.current {
                         levels[ring.id] = ring.level;
                     }
-                    self.held = Some((play.selected, levels));
+                    self.held = Some((play.selected, play.bypass_mics, levels));
                 }
             } else if ui.button("Clear comparison").clicked() {
                 self.held = None;
@@ -165,7 +176,7 @@ impl Check {
     }
 
     fn rows(&mut self, ui: &mut Ui, remaining: f32) {
-        let held = |ring: &Ring| self.held.map(|(_, levels)| levels[ring.id]);
+        let held = |ring: &Ring| self.held.map(|(_, _, levels)| levels[ring.id]);
         let audible =
             |ring: &&Ring| ring.level > -96. || held(ring).is_some_and(|level| level > -96.);
         let count = self.current.iter().filter(audible).count();
@@ -315,6 +326,33 @@ impl Ring {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_receivers_and_tuning_trials_work_with_silent_capsules() {
+        let mut kit = Kit::default();
+        let mut play = Play {
+            selected: KICK,
+            bypass_mics: true,
+            ..Play::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let trial = sound::trial_strike(&kit, play);
+        let reference = measure(kit, play, &cancel).unwrap();
+        for piece in &mut kit.pieces {
+            piece.level = 0.;
+            piece.bottom = 0.;
+        }
+        assert_eq!(trial, sound::trial_strike(&kit, play));
+        assert!(trial.iter().any(|v| v.abs() > 0.001));
+        let raw = measure(kit, play, &cancel).unwrap();
+        assert!(raw.iter().any(|r| r.level > -90.));
+        for (a, b) in raw.iter().zip(reference) {
+            assert_eq!(a.envelope, b.envelope);
+        }
+        play.bypass_mics = false;
+        assert!(measure(kit, play, &cancel).is_err());
+        assert!(sound::trial_strike(&kit, play).iter().all(|v| *v == 0.));
+    }
 
     #[test]
     fn the_probe_keeps_bleed_and_the_running_pattern_out_of_the_receivers() {
