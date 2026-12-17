@@ -186,13 +186,18 @@ mod tests {
 
     #[test]
     fn simultaneous_hits_and_brush_motion_replay_without_restarting_the_pattern() {
-        for (groove, last_frame) in [(Pattern::Backbeat, 24000), (Pattern::Ballad, 25500)] {
+        for (groove, feel, last_frame) in [
+            (Pattern::Backbeat, 0., 24000),
+            (Pattern::Backbeat, 100., 24000 + 11 * 48),
+            (Pattern::Ballad, 0., 25500),
+        ] {
             let mut state = Setup::default();
             state.play.groove = groove;
+            state.play.feel = feel;
             state.play.looping = true;
             state.play.bpm = 120.;
             let (events, samples) = record(&mut Engine::new(state, Default::default()), 26000);
-            assert!(events[0].hits[1].is_some());
+            assert_eq!(events[0].hits[1].is_some(), feel == 0.);
             assert_eq!(events.last().unwrap().frame, last_frame);
             let position = Arc::new(AtomicUsize::new(0));
             let mut replay = Replay::new(&events, 0..samples.len(), position.clone());

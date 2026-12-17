@@ -25,6 +25,7 @@ pub struct Play {
     pub stroke: Stroke,
     pub flam_ms: f32,
     pub bpm: f32,
+    pub feel: f32,
     pub radius: [f32; N],
     pub angle: [f32; N],
     pub strength: f32,
@@ -51,6 +52,7 @@ impl Default for Play {
             stroke: Stroke::Surface,
             flam_ms: 26.,
             bpm: 96.,
+            feel: 70.,
             radius,
             angle: [0.; N],
             strength: 0.76,
@@ -1252,6 +1254,7 @@ pub(super) fn offline_bar(tap: &mut super::take::Tap) -> Vec<[f32; 2]> {
     let mut state = Setup::default();
     state.play.looping = true;
     state.play.bpm = 120.;
+    state.play.feel = 0.; // Exact grid for the one-bar export fixture.
     let mut engine = Engine::new(state, Default::default());
     (0..2 * RATE as usize)
         .map(|_| {

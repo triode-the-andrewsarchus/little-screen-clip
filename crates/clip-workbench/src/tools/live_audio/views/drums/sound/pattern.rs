@@ -193,15 +193,7 @@ impl Engine {
                 );
                 quarter
             }
-            Pattern::Backbeat | Pattern::Shuffle => {
-                self.backbeat(s, play);
-                quarter
-                    * if play.groove == Pattern::Shuffle {
-                        [1. / 3., 1. / 3., 1. / 6., 1. / 6.][s % 4]
-                    } else {
-                        0.25
-                    }
-            }
+            Pattern::Backbeat | Pattern::Shuffle => self.backbeat(quarter),
             _ => {
                 let (action, angle, duration) = play.practice(n);
                 self.articulate(action, angle, false);
@@ -260,27 +252,85 @@ impl Engine {
         self.voices[SNARE].circle(p, x.hypot(y), y.atan2(x), load);
     }
 
-    fn backbeat(&mut self, s: usize, a: Play) {
-        if [0, 6, 8, 11].contains(&s) {
-            self.strike(KICK, 0.14, a.strength);
-        }
-        if s == 4 || s == 12 {
-            self.strike(SNARE, 0.35, a.strength);
-        }
-        if s.is_multiple_of(2) {
-            let id = if a.groove == Pattern::Shuffle {
-                RIDE
-            } else {
-                HAT
+    fn backbeat(&mut self, quarter: f64) -> f64 {
+        let play = self.state.play;
+        let feel = play.feel * 0.01;
+        let i = self.step % BACKBEAT.len();
+        let (step, _, _, _, _, _) = BACKBEAT[i];
+        let unison = feel == 0. && BACKBEAT.get(i + 1).is_some_and(|n| n.0 == step);
+        let last = i + usize::from(unison);
+        for &(_, _, id, radius, angle, velocity) in &BACKBEAT[i..=last] {
+            let (piece, center, level) = match id {
+                KICK => (KICK, 0.14, 1.),
+                SNARE => (SNARE, 0.35, 1.),
+                _ => {
+                    let cymbal = if play.groove == Pattern::Shuffle {
+                        RIDE
+                    } else {
+                        HAT
+                    };
+                    (
+                        cymbal,
+                        0.58,
+                        if step.is_multiple_of(4) { 0.78 } else { 0.48 },
+                    )
+                }
             };
-            self.strike(
-                id,
-                0.58,
-                a.strength * if s.is_multiple_of(4) { 0.78 } else { 0.48 },
-            );
+            let r = center + feel * (radius - center);
+            let v = play.strength * (level + feel * (velocity - level));
+            self.articulate(Action::Hit(piece, r, v), angle * feel, false);
         }
+        self.step = self.step.wrapping_add(usize::from(unison));
+        let onset = |index: usize| {
+            let Some(&(grid, ms, ..)) = BACKBEAT.get(index) else {
+                return 8. * quarter;
+            };
+            // Keep the triplet offbeat and the kick halfway to the next beat.
+            let swing = if play.groove == Pattern::Shuffle {
+                [0., 1., 2., 1.][usize::from(grid % 4)] / 12.
+            } else {
+                0.
+            };
+            quarter * (f64::from(grid) / 4. + swing)
+                + f64::from(ms) * f64::from(feel) * f64::from(RATE) / 1000.
+        };
+        onset(last + 1) - onset(i)
     }
 }
+
+// Sixteenth, offset in ms, limb, radius, angle, level. The right hand
+// leans into the downstrokes and lifts between them. Keep the beater on
+// its patch. These are authored strokes, independent of the audio RNG.
+const BACKBEAT: &[(u8, i8, usize, f32, f32, f32)] = &[
+    (0, 0, KICK, 0.14, 0., 1.),
+    (0, 6, HAT, 0.80, 0.09, 0.86),
+    (2, 14, HAT, 0.52, -0.10, 0.34),
+    (4, 3, HAT, 0.74, 0.12, 0.76),
+    (4, 11, SNARE, 0.19, -0.21, 0.96),
+    (6, -8, KICK, 0.135, 0., 0.77),
+    (6, -2, HAT, 0.55, -0.09, 0.42),
+    (8, -4, KICK, 0.14, 0., 0.93),
+    (8, 1, HAT, 0.78, 0.07, 0.80),
+    (10, 12, HAT, 0.47, -0.17, 0.29),
+    (11, -7, KICK, 0.132, 0., 0.72),
+    (12, -1, HAT, 0.71, 0.08, 0.70),
+    (12, 4, SNARE, 0.25, 0.17, 0.91),
+    (14, 8, HAT, 0.57, -0.14, 0.40),
+    (16, 0, KICK, 0.14, 0., 0.99),
+    (16, 2, HAT, 0.83, 0.16, 0.88),
+    (18, 7, HAT, 0.54, -0.08, 0.38),
+    (20, 3, SNARE, 0.14, -0.14, 1.),
+    (20, 7, HAT, 0.73, 0.09, 0.72),
+    (22, -7, HAT, 0.48, -0.13, 0.31),
+    (22, 4, KICK, 0.135, 0., 0.81),
+    (24, -9, KICK, 0.14, 0., 0.95),
+    (24, -2, HAT, 0.78, 0.14, 0.82),
+    (26, 11, HAT, 0.51, -0.06, 0.37),
+    (27, -11, KICK, 0.134, 0., 0.68),
+    (28, -4, HAT, 0.75, 0.07, 0.77),
+    (28, 8, SNARE, 0.29, 0.19, 0.95),
+    (30, -9, HAT, 0.60, -0.03, 0.53),
+];
 
 // Two original, repeatable bars per phrase. Use onset ticks so each limb can
 // lead or lag the beat without accumulating drift, including across the seam.
@@ -418,6 +468,40 @@ const SWING: &[Beat] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backbeat_feel_keeps_every_stroke_and_returns_to_the_grid() {
+        for groove in [Pattern::Backbeat, Pattern::Shuffle] {
+            for feel in [0., 70., 100.] {
+                let mut state = Setup::default();
+                state.play.groove = groove;
+                state.play.bpm = 137.;
+                state.play.feel = feel;
+                state.play.looping = true;
+                let mut engine = Engine::new(state, Default::default());
+                let mut elapsed = 0.;
+                for bar in 1..=16 {
+                    let mut notes = 0;
+                    while engine.step < bar * BACKBEAT.len() / 2 {
+                        engine.contacts = Contacts::default();
+                        engine.frame();
+                        let simultaneous = engine.lights.swap(0, Relaxed).count_ones();
+                        if feel > 0. {
+                            assert_eq!(simultaneous, 1);
+                        }
+                        notes += simultaneous;
+                        let skip = engine.next.ceil();
+                        assert!(skip >= 0.);
+                        engine.next -= skip;
+                        elapsed += 1. + skip;
+                    }
+                    assert_eq!(notes, 14);
+                    let expected = bar as f64 * 4. * 60. * f64::from(RATE) / 137.;
+                    assert!((elapsed - expected).abs() < 1.01);
+                }
+            }
+        }
+    }
 
     #[test]
     fn two_bar_phrases_keep_independent_attacks_and_return_on_time() {

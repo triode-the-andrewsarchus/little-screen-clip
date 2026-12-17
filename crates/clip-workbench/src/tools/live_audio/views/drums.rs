@@ -249,6 +249,11 @@ impl Drums {
                     .range(35.0..=240.)
                     .suffix(" BPM"),
             );
+            if matches!(self.play.groove, Pattern::Backbeat | Pattern::Shuffle) {
+                value_slider(ui, "100%", &mut self.play.feel, Play::default().feel, |v| {
+                    egui::Slider::new(v, 0.0..=100.).fixed_decimals(0).suffix("%").text("Feel")
+                }).on_hover_text("At 0% the loop is locked to the grid. Turn up for small differences in timing, accents and strike position. The same two bars repeat for kit comparisons.");
+            }
             if self.play.groove == Pattern::Flam {
                 ui.label("Grace gap");
                 ui.add(
