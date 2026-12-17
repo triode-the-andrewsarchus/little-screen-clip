@@ -1,6 +1,10 @@
 //! Non-sequential full-field paths. Each interaction finds the next physical
 //! surface in the outgoing direction, including after a fold or a split.
-use super::super::super::{Emission, grin, trace};
+use super::super::super::{
+    Emission,
+    branch::{Budget, Mode},
+    grin, trace,
+};
 use super::*;
 
 #[derive(Clone)]
@@ -9,6 +13,8 @@ struct Beam {
     light: Stokes,
     glass: Option<usize>,
     route: u64,
+    depth: usize,
+    mode: Mode,
     slides: Vec<(V, bool)>,
 }
 
@@ -75,33 +81,55 @@ impl Beam {
         self.route =
             self.route.wrapping_mul(0x100000001b3) ^ (2 * number as u64 + 1 + u64::from(reflected));
     }
-    fn glass_edge(&mut self, s: Surface<'_>, hit: &Contact, nm: f64) -> Option<()> {
-        let entering = self.glass.is_none();
-        let n = s.part.ior(nm);
-        let mut normal = hit.normal;
-        let cos = normal.dot(&self.ray.direction);
-        if cos < 0. {
-            normal = -normal;
-        }
-        let tir = !entering && n * n * (1. - cos * cos) > 1.;
-        if !entering {
+    fn glass_edge(
+        &mut self,
+        s: Surface<'_>,
+        hit: &Contact,
+        nm: f64,
+        pending: &mut Vec<Self>,
+    ) -> bool {
+        let p = s.part;
+        let d = self.ray.direction;
+        let media = if matches!(p.kind, Thick | Slab) {
+            let (a, b) = s.media(nm);
+            if d.dot(&hit.normal) < 0. {
+                [b, a]
+            } else {
+                [a, b]
+            }
+        } else if self.glass.is_some() {
+            [p.ior(nm), 1.]
+        } else {
+            [1., p.ior(nm)]
+        };
+        if self.glass.is_some() {
             self.light
-                .scale(s.part.transmission(nm).powf(hit.distance / 10.));
+                .scale(p.transmission(nm).clamp(0., 1.).powf(hit.distance / 10.));
         }
-        let media = if entering { [1., n] } else { [n, 1.] };
-        interface(
-            &mut self.ray,
-            normal,
-            media,
-            &mut self.light,
-            s.part.film,
-            nm,
-            tir,
-        )?;
-        if !tir {
-            self.glass = entering.then_some(s.number);
+        let event = p
+            .incidence(
+                d,
+                self.light,
+                hit.normal,
+                self.ray.sample,
+                self.depth,
+                false,
+            )
+            .glass(media, p.film, nm);
+        let (out, reflected, side) = event.choose(self.mode, self.ray.sample, self.depth);
+        if let Some(arm) = side {
+            let mut b = self.clone();
+            b.ray.direction = arm.direction;
+            b.light = arm.light;
+            b.visit(s.number * 4 + s.face, true);
+            pending.push(b);
         }
-        Some(())
+        self.ray.direction = out.direction;
+        self.light = out.light;
+        if !reflected {
+            self.glass = (media[1] != 1.).then_some(s.number);
+        }
+        reflected
     }
     fn gradient(&mut self, p: &Part, nm: f64) -> Option<()> {
         // The GRIN editor specifies an XY index distribution. Keep the
@@ -115,7 +143,7 @@ impl Beam {
             d: self.ray.direction.xy() / scale,
         };
         let mut length = 0.;
-        grin::trace_grin(p, nm, &mut section, &mut self.light, &mut |a, b, _| {
+        grin::trace_grin(p, nm, &mut section, &mut self.light, &mut |a, b, _, _| {
             length += (b - a).norm()
         })
         .then_some(())?;
@@ -133,16 +161,32 @@ impl Beam {
     ) -> Option<()> {
         let p = s.part;
         let backward = self.ray.direction.dot(&hit.normal) < 0.;
+        let mut returned = false;
         match p.kind {
             Mirror | Flat | Retroreflector => {
-                self.reflect(hit.normal);
-                self.light.mirror();
+                let out = p
+                    .incidence(
+                        self.ray.direction,
+                        self.light,
+                        hit.normal,
+                        self.ray.sample,
+                        self.depth,
+                        false,
+                    )
+                    .mirror(nm);
+                self.ray.direction = out.direction;
+                self.light = out.light;
+                returned = true;
             }
             Splitter | PolarSplit | Dichroic | CopyBeam => {
                 let mut reflected = self.clone();
-                reflected.light = self.light.split(p, nm);
+                let frame = Frame::incident(self.ray.direction, hit.normal, self.light);
+                let mut pass = frame.local;
+                let side = pass.split(p, nm);
+                self.light = frame.outgoing(self.ray.direction, pass);
                 reflected.reflect(hit.normal);
-                reflected.visit(s.number, true);
+                reflected.light = frame.outgoing(reflected.ray.direction, side);
+                reflected.visit(s.number * 4 + s.face, true);
                 if reflected.light.i > 1e-10 {
                     pending.push(reflected);
                 }
@@ -151,7 +195,9 @@ impl Beam {
                 .slides
                 .push((V::new(hit.point.z, hit.point.y) / p.half, p.negative)),
             Grating | Diffuser => s.scatter(&mut self.ray, &mut self.light, nm)?,
-            Prism | GlassShape | Fresnel => self.glass_edge(s, &hit, nm)?,
+            Thick | Slab | Prism | GlassShape | Fresnel => {
+                returned = self.glass_edge(s, &hit, nm, pending);
+            }
             Grin => self.gradient(p, nm)?,
             _ => {
                 s.interact(
@@ -161,13 +207,9 @@ impl Beam {
                     (backward, false),
                     (hit.point, hit.normal, hit.distance),
                 )?;
-                if matches!(p.kind, Thick | Slab) {
-                    let (a, b) = s.media(nm);
-                    self.glass = ((if backward { a } else { b }) > 1.).then_some(s.number);
-                }
             }
         }
-        self.visit(s.number, false);
+        self.visit(s.number * 4 + s.face, returned);
         Some(())
     }
 }
@@ -294,16 +336,17 @@ impl<'a> Train<'a> {
             light,
             glass: None,
             route: 0,
+            depth: 0,
+            mode: self.source.limits.image,
             slides: vec![],
         }];
-        // Match the diagram's shared budget, even for lossless mirror loops.
-        let mut remaining = 192;
+        let mut budget = Budget::new(self.source.limits, light.i);
         while let Some(mut b) = stack.pop() {
-            while b.light.i > 1e-10 {
-                if remaining == 0 {
+            while b.light.i > budget.cutoff {
+                if !budget.step() {
                     return;
                 }
-                remaining -= 1;
+                b.depth += 1;
                 let Some((i, hit)) = self.nearest(b.ray) else {
                     break;
                 };
@@ -326,9 +369,11 @@ impl<'a> Train<'a> {
                     });
                     break;
                 }
+                let start = stack.len();
                 if b.cross(s, hit, nm, &mut stack).is_none() {
                     break;
                 }
+                budget.admit(&mut stack, start, |p| p.light.i);
             }
         }
     }

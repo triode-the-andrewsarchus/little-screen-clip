@@ -129,9 +129,9 @@ fn cauchy(nd: f64, abbe: f64, nm: f64) -> f64 {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Stokes {
     pub i: f64,
-    q: f64,
-    u: f64,
-    v: f64,
+    pub q: f64,
+    pub u: f64,
+    pub v: f64,
 }
 impl Stokes {
     pub fn emit(p: &Part, row: f64, nm: f64) -> Self {
@@ -185,7 +185,6 @@ impl Stokes {
         self.u *= keep;
         self.v *= keep;
     }
-    #[cfg(test)]
     pub fn polarized_fraction(&self) -> f64 {
         if self.i <= 1e-12 {
             0.
@@ -206,36 +205,29 @@ impl Stokes {
         }
     }
     pub fn glass(&mut self, ratio: f64, cos: f64, out_cos: Option<f64>) {
-        // Fresnel power transmission. Only the transmitted ray is kept
-        // below the critical angle. Total internal reflection adds phase.
-        if ratio == 1. {
-            // Matched media have no interface, even at grazing incidence.
-            return;
-        }
-        if let Some(t) = out_cos {
-            let flux = 4. * ratio * cos * t;
-            let s = flux / (ratio * cos + t).powi(2);
-            let p = flux / (cos + ratio * t).powi(2);
-            self.diattenuate(s, p, 0.);
-        } else {
-            let k = (1. - cos * cos - 1. / (ratio * ratio)).max(0.).sqrt();
-            self.phase(2. * (k.atan2(cos) - (k * ratio * ratio).atan2(cos)));
-        }
+        let c = super::fresnel::Coefficients::bare([ratio, 1.], cos);
+        self.apply(if out_cos.is_some() { c.t } else { c.r });
     }
+    #[cfg(test)]
     pub fn filter(&mut self, p: &Part, h: f64, nm: f64) {
-        self.oblique_filter(p, h, nm, 1.);
+        let axis = p.light.axis
+            + if p.kind == Kind::Polarizer {
+                p.light.gradient * h
+            } else {
+                0.
+            };
+        self.filter_at(p, h, nm, 1., axis);
     }
-    pub fn oblique_filter(&mut self, p: &Part, h: f64, nm: f64, cos: f64) {
+    pub fn filter_at(&mut self, p: &Part, h: f64, nm: f64, cos: f64, axis: f64) {
         let l = p.light;
         match p.kind {
             Kind::Polarizer => {
-                let a = l.axis + l.gradient * h;
-                self.rotate(-a);
+                self.rotate(-axis);
                 self.diattenuate(1., l.leakage, 0.);
-                self.rotate(a);
+                self.rotate(axis);
             }
             Kind::Retarder => {
-                self.rotate(-l.axis);
+                self.rotate(-axis);
                 let delay = if l.thickness_um > 0. {
                     let internal_cos = (1. - (1. - cos * cos) / l.nd.powi(2)).max(1e-8).sqrt();
                     l.thickness_um * 1000. * l.birefringence / internal_cos
@@ -243,9 +235,9 @@ impl Stokes {
                     l.delay
                 };
                 self.phase(std::f64::consts::TAU * (delay + l.gradient * h) / nm);
-                self.rotate(l.axis);
+                self.rotate(axis);
             }
-            Kind::Rotator => self.rotate(l.axis + l.gradient * h),
+            Kind::Rotator => self.rotate((l.axis + l.gradient * h) * cos.signum()),
             Kind::Depolarizer => {
                 self.q = 0.;
                 self.u = 0.;

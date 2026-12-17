@@ -3,7 +3,7 @@
 use super::{
     super::{
         controls::{reset_drag, reset_field},
-        light::Stokes,
+        fresnel::Coefficients,
     },
     plots::{AQUA, Chart, GOLD},
 };
@@ -95,49 +95,68 @@ impl Stack {
             lines: vec![(AQUA, "s-pol", line(0)), (GOLD, "p-pol", line(1))],
         }
         .draw(ui, 156.);
-        ui.weak("Flat witness at the primary glass index. Full field coats both exterior faces.");
+        ui.weak("Flat witness at the primary glass index. Section and full field coat both exterior faces.");
         apply_all
     }
     pub fn coeffs(&self, a: f64, b: f64, cos: f64, nm: f64, reflect: bool) -> [C; 2] {
+        let c = self.amplitudes([a, b], cos, nm);
+        if reflect { c.r } else { c.t }
+    }
+
+    pub fn amplitudes(&self, [a, b]: [f64; 2], cos: f64, nm: f64) -> Coefficients {
+        let bare = Coefficients::bare([a, b], cos);
+        if self.count == 0 || cos <= 1e-12 {
+            return bare;
+        }
         let transverse = a * a * (1. - cos * cos);
         let cosine = |n: f64| C::new(1. - transverse / (n * n), 0.).sqrt();
-        let mut product = [(C::new(1., 0.), C::default(), C::default(), C::new(1., 0.)); 2];
+        let mut product = [(C::from(1.), C::default(), C::default(), C::from(1.)); 2];
         for i in 0..self.count {
             let [n, d] = self.layers[if a > 1. { self.count - 1 - i } else { i }];
             let c = cosine(n);
-            let phase = c * (TAU * n * d / nm);
-            let (x, y) = (phase.cos(), C::i() * phase.sin());
-            for (m, eta) in product.iter_mut().zip([c * n, n / c]) {
+            let k = TAU * n * d / nm;
+            let phase = c * k;
+            let x = phase.cos();
+            // Keep sin(k cos θ) / cos θ finite at the layer's critical angle.
+            let y = -C::i()
+                * if c.norm_sqr() < 1e-24 {
+                    C::from(k)
+                } else {
+                    phase.sin() / c
+                };
+            for (m, (lo, hi)) in product
+                .iter_mut()
+                .zip([(y / n, y * c * c * n), (y * c * c / n, y * n)])
+            {
                 let (u, v, w, z) = *m;
                 *m = (
-                    u * x + v * y * eta,
-                    u * y / eta + v * x,
-                    w * x + z * y * eta,
-                    w * y / eta + z * x,
+                    u * x + v * hi,
+                    u * lo + v * x,
+                    w * x + z * hi,
+                    w * lo + z * x,
                 );
             }
         }
         let ct = cosine(b);
-        std::array::from_fn(|i| {
-            let (ya, yb) = if i == 0 {
-                (a * cos, b * ct)
+        let flux = 2. * (a * b * cos * ct.re).sqrt();
+        let mut result = bare;
+        // Clear admittance denominators analytically, including at ct = 0.
+        for (i, (u, v, w, z)) in product.into_iter().enumerate() {
+            let (left, right) = if i == 0 {
+                (a * cos * (u + v * b * ct), w + z * b * ct)
             } else {
-                (a / cos, b / ct)
+                (a * (u * ct + v * b), cos * (w * ct + z * b))
             };
-            let (u, v, w, z) = product[i];
-            let left = ya * (u + v * yb);
-            let right = w + z * yb;
-            if reflect {
-                (left - right) / (left + right)
+            let den = left + right;
+            result.r[i] = (left - right) / den * if i == 0 { 1. } else { -1. };
+            result.t[i] = if bare.cos_t.is_some() {
+                flux / den
             } else {
-                2. * (ya * yb.re).sqrt() / (left + right)
-            }
-        })
+                C::default()
+            };
+        }
+        result
     }
-}
-pub(super) fn apply(light: &mut Stokes, amplitude: [C; 2]) {
-    let [s, p] = amplitude;
-    light.diattenuate(s.norm_sqr(), p.norm_sqr(), (p * s.conj()).arg());
 }
 
 #[cfg(test)]

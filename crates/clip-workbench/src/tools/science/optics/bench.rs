@@ -1,17 +1,21 @@
 //! Small-angle and geometric rays share the same interactive work surface.
+mod branch;
 mod canvas;
 mod capture;
 mod catalog;
 mod controls;
 mod custom_glass;
+mod fresnel;
 mod grin;
 mod imaging;
 mod inspector;
 mod lens;
 mod light;
+mod material;
 mod paraxial;
 mod picker;
 mod plate;
+mod polarization;
 mod prescription;
 mod preset_browser;
 mod presets;
@@ -30,6 +34,7 @@ use trace::{Emission, Kind, Part, V, crossing, trace};
 
 pub(in crate::tools::science) struct Bench {
     capture: capture::Capture,
+    ray_inspector: polarization::Inspector,
     project: Project,
     files: project::Files,
     undo: egui::util::undoer::Undoer<Project>,
@@ -50,6 +55,7 @@ impl Default for Bench {
     fn default() -> Self {
         Self {
             capture: Default::default(),
+            ray_inspector: Default::default(),
             project: Project::default(),
             files: Default::default(),
             undo: Default::default(),
@@ -643,7 +649,7 @@ mod tests {
         let original = bench.project.clone();
         bench.picker.placement = Some((Thin, None));
         for key in [egui::Key::Escape, egui::Key::Delete] {
-            let _ = ctx.run_ui(
+            let mut out = ctx.run_ui(
                 egui::RawInput {
                     events: vec![egui::Event::Key {
                         key,
@@ -659,6 +665,7 @@ mod tests {
                     assert!(!ui.input(|i| i.key_pressed(egui::Key::Escape)));
                 },
             );
+            out.textures_delta.clear();
             assert!(bench.picker.placement.is_none());
             assert!(bench.project == original);
             bench.page = imaging::Page::Ghosts;
@@ -687,9 +694,10 @@ mod tests {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, height))),
                     ..Default::default()
                 };
-                let out = ctx.run_ui(raw, |ui| {
+                let mut out = ctx.run_ui(raw, |ui| {
                     bench.show(ui, height - 20., &mut save, &mut photo, None);
                 });
+                out.textures_delta.clear();
                 let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
                 assert!(!primitives.is_empty());
                 for item in primitives {

@@ -183,7 +183,7 @@ impl Bench {
             let layer = if part.muted { &muted } else { &surface };
             layer.draw_part(part, ink_for(i));
         }
-        self.draw_beams(ui, &surface, nm, color);
+        self.inspect_beams(ui, &response, &surface, nm, color);
         self.image(ui, &surface, reference);
         let handles = surface.handles(&self.project.scene);
         for (i, &point) in handles.iter().enumerate() {
@@ -270,10 +270,67 @@ impl Bench {
             .map(|w| format!("   ·   Cursor ({:.1}, {:.1}) mm", w.x, w.y))
             .unwrap_or_default();
         ui.weak(format!(
-            "Drag: move · Shift+drag/knob: rotate · Alt+drag: measure · Right-click: menu{cursor_xy}"
+            "Click a ray or interface to inspect · Drag to move · Shift to rotate · Alt to measure{cursor_xy}"
         ));
     }
-    fn draw_beams(&self, ui: &Ui, surface: &Surface, nm: f64, color: Color32) {
+    fn inspect_beams(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        surface: &Surface,
+        nm: f64,
+        color: Color32,
+    ) {
+        let clicked = response.clicked() && self.picker.placement.is_none();
+        let hover = response.hover_pos().map(|pos| {
+            let part = surface.select(&self.project.scene, pos).filter(|&i| {
+                self.project.scene[i].refractive() || self.project.scene[i].kind == Plate
+            });
+            polarization::Target {
+                point: surface.unmap(pos),
+                part,
+            }
+        });
+        let target = if clicked {
+            hover
+        } else {
+            self.ray_inspector.target.or(hover)
+        };
+        let mut scan = polarization::Scan::new(target, surface.scale);
+        self.draw_beams(ui, surface, nm, color, &mut scan);
+        if !clicked
+            && self.ray_inspector.target.is_none()
+            && self.grab.is_none()
+            && let Some(s) = scan.best()
+            && hover.is_some_and(|t| t.part.is_none())
+        {
+            response.clone().on_hover_ui(|ui| s.hover(ui));
+            if let Some(&(_, at)) = s.path.first() {
+                surface.paint.circle_filled(surface.map(at), 3., color);
+            }
+        }
+        self.ray_inspector.update(target, scan, clicked);
+        if let Some(s) = self.ray_inspector.selected() {
+            for &(a, b) in &s.path {
+                surface
+                    .paint
+                    .line_segment([surface.map(a), surface.map(b)], (2.5, color));
+            }
+            if let Some(&(_, at)) = s.path.first() {
+                surface
+                    .paint
+                    .circle(surface.map(at), 4., color, (1., ui.visuals().text_color()));
+            }
+        }
+    }
+    fn draw_beams(
+        &self,
+        ui: &Ui,
+        surface: &Surface,
+        nm: f64,
+        color: Color32,
+        scan: &mut polarization::Scan,
+    ) {
         let traced = self.project.traced_scene();
         if self.project.rgb && spectrum::uses_spectral(&self.project.scene) {
             let bands = spectrum::integration_bands();
@@ -298,7 +355,7 @@ impl Bench {
                         c
                     }
                     .gamma_multiply(gain);
-                    self.draw_rays(&traced, surface, wavelength, ray_color, source);
+                    self.draw_rays(&traced, surface, wavelength, ray_color, source, scan);
                 }
             }
         } else {
@@ -322,7 +379,7 @@ impl Bench {
                     .iter()
                     .filter(|s| s.kind == Source && !s.muted)
                 {
-                    self.draw_rays(&traced, surface, *wavelength, ray_color, source);
+                    self.draw_rays(&traced, surface, *wavelength, ray_color, source, scan);
                 }
             }
         }
@@ -334,6 +391,7 @@ impl Bench {
         wavelength: f64,
         color: Color32,
         source: &Part,
+        scan: &mut polarization::Scan,
     ) {
         let color = if !self.project.rgb {
             if source.light.spectral {
@@ -349,50 +407,35 @@ impl Bench {
         } else {
             color
         };
-        if source.emission == Emission::SingleRay {
-            let ray = source.launch(0.);
-            trace::propagate(
-                traced,
-                trace::Path::launch(source, ray, 0., wavelength),
-                wavelength,
-                |a, b, power| {
-                    surface.paint.line_segment(
-                        [surface.map(a), surface.map(b)],
-                        (
-                            2.0,
-                            color.gamma_multiply(0.75 * power.sqrt().min(1.) as f32),
-                        ),
-                    );
-                },
-                |_, _| {},
-            );
+        let single = source.emission == Emission::SingleRay;
+        let photo = source.emission == Emission::Photo;
+        let mut paint = |source: &Part, ray: trace::Ray, row: f64, sample: f64| {
+            let mut path = trace::Path::launch(source, ray, row, wavelength);
+            path.sample = sample;
+            scan.trace(traced, path, wavelength, |a, b, power| {
+                let (width, gain) = if single { (2., 0.75) } else { (1.2, 0.53) };
+                let brightness = gain * (power.sqrt().min(1.) as f32).max(0.09);
+                surface.paint.line_segment(
+                    [surface.map(a), surface.map(b)],
+                    (width, color.gamma_multiply(brightness)),
+                );
+            });
+        };
+        if single {
+            paint(source, source.launch(0.), 0., 0.5);
             return;
         }
-        let photo = source.emission == Emission::Photo;
         let count = self.project.count as i32;
         if source.emission == Emission::Point && source.half_angle >= 179.5 {
             let n = (2 * count + 1).max(3);
             for k in 0..n {
-                let theta = k as f64 * std::f64::consts::TAU / n as f64;
+                let sample = k as f64 / n as f64;
+                let theta = sample * std::f64::consts::TAU;
                 let ray = trace::Ray {
                     p: source.pos,
                     d: source.axis() * theta.cos() + source.tangent() * theta.sin(),
                 };
-                trace::propagate(
-                    traced,
-                    trace::Path::launch(source, ray, theta, wavelength),
-                    wavelength,
-                    |a, b, power| {
-                        surface.paint.line_segment(
-                            [surface.map(a), surface.map(b)],
-                            (
-                                1.2,
-                                color.gamma_multiply(0.53 * power.sqrt().min(1.) as f32),
-                            ),
-                        );
-                    },
-                    |_, _| {},
-                );
+                paint(source, ray, theta, sample);
             }
             return;
         }
@@ -410,26 +453,13 @@ impl Bench {
             let (lo, hi) = fan_slopes(&self.project.scene, &source, row);
             for i in -count..=count {
                 let t = i as f64 / count as f64;
+                let f = (t + 1.) * 0.5;
                 let ray = if photo {
-                    source.photo_ray(row, lo + (hi - lo) * (t + 1.) * 0.5)
+                    source.photo_ray(row, lo + (hi - lo) * f)
                 } else {
                     source.launch(t)
                 };
-                trace::propagate(
-                    traced,
-                    trace::Path::launch(&source, ray, if photo { row } else { t }, wavelength),
-                    wavelength,
-                    |a, b, power| {
-                        surface.paint.line_segment(
-                            [surface.map(a), surface.map(b)],
-                            (
-                                1.2,
-                                color.gamma_multiply(0.53 * power.sqrt().min(1.) as f32),
-                            ),
-                        );
-                    },
-                    |_, _| {},
-                );
+                paint(&source, ray, if photo { row } else { t }, f);
             }
         }
     }

@@ -493,7 +493,9 @@ impl<'a> Projectors<'a> {
     fn new(scene: &'a [Part], settings: &'a Settings) -> Option<Self> {
         let plate = scene.iter().find(|p| p.kind == Kind::Plate && !p.muted)?;
         let slides = scene.iter().any(|p| p.kind == Kind::Slide && !p.muted);
-        let sequential = Train::build(scene, settings).ok();
+        let sequential = Train::build(scene, settings)
+            .ok()
+            .filter(|t| t.source.limits.image == super::super::branch::Mode::Direct);
         let general = sequential.is_none();
         let cameras = if let Some(t) = sequential {
             vec![t]

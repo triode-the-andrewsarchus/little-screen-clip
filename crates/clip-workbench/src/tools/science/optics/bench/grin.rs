@@ -121,7 +121,7 @@ pub(super) fn trace_grin(
     nm: f64,
     ray: &mut Ray,
     light: &mut Stokes,
-    draw: &mut impl FnMut(V, V, f64),
+    draw: &mut impl FnMut(V, V, Stokes, f64),
 ) -> bool {
     let axis = p.axis();
     let tangent = p.tangent();
@@ -182,7 +182,7 @@ pub(super) fn trace_grin(
             if trans_per_10 < 1. {
                 light.scale(trans_per_10.powf(ds / 10.));
             }
-            draw(to_world_p(cur_r), to_world_p(exit_r), light.i);
+            draw(to_world_p(cur_r), to_world_p(exit_r), *light, n_cur);
 
             let (n_exit, _) = index_and_grad(profile, n0, delta, hx, hy, exit_r);
             let mut exit_dir = (cur_p + (next_p - cur_p) * frac).normalize();
@@ -202,7 +202,7 @@ pub(super) fn trace_grin(
             if trans_per_10 < 1. {
                 light.scale(trans_per_10.powf(ds / 10.));
             }
-            draw(to_world_p(cur_r), to_world_p(next_r), light.i);
+            draw(to_world_p(cur_r), to_world_p(next_r), *light, n_cur);
             let (n_next, _) = index_and_grad(profile, n0, delta, hx, hy, next_r);
             cur_r = next_r;
             cur_p = next_p.normalize() * n_next;
@@ -232,7 +232,7 @@ mod tests {
             550.,
             &mut ray,
             &mut light,
-            &mut |_, _, _| {}
+            &mut |_, _, _, _| {}
         ));
         assert!(ray.p.x > 220. && ray.d.x > 0.999);
     }

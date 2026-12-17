@@ -147,6 +147,9 @@ impl Bench {
         ui.separator();
     }
     pub fn inspector(&mut self, ui: &mut Ui) {
+        if self.page == imaging::Page::Diagram {
+            self.ray_inspector.show(ui);
+        }
         if self.project.imaging.active {
             self.imaging_controls(ui);
         }
@@ -193,6 +196,16 @@ impl Bench {
             if let Some(p) = self.project.scene.get_mut(self.selected) {
                 let start = p.pos;
                 ui.push_id((self.selected, p.name()), |ui| {
+                    if p.kind == Source {
+                        ui.collapsing("Fresnel paths & limits", |ui| p.limits.controls(ui));
+                    }
+                    let mirror = matches!(p.kind, Mirror | Flat | Retroreflector);
+                    if mirror || p.kind == Diffuser || (p.refractive() && p.kind != Grin) {
+                        ui.collapsing("Surface finish", |ui| p.finish.controls(ui,mirror,p.kind==Diffuser));
+                    }
+                    if p.refractive() && p.kind != Grin && !self.project.imaging.active {
+                        ui.collapsing("Thin films", |ui| { let n = p.ior(nm); p.film.controls(ui,n); });
+                    }
                     properties(ui, p, nm, self.capture.source().is_some(), &mut enable_rgb);
                     ui.horizontal(|ui|{
                         super::controls::reset_drag(ui,"Move group",&mut p.group,0,|v| v.range(0..=32).custom_formatter(|v,_|if v==0.{"None".to_owned()}else{format!("{}",v as u8)}))
@@ -686,6 +699,26 @@ fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64, enable_rgb: &mu
     ui.separator();
     if p.lens.is_none() {
         choose_glass(ui, p);
+        ui.horizontal_wrapped(|ui| {
+            for (name, n, abbe) in [
+                ("Water", 1.333, 55.8),
+                ("Acrylic", 1.491, 57.),
+                ("Polycarbonate", 1.586, 30.),
+            ] {
+                if ui
+                    .small_button(name)
+                    .on_hover_text(
+                        "Approximate visible-range Cauchy model. Adjust n and Abbe below.",
+                    )
+                    .clicked()
+                {
+                    p.glass = catalog::CUSTOM;
+                    p.light.nd = n;
+                    p.light.abbe = abbe;
+                    p.index_offset = 0.;
+                }
+            }
+        });
     }
     if p.index_offset != 0. {
         reset_field(
@@ -1131,6 +1164,11 @@ fn emitter(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool, enable_rg
         return;
     }
     ui.strong("Emitted polarization");
+    ui.collapsing("Edit on the Poincaré sphere", |ui| {
+        let state = light::Stokes::emit(p, 0., 550.);
+        super::polarization::graphics(ui, state, Some(&mut p.light));
+        ui.weak("Drag the disk for +V. Shift-drag for −V.");
+    });
     reset_slider(
         ui,
         &mut p.light.degree,

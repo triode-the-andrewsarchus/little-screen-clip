@@ -1,8 +1,8 @@
 use super::super::view;
 use egui::{Align2, Color32, FontId, Rect, Shape, Ui, pos2, vec2};
 
-pub(super) const AQUA: Color32 = Color32::from_rgb(63, 200, 184);
-pub(super) const GOLD: Color32 = Color32::from_rgb(247, 167, 61);
+pub(in super::super) const AQUA: Color32 = Color32::from_rgb(63, 200, 184);
+pub(in super::super) const GOLD: Color32 = Color32::from_rgb(247, 167, 61);
 
 pub(super) fn format_tick(v: f64, span: f64) -> String {
     if v.abs() < 1e-12 || (span > 0. && v.abs() < span * 1e-6) {
@@ -22,7 +22,7 @@ pub(super) fn format_tick(v: f64, span: f64) -> String {
     }
 }
 
-pub(super) struct Chart<'a> {
+pub(in super::super) struct Chart<'a> {
     pub title: &'a str,
     pub x: &'a str,
     pub range: [f64; 2],
@@ -200,12 +200,13 @@ mod tests {
             lines: vec![(AQUA, "Tangential", vec![]), (GOLD, "Sagittal", vec![2.])],
         };
         let ctx = egui::Context::default();
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut out = ctx.run_ui(Default::default(), |ui| {
             ui.set_width(210.);
             let r = egui::Rect::from_min_size(ui.cursor().min, vec2(210., 160.));
             assert!(chart.header(ui, ui.painter(), r) > r.top() + 42.);
             chart.draw(ui, 160.);
         });
+        out.textures_delta.clear();
     }
     #[test]
     fn adaptive_y_tick_formatter_handles_tiny_unit_and_large_spans() {

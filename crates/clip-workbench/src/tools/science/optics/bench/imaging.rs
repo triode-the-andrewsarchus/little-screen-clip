@@ -9,7 +9,7 @@ pub(super) use film::Stack;
 mod ghosts;
 pub(super) use ghosts::paths;
 mod depth;
-mod plots;
+pub(super) mod plots;
 mod quality;
 mod spots;
 pub(super) use quality::QualityPanel;

@@ -135,6 +135,8 @@ impl Part {
             && (self.index_offset == 0. || self.ior(780.) >= 1.)
             && self.index_offset.abs() <= 0.1
             && self.film.valid()
+            && self.limits.valid()
+            && self.finish.valid()
             && self
                 .lens
                 .as_ref()
@@ -230,6 +232,7 @@ impl Bench {
     pub(super) fn install(&mut self, project: Project) {
         self.undo.add_undo(&self.project);
         self.project = project;
+        self.ray_inspector = Default::default();
         self.picker.placement = None;
         self.selected = if self.project.scene.len() > 1 { 1 } else { 0 };
         self.camera = Default::default();

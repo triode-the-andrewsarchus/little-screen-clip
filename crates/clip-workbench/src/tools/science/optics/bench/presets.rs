@@ -57,6 +57,10 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Rotating analyzer",
             "Circular source",
             "Depolarized light",
+            "Brewster reflection",
+            "Glare suppression",
+            "Window reflections",
+            "Rough metallic mirror",
         ],
     ),
     (
@@ -120,6 +124,11 @@ pub(super) fn make(group: usize, i: usize) -> Project {
     match group {
         0 => image(s, i),
         1 => glass(s, i),
+        2 if i >= 11 => {
+            project.rgb = false;
+            project.count = if i == 14 { 16 } else { 3 };
+            reflection(s, i, project.nm);
+        }
         2 => polarization(s, i),
         3 => slides(s, i),
         4 => rays(s, i),
@@ -177,6 +186,12 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
         (2, 8) => "Specular highlights analyzed through 45 deg polarizer",
         (2, 9) => "Elliptical 45 deg polarized light test",
         (2, 10) => "Depolarizer scrambling polarization before analyzer",
+        (2, 11) => {
+            "Click the first glass face at Brewster incidence and inspect the s-polarized reflection"
+        }
+        (2, 12) => "Rotate the analyzer in the reflected arm to admit or extinguish glare",
+        (2, 13) => "Inspect the displaced partial returns from both sides of a window",
+        (2, 14) => "Visible GGX facets scatter a polarized beam from an absorbing conductor",
         (3, 0) => "Collimated beam projecting a positive transparency slide",
         (3, 1) => "Collimated beam projecting an inverted negative slide",
         (3, 2) => "Two positive slides stacked along the optical axis",
@@ -402,6 +417,50 @@ fn assembly(s: &mut Vec<Part>, i: usize) {
     s[2].light.power = 3.;
     focus_plate(s);
 }
+fn reflection(s: &mut Vec<Part>, i: usize, nm: f64) {
+    s.truncate(1);
+    let src = &mut s[0];
+    src.emission = if i == 14 {
+        Emission::Collimated
+    } else {
+        Emission::SingleRay
+    };
+    src.limits.threshold = 1e-8;
+    src.light.power = 1.;
+    let pane = add(s, if i == 14 { Flat } else { Slab }, 130.);
+    pane.angle = if i >= 13 {
+        45.
+    } else {
+        pane.ior(nm).atan().to_degrees()
+    };
+    pane.thick = if i == 13 { 24. } else { 8. };
+    if i == 14 {
+        pane.finish.metal = true;
+        pane.finish.roughness = 0.12;
+    }
+    let normal = pane.axis();
+    let direction = super::V::x() - 2. * normal.x * normal;
+    let start = pane.pos
+        - super::V::x()
+            * if i == 14 {
+                0.
+            } else {
+                pane.thick * 0.5 / normal.x
+            };
+    let mut along = |kind, distance| {
+        let component = add(s, kind, 0.);
+        component.pos = start + direction * distance;
+        component.angle = direction.y.atan2(direction.x).to_degrees();
+        if kind == Polarizer {
+            component.light.axis = 90.;
+        }
+    };
+    if i == 12 {
+        along(Polarizer, 58.);
+    }
+    along(Plate, 115.);
+}
+
 fn polarization(s: &mut Vec<Part>, i: usize) {
     add(s, Stop, 159.99).half = 29.;
     s[2].light.power = 2.;

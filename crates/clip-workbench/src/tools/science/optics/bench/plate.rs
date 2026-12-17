@@ -129,6 +129,8 @@ impl Impulse {
             };
             let mut send = |nm, weight, lum| {
                 let mut path = Path::launch(source, ray, row, nm);
+                path.mode = source.limits.image;
+                path.sample = (i as f64 + 0.5) / setup.samples as f64;
                 if setup.samples > 1 {
                     // Permute strata rather than correlating source position and angle.
                     path.scatter_phase =
