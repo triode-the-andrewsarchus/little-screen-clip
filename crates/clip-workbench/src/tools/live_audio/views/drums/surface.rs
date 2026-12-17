@@ -3,6 +3,8 @@
 use super::model::*;
 use std::f32::consts::PI;
 
+pub mod free_plate;
+
 pub const PARTS: usize = 48;
 pub const HEAD_PARTS: usize = 37;
 pub type Pair = [f32; 2];
@@ -105,9 +107,11 @@ pub fn split(id: usize, k: usize, p: &Piece, participation: f32) -> Pair {
     [0, 1].map(|i| top[i] * share + bottom[i] * (1. - share))
 }
 
-// For the cymbal use a free-edge bending approximation with a fixed hub.
-// These are trial functions, not exact modes of a hammered plate.
 pub fn radial(id: usize, k: usize, r: f32) -> (i32, f32) {
+    if free_plate::applies(id) {
+        return free_plate::radial(k, r);
+    }
+    // The ride, flanged China and paired hats retain their fitted shapes.
     if metal(id) {
         let k = if id == HAT { k / 2 } else { k };
         let n = (k % 8) as i32;

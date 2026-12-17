@@ -72,8 +72,13 @@ impl Grid {
         for i in 0..RINGS * SPOKES {
             let outer = i + SPOKES;
             let next = (outer / SPOKES) * SPOKES + (outer + 1) % SPOKES;
-            for (a, b) in [(i, outer), (outer, next)] {
-                self.clip(a, b, &holes, &mut gaps);
+            // Sample along each wire at the full spatial resolution, but
+            // leave room between adjacent wires to read the moving surface.
+            if i.is_multiple_of(2) {
+                self.clip(i, outer, &holes, &mut gaps);
+            }
+            if (outer / SPOKES).is_multiple_of(2) {
+                self.clip(outer, next, &holes, &mut gaps);
             }
         }
     }
@@ -194,7 +199,9 @@ mod tests {
                 }
             }
         }
-        assert_eq!(grid.wires.len(), RINGS * SPOKES * 2);
+        assert_eq!(grid.wires.len(), RINGS * SPOKES);
+        let rim = grid.wires.iter().filter(|w| w.a >= RINGS * SPOKES);
+        assert_eq!(rim.count(), SPOKES);
     }
 
     #[test]

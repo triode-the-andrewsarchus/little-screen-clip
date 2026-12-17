@@ -113,12 +113,11 @@ fn ride_flex(hz: f32, p: Piece) -> f32 {
     1. / (1. + ((hz / center - 1.) * 4.).powi(4))
 }
 
-fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
+fn fitted_resonance(id: usize, p: &Piece, k: usize, cut: f32) -> (f32, f32, f32) {
     let g = p.plate;
     let bottom = id == HAT && k % 2 == 1;
     let index = if id == HAT { k / 2 * 2 } else { k };
     let t = index as f32 / (PARTS - 1) as f32;
-    let cut = [0., 0.13, 0.19, 0.28, 0.47][p.holes];
     let irregular = (index as f32 * 73.42).sin();
     let edge = (1. - t).powi(2);
     // Bending frequency scales as thickness / radius² and with the
@@ -127,10 +126,20 @@ fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
     let shape = (0.84 + 0.34 * g.bow) * (1. - 0.65 * g.lip * edge);
     let base = 310. * thickness * (18. / p.size).powi(2) * [1., 1.06, 0.88, 0.95][p.material];
     let spread = 0.05 + 0.35 * g.hammer + cut;
-    let ratio =
-        (1. + t * (8. + 36. * t) + irregular * spread) * [1., 0.87, 1.16, 0.94, 1.05][p.variant];
+    let ratio = 1. + t * (8. + 36. * t) + irregular * spread;
     let pair = if bottom { g.bottom_ratio } else { 1. };
-    let hz = (base * shape * ratio * pair).max(32.);
+    (base * shape * ratio * pair, t, irregular)
+}
+
+fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
+    let g = p.plate;
+    let cut = [0., 0.13, 0.19, 0.28, 0.47][p.holes];
+    let (hz, t, irregular) = if surface::free_plate::applies(id) {
+        surface::free_plate::resonance(k, &p, cut)
+    } else {
+        fitted_resonance(id, &p, k, cut)
+    };
+    let hz = (hz * [1., 0.87, 1.16, 0.94, 1.05][p.variant]).max(32.);
     let center = if id == RIDE { 2700. } else { 5500. } * (0.72 + g.grooves * 0.5);
     let brightness = [1., 1.15, 0.88, 0.91][p.material];
     let efficiency = brightness * (0.95 + t.sqrt()) * 0.16 / (1. + (hz / center).powi(2));
@@ -181,7 +190,7 @@ fn plate_split(id: usize, k: usize, p: Piece) -> Pair {
     // Holes lie half a pitch from x, so the perturbation is diagonal
     // in the cosine/sine basis. Hammering adds its own fixed axis.
     if (matches!(id, RIDE | HAT) || (matches!(id, CRASH | CHINA | SPLASH) && p.holes == 0))
-        && !index.is_multiple_of(8)
+        && surface::radial(id, k, 1.).0 != 0
     {
         let (s, c) = (k as f32 * 2.4).sin_cos();
         let split = p.plate.hammer
@@ -226,6 +235,7 @@ impl Voice {
         // over the disc gives mean thickness h * (1 - 2*taper/3).
         let area = PI * (p.size * 0.0127).powi(2);
         let mass = area * p.thickness * 8.86 * (1. - 2. * p.plate.taper / 3.);
+        // Free-plate shapes are scaled to this same area-mean square.
         let modal_mass = (mass * 0.14).max(0.03);
         for (k, m) in self.modes.iter_mut().enumerate() {
             let ratio = if self.id == HAT && k % 2 == 1 {
@@ -358,7 +368,9 @@ impl Voice {
         if matches!(self.id, CRASH | CHINA | SPLASH) && p.holes == 0 {
             let bow = self.wash.bow;
             let (contact, ring) = match self.id {
-                SPLASH => (0.13 + 0.65 * bow, 0.21 + 0.26 * bow),
+                // The thin splash needs a short direct edge transient before
+                // its faster wash. Preserve the original inner bow contact.
+                SPLASH => (0.90 - 0.12 * bow, 0.21 + 0.26 * bow),
                 CHINA => (0.13 + 1.17 * bow, 0.52 + 0.26 * bow),
                 _ => (0.21 + 0.98 * bow, 0.56 + 0.63 * bow),
             };
@@ -440,7 +452,11 @@ impl Voice {
                 let center = 625. * (18. / p.size) * p.thickness.sqrt();
                 let low = 1. / (1. + ((m.hz / center - 1.) * 5.).powi(4));
                 let pulse = 0.66 * (1. - bow) * crash_flex(m.hz, p);
-                (1. - 0.54 * bow) * edge + (pulse + (0.46 + 0.56 * bow) * low) * (1. - bell)
+                // The normalized free rim moves coherently. Reduce its
+                // share of the impulse as the diffuse wash takes over.
+                let motion =
+                    (1. - 0.54 * bow) * edge + (pulse + (0.46 + 0.56 * bow) * low) * (1. - bell);
+                (0.60 + 0.40 * bow) * motion
             } else {
                 edge
             };

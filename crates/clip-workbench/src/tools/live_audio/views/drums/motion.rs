@@ -8,8 +8,10 @@ use surface::{Field, PARTS, dot};
 mod grid;
 
 pub(super) const PAD_COLOR: Color32 = Color32::from_rgb(211, 157, 255);
-const RINGS: usize = 22;
-const SPOKES: usize = 64;
+// Resolve the retained plate modes (up to 18 radial nodes and 39
+// angular cycles) without folding short waves into false low modes.
+const RINGS: usize = 40;
+const SPOKES: usize = 96;
 
 #[derive(Default)]
 pub struct Motion {
