@@ -96,6 +96,7 @@ struct Tap {
     level: [f32; 2],
     bright: f32,
     focus: f32,
+    bow: f32,
 }
 struct Mics {
     direct: f32,
@@ -106,7 +107,7 @@ struct Mics {
     early: room::Early,
     quiet: usize,
     spill: [[Spill; 2]; N],
-    line: Vec<[f32; 5]>,
+    line: Vec<[f32; 6]>,
     pos: usize,
 }
 impl Mics {
@@ -120,7 +121,7 @@ impl Mics {
             early: Default::default(),
             quiet: 4096,
             spill: Default::default(),
-            line: vec![[0.; 5]; 4096],
+            line: vec![[0.; 6]; 4096],
             pos: 0,
         }
     }
@@ -147,6 +148,7 @@ impl Mics {
                 delay: delay(cm),
                 level: stereo.map(|v| if on { v * level } else { 0. }),
                 bright: b,
+                bow: 0.,
                 focus: match n {
                     0 => 1. / (1. + p.close / (p.size * 1.27)),
                     1 => 1. / (1. + p.under.distance / (p.size * 1.27)),
@@ -198,6 +200,15 @@ impl Mics {
                 stereo,
             );
         }
+        if i == RIDE {
+            // Measured bow transients favour the nearer overhead, then
+            // spread out. Normalize the directional part for equal power.
+            let [l, r] = distances.map(|d| 1. / d.max(40.));
+            let bias = (2.64 * (r - l) / (r + l)).clamp(-0.5, 0.5);
+            let norm = l.hypot(r) / ((1. - bias) * l).hypot((1. + bias) * r);
+            self.taps[2].bow = (1. - bias) * norm - 1.;
+            self.taps[3].bow = (1. + bias) * norm - 1.;
+        }
         self.early.set(i, k);
         for (dest, tap) in self.spill.iter_mut().enumerate() {
             *tap = [false, true].map(|bottom| Spill::between(i, dest, k, solo, bottom));
@@ -210,8 +221,9 @@ impl Mics {
             source.local[0],
             source.local[1],
             source.under_detail,
+            source.bow_onset,
         ];
-        if radiation == [0.; 5] {
+        if radiation == [0.; 6] {
             // Once the entire circular history is empty, its position is
             // immaterial. Keep the proximity filters alive through the tail.
             if self.quiet >= self.line.len() && self.bass.iter().all(|v| v.abs() < 1e-20) {
@@ -232,8 +244,9 @@ impl Mics {
         }
         self.direct = 0.;
         for (i, t) in self.taps.iter().enumerate() {
-            let [low, hi, top, under, back] = self.line[self.pos.wrapping_sub(t.delay) & 4095];
-            let hi = if i == 1 { back } else { hi };
+            let [low, hi, top, under, back, onset] =
+                self.line[self.pos.wrapping_sub(t.delay) & 4095];
+            let hi = if i == 1 { back } else { hi + t.bow * onset };
             let patch = if i == 0 { top } else { under };
             let mut sample = low + (patch - low) * t.focus + hi * t.bright;
             if i < 2 {

@@ -13,6 +13,7 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Bring per-lug tuning into the sound model. Test against rotated and even tension patterns and check the Tune view at 1080p.
 - [x] Show both moving hi-hat plates and their gap, and check controller motion while playing.
 - [x] Arrange a kit by dragging, swapping or mirroring pieces. Follow changes through overhead timing, close-mic spill, room paths and sympathetic drive. Test undo and old kits.
+- [x] Check differences between the bell, bow and edge of a ride, the lateral attack in paired overhead recordings and the high-frequency balance of kick beaters.
 - [x] Give the room pair independent placement, early reflections and a diffuse tail. Check decay, routing isolation and stereo timing.
 - [x] Compare the same articulation across a range of velocities and playing positions, plus doubles, rolls and flams. Check Space, MIDI, looping, held notes and chokes.
 - [x] Couple the stick to a ringing cymbal over a finite contact time. Check the attack against bell, bow and edge measurements and expose the contact trace.

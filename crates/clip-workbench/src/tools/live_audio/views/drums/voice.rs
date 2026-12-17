@@ -147,6 +147,7 @@ pub struct Voice {
     pub pressed: bool,
     pub local: Pair,
     pub under_detail: f32,
+    pub bow_onset: f32,
     pub strike: [f32; 3],
     pub patch: f32,
     pub shoulder: bool,
@@ -188,6 +189,7 @@ impl Voice {
             pressed: false,
             local: [0.; 2],
             under_detail: 0.,
+            bow_onset: 0.,
             serial: 0,
             pedal_rim: None,
 
@@ -681,14 +683,7 @@ impl Voice {
             let impulse = self.stick.advance(speed, inverse_mass, 1. / RATE);
             self.force = impulse * RATE;
             if metal(self.id) && impulse > 0. {
-                let [attack, rasp, wash] = self.excitation;
-                self.attack = (self.attack + attack * impulse).min(2.);
-                self.rasp = (self.rasp + rasp * impulse).min(1.65);
-                if self.shoulder {
-                    self.wash.shoulder(wash * impulse, p.open);
-                } else {
-                    self.wash.excite(wash * impulse);
-                }
+                self.plate_contact(p, impulse);
             }
             // Later impacts renew the tip noise in proportion to transferred
             // momentum. The original attack already includes the first one.
@@ -793,6 +788,7 @@ impl Voice {
         }
         self.local = [0.; 2];
         self.under_detail = 0.;
+        self.bow_onset = 0.;
     }
     fn damping(&self, p: Piece, drive: f32) -> f32 {
         let loss = if self.contact > 1. {
@@ -1014,12 +1010,13 @@ impl Voice {
         let rate = rate.min(0.98);
         self.filtered[0] += rate * (detail - self.filtered[0]);
         self.filtered[1] += rate * (self.filtered[0] - self.filtered[1]);
-        let ping = if self.id == RIDE {
+        let [ping, onset] = if self.id == RIDE {
             self.wash
-                .ping(hiss + 0.56 * self.low, self.attack, bright_loss)
+                .ping(hiss + 0.56 * self.low, self.attack, bright_loss, loss_rate)
         } else {
-            0.
+            [0.; 2]
         };
+        self.bow_onset = onset;
         self.filtered[1] * 1.55 + ping
     }
 }

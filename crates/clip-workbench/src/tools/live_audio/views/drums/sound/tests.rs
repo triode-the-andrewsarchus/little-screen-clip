@@ -221,6 +221,39 @@ fn repositioning_moves_the_acoustic_source_and_keeps_the_same_instrument() {
     assert!(!k.valid());
 }
 #[test]
+fn ride_bow_attack_follows_the_nearer_overhead_without_changing_coincident_mics() {
+    let capture = |x: f32, spread: f32, radius: f32| {
+        let mut k = Kit {
+            spread,
+            ..Kit::default()
+        };
+        k.move_piece(RIDE, [x, 0.15]);
+        let p = k.pieces[RIDE];
+        let mut v = Voice::new(RIDE, p);
+        let mut m = Mics::new();
+        m.set(RIDE, &k, 3);
+        v.hit(p, radius, 0.73, 0.);
+        let mut energy = [[0.; 2]; 2];
+        for n in 0..4800 {
+            let mut buses = Levels::default();
+            let audio = v.frame(p, 0.);
+            m.capture(RIDE, audio, &v, &mut buses);
+            for (side, value) in buses[OVERHEAD].into_iter().enumerate() {
+                energy[usize::from(n >= 900)][side] += value * value;
+            }
+        }
+        energy.map(|[l, r]| 10. * (r / l).log10())
+    };
+    let [early, late] = capture(0.85, 90., 0.59);
+    assert!(early > late + 2. && late > 1., "{early} {late}");
+    let [other, _] = capture(0.15, 90., 0.59);
+    assert!((early + other).abs() < 0.05);
+    let [bell, tail] = capture(0.85, 90., 0.12);
+    assert!((bell - tail).abs() < 1.);
+    assert_eq!(capture(0.85, 0., 0.59), [0., 0.]);
+}
+
+#[test]
 fn overhead_alignment_respects_distance_and_preserves_stereo_difference() {
     let mut m = Mics::new();
     let mut kit = Kit::default();
@@ -736,8 +769,8 @@ fn felt_beater_has_a_softer_click_relative_to_the_note_at_low_velocity() {
 
 #[test]
 fn small_cup_strokes_peak_earlier_than_the_edge_wash() {
-    for id in [SPLASH, CHINA] {
-        let [cup, edge] = [0.12, 0.84].map(|radius| {
+    for (id, rim) in [(SPLASH, 0.84), (CHINA, 0.84), (RIDE, 0.94)] {
+        let [cup, edge] = [0.12, rim].map(|radius| {
             let kit = comparison_kit(id, radius, "edge");
             let mut kit = Engine::new(
                 Setup {
@@ -1520,7 +1553,7 @@ fn quiet_microphones_keep_delayed_local_motion_and_reawaken_in_time() {
     let delay = mic.taps[0].delay;
     assert_eq!(impulses, [delay, 7000 + delay]);
     assert_eq!(mic.direct, 0.);
-    assert!(mic.line.iter().all(|f| *f == [0.; 5]));
+    assert!(mic.line.iter().all(|f| *f == [0.; 6]));
 }
 
 #[test]

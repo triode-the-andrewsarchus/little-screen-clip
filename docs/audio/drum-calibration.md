@@ -264,3 +264,25 @@ The simulation applies velocity-dependent resistance independently to the two he
 We measured the first 30 ms of the kick in two bands, 8–13 kHz relative to 3–8 kHz. The Studio felt beater produced −6.4 dB. [Surfjira’s felt recording](https://freesound.org/people/Surfjira/packs/3595/) gave −16.0 dB. Other recordings also showed less top end, including Crocell inside and outside at −15.6 and −14.9 dB. Filtering the diffuse impact separately at the two mics brought the Studio felt median to −16.1 dB. The same ten velocities kept the held and released 20 dB decay times at 255 and 490 ms.
 
 [Kim’s comparison of twelve beaters](https://www.dbpia.co.kr/journal/detail?nodeId=T14042022) informed the material ordering. The plastic tip emphasizes the upper click more than rubber or wood. Stiffness still determines the force pulse. The separate high-frequency gains for wood and hard rubber are estimates. The public plastic recording includes a coin. A second [nylon series](https://freesound.org/people/quartertone/packs/8586/) mixes in overheads. Our loudest plastic strikes still lack some of that series’ upper-midrange energy.
+
+## Ride bell, bow and edge
+
+We compared three strike zones on 18 [Paiste rides](https://www.paiste.com/en/support/s-dealers/product-data). The main comparison used 14 models. We kept four separate for a second comparison, though their summaries were visible during tuning. The demo files have unknown mic settings. A representative set covers the [bell](https://www.paiste.com/file/3174), [bow](https://www.paiste.com/file/3176) and [edge](https://www.paiste.com/file/3175).
+
+All 14 rides had a darker attack and later peak on the edge than on the bow. The outer plate now excites a pair of bending resonances and a slow wash, with losses that respond to damping, grip and perforation. The split pair stands in for a group of partials. Its 425 Hz centre for a 21-inch ride and 14 Hz separation are fitted approximations. Each new contact drives the existing state.
+
+| Edge measurement | Earlier model | Revised model | 14 recorded rides |
+| --- | ---: | ---: | ---: |
+| Initial strongest partial | 1,019 Hz | 425 Hz | 423 Hz |
+| Initial spectral centroid | 6,846 Hz | 1,906 Hz | 1,887 Hz |
+| Time of peak | 0 ms | 20 ms | 15 ms |
+| Centroid at 800 ms | 1,128 Hz | 3,190 Hz | 3,192 Hz |
+| Time to fall 20 dB above 8 kHz | 300 ms | 1,320 ms | 1,340 ms |
+
+The isolated simulations used 20–22 inch rides at strengths 0.40, 0.73 and 1. The edge still runs bright over 30–440 ms and rings longer than the main comparison. The other four recordings reached their peaks in 10 ms and fell 20 dB above 8 kHz in 1,195 ms. The [Big Rusty 22-inch ride](https://github.com/sfzinstruments/karoryfer.big-rusty-drums/tree/f07ce00df34a46b6b08375be56fe116cf15782bc/Samples/ride_22) has a particularly dark edge. These settings fit a ringing ride more closely.
+
+## Stereo overheads
+
+We compared 743 stereo pairs across [Virtuosity](https://versilian-studios.com/Distro/VirtuosityDrumsManual.pdf#page=3), [DRSKit](https://www.drumgizmo.org/wiki/doku.php?id=kits:drskit) and [CrocellKit](https://www.drumgizmo.org/wiki/doku.php?id=kits:crocellkit). Perspective and placement vary, so we compared changes within each kit. The ride bow attack favoured one side more than its wash. In the 1.2–11 kHz band the side difference averaged over 0–15 ms and 15–100 ms went from 7.0 to 2.0 dB on DRSKit and 5.9 to 1.8 dB on Virtuosity. Bell hits stayed much steadier.
+
+The model steers the brief bow contact toward the nearer overhead with distance-dependent gain. The median simulated side difference went from 3.5 / 3.2 dB to 7.3 / 3.6 dB at 59% radius. The attack energy summed over both channels changed by −0.11 dB. Mirroring the kit reverses the effect. A coincident pair cancels it. The recorded channels remain less correlated than the simulation after accounting for arrival time.

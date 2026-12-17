@@ -177,7 +177,32 @@ impl Voice {
         let response = if self.id == RIDE { 2. } else { 1.38 };
         let scale = 1. / (7. * response * (0.016 * p.stick_mass()).sqrt());
         self.excitation = [hardness * attack, rasp, rasp * wash].map(|x| x * scale);
+        if self.id == RIDE {
+            // Moving off the cup trades the short tap for rasp. The outer
+            // bow also drives a slower wash that can survive the next hit.
+            let rim = ((r - 0.70) / 0.26).clamp(0., 1.);
+            let rim = rim * rim * (3. - 2. * rim);
+            self.wash.edge = rim;
+            self.wash.bow = ((r - p.plate.bell) / 0.18).clamp(0., 1.) * (1. - rim * rim);
+            self.wash.tip_band = 0.77 - 0.49 * (1. - bow);
+            self.excitation[0] *= (1. + 0.30 * rim) * (1. + 2.5 * (1. - bow));
+            self.excitation[1] *= (1. - 0.78 * rim) * (0.1 + 0.9 * bow);
+        }
     }
+    pub(super) fn plate_contact(&mut self, p: Piece, impulse: f32) {
+        let [attack, rasp, wash] = self.excitation;
+        self.attack = (self.attack + attack * impulse).min(2.);
+        self.rasp = (self.rasp + rasp * impulse).min(1.65);
+        if self.id == RIDE {
+            self.wash.bow_contact(attack * impulse, wash * impulse);
+        }
+        if self.shoulder {
+            self.wash.shoulder(wash * impulse, p.open);
+        } else {
+            self.wash.excite(wash * impulse);
+        }
+    }
+
     pub(super) fn metal_hit(&mut self, p: Piece, r: f32, angle: f32, v: f32) {
         self.grip.manual = false;
         let g = p.plate;
@@ -537,6 +562,10 @@ pub(super) struct Wash {
     bands: [Mode; 4],
     transfer: f32,
     pub(super) pair_contact: f32,
+    edge: f32,
+    tip_band: f32,
+    bow: f32,
+    directional: f32,
     moving: f32,
     radiated: f32,
     fast: f32,
@@ -547,11 +576,41 @@ pub(super) struct Wash {
 }
 impl Wash {
     pub fn excite(&mut self, impulse: f32) {
-        self.fast = (self.fast + impulse).min(1.65);
+        self.fast = (self.fast + impulse * (1. - 0.68 * self.edge)).min(1.65);
+        if self.edge > 0. {
+            let drive = impulse * self.edge;
+            self.moving = (self.moving + drive).min(1.65);
+            self.bands[0].y[0] = (self.bands[0].y[0] + drive).clamp(-2., 2.);
+            self.bands[1].y[0] = (self.bands[1].y[0] - drive).clamp(-2., 2.);
+        }
     }
-    pub fn ping(&mut self, noise: f32, attack: f32, loss: f32) -> f32 {
-        self.smooth += 0.77 * (noise - self.smooth);
-        (self.decay_tip(loss) * 0.63 + 0.94 * attack) * self.smooth
+    // Keep the lateral onset independent from the ringing plate. A bell
+    // hit during a bow strike must not re-pan the previous tail.
+    pub fn bow_contact(&mut self, attack: f32, wash: f32) {
+        let transient = 0.94 * attack + 0.63 * wash * (1. - 0.68 * self.edge);
+        self.directional = (self.directional + transient * self.bow).min(2.8);
+    }
+
+    pub fn ping(&mut self, noise: f32, attack: f32, loss: f32, loss_rate: f32) -> Pair {
+        self.smooth += self.tip_band * (noise - self.smooth);
+        let ping = (self.decay_tip(loss) * 0.63 + 0.94 * attack) * self.smooth;
+        // About 9 ms including the tip sound's own decay.
+        self.directional *= loss * 0.99769;
+        let onset = self.directional * self.smooth;
+        if self.moving.max(self.radiated) < 1e-6 {
+            return [ping, onset];
+        }
+        self.bands[0].step(loss);
+        self.bands[1].step(loss);
+        let flex = self.bands[0].x[0] + self.bands[1].x[0];
+        self.moving *= (1. - 0.92 * loss_rate) * loss;
+        self.radiated = loss * (self.radiated + self.transfer * (self.moving - self.radiated));
+        self.bright += 0.58 * (noise - self.bright);
+        self.bright_out += 0.58 * (self.bright - self.bright_out);
+        [
+            ping + 0.69 * flex + 2.63 * self.bright_out * self.radiated,
+            onset,
+        ]
     }
     fn decay_tip(&mut self, loss: f32) -> f32 {
         self.fast *= loss * self.fast_loss;
@@ -601,7 +660,9 @@ impl Wash {
         }
         let g = p.plate;
         let travel = (p.size / 18.).powi(2) / p.thickness;
-        let rise = if id == SPLASH {
+        let rise = if id == RIDE {
+            0.23
+        } else if id == SPLASH {
             0.026
         } else if id == CRASH {
             0.035
@@ -619,7 +680,15 @@ impl Wash {
             0.59 * (p.size / 18.) / (1. + 1.8 * g.hammer + p.holes as f32 * 0.45)
         };
         self.fast_loss = (-1. / (RATE * seconds)).exp();
-        self.configure_bands(id, p);
+        if id == RIDE {
+            // Fit the initial low ridge of edge strikes on 20–22 inch rides.
+            // Opposed kicks in a split pair give a swell before the hiss.
+            let hz = (425. * (21. / p.size) * (p.thickness / 1.4).sqrt()).clamp(180., 1100.);
+            self.bands[0].configure(hz - 7., 0.535, 1.);
+            self.bands[1].configure(hz + 7., 0.535, 1.);
+        } else {
+            self.configure_bands(id, p);
+        }
     }
 
     fn configure_bands(&mut self, id: usize, p: Piece) {
