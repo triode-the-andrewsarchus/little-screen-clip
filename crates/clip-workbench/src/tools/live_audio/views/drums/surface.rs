@@ -3,6 +3,7 @@
 use super::model::*;
 use std::f32::consts::PI;
 
+pub mod construction;
 pub mod free_plate;
 
 pub const PARTS: usize = 48;
