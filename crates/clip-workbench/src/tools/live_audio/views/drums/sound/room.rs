@@ -168,21 +168,18 @@ struct Line {
     gain: f32,
     low: f32,
 }
-pub(super) struct Tail {
+struct Field {
     lines: [Line; 8],
     reflections: [Scatter<512>; 2],
     pos: usize,
-    spaces: Vec<[Convolver; 2]>,
-    active: Option<usize>,
     damping: f32,
     diffuse: f32,
+    early: f32,
     width: f32,
-    gain: f32,
 }
-impl Tail {
-    pub fn new() -> Self {
-        // Distinct, mutually prime lengths decorrelate repeated echoes.
-        let lines = [883, 1061, 1193, 1301, 1499, 1699, 1867, 2081].map(|n| Line {
+impl Field {
+    fn new(lengths: [usize; 8]) -> Self {
+        let lines = lengths.map(|n| Line {
             data: vec![0.; n],
             index: 0,
             gain: 0.,
@@ -199,45 +196,31 @@ impl Tail {
                 ..Default::default()
             }),
             pos: 0,
-            spaces: CAPTURES.into_iter().map(prepare).collect(),
-            active: None,
+            early: 0.,
             damping: 0.,
             diffuse: 0.,
             width: 0.,
-            gain: 0.,
         }
     }
-    pub fn set(&mut self, k: &Kit, solo: usize) {
-        let active = (k.ambience as usize).checked_sub(1);
-        if self.active != active {
-            self.active = active;
-            if let Some(index) = active {
-                for convolution in &mut self.spaces[index] {
-                    convolution.reset();
-                }
-            } else {
-                for path in &mut self.reflections {
-                    path.history.fill([0.; 512]);
-                }
-                for line in &mut self.lines {
-                    line.data.fill(0.);
-                    line.low = 0.;
-                }
-            }
+    fn clear(&mut self) {
+        for path in &mut self.reflections {
+            path.history.fill([0.; 512]);
         }
-        let r = k.space;
-        self.gain = if matches!(solo, 0 | 4) { k.room } else { 0. };
-        self.damping = 1. - (-std::f32::consts::TAU * (17500. - 16200. * r.damping) / RATE).exp();
-        self.width = 1. - (-3. * r.spacing).exp();
-        self.diffuse = 0.72 * (r.rt60 / 0.62).sqrt().min(1.5);
         for line in &mut self.lines {
-            line.gain = (-6.908 * line.data.len() as f32 / (RATE * r.rt60)).exp();
+            line.data.fill(0.);
+            line.low = 0.;
         }
     }
-    pub fn process(&mut self, input: [f32; 2]) -> [f32; 2] {
-        if let Some(index) = self.active {
-            return [0, 1].map(|i| self.gain * self.spaces[index][i].sample(input[i]));
+    fn set(&mut self, rt60: f32, damping: f32, width: f32, early: f32, diffuse: f32) {
+        self.damping = 1. - (-std::f32::consts::TAU * (17500. - 16200. * damping) / RATE).exp();
+        self.width = width;
+        self.early = early;
+        self.diffuse = diffuse;
+        for line in &mut self.lines {
+            line.gain = (-6.908 * line.data.len() as f32 / (RATE * rt60)).exp();
         }
+    }
+    fn process(&mut self, input: [f32; 2]) -> [f32; 2] {
         let mut out = [0.; 2];
         let mut sum = 0.;
         for (i, line) in self.lines.iter_mut().enumerate() {
@@ -256,18 +239,136 @@ impl Tail {
             line.index = (line.index + 1) % line.data.len();
         }
         for side in 0..2 {
-            let pressure = 0.68 * input[side] + self.diffuse * out[side];
+            let pressure = self.early * input[side] + self.diffuse * out[side];
             out[side] = self.reflections[side].phase(pressure, self.pos);
         }
         self.pos = self.pos.wrapping_add(1);
         let mid = (out[0] + out[1]) * 0.5;
-        [0, 1].map(|side| self.gain * (mid + self.width * (out[side] - mid)))
+        [0, 1].map(|side| mid + self.width * (out[side] - mid))
+    }
+}
+
+// Short paths to the overhead bar. Keep the bottom end coherent and
+// scatter the upper part of the wavefront, independently of the room fader.
+pub(super) struct OverheadField {
+    field: Field,
+    body: [f32; 2],
+    amount: f32,
+}
+impl OverheadField {
+    pub fn new() -> Self {
+        Self {
+            field: Field::new([251, 317, 439, 503, 643, 743, 859, 1019]),
+            body: [0.; 2],
+            amount: 0.,
+        }
+    }
+    pub fn set(&mut self, k: &Kit, solo: usize) {
+        let amount = if matches!(solo, 0 | 3) && k.overhead > 0. {
+            k.reflections / 0.65 * (k.height / 120.).clamp(0.5, 1.25)
+        } else {
+            0.
+        };
+        if amount == 0. && self.amount != 0. {
+            self.field.clear();
+            self.body = [0.; 2];
+        }
+        self.amount = amount;
+        let rt60 = 0.425 * (k.space.rt60 / 0.62).sqrt();
+        let width = 1. - (-0.06 * k.spread).exp();
+        self.field
+            .set(rt60, 0.4 * k.space.damping, width, 0.58, 0.76);
+    }
+    pub fn process(&mut self, input: [f32; 2]) -> [f32; 2] {
+        if self.amount == 0. {
+            return input;
+        }
+        let presence = [0, 1].map(|i| {
+            self.body[i] += 0.11 * (input[i] - self.body[i]);
+            input[i] - self.body[i]
+        });
+        let wet = self.field.process(presence);
+        [0, 1].map(|i| input[i] + self.amount * (wet[i] - 0.32 * presence[i]))
+    }
+}
+
+pub(super) struct Tail {
+    field: Field,
+    spaces: Vec<[Convolver; 2]>,
+    active: Option<usize>,
+    gain: f32,
+}
+impl Tail {
+    pub fn new() -> Self {
+        Self {
+            field: Field::new([883, 1061, 1193, 1301, 1499, 1699, 1867, 2081]),
+            spaces: CAPTURES.into_iter().map(prepare).collect(),
+            active: None,
+            gain: 0.,
+        }
+    }
+    pub fn set(&mut self, k: &Kit, solo: usize) {
+        let active = (k.ambience as usize).checked_sub(1);
+        if self.active != active {
+            self.active = active;
+            if let Some(index) = active {
+                for convolution in &mut self.spaces[index] {
+                    convolution.reset();
+                }
+            } else {
+                self.field.clear();
+            }
+        }
+        let r = k.space;
+        self.gain = if matches!(solo, 0 | 4) { k.room } else { 0. };
+        let width = 1. - (-3. * r.spacing).exp();
+        let diffuse = 0.72 * (r.rt60 / 0.62).sqrt().min(1.5);
+        self.field.set(r.rt60, r.damping, width, 0.68, diffuse);
+    }
+    pub fn process(&mut self, input: [f32; 2]) -> [f32; 2] {
+        if let Some(index) = self.active {
+            return [0, 1].map(|i| self.gain * self.spaces[index][i].sample(input[i]));
+        }
+        self.field.process(input).map(|s| s * self.gain)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overhead_reflections_respect_spacing_and_clear_on_bypass() {
+        let mut k = Kit {
+            room: 0.,
+            ..Kit::default()
+        };
+        let mut pair = OverheadField::new();
+        for spacing in [90., 0.] {
+            k.spread = spacing;
+            pair.set(&k, 3);
+            let first = pair.process([1.; 2]);
+            assert!(first[0] > 0.5);
+            let mut stereo = 0.;
+            let mut energy = 0.;
+            for _ in 0..2400 {
+                let [l, r] = pair.process([0.; 2]);
+                stereo += (l - r).abs();
+                energy += l * l + r * r;
+            }
+            assert!(energy > 0.1);
+            assert_eq!(stereo > 0., spacing > 0.);
+            pair.set(&k, 1);
+            assert_eq!(pair.process([0.; 2]), [0.; 2]);
+            pair.set(&k, 0);
+            for _ in 0..2400 {
+                assert_eq!(pair.process([0.; 2]), [0.; 2]);
+            }
+        }
+        k.reflections = 0.;
+        pair.set(&k, 0);
+        assert_eq!(pair.process([0.8, -0.1]), [0.8, -0.1]);
+    }
+
     #[test]
     fn image_sources_follow_room_geometry_and_ignore_overhead_movement() {
         let mut k = Kit::default();

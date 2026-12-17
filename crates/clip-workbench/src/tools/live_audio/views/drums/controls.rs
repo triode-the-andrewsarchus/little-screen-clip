@@ -209,6 +209,7 @@ pub(super) fn overheads(ui: &mut Ui, k: &mut Kit, id: usize) {
             format!("Above ceiling · lower to {clearance:.0} cm or raise the ceiling"),
         );
     }
+    slider(ui, "Reflections", &mut k.reflections, 0., 1., 0.65, "");
     slider(ui, "Spacing", &mut k.spread, 0., 240., 90., " cm");
     slider(ui, "Left / right", &mut k.bar.offset, -90., 90., 0., " cm");
     ui.horizontal_wrapped(|ui| {

@@ -358,14 +358,14 @@ impl Mics {
                 let distance = paths[side].distance;
                 let tap = &mut self.taps[side + 2];
                 tap.cancellation = 1. - 0.40 * k.height / distance;
-                tap.bright = 1.4;
+                tap.bright = 1.04;
                 // Shortest path from the wire bed centre around the hoop.
                 // Use the underside radiation before close-mic processing.
                 let horizontal = (distance.powi(2) - k.height.powi(2)).max(0.).sqrt();
                 let extra = k.pieces[i].shell_cm() + radius + (horizontal - radius).hypot(k.height)
                     - distance;
                 tap.rear_delay = (extra * RATE / 34300.).round() as usize;
-                tap.rear = 0.17;
+                tap.rear = 0.62;
             } else if (2..HAT).contains(&i) {
                 // Distant tom mics pick up much less of the coherent low
                 // head motion than close capsules. Roll off below ka ≈ 1.
@@ -496,6 +496,7 @@ struct Engine {
     state: Setup,
     console: Console,
     room: room::Tail,
+    overhead: room::OverheadField,
     voices: [Voice; N],
     mics: [Mics; N],
     transfer: [[(usize, f32); N]; N],
@@ -517,6 +518,7 @@ impl Engine {
             state,
             console: Console::default(),
             room: room::Tail::new(),
+            overhead: room::OverheadField::new(),
             transfer: [[(1, 0.); N]; N],
             next: 0.,
             step: 0,
@@ -530,6 +532,7 @@ impl Engine {
     fn route(&mut self) {
         let k = &self.state.kit;
         self.room.set(k, self.state.play.solo);
+        self.overhead.set(k, self.state.play.solo);
         self.console.set(k, self.state.play.solos);
         for (i, m) in self.mics.iter_mut().enumerate() {
             m.set(i, k, self.state.play.solo);
@@ -688,6 +691,7 @@ impl Engine {
             source += self.mics[i].raw;
         }
         buses[ROOM] = self.room.process(buses[ROOM]);
+        buses[OVERHEAD] = self.overhead.process(buses[OVERHEAD]);
         self.console.mix(
             buses,
             self.state.kit.mono,

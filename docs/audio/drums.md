@@ -137,6 +137,8 @@ To hear the kick through the snare mic, solo the snare strip, then strike the ki
 
 In **Mixer**, choose **Edit bus** on **Overheads**. Try a snare and a cymbal on opposite sides of the kit. The **Overhead image** rows let you strike each piece and compare which capsule receives it first and which picks up the stronger direct signal. The marks use the source position, capsule distance and pickup pattern. Ø means the capsules hear opposite polarities. The timing scale follows microphone spacing. The level scale covers ±18 dB and larger differences still appear numerically.
 
+Solo **Overheads** and move **Reflections** down to zero for the direct pair. Bring it up to hear the scattering around the kit. Raising the bar increases the reflected share. Moving the capsules apart widens the reflections. The modeled decay and damping shape this sound even with the room strip muted. Saved setups from before this control was added start at zero.
+
 Choose a starting geometry, or set the pattern, spacing and angle yourself. The pair looks down at the kit. The angle is the full angle between its two axes. Directional patterns can favor one side even when both mics receive sound at the same time.
 
 | Setup | Capsules | Spacing | Angle |

@@ -298,6 +298,8 @@ pub struct Kit {
     pub channels: [Channel; CHANNELS],
     pub pieces: [Piece; N],
     pub overhead: f32,
+    #[serde(default)]
+    pub reflections: f32,
     pub height: f32,
     pub spread: f32,
     #[serde(default)]
@@ -387,6 +389,7 @@ impl Kit {
             channels: channels(),
             coupling: 0.38,
             overhead: 0.45,
+            reflections: 0.65,
             height: 120.,
             spread: 90.,
             bar: StereoBar::default(),
@@ -421,9 +424,15 @@ impl Kit {
             && self.pieces.iter().enumerate().all(|(i, p)| p.valid(i))
             && self.channels.iter().all(Channel::valid)
             && self.positions.valid()
-            && [self.coupling, self.overhead, self.room, self.bleed]
-                .iter()
-                .all(|v| (0.0..=1.).contains(v))
+            && [
+                self.coupling,
+                self.overhead,
+                self.reflections,
+                self.room,
+                self.bleed,
+            ]
+            .iter()
+            .all(|v| (0.0..=1.).contains(v))
             && (40.0..=250.).contains(&self.height)
             && (0.0..=240.).contains(&self.spread)
             && (-90.0..=90.).contains(&self.bar.offset)

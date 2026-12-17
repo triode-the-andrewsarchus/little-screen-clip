@@ -635,3 +635,18 @@ For snare hits compare 320–1,600 Hz in the Hann-windowed 28–112 ms signal. T
 The shell-facing wire texture previously used a high-frequency residual with little energy in this region. Letting the shell set a lower corner from the head radius fills out the midrange while keeping wire noise out of the bass. Studio accents came down from 8.3 to 4.3 dB at the top mic and from 7.0 to 3.8 overhead. The corresponding top values were 3.7 for Crocell and 3.9 for DRS. The separate Sound On Sound top views ranged from 4.4 to 6.6 and the louder Sweetwater wire set examples from 2.1 to 3.7. The top now sounds darker on some strokes. Contact pulses and bottom coil motion keep their original excitation.
 
 For ride timekeeping, compare the initial 3.7–14.5 kHz tap against 5–18 ms on the bow. The tip's brief impulse can stand out without exciting the two higher circular modes on every stroke. Across 54 selected ride events from ENST drummers 2 (074 and 130) and 3 (090 and 121), the first millisecond was 7.6 dB above the later segment. The matching isolated ride simulation moved from 4.7 to 8.1 dB. Other instruments in the recorded overheads affect this ratio. Keep a separate ear on the wash between strokes. The recurring note is less dominant, but fine high-frequency texture still changes faster than in product recordings.
+
+### Overheads in isolation
+
+Solo the overhead bus and listen to the first accent, gap and second strike. The pair used to hear a very short kick and a sharp snare with nearly identical early ringing on the two sides. More underside wire radiation around the rim and a short, high-passed diffuse field give the snare more sound between the stick and the tail. The close microphones and raw simulation are unchanged in this comparison. The diffuse field approximates an environment above the drums. It does not trace individual ceiling reflections.
+
+Filter each overhead pair to 2–9.5 kHz and align at 5% of peak. Measure the last time the stereo mean power is within 20 dB of its maximum, using half-millisecond bins and Gaussian smoothing with a 2 ms standard deviation. Also compare the maximum absolute interchannel correlation within ±1.1 ms over 50–150 ms. Use the louder half by overhead energy in the first 300 ms, including three of six Studio strikes.
+
+| Source | Snare duration | Snare correlation | Kick duration | Kick correlation |
+|---|---:|---:|---:|---:|
+| DRS | 136 ms | 0.10 | 81 ms | 0.15 |
+| Crocell | 154 ms | 0.10 | 133 ms | 0.11 |
+| Studio before | 103 ms | 0.59 | 42 ms | 0.30 |
+| Studio after | 161 ms | 0.15 | 108 ms | 0.11 |
+
+This only addresses part of the difference. In the 320–1,600 Hz band the overhead kick still falls away in 83 ms against 143 and 152 ms, and the first part of the simulated snare is still more alike in the two channels. In the full mix the change is subtle.
