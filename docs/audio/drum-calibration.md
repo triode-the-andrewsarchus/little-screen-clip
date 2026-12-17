@@ -739,3 +739,12 @@ The MusicDelta CoolJazz annotation contains 286 brush hits and no continuous ges
 Compare the close mic, left overhead and dry mix separately on the three [ENST](https://perso.telecom-paristech.fr/grichard/ENST-drums/) funk 101 performances. Use the same strokes across renders, with enough clearance from other attacks. A glancing tip excites a different proportion of the two plates. Contact pressure damps the short bending-wave returns and the overheads pick up the tip more directly along the cymbal normal.
 
 For 77 overhead strokes, the 40–70 ms level relative to the first 20 ms moves from −6.4 to −8.5 dB against −11.7 recorded. Its residual spread moves from 0.5 to 1.6 dB against 1.9 recorded. On the same players in three other grooves the difference narrows by only 1 dB. The close mic still has too much initial tick and too little 150–450 Hz energy compared with the recording, which includes bleed. Thirty-five isolated foot, open and shoulder controls across seven designs are unchanged. A tip return already in motion can still overlap the next hit.
+
+### Mix presets
+
+Use **Mixer → Mix presets** to audition the same drums through different desks. Copy A to B before changing B for a direct comparison. The master, percussion strips, individual microphone positions, phase choices, bleed, pan and mutes carry over. Studio restores the adjustable room with its existing dimensions. Balance still provides fader and low-cut adjustments separately.
+
+- **Bright pop** lifts the hi-hat and crash, puts a short reflection behind the snare and keeps the kick mostly close. Compare Britpop at 5–8.6 seconds and Gospel at 13–16.6. Even with extra cymbal level the softest offbeats are easy to lose against the guitars.
+- **Big backbeat** sends the snare into the wide Nashville impulse with a filtered return. Compare the first four backbeats in 80sRock. At 240–330 ms, the 350–2,500 Hz level relative to the opening four seconds goes from −34 to −21 dB against −21 recorded. At 3.2–12.5 kHz it goes from −42 to −28 dB against −36. The top still hangs on longer than the recording. A louder return with more kick send left audible bass pumping.
+
+Listen to the isolated kit and again with the other MusicDelta stems, matching stereo drum RMS for the excerpt. The processing in those recordings is unknown. Neither setting changes how the instruments vibrate.

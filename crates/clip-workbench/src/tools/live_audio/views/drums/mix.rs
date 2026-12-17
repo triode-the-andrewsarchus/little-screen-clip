@@ -5,6 +5,74 @@ use super::*;
 use controls::slider;
 use egui::ScrollArea;
 
+#[derive(Clone, Copy)]
+enum MixPreset {
+    Studio,
+    Bright,
+    BigRoom,
+}
+
+impl MixPreset {
+    // Recall just the desk, leaving the performance, microphone geometry,
+    // polarity, pan, bleed, mutes, extra percussion and master intact.
+    fn apply(self, kit: &mut Kit) {
+        kit.studio_balance();
+        kit.room = match self {
+            Self::Studio => 0.19,
+            Self::Bright => 0.30,
+            Self::BigRoom => 0.28,
+        };
+        kit.ambience = match self {
+            Self::Studio => Ambience::Modeled,
+            Self::Bright => Ambience::Wood,
+            Self::BigRoom => Ambience::Wide,
+        };
+        let channels = &mut kit.channels;
+        for i in (0..TIMP).chain([OVERHEAD, ROOM]) {
+            let c = &mut channels[i];
+            c.dynamics = Default::default();
+            c.air = 0.;
+            c.bass = 0.;
+            c.room = 1.;
+            c.overhead = 1.;
+        }
+        // Fader, low cut, low/high shelves, compressor amount and room send.
+        let mut strip = |i: usize, trim, cut, bass, air, comp, send| {
+            let c = &mut channels[i];
+            c.trim = trim;
+            c.low_cut = cut;
+            c.bass = bass;
+            c.air = air;
+            c.dynamics.enabled = comp > 0.;
+            if c.dynamics.enabled {
+                c.dynamics.amount = comp;
+            }
+            c.room = send;
+        };
+        match self {
+            Self::Studio => (),
+            Self::Bright => {
+                strip(OVERHEAD, 3., 150., 0., 2., 0.2, 1.);
+                strip(ROOM, 1., 220., -2., 1., 0.62, 1.);
+                strip(KICK, -2., 37., 0., 6., 0.42, 0.25);
+                strip(SNARE, 2., 110., 1., 4., 0.38, 1.);
+                strip(HAT, 4., 210., 0., -1., 0.24, 0.3);
+                strip(CRASH, 4., 195., 0., 0., 0., 0.7);
+            }
+            Self::BigRoom => {
+                strip(OVERHEAD, -2., 220., -2., 0., 0., 1.);
+                strip(ROOM, 5., 320., -9., -8., 0.42, 1.);
+                strip(KICK, 0., 35., 1., 6., 0.33, 0.42);
+                strip(SNARE, -4., 210., -5., 1., 0., 1.);
+                channels[SNARE].overhead = 0.48;
+                for c in &mut channels[HAT..TIMP] {
+                    c.room = 0.24;
+                }
+            }
+        }
+    }
+}
+
 fn name(i: usize) -> &'static str {
     match i {
         OVERHEAD => "Overheads",
@@ -56,6 +124,31 @@ impl Drums {
             },
         );
     }
+    fn mix_menu(&mut self, ui: &mut Ui) {
+        ui.menu_button("Mix presets", |ui| {
+            ui.weak("Kit faders, EQ, compression, sends and room");
+            for (preset, name, detail) in [
+                (MixPreset::Studio, "Studio", "Adjustable room, clean strips"),
+                (
+                    MixPreset::Bright,
+                    "Bright pop",
+                    "Short reflections, crisp hats and crash",
+                ),
+                (
+                    MixPreset::BigRoom,
+                    "Big backbeat",
+                    "Wide snare tail, tight kick",
+                ),
+            ] {
+                if ui.button(name).clicked() {
+                    self.undo[self.b as usize].add_undo(&self.library.snapshot(self.kit));
+                    preset.apply(&mut self.kit);
+                    ui.close();
+                }
+                ui.weak(detail);
+            }
+        });
+    }
     fn balance_menu(&mut self, ui: &mut Ui) {
         ui.menu_button("Balance", |ui| {
             if ui.button("Reset all faders to 0 dB").clicked() {
@@ -90,6 +183,7 @@ impl Drums {
                     c.mute = false;
                 }
             }
+            self.mix_menu(ui);
             self.balance_menu(ui);
             ui.separator();
             if self.play.bypass_mics {
@@ -554,4 +648,25 @@ impl Drums {
             }
         }
     }
+}
+
+#[test]
+fn mix_recalls_are_repeatable_and_keep_the_players_mic_setup() {
+    let mut k = Kit::preset(1);
+    k.channels[MASTER].trim = -6.;
+    k.channels[TAIKO].dynamics.enabled = true;
+    k.channels[OVERHEAD].mute = true;
+    k.channels[KICK].spill[SNARE] = 0.3;
+    k.channels[SNARE].pan = 0.2;
+    k.channels[SNARE].invert = true;
+    let original = k;
+    MixPreset::BigRoom.apply(&mut k);
+    let wide = k;
+    assert!(wide.valid() && wide != original);
+    MixPreset::Bright.apply(&mut k);
+    assert!(k.valid() && k != wide);
+    MixPreset::BigRoom.apply(&mut k);
+    assert!(k == wide);
+    MixPreset::Studio.apply(&mut k);
+    assert!(k == original);
 }
