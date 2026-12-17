@@ -107,6 +107,7 @@ pub struct Voice {
     pedal_noise: f32,
     rim_contact: plate::RimContact,
     count: usize,
+    moving: usize,
     id: usize,
     noise: u32,
     attack: f32,
@@ -144,6 +145,7 @@ impl Voice {
             pedal_noise: 0.,
             rim_contact: Default::default(),
             count: 0,
+            moving: 0,
             id,
             noise: 7361 + id as u32,
             attack: 0.,
@@ -392,6 +394,7 @@ impl Voice {
     fn begin(&mut self, r: f32, angle: f32, v: f32) {
         self.pedal_rim = None;
         self.pressed = false;
+        self.moving = self.count;
         self.age = 0;
         self.serial = self.serial.wrapping_add(1);
         self.strike = [r, angle, v];
@@ -679,8 +682,8 @@ impl Voice {
     fn settle(&mut self) {
         // An idle voice sends no more samples. Invalidate its capture
         // clock so a stale last frame can never be queued repeatedly.
-        if self.age != u32::MAX {
-            for m in &mut self.modes[..self.count] {
+        if self.moving != 0 {
+            for m in &mut self.modes[..self.moving] {
                 m.x = [0.; 2];
                 m.y = [0.; 2];
             }
@@ -693,6 +696,7 @@ impl Voice {
             for pad in &mut *self.pads {
                 pad.rest();
             }
+            self.moving = 0;
             self.age = u32::MAX;
         }
         self.local = [0.; 2];
@@ -753,6 +757,9 @@ impl Voice {
         for pad in &mut *self.pads {
             pad.advance(&mut self.modes[..self.count]);
         }
+        if self.moving < self.count {
+            self.moving = self.moving.max(self.driven_modes(p));
+        }
         let body = self.radiate(loss);
         self.output(p, loss, body)
     }
@@ -809,10 +816,26 @@ impl Voice {
         };
         [body, detail]
     }
+    // Air pressure drives only the first two modes. An untouched surface
+    // stays in that subspace until another contact can transfer momentum.
+    // Never drop a moving partial when a pad or beater is removed.
+    fn driven_modes(&self, p: Piece) -> usize {
+        if self.id == HAT
+            || (self.id == KICK && p.buried && self.serial != 0)
+            || p.gels.iter().any(|gel| gel.grams > 0.)
+        {
+            self.count
+        } else if self.id == SNARE {
+            // The wire bed also reacts on the upper coupled head mode.
+            15
+        } else {
+            2
+        }
+    }
     fn radiate(&mut self, loss: f32) -> f32 {
         let mut body = 0.;
         let mut local = [0.; 2];
-        for m in &mut self.modes[..self.count] {
+        for m in &mut self.modes[..self.moving] {
             m.step(loss * (1. - m.absorption * self.grip.loss));
             let scale = m.radiation;
             // A slowly displaced patch radiates very little while the
@@ -883,6 +906,41 @@ impl Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn airborne_excitation_matches_the_full_bank_through_a_direct_strike() {
+        for (id, p) in Kit::default().pieces.into_iter().enumerate() {
+            let mut receiver = Voice::new(id, p);
+            let mut reference = receiver.clone();
+            reference.moving = reference.count;
+            for tick in 0..1800 {
+                if tick == 1000 {
+                    assert_ne!(receiver.field(), [[0.; 2]; PARTS]);
+                    for v in [&mut receiver, &mut reference] {
+                        v.hit(p, 0.56, 0.81, 0.6);
+                    }
+                }
+                let drive = (tick as f32 * 0.02).cos() * 0.02;
+                assert_eq!(
+                    receiver.frame(p, drive),
+                    reference.frame(p, drive),
+                    "piece {id} at {tick}"
+                );
+                assert_eq!(receiver.local, reference.local);
+            }
+        }
+    }
+
+    #[test]
+    fn unstruck_surface_settles_without_leaving_frozen_motion() {
+        let p = Kit::default().pieces[CRASH];
+        let mut receiver = Voice::new(CRASH, p);
+        receiver.frame(p, 0.002);
+        assert_ne!(receiver.field(), [[0.; 2]; PARTS]);
+        receiver.ring = 0.;
+        receiver.frame(p, 0.);
+        assert_eq!(receiver.field(), [[0.; 2]; PARTS]);
+    }
 
     #[test]
     fn even_lug_changes_move_pitch_without_splitting_or_adding_a_direction() {
