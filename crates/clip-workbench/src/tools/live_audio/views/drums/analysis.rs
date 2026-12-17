@@ -6,6 +6,7 @@ use little_clip_core::engineering::analysis::SpectrumWindow;
 use sound::{HIT_SAMPLES, Reading, Trace};
 mod decay;
 mod matching;
+mod pair;
 mod reference;
 use voice::RATE;
 
@@ -18,6 +19,7 @@ struct Hit {
     serial: u32,
     recording: Option<reference::Recording>,
     wave: Vec<f32>,
+    pair: Vec<[f32; 2]>,
     tail: decay::Tail,
     contact: Vec<f32>,
     bins: Vec<f32>,
@@ -65,6 +67,7 @@ pub(super) struct Comparison {
     pinned: Option<Hit>,
     pending: Hit,
     show_decay: bool,
+    pair_window: pair::Window,
     match_peaks: bool,
     reference: reference::Reference,
     tuner: matching::Tuner,
@@ -150,6 +153,7 @@ impl Comparison {
             h.serial = r.serial;
             h.tuning = r.tuning;
             h.wave.clear();
+            h.pair.clear();
             h.amplitude = 0.;
             h.tail = decay::Tail::default();
             h.contact.clear();
@@ -162,6 +166,7 @@ impl Comparison {
         }
         h.amplitude = h.amplitude.max(r.sample.abs());
         h.wave.push(r.sample);
+        h.pair.push(r.pair);
         h.contact.push(r.force.max(0.));
         if r.end {
             self.finish_hit();
@@ -523,6 +528,7 @@ mod tests {
 
     fn sine(serial: u32, tick: u32, hz: f32) -> Reading {
         Reading {
+            pair: [0.; 2],
             tuning: 180.,
             end: tick == HIT_SAMPLES as u32,
             id: SNARE,

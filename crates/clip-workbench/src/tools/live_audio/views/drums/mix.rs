@@ -116,7 +116,16 @@ impl Drums {
                 });
             });
         let h = (ui.available_height() - 35.).clamp(120., 350.);
-        self.scope(ui, h);
+        if self.mix_channel < N {
+            ui.columns(2, |cols| {
+                let id = self.mix_channel;
+                self.analysis
+                    .pair_view(&mut cols[0], h, id, &mut self.kit.pieces[id]);
+                self.scope(&mut cols[1], h);
+            });
+        } else {
+            self.scope(ui, h);
+        }
     }
     fn strip(&mut self, ui: &mut Ui, i: usize, h: f32, active: bool) {
         if ui
@@ -167,6 +176,7 @@ impl Drums {
         let label = if i < N { "Pan" } else { "Balance" };
         ui.monospace(format!("{label} {:+.0}", channel.pan * 100.));
         if i < N && ui.button("Strike").clicked() {
+            self.mix_channel = i;
             self.select(i);
             self.strike();
         }

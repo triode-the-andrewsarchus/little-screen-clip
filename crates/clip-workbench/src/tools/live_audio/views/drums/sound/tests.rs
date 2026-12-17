@@ -1714,3 +1714,31 @@ fn repeated_kicks_move_the_snare_side_then_release_without_a_direct_hit() {
     }
     assert!(e.mics[SNARE].direct.abs() < early * 0.01);
 }
+
+#[test]
+fn close_pair_preview_reconstructs_the_signed_signal_and_keeps_the_muted_capsule() {
+    let mut kit = Kit::default();
+    for id in [KICK, SNARE, RIDE] {
+        let mut mic = Mics::new();
+        let mut v = Voice::new(id, kit.pieces[id]);
+        for (front, rear, flip) in [(0.8, 0., false), (0.8, 0.26, true), (0.4, 1., false)] {
+            kit.pieces[id].level = front;
+            kit.pieces[id].bottom = rear;
+            kit.pieces[id].invert = flip;
+            mic.set(id, &kit, 0);
+            v.hit(kit.pieces[id], 0.43, 0.84, 0.2);
+            let mut peak = 0f32;
+            for _ in 0..2400 {
+                let input = v.frame(kit.pieces[id], 0.);
+                let mut buses = Levels::default();
+                mic.capture(id, input, &v, &mut buses);
+                let [a, b] = mic.pair;
+                let sum = a * front + b * if flip { -rear } else { rear };
+                peak = peak.max(b.abs());
+                assert!((sum - mic.direct).abs() < 1e-5);
+                assert!((sum - buses[id][0]).abs() < 1e-5);
+            }
+            assert!(peak > 1e-6);
+        }
+    }
+}

@@ -77,3 +77,7 @@ Each pass should check the result in the running workbench or on rendered audio.
 
 - [x] Replay simultaneous strikes at their recorded sample offsets. On an unchanged kit the first 26,000 stereo frames of a 120 BPM backbeat matched exactly, including simultaneous kick and hat, then snare and hat.
 - [x] Verify selected strike coordinates, pedal starting position, grip release, live tuning edits and takeover by a new strike. At 1080p, record three keyboard hits on A and play their timing on B in an isolated PipeWire session.
+
+## Close microphone pairs
+
+- [x] Reconstruct the direct signal of the kick, snare and ride from both capsules at matching gain and polarity, including a muted second mic. At 1080p flipping the snare changed reinforcement from +2.2 dB to −4.6 dB on the same 20 ms attack. The predicted and actual values swapped. Verify the 5 and 80 ms windows and a kick with the second mic off.

@@ -143,6 +143,8 @@ const PRESSURE_HISTORY: usize = 512;
 struct Mics {
     direct: f32,
     close_gain: [f32; 2],
+    capsule_gain: [f32; 2],
+    pair: [f32; 2],
     bass: [f32; 2],
     lift: [f32; 2],
     taps: [Tap; 4],
@@ -159,6 +161,8 @@ impl Mics {
         Self {
             direct: 0.,
             close_gain: [0.; 2],
+            capsule_gain: [0.; 2],
+            pair: [0.; 2],
             bass: [0.; 2],
             lift: [0.; 2],
             taps: Default::default(),
@@ -202,14 +206,17 @@ impl Mics {
                 },
             };
         };
+        // Keep both capsules available before the pair's level and polarity
+        // controls, including a mic currently turned all the way down.
+        self.capsule_gain = [
+            near * p.polar.response(p.axis_cosine()) * if p.inside.is_some() { -1. } else { 1. },
+            -under.polar.response(under.axis_cosine()) * (10. / (4. + p.under.distance)).sqrt(),
+        ];
         add(
             0,
             1,
             p.close,
-            p.level
-                * near
-                * p.polar.response(p.axis_cosine())
-                * if p.inside.is_some() { -1. } else { 1. },
+            p.level * self.capsule_gain[0],
             0.28 + 0.68 * p.radial + 0.45 * p.angle.to_radians().cos(),
             pan,
         );
@@ -218,10 +225,7 @@ impl Mics {
             1,
             2,
             back,
-            p.bottom
-                * under.polar.response(under.axis_cosine())
-                * (10. / (4. + p.under.distance)).sqrt()
-                * if p.invert { 1. } else { -1. },
+            p.bottom * self.capsule_gain[1] * if p.invert { -1. } else { 1. },
             match i {
                 SNARE => 2.1,
                 KICK => 1.,
@@ -285,6 +289,7 @@ impl Mics {
             if self.quiet >= self.line.len() && self.bass.iter().all(|v| v.abs() < 1e-20) {
                 self.bass = [0.; 2];
                 self.direct = 0.;
+                self.pair = [0.; 2];
                 return;
             }
             self.quiet = self.quiet.saturating_add(1);
@@ -311,6 +316,7 @@ impl Mics {
                 self.bass[i] += (sample - self.bass[i]) * 0.02073;
                 sample += self.lift[i] * self.bass[i];
                 self.direct += sample * self.close_gain[i];
+                self.pair[i] = sample * self.capsule_gain[i];
             } else {
                 // On shells keep the pitched head in phase with the close
                 // mics. Only the wires, hoop and attack are distributed.
@@ -594,6 +600,7 @@ impl Envelope {
 }
 
 pub struct Reading {
+    pub pair: [f32; 2],
     pub tuning: f32,
     pub end: bool,
     pub serial: u32,
@@ -731,6 +738,7 @@ impl Stream {
         } as u32;
         if tick <= length {
             let _ = self.trace.push(Trace::Attack(Reading {
+                pair: self.engine.mics[id].pair,
                 tuning: if tick == 1 {
                     self.engine.state.kit.pieces[id].pitch(id)
                 } else {

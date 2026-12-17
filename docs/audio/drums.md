@@ -117,6 +117,10 @@ The polar diagram points right. Figure 8, hypercardioid and supercardioid have a
 
 Open **Mixer** and play a loop. Each strip listens to one microphone pair or stereo bus. Use **Edit mic** to set the top and underside balance or **Place microphones** to move them. **M** mutes the channel, **S** solos it and **Ø** reverses its polarity. Solo several channels to hear them together. Check **Mono** while changing the under-mic polarity or aligning the overheads to hear cancellations.
 
+Use **Strike** under a strip to bring up its two direct microphone waveforms beside Output. Try **5 ms** for arrival time, **20 ms** for the attack and **80 ms** for the body. Both traces share a scale. Adjust either mic level after the strike to hear the difference on the next hit and see the balance update immediately. After moving a mic, strike again to capture its new position.
+
+**Sum** shows how much the mic signals reinforce or cancel each other in the displayed interval, compared with the power of two uncorrelated signals at those levels. **Flip** previews the other value and reverses the second mic when clicked. Both values exclude bleed, EQ and compression. Check longer and shorter windows before choosing a polarity. A louder initial tap can come with a thinner body.
+
 To hear the kick through the snare mic, solo the snare strip, then strike the kick. Adjust **Kick** under **Bleed into this mic**. The **Kit bleed** control sets the overall strength. The overhead and room sends work independently of close-mic mutes. Each channel has a low cut and two broad shelves. Channel settings follow the saved kit, while solos are temporary.
 
 ### Place the room pair
