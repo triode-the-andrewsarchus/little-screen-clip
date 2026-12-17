@@ -175,8 +175,8 @@ pub fn target(ui: &mut Ui, p: &mut Piece, base: &Piece, id: usize, side: usize) 
         ui.colored_label(trace_color(ui, ink), label)
             .on_hover_text(guide.tooltip());
         let mut info = format!("≈ {:.0}–{:.0} Hz", ticks[0], ticks[1]);
-        if id < TIMP {
-            info.push_str(&format!("  ·  {:.0} N/m", p.tension(side)));
+        if id != TAIKO {
+            info.push_str(&format!("  ·  {:.0} N/m", p.tension(id, side)));
         }
         ui.weak(info).on_hover_text(
             "Estimated target range accounts for the highest lug. N/m is mean membrane tension.",

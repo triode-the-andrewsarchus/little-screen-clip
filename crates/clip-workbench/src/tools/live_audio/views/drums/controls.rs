@@ -207,6 +207,13 @@ fn dimensions(ui: &mut Ui, id: usize, p: &mut Piece, b: &Piece) {
     }
     if id == TIMP {
         pick(ui, "Mallet", &mut p.mallet, &MALLETS);
+    } else if id == TAIKO {
+        pick(
+            ui,
+            "Bachi",
+            &mut p.mallet,
+            &["Medium", "Light · soft", "Heavy", "Heavy · hard"],
+        );
     }
     if id != ROTO {
         let volume = if id == TIMP {

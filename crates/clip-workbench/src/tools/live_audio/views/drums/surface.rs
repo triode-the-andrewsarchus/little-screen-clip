@@ -167,22 +167,19 @@ pub fn pickup(id: usize, k: usize, p: Piece) -> Pair {
 #[derive(Default, Clone, Copy)]
 pub struct Stick {
     pub speed: f32,
-    pub compression: f32,
+    // Negative values are a gap, positive values compress the tip.
+    compression: f32,
     mass: f32,
     stiffness: f32,
     remaining: u32,
     felt: bool,
 }
 impl Stick {
-    pub fn new(id: usize, hardness: f32, v: f32, stick_mass: f32) -> Self {
+    pub fn new(hardness: f32, v: f32, mass: f32) -> Self {
         Self {
             speed: v * 7.,
             compression: 0.,
-            mass: match id {
-                TAIKO => 0.055,
-                TIMP => 0.028,
-                _ => stick_mass,
-            },
+            mass,
             stiffness: 0.65e6 * (1. + 24. * hardness.powi(3)),
             remaining: 480,
             felt: false,
@@ -217,8 +214,13 @@ impl Stick {
         for _ in 0..4 {
             self.compression += (self.speed - velocity) * (dt * 0.25);
             if self.compression <= 0. {
-                self.remaining = 0;
-                break;
+                if self.speed <= 0. {
+                    self.remaining = 0;
+                    break;
+                }
+                // Local waves can briefly outrun an incoming tip. Keep
+                // tracking its gap so the head can touch it again.
+                continue;
             }
             let strain = if self.felt {
                 self.compression.powf(2.54)
@@ -232,4 +234,14 @@ impl Stick {
         }
         impulse
     }
+}
+
+#[test]
+fn tip_can_recontact_after_the_head_moves_away() {
+    let mut stick = Stick::new(0.6, 0.7, 0.016);
+    let dt = 1. / 48000.;
+    assert_eq!(stick.advance(9., 180., dt), 0.);
+    assert!(stick.active());
+    assert_eq!(stick.advance(4., 180., dt), 0.);
+    assert!(stick.advance(-2., 180., dt) > 0.);
 }

@@ -193,7 +193,9 @@ impl Voice {
                         _ => 1.2,
                     },
                     SNARE => 1.1,
-                    2..=4 => 5.8,
+                    2..=4 => 1.55,
+                    KICK => 0.82,
+                    TAIKO => 0.88,
                     _ => 3.15,
                 };
                 m.radiation =
@@ -221,7 +223,7 @@ impl Voice {
         // contribute strongly to the initial attack away from the centre.
         let ratios = match i {
             TIMP => [1., 1.519, 2.01, 2.51, 3.02, 0.72, 3.51, 3.94, 4.6, 5.52],
-            TAIKO => [1., 1.54, 1.92, 2.27, 2.59, 2.97, 3.46, 3.89, 4.28, 4.76],
+            TAIKO => [1., 1.54, 2.14, 2.27, 2.59, 2.97, 3.46, 3.89, 4.28, 4.76],
             _ => [
                 1., 1.593, 2.136, 2.296, 2.653, 2.918, 3.156, 3.50, 3.60, 3.647,
             ],
@@ -229,7 +231,13 @@ impl Voice {
         let mass = p.mass(0) / 0.353;
         for (k, r) in ratios.into_iter().enumerate() {
             let strength = if k == 0 { 1. } else { 0.55 / (r * mass.sqrt()) };
-            let sustained = if i == TIMP && k < 5 { 1. } else { 1. / r };
+            let (strength, sustained) = match (i, k) {
+                (TIMP, 0..=4) => (strength, 1.),
+                (ROTO, 1..=2) => (strength * 1.48, 1.28),
+                (TAIKO, 1) => (strength * 1.3, 0.88),
+                (TAIKO, 2..=3) => (strength * 10., 0.84),
+                _ => (strength, 1. / r),
+            };
             self.modes[k].configure(pitch * r, tail * sustained, strength);
         }
         self.count = 10;
@@ -303,7 +311,7 @@ impl Voice {
         for (k, m) in self.modes[..10].iter_mut().enumerate() {
             m.weight = match k {
                 0 => 0.145 + hardness * 0.1,
-                1 => 0.08 + hardness * 0.13,
+                1 => 0.23 + hardness * 0.45,
                 2..=4 => 0.025 + hardness * 0.025,
                 // The axisymmetric subharmonic rapidly loses energy to
                 // radiation. The near-harmonic family sustains the pitch.
@@ -314,7 +322,7 @@ impl Voice {
         self.modes[5].loss = (-6.908 / (RATE * 0.64)).exp();
         self.modes[5].tune(1.);
         self.modes[11].configure(343. / (4. * p.depth * 0.0254), 0.32, 0.15);
-        self.modes[12].configure(pitch, tail * 0.18, 0.73);
+        self.modes[12].configure(pitch, tail * 0.15, 1.03);
         // Short upper membrane partials carry mallet hardness. Their
         // relative response increases near the edge.
         for (k, ratio) in [4.8, 5.52, 6.43, 9.82, 12.4, 14.7, 17.3]
@@ -324,7 +332,7 @@ impl Voice {
             self.modes[13 + k].configure(
                 pitch * ratio,
                 0.88 / (1. + p.damping),
-                0.50 + 0.95 * hardness,
+                (0.50 + 0.95 * hardness) * (4.8 / ratio).sqrt(),
             );
         }
         self.count = 20;
@@ -348,7 +356,7 @@ impl Voice {
         let hardness = match self.id {
             KICK => [0.39, 0.7, 1., 1.1, 0.2][p.variant],
             TIMP => [0.18, 0.37, 0.65, 0.84][p.mallet],
-            TAIKO => 0.45,
+            TAIKO => [0.62, 0.42, 0.76, 0.94][p.mallet],
             _ if metal(self.id) => (0.48 + r * 0.45) * p.hardness(),
             _ => (0.44 + r * r * 0.47) * p.hardness(),
         };
@@ -361,13 +369,19 @@ impl Voice {
         // than the hard stick contact on a kit drum.
         let texture = match self.id {
             TIMP => 0.32,
+            TAIKO => 1.15,
             // The beater click grows much faster than the low drum note.
             // Yielding felt changes more with impact speed than hard tips.
-            KICK => (v / 0.73).powf(3. - hardness),
+            KICK => 2.5 * (v / 0.73).powf(3. - hardness),
             _ => 1.,
         };
         self.attack = (self.attack + v * hardness * texture).min(2.);
-        self.attack_decay = (-1. / (RATE * (0.009 + 0.012 * (1. - hardness.min(1.))))).exp();
+        let seconds = if self.id == TAIKO {
+            0.092
+        } else {
+            0.009 + 0.012 * (1. - hardness.min(1.))
+        };
+        self.attack_decay = (-1. / (RATE * seconds)).exp();
         if metal(self.id) {
             let impulse = v * (0.5 + 0.65 * r) * p.hardness().sqrt();
             self.rasp = (self.rasp + impulse).min(1.65);
@@ -379,12 +393,18 @@ impl Voice {
     fn head_hit(&mut self, p: Piece, r: f32, v: f32, angle: f32, hardness: f32) {
         // A pivoted shaft contributes less than its scale weight to the
         // effective striking mass. Allow for a head-heavy assembly.
-        let (mass, radius) = if self.id == KICK {
-            (p.beater.grams * 0.00072, p.beater.patch_mm * 0.0005)
-        } else {
-            (p.stick_mass(), 0.006 + (1. - hardness.min(1.)) * 0.013)
+        let mass = match self.id {
+            KICK => p.beater.grams * 0.00072,
+            TIMP => 0.028,
+            TAIKO => [0.055, 0.034, 0.068, 0.090][p.mallet],
+            _ => p.stick_mass(),
         };
-        self.stick = Stick::new(self.id, hardness, v, mass);
+        let radius = if self.id == KICK {
+            p.beater.patch_mm * 0.0005
+        } else {
+            0.006 + (1. - hardness.min(1.)) * 0.013
+        };
+        self.stick = Stick::new(hardness, v, mass);
         let patch = radius / (p.size * 0.0127);
         self.patch = patch;
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
@@ -394,7 +414,11 @@ impl Voice {
             // The felt's finite patch suppresses high bending modes,
             // but surface texture adds a small broadband impulse.
             if self.id == TIMP && k >= 13 {
-                let texture = (0.046 + 0.08 * hardness) * v;
+                // At higher impact speeds the compressed mallet delivers
+                // a much shorter pulse. Keep the texture on the live modes.
+                let texture = (0.046 + 0.08 * hardness)
+                    * v
+                    * (0.10 + [110., 82., 137., 82.][p.mallet] * v.powi(4));
                 for (y, contact) in m.y.iter_mut().zip(spot) {
                     *y += texture * contact;
                 }
@@ -538,9 +562,12 @@ impl Voice {
                 .iter()
                 .map(|m| dot(m.x, m.x) / m.inverse_mass.max(1.))
                 .sum::<f32>();
-            let tension = p.tension(0) * PI * (0.0127 * p.size).powi(2);
+            let tension = p.tension(self.id, 0) * PI * (0.0127 * p.size).powi(2);
             let stretch = match self.id {
-                KICK => 2100.,
+                KICK => 56.,
+                2..=4 => 16.,
+                ROTO => 150.,
+                TAIKO => 52.,
                 TIMP => 55.,
                 _ => 510.,
             };
@@ -591,6 +618,10 @@ impl Voice {
         self.ring = (self.ring * 0.999973).max(drive.abs().min(1.));
         let loss = if self.contact > 1. {
             0.984
+        } else if self.id == TIMP {
+            // Larger excursions transfer energy out of the pitched family
+            // fastest during the attack. Leave the small-signal tail intact.
+            1. - 0.18 * self.glide.powi(2)
         } else if self.id == HAT {
             1. - (1. - p.open).powi(4) * 0.00027
         } else {
@@ -660,16 +691,23 @@ impl Voice {
                 1.
             };
             let scale = if metal(self.id) { m.radiation } else { scale };
-            let far = dot(m.x, [1., 0.42]) * scale;
+            // A slowly displaced patch radiates very little while the
+            // stick follows it. Use normal velocity for membrane pickup.
+            let motion = if !metal(self.id) && m.inverse_mass > 0. {
+                m.y
+            } else {
+                m.x
+            };
+            let far = dot(motion, [1., 0.42]) * scale;
             body += far * m.participation;
-            local[0] += dot(m.x, m.mic) * scale * m.participation;
+            local[0] += dot(motion, m.mic) * scale * m.participation;
             let reso = match (double, k) {
                 (true, 0) => ratio * upper,
                 (true, 14) => -ratio * lower,
                 (true, _) => 0.32,
                 _ => 1.,
             };
-            local[1] += dot(m.x, m.under) * scale * reso;
+            local[1] += dot(motion, m.under) * scale * reso;
         }
         if metal(self.id) {
             // Direct sound from the nearest patch plus diffuse plate radiation.

@@ -25,6 +25,16 @@ CROCELL = dict(ChinaL=7, ChinaR=7, SplashL=7, SplashR=7, CrashL=7,
                HihatPedal=4)
 
 
+def spectrum(x, rate, start, end):
+    section = x[int(rate * start):int(end * rate)]
+    if len(section) < rate // 100 or not np.any(section):
+        return (np.nan,) * 3
+    power = abs(np.fft.rfft(section * np.hanning(len(section)), rate)) ** 2
+    power /= power.sum() + 1e-20
+    return (20 + np.argmax(power[20:]), power @ np.arange(len(power)),
+            10 * np.log10(power[1500:].sum() + 1e-10))
+
+
 def stats(audio, rate, extended=False):
     """Attack and body power spectra plus relative decay times."""
     x = audio.astype(np.float64)
@@ -41,23 +51,14 @@ def stats(audio, rate, extended=False):
     def decay(db):
         return 10 * np.flatnonzero(energy > energy.max() * 10 ** (-db / 10))[-1]
 
-    def spectrum(start, end):
-        section = x[int(rate * start):int(end * rate)]
-        if len(section) < step or not np.any(section):
-            return (np.nan,) * 3
-        power = abs(np.fft.rfft(section * np.hanning(len(section)), rate)) ** 2
-        power /= power.sum() + 1e-20
-        return (20 + np.argmax(power[20:]), power @ np.arange(len(power)),
-                10 * np.log10(power[1500:].sum() + 1e-10))
-
-    result = [*spectrum(0, 0.03), *spectrum(0.03, 0.22), decay(20), decay(40),
+    result = [*spectrum(x, rate, 0, 0.03), *spectrum(x, rate, 0.03, 0.22), decay(20), decay(40),
               10 * np.argmax(energy)]
     if extended:
         # Ignore the noise floor after the strike dies away.
         for start in (250, 800):
             window = energy[start // 10:start // 10 + 19]
             audible = len(window) == 19 and window.mean() > energy.max() * 1e-4
-            result.append(spectrum(start / 1000, (start + 190) / 1000)[1]
+            result.append(spectrum(x, rate, start / 1000, (start + 190) / 1000)[1]
                           if audible else np.nan)
         result.append(10 * len(energy) - result[7] < 100)
     return result

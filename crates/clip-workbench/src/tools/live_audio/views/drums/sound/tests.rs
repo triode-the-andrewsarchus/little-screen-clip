@@ -193,6 +193,7 @@ fn render_drum_comparisons() {
         (TIMP, 0.66, "wood"),
         (TAIKO, 0.35, "taiko"),
         (ROTO, 0.5, "roto"),
+        (ROTO, 0.5, "pinstripe"),
     ] {
         for (j, velocity) in [0.4, 0.73, 1.].into_iter().enumerate() {
             let mut kit = Kit {
@@ -208,6 +209,10 @@ fn render_drum_comparisons() {
                     _ => 0,
                 };
                 kit.pieces[id].transpose(id, 142.);
+            }
+            if n == "pinstripe" {
+                kit.pieces[id].heads[0] = 2;
+                kit.pieces[id].transpose(id, 287.);
             }
             if n == "released" {
                 kit.pieces[KICK].buried = false;
@@ -435,6 +440,40 @@ fn moving_a_mic_changes_the_signal_but_never_the_vibration() {
     }
     assert!(delta > 1.);
     assert_eq!(a.field(), b.field());
+}
+
+#[test]
+fn open_head_uses_its_fundamental_and_rings_longer_at_lower_pitch() {
+    let mut p = Kit::default().pieces[ROTO];
+    p.transpose(ROTO, 221.);
+    let low = p.decay(ROTO);
+    let load = p.tension(ROTO, 0);
+    assert!((load / p.tension(SNARE, 0) - 2.54).abs() < 0.01);
+    p.transpose(ROTO, 442.);
+    assert!((p.tension(ROTO, 0) - 4. * load).abs() < 0.001);
+    assert!((p.decay(ROTO) * 2. - low).abs() < 0.001);
+}
+
+#[test]
+fn a_hard_kettle_stroke_brightens_then_loses_energy_faster() {
+    let mut p = Kit::default().pieces[TIMP];
+    p.transpose(TIMP, 142.);
+    let [soft, loud] = [0.4, 1.].map(|speed| {
+        let mut voice = Voice::new(TIMP, p);
+        voice.hit(p, 0.66, speed, 0.);
+        let mut previous = 0.;
+        let mut attack = 0.;
+        let mut change = 0.;
+        for _ in 0..4800 {
+            let x = voice.frame(p, 0.)[0];
+            attack += x * x;
+            change += (x - previous).powi(2);
+            previous = x;
+        }
+        energy(&mut voice, p, 19200);
+        (change / attack, energy(&mut voice, p, 4800) / attack)
+    });
+    assert!(loud.0 > soft.0 && loud.1 < soft.1, "{soft:?} {loud:?}");
 }
 
 #[test]

@@ -215,7 +215,7 @@ impl Kit {
         let pieces = std::array::from_fn(|i| {
             let mut p = Piece::factory(i, preset, wood, damp, sizes, depths);
             if i >= TIMP {
-                p.tune(i, [110., 72., 221.][i - TIMP], 0);
+                p.tune(i, [110., 103., 221.][i - TIMP], 0);
                 p.damping = 0.05;
             }
             if i < HAT {
@@ -418,10 +418,12 @@ impl Piece {
         (sum / self.lugs as f32).sqrt()
     }
 
-    pub fn tension(&self, side: usize) -> f32 {
-        // Ideal membrane (1,1) mode, 3.8317 is the first root of J1.
+    pub fn tension(&self, id: usize, side: usize) -> f32 {
+        // Rototoms use the open head's fundamental. A lug tap or
+        // kettle pitch instead represents the first diametric mode.
+        let zero = if id == ROTO { 2.40483 } else { 3.83171 };
         self.mass(side)
-            * (self.head_pitch(side) * std::f32::consts::PI * self.size * 0.0254 / 3.8317).powi(2)
+            * (self.head_pitch(side) * std::f32::consts::PI * self.size * 0.0254 / zero).powi(2)
     }
     pub fn pitch(&self, i: usize) -> f32 {
         let [a, b] = [self.head_pitch(0), self.head_pitch(1)];
@@ -442,7 +444,7 @@ impl Piece {
     // starts to choke it, relative to 20 strands on a 14" head at 360 Hz.
     // This predicts sensitivity, not the breaking load of a wire.
     pub fn wire_knee(&self) -> f32 {
-        let support = (self.tension(1) / 1100.).sqrt().clamp(0.55, 1.6);
+        let support = (self.tension(SNARE, 1) / 1100.).sqrt().clamp(0.55, 1.6);
         let density = (self.wires.max(1) as f32 / 20.).sqrt();
         (0.78 * (support / density).powf(0.28)).clamp(0.52, 0.92)
     }
@@ -478,13 +480,20 @@ impl Piece {
                     + 0.16 * self.port);
         }
         if i == TIMP {
-            return [5.4, 5.8, 6.3, 4.8][self.mallet] / (1. + 6. * self.damping);
+            let seconds = [5.4, 5.8, 6.3, 4.8][self.mallet];
+            let register = (142. / self.pitch(i)).clamp(0.55, 1.7);
+            return seconds * register / (1. + 6. * self.damping);
         }
         if i == ROTO {
-            return [0.75, 0.44, 1.15, 0.16, 0.95][self.variant] / (1. + 5. * self.damping);
+            // A bare frame loses roughly a fixed fraction per cycle.
+            let cycles = [430., 255., 590., 95., 510.][self.variant];
+            return cycles / self.pitch(i).max(90.) / (1. + 5. * self.damping);
         }
         if !self.two_heads(i) {
             return 0.64 / (1. + 4. * self.damping);
+        }
+        if i == TAIKO {
+            return (1.25 + 0.044 * self.depth) / (1. + 5. * self.damping);
         }
         let load = if i == SNARE {
             1.5 * self.wire_choke()
