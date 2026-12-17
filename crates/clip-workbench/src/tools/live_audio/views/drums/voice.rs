@@ -113,6 +113,7 @@ pub struct Voice {
     stick: Stick,
     pub pressed: bool,
     pub local: Pair,
+    pub under_detail: f32,
     pub strike: [f32; 3],
     pub patch: f32,
     pub serial: u32,
@@ -147,6 +148,7 @@ impl Voice {
             stick: Stick::default(),
             pressed: false,
             local: [0.; 2],
+            under_detail: 0.,
             serial: 0,
             pedal_rim: None,
 
@@ -636,6 +638,7 @@ impl Voice {
             self.age = u32::MAX;
         }
         self.local = [0.; 2];
+        self.under_detail = 0.;
     }
     fn damping(&self, p: Piece, drive: f32) -> f32 {
         let loss = if self.contact > 1. {
@@ -700,11 +703,6 @@ impl Voice {
         let hiss = noise - self.low;
         self.attack *= self.attack_decay;
         let mut detail = self.low * self.attack * if self.id == KICK { 0.30 } else { 0.45 };
-        if let Some(bed) = &mut self.bed
-            && p.wires_engaged()
-        {
-            detail += bed.sound(&mut self.modes, p, hiss);
-        }
         if metal(self.id) {
             detail = self.metal_detail(p, body, detail, hiss, loss);
             if self.id == HAT {
@@ -713,13 +711,29 @@ impl Voice {
             }
             body *= 0.92;
         }
+        let mut hoop = 0.;
         if matches!(self.id, SNARE | HAT) {
             for mode in &mut self.hoop {
                 mode.step(if self.id == HAT { loss } else { 1. });
-                detail += mode.x[0];
+                hoop += mode.x[0];
             }
         }
-        [body, detail + self.brush.sound]
+        detail += hoop + self.brush.sound;
+        self.under_detail = if let Some(bed) = &mut self.bed {
+            // Use the low bits of the same uniform draw for diffuse
+            // underside noise. Mic changes must not advance the generator.
+            let scatter = self.noise as i16 as f32 / 32768.;
+            let [top, bottom] = if p.wires_engaged() {
+                bed.sound(&mut self.modes, p, hiss, scatter)
+            } else {
+                [0.; 2]
+            };
+            detail += top;
+            bottom + 0.5 * hoop + 0.08 * scatter * self.attack + 0.35 * self.brush.sound
+        } else {
+            detail
+        };
+        [body, detail]
     }
     fn radiate(&mut self, p: Piece, loss: f32) -> f32 {
         let mut body = 0.;

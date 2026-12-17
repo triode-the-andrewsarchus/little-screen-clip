@@ -20,6 +20,7 @@ pub(super) struct Bed {
     loss: f32,
     tone: f32,
     gain: f32,
+    under_gain: f32,
     spring: f32,
     node_mass: f32,
     diffusion: f32,
@@ -27,6 +28,9 @@ pub(super) struct Bed {
     energy: f32,
     colour: f32,
     shell: f32,
+    underside: f32,
+    presence: f32,
+    coil: f32,
     last: f32,
 }
 
@@ -59,6 +63,7 @@ impl Bed {
         self.tone = [0.62, 0.36, 0.78, 0.25, 0.13][kind];
         self.loss = 1. - (0.0018 + 0.004 * t) * (1.35 - self.tone);
         self.gain = (p.wires as f32 / 20.).sqrt() * (0.66 + 0.7 * t) * (1. - 0.72 * p.wire_choke());
+        self.under_gain = self.gain * surface::bed_pickup(p.underside());
         // Effective mobile fraction per strand, distributed over the cells.
         self.node_mass = 0.000095 * (p.size / 14.) * p.wires as f32 / (POINTS - 1) as f32;
         self.spring = 0.032 + 0.045 * self.tone;
@@ -84,9 +89,12 @@ impl Bed {
         self.diffusion = 0.;
         self.colour = 0.;
         self.shell = 0.;
+        self.underside = 0.;
+        self.presence = 0.;
+        self.coil = 0.;
         self.last = 0.;
     }
-    pub fn sound(&mut self, modes: &mut [Mode], p: Piece, hiss: f32) -> f32 {
+    pub fn sound(&mut self, modes: &mut [Mode], p: Piece, hiss: f32, bottom: f32) -> Pair {
         // Reconstruct the opposite face of the coupled (0,1) pair. Higher
         // order shapes transmit less energy across the cavity.
         let q = |k: usize| modes[k].x.map(|x| x * (RATE / TAU) / modes[k].hz);
@@ -114,7 +122,15 @@ impl Bed {
         self.shell += (0.20 + 0.34 * self.tone) * (self.colour - self.shell);
         // The contact pulses excite the fine, unresolved coil resonances.
         // Keep the transient and the much shorter wavelength texture separate.
-        self.gain * (0.036 * high + 0.19 * self.diffusion * self.shell)
+        // The near face hears individual coils with less screening by
+        // the shell. Both views share the collisions and their envelope.
+        self.underside += (0.14 + 0.52 * self.tone) * (bottom - self.underside);
+        self.coil += (0.10 + 0.35 * self.tone) * (self.underside - self.coil);
+        self.presence += 0.15 * (self.coil - self.presence);
+        [
+            self.gain * (0.036 * high + 0.19 * self.diffusion * self.shell),
+            self.under_gain * (0.023 * high + 0.365 * self.diffusion * (self.coil - self.presence)),
+        ]
     }
 }
 

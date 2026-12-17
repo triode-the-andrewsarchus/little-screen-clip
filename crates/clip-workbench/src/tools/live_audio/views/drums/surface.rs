@@ -141,6 +141,22 @@ pub fn mass_fraction(id: usize, k: usize) -> f32 {
     (scale * libm::jn(m + 1, z as f64) as f32).powi(2) * if m == 0 { 1. } else { 0.5 }
 }
 
+fn capsule_radius(p: Piece, height: f32) -> f32 {
+    (p.radial - 0.90 * p.polar.gradient() * height * p.angle.to_radians().sin()).max(0.)
+}
+
+// The strand lanes run along the y diameter. A close mic just under
+// the wires picks up more local detail than one facing the open film.
+// Smooth the distance over the finite patch of moving coils.
+pub fn bed_pickup(p: Piece) -> f32 {
+    let radius = p.size * 1.27;
+    let height = p.close / radius;
+    let across = capsule_radius(p, height) * p.azimuth.to_radians().cos();
+    let half_width = 0.11 * p.wires as f32 / radius;
+    let spread = 0.20_f32.hypot(half_width);
+    height.hypot(0.36) / height.hypot(across).hypot(spread)
+}
+
 // Approximate a cardioid observing a patch of the head. Project the inclined
 // axis part way toward the centre; distance averages out shorter wavelengths.
 pub fn pickup(id: usize, k: usize, p: Piece) -> Pair {
@@ -149,8 +165,7 @@ pub fn pickup(id: usize, k: usize, p: Piece) -> Pair {
     }
     let radius = p.size * 1.27;
     let height = p.close / radius;
-    let angle = p.angle.to_radians();
-    let local = (p.radial - 0.90 * p.polar.gradient() * height * angle.sin()).max(0.);
+    let local = capsule_radius(p, height);
     let mut weight = basis(id, k, local, p.azimuth.to_radians());
     let order = if metal(id) {
         (k as f32 + 1.).sqrt()

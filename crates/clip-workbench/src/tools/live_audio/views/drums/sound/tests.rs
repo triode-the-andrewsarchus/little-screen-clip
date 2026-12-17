@@ -771,6 +771,37 @@ fn direct_capture_tracks_capsule_position_but_ignores_solo_and_mix_processing() 
 }
 
 #[test]
+fn under_mic_hears_local_wire_texture_without_moving_the_head() {
+    let mut p = Kit::default().pieces[SNARE];
+    p.under.radial = 0.8;
+    p.under.distance = 3.;
+    let mut pair = [90., 0.].map(|azimuth| {
+        let mut piece = p;
+        piece.under.azimuth = Some(azimuth);
+        let mut v = Voice::new(SNARE, piece);
+        v.hit(piece, 0.3, 0.73, 0.);
+        (piece, v)
+    });
+    let mut power = [0.; 2];
+    let mut top = 0.;
+    let mut cross = 0.;
+    for tick in 0..4800 {
+        let [a, b] = pair.each_mut().map(|(piece, v)| v.frame(*piece, 0.));
+        assert_eq!(a, b);
+        if tick >= 480 {
+            let [near, far] = pair.each_ref().map(|(_, v)| v.under_detail);
+            power[0] += near * near;
+            power[1] += far * far;
+            top += a[1].powi(2);
+            cross += a[1] * near;
+        }
+    }
+    assert_eq!(pair[0].1.field(), pair[1].1.field());
+    assert!(power[0] > 3. * power[1]);
+    assert!(cross.abs() < 0.3 * (top * power[0]).sqrt());
+}
+
+#[test]
 fn neighbouring_heads_wait_for_the_acoustic_wavefront() {
     let mut e = engine(Kit::default());
     let (delay, gain) = e.transfer[SNARE][KICK];

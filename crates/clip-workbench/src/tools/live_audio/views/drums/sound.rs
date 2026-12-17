@@ -94,7 +94,7 @@ struct Mics {
     early: room::Early,
     quiet: usize,
     spill: [[Spill; 2]; N],
-    line: Vec<[f32; 4]>,
+    line: Vec<[f32; 5]>,
     pos: usize,
 }
 impl Mics {
@@ -108,7 +108,7 @@ impl Mics {
             early: Default::default(),
             quiet: 4096,
             spill: Default::default(),
-            line: vec![[0.; 4]; 4096],
+            line: vec![[0.; 5]; 4096],
             pos: 0,
         }
     }
@@ -184,14 +184,14 @@ impl Mics {
             *tap = [false, true].map(|bottom| Spill::between(i, dest, k, solo, bottom));
         }
     }
-    fn capture(
-        &mut self,
-        id: usize,
-        [body, detail]: [f32; 2],
-        local: [f32; 2],
-        buses: &mut Levels,
-    ) {
-        self.line[self.pos] = [body, detail, local[0], local[1]];
+    fn capture(&mut self, id: usize, [body, detail]: [f32; 2], source: &Voice, buses: &mut Levels) {
+        self.line[self.pos] = [
+            body,
+            detail,
+            source.local[0],
+            source.local[1],
+            source.under_detail,
+        ];
         self.quiet = if body == 0. && detail == 0. {
             self.quiet.saturating_add(1)
         } else {
@@ -205,7 +205,8 @@ impl Mics {
         }
         self.direct = 0.;
         for (i, t) in self.taps.iter().enumerate() {
-            let [low, hi, top, under] = self.line[self.pos.wrapping_sub(t.delay) & 4095];
+            let [low, hi, top, under, back] = self.line[self.pos.wrapping_sub(t.delay) & 4095];
+            let hi = if i == 1 { back } else { hi };
             let patch = if i == 0 { top } else { under };
             let mut sample = low + (patch - low) * t.focus + hi * t.bright;
             if i < 2 {
@@ -378,7 +379,7 @@ impl Engine {
         });
         for (i, drive) in drives.into_iter().enumerate() {
             let audio = self.voices[i].frame(self.state.kit.pieces[i], drive);
-            self.mics[i].capture(i, audio, self.voices[i].local, &mut buses);
+            self.mics[i].capture(i, audio, &self.voices[i], &mut buses);
         }
         buses[ROOM] = self.room.process(buses[ROOM]);
         self.console.mix(buses, self.state.kit.mono)
