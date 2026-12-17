@@ -14,7 +14,8 @@ use std::f32::consts::{PI, TAU};
 pub use wires::Positions;
 
 pub const RATE: f32 = super::super::stereo::RATE as f32;
-const KICK_RESPONSE: f32 = 0.82;
+// Head radiation at the microphone. Calibrated with a lossy kick face.
+const KICK_RESPONSE: f32 = 1.;
 const TOM_RESPONSE: f32 = 1.55;
 
 #[derive(Default, Clone, Copy)]
@@ -1448,6 +1449,28 @@ mod tests {
         let held = pitch(true, 0.55);
         assert_eq!(free, pitch(true, 0.));
         assert!((1.05..1.14).contains(&(held / free)), "{held} / {free}");
+    }
+
+    #[test]
+    fn felt_compression_transfers_momentum_without_a_train_of_bounces() {
+        let p = Kit::default().pieces[KICK];
+        let mut voice = Voice::new(KICK, p);
+        voice.hit(p, 0.14, 0.76, 0.);
+        let momentum = voice.tip_speed() * p.beater.grams * 0.00072;
+        let mut impulse = 0.;
+        let mut contacts = 0;
+        for _ in 0..1440 {
+            let touching = voice.force > 0.;
+            voice.frame(p, 0.);
+            if !touching && voice.force > 0. {
+                contacts += 1;
+            }
+            impulse += voice.force / RATE;
+        }
+        // Brief separations are possible while waves cross the head.
+        assert!((1..=3).contains(&contacts), "{contacts} separate contacts");
+        assert!(impulse > momentum && impulse < 2. * momentum);
+        assert!((momentum - impulse - voice.tip_speed() * p.beater.grams * 0.00072).abs() < 1e-4);
     }
 
     #[test]

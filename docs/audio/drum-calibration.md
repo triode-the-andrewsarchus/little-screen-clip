@@ -573,3 +573,20 @@ The stick force now drives a short pressure response near the first concentric o
 * On the matched tom probes, the first 6 ms relative to 20–80 ms moved from −1.3 to +2.8 dB. The medians were +3.3 dB for ENST and +3.4 dB for DRSKit and CrocellKit together.
 * For middle and lower toms, compare geometric to arithmetic mean spectral power in 650–1,250 Hz over 35–105 ms, Hann window, 1 Hz grid. The simulated median rose from −11.6 to −5.0 dB. ENST measured −4.0 dB. The model still sounds hollow on some fast, high rack runs.
 * Across 720 full-strength strikes covering six implements, eight radii, three angles and five tunings, 53 strikes crossed unity on the isolated close signal at the reference gain of 0.28, up from 21. The highest peak decreased from +2.27 to +2.02 dB relative to unity. Standard sticks stayed below unity. These are internal peaks before master limiting. Allow headroom when comparing implements.
+
+## Kick beater separation and chatter
+
+A heavy tip could still be pushing at the stick solver's 10 ms deadline. Let the existing contact calculation determine separation, with a 60 ms guard. On Studio at radius 0.14 and strength 0.76, the elastic felt face then made four more contacts after the initial compression. Its force oscillated sharply. The lossy face makes one more contact, with peak force falling from 125 to 58 N. These are predictions. The test also checks the integrated impulse against the change in beater momentum.
+
+[Dynamic impact experiments on wool felt](https://www.acs.psu.edu/drussell/publications/pianohammer.pdf) motivate different loading and unloading behaviour. We reuse the solver's Hunt–Crossley loss with an estimated coefficient that decreases with hardness. No material coefficients were measured on these beaters. A separate change spreads the kick's two lower structural groups apart and reduces their sustain. Trials with additional impact resonances produced an audible hollow note and were discarded.
+
+Compare [wood](https://www.bonedo.de/artikel/danmar-208-jr-robinson-wood-beater-test/), [felt and plastic](https://www.bonedo.de/artikel/gibraltar-sc-lbdb-bass-drum-beater-test/) and [wool](https://www.bonedo.de/artikel/danmar-209-blk-wool-bassdrum-beater-test/) in the same Bonedo review series. Use the first hit of each of four groups on the damped, ported 22-inch drum. For the model use a 22 × 14 inch kick, 46 Hz target, 5 inch port, damping 0.58, inside mic at 55% depth, radius 0.14 and strengths 0.52 through 0.88 in increments of 0.06. The mic geometry, tuning, damping and strike force are approximations. Compare the mono kit mix after extending the contact window with the subsequent loss and structural changes.
+
+| Median | Elastic | Revised | Recorded |
+|---|---:|---:|---:|
+| Wood, peak time within first 50 ms | 18.4 ms | 9.4 ms | 11.0 ms |
+| Felt, peak time within first 50 ms | 18.0 ms | 9.9 ms | 10.6 ms |
+| Wood, 850–2,100 Hz relative to 30–135 Hz, first 115 ms | −12.9 dB | −21.0 dB | −23.8 dB |
+| Felt, same bands | −20.0 dB | −24.2 dB | −24.8 dB |
+
+There is still a discrepancy on the 20-inch unported example. The reference felt hit builds to its peak at 29 ms, compared with only 12 ms in the model. The Studio beater-side signal remains leaner in the lower mids than the corresponding DRSKit channel. A single correction would affect different mic positions and resonant heads differently.

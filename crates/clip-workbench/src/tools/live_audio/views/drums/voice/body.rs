@@ -29,10 +29,13 @@ impl Body {
         let diameter = 14. / p.size;
         // The lower band tracks diameter more strongly than the cluster
         // around 2 kHz. Vary that cluster with depth and local head pitch.
-        let lower = match id {
-            SNARE => 840. * diameter,
-            KICK => 1040. * (22. / p.size),
-            _ => (16200. / p.size).min(1410.),
+        // On the kick the old groups nearly coincided around 1 kHz,
+        // leaving a pitched knock even after beater separation. Spread
+        // them over the lower mids heard in close recordings.
+        let (lower, second) = match id {
+            SNARE => (840. * diameter, 1230.),
+            KICK => (595. * (22. / p.size), 905.),
+            _ => ((16200. / p.size).min(1410.), 1230.),
         };
         let structure = material * diameter.powf(0.12) * (8. / p.depth).powf(0.045);
         let head = (p.head_pitch(0) / 230.).powf(0.11);
@@ -47,7 +50,7 @@ impl Body {
         };
         let (gain, time) = match id {
             SNARE => (0.001, 0.51),
-            KICK => (0.000114, 0.333),
+            KICK => (0.000090, 0.210),
             _ => (0.000105 * self.transfer, 0.45 * (12. / p.size).powf(0.8)),
         };
         let reference = if id == KICK { 0.40 } else { 0.19 };
@@ -99,7 +102,7 @@ impl Body {
         });
         let bands = cluster(lower * material, 1.1, 2.2, center)
             .into_iter()
-            .chain(cluster(1230. * head, 1., -1.91, center))
+            .chain(cluster(second * head, 1., -1.91, center))
             .chain(middle)
             .chain(cluster(4360. * material, 0.75, brightness * upper, 0.8));
         for (mode, (hz, sustain, level)) in self.modes.iter_mut().zip(bands) {

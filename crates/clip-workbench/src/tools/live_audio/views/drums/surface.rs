@@ -278,6 +278,13 @@ impl Stick {
         // advance() find separation. Keep a bound for a trapped beater.
         Self {
             remaining: (0.060 * rate) as u32,
+            // Estimate loss in the compressible face, greatest on fleece.
+            // The elastic tip alone could chatter against the returning
+            // film, repeatedly exciting the same short-wavelength modes.
+            shaft: Shaft {
+                loss: 0.12 / (0.50 + hardness),
+                ..Default::default()
+            },
             ..Self::new(hardness, v, mass)
         }
     }
