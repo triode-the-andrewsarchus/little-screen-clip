@@ -61,11 +61,14 @@ const CRASH_VENTS: [f32; 5] = [0., 1., 1.1, 1.2, 2.5];
 fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
     let (gain, cutoff) = match id {
         HAT => {
-            // Broad dip between the paired low ring and the stick sound.
+            // As contact releases, the middle register of the bow opens
+            // up. Long waves radiate weakly while the edges still graze.
+            // Keep the low note of a completely separated upper plate.
             let mid = 1. / (1. + ((hz * p.size / 14. - 2360.) / 970.).powi(4));
             (
-                (0.94 - 0.56 * p.open + 0.18 * p.open.powi(8)) * (1. - 0.53 * mid),
-                0.,
+                (0.94 - 0.56 * p.open + 0.18 * p.open.powi(8))
+                    * (1. + (1.02 * p.open - 0.53) * mid),
+                1140. * 14. / p.size * p.open * (1. - 0.87 * p.open.powi(6)),
             )
         }
         SPLASH if p.holes == 0 => (1.22, 2180. * 18. / p.size),
@@ -478,7 +481,7 @@ impl Voice {
         // histories independent when alternating between articulations.
         let free = p.open.powi(10);
         let flex = self.wash.hat_ring * (1. - 0.14 * free) + self.wash.fast * (1. - 0.85 * free);
-        let flex = noise * flex * 0.023 * p.open.powi(2);
+        let flex = noise * flex * 0.006 * p.open.powi(2);
         let rough = noise * (self.wash.radiated + self.wash.hat_ring * 0.42);
         let impulse = sector.collision(pairs, p.open, self.wash.pair_contact, rough);
         // Only the upper plate receives diffuse stick excitation. A
@@ -1038,10 +1041,17 @@ mod tests {
     }
 
     #[test]
-    fn ride_bow_wash_has_persistent_partials_without_a_single_strong_echo() {
-        for p in [Kit::default().pieces[RIDE], Kit::preset(1).pieces[RIDE]] {
-            let mut v = Voice::new(RIDE, p);
-            v.hit(p, 0.57, 0.65, 0.2);
+    fn ride_and_open_hat_wash_have_persistent_partials_without_a_single_strong_echo() {
+        let kit = Kit::default();
+        let mut hat = kit.pieces[HAT];
+        hat.open = 0.74;
+        for (id, p, radius) in [
+            (RIDE, kit.pieces[RIDE], 0.57),
+            (RIDE, Kit::preset(1).pieces[RIDE], 0.57),
+            (HAT, hat, 0.78),
+        ] {
+            let mut v = Voice::new(id, p);
+            v.hit(p, radius, 0.65, 0.2);
             for _ in 0..32 * 48 {
                 v.frame(p, 0.);
             }
@@ -1185,7 +1195,7 @@ impl Wash {
                     path: [0; 4],
                     head: 0,
                     impulse: 0.,
-                    phase: [0.; 4],
+                    phase: [[0.; 4]; 2],
                 })
             }),
             ..Self::default()
@@ -1242,7 +1252,7 @@ impl Wash {
     pub fn ride(&mut self, hiss: f32, ring: f32, loss: f32, loss_rate: f32) -> Pair {
         let mut out = [hiss * ring, 0.];
         if let Some(scatter) = self.scatter.as_mut().filter(|s| s.path[0] > 0) {
-            let [plate, bright] = scatter.reflect(self.directional, hiss, loss, loss_rate);
+            let [plate, bright] = scatter.reflect::<1>(self.directional, hiss, loss, loss_rate);
             out[0] += plate;
             out[1] = bright;
         }
@@ -1359,16 +1369,25 @@ impl Wash {
             paired += m.x[0];
             pedal += m.x[1];
         }
-        // Travel across the touching pair colours a tip stroke over
-        // several passes. Return less per pass than on a free ride.
+        // Let the wash make repeated trips across the upper plate.
+        // As the clutch lifts, return more of the same short waves and
+        // replace less of the sound with new, uncorrelated excitation.
+        // Pressure on the pedal also damps energy from earlier strikes.
         let mut returned = [0.; 2];
+        let mut reflected = 0.;
         if let Some(scatter) = self.scatter.as_mut().filter(|s| s.path[0] != 0) {
-            returned = scatter.reflect(contact * (0.24 * tip + 0.066 * spray), hiss, loss, 0.002);
+            let travel = (1. - contact) * (0.67 + 0.33 * open);
+            let damping = 0.00024 + 0.00176 * contact;
+            let edge = contact * (0.24 * tip + 0.066 * spray);
+            let bow = 0.017 * travel * (spray + 0.5 * sizzle);
+            returned = scatter.reflect::<2>(edge + bow, hiss, loss, damping);
+            reflected = 0.58 * travel;
         }
+        let diffuse = 1. - reflected;
         let stick = shoulder
-            + 0.25 * returned[0]
-            + paired
-            + (hiss - 0.74 * self.smooth) * (sizzle + 1.14 * spray + 4.4 * tip)
+            + (0.25 + 0.42 * reflected) * returned[0]
+            + diffuse.sqrt() * paired
+            + (hiss - 0.74 * self.smooth) * (diffuse * (sizzle + 1.14 * spray) + 4.4 * tip)
             + (0.40 + 0.30 * open * open + 0.14 * loose)
                 * (self.bright_out - 0.4 * self.bright)
                 * ring;
@@ -1376,7 +1395,10 @@ impl Wash {
         (
             [
                 stick,
-                pedal + 0.77 * burst * (foot_noise - self.smooth) + rattle + 1.65 * returned[1],
+                pedal
+                    + 0.77 * burst * (foot_noise - self.smooth)
+                    + rattle
+                    + (1.65 + 2.5 * reflected) * returned[1],
             ],
             onset,
         )
@@ -1389,7 +1411,7 @@ impl Wash {
             if let Some(scatter) = &mut self.scatter {
                 scatter.configure(p, &self.bands);
             }
-            self.fast_loss = 1. - 0.000032 - 0.000029 * p.open.powi(6) - 0.00006 * p.damping;
+            self.fast_loss = 1. - 0.000032 - 0.00006 * (p.open.powi(2) + p.damping);
             return;
         }
         let g = p.plate;
@@ -1561,14 +1583,14 @@ struct PlateScatter {
     path: [usize; 4],
     head: usize,
     impulse: f32,
-    phase: [f32; 4],
+    phase: [[f32; 4]; 2],
 }
 
 impl PlateScatter {
     fn clear(&mut self) {
         self.memory.fill([0.; 4]);
         self.impulse = 0.;
-        self.phase = [0.; 4];
+        self.phase = [[0.; 4]; 2];
     }
 
     fn configure(&mut self, p: Piece, bands: &[Mode; 4]) {
@@ -1601,7 +1623,13 @@ impl PlateScatter {
     }
     // A short spray of bending waves follows a bow contact. Return the
     // same waves on subsequent passes, even across changes of articulation.
-    fn reflect(&mut self, contact: f32, hiss: f32, loss: f32, loss_rate: f32) -> Pair {
+    fn reflect<const STAGES: usize>(
+        &mut self,
+        contact: f32,
+        hiss: f32,
+        loss: f32,
+        loss_rate: f32,
+    ) -> Pair {
         self.impulse = (self.impulse * 0.9975 + contact * 0.036).min(1.5) * loss;
         if self.impulse < 1e-9 {
             self.impulse = 0.;
@@ -1615,8 +1643,14 @@ impl PlateScatter {
             // allpass delays longer waves more than the fast treble.
             let feedback = (1. - attenuation * self.path[i] as f32).max(0.);
             let wave = 0.5 * mix[i] * feedback;
-            let incident = self.phase[i] - 0.54 * wave;
-            self.phase[i] = wave + 0.54 * incident;
+            // A second stage on the paired hats spreads the arrival
+            // times without attenuating the returning waves.
+            let mut incident = wave;
+            for phase in &mut self.phase[..STAGES] {
+                let out = phase[i] - 0.54 * incident;
+                phase[i] = incident + 0.54 * out;
+                incident = out;
+            }
             // Lose a little high end at each reflection.
             incident + 0.012 * (previous[i] - incident) + [1., 1., -1., -1.][i] * force
         });
