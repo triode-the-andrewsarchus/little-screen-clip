@@ -253,7 +253,12 @@ impl Voice {
         };
         let rasp = (0.5 + 0.65 * r) * p.hardness().sqrt() * edge;
         let (attack, wash) = if self.id == HAT {
-            (0.45 + 0.55 * v, v.powf(1.15))
+            // Even a light tap can excite short waves on a loose
+            // pair. Keep a component proportional to contact impulse
+            // as speed falls, until the pedal clamps the rims.
+            let drive = v.powf(1.15);
+            let loose = 1. - self.wash.pair_contact;
+            (0.45 + 0.55 * v, drive + 0.34 * loose * (1. - drive).powi(2))
         } else {
             (1., bow)
         };
@@ -745,6 +750,31 @@ mod tests {
             });
             assert!(hard > soft * 1.2, "gap {open}, soft {soft}, hard {hard}");
         }
+    }
+
+    #[test]
+    fn quiet_loose_hat_keeps_short_waves_behind_the_attack() {
+        let mut p = Kit::default().pieces[HAT];
+        p.open = 0.23;
+        let [soft, loud] = [0.07, 0.78].map(|speed| {
+            let mut v = Voice::new(HAT, p);
+            v.hit(p, 0.78, speed, 0.);
+            let mut last = 0.;
+            let mut power = 0.;
+            let mut treble = 0.;
+            for i in 0..3600 {
+                let [body, detail] = v.frame(p, 0.);
+                let x = body + detail;
+                if i >= 256 {
+                    power += x * x;
+                    treble += (x - last).powi(2);
+                }
+                last = x;
+            }
+            (power, treble / power)
+        });
+        assert!(soft.0 < 0.01 * loud.0);
+        assert!((0.2..0.8).contains(&(soft.1 / loud.1)), "{soft:?} {loud:?}");
     }
 
     #[test]

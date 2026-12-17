@@ -776,3 +776,9 @@ In the simulation, diffuse excitation kept feeding the lowest bending modes. Red
 Compare five Studio tip hits at radius 0.78 and strengths 0.28–0.88, 74% open, with five of player three's isolated open hits. In the 210–300 ms Hann window, the strongest 41 Hz interval below 4.5 kHz as a share of power above 250 Hz falls from −6 to −12 dB against −14 recorded. Fully open, the same measure is −7 against −5 on the wide-open recording. The upper shimmer also has more continuity. Compare 5.5–12.5 kHz in successive 80 ms windows beginning at 18 ms, smoothing the log power at 18 Hz and removing the 210 Hz trend. Median correlation increases from 0.27 to 0.67 against 0.65 recorded.
 
 The seven MusicDelta songs with isolated open strokes show a smaller change in context. Relative to full band, the median 850–2,100 Hz component moves from −15.6 to −13.3 dB against −13.8. The 320–850 Hz component loses too much, from −13.2 to −16.0 dB against −13.9. Very quiet tip hits on a loose pair can still sound like tapping a bell.
+
+### Pianissimo strokes on a loose pair
+
+On ENST player three's rock 113, the repeated open notes beginning at 9.036 s sounded pitched even with a small 12–23% gap. The short-wave drive was proportional to impulse times a power of speed. Keep part of it linear in impulse while the pedal is released. The correction vanishes at full strength and at full closure.
+
+Compare the 8–14 kHz share of 250 Hz–16 kHz in the first 100 ms with a Hann window. At 23% opening, radius 0.78 and strength 0.07 this moves from −22 to −7 dB. At strength 0.78 both round to −4 dB. The softest quarter by level in Big Rusty quarter-open and Virtuosity half-open measure −7 and −8 dB. The sets differ in mic position and stroke range. At strength 0.07 the revised signal is still more concentrated in the low ring than Big Rusty. The regression test uses first differences over 5–75 ms to exclude a fix that only changes the initial tick.
