@@ -768,7 +768,10 @@ impl Voice {
             // fastest during the attack. Leave the small-signal tail intact.
             1. - 0.18 * self.glide.powi(2)
         } else if self.id == HAT {
-            1. - (1. - p.open).powi(4) * 0.00027
+            // Contact falls rapidly as a tightly pressed pair opens. The
+            // correction vanishes at both ends and never adds energy.
+            let pressure = 1. - p.open;
+            1. - pressure.powi(4) * (0.00027 - 0.0012 * p.open * pressure.powi(3))
         } else {
             1.
         };
@@ -796,6 +799,13 @@ impl Voice {
         }
         self.age = self.age.saturating_add(1);
         let incoming = drive * ((1. - self.modes[0].loss) * 0.32).min(0.00023);
+        if self.id == SNARE {
+            // External pressure acts on opposite outward normals. Project
+            // their difference onto the cavity-compressing mode, which can
+            // drive the wire bed without a direct stick or synthetic rattle.
+            let pair = &mut self.modes[14];
+            pair.y[0] += drive * 0.0025 * (pair.participation - pair.underside);
+        }
         self.modes[0].y[0] += incoming;
         self.modes[1].y[0] += incoming * 1.3;
         self.ring = (self.ring * 0.999973).max(drive.abs().min(1.));
@@ -876,7 +886,7 @@ impl Voice {
         };
         [body, detail]
     }
-    // Air pressure drives only the first two modes. An untouched surface
+    // Most surfaces receive pressure in two modes. An untouched surface
     // stays in that subspace until another contact can transfer momentum.
     // Never drop a moving partial when a pad or beater is removed.
     fn driven_modes(&self, p: Piece) -> usize {

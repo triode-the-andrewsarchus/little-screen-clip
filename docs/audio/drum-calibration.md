@@ -238,3 +238,15 @@ The shaft model uses the first bending frequencies in [Wagner, appendix B](https
 For an eight-inch splash at two thirds radius we approximated three incoming speeds from [the motion capture plot in figure 3](https://www.mdpi.com/2624-599X/5/1/10). At 1.26, 3.22 and 4.83 m/s our contact lasted 0.333, 0.292 and 0.271 ms, against the paper’s simulated 0.35 and 0.25 ms for the two extremes. One audio sample spans 0.021 ms. This comparison checks duration only. The study used relative force.
 
 With shaft motion alone, ride bow decay to −40 dB shortened from 5,440 to 4,560 ms. Driving the attack and wash with the actual sample-by-sample impulse restored 5,440 ms against the 5,445 ms check median. Crash body centroid moved from 4,653 to 5,397 Hz against 5,978 Hz recorded. Fully open hat body centroid moved from 2,405 to 2,960 Hz against 3,082 Hz for the open Big Rusty close mic. Its −20 dB time shifted from 1,430 to 1,180 ms against 1,300 ms recorded. The ride and hat results vary with the exact spot and microphone.
+
+## Partially open hats
+
+The [Big Rusty 14-inch hat](https://github.com/sfzinstruments/karoryfer.big-rusty-drums/tree/f07ce00df34a46b6b08375be56fe116cf15782bc/Samples/hihat_14) supplied 224 stick hits with separate tip and shank labels. Its tip strikes fell 20 dB in 140, 275, 500, 795 and 1,300 ms for closed, loose, quarter, half and open. The labels describe playing technique, not measured plate distances. A second set of 60 [Virtuosity](https://github.com/sfzinstruments/virtuosity_drums/blob/9f04cf9a734527edfbb0a4eee1f674e45bbf71bc/VirtuosityDrumsManual.pdf) strikes included held and slowly closing hats.
+
+We reduced loss for lightly touching plates and increased the sustained middle register. Across closed, quarter, half and open the simulated tip strikes went from 130/320/660/1,180 to 130/450/720/1,290 ms. On a 90 ms closing ramp the time from −10 to −30 dB remained 80 ms, compared with 70 ms across 47 Paiste abrupt endings. The two-second ramp still dies sooner than the slow-close recordings. Exact pedal trajectories are unavailable.
+
+## Kick-induced snare response
+
+The [Virtuosity kit](https://versilian-studios.com/Distro/VirtuosityDrumsManual.pdf#page=9) has parallel wires-on and wires-off takes. For 16 kick hits in each condition compare 4–9 kHz on the snare mic at 30–90 ms to 35–180 Hz at 0–120 ms. At the highest layer, enabling the wires raised this ratio by 24 dB. The simulation previously gave 7 dB.
+
+Air pressure now drives the compressing mode of the two snare heads in proportion to their opposing motion, following the paired mode shapes in [Scott and Morrison, figure 8](https://acousticstoday.org/wp-content/uploads/2022/11/The-Acoustics-of-the-Modern-Jazz-Drum-Kit-E.-K.-Ellington-Scott-and-Andrew-Morrison.pdf#page=7). The transfer coefficient is an empirical estimate. The simulated contrast is now 25 dB, although the wires-on ratio remains about 9 dB below this particular recording. At normal kick strength the change is much smaller in the stereo mix. Separate takes and microphone geometry limit direct comparisons.

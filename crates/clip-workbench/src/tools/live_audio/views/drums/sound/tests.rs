@@ -1483,3 +1483,54 @@ fn direct_play_builds_reserve_before_a_gap_and_releases_it_when_idle() {
     }
     assert_eq!(margin, 0);
 }
+
+#[test]
+fn a_quarter_open_tip_hit_rings_beyond_the_closed_tick_but_less_than_half_open() {
+    let windows = [0., 0.25, 0.5, 1.].map(|open| {
+        let mut p = Kit::default().pieces[HAT];
+        p.open = open;
+        let mut v = Voice::new(HAT, p);
+        v.hit(p, 0.64, 0.73, 0.);
+        let mut peak = 0_f32;
+        let mut last = 0;
+        for j in 0..180 {
+            let power = (0..480)
+                .map(|_| {
+                    let [body, detail] = v.frame(p, 0.);
+                    (body + detail).powi(2)
+                })
+                .sum::<f32>();
+            peak = peak.max(power);
+            if power > peak * 0.01 {
+                last = j * 10;
+            }
+        }
+        last
+    });
+
+    assert!(windows.windows(2).all(|w| w[1] > w[0] + 100), "{windows:?}");
+    assert!((360..=600).contains(&windows[1]), "{windows:?}");
+}
+
+#[test]
+fn repeated_kicks_move_the_snare_side_then_release_without_a_direct_hit() {
+    let mut e = engine(Kit {
+        coupling: 0.9,
+        bleed: 0.,
+        ..Default::default()
+    });
+    let mut early = 0f32;
+    for _ in 0..5 {
+        e.strike(KICK, 0.1, 0.9);
+        for _ in 0..7200 {
+            e.frame();
+            early = early.max(e.mics[SNARE].direct.abs());
+        }
+    }
+    assert!(early > 1e-6 && early < 0.5, "{early}");
+    assert_eq!(e.voices[SNARE].serial, 0);
+    for _ in 0..144000 {
+        e.frame();
+    }
+    assert!(e.mics[SNARE].direct.abs() < early * 0.01);
+}

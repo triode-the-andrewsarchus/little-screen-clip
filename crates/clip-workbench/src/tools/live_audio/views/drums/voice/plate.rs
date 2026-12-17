@@ -98,7 +98,7 @@ fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
     } else if id == HAT {
         // A free plate leaves a quiet middle register after the hiss.
         let mid = 1. / (1. + ((hz - 3100.) / 1190.).powi(4));
-        t60 * (1. + 1.10 * mid * p.open.powi(5))
+        t60 * (1. + 2.20 * mid * p.open.powi(5))
     } else {
         t60
     };
@@ -562,7 +562,9 @@ impl Wash {
         self.smooth += 0.38 * (hiss - self.smooth);
         self.bright += 0.38 * (self.smooth - self.bright);
         self.bright_out += 0.38 * (self.bright - self.bright_out);
-        hiss * sizzle + (0.88 + 1.32 * open * open) * self.bright_out * ring
+        // The loose pair sustains more midrange than a tight tick.
+        let loose = 4. * open * (1. - open).powi(2);
+        hiss * sizzle + (0.88 + 1.32 * open * open + loose) * self.bright_out * ring
     }
 
     pub fn configure(&mut self, id: usize, p: Piece) {
