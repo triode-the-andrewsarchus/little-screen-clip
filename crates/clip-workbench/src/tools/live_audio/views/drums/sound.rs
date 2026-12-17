@@ -498,6 +498,23 @@ fn capture_tick(tick: u32, pressed: bool) -> bool {
         _ => false,
     }
 }
+// Keep model, trace, IR preparation and destruction off the desktop callback.
+const CHUNK: usize = 128;
+const LOOP_RESERVE: usize = 3072;
+
+// Allow four slow chunks in a row when a busy desktop starts taking
+// more than half the render budget. Shed one frame of margin per chunk
+// as the load clears. Tiny changes only affect when the worker sleeps.
+fn pressure_margin(previous: usize, elapsed: std::time::Duration) -> usize {
+    let frames = (elapsed.as_secs_f32() * RATE) as usize;
+    let requested = if frames > CHUNK / 2 {
+        4 * frames.min(3 * CHUNK)
+    } else {
+        0
+    };
+    previous.saturating_sub(1).max(requested)
+}
+
 type MeterFrame = ([f32; 2], Levels, [f32; CHANNELS]);
 struct Stream {
     tap: super::take::Tap,
@@ -594,10 +611,6 @@ impl Iterator for Stream {
     }
 }
 
-// Keep model, trace, IR preparation and destruction off the desktop callback.
-const CHUNK: usize = 128;
-const LOOP_RESERVE: usize = 3072;
-
 impl Stream {
     fn render(
         mut self,
@@ -606,6 +619,7 @@ impl Stream {
         gaps: Arc<AtomicU32>,
     ) {
         let capacity = output.buffer().capacity();
+        let mut margin: usize = 0;
         while !output.is_abandoned() {
             // Direct hits favour short latency. A scheduled loop can render
             // ahead without delaying its beat. On a slow device, add one
@@ -613,7 +627,7 @@ impl Stream {
             let extra = if self.engine.state.play.looping {
                 LOOP_RESERVE
             } else {
-                gaps.load(Relaxed).min(4) as usize * 512
+                margin.max(gaps.load(Relaxed).min(4) as usize * 512)
             };
             let target = (reserve + extra + CHUNK).min(capacity);
             let required = capacity - target + CHUNK;
@@ -629,12 +643,14 @@ impl Stream {
                     continue;
                 }
             }
+            let start = std::time::Instant::now();
             for _ in 0..CHUNK {
                 let Some(frame) = self.next() else {
                     return;
                 };
                 let _ = output.push(frame);
             }
+            margin = pressure_margin(margin, start.elapsed());
         }
     }
 }

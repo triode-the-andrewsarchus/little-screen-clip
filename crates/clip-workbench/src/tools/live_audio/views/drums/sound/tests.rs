@@ -1366,3 +1366,19 @@ fn quiet_microphones_keep_delayed_local_motion_and_reawaken_in_time() {
     assert_eq!(mic.direct, 0.);
     assert!(mic.line.iter().all(|f| *f == [0.; 5]));
 }
+
+#[test]
+fn direct_play_builds_reserve_before_a_gap_and_releases_it_when_idle() {
+    use std::time::Duration;
+    let normal = Duration::from_micros(600);
+    assert_eq!(pressure_margin(0, normal), 0);
+    let busy = pressure_margin(0, Duration::from_millis(3));
+    assert!(busy >= 4 * CHUNK);
+    let peak = pressure_margin(busy, Duration::from_secs(2));
+    assert!(peak > busy && peak < LOOP_RESERVE);
+    let mut margin = peak;
+    for _ in 0..peak {
+        margin = pressure_margin(margin, normal);
+    }
+    assert_eq!(margin, 0);
+}

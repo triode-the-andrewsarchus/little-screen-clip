@@ -39,6 +39,7 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Compare high-frequency body resonance on the unwired snare, kick and toms.
 - [x] Compare sustained wash and attack contrast on repeated crashes and rides.
 - [x] Keep the strike position for each piece when moving around the kit.
-- [ ] Reduce remaining playback gaps during direct playing on a loaded desktop. The private PipeWire loop ran cleanly, but 12 repeated individual strikes still produced two gaps.
+- [x] Reduce playback gaps during direct playing. After skipping silent modes and adapting the queue to render times, the private PipeWire test ran 12 repeated snare hits and a separate seven-note MIDI sequence with no reported gaps. Previously both produced two gaps.
+- [ ] Reduce input latency under load. Key injection through a nested desktop to the virtual sink monitor still took a median 108 ms with screenshots between hits. This includes UI scheduling, audio buffers and monitor delay.
 - [x] Compare strike dynamics on closed and open hats and on the snare wires.
 - [x] Compare the two kick microphone paths with simultaneous inside and outside recordings.
