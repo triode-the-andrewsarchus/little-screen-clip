@@ -155,14 +155,13 @@ impl Tuner {
             ui.visuals().weak_text_color(),
         );
     }
-    fn balance(&mut self, ui: &mut Ui, p: &mut Piece) -> bool {
+    fn balance(&mut self, ui: &mut Ui, p: &mut Piece, id: usize) -> bool {
         let side = self.side;
         let n = self.lug;
         ui.horizontal(|ui| {
             ui.label(format!("Lug {}   {:.1} Hz", n + 1, p.tap(side, n)));
             ui.spacing_mut().slider_width = (ui.available_width() - 125.).clamp(65., 310.);
-            ui.add(egui::Slider::new(&mut p.offsets[side][n], -300..=300).suffix(" cents"))
-                .on_hover_text("Relative to the head target. Positive values tighten this lug.");
+            tension::Guide::new(p, id, side).lug(ui, p, side, n);
         });
         ui.horizontal_wrapped(|ui| {
             let play = ui.button("Hear tap").on_hover_text("Strike the assembled drum near this lug on the playing side").clicked();
@@ -257,7 +256,7 @@ impl Tuner {
             ui.heading(format!("Target  {target:.1} Hz"));
         } else {
             self.circle(ui, id, p, target);
-            if self.balance(ui, p) {
+            if self.balance(ui, p, id) {
                 tap = Some(std::f32::consts::TAU * (self.lug as f32 / p.lugs as f32 - 0.25));
             }
             ui.separator();

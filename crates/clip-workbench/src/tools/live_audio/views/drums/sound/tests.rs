@@ -846,3 +846,40 @@ fn legacy_mic_pair_separates_on_first_move_and_round_trips() {
     kit.pieces[SNARE].under.azimuth = Some(f32::NAN);
     assert!(!kit.valid());
 }
+
+#[test]
+fn successive_strikes_change_contact_force_on_a_moving_surface() {
+    for id in [SNARE, KICK, CRASH] {
+        let p = Kit::default().pieces[id];
+        let mut moving = Voice::new(id, p);
+        let mut fresh = moving.clone();
+        moving.hit(p, 0.42, 0.83, 0.15);
+        for _ in 0..1003 {
+            moving.frame(p, 0.);
+        }
+        let initial = moving.field();
+        moving.hit(p, 0.42, 0.75, 0.15);
+        fresh.hit(p, 0.42, 0.75, 0.15);
+        assert_eq!(initial, moving.field());
+        let mut diff = 0f32;
+        for _ in 0..256 {
+            moving.frame(p, 0.);
+            fresh.frame(p, 0.);
+            diff = diff.max((moving.force - fresh.force).abs());
+        }
+        assert!(diff > 0.0001, "{} unchanged impact {diff}", NAMES[id]);
+    }
+}
+#[test]
+fn snare_choke_tracks_resonant_support_and_disengages_with_wires() {
+    let mut p = Kit::default().pieces[SNARE];
+    let knee = p.wire_knee();
+    assert_eq!(p.wire_choke(), 0.);
+    let open = p.decay(SNARE);
+    p.wires = 42;
+    assert!(p.wire_knee() < knee);
+    p.wire_tension = 1.;
+    assert!(p.decay(SNARE) < open);
+    p.wires = 0;
+    assert_eq!(p.decay(SNARE), open);
+}

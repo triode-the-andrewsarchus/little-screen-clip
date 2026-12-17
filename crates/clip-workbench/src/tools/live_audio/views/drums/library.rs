@@ -252,3 +252,41 @@ mod tests {
         assert_eq!(bank.write.error.as_deref(), Some("Failed"));
     }
 }
+
+#[test]
+fn opening_any_factory_preset_keeps_it_pristine_in_all_views() {
+    let ctx = egui::Context::default();
+    let setup = Setup::default();
+    let mut drums = Drums::default();
+    for (i, name) in KITS.iter().enumerate() {
+        drums.kit = Kit::preset(i);
+        drums.library.selected = name.to_string();
+        for id in 0..N {
+            drums.select(id);
+            for view in 0..4 {
+                if view == 1 && metal(id) {
+                    continue;
+                }
+                drums.page = view;
+                let _ = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            vec2(1920., 1080.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        if view == 3 {
+                            drums.mixer(ui, 1000.);
+                        } else {
+                            drums.inspector(ui, &setup, 440.);
+                            drums.perform(ui);
+                        }
+                    },
+                );
+                assert_eq!(drums.library.title(name, &drums.kit), *name);
+            }
+        }
+    }
+}

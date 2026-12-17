@@ -22,3 +22,10 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Verify that visiting instrument controls leaves the kit untouched, including fractional tuning and cymbal dimensions.
 - [x] Compare pedal-only hi-hat closures and ride bell transients against the recorded examples. Check rebound, pressure and stick hits independently.
 - [ ] Add movable head dampers and compare decay and directional response at different strike and pad positions.
+- [x] Show beater and wire motion, selectable hardware and slow playback for repeated hits. Verify the previous hit changes the next contact force.
+- [x] Show estimated head and lug ranges and sensitivity to wire tension. Flag unusual dimensions and overhead clearance.
+- [ ] Project drum shells, pedals and microphone geometry into an angled kit view.
+- [ ] Add stereo channel and bus compression with gain reduction metering.
+- [ ] Compare measured stereo impulse responses to the adjustable room simulation.
+- [ ] Compare held-out recordings by piece and articulation, starting with standard drums and cymbals and then covering timpani, taiko and rototom.
+- [ ] Add brush strikes and continuous sweeps.

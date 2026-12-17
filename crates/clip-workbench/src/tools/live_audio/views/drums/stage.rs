@@ -267,9 +267,18 @@ impl Drums {
                 ));
             }
         }
+        let pedals = [KICK, HAT].map(&at);
         if self.motion.show_mics {
             let (c, r) = at(self.play.selected);
             self.mic_placement(ui, &p, c, r, area);
+        }
+        if !self.play.percussion {
+            for (i, (c, r)) in [KICK, HAT].into_iter().zip(pedals) {
+                if footboard(ui, &p, c, r, i) {
+                    self.inspect_hardware(ui, i);
+                    return;
+                }
+            }
         }
         if let Some((i, r, a)) = hit {
             self.select(i);
@@ -332,4 +341,55 @@ impl Drums {
             p.circle_stroke(dot, 7., (1.5, Color32::WHITE));
         }
     }
+}
+
+// Deliberately give the hardware its own click target outside the head.
+fn footboard(ui: &mut Ui, p: &Painter, c: Pos2, r: f32, id: usize) -> bool {
+    let kick = id == KICK;
+    let h = (r * 0.76).clamp(35., 84.);
+    let top = c + vec2(0., r + 2.);
+    let rect = Rect::from_center_size(top + vec2(0., h * 0.5), vec2((0.43 * h).max(24.), h));
+    let res = ui.interact(rect, ui.scope_id().with(("pedal", id)), Sense::click());
+    let rim = if res.hovered() {
+        GOLD
+    } else {
+        Color32::from_gray(176)
+    };
+    let center = rect.center();
+    p.rect_filled(rect, 6., Color32::from_gray(49));
+    p.rect_stroke(rect, 6., (1.6, rim), egui::StrokeKind::Inside);
+    p.rect_filled(rect.shrink2(vec2(5., 4.)), 5., Color32::from_gray(118));
+    for n in -2..=2 {
+        p.hline(
+            rect.shrink(7.).x_range(),
+            center.y + h * 0.11 * n as f32,
+            (1.5, Color32::from_gray(52)),
+        );
+    }
+    if kick {
+        let ball = top + vec2(-0.27 * r, -0.58 * r);
+        p.line_segment([top, ball], (4., Color32::from_gray(32)));
+        p.line_segment([top, ball], (1.6, rim));
+        p.circle_filled(ball, r * 0.108, Color32::from_gray(226));
+        p.circle_stroke(ball, r * 0.108, (1.7, Color32::from_gray(25)));
+        if ui
+            .interact(
+                Rect::from_center_size(ball, vec2(26., 26.)),
+                ui.scope_id().with("kick-beater"),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Edit kick beater and pedal")
+            .clicked()
+        {
+            return true;
+        }
+    }
+    res.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(if kick {
+            "Edit kick beater and pedal"
+        } else {
+            "Edit hi-hat pedal and bottom cymbal"
+        })
+        .clicked()
 }

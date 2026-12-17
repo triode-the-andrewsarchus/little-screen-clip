@@ -15,6 +15,8 @@ pub struct Motion {
     id: Option<usize>,
     cursor: f32,
     paused: bool,
+    replay: bool,
+    slow_hits: bool,
     speed: usize,
     gain: usize,
     pub focused: bool,
@@ -25,6 +27,7 @@ impl Motion {
         self.frames.clear();
         self.cursor = 0.;
         self.paused = false;
+        self.replay = false;
     }
     pub(super) fn capture(&mut self, id: usize, audio: &mut Audio) {
         if self.id != Some(id) {
@@ -55,7 +58,13 @@ impl Motion {
             {
                 self.clear();
             }
+            if self.frames.is_empty() && self.slow_hits {
+                self.replay = true;
+            }
             self.frames.push(f);
+        }
+        if !self.paused && !self.replay {
+            self.cursor = self.frames.len().saturating_sub(1) as f32;
         }
     }
     fn controls(&mut self, ui: &mut Ui, id: usize) {
@@ -67,27 +76,44 @@ impl Motion {
                 "Head motion"
             });
             ui.toggle_value(&mut self.show_mics, "Mics");
+            ui.toggle_value(&mut self.slow_hits, "Slow on hit")
+                .on_hover_text(
+                    "Replay each new impact in slow motion. Sound stays at normal speed.",
+                );
         });
         ui.horizontal_wrapped(|ui| {
             ui.add_enabled_ui(!self.frames.is_empty(), |ui| {
-                let end = self.frames.len().saturating_sub(1) as f32;
-                let label = if self.cursor >= end {
-                    "Replay"
-                } else if self.paused {
-                    "Resume"
-                } else {
-                    "Pause"
-                };
-                if ui.button(label).clicked() {
-                    if self.cursor >= end {
-                        self.cursor = 0.;
-                        self.paused = false;
-                    } else {
-                        self.paused = !self.paused;
-                    }
+                let live = !self.replay && !self.paused;
+                if ui
+                    .selectable_label(live, "Live")
+                    .on_hover_text("Follow the current sound, including the decay")
+                    .clicked()
+                {
+                    self.replay = false;
+                    self.paused = false;
+                }
+                if ui
+                    .selectable_label(self.replay, "Slow replay")
+                    .on_hover_text(
+                        "Inspect the first 64 ms of the last strike, then return to live motion",
+                    )
+                    .clicked()
+                {
+                    self.cursor = 0.;
+                    self.paused = false;
+                    self.replay = true;
+                }
+                if ui
+                    .button(if self.paused { "Resume" } else { "Pause" })
+                    .clicked()
+                {
+                    self.paused = !self.paused;
+                    self.replay = !self.paused;
                 }
             });
-            cycle(ui, "Speed", &mut self.speed, &["1/100", "1/250", "1/40"]);
+            if self.replay || self.paused {
+                cycle(ui, "Speed", &mut self.speed, &["1/100", "1/250", "1/40"]);
+            }
             cycle(ui, "Motion", &mut self.gain, &["1×", "2×", "½×"]);
         });
     }
@@ -109,10 +135,12 @@ impl Motion {
             .iter()
             .position(|f| f.pedal_rim == Some(u16::MAX));
         // Select a window at least 8 ms wide around the actual contact
-        // sequence. A splash keeps the entire motion history.
-        let count = closure.map_or(self.frames.len(), |i| {
-            (i * 2).max(192).min(self.frames.len())
-        });
+        // sequence. Stay within the uniformly sampled attack for splashes.
+        let attack = self.frames.partition_point(|f| f.tick <= 3072);
+        if attack == 0 {
+            return false;
+        }
+        let count = closure.map_or(attack, |i| (i * 2).max(192).min(attack));
         let samples: Vec<_> = self.frames[..count]
             .iter()
             .map(|frame| {
@@ -242,7 +270,13 @@ impl Motion {
             5.,
             trace_color(ui, AQUA),
         );
-        if !self.paused && self.cursor < end {
+        if !self.paused && self.replay {
+            if frame.tick >= 3072 || self.cursor >= end {
+                self.replay = false;
+                self.cursor = end;
+                ui.ctx().request_repaint();
+                return;
+            }
             self.cursor = (self.cursor
                 + ui.input(|i| i.stable_dt.min(0.05)) * voice::RATE * 0.5
                     / [100., 250., 40.][self.speed])
@@ -414,14 +448,15 @@ impl Drums {
         let p = ui.painter_at(area);
         p.rect_filled(area, 10., plot_bg(ui));
         let mics = self.motion.show_mics;
-        let vertical = match (id, mics) {
-            (HAT, true) => 0.44,
-            (HAT, false) => 0.55,
-            (_, true) => 0.52,
-            _ => 0.69,
+        let wires = id == SNARE && self.kit.pieces[id].wires > 0;
+        let (vertical, offset) = match id {
+            SNARE if wires => ([0.53, 0.41], [-0.085; 2]),
+            KICK => ([0.51; 2], [0.13; 2]),
+            HAT => ([0.55, 0.44], [0., 0.06]),
+            _ => ([0.69, 0.52], [0., 0.06]),
         };
-        let r = (area.width() * 0.45).min(height * vertical);
-        let c = area.center() + vec2(0., if mics { 0.06 * height } else { 0. });
+        let r = (area.width() * 0.45).min(height * vertical[mics as usize]);
+        let c = area.center() + vec2(0., offset[mics as usize] * height);
         let mut layer = Layer {
             plate: metal(id).then_some(self.kit.pieces[id].plate),
             ..Default::default()
@@ -441,6 +476,16 @@ impl Drums {
             );
         }
         self.motion.mesh(ui, &p, c, r, layer);
+        let frame = self.motion.frames.get(self.motion.cursor as usize);
+        let piece = self.kit.pieces[id];
+        let hardware = match id {
+            SNARE if wires => wire_bed(ui, &p, c, r, piece, frame),
+            KICK => beater(ui, &p, c, r, piece, frame),
+            _ => false,
+        };
+        if hardware {
+            self.inspect_hardware(ui, id);
+        }
         if mics {
             self.draw_mics(ui, &p, c, r, layer);
         }
@@ -449,7 +494,7 @@ impl Drums {
         {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
             p.circle_stroke(cursor, 6., (2., GOLD));
-            if res.clicked() {
+            if res.clicked() && !hardware {
                 self.play.angle = delta.angle();
                 self.play.radius = delta.length().min(1.);
                 self.strike();
@@ -457,6 +502,126 @@ impl Drums {
         }
         self.motion.timeline(ui);
     }
+}
+
+// The snare response is computed with four finite-difference lanes. Draw
+// their actual deflections, separated vertically to expose wire movement.
+fn wire_bed(
+    ui: &mut Ui,
+    p: &Painter,
+    c: Pos2,
+    r: f32,
+    piece: Piece,
+    frame: Option<&sound::Snapshot>,
+) -> bool {
+    let mid = c + vec2(0., r * 0.74);
+    let rect = Rect::from_center_size(mid, vec2(r * 1.94, r * 0.41));
+    let response = ui.interact(rect, ui.scope_id().with("snare-wires"), Sense::click());
+    let wire_color = trace_color(ui, GOLD);
+    let lanes = frame.and_then(|f| f.wires).unwrap_or_default();
+    let count = piece.wires;
+    let spacing = (0.18 + count as f32 * 0.004) * r;
+    let width = 0.83 * r;
+    for side in [-1., 1.] {
+        let x = mid.x + width * side;
+        p.rect_filled(
+            Rect::from_center_size(pos2(x, mid.y), vec2(7., spacing + 9.)),
+            2.,
+            ui.visuals().weak_text_color(),
+        );
+    }
+    for i in 0..count {
+        let t = i as f32 * (lanes.len() - 1) as f32 / (count - 1).max(1) as f32;
+        let mut lane = lanes[t.floor() as usize];
+        for (z, b) in lane.iter_mut().zip(lanes[t.ceil() as usize]) {
+            *z += t.fract() * (b - *z);
+        }
+        let y = mid.y + ((i as f32 + 0.5) / count as f32 - 0.5) * spacing;
+        let points = lane
+            .iter()
+            .enumerate()
+            .map(|(j, z)| {
+                pos2(
+                    mid.x + width * (2. * j as f32 / (lane.len() - 1) as f32 - 1.),
+                    y + 0.12 * r * (z * 1.6).tanh(),
+                )
+            })
+            .collect();
+        p.add(egui::Shape::line(
+            points,
+            (
+                1.,
+                wire_color.gamma_multiply(if response.hovered() { 1. } else { 0.74 }),
+            ),
+        ));
+    }
+    p.text(
+        rect.center_bottom(),
+        Align2::CENTER_TOP,
+        format!("Snare wires  ·  {count} strands"),
+        FontId::proportional(12.),
+        ui.visuals().text_color(),
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Four modeled wire groups · Click to edit the snare response")
+        .clicked()
+}
+
+// The attack is measured at the beater patch. After separation show the
+// outgoing velocity until the beater reaches its illustrative rest angle.
+fn beater(
+    ui: &mut Ui,
+    p: &Painter,
+    c: Pos2,
+    r: f32,
+    piece: Piece,
+    frame: Option<&sound::Snapshot>,
+) -> bool {
+    let point = frame.map_or(Vec2::ZERO, |f| Vec2::angled(f.strike[1]) * f.strike[0]);
+    let target = c + vec2(point.x, point.y * 0.45) * r;
+    let held = frame.is_some_and(|f| f.held && piece.buried);
+    let lift = frame.map_or(1., |f| {
+        if held || f.force > 0. {
+            0.
+        } else {
+            (f.beater_speed.abs() * f.tick as f32 / (voice::RATE * 0.14)).min(1.)
+        }
+    });
+    let radius = (r * piece.beater.patch_mm / (25.4 * piece.size)).clamp(7., r.max(80.) * 0.14);
+    let ball = target + vec2(-0.1 * lift * r, -radius - 0.36 * r * lift);
+    let top = ball + vec2(0.18 * r, -0.27 * r);
+    let response = ui.interact(
+        Rect::from_two_pos(ball, top).expand(radius),
+        ui.scope_id().with("beater"),
+        Sense::click(),
+    );
+    let edge = if response.hovered() || held {
+        trace_color(ui, GOLD)
+    } else {
+        ui.visuals().text_color()
+    };
+    p.line_segment([ball, top], (5., Color32::from_gray(86)));
+    p.line_segment([ball, top], (1.5, edge));
+    p.circle_filled(ball, radius, Color32::from_gray(142));
+    p.circle_stroke(ball, radius, (2., edge));
+    p.text(
+        p.clip_rect().right_top() + vec2(-10., 9.),
+        Align2::RIGHT_TOP,
+        if held {
+            "Beater held"
+        } else if piece.buried {
+            "Bury on impact"
+        } else {
+            "Rebound"
+        },
+        FontId::proportional(14.),
+        edge,
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Edit kick beater and pedal")
+        .clicked()
 }
 
 pub fn capsule(p: &Painter, point: Pos2, back: Vec2, color: Color32) {

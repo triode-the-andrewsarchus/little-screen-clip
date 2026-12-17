@@ -435,6 +435,21 @@ impl Piece {
             _ => gm / (1.75 - 0.4 * mismatch.min(0.34)),
         }
     }
+    // A normalized strainer control. Estimate where loading the snare side
+    // starts to choke it, relative to 20 strands on a 14" head at 360 Hz.
+    // This predicts sensitivity, not the breaking load of a wire.
+    pub fn wire_knee(&self) -> f32 {
+        let support = (self.tension(1) / 1100.).sqrt().clamp(0.55, 1.6);
+        let density = (self.wires.max(1) as f32 / 20.).sqrt();
+        (0.78 * (support / density).powf(0.28)).clamp(0.52, 0.92)
+    }
+    pub fn wire_choke(&self) -> f32 {
+        if self.wires == 0 {
+            return 0.;
+        }
+        let knee = self.wire_knee();
+        ((self.wire_tension - knee) / (1. - knee)).max(0.).powi(2)
+    }
     pub fn decay(&self, i: usize) -> f32 {
         if metal(i) {
             let sustain = match i {
@@ -465,6 +480,11 @@ impl Piece {
         if !self.two_heads(i) {
             return 0.64 / (1. + 4. * self.damping);
         }
+        let load = if i == SNARE {
+            1.5 * self.wire_choke()
+        } else {
+            0.
+        };
         let mismatch = (self.head_pitch(0) / self.head_pitch(1)).ln().abs();
         (if (2..=4).contains(&i) {
             2.2 + 0.19 * self.depth
@@ -472,7 +492,7 @@ impl Piece {
             0.84 + 0.035 * self.depth
         }) * [1., 0.91, 0.85, 1.06, 1.18, 1.09][self.material]
             * [1., 0.9, 0.73, 0.94, 1.][self.heads[0]]
-            / (1. + mismatch * 1.5 + 4. * self.damping)
+            / (1. + load + mismatch * 1.5 + 4. * self.damping)
     }
 }
 pub fn note(hz: f32, reference: f32) -> String {

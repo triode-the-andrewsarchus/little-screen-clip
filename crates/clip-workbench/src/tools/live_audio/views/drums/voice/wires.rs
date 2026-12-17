@@ -5,6 +5,7 @@ use super::*;
 
 const LANES: usize = 4;
 const POINTS: usize = 11;
+pub type Positions = [[f32; POINTS]; LANES];
 
 #[derive(Clone, Default)]
 struct Strand {
@@ -57,7 +58,7 @@ impl Bed {
         }
         self.tone = [0.62, 0.36, 0.78, 0.25, 0.13][kind];
         self.loss = 1. - (0.0018 + 0.004 * t) * (1.35 - self.tone);
-        self.gain = (p.wires as f32 / 20.).sqrt() * (0.66 + 0.7 * t);
+        self.gain = (p.wires as f32 / 20.).sqrt() * (0.66 + 0.7 * t) * (1. - 0.72 * p.wire_choke());
         // Effective mobile fraction per strand, distributed over the cells.
         self.node_mass = 0.000095 * (p.size / 14.) * p.wires as f32 / (POINTS - 1) as f32;
         self.spring = 0.032 + 0.045 * self.tone;
@@ -65,6 +66,11 @@ impl Bed {
         if p.wires == 0 {
             self.damp();
         }
+    }
+    pub fn displacement_mm(&self) -> Positions {
+        self.lanes
+            .each_ref()
+            .map(|lane| lane.position.map(|x| x * (1000. / RATE)))
     }
     pub fn damp(&mut self) {
         for s in &mut self.lanes {

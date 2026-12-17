@@ -209,8 +209,7 @@ impl Drums {
         let k = &mut self.kit;
         panel(ui, "Pickup", BLUE, |ui| {
             slider(ui, "Overheads", &mut k.overhead, 0., 1., 0.45, "");
-            slider(ui, "Height", &mut k.height, 40., 250., 120., " cm");
-            slider(ui, "Spacing", &mut k.spread, 0., 240., 90., " cm");
+            controls::overheads(ui, k);
             if i != OVERHEAD {
                 slider(ui, "Room", &mut k.room, 0., 1., 0.19, "");
             }

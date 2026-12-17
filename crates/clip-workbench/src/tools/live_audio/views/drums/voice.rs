@@ -8,6 +8,7 @@ use super::{
     surface::{self, Field, HEAD_PARTS, PARTS, Pair, Stick, dot},
 };
 use std::f32::consts::{PI, TAU};
+pub use wires::Positions;
 
 pub const RATE: f32 = super::super::stereo::RATE as f32;
 
@@ -510,6 +511,12 @@ impl Voice {
         }
         field
     }
+    pub fn wire_positions(&self) -> Option<Positions> {
+        self.bed.as_ref().map(|bed| bed.displacement_mm())
+    }
+    pub fn beater_speed(&self) -> f32 {
+        self.stick.speed
+    }
     pub fn age(&self) -> u32 {
         self.age
     }
@@ -548,6 +555,18 @@ impl Voice {
     }
     pub fn frame(&mut self, p: Piece, drive: f32) -> [f32; 2] {
         if self.ring < 0.00001 && self.contact < 0.001 && drive.abs() < 1e-6 {
+            // An idle voice sends no more samples. Invalidate its capture
+            // clock so a stale last frame can never be queued repeatedly.
+            if self.age != u32::MAX {
+                for m in &mut self.modes[..self.count] {
+                    m.x = [0.; 2];
+                    m.y = [0.; 2];
+                }
+                if let Some(bed) = &mut self.bed {
+                    bed.damp();
+                }
+                self.age = u32::MAX;
+            }
             self.local = [0.; 2];
             return [0.; 2];
         }

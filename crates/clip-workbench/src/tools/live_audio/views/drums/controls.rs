@@ -1,6 +1,34 @@
 use super::*;
 use egui::{ComboBox, Slider};
 
+fn hardware_panel(ui: &mut Ui, id: usize, title: &str, ink: Color32, body: impl FnOnce(&mut Ui)) {
+    let key = egui::Id::unique(("drums-part", id));
+    let rect = ui.scope(|ui| panel(ui, title, ink, body)).response.rect;
+    let now = ui.input(|i| i.time);
+    if let Some((start, scroll)) = ui.data(|data| data.get_temp::<(f64, bool)>(key))
+        && now - start < 1.8
+    {
+        if scroll {
+            ui.scroll_to_rect(rect, Some(egui::Align::Center));
+            ui.data_mut(|data| data.insert_temp(key, (start, false)));
+        }
+        let color =
+            trace_color(ui, GOLD).gamma_multiply(((1.8 + start - now) * 1.5).min(1.) as f32);
+        ui.painter()
+            .rect_stroke(rect, 7., (2., color), egui::StrokeKind::Inside);
+        ui.ctx().request_repaint_after(Duration::from_millis(50));
+    }
+}
+impl Drums {
+    pub(super) fn inspect_hardware(&mut self, ui: &Ui, id: usize) {
+        self.select(id);
+        self.page = 0;
+        self.tuner.stop();
+        let now = ui.input(|i| i.time);
+        ui.data_mut(|data| data.insert_temp(egui::Id::unique(("drums-part", id)), (now, true)));
+        ui.ctx().request_repaint();
+    }
+}
 fn pick(ui: &mut Ui, label: &str, v: &mut usize, names: &[&str]) {
     ui.horizontal(|ui| {
         ui.add_sized(
@@ -26,6 +54,20 @@ pub(super) fn slider(
     reset: f32,
     suffix: &str,
 ) {
+    guided(ui, label, v, min..=max, reset, suffix, None);
+}
+pub(super) fn guided(
+    ui: &mut Ui,
+    label: &str,
+    v: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    reset: f32,
+    suffix: &str,
+    bands: impl Into<Option<[f32; 3]>>,
+) -> egui::Response {
+    let bands = bands.into();
+    let min = *range.start();
+    let max = *range.end();
     ui.horizontal(|ui| {
         ui.add_sized(
             [105., 24.],
@@ -43,14 +85,29 @@ pub(super) fn slider(
         } else {
             0
         };
-        value_slider(ui, "600.0 Hz", v, reset, |v| {
-            // Rendering a loaded kit must not quantize a measured pitch or bell diameter.
-            Slider::new(v, min..=max)
-                .clamping(egui::SliderClamping::Edits)
-                .suffix(suffix)
-                .fixed_decimals(decimals)
-        });
-    });
+        let mut draw = |ui: &mut Ui| {
+            value_slider(ui, "600.0 Hz", v, reset, |v| {
+                // Rendering a loaded kit must not quantize a measured pitch or bell diameter.
+                let slider = Slider::new(v, min..=max)
+                    .clamping(egui::SliderClamping::Edits)
+                    .suffix(suffix)
+                    .fixed_decimals(decimals);
+                if bands.is_some() {
+                    slider
+                        .handle_shape(egui::style::HandleShape::Circle)
+                        .trailing_fill(false)
+                } else {
+                    slider
+                }
+            })
+        };
+        if let Some(ticks) = bands {
+            tension::Guide::rail(ui, [min, max], ticks, draw)
+        } else {
+            draw(ui)
+        }
+    })
+    .inner
 }
 fn heads(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
     let both = p.two_heads(id);
@@ -66,39 +123,74 @@ fn heads(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
             if id != TAIKO {
                 pick(ui, name, &mut p.heads[side], &HEADS);
             }
-            slider(
-                ui,
-                if id < TIMP || both {
-                    "Lug target"
-                } else {
-                    "Pitch"
-                },
-                &mut p.edge[side],
-                35.,
-                600.,
-                base.edge[side],
-                " Hz",
-            );
-            if id < TIMP {
-                ui.weak(format!(
-                    "≈ {:.0} N/m  ·  ideal membrane tension",
-                    p.tension(side)
-                ));
-            }
+            tension::target(ui, p, base, id, side);
         });
     }
-    if id == SNARE && p.edge[1] > 400. {
+}
+// Typical build envelopes, not manufacturing constraints. Diameter is
+// inches. A new diameter also changes the suggested shell aspect ratio.
+const DIAMETERS: [[f32; 2]; N] = [
+    [18., 24.],
+    [12., 15.],
+    [8., 12.],
+    [10., 14.],
+    [14., 18.],
+    [13., 15.],
+    [16., 20.],
+    [20., 24.],
+    [8., 12.],
+    [14., 20.],
+    [20., 30.],
+    [12., 28.],
+    [6., 16.],
+];
+fn diameter(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
+    let [lo, hi] = DIAMETERS[id];
+    guided(
+        ui,
+        "Diameter",
+        &mut p.size,
+        6.0..=30.,
+        base.size,
+        "″",
+        [lo, hi, 30.],
+    )
+    .on_hover_text(format!(
+        "Common sizes for {} · {lo}–{hi}″. Amber is unusual but possible.",
+        NAMES[id]
+    ));
+}
+pub(super) fn overheads(ui: &mut Ui, k: &mut Kit) {
+    let clearance = k.space.ceiling * 100. - 85.;
+    guided(
+        ui,
+        "Height",
+        &mut k.height,
+        40.0..=250.,
+        120.,
+        " cm",
+        [65., (clearance - 15.).min(175.), clearance],
+    )
+    .on_hover_text("Above the drum heads. Red places the capsules above the room ceiling.");
+    if k.height > clearance {
         ui.colored_label(
             ui.visuals().warn_fg_color,
-            "High for a thin snare-side head. Try 400 Hz or less.",
+            format!("Above ceiling · lower to {clearance:.0} cm or raise the ceiling"),
         );
     }
+    slider(ui, "Spacing", &mut k.spread, 0., 240., 90., " cm");
 }
 fn dimensions(ui: &mut Ui, id: usize, p: &mut Piece, b: &Piece) {
     let old = p.size;
-    slider(ui, "Diameter", &mut p.size, 6., 30., b.size, "″");
+    diameter(ui, id, p, b);
     if id != ROTO {
-        slider(ui, "Depth", &mut p.depth, 1., 24., b.depth, "″");
+        let (lo, hi) = match id {
+            SNARE => (0.24, 0.60),
+            TIMP => (0.45, 0.74),
+            TAIKO => (0.7, 1.5),
+            _ => (0.5, 1.05),
+        };
+        guided(ui,"Depth",&mut p.depth,1.0..=24.,b.depth,"″",[lo*p.size,hi*p.size,32.]).on_hover_text("Green covers common proportions for this diameter. Amber allows shallower or deeper builds.");
     }
     if id < TIMP {
         pick(ui, "Shell", &mut p.material, &SHELLS);
@@ -158,16 +250,10 @@ fn metal_controls(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
                 "Replace plate geometry, alloy and mounting. Keep sticks and microphone settings.",
             );
         profiles::profile(ui, id, p);
-        slider(ui, "Diameter", &mut p.size, 6., 30., base.size, "″");
-        slider(
-            ui,
-            "Thickness",
-            &mut p.thickness,
-            0.4,
-            3.,
-            base.thickness,
-            " mm",
-        );
+        diameter(ui, id, p, base);
+        let stock = base.thickness * (p.size / base.size).sqrt();
+        guided(ui,"Thickness",&mut p.thickness,0.4..=3.,base.thickness," mm",[stock*0.65,stock*1.5,3.])
+        .on_hover_text("Green is the design range around the stock plate, scaled for diameter. Very thin or heavy plates are experimental.");
         pick(ui, "Alloy", &mut p.material, &ALLOYS);
         let old = p.variant;
         pick(ui, "Profile", &mut p.variant, &choices(id));
@@ -182,7 +268,7 @@ fn metal_controls(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
         slider(ui, "Damping", &mut p.damping, 0., 1., base.damping, "");
     });
     if id == HAT {
-        panel(ui, "Pedal & bottom cymbal", AQUA, |ui| {
+        hardware_panel(ui, HAT, "Pedal & bottom cymbal", AQUA, |ui| {
             pick(
                 ui,
                 "Air release",
@@ -252,7 +338,7 @@ fn metal_controls(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
 }
 fn pedal(ui: &mut Ui, p: &mut Piece) {
     let base = Beater::default();
-    panel(ui, "Kick pedal", GOLD, |ui| {
+    hardware_panel(ui, KICK, "Kick pedal", GOLD, |ui| {
         pick(ui, "Beater", &mut p.variant, &choices(KICK));
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut p.buried, false, "Rebound")
@@ -324,15 +410,15 @@ fn options(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
                 );
             }
         });
-        slider(
-            ui,
-            "Wire tension",
-            &mut p.wire_tension,
-            0.,
-            1.,
-            base.wire_tension,
-            "",
-        );
+        let knee = p.wire_knee();
+        ui.add_enabled_ui(p.wires>0, |ui| {
+            guided(ui,"Wire tension",&mut p.wire_tension,0.0..=1.,base.wire_tension,"",[0.22,knee,knee+(1.-knee)*0.60])
+            .on_hover_text("Relative strainer setting. More strands or a looser resonant head can choke the drum sooner. Red indicates strong damping, not a breaking load.");
+            if p.wires>0 {
+                let (state,ink)=if p.wire_tension<0.22 {("Loose · more buzz",GOLD)} else if p.wire_choke()>0.36 {("Choked · less sustain",Color32::LIGHT_RED)} else if p.wire_tension>knee {("Tight · reduced sensitivity",GOLD)} else {("Responsive",AQUA)};
+                ui.colored_label(trace_color(ui,ink),format!("{state}   ·   ≈ 0.22–{knee:.2}"));
+            }
+        });
     }
     slider(
         ui,
@@ -467,7 +553,11 @@ impl Drums {
             _ => {
                 panel(ui, "Construction", GOLD, |ui| dimensions(ui, id, p, &base));
                 panel(ui, "Heads & tension", AQUA, |ui| heads(ui, id, p, &base));
-                panel(ui, "Response", BLUE, |ui| options(ui, id, p, &base));
+                if id == SNARE {
+                    hardware_panel(ui, id, "Response", BLUE, |ui| options(ui, id, p, &base));
+                } else {
+                    panel(ui, "Response", BLUE, |ui| options(ui, id, p, &base));
+                }
             }
         }
     }
@@ -495,8 +585,7 @@ impl Drums {
                 default.overhead,
                 "",
             );
-            slider(ui, "Height", &mut k.height, 40., 250., 120., " cm");
-            slider(ui, "Spacing", &mut k.spread, 0., 240., 90., " cm");
+            overheads(ui, k);
             slider(ui, "Room", &mut k.room, 0., 1., default.room, "");
             slider(ui, "Mic bleed", &mut k.bleed, 0., 1., default.bleed, "");
             ui.horizontal_wrapped(|ui| {

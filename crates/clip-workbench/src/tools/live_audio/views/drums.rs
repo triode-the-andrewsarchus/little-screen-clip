@@ -12,6 +12,7 @@ mod sound;
 mod stage;
 mod surface;
 mod take;
+mod tension;
 mod tune;
 mod voice;
 use super::*;

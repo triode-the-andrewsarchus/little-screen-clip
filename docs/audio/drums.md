@@ -174,3 +174,13 @@ do
 done
 python3 scripts/compare_drums.py drs "$hits"
 ```
+
+## Reading the physical controls
+
+Green marks a typical working range. Amber marks unusual settings. Red flags an extreme estimate or a physical conflict such as an overhead above the ceiling. All three regions remain playable. Range estimates cannot certify a real head, hoop or shell. Check the manufacturer's load limits before adjusting a real instrument. Mix, position and performance controls without an inferred limit retain ordinary sliders.
+
+The [tune-bot guide](https://tune-bot.com/tuning-guide/) provides reference tunings. The guide scales tap frequencies inversely with diameter and estimates relative hoop load from film mass, lug count and diameter. The model assumes a modest 15% load allowance for metal shells. Actual reinforcement, thickness and bearing edges matter, as [Remo explains](https://remo.com/support/faq/marching-kevlar-heads-for-drumset-use). A thin snare-side head enters red above 400 Hz or sooner for large diameters. Offsets change the indicated range according to the tightest lug. The number in N/m is ideal membrane tension.
+
+Wire tension is relative to the strainer. A very tight set of wires reduces wire response and drum sustain. The onset of choking depends on the number of strands and the support of the resonant head. This is a listening estimate. Compare with wires off, then bring them just above the loose region. See [Sound On Sound on tuning and damping](https://www.soundonsound.com/techniques/engineers-guide-tuning-and-damping-drums). The cymbal diameter ranges approximate common sizes in the [Paiste catalog](https://www.paiste.com/en/support/s-dealers/product-data).
+
+Click the kick beater, a pedal or the snare wires to find their controls. **Slow on hit** automatically replays the attack. Live motion follows the audio engine during the decay. The snare bed shows four representative vibrating strands interpolated across the chosen number of wires.

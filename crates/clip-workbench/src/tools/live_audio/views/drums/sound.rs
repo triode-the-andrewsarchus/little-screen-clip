@@ -369,6 +369,9 @@ pub struct Snapshot {
     pub patch: f32,
     pub pedal_rim: Option<u16>,
     pub field: super::surface::Field,
+    pub wires: Option<super::voice::Positions>,
+    pub beater_speed: f32,
+    pub held: bool,
 }
 pub const HIT_SAMPLES: usize = 8192;
 pub struct Reading {
@@ -378,10 +381,21 @@ pub struct Reading {
     pub sample: f32,
     pub force: f32,
 }
+// Keep the attack dense enough to inspect impact, then decimate the
+// remaining movement. Fewer than 4,000 snapshots per uninterrupted hit.
+fn capture_tick(tick: u32) -> bool {
+    match tick {
+        1..=3072 => tick.is_multiple_of(2),
+        3073..=24_000 => tick.is_multiple_of(48),
+        24_001..=480_000 => tick.is_multiple_of(240),
+        _ => false,
+    }
+}
 struct Stream {
     tap: super::take::Tap,
     trace: rtrb::Producer<Reading>,
     motion: rtrb::Producer<Snapshot>,
+    last_motion: Option<(usize, u32, u32)>,
     scope: rtrb::Producer<([f32; 2], Levels)>,
     peak: [f32; 2],
     frames: usize,
@@ -414,17 +428,31 @@ impl Iterator for Stream {
                 force: v.force,
             });
         }
-        if tick <= 3072 && tick.is_multiple_of(2) {
-            let _ = self.motion.push(Snapshot {
-                id,
-                serial: v.serial,
-                tick,
-                force: v.force,
-                strike: v.strike,
-                patch: v.patch,
-                pedal_rim: v.pedal_rim,
-                field: v.field(),
-            });
+        let settled = tick == u32::MAX;
+        let final_tick = self
+            .last_motion
+            .filter(|&(i, s, _)| settled && id == i && s == v.serial);
+        if capture_tick(tick) || final_tick.is_some() {
+            let tick = final_tick.map_or(tick, |(_, _, t)| t + 1);
+            if self
+                .motion
+                .push(Snapshot {
+                    id,
+                    serial: v.serial,
+                    tick,
+                    force: v.force,
+                    strike: v.strike,
+                    patch: v.patch,
+                    pedal_rim: v.pedal_rim,
+                    field: v.field(),
+                    wires: v.wire_positions(),
+                    held: self.engine.state.kit.pieces[id].buried,
+                    beater_speed: v.beater_speed(),
+                })
+                .is_ok()
+            {
+                self.last_motion = (!settled).then_some((id, v.serial, tick));
+            }
         }
         self.peak[0] = self.peak[0].max(l.abs());
         self.peak[1] = self.peak[1].max(r.abs());
@@ -510,6 +538,7 @@ impl Audio {
                 tap: self.input.connect(),
                 trace,
                 motion,
+                last_motion: None,
                 scope,
                 peak: [0.; 2],
                 frames: 0,
