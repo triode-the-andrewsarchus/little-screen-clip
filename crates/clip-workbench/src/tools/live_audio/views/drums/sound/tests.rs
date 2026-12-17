@@ -245,6 +245,9 @@ fn comparison_kit(id: usize, r: f32, n: &str) -> Kit {
     if n.starts_with("brush") {
         kit.pieces[id].stick = BRUSH;
     }
+    if n == "snareoff" {
+        kit.pieces[SNARE].wires = 0;
+    }
     if n == "pinstripe" {
         kit.pieces[id].heads[0] = 2;
         kit.pieces[id].transpose(id, 287.);
@@ -273,6 +276,8 @@ fn render_drum_comparisons() {
         (KICK, 0.1, "kick"),
         (KICK, 0.1, "released"),
         (SNARE, 0.3, "snare"),
+        (SNARE, 0.3, "snareoff"),
+        (SNARE, 0.7, "snareouter"),
         (SNARE, 0.3, "brush"),
         (4, 0.27, "brushfloor"),
         (RIDE, 0.6, "brushride"),
@@ -814,6 +819,42 @@ fn snare_strainer_loads_the_head_and_releases_when_switched_off() {
     energy(&mut live, off, 480);
     live.configure(p);
     assert!(energy(&mut live, p, 4800).is_finite());
+}
+
+#[test]
+fn releasing_the_strainer_keeps_the_selected_wires_and_head_motion() {
+    let mut kit = Kit::default();
+    let p = &mut kit.pieces[SNARE];
+    p.wires = 30;
+    p.wire_tension = 0.68;
+    let mut v = Voice::new(SNARE, *p);
+    v.hit(*p, 0.32, 0.85, 0.);
+    energy(&mut v, *p, 480);
+    let moving = v.field();
+    assert!(
+        v.wire_positions()
+            .unwrap()
+            .iter()
+            .flatten()
+            .any(|&x| x.abs() > 1e-7)
+    );
+    p.released = true;
+    v.configure(*p);
+    assert!(
+        v.wire_positions()
+            .unwrap()
+            .iter()
+            .flatten()
+            .all(|&x| x == 0.)
+    );
+    assert_eq!(moving, v.field());
+    let saved = serde_json::to_string(&kit).unwrap();
+    let mut kit: Kit = serde_json::from_str(&saved).unwrap();
+    let p = &mut kit.pieces[SNARE];
+    assert!(!p.wires_engaged());
+    p.released = false;
+    assert!(p.wires_engaged());
+    assert_eq!((p.wires, p.wire_tension), (30, 0.68));
 }
 
 #[test]

@@ -230,6 +230,9 @@ impl Voice {
             let strength = if k == 0 { 1. } else { 0.55 / (r * mass.sqrt()) };
             let (strength, sustained) = match (i, k) {
                 (TIMP, 0..=4) => (strength, 1.),
+                // The dipole and quadrupole move less air through the
+                // cavity and can outlast the wire-loaded central mode.
+                (SNARE, 1..=2) => (strength, 1.28),
                 (ROTO, 1..=2) => (strength * 1.48, 1.28),
                 (TAIKO, 1) => (strength * 1.3, 0.88),
                 (TAIKO, 2..=3) => (strength * 10., 0.84),
@@ -678,7 +681,7 @@ impl Voice {
         self.attack *= self.attack_decay;
         let mut detail = self.low * self.attack * if self.id == KICK { 0.30 } else { 0.45 };
         if let Some(bed) = &mut self.bed
-            && p.wires > 0
+            && p.wires_engaged()
         {
             detail += bed.sound(&mut self.modes, p, hiss);
         }

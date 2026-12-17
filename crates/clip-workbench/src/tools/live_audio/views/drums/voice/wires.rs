@@ -62,8 +62,11 @@ impl Bed {
         // Effective mobile fraction per strand, distributed over the cells.
         self.node_mass = 0.000095 * (p.size / 14.) * p.wires as f32 / (POINTS - 1) as f32;
         self.spring = 0.032 + 0.045 * self.tone;
-        self.tail = 0.998 + 0.0014 * (1. - t);
-        if p.wires == 0 {
+        // Coiled wires have short-wavelength resonances below the
+        // spacing of the discrete string. Their decay time is separate
+        // from the loss of the moving bed and falls with strainer tension.
+        self.tail = 0.99950 + 0.00017 * (1. - t);
+        if !p.wires_engaged() {
             self.damp();
         }
     }
@@ -106,12 +109,12 @@ impl Bed {
         let high = impact - self.last;
         self.last += 0.24 * high;
         self.energy = (self.energy * self.tail).max(high.abs());
-        self.diffusion += 0.001 * (self.energy - self.diffusion);
+        self.diffusion += 0.0024 * (self.energy - self.diffusion);
         self.colour += self.tone * (hiss - self.colour);
         self.shell += (0.20 + 0.34 * self.tone) * (self.colour - self.shell);
         // The contact pulses excite the fine, unresolved coil resonances.
         // Keep the transient and the much shorter wavelength texture separate.
-        self.gain * (0.036 * high + 0.18 * self.diffusion * self.shell)
+        self.gain * (0.036 * high + 0.19 * self.diffusion * self.shell)
     }
 }
 

@@ -365,6 +365,8 @@ impl Drums {
                         self.trigger(self.play.repeat());
                     }
                 }
+                ui.separator();
+                controls::strainer(ui, &mut self.kit.pieces[i]);
             }
             if i == HAT {
                 self.pedal_controls(ui);

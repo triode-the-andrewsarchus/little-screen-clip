@@ -620,8 +620,15 @@ fn wire_bed(
     let mid = c + vec2(0., r * 0.74);
     let rect = Rect::from_center_size(mid, vec2(r * 1.94, r * 0.41));
     let response = ui.interact(rect, ui.scope_id().with("snare-wires"), Sense::click());
-    let wire_color = trace_color(ui, GOLD);
-    let lanes = frame.and_then(|f| f.wires).unwrap_or_default();
+    let wire_color = if piece.wires_engaged() {
+        trace_color(ui, GOLD)
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    let lanes = frame
+        .filter(|_| piece.wires_engaged())
+        .and_then(|f| f.wires)
+        .unwrap_or_default();
     let count = piece.wires;
     let spacing = (0.18 + count as f32 * 0.004) * r;
     let width = 0.83 * r;
@@ -661,7 +668,14 @@ fn wire_bed(
     p.text(
         rect.center_bottom(),
         Align2::CENTER_TOP,
-        format!("Snare wires  ·  {count} strands"),
+        format!(
+            "{}  ·  {count} strands",
+            if piece.wires_engaged() {
+                "Snare wires"
+            } else {
+                "Wires released"
+            }
+        ),
         FontId::proportional(12.),
         ui.visuals().text_color(),
     );

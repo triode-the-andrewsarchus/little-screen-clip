@@ -31,4 +31,7 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Add brush strikes and continuous sweeps.
 - [x] Add direct-microphone decay measurements with pinned strike comparisons.
 - [x] Compare quiet ride and bell tails by frequency band, and retest the upper register of small splashes.
-- [ ] Compare snare tails with the wires engaged and released, including brush strokes and sympathetic rattle.
+- [x] Compare snare tails with the wires engaged and released, including brush strokes and sympathetic rattle.
+- [ ] Compare a pressure stroke with recorded snare buzzes and inspect individual rebounds.
+- [ ] Compare paired top and bottom snare microphones.
+- [ ] Check hand chokes against cymbal recordings.

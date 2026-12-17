@@ -140,6 +140,8 @@ pub struct Piece {
     pub gels: [Gel; 2],
     pub damping: f32,
     pub wires: usize,
+    #[serde(default)]
+    pub released: bool,
     pub wire_tension: f32,
     pub port: f32,
     pub buried: bool,
@@ -320,6 +322,7 @@ impl Piece {
             lugs: [10, 10, 6, 6, 8, 8, 8, 8, 8, 8, 8, 12, 6][i],
             damping: if i == KICK { damp + 0.21 } else { damp },
             wires: if preset == 3 { 16 } else { 20 },
+            released: false,
             wire_tension: 0.55,
             buried: true,
             beater: Beater::default(),
@@ -464,13 +467,17 @@ impl Piece {
     // A normalized strainer control. Estimate where loading the snare side
     // starts to choke it, relative to 20 strands on a 14" head at 360 Hz.
     // This predicts sensitivity, not the breaking load of a wire.
+    pub fn wires_engaged(&self) -> bool {
+        self.wires != 0 && !self.released
+    }
+
     pub fn wire_knee(&self) -> f32 {
         let support = (self.tension(SNARE, 1) / 1100.).sqrt().clamp(0.55, 1.6);
         let density = (self.wires.max(1) as f32 / 20.).sqrt();
         (0.78 * (support / density).powf(0.28)).clamp(0.52, 0.92)
     }
     pub fn wire_choke(&self) -> f32 {
-        if self.wires == 0 {
+        if !self.wires_engaged() {
             return 0.;
         }
         let knee = self.wire_knee();

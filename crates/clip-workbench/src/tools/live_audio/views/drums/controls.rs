@@ -385,6 +385,59 @@ fn pedal(ui: &mut Ui, p: &mut Piece) {
         });
     });
 }
+pub(super) fn strainer(ui: &mut Ui, p: &mut Piece) {
+    let mut engaged = p.wires_engaged();
+    if ui
+        .checkbox(&mut engaged, "Snare wires")
+        .on_hover_text("Flip the throw-off to release or re-engage the same set of wires.")
+        .changed()
+    {
+        p.released = !engaged;
+        // Older saved kits recorded zero strands when switched off.
+        if p.wires == 0 {
+            p.wires = 20;
+        }
+    }
+}
+
+fn wire_controls(ui: &mut Ui, p: &mut Piece, base: &Piece) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Strands");
+        for v in [12, 16, 20, 24, 30, 42] {
+            if ui
+                .selectable_value(&mut p.wires, v, v.to_string())
+                .clicked()
+            {
+                p.released = false;
+            }
+        }
+    });
+    let knee = p.wire_knee();
+    ui.add_enabled_ui(p.wires_engaged(), |ui| {
+        guided(
+            ui, "Wire tension", &mut p.wire_tension, 0.0..=1., base.wire_tension, "",
+            [0.22, knee, knee + (1. - knee) * 0.60],
+        )
+        .on_hover_text(
+            "More strands or a looser head can cause earlier choking. Red indicates strong damping.",
+        );
+        if !p.wires_engaged() {
+            ui.weak("Wires released");
+            return;
+        }
+        let (state, ink) = if p.wire_tension < 0.22 {
+            ("Loose · more buzz", GOLD)
+        } else if p.wire_choke() > 0.36 {
+            ("Choked · less sustain", Color32::LIGHT_RED)
+        } else if p.wire_tension > knee {
+            ("Tight · reduced sensitivity", GOLD)
+        } else {
+            ("Responsive", AQUA)
+        };
+        ui.colored_label(trace_color(ui, ink), format!("{state}   ·   ≈ 0.22–{knee:.2}"));
+    });
+}
+
 fn options(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
     if id == KICK {
         ui.horizontal_wrapped(|ui| {
@@ -408,25 +461,7 @@ fn options(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
         }
     }
     if id == SNARE {
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Strands");
-            for v in [0, 12, 16, 20, 24, 30, 42] {
-                ui.selectable_value(
-                    &mut p.wires,
-                    v,
-                    if v == 0 { "Off".into() } else { v.to_string() },
-                );
-            }
-        });
-        let knee = p.wire_knee();
-        ui.add_enabled_ui(p.wires>0, |ui| {
-            guided(ui,"Wire tension",&mut p.wire_tension,0.0..=1.,base.wire_tension,"",[0.22,knee,knee+(1.-knee)*0.60])
-            .on_hover_text("Relative strainer setting. More strands or a looser resonant head can choke the drum sooner. Red indicates strong damping, not a breaking load.");
-            if p.wires>0 {
-                let (state,ink)=if p.wire_tension<0.22 {("Loose · more buzz",GOLD)} else if p.wire_choke()>0.36 {("Choked · less sustain",Color32::LIGHT_RED)} else if p.wire_tension>knee {("Tight · reduced sensitivity",GOLD)} else {("Responsive",AQUA)};
-                ui.colored_label(trace_color(ui,ink),format!("{state}   ·   ≈ 0.22–{knee:.2}"));
-            }
-        });
+        wire_controls(ui, p, base);
     }
     slider(
         ui,
