@@ -74,8 +74,11 @@ impl Guide {
             extreme,
         }
     }
+    pub(super) fn extreme_at(self, hz: f32) -> bool {
+        hz > self.extreme
+    }
     fn zone(self, hz: f32) -> (&'static str, Color32) {
-        if hz > self.extreme {
+        if self.extreme_at(hz) {
             ("Extreme", RED)
         } else if hz > self.typical {
             ("High", AMBER)

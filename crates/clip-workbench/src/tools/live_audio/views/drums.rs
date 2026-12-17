@@ -601,6 +601,7 @@ impl Drums {
         self.other = Some(copy);
     }
     fn swap_setup(&mut self) {
+        self.analysis.stop();
         let here = self.library.snapshot(self.kit);
         self.undo[self.b as usize].add_undo(&here);
         if let Some(next) = self.other.replace(here) {

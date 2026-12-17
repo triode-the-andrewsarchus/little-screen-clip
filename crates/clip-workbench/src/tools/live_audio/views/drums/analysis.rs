@@ -5,11 +5,15 @@ use super::*;
 use little_clip_core::engineering::analysis::SpectrumWindow;
 use sound::{HIT_SAMPLES, Reading, Trace};
 mod decay;
+mod matching;
 mod reference;
 use voice::RATE;
 
 #[derive(Default, Clone)]
 struct Hit {
+    tuning: f32,
+    partials: Vec<f32>,
+    target: usize,
     id: usize,
     serial: u32,
     recording: Option<reference::Recording>,
@@ -33,6 +37,9 @@ impl Hit {
         self.peak = spectrum::strongest_peak(&bins, RATE / plan.settings.size as f32)
             .map(|(hz, peak)| (hz, peak + offset))
             .filter(|&(_, peak)| peak > -110.);
+        if self.wave.len() >= HIT_SAMPLES {
+            self.partials = matching::partials(&bins, RATE / plan.settings.size as f32, offset);
+        }
         self.bins = spectrum_row(&bins, RATE as u32);
         for level in &mut self.bins {
             *level += offset;
@@ -60,6 +67,7 @@ pub(super) struct Comparison {
     show_decay: bool,
     match_peaks: bool,
     reference: reference::Reference,
+    tuner: matching::Tuner,
     follow_pin: bool,
     plans: [Option<meter::Plan>; 5],
 }
@@ -67,6 +75,7 @@ pub(super) struct Comparison {
 impl Comparison {
     pub(super) fn stop(&mut self) {
         self.reference.stop();
+        self.tuner.fit = None;
         self.follow_pin = false;
         self.pending = Hit::default();
     }
@@ -139,6 +148,7 @@ impl Comparison {
             let h = &mut self.pending;
             h.id = r.id;
             h.serial = r.serial;
+            h.tuning = r.tuning;
             h.wave.clear();
             h.amplitude = 0.;
             h.tail = decay::Tail::default();
@@ -189,6 +199,7 @@ impl Comparison {
                 .on_hover_text("Keep this strike in gold while adjusting the kit")
                 .clicked()
             {
+                self.tuner.fit = None;
                 self.reference.stop();
                 self.match_peaks = false;
                 self.follow_pin = true;
@@ -210,6 +221,7 @@ impl Comparison {
                 }
                 if ui.button("Unpin").clicked() {
                     self.reference.stop();
+                    self.tuner.fit = None;
                     self.pinned = None;
                     self.match_peaks = false;
                     self.follow_pin = false;
@@ -336,7 +348,8 @@ impl Comparison {
             p.vline(x(tick - 1), plot.y_range(), (1., ui.visuals().text_color()));
         }
     }
-    fn spectrum(&mut self, ui: &mut Ui, h: f32) {
+    fn spectrum(&mut self, ui: &mut Ui, play: Play, kit: &mut Kit) -> bool {
+        let id = play.selected;
         ui.horizontal_wrapped(|ui| {
             ui.strong("Strongest partial").on_hover_text("Direct mics before bleed and EQ. The graph shows dB relative to each peak when Match peaks is on.");
 
@@ -348,7 +361,8 @@ impl Comparison {
             ui.separator();
             self.toolbar(ui);
         });
-        let (r, res) = graph(ui, h);
+        let audition = self.match_controls(ui, play, kit);
+        let (r, res) = graph(ui, (ui.available_height() - 5.).max(125.));
         let p = ui.painter_at(r);
         let area = r.shrink2(vec2(38., 17.));
         let y = |v: f32| egui::remap_clamp(v, -96.0..=0., area.bottom()..=area.top());
@@ -399,6 +413,14 @@ impl Comparison {
                 .collect();
             p.add(egui::Shape::line(points, (1.5, trace_color(ui, ink))));
         }
+        if !metal(id)
+            && let Some(hz) = self.pinned.as_ref().and_then(|h| h.partials.get(h.target))
+        {
+            let x = area.left() + area.width() * (hz / 20.).log10() / 3.;
+            let color = trace_color(ui, GOLD);
+            p.vline(x, area.y_range(), (1., color));
+            p.circle_filled(pos2(x, area.top()), 4., color);
+        }
         if let Some(pt) = res.hover_pos().filter(|p| area.contains(*p)) {
             p.vline(pt.x, area.y_range(), (1., ui.visuals().text_color()));
             let t = (pt.x - area.left()) / area.width();
@@ -416,6 +438,7 @@ impl Comparison {
                 }
             });
         }
+        audition
     }
 }
 
@@ -432,10 +455,12 @@ impl Drums {
     }
     pub(super) fn receive_recording(&mut self, ui: &mut Ui) {
         if self.mix_mode || self.pad_view.visible || !self.motion.focused {
+            self.analysis.tuner.fit = None;
             self.analysis.reference.player = None;
         }
         if let Some(hit) = self.analysis.reference.poll(ui) {
             self.analysis.reference.stop();
+            self.analysis.tuner.fit = None;
             if !self
                 .analysis
                 .pinned
@@ -478,8 +503,9 @@ impl Drums {
                 .direct_plot(&mut cols[1], chart, &mut self.motion);
         });
         self.perform(ui);
-        self.analysis
-            .spectrum(ui, (ui.available_height() - 48.).max(125.));
+        if self.analysis.spectrum(ui, self.play, &mut self.kit) {
+            self.strike();
+        }
     }
 }
 
@@ -497,6 +523,7 @@ mod tests {
 
     fn sine(serial: u32, tick: u32, hz: f32) -> Reading {
         Reading {
+            tuning: 180.,
             end: tick == HIT_SAMPLES as u32,
             id: SNARE,
             serial,

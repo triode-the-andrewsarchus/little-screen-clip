@@ -41,6 +41,10 @@ fn peak_at(bins: &[f32], i: usize) -> Option<Peak> {
     })
 }
 
+pub(super) fn local_peaks(bins: &[f32], step: f32) -> impl Iterator<Item = (f32, f32)> + '_ {
+    (1..bins.len()).filter_map(move |i| peak_at(bins, i).map(|peak| (peak.bin * step, peak.db)))
+}
+
 // The first positive bin matters for short transforms. With a long FFT
 // subsonic rumble and ultrasonic signals can instead be outside the plot.
 pub(super) fn strongest_peak(bins: &[f32], step: f32) -> Option<(f32, f32)> {

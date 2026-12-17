@@ -421,6 +421,25 @@ impl Engine {
         self.console.mix(buses, self.state.kit.mono)
     }
 }
+// Isolate the direct close pair as in Focus. Trial strikes for the tuner
+// have no live kit, room, UI queues or audio device.
+pub(super) fn trial_strike(kit: &Kit, play: Play) -> Vec<f32> {
+    let id = play.selected;
+    let piece = kit.pieces[id];
+    let mut voice = Voice::new(id, piece);
+    voice.grip.set(play.grips[id]);
+    voice.hit(piece, play.radius[id], play.strength, play.angle[id]);
+    let mut mics = Mics::new();
+    mics.set(id, kit, play.solo);
+    (0..HIT_SAMPLES)
+        .map(|_| {
+            let audio = voice.frame(piece, 0.);
+            mics.capture(id, audio, &voice, &mut Levels::default());
+            mics.direct * console::INPUT_GAIN
+        })
+        .collect()
+}
+
 // 4 ms peak buckets retain the attack of a stick even at low UI frame rates.
 pub struct Snapshot {
     pub id: usize,
@@ -481,6 +500,7 @@ impl Envelope {
 }
 
 pub struct Reading {
+    pub tuning: f32,
     pub end: bool,
     pub serial: u32,
     pub id: usize,
@@ -554,6 +574,11 @@ impl Iterator for Stream {
         } as u32;
         if tick <= length {
             let _ = self.trace.push(Trace::Attack(Reading {
+                tuning: if tick == 1 {
+                    self.engine.state.kit.pieces[id].pitch(id)
+                } else {
+                    0.
+                },
                 end: tick == length,
                 serial: v.serial,
                 id,

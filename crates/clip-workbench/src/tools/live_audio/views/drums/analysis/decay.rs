@@ -156,6 +156,7 @@ mod tests {
     fn pin_finishes_its_tail_but_does_not_collect_a_new_hit_with_reused_serial() {
         let mut view = Comparison::default();
         let attack = |tick| Reading {
+            tuning: 180.,
             end: tick == HIT_SAMPLES as u32,
             id: SNARE,
             serial: 1,

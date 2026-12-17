@@ -65,6 +65,16 @@ Drop an isolated drum recording onto Drums or use **Focus → Open hit…**. The
 
 The analyzer reads the first ten seconds, up to 32 channels. It starts with the loudest peak and finds one common onset for all channels, preserving mic delays and polarity. Trim long lead-ins and other hits first. Short recordings are zero-padded for the attack spectrum. Only a simulated hit has a contact-force trace.
 
+### Tune toward the recording
+
+For a drum with a membrane, **Target partial** lists up to five low peaks from the gold trace in order of strength. Pick one by ear. The loudest component could be an overtone or the room. The gold marker shows your target. The readout compares it with a nearby body tone in your last complete strike, or with the nominal tuning if you changed the pitch or have no measurement yet.
+
+Choose **Tune & strike** to try the match. The workbench tries up to five isolated surface strikes per strainer setting through the close microphones and plays the result with the rest of your kit. It moves both heads together and keeps individual lug offsets. It skips settings that exceed the tuning controls or put a lug in the estimated extreme zone. Use **Undo** to restore the previous tuning.
+
+On snare, turn on **Include wires** to try up to four nearby strainer settings in the responsive range. Changing wire tension can bring a peak within reach when head tuning alone makes the strongest low tone jump above or below your target. It also changes the buzz. Leave it off to keep the current wire tension.
+
+The trials are estimates. They omit ringing from earlier hits and sympathetic vibration from other pieces. If no clear body peak appears near the expected pitch, the tuner uses the initial frequency ratio. Matching a single peak cannot match the whole timbre. Try changing heads, damping and mic placement while watching the decay and higher partials.
+
 ## Place the microphones
 
 For kick, choose **Microphones → Inside** and **Add outside mic**. Listen to each mic separately, then return to **Mix** and blend the outside level. Move the inside capsule toward the beater for a shorter direct path. The signed time estimates when the outside mic receives the hit relative to the first mic. The capsule follows the drum depth when resizing. Switching back to **Beater side** restores the external distance. Moving across the batter head flips the relative polarity switch to keep the pair reinforcing or cancelling as before. You can still reverse the outside channel independently.
