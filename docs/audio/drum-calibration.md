@@ -1,0 +1,40 @@
+# Drum calibration
+
+The [comparison procedure](drums.md) measures the same signal windows on recordings and offline renders. These comparisons test specific aspects of the sound. They cannot separate instrument construction from the player, room, microphone placement or processing. All recordings and product photos stay outside the repository.
+
+## Cymbals
+
+We used [Paiste's product catalogue](https://www.paiste.com/en/support/s-dealers/product-data) to group edge, bow, bell, stick and pedal examples. Product photos helped distinguish folded edges, finishes and surface treatment. They cannot establish the thickness profile or confirm which individual disc was recorded. Two implausibly labelled splash entries and a duplicate clip were excluded.
+
+The [manifest](../../scripts/drum_cymbals.csv) records 218 development clips and 57 check clips. The split keeps the articulations of each model together. The check set was reserved before this pass. Some catalogue recordings had been explored during earlier development, so this is a check on the revision, not a blind listening study.
+
+Below are medians for three rendered velocities per articulation. The centroid measures the brightness of the 30–220 ms body in Hz. Peak time and the last block above −40 dB are in ms. The last two columns pair the new render with the reserved recordings.
+
+| Strike | Check clips | Earlier centroid | Revised centroid | Recorded centroid | Peak time | Last −40 dB |
+|---|---:|---:|---:|---:|---:|---:|
+| Crash | 4 | 2303 | 4653 | 5978 | 140 / 85 | 3000 / 3245 |
+| China | 6 | 1942 | 5136 | 5493 | 100 / 75 | 1970 / 2495 |
+| Splash | 3 | 5018 | 6824 | 9034 | 40 / 50 | 1280 / 1290 |
+| Ride bow | 4 | 2228 | 6719 | 6786 | 0 / 0 | 4180 / 5445 |
+| Ride bell | 4 | 3347 | 3957 | 4223 | 0 / 0 | 2650 / 4435 |
+| Hat pedal | 12 | 5571 | 8497 | 8569 | 0 / 20 | 220 / 200 |
+| Hat closed | 12 | 8647 | 9216 | 9751 | 0 / 20 | 280 / 230 |
+| Hat open | 12 | 5255 | 5957 | 6520 | 0 / 20 | 3160 / 515 |
+
+The crash now swells as energy moves into dense resonances. The short-lived upper bands of the splash fade faster than the lower wash. The ride's early tip sound is strongest away from the cup. The ride still loses too much quiet sustain and the splash is darker than the catalogue median. Open hat clips contain a pedal close. A freely ringing model should ring longer. The [Big Rusty Drums](https://karoryfer-samples.myshopify.com/pages/free-big-rusty-drums) close mic gave 70, 140, 265, 595, 725 and 1290 ms to −20 dB from tight to fully open. The simulation gives 130, 660 and 1330 ms at closed, halfway and open.
+
+To repeat the comparison, place a copy of the CSV next to the corresponding MP3 files. Each numeric filename before its extension is the file ID at `https://www.paiste.com/file/ID`. The script checks SHA-256 hashes and does no downloading. Use the render command in the [drum guide](drums.md) and install NumPy, SciPy and FFmpeg.
+
+```sh
+python3 scripts/compare_drums.py manifest /path/to/drum_cymbals.csv --extended
+python3 scripts/compare_drums.py manifest /path/to/drum_cymbals.csv --extended --split test
+python3 scripts/compare_drums.py sim "$DRUM_RENDER_DIR" --extended
+```
+
+For other sets use columns `model,split,kind,file` with optional `channel` (zero-based WAV channel) and `sha256`. Omit channel to average the channels. Use `train` or `test` for split. Extended output includes two 190 ms windows starting at 250 and 800 ms. Only complete windows above −40 dB contribute. The last column flags the count of files ending within 100 ms of the last block above −40 dB.
+
+## Kick and snare
+
+The kick comparison covered 262 strikes across [Virtuosity](https://versilian-studios.com/virtuosity-drums/), [CrocellKit](https://www.drumgizmo.org/wiki/doku.php?id=kits:crocellkit), Big Rusty Drums and [Naked Drums](https://github.com/sfzinstruments/WilkinsonAudio.NakedDrums/tree/407732a548606ac715ad8f3fbac63d9f4df77c0d). Multiple microphones are different views of the same strike. On the last kit, the inside mic's attack power above 1.5 kHz went from −52 to −26 dB over five velocity layers. The model increases the click with velocity, with a larger change for compliant tips. Heavy muffling shortens the ring independently of burying the beater. The weight slider marks the range in [Drum's beater survey](https://drummagazine.com/beat-it-43-bass-drum-beaters-reviewed/).
+
+The snare and tom review covered 1,802 snare files and 1,284 tom files, including [Super Sweet Samples](https://supersweetsamples.com/free-drum-samples) and [MDLib](https://www.mattprockup.com/percussion-dataset). For the latter, see Matthew Prockup, Erik M. Schmidt, Jeffrey J. Scott and Youngmoo E. Kim, “Toward Understanding Expressive Percussion Through Content Based Analysis,” ISMIR 2013, pp. 143–148. That set is for education and research only. Side stick on Virtuosity reached −20/−40 dB at 40/155 ms, Big Rusty at 50/265 ms. Longer hoop resonances moved our 20/60 ms to 60/130 ms. The room and sympathetic response still influence the tail.

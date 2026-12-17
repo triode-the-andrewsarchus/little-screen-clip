@@ -231,7 +231,7 @@ fn render_drum_comparisons() {
             }
             let mut writer =
                 hound::WavWriter::create(dir.join(format!("{n}-{j}.wav")), spec).unwrap();
-            for _ in 0..spec.sample_rate * 4 {
+            for _ in 0..spec.sample_rate * if metal(id) { 9 } else { 4 } {
                 let [a, b] = e.frame();
                 writer.write_sample((a + b) * 0.5).unwrap();
             }
@@ -438,8 +438,26 @@ fn moving_a_mic_changes_the_signal_but_never_the_vibration() {
 }
 
 #[test]
+fn felt_beater_has_a_softer_click_relative_to_the_note_at_low_velocity() {
+    let p = Kit::default().pieces[KICK];
+    let [soft, hard] = [0.4, 1.].map(|speed| {
+        let mut voice = Voice::new(KICK, p);
+        voice.hit(p, 0.1, speed, 0.);
+        let mut note = 0.;
+        let mut click = 0.;
+        for _ in 0..1440 {
+            let [head, attack] = voice.frame(p, 0.);
+            note += head * head;
+            click += attack * attack;
+        }
+        click / note
+    });
+    assert!(hard > 10. * soft, "{hard} {soft}");
+}
+
+#[test]
 fn plate_wash_rises_after_the_attack_and_chokes_while_rising() {
-    for id in [CHINA, SPLASH] {
+    for id in [CHINA, SPLASH, CRASH] {
         let p = Kit::default().pieces[id];
         let mut v = Voice::new(id, p);
         v.hit(p, 0.9, 0.8, 0.);

@@ -105,7 +105,7 @@ Relevant acoustics include [coupled drumheads](https://huskiecommons.lib.niu.edu
 
 ## Comparing against recordings
 
-These reference recordings stay outside the project. The app synthesizes every hit locally.
+See the [expanded calibration and reserved comparisons](drum-calibration.md) for the latest results. These reference recordings stay outside the project. The app synthesizes every hit locally.
 
 * [TU Berlin anechoic array database](https://depositonce.tu-berlin.de/items/b194da8b-e98c-4761-9100-2b0bb6ba93e8), [technical documentation](https://api-depositonce.tu-berlin.de/server/api/core/bitstreams/8d25bc14-a882-4f45-be0d-7e0c0035221c/content) and [instrument notes](https://api-depositonce.tu-berlin.de/server/api/core/bitstreams/d774aa3c-50f6-4170-bc14-67d7ab1b44be/content). The 19 hand-crank and 18 pedal timpani recordings have 32 calibrated, frequency-compensated microphone channels. Compare capsules 13, 1, 29 and 19 at different elevations. Capsule 13 faces the head at 2.06 m. The SOFA metadata says D2 with A at 430 Hz. The dominant measured partial directly above the head is near 142 Hz. The comparison render targets that observed peak, without equating it with the score pitch. Mallet and strike location affect the overtone balance. A single close-mic model only approximates the directional differences.
 * [M. Cheshire, Kick Drum Microphone Taxonomy, AES 159th Convention](https://github.com/Matthew-Cheshire/kick-taxonomy-aes-159th). Four strikes for each of 46 configurations using 32 microphones, with the kick-out position centered on the port. The same drum and tuning help isolate microphone variation. The supplied files are loudness-normalized.

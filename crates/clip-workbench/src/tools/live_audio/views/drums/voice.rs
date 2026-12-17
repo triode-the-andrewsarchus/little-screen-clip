@@ -198,7 +198,7 @@ impl Voice {
                 };
                 m.radiation =
                     response * mass / (0.016 + 0.06 * area) * (p.pitch(self.id) / m.hz).min(1.);
-            } else if matches!(self.id, CHINA | SPLASH) {
+            } else if matches!(self.id, CHINA | SPLASH | CRASH) {
                 // Long-wavelength motion cancels between the front and
                 // back of a free plate. A folded edge strengthens the mid band.
                 let cutoff = 940. * (18. / p.size) * (1. + p.plate.lip);
@@ -359,11 +359,21 @@ impl Voice {
         }
         // Felt compresses gradually. Its short fibre noise is quieter
         // than the hard stick contact on a kit drum.
-        let texture = if self.id == TIMP { 0.32 } else { 1. };
+        let texture = match self.id {
+            TIMP => 0.32,
+            // The beater click grows much faster than the low drum note.
+            // Yielding felt changes more with impact speed than hard tips.
+            KICK => (v / 0.73).powf(3. - hardness),
+            _ => 1.,
+        };
         self.attack = (self.attack + v * hardness * texture).min(2.);
         self.attack_decay = (-1. / (RATE * (0.009 + 0.012 * (1. - hardness.min(1.))))).exp();
         if metal(self.id) {
-            self.rasp = (self.rasp + v * (0.5 + 0.65 * r) * p.hardness().sqrt()).min(1.65);
+            let impulse = v * (0.5 + 0.65 * r) * p.hardness().sqrt();
+            self.rasp = (self.rasp + impulse).min(1.65);
+            // Direct stick ping couples best to the bow, away from the cup.
+            let bow = (r / p.plate.bell.max(0.01)).min(1.);
+            self.wash.excite(impulse * bow);
         }
     }
     fn head_hit(&mut self, p: Piece, r: f32, v: f32, angle: f32, hardness: f32) {
@@ -418,12 +428,12 @@ impl Voice {
                 3700. * wood,
                 5540. * base,
             ][i];
-            let duration = [0.18, 0.12, 0.084, 0.061, 0.045][i] / (1. + 2. * p.damping);
+            let duration = [0.34, 0.32, 0.26, 0.16, 0.10][i] / (1. + 2. * p.damping);
             m.configure(hz, duration, 1.);
             let strength = if side {
-                [0.15, 0.44, 0.58, 0.21, 0.08]
+                [0.12, 0.37, 0.64, 0.30, 0.09]
             } else {
-                [0.33, 0.32, 0.49, 0.44, 0.28]
+                [0.3, 0.4, 0.71, 0.59, 0.38]
             };
             m.y[0] = (m.y[0] + v * strength[i] * p.hardness().sqrt()).min(1.8);
         }
@@ -670,27 +680,35 @@ impl Voice {
     }
     fn metal_detail(&mut self, p: Piece, body: f32, mut detail: f32, hiss: f32, loss: f32) -> f32 {
         let pressure = if self.id == HAT { 1. - p.open } else { 0. };
+        let base_loss = match self.id {
+            CRASH => 0.000019,
+            CHINA => 0.000033,
+            _ => 0.000030,
+        };
         let loss_rate =
-            0.00003 * (18. / p.size).max(1.) + 0.000035 * p.holes as f32 + 0.00006 * p.damping;
+            base_loss * (18. / p.size).max(1.) + 0.000035 * p.holes as f32 + 0.00006 * p.damping;
         self.rasp *= loss * (1. - loss_rate);
-        if matches!(self.id, CHINA | SPLASH) {
+        if matches!(self.id, CHINA | SPLASH | CRASH) {
             let wash = self.wash.frame(self.rasp.min(1.4), hiss + self.low, loss);
-            return wash * (0.22 + 0.21 * p.plate.hammer) + detail * 0.31;
+            return wash * (0.49 + 0.25 * p.plate.hammer) + detail * 0.53;
         }
         let clash =
             (1. + p.plate.lip * 2.6) * (0.62 + 0.8 * p.plate.hammer + 0.20 * p.plate.grooves);
         detail += hiss * clash * (self.rasp.min(1.4) + body.abs() * (0.41 + pressure * 0.32));
-        let attack = (1. - self.age as f32 / 1800.).max(0.);
-        let rate = match self.id {
-            RIDE => 0.37 + 0.31 * attack,
-            CRASH => 0.56 - 0.48 * attack,
-            HAT => 0.586 + 0.046 * (1. - p.open),
-            _ => 0.51,
+        let rate = if self.id == RIDE {
+            0.38
+        } else {
+            0.625 + 0.046 * (1. - p.open)
         };
         let rate = (rate * (0.7 + 0.55 * p.plate.grooves) * p.hardness().sqrt()).min(0.98);
         self.filtered[0] += rate * (detail - self.filtered[0]);
         self.filtered[1] += rate * (self.filtered[0] - self.filtered[1]);
-        self.filtered[1] * 1.55
+        let ping = if self.id == RIDE {
+            (self.wash.decay_tip(loss) * 0.70 + 1.03 * self.attack) * hiss
+        } else {
+            0.
+        };
+        self.filtered[1] * 1.55 + ping
     }
 }
 

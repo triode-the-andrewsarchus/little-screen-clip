@@ -346,15 +346,15 @@ fn pedal(ui: &mut Ui, p: &mut Piece) {
             ui.selectable_value(&mut p.buried, true, "Bury beater")
                 .on_hover_text("Hold the beater against the head after impact.");
         });
-        slider(
+        guided(
             ui,
             "Weight",
             &mut p.beater.grams,
-            35.,
-            150.,
+            35.0..=150.,
             base.grams,
             " g",
-        );
+            [71.,113.,160.],
+        ).on_hover_text("The green band spans 71–113 g in a survey of commercial beaters. Lighter and heavier designs are possible.");
         slider(
             ui,
             "Contact Ø",

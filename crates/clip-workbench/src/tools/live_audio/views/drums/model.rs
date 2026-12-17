@@ -459,8 +459,8 @@ impl Piece {
                 HAT => 0.72 + 7.5 * self.open.powf(1.75),
                 SPLASH => 2.7,
                 CHINA => 4.1,
-                CRASH => 6.0,
-                _ => 7.4,
+                CRASH => 7.4,
+                _ => 9.6,
             };
             return sustain
                 * [1., 0.75, 0.63, 0.53, 0.24][self.holes]
@@ -472,7 +472,10 @@ impl Piece {
         }
         if i == KICK {
             return 2.75 * (1.55 + 0.025 * self.depth)
-                / (1. + 5. * self.damping + 0.16 * self.port);
+                / (1.
+                    + 5. * self.damping
+                    + 15. * (self.damping - 0.45).max(0.)
+                    + 0.16 * self.port);
         }
         if i == TIMP {
             return [5.4, 5.8, 6.3, 4.8][self.mallet] / (1. + 6. * self.damping);

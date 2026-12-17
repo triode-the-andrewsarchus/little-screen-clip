@@ -46,17 +46,17 @@ fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
 impl Voice {
     pub(super) fn cymbal(&mut self, p: Piece) {
         self.count = PARTS;
-        self.wash.configure(p);
+        self.wash.configure(self.id, p);
         if self.id == HAT {
             // Low mechanical stand resonance and the short air pulse
             // between the plates. Both persist through a pedal rebound.
             self.rim_contact.configure(p);
             let vent = self.rim_contact.vent;
-            self.hoop[0].configure(61., 0.127, 0.61);
+            self.hoop[0].configure(61., 0.127, 0.16);
             self.hoop[1].configure(
                 (165. + 90. * vent) * 14. / p.size,
                 0.44 - 0.12 * vent,
-                0.53 - 0.23 * vent,
+                0.18 - 0.08 * vent,
             );
         }
         // Effective bending mass. Integrating a linear radial taper
@@ -97,7 +97,7 @@ impl Voice {
             let ping = cup_response(m.hz, p);
             // At the cup the rim cannot flex as far. Concentrate
             // force around the shorter, stiffer cup resonances.
-            let bell_gain = bell * (0.025 + 6.5 * ping * ping.sqrt());
+            let bell_gain = bell * (0.078 + 6.5 * ping * ping.sqrt());
             let tip = 1. / (1. + (m.hz / cutoff).powi(2));
             let (order, spatial) = surface::radial(self.id, k, r);
             let edge = spatial * (1. - bell).powi(2) * (0.6 + r) * (1. + flange * 0.7);
@@ -338,36 +338,71 @@ pub(super) struct Wash {
     transfer: f32,
     moving: f32,
     radiated: f32,
+    fast: f32,
+    fast_loss: f32,
+    bright: f32,
+    bright_out: f32,
 }
 impl Wash {
-    pub fn configure(&mut self, p: Piece) {
+    pub fn excite(&mut self, impulse: f32) {
+        self.fast = (self.fast + impulse).min(1.65);
+    }
+    pub fn decay_tip(&mut self, loss: f32) -> f32 {
+        self.fast *= loss * self.fast_loss;
+        self.fast
+    }
+    pub fn configure(&mut self, id: usize, p: Piece) {
         let g = p.plate;
         let travel = (p.size / 18.).powi(2) / p.thickness;
-        self.transfer = 1. / (RATE * (0.015 + 0.043 * g.lip) * travel.clamp(0.25, 3.));
-        let center = (2400.
+        let rise = if id == CRASH {
+            0.035
+        } else {
+            0.015 + 0.022 * g.lip
+        };
+        self.transfer = 1. / (RATE * rise * travel.clamp(0.25, 3.));
+        // High partials shed energy more rapidly than the lower shimmer.
+        // Impacts replenish the short-lived band without restarting its clock.
+        let seconds = if id == RIDE {
+            0.14
+        } else if id == CRASH {
+            0.65 / (1. + g.hammer)
+        } else {
+            0.59 * (p.size / 18.) / (1. + 1.8 * g.hammer + p.holes as f32 * 0.45)
+        };
+        self.fast_loss = (-1. / (RATE * seconds)).exp();
+        let center = (5450.
             * (18. / p.size).powf(1.65)
-            * (1.1 - 0.86 * g.lip)
+            * (1.1 - 0.5 * g.lip)
             * (0.8 + 0.42 * g.grooves)
             * p.thickness.sqrt())
         .clamp(780., 7100.);
         for (i, m) in self.bands.iter_mut().enumerate() {
-            let hz = (center * [0.74, 1., 1.35, 1.86][i]).min(16200.);
+            let hz = (center * [0.46, 0.84, 1.22, 1.78][i]).min(16200.);
             let q = (6. - 3.5 * g.hammer) * (1. + 0.3 * g.bow);
             // Apply Q directly as a decay rate, including very short
             // unresolved resonances below the main bank's 15 ms floor.
             m.hz = hz;
             m.loss = (-PI * hz / (q * RATE)).exp();
             m.tune(1.);
-            m.weight = (2. * (1. - m.loss * m.loss)).sqrt() * [0.28, 0.76, 0.4, 0.24][i];
+            m.weight = (2. * (1. - m.loss * m.loss)).sqrt() * [0.29, 0.39, 0.66, 0.42][i];
         }
     }
 
     pub fn frame(&mut self, excitation: f32, noise: f32, loss: f32) -> f32 {
         self.moving = (self.moving + self.transfer * (excitation - self.moving)) * loss;
         self.radiated = (self.radiated + self.transfer * (self.moving - self.radiated)) * loss;
+        let fast = self.decay_tip(loss);
+        self.bright = (self.bright + self.transfer * (fast - self.bright)) * loss;
+        self.bright_out =
+            (self.bright_out + self.transfer * (self.bright - self.bright_out)) * loss;
         let mut total = 0.;
-        for m in &mut self.bands {
-            m.y[0] += m.weight * noise * self.radiated;
+        for (i, m) in self.bands.iter_mut().enumerate() {
+            let amplitude = if i < 2 {
+                self.radiated
+            } else {
+                self.bright_out
+            };
+            m.y[0] += m.weight * noise * amplitude;
             m.step(loss);
             total += m.x[0];
         }
