@@ -4,7 +4,7 @@ mod console;
 mod room;
 use super::{
     model::*,
-    surface::{Buzz, bed_pickup},
+    surface::{Buzz, bed_pickup, construction::Plates},
     voice::{RATE, Scatter, Voice},
 };
 pub use console::Incidence;
@@ -517,6 +517,7 @@ impl Mics {
     }
 }
 struct Engine {
+    plates: Option<Plates>,
     contacts: Contacts,
     state: Setup,
     console: Console,
@@ -533,6 +534,7 @@ struct Engine {
 impl Engine {
     fn new(state: Setup, lights: Arc<AtomicU32>) -> Self {
         let mut s = Self {
+            plates: None,
             contacts: Contacts::default(),
             voices: std::array::from_fn(|i| {
                 let mut voice = Voice::new(i, state.kit.pieces[i]);
@@ -574,6 +576,23 @@ impl Engine {
                 };
             }
         }
+    }
+    fn install(&mut self, plates: Plates) {
+        for (id, v) in self
+            .voices
+            .iter_mut()
+            .enumerate()
+            .filter(|(id, _)| metal(*id))
+        {
+            let old = self.plates.as_ref().map_or(0, |p| p.serial(id));
+            if old != plates.serial(id) {
+                v.install(plates.get(id).cloned(), self.state.kit.pieces[id]);
+                self.mics[id].retire();
+            }
+        }
+        // Release the previous set only after the last voice has stopped
+        // borrowing it. The producer retains a reference until then.
+        self.plates = Some(plates);
     }
     fn change(&mut self, msg: Message) {
         let old_gap = self.state.kit.pieces[HAT].open;
@@ -760,12 +779,14 @@ impl Engine {
 // routed spill, faders, room reflections and the bus compressor.
 pub(super) fn coupled_strike(
     kit: Kit,
+    plates: Plates,
     mut play: Play,
     samples: usize,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Option<[Vec<f32>; N]> {
     play.looping = false;
     let mut engine = Engine::new(Setup { kit, play }, Arc::new(AtomicU32::new(0)));
+    engine.install(plates);
     engine.articulate(play.repeat(), 0., false);
     let mut tracks = std::array::from_fn(|_| Vec::with_capacity(samples));
     for i in 0..samples {
@@ -801,6 +822,7 @@ pub(super) fn trial_strike(kit: &Kit, play: Play) -> Vec<f32> {
 
 // 4 ms peak buckets retain the attack of a stick even at low UI frame rates.
 pub struct Snapshot {
+    pub plate: u64,
     pub id: usize,
     pub serial: u32,
     pub tick: u32,
@@ -943,6 +965,11 @@ impl Headroom {
 }
 
 type MeterFrame = ([f32; 2], Levels, [f32; CHANNELS]);
+struct Update {
+    message: Message,
+    plates: Option<Plates>,
+}
+
 struct Stream {
     replay: Option<Replay>,
     midi: super::pads::Link,
@@ -956,7 +983,7 @@ struct Stream {
     peak: [f32; 2],
     frames: u64,
     engine: Engine,
-    rx: rtrb::Consumer<Message>,
+    rx: rtrb::Consumer<Update>,
     fade: f32,
 }
 impl Iterator for Stream {
@@ -1049,6 +1076,7 @@ impl Stream {
             if self
                 .motion
                 .push(Snapshot {
+                    plate: v.construction.as_ref().map_or(0, |s| s.serial),
                     id,
                     serial: v.serial,
                     tick,
@@ -1079,7 +1107,13 @@ impl Stream {
     fn next_message(&mut self) -> Option<Message> {
         if !self.rx.is_empty() {
             let overlay = self.midi.controls().ok()?;
-            let mut msg = self.rx.pop().ok()?;
+            let Update {
+                message: mut msg,
+                plates,
+            } = self.rx.pop().ok()?;
+            if let Some(plates) = plates {
+                self.engine.install(plates);
+            }
             if let Some(update) = overlay {
                 update.apply(&mut msg.setup.kit, &mut msg.setup.play);
             }
@@ -1159,7 +1193,9 @@ pub struct Audio {
     pub reductions: [f32; CHANNELS],
     pub peaks: std::collections::VecDeque<[f32; 2]>,
     activity: Option<std::time::Instant>,
-    tx: Option<rtrb::Producer<Message>>,
+    tx: Option<rtrb::Producer<Update>>,
+    plates: Plates,
+    retired: Vec<Plates>,
     last: Option<Setup>,
     pub lights: Arc<AtomicU32>,
     pub error: Option<&'static str>,
@@ -1185,6 +1221,7 @@ impl Audio {
         self.scope.is_some() && self.peaks.is_empty()
     }
     pub fn poll(&mut self) -> bool {
+        self.retired.retain(Plates::shared);
         let Some(rx) = &mut self.scope else {
             return false;
         };
@@ -1234,7 +1271,10 @@ impl Audio {
         let tap = self.input.connect();
         let replay = self.replay.take();
         let lights = self.lights.clone();
-        let _ = tx.push(Message { setup, action });
+        let _ = tx.push(Update {
+            message: Message { setup, action },
+            plates: Some(self.plates.clone()),
+        });
         std::thread::Builder::new()
             .name("drum-kit".into())
             .spawn(move || {
@@ -1266,18 +1306,22 @@ impl Audio {
         self.activity = Some(std::time::Instant::now());
         Ok(())
     }
-    pub fn send(&mut self, kit: Kit, play: Play, action: Option<Action>) {
-        let setup = Setup { kit, play };
-        if self.tx.is_none() {
-            if self.replay.is_none() && action.is_none() && !play.looping && !self.midi.enabled() {
-                return;
-            }
-            if self.error.is_some() && action.is_none() {
-                return;
-            }
-            self.error = self.start(setup, action).err();
+    fn wake(&mut self, setup: Setup, action: Option<Action>, plates: &Plates) {
+        // Background edits may update the next sound, but only an
+        // explicit strike should retry a failed output connection.
+        let active = self.replay.is_some() || setup.play.looping || self.midi.enabled();
+        if action.is_none() && (!active || self.error.is_some()) {
             return;
         }
+        self.plates = plates.clone();
+        self.error = self.start(setup, action).err();
+    }
+
+    pub fn send(&mut self, kit: Kit, play: Play, action: Option<Action>, plates: &Plates) {
+        let setup = Setup { kit, play };
+        let Some(tx) = &mut self.tx else {
+            return self.wake(setup, action, plates);
+        };
         if action.is_some()
             || play.looping
             || self
@@ -1286,17 +1330,24 @@ impl Audio {
         {
             self.activity = Some(std::time::Instant::now());
         }
-        if action.is_none() && self.last == Some(setup) {
+        let changed = self.plates != *plates;
+        if !changed && action.is_none() && self.last == Some(setup) {
             return;
         }
-        if let Some(tx) = &mut self.tx {
-            if tx.push(Message { setup, action }).is_ok() {
-                self.error = None;
-                self.last = Some(setup);
-            } else {
-                self.error = Some("Audio queue full");
-            }
+        let update = Update {
+            message: Message { setup, action },
+            plates: changed.then(|| plates.clone()),
+        };
+        if tx.push(update).is_err() {
+            self.error = Some("Audio queue full");
+            return;
         }
+        if changed {
+            self.retired
+                .push(std::mem::replace(&mut self.plates, plates.clone()));
+        }
+        self.error = None;
+        self.last = Some(setup);
     }
 }
 

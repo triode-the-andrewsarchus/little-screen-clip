@@ -197,6 +197,8 @@ pub struct Bank<const N: usize> {
     pub under: Axes<N>,
     pub inverse_mass: [f32; N],
     pub radiation: [f32; N],
+    /// Signed listener projection of each partner in its actual frame.
+    pub observer: Axes<N>,
     pub absorption: [f32; N],
     pub phase: Rotation<[f32; N]>,
 }
@@ -211,6 +213,10 @@ impl<const N: usize> Default for Bank<N> {
             under: Axes::default(),
             inverse_mass: [0.; N],
             radiation: [0.; N],
+            observer: Axes {
+                first: [1.; N],
+                second: [0.42; N],
+            },
             absorption: [0.; N],
             phase: Rotation {
                 sin: [0.; N],
@@ -237,7 +243,7 @@ impl<const N: usize> Bank<N> {
     }
     pub fn project(&self, i: usize, [x, y]: Pair) -> [f32; 3] {
         [
-            (x + y * 0.42) * self.radiation[i],
+            (x * self.observer.first[i] + y * self.observer.second[i]) * self.radiation[i],
             x * self.mic.first[i] + y * self.mic.second[i],
             x * self.under.first[i] + y * self.under.second[i],
         ]
@@ -295,7 +301,8 @@ fn render<S: Simd, const N: usize>(
             let membrane = read(&bank.inverse_mass).simd_gt(0.);
             [membrane.select(y[0], x[0]), membrane.select(y[1], x[1])]
         };
-        let body = (a + b * 0.42) * read(&bank.radiation);
+        let body = (a * read(&bank.observer.first) + b * read(&bank.observer.second))
+            * read(&bank.radiation);
         let near = a * read(&bank.mic.first) + b * read(&bank.mic.second);
         let far = a * read(&bank.under.first) + b * read(&bank.under.second);
         // Horizontal additions feed other coupled voices. A tree reduction
@@ -387,6 +394,7 @@ mod tests {
             bank.inverse_mass[i] = if i % 5 == 3 { 0. } else { 2. + t };
             bank.absorption[i] = 0.4 + t;
             bank.radiation[i] = 2. * t - 0.5;
+            bank.observer.set(i, [1. - t, 0.42 - t * t]);
         }
         bank
     }

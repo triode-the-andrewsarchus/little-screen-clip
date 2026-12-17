@@ -19,6 +19,7 @@ pub struct Motion {
     basis: Vec<Field>,
     frames: Vec<sound::Snapshot>,
     id: Option<usize>,
+    plate: u64,
     cursor: f32,
     paused: bool,
     replay: bool,
@@ -35,8 +36,14 @@ impl Motion {
         self.paused = false;
         self.replay = false;
     }
-    pub(super) fn capture(&mut self, id: usize, audio: &mut Audio) {
-        if self.id != Some(id) {
+    pub(super) fn capture(
+        &mut self,
+        id: usize,
+        audio: &mut Audio,
+        plates: &surface::construction::Plates,
+    ) {
+        if self.id != Some(id) || self.plate != plates.serial(id) {
+            self.plate = plates.serial(id);
             self.clear();
             self.id = Some(id);
             self.basis.clear();
@@ -54,7 +61,7 @@ impl Motion {
         }
         let Some(rx) = &mut audio.motion else { return };
         while let Ok(f) = rx.pop() {
-            if f.id != id {
+            if f.id != id || f.plate != self.plate {
                 continue;
             }
             if self
@@ -643,7 +650,8 @@ impl Drums {
         let id = self.play.selected;
         let start = ui.cursor().top();
         if self.motion.id != Some(id) {
-            self.motion.capture(id, &mut self.audio);
+            self.motion
+                .capture(id, &mut self.audio, &self.builder.plates);
         }
         self.motion.controls(ui, id);
         let height = (h - (ui.cursor().top() - start) - 47.).max(150.);

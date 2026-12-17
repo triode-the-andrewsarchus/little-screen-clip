@@ -1,5 +1,6 @@
 //! Playable drum workbench and guided acoustic tuning.
 mod analysis;
+mod construction;
 mod controls;
 mod library;
 mod mix;
@@ -24,6 +25,7 @@ use sound::{Action, Audio, Pattern, Play, Stroke};
 pub(in crate::tools::live_audio) struct Drums {
     kit: Kit,
     library: library::Library,
+    builder: construction::Builder,
     undo: [egui::util::undoer::Undoer<library::Snapshot>; 2],
     other: Option<library::Snapshot>,
     b: bool,
@@ -57,6 +59,7 @@ impl Drums {
         self.pad_view.learning = None;
         self.takes.stop(&mut self.audio.input);
         self.audio.stop();
+        self.builder.stop();
         self.analysis.stop();
         self.motion.clear();
         self.pedal_open = None;
@@ -96,11 +99,12 @@ impl Drums {
         } else {
             self.pedal_open.unwrap_or(*gap)
         };
-        kit
+        self.builder.plates.voiced(kit)
     }
     fn trigger(&mut self, a: Action) {
         self.publish_pads();
-        self.audio.send(self.playing_kit(), self.play, Some(a));
+        self.audio
+            .send(self.playing_kit(), self.play, Some(a), &self.builder.plates);
     }
     fn strike(&mut self) {
         if self.play.selected != HAT || self.play.stroke != Stroke::Shoulder {
@@ -497,11 +501,26 @@ impl Drums {
     }
     fn response(&self, ui: &mut Ui, h: f32) {
         let i = self.play.selected;
-        let voice = voice::Voice::new(i, self.kit.pieces[i]);
+        let projected = |piece, plate: Option<&std::sync::Arc<surface::construction::Solution>>| {
+            let mut v = voice::Voice::new(i, piece);
+            if let Some(s) = plate {
+                v.install(Some(s.clone()), s.voicing(piece));
+            }
+            v
+        };
+        let comparison = self.other.as_ref().and_then(|k| {
+            let p = k.kit.pieces[i];
+            let plate = if let Some(d) = k.designs.get(&i).filter(|d| d.enabled) {
+                Some(self.builder.lookup(i, p, d)?)
+            } else {
+                None
+            };
+            Some(projected(p, plate))
+        });
         ui.horizontal_wrapped(|ui| {
             ui.strong("Resonances");
             ui.weak("Mode strength · Hz");
-            if self.other.is_some() {
+            if comparison.is_some() {
                 ui.colored_label(
                     trace_color(ui, GOLD),
                     if self.b { "A reference" } else { "B reference" },
@@ -535,10 +554,14 @@ impl Drums {
                 }
             }
         };
-        if let Some(k) = &self.other {
-            bars(&voice::Voice::new(i, k.kit.pieces[i]), GOLD, -3.);
+        if let Some(other) = comparison {
+            bars(&other, GOLD, -3.);
         }
-        bars(&voice, AQUA, 0.);
+        bars(
+            &projected(self.kit.pieces[i], self.builder.plates.get(i)),
+            AQUA,
+            0.,
+        );
     }
     fn kit_view(&mut self, ui: &mut Ui, height: f32, setup: &Setup, reference: f32) {
         let width = (ui.available_width() * 0.38).clamp(410., 610.);
@@ -605,7 +628,14 @@ impl Drums {
         if self.kit.present != previous {
             self.reconcile_layout();
         }
-        self.motion.capture(self.play.selected, &mut self.audio);
+        self.builder.update(
+            ui.ctx(),
+            &self.kit,
+            &self.library.designs,
+            self.play.selected,
+        );
+        self.motion
+            .capture(self.play.selected, &mut self.audio, &self.builder.plates);
         self.analysis.collect(self.play.selected, &mut self.audio);
         let height = ui.available_height().clamp(610., 2000.);
         if self.pad_view.visible {
@@ -627,7 +657,8 @@ impl Drums {
             !self.pad_view.visible && !self.mix_mode && self.motion.focused,
         );
         self.publish_pads();
-        self.audio.send(self.playing_kit(), self.play, None);
+        self.audio
+            .send(self.playing_kit(), self.play, None, &self.builder.plates);
         if self.audio.pending() {
             ui.ctx().request_repaint_after(Duration::from_millis(25));
         }
@@ -652,7 +683,8 @@ impl Drums {
             let title = if self.b == b {
                 self.library.title(&self.library.selected, &self.kit)
             } else if let Some(other) = &self.other {
-                self.library.title(&other.name, &other.kit)
+                self.library
+                    .title_with(&other.name, &other.kit, &other.designs)
             } else {
                 "Start with a copy of the current setup".into()
             };

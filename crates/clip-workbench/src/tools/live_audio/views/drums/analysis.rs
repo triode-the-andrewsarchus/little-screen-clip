@@ -555,9 +555,13 @@ impl Drums {
             self.closeup(&mut cols[0], height);
             if self.analysis.rings.visible {
                 let kit = self.playing_kit();
-                self.analysis
-                    .rings
-                    .show(&mut cols[1], height, kit, self.play);
+                self.analysis.rings.show(
+                    &mut cols[1],
+                    height,
+                    kit,
+                    self.play,
+                    self.builder.plates.clone(),
+                );
                 return;
             }
             let chart = height * 0.5 - 38.;

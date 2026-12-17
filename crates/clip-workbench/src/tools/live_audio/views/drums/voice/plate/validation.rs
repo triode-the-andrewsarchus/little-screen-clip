@@ -1,0 +1,98 @@
+use super::*;
+use metalwork::{Design, Template};
+use surface::construction::Request;
+
+fn on_blank(id: usize, template: Template) -> (Piece, Voice) {
+    let p = Kit::default().pieces[id];
+    let mut d = Design::from_piece(p);
+    *d.face_mut(id == HAT) = template.face();
+    let s = Request::new(id, p, d).solve(&|| false).unwrap();
+    let p = s.voicing(p);
+    let mut v = Voice::new(id, p);
+    v.install(Some(Arc::new(s)), p);
+    (p, v)
+}
+
+#[test]
+fn contact_motion_and_microphone_share_the_solved_axes_even_after_a_second_hit() {
+    let (mut p, mut v) = on_blank(CRASH, Template::Vintage);
+    let s = v.construction.clone().unwrap();
+    let target = s.top.sheet.cuts[4].bore.center;
+    v.hit(p, target.norm(), 0.83, target.y.atan2(target.x));
+    let [r, a, ..] = v.strike;
+    let point = r * metalwork::unit(a);
+    assert!(s.top.sheet.metal(point));
+    assert!((target - point).norm() > 0.02);
+    let shapes = s.sample(r, a);
+    for (k, q) in shapes.into_iter().enumerate() {
+        assert_eq!(v.modes[k].asymmetry, [s.families[k].split, 0.]);
+        let tip = v.bank.tip.pair(k);
+        assert!((tip[0] * q[1] - tip[1] * q[0]).abs() < 2e-5);
+    }
+    let mut energy = 0.;
+    for _ in 0..970 {
+        let body = v.frame(p, 0.);
+        energy += dot(body, body);
+    }
+    assert!(energy > 0. && energy.is_finite());
+    let before = v.field();
+    assert!(before.iter().any(|q| dot(*q, *q) > 1e-13));
+    let mic = v.bank.mic.first;
+    p.azimuth += 47.;
+    v.configure(p);
+    assert_eq!(before, v.field());
+    assert_ne!(mic, v.bank.mic.first);
+    for (k, shape) in s.pickup(p.close_mic()).into_iter().enumerate() {
+        assert_eq!(shape.map(|x| x * v.bank.radiation[k]), v.bank.mic.pair(k));
+    }
+    v.hit(p, 0.95, 0.8, 0.32);
+    assert_eq!(v.field(), before);
+    v.install(None, p);
+    assert_eq!(v.field(), [[0.; 2]; PARTS]);
+    let baseline = Voice::new(CRASH, p);
+    assert_eq!(
+        v.modes().collect::<Vec<_>>(),
+        baseline.modes().collect::<Vec<_>>()
+    );
+    assert_eq!(v.bank.observer.first, baseline.bank.observer.first);
+}
+
+#[test]
+fn unpowered_collisions_with_a_flat_vented_lower_plate_transfer_but_cannot_add_energy() {
+    let (mut p, mut v) = on_blank(HAT, Template::Vent);
+    p.open = 0.;
+    v.configure(p);
+    let s = v.construction.as_ref().unwrap();
+    assert!(s.bottom.as_ref().unwrap().profile.bell == 0.);
+    assert_ne!(v.bank.inverse_mass[0], v.bank.inverse_mass[1]);
+    let energy = |v: &Voice| {
+        (0..6)
+            .map(|k| v.bank.y.norm_squared(k) / v.bank.inverse_mass[k])
+            .sum::<f32>()
+    };
+    for j in 0..SECTORS {
+        v.noise = j as u32;
+        for i in 0..3 {
+            let q = v.rim_contact.sectors[j].basis[i];
+            v.bank
+                .x
+                .set(i * 2, q.map(|x| x * 0.001 * TAU * v.modes[i * 2].hz));
+            v.bank.y.set(i * 2, q);
+            v.bank.y.set(i * 2 + 1, [0.; 2]);
+        }
+        let e0 = energy(&v);
+        v.hat_contact(p);
+        assert!(energy(&v) < e0);
+        assert!((0..3).any(|i| v.bank.y.norm_squared(2 * i + 1) > 1e-15));
+    }
+    for gap in [1., 0.85, 0.5, 0.05, 0., 0.9] {
+        v.pedal(p.open, gap, 0.8);
+        p.open = gap;
+        v.configure(p);
+        v.hit(p, 0.88, 0.91, gap);
+        for _ in 0..2304 {
+            let y = v.frame(p, 0.);
+            assert!(dot(y, y) < 100.);
+        }
+    }
+}

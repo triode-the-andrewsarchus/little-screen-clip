@@ -6,12 +6,14 @@ mod brush;
 mod gel;
 mod plate;
 mod wires;
+use super::surface::construction::Solution;
 use super::{
     model::*,
     surface::{self, Field, HEAD_PARTS, PARTS, Pair, Stick, dot},
 };
 use little_clip_core::audio::modal::{Axes, Bank, Rotation};
 use std::f32::consts::{PI, TAU};
+use std::sync::Arc;
 pub use wires::Positions;
 type Motion = Bank<PARTS>;
 
@@ -196,6 +198,7 @@ pub struct Voice {
     sweeper: Option<Box<brush::Sweeper>>,
     pads: Box<[gel::Pad; 2]>,
     wash: plate::Wash,
+    pub(super) construction: Option<Arc<Solution>>,
     pub grip: plate::Grip,
     rim_contact: plate::RimContact,
     count: usize,
@@ -245,6 +248,7 @@ impl Voice {
             sweeper: (id == SNARE).then(Box::default),
             pads: Box::default(),
             wash: plate::Wash::new(id),
+            construction: None,
             grip: Default::default(),
             rim_contact: Default::default(),
             count: 0,
@@ -291,6 +295,21 @@ impl Voice {
         self.bank.y.set(k, [0.; 2]);
         self.bank.tip.set(k, [0.; 2]);
     }
+    pub fn install(&mut self, solution: Option<Arc<Solution>>, p: Piece) {
+        // Do not reinterpret velocities in an unrelated eigenbasis.
+        // Changes to mics, pedal, playing style etc. retain the same bank.
+        self.retire();
+        self.construction = solution;
+        self.configure(p);
+    }
+
+    fn metal_point(&self, p: Piece, r: f32, a: f32) -> (f32, f32) {
+        match &self.construction {
+            Some(s) => s.top.sheet.nearest(r, a),
+            None => nearest_metal(p.holes, r, a),
+        }
+    }
+
     pub fn configure(&mut self, p: Piece) {
         if metal(self.id) {
             self.cymbal(p);
@@ -333,7 +352,14 @@ impl Voice {
         }
         self.configure_radiation(p.close_mic());
         for (pad, gel) in self.pads.iter_mut().zip(p.gels) {
-            pad.configure(self.id, p.size, gel, &self.modes[..self.count], &self.bank);
+            pad.configure(
+                self.id,
+                p.size,
+                gel,
+                &self.modes[..self.count],
+                &self.bank,
+                self.construction.as_deref(),
+            );
         }
     }
     fn configure_radiation(&mut self, p: Piece) {
@@ -351,6 +377,10 @@ impl Voice {
         let batter = self.modes[1].participation;
         let resonant = self.modes[12].participation;
 
+        let solved = self
+            .construction
+            .as_ref()
+            .map(|s| [s.pickup(p), s.pickup(under)]);
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
             if !metal(self.id) {
                 (self.bank.inverse_mass[k], self.bank.radiation[k]) =
@@ -369,11 +399,18 @@ impl Voice {
             self.bank.radiation[k] *= m.participation;
             self.bank.mic.set(
                 k,
-                surface::pickup(self.id, k, p).map(|v| v * self.bank.radiation[k]),
+                solved
+                    .as_ref()
+                    .map_or_else(|| surface::pickup(self.id, k, p), |s| s[0][k])
+                    .map(|v| v * self.bank.radiation[k]),
             );
-            self.bank
-                .under
-                .set(k, surface::pickup(self.id, k, under).map(|v| v * bottom));
+            self.bank.under.set(
+                k,
+                solved
+                    .as_ref()
+                    .map_or_else(|| surface::pickup(self.id, k, under), |s| s[1][k])
+                    .map(|v| v * bottom),
+            );
             if self.id == KICK {
                 m.muffle(k, &p, self.bank.inverse_mass[k]);
             }
@@ -711,7 +748,7 @@ impl Voice {
     }
     pub fn hit(&mut self, p: Piece, r: f32, v: f32, angle: f32) {
         let (r, angle) = if metal(self.id) {
-            nearest_metal(p.holes, r, angle)
+            self.metal_point(p, r, angle)
         } else {
             (r, angle)
         };
@@ -1054,11 +1091,12 @@ impl Voice {
         let mut field = [[0.; 2]; PARTS];
         let pitch = self.modes[0].hz;
         for (k, (q, m)) in field.iter_mut().zip(&self.modes[..self.count]).enumerate() {
-            *q = self
-                .bank
-                .x
-                .pair(k)
-                .map(|x| x * m.participation * pitch / m.hz.max(1.));
+            let hz = self
+                .construction
+                .as_ref()
+                .map_or([m.hz; 2], |s| s.families[k].frequencies());
+            let x = self.bank.x.pair(k);
+            *q = std::array::from_fn(|i| x[i] * m.participation * pitch / hz[i].max(1.));
         }
         field
     }
@@ -1271,7 +1309,9 @@ impl Voice {
         let loss = self.damping(p, drive);
         self.contact *= if self.contact > 1. { 0.9995 } else { 0.99972 };
         if self.id == HAT {
-            let touches = self.rim_contact.advance(&self.modes, &mut self.bank);
+            let touches =
+                self.rim_contact
+                    .advance(&self.modes, &mut self.bank, self.construction.as_deref());
             if let Some(mask) = &mut self.pedal_rim {
                 *mask |= touches;
             }
@@ -1398,7 +1438,7 @@ impl Voice {
         } else {
             detail
         };
-        if metal(self.id) && p.holes == PRACTICE {
+        if metal(self.id) && (p.holes == PRACTICE || self.wash.fine > 0.) {
             self.practice_output(body, detail)
         } else {
             [body, detail]
@@ -1407,16 +1447,20 @@ impl Voice {
     // Closely spaced bores vent both faces. Reduce all radiation paths
     // without muting the plate motion or the stick's rebound.
     fn practice_output(&mut self, body: f32, detail: f32) -> [f32; 2] {
-        const PRESSURE: f32 = 0.077; // About 22 dB below solid.
-        let plate = if self.id == HAT {
-            PRESSURE
+        let (pressure, fine) = if self.construction.is_some() {
+            (self.wash.output, self.wash.fine)
         } else {
-            PRESSURE * 0.22
+            (0.077, 1.)
+        }; // About 22 dB below solid.
+        let plate = if self.id == HAT {
+            pressure
+        } else {
+            pressure * (0.22 + 0.78 * (1. - fine))
         };
         self.local = self.local.map(|x| x * plate);
-        self.under_detail *= PRESSURE;
-        self.bow_onset *= PRESSURE;
-        [body * plate, detail * PRESSURE]
+        self.under_detail *= pressure;
+        self.bow_onset *= pressure;
+        [body * plate, detail * pressure]
     }
     // Most surfaces receive pressure in two modes. An untouched surface
     // stays in that subspace until another contact can transfer momentum.

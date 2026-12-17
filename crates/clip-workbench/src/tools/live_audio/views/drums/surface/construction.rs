@@ -4,11 +4,16 @@ use element::{Alloy, Disc, Mesh};
 pub use field::{RINGS, SPOKES};
 use metalwork::{Design, Sheet};
 use std::f64::consts::TAU;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering::Relaxed},
+};
 
 mod blank;
 mod eigen;
 mod element;
 mod field;
+mod finish;
 mod radiation;
 mod ritz;
 mod work;
@@ -26,6 +31,18 @@ pub struct Request {
 impl Request {
     pub fn new(slot: usize, p: Piece, design: Design) -> Self {
         let hats = slot == HAT;
+        Self {
+            stock: Self::stock(p, hats),
+            design,
+            hats,
+        }
+    }
+
+    pub fn matches(&self, p: Piece, d: &Design) -> bool {
+        self.stock == Self::stock(p, self.hats) && self.design == *d
+    }
+
+    fn stock(p: Piece, hats: bool) -> blank::Stock {
         // Playing controls, the pedal opening and mic placement don't
         // invalidate the eigensystem.
         let plate = Plate {
@@ -37,16 +54,11 @@ impl Request {
             bottom_ratio: if hats { p.plate.bottom_ratio } else { 1. },
             ..Plate::default()
         };
-        let stock = blank::Stock {
+        blank::Stock {
             diameter: p.size,
             thickness: p.thickness,
             alloy: p.material,
             plate,
-        };
-        Self {
-            stock,
-            design,
-            hats,
         }
     }
 
@@ -63,6 +75,7 @@ impl Request {
             let mesh = stock.mesh(face);
             let stride = 1 + usize::from(self.hats);
             let list = blank::candidates(&mesh, cancel)?;
+            let population = finish::population(&list);
             let (trial, n) = blank::reduce(list, PARTS / stride, sheet.symmetry != 0);
             if n == 0 {
                 return None;
@@ -95,7 +108,14 @@ impl Request {
                 }
             }
             radiation::project(&grid, &sheet, &mut families, i, stride);
+            let finish = finish::Finish::new(
+                &sheet,
+                population,
+                &trial[..n],
+                families.iter().skip(i).step_by(stride).copied(),
+            );
             Some(Skin {
+                finish,
                 sheet,
                 expansion,
                 mass: modes.mass as f32,
@@ -108,7 +128,10 @@ impl Request {
         let top = build(0)?;
         let bottom = if self.hats { Some(build(1)?) } else { None };
         let (rim, air_gap_mm) = meeting(&top, bottom.as_ref());
+        static NEXT: AtomicU64 = AtomicU64::new(1);
         Some(Solution {
+            stock: self.stock,
+            serial: NEXT.fetch_add(1, Relaxed),
             rim,
             air_gap_mm,
             top,
@@ -120,6 +143,7 @@ impl Request {
 }
 
 pub struct Skin {
+    pub finish: finish::Finish,
     pub sheet: Sheet,
     pub mass: f32,
     pub stress: f32,
@@ -192,6 +216,8 @@ fn meeting(top: &Skin, bottom: Option<&Skin>) -> (Vec<Rim>, f32) {
 }
 
 pub struct Solution {
+    stock: blank::Stock,
+    pub serial: u64,
     pub rim: Vec<Rim>,
     pub air_gap_mm: f32,
     pub top: Skin,
@@ -209,21 +235,20 @@ impl Solution {
         }
     }
 
-    /// Keep broad, measured diffuse-loss classes separate from geometry.
-    /// Neither these classes nor the profile selector retunes solved modes.
+    /// The fitted model stores construction in discrete selectors.
+    /// Custom metal gets its broadband loss from the resolved sheet.
     pub fn voicing(&self, mut p: Piece) -> Piece {
         let sheet = &self.top.sheet;
-        p.holes = if self.top.homogenized && sheet.open() > 0.15 {
-            PRACTICE
-        } else if sheet.open() < 0.018 {
-            0
-        } else if sheet.open() > 0.155 {
-            3
-        } else if sheet.cuts.len() == 8 {
-            2
-        } else {
-            1
-        };
+        p.size = self.stock.diameter;
+        p.thickness = self.stock.thickness;
+        p.material = self.stock.alloy;
+        p.plate.taper = self.stock.plate.taper;
+        p.plate.mount = self.stock.plate.mount;
+        if self.bottom.is_some() {
+            p.plate.bottom_ratio = self.stock.plate.bottom_ratio;
+        }
+        p.holes = 0;
+        p.plate.hammer = 0.23 + 0.77 * self.top.finish.work;
         let l = sheet.lathe;
         p.plate.grooves = l.outer + (l.inner - l.outer) * l.boundary.powi(2);
         p.plate.bell = self.top.profile.bell;
@@ -262,5 +287,41 @@ impl Solution {
             skin.expansion.evaluate(r, a, &mut out, i, stride);
         }
         out
+    }
+}
+
+/// Immutable delivery to the audio worker and the offline analysis jobs.
+/// A new revision only replaces entries whose eigenbasis changed.
+#[derive(Clone, Default)]
+pub struct Plates(Arc<[Option<Arc<Solution>>; N]>);
+
+impl PartialEq for Plates {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Plates {
+    pub fn get(&self, slot: usize) -> Option<&Arc<Solution>> {
+        self.0[slot].as_ref()
+    }
+    pub fn serial(&self, slot: usize) -> u64 {
+        self.get(slot).map_or(0, |s| s.serial)
+    }
+    pub fn set(&mut self, slot: usize, value: Option<Arc<Solution>>) {
+        if self.serial(slot) != value.as_ref().map_or(0, |s| s.serial) {
+            Arc::make_mut(&mut self.0)[slot] = value;
+        }
+    }
+    pub fn voiced(&self, mut kit: Kit) -> Kit {
+        for (p, s) in kit.pieces.iter_mut().zip(self.0.iter()) {
+            if let Some(s) = s {
+                *p = s.voicing(*p);
+            }
+        }
+        kit
+    }
+    pub fn shared(&self) -> bool {
+        Arc::strong_count(&self.0) > 1
     }
 }

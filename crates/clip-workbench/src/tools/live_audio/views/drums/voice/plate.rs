@@ -1,6 +1,9 @@
-//! Reduced bending model for bowed plates. These are comparative estimates,
-//! not measurements of a particular casting or a finite-element solution.
+//! Bowed plates. The calibrated model uses fitted or free-plate modes.
+//! Custom blanks replace their frequencies, vectors and splitting as a unit.
 use super::*;
+mod solved;
+#[cfg(test)]
+mod validation;
 
 // A one-shot grab releases on the next strike. A pressure sensor keeps
 // the hand on the edge until the controller explicitly releases it.
@@ -132,7 +135,6 @@ fn fitted_resonance(id: usize, p: &Piece, k: usize, cut: f32) -> (f32, f32, f32)
 }
 
 fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
-    let g = p.plate;
     let cut = [0., 0.13, 0.19, 0.28, 0.47][p.holes];
     let (hz, t, irregular) = if surface::free_plate::applies(id) {
         surface::free_plate::resonance(k, &p, cut)
@@ -140,6 +142,13 @@ fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
         fitted_resonance(id, &p, k, cut)
     };
     let hz = (hz * [1., 0.87, 1.16, 0.94, 1.05][p.variant]).max(32.);
+    response(id, p, hz, t, irregular, cut)
+}
+
+// Loss and broad contact weighting for the same 48 retained families
+// in either model. The solved model has no synthetic casting perturbation.
+fn response(id: usize, p: Piece, hz: f32, t: f32, irregular: f32, cut: f32) -> PlateMode {
+    let g = p.plate;
     let center = if id == RIDE { 2700. } else { 5500. } * (0.72 + g.grooves * 0.5);
     let brightness = [1., 1.15, 0.88, 0.91][p.material];
     let efficiency = brightness * (0.95 + t.sqrt()) * 0.16 / (1. + (hz / center).powi(2));
@@ -209,6 +218,11 @@ impl Voice {
     pub(super) fn cymbal(&mut self, p: Piece) {
         self.count = PARTS;
         self.wash.configure(self.id, p);
+        if let Some(s) = &self.construction {
+            self.wash.on_blank(self.id, p, s);
+        } else if let Some(scatter) = &mut self.wash.scatter {
+            scatter.configure(p, &self.wash.bands);
+        }
         // Linearized amplitude loss per sample, relative to a crash at
         // 100 dB/s. Larger, heavier plates retain more of their motion.
         let rate = match self.id {
@@ -223,6 +237,9 @@ impl Voice {
             // Low mechanical stand resonance and the short air pulse
             // between the plates. Both persist through a pedal rebound.
             self.rim_contact.configure(p);
+            if let Some(s) = &self.construction {
+                self.rim_contact.geometry(s, p);
+            }
             let vent = self.rim_contact.vent;
             self.hoop[0].configure(61., 0.14, 0.085);
             self.hoop[1].configure(
@@ -243,11 +260,16 @@ impl Voice {
             } else {
                 1.
             };
-            self.bank.inverse_mass[k] = 1. / (modal_mass * ratio);
-            let mode = resonance(self.id, p, k);
-            m.asymmetry = plate_split(self.id, k, p);
-            m.configure(mode.hz, mode.t60, mode.level);
-            self.bank.radiation[k] = radiation(self.id, p, m.hz);
+            if let Some(solution) = &self.construction {
+                solved::configure(&mut self.bank, m, k, self.id, p, solution);
+            } else {
+                self.bank.observer.set(k, [1., 0.42]);
+                self.bank.inverse_mass[k] = 1. / (modal_mass * ratio);
+                let mode = resonance(self.id, p, k);
+                m.asymmetry = plate_split(self.id, k, p);
+                m.configure(mode.hz, mode.t60, mode.level);
+                self.bank.radiation[k] = radiation(self.id, p, m.hz);
+            }
             self.bank.absorption[k] = 0.65 + 0.000118 * m.hz;
         }
     }
@@ -341,7 +363,7 @@ impl Voice {
             };
             let rim = ((r - start) / 0.19).clamp(0., 1.);
             self.wash.bow = if p.holes == 0 {
-                1. - rim * rim * (3. - 2. * rim)
+                (1. - self.wash.drilled) * (1. - rim * rim * (3. - 2. * rim))
             } else {
                 0.
             };
@@ -374,6 +396,7 @@ impl Voice {
                 CHINA => (0.13 + 1.17 * bow, 0.52 + 0.26 * bow),
                 _ => (0.21 + 0.98 * bow, 0.56 + 0.63 * bow),
             };
+            let attack = attack * (1. - self.wash.drilled);
             self.wash.directional = (self.wash.directional + contact * attack * impulse).min(1.5);
             self.wash.smooth = (self.wash.smooth + ring * attack * impulse).min(2.);
         }
@@ -399,8 +422,8 @@ impl Voice {
         } else {
             r
         };
-        let (r, angle) = nearest_metal(p.holes, r, angle);
-        if p.holes != 0 {
+        let (r, angle) = self.metal_point(p, r, angle);
+        if p.holes != 0 || self.construction.is_some() {
             self.strike = [r, angle, v];
         }
         let g = p.plate;
@@ -417,6 +440,25 @@ impl Voice {
         // temporal rolloff comes from the actual contact in Voice::impact.
         let cutoff = 26000. * hardness;
         self.glide = 0.002 * v;
+        if let Some(solution) = &self.construction {
+            let field = solution.sample(r, angle);
+            let lathe = solution.top.sheet.lathe.at(r);
+            let patch = cutoff * (0.92 + 0.16 * lathe);
+            for (k, shape) in field.into_iter().enumerate() {
+                let m = self.modes[k];
+                let transfer = if self.id == HAT && k % 2 == 1 {
+                    0.65 * (1. - p.open)
+                } else {
+                    1.
+                };
+                let level = transfer
+                    * m.weight
+                    * solved::drive(self.id, p, r, solution.families[k], self.wash.drilled)
+                    / (1. + (m.hz / patch).powi(2));
+                self.bank.tip.set(k, shape.map(|x| x * level));
+            }
+            return;
+        }
         for k in 0..self.count {
             let scatter = self.rand();
             let m = &mut self.modes[k];
@@ -486,7 +528,20 @@ impl Voice {
             let t = (amount * self.bank.x.norm_squared(k)).min(0.24);
             let c = (1. - t * t) / (1. + t * t);
             let s = 2. * t / (1. + t * t);
-            for axis in [&mut self.bank.y.first, &mut self.bank.y.second] {
+            for (i, axis) in [&mut self.bank.y.first, &mut self.bank.y.second]
+                .into_iter()
+                .enumerate()
+            {
+                // An axisymmetric basis has one coordinate. Never
+                // transfer energy to an absent second partner.
+                if i == 1
+                    && self
+                        .construction
+                        .as_ref()
+                        .is_some_and(|s| s.families[k].order == 0 || s.families[k + 8].order == 0)
+                {
+                    continue;
+                }
                 let (u, v) = (axis[k], axis[k + 8]);
                 axis[k] = c * u - s * v;
                 axis[k + 8] = s * u + c * v;
@@ -515,11 +570,14 @@ impl Voice {
         );
         // Only the upper plate receives diffuse stick excitation. A
         // collision transfers equal and opposite momentum at this point.
+        let ratio = if self.construction.is_some() {
+            self.bank.inverse_mass[0] / self.bank.inverse_mass[1]
+        } else {
+            p.plate.bottom_ratio
+        };
         for (k, normal) in sector.basis.iter().enumerate() {
-            self.bank
-                .y
-                .add(2 * k, flex - impulse * p.plate.bottom_ratio, *normal);
-            self.bank.y.add(2 * k + 1, impulse, *normal);
+            self.bank.y.add(2 * k, flex - impulse * ratio, *normal);
+            self.bank.y.add(2 * k + 1, impulse, sector.lower[k]);
         }
     }
 }
@@ -880,12 +938,14 @@ mod tests {
         p.plate.tilt_deg = 0.;
         let mut flat = Voice::new(HAT, p);
         flat.foot(0.75);
-        flat.rim_contact.advance(&flat.modes, &mut flat.bank);
+        flat.rim_contact.advance(&flat.modes, &mut flat.bank, None);
         assert!(!flat.rim_contact.active);
         p.plate.tilt_deg = 2.;
         let mut tilted = Voice::new(HAT, p);
         tilted.foot(0.75);
-        tilted.rim_contact.advance(&tilted.modes, &mut tilted.bank);
+        tilted
+            .rim_contact
+            .advance(&tilted.modes, &mut tilted.bank, None);
         assert!(tilted.rim_contact.active);
         assert!(tilted.rim_contact.level < flat.rim_contact.level);
         let bank = &tilted.bank;
@@ -896,7 +956,9 @@ mod tests {
             }
         }
         tilted.pedal(0., 1., 1.);
-        tilted.rim_contact.advance(&tilted.modes, &mut tilted.bank);
+        tilted
+            .rim_contact
+            .advance(&tilted.modes, &mut tilted.bank, None);
         assert!(!tilted.rim_contact.active);
     }
     #[test]
@@ -1283,6 +1345,10 @@ mod tests {
 #[derive(Clone, Default)]
 pub(super) struct Wash {
     bands: [Resonator; 4],
+    solved_ride: bool,
+    drilled: f32,
+    pub(super) fine: f32,
+    pub(super) output: f32,
     scatter: Option<Box<PlateScatter>>,
     transfer: f32,
     pub(super) pair_contact: f32,
@@ -1312,6 +1378,7 @@ impl Wash {
             scatter: matches!(id, CRASH | RIDE | HAT).then(|| {
                 Box::new(PlateScatter {
                     memory: [[0.; 4]; PATH_BUFFER],
+                    reflection: 1.,
                     path: [0; 4],
                     head: 0,
                     impulse: 0.,
@@ -1351,8 +1418,10 @@ impl Wash {
         if self.edge > 0. {
             let drive = impulse * self.edge;
             self.moving = (self.moving + drive).min(1.65);
-            self.bands[0].y[0] = (self.bands[0].y[0] + drive).clamp(-2., 2.);
-            self.bands[1].y[0] = (self.bands[1].y[0] - drive).clamp(-2., 2.);
+            if !self.solved_ride {
+                self.bands[0].y[0] = (self.bands[0].y[0] + drive).clamp(-2., 2.);
+                self.bands[1].y[0] = (self.bands[1].y[0] - drive).clamp(-2., 2.);
+            }
         }
     }
     // Keep the lateral onset independent from the ringing plate. A bell
@@ -1546,12 +1615,13 @@ impl Wash {
     }
 
     pub fn configure(&mut self, id: usize, p: Piece) {
+        self.solved_ride = false;
+        self.drilled = 0.;
+        self.fine = 0.;
+        self.output = 1.;
         if id == HAT {
             self.pair_contact = 1. / (1. + (p.open * 13.).powi(2));
             self.configure_bands(id, p);
-            if let Some(scatter) = &mut self.scatter {
-                scatter.configure(p, &self.bands);
-            }
             self.fast_loss = 1. - 0.000032 - 0.00006 * (p.open.powi(2) + p.damping);
             return;
         }
@@ -1595,9 +1665,6 @@ impl Wash {
             }
         } else {
             self.configure_bands(id, p);
-        }
-        if let Some(scatter) = &mut self.scatter {
-            scatter.configure(p, &self.bands);
         }
     }
 
@@ -1720,6 +1787,7 @@ const PATH_BUFFER: usize = 1024;
 
 #[derive(Clone)]
 struct PlateScatter {
+    reflection: f32,
     memory: [[f32; 4]; PATH_BUFFER],
     path: [usize; 4],
     head: usize,
@@ -1735,6 +1803,7 @@ impl PlateScatter {
     }
 
     fn configure(&mut self, p: Piece, bands: &[Resonator; 4]) {
+        self.reflection = 1.;
         let path = if p.holes == 0 {
             std::array::from_fn(|i| {
                 // Thin plate estimate, sqrt(D / areal mass) ≈ 1.085 m²/s
@@ -1814,7 +1883,7 @@ impl PlateScatter {
     ) -> [f32; 4] {
         let mix = self.returns();
         // At high amplitudes fresh excitation replaces more of the return.
-        let feedback = (0.88 - 0.12 * moving).clamp(0.1, 0.95);
+        let feedback = (0.88 - 0.12 * moving).clamp(0.1, 0.95) * self.reflection;
         let gain = (1. - feedback * feedback).sqrt();
         let input = std::array::from_fn(|i| {
             let noise = (seed.to_le_bytes()[i] as f32 - 127.5) / 128.;
@@ -1835,6 +1904,9 @@ const SECTORS: usize = 16;
 struct Sector {
     // First three bending families on the rim, in the plate frame.
     basis: [Pair; 3],
+    lower: [Pair; 3],
+    leverage: f32,
+    edge: usize,
     distance: f32,
     pending: f32,
     countdown: u32,
@@ -1857,9 +1929,10 @@ impl Sector {
         for (k, n) in self.basis.iter().enumerate() {
             let top = 2 * k;
             let bottom = top + 1;
-            closing += dot(*n, bank.y.pair(top)) - dot(*n, bank.y.pair(bottom));
+            let under = self.lower[k];
+            closing += dot(*n, bank.y.pair(top)) - dot(under, bank.y.pair(bottom));
             approach += dot(*n, bank.x.pair(top)) / modes[top].hz
-                - dot(*n, bank.x.pair(bottom)) / modes[bottom].hz;
+                - dot(under, bank.x.pair(bottom)) / modes[bottom].hz;
         }
         let lift = open * open * 0.0014 + self.distance * open * 0.065;
         let overlap = approach / TAU + rough * 0.0013 - lift;
@@ -1870,7 +1943,8 @@ impl Sector {
         // Unit length per projected family. Keeping the fraction below
         // 1/3 prevents a passive contact from reversing the closing speed.
         let fraction = (0.0038 + 6. * overlap).min(0.31);
-        fraction * speed * bank.inverse_mass[1] / (bank.inverse_mass[0] + bank.inverse_mass[1])
+        self.leverage * fraction * speed * bank.inverse_mass[1]
+            / (bank.inverse_mass[0] + bank.inverse_mass[1])
     }
 }
 
@@ -1901,9 +1975,42 @@ impl RimContact {
                 [cos, sin],
                 [cos * cos - sin * sin, 2. * cos * sin],
             ];
+            s.lower = s.basis;
+            s.leverage = 1.;
             s.distance = slope * (1. - cos) + ripple;
         }
     }
+    fn geometry(&mut self, solution: &Solution, p: Piece) {
+        let Some(bottom) = &solution.bottom else {
+            return;
+        };
+        let top = &solution.top;
+        let slope = p.plate.tilt_deg.to_radians().tan() * p.size * 0.0127;
+        let vents = top.sheet.removed + bottom.sheet.removed;
+        // Convert drilled area to the equivalent gap around the rim.
+        let gap = vents * top.sheet.radius_mm / TAU + solution.air_gap_mm;
+        self.vent = 1. - (-gap / 0.54).exp() * (1. - (165. * slope).min(1.));
+        let ratio = bottom.mass / top.mass;
+        let mut first = f32::INFINITY;
+        for (s, rim) in self.sectors.iter_mut().zip(&solution.rim) {
+            s.edge = rim.index;
+            s.distance = rim.height_mm * 0.001 + slope * (1. - rim.x);
+            first = first.min(s.distance);
+            let mut mobility = 0.;
+            let field = &solution.grid[s.edge];
+            for k in 0..3 {
+                let (a, b) = (field[2 * k], field[2 * k + 1]);
+                s.basis[k] = a;
+                s.lower[k] = b;
+                mobility += ratio * dot(a, a) + dot(b, b);
+            }
+            s.leverage = 3. * (ratio + 1.) / mobility.max(1.);
+        }
+        for s in &mut self.sectors {
+            s.distance -= first;
+        }
+    }
+
     pub fn press(&mut self, force: f32, release: f32, speed: f32) {
         if force > 0. {
             self.speed = speed;
@@ -1921,7 +2028,12 @@ impl RimContact {
             }
         }
     }
-    pub fn advance(&mut self, modes: &[Mode; PARTS], bank: &mut Motion) -> u16 {
+    pub fn advance(
+        &mut self,
+        modes: &[Mode; PARTS],
+        bank: &mut Motion,
+        solution: Option<&Solution>,
+    ) -> u16 {
         if !self.active {
             return 0;
         }
@@ -1942,16 +2054,21 @@ impl RimContact {
             self.level = (self.level + strength).min(1.7);
             let phi = TAU * i as f32 / SECTORS as f32;
             for (k, top) in modes.iter().enumerate().step_by(2) {
-                let normal = surface::basis(HAT, k, 1., phi);
+                let [upper, lower] = if let Some(solved) = solution {
+                    [solved.grid[s.edge][k], solved.grid[s.edge][k + 1]]
+                } else {
+                    [surface::basis(HAT, k, 1., phi); 2]
+                };
                 // A wide region of contact moves the lower bending
                 // families coherently. Short waves lose phase around the rim.
                 let drive = strength * top.weight * (0.66 + 4.3 / (1. + (top.hz / 1150.).powi(4)));
-                for (axis, n) in [&mut bank.y.first, &mut bank.y.second]
+                for (j, axis) in [&mut bank.y.first, &mut bank.y.second]
                     .into_iter()
-                    .zip(normal)
+                    .enumerate()
                 {
-                    axis[k] -= drive * n;
-                    axis[k + 1] += drive * n * bank.inverse_mass[k + 1] / bank.inverse_mass[k];
+                    axis[k] -= drive * upper[j];
+                    axis[k + 1] +=
+                        drive * lower[j] * bank.inverse_mass[k + 1] / bank.inverse_mass[k];
                 }
             }
         }

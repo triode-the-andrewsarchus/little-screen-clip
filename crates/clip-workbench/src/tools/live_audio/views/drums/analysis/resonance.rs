@@ -5,6 +5,7 @@ use crate::BackgroundJobs;
 use little_clip_core::jobs::task::Task;
 use rodio::buffer::SamplesBuffer;
 use std::sync::atomic::AtomicBool;
+use surface::construction::Plates;
 
 const MS: usize = RATE as usize / 1000;
 const BLOCK: usize = 10 * MS;
@@ -22,8 +23,14 @@ fn rms(values: &[f32]) -> f32 {
     (values.iter().map(|v| v * v).sum::<f32>() / values.len() as f32).sqrt()
 }
 
-fn measure(kit: Kit, play: Play, cancel: &AtomicBool) -> Result<Vec<Ring>, &'static str> {
-    let tracks = sound::coupled_strike(kit, play, BLOCKS * BLOCK, cancel).ok_or("Cancelled")?;
+fn measure(
+    kit: Kit,
+    play: Play,
+    plates: Plates,
+    cancel: &AtomicBool,
+) -> Result<Vec<Ring>, &'static str> {
+    let tracks =
+        sound::coupled_strike(kit, plates, play, BLOCKS * BLOCK, cancel).ok_or("Cancelled")?;
     let source = rms(&tracks[play.selected][..80 * MS]);
     if source < 1e-7 {
         return Err(if play.bypass_mics {
@@ -73,7 +80,7 @@ fn measure(kit: Kit, play: Play, cancel: &AtomicBool) -> Result<Vec<Ring>, &'sta
 #[derive(Default)]
 pub(super) struct Check {
     pub(super) visible: bool,
-    input: Option<Box<(Kit, Play)>>,
+    input: Option<Box<(Kit, Play, Plates)>>,
     ready_at: f64,
     job: Option<Task<Result<Vec<Ring>, &'static str>>>,
     current: Vec<Ring>,
@@ -91,9 +98,9 @@ impl Check {
         self.error = None;
     }
 
-    fn update(&mut self, ui: &Ui, kit: Kit, play: Play) {
+    fn update(&mut self, ui: &Ui, kit: Kit, play: Play, plates: Plates) {
         let now = ui.input(|i| i.time);
-        if self.input.as_deref() != Some(&(kit, play)) {
+        if self.input.as_deref() != Some(&(kit, play, plates.clone())) {
             if self
                 .held
                 .is_some_and(|(source, raw, _)| source != play.selected || raw != play.bypass_mics)
@@ -101,7 +108,7 @@ impl Check {
                 self.held = None;
             }
             self.cancel();
-            self.input = Some(Box::new((kit, play)));
+            self.input = Some(Box::new((kit, play, plates.clone())));
             self.ready_at = now + 0.14;
         }
         if !self.current.is_empty() || self.error.is_some() {
@@ -120,14 +127,14 @@ impl Check {
         } else if now >= self.ready_at {
             self.job = Some(Task::start_unbounded(
                 BackgroundJobs::global(),
-                move |cancel| measure(kit, play, cancel),
+                move |cancel| measure(kit, play, plates, cancel),
             ));
         }
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui, height: f32, kit: Kit, play: Play) {
+    pub(super) fn show(&mut self, ui: &mut Ui, height: f32, kit: Kit, play: Play, plates: Plates) {
         let top = ui.cursor().top();
-        self.update(ui, kit, play);
+        self.update(ui, kit, play, plates);
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("{} strike", NAMES[play.selected]));
             ui.weak(if play.bypass_mics {
@@ -337,20 +344,20 @@ mod tests {
         };
         let cancel = AtomicBool::new(false);
         let trial = sound::trial_strike(&kit, play);
-        let reference = measure(kit, play, &cancel).unwrap();
+        let reference = measure(kit, play, Plates::default(), &cancel).unwrap();
         for piece in &mut kit.pieces {
             piece.level = 0.;
             piece.bottom = 0.;
         }
         assert_eq!(trial, sound::trial_strike(&kit, play));
         assert!(trial.iter().any(|v| v.abs() > 0.001));
-        let raw = measure(kit, play, &cancel).unwrap();
+        let raw = measure(kit, play, Plates::default(), &cancel).unwrap();
         assert!(raw.iter().any(|r| r.level > -90.));
         for (a, b) in raw.iter().zip(reference) {
             assert_eq!(a.envelope, b.envelope);
         }
         play.bypass_mics = false;
-        assert!(measure(kit, play, &cancel).is_err());
+        assert!(measure(kit, play, Plates::default(), &cancel).is_err());
         assert!(sound::trial_strike(&kit, play).iter().all(|v| *v == 0.));
     }
 
@@ -368,11 +375,11 @@ mod tests {
             ..Play::default()
         };
         let cancel = AtomicBool::new(false);
-        let silent = measure(kit, play, &cancel).unwrap();
+        let silent = measure(kit, play, Plates::default(), &cancel).unwrap();
         assert_eq!(silent.len(), TIMP - 1);
         assert!(silent.iter().all(|r| r.level < -96. && r.pitch.is_none()));
         kit.coupling = 0.38;
-        let rings = measure(kit, play, &cancel).unwrap();
+        let rings = measure(kit, play, Plates::default(), &cancel).unwrap();
         let floor = rings.iter().find(|r| r.id == 4).unwrap();
         assert!((-85. ..-15.).contains(&floor.level));
         assert!(floor.pitch.is_some());
@@ -382,6 +389,6 @@ mod tests {
                 .clone()
                 .all(|sample| sample.is_finite() && sample.abs() <= 0.251)
         );
-        assert!(measure(kit, play, &AtomicBool::new(true)).is_err());
+        assert!(measure(kit, play, Plates::default(), &AtomicBool::new(true)).is_err());
     }
 }

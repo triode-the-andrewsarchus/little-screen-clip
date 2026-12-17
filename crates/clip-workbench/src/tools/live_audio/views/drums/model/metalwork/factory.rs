@@ -66,7 +66,14 @@ impl Template {
     ];
 
     pub fn face(self) -> Face {
-        let mut face = Face::default();
+        let mut face = Face {
+            lathe: Lathe {
+                inner: 0.24,
+                outer: 0.24,
+                ..Lathe::default()
+            },
+            ..Face::default()
+        };
         use Template::*;
         match self {
             Plain => {}

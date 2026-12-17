@@ -5,12 +5,55 @@ use crate::tools::{
 };
 use little_clip_core::config::get_user_config_path;
 
-type Shelf = BTreeMap<String, Kit>;
-type Document = (JsonFile, Shelf);
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+type Designs = BTreeMap<usize, metalwork::Design>;
+
+// Keep the legacy Kit fields at the top level. Recipes are small and
+// portable. No meshes, cached eigenvectors or audio state enter the file.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(try_from = "serde_json::Value")]
+struct StoredKit {
+    #[serde(flatten)]
+    kit: Kit,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    cymbals: Designs,
+}
+
+// Deserialize through serde_json so float tokens keep their numeric
+// representation. Serde's generic flatten buffer can turn these into
+// maps when another workspace dependency enables arbitrary precision.
+impl TryFrom<serde_json::Value> for StoredKit {
+    type Error = serde_json::Error;
+
+    fn try_from(mut value: serde_json::Value) -> Result<Self, Self::Error> {
+        let cymbals = value
+            .as_object_mut()
+            .and_then(|v| v.remove("cymbals"))
+            .map(serde_json::from_value)
+            .transpose()?
+            .unwrap_or_default();
+        Ok(Self {
+            kit: serde_json::from_value(value)?,
+            cymbals,
+        })
+    }
+}
+
+impl StoredKit {
+    fn valid(&self) -> bool {
+        self.kit.valid() && self.cymbals.iter().all(|(&slot, d)| d.valid(slot))
+    }
+}
+
+type Shelf = BTreeMap<String, StoredKit>;
+type Document = (JsonFile, Arc<Shelf>);
 #[derive(Clone, PartialEq)]
 pub(super) struct Snapshot {
     pub name: String,
     pub kit: Kit,
+    pub designs: Arc<Designs>,
 }
 
 struct Saved {
@@ -24,6 +67,7 @@ pub struct Library {
     read: Option<Task<Result<Document, String>>>,
     doc: Option<Document>,
     write: Writer<Saved>,
+    pub designs: Arc<Designs>,
     pub name: String,
     pub selected: String,
     pub editing: bool,
@@ -33,22 +77,29 @@ impl Library {
     pub fn snapshot(&self, kit: Kit) -> Snapshot {
         Snapshot {
             name: self.selected.clone(),
+            designs: self.designs.clone(),
             kit,
         }
     }
     pub fn restore(&mut self, state: Snapshot, kit: &mut Kit) {
         self.selected = state.name;
+        self.designs = state.designs;
         *kit = state.kit;
         self.editing = false;
     }
-    fn original(&self, name: &str) -> Option<Kit> {
-        if let Some(i) = KITS.iter().position(|&s| s == name) {
-            return Some(Kit::preset(i));
-        }
-        self.doc.as_ref()?.1.get(name).copied()
-    }
     pub fn title(&self, name: &str, kit: &Kit) -> String {
-        if self.original(name).as_ref() == Some(kit) {
+        self.title_with(name, kit, &self.designs)
+    }
+    pub fn title_with(&self, name: &str, kit: &Kit, designs: &Designs) -> String {
+        let pristine = if let Some(i) = KITS.iter().position(|&s| s == name) {
+            designs.is_empty() && *kit == Kit::preset(i)
+        } else {
+            self.doc
+                .as_ref()
+                .and_then(|doc| doc.1.get(name))
+                .is_some_and(|s| s.kit == *kit && s.cymbals == *designs)
+        };
+        if pristine {
             name.to_owned()
         } else {
             format!("• {name}  (edited)")
@@ -126,7 +177,7 @@ impl Library {
                 if shelf.values().any(|k| !k.valid()) {
                     return Err("Invalid drum kit settings".into());
                 }
-                Ok((file, shelf))
+                Ok((file, Arc::new(shelf)))
             }));
         }
     }
@@ -152,6 +203,7 @@ impl Library {
                     {
                         self.selected = name.to_string();
                         *kit = Kit::preset(i);
+                        self.designs = Arc::default();
                         self.editing = false;
                     }
                 }
@@ -159,11 +211,12 @@ impl Library {
                     && !shelf.is_empty()
                 {
                     ui.separator();
-                    for (name, k) in shelf {
+                    for (name, k) in shelf.iter() {
                         if ui.selectable_label(self.selected == *name, name).clicked() {
                             self.selected = name.clone();
                             self.editing = false;
-                            *kit = *k;
+                            *kit = k.kit;
+                            self.designs = Arc::new(k.cymbals.clone());
                         }
                     }
                 }
@@ -199,9 +252,13 @@ impl Library {
                 let mut file = file.clone();
                 let mut data = shelf.clone();
                 let previous = self.snapshot(kit);
-                data.insert(name.clone(), kit);
                 self.write.start(ui.ctx(), move || {
-                    file.write(&data)?;
+                    let value = StoredKit {
+                        kit,
+                        cymbals: (*previous.designs).clone(),
+                    };
+                    Arc::make_mut(&mut data).insert(name.clone(), value);
+                    file.write(&*data)?;
                     Ok(Saved {
                         doc: (file, data),
                         side,
@@ -242,6 +299,32 @@ mod tests {
         assert!(d.undo[1].undo(&adjusted) == Some(&contrast));
         assert!(d.undo[0].undo(&adjusted) == Some(&original));
         assert!(d.undo[1].redo(&contrast) == Some(&adjusted));
+    }
+
+    #[test]
+    fn custom_blanks_round_trip_separately_from_stock_kits_and_comparison_sides() {
+        let kit = Kit::default();
+        let stock = serde_json::to_string(&kit).unwrap();
+        let mut stored: StoredKit = serde_json::from_str(&stock).unwrap();
+        assert!(stored.valid() && stored.cymbals.is_empty() && stored.kit == kit);
+        let mut top = metalwork::Design::from_piece(kit.pieces[HAT]);
+        top.top = metalwork::Template::Vintage.face();
+        top.bottom = Some(metalwork::Template::Wave.face());
+        stored.cymbals.insert(HAT, top.clone());
+        let json = serde_json::to_string(&stored).unwrap();
+        let mut edited: StoredKit = serde_json::from_str(&json).unwrap();
+        assert!(edited.valid() && edited.cymbals == stored.cymbals);
+        let mut d = Drums::default();
+        d.library.selected = KITS[0].into();
+        d.library.designs = Arc::new(stored.cymbals);
+        assert!(d.library.title(KITS[0], &kit).contains("edited"));
+        d.swap_setup();
+        Arc::make_mut(&mut d.library.designs).clear();
+        d.swap_setup();
+        assert_eq!(d.library.designs[&HAT], top);
+        assert!(d.other.as_ref().unwrap().designs.is_empty());
+        edited.cymbals.insert(SNARE, top);
+        assert!(!edited.valid());
     }
 
     #[test]

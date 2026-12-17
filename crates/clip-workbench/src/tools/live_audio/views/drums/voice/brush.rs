@@ -118,7 +118,7 @@ impl Voice {
         self.stick = Stick::default();
         self.patch = span;
         let [r, angle, _] = self.strike;
-        let project = projection(self.id, r, angle, span);
+        let project = projection(self.id, r, angle, span, self.construction.as_deref());
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
             self.bank.tip.set(k, project(k, m));
         }
@@ -147,7 +147,7 @@ impl Voice {
         let Some(hand) = &mut self.sweeper else {
             return;
         };
-        let project = projection(self.id, radius, angle, span);
+        let project = projection(self.id, radius, angle, span, None);
         for (k, m) in self.modes[..self.count].iter().enumerate() {
             hand.weights.set(k, project(k, m));
         }
@@ -200,22 +200,37 @@ impl Default for Sweeper {
     }
 }
 
-fn projection(id: usize, r: f32, angle: f32, span: f32) -> impl Fn(usize, &Mode) -> Pair {
+fn projection(
+    id: usize,
+    r: f32,
+    angle: f32,
+    span: f32,
+    solution: Option<&Solution>,
+) -> impl Fn(usize, &Mode) -> Pair {
     let x = r * angle.cos();
     let y = r * angle.sin();
     // Sample five patches across the metal fan. Overhanging wires
     // don't load the membrane. Reproject only on a new gesture point.
     let spots = [-1., -0.5, 0., 0.5, 1.].map(|u| {
         let x = x + span * u;
-        (x.hypot(y), y.atan2(x))
+        let (mut r, a) = (x.hypot(y), y.atan2(x));
+        let solved = solution.map(|s| {
+            if !s.top.sheet.metal([x, y].into()) {
+                r = 2.;
+            }
+            s.sample(r, a)
+        });
+        (r, a, solved)
     });
     move |k, m| {
         let mut weights = [0.; 2];
-        for (radius, theta) in spots {
+        for &(radius, theta, ref solved) in &spots {
             if radius > 1. {
                 continue;
             }
-            let shape = surface::basis(id, k, radius, theta);
+            let shape = solved
+                .as_ref()
+                .map_or_else(|| surface::basis(id, k, radius, theta), |f| f[k]);
             let weight = if metal(id) { m.weight } else { m.participation };
             for (tip, component) in weights.iter_mut().zip(shape) {
                 *tip += component * weight / spots.len() as f32;

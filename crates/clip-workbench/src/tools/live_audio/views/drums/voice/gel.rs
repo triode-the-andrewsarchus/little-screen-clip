@@ -45,6 +45,7 @@ impl Pad {
         gel: Gel,
         modes: &[Mode],
         bank: &Motion,
+        construction: Option<&Solution>,
     ) {
         if self.gel != gel {
             self.rest();
@@ -58,10 +59,16 @@ impl Pad {
         let d = 0.008 / (size * 0.0127);
         self.inverse_mass = 1000. / gel.grams;
         self.relative_inverse_mass = self.inverse_mass;
+        let spots = [(x, y), (x + d, y), (x - d, y), (x, y + d), (x, y - d)].map(|(a, b)| {
+            let (r, theta) = (a.hypot(b).min(1.), b.atan2(a));
+            (r, theta, construction.map(|s| s.sample(r, theta)))
+        });
         for (k, (w, m)) in self.weights.iter_mut().zip(modes).enumerate() {
             *w = [0.; 2];
-            for (a, b) in [(x, y), (x + d, y), (x - d, y), (x, y + d), (x, y - d)] {
-                let shape = surface::basis(id, k, a.hypot(b).min(1.), b.atan2(a));
+            for &(r, theta, ref sample) in &spots {
+                let shape = sample
+                    .as_ref()
+                    .map_or_else(|| surface::basis(id, k, r, theta), |f| f[k]);
                 for i in 0..2 {
                     w[i] += 0.2 * m.participation * shape[i];
                 }
