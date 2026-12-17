@@ -34,6 +34,7 @@ pub(super) const TABS: &[&str] = &[
     "Generator",
     "Music & tempo",
     "Fretboard",
+    "Drums",
 ];
 const LABELS: [&str; 8] = [
     "MIC1",
@@ -254,6 +255,7 @@ pub(super) struct State {
     error: String,
     music: music::Music,
     neck: views::fretboard::Fretboard,
+    drums: views::drums::Drums,
     texture: Option<egui::TextureHandle>,
     history: VecDeque<(f32, Vec<f32>)>,
     freeze: bool,
@@ -310,6 +312,7 @@ impl State {
     }
     pub(super) fn suspend(&mut self) {
         self.neck.stop_preview();
+        self.drums.stop();
         self.controls.stop.store(true, Relaxed);
         self.calibration = Default::default();
         self.signal.monitor = false;
@@ -416,6 +419,7 @@ impl State {
         self.poll();
         if self.previous != Some(index) {
             self.neck.stop_preview();
+            self.drums.stop();
             self.freeze = false;
             self.routing_open = false;
             if self.session.is_none() {
@@ -459,6 +463,7 @@ impl State {
                     4 => self.generator(ui),
                     5 => self.music.show(ui, self.setup.rate),
                     6 => self.neck.show(ui, &mut self.music),
+                    7 => self.drums.show(ui, &self.setup, self.music.reference_hz),
                     _ => self.rig(ui),
                 }
             });

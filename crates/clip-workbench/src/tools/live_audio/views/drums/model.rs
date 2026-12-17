@@ -1,0 +1,418 @@
+//! A drum key changes membrane tension. Store its more useful, measurable
+//! proxy, the pitch of a tap near a lug with the opposite head damped.
+use serde::{Deserialize, Serialize};
+
+pub const KICK: usize = 0;
+pub const SNARE: usize = 1;
+pub const HAT: usize = 5;
+pub const CRASH: usize = 6;
+pub const RIDE: usize = 7;
+pub const SPLASH: usize = 8;
+pub const CHINA: usize = 9;
+pub const TIMP: usize = 10;
+pub const TAIKO: usize = 11;
+pub const ROTO: usize = 12;
+pub const N: usize = 13;
+pub fn metal(i: usize) -> bool {
+    (HAT..=CHINA).contains(&i)
+}
+pub fn double(i: usize) -> bool {
+    i < HAT || i == TAIKO
+}
+pub const NAMES: [&str; N] = [
+    "Kick",
+    "Snare",
+    "High tom",
+    "Mid tom",
+    "Floor tom",
+    "Hi-hat",
+    "Crash",
+    "Ride",
+    "Splash",
+    "China",
+    "Timpani",
+    "Taiko",
+    "Rototom",
+];
+pub fn choices(i: usize) -> [&'static str; 5] {
+    match i {
+        SNARE => WIRES,
+        KICK => ["Felt", "Plastic", "Wood", "Hard rubber", "Fleece"],
+        TIMP => ["Copper", "Fiberglass", "Aluminum", "Brass", "Steel"],
+        TAIKO => ["Keyaki", "Oak", "Maple", "Pine", "Composite"],
+        ROTO => [
+            "Open frame",
+            "Muted frame",
+            "Resonance ring",
+            "Practice",
+            "Bright ring",
+        ],
+        _ if metal(i) => [
+            "Traditional",
+            "Flat",
+            "Heavy bell",
+            "Dark hammered",
+            "Bright lathed",
+        ],
+        _ => [
+            "Triple flange",
+            "Die cast",
+            "Wood hoop",
+            "Concert · open",
+            "Damped hoop",
+        ],
+    }
+}
+pub const SHELLS: [&str; 6] = ["Maple", "Birch", "Mahogany", "Oak", "Steel", "Brass"];
+pub const ALLOYS: [&str; 4] = ["B20 bronze", "B8 bronze", "Brass", "Nickel silver"];
+pub const HEADS: [&str; 5] = [
+    "Clear · 10 mil",
+    "Coated · 10 mil",
+    "Two ply · 14 mil",
+    "Thin · 7 mil",
+    "Snare side · 3 mil",
+];
+pub const HOLES: [&str; 5] = [
+    "Solid",
+    "Six large",
+    "Eight large",
+    "Double ring",
+    "Perforated",
+];
+pub const MALLETS: [&str; 4] = ["Soft felt", "Hard felt", "Leather", "Wood"];
+pub const WIRES: [&str; 5] = [
+    "Steel coil",
+    "Brass coil",
+    "Twisted steel",
+    "Cable",
+    "Gut style",
+];
+pub const KITS: [&str; 5] = [
+    "Studio maple",
+    "Bop club",
+    "Arena birch",
+    "Dry funk",
+    "Quiet practice",
+];
+pub const LAYOUT: [(f32, f32, f32); N] = [
+    (0.50, 0.155, 0.144),
+    (0.363, 0.562, 0.114),
+    (0.342, 0.312, 0.094),
+    (0.657, 0.317, 0.106),
+    (0.729, 0.553, 0.135),
+    (0.122, 0.497, 0.111),
+    (0.137, 0.145, 0.128),
+    (0.848, 0.154, 0.132),
+    (0.206, 0.337, 0.057),
+    (0.914, 0.397, 0.074),
+    (0.20, 0.34, 0.187),
+    (0.55, 0.34, 0.153),
+    (0.84, 0.34, 0.105),
+];
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Piece {
+    pub variant: usize,
+    pub size: f32,
+    pub depth: f32,
+    pub material: usize,
+    pub heads: [usize; 2],
+    pub edge: [f32; 2],
+    pub lugs: usize,
+    pub damping: f32,
+    pub wires: usize,
+    pub wire_tension: f32,
+    pub port: f32,
+    pub buried: bool,
+    pub mallet: usize,
+    pub thickness: f32,
+    pub holes: usize,
+    pub open: f32,
+    pub level: f32,
+    pub close: f32,
+    pub radial: f32,
+    pub angle: f32,
+    pub bottom: f32,
+    pub invert: bool,
+}
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Kit {
+    pub pieces: [Piece; N],
+    pub overhead: f32,
+    pub height: f32,
+    pub spread: f32,
+    pub coupling: f32,
+    pub room: f32,
+    pub bleed: f32,
+    pub mono: bool,
+    pub align: bool,
+}
+
+impl Default for Kit {
+    fn default() -> Self {
+        Self::preset(0)
+    }
+}
+impl Kit {
+    pub fn preset(preset: usize) -> Self {
+        let (sizes, depths, notes, wood, damp) = match preset {
+            1 => (
+                [18., 14., 10., 12., 14., 14., 16., 20.],
+                [14., 5., 7., 8., 14.],
+                [73., 196., 165., 124., 92.],
+                0,
+                0.06,
+            ),
+            2 => (
+                [24., 14., 12., 13., 18., 15., 19., 22.],
+                [18., 7., 9., 10., 16.],
+                [48., 173., 110., 87., 65.],
+                1,
+                0.25,
+            ),
+            3 => (
+                [20., 13., 8., 10., 14., 13., 16., 20.],
+                [15., 4., 6., 7., 12.],
+                [60., 213., 156., 117., 88.],
+                2,
+                0.61,
+            ),
+            _ => (
+                [22., 14., 10., 12., 16., 14., 18., 21.],
+                [17., 5.5, 7., 8., 15.],
+                [55., 185., 131., 98., 73.4],
+                0,
+                0.19,
+            ),
+        };
+        let pieces = std::array::from_fn(|i| {
+            let mut p = Piece::factory(i, preset, wood, damp, sizes, depths);
+            if i >= TIMP {
+                p.tune(i, [110., 72., 221.][i - TIMP], 0);
+                p.damping = 0.05;
+            }
+            if i < HAT {
+                p.tune(
+                    i,
+                    notes[i],
+                    if preset == 1 {
+                        0
+                    } else if preset == 3 {
+                        2
+                    } else {
+                        1
+                    },
+                );
+            }
+            p
+        });
+        Self {
+            pieces,
+            coupling: 0.38,
+            overhead: 0.45,
+            height: 120.,
+            spread: 90.,
+            room: 0.19,
+            bleed: 0.08,
+            mono: false,
+            align: false,
+        }
+    }
+    pub fn valid(&self) -> bool {
+        self.pieces.iter().enumerate().all(|(i, p)| p.valid(i))
+            && [self.coupling, self.overhead, self.room, self.bleed]
+                .iter()
+                .all(|v| (0.0..=1.).contains(v))
+            && (40.0..=250.).contains(&self.height)
+            && (0.0..=240.).contains(&self.spread)
+    }
+}
+impl Piece {
+    fn factory(
+        i: usize,
+        preset: usize,
+        wood: usize,
+        damp: f32,
+        sizes: [f32; 8],
+        depths: [f32; 5],
+    ) -> Self {
+        Piece {
+            variant: 0,
+            size: match i {
+                SPLASH => 10.,
+                CHINA => 18.,
+                TIMP => 26.,
+                TAIKO => 19.,
+                ROTO => 8.,
+                _ => sizes[i],
+            },
+            depth: match i {
+                TIMP => 15.,
+                TAIKO => 23.,
+                _ => depths.get(i).copied().unwrap_or(1.),
+            },
+            material: if metal(i) {
+                usize::from(preset == 4)
+            } else if i == SNARE {
+                [4, 0, 5, 5, 0][preset]
+            } else {
+                wood
+            },
+            heads: [
+                if i == SNARE || preset == 1 {
+                    1
+                } else if i == KICK || preset == 2 {
+                    2
+                } else {
+                    0
+                },
+                if i == SNARE { 4 } else { 0 },
+            ],
+            edge: [150.; 2],
+            lugs: [10, 10, 6, 6, 8, 8, 8, 8, 8, 8, 8, 12, 6][i],
+            damping: if i == KICK { damp + 0.21 } else { damp },
+            wires: if preset == 3 { 16 } else { 20 },
+            wire_tension: 0.55,
+            buried: true,
+            mallet: 0,
+            port: if preset == 1 { 0. } else { 5. },
+            thickness: [1.0, 1., 1., 1., 1., 1.15, 0.94, 1.4, 0.72, 0.93, 1., 1., 1.][i],
+            holes: if preset == 4 { 4 } else { 0 },
+            open: 0.09,
+            level: if i < HAT { 0.81 } else { 0.48 },
+            close: if i < HAT { 6. } else { 22. },
+            radial: 0.65,
+            angle: 38.,
+            bottom: if i == SNARE { 0.36 } else { 0. },
+            invert: true,
+        }
+    }
+
+    fn valid(&self, i: usize) -> bool {
+        let proper_indices = self.material < if metal(i) { ALLOYS.len() } else { SHELLS.len() }
+            && self.heads.iter().all(|h| *h < HEADS.len())
+            && self.holes < HOLES.len();
+        proper_indices
+            && self.variant < 5
+            && self.mallet < MALLETS.len()
+            && [4, 6, 8, 10, 12].contains(&self.lugs)
+            && self.wires <= 42
+            && [
+                self.damping,
+                self.wire_tension,
+                self.open,
+                self.level,
+                self.radial,
+                self.bottom,
+            ]
+            .iter()
+            .all(|v| (0.0..=1.).contains(v))
+            && [
+                (self.size, 6., 30.),
+                (self.depth, 1., 24.),
+                (self.close, 2., 100.),
+                (self.angle, 0., 90.),
+                (self.port, 0., 10.),
+                (self.thickness, 0.4, 3.),
+                (self.edge[0], 35., 600.),
+                (self.edge[1], 35., 600.),
+            ]
+            .iter()
+            .all(|(v, min, max)| (min..=max).contains(&v))
+    }
+    pub fn transpose(&mut self, id: usize, hz: f32) {
+        let factor = hz / self.pitch(id);
+        for f in &mut self.edge {
+            *f = (*f * factor).clamp(35., 600.);
+        }
+    }
+    pub fn tune(&mut self, i: usize, hz: f32, profile: usize) {
+        let ratios = match i {
+            2..=4 if self.variant == 3 => [1.593, 1.593],
+            TIMP | ROTO => [1., 1.],
+            TAIKO => [1.62, 1.67],
+            SNARE => [1.36, 2.04],
+            KICK => [1.45, 1.76],
+            _ => [[1.75, 1.75], [1.50, 1.85], [1.4, 2.0], [1.85, 1.50]][profile],
+        };
+        self.edge = ratios.map(|r| (hz * r).clamp(35., 600.));
+        if i == SNARE {
+            self.edge[1] = self.edge[1].min(400.);
+        }
+    }
+    pub fn two_heads(&self, i: usize) -> bool {
+        double(i) && !((2..=4).contains(&i) && self.variant == 3)
+    }
+    pub fn volume(&self) -> f32 {
+        std::f32::consts::PI * (self.size * 0.0127).powi(2) * self.depth * 25.4
+    }
+    pub fn mass(&self, side: usize) -> f32 {
+        [10., 10.6, 14., 7., 3.][self.heads[side]] * 0.0000254 * 1390.
+    }
+    pub fn tension(&self, side: usize) -> f32 {
+        // Ideal membrane (1,1) mode, 3.8317 is the first root of J1.
+        self.mass(side)
+            * (self.edge[side] * std::f32::consts::PI * self.size * 0.0254 / 3.8317).powi(2)
+    }
+    pub fn pitch(&self, i: usize) -> f32 {
+        let [a, b] = self.edge;
+        let gm = (a * b).sqrt();
+        let mismatch = (a / b).ln().abs();
+        // Empirical loaded pitch, calibrated to common two-head lug ratios.
+        // The two isolated membrane modes are not the note of the assembled drum.
+        match i {
+            TIMP | ROTO => a,
+            2..=4 if self.variant == 3 => a / 1.593,
+            TAIKO => gm / 1.645,
+            KICK => gm / 1.60,
+            SNARE => gm / 1.665,
+            _ => gm / (1.75 - 0.4 * mismatch.min(0.34)),
+        }
+    }
+    pub fn decay(&self, i: usize) -> f32 {
+        if metal(i) {
+            let sustain = match i {
+                HAT => 0.72 + 7.5 * self.open.powf(1.75),
+                SPLASH => 2.7,
+                CHINA => 4.1,
+                CRASH => 6.0,
+                _ => 7.4,
+            };
+            return sustain
+                * [1., 0.75, 0.63, 0.53, 0.24][self.holes]
+                * (1. - 0.67 * self.damping)
+                * (self.size / 18.).sqrt();
+        }
+        if i == KICK {
+            return (if self.buried { 1.15 } else { 2.75 }) * (1.55 + 0.025 * self.depth)
+                / (1. + 5. * self.damping + 0.16 * self.port);
+        }
+        if i == TIMP {
+            return [4.8, 5.1, 5.7, 4.3][self.mallet] / (1. + 6. * self.damping);
+        }
+        if i == ROTO {
+            return [0.75, 0.44, 1.15, 0.16, 0.95][self.variant] / (1. + 5. * self.damping);
+        }
+        if !self.two_heads(i) {
+            return 0.64 / (1. + 4. * self.damping);
+        }
+        let mismatch = (self.edge[0] / self.edge[1]).ln().abs();
+        (if (2..=4).contains(&i) {
+            2.2 + 0.19 * self.depth
+        } else {
+            0.84 + 0.035 * self.depth
+        }) * [1., 0.91, 0.85, 1.06, 1.18, 1.09][self.material]
+            * [1., 0.9, 0.73, 0.94, 1.][self.heads[0]]
+            / (1. + mismatch * 1.5 + 4. * self.damping)
+    }
+}
+pub fn note(hz: f32, reference: f32) -> String {
+    let n = (69. + 12. * (hz / reference).log2()).round() as i32;
+    format!(
+        "{}{}",
+        [
+            "C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"
+        ][n.rem_euclid(12) as usize],
+        n.div_euclid(12) - 1
+    )
+}

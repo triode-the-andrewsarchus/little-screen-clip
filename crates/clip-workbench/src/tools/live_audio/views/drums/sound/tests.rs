@@ -1,0 +1,210 @@
+use super::*;
+
+fn engine(kit: Kit) -> Engine {
+    Engine::new(
+        Setup {
+            kit,
+            ..Default::default()
+        },
+        Default::default(),
+    )
+}
+
+#[test]
+fn every_kit_round_trips_and_all_pieces_ring() {
+    for (j, kit_name) in KITS.iter().enumerate() {
+        let kit = Kit::preset(j);
+        assert!(kit.valid(), "{}", kit_name);
+        let saved = serde_json::to_string(&kit).unwrap();
+        assert!(serde_json::from_str::<Kit>(&saved).unwrap() == kit);
+        for (id, p) in kit.pieces.into_iter().enumerate() {
+            let mut voice = Voice::new(id, p);
+            voice.hit(p, 0.45, 0.8);
+            let energy: f32 = (0..4800)
+                .flat_map(|_| voice.frame(p, 0.))
+                .map(|x| x * x)
+                .sum();
+            assert!(
+                energy.is_finite() && energy > 0.05,
+                "{} {}",
+                kit_name,
+                NAMES[id]
+            );
+        }
+    }
+}
+
+#[test]
+fn corrupt_kit_cannot_index_a_missing_alloy_or_load_nan() {
+    let mut kit = Kit::default();
+    kit.pieces[CHINA].material = ALLOYS.len();
+    assert!(!kit.valid());
+    kit.pieces[CHINA].material = 0;
+    kit.pieces[TAIKO].edge[1] = f32::NAN;
+    assert!(!kit.valid());
+}
+
+#[test]
+fn new_strike_preserves_existing_motion_and_choking_damps_it() {
+    let p = Kit::default().pieces[2];
+    let mut a = Voice::new(2, p);
+    let mut b = a.clone();
+    a.hit(p, 0.22, 0.84);
+    for _ in 0..960 {
+        a.frame(p, 0.);
+    }
+    a.hit(p, 0.22, 0.84);
+    b.hit(p, 0.22, 0.84);
+    assert_ne!(a.frame(p, 0.)[0], b.frame(p, 0.)[0]);
+    a.choke();
+    for _ in 0..2400 {
+        a.frame(p, 0.);
+    }
+    assert!(a.frame(p, 0.)[0].abs() < 0.001);
+}
+
+fn energy(v: &mut Voice, p: Piece, n: usize) -> f32 {
+    (0..n).flat_map(|_| v.frame(p, 0.)).map(|x| x * x).sum()
+}
+#[test]
+fn partial_pedal_controls_a_ringing_hat_and_fast_release_splashes() {
+    let mut p = Kit::default().pieces[HAT];
+    p.open = 1.;
+    let mut v = Voice::new(HAT, p);
+    v.hit(p, 0.78, 0.86);
+    energy(&mut v, p, 2400);
+    let tails = [0., 0.5, 1.].map(|o| {
+        let mut w = v.clone();
+        let q = Piece { open: o, ..p };
+        w.pedal(1., o, 1.);
+        w.configure(q);
+        energy(&mut w, q, 14400);
+        energy(&mut w, q, 4800)
+    });
+    assert!(tails[0] < tails[1] && tails[1] < tails[2], "{tails:?}");
+    v.pedal(1., 0., 1.);
+    p.open = 0.;
+    v.configure(p);
+    energy(&mut v, p, 720);
+    let [slow, fast] = [0.01, 1.].map(|speed| {
+        let mut w = v.clone();
+        w.pedal(0., 1., speed);
+        let q = Piece { open: 1., ..p };
+        w.configure(q);
+        energy(&mut w, q, 4800)
+    });
+    assert!(fast > slow);
+}
+
+#[test]
+fn pressure_excites_snare_independently_of_mic_bleed_and_decays() {
+    for coupling in [0., 1.] {
+        let mut e = engine(Kit {
+            coupling,
+            bleed: 0.,
+            mono: true,
+            ..Default::default()
+        });
+        e.strike(2, 0.25, 0.94);
+        let mut peak = 0f32;
+        for _ in 0..4800 {
+            let [l, r] = e.frame();
+            assert_eq!(l, r);
+            peak = peak.max(e.radiation[SNARE].abs());
+        }
+        assert_eq!(peak > 0.001, coupling > 0.);
+        assert_eq!(e.radiation[TAIKO], 0.);
+        for _ in 0..144000 {
+            e.frame();
+        }
+        assert!(
+            e.radiation.iter().all(|v| v.abs() < 0.005),
+            "{:?}",
+            e.radiation
+        );
+    }
+}
+
+#[test]
+fn overhead_alignment_respects_distance_and_preserves_stereo_difference() {
+    let mut m = Mics::new();
+    let mut kit = Kit::default();
+    m.set(HAT, &kit, 3);
+    let dt = m.taps[3].delay - m.taps[2].delay;
+    assert!(dt > 0);
+    assert_eq!(m.taps[0].level, [0., 0.]);
+    kit.align = true;
+    m.set(HAT, &kit, 3);
+    assert_eq!(m.taps[3].delay - m.taps[2].delay, dt);
+    assert_eq!(m.taps[2].delay, m.taps[0].delay);
+}
+
+#[test]
+#[ignore = "write comparison WAVs to a new DRUM_RENDER_DIR"]
+fn render_drum_comparisons() {
+    let dir = std::path::PathBuf::from(std::env::var_os("DRUM_RENDER_DIR").unwrap());
+    std::fs::create_dir(&dir).unwrap();
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: RATE as u32,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    for (id, r, n) in [
+        (KICK, 0.1, "kick"),
+        (KICK, 0.1, "released"),
+        (SNARE, 0.3, "snare"),
+        (2, 0.27, "tom1"),
+        (3, 0.27, "tom2"),
+        (4, 0.27, "tom3"),
+        (HAT, 0., "closed"),
+        (HAT, 0.5, "semi"),
+        (HAT, 1., "open"),
+        (CRASH, 0.82, "crash"),
+        (RIDE, 0.6, "ride"),
+        (SPLASH, 0.8, "splash"),
+        (CHINA, 0.75, "china"),
+        (TIMP, 0.66, "timpani"),
+        (TIMP, 0.66, "hard"),
+        (TIMP, 0.66, "leather"),
+        (TIMP, 0.66, "wood"),
+        (TAIKO, 0.35, "taiko"),
+        (ROTO, 0.5, "roto"),
+    ] {
+        for (j, velocity) in [0.4, 0.73, 1.].into_iter().enumerate() {
+            let mut kit = Kit {
+                bleed: 0.,
+                coupling: 0.,
+                ..Default::default()
+            };
+            if id == TIMP {
+                kit.pieces[id].mallet = match n {
+                    "hard" => 1,
+                    "leather" => 2,
+                    "wood" => 3,
+                    _ => 0,
+                };
+                kit.pieces[id].transpose(id, 142.);
+            }
+            if n == "released" {
+                kit.pieces[KICK].buried = false;
+            }
+            if id == HAT {
+                kit.pieces[id].open = r;
+            }
+            let play = Play {
+                solo: if id == CRASH { 3 } else { 1 },
+                ..Default::default()
+            };
+            let mut e = Engine::new(Setup { kit, play }, Default::default());
+            e.strike(id, if id == HAT { 0.64 } else { r }, velocity);
+            let mut writer =
+                hound::WavWriter::create(dir.join(format!("{n}-{j}.wav")), spec).unwrap();
+            for _ in 0..spec.sample_rate * 4 {
+                let [a, b] = e.frame();
+                writer.write_sample((a + b) * 0.5).unwrap();
+            }
+            writer.finalize().unwrap();
+        }
+    }
+}

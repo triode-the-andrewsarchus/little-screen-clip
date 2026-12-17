@@ -1,0 +1,433 @@
+//! One bounded, sample-clocked kit. No file I/O, locks, per-hit allocation
+//! or device discovery on the mixer callback.
+use super::{
+    model::*,
+    voice::{RATE, Voice},
+};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU32, Ordering::Relaxed},
+};
+pub const GROOVES: [&str; 5] = [
+    "Backbeat",
+    "Shuffle",
+    "Tom run",
+    "Cymbal tour",
+    "Repeat selected",
+];
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Play {
+    pub selected: usize,
+    pub groove: usize,
+    pub bpm: f32,
+    pub radius: f32,
+    pub strength: f32,
+    pub looping: bool,
+    pub solo: usize,
+    pub percussion: bool,
+}
+impl Default for Play {
+    fn default() -> Self {
+        Self {
+            selected: SNARE,
+            groove: 0,
+            bpm: 96.,
+            radius: 0.29,
+            strength: 0.76,
+            looping: false,
+            solo: 0,
+            percussion: false,
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub enum Action {
+    Hit(usize, f32, f32),
+    Pedal(f32),
+    Choke(usize),
+}
+#[derive(Clone, Copy, PartialEq, Default)]
+struct Setup {
+    kit: Kit,
+    play: Play,
+}
+struct Message {
+    setup: Setup,
+    action: Option<Action>,
+}
+
+pub fn distances(i: usize, k: &Kit) -> [f32; 2] {
+    let (x, y, _) = LAYOUT[i];
+    [-0.5, 0.5].map(|s| {
+        ((k.height - if metal(i) { 30. } else { 0. }).powi(2)
+            + ((x - 0.5) * 180. - k.spread * s).powi(2)
+            + ((y - 0.36) * 180.).powi(2))
+        .sqrt()
+    })
+}
+
+#[derive(Default, Clone, Copy)]
+struct Tap {
+    delay: usize,
+    level: [f32; 2],
+    bright: f32,
+}
+struct Mics {
+    taps: [Tap; 7],
+    line: Vec<[f32; 2]>,
+    pos: usize,
+}
+impl Mics {
+    fn new() -> Self {
+        Self {
+            taps: Default::default(),
+            line: vec![[0.; 2]; 4096],
+            pos: 0,
+        }
+    }
+    fn set(&mut self, i: usize, k: &Kit, solo: usize) {
+        let p = k.pieces[i];
+        let x = LAYOUT[i].0;
+        let distances = distances(i, k);
+        let delay = |cm: f32| (cm * RATE / 34300.).round() as usize;
+        let pan = [(1. - x).sqrt(), x.sqrt()];
+        let near = (10. / (4. + p.close)).sqrt();
+        let mut add = |n: usize, group, cm, level: f32, b: f32, stereo: [f32; 2]| {
+            let on = solo == 0 || group == solo;
+            self.taps[n] = Tap {
+                delay: delay(cm),
+                level: stereo.map(|v| if on { v * level } else { 0. }),
+                bright: b,
+            };
+        };
+        add(
+            0,
+            1,
+            p.close,
+            p.level * near,
+            0.28 + 0.68 * p.radial + 0.45 * p.angle.to_radians().cos(),
+            pan,
+        );
+        let back = p.close + 2.54 * p.depth;
+        add(
+            1,
+            2,
+            back,
+            p.bottom * near * if p.invert { 1. } else { -1. },
+            if i == SNARE { 2.1 } else { 0.21 },
+            pan,
+        );
+        let aligned = if k.align {
+            distances[0].min(distances[1]) - p.close
+        } else {
+            0.
+        };
+        for (side, d) in distances.into_iter().enumerate() {
+            let stereo = if side == 0 { [1., 0.] } else { [0., 1.] };
+
+            add(
+                2 + side,
+                3,
+                (d - aligned).max(0.),
+                k.overhead * 74. / d.max(40.),
+                1.1,
+                stereo,
+            );
+            add(
+                4 + side,
+                4,
+                d + if side == 0 { 530. } else { 790. },
+                k.room * 0.49,
+                0.54,
+                stereo,
+            );
+        }
+        add(6, 1, 56. + x * 44., k.bleed * 0.6, 0.58, [pan[1], pan[0]]);
+    }
+    fn frame(&mut self, input: [f32; 2]) -> [f32; 2] {
+        self.line[self.pos] = input;
+        let mut mix = [0.; 2];
+        for t in &self.taps {
+            let [low, hi] = self.line[self.pos.wrapping_sub(t.delay) & 4095];
+            let sample = low + hi * t.bright;
+            mix[0] += sample * t.level[0];
+            mix[1] += sample * t.level[1];
+        }
+        self.pos = (self.pos + 1) & 4095;
+        mix
+    }
+}
+struct Engine {
+    state: Setup,
+    voices: [Voice; N],
+    mics: [Mics; N],
+    radiation: [f32; N],
+    transfer: [[f32; N]; N],
+    next: f32,
+    step: usize,
+    lights: Arc<AtomicU32>,
+    pedal_age: u32,
+}
+impl Engine {
+    fn new(state: Setup, lights: Arc<AtomicU32>) -> Self {
+        let mut s = Self {
+            voices: std::array::from_fn(|i| Voice::new(i, state.kit.pieces[i])),
+            mics: std::array::from_fn(|_| Mics::new()),
+            state,
+            radiation: [0.; N],
+            transfer: [[0.; N]; N],
+            next: 0.,
+            step: 0,
+            lights,
+            pedal_age: 0,
+        };
+        s.route();
+        s
+    }
+    fn route(&mut self) {
+        let k = &self.state.kit;
+        for (i, m) in self.mics.iter_mut().enumerate() {
+            m.set(i, k, self.state.play.solo);
+            for (j, g) in self.transfer[i].iter_mut().enumerate() {
+                let d = (LAYOUT[i].0 - LAYOUT[j].0).hypot(LAYOUT[i].1 - LAYOUT[j].1);
+                *g = if i == j || (i < TIMP) != (j < TIMP) {
+                    0.
+                } else {
+                    k.coupling / (1. + 4. * d)
+                };
+            }
+        }
+    }
+    fn change(&mut self, msg: Message) {
+        let last = self.state;
+        let new = msg.setup;
+        if new.play.looping != last.play.looping || new.play.groove != last.play.groove {
+            self.step = 0;
+            self.next = 0.;
+        }
+        if new.kit != last.kit || new.play.solo != last.play.solo {
+            let aperture = new.kit.pieces[HAT].open;
+            if aperture != last.kit.pieces[HAT].open {
+                self.pedal(aperture);
+            }
+            for (i, p) in new.kit.pieces.iter().enumerate() {
+                if *p != last.kit.pieces[i] {
+                    self.voices[i].configure(*p);
+                }
+            }
+            self.state = new;
+            self.route();
+        }
+        self.state = new;
+        match msg.action {
+            Some(Action::Hit(i, r, v)) => self.strike(i, r, v),
+            Some(Action::Choke(i)) => self.voices[i].choke(),
+            Some(Action::Pedal(o)) => self.pedal(o),
+            None => {}
+        }
+    }
+    fn pedal(&mut self, o: f32) {
+        let p = &mut self.state.kit.pieces[HAT];
+        let speed =
+            ((o - p.open).abs() * RATE / (self.pedal_age.min(4800) + 1) as f32 / 9.).min(1.);
+        self.voices[HAT].pedal(p.open, o, speed);
+        p.open = o;
+        self.voices[HAT].configure(*p);
+        self.pedal_age = 0;
+    }
+    fn strike(&mut self, i: usize, r: f32, v: f32) {
+        self.voices[i].hit(self.state.kit.pieces[i], r, v);
+        self.lights.fetch_or(1 << i, Relaxed);
+    }
+    fn beat(&mut self) {
+        let a = self.state.play;
+        let s = self.step % 16;
+        let turn = self.step % 5;
+        let mut hit = |i, r, v: f32| self.strike(i, r, v * a.strength);
+        match a.groove {
+            2 => hit(
+                [2, 3, 4, SNARE][s / 4],
+                a.radius,
+                if s.is_multiple_of(2) { 1. } else { 0.54 },
+            ),
+            3 => hit([HAT, CRASH, RIDE, SPLASH, CHINA][turn], 0.76, 0.9),
+            4 => hit(a.selected, a.radius, 1.),
+            _ => {
+                if [0, 6, 8, 11].contains(&s) {
+                    hit(KICK, 0.14, 1.);
+                }
+                if s == 4 || s == 12 {
+                    hit(SNARE, 0.35, 1.);
+                }
+                if s.is_multiple_of(2) {
+                    hit(
+                        if a.groove == 1 { RIDE } else { HAT },
+                        0.58,
+                        if s.is_multiple_of(4) { 0.78 } else { 0.48 },
+                    );
+                }
+            }
+        }
+        let beats = match a.groove {
+            3 | 4 => 1.,
+            1 => [0.33, 0.33, 0.17, 0.17][s % 4],
+            _ => 0.25,
+        };
+        self.next += RATE * 60. / a.bpm * beats;
+        self.step = self.step.wrapping_add(1);
+    }
+    fn frame(&mut self) -> [f32; 2] {
+        self.pedal_age = self.pedal_age.saturating_add(1);
+        if self.state.play.looping {
+            if self.next <= 0. {
+                self.beat();
+            }
+            self.next -= 1.;
+        }
+        let mut sum = [0.; 2];
+        let mut next = [0.; N];
+        for (i, force) in next.iter_mut().enumerate() {
+            let drive = self.transfer[i]
+                .iter()
+                .zip(&self.radiation)
+                .map(|(a, b)| a * b)
+                .sum::<f32>();
+            let audio = self.voices[i].frame(self.state.kit.pieces[i], drive);
+            // Only sound pressure drives neighbours. Microphone gains and room
+            // returns must never feed back into the membranes.
+            *force = (audio[0] + 0.22 * audio[1]).clamp(-1., 1.);
+            let [l, r] = self.mics[i].frame(audio);
+            sum[0] += l;
+            sum[1] += r;
+        }
+        self.radiation = next;
+        if self.state.kit.mono {
+            sum = [(sum[0] + sum[1]) * 0.5; 2];
+        }
+        sum.map(|x| {
+            let v = x * 0.28;
+            v / (1. + v.abs())
+        })
+    }
+}
+// 4 ms peak buckets retain the attack of a stick even at low UI frame rates.
+struct Stream {
+    scope: rtrb::Producer<[f32; 2]>,
+    peak: [f32; 2],
+    frames: usize,
+    engine: Engine,
+    rx: rtrb::Consumer<Message>,
+    fade: f32,
+}
+impl Iterator for Stream {
+    type Item = [f32; 2];
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.rx.is_abandoned() {
+            self.fade -= 1. / 240.;
+            if self.fade <= 0. {
+                return None;
+            }
+        }
+        if let Ok(msg) = self.rx.pop() {
+            self.engine.change(msg);
+        }
+        let [l, r] = self.engine.frame();
+        self.peak[0] = self.peak[0].max(l.abs());
+        self.peak[1] = self.peak[1].max(r.abs());
+        self.frames += 1;
+        if self.frames == 192 {
+            let _ = self.scope.push(self.peak);
+            self.peak = [0.; 2];
+            self.frames = 0;
+        }
+        Some([l * self.fade, r * self.fade])
+    }
+}
+#[derive(Default)]
+pub struct Audio {
+    scope: Option<rtrb::Consumer<[f32; 2]>>,
+    pub peaks: std::collections::VecDeque<[f32; 2]>,
+    activity: Option<std::time::Instant>,
+    tx: Option<rtrb::Producer<Message>>,
+    last: Option<Setup>,
+    pub lights: Arc<AtomicU32>,
+    pub error: Option<&'static str>,
+}
+impl Audio {
+    pub fn stop(&mut self) {
+        if self.tx.is_some() || self.error.is_some() {
+            *self = Self::default();
+        }
+    }
+    pub fn pending(&self) -> bool {
+        self.scope.is_some() && self.peaks.is_empty()
+    }
+    pub fn poll(&mut self) -> bool {
+        let Some(rx) = &mut self.scope else {
+            return false;
+        };
+        if self.activity.is_some_and(|t| t.elapsed().as_secs() > 12) || rx.is_abandoned() {
+            self.stop();
+            return false;
+        }
+        while let Ok(peak) = rx.pop() {
+            if self.peaks.len() >= 500 {
+                self.peaks.pop_front();
+            }
+            self.peaks.push_back(peak);
+        }
+        true
+    }
+    pub fn send(&mut self, kit: Kit, play: Play, action: Option<Action>) {
+        let setup = Setup { kit, play };
+        if self.tx.is_none() {
+            if action.is_none() && !play.looping {
+                return;
+            }
+            if self.error.is_some() && action.is_none() {
+                return;
+            }
+            let (tx, rx) = rtrb::RingBuffer::new(128);
+            let (scope, peaks) = rtrb::RingBuffer::new(512);
+            let stream = Stream {
+                scope,
+                peak: [0.; 2],
+                frames: 0,
+                engine: Engine::new(setup, self.lights.clone()),
+                rx,
+                fade: 1.,
+            };
+            if clip_studios::connect_shared_audio_source(super::super::stereo::Stereo::new(stream))
+                .is_none()
+            {
+                self.error = Some("No desktop audio output");
+                return;
+            }
+            self.tx = Some(tx);
+            self.scope = Some(peaks);
+        }
+        if action.is_some()
+            || play.looping
+            || self
+                .last
+                .is_some_and(|s| s.kit.pieces[HAT].open != kit.pieces[HAT].open)
+        {
+            self.activity = Some(std::time::Instant::now());
+        }
+        if action.is_none() && self.last == Some(setup) {
+            return;
+        }
+        if let Some(tx) = &mut self.tx {
+            if tx.push(Message { setup, action }).is_ok() {
+                self.error = None;
+                self.last = Some(setup);
+            } else {
+                self.error = Some("Audio queue full");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

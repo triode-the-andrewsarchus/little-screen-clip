@@ -1,10 +1,12 @@
 mod dynamics;
+pub(super) mod drums;
 mod flow;
 pub(super) mod fretboard;
 mod mixer;
 mod noise;
 mod rig;
 mod spectrum;
+mod stereo;
 pub(super) use spectrum::{ROWS as SPECTRUM_ROWS, spectrum_row};
 pub(super) mod tuner;
 use super::*;

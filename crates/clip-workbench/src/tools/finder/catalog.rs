@@ -66,6 +66,7 @@ const DESCRIPTIONS: &[(&str, &str, &str)] = &[
     ("Stereo & loudness", "Check levels, balance and channel correlation", "meters phase"),
     ("Generator", "Preview and send test tones or noise", "oscillator signal waveform"),
     ("Music & tempo", "Compare notes, intervals and beat subdivisions", "bpm frequency pitch delay"),
+    ("Drums", "Play an acoustic kit, balance lug pitches and position microphones", "percussion snare cymbal drumhead hi-hat bass kick tom timpani taiko rototom microphone drum tuner"),
     ("Fretboard", "Explore guitar and bass tunings, string tension and pickup harmonics", "multiscale neck strings pickups frets gauges intervals chords scales"),
     ("MIDI", "Monitor notes, controllers and per-note expression", "mpe nrpn cc clock messages"),
     ("Multisampler", "Capture notes, set loops and export an instrument", "sampler sample soundfont sfz midi multisample"),

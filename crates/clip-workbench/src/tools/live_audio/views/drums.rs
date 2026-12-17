@@ -1,0 +1,426 @@
+//! Playable drum workbench and guided acoustic tuning.
+mod controls;
+mod library;
+mod model;
+mod sound;
+mod stage;
+mod tune;
+mod voice;
+use super::*;
+use crate::tools::midi_monitor::input::Worker;
+use model::*;
+use sound::{Action, Audio, Play};
+
+#[derive(Default)]
+pub(in crate::tools::live_audio) struct Drums {
+    kit: Kit,
+    library: library::Library,
+    undo: egui::util::undoer::Undoer<Kit>,
+    other: Option<Kit>,
+    other_name: String,
+    b: bool,
+    play: Play,
+    angle: f32,
+    flash: [f64; N],
+    page: usize,
+    pedal_source: Option<(std::sync::Arc<str>, u8)>,
+    tuner: tune::Tuner,
+    audio: Audio,
+    midi: Option<Worker>,
+    midi_on: bool,
+    ports: usize,
+    error: String,
+    hold: Option<f32>,
+}
+impl Drums {
+    pub(in crate::tools::live_audio) fn poll(&mut self, ctx: &egui::Context) -> bool {
+        self.library.poll(ctx)
+    }
+    pub(in crate::tools::live_audio) fn stop(&mut self) {
+        self.play.looping = false;
+        self.audio.stop();
+        self.pedal_source = None;
+        self.midi = None;
+        self.tuner.stop();
+        if let Some(o) = self.hold.take() {
+            self.kit.pieces[HAT].open = o;
+        }
+    }
+    fn select(&mut self, i: usize) {
+        self.play.selected = i;
+        self.play.percussion = i >= TIMP;
+        if metal(i) && self.page == 1 {
+            self.page = 0;
+        }
+        if self.page != 1 {
+            self.tuner.stop();
+        }
+    }
+    fn trigger(&mut self, a: Action) {
+        self.audio.send(self.kit, self.play, Some(a));
+    }
+    fn strike(&mut self) {
+        self.trigger(Action::Hit(
+            self.play.selected,
+            self.play.radius,
+            self.play.strength,
+        ));
+    }
+    fn keys(&mut self, ui: &Ui) {
+        if !ui.is_enabled() || ui.ctx().text_edit_focused() || egui::Popup::is_any_open(ui.ctx()) {
+            return;
+        }
+        let pedal = ui.input(|i| i.modifiers.shift_only() && i.focused);
+        if pedal && self.hold.is_none() {
+            self.hold = Some(self.kit.pieces[HAT].open);
+            self.kit.pieces[HAT].open = 0.;
+        } else if !pedal && let Some(o) = self.hold.take() {
+            self.kit.pieces[HAT].open = o;
+        }
+        let pressed = |key| {
+            ui.input_mut(|i| !i.modifiers.any() || i.modifiers.shift_only())
+                && ui.input_mut(|i| i.consume_key(i.modifiers, key))
+        };
+        for (i, &key) in stage::KEYS.iter().enumerate() {
+            if pressed(key) {
+                self.select(i);
+                self.strike();
+            }
+        }
+        if pressed(egui::Key::Space) {
+            self.strike();
+        }
+    }
+    fn midi(&mut self, ui: &Ui) {
+        if !self.midi_on {
+            self.pedal_source = None;
+            self.midi = None;
+            return;
+        }
+        if self.midi.is_none() {
+            match Worker::instrument(ui.ctx()) {
+                Ok(w) => self.midi = Some(w),
+                Err(e) => {
+                    self.error = e;
+                    self.midi_on = false;
+                    return;
+                }
+            }
+        }
+        let Some(w) = &self.midi else { return };
+        for ports in w.ports.try_iter() {
+            self.ports = ports.active.len();
+            self.error = ports.errors.join(" · ");
+        }
+        let events: Vec<_> = w.events.try_iter().take(128).collect();
+        for event in events {
+            if let [status, key, value] = *event.bytes {
+                self.midi_message(event.device, status, key, value);
+            }
+        }
+    }
+    fn midi_message(&mut self, device_id: Arc<str>, status: u8, key: u8, value: u8) {
+        let v = f32::from(value) / 127.;
+        if status & 0xf0 == 0xb0 && key == 4 {
+            self.pedal_source = Some((device_id.clone(), status & 15));
+            self.trigger(Action::Pedal(1. - v));
+            self.kit.pieces[HAT].open = 1. - v;
+        }
+        if status & 0xf0 == 0xa0
+            && value > 0
+            && let Some((id, _)) = mapping(key)
+        {
+            self.trigger(Action::Choke(id));
+        }
+        if status & 0xf0 == 0x90
+            && value > 0
+            && let Some((id, r)) = mapping(key)
+        {
+            let pedal = self
+                .pedal_source
+                .as_ref()
+                .is_some_and(|(device, ch)| *device == device_id && *ch == status & 15);
+            if id == HAT && !pedal {
+                self.kit.pieces[HAT].open = if key == 46 { 1. } else { 0. };
+            }
+            self.trigger(Action::Hit(id, r, v));
+        }
+    }
+    fn header(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            self.library.controls(ui, &mut self.kit);
+            ui.separator();
+            if ui
+                .button(if self.b {
+                    "Copy B → A"
+                } else {
+                    "Copy A → B"
+                })
+                .clicked()
+            {
+                self.other = Some(self.kit);
+                self.other_name.clone_from(&self.library.selected);
+            }
+            for (b, name) in [(false, "A"), (true, "B")] {
+                if ui.selectable_label(self.b == b, name).clicked() && self.b != b {
+                    if self.other.is_none() {
+                        self.other_name.clone_from(&self.library.selected);
+                    }
+                    std::mem::swap(&mut self.other_name, &mut self.library.selected);
+                    self.library.name.clear();
+                    let other = self.other.get_or_insert(self.kit);
+                    std::mem::swap(&mut self.kit, other);
+                    self.b = b;
+                    self.undo = Default::default();
+                }
+            }
+            crate::tools::history(ui, &mut self.undo, &mut self.kit);
+            ui.separator();
+            let label = if self.midi_on {
+                format!("MIDI · {}", self.ports)
+            } else {
+                "MIDI off".into()
+            };
+            ui.toggle_value(&mut self.midi_on, label).on_hover_text(
+                "All MIDI inputs · GM percussion, CC4 pedal and poly pressure choke",
+            );
+            if ui.button("Stop all").clicked() {
+                self.midi_on = false;
+                self.stop();
+            }
+        });
+        self.library.save(ui, self.kit);
+        if let Some(e) = self.audio.error {
+            ui.colored_label(ui.visuals().error_fg_color, e);
+        }
+        if !self.error.is_empty() {
+            ui.colored_label(ui.visuals().warn_fg_color, &self.error);
+        }
+        ui.separator();
+    }
+    fn transport(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .selectable_label(!self.play.percussion, "Drum kit")
+                .clicked()
+            {
+                self.select(SNARE);
+            }
+            if ui
+                .selectable_label(self.play.percussion, "Percussion")
+                .clicked()
+            {
+                self.select(TIMP);
+                self.play.groove = 4;
+            }
+            ui.separator();
+            let playing = self.play.looping;
+            ui.toggle_value(
+                &mut self.play.looping,
+                if playing { "Stop loop" } else { "Play loop" },
+            );
+            egui::ComboBox::from_id_salt("beat")
+                .selected_text(sound::GROOVES[self.play.groove])
+                .show_ui(ui, |ui| {
+                    for (i, name) in sound::GROOVES.iter().enumerate() {
+                        ui.selectable_value(&mut self.play.groove, i, *name);
+                    }
+                });
+            ui.add(
+                egui::DragValue::new(&mut self.play.bpm)
+                    .range(35.0..=240.)
+                    .suffix(" BPM"),
+            );
+        });
+    }
+    fn perform(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Strike  ·  Space").clicked() {
+                self.strike();
+            }
+            let i = self.play.selected;
+            if ui.button("Damp").clicked() {
+                self.trigger(Action::Choke(i));
+            }
+            for r in [0.1, 0.52, 0.94] {
+                let zone = stage::zone(i, r);
+                if ui
+                    .selectable_label(stage::zone(i, self.play.radius) == zone, zone)
+                    .clicked()
+                {
+                    self.play.radius = r;
+                    self.strike();
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui|{
+            ui.spacing_mut().slider_width=(ui.available_width()*0.21).clamp(75.,220.);
+            value_slider(ui,"0.00",&mut self.play.strength,0.76,|v|egui::Slider::new(v,0.05..=1.).text("Force"));
+            value_slider(ui,"0.00",&mut self.kit.coupling,0.38,|v|egui::Slider::new(v,0.0..=1.).text("Sympathy")).on_hover_text("How strongly the vibrating instruments excite each other. Independent of microphone bleed.");
+        });
+    }
+    fn scope(&self, ui: &mut Ui, h: f32) {
+        ui.horizontal(|ui| {
+            ui.strong("Output  ·  2 s");
+            for (i, label, color) in [(0, "L", AQUA), (1, "R", GOLD)] {
+                let peak = self.audio.peaks.iter().map(|s| s[i]).fold(0f32, f32::max);
+                ui.colored_label(
+                    trace_color(ui, color),
+                    if peak > 1e-4 {
+                        format!("{label}  {:.1} dBFS", db(peak))
+                    } else {
+                        format!("{label}  —")
+                    },
+                );
+            }
+        });
+        let (rect, _) = graph(ui, h);
+        let painter = ui.painter_at(rect);
+        let y = |v: f32| rect.bottom() - 10. - (rect.height() - 20.) * (1. + v / 60.).clamp(0., 1.);
+        for level in [0., -20., -40., -60.] {
+            painter.hline(rect.x_range(), y(level), (1., plot_grid(ui)));
+            painter.text(
+                pos2(rect.left() + 5., y(level)),
+                Align2::LEFT_CENTER,
+                format!("{level}"),
+                FontId::monospace(12.),
+                ui.visuals().text_color(),
+            );
+        }
+        for (i, color) in [AQUA, GOLD].into_iter().enumerate() {
+            let points = self
+                .audio
+                .peaks
+                .iter()
+                .rev()
+                .enumerate()
+                .map(|(n, v)| {
+                    pos2(
+                        rect.right() - n as f32 * (rect.width() - 38.) / 500.,
+                        y(db(v[i])),
+                    )
+                })
+                .collect();
+            painter.add(egui::Shape::line(points, (1.5, trace_color(ui, color))));
+        }
+    }
+    fn response(&self, ui: &mut Ui, h: f32) {
+        let i = self.play.selected;
+        let voice = voice::Voice::new(i, self.kit.pieces[i]);
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Resonances");
+            ui.weak("Mode strength · Hz");
+            if self.other.is_some() {
+                ui.colored_label(
+                    trace_color(ui, GOLD),
+                    if self.b { "A reference" } else { "B reference" },
+                );
+            }
+        });
+        let (rect, r) = graph(ui, h);
+        let p = ui.painter_at(rect);
+        let at = |hz: f32| {
+            rect.left() + 20. + (hz / 30.).log2() / (20000_f32 / 30.).log2() * (rect.width() - 40.)
+        };
+        for f in [40., 100., 250., 500., 1000., 2500., 5000., 10000.] {
+            let x = at(f);
+            p.vline(x, rect.y_range(), (1., plot_grid(ui)));
+            p.text(
+                pos2(x, rect.bottom() - 4.),
+                Align2::CENTER_BOTTOM,
+                format!("{f}"),
+                FontId::monospace(12.),
+                ui.visuals().weak_text_color(),
+            );
+        }
+        let bars = |voice: &voice::Voice, col, offset| {
+            for (hz, amp) in voice.modes() {
+                let x = at(hz) + offset;
+                let h = amp.sqrt() * (rect.height() - 31.);
+                let y = rect.bottom() - 23.;
+                p.vline(x, y - h..=y, (3., trace_color(ui, col)));
+                if r.hover_pos().is_some_and(|v| (v.x - x).abs() < 4.) {
+                    r.clone().on_hover_text(format!("{hz:.1} Hz"));
+                }
+            }
+        };
+        if let Some(k) = self.other {
+            bars(&voice::Voice::new(i, k.pieces[i]), GOLD, -3.);
+        }
+        bars(&voice, AQUA, 0.);
+    }
+    pub(in crate::tools::live_audio) fn show(
+        &mut self,
+        ui: &mut Ui,
+        setup: &Setup,
+        reference: f32,
+    ) {
+        self.poll(ui.ctx());
+        self.keys(ui);
+        self.midi(ui);
+        let now = ui.input(|i| i.time);
+        let lights = self.audio.lights.swap(0, Relaxed);
+        for (i, t) in self.flash.iter_mut().enumerate() {
+            if lights & (1 << i) != 0 {
+                *t = now;
+            }
+        }
+        if self.audio.poll() || self.play.looping {
+            ui.ctx().request_repaint_after(Duration::from_millis(25));
+        }
+        ui.spacing_mut().interact_size.y = 26.;
+        ui.spacing_mut().item_spacing = vec2(7., 5.);
+        self.header(ui);
+        let height = ui.available_height().clamp(610., 2000.);
+        let width = (ui.available_width() * 0.38).clamp(410., 610.);
+        crate::tools::layout::split(ui, height - 4., width, |left, right| {
+            self.transport(right);
+            let available = right.available_height();
+            let h = (available * 0.64)
+                .min(right.available_width() * 0.72)
+                .max(290.);
+            self.stage(right, h);
+            self.perform(right);
+            let remaining = right.available_height();
+            if right.available_width() >= 910. {
+                let h = (remaining - 44.).clamp(110., 320.);
+                right.columns(2, |cols| {
+                    self.response(&mut cols[0], h);
+                    self.scope(&mut cols[1], h);
+                });
+            } else {
+                let h = ((remaining - 80.) * 0.5).clamp(105., 320.);
+                self.response(right, h);
+                self.scope(right, h);
+            }
+            self.inspector(left, setup, reference);
+        });
+        if self.page != 1 {
+            self.tuner.stop();
+        }
+        self.audio.send(self.kit, self.play, None);
+        if self.audio.pending() {
+            ui.ctx().request_repaint_after(Duration::from_millis(25));
+        }
+    }
+}
+fn mapping(note: u8) -> Option<(usize, f32)> {
+    Some(match note {
+        35 | 36 => (KICK, 0.12),
+        37 | 40 => (SNARE, 0.97),
+        38 => (SNARE, 0.23),
+        41 | 43 => (4, 0.45),
+        45 | 47 => (3, 0.42),
+        48 | 50 => (2, 0.31),
+        42 | 44 | 46 => (HAT, 0.72),
+        49 | 57 => (CRASH, 0.92),
+        51 | 59 => (RIDE, 0.59),
+        53 => (RIDE, 0.12),
+        52 => (CHINA, 0.84),
+        55 => (SPLASH, 0.8),
+        65 => (TIMP, 0.64),
+        66 => (TAIKO, 0.32),
+        67 => (ROTO, 0.34),
+        _ => return None,
+    })
+}

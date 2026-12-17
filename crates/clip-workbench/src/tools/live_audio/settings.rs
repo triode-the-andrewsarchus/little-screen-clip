@@ -42,7 +42,8 @@ impl State {
         if let Some(saved) = self.routing_save.poll(ctx) {
             self.last_saved = Some(saved);
         }
-        self.neck.poll_settings(ctx) || self.routing_save.busy()
+        let drums = self.drums.poll(ctx);
+        self.neck.poll_settings(ctx) || drums || self.routing_save.busy()
     }
 
     pub(super) fn save_routing(&mut self, ui: &mut Ui) {

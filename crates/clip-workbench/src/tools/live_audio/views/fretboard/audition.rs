@@ -9,7 +9,7 @@ use engine::{
 use preview::Pluck;
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 
-const RATE: u32 = 48_000;
+use super::super::stereo::{RATE, Stereo};
 
 #[derive(Default)]
 pub(super) struct Audition {
@@ -295,11 +295,10 @@ impl Worker {
                         return Ok(());
                     };
                     let (out, frames) = rtrb::RingBuffer::new(7 * BLOCK);
-                    clip_studios::connect_shared_audio_source(Output {
+                    clip_studios::connect_shared_audio_source(Stereo::new(Output {
                         frames,
-                        right: None,
                         primed: false,
-                    })
+                    }))
                     .ok_or("No audio output")?;
                     render(&mut chain, &shared, first, input, out);
                     Ok(())
@@ -394,48 +393,27 @@ fn render(
 
 struct Output {
     frames: rtrb::Consumer<[f32; 2]>,
-    right: Option<f32>,
     primed: bool,
 }
 impl Iterator for Output {
-    type Item = f32;
-    fn next(&mut self) -> Option<f32> {
-        if let Some(right) = self.right.take() {
-            return Some(right);
-        }
+    type Item = [f32; 2];
+    fn next(&mut self) -> Option<Self::Item> {
         // A device callback can consume several blocks in a burst. Start
         // each phrase with a short reserve instead of racing its first pull.
         if !self.primed && !self.frames.is_abandoned() {
             if self.frames.slots() < 4 * BLOCK {
-                self.right = Some(0.);
-                return Some(0.);
+                return Some([0.; 2]);
             }
             self.primed = true;
         }
-        let [left, right] = match self.frames.pop() {
+        Some(match self.frames.pop() {
             Ok(frame) => frame,
             Err(_) if self.frames.is_abandoned() => return None,
             Err(_) => {
                 self.primed = false;
                 [0.; 2]
             }
-        };
-        self.right = Some(right);
-        Some(left)
-    }
-}
-impl rodio::Source for Output {
-    fn current_span_len(&self) -> Option<usize> {
-        None
-    }
-    fn channels(&self) -> rodio::ChannelCount {
-        rodio::ChannelCount::new(2).unwrap()
-    }
-    fn sample_rate(&self) -> rodio::SampleRate {
-        rodio::SampleRate::new(RATE).unwrap()
-    }
-    fn total_duration(&self) -> Option<Duration> {
-        None
+        })
     }
 }
 
@@ -447,11 +425,10 @@ mod tests {
     #[test]
     fn output_primes_whole_stereo_frames_and_drains_on_disconnect() {
         let (mut sender, frames) = rtrb::RingBuffer::new(4 * BLOCK);
-        let mut output = Output {
+        let mut output = Stereo::new(Output {
             frames,
             primed: false,
-            right: None,
-        };
+        });
         assert_eq!(output.next(), Some(0.));
         for _ in 0..4 * BLOCK {
             sender.push([0.25, -0.5]).unwrap();
