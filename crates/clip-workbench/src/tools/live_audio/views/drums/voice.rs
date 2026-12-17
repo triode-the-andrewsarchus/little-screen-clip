@@ -455,10 +455,16 @@ impl Voice {
         };
         self.attack_decay = (-1. / (RATE * seconds)).exp();
         if metal(self.id) {
-            let impulse = v * (0.5 + 0.65 * r) * p.hardness().sqrt();
-            self.rasp = (self.rasp + impulse).min(1.65);
-            // Direct stick ping couples best to the bow, away from the cup.
             let bow = (r / p.plate.bell.max(0.01)).min(1.);
+            // A cup stroke has a distinct tip attack and less delayed wash.
+            let edge = if matches!(self.id, CHINA | SPLASH) {
+                0.18 + 0.82 * bow * bow
+            } else {
+                1.
+            };
+            let impulse = v * (0.5 + 0.65 * r) * p.hardness().sqrt() * edge;
+            self.rasp = (self.rasp + impulse).min(1.65);
+
             if self.id == HAT {
                 self.wash.excite(impulse * v.powf(1.15));
             } else {
@@ -875,7 +881,7 @@ impl Voice {
         let base_loss = match self.id {
             CRASH => 0.000019,
             RIDE => 0.000044,
-            CHINA => 0.000033,
+            CHINA => 0.000034,
             _ => 0.000030,
         };
         let loss_rate =
@@ -887,7 +893,8 @@ impl Voice {
             let wash = self
                 .wash
                 .frame(self.rasp.min(1.4), hiss + self.low, loss, bright_loss);
-            return wash * (0.49 + 0.25 * p.plate.hammer) + detail * 0.53;
+            return wash * (0.49 + 0.25 * p.plate.hammer)
+                + detail * if self.id == CRASH { 0.53 } else { 1.30 };
         }
         let clash =
             (1. + p.plate.lip * 2.6) * (0.62 + 0.8 * p.plate.hammer + 0.20 * p.plate.grooves);

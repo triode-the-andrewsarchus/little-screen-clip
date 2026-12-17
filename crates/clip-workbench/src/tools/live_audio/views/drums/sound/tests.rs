@@ -613,6 +613,40 @@ fn felt_beater_has_a_softer_click_relative_to_the_note_at_low_velocity() {
 }
 
 #[test]
+fn small_cup_strokes_peak_earlier_than_the_edge_wash() {
+    for id in [SPLASH, CHINA] {
+        let [cup, edge] = [0.12, 0.84].map(|radius| {
+            let kit = comparison_kit(id, radius, "edge");
+            let mut kit = Engine::new(
+                Setup {
+                    kit,
+                    play: Play {
+                        solo: 3,
+                        ..Default::default()
+                    },
+                },
+                Default::default(),
+            );
+            kit.strike(id, radius, 0.73);
+            let mut peak = (0, 0.);
+            for block in 0..20 {
+                let energy = (0..480)
+                    .map(|_| {
+                        let [a, b] = kit.frame();
+                        (a + b).powi(2)
+                    })
+                    .sum::<f32>();
+                if energy > peak.1 {
+                    peak = (block, energy);
+                }
+            }
+            peak.0
+        });
+        assert!(cup <= 1 && edge >= 2, "{id} cup {cup}, edge {edge}");
+    }
+}
+
+#[test]
 fn plate_wash_rises_after_the_attack_and_chokes_while_rising() {
     for id in [CHINA, SPLASH, CRASH] {
         let p = Kit::default().pieces[id];

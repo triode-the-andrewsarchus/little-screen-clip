@@ -56,6 +56,8 @@ fn cup_response(hz: f32, p: Piece) -> f32 {
 fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
     let (gain, cutoff) = match id {
         HAT => (1., 0.),
+        SPLASH => (0.58, 2550. * 18. / p.size),
+        CHINA => (0.70, 3150. * 18. / p.size),
         RIDE => (0.70, 500. * 21. / p.size),
         _ => (0.8, 940. * (18. / p.size) * (1. + p.plate.lip)),
     };
@@ -521,7 +523,9 @@ impl Wash {
         }
         let g = p.plate;
         let travel = (p.size / 18.).powi(2) / p.thickness;
-        let rise = if id == CRASH {
+        let rise = if id == SPLASH {
+            0.026
+        } else if id == CRASH {
             0.035
         } else {
             0.015 + 0.022 * g.lip
@@ -537,8 +541,31 @@ impl Wash {
             0.59 * (p.size / 18.) / (1. + 1.8 * g.hammer + p.holes as f32 * 0.45)
         };
         self.fast_loss = (-1. / (RATE * seconds)).exp();
+        self.configure_bands(id, p);
+    }
+
+    fn configure_bands(&mut self, id: usize, p: Piece) {
+        // Relative band centers and gains fitted to edge recordings by
+        // diameter. The turned China flange shifts less with diameter.
+        let g = p.plate;
+        let (exponent, ratios, gains, q_factor) = match id {
+            SPLASH => (
+                1.30,
+                [0.46, 0.84, 0.96, 1.32],
+                [0.11, 0.40, 0.84, 0.39],
+                1.65,
+            ),
+            CHINA => (
+                0.78,
+                [0.49, 0.86, 1.12, 1.64],
+                [0.23, 0.50, 0.68, 0.33],
+                1.35,
+            ),
+            _ => (1.65, [0.46, 0.84, 1.22, 1.78], [0.29, 0.39, 0.66, 0.42], 1.),
+        };
+        let q = q_factor * (6. - 3.5 * g.hammer) * (1. + 0.3 * g.bow);
         let center = (5450.
-            * (18. / p.size).powf(1.65)
+            * (18. / p.size).powf(exponent)
             * (1.1 - 0.5 * g.lip)
             * (0.8 + 0.42 * g.grooves)
             * p.thickness.sqrt())
@@ -546,15 +573,13 @@ impl Wash {
         for (i, m) in self.bands.iter_mut().enumerate() {
             // Small splashes have a very bright initial spray. Limit the
             // long tail separately so its center can fall as the tip dies.
-            let hz = (center.min(if i < 2 { 6800. } else { 9500. }) * [0.46, 0.84, 1.22, 1.78][i])
-                .min(16200.);
-            let q = (6. - 3.5 * g.hammer) * (1. + 0.3 * g.bow);
+            let hz = (center.min(if i < 2 { 6800. } else { 9500. }) * ratios[i]).min(16200.);
             // Apply Q directly as a decay rate, including very short
             // unresolved resonances below the main bank's 15 ms floor.
             m.hz = hz;
             m.loss = (-PI * hz / (q * RATE)).exp();
             m.tune(1.);
-            m.weight = (2. * (1. - m.loss * m.loss)).sqrt() * [0.29, 0.39, 0.66, 0.42][i];
+            m.weight = (2. * (1. - m.loss * m.loss)).sqrt() * gains[i];
         }
     }
 

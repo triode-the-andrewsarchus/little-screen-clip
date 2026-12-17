@@ -176,3 +176,16 @@ The second channel uses a different projection of the same upper modes and its o
 Reducing the correction for head mismatch cut median absolute pitch error against the audio from 78.2 to 18.7 cents. Putting the first diametric mode at the batter tap and removing its duplicate auxiliary tone moved the partial ratio from 1.593 to 1.512. The measured median was 1.508 in 25 clear recordings. The pitch target now stays fixed when switching interval profiles within the available tuning range.
 
 All these examples have a higher resonant head and similar intervals. This is calibration on one tuning family. The 16 inch estimates still differ by about 40 cents. Shell depths and strike speeds were unknown. The larger drums also had a greater pitch drop after the attack. Differences in damping between collections were too large to justify changing the depth response alone.
+
+## Splash and China wash by diameter
+
+We measured 21 splash and 21 China catalogue demos, then checked another three splashes and six Chinas held out from the fit. Diameter matching used the closest stock geometry at radius 0.80 and strength 0.73 through the overhead pair. In the 30–220 ms Hann spectrum, compare the strongest 500 Hz interval as well as individual peaks. The wash now uses separate band centers, widths and size dependence for each family. Hits near the cup excite less delayed wash than hits on the edge.
+
+| Median absolute error on held-out demos | Before | After |
+| --- | ---: | ---: |
+| Splash, loudest 500 Hz band center | 3,347 Hz | 759 Hz |
+| Splash, 8–12 kHz power fraction | 4.4 dB | 0.1 dB |
+| China, loudest 500 Hz band center | 4,758 Hz | 1,072 Hz |
+| China, 4–8 kHz power fraction | 2.1 dB | 0.3 dB |
+
+There are tradeoffs. Splash centroid error rose from 588 to 739 Hz, and the quiet tail remains too bright. The single strongest China partial was less predictable, with error increasing from 2,912 to 3,596 Hz. The measured examples cover edge hits. Cup behavior is a simulation check. There were too few otherwise matched perforated examples to isolate the contribution of holes.
