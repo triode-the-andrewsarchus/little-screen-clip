@@ -13,7 +13,7 @@ fn bands(hz: f32, lo: f32, hi: f32, [a, b, c]: [f32; 3]) -> f32 {
 // The paired plates radiate together at long wavelengths. A sparse
 // retained bank needs more relative weight there than at coincidence.
 // For a heavy ride, soften the persistent middle register instead.
-fn projection(id: usize, p: Piece, hz: f32) -> f32 {
+pub(super) fn projection(id: usize, p: Piece, hz: f32) -> f32 {
     let f = hz * p.size / 18.;
     match id {
         HAT => bands(f, 895., 2100., [2.35 + p.open, 1.65, 1.65]),
@@ -31,7 +31,7 @@ pub(super) fn configure(
     id: usize,
     p: Piece,
     s: &Solution,
-) {
+) -> HatMode {
     let f = s.families[k];
     let t = (f.hz / 19_000.).clamp(0., 1.).sqrt();
     let mode = response(id, p, f.hz, t, 0., 0.);
@@ -68,7 +68,12 @@ pub(super) fn configure(
     } else {
         0.74 * opening * (1. - fine) + dense * fine
     };
-    m.loss *= (-(air + edge) / RATE).exp();
+    let air_loss = (-(air + edge) / RATE).exp();
+    let energy = 1. + 0.48 * efficiency.sqrt();
+    if id == HAT {
+        return HatMode::new(mode, air_loss, energy);
+    }
+    m.loss *= air_loss;
     let mut drilled = p;
     drilled.holes = 1;
     let coupling = if id == CRASH { 0.60 } else { 0.21 };
@@ -80,8 +85,8 @@ pub(super) fn configure(
     } else {
         1.
     };
-    bank.radiation[k] =
-        gain * shoulder * ring * projection(id, p, m.hz) * (1. + 0.48 * efficiency.sqrt());
+    bank.radiation[k] = gain * shoulder * ring * projection(id, p, m.hz) * energy;
+    HatMode::default()
 }
 
 /// Diameter and contact radius change which region of the plate the

@@ -607,7 +607,20 @@ impl Engine {
         }
     }
     fn apply(&mut self, new: Setup, pedal: bool) {
-        let last = self.state;
+        // Pedal motion changes the mechanics and radiation at the two
+        // plates, not the stand, capsules or propagation paths. Do this
+        // before the structural comparison, including on take playback.
+        let hat = new.kit.pieces[HAT];
+        if hat.open != self.state.kit.pieces[HAT].open {
+            if pedal {
+                self.pedal(hat.open);
+            }
+            self.state.kit.pieces[HAT].open = hat.open;
+            if hat == self.state.kit.pieces[HAT] {
+                self.voices[HAT].aperture(hat);
+            }
+        }
+        let last = &self.state;
         if new.play.grips != last.play.grips {
             for (voice, pressure) in self.voices.iter_mut().zip(new.play.grips) {
                 voice.grip.set(pressure);
@@ -624,10 +637,6 @@ impl Engine {
             || new.play.solo != last.play.solo
             || new.play.solos != last.play.solos
         {
-            let aperture = new.kit.pieces[HAT].open;
-            if pedal && aperture != last.kit.pieces[HAT].open {
-                self.pedal(aperture);
-            }
             for (i, p) in new.kit.pieces.iter().enumerate() {
                 if last.kit.has(i) && !new.kit.has(i) {
                     self.voices[i].retire();
@@ -639,8 +648,9 @@ impl Engine {
             }
             self.state = new;
             self.route();
+        } else {
+            self.state.play = new.play;
         }
-        self.state = new;
     }
     fn articulate(&mut self, action: Action, offset: f32, duplicate: bool) {
         let target = match action {

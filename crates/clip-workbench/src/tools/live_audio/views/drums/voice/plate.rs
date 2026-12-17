@@ -1,6 +1,9 @@
 //! Bowed plates. The calibrated model uses fitted or free-plate modes.
 //! Custom blanks replace their frequencies, vectors and splitting as a unit.
 use super::*;
+mod aperture;
+pub(super) use aperture::Aperture;
+use aperture::HatMode;
 mod solved;
 #[cfg(test)]
 mod validation;
@@ -153,7 +156,10 @@ fn response(id: usize, p: Piece, hz: f32, t: f32, irregular: f32, cut: f32) -> P
     let brightness = [1., 1.15, 0.88, 0.91][p.material];
     let efficiency = brightness * (0.95 + t.sqrt()) * 0.16 / (1. + (hz / center).powi(2));
     let level = efficiency * (1. + cut * irregular) * (1. + (g.grooves - 0.5) * t);
-    let t60 = p.decay(id) * (1. - 0.72 * t) * (1. + irregular * 0.43 * g.hammer);
+    // For hats store seconds per unit of sustain. The performer
+    // controls the sustain while both modal banks keep vibrating.
+    let sustain = if id == HAT { 1. } else { p.decay(id) };
+    let t60 = sustain * (1. - 0.72 * t) * (1. + irregular * 0.43 * g.hammer);
     let near_mount = (g.bell * 4.).min(1.) * cup_response(hz, p);
     let t60 = t60 / (1. + near_mount * (2.7 + 7.5 * g.mount));
     let t60 = if id == CRASH && p.holes == 0 {
@@ -172,10 +178,6 @@ fn response(id: usize, p: Piece, hz: f32, t: f32, irregular: f32, cut: f32) -> P
         // Longer waves survive the initial spray of short partials.
         let reach = if id == SPLASH { 2920. } else { 2300. };
         t60 * (1. + 1.19 / (1. + (hz / reach).powi(6)))
-    } else if id == HAT {
-        // A free plate leaves a quiet middle register after the hiss.
-        let mid = 1. / (1. + ((hz - 3100.) / 1190.).powi(4));
-        t60 * (1. + 2.20 * mid * p.open.powi(5)) / (1. + 1.28 * (1. - mid) * p.open * p.open)
     } else {
         t60
     };
@@ -260,8 +262,8 @@ impl Voice {
             } else {
                 1.
             };
-            if let Some(solution) = &self.construction {
-                solved::configure(&mut self.bank, m, k, self.id, p, solution);
+            let hat = if let Some(solution) = &self.construction {
+                solved::configure(&mut self.bank, m, k, self.id, p, solution)
             } else {
                 self.bank.observer.set(k, [1., 0.42]);
                 self.bank.inverse_mass[k] = 1. / (modal_mass * ratio);
@@ -269,8 +271,22 @@ impl Voice {
                 m.asymmetry = plate_split(self.id, k, p);
                 m.configure(mode.hz, mode.t60, mode.level);
                 self.bank.radiation[k] = radiation(self.id, p, m.hz);
+                HatMode::new(mode, 1., 1.)
+            };
+            if let Some(gap) = &mut self.aperture {
+                gap.modes[k] = hat;
             }
             self.bank.absorption[k] = 0.65 + 0.000118 * m.hz;
+        }
+        if let Some(gap) = &mut self.aperture {
+            gap.tune(
+                &mut self.modes,
+                &mut self.bank,
+                p,
+                self.construction.is_some(),
+                self.glide,
+                false,
+            );
         }
     }
     // Convert normal impulse to excitation of the unresolved partials.

@@ -175,3 +175,47 @@ fn worked_ride_spreads_the_bow_attack_without_retuning_the_bell() {
         }
     }
 }
+
+#[test]
+fn pedal_retains_motion_and_converges_to_the_mounted_response() {
+    let p = Kit::default().pieces[HAT];
+    for (mut p, mut v) in [(p, Voice::new(HAT, p)), on_blank(HAT, Template::Vent)] {
+        v.hit(p, 0.88, 0.87, 0.32);
+        for _ in 0..128 {
+            v.frame(p, 0.);
+        }
+        for (gap, frames) in [(1., 13), (0.04, 48), (0.8, 52), (0., 62)] {
+            let before = v.field();
+            let previous = v.bank.radiation;
+            p.open = gap;
+            let mut reference = v.clone();
+            reference.configure(p);
+            v.aperture(p);
+            assert_eq!(before, v.field());
+            assert_eq!(previous, v.bank.radiation);
+            for (a, b) in v.modes.iter().zip(reference.modes) {
+                assert_eq!(a.loss, b.loss);
+                assert_eq!(a.weight, b.weight);
+            }
+            for j in 0..frames {
+                v.frame(p, 0.);
+                if j == 0 {
+                    for (k, &old) in previous.iter().enumerate() {
+                        let final_gain = reference.bank.radiation[k];
+                        assert!(
+                            (v.bank.radiation[k] - old).abs()
+                                <= (final_gain - old).abs() / 47. + 1e-6
+                        );
+                    }
+                }
+            }
+            if frames >= 48 {
+                assert_eq!(v.bank.radiation, reference.bank.radiation);
+                for k in 0..PARTS {
+                    assert_eq!(v.bank.mic.pair(k), reference.bank.mic.pair(k));
+                    assert_eq!(v.bank.under.pair(k), reference.bank.under.pair(k));
+                }
+            }
+        }
+    }
+}

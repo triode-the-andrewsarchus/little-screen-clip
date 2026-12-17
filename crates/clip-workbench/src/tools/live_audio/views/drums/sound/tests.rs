@@ -2490,3 +2490,20 @@ fn concert_tom_air_loading_lowers_the_note_with_depth_and_lighter_film() {
     p.tune(RACK_3, original, 0);
     assert!((p.pitch(RACK_3) - original).abs() < 0.01);
 }
+
+#[test]
+fn pedal_alone_leaves_routing_untouched_but_simultaneous_kit_edits_take_effect() {
+    let mut e = engine(Kit::default());
+    let mut next = e.state;
+    let before = e.transfer[KICK][SNARE];
+    e.transfer[KICK][SNARE] = (7, 0.123);
+    next.kit.pieces[HAT].open = 0.237;
+    e.apply(next, true);
+    assert_eq!(e.transfer[KICK][SNARE], (7, 0.123));
+    next.kit.pieces[HAT].open = 0.;
+    next.kit.pieces[HAT].size = 16.;
+    e.apply(next, true);
+    assert_eq!(e.transfer[KICK][SNARE], before);
+    let reference = Voice::new(HAT, next.kit.pieces[HAT]);
+    assert!(e.voices[HAT].modes().eq(reference.modes()));
+}

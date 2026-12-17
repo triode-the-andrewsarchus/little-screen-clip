@@ -89,7 +89,10 @@ impl Mode {
         self.participation = 1.;
         self.film = 0.;
         self.weight = if hz < 19500. { weight } else { 0. };
-        self.loss = (-6.908 / (RATE * t60.max(0.015))).exp();
+        self.loss = Self::loss(t60);
+    }
+    fn loss(t60: f32) -> f32 {
+        (-6.908 / (RATE * t60.max(0.015))).exp()
     }
     fn membrane(&mut self, hz: f32, t60: f32, weight: f32) {
         self.configure(hz, t60, weight);
@@ -226,6 +229,7 @@ pub struct Voice {
     sweeper: Option<Box<brush::Sweeper>>,
     pads: Box<[gel::Pad; 2]>,
     wash: plate::Wash,
+    aperture: Option<Box<plate::Aperture>>,
     pub(super) construction: Option<Arc<Solution>>,
     pub grip: plate::Grip,
     rim_contact: plate::RimContact,
@@ -279,6 +283,7 @@ impl Voice {
             sweeper: (id == SNARE).then(Box::default),
             pads: Box::default(),
             wash: plate::Wash::new(id),
+            aperture: (id == HAT).then(|| Box::new(plate::Aperture::new())),
             construction: None,
             grip: Default::default(),
             rim_contact: Default::default(),
@@ -425,20 +430,19 @@ impl Voice {
             // The projection of each mode is fixed until the next edit.
             let bottom = self.bank.radiation[k] * m.underside;
             self.bank.radiation[k] *= m.participation;
-            self.bank.mic.set(
-                k,
-                solved
-                    .as_ref()
-                    .map_or_else(|| surface::pickup(self.id, k, p), |s| s[0][k])
-                    .map(|v| v * self.bank.radiation[k]),
-            );
-            self.bank.under.set(
-                k,
-                solved
-                    .as_ref()
-                    .map_or_else(|| surface::pickup(self.id, k, under), |s| s[1][k])
-                    .map(|v| v * bottom),
-            );
+            let mic = solved
+                .as_ref()
+                .map_or_else(|| surface::pickup(self.id, k, p), |s| s[0][k]);
+            let back = solved
+                .as_ref()
+                .map_or_else(|| surface::pickup(self.id, k, under), |s| s[1][k]);
+            if let Some(gap) = self.aperture.as_mut() {
+                gap.pickup(k, mic, back);
+            }
+            self.bank
+                .mic
+                .set(k, mic.map(|v| v * self.bank.radiation[k]));
+            self.bank.under.set(k, back.map(|v| v * bottom));
             if self.id == KICK {
                 m.muffle(k, &p, self.bank.inverse_mass[k]);
             }
@@ -1253,6 +1257,9 @@ impl Voice {
             self.attack = 0.;
             self.rasp = 0.;
             self.filtered = [0.; 2];
+            if let Some(gap) = &mut self.aperture {
+                gap.settle(&mut self.bank);
+            }
             self.moving = 0;
             self.kick_load = 0.;
             self.control_clock = 0;
@@ -1353,7 +1360,8 @@ impl Voice {
         self.kick_load *= 0.999946;
         let loss = self.damping(p, drive);
         self.contact *= if self.contact > 1. { 0.9995 } else { 0.99972 };
-        if self.id == HAT {
+        if let Some(gap) = self.aperture.as_mut() {
+            gap.advance(&mut self.bank);
             let touches =
                 self.rim_contact
                     .advance(&self.modes, &mut self.bank, self.construction.as_deref());
