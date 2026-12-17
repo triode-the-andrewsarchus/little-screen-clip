@@ -11,18 +11,14 @@ use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering::Relaxed},
 };
-pub const GROOVES: [&str; 5] = [
-    "Backbeat",
-    "Shuffle",
-    "Tom run",
-    "Cymbal tour",
-    "Repeat selected",
-];
-
+mod pattern;
+pub use pattern::{Pattern, Stroke};
 #[derive(Clone, Copy, PartialEq)]
 pub struct Play {
     pub selected: usize,
-    pub groove: usize,
+    pub groove: Pattern,
+    pub stroke: Stroke,
+    pub flam_ms: f32,
     pub bpm: f32,
     pub radius: f32,
     pub angle: f32,
@@ -36,7 +32,9 @@ impl Default for Play {
     fn default() -> Self {
         Self {
             selected: SNARE,
-            groove: 0,
+            groove: Pattern::Backbeat,
+            stroke: Stroke::Surface,
+            flam_ms: 26.,
             bpm: 96.,
             radius: 0.29,
             angle: 0.,
@@ -281,27 +279,35 @@ impl Engine {
             self.route();
         }
         self.state = new;
-        match msg.action {
-            Some(Action::Hit(i, r, v)) => self.strike(i, r, v),
-            Some(Action::Rim { side, velocity }) => {
-                self.voices[SNARE].rim(
-                    self.state.kit.pieces[SNARE],
-                    side,
-                    velocity,
-                    self.state.play.angle,
-                );
-                self.lights.fetch_or(1 << SNARE, Relaxed);
+        if let Some(action) = msg.action {
+            let duplicate = self.pedal_age <= 1920 && last.kit.pieces[HAT].open <= 0.12;
+            self.articulate(action, new.play.angle, duplicate);
+        }
+    }
+    fn articulate(&mut self, action: Action, angle: f32, duplicate: bool) {
+        let id = match action {
+            Action::Hit(i, r, v) => {
+                self.voices[i].hit(self.state.kit.pieces[i], r, v, angle);
+                i
             }
-            Some(Action::Foot(speed)) => {
-                // Some controllers emit a chick note alongside the final CC4.
-                if self.pedal_age > 1920 || last.kit.pieces[HAT].open > 0.12 {
+            Action::Rim { side, velocity } => {
+                self.voices[SNARE].rim(self.state.kit.pieces[SNARE], side, velocity, angle);
+                SNARE
+            }
+            Action::Foot(speed) => {
+                // Some controllers emit a chick alongside their final CC4.
+                if !duplicate {
                     self.voices[HAT].foot(speed);
                 }
-                self.lights.fetch_or(1 << HAT, Relaxed);
+                HAT
             }
-            Some(Action::Choke(i)) => self.voices[i].choke(),
-            Some(Action::Pedal { .. }) | None => {}
-        }
+            Action::Choke(i) => {
+                self.voices[i].choke();
+                return;
+            }
+            Action::Pedal { .. } => return,
+        };
+        self.lights.fetch_or(1 << id, Relaxed);
     }
     fn pedal(&mut self, o: f32) {
         let old = self.state.kit.pieces[HAT].open;
@@ -310,45 +316,7 @@ impl Engine {
         self.pedal_age = 0;
     }
     fn strike(&mut self, i: usize, r: f32, v: f32) {
-        self.voices[i].hit(self.state.kit.pieces[i], r, v, self.state.play.angle);
-        self.lights.fetch_or(1 << i, Relaxed);
-    }
-    fn beat(&mut self) {
-        let a = self.state.play;
-        let s = self.step % 16;
-        let turn = self.step % 5;
-        let mut hit = |i, r, v: f32| self.strike(i, r, v * a.strength);
-        match a.groove {
-            2 => hit(
-                [2, 3, 4, SNARE][s / 4],
-                a.radius,
-                if s.is_multiple_of(2) { 1. } else { 0.54 },
-            ),
-            3 => hit([HAT, CRASH, RIDE, SPLASH, CHINA][turn], 0.76, 0.9),
-            4 => hit(a.selected, a.radius, 1.),
-            _ => {
-                if [0, 6, 8, 11].contains(&s) {
-                    hit(KICK, 0.14, 1.);
-                }
-                if s == 4 || s == 12 {
-                    hit(SNARE, 0.35, 1.);
-                }
-                if s.is_multiple_of(2) {
-                    hit(
-                        if a.groove == 1 { RIDE } else { HAT },
-                        0.58,
-                        if s.is_multiple_of(4) { 0.78 } else { 0.48 },
-                    );
-                }
-            }
-        }
-        let beats = match a.groove {
-            3 | 4 => 1.,
-            1 => [0.33, 0.33, 0.17, 0.17][s % 4],
-            _ => 0.25,
-        };
-        self.next += RATE * 60. / a.bpm * beats;
-        self.step = self.step.wrapping_add(1);
+        self.articulate(Action::Hit(i, r, v), self.state.play.angle, false);
     }
     fn frame(&mut self) -> [f32; 2] {
         self.pedal_age = self.pedal_age.saturating_add(1);

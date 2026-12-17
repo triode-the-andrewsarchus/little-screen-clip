@@ -11,6 +11,12 @@ Open **Audio → Drums** or run `clip-workbench --tool drums` in its own window.
 
 Set the hi-hat opening, strike the hat and hold Shift to close it. Release quickly for a splash. For a partial close use the **Open** control or a MIDI pedal. Enable **MIDI** for all inputs. The kit accepts common GM drum notes, note velocity, polyphonic pressure to choke and CC4 for continuous hi-hat pressure. With CC4, the pedal sets the gap even when the pad sends a closed-hat note. Notes 65–67 are local extensions for the three percussion pieces. **Stop all** turns off the loop, MIDI and audio.
 
+## Compare strokes
+
+Press a bar beside **Velocity** to play the current articulation. Drag across the eight steps to hear how a light tap builds into an accent. Space repeats the chosen stroke, including side stick, rimshot or a pedal chick.
+
+Use the loop menu for a hands-free comparison. **Soft to loud** climbs to the chosen velocity in eight hits. **Center to edge** uses surface hits at eight radii. **Double strokes** alternate pairs with a softer rebound. **Flams** let you set the delay from grace note to accent. **Crescendo roll** alternates 32 hits and leaves a beat to hear the tail. These are listening exercises informed by the [PAS rudiments](https://pas.org/wp-content/uploads/2024/04/pas-rudiments.pdf).
+
 ## Set up drum pads
 
 Open **Pad mapping**. Press **Learn** beside an articulation, then hit the matching pad. An existing assignment swaps places with the one you just changed. Use **Play** to hear a row without sending MIDI. The curve shows how stick velocity maps to the model. Lower the minimum velocity to keep ghost notes and raise it to suppress false triggers. A pedal that opens the hat when pressed needs **Reverse CC4 pedal**. **Save kit** stores the assignments and response controls. The [Addictive Drums MIDI mapping guide](https://support.xlnaudio.com/hc/en-us/articles/16593408783389-MIDI-Mapping-Window) informed this workflow.

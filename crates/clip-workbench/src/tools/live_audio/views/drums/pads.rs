@@ -260,6 +260,15 @@ impl Drums {
                     }
                     if ui.button("Play").clicked() {
                         self.select(id);
+                        self.play.stroke = match PAD_KEYS[i] {
+                            37 => Stroke::CrossStick,
+                            40 => Stroke::Rimshot,
+                            44 => Stroke::Pedal,
+                            key => {
+                                self.play.radius = target(key).1;
+                                Stroke::Surface
+                            }
+                        };
                         self.play_pad(i, self.play.strength, false);
                     }
                 });

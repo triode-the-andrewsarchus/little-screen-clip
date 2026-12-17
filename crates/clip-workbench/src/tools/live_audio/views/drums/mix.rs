@@ -161,6 +161,7 @@ impl Drums {
                 if ui.button("Place microphones").clicked() {
                     self.mix_mode = false;
                     self.play.selected = id;
+                    self.play.stroke = Stroke::Surface;
                     self.page = 2;
                     self.motion.show_mics = true;
                 }

@@ -15,7 +15,7 @@ mod voice;
 use super::*;
 use crate::tools::midi_monitor::input::Worker;
 use model::*;
-use sound::{Action, Audio, Play};
+use sound::{Action, Audio, Pattern, Play, Stroke};
 
 #[derive(Default)]
 pub(in crate::tools::live_audio) struct Drums {
@@ -67,7 +67,11 @@ impl Drums {
             self.mix_channel = i;
         }
         self.play.selected = i;
+        self.play.stroke = Stroke::Surface;
         self.play.percussion = i >= TIMP;
+        if self.play.percussion && Pattern::KIT.contains(&self.play.groove) {
+            self.play.groove = Pattern::Repeat;
+        }
         if metal(i) && self.page == 1 {
             self.page = 0;
         }
@@ -89,11 +93,8 @@ impl Drums {
         self.audio.send(self.playing_kit(), self.play, Some(a));
     }
     fn strike(&mut self) {
-        self.trigger(Action::Hit(
-            self.play.selected,
-            self.play.radius,
-            self.play.strength,
-        ));
+        self.play.stroke = Stroke::Surface;
+        self.trigger(self.play.repeat());
     }
     fn keys(&mut self, ui: &Ui) {
         let enabled =
@@ -118,7 +119,7 @@ impl Drums {
             }
         }
         if pressed(egui::Key::Space) {
-            self.strike();
+            self.trigger(self.play.repeat());
         }
     }
     fn midi(&mut self, ui: &Ui) {
@@ -200,7 +201,6 @@ impl Drums {
                 .clicked()
             {
                 self.select(TIMP);
-                self.play.groove = 4;
             }
             ui.separator();
             let playing = self.play.looping;
@@ -209,10 +209,19 @@ impl Drums {
                 if playing { "Stop loop" } else { "Play loop" },
             );
             egui::ComboBox::from_id_salt("beat")
-                .selected_text(sound::GROOVES[self.play.groove])
+                .width(162.)
+                .selected_text(self.play.groove.title())
                 .show_ui(ui, |ui| {
-                    for (i, name) in sound::GROOVES.iter().enumerate() {
-                        ui.selectable_value(&mut self.play.groove, i, *name);
+                    if !self.play.percussion {
+                        for groove in Pattern::KIT {
+                            ui.selectable_value(&mut self.play.groove, groove, groove.title());
+                        }
+                        ui.separator();
+                    }
+                    ui.weak("Selected instrument");
+                    for groove in Pattern::SOLO {
+                        ui.selectable_value(&mut self.play.groove, groove, groove.title())
+                            .on_hover_text(groove.description());
                     }
                 });
             ui.add(
@@ -220,26 +229,82 @@ impl Drums {
                     .range(35.0..=240.)
                     .suffix(" BPM"),
             );
+            if self.play.groove == Pattern::Flam {
+                ui.label("Grace gap");
+                ui.add(
+                    egui::DragValue::new(&mut self.play.flam_ms)
+                        .range(10.0..=65.)
+                        .suffix(" ms"),
+                );
+            }
         });
     }
     fn pedal_controls(&mut self, ui: &mut Ui) {
-        if ui.button("Foot chick").clicked() {
+        if ui
+            .selectable_label(self.play.stroke == Stroke::Pedal, "Foot chick")
+            .clicked()
+        {
             self.pedal_open = Some(0.);
-            self.trigger(Action::Foot(self.play.strength));
+            self.play.stroke = Stroke::Pedal;
+            self.trigger(self.play.repeat());
         }
         if let Some(from) = self.pedal_open
             && ui.button("Release pedal").clicked()
         {
             self.pedal_open = None;
+            self.play.stroke = Stroke::Surface;
             if !self.hold {
                 self.trigger(Action::Pedal { from });
             }
         }
     }
+    fn velocity_pads(&mut self, ui: &mut Ui) {
+        const STEPS: usize = 8;
+        let (rect, hit) =
+            ui.allocate_exact_size(egui::vec2(202., 27.), egui::Sense::click_and_drag());
+        let width = rect.width() / STEPS as f32;
+        let slot = |p: egui::Pos2| (((p.x - rect.left()) / width).floor() as usize).min(STEPS - 1);
+        let over = hit.hover_pos().map(slot);
+        let selected = ((self.play.strength * STEPS as f32).round() as usize).saturating_sub(1);
+        for i in 0..STEPS {
+            let x = rect.left() + i as f32 * width;
+            let cell = egui::Rect::from_min_size(
+                pos2(x, rect.top()),
+                egui::vec2(width - 2., rect.height()),
+            );
+            let paint = ui.painter();
+            paint.rect_filled(cell, 3., ui.visuals().faint_bg_color);
+            let fill = if over == Some(i) {
+                GOLD
+            } else if i == selected {
+                AQUA
+            } else {
+                ui.visuals().weak_text_color()
+            };
+            paint.rect_filled(
+                cell.with_min_y(cell.bottom() - (5. + 3. * i as f32)),
+                2.,
+                trace_color(ui, fill),
+            );
+        }
+        if let Some(p) = hit.interact_pointer_pos() {
+            let i = slot(p);
+            if hit.clicked() || hit.drag_started() || (hit.dragged() && selected != i) {
+                self.play.strength = (i + 1) as f32 / STEPS as f32;
+                self.trigger(self.play.repeat());
+            }
+        }
+        if let Some(i) = over {
+            hit.on_hover_text(format!(
+                "Play at velocity {} · Drag to play a run",
+                ((i + 1) * 127 + 4) / STEPS
+            ));
+        }
+    }
     fn perform(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             if ui.button("Strike  ·  Space").clicked() {
-                self.strike();
+                self.trigger(self.play.repeat());
             }
             let i = self.play.selected;
             if ui.button("Damp").clicked() {
@@ -257,7 +322,11 @@ impl Drums {
                 }
                 let zone = stage::zone(i, r, piece);
                 if ui
-                    .selectable_label(stage::zone(i, self.play.radius, piece) == zone, zone)
+                    .selectable_label(
+                        self.play.stroke == Stroke::Surface
+                            && stage::zone(i, self.play.radius, piece) == zone,
+                        zone,
+                    )
                     .clicked()
                 {
                     self.play.radius = r;
@@ -265,12 +334,16 @@ impl Drums {
                 }
             }
             if i == SNARE {
-                for (side, title) in [(false, "Rimshot"), (true, "Side stick")] {
-                    if ui.button(title).clicked() {
-                        self.trigger(Action::Rim {
-                            side,
-                            velocity: self.play.strength,
-                        });
+                for (stroke, title) in [
+                    (Stroke::Rimshot, "Rimshot"),
+                    (Stroke::CrossStick, "Side stick"),
+                ] {
+                    if ui
+                        .selectable_label(self.play.stroke == stroke, title)
+                        .clicked()
+                    {
+                        self.play.stroke = stroke;
+                        self.trigger(self.play.repeat());
                     }
                 }
             }
@@ -283,6 +356,8 @@ impl Drums {
             value_slider(ui,"0.00",&mut self.play.strength,0.76,|v|{
                 egui::Slider::new(v,0.05..=1.).fixed_decimals(2).text("Velocity")
             });
+            self.velocity_pads(ui);
+            ui.separator();
             let response = value_slider(ui,"0.00",&mut self.kit.coupling,0.38,|v|{
                 egui::Slider::new(v,0.0..=1.).fixed_decimals(2).text("Sympathy")
             });
