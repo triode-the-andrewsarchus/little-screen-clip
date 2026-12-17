@@ -590,3 +590,17 @@ Compare [wood](https://www.bonedo.de/artikel/danmar-208-jr-robinson-wood-beater-
 | Felt, same bands | −20.0 dB | −24.2 dB | −24.8 dB |
 
 There is still a discrepancy on the 20-inch unported example. The reference felt hit builds to its peak at 29 ms, compared with only 12 ms in the model. The Studio beater-side signal remains leaner in the lower mids than the corresponding DRSKit channel. A single correction would affect different mic positions and resonant heads differently.
+
+### Solid crash attack and shimmer
+
+Compare the first strike of the size-specific [Sabian AAX Heavy](https://www.bonedo.de/artikel/sabian-aax-heavy-crashes-18-19-20-test/), [XS20](https://www.bonedo.de/artikel/sabian-xs20-performance-plus-set/) and [Zildjian Avedis](https://www.bonedo.de/artikel/zildjian-avedis-professional-pro/) examples, excluding figures and combined sizes. Also compare 16–20 inch Paiste crash edge files excluding Swiss, ten for development and four reserved. The Studio overhead pair uses 16, 18 and 20 inches at 0.94 mm, hammer 0.35, strength 0.76 and radii 0.83 and 0.92. Product recordings vary in mic position, processing and strike strength.
+
+| Median | Previous | Revised | Bonedo | Paiste | Reserved |
+|---|---:|---:|---:|---:|---:|
+| 80–1,500 Hz power, 8–18 ms relative to 90–160 ms, dB | 0.2 | 8.5 | 7.9 | 10.2 | 13.0 |
+| Variation between adjacent sixth-octave bands, dB | 8.5 | 4.1 | 4.9 | 4.5 | 3.7 |
+| Fine spectral variation in the wash, dB | 2.0 | 3.6 | 4.3 | 3.6 | 3.8 |
+
+For the second row take the standard deviation of successive level differences from 2.52 to 11.31 kHz. Use mono power spectra averaged over 40–450 ms, 80 ms Hann windows at 10 ms spacing. For the third, average over 50–550 ms, take 2.6–8.4 kHz in dB, subtract a Gaussian smooth with 75 Hz standard deviation and report the residual standard deviation.
+
+The old sound had conspicuous separated bands with little detail within them. A short low-frequency pulse now leads a broader wash. Four dispersive return paths scatter energy between unresolved bands, with shorter paths in time at higher frequencies. This is a reduced model of the texture, with an effective bronze stiffness and fitted path lengths. It lacks the local thickness map of an individual cymbal. The reserved strikes still lose more low energy early and have brighter tails. Position, alloy and playing technique remain confounded.

@@ -198,7 +198,7 @@ impl Voice {
             body: (id < HAT).then(Box::default),
             brush: Default::default(),
             pads: Box::default(),
-            wash: Default::default(),
+            wash: plate::Wash::new(id),
             grip: Default::default(),
             rim_contact: Default::default(),
             count: 0,
@@ -1224,9 +1224,13 @@ impl Voice {
         let loss = loss * (1. - self.grip.loss);
         self.rasp *= loss * (1. - loss_rate);
         if matches!(self.id, CHINA | SPLASH | CRASH) {
-            let wash = self
-                .wash
-                .frame(self.rasp.min(1.4), hiss + self.low, loss, bright_loss);
+            let wash = self.wash.frame(
+                self.rasp.min(1.4),
+                hiss + self.low,
+                loss,
+                bright_loss,
+                self.noise,
+            );
             return wash * (0.49 + 0.25 * p.plate.hammer)
                 + detail * if self.id == CRASH { 0.53 } else { 1.30 };
         }

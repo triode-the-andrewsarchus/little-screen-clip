@@ -79,7 +79,7 @@ fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
             let f = hz * (p.size / 18.);
             let mid = 1. / (1. + ((f - 1500.) / 725.).powi(4));
             (
-                0.8 * (1. - 0.75 * mid),
+                0.66 * (1. - 0.75 * mid) * (1. + 3.6 * crash_flex(hz, p)),
                 1060. * 18. / p.size * (1. + p.plate.lip),
             )
         }
@@ -89,6 +89,12 @@ fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
         ),
     };
     gain * hz / (cutoff * cutoff + hz * hz).sqrt() * (p.size / 18.).powi(2)
+}
+
+// Solid crashes radiate a short, low bending pulse on an edge hit.
+// Track the band with diameter, independent of the longer bow tone.
+fn crash_flex(hz: f32, p: Piece) -> f32 {
+    1. / (1. + ((hz * p.size / 18. - 445.) / 130.).powi(4))
 }
 
 // The bow and edge share the low bending band of the same ride.
@@ -129,7 +135,9 @@ fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
     let t60 = p.decay(id) * (1. - 0.72 * t) * (1. + irregular * 0.43 * g.hammer);
     let near_mount = (g.bell * 4.).min(1.) * cup_response(hz, p);
     let t60 = t60 / (1. + near_mount * (2.7 + 7.5 * g.mount));
-    let t60 = if id == RIDE {
+    let t60 = if id == CRASH && p.holes == 0 {
+        t60 / (1. + 7.75 * crash_flex(hz, p))
+    } else if id == RIDE {
         // The bow carries energy well after the local cup ping has
         // faded. Broad empirical weighting from the ride recordings.
         let bow = 1. / (1. + (hz / 2450.).powi(8));
@@ -169,11 +177,16 @@ fn plate_split(id: usize, k: usize, p: Piece) -> Pair {
     };
     // Holes lie half a pitch from x, so the perturbation is diagonal
     // in the cosine/sine basis. Hammering adds its own fixed axis.
-    if (matches!(id, RIDE | HAT) || (matches!(id, CHINA | SPLASH) && p.holes == 0))
+    if (matches!(id, RIDE | HAT) || (matches!(id, CRASH | CHINA | SPLASH) && p.holes == 0))
         && !index.is_multiple_of(8)
     {
         let (s, c) = (k as f32 * 2.4).sin_cos();
-        let split = (if id == HAT { 0.038 } else { 0.017 }) * p.plate.hammer;
+        let split = p.plate.hammer
+            * match id {
+                HAT => 0.038,
+                CRASH => 0.055,
+                _ => 0.017,
+            };
         [cut + split * c, split * s]
     } else {
         [cut, 0.]
@@ -314,7 +327,7 @@ impl Voice {
             let (contact, ring) = match self.id {
                 SPLASH => (0.13 + 0.65 * bow, 0.21 + 0.26 * bow),
                 CHINA => (0.13 + 1.17 * bow, 0.52 + 0.26 * bow),
-                _ => (bow + 0.19, bow + 0.19),
+                _ => (0.21 + 0.98 * bow, 0.56 + 0.63 * bow),
             };
             self.wash.directional = (self.wash.directional + contact * attack * impulse).min(1.5);
             self.wash.smooth = (self.wash.smooth + ring * attack * impulse).min(2.);
@@ -385,7 +398,8 @@ impl Voice {
                 let bow = self.wash.bow;
                 let center = 625. * (18. / p.size) * p.thickness.sqrt();
                 let low = 1. / (1. + ((m.hz / center - 1.) * 5.).powi(4));
-                (1. - 0.54 * bow) * edge + 1.02 * low * (1. - bell)
+                let pulse = 0.66 * (1. - bow) * crash_flex(m.hz, p);
+                (1. - 0.54 * bow) * edge + (pulse + (0.46 + 0.56 * bow) * low) * (1. - bell)
             } else {
                 edge
             };
@@ -775,7 +789,7 @@ mod tests {
 
     #[test]
     fn rapid_strikes_on_extreme_plates_stay_finite() {
-        for id in [RIDE, SPLASH, HAT, CHINA] {
+        for id in [RIDE, CRASH, SPLASH, HAT, CHINA] {
             let mut p = Kit::default().pieces[id];
             p.thickness = 0.4;
             p.plate.taper = 0.75;
@@ -815,6 +829,8 @@ mod tests {
     #[test]
     fn large_cutouts_select_angular_pairs_and_reset_after_an_edit() {
         let mut p = Kit::default().pieces[CRASH];
+        // Isolate the cutout pattern from independent hammer marks.
+        p.plate.hammer = 0.;
         let mut voice = Voice::new(CRASH, p);
         for (pattern, split) in [
             (1, &[3, 6][..]),
@@ -832,14 +848,67 @@ mod tests {
     }
 
     #[test]
-    fn ride_hammering_splits_angular_pairs_but_leaves_the_circular_mode_whole() {
-        let mut p = Kit::default().pieces[RIDE];
-        let mut v = Voice::new(RIDE, p);
-        assert_eq!(v.modes[0].rotation, [0.; 2]);
-        assert_ne!(v.modes[1].rotation, [0.; 2]);
-        p.plate.hammer = 0.;
+    fn hammering_splits_angular_pairs_but_leaves_the_circular_mode_whole() {
+        for id in [RIDE, CRASH] {
+            let mut p = Kit::default().pieces[id];
+            let mut v = Voice::new(id, p);
+            assert_eq!(v.modes[0].rotation, [0.; 2]);
+            assert_ne!(v.modes[1].rotation, [0.; 2]);
+            p.plate.hammer = 0.;
+            v.configure(p);
+            assert_eq!(v.modes[1].rotation, [0.; 2]);
+        }
+    }
+
+    #[test]
+    fn crash_edge_flex_fades_while_the_bright_wash_grows() {
+        let p = Kit::default().pieces[CRASH];
+        let mut v = Voice::new(CRASH, p);
+        v.hit(p, 0.92, 0.76, 0.);
+        let mut energy = [[0.; 2]; 2];
+        for i in 0..160 * 48 {
+            let [plate, wash] = v.frame(p, 0.);
+            let (slot, len) = match i / 48 {
+                8..18 => (0, 10.),
+                90..160 => (1, 70.),
+                _ => continue,
+            };
+            energy[slot][0] += plate * plate / len;
+            energy[slot][1] += wash * wash / len;
+        }
+        let [early, late] = energy;
+        assert!(early[0] > 2. * late[0] && late[1] > early[1], "{energy:?}");
+    }
+
+    #[test]
+    fn crash_reflections_follow_size_and_are_cleared_when_drilling() {
+        let mut p = Kit::default().pieces[CRASH];
+        let mut v = Voice::new(CRASH, p);
+        let initial = v.wash.scatter.as_ref().unwrap().path;
+        p.size += 2.;
         v.configure(p);
-        assert_eq!(v.modes[1].rotation, [0.; 2]);
+        let longer = v.wash.scatter.as_ref().unwrap().path;
+        assert!(longer[0] > initial[0] && longer[0] > longer[3]);
+        v.hit(p, 0.92, 0.8, 0.);
+        for _ in 0..4800 {
+            v.frame(p, 0.);
+        }
+        assert!(
+            v.wash
+                .scatter
+                .as_ref()
+                .unwrap()
+                .memory
+                .iter()
+                .any(|s| *s != [0.; 4])
+        );
+        for holes in [1, 0] {
+            p.holes = holes;
+            v.configure(p);
+            let scatter = v.wash.scatter.as_ref().unwrap();
+            assert_eq!(scatter.path[0] == 0, holes != 0);
+            assert!(scatter.memory.iter().all(|s| *s == [0.; 4]));
+        }
     }
 
     #[test]
@@ -926,6 +995,7 @@ mod tests {
 #[derive(Clone, Default)]
 pub(super) struct Wash {
     bands: [Mode; 4],
+    scatter: Option<Box<CrashScatter>>,
     transfer: f32,
     pub(super) pair_contact: f32,
     edge: f32,
@@ -944,7 +1014,23 @@ pub(super) struct Wash {
     pedal_noise: f32,
 }
 impl Wash {
+    pub fn new(id: usize) -> Self {
+        // Switching between drilled and solid stock is a live control.
+        Self {
+            scatter: (id == CRASH).then(|| {
+                Box::new(CrashScatter {
+                    memory: [[0.; 4]; PATH_BUFFER],
+                    path: [0; 4],
+                    head: 0,
+                })
+            }),
+            ..Self::default()
+        }
+    }
     pub fn rest(&mut self) {
+        if let Some(scatter) = &mut self.scatter {
+            scatter.memory.fill([0.; 4]);
+        }
         // Keep the configured frequencies and damping. An idle voice
         // must not restart the previous wash when the pedal opens.
         for m in &mut self.bands {
@@ -1102,14 +1188,12 @@ impl Wash {
         // The cutout crashes bloom earlier but shed their brightest
         // partials sooner than the low plate ring.
         let vent = CRASH_VENTS[p.holes];
-        let rise = if id == RIDE {
-            0.23
-        } else if id == SPLASH {
-            0.026
-        } else if id == CRASH {
-            0.035 / (1. + vent)
-        } else {
-            0.015 + 0.022 * g.lip
+        let rise = match id {
+            RIDE => 0.23,
+            SPLASH => 0.026,
+            CRASH if p.holes == 0 => 0.025,
+            CRASH => 0.035 / (1. + vent),
+            _ => 0.015 + 0.022 * g.lip,
         };
         self.transfer = 1. / (RATE * rise * travel.clamp(0.25, 3.));
         // High partials shed energy more rapidly than the lower shimmer.
@@ -1184,10 +1268,10 @@ impl Wash {
                 1.35,
             ),
             CRASH if p.holes == 0 => (
-                1.65,
-                [0.52, 0.74, 1.12, 1.67],
+                1.34,
+                [0.53, 0.76, 1.13, 1.63],
                 [0.27, 0.47, 0.60, 0.42],
-                2.6,
+                1.13,
             ),
             _ => (1.65, [0.46, 0.84, 1.22, 1.78], [0.29, 0.39, 0.66, 0.42], 1.),
         };
@@ -1209,9 +1293,19 @@ impl Wash {
             m.tune(1.);
             m.weight = (2. * (1. - m.loss * m.loss)).sqrt() * gains[i];
         }
+        if let Some(scatter) = &mut self.scatter {
+            scatter.configure(p, &self.bands);
+        }
     }
 
-    pub fn frame(&mut self, excitation: f32, noise: f32, loss: f32, bright_loss: f32) -> f32 {
+    pub fn frame(
+        &mut self,
+        excitation: f32,
+        noise: f32,
+        loss: f32,
+        bright_loss: f32,
+        seed: u32,
+    ) -> f32 {
         self.moving = (self.moving + self.transfer * (excitation - self.moving)) * loss;
         self.radiated = (self.radiated + self.transfer * (self.moving - self.radiated)) * loss;
         let fast = self.decay_tip(bright_loss);
@@ -1226,17 +1320,84 @@ impl Wash {
             self.smooth = 0.;
         }
         let mut total = 4.7 * tap * noise;
+        let amplitudes = [
+            self.radiated,
+            self.radiated,
+            self.bright_out,
+            self.bright_out,
+        ];
+        let scatter = self.scatter.as_mut().filter(|s| s.path[0] != 0);
+        let returns =
+            scatter.map(|s| s.frame(seed, amplitudes, self.smooth, self.moving, bright_loss));
         for (i, m) in self.bands.iter_mut().enumerate() {
-            let amplitude = if i < 2 {
-                self.radiated
-            } else {
-                self.bright_out
+            m.y[0] += match &returns {
+                Some(input) => m.weight * input[i],
+                None => m.weight * noise * (amplitudes[i] + 0.45 * self.smooth),
             };
-            m.y[0] += m.weight * noise * (amplitude + 0.45 * self.smooth);
             m.step(loss);
             total += m.x[0];
         }
         total
+    }
+}
+
+// Model an unresolved band with a return path across the plate and
+// back. Each reflection scatters into all four bands. Delay, unlike
+// the envelope, depends on the group speed of the bending waves.
+const PATH_BUFFER: usize = 1024;
+
+#[derive(Clone)]
+struct CrashScatter {
+    memory: [[f32; 4]; PATH_BUFFER],
+    path: [usize; 4],
+    head: usize,
+}
+
+impl CrashScatter {
+    fn configure(&mut self, p: Piece, bands: &[Mode; 4]) {
+        let path = if p.holes == 0 {
+            std::array::from_fn(|i| {
+                // Thin plate estimate, sqrt(D / areal mass) ≈ 1.085 m²/s
+                // per mm of bronze. Vary the chord lengths around the bell.
+                let speed = 2. * (TAU * bands[i].hz * 1.085 * p.thickness).sqrt();
+                let distance = 2. * 0.0254 * p.size * [1.04, 0.89, 1.18, 0.98][i];
+                (distance * RATE / speed)
+                    .round()
+                    .clamp(10., (PATH_BUFFER - 1) as f32) as usize
+            })
+        } else {
+            [0; 4]
+        };
+        if path != self.path {
+            self.path = path;
+            self.memory.fill([0.; 4]);
+        }
+    }
+
+    fn frame(
+        &mut self,
+        seed: u32,
+        amplitudes: [f32; 4],
+        smooth: f32,
+        moving: f32,
+        loss: f32,
+    ) -> [f32; 4] {
+        let [a, b, c, d] = std::array::from_fn(|i| {
+            self.memory[(self.head + PATH_BUFFER - self.path[i]) % PATH_BUFFER][i]
+        });
+        // Orthogonal Hadamard scattering. At high amplitudes fresh
+        // excitation replaces more of the returning energy.
+        let mix = [a + b + c + d, a - b + c - d, a + b - c - d, a - b - c + d];
+        let feedback = (0.88 - 0.12 * moving).clamp(0.1, 0.95);
+        let gain = (1. - feedback * feedback).sqrt();
+        let input = std::array::from_fn(|i| {
+            let noise = (seed.to_le_bytes()[i] as f32 - 127.5) / 128.;
+            let drive = noise * (1.24 * amplitudes[i] + 0.45 * smooth);
+            0.5 * mix[i] * feedback * loss + gain * drive
+        });
+        self.memory[self.head] = input;
+        self.head = (self.head + 1) % PATH_BUFFER;
+        input
     }
 }
 
