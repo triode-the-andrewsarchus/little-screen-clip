@@ -406,3 +406,25 @@ For whole double-headed toms the tuner listens to the settled 300–550 ms inter
 We passed 35 [EXA tom recordings](https://exaltd.com/sound-files) through the capture gate with 250 ms of silence beforehand. Mean absolute error against published center pitches fell from 1.30 to 0.75 Hz on the left and 1.23 to 0.77 Hz on the right. Within 2 Hz, counts rose from 25 to 34 and 26 to 32 respectively. These are two views of the same 35 strikes. At 48 kHz the left results held. Error against quiet-strike proxies on 48 DRSKit and 64 CrocellKit hits fell from 4.95 to 1.22 Hz and 7.08 to 2.38 Hz respectively. Those proxies lack calibrated labels.
 
 These results cover free center strikes only. [Richardson and Toulson](https://www.arpjournal.com/asarpwp/fine-tuning-percussion-%E2%80%93-a-new-educational-approach/) show that nearby pitches can coexist on uneven heads. No comparable labelled set of muted single-lug taps was available, so the lug mode keeps its earlier window.
+
+## Listening in context
+
+Compare the Rock, Britpop and Grunge drum stems from [MDB Drums](https://github.com/CarlSouthall/MDBDrums) with Studio maple using their annotated strike times. Use the backbeat strengths and playing positions first. Then vary strike strength, angle and radius and try the snare backbeats as rimshots. Match excerpt RMS for listening. The stems are mono. Fold down the simulated pair for the comparison. No reference audio or annotations ship with the tool.
+
+Rock makes it easy to hear how kick and snare trade places and the short open hat cuts across the backbeat. Listen for the individual strokes in the Britpop snare fill and for the floor tom against the kick near the end of Grunge. The model sounded bass-heavy and the closed hats had a wooden tick. Varying the playing position and approximately matching broad spectral balance still left a pitched snare hit and a separate layer of fizz. The annotations omit force, mic positions and processing. These judgments motivate separate checks against close recordings.
+
+## Bursts of snare wire contact
+
+The 36 interior wire points can land and release at different times. Keep the net force for the reaction on the head. Accumulate the squared positive changes in local load before combining them, so one point landing as another lifts can excite the short wire sound. Mix that response with the slower diffuse texture. The two gains are empirical. The spring forces, string motion and mechanical damping are unchanged.
+
+Using the three paired sets from *Wire radiation at the underside capsule*, measure fluctuations in the 4–10.5 kHz envelope. Align the channels together at the earlier 5.5% onset, bandpass with a third-order Butterworth, smooth power with a Gaussian of 0.38 ms standard deviation and convert to dB. Subtract a 5 ms Gaussian trend. Compare the standard deviation between 5 and 55 ms. Take the median across strokes.
+
+| Set | Hits | Top mic | Under mic |
+| --- | ---: | ---: | ---: |
+| Big Rusty center | 40 | 3.3 dB | 4.3 dB |
+| DRSKit | 29 | 2.3 dB | 3.3 dB |
+| CrocellKit | 98 | 2.9 dB | 3.6 dB |
+| Studio before | 48 | 1.2 dB | 2.0 dB |
+| Studio with local impacts | 48 | 2.3 dB | 4.0 dB |
+
+The simulation used six radii from 0.12 to 0.43, eight strengths from 0.45 to 0.961 and a changing azimuth. Median time of the underside envelope maximum in the first 60 ms moved from 41.6 to 27.8 ms, against 18.4–31.7 ms recorded. Top mic high-band level relative to 100–450 Hz changed by just 0.1 dB. The top mic still has less total envelope variation across this window than any of the recorded kits. Contact alone does not account for the difference.

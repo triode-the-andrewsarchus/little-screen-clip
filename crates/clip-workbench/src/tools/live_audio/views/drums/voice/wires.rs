@@ -11,6 +11,7 @@ pub type Positions = [[f32; POINTS]; LANES];
 struct Strand {
     position: [f32; POINTS],
     speed: [f32; POINTS],
+    load: [f32; POINTS],
     shape: [[f32; 4]; POINTS],
     travel: f32,
 }
@@ -23,6 +24,7 @@ pub(super) struct Bed {
     under_gain: f32,
     spring: f32,
     node_mass: f32,
+    contact_power: f32,
     diffusion: f32,
     tail: f32,
     energy: f32,
@@ -86,8 +88,10 @@ impl Bed {
         for s in &mut self.lanes {
             s.position.fill(0.);
             s.speed.fill(0.);
+            s.load.fill(0.);
         }
         self.energy = 0.;
+        self.contact_power = 0.;
         self.diffusion = 0.;
         self.colour = 0.;
         self.shell = 0.;
@@ -104,9 +108,12 @@ impl Bed {
         let lower = ratio * (q(0)[0] * modes[14].participation - q(14)[0] * modes[0].participation);
         let shape = [lower, 0.32 * q(1)[0], 0.32 * q(1)[1], 0.32 * q(3)[0]];
         let mut impact = 0.;
+        let mut power = 0.;
         let mut reaction = [0.; 4];
         for lane in &mut self.lanes {
-            impact += lane.advance(shape, self.spring, self.loss, &mut reaction);
+            let (force, pulses) = lane.advance(shape, self.spring, self.loss, &mut reaction);
+            impact += force;
+            power += pulses;
         }
         // Apply the equal and opposite impulse through the same mode
         // shapes as the displacement interpolation.
@@ -116,6 +123,11 @@ impl Bed {
         modes[1].y[0] += reaction[1] * 0.32 * modes[1].inverse_mass;
         modes[1].y[1] += reaction[2] * 0.32 * modes[1].inverse_mass;
         modes[3].y[0] += reaction[3] * 0.32 * modes[3].inverse_mass;
+        let (high, texture) = self.coils(impact, power);
+        self.radiate(high, texture, hiss, bottom)
+    }
+
+    fn coils(&mut self, impact: f32, power: f32) -> (f32, f32) {
         let high = impact - self.last;
         self.last += 0.24 * high;
         // Successive coil contacts overlap. The radiated texture rises
@@ -124,6 +136,20 @@ impl Bed {
         let excitation = high.abs() * 1.57 / (1. + 0.34 * high.abs());
         self.energy = (self.energy * self.tail).max(excitation);
         self.diffusion += 0.0024 * (self.energy - self.diffusion);
+        // Each new collision excites a burst before the slower wash
+        // develops. Smooth its power over ~0.31 ms at 48 kHz. Calibrate
+        // their blend from close pairs, separately from the wire forces.
+        let drive = (power / LANES as f32).sqrt();
+        let transient = drive / (1. + 0.34 * drive);
+        self.contact_power += 0.065 * (transient.powi(2) - self.contact_power);
+        if self.contact_power < 1e-24 {
+            self.contact_power = 0.;
+        }
+        let texture = (0.65 * self.diffusion + 5.5 * self.contact_power.sqrt()).min(4.);
+        (high, texture)
+    }
+
+    fn radiate(&mut self, high: f32, texture: f32, hiss: f32, bottom: f32) -> Pair {
         self.colour += self.tone * (hiss - self.colour);
         self.shell += (0.20 + 0.34 * self.tone) * (self.colour - self.shell);
         // The contact pulses excite the fine, unresolved coil resonances.
@@ -139,14 +165,21 @@ impl Bed {
         self.previous_coil = self.coil;
         self.coil = mode;
         [
-            self.gain * (0.036 * high + 0.19 * self.diffusion * self.shell),
-            self.under_gain * (0.023 * high + 0.10 * self.diffusion * self.coil),
+            self.gain * (0.036 * high + 0.19 * texture * self.shell),
+            self.under_gain * (0.023 * high + 0.10 * texture * self.coil),
         ]
     }
 }
 
 impl Strand {
-    fn advance(&mut self, head: [f32; 4], spring: f32, loss: f32, reaction: &mut [f32; 4]) -> f32 {
+    fn advance(
+        &mut self,
+        head: [f32; 4],
+        spring: f32,
+        loss: f32,
+        reaction: &mut [f32; 4],
+    ) -> (f32, f32) {
+        let mut power = 0.;
         let mut total = 0.;
         for i in 1..POINTS - 1 {
             let x = self.position[i];
@@ -158,11 +191,48 @@ impl Strand {
             for (j, v) in reaction.iter_mut().enumerate() {
                 *v += b[j] * force;
             }
+            // One part of the wire can strike the skin just as another
+            // lifts. Count the new compression locally before summing.
+            let delta = force - self.load[i];
+            self.load[i] += 0.24 * delta;
+            power += delta.max(0.).powi(2);
             total += force;
         }
         for (x, v) in self.position.iter_mut().zip(self.speed) {
             *x += v;
         }
-        total / LANES as f32
+        (total / LANES as f32, power)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_contact_is_audible_even_when_the_total_load_is_constant() {
+        let mut held = Strand::default();
+        held.position[1] = -1.;
+        held.load[1] = 0.1;
+        let mut rocking = held.clone();
+        rocking.position.swap(1, 2);
+        let step = |s: &mut Strand| s.advance([0.; 4], 0.1, 1., &mut [0.; 4]);
+        let (force, steady) = step(&mut held);
+        let (same_force, burst) = step(&mut rocking);
+        assert_eq!(force, same_force);
+        assert_eq!(steady, 0.);
+        assert!(burst > 0.);
+        rocking.position.fill(1.);
+        assert_eq!(step(&mut rocking), (0., 0.));
+    }
+
+    #[test]
+    fn damping_clears_both_individual_contacts_and_the_diffuse_tail() {
+        let mut bed = Bed::default();
+        bed.lanes[0].load[1] = 0.2;
+        assert!(bed.coils(1., 0.2).1 > 0.);
+        bed.damp();
+        assert_eq!(bed.coils(0., 0.), (0., 0.));
+        assert_eq!(bed.lanes[0].load, [0.; POINTS]);
     }
 }
