@@ -526,11 +526,8 @@ impl Drums {
     fn response(&self, ui: &mut Ui, h: f32) {
         let i = self.play.selected;
         let projected = |piece, plate: Option<&std::sync::Arc<surface::construction::Solution>>| {
-            let mut v = voice::Voice::new(i, piece);
-            if let Some(s) = plate {
-                v.install(Some(s.clone()), s.voicing(piece));
-            }
-            v
+            let voiced = plate.map_or(piece, |s| s.voicing(piece));
+            voice::Voice::built(i, voiced, plate.cloned())
         };
         let comparison = self.other.as_ref().and_then(|k| {
             let p = k.kit.pieces[i];

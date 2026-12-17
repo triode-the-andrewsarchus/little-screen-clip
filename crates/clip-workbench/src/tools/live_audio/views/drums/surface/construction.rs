@@ -295,7 +295,4 @@ impl Plates {
         }
         kit
     }
-    pub fn shared(&self) -> bool {
-        Arc::strong_count(&self.0) > 1
-    }
 }

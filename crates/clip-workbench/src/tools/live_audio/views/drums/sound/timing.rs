@@ -115,12 +115,16 @@ fn control(block: usize, formed: &Plates, empty: &Plates) -> Option<Update> {
             setup,
             action: None,
         },
-        plates: (block != 0 && block.is_multiple_of(450)).then(|| plates.clone()),
+        banks: (block != 0 && block.is_multiple_of(450)).then(|| {
+            let before = if plates == formed { empty } else { formed };
+            Banks::prepare(&setup.kit, before, plates)
+        }),
     })
 }
 
 struct Rig {
     stream: Stream,
+    retired: rtrb::Consumer<Banks>,
     tx: rtrb::Producer<Update>,
     meters: rtrb::Consumer<MeterFrame>,
     snapshots: rtrb::Consumer<Snapshot>,
@@ -129,7 +133,8 @@ struct Rig {
 
 impl Rig {
     fn new(load: Load, plates: &Plates) -> Self {
-        let (tx, rx) = rtrb::RingBuffer::new(128);
+        let (tx, rx) = rtrb::RingBuffer::new(exchange::QUEUE);
+        let (recycle, retired) = rtrb::RingBuffer::new(exchange::QUEUE + 1);
         let mut setup = load.setup();
         setup.kit = plates.voiced(setup.kit);
         let (scope, meters) = rtrb::RingBuffer::new(512);
@@ -148,16 +153,54 @@ impl Rig {
             frames: 0,
             engine: Engine::new(setup, Default::default()),
             rx,
+            recycle,
         };
         stream.engine.install(plates.clone());
         Self {
             stream,
+            retired,
             tx,
             meters,
             snapshots,
             samples,
         }
     }
+}
+
+#[test]
+fn recalls_recycle_retired_banks_without_losing_the_pending_play_command() {
+    use super::super::surface::construction::Request;
+    let empty = Plates::default();
+    let mut solved = empty.clone();
+    let mut rig = Rig::new(Load::Kit, &empty);
+    let mut setup = rig.stream.engine.state;
+    let p = setup.kit.pieces[CRASH];
+    let design = metalwork::Design::from_piece(p);
+    let s = Request::new(CRASH, p, design).solve(&|| false).unwrap();
+    solved.set(CRASH, Some(Arc::new(s)));
+    for i in 0..exchange::QUEUE + 2 {
+        let (before, after) = if i % 2 == 0 {
+            (&empty, &solved)
+        } else {
+            (&solved, &empty)
+        };
+        let action = (i == exchange::QUEUE + 1).then_some(Action::Hit(CRASH, 0.8, 0.7));
+        setup.play.looping = false;
+        let update = Update {
+            message: Message { setup, action },
+            banks: Some(Banks::prepare(&setup.kit, before, after)),
+        };
+        assert!(rig.tx.push(update).is_ok());
+        rig.stream.next().unwrap();
+    }
+    assert!(rig.stream.recycle.is_full());
+    assert_eq!(rig.stream.engine.voices[CRASH].serial, 0);
+    assert!(rig.retired.pop().is_ok());
+    rig.stream.next().unwrap();
+    let v = &rig.stream.engine.voices[CRASH];
+    assert!(v.construction.is_none());
+    assert_eq!(v.serial, 1);
+    assert!(rig.stream.rx.is_empty());
 }
 
 #[test]
@@ -215,6 +258,7 @@ fn measure<const FRAMES: usize>(load: Load, plates: &Plates) -> u64 {
     let empty = Plates::default();
     let Rig {
         mut stream,
+        mut retired,
         mut tx,
         mut meters,
         mut snapshots,
@@ -262,6 +306,7 @@ fn measure<const FRAMES: usize>(load: Load, plates: &Plates) -> u64 {
             assert!(sample.is_finite());
             hash.write_u32(sample.to_bits());
         }
+        while retired.pop().is_ok() {}
         while samples.pop().is_ok() {}
         while snapshots.pop().is_ok() {}
         while meters.pop().is_ok() {}

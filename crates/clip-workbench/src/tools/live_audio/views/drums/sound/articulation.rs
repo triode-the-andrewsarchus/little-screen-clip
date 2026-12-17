@@ -90,7 +90,10 @@ impl Engine {
             return;
         }
         self.contacts.add(strike, &self.state);
-        strike.excite(&mut self.voices[id], self.state.kit.pieces[id]);
+        strike.excite(
+            &mut self.voices[id],
+            self.release[id].playing(self.state.kit.pieces[id]),
+        );
         if !matches!(
             strike.action,
             Action::Circle { .. } | Action::Choke(_) | Action::Pedal { .. }

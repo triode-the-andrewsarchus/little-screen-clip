@@ -272,6 +272,10 @@ pub struct Voice {
 }
 impl Voice {
     pub fn new(slot: usize, p: Piece) -> Self {
+        Self::built(slot, p, None)
+    }
+
+    pub fn built(slot: usize, p: Piece, construction: Option<Arc<Solution>>) -> Self {
         let id = kind(slot);
         let mut v = Self {
             modes: [Mode::default(); PARTS],
@@ -284,7 +288,7 @@ impl Voice {
             pads: Box::default(),
             wash: plate::Wash::new(id),
             aperture: (id == HAT).then(|| Box::new(plate::Aperture::new())),
-            construction: None,
+            construction,
             grip: Default::default(),
             rim_contact: Default::default(),
             count: 0,
@@ -332,9 +336,9 @@ impl Voice {
         self.bank.y.set(k, [0.; 2]);
         self.bank.tip.set(k, [0.; 2]);
     }
-    pub fn install(&mut self, solution: Option<Arc<Solution>>, p: Piece) {
-        // Do not reinterpret velocities in an unrelated eigenbasis.
-        // Changes to mics, pedal, playing style etc. retain the same bank.
+    #[cfg(test)]
+    fn install(&mut self, solution: Option<Arc<Solution>>, p: Piece) {
+        // Isolated reset fixture. Live changes use sound::exchange.
         self.retire();
         self.construction = solution;
         self.configure(p);
@@ -1227,6 +1231,9 @@ impl Voice {
                 let shifted = |delta: f32| (m.hz * (1. + delta).sqrt(), m.weight);
                 std::iter::once(shifted(depth)).chain((depth > 1e-6).then(|| shifted(-depth)))
             })
+    }
+    pub(super) fn ringing(&self) -> bool {
+        self.moving > 0 || self.ring >= 0.00001 || self.contact >= 0.001
     }
     pub(super) fn retire(&mut self) {
         self.ring = 0.;

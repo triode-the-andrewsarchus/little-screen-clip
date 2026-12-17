@@ -3,6 +3,8 @@
 mod articulation;
 use articulation::Contact;
 mod console;
+mod exchange;
+use exchange::{Banks, Release};
 mod room;
 use super::{
     model::*,
@@ -521,7 +523,8 @@ impl Mics {
     }
 }
 struct Engine {
-    plates: Option<Plates>,
+    mounted: u32,
+    release: [Release; N],
     contacts: Contacts,
     state: Setup,
     console: Console,
@@ -538,7 +541,8 @@ struct Engine {
 impl Engine {
     fn new(state: Setup, lights: Arc<AtomicU32>) -> Self {
         let mut s = Self {
-            plates: None,
+            mounted: 0,
+            release: std::array::from_fn(|_| Release::default()),
             contacts: Contacts::new(&state),
             voices: std::array::from_fn(|i| {
                 let mut voice = Voice::new(i, state.kit.pieces[i]);
@@ -581,23 +585,6 @@ impl Engine {
             }
         }
     }
-    fn install(&mut self, plates: Plates) {
-        for (id, v) in self
-            .voices
-            .iter_mut()
-            .enumerate()
-            .filter(|(id, _)| metal(*id))
-        {
-            let old = self.plates.as_ref().map_or(0, |p| p.serial(id));
-            if old != plates.serial(id) {
-                v.install(plates.get(id).cloned(), self.state.kit.pieces[id]);
-                self.mics[id].retire();
-            }
-        }
-        // Release the previous set only after the last voice has stopped
-        // borrowing it. The producer retains a reference until then.
-        self.plates = Some(plates);
-    }
     fn change(&mut self, msg: Message) {
         let old_gap = self.state.kit.pieces[HAT].open;
         self.apply(msg.setup, !matches!(msg.action, Some(Action::Foot(_))));
@@ -631,7 +618,7 @@ impl Engine {
         if touch.opening != old.opening {
             let hat = &mut self.state.kit.pieces[HAT];
             hat.open = touch.opening;
-            self.voices[HAT].aperture(*hat);
+            self.voices[HAT].aperture(self.release[HAT].playing(*hat));
         }
         self.contacts.control(touch, motion);
     }
@@ -646,6 +633,16 @@ impl Engine {
     }
     fn apply(&mut self, new: Setup, pedal: bool) {
         let controls = PlayingControls::of(&new);
+        let mounted = std::mem::take(&mut self.mounted);
+        if mounted & (1 << HAT) != 0 {
+            // The prepared hat already has the new structure. Keep the
+            // live gap for the initial contact, then move to the target.
+            let hat = &mut self.state.kit.pieces[HAT];
+            *hat = Piece {
+                open: hat.open,
+                ..new.kit.pieces[HAT]
+            };
+        }
         self.touch(controls, self.motion(controls.opening, pedal));
         let last = &self.state;
         if new.kit.present != last.kit.present
@@ -655,17 +652,19 @@ impl Engine {
             self.step = 0;
             self.next = 0.;
         }
-        if new.kit != last.kit
+        if mounted != 0
+            || new.kit != last.kit
             || new.play.solo != last.play.solo
             || new.play.solos != last.play.solos
         {
             for (i, p) in new.kit.pieces.iter().enumerate() {
                 if last.kit.has(i) && !new.kit.has(i) {
                     self.voices[i].retire();
+                    self.release[i].cancel(&mut self.voices[i], *p);
                     self.mics[i].retire();
                 }
-                if *p != last.kit.pieces[i] {
-                    self.voices[i].configure(*p);
+                if mounted & (1 << i) == 0 && *p != last.kit.pieces[i] {
+                    self.release[i].configure(&mut self.voices[i], *p);
                 }
             }
             self.state = new;
@@ -714,8 +713,15 @@ impl Engine {
             .chain((1..N).filter(|&i| i != LEFT_KICK));
         for i in order.filter(|&i| self.state.kit.has(i)) {
             let drive = drives[i];
-            let audio = self.voices[i].frame(self.state.kit.pieces[i], drive);
-            self.mics[i].capture(i, audio, &self.voices[i], &mut buses);
+            let p = self.state.kit.pieces[i];
+            let v = &mut self.voices[i];
+            let fade = &mut self.release[i];
+            let mut audio = v.frame(fade.playing(p), drive);
+            if fade.active() {
+                fade.render(v, &mut audio);
+            }
+            self.mics[i].capture(i, audio, v, &mut buses);
+            fade.finish(v, p, self.state.play.grips[i]);
             if kind(i) == KICK {
                 for (sum, mic) in kick.iter_mut().zip(&mut buses[OVERHEAD]) {
                     *sum += std::mem::take(mic);
@@ -763,11 +769,8 @@ pub(super) fn trial_strike(
 ) -> Vec<f32> {
     let id = play.selected;
     let piece = kit.pieces[id];
-    let mut voice = Voice::new(id, piece);
+    let mut voice = Voice::built(id, piece, plate.cloned());
     voice.grip.set(play.grips[id]);
-    if let Some(s) = plate {
-        voice.install(Some(s.clone()), piece);
-    }
     Contact::resolve(&play, play.repeat(), 0., false).excite(&mut voice, piece);
     let mut mics = Mics::new();
     mics.set(id, kit, play.solo);
@@ -931,7 +934,7 @@ pub struct OutputPeak {
 }
 struct Update {
     message: Message,
-    plates: Option<Plates>,
+    banks: Option<Banks>,
 }
 
 struct Stream {
@@ -947,6 +950,7 @@ struct Stream {
     frames: u64,
     engine: Engine,
     rx: rtrb::Consumer<Update>,
+    recycle: rtrb::Producer<Banks>,
 }
 impl Iterator for Stream {
     type Item = [f32; 2];
@@ -1061,14 +1065,18 @@ impl Stream {
     // when a concurrent mixer or tuning edit supplies a new kit.
     fn dispatch_inputs(&mut self) {
         if !self.rx.is_empty()
+            && !self.recycle.is_full()
             && let Ok(overlay) = self.midi.controls()
             && let Ok(Update {
                 message: mut msg,
-                plates,
+                banks,
             }) = self.rx.pop()
         {
-            if let Some(plates) = plates {
-                self.engine.install(plates);
+            if let Some(mut banks) = banks {
+                self.engine.mount(&mut banks, &msg.setup.kit);
+                // Sole writer, with a reserved slot before consuming input.
+                let result = self.recycle.push(banks);
+                debug_assert!(result.is_ok());
             }
             if let Some(update) = overlay {
                 update.apply(&mut msg.setup.kit, &mut msg.setup.play);
@@ -1175,7 +1183,7 @@ pub struct Audio {
     activity: Option<std::time::Instant>,
     tx: Option<rtrb::Producer<Update>>,
     plates: Plates,
-    retired: Vec<Plates>,
+    retired: Option<rtrb::Consumer<Banks>>,
     last: Option<Setup>,
     pub lights: Arc<AtomicU32>,
     pub error: Option<&'static str>,
@@ -1201,7 +1209,9 @@ impl Audio {
         self.scope.is_some() && self.peaks.is_empty()
     }
     pub fn poll(&mut self) -> bool {
-        self.retired.retain(Plates::shared);
+        if let Some(retired) = &mut self.retired {
+            while retired.pop().is_ok() {}
+        }
         let Some(rx) = &mut self.scope else {
             return false;
         };
@@ -1238,7 +1248,9 @@ impl Audio {
         true
     }
     fn start(&mut self, setup: Setup, action: Option<Action>) -> Result<(), &'static str> {
-        let (mut tx, rx) = rtrb::RingBuffer::new(128);
+        let (mut tx, rx) = rtrb::RingBuffer::new(exchange::QUEUE);
+        let (recycle, retired) = rtrb::RingBuffer::new(exchange::QUEUE + 1);
+        self.retired = Some(retired);
         let (scope, peaks) = rtrb::RingBuffer::new(512);
         let (motion, frames) = rtrb::RingBuffer::new(2048);
         let (trace, samples) = rtrb::RingBuffer::new(HIT_SAMPLES * 2);
@@ -1256,7 +1268,7 @@ impl Audio {
         let lights = self.lights.clone();
         let _ = tx.push(Update {
             message: Message { setup, action },
-            plates: Some(self.plates.clone()),
+            banks: Some(Banks::prepare(&setup.kit, &Plates::default(), &self.plates)),
         });
         std::thread::Builder::new()
             .name("drum-kit".into())
@@ -1274,6 +1286,7 @@ impl Audio {
                     frames: 0,
                     engine: Engine::new(initial, lights),
                     rx,
+                    recycle,
                 }
                 .render(render_gaps);
             })
@@ -1317,15 +1330,14 @@ impl Audio {
         }
         let update = Update {
             message: Message { setup, action },
-            plates: changed.then(|| plates.clone()),
+            banks: changed.then(|| Banks::prepare(&kit, &self.plates, plates)),
         };
         if tx.push(update).is_err() {
             self.error = Some("Audio queue full");
             return;
         }
         if changed {
-            self.retired
-                .push(std::mem::replace(&mut self.plates, plates.clone()));
+            self.plates = plates.clone();
         }
         self.error = None;
         self.last = Some(setup);
