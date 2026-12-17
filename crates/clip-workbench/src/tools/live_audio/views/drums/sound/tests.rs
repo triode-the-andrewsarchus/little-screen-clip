@@ -595,6 +595,30 @@ fn a_hard_kettle_stroke_brightens_then_loses_energy_faster() {
 }
 
 #[test]
+fn cross_stick_drives_the_head_without_a_tip_collision_and_rings_near_one_khz() {
+    let p = Kit::default().pieces[SNARE];
+    let mut voice = Voice::new(SNARE, p);
+    voice.rim(p, true, 0.73, 0.);
+    let mut motion = 0.;
+    let mut bins = [[0.; 2]; 3];
+    for tick in 0..5760 {
+        let [head, detail] = voice.frame(p, 0.);
+        assert_eq!(voice.force, 0.);
+        motion += head * head;
+        if tick >= 1440 {
+            for (bin, hz) in bins.iter_mut().zip([1085., 1210., 1660.]) {
+                let (s, c) = (std::f32::consts::TAU * hz * tick as f32 / RATE).sin_cos();
+                bin[0] += detail * c;
+                bin[1] += detail * s;
+            }
+        }
+    }
+    let [body, sibling, high] = bins.map(|[a, b]| a.hypot(b));
+    assert!(motion > 0.1, "{motion}");
+    assert!(body > high && sibling > high, "{bins:?}");
+}
+
+#[test]
 fn felt_beater_has_a_softer_click_relative_to_the_note_at_low_velocity() {
     let p = Kit::default().pieces[KICK];
     let [soft, hard] = [0.4, 1.].map(|speed| {

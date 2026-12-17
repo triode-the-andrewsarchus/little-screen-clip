@@ -536,29 +536,43 @@ impl Voice {
             self.choke();
             self.begin(0.98, angle, v);
             self.force = 0.;
-            self.modes[10].y[0] += 0.17 * v;
+            // The palm damps the batter, but the reaction at the stick's
+            // resting end still moves the head and drives the wire bed.
+            self.modes[0].y[0] += 1.06 * v * (1. - p.damping);
+            self.modes[10].y[0] += 0.45 * v;
+            self.attack = 0.32 * v * p.hardness();
+            self.attack_decay = (-1. / (RATE * 0.008)).exp();
         } else {
             self.hit(p, 0.48, v, angle);
         }
         let wood = [1., 0.91, 1.11, 1.15, 0.84, 0.72, 0.85, 0.8][p.stick];
         let shell = [1., 1.04, 0.94, 1.13, 1.36, 1.24][p.material];
         let base = (14. / p.size).powf(1.4) * shell;
+        // From low to high: head/hoop coupling, shell and stick bending.
+        // Each split pair beats as the hoop absorbs the initial crack.
+        let hz = [
+            1.67 * p.pitch(SNARE),
+            430. * base,
+            1150. * wood,
+            1880. * wood,
+            3340. * wood,
+        ];
+        let (decay, strength) = if side {
+            (
+                [0.24, 0.28, 0.30, 0.29, 0.26],
+                [0.265, 0.16, 0.33, 0.27, 0.19],
+            )
+        } else {
+            (
+                [0.42, 0.44, 0.32, 0.24, 0.18],
+                [0.80, 0.74, 0.46, 0.305, 0.21],
+            )
+        };
+        let impulse = v * p.hardness().sqrt();
         for (i, m) in self.hoop.iter_mut().enumerate() {
-            let hz = [
-                560. * base,
-                1220. * base,
-                2210. * wood,
-                3700. * wood,
-                5540. * base,
-            ][i];
-            let duration = [0.34, 0.32, 0.26, 0.16, 0.10][i] / (1. + 2. * p.damping);
-            m.configure(hz, duration, 1.);
-            let strength = if side {
-                [0.12, 0.37, 0.64, 0.30, 0.09]
-            } else {
-                [0.3, 0.4, 0.71, 0.59, 0.38]
-            };
-            m.y[0] = (m.y[0] + v * strength[i] * p.hardness().sqrt()).min(1.8);
+            m.asymmetry = [-0.01, [0.08, 0.12, 0.11, 0.12, 0.10][i]];
+            m.configure(hz[i], decay[i] / (1. + 2. * p.damping), 1.);
+            m.y[0] = (m.y[0] + impulse * strength[i]).min(1.8);
         }
     }
 

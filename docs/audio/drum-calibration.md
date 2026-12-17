@@ -201,3 +201,11 @@ Using the same 100 Crocell pairs, we repeated the pressure comparison at 13 simu
 | Outside bass change, same windows | −8.9 dB | −15.4 dB | −21.8 dB |
 
 Compare peak correlation over ±3 ms in the first 100 ms. With the revised model the quiet, middle and loud thirds reached 0.80, 0.82 and 0.83 versus 0.78, 0.83 and 0.86 when sorting the recordings by kit power. The high-band absolute correlation was 0.28 versus 0.26 recorded. The reference has a lower bass peak near 38 Hz. Using a 38 Hz tuning and damping of 0.60 gave −13.9 and −20.3 dB decay. Relative phase around 50 and 145 Hz still differs and the 110–180 Hz band dies away too quickly. These recordings represent one instrument and microphone arrangement.
+
+## Cross-stick and rimshot
+
+We screened 334 snare hits and compared 254 labeled center, rimshot and cross-stick recordings with wires on, plus 22 center and cross-stick hits with wires off. We excluded ambiguous rim labels. The sessions were [Virtuosity](https://versilian-studios.com/virtuosity-drums/), [Big Rusty](https://karoryfer-samples.myshopify.com/pages/free-big-rusty-drums) and [Crocell](https://www.drumgizmo.org/wiki/doku.php?id=kits:crocellkit). Strike forces, exact positions and damping were unknown. We compared each articulation to the center of the same instrument through the same mic.
+
+For Studio maple, solo the close mic with no bleed or sympathetic coupling. Use velocities 0.40, 0.73 and 1.00 and take the median at each position. Comparing rimshots with center hits, the share of energy above 1.5 kHz rose by 5.1 dB in the first 30 ms and fell by 5.1 dB from 30 to 220 ms. The old model rose by 15.9 and 3.5 dB respectively. Recorded changes ranged from +4.6 to +6.0 dB for attack and −6.8 to −2.0 dB for sustain.
+
+In a cross-stick the hand damps the batter while the resting end still moves it. The strongest body peak shifted from 1,659 to 1,085 Hz, near 1,087–1,089 Hz in the three recorded cross-stick groups. The simulated tail still falls to −40 dB in 130 ms, sooner than the two wired groups at 155 and 265 ms.
