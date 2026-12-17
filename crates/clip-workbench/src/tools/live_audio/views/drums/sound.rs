@@ -6,6 +6,7 @@ use super::{
     model::*,
     voice::{RATE, Voice},
 };
+pub use console::Incidence;
 use console::{Console, Levels, Spill};
 use std::sync::{
     Arc,
@@ -84,10 +85,12 @@ struct Tap {
 struct Mics {
     direct: f32,
     close_gain: [f32; 2],
+    bass: [f32; 2],
+    lift: [f32; 2],
     taps: [Tap; 4],
     early: room::Early,
     quiet: usize,
-    spill: [Spill; N],
+    spill: [[Spill; 2]; N],
     line: Vec<[f32; 4]>,
     pos: usize,
 }
@@ -96,6 +99,8 @@ impl Mics {
         Self {
             direct: 0.,
             close_gain: [0.; 2],
+            bass: [0.; 2],
+            lift: [0.; 2],
             taps: Default::default(),
             early: Default::default(),
             quiet: 4096,
@@ -111,6 +116,8 @@ impl Mics {
     }
     fn set(&mut self, i: usize, k: &Kit, solo: usize) {
         let p = k.pieces[i];
+        let under = p.underside();
+        self.lift = [p.bass_lift(), under.bass_lift()];
         let sends = k.channels[i];
         let distances = distances(i, k);
         let delay = |cm: f32| (cm * RATE / 34300.).round() as usize;
@@ -136,7 +143,7 @@ impl Mics {
             0,
             1,
             p.close,
-            p.level * near,
+            p.level * near * p.polar.response(p.axis_cosine()),
             0.28 + 0.68 * p.radial + 0.45 * p.angle.to_radians().cos(),
             pan,
         );
@@ -145,8 +152,11 @@ impl Mics {
             1,
             2,
             back,
-            p.bottom * (10. / (4. + p.under.distance)).sqrt() * if p.invert { 1. } else { -1. },
-            (if i == SNARE { 2.1 } else { 0.21 }) * (0.5 + 0.5 * p.under.angle.to_radians().cos()),
+            p.bottom
+                * under.polar.response(under.axis_cosine())
+                * (10. / (4. + p.under.distance)).sqrt()
+                * if p.invert { 1. } else { -1. },
+            if i == SNARE { 2.1 } else { 0.21 },
             pan,
         );
         let aligned = if k.align {
@@ -168,7 +178,7 @@ impl Mics {
         }
         self.early.set(i, k);
         for (dest, tap) in self.spill.iter_mut().enumerate() {
-            *tap = Spill::between(i, dest, k, solo);
+            *tap = [false, true].map(|bottom| Spill::between(i, dest, k, solo, bottom));
         }
     }
     fn capture(
@@ -186,14 +196,18 @@ impl Mics {
         };
         self.early.feed(self, &mut buses[ROOM]);
         for (tap, bus) in self.spill.iter().zip(buses.iter_mut()) {
-            tap.feed(self, bus);
+            for path in tap {
+                path.feed(self, bus);
+            }
         }
         self.direct = 0.;
         for (i, t) in self.taps.iter().enumerate() {
             let [low, hi, top, under] = self.line[self.pos.wrapping_sub(t.delay) & 4095];
             let patch = if i == 0 { top } else { under };
-            let sample = low + (patch - low) * t.focus + hi * t.bright;
+            let mut sample = low + (patch - low) * t.focus + hi * t.bright;
             if i < 2 {
+                self.bass[i] += (sample - self.bass[i]) * 0.02073;
+                sample += self.lift[i] * self.bass[i];
                 self.direct += sample * self.close_gain[i];
             }
             let mix = &mut buses[if i < 2 { id } else { OVERHEAD }];

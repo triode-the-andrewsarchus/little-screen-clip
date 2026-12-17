@@ -358,12 +358,17 @@ impl Drums {
     fn draw_mics(&mut self, ui: &mut Ui, p: &Painter, c: Pos2, r: f32, layer: Layer) {
         let id = self.play.selected;
         let piece = &mut self.kit.pieces[id];
-        let dir = Vec2::angled(piece.azimuth.to_radians());
         let rect = p.clip_rect();
         for bottom in [false, true] {
             if bottom && piece.bottom == 0. {
                 continue;
             }
+            let phi = if bottom {
+                piece.under.azimuth.unwrap_or(piece.azimuth)
+            } else {
+                piece.azimuth
+            };
+            let dir = Vec2::angled(phi.to_radians());
             let (radius, distance, angle) = if bottom {
                 (
                     piece.under.radial,

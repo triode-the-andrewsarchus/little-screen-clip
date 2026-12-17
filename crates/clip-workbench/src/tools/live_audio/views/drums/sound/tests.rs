@@ -774,3 +774,75 @@ fn room_only_output_tracks_the_spaced_pair_and_excludes_other_buses() {
     moved.channels[HAT].room = 0.;
     assert!(render(moved).iter().all(|v| *v == [0.; 2]));
 }
+
+#[test]
+fn under_mic_receives_delayed_spill_and_reverses_its_polarity() {
+    let mut kit = Kit {
+        bleed: 1.,
+        coupling: 0.,
+        ..Default::default()
+    };
+    kit.pieces[SNARE].level = 0.;
+    kit.pieces[SNARE].bottom = 0.8;
+    kit.pieces[SNARE].under.polar = Polar::Omni;
+    let record = |kit: Kit, solo| {
+        let play = Play {
+            solo,
+            solos: 1 << SNARE,
+            ..Play::default()
+        };
+        let mut e = Engine::new(Setup { kit, play }, Default::default());
+        e.strike(HAT, 0.52, 0.85);
+        (0..1920).map(|_| e.frame()[0]).collect::<Vec<_>>()
+    };
+    let under = record(kit, 2);
+    assert!(under[..30].iter().all(|&x| x == 0.) && under.iter().any(|x| x.abs() > 1e-5));
+    assert!(record(kit, 1).iter().all(|&x| x == 0.));
+    kit.pieces[SNARE].invert = !kit.pieces[SNARE].invert;
+    assert!(
+        record(kit, 2)
+            .iter()
+            .zip(&under)
+            .all(|(a, b)| (a + b).abs() < 1e-6)
+    );
+    kit.pieces[SNARE].under.azimuth = Some(140.);
+    let other = record(kit, 2);
+    assert!(other.iter().zip(&under).any(|(a, b)| (a + b).abs() > 1e-5));
+}
+#[test]
+fn pressure_gradient_changes_proximity_and_rear_polarity() {
+    let mut p = Kit::default().pieces[SNARE];
+    p.proximity = true;
+    p.angle = 0.;
+    p.radial = 0.;
+    let close = p.bass_lift();
+    assert!(close > 0.);
+    p.close = 80.;
+    assert!(p.bass_lift() < close);
+    p.polar = Polar::Omni;
+    assert_eq!(p.bass_lift(), 0.);
+    assert_eq!(p.polar.response(-1.), 1.);
+    assert_eq!(Polar::Cardioid.response(-1.), 0.);
+    assert!(Polar::Hyper.response(-1.) < 0.);
+    assert_eq!(Polar::Eight.response(-1.), -1.);
+    assert_eq!(Polar::Eight.response(0.), 0.);
+}
+
+#[test]
+fn legacy_mic_pair_separates_on_first_move_and_round_trips() {
+    let mut kit = Kit::default();
+    let p = &mut kit.pieces[SNARE];
+    let mut bottom = p.underside();
+    let mut top = *p;
+    top.azimuth = 140.;
+    p.position_mic(top, false);
+    assert_eq!(p.underside().azimuth, bottom.azimuth);
+    bottom.azimuth = 90.;
+    bottom.polar = Polar::Hyper;
+    p.position_mic(bottom, true);
+    assert_eq!(p.azimuth, 140.);
+    assert_eq!(p.under.azimuth, Some(90.));
+    assert!(serde_json::from_slice::<Kit>(&serde_json::to_vec(&kit).unwrap()).unwrap() == kit);
+    kit.pieces[SNARE].under.azimuth = Some(f32::NAN);
+    assert!(!kit.valid());
+}

@@ -35,6 +35,12 @@ Choose **Focus**, strike the mesh and scrub the timeline. The vertical cursor co
 
 The scope sums the top and under mics including their gains, delays and relative polarity. It excludes other mics, channel processing and solo controls. The spectrum uses a Hann window on the first 8,192 samples at 48 kHz. Hover for level and frequency. The strongest partial can differ from the perceived pitch. With rapid strokes the display retains the last complete 171 ms measurement.
 
+## Place the microphones
+
+Choose the snare, open **Microphones** and select **Hi-hat** under **Spill from**. Compare cardioid and supercardioid. **Reduce spill** tries positions around the rim and tilts the capsule. It keeps the drum center within 3 dB of the front response and leaves the mic distance and radius alone. The number beside the button describes angular rejection of the selected source. Distance loss, source loudness and the receiving fader also affect what you hear. This follows the snare placement exercise in [Shure’s microphone guide](https://content-files.shure.com/Pubs/microphone-techniques-for-drums/microphone_techniques_for_drums_english.pdf#page=6).
+
+The polar diagram points right. Figure 8, hypercardioid and supercardioid have a rear lobe with reversed polarity. Each mic captures bleed independently. The underside receives an inverted direct head signal before the polarity switch, while its spill follows the direction of each source. The **Proximity** switch adds an estimated bass rise to close direct sound. The amount depends on pattern, angle, distance and head size. Omni has no proximity boost. See [DPA’s explanation](https://www.dpamicrophones.com/mic-university/background-knowledge/proximity-effect-in-microphones-explained/). These are ideal first-order patterns and a low shelf, without measured capsule response curves or shell diffraction.
+
 ## Mix a kit
 
 Open **Mixer** and play a loop. Each strip listens to one microphone pair or stereo bus. Use **Edit mic** to set the top and underside balance or **Place microphones** to move them. **M** mutes the channel, **S** solos it and **Ø** reverses its polarity. Solo several channels to hear them together. Check **Mono** while changing the under-mic polarity or aligning the overheads to hear cancellations.

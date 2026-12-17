@@ -139,27 +139,44 @@ impl Drums {
     fn mic_placement(&mut self, ui: &mut Ui, p: &Painter, c: Pos2, r: f32, area: Rect) {
         let id = self.play.selected;
         let piece = &mut self.kit.pieces[id];
-        let dir = Vec2::angled(piece.azimuth.to_radians());
-        let tip = c + dir * r * piece.radial;
-        let handle = ui
-            .interact(
-                Rect::from_center_size(tip, vec2(22., 22.)),
-                ui.scope_id().with("mic-top"),
-                Sense::drag(),
-            )
-            .on_hover_cursor(egui::CursorIcon::Grab)
-            .on_hover_text("Drag across the head to move the top mic");
-        if handle.dragged()
-            && let Some(pt) = handle.interact_pointer_pos()
-        {
-            let d = (pt - c) / r;
-            piece.radial = d.length().min(1.);
-            piece.azimuth = d.angle().to_degrees();
-        }
-        motion::capsule(p, tip, dir, AQUA);
-        if piece.bottom > 0. {
-            let below = c + dir * piece.under.radial * r;
-            p.circle_stroke(below, 8., (2., GOLD));
+        for bottom in [false, true] {
+            let mic = if bottom { piece.underside() } else { *piece };
+            if bottom && mic.level == 0. {
+                continue;
+            }
+            let dir = Vec2::angled(mic.azimuth.to_radians());
+            let tip = c + dir * r * mic.radial;
+            let handle = ui
+                .interact(
+                    Rect::from_center_size(tip, vec2(20., 20.)),
+                    ui.scope_id().with(("mic-tip", bottom)),
+                    Sense::drag(),
+                )
+                .on_hover_cursor(egui::CursorIcon::Grab)
+                .on_hover_text(if bottom {
+                    "Drag to move the under mic independently"
+                } else {
+                    "Drag to move the top mic"
+                });
+            if handle.dragged()
+                && let Some(pt) = handle.interact_pointer_pos()
+            {
+                let d = (pt - c) / r;
+                let azimuth = d.angle().to_degrees().clamp(-180., 180.);
+                if bottom {
+                    piece.under.radial = d.length().min(1.);
+                    piece.under.azimuth = Some(azimuth);
+                } else {
+                    piece.radial = d.length().min(1.);
+                    piece.move_top(azimuth);
+                }
+            }
+            motion::capsule(
+                p,
+                tip,
+                if bottom { -dir } else { dir },
+                if bottom { GOLD } else { AQUA },
+            );
         }
 
         let y = area.top() - 24.;

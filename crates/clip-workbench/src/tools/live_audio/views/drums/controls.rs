@@ -459,45 +459,7 @@ impl Drums {
                 ui.selectable_value(&mut self.play.solo, i, *label);
             }
         });
-        panel(ui, "Close mic", AQUA, |ui| {
-            ui.weak("Drag the mic on the kit to place it. Drag its tip or handle in the side view to set height or angle.");
-            slider(ui, "Radius", &mut p.radial, 0., 1., 0.65, "");
-            slider(ui, "Azimuth", &mut p.azimuth, -180., 180., -45., "°");
-            slider(
-                ui,
-                "Distance",
-                &mut p.close,
-                2.,
-                100.,
-                default.pieces[id].close,
-                " cm",
-            );
-            slider(ui, "Angle", &mut p.angle, 0., 90., 38., "°");
-            slider(
-                ui,
-                "Level",
-                &mut p.level,
-                0.,
-                1.,
-                default.pieces[id].level,
-                "",
-            );
-        });
-        panel(ui, "Under mic", GOLD, |ui| {
-            slider(
-                ui,
-                "Level",
-                &mut p.bottom,
-                0.,
-                1.,
-                default.pieces[id].bottom,
-                "",
-            );
-            slider(ui, "Radius", &mut p.under.radial, 0., 1., 0.45, "");
-            slider(ui, "Distance", &mut p.under.distance, 2., 100., 6., " cm");
-            slider(ui, "Angle", &mut p.under.angle, 0., 90., 25., "°");
-            ui.checkbox(&mut p.invert, "Reverse polarity");
-        });
+        pickup::controls(ui, id, p, &default.pieces[id], &mut self.reject);
         panel(ui, "Whole kit", GOLD, |ui| {
             slider(
                 ui,

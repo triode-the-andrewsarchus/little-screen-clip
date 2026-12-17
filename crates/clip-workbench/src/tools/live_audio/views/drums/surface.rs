@@ -150,7 +150,7 @@ pub fn pickup(id: usize, k: usize, p: Piece) -> Pair {
     let radius = p.size * 1.27;
     let height = p.close / radius;
     let angle = p.angle.to_radians();
-    let local = (p.radial - 0.45 * height * angle.sin()).max(0.);
+    let local = (p.radial - 0.90 * p.polar.gradient() * height * angle.sin()).max(0.);
     let mut weight = basis(id, k, local, p.azimuth.to_radians());
     let order = if metal(id) {
         (k as f32 + 1.).sqrt()
@@ -158,9 +158,8 @@ pub fn pickup(id: usize, k: usize, p: Piece) -> Pair {
         ratio(root(id, k).unwrap_or(0))
     };
     let focus = 1. / (1. + height * order * 0.62);
-    let directivity = 0.5 + 0.5 * (angle - p.radial.atan2(height)).cos();
     for x in &mut weight {
-        *x *= focus * directivity;
+        *x *= focus;
     }
     weight
 }

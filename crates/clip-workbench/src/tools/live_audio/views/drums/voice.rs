@@ -166,12 +166,7 @@ impl Voice {
             bed.configure(p);
         }
         let area = PI * (p.size * 0.0127).powi(2);
-        let under = Piece {
-            close: p.under.distance,
-            radial: p.under.radial,
-            angle: p.under.angle,
-            ..p
-        };
+        let under = p.underside();
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
             if !metal(self.id) {
                 m.asymmetry = surface::split(self.id, k, &p);

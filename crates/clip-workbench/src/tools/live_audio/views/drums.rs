@@ -6,6 +6,7 @@ mod mix;
 mod model;
 mod motion;
 mod pads;
+mod pickup;
 mod profiles;
 mod sound;
 mod stage;
@@ -30,6 +31,7 @@ pub(in crate::tools::live_audio) struct Drums {
     analysis: analysis::Comparison,
     flash: [f64; N],
     page: usize,
+    reject: Option<usize>,
     mix_mode: bool,
     mix_channel: usize,
     pedal_open: Option<f32>,

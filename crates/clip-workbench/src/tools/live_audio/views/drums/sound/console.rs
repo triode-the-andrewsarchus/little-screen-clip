@@ -99,25 +99,46 @@ pub(super) struct Spill {
     delay: usize,
     level: f32,
 }
-impl Spill {
-    pub fn between(source: usize, dest: usize, k: &Kit, listen: usize) -> Self {
-        if source == dest || (source < TIMP) != (dest < TIMP) || listen > 1 {
-            return Self::default();
-        }
-        let mic = k.pieces[dest];
+pub struct Incidence {
+    pub distance: f32,
+    pub cosine: f32,
+}
+impl Incidence {
+    pub fn at(source: usize, dest: usize, mic: Piece, bottom: bool) -> Self {
         let phi = mic.azimuth.to_radians();
         let offset = mic.size * 1.27 * mic.radial;
         let dx = (LAYOUT[source].0 - LAYOUT[dest].0) * 180. - offset * phi.cos();
         let dy = (LAYOUT[source].1 - LAYOUT[dest].1) * 180. - offset * phi.sin();
-        let dz = mic.close + 30. * (i32::from(metal(dest)) - i32::from(metal(source))) as f32;
+        let height = 30. * (i32::from(metal(dest)) - i32::from(metal(source))) as f32;
+        let dz = if bottom {
+            mic.close + 2.54 * mic.depth - height
+        } else {
+            mic.close + height
+        };
         let distance = (dx * dx + dy * dy + dz * dz).sqrt().max(1.);
         let (sin, cos) = mic.angle.to_radians().sin_cos();
-        let axial = (dz * cos - (dx * phi.cos() + dy * phi.sin()) * sin) / distance;
-        let cardioid = 0.5 + 0.5 * axial.clamp(-1., 1.);
-        let gain = k.channels[dest].spill[source] * k.bleed * mic.level;
+        let cosine =
+            ((dz * cos - (dx * phi.cos() + dy * phi.sin()) * sin) / distance).clamp(-1., 1.);
+        Self { distance, cosine }
+    }
+}
+
+impl Spill {
+    pub fn between(source: usize, dest: usize, k: &Kit, listen: usize, bottom: bool) -> Self {
+        if source == dest
+            || (source < TIMP) != (dest < TIMP)
+            || (listen != 0 && listen != 1 + usize::from(bottom))
+        {
+            return Self::default();
+        }
+        let p = k.pieces[dest];
+        let mic = if bottom { p.underside() } else { p };
+        let path = Incidence::at(source, dest, mic, bottom);
+        let polarity = if bottom && p.invert { -1. } else { 1. };
+        let gain = k.channels[dest].spill[source] * k.bleed * mic.level * polarity;
         Self {
-            delay: (distance * RATE / 34300.).round() as usize,
-            level: gain * cardioid * 16. / distance.max(16.),
+            delay: (path.distance * RATE / 34300.).round() as usize,
+            level: gain * mic.polar.response(path.cosine) * 16. / path.distance.max(16.),
         }
     }
     pub fn feed(&self, mic: &Mics, bus: &mut [f32; 2]) {

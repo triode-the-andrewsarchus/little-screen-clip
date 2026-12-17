@@ -145,6 +145,10 @@ pub struct Piece {
     #[serde(default)]
     pub azimuth: f32,
     #[serde(default)]
+    pub polar: Polar,
+    #[serde(default)]
+    pub proximity: bool,
+    #[serde(default)]
     pub under: UnderMic,
     pub angle: f32,
     pub bottom: f32,
@@ -311,6 +315,8 @@ impl Piece {
             close: if i < HAT { 6. } else { 22. },
             radial: 0.65,
             azimuth: -45.,
+            polar: Polar::default(),
+            proximity: false,
             under: UnderMic::default(),
             angle: 38.,
             bottom: if i == SNARE { 0.36 } else { 0. },
@@ -351,6 +357,7 @@ impl Piece {
                 (self.depth, 1., 24.),
                 (self.close, 2., 100.),
                 (self.azimuth, -180., 180.),
+                (self.under.azimuth.unwrap_or(self.azimuth), -180., 180.),
                 (self.under.distance, 2., 100.),
                 (self.under.angle, 0., 90.),
                 (self.under.radial, 0., 1.),
@@ -481,6 +488,13 @@ pub fn note(hz: f32, reference: f32) -> String {
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct UnderMic {
+    // Legacy layouts put both capsules on the same radial line.
+    #[serde(default)]
+    pub azimuth: Option<f32>,
+    #[serde(default)]
+    pub polar: Polar,
+    #[serde(default)]
+    pub proximity: bool,
     pub distance: f32,
     pub angle: f32,
     pub radial: f32,
@@ -488,6 +502,9 @@ pub struct UnderMic {
 impl Default for UnderMic {
     fn default() -> Self {
         Self {
+            azimuth: None,
+            polar: Polar::default(),
+            proximity: false,
             distance: 6.,
             angle: 25.,
             radial: 0.45,
@@ -823,5 +840,100 @@ impl Beater {
     pub fn drag(self, speed: f32, inverse_mass: f32, dt: f32) -> f32 {
         let resistance = 0.95 * self.pressure * (self.patch_mm / 28.).sqrt();
         -speed * resistance * dt / (1. + inverse_mass * resistance * dt)
+    }
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Polar {
+    Omni,
+    Wide,
+    #[default]
+    Cardioid,
+    Super,
+    Hyper,
+    Eight,
+}
+impl Polar {
+    pub const ALL: [(Self, &'static str); 6] = [
+        (Self::Omni, "Omni"),
+        (Self::Wide, "Wide cardioid"),
+        (Self::Cardioid, "Cardioid"),
+        (Self::Super, "Supercardioid"),
+        (Self::Hyper, "Hypercardioid"),
+        (Self::Eight, "Figure 8"),
+    ];
+    pub fn gradient(self) -> f32 {
+        match self {
+            Self::Omni => 0.,
+            Self::Wide => 0.25,
+            Self::Cardioid => 0.5,
+            Self::Super => 0.63,
+            Self::Hyper => 0.75,
+            Self::Eight => 1.,
+        }
+    }
+    // Signed pressure. The rear lobe changes polarity.
+    pub fn response(self, cosine: f32) -> f32 {
+        1. - self.gradient() * (1. - cosine.clamp(-1., 1.))
+    }
+}
+
+impl Piece {
+    pub fn move_top(&mut self, degrees: f32) {
+        // Old kits stored one azimuth for both mics. Preserve the
+        // previous underside location when the top mic first moves.
+        if self.azimuth != degrees {
+            self.under.azimuth.get_or_insert(self.azimuth);
+            self.azimuth = degrees;
+        }
+    }
+    pub fn position_mic(&mut self, mic: Self, bottom: bool) {
+        if bottom {
+            if mic.azimuth != self.under.azimuth.unwrap_or(self.azimuth) {
+                self.under.azimuth = Some(mic.azimuth);
+            }
+            self.bottom = mic.level;
+            self.under.distance = mic.close;
+            self.under.radial = mic.radial;
+            self.under.angle = mic.angle;
+            self.under.polar = mic.polar;
+            self.under.proximity = mic.proximity;
+        } else {
+            self.move_top(mic.azimuth);
+            self.level = mic.level;
+            self.close = mic.close;
+            self.radial = mic.radial;
+            self.angle = mic.angle;
+            self.polar = mic.polar;
+            self.proximity = mic.proximity;
+        }
+    }
+    pub fn underside(self) -> Self {
+        Self {
+            close: self.under.distance,
+            radial: self.under.radial,
+            angle: self.under.angle,
+            azimuth: self.under.azimuth.unwrap_or(self.azimuth),
+            polar: self.under.polar,
+            proximity: self.under.proximity,
+            level: self.bottom,
+            ..self
+        }
+    }
+
+    pub fn axis_cosine(self) -> f32 {
+        (self.angle.to_radians() - (self.radial * self.size * 1.27).atan2(self.close)).cos()
+    }
+
+    // First-order low shelf. A drum is an extended radiator, so the
+    // effective near-field distance never collapses to a point singularity.
+    pub fn bass_lift(self) -> f32 {
+        if !self.proximity {
+            return 0.;
+        }
+        let distance = self.close.hypot(self.size * 0.45);
+        let gradient = self.polar.gradient() * self.axis_cosine();
+        let ratio = gradient * 34300. / (std::f32::consts::TAU * 160. * distance);
+        (ratio.hypot(1.) - 1.).min(3.)
     }
 }
