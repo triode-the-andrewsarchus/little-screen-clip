@@ -2,6 +2,13 @@
 //! Custom blanks replace their frequencies, vectors and splitting as a unit.
 use super::*;
 mod aperture;
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Blow {
+    excitation: [f32; 3],
+    bow: f32,
+    shoulder: bool,
+}
 pub(super) use aperture::Aperture;
 use aperture::HatMode;
 mod solved;
@@ -316,7 +323,8 @@ impl Voice {
         // thicker ride sends less energy into the diffuse wash.
         let response = if self.id == RIDE { 2. } else { 1.38 };
         let scale = 1. / (7. * response * (0.016 * p.stick_mass()).sqrt());
-        self.excitation = [hardness * attack, rasp, rasp * wash].map(|x| x * scale);
+        let excitation = &mut self.hands.points[0].plate.excitation;
+        *excitation = [hardness * attack, rasp, rasp * wash].map(|x| x * scale);
         // Sample incidence before drawing the per-mode surface texture.
         // A broader patch excites less top end. The spread is empirical.
         let tilt = if p.stick < 4 {
@@ -336,17 +344,17 @@ impl Voice {
             // of concentrating the contact sound in a dark ping.
             let cup = (1. - self.wash.fine) * (1. - bow);
             self.wash.tip_band = 0.77 - 0.49 * cup + 0.075 * tilt * bow;
-            self.excitation[0] *= (1. + 0.30 * rim) * (1. + 2.5 * cup);
-            self.excitation[1] *= (1. - 0.78 * rim) * (0.1 + 0.9 * bow);
+            excitation[0] *= (1. + 0.30 * rim) * (1. + 2.5 * cup);
+            excitation[1] *= (1. - 0.78 * rim) * (0.1 + 0.9 * bow);
             // Gentle bow strokes excite fewer short wavelengths.
             let pressure = 1. - (1. - v) * self.wash.bow;
             self.wash.tip_band *= 0.77 + 0.23 * pressure;
-            self.excitation[2] *= 0.61 + 0.39 * pressure;
-            self.excitation[0] *= 1. + 0.18 * tilt;
-            self.excitation[1] *= 1. + 0.12 * tilt;
-            self.excitation[2] *= 1. + 0.18 * tilt;
+            excitation[2] *= 0.61 + 0.39 * pressure;
+            excitation[0] *= 1. + 0.18 * tilt;
+            excitation[1] *= 1. + 0.12 * tilt;
+            excitation[2] *= 1. + 0.18 * tilt;
             if self.wash.fine > 0. {
-                self.excitation[2] *= 1. + 2. * (1. - bow) * self.wash.fine;
+                excitation[2] *= 1. + 2. * (1. - bow) * self.wash.fine;
             }
         } else if self.id == HAT {
             if p.tip != SHOULDER && p.stick < 4 {
@@ -355,8 +363,8 @@ impl Voice {
                 // varies with the same incidence drawn for tip colour.
                 let pressed = self.wash.pair_contact * (1. - p.open);
                 let grazing = ((r - 0.45) * 2.5 + 0.68 * tilt).clamp(0., 1.);
-                self.excitation[0] *= 1. - pressed * (0.14 + 0.73 * grazing);
-                self.excitation[2] *= 1. + pressed * (0.22 - 0.12 * grazing);
+                excitation[0] *= 1. - pressed * (0.14 + 0.73 * grazing);
+                excitation[2] *= 1. + pressed * (0.22 - 0.12 * grazing);
                 // A light tap leaves the contact patch clamped. Stronger
                 // strikes briefly unload it, letting the shimmer carry.
                 self.wash.pressure_loss =
@@ -384,17 +392,17 @@ impl Voice {
                 0.
             };
             let wash = 1. - self.wash.bow * sensitivity;
-            self.excitation[0] *= 1. + 0.24 * tilt;
-            self.excitation[1] *= wash * (1. - 0.18 * tilt);
-            self.excitation[2] *= wash * (1. + 0.42 * tilt);
+            excitation[0] *= 1. + 0.24 * tilt;
+            excitation[1] *= wash * (1. - 0.18 * tilt);
+            excitation[2] *= wash * (1. + 0.42 * tilt);
         }
     }
-    pub(super) fn plate_contact(&mut self, p: Piece, impulse: f32) {
-        let [mut attack, mut rasp, mut wash] = self.excitation;
+    pub(super) fn plate_contact(&mut self, p: Piece, impulse: f32, blow: Blow) {
+        let [mut attack, mut rasp, mut wash] = blow.excitation;
         if self.id == RIDE {
             // The tip rebounds quickly on the bow. Separate its short
             // direct impulse from the quieter spray of bending waves.
-            let bow = if p.holes == 0 { self.wash.bow } else { 0. };
+            let bow = if p.holes == 0 { blow.bow } else { 0. };
             self.wash
                 .bow_contact(attack * impulse * (1. + 0.57 * bow), wash * impulse);
             attack *= 1. - 0.55 * bow;
@@ -404,7 +412,7 @@ impl Voice {
         self.attack = (self.attack + attack * impulse).min(2.);
         self.rasp = (self.rasp + rasp * impulse).min(1.65);
         if matches!(self.id, CRASH | CHINA | SPLASH) && p.holes == 0 {
-            let bow = self.wash.bow;
+            let bow = blow.bow;
             let (contact, ring) = match self.id {
                 // The thin splash needs a short direct edge transient before
                 // its faster wash. Preserve the original inner bow contact.
@@ -418,7 +426,7 @@ impl Voice {
             self.wash.directional = (self.wash.directional + contact * attack * impulse).min(1.5);
             self.wash.smooth = (self.wash.smooth + ring * attack * impulse).min(2.);
         }
-        if self.shoulder {
+        if blow.shoulder {
             self.wash.shoulder(wash * impulse, p.open);
         } else if self.id == HAT {
             // Separate the short stick contact from flexural vibration.
@@ -452,7 +460,9 @@ impl Voice {
         };
         let flange = ((r - 1. + g.lip) / g.lip.max(0.001)).clamp(0., 1.);
         self.shoulder = self.id == HAT && p.stick < 4 && p.tip == SHOULDER;
-        self.stick = Stick::plate(p, v);
+        self.hands.points[0].plate.bow = self.wash.bow;
+        self.hands.points[0].plate.shoulder = self.shoulder;
+        self.hands.points[0].stick = Stick::plate(p, v);
         let hardness = p.hardness();
         // A finite tip patch averages short bending wavelengths. The
         // temporal rolloff comes from the actual contact in Voice::impact.
@@ -473,7 +483,7 @@ impl Voice {
                     * m.weight
                     * solved::drive(self.id, p, r, solution.families[k], self.wash.drilled)
                     / (1. + (m.hz / patch).powi(2));
-                self.tip.set(k, shape.map(|x| x * level));
+                self.hands.points[0].tip.set(k, shape.map(|x| x * level));
             }
             return;
         }
@@ -530,7 +540,7 @@ impl Voice {
             // moving toward the tip compresses it more on a second hit.
             let level = pressure * m.weight * transfer;
             let (s, c) = (angle * order as f32).sin_cos();
-            self.tip.set(k, [level * c, level * s]);
+            self.hands.points[0].tip.set(k, [level * c, level * s]);
         }
     }
     // Reduced, energy-preserving transfer between bending modes. A large
@@ -617,19 +627,22 @@ mod tests {
             let p = Kit::default().pieces[id];
             let mut v = Voice::new(id, p);
             v.hit(p, 0.68, 0.73, 0.);
-            let initial = v.excitation;
-            let speed = v.stick.speed;
+            let initial = v.hands.points[0].plate.excitation;
+            let speed = v.hands.points[0].stick.speed;
             for _ in 0..4800 {
                 v.frame(p, 0.);
             }
             let mut replay = v.clone();
             for voice in [&mut v, &mut replay] {
                 voice.hit(p, 0.68, 0.73, 0.);
-                assert_eq!(voice.stick.speed, speed);
+                assert_eq!(voice.hands.points[0].stick.speed, speed);
                 assert_eq!(voice.strike, [0.68, 0., 0.73]);
-                assert_ne!(voice.excitation, initial);
+                assert_ne!(voice.hands.points[0].plate.excitation, initial);
             }
-            assert_eq!(v.excitation, replay.excitation);
+            assert_eq!(
+                v.hands.points[0].plate.excitation,
+                replay.hands.points[0].plate.excitation
+            );
         }
     }
 
@@ -1093,14 +1106,14 @@ mod tests {
                 let mut voice = Voice::new(id, p);
                 voice.hit(p, 0.78, 0.76, 0.);
                 assert_eq!((voice.attack, voice.rasp), (0., 0.));
-                let incoming = voice.stick.speed;
+                let incoming = voice.hands.points[0].stick.speed;
                 let mut impulse = 0.;
                 for _ in 0..480 {
                     voice.frame(p, 0.);
                     impulse += voice.force / RATE;
                 }
                 assert!(voice.attack > 0. && voice.rasp > 0.);
-                let outgoing = voice.stick.speed;
+                let outgoing = voice.hands.points[0].stick.speed;
                 let momentum = (incoming - outgoing) * p.stick_mass();
                 assert!((momentum - impulse).abs() < 1e-5);
                 assert!(outgoing.abs() < incoming * 0.85, "{id} {stick} {outgoing}");

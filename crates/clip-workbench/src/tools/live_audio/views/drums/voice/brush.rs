@@ -107,6 +107,7 @@ impl Voice {
     pub fn sweep(&mut self, p: Piece, r: f32, angle: f32, pressure: f32, speed: f32) {
         let Some(span) = p.brush_span() else { return };
         if !self.brushing() || self.age > 384000 {
+            self.hands.enter(&mut self.bank, self.count, None);
             self.begin(r, angle, pressure);
         }
         self.ring = 1.;
@@ -115,21 +116,25 @@ impl Voice {
         self.brush.drag(pressure * speed.clamp(0., 2.).sqrt());
     }
     pub(super) fn place_brush(&mut self, span: f32) {
-        self.stick = Stick::default();
         self.patch = span;
         let [r, angle, _] = self.strike;
         let project = projection(self.id, r, angle, span, self.construction.as_deref());
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
-            self.tip.set(k, project(k, m));
+            self.hands.points[0].tip.set(k, project(k, m));
         }
         // A brush adds no impact stiffening. Let any existing plate
         // stretch relax on its own clock rather than freezing its phase.
     }
     pub(super) fn stroke_brush(&mut self, p: Piece) {
         let noise = self.rand();
-        let (force, rasp) =
-            self.brush
-                .stroke(self.id, p, noise, &mut self.bank, self.count, &self.tip);
+        let (force, rasp) = self.brush.stroke(
+            self.id,
+            p,
+            noise,
+            &mut self.bank,
+            self.count,
+            &self.hands.points[0].tip,
+        );
         self.force = force;
         if metal(self.id) {
             self.rasp = (self.rasp + rasp).min(1.65);

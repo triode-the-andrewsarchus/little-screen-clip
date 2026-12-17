@@ -380,28 +380,28 @@ impl Drums {
         if !sticks && matches!(self.play.stroke, Stroke::Buzz(_)) {
             self.play.stroke = Stroke::Surface;
         }
-        let mut stroke_button = |ui: &mut Ui, stroke, title: &str| {
-            if ui
-                .selectable_label(self.play.stroke == stroke, title)
-                .clicked()
-            {
-                self.play.stroke = stroke;
-                self.trigger(self.play.repeat());
-            }
-        };
-        stroke_button(ui, Stroke::Rimshot, "Rimshot");
-        stroke_button(ui, Stroke::CrossStick, "Side stick");
+        self.stroke_button(ui, Stroke::Rimshot, "Rimshot");
+        self.stroke_button(ui, Stroke::CrossStick, "Side stick");
         if sticks {
             ui.separator();
             ui.label("Buzz")
                 .on_hover_text("One press with several rebounds at the last strike position.");
-            stroke_button(ui, Stroke::Buzz(Buzz::Short), "Short");
-            stroke_button(ui, Stroke::Buzz(Buzz::Medium), "Medium");
-            stroke_button(ui, Stroke::Buzz(Buzz::Long), "Long");
+            self.stroke_button(ui, Stroke::Buzz(Buzz::Short), "Short");
+            self.stroke_button(ui, Stroke::Buzz(Buzz::Medium), "Medium");
+            self.stroke_button(ui, Stroke::Buzz(Buzz::Long), "Long");
         }
         ui.separator();
         controls::strainer(ui, &mut self.kit.pieces[SNARE]);
     }
+    fn stroke_button(&mut self, ui: &mut Ui, stroke: Stroke, title: &str) -> egui::Response {
+        let response = ui.selectable_label(self.play.stroke == stroke, title);
+        if response.clicked() {
+            self.play.stroke = stroke;
+            self.trigger(self.play.repeat());
+        }
+        response
+    }
+
     fn perform(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             if ui.button("Strike  ·  Space").clicked() {
@@ -435,11 +435,14 @@ impl Drums {
                     self.strike();
                 }
             }
-            if i == SNARE {
-                self.snare_controls(ui);
-            }
-            if i == HAT {
-                self.pedal_controls(ui);
+            match i {
+                KICK if !self.kit.has(LEFT_KICK) => {
+                    self.stroke_button(ui, Stroke::SecondPedal, "Second pedal")
+                        .on_hover_text("Strike the opposite side of the same head. The first beater can stay buried.");
+                }
+                SNARE => self.snare_controls(ui),
+                HAT => self.pedal_controls(ui),
+                _ => {}
             }
             if self.play.grips[i] != 0 {
                 ui.colored_label(

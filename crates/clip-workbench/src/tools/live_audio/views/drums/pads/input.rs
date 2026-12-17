@@ -179,6 +179,7 @@ pub(super) fn pad_action(
         *pedal = Some(if key == 46 { 1. } else { 0. });
     }
     match key {
+        35 if id == KICK => Action::SecondPedal(r, velocity),
         37 | 40 => Action::Rim {
             side: key == 37,
             velocity,

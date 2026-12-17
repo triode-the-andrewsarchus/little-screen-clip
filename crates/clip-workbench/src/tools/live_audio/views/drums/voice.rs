@@ -4,6 +4,7 @@
 mod body;
 mod brush;
 mod gel;
+mod hands;
 mod plate;
 mod wires;
 use super::surface::construction::Solution;
@@ -222,7 +223,7 @@ impl Resonator {
 pub struct Voice {
     modes: [Mode; PARTS],
     bank: Motion,
-    tip: Axes<PARTS>,
+    hands: Box<hands::Pool>,
     hoop: [Resonator; 5],
     pub(super) cross_stick: bool,
     body: Option<Box<body::Body>>,
@@ -243,7 +244,6 @@ pub struct Voice {
     glide: f32,
     dipole: [f32; 3],
     kick_load: f32,
-    beater_deflection: f32,
     dipole_load: f32,
     age: u32,
     // Wrapping control clock for every active sample. Unlike strike age,
@@ -251,13 +251,10 @@ pub struct Voice {
     control_clock: u8,
     ring: f32,
     rasp: f32,
-    excitation: [f32; 3],
     bed: Option<Box<wires::Bed>>,
     low: f32,
     filtered: [f32; 2],
     contact: f32,
-    stick: Stick,
-    pub pressed: bool,
     pub local: Pair,
     pub under_detail: f32,
     pub wire_pressure: f32,
@@ -281,7 +278,7 @@ impl Voice {
         let mut v = Self {
             modes: [Mode::default(); PARTS],
             bank: Motion::default(),
-            tip: Axes::default(),
+            hands: Box::default(),
             hoop: [Resonator::default(); 5],
             cross_stick: false,
             body: (id < HAT).then(Box::default),
@@ -302,20 +299,16 @@ impl Voice {
             glide: 0.,
             dipole: [0.; 3],
             kick_load: 0.,
-            beater_deflection: 0.,
             dipole_load: 0.,
             // Only a direct strike starts the stick and wire attack envelopes.
             age: u32::MAX,
             control_clock: 0,
             ring: 0.,
             rasp: 0.,
-            excitation: [0.; 3],
             bed: (id == SNARE).then(Box::default),
             low: 0.,
             filtered: [0.; 2],
             contact: 0.,
-            stick: Stick::default(),
-            pressed: false,
             local: [0.; 2],
             under_detail: 0.,
             wire_pressure: 0.,
@@ -336,7 +329,9 @@ impl Voice {
         self.modes[k] = Mode::default();
         self.bank.x.set(k, [0.; 2]);
         self.bank.y.set(k, [0.; 2]);
-        self.tip.set(k, [0.; 2]);
+        for h in &mut self.hands.points {
+            h.tip.set(k, [0.; 2]);
+        }
     }
     #[cfg(test)]
     fn install(&mut self, solution: Option<Arc<Solution>>, p: Piece) {
@@ -794,7 +789,6 @@ impl Voice {
             self.contact = 0.;
             self.cross_stick = false;
         }
-        self.pressed = false;
         self.moving = self.count;
         self.age = 0;
         self.serial = self.serial.wrapping_add(1);
@@ -809,6 +803,11 @@ impl Voice {
         } else {
             (r, angle)
         };
+        let pedal = (self.id == KICK && p.buried && p.beater.pressure > 0.).then(|| {
+            let (s, c) = angle.sin_cos();
+            ([r * c, r * s], p.beater.patch_mm / (p.size * 12.7))
+        });
+        self.hands.enter(&mut self.bank, self.count, pedal);
         self.begin(r, angle, v);
         self.brush = brush::Brush::default();
         if let Some(span) = p.brush_span()
@@ -888,9 +887,6 @@ impl Voice {
         let radius = if self.id == KICK {
             // Empirical extra loss after a hard attack. A quiet follow-up
             // adds to the remaining load without erasing the first stroke.
-            // Each new pedal stroke lifts the old constraint without
-            // clearing the motion of either head.
-            self.beater_deflection = 0.;
             self.kick_load += (1. - self.kick_load) * v.min(1.).powi(2);
             p.beater.patch_mm * 0.0005
         } else {
@@ -905,7 +901,7 @@ impl Voice {
                 body.tom_tip(p.hardness(), v);
             }
         }
-        self.stick = match self.id {
+        self.hands.points[0].stick = match self.id {
             KICK => Stick::beater(hardness, v, mass, RATE),
             SNARE => Stick::snare(p, hardness, v),
             TAIKO => Stick::bachi(hardness, v, mass),
@@ -916,7 +912,9 @@ impl Voice {
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
             let spot = surface::basis(self.id, k, r.min(1. - 0.5 * patch), angle);
             let rolloff = 1. / (1. + (patch * m.hz / p.pitch(self.id)).powi(2));
-            self.tip.set(k, spot.map(|x| x * m.participation * rolloff));
+            self.hands.points[0]
+                .tip
+                .set(k, spot.map(|x| x * m.participation * rolloff));
             // The felt's finite patch suppresses high bending modes,
             // but surface texture adds a small broadband impulse.
             if self.id == TIMP && k >= 13 {
@@ -937,8 +935,8 @@ impl Voice {
     pub fn buzz(&mut self, p: Piece, r: f32, v: f32, angle: f32, buzz: surface::Buzz) {
         self.hit(p, r, v, angle);
         if p.brush_span().is_none() {
-            self.pressed = true;
-            self.stick.press(buzz, RATE);
+            self.hands.points[0].pressed = true;
+            self.hands.points[0].stick.press(buzz, RATE);
         }
     }
 
@@ -965,7 +963,9 @@ impl Voice {
             self.hit(p, r, v, angle);
             if p.brush_span().is_none() {
                 self.shoulder = true;
-                self.stick.load_shoulder((1. - r) * p.size * 0.0127);
+                self.hands.points[0]
+                    .stick
+                    .load_shoulder((1. - r) * p.size * 0.0127);
             }
         }
         self.excite_hoop(p, side, v, angle);
@@ -1096,7 +1096,7 @@ impl Voice {
         self.cross_stick = false;
         self.shoulder = false;
         self.contact = 2.;
-        self.stick = Stick::default();
+        self.hands.clear();
         if let Some(bed) = &mut self.bed {
             bed.damp();
         }
@@ -1109,38 +1109,30 @@ impl Voice {
         }
     }
     fn impact(&mut self, p: Piece) {
-        self.force = 0.;
-        let pinned = self.id == KICK && p.buried && p.beater.pressure > 0. && self.serial != 0;
-        if !self.stick.active() && !pinned {
-            self.beater_deflection = 0.;
+        if self.hands.idle() {
             return;
         }
-        let [speed, inverse_mass] = self.bank.contact(self.count, &self.tip);
-        // A held foot damps the struck patch. Modes with a node under
-        // the beater lose no energy to it, unlike a global decay change.
-        let j = if self.stick.active() {
-            let impulse = self.stick.advance(speed, inverse_mass, 1. / RATE);
-            self.force = impulse * RATE;
-            if metal(self.id) && impulse > 0. {
-                self.plate_contact(p, impulse);
+        let hits = self
+            .hands
+            .step(&mut self.bank, self.count, p, self.kick_load);
+        for (i, impulse) in hits.into_iter().enumerate() {
+            if impulse <= 0. {
+                continue;
             }
-            // Later impacts renew the tip noise in proportion to transferred
-            // momentum. The original attack already includes the first one.
-            if self.pressed && self.age > 480 && impulse > 0. {
+            self.force += impulse * RATE;
+            let h = &self.hands.points[i];
+            if metal(self.id) {
+                self.plate_contact(p, impulse, h.plate);
+            } else if h.pressed && h.elapsed > 481 {
+                // Rebounds renew the tip noise after the first attack.
                 self.attack =
                     (self.attack + impulse * p.hardness() / (7. * p.stick_mass())).min(2.);
             }
-            impulse
-        } else {
-            p.beater.held_impulse(
-                &mut self.beater_deflection,
-                speed,
-                inverse_mass,
-                self.kick_load,
-                1. / RATE,
-            )
-        };
-        self.bank.impulse(self.count, &self.tip, j);
+        }
+    }
+
+    pub fn pressed(&self) -> bool {
+        self.hands.points[0].pressed
     }
     pub fn field(&self) -> Field {
         let mut field = [[0.; 2]; PARTS];
@@ -1159,17 +1151,18 @@ impl Voice {
         self.bed.as_ref().map(|bed| bed.displacement_mm())
     }
     pub fn stick_pose(&self) -> Option<[f32; 2]> {
-        ((self.id == SNARE || metal(self.id)) && self.stick.active() && !self.brush.active()).then(
-            || {
-                [
-                    (-1000. * self.stick.compression).max(0.),
-                    self.stick.bend_mm(),
-                ]
-            },
-        )
+        ((self.id == SNARE || metal(self.id))
+            && self.hands.points[0].stick.active()
+            && !self.brush.active())
+        .then(|| {
+            [
+                (-1000. * self.hands.points[0].stick.compression).max(0.),
+                self.hands.points[0].stick.bend_mm(),
+            ]
+        })
     }
     pub fn tip_speed(&self) -> f32 {
-        self.stick.tip_speed()
+        self.hands.points[0].stick.tip_speed()
     }
     pub fn age(&self) -> u32 {
         self.age
@@ -1276,7 +1269,7 @@ impl Voice {
                     self.bank.phase.set(k, mode.rotation(1.));
                 }
             }
-            self.beater_deflection = 0.;
+            self.hands.clear();
             self.age = u32::MAX;
             self.cross_stick = false;
         }
@@ -1341,11 +1334,11 @@ impl Voice {
             self.settle();
             return [0.; 2];
         }
+        self.force = 0.;
         if self.brush.active() {
             self.stroke_brush(p);
-        } else {
-            self.impact(p);
         }
+        self.impact(p);
         let sweep = self.stroke_sweeper(p);
         if self.control_clock.is_multiple_of(64) {
             self.bend(p);
@@ -2117,7 +2110,7 @@ mod tests {
             v.hit(p, 0.14, 0.22, 0.);
             let mut last = 0.;
             let mut frames = 0;
-            while v.stick.active() {
+            while v.hands.points[0].stick.active() {
                 v.frame(p, 0.);
                 if v.force > 0. {
                     last = v.force;
@@ -2138,10 +2131,10 @@ mod tests {
         for _ in 0..3000 {
             voice.frame(p, 0.);
         }
-        assert!(voice.beater_deflection.abs() > 1e-6);
+        assert!(voice.hands.points[0].deflection.abs() > 1e-6);
         let prior = (voice.bank.x.pair(0), voice.bank.y.pair(0));
         voice.hit(p, 0.14, 0.34, 0.);
-        assert_eq!(voice.beater_deflection, 0.);
+        assert_eq!(voice.hands.points[0].deflection, 0.);
         assert_eq!(voice.bank.x.pair(0), prior.0);
         assert_eq!(voice.bank.y.pair(0), prior.1);
     }

@@ -10,6 +10,7 @@ pub enum Stroke {
     CrossStick,
     Buzz(Buzz),
     Pedal,
+    SecondPedal,
     Shoulder,
 }
 
@@ -119,6 +120,7 @@ impl Play {
             }
             (HAT, Stroke::Shoulder) => Action::Shoulder(self.radius[HAT], velocity),
             (HAT, Stroke::Pedal) => Action::Foot(velocity),
+            (KICK, Stroke::SecondPedal) => Action::SecondPedal(self.radius[KICK], velocity),
             _ => Action::Hit(self.selected, self.radius[self.selected], velocity),
         }
     }
@@ -184,16 +186,16 @@ impl Engine {
         let frames = match play.groove {
             Pattern::TwinKicks => {
                 let left = !n.is_multiple_of(2);
-                let kick = if left && self.state.kit.has(LEFT_KICK) {
-                    LEFT_KICK
+                let velocity = play.strength * if left { 0.84 } else { 0.98 };
+                if left && !self.state.kit.has(LEFT_KICK) {
+                    self.articulate(Action::SecondPedal(0.12, velocity), 0., false);
                 } else {
-                    KICK
-                };
-                self.strike(
-                    kick,
-                    if left { 0.17 } else { 0.12 },
-                    play.strength * if left { 0.84 } else { 0.98 },
-                );
+                    self.strike(
+                        if left { LEFT_KICK } else { KICK },
+                        if left { 0.17 } else { 0.12 },
+                        velocity,
+                    );
+                }
                 if s == 8 {
                     self.strike(SNARE, 0.29, play.strength);
                 }

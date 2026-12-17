@@ -423,6 +423,13 @@ impl Stick {
     pub fn active(self) -> bool {
         self.remaining > 0
     }
+    pub fn yield_impulse(&self, speed: f32, inverse_mass: f32) -> f32 {
+        // Perfectly inelastic instantaneous contact for excess *new*
+        // bodies at a single sample. Relative kinetic energy can only fall.
+        (self.tip_speed() - speed).max(0.)
+            / (1. / self.mass + self.shaft.inverse_mass + inverse_mass)
+    }
+
     // Separate the grip update from the contact quadrature so every
     // hand sees the same moving surface at the start of each substep.
     pub fn begin_step(&mut self, dt: f32) {

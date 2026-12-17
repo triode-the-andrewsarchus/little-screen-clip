@@ -16,6 +16,7 @@ impl Contact {
     pub(super) fn resolve(play: &Play, action: Action, offset: f32, duplicate: bool) -> Self {
         let id = match action {
             Action::Hit(i, ..) | Action::Choke(i) => i,
+            Action::SecondPedal(..) => KICK,
             Action::Sweep { .. } => play.selected,
             Action::Foot(_) | Action::Pedal { .. } | Action::Shoulder(..) => HAT,
             _ => SNARE,
@@ -33,6 +34,7 @@ impl Contact {
                 strength *= (0.19 + 0.055 * cos * cos) * speed.sqrt();
             }
             Action::BrushTap { .. } => angle = offset,
+            Action::SecondPedal(..) => angle += std::f32::consts::PI,
             _ => {}
         }
         Self {
@@ -57,7 +59,7 @@ impl Contact {
                 p.stick = p.stick.max(BRUSH);
                 voice.hit(p, radius, velocity, a);
             }
-            Action::Hit(_, r, v) => voice.hit(p, r, v, a),
+            Action::Hit(_, r, v) | Action::SecondPedal(r, v) => voice.hit(p, r, v, a),
             Action::Press(buzz, r, v) => voice.buzz(p, r, v, a, buzz),
             Action::Rim { side, velocity } => voice.rim(p, side, velocity, a),
             Action::Shoulder(r, v) => {

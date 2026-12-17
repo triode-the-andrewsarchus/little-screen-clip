@@ -26,7 +26,7 @@ fn contact_motion_and_microphone_share_the_solved_axes_even_after_a_second_hit()
     let shapes = s.sample(r, a);
     for (k, q) in shapes.into_iter().enumerate() {
         assert_eq!(v.modes[k].asymmetry, [s.families[k].split, 0.]);
-        let tip = v.tip.pair(k);
+        let tip = v.hands.points[0].tip.pair(k);
         assert!((tip[0] * q[1] - tip[1] * q[0]).abs() < 2e-5);
     }
     let mut energy = 0.;
@@ -185,37 +185,38 @@ fn pedal_retains_motion_and_converges_to_the_mounted_response() {
             v.frame(p, 0.);
         }
         for (gap, frames) in [(1., 13), (0.04, 48), (0.8, 52), (0., 62)] {
-            let before = v.field();
-            let previous = v.bank.radiation;
             p.open = gap;
-            let mut reference = v.clone();
-            reference.configure(p);
-            v.aperture(p);
-            assert_eq!(before, v.field());
-            assert_eq!(previous, v.bank.radiation);
-            for (a, b) in v.modes.iter().zip(reference.modes) {
-                assert_eq!(a.loss, b.loss);
-                assert_eq!(a.weight, b.weight);
+            check_pedal_step(&mut v, p, frames);
+        }
+    }
+}
+
+fn check_pedal_step(v: &mut Voice, p: Piece, frames: usize) {
+    let before = v.field();
+    let previous = v.bank.radiation;
+    let mut reference = v.clone();
+    reference.configure(p);
+    v.aperture(p);
+    assert_eq!(before, v.field());
+    assert_eq!(previous, v.bank.radiation);
+    for (a, b) in v.modes.iter().zip(reference.modes) {
+        assert_eq!(a.loss, b.loss);
+        assert_eq!(a.weight, b.weight);
+    }
+    for j in 0..frames {
+        v.frame(p, 0.);
+        if j == 0 {
+            for (k, &old) in previous.iter().enumerate() {
+                let final_gain = reference.bank.radiation[k];
+                assert!((v.bank.radiation[k] - old).abs() <= (final_gain - old).abs() / 47. + 1e-6);
             }
-            for j in 0..frames {
-                v.frame(p, 0.);
-                if j == 0 {
-                    for (k, &old) in previous.iter().enumerate() {
-                        let final_gain = reference.bank.radiation[k];
-                        assert!(
-                            (v.bank.radiation[k] - old).abs()
-                                <= (final_gain - old).abs() / 47. + 1e-6
-                        );
-                    }
-                }
-            }
-            if frames >= 48 {
-                assert_eq!(v.bank.radiation, reference.bank.radiation);
-                for k in 0..PARTS {
-                    assert_eq!(v.bank.mic.pair(k), reference.bank.mic.pair(k));
-                    assert_eq!(v.bank.under.pair(k), reference.bank.under.pair(k));
-                }
-            }
+        }
+    }
+    if frames >= 48 {
+        assert_eq!(v.bank.radiation, reference.bank.radiation);
+        for k in 0..PARTS {
+            assert_eq!(v.bank.mic.pair(k), reference.bank.mic.pair(k));
+            assert_eq!(v.bank.under.pair(k), reference.bank.under.pair(k));
         }
     }
 }

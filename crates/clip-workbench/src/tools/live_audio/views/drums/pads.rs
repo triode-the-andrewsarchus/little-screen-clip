@@ -87,6 +87,10 @@ impl Drums {
         };
         self.select(id);
         self.play.stroke = match key {
+            35 if id == KICK => {
+                self.play.radius[id] = radius;
+                Stroke::SecondPedal
+            }
             37 => Stroke::CrossStick,
             40 => Stroke::Rimshot,
             44 => Stroke::Pedal,
@@ -257,6 +261,20 @@ impl Drums {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn second_pedal_uses_the_other_patch_unless_a_second_kick_is_present() {
+        let mut d = Drums::default();
+        let other = PAD_KEYS.iter().position(|&x| x == 35).unwrap();
+        d.select_pad(other);
+        assert!(matches!(d.play.repeat(), Action::SecondPedal(0.12, _)));
+        let pedal = |index| {
+            let target = assignment(Kit::preset(index).present, other).unwrap();
+            input::pad_action(other, target, 0.78, false, &mut None)
+        };
+        assert!(matches!(pedal(0), Action::SecondPedal(0.12, 0.78)));
+        assert!(matches!(pedal(8), Action::Hit(LEFT_KICK, 0.12, 0.78)));
+    }
+
     #[test]
     fn edge_pad_keeps_pedal_position_and_repeats_the_shoulder_stroke() {
         let mut d = Drums::default();

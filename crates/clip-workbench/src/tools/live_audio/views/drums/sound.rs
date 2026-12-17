@@ -77,6 +77,7 @@ impl Default for Play {
 #[derive(Clone, Copy)]
 pub enum Action {
     Hit(usize, f32, f32),
+    SecondPedal(f32, f32),
     Press(Buzz, f32, f32),
     Sweep { speed: f32 },
     BrushTap { radius: f32, velocity: f32 },
@@ -992,7 +993,7 @@ impl Stream {
             self.raw_trace = self.engine.state.play.bypass_mics;
         }
         let sample = self.engine.mics[id].monitor(self.raw_trace);
-        let length = if v.pressed {
+        let length = if v.pressed() {
             2 * HIT_SAMPLES
         } else {
             HIT_SAMPLES
@@ -1030,7 +1031,7 @@ impl Stream {
         let final_tick = self
             .last_motion
             .filter(|&(i, s, _)| settled && id == i && s == v.serial);
-        if capture_tick(tick, v.pressed) || final_tick.is_some() {
+        if capture_tick(tick, v.pressed()) || final_tick.is_some() {
             let tick = final_tick.map_or(tick, |(_, _, t)| t + 1);
             if self
                 .motion
@@ -1050,7 +1051,7 @@ impl Stream {
                     brush: v.brushing(),
                     sweep: v.sweep_patch(),
                     cross_stick: v.cross_stick,
-                    pressed: v.pressed,
+                    pressed: v.pressed(),
                     stick_pose: v.stick_pose(),
                     tip_speed: v.tip_speed(),
                 })
