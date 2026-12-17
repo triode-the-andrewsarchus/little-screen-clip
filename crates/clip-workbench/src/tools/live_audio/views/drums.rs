@@ -1,4 +1,5 @@
 //! Playable drum workbench and guided acoustic tuning.
+mod analysis;
 mod controls;
 mod library;
 mod mix;
@@ -25,6 +26,7 @@ pub(in crate::tools::live_audio) struct Drums {
     b: bool,
     play: Play,
     motion: motion::Motion,
+    analysis: analysis::Comparison,
     flash: [f64; N],
     page: usize,
     mix_mode: bool,
@@ -164,8 +166,14 @@ impl Drums {
     }
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            if ui.selectable_label(!self.mix_mode, "Kit").clicked() {
-                self.mix_mode = false;
+            for (focus, label) in [(false, "Kit"), (true, "Focus")] {
+                if ui
+                    .selectable_label(!self.mix_mode && self.motion.focused == focus, label)
+                    .clicked()
+                {
+                    self.mix_mode = false;
+                    self.motion.focused = focus;
+                }
             }
             if ui.selectable_label(self.mix_mode, "Mixer").clicked() {
                 self.mix_mode = true;
@@ -272,7 +280,7 @@ impl Drums {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().slider_width = (ui.available_width()*0.21).clamp(75.,220.);
             value_slider(ui,"0.00",&mut self.play.strength,0.76,|v|{
-                egui::Slider::new(v,0.05..=1.).fixed_decimals(2).text("Force")
+                egui::Slider::new(v,0.05..=1.).fixed_decimals(2).text("Velocity")
             });
             let response = value_slider(ui,"0.00",&mut self.kit.coupling,0.38,|v|{
                 egui::Slider::new(v,0.0..=1.).fixed_decimals(2).text("Sympathy")
@@ -374,6 +382,11 @@ impl Drums {
         let width = (ui.available_width() * 0.38).clamp(410., 610.);
         crate::tools::layout::split(ui, height - 4., width, |left, right| {
             self.transport(right);
+            if self.motion.focused {
+                self.focus_view(right);
+                self.inspector(left, setup, reference);
+                return;
+            }
             let available = right.available_height();
             let h = (available * 0.64)
                 .min(right.available_width() * 0.72)
@@ -418,6 +431,7 @@ impl Drums {
         ui.spacing_mut().item_spacing = vec2(7., 5.);
         self.header(ui);
         self.motion.capture(self.play.selected, &mut self.audio);
+        self.analysis.collect(self.play.selected, &mut self.audio);
         let height = ui.available_height().clamp(610., 2000.);
         if self.mix_mode {
             self.mixer(ui, height);

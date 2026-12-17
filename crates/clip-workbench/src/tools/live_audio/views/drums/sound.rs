@@ -81,6 +81,8 @@ struct Tap {
     focus: f32,
 }
 struct Mics {
+    direct: f32,
+    close_gain: [f32; 2],
     taps: [Tap; 6],
     spill: [Spill; N],
     line: Vec<[f32; 4]>,
@@ -89,6 +91,8 @@ struct Mics {
 impl Mics {
     fn new() -> Self {
         Self {
+            direct: 0.,
+            close_gain: [0.; 2],
             taps: Default::default(),
             spill: Default::default(),
             line: vec![[0.; 4]; 4096],
@@ -103,6 +107,9 @@ impl Mics {
         let pan = [1.; 2];
         let near = (10. / (4. + p.close)).sqrt();
         let mut add = |n: usize, group, cm, level: f32, b: f32, stereo: [f32; 2]| {
+            if n < 2 {
+                self.close_gain[n] = level;
+            }
             let on = solo == 0 || group == solo;
             self.taps[n] = Tap {
                 delay: delay(cm),
@@ -172,10 +179,14 @@ impl Mics {
         for (tap, bus) in self.spill.iter().zip(buses.iter_mut()) {
             tap.feed(self, bus);
         }
+        self.direct = 0.;
         for (i, t) in self.taps.iter().enumerate() {
             let [low, hi, top, under] = self.line[self.pos.wrapping_sub(t.delay) & 4095];
             let patch = if i == 0 { top } else { under };
             let sample = low + (patch - low) * t.focus + hi * t.bright;
+            if i < 2 {
+                self.direct += sample * self.close_gain[i];
+            }
             let mix = &mut buses[match i {
                 0 | 1 => id,
                 2 | 3 => OVERHEAD,
@@ -348,7 +359,16 @@ pub struct Snapshot {
     pub strike: [f32; 3],
     pub field: super::surface::Field,
 }
+pub const HIT_SAMPLES: usize = 8192;
+pub struct Reading {
+    pub serial: u32,
+    pub id: usize,
+    pub tick: u32,
+    pub sample: f32,
+    pub force: f32,
+}
 struct Stream {
+    trace: rtrb::Producer<Reading>,
     motion: rtrb::Producer<Snapshot>,
     scope: rtrb::Producer<([f32; 2], Levels)>,
     peak: [f32; 2],
@@ -373,6 +393,15 @@ impl Iterator for Stream {
         let id = self.engine.state.play.selected;
         let v = &self.engine.voices[id];
         let tick = v.age();
+        if tick <= HIT_SAMPLES as u32 {
+            let _ = self.trace.push(Reading {
+                serial: v.serial,
+                id,
+                tick,
+                sample: self.engine.mics[id].direct * console::INPUT_GAIN,
+                force: v.force,
+            });
+        }
         if tick <= 3072 && tick.is_multiple_of(2) {
             let _ = self.motion.push(Snapshot {
                 id,
@@ -398,6 +427,7 @@ impl Iterator for Stream {
 }
 #[derive(Default)]
 pub struct Audio {
+    pub trace: Option<rtrb::Consumer<Reading>>,
     pub motion: Option<rtrb::Consumer<Snapshot>>,
     scope: Option<rtrb::Consumer<([f32; 2], Levels)>>,
     pub meters: Levels,
@@ -450,7 +480,9 @@ impl Audio {
             let (tx, rx) = rtrb::RingBuffer::new(128);
             let (scope, peaks) = rtrb::RingBuffer::new(512);
             let (motion, frames) = rtrb::RingBuffer::new(2048);
+            let (trace, samples) = rtrb::RingBuffer::new(HIT_SAMPLES * 2);
             let stream = Stream {
+                trace,
                 motion,
                 scope,
                 peak: [0.; 2],
@@ -467,6 +499,7 @@ impl Audio {
             }
             self.tx = Some(tx);
             self.motion = Some(frames);
+            self.trace = Some(samples);
             self.scope = Some(peaks);
         }
         if action.is_some()

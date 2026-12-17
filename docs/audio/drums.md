@@ -11,6 +11,12 @@ Open **Audio → Drums** or run `clip-workbench --tool drums` in its own window.
 
 Set the hi-hat opening, strike the hat and hold Shift to close it. Release quickly for a splash. For a partial close use the **Open** control or a MIDI pedal. Enable **MIDI** for all inputs. The kit accepts common GM drum notes, note velocity, polyphonic pressure to choke and CC4 for continuous hi-hat pressure. With CC4, the pedal sets the gap even when the pad sends a closed-hat note. Notes 65–67 are local extensions for the three percussion pieces. **Stop all** turns off the loop, MIDI and audio.
 
+## Inspect one strike
+
+Choose **Focus**, strike the mesh and scrub the timeline. The vertical cursor connects surface motion with the simulated stick force and direct waveform. **Pin hit** holds the completed measurement in gold. Change one setting, then press Space for another hit at the same position and velocity. Compare the gold and teal traces at the same scale. For cymbals only the waveform and spectrum are shown because the stick excites plate modes with an impulse.
+
+The scope sums the top and under mics including their gains, delays and relative polarity. It excludes other mics, channel processing and solo controls. The spectrum uses a Hann window on the first 8,192 samples at 48 kHz. Hover for level and frequency. The strongest partial can differ from the perceived pitch. With rapid strokes the display retains the last complete 171 ms measurement.
+
 ## Mix a kit
 
 Open **Mixer** and play a loop. Each strip listens to one microphone pair or stereo bus. Use **Edit mic** to set the top and underside balance or **Place microphones** to move them. **M** mutes the channel, **S** solos it and **Ø** reverses its polarity. Solo several channels to hear them together. Check **Mono** while changing the under-mic polarity or aligning the overheads to hear cancellations.

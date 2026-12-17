@@ -488,3 +488,33 @@ fn polarity_and_mono_apply_after_close_channel_pan() {
     assert_eq!(mono[0], mono[1]);
     assert!(mono[0] < 0.);
 }
+
+#[test]
+fn direct_capture_tracks_capsule_position_but_ignores_solo_and_mix_processing() {
+    let capture = |kit: Kit, solo| {
+        let mut s = Engine::new(
+            Setup {
+                kit,
+                play: Play {
+                    solo,
+                    ..Default::default()
+                },
+            },
+            Default::default(),
+        );
+        s.strike(SNARE, 0.47, 0.8);
+        (0..HIT_SAMPLES)
+            .map(|_| {
+                s.frame();
+                s.mics[SNARE].direct
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut kit = Kit::default();
+    let original = capture(kit, 0);
+    kit.channels[SNARE].mute = true;
+    kit.channels[SNARE].bass = 8.;
+    assert_eq!(original, capture(kit, 3));
+    kit.pieces[SNARE].close += 30.;
+    assert_ne!(original, capture(kit, 3));
+}

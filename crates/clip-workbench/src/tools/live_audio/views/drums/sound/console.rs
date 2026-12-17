@@ -3,6 +3,7 @@
 //! before the receiving strip's pan, filters, mute and fader.
 use super::*;
 
+pub(super) const INPUT_GAIN: f32 = 0.28;
 pub type Levels = [[f32; 2]; CHANNELS];
 #[derive(Clone, Copy, Default)]
 struct Filter {
@@ -81,7 +82,7 @@ impl Console {
     pub fn mix(&mut self, buses: Levels, mono: bool) -> [f32; 2] {
         let mut sum = [0.; 2];
         for (i, signal) in buses.into_iter().take(MASTER).enumerate() {
-            let pair = self.strips[i].sample(signal.map(|v| v * 0.28), &mut self.peaks[i]);
+            let pair = self.strips[i].sample(signal.map(|v| v * INPUT_GAIN), &mut self.peaks[i]);
             sum[0] += pair[0];
             sum[1] += pair[1];
         }

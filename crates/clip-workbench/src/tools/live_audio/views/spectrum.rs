@@ -8,7 +8,7 @@ use little_clip_core::engineering::analysis::SpectrumWindow;
 const WIDTH: usize = 1024;
 pub(in super::super) const ROWS: usize = 120;
 
-fn frequency(t: f32) -> f32 {
+pub(super) fn frequency(t: f32) -> f32 {
     20. * 1000_f32.powf(t)
 }
 
@@ -43,7 +43,7 @@ fn peak_at(bins: &[f32], i: usize) -> Option<Peak> {
 
 // The first positive bin matters for short transforms. With a long FFT
 // subsonic rumble and ultrasonic signals can instead be outside the plot.
-fn strongest_peak(bins: &[f32], step: f32) -> Option<(f32, f32)> {
+pub(super) fn strongest_peak(bins: &[f32], step: f32) -> Option<(f32, f32)> {
     let (i, &db) = bins
         .iter()
         .enumerate()

@@ -29,7 +29,7 @@ impl Default for Analysis {
     }
 }
 
-pub(super) struct Plan {
+pub(in crate::tools::live_audio) struct Plan {
     pub settings: Transform,
     fft: Arc<dyn Fft<f32>>,
     weights: Vec<f32>,

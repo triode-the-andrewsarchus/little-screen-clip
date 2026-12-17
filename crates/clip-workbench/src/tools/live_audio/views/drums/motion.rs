@@ -66,15 +66,6 @@ impl Motion {
             } else {
                 "Head motion"
             });
-            if ui
-                .selectable_label(
-                    self.focused,
-                    if self.focused { "Show kit" } else { "Focus" },
-                )
-                .clicked()
-            {
-                self.focused = !self.focused;
-            }
             ui.toggle_value(&mut self.show_mics, "Mics");
         });
         ui.horizontal_wrapped(|ui| {
@@ -99,6 +90,11 @@ impl Motion {
             cycle(ui, "Speed", &mut self.speed, &["1/100", "1/250", "1/40"]);
             cycle(ui, "Motion", &mut self.gain, &["1×", "2×", "½×"]);
         });
+    }
+    pub(super) fn tick(&self) -> usize {
+        self.frames
+            .get(self.cursor as usize)
+            .map_or(0, |f| f.tick as usize)
     }
     fn timeline(&mut self, ui: &mut Ui, id: usize) {
         let end = self.frames.len().saturating_sub(1) as f32;
@@ -136,7 +132,7 @@ impl Motion {
             FontId::monospace(12.),
             ui.visuals().text_color(),
         );
-        if !metal(id) && rect.width() > 355. {
+        if !self.focused && !metal(id) && rect.width() > 355. {
             let peak = self.frames.iter().map(|f| f.force).fold(0f32, f32::max);
             p.text(
                 rect.right_top(),
@@ -219,9 +215,7 @@ fn cycle(ui: &mut Ui, title: &str, index: &mut usize, values: &[&str]) {
 
 impl Drums {
     pub fn surfaces(&mut self, ui: &mut Ui, h: f32) {
-        if self.motion.focused {
-            self.closeup(ui, h);
-        } else if ui.available_width() > 825. {
+        if ui.available_width() > 825. {
             ui.columns(2, |cols| {
                 self.stage(&mut cols[0], h);
                 self.closeup(&mut cols[1], h);
@@ -231,9 +225,12 @@ impl Drums {
             self.closeup(ui, (h * 0.6).max(330.));
         }
     }
-    fn closeup(&mut self, ui: &mut Ui, h: f32) {
+    pub(super) fn closeup(&mut self, ui: &mut Ui, h: f32) {
         let id = self.play.selected;
         let start = ui.cursor().top();
+        if self.motion.id != Some(id) {
+            self.motion.capture(id, &mut self.audio);
+        }
         self.motion.controls(ui, id);
         let height = (h - (ui.cursor().top() - start) - 47.).max(150.);
         let (area, res) =

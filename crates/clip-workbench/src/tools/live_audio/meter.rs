@@ -4,7 +4,7 @@ use ebur128::{EbuR128, Mode};
 mod transform;
 use little_clip_core::engineering::analysis::MAX_ANALYSIS_SAMPLES;
 use std::collections::VecDeque;
-use transform::Plan;
+pub(super) use transform::Plan;
 pub use transform::{Analysis, Transform};
 pub fn db(x: f32) -> f32 {
     20. * x.abs().max(1e-6).log10()
