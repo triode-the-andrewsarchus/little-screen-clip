@@ -12,6 +12,8 @@ enum Load {
     Groove,
     Cymbals,
     Kit,
+    Formed,
+    Adjust,
 }
 
 impl Load {
@@ -20,7 +22,7 @@ impl Load {
         match self {
             Self::Groove => state.play.looping = true,
             Self::Cymbals => state.kit = Kit::preset(8),
-            Self::Kit => {
+            Self::Kit | Self::Formed | Self::Adjust => {
                 state.kit.present = (1 << N) - 1;
                 state.kit.pieces[KICK].buried = true;
                 state.kit.pieces[SNARE].offsets[0][2] = 83;
@@ -51,7 +53,7 @@ impl Load {
                     0.75,
                 );
             }
-            Self::Kit => {
+            Self::Kit | Self::Formed | Self::Adjust => {
                 for id in 0..N {
                     engine.strike(id, if metal(id) { 0.81 } else { 0.35 }, 0.74);
                 }
@@ -60,9 +62,64 @@ impl Load {
     }
 }
 
-fn measure(load: Load) {
+/// Deliberately break cyclic symmetry on each sheet, including a
+/// heavily perforated bow. No construction job belongs inside a block.
+fn worked_kit() -> Plates {
+    use super::super::surface::construction::Request;
+    use metalwork::{Design, Template::*};
+    let mut plates = Plates::default();
+    let kit = Load::Kit.setup().kit;
+    for (id, template) in [
+        (HAT, Clusters),
+        (RIDE, Practice),
+        (CRASH, Uneven),
+        (CRASH_2, Vintage),
+        (CHINA, China51),
+        (SPLASH, Swiss),
+    ] {
+        let p = kit.pieces[id];
+        let mut d = Design::from_piece(p);
+        d.top = template.face();
+        d.top.hammer = HandWorked.face().hammer;
+        if id == HAT {
+            d.bottom = Some(Wave.face());
+        }
+        let solved = Request::new(id, p, d).solve(&|| false).unwrap();
+        plates.set(id, Some(Arc::new(solved)));
+    }
+    plates
+}
+
+/// Supply pedal and microphone motion at 62.5 Hz. Switch whole cached
+/// banks on downbeats without moving the solve into the timing interval.
+fn control(block: usize, formed: &Plates, empty: &Plates) -> Option<Update> {
+    if !block.is_multiple_of(6) {
+        return None;
+    }
+    let plates = if (block / 450).is_multiple_of(2) {
+        formed
+    } else {
+        empty
+    };
+    let mut setup = Load::Kit.setup();
+    setup.kit = plates.voiced(setup.kit);
+    setup.kit.pieces[HAT].open = (block as f32 * 0.01).sin() * 0.5 + 0.5;
+    setup.kit.pieces[CRASH].azimuth = (block as f32 * 0.375) % 360. - 180.;
+    Some(Update {
+        message: Message {
+            setup,
+            action: None,
+        },
+        plates: (block != 0 && block.is_multiple_of(450)).then(|| plates.clone()),
+    })
+}
+
+fn measure(load: Load, plates: &Plates) {
     let mut audio = Audio::default();
-    let (_tx, rx) = rtrb::RingBuffer::new(128);
+    let (mut tx, rx) = rtrb::RingBuffer::new(128);
+    let empty = Plates::default();
+    let mut setup = load.setup();
+    setup.kit = plates.voiced(setup.kit);
     let (scope, mut meters) = rtrb::RingBuffer::new(512);
     let (motion, mut snapshots) = rtrb::RingBuffer::new(2048);
     let (trace, mut samples) = rtrb::RingBuffer::new(HIT_SAMPLES * 2);
@@ -78,15 +135,21 @@ fn measure(load: Load) {
         scope,
         peak: [0.; 2],
         frames: 0,
-        engine: Engine::new(load.setup(), Default::default()),
+        engine: Engine::new(setup, Default::default()),
         rx,
         fade: 1.,
     };
+    stream.engine.install(plates.clone());
     let mut times = Vec::with_capacity(BLOCKS);
     let mut hash = DefaultHasher::new();
     let mut cpu_peak = 0f64;
     let mut slowest = (0., 0., 0);
     for block in 0..BLOCKS {
+        if matches!(load, Load::Adjust)
+            && let Some(update) = control(block, plates, &empty)
+        {
+            assert!(tx.push(update).is_ok());
+        }
         let cpu = clock_gettime(ClockId::ThreadCPUTime);
         let start = Instant::now();
         load.play(&mut stream.engine, block);
@@ -124,6 +187,15 @@ fn measure(load: Load) {
 #[ignore = "manual render timing, run in release mode with --nocapture"]
 fn drum_render_blocks() {
     for load in [Load::Groove, Load::Cymbals, Load::Kit] {
-        measure(load);
+        measure(load, &Plates::default());
+    }
+}
+
+#[test]
+#[ignore = "time complete worked-metal playback with --release --nocapture"]
+fn drum_render_blocks_with_construction() {
+    let plates = worked_kit();
+    for load in [Load::Formed, Load::Adjust] {
+        measure(load, &plates);
     }
 }
