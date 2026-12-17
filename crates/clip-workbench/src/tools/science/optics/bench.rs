@@ -169,13 +169,11 @@ impl Bench {
         if let Some(action) = self.picker.show(ui, &self.project.scene) {
             match action {
                 picker::Action::Insert(kind, emission) => {
-                    self.picker.pending_kind = None;
-                    self.picker.pending_emission = None;
+                    self.picker.placement = None;
                     self.place_kind(kind, emission, None);
                 }
                 picker::Action::ArmPlace(kind, emission) => {
-                    self.picker.pending_kind = Some(kind);
-                    self.picker.pending_emission = emission;
+                    self.picker.placement = Some((kind, emission));
                 }
             }
             ui.close();
@@ -255,15 +253,14 @@ impl Bench {
                     self.add_menu(ui);
                 });
             });
-            if let Some(kind) = self.picker.pending_kind {
+            if let Some((kind, _)) = self.picker.placement {
                 let name = Part::new(kind, 0.).name();
                 if ui
                     .button(format!("Placing: {name} ×"))
                     .on_hover_text("Click on the bench to drop, or press Esc to cancel")
                     .clicked()
                 {
-                    self.picker.pending_kind = None;
-                    self.picker.pending_emission = None;
+                    self.picker.placement = None;
                 }
             }
             if ui
@@ -321,13 +318,10 @@ impl Bench {
             return;
         }
         ui.input_mut(|i| {
-            if (self.picker.pending_kind.is_some()
-                || self.picker.pending_emission.is_some()
-                || self.project.imaging.stray.only.is_some())
+            if (self.picker.placement.is_some() || self.project.imaging.stray.only.is_some())
                 && i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
             {
-                self.picker.pending_kind = None;
-                self.picker.pending_emission = None;
+                self.picker.placement = None;
                 self.project.imaging.stray.isolate(None);
                 return;
             }
@@ -657,7 +651,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut bench = Bench::default();
         let original = bench.project.clone();
-        bench.picker.pending_kind = Some(Thin);
+        bench.picker.placement = Some((Thin, None));
         for key in [egui::Key::Escape, egui::Key::Delete] {
             let _ = ctx.run_ui(
                 egui::RawInput {
@@ -675,7 +669,7 @@ mod tests {
                     assert!(!ui.input(|i| i.key_pressed(egui::Key::Escape)));
                 },
             );
-            assert!(bench.picker.pending_kind.is_none());
+            assert!(bench.picker.placement.is_none());
             assert!(bench.project == original);
             bench.page = imaging::Page::Ghosts;
         }

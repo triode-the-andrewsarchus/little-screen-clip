@@ -230,6 +230,7 @@ impl Bench {
     pub(super) fn install(&mut self, project: Project) {
         self.undo.add_undo(&self.project);
         self.project = project;
+        self.picker.placement = None;
         self.selected = if self.project.scene.len() > 1 { 1 } else { 0 };
         self.camera = Default::default();
         self.preview.clear();
@@ -398,7 +399,9 @@ mod tests {
     fn layout_replacement_and_deletion_preserve_history() {
         let mut bench = Bench::default();
         let original = bench.project.clone();
+        bench.picker.placement = Some((Source, Some(Emission::Point)));
         bench.install(super::super::presets::make(4, 10));
+        assert!(bench.picker.placement.is_none());
         assert!(bench.undo.undo(&bench.project) == Some(&original));
         bench.project = original;
         bench.selected = 0;

@@ -141,7 +141,7 @@ impl Bench {
         let sys_focus = snap::system_focus(&self.project.traced_scene(), reference);
         let before = Surface::new(ui, rect, &self.camera);
         if response.secondary_clicked()
-            && self.picker.pending_kind.is_none()
+            && self.picker.placement.is_none()
             && let Some(p) = response.interact_pointer_pos()
             && let Some(i) = before.select(&self.project.scene, p)
         {
@@ -158,7 +158,7 @@ impl Bench {
         surface.grid(ui);
         let color = accent(ui);
         let neutral = ui.visuals().text_color();
-        let hovered_part = if self.grab.is_none() && self.picker.pending_kind.is_none() {
+        let hovered_part = if self.grab.is_none() && self.picker.placement.is_none() {
             response
                 .hover_pos()
                 .and_then(|p| surface.select(&self.project.scene, p))
@@ -462,21 +462,20 @@ impl Bench {
         sys_focus: Option<(V, bool)>,
         nm: f64,
     ) -> bool {
-        let Some(kind) = self.picker.pending_kind else {
+        let Some((kind, emission)) = self.picker.placement else {
             return false;
         };
         if r.secondary_clicked() {
-            self.picker.pending_kind = None;
+            self.picker.placement = None;
             return true;
         }
         if r.clicked()
             && let Some(pointer) = r.interact_pointer_pos()
         {
             let (pos, _, _) = self.placement_pos(ui, s, pointer, kind, sys_focus, nm);
-            self.place_kind(kind, self.picker.pending_emission, Some(pos));
+            self.place_kind(kind, emission, Some(pos));
             if !ui.input(|i| i.modifiers.shift) || self.project.scene.len() >= MAX_PARTS {
-                self.picker.pending_kind = None;
-                self.picker.pending_emission = None;
+                self.picker.placement = None;
             }
         }
         true
@@ -490,7 +489,7 @@ impl Bench {
         sys_focus: Option<(V, bool)>,
         nm: f64,
     ) {
-        let Some(kind) = self.picker.pending_kind else {
+        let Some((kind, emission)) = self.picker.placement else {
             return;
         };
         if r.hovered() {
@@ -499,7 +498,7 @@ impl Bench {
                 let (pos, guide, snap_label) =
                     self.placement_pos(ui, s, pointer, kind, sys_focus, nm);
                 let mut ghost = Part::new(kind, 0.);
-                if let Some(emission) = self.picker.pending_emission {
+                if let Some(emission) = emission {
                     ghost.emission = emission;
                     if emission == Emission::Point {
                         ghost.half_angle = 45.;

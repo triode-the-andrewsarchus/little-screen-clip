@@ -275,8 +275,7 @@ const CATEGORIES: &[&str] = &[
 pub(super) struct Picker {
     pub query: String,
     pub place_mode: bool,
-    pub pending_kind: Option<Kind>,
-    pub pending_emission: Option<Emission>,
+    pub placement: Option<(Kind, Option<Emission>)>,
 }
 
 pub(super) enum Action {
