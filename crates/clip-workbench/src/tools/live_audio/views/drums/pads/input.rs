@@ -256,6 +256,36 @@ impl Contacts {
 }
 
 impl Link {
+    #[cfg(test)]
+    pub fn inject(&self) -> impl Fn(u64, [u8; 3]) + use<> {
+        let (worker, tx) = Worker::injected();
+        let device: Arc<str> = "drum test".into();
+        *self.0.lock().unwrap() = Some(Session {
+            worker,
+            contacts: Contacts::default(),
+            inventory: Some(Inventory {
+                names: Default::default(),
+                active: [device.to_string()].into(),
+                errors: Vec::new(),
+            }),
+            changed: false,
+            timing: Timing::default(),
+            displayed_pedal: None,
+        });
+        move |frame, bytes| {
+            assert!(
+                tx.try_send(Packet {
+                    device: device.clone(),
+                    elapsed: frame as f64 / f64::from(voice::RATE),
+                    timestamp: frame,
+                    size: 3,
+                    bytes: Box::new(bytes),
+                })
+                .is_ok()
+            );
+        }
+    }
+
     pub fn enabled(&self) -> bool {
         self.0.lock().unwrap().is_some()
     }

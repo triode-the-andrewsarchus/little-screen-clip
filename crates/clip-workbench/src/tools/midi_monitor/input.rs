@@ -112,6 +112,21 @@ pub struct Worker {
     pub dropped: Arc<AtomicU64>,
 }
 impl Worker {
+    /// Exercise the real bounded receive path without opening any MIDI devices.
+    #[cfg(test)]
+    pub(crate) fn injected() -> (Self, SyncSender<Packet>) {
+        let (tx, events) = mpsc::sync_channel(4096);
+        (
+            Self {
+                requests: mpsc::channel().0,
+                ports: mpsc::channel().1,
+                events,
+                dropped: Arc::default(),
+            },
+            tx,
+        )
+    }
+
     pub fn start(selection: Selection, ctx: &egui::Context) -> Result<Self, String> {
         Self::listen(selection, ctx.clone(), Filter::Monitor)
     }

@@ -14,6 +14,8 @@ enum Load {
     Kit,
     Formed,
     Adjust,
+    Pedal,
+    Spill,
 }
 
 impl Load {
@@ -22,7 +24,13 @@ impl Load {
         match self {
             Self::Groove => state.play.looping = true,
             Self::Cymbals => state.kit = Kit::preset(8),
-            Self::Kit | Self::Formed | Self::Adjust => {
+            Self::Kit | Self::Formed | Self::Adjust | Self::Pedal | Self::Spill => {
+                if matches!(self, Self::Spill) {
+                    state.kit.bleed = 1.;
+                    for c in &mut state.kit.channels {
+                        c.spill.fill(1.);
+                    }
+                }
                 state.kit.present = (1 << N) - 1;
                 state.kit.pieces[KICK].buried = true;
                 state.kit.pieces[SNARE].offsets[0][2] = 83;
@@ -32,10 +40,7 @@ impl Load {
         state
     }
 
-    fn play(self, engine: &mut Engine, block: usize) {
-        if !block.is_multiple_of(45) {
-            return;
-        }
+    fn play(self, engine: &mut Engine, frame: usize) {
         match self {
             Self::Groove => {}
             Self::Cymbals => {
@@ -44,7 +49,7 @@ impl Load {
                     engine.strike(id, 0.86, 0.74);
                 }
                 engine.strike(
-                    if block.is_multiple_of(90) {
+                    if frame.is_multiple_of(90 * CHUNK) {
                         KICK
                     } else {
                         SNARE
@@ -53,7 +58,7 @@ impl Load {
                     0.75,
                 );
             }
-            Self::Kit | Self::Formed | Self::Adjust => {
+            Self::Kit | Self::Formed | Self::Adjust | Self::Pedal | Self::Spill => {
                 for id in 0..N {
                     engine.strike(id, if metal(id) { 0.81 } else { 0.35 }, 0.74);
                 }
@@ -114,7 +119,8 @@ fn control(block: usize, formed: &Plates, empty: &Plates) -> Option<Update> {
     })
 }
 
-fn measure(load: Load, plates: &Plates) {
+fn measure<const FRAMES: usize>(load: Load, plates: &Plates) -> u64 {
+    let blocks = BLOCKS * CHUNK / FRAMES;
     let mut audio = Audio::default();
     let (mut tx, rx) = rtrb::RingBuffer::new(128);
     let empty = Plates::default();
@@ -138,11 +144,21 @@ fn measure(load: Load, plates: &Plates) {
         rx,
     };
     stream.engine.install(plates.clone());
-    let mut times = Vec::with_capacity(BLOCKS);
+    let send = matches!(load, Load::Pedal | Load::Spill).then(|| stream.midi.inject());
+    let mut cc = 0;
+    let mut times = Vec::with_capacity(blocks);
     let mut hash = DefaultHasher::new();
     let mut cpu_peak = 0f64;
     let mut slowest = (0., 0., 0);
-    for block in 0..BLOCKS {
+    for block in 0..blocks {
+        // 1 kHz CC4, full travel in 127 ms. MIDI device callbacks
+        // enqueue ahead of time. Parsing and dispatch are timed.
+        if let Some(send) = &send {
+            while cc * 48 < (block + 1) * FRAMES {
+                send((cc * 48) as u64, [0xb9, 4, (cc % 254).abs_diff(127) as u8]);
+                cc += 1;
+            }
+        }
         if matches!(load, Load::Adjust)
             && let Some(update) = control(block, plates, &empty)
         {
@@ -150,8 +166,14 @@ fn measure(load: Load, plates: &Plates) {
         }
         let cpu = clock_gettime(ClockId::ThreadCPUTime);
         let start = Instant::now();
-        load.play(&mut stream.engine, block);
-        let chunk: [[f32; 2]; CHUNK] = std::array::from_fn(|_| stream.next().unwrap());
+        let frame = block * FRAMES;
+        let next = frame.next_multiple_of(45 * CHUNK);
+        let chunk: [[f32; 2]; FRAMES] = std::array::from_fn(|i| {
+            if frame + i == next {
+                load.play(&mut stream.engine, next);
+            }
+            stream.next().unwrap()
+        });
         let wall = start.elapsed().as_nanos() as f64 / 1000.;
         let cost = clock_gettime(ClockId::ThreadCPUTime) - cpu;
         let micros = cost.tv_sec as f64 * 1e6 + cost.tv_nsec as f64 * 0.001;
@@ -168,24 +190,26 @@ fn measure(load: Load, plates: &Plates) {
         while snapshots.pop().is_ok() {}
         while meters.pop().is_ok() {}
     }
+    let mean = times.iter().sum::<f64>() / blocks as f64;
     times.sort_unstable_by(f64::total_cmp);
-    let budget = 1e6 * CHUNK as f64 / RATE as f64;
+    let budget = 1e6 * FRAMES as f64 / RATE as f64;
     let late = times.iter().filter(|&&t| t > budget).count();
     let [p50, p99, p999, max] =
-        [500, 990, 999, 1000].map(|p| times[(BLOCKS * p).div_ceil(1000) - 1]);
+        [500, 990, 999, 1000].map(|p| times[(blocks * p).div_ceil(1000) - 1]);
     println!(
-        "{load:?} {BLOCKS} x {CHUNK} frames, µs median {p50:.1} p99 {p99:.1} p99.9 {p999:.1} max {max:.1} late {late} PCM {:016x} CPU peak {cpu_peak:.1}, {:.1} in slowest block {}",
+        "{load:?} {blocks} x {FRAMES} frames, µs median {p50:.1} p99 {p99:.1} p99.9 {p999:.1} max {max:.1} late {late} PCM {:016x} CPU peak {cpu_peak:.1}, {:.1} in slowest block {} mean {mean:.1}",
         hash.finish(),
         slowest.1,
         slowest.2
     );
+    hash.finish()
 }
 
 #[test]
 #[ignore = "manual render timing, run in release mode with --nocapture"]
 fn drum_render_blocks() {
     for load in [Load::Groove, Load::Cymbals, Load::Kit] {
-        measure(load, &Plates::default());
+        measure::<CHUNK>(load, &Plates::default());
     }
 }
 
@@ -194,6 +218,20 @@ fn drum_render_blocks() {
 fn drum_render_blocks_with_construction() {
     let plates = worked_kit();
     for load in [Load::Formed, Load::Adjust] {
-        measure(load, &plates);
+        measure::<CHUNK>(load, &plates);
+    }
+}
+
+/// Equal-duration runs. A change of host buffer size must never alter
+/// the played notes or move the pedal relative to a sample.
+#[test]
+#[ignore = "compare host callback sizes with --release --nocapture"]
+fn drum_callback_matrix() {
+    let solved = worked_kit();
+    for load in [Load::Groove, Load::Formed, Load::Pedal, Load::Spill] {
+        let expected = measure::<32>(load, &solved);
+        assert_eq!(expected, measure::<64>(load, &solved));
+        assert_eq!(expected, measure::<128>(load, &solved));
+        assert_eq!(expected, measure::<256>(load, &solved));
     }
 }
