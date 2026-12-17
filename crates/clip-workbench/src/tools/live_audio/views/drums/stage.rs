@@ -2,6 +2,15 @@ use super::*;
 use egui::{Painter, Pos2, Vec2};
 use std::f32::consts::TAU;
 
+mod arrange;
+#[derive(Default, PartialEq)]
+pub(super) enum View {
+    #[default]
+    Angled,
+    Top,
+    Arrange,
+}
+
 pub const KEYS: [egui::Key; N] = {
     use egui::Key::*;
     [A, S, D, F, G, H, J, K, L, Semicolon, Q, W, E]
@@ -17,8 +26,10 @@ struct Face {
     lift: f32,
 }
 impl Face {
-    fn place(i: usize, piece: Piece, base: Piece, angled: bool, origin: Pos2, size: f32) -> Self {
-        let (mut x, mut y, r) = LAYOUT[i];
+    fn place(i: usize, kit: &Kit, base: Piece, angled: bool, origin: Pos2, size: f32) -> Self {
+        let [mut x, mut y] = kit.positions.0[i];
+        let r = LAYOUT[i].2;
+        let piece = kit.pieces[i];
         if angled {
             match i {
                 SPLASH => x -= 0.02,
@@ -444,12 +455,33 @@ impl Drums {
             ui.visuals().text_color(),
         );
     }
+    // Swapping a small splash and a large ride may put the ride outside
+    // the original footprint. Keep the kit centred on the overhead pair.
+    fn footprint(&self, base: &Kit, angled: bool, pedals: bool) -> Vec2 {
+        let mid = vec2(0.5, if angled { 0.42 } else { 0.36 });
+        let mut extent = mid;
+        for i in mix::bank(self.play.percussion) {
+            let f = Face::place(i, &self.kit, base.pieces[i], angled, Pos2::ZERO, 1.);
+            let center = f.c.to_vec2() - mid;
+            let below = if pedals && matches!(i, HAT | KICK) {
+                f.r * 0.76
+            } else {
+                0.
+            };
+            extent = extent.max(center.abs() + f.radii());
+            extent.y = extent
+                .y
+                .max((center.y + f.depth(self.kit.pieces[i], i)).abs() + f.radii().y)
+                .max(center.y + f.radii().y + below);
+        }
+        extent * 2.
+    }
     pub fn stage(&mut self, ui: &mut Ui, h: f32) {
         let (area, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click_and_drag());
         let p = ui.painter_at(area);
         p.rect_filled(area, 10., plot_bg(ui));
-        let angled = !self.top_down;
+        let angled = self.view == View::Angled;
         let reserve = if !self.motion.show_mics {
             0.
         } else if angled {
@@ -458,12 +490,12 @@ impl Drums {
             48.
         };
         let area = Rect::from_min_max(area.min + vec2(0., reserve), area.max);
-        let size = (area.width() - 12.).min(area.height() / if angled { 0.84 } else { 0.72 });
+        let base = Kit::default();
+        let extent = self.footprint(&base, angled, true);
+        let size = ((area.width() - 12.) / extent.x).min((area.height() - 12.) / extent.y);
         let origin = area.center() - vec2(0.5, if angled { 0.42 } else { 0.36 }) * size;
         let now = ui.input(|i| i.time);
-        let base = Kit::default();
-        let at =
-            |i: usize| Face::place(i, self.kit.pieces[i], base.pieces[i], angled, origin, size);
+        let at = |i: usize| Face::place(i, &self.kit, base.pieces[i], angled, origin, size);
         let order: &[usize] = if self.play.percussion {
             &[TIMP, TAIKO, ROTO]
         } else {

@@ -34,7 +34,8 @@ pub(in crate::tools::live_audio) struct Drums {
     page: usize,
     reject: Option<usize>,
     mix_mode: bool,
-    top_down: bool,
+    view: stage::View,
+    moving: Option<(usize, egui::Vec2)>,
     mix_channel: usize,
     pedal_open: Option<f32>,
     tuner: tune::Tuner,
@@ -196,8 +197,10 @@ impl Drums {
             }
             ui.separator();
             if !self.motion.focused && !self.mix_mode {
-                ui.selectable_value(&mut self.top_down, false, "Angled");
-                ui.selectable_value(&mut self.top_down, true, "Top");
+                ui.selectable_value(&mut self.view, stage::View::Angled, "Angled");
+                ui.selectable_value(&mut self.view, stage::View::Top, "Top");
+                ui.selectable_value(&mut self.view, stage::View::Arrange, "Arrange")
+                    .on_hover_text("Move drums and cymbals with their close mics. Drop on another piece to swap places.");
                 ui.separator();
             }
             if self.motion.focused && !self.mix_mode {
@@ -504,6 +507,12 @@ impl Drums {
             self.transport(right);
             if self.motion.focused {
                 self.focus_view(right);
+                self.inspector(left, setup, reference);
+                return;
+            }
+            if self.view == stage::View::Arrange {
+                self.arrange(right);
+                self.perform(right);
                 self.inspector(left, setup, reference);
                 return;
             }

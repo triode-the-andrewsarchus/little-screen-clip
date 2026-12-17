@@ -704,7 +704,14 @@ impl Drums {
                 ui.selectable_value(&mut self.play.solo, i, *label);
             }
         });
-        pickup::controls(ui, id, p, &default.pieces[id], &mut self.reject);
+        pickup::controls(
+            ui,
+            id,
+            p,
+            &default.pieces[id],
+            &k.positions,
+            &mut self.reject,
+        );
         panel(ui, "Whole kit", GOLD, |ui| {
             slider(
                 ui,

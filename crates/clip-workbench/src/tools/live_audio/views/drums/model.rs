@@ -110,6 +110,32 @@ pub const LAYOUT: [(f32, f32, f32); N] = [
     (0.84, 0.34, 0.105),
 ];
 
+// The stage spans 180 cm horizontally, seen from the drummer's seat.
+// Separate positions from construction so changing a cymbal leaves its stand in place.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Positions(pub [[f32; 2]; N]);
+impl Default for Positions {
+    fn default() -> Self {
+        Self(LAYOUT.map(|(x, y, _)| [x, y]))
+    }
+}
+impl Positions {
+    fn valid(&self) -> bool {
+        self.0
+            .iter()
+            .all(|&[x, y]| (0.0..=1.).contains(&x) && (0.0..=0.72).contains(&y))
+    }
+    pub fn relative_cm(&self, source: usize, dest: usize) -> [f32; 3] {
+        let [x, y] = self.0[source];
+        let [a, b] = self.0[dest];
+        [
+            (x - a) * 180.,
+            (y - b) * 180.,
+            30. * (i32::from(metal(source)) - i32::from(metal(dest))) as f32,
+        ]
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Gel {
     /// Centre in head radii. Zero mass leaves the pad off.
@@ -182,6 +208,8 @@ pub struct Piece {
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Kit {
     #[serde(default)]
+    pub positions: Positions,
+    #[serde(default)]
     pub pads: Pads,
     #[serde(default = "channels")]
     pub channels: [Channel; CHANNELS],
@@ -206,6 +234,14 @@ impl Default for Kit {
     }
 }
 impl Kit {
+    pub fn move_piece(&mut self, id: usize, point: [f32; 2]) {
+        let pan = &mut self.channels[id].pan;
+        // Leave an intentional mixer override alone.
+        if (*pan - (2. * self.positions.0[id][0] - 1.)).abs() < 1e-5 {
+            *pan = point[0] * 2. - 1.;
+        }
+        self.positions.0[id] = point;
+    }
     pub fn preset(preset: usize) -> Self {
         let (sizes, depths, notes, wood, damp) = match preset {
             1 => (
@@ -260,6 +296,7 @@ impl Kit {
         });
         Self {
             pieces,
+            positions: Positions::default(),
             pads: Pads::default(),
             channels: channels(),
             coupling: 0.38,
@@ -279,6 +316,7 @@ impl Kit {
             && self.pads.valid()
             && self.pieces.iter().enumerate().all(|(i, p)| p.valid(i))
             && self.channels.iter().all(Channel::valid)
+            && self.positions.valid()
             && [self.coupling, self.overhead, self.room, self.bleed]
                 .iter()
                 .all(|v| (0.0..=1.).contains(v))
@@ -923,8 +961,8 @@ impl Room {
             },
         ),
     ];
-    pub fn source(self, id: usize) -> [f32; 3] {
-        let (x, y, _) = LAYOUT[id];
+    pub fn source(self, id: usize, positions: &Positions) -> [f32; 3] {
+        let [x, y] = positions.0[id];
         [
             self.width * 0.5 + 1.8 * (x - 0.5),
             1.4 + 1.8 * (0.36 - y),

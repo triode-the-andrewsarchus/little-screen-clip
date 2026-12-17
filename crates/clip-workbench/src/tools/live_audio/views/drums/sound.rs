@@ -81,7 +81,7 @@ struct Message {
 }
 
 pub fn distances(i: usize, k: &Kit) -> [f32; 2] {
-    let (x, y, _) = LAYOUT[i];
+    let [x, y] = k.positions.0[i];
     [-0.5, 0.5].map(|s| {
         ((k.height - if metal(i) { 30. } else { 0. }).powi(2)
             + ((x - 0.5) * 180. - k.spread * s).powi(2)
@@ -289,9 +289,8 @@ impl Engine {
         for (i, m) in self.mics.iter_mut().enumerate() {
             m.set(i, k, self.state.play.solo);
             for (j, g) in self.transfer[i].iter_mut().enumerate() {
-                let d = (LAYOUT[i].0 - LAYOUT[j].0).hypot(LAYOUT[i].1 - LAYOUT[j].1);
-                let height = if metal(i) == metal(j) { 0. } else { 30. };
-                let cm = (180. * d).hypot(height);
+                let [x, y, z] = k.positions.relative_cm(i, j);
+                let cm = x.hypot(y).hypot(z);
                 *g = if i == j || (i < TIMP) != (j < TIMP) {
                     (1, 0.)
                 } else {

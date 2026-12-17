@@ -83,6 +83,14 @@ On snare, turn on **Include wires** to try up to four nearby strainer settings i
 
 The trials are estimates. They omit ringing from earlier hits and sympathetic vibration from other pieces. If no clear body peak appears near the expected pitch, the tuner uses the initial frequency ratio. Matching a single peak cannot match the whole timbre. Try changing heads, damping and mic placement while watching the decay and higher partials.
 
+## Arrange the kit
+
+Choose **Kit → Arrange**. The view looks down from the player's side. Click to audition a piece, drag into open space to reposition it or drop it over a neighbour to exchange places. **Mirror** switches handedness for the current kit or percussion group. The grid marks 15 cm. The instrument drawings are sized for playing, so use the centres and distance readout for placement.
+
+The two lines show the paths to the overhead pair. Dragging previews the arrival times. Releasing moves the piece and both close mics together. Listen to the changes in stereo timing, spill and sympathetic vibration with the same repeating groove. The modeled room also follows the positions. Recorded ambience uses one fixed stereo response.
+
+Close-mic pan follows a move unless you've set a different pan on the mixer. **Pan to kit** sets all close strips in the group to follow their positions. **Reset positions** leaves the instruments and tuning intact. Positions travel with saved kits and A/B comparisons.
+
 ## Place the microphones
 
 For kick, choose **Microphones → Inside** and **Add outside mic**. Listen to each mic separately, then return to **Mix** and blend the outside level. Move the inside capsule toward the beater for a shorter direct path. The signed time estimates when the outside mic receives the hit relative to the first mic. The capsule follows the drum depth when resizing. Switching back to **Beater side** restores the external distance. Moving across the batter head flips the relative polarity switch to keep the pair reinforcing or cancelling as before. You can still reverse the outside channel independently.

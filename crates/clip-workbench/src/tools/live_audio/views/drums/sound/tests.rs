@@ -194,6 +194,33 @@ fn pressure_excites_snare_independently_of_mic_bleed_and_decays() {
 }
 
 #[test]
+fn repositioning_moves_the_acoustic_source_and_keeps_the_same_instrument() {
+    let mut k = Kit::default();
+    let old = k.pieces[HAT];
+    let before = engine(k);
+    let [x, y] = k.positions.0[HAT];
+    let [l, r] = distances(HAT, &k);
+    let source = k.space.source(HAT, &k.positions);
+    k.move_piece(HAT, [1. - x, y]);
+    let after = engine(k);
+    let [a, b] = distances(HAT, &k);
+    assert!((a - r).abs() < 0.001 && (b - l).abs() < 0.001);
+    assert!(source[0] < k.space.source(HAT, &k.positions)[0]);
+    assert!(k.pieces[HAT] == old && k.channels[HAT].pan > 0.);
+    let (dt0, g0) = before.transfer[SNARE][HAT];
+    let (dt1, g1) = after.transfer[SNARE][HAT];
+    assert!(dt1 > dt0 && g1 < g0);
+    k.channels[HAT].pan = 0.2;
+    k.move_piece(HAT, [x, y]);
+    assert_eq!(k.channels[HAT].pan, 0.2);
+    let mut data = serde_json::to_value(k).unwrap();
+    data.as_object_mut().unwrap().remove("positions");
+    let legacy: Kit = serde_json::from_value(data).unwrap();
+    assert!(legacy.positions == Positions::default());
+    k.positions.0[HAT][1] = f32::NAN;
+    assert!(!k.valid());
+}
+#[test]
 fn overhead_alignment_respects_distance_and_preserves_stereo_difference() {
     let mut m = Mics::new();
     let mut kit = Kit::default();

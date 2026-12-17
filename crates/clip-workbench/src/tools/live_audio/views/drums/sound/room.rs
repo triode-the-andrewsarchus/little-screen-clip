@@ -75,7 +75,7 @@ pub(super) struct Early {
 impl Early {
     pub fn set(&mut self, id: usize, k: &Kit) {
         let room = k.space;
-        let source = room.source(id);
+        let source = room.source(id, &k.positions);
         let size = [room.width, room.depth, room.ceiling];
         let send = k.channels[id].room;
         self.active = send > 0.;

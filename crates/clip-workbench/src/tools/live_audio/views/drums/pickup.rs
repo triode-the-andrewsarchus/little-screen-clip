@@ -34,6 +34,7 @@ pub(super) fn controls(
     id: usize,
     p: &mut Piece,
     default: &Piece,
+    positions: &Positions,
     target: &mut Option<usize>,
 ) {
     if id == KICK {
@@ -98,7 +99,13 @@ pub(super) fn controls(
                 };
                 slider(ui, label, &mut mic.close, near, far, reset, " cm");
                 slider(ui, "Angle", &mut mic.angle, 0., 90., base.angle, "°");
-                rejection(ui, id, source, &mut mic, bottom);
+                rejection(
+                    ui,
+                    positions.relative_cm(source, id),
+                    source,
+                    &mut mic,
+                    bottom,
+                );
                 p.position_mic(mic, bottom);
             })
         });
@@ -132,12 +139,12 @@ fn polar(ui: &mut Ui, pattern: &mut Polar, ink: Color32) {
         });
 }
 
-fn rejection(ui: &mut Ui, id: usize, source: usize, mic: &mut Piece, bottom: bool) {
+fn rejection(ui: &mut Ui, offset: [f32; 3], source: usize, mic: &mut Piece, bottom: bool) {
     ui.horizontal_wrapped(|ui|{
         if ui.add_enabled(mic.polar!=Polar::Omni, egui::Button::new("Reduce spill")).on_hover_text("Move around the drum and tilt toward the best rejection while keeping the drum center within 3 dB of on axis.").clicked(){
-            *mic=aim(id,source,*mic,bottom);
+            *mic=aim(offset,*mic,bottom);
         }
-        let incident = Incidence::at(source,id,*mic,bottom);
+        let incident = Incidence::at(offset,*mic,bottom);
         let gain=mic.polar.response(incident.cosine).abs();
         let text = if gain < 0.001 {"< −60".to_string()} else { format!("{:.1}",20.*gain.log10()) };
         ui.label(format!("{}  {text} dB",NAMES[source])).on_hover_text("Off-axis response relative to the same sound directly in front. Excludes distance loss and mixer settings.");
@@ -145,7 +152,7 @@ fn rejection(ui: &mut Ui, id: usize, source: usize, mic: &mut Piece, bottom: boo
     });
 }
 
-fn aim(id: usize, source: usize, mic: Piece, bottom: bool) -> Piece {
+fn aim(offset: [f32; 3], mic: Piece, bottom: bool) -> Piece {
     let score = |p: Piece| {
         let direct = p.polar.response(p.axis_cosine());
         if direct < 0.708 {
@@ -153,7 +160,7 @@ fn aim(id: usize, source: usize, mic: Piece, bottom: bool) -> Piece {
         }
         let spill = p
             .polar
-            .response(Incidence::at(source, id, p, bottom).cosine)
+            .response(Incidence::at(offset, p, bottom).cosine)
             .abs();
         spill + 0.002 * (1. - direct)
     };
@@ -183,12 +190,13 @@ mod tests {
     fn avoiding_the_hat_retains_the_snare_and_improves_rejection() {
         let mut p = Kit::default().pieces[SNARE];
         p.polar = Polar::Super;
+        let offset = Positions::default().relative_cm(HAT, SNARE);
         let pickup = |mic: Piece| {
             mic.polar
-                .response(Incidence::at(HAT, SNARE, mic, false).cosine)
+                .response(Incidence::at(offset, mic, false).cosine)
                 .abs()
         };
-        let tilted = aim(SNARE, HAT, p, false);
+        let tilted = aim(offset, p, false);
         assert!(pickup(tilted) < pickup(p) && pickup(tilted) < 0.01);
         assert!(tilted.polar.response(tilted.axis_cosine()) >= 0.708);
         assert_eq!(tilted.radial, p.radial);

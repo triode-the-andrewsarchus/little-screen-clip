@@ -39,7 +39,7 @@ fn reduction_meter(ui: &mut Ui, db: f32, enabled: bool) {
         "Gain reduction  {amount:.1} dB · ticks at 3, 6 and 12 dB"
     ));
 }
-fn bank(percussion: bool) -> std::ops::Range<usize> {
+pub(super) fn bank(percussion: bool) -> std::ops::Range<usize> {
     if percussion { TIMP..N } else { 0..TIMP }
 }
 impl Drums {
@@ -301,7 +301,7 @@ impl Drums {
                     }
                 }
             });
-            room_plan(ui, s, self.play.selected);
+            room_plan(ui, s, self.play.selected, &self.kit.positions);
             slider(
                 ui,
                 "Distance",
@@ -343,7 +343,7 @@ impl Drums {
     }
 }
 
-fn room_plan(ui: &mut Ui, s: &mut Room, selected: usize) {
+fn room_plan(ui: &mut Ui, s: &mut Room, selected: usize, positions: &Positions) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 209.), Sense::hover());
     let p = ui.painter_at(rect);
     let scale = ((rect.width() - 12.) / s.width).min((rect.height() - 14.) / s.depth);
@@ -365,7 +365,7 @@ fn room_plan(ui: &mut Ui, s: &mut Room, selected: usize) {
         "Drag either room mic to set distance and spacing. The other mic mirrors it.",
     );
     for i in bank(selected >= TIMP) {
-        let point = pos(s.source(i));
+        let point = pos(s.source(i, positions));
         let radius = (LAYOUT[i].2 * 1.6 * scale).max(2.);
         p.circle_filled(
             point,
@@ -376,7 +376,7 @@ fn room_plan(ui: &mut Ui, s: &mut Room, selected: usize) {
             p.circle_stroke(point, radius + 1., (1., ui.visuals().text_color()));
         }
     }
-    let source = s.source(selected);
+    let source = s.source(selected, positions);
     let pair = s.pair();
     let ms = [0, 1].map(|side| {
         let mic = pair[side];

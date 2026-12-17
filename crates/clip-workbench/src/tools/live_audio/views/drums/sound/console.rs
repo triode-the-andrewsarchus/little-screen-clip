@@ -124,12 +124,12 @@ pub struct Incidence {
     pub cosine: f32,
 }
 impl Incidence {
-    pub fn at(source: usize, dest: usize, mic: Piece, bottom: bool) -> Self {
+    pub fn at([x, y, z]: [f32; 3], mic: Piece, bottom: bool) -> Self {
         let phi = mic.azimuth.to_radians();
         let offset = mic.size * 1.27 * mic.radial;
-        let dx = (LAYOUT[source].0 - LAYOUT[dest].0) * 180. - offset * phi.cos();
-        let dy = (LAYOUT[source].1 - LAYOUT[dest].1) * 180. - offset * phi.sin();
-        let height = 30. * (i32::from(metal(dest)) - i32::from(metal(source))) as f32;
+        let dx = x - offset * phi.cos();
+        let dy = y - offset * phi.sin();
+        let height = -z;
         let dz = if bottom {
             mic.close + mic.shell_cm() - height
         } else if mic.inside.is_some() {
@@ -155,7 +155,7 @@ impl Spill {
         }
         let p = k.pieces[dest];
         let mic = p.mic(bottom);
-        let path = Incidence::at(source, dest, mic, bottom);
+        let path = Incidence::at(k.positions.relative_cm(source, dest), mic, bottom);
         let polarity = if bottom && p.invert { -1. } else { 1. };
         let gain = k.channels[dest].spill[source] * k.bleed * mic.level * polarity;
         Self {
