@@ -14,6 +14,7 @@ pub(super) struct Body {
     snare: bool,
     coupling: f32,
     peak: f32,
+    compression: f32,
     active: u32,
     outside: f32,
     port: Mode,
@@ -52,7 +53,7 @@ impl Body {
             1.
         };
         let (gain, time) = match id {
-            SNARE => (0.00068, 0.51),
+            SNARE => (0.000884, 0.51),
             KICK => (0.000090, 0.210),
             _ => (0.000105 * self.transfer, 0.45 * (12. / p.size).powf(0.8)),
         };
@@ -350,6 +351,7 @@ impl Body {
         self.active = 0;
         self.contact_left = 0;
         self.scatter = 0.;
+        self.compression = 0.;
         self.peak = 0.;
         self.silence_tip();
         for mode in self.modes.iter_mut().chain(&mut self.contact) {
@@ -369,7 +371,10 @@ impl Body {
 
     fn release_tip(&mut self) {
         if self.peak > 0. {
-            self.excite(self.peak.min(300.) * self.coupling);
+            self.excite(self.peak.min(300.) * self.coupling * (1. - self.compression));
+            if self.snare {
+                self.compression = 1.;
+            }
         }
         self.peak = 0.;
     }
@@ -383,6 +388,15 @@ impl Body {
         } else {
             force
         };
+        // A flexing stick can briefly lose contact at peak pressure.
+        // Let the effective contact patch recover during flight (estimated
+        // 0.6 ms time constant). One free sample is not a fresh stroke.
+        if force == 0. && self.compression > 0. {
+            self.compression *= 0.965;
+            if self.compression < 1e-5 {
+                self.compression = 0.;
+            }
+        }
         // The compression peak drives a short impulse. A second contact
         // adds to the running bank, including each bounce of a press roll.
         if self.peak > force {
@@ -445,6 +459,32 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brief_snare_lift_does_not_trigger_a_second_full_shell_impulse() {
+        let mut body = Body::default();
+        body.configure(SNARE, Kit::default().pieces[SNARE]);
+        body.place(SNARE, [0.25, 0., 0.72]);
+        body.sample(50., 1.);
+        body.sample(0., 1.);
+        let response = |gap| {
+            let mut struck = body.clone();
+            for _ in 0..gap {
+                struck.sample(0., 1.);
+            }
+            let mut ringing = struck.clone();
+            struck.sample(50., 1.);
+            struck.sample(0., 1.);
+            for _ in 0..2 {
+                ringing.sample(0., 1.);
+            }
+            (struck.modes[0].y[0] - ringing.modes[0].y[0]).abs()
+        };
+        let full = response(480);
+        assert!(response(1) < 0.1 * full);
+        assert!((0.5..0.8).contains(&(response(28) / full)));
+        assert!(response(160) > 0.99 * full);
+    }
 
     #[test]
     fn tip_pressure_after_the_peak_changes_the_ring_without_a_second_impact() {

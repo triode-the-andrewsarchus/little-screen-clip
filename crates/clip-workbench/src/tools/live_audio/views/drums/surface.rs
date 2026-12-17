@@ -245,7 +245,7 @@ struct Shaft {
     loss: f32,
 }
 impl Shaft {
-    fn plate(p: Piece) -> Self {
+    fn for_stick(p: Piece) -> Self {
         // Wagner, appendix B. Approximate first bending mode for a held
         // wooden stick. The participation and grip losses are estimates.
         let hz = match p.stick {
@@ -326,6 +326,12 @@ impl Stick {
         stick.shaft.loss = 0.05;
         stick
     }
+    pub fn snare(p: Piece, hardness: f32, v: f32) -> Self {
+        Self {
+            shaft: Shaft::for_stick(p),
+            ..Self::new(hardness, v, p.stick_mass())
+        }
+    }
     pub fn plate(p: Piece, v: f32) -> Self {
         // Samejima (2021), Table 1, gives a felt mallet law. A wooden
         // or polymer tip is a much smaller, harder Hertzian contact.
@@ -340,7 +346,7 @@ impl Stick {
             mass: p.stick_mass(),
             stiffness,
             felt,
-            shaft: Shaft::plate(p),
+            shaft: Shaft::for_stick(p),
             remaining: 480,
             ..Self::default()
         }

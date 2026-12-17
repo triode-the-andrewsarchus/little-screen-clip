@@ -491,13 +491,17 @@ impl Voice {
         let split = difference.hypot(2. * coupling * a * b);
         let share = (0.5 + 0.5 * difference / split).clamp(0., 1.);
         let sum = a * a + b * b;
+        // The batter dipole can outlast the fundamental on an open
+        // snare. Even light muffling suppresses that late note. Fit the
+        // transition to open and damped hits (drum-calibration.md).
+        let free = 1. / (1. + (p.damping / 0.04).powi(2));
         let strength = self.modes[1].weight;
         for (k, square, fraction) in [(1, sum - split, share), (12, sum + split, 1. - share)] {
             let mode = &mut self.modes[k];
             mode.configure(
                 (0.5 * square).sqrt(),
-                tail * (0.8 + 0.48 * fraction),
-                strength,
+                tail * (0.8 + (0.48 + 1.9 * free) * fraction),
+                strength * (1. + 1.4 * fraction * free),
             );
             mode.participation = fraction.sqrt();
         }
@@ -697,6 +701,8 @@ impl Voice {
             KICK => [0.39, 0.7, 1., 1.1, 0.2][p.variant],
             TIMP => [0.18, 0.37, 0.65, 0.84][p.mallet],
             TAIKO => [0.62, 0.42, 0.76, 0.94][p.mallet],
+            // Effective local stiffness on a taut snare batter.
+            SNARE => (0.65 + r * r * 0.26) * p.hardness(),
             _ if metal(self.id) => (0.48 + r * 0.45) * p.hardness(),
             _ => (0.44 + r * r * 0.47) * p.hardness(),
         };
@@ -777,6 +783,7 @@ impl Voice {
         }
         self.stick = match self.id {
             KICK => Stick::beater(hardness, v, mass, RATE),
+            SNARE => Stick::snare(p, hardness, v),
             TAIKO => Stick::bachi(hardness, v, mass),
             _ => Stick::new(hardness, v, mass),
         };
@@ -992,7 +999,7 @@ impl Voice {
         self.bed.as_ref().map(|bed| bed.displacement_mm())
     }
     pub fn stick_pose(&self) -> Option<[f32; 2]> {
-        ((self.pressed || metal(self.id)) && self.stick.active() && !self.brush.active()).then(
+        ((self.id == SNARE || metal(self.id)) && self.stick.active() && !self.brush.active()).then(
             || {
                 [
                     (-1000. * self.stick.compression).max(0.),
@@ -1191,6 +1198,9 @@ impl Voice {
                 let ramp = (self.age as f32 / (RATE * 0.0018)).min(1.);
                 body.tip_sample(0, self.low * self.attack * ramp)
             }),
+            // The short, diffuse tip component follows the actual
+            // compression, including partial lifts during a press roll.
+            SNARE => detail + 0.006 * self.low * self.force.min(100.),
             2..=4 => {
                 // Bright collisions feed a quieter ring across strokes.
                 self.filtered[0] += (self.attack - self.filtered[0]) / (0.05 * RATE);
@@ -1453,6 +1463,29 @@ mod tests {
         bottom.offsets[1][2] = 25;
         let v = Voice::new(SNARE, bottom);
         assert!(v.modes[12].asymmetry[0].abs() > v.modes[1].asymmetry[0].abs());
+    }
+
+    #[test]
+    fn open_snare_keeps_a_batter_ring_and_the_striking_stick_flexes() {
+        let mut p = Kit::preset(1).pieces[SNARE];
+        p.edge = [275., 340.];
+        p.damping = 0.;
+        let mut v = Voice::new(SNARE, p);
+        let muted = Voice::new(SNARE, Piece { damping: 0.19, ..p });
+        assert!(v.modes[1].loss > muted.modes[1].loss);
+        v.hit(p, 0.27, 0.76, 0.);
+        let mut flex = 0_f32;
+        for _ in 0..240 {
+            v.frame(p, 0.);
+            flex = flex.max(v.stick_pose().unwrap()[1].abs());
+        }
+        assert!(flex > 0.01);
+        for _ in 0..300 {
+            v.frame(p, 0.);
+        }
+        assert!(v.stick_pose().is_none());
+        let ring = &v.modes[1];
+        assert!(dot(ring.x, ring.x) + dot(ring.y, ring.y) > 0.);
     }
 
     #[test]
