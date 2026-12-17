@@ -122,9 +122,8 @@ impl Voice {
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
             self.bank.tip.set(k, project(k, m));
         }
-        if metal(self.id) {
-            self.glide = 0.;
-        }
+        // A brush adds no impact stiffening. Let any existing plate
+        // stretch relax on its own clock rather than freezing its phase.
     }
     pub(super) fn stroke_brush(&mut self, p: Piece) {
         let noise = self.rand();

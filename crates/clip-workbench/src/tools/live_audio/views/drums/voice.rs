@@ -69,6 +69,9 @@ const TOM_RESPONSE: f32 = 1.55;
 struct Mode {
     strip_drag: Pair,
     participation: f32,
+    // Fraction of modal restoring energy stored in tensioned film.
+    // Distinct from displacement at the batter and underside pickups.
+    film: f32,
     underside: f32,
     asymmetry: Pair,
     hz: f32,
@@ -84,9 +87,34 @@ impl Mode {
     fn configure(&mut self, hz: f32, t60: f32, weight: f32) {
         self.hz = hz.clamp(18., 19000.);
         self.participation = 1.;
+        self.film = 0.;
         self.weight = if hz < 19500. { weight } else { 0. };
         self.loss = (-6.908 / (RATE * t60.max(0.015))).exp();
     }
+    fn membrane(&mut self, hz: f32, t60: f32, weight: f32) {
+        self.configure(hz, t60, weight);
+        self.film = 1.;
+    }
+
+    // x is angular frequency times displacement. Average the potential
+    // portion over a cycle so the control rate cannot alias upper modes
+    // into low-frequency pitch modulation.
+    fn strain_energy(&self, bank: &Motion, k: usize) -> f32 {
+        0.5 * self.film * bank.motion_squared(k) / bank.inverse_mass[k].max(1.)
+    }
+
+    fn retuned(&self, glide: f32, plate: bool) -> Rotation {
+        // For a fractional increase in tension dT/T = (1+glide)^2 - 1,
+        // only the membrane stiffness changes. Plate stiffening is an
+        // independent, impact-dependent effect.
+        let scale = if plate || self.film == 1. {
+            1. + glide
+        } else {
+            (1. + self.film * glide * (2. + glide)).sqrt()
+        };
+        self.rotation(scale)
+    }
+
     fn head_radiation(
         &mut self,
         id: usize,
@@ -333,11 +361,7 @@ impl Voice {
                     } else {
                         (ratio, 0.52 / ratio)
                     };
-                    self.modes[k].configure(
-                        p.pitch(self.id) * ratio,
-                        p.decay(self.id) / time,
-                        gain,
-                    );
+                    self.modes[k].membrane(p.pitch(self.id) * ratio, p.decay(self.id) / time, gain);
                 }
             }
         }
@@ -418,7 +442,9 @@ impl Voice {
             if self.id == KICK {
                 m.muffle(k, &p, self.bank.inverse_mass[k]);
             }
-            self.bank.phase.set(k, m.rotation(1.));
+            self.bank
+                .phase
+                .set(k, m.retuned(self.glide, metal(self.id)));
         }
         let response = match self.id {
             KICK => KICK_RESPONSE,
@@ -547,7 +573,7 @@ impl Voice {
                 (ROTO, 1) => Self::rototom_dipole(p, pitch, r, tail),
                 _ => (pitch * r, tail),
             };
-            self.modes[k].configure(hz, tail * sustained, strength);
+            self.modes[k].membrane(hz, tail * sustained, strength);
         }
     }
 
@@ -570,7 +596,7 @@ impl Voice {
         let strength = self.modes[1].weight;
         for (k, square, fraction) in [(1, sum - split, share), (12, sum + split, 1. - share)] {
             let mode = &mut self.modes[k];
-            mode.configure(
+            mode.membrane(
                 (0.5 * square).sqrt(),
                 tail * (0.8 + (0.48 + 1.9 * free) * fraction),
                 strength * (1. + 1.4 * fraction * free),
@@ -657,7 +683,7 @@ impl Voice {
         if i == SNARE {
             self.snare_dipoles(p, tail);
         } else {
-            self.modes[12].configure(
+            self.modes[12].membrane(
                 p.head_pitch(1),
                 tail * 0.8,
                 0.22 * p.relative_mass(i, 1).sqrt().recip(),
@@ -666,9 +692,14 @@ impl Voice {
                 // The actual batter dipole above replaces this auxiliary tone.
                 self.reset_mode(13);
             } else {
-                self.modes[13].configure(p.head_pitch(0), tail * 0.64, 0.21);
+                self.modes[13].membrane(p.head_pitch(0), tail * 0.64, 0.21);
             }
         }
+        self.coupled_heads(p, pitch, tail, vent);
+    }
+
+    fn coupled_heads(&mut self, p: Piece, pitch: f32, tail: f32, vent: f32) {
+        let i = self.id;
         // Antisymmetric companion of the loaded fundamental. For two
         // membranes, cavity compression adds a rank-one stiffness matrix.
         // Effective radiating area and moving mass use the (0,1) shape.
@@ -677,7 +708,8 @@ impl Voice {
         let stiff = |side| k / (0.2695 * area * p.head_mass(i, side) * TAU * TAU);
         let a = stiff(0);
         let b = stiff(1);
-        let delta = (p.head_pitch(0).powi(2) - p.head_pitch(1).powi(2)) / 1.593_f32.powi(2);
+        let [batter, resonant] = [0, 1].map(|side| (p.head_pitch(side) / 1.593).powi(2));
+        let delta = batter - resonant;
         let split = (a - b + delta).hypot(2. * (a * b).sqrt());
         let companion = (pitch * pitch + split).sqrt();
         // Both tom modes move the same patch of film. For this pair
@@ -692,8 +724,16 @@ impl Voice {
         // Eigenvectors of the two mass-normalised heads. The companion
         // compresses the cavity, so its far head moves in the opposite direction.
         let top = (0.5 * (1. - (a - b + delta) / split.max(1e-6))).clamp(0., 1.);
-        self.modes[0].participation = top.sqrt();
-        self.modes[14].participation = (1. - top).sqrt();
+        let (u, v) = (top.sqrt(), (1. - top).sqrt());
+        // Project the diagonal membrane springs and rank-one cavity
+        // spring on the same eigenvectors. Apply their ratio to the
+        // calibrated resting pitches, which include empirical air loading.
+        for (slot, x, y) in [(0, u, v), (14, v, -u)] {
+            let film = batter * x * x + resonant * y * y;
+            let air = (a.sqrt() * x - b.sqrt() * y).powi(2);
+            self.modes[slot].participation = x;
+            self.modes[slot].film = film / (film + air);
+        }
         self.count = 15;
     }
     // The Berlin array captures a fast initial drop and a much longer,
@@ -711,16 +751,19 @@ impl Voice {
                 _ => 0.08 + hardness * 0.32,
             };
         }
+        // In the axisymmetric piston the film and compressed kettle
+        // air act in parallel. Only the former tracks changes of tension.
+        self.modes[5].film = (0.54 * pitch / self.modes[5].hz).powi(2);
         self.modes[5].loss = (-6.908 / (RATE * 0.40)).exp();
         self.modes[11].configure(343. / (4. * p.depth * 0.0254), 0.32, 0.15);
-        self.modes[12].configure(pitch, tail * 0.15, 1.03);
+        self.modes[12].membrane(pitch, tail * 0.15, 1.03);
         // Short upper membrane partials carry mallet hardness. Their
         // relative response increases near the edge.
         for (k, ratio) in [4.8, 5.52, 6.43, 9.82, 12.4, 14.7, 17.3]
             .into_iter()
             .enumerate()
         {
-            self.modes[13 + k].configure(
+            self.modes[13 + k].membrane(
                 pitch * ratio,
                 (if k == 1 { 0.36 } else { 0.88 }) / (1. + p.damping),
                 (0.50 + 0.95 * hardness) * (4.8 / ratio).sqrt(),
@@ -1123,31 +1166,22 @@ impl Voice {
     pub fn age(&self) -> u32 {
         self.age
     }
-    // The stored coordinates are omega times displacement and velocity.
-    // Average their energies over one cycle so the 64-sample control rate
-    // cannot alias upper partials into the pitch envelope. Exclude air and
-    // shell motion. Only part of the compression mode stretches the film.
-    fn paired_strain(&self) -> f32 {
-        let energy =
-            |i: usize| 0.5 * self.bank.motion_squared(i) / self.bank.inverse_mass[i].max(1.);
-        let compression = &self.modes[14];
-        let film = self.modes[0].hz / compression.hz;
-        (0..10).map(energy).sum::<f32>() + film * film * energy(14)
-    }
     fn membrane_stretch(&self, p: Piece, pair: bool) -> f32 {
         let batter = p.tension(self.id, 0);
         let area = PI * (0.0127 * p.size).powi(2);
         let load = (area * batter).max(1.);
+        let strain = self.modes[..self.count]
+            .iter()
+            .enumerate()
+            .map(|(k, m)| m.strain_energy(&self.bank, k))
+            .sum::<f32>();
         if pair {
             // For a given modal energy, a slack head covers more distance.
             // The fractional change in restoring force also depends on the
             // preload of the pair. Bound the fit outside measured tunings.
             let preload = (batter * p.tension(self.id, 1)).sqrt();
-            return self.paired_strain() * 64. * (1170. / preload).clamp(0.6, 2.4) / load;
+            return strain * 64. * (1170. / preload).clamp(0.6, 2.4) / load;
         }
-        let strain = (0..self.count)
-            .map(|i| self.bank.x.norm_squared(i) / self.bank.inverse_mass[i].max(1.))
-            .sum::<f32>();
         let stretch = match self.id {
             KICK => 56.,
             2..=4 | ROTO => 150.,
@@ -1173,17 +1207,11 @@ impl Voice {
             let target = (1. + stretch.min(0.85)).sqrt() - 1.;
             self.glide += (target - self.glide) * 0.22;
         }
-        let shift = self.modes[0].hz.powi(2) * self.glide * (2. + self.glide);
-        for (k, mode) in self.modes[..self.count].iter_mut().enumerate() {
-            // Raising membrane tension doesn't retune the shell or air.
-            // Add the same stiffness increment to both central modes,
-            // preserving the cavity contribution to their squared split.
-            let scale = match k {
-                10 | 11 if pair => 1.,
-                14 if pair => (1. + shift / mode.hz.powi(2)).sqrt(),
-                _ => 1. + self.glide,
-            };
-            self.bank.phase.set(k, mode.rotation(scale));
+        let plate = metal(self.id);
+        for (k, mode) in self.modes[..self.count].iter().enumerate() {
+            if plate || mode.film > 0. {
+                self.bank.phase.set(k, mode.retuned(self.glide, plate));
+            }
         }
     }
     pub fn modes(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
@@ -1882,9 +1910,57 @@ mod tests {
         }
         let rise = |k| frequency(k).powi(2) - v.modes[k].hz.powi(2);
         assert!(rise(0) > 1.);
-        assert!((rise(0) - rise(14)).abs() < 0.05);
+        // A detuned pair need not store the same fraction of its
+        // restoring energy in the film. Compare fractional shifts after
+        // removing the projected contribution of the cavity.
+        let stiffness = |k: usize| v.modes[k].hz.powi(2) * v.modes[k].film;
+        assert!((rise(0) / stiffness(0) - rise(14) / stiffness(14)).abs() < 1e-5);
+        assert!(v.modes[0].film > v.modes[14].film);
         p.edge[1] = 156.;
         assert!(loose > 1.3 * v.membrane_stretch(p, true));
+    }
+
+    #[test]
+    fn shell_and_air_neither_stretch_nor_follow_the_membranes() {
+        for i in [KICK, SNARE, 2, 4, TIMP, TAIKO, ROTO] {
+            let p = Kit::default().pieces[i];
+            for variant in [0, 3] {
+                let p = Piece { variant, ..p };
+                let mut v = Voice::new(i, p);
+                for k in [10, 11] {
+                    if v.modes[k].hz > 0. {
+                        v.bank.x.first[k] = 100.;
+                        v.bank.y.first[k] = 100.;
+                    }
+                }
+                v.bend(p);
+                assert_eq!(v.glide, 0., "piece {i}, variant {variant}");
+                let initial = v.bank.phase;
+                v.bank.x.first[0] = 10.;
+                v.bend(p);
+                assert!(v.glide > 0.);
+                assert_ne!(initial.sin[0], v.bank.phase.sin[0]);
+                for k in [10, 11] {
+                    assert_eq!(initial.sin[k], v.bank.phase.sin[k]);
+                    assert_eq!(initial.cos[k], v.bank.phase.cos[k]);
+                }
+                if p.two_heads(i) {
+                    assert!((0.0..1.).contains(&v.modes[14].film));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn kettle_piston_keeps_its_air_stiffness_as_tension_rises() {
+        let p = Kit::default().pieces[TIMP];
+        let v = Voice::new(TIMP, p);
+        let piston = v.modes[5];
+        let phase = piston.retuned(0.15, false);
+        let shifted = phase.sin.atan2(phase.cos) * RATE / TAU;
+        let change = shifted.powi(2) - piston.hz.powi(2);
+        let expected = (0.54 * p.pitch(TIMP)).powi(2) * (1.15_f32.powi(2) - 1.);
+        assert!((change / expected - 1.).abs() < 1e-4);
     }
 
     #[test]
