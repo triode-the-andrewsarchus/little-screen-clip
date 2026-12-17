@@ -84,17 +84,21 @@ impl PresetBrowser {
 
     pub fn show(&mut self, ui: &mut Ui) -> Option<Action> {
         let mut action = None;
+        let mut reset_scroll = false;
+        let previous_category = self.category;
         ui.horizontal(|ui| {
             let search = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .hint_text(format!("Search {} presets…", self.entries.len()))
                     .desired_width(240.),
             );
+            reset_scroll = search.changed();
             if self.query.is_empty() && !ui.ctx().text_edit_focused() {
                 search.request_focus();
             }
             if !self.query.is_empty() && ui.button("×").on_hover_text("Clear search").clicked() {
                 self.query.clear();
+                reset_scroll = true;
             }
             if ui
                 .button("New bench")
@@ -120,13 +124,16 @@ impl PresetBrowser {
             }
         });
         ui.separator();
-        let filtered: Vec<_> = self.filter().into_iter().collect();
+        let filtered = self.filter();
         if filtered.is_empty() {
             ui.weak("No presets match your filter.");
             return action;
         }
-        egui::ScrollArea::vertical()
-            .id_salt("preset_browser_list")
+        let mut list = egui::ScrollArea::vertical().id_salt("preset_browser_list");
+        if reset_scroll || self.category != previous_category {
+            list = list.vertical_scroll_offset(0.);
+        }
+        list.auto_shrink([false, true])
             .max_height(350.)
             .show(ui, |ui| {
                 for entry in filtered {

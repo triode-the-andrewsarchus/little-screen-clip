@@ -68,6 +68,18 @@ impl Default for Bench {
         }
     }
 }
+// Both pickers contain controls (search, categories, placement mode) that
+// must stay interactive until the user actually chooses an item.
+fn picker_menu(ui: &mut Ui, label: &str, width: f32, body: impl FnOnce(&mut Ui)) {
+    use egui::containers::menu::{MenuButton, MenuConfig};
+    MenuButton::new(label)
+        .config(MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
+        .ui(ui, |ui| {
+            ui.set_width(width);
+            body(ui);
+        });
+}
+
 impl Bench {
     pub fn drop_photo(&mut self, ctx: &egui::Context, path: &std::path::Path) -> bool {
         if self.capture.editing {
@@ -174,8 +186,7 @@ impl Bench {
             Some(name) => format!("Layouts · {name}"),
             None => "Layouts".to_owned(),
         };
-        ui.menu_button(label, |ui| {
-            ui.set_width(480.);
+        picker_menu(ui, &label, 480., |ui| {
             if let Some(action) = self.presets.show(ui) {
                 match action {
                     preset_browser::Action::NewBench => {
@@ -249,8 +260,7 @@ impl Bench {
             }
             ui.separator();
             ui.add_enabled_ui(self.project.scene.len() < MAX_PARTS, |ui| {
-                ui.menu_button("+ Component", |ui| {
-                    ui.set_width(512.);
+                picker_menu(ui, "+ Component", 512., |ui| {
                     self.add_menu(ui);
                 });
             });
