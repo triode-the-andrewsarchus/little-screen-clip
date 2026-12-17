@@ -288,7 +288,9 @@ impl Drums {
                 .motion
                 .tick(self.analysis.current.as_ref().map(|hit| hit.serial));
             let chart = height * 0.5 - 38.;
-            self.analysis.timeline(&mut cols[1], chart, true, tick);
+            if !self.motion.pedal_plot(&mut cols[1], chart) {
+                self.analysis.timeline(&mut cols[1], chart, true, tick);
+            }
             self.analysis.timeline(&mut cols[1], chart, false, tick);
         });
         self.perform(ui);

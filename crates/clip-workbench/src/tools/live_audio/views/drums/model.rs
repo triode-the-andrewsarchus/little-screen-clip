@@ -551,6 +551,8 @@ pub struct Plate {
     pub lip: f32,
     pub mount: f32,
     pub bottom_ratio: f32,
+    pub seat: usize,
+    pub tilt_deg: f32,
 }
 impl Default for Plate {
     fn default() -> Self {
@@ -563,6 +565,8 @@ impl Default for Plate {
             lip: 0.,
             mount: 0.30,
             bottom_ratio: 1.24,
+            seat: 0,
+            tilt_deg: 0.7,
         }
     }
 }
@@ -600,6 +604,8 @@ impl Plate {
             && (0.0..=0.75).contains(&self.taper)
             && (0.0..=0.4).contains(&self.lip)
             && (0.65..=1.8).contains(&self.bottom_ratio)
+            && self.seat < 3
+            && (0.0..=3.0).contains(&self.tilt_deg)
     }
     pub fn elevation(self, r: f32) -> f32 {
         let cup = (1. - (r / self.bell.max(0.001)).powi(2)).max(0.).powi(2) * self.bell * 0.45;

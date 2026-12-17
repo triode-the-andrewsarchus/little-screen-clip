@@ -32,7 +32,9 @@ pub(super) fn slider(
             egui::Label::new(label).halign(egui::Align::LEFT),
         );
         ui.spacing_mut().slider_width = (ui.available_width() - 112.).clamp(50., 330.);
-        let decimals = if label == "Bell Ø" {
+        let decimals = if suffix == "°" {
+            1
+        } else if label == "Bell Ø" {
             2
         } else if matches!(suffix, " Hz" | " dB" | "″") {
             1
@@ -179,6 +181,47 @@ fn metal_controls(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
         pick(ui, "Holes", &mut p.holes, &HOLES);
         slider(ui, "Damping", &mut p.damping, 0., 1., base.damping, "");
     });
+    if id == HAT {
+        panel(ui, "Pedal & bottom cymbal", AQUA, |ui| {
+            pick(
+                ui,
+                "Air release",
+                &mut p.plate.seat,
+                &["Plain edge", "Four vents", "Rippled edge"],
+            );
+            slider(
+                ui,
+                "Seat tilt",
+                &mut p.plate.tilt_deg,
+                0.,
+                3.,
+                base.plate.tilt_deg,
+                "°",
+            );
+            ui.weak(format!(
+                "≈ {:.1} mm across the rim at first contact",
+                p.size * 25.4 * p.plate.tilt_deg.to_radians().tan()
+            ));
+            slider(
+                ui,
+                "Bottom / top",
+                &mut p.plate.bottom_ratio,
+                0.65,
+                1.8,
+                1.24,
+                "",
+            );
+            slider(ui, "Open", &mut p.open, 0., 1., base.open, "");
+            ui.horizontal_wrapped(|ui| {
+                for (name, v) in [("Tight", 0.), ("Closed", 0.1), ("Loose", 0.4), ("Open", 1.)] {
+                    ui.selectable_value(&mut p.open, v, name);
+                }
+            });
+            ui.label(
+                "Hold Shift to press the pedal, then release for a splash. MIDI CC4 also works.",
+            );
+        });
+    }
     panel(ui, "Shape & finish", AQUA, |ui| {
         let g = &mut p.plate;
         let b = base.plate;
@@ -206,28 +249,6 @@ fn metal_controls(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
             slider(ui, label, value, 0., max, default, "");
         }
     });
-    if id == HAT {
-        panel(ui, "Pedal", AQUA, |ui| {
-            slider(
-                ui,
-                "Bottom / top",
-                &mut p.plate.bottom_ratio,
-                0.65,
-                1.8,
-                1.24,
-                "",
-            );
-            slider(ui, "Open", &mut p.open, 0., 1., base.open, "");
-            ui.horizontal_wrapped(|ui| {
-                for (name, v) in [("Tight", 0.), ("Closed", 0.1), ("Loose", 0.4), ("Open", 1.)] {
-                    ui.selectable_value(&mut p.open, v, name);
-                }
-            });
-            ui.label(
-                "Hold Shift to press the pedal, then release for a splash. MIDI CC4 also works.",
-            );
-        });
-    }
 }
 fn pedal(ui: &mut Ui, p: &mut Piece) {
     let base = Beater::default();

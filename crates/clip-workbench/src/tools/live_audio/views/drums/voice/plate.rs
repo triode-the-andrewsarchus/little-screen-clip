@@ -39,7 +39,7 @@ fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
     let level = efficiency * (1. + cut * irregular) * (1. + (g.grooves - 0.5) * t);
     let t60 = p.decay(id) * (1. - 0.72 * t) * (1. + irregular * 0.43 * g.hammer);
     let near_mount = (g.bell * 4.).min(1.) * cup_response(hz, p);
-    let t60 = t60 / (1. + near_mount * (1.8 + 4.2 * g.mount));
+    let t60 = t60 / (1. + near_mount * (2.7 + 7.5 * g.mount));
     PlateMode { hz, t60, level }
 }
 
@@ -50,8 +50,14 @@ impl Voice {
         if self.id == HAT {
             // Low mechanical stand resonance and the short air pulse
             // between the plates. Both persist through a pedal rebound.
-            self.hoop[0].configure(78., 0.098, 0.42);
-            self.hoop[1].configure(235. * 14. / p.size, 0.155, 0.34);
+            self.rim_contact.configure(p);
+            let vent = self.rim_contact.vent;
+            self.hoop[0].configure(61., 0.127, 0.61);
+            self.hoop[1].configure(
+                (165. + 90. * vent) * 14. / p.size,
+                0.44 - 0.12 * vent,
+                0.53 - 0.23 * vent,
+            );
         }
         // Effective bending mass. Integrating a linear radial taper
         // over the disc gives mean thickness h * (1 - 2*taper/3).
@@ -89,10 +95,12 @@ impl Voice {
             // A large bell radiates more in the middle band. Its presence
             // need not shift every frequency of the plate.
             let ping = cup_response(m.hz, p);
-            let bell_gain = bell * (0.04 + 3.6 * ping);
+            // At the cup the rim cannot flex as far. Concentrate
+            // force around the shorter, stiffer cup resonances.
+            let bell_gain = bell * (0.025 + 6.5 * ping * ping.sqrt());
             let tip = 1. / (1. + (m.hz / cutoff).powi(2));
             let (order, spatial) = surface::radial(self.id, k, r);
-            let edge = spatial * (1. - bell * 0.86) * (0.6 + r) * (1. + flange * 0.7);
+            let edge = spatial * (1. - bell).powi(2) * (0.6 + r) * (1. + flange * 0.7);
             let texture = 1. + scatter * (g.hammer * 0.36 + flange * 0.4);
             let pressure = (edge + bell_gain) * texture * tip;
             let transfer = if self.id == HAT && k % 2 == 1 {
@@ -153,6 +161,71 @@ impl Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pedal_replay_collects_the_contacts_and_a_stick_hit_clears_the_markers() {
+        let mut p = Kit::default().pieces[HAT];
+        p.open = 0.;
+        let mut voice = Voice::new(HAT, p);
+        voice.foot(0.9);
+        voice.frame(p, 0.);
+        assert_eq!(voice.pedal_rim, Some(1));
+        for _ in 0..500 {
+            voice.frame(p, 0.);
+        }
+        assert_eq!(voice.pedal_rim, Some(u16::MAX));
+        voice.hit(p, 0.33, 0.6, 0.);
+        assert_eq!(voice.pedal_rim, None);
+    }
+    #[test]
+    fn seat_tilt_spreads_contact_and_a_rebound_cancels_pending_collisions() {
+        let mut p = Kit::default().pieces[HAT];
+        p.plate.tilt_deg = 0.;
+        let mut flat = Voice::new(HAT, p);
+        flat.foot(0.75);
+        flat.rim_contact.advance(&mut flat.modes);
+        assert!(!flat.rim_contact.active);
+        p.plate.tilt_deg = 2.;
+        let mut tilted = Voice::new(HAT, p);
+        tilted.foot(0.75);
+        tilted.rim_contact.advance(&mut tilted.modes);
+        assert!(tilted.rim_contact.active);
+        assert!(tilted.rim_contact.level < flat.rim_contact.level);
+        for [top, bottom] in tilted.modes.as_chunks::<2>().0 {
+            for j in 0..2 {
+                let momentum = top.y[j] / top.inverse_mass + bottom.y[j] / bottom.inverse_mass;
+                assert!(momentum.abs() < 1e-6);
+            }
+        }
+        tilted.pedal(0., 1., 1.);
+        tilted.rim_contact.advance(&mut tilted.modes);
+        assert!(!tilted.rim_contact.active);
+    }
+    #[test]
+    fn air_release_changes_foot_chick_but_leaves_stick_excitation_alone() {
+        let [plain, ports, ripple] = [0, 1, 2].map(|seat| {
+            let mut p = Kit::default().pieces[HAT];
+            p.plate.tilt_deg = 0.;
+            p.plate.seat = seat;
+            p.open = 0.;
+            let mut v = Voice::new(HAT, p);
+            let mut stick = v.clone();
+            stick.hit(p, 0.6, 0.78, 0.);
+            v.foot(0.78);
+            let mut diff = 0.;
+            let mut prev = 0.;
+            let mut attack = 0.;
+            for _ in 0..2400 {
+                let sample = v.frame(p, 0.)[1];
+                diff += (sample - prev).powi(2);
+                prev = sample;
+                attack += stick.frame(p, 0.)[1].abs();
+            }
+            (diff, attack)
+        });
+        assert!(ports.0 > ripple.0 && ripple.0 > plain.0);
+        assert_eq!(plain.1, ports.1);
+        assert_eq!(ports.1, ripple.1);
+    }
     #[test]
     fn moving_plate_changes_the_force_and_a_felt_mallet_lingers() {
         let mut p = Kit::default().pieces[RIDE];
@@ -299,5 +372,91 @@ impl Wash {
             total += m.x[0];
         }
         total
+    }
+}
+
+// Estimate the contact sequence around a tilted hat. Delays use the height
+// from the first touching point and an effective closing velocity, allowing
+// for the clutch rocking into alignment. Sector loads are projected onto
+// both plates with opposite impulse. A stick hit has its own excitation.
+const SECTORS: usize = 16;
+#[derive(Clone, Copy, Default)]
+struct Sector {
+    distance: f32,
+    pending: f32,
+    countdown: u32,
+}
+#[derive(Clone, Default)]
+pub(super) struct RimContact {
+    sectors: [Sector; SECTORS],
+    vent: f32,
+    level: f32,
+    active: bool,
+    pub band: f32,
+}
+impl RimContact {
+    fn configure(&mut self, p: Piece) {
+        let slope = p.plate.tilt_deg.to_radians().tan() * p.size * 0.0127;
+        let outlet = [0., 0.89, 0.72][p.plate.seat];
+        let leak = (slope * 165. + 0.24 * p.holes as f32).min(1.);
+        self.vent = outlet + (1. - outlet) * leak;
+        self.band = 0.22 + 0.35 * self.vent;
+        for (i, s) in self.sectors.iter_mut().enumerate() {
+            let ripple = if p.plate.seat == 2 && i % 2 == 1 {
+                0.0012
+            } else {
+                0.
+            };
+            s.distance = slope * (1. - (TAU * i as f32 / SECTORS as f32).cos()) + ripple;
+        }
+    }
+    pub fn press(&mut self, force: f32, release: f32) {
+        for s in &mut self.sectors {
+            if release > 0. {
+                s.pending *= (1. - release * 6.).max(0.);
+            }
+            if force > 0. {
+                if s.pending == 0. {
+                    s.countdown = (RATE * s.distance / (0.55 + 0.89 * force)) as u32;
+                }
+                s.pending = (s.pending + force).min(1.5);
+                self.active = true;
+            }
+        }
+    }
+    pub fn advance(&mut self, modes: &mut [Mode; PARTS]) -> u16 {
+        if !self.active {
+            return 0;
+        }
+        let mut touched = 0;
+        self.active = false;
+        for (i, s) in self.sectors.iter_mut().enumerate() {
+            if s.pending == 0. {
+                continue;
+            }
+            if s.countdown != 0 {
+                s.countdown -= 1;
+                self.active = true;
+                continue;
+            }
+            touched |= 1 << i;
+            let strength =
+                std::mem::take(&mut s.pending) * (0.46 + 0.54 * self.vent) / SECTORS as f32;
+            self.level = (self.level + strength).min(1.7);
+            let phi = TAU * i as f32 / SECTORS as f32;
+            for (k, [top, bottom]) in modes.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                let normal = surface::basis(HAT, 2 * k, 1., phi);
+                let drive = strength * top.weight * 0.65;
+                for (j, n) in normal.into_iter().enumerate() {
+                    top.y[j] -= drive * n;
+                    bottom.y[j] += drive * n * bottom.inverse_mass / top.inverse_mass;
+                }
+            }
+        }
+        touched
+    }
+    pub fn sound(&mut self, hiss: f32, loss: f32) -> f32 {
+        self.level *= loss * (0.99990 - 0.000065 * self.vent);
+        self.level * hiss * 1.55
     }
 }

@@ -97,6 +97,91 @@ impl Motion {
             .filter(|f| Some(f.serial) == serial)
             .map_or(0, |f| f.tick as usize)
     }
+    // Sample the leading edge of both plates using the very same shape
+    // functions as the wireframe. One shared scale preserves relative motion.
+    pub(super) fn pedal_plot(&mut self, ui: &mut Ui, height: f32) -> bool {
+        if self.frames.first().is_none_or(|f| f.pedal_rim.is_none()) {
+            return false;
+        }
+        let shape = &self.basis[RINGS * SPOKES];
+        let closure = self
+            .frames
+            .iter()
+            .position(|f| f.pedal_rim == Some(u16::MAX));
+        // Select a window at least 8 ms wide around the actual contact
+        // sequence. A splash keeps the entire motion history.
+        let count = closure.map_or(self.frames.len(), |i| {
+            (i * 2).max(192).min(self.frames.len())
+        });
+        let samples: Vec<_> = self.frames[..count]
+            .iter()
+            .map(|frame| {
+                [0, 1].map(|n| {
+                    Layer {
+                        hat: Some(n),
+                        ..Default::default()
+                    }
+                    .displacement(shape, &frame.field)
+                })
+            })
+            .collect();
+        let peak = samples
+            .iter()
+            .flatten()
+            .map(|v| v.abs())
+            .fold(1e-8, f32::max);
+        let ms = 1000. / voice::RATE;
+        let span = self.frames[count - 1].tick as f32 * ms;
+        ui.horizontal_wrapped(|ui|{
+            ui.strong(format!("Rim motion  ·  {span:.0} ms")).on_hover_text("Relative displacement at the first point of contact. Gold dots mark where the plates have met. Drag the graph to inspect the motion.");
+            ui.colored_label(trace_color(ui,AQUA),"Top");
+            ui.colored_label(trace_color(ui,BLUE),"Bottom");
+            if let Some(index)=closure {
+                let last=&self.frames[index];
+                ui.weak(format!("Full contact by {:.2} ms",last.tick as f32*ms));
+            }
+        });
+        let (rect, _) = graph(ui, height);
+        let response = ui.interact(
+            rect,
+            ui.scope_id().with("pedal-motion"),
+            Sense::click_and_drag(),
+        );
+        let plot = rect.shrink(8.);
+        let end = (samples.len() - 1).max(1) as f32;
+        let x = |index: f32| plot.left() + plot.width() * index / end;
+        if let Some(pt) = response.interact_pointer_pos() {
+            self.cursor = (((pt.x - plot.left()) / plot.width()).clamp(0., 1.) * end)
+                .min((samples.len() - 1) as f32);
+            self.paused = true;
+        }
+        let p = ui.painter_at(rect);
+        p.hline(plot.x_range(), plot.center().y, (1., plot_grid(ui)));
+        for (n, ink) in [AQUA, BLUE].into_iter().enumerate() {
+            let points = samples
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    pos2(
+                        x(i as f32),
+                        plot.center().y - s[n] * plot.height() * 0.47 / peak,
+                    )
+                })
+                .collect();
+            p.add(egui::Shape::line(points, (1.4, trace_color(ui, ink))));
+        }
+        if let Some(index) = closure {
+            p.vline(x(index as f32), plot.y_range(), (1., trace_color(ui, GOLD)));
+        }
+        if self.cursor <= end {
+            p.vline(
+                x(self.cursor),
+                plot.y_range(),
+                (1., ui.visuals().text_color()),
+            );
+        }
+        true
+    }
     fn timeline(&mut self, ui: &mut Ui) {
         let end = self.frames.len().saturating_sub(1) as f32;
         let (rect, res) =
@@ -120,12 +205,20 @@ impl Motion {
             self.paused = true;
         }
         let frame = &self.frames[self.cursor as usize];
-        let label = format!(
-            "{:.2} ms  ·  {:.0}% radius  ·  vel {}",
-            frame.tick as f32 * 1000. / voice::RATE,
-            frame.strike[0] * 100.,
-            (frame.strike[2] * 127.).round()
-        );
+        let label = if let Some(mask) = frame.pedal_rim {
+            format!(
+                "{:.2} ms  ·  {} / 16 rim contacts",
+                frame.tick as f32 * 1000. / voice::RATE,
+                mask.count_ones()
+            )
+        } else {
+            format!(
+                "{:.2} ms  ·  {:.0}% radius  ·  vel {}",
+                frame.tick as f32 * 1000. / voice::RATE,
+                frame.strike[0] * 100.,
+                (frame.strike[2] * 127.).round()
+            )
+        };
         p.text(
             rect.min,
             Align2::LEFT_TOP,
@@ -170,7 +263,7 @@ impl Motion {
             let a = TAU * (j % SPOKES) as f32 / SPOKES as f32;
             let uv = Vec2::angled(a) * ((j / SPOKES) as f32 / RINGS as f32);
             let displacement = (d * scale * gain).tanh();
-            let lift = layer.height(uv.length());
+            let lift = layer.height(uv);
             // Amplify motion while keeping a closed pair on opposite
             // sides of its contact plane.
             let y = match layer.hat {
@@ -195,6 +288,15 @@ impl Motion {
         if let Some(f) = frame
             && !layer.lower()
         {
+            if let Some(mask) = f.pedal_rim {
+                for i in 0..16 {
+                    let node = nodes[RINGS * SPOKES + i * SPOKES / 16].0;
+                    if mask & (1 << i) != 0 {
+                        p.circle_filled(node, 4., accent);
+                    }
+                }
+                return;
+            }
             let j = (f.strike[0] * RINGS as f32).round() as usize;
             let k = (f.strike[1].rem_euclid(TAU) / TAU * SPOKES as f32).round() as usize % SPOKES;
             let pt = nodes[j.min(RINGS) * SPOKES + k].0;
@@ -232,9 +334,22 @@ impl Layer {
     fn tilt(self) -> f32 {
         if self.hat.is_some() { 0.24 } else { 0.45 }
     }
-    fn height(self, radius: f32) -> f32 {
-        let z = self.plate.map_or(0., |plate| plate.elevation(radius)) + self.gap;
-        if self.lower() { -z } else { z }
+    fn height(self, uv: Vec2) -> f32 {
+        let Some(plate) = self.plate else {
+            return self.gap;
+        };
+        let radius = uv.length();
+        let z = plate.elevation(radius) + self.gap;
+        if !self.lower() {
+            return z;
+        }
+        let tilt = plate.tilt_deg.to_radians().tan() * (1. - uv.x);
+        let ripple = if plate.seat == 2 {
+            0.009 * (1. - (8. * uv.angle()).cos()) * radius.powi(8)
+        } else {
+            0.
+        };
+        -z - tilt - ripple
     }
     fn displacement(self, shape: &Field, field: &Field) -> f32 {
         let stride = if self.hat.is_some() { 2 } else { 1 };
@@ -251,7 +366,7 @@ impl Layer {
             return None;
         }
         let limit = (1. - local.x.powi(2)).sqrt();
-        let error = |y: f32| self.tilt() * y - self.height(local.x.hypot(y)) - local.y;
+        let error = |y: f32| self.tilt() * y - self.height(vec2(local.x, y)) - local.y;
         let mut front = limit;
         let mut from = error(front);
         for k in 1..=64 {
@@ -380,7 +495,11 @@ impl Drums {
             };
             let sign = if bottom { 1. } else { -1. };
             let color = trace_color(ui, if bottom { GOLD } else { AQUA });
-            let lift = layer.height(radius) * r;
+            let mic_layer = Layer {
+                hat: layer.hat.map(|_| usize::from(bottom)),
+                ..layer
+            };
+            let lift = mic_layer.height(dir * radius).abs() * r;
             let anchor =
                 c + vec2(dir.x, dir.y * layer.tilt()) * (radius * r) + vec2(0., sign * lift);
             let edge = if bottom {

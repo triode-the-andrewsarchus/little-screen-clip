@@ -90,6 +90,8 @@ pub struct Voice {
     modes: [Mode; PARTS],
     hoop: [Mode; 5],
     wash: plate::Wash,
+    pedal_noise: f32,
+    rim_contact: plate::RimContact,
     count: usize,
     id: usize,
     noise: u32,
@@ -108,6 +110,7 @@ pub struct Voice {
     pub strike: [f32; 3],
     pub patch: f32,
     pub serial: u32,
+    pub pedal_rim: Option<u16>,
 
     pub force: f32,
 }
@@ -117,6 +120,8 @@ impl Voice {
             modes: [Mode::default(); PARTS],
             hoop: [Mode::default(); 5],
             wash: Default::default(),
+            pedal_noise: 0.,
+            rim_contact: Default::default(),
             count: 0,
             id,
             noise: 7361 + id as u32,
@@ -134,6 +139,7 @@ impl Voice {
             stick: Stick::default(),
             local: [0.; 2],
             serial: 0,
+            pedal_rim: None,
 
             strike: [0.; 3],
             patch: 0.,
@@ -329,6 +335,7 @@ impl Voice {
         (self.noise as i32) as f32 / 2147483648.
     }
     fn begin(&mut self, r: f32, angle: f32, v: f32) {
+        self.pedal_rim = None;
         self.age = 0;
         self.serial = self.serial.wrapping_add(1);
         self.strike = [r, angle, v];
@@ -446,14 +453,18 @@ impl Voice {
         if (old > 0.05 && new <= 0.05) || (old < 0.18 && new >= 0.18) {
             let ring = self.ring;
             self.begin(1., 0., speed);
+            self.pedal_rim = Some(0);
             self.ring = ring;
         }
-        self.rasp = (self.rasp + close * speed * 0.45 + splash).min(1.65);
+        self.rim_contact.press(close * speed, release);
+        self.rasp = (self.rasp + splash).min(1.65);
         self.ring = self.ring.max(splash).max(close * speed);
-        for k in 0..self.count {
-            let scatter = self.rand();
-            let m = &mut self.modes[k];
-            m.y[0] = (m.y[0] + scatter * m.weight * (close * speed + splash)).clamp(-2., 2.);
+        if splash > 0. {
+            for k in 0..self.count {
+                let scatter = self.rand();
+                let m = &mut self.modes[k];
+                m.y[0] = (m.y[0] + scatter * m.weight * splash).clamp(-2., 2.);
+            }
         }
     }
     pub fn choke(&mut self) {
@@ -558,6 +569,10 @@ impl Voice {
         };
         self.contact *= if self.contact > 1. { 0.9995 } else { 0.99972 };
         if self.id == HAT {
+            let touches = self.rim_contact.advance(&mut self.modes);
+            if let Some(mask) = &mut self.pedal_rim {
+                *mask |= touches;
+            }
             self.hat_contact(p);
         }
         if metal(self.id) && self.age.is_multiple_of(8) {
@@ -579,6 +594,10 @@ impl Voice {
         }
         if metal(self.id) {
             detail = self.metal_detail(p, body, detail, hiss, loss);
+            if self.id == HAT {
+                self.pedal_noise += self.rim_contact.band * (hiss - self.pedal_noise);
+                detail += self.rim_contact.sound(self.pedal_noise, loss);
+            }
             body *= 0.92;
         }
         if matches!(self.id, SNARE | HAT) {

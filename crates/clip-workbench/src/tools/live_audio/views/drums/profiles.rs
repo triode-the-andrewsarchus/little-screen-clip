@@ -10,6 +10,7 @@ pub struct Design {
     holes: usize,
     // Bell, taper, bow, hammering, lathe depth, flange, clamp and hat mass ratio.
     shape: [f32; 8],
+    seat: usize,
 }
 
 impl Design {
@@ -25,6 +26,8 @@ impl Design {
             lip,
             mount,
             bottom_ratio,
+            seat: self.seat,
+            tilt_deg: p.plate.tilt_deg,
         };
         p.size = self.diameter;
         p.thickness = self.gauge;
@@ -49,10 +52,11 @@ const fn design(
         alloy,
         holes,
         shape,
+        seat: 0,
     }
 }
 
-pub const HATS: [Design; 5] = [
+pub const HATS: [Design; 7] = [
     design(
         "Tight studio pair",
         0,
@@ -71,6 +75,30 @@ pub const HATS: [Design; 5] = [
         0,
         [0.24, 0.13, 0.64, 0.1, 0.83, 0., 0.3, 1.42],
     ),
+    Design {
+        seat: 1,
+        ..design(
+            "Vented studio pair",
+            0,
+            14.,
+            1.23,
+            0,
+            0,
+            [0.2, 0.14, 0.45, 0.25, 0.58, 0., 0.38, 1.44],
+        )
+    },
+    Design {
+        seat: 2,
+        ..design(
+            "Rippled bottom",
+            4,
+            15.,
+            1.04,
+            1,
+            0,
+            [0.21, 0.22, 0.48, 0.38, 0.78, 0., 0.28, 1.26],
+        )
+    },
     design(
         "Loose dark pair",
         3,

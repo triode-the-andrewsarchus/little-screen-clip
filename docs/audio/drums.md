@@ -65,6 +65,8 @@ Pick a piece, then choose a design in **Build → Cymbal**. This replaces plate 
 
 Drag the handle at the base of the bell sideways to set its diameter. Drag the left handle vertically to reshape the bow or the right handle to raise the lip. The cross section exaggerates height and gauge. Click the curved plate in Focus to strike it.
 
+Choose **Hi-hat → Build → Pedal & bottom cymbal**. Start with a plain edge. In Focus, press **Foot chick** and drag the rim motion plot back to the first few milliseconds. The curves follow one point on each rim. Gold dots on the mesh mark the 16 sections as they meet. Increase **Seat tilt** to hear a more gradual closure. **Air release** lets you compare a plain bottom, [four vent holes](https://zildjian.com/products/a-zildjian-quick-beat-hihats) and a [rippled edge](https://meinlcymbals.com/en/products/pa15swh-m169107.html). These change the air pulse and contact sound separately from plate cutouts. The model approximates air escape and rocking of the stand. It does not solve airflow or predict the exact response of a particular product.
+
 On a hi-hat, teal shows the top plate and blue shows the lower plate. The gap follows the live pedal, with extra separation for visibility. The moving grid replays recorded vibration. **Foot chick** presses the pedal and **Release pedal** returns it to the saved opening. Hold Shift to close temporarily. Neither MIDI performance nor these controls change the stored kit. Change **Open** in the pedal settings to set its resting position.
 
 The plate model approximates bending modes with a fixed hub and free edge. It redistributes energy between modes more strongly at larger displacements. Top and bottom hats exchange momentum at contact. The presence of stochastic high-frequency wash means a spectrum also includes sound beyond the wireframe modes. Profiles are listening experiments, not reproductions of specific castings. See the studies on [tapered cymbals](https://perso.ensta.fr/~touze/PDF/2019_BaoCT_TaperedCymbals_JASA.pdf), [bell size and radiation](https://www.jstage.jst.go.jp/article/transjsme/86/881/86_19-00237/_article/-char/en) and [hi-hat contact](https://www.jstage.jst.go.jp/article/ast/44/5/44_E2293/_article).
@@ -139,12 +141,12 @@ The additional [CrocellKit 1.1](https://www.drumgizmo.org/wiki/doku.php?id=kits:
 
 | Sound | Simulated body centroid | Recorded body centroid | Simulated time to −20 dB | Recorded time to −20 dB |
 |---|---:|---:|---:|---:|
-| China | 1,953 Hz | 2,909 / 1,990 Hz | 1,230 ms | 1,145 / 1,830 ms |
-| Splash | 4,853 Hz | 5,296 / 5,989 Hz | 630 ms | 830 / 610 ms |
-| Ride bell | 2,925 Hz | 3,342 Hz | 990 ms | 460 ms |
-| Pedal | 8,605 Hz | 3,847 Hz | 80 ms | 70 ms |
+| China | 1,942 Hz | 2,909 / 1,990 Hz | 1,230 ms | 1,145 / 1,830 ms |
+| Splash | 5,018 Hz | 5,296 / 5,989 Hz | 630 ms | 830 / 610 ms |
+| Ride bell | 3,347 Hz | 3,342 Hz | 560 ms | 460 ms |
+| Pedal | 5,571 Hz | 3,847 Hz | 70 ms | 70 ms |
 
-Thin and folded cymbals now develop a band of unresolved partials as energy transfers away from the initial strike. The loudest 10 ms windows for China and splash start at 130 ms and 20 ms. Recorded medians are 70 / 120 ms and 0 / 80 ms. The pedal has an initial stand and air pulse near closure. Its strongest attack peak is 235 Hz against 234 Hz in DRSKit and 56 Hz in CrocellKit. The tail is still too bright, and the bell takes longer to decay. A similar centroid can also conceal very different individual peaks. The comparison uses the same recordings used in development and does not establish an exact acoustic match. Taiko and rototom lack direct reference matches.
+Thin and folded cymbals now develop a band of unresolved partials as energy transfers away from the initial strike. The loudest 10 ms windows for China and splash start at 130 ms and 20 ms. Recorded medians are 70 / 120 ms and 0 / 80 ms. The pedal has an initial stand and air pulse near closure. Its strongest attack peak is 197 Hz against 234 Hz in DRSKit and 56 Hz in CrocellKit. The pedal body centroid lies between CrocellKit and the 6,240 Hz DRSKit result. The bell still takes longer to fall 20 dB, then falls to −40 dB sooner than the recordings. A similar centroid can also conceal very different individual peaks. The comparison uses the same recordings used in development and does not establish an exact acoustic match. Taiko and rototom lack direct reference matches.
 
 ### Reproduce locally
 

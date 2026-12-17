@@ -20,4 +20,5 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Keep kit names, save targets and separate undo histories accurate across A/B changes and save failures.
 - [x] Make it possible to capture a passage for playback, comparison and stereo WAV export. Verify with an offline loop and check that capture remains bounded.
 - [x] Verify that visiting instrument controls leaves the kit untouched, including fractional tuning and cymbal dimensions.
-- [ ] Compare pedal-only hi-hat closures and ride bell transients against the recorded examples. Check rebound, pressure and stick hits independently.
+- [x] Compare pedal-only hi-hat closures and ride bell transients against the recorded examples. Check rebound, pressure and stick hits independently.
+- [ ] Add movable head dampers and compare decay and directional response at different strike and pad positions.
