@@ -1,6 +1,7 @@
 //! Reduced-order instrument model. Mode positions start from membrane or
 //! plate families. Loading, contact losses and shell colour are estimates.
 //! A strike adds momentum to the live bank; it never restarts a sample.
+mod body;
 mod brush;
 mod gel;
 mod plate;
@@ -98,6 +99,7 @@ impl Mode {
 pub struct Voice {
     modes: [Mode; PARTS],
     hoop: [Mode; 5],
+    body: Option<Box<body::Body>>,
     brush: brush::Brush,
     pads: Box<[gel::Pad; 2]>,
     wash: plate::Wash,
@@ -133,6 +135,7 @@ impl Voice {
         let mut v = Self {
             modes: [Mode::default(); PARTS],
             hoop: [Mode::default(); 5],
+            body: (id < HAT).then(Box::default),
             brush: Default::default(),
             pads: Box::default(),
             wash: Default::default(),
@@ -189,6 +192,9 @@ impl Voice {
         }
         if let Some(bed) = &mut self.bed {
             bed.configure(p);
+        }
+        if let Some(body) = &mut self.body {
+            body.configure(self.id, p);
         }
         self.configure_radiation(p);
         for (pad, gel) in self.pads.iter_mut().zip(p.gels) {
@@ -451,6 +457,9 @@ impl Voice {
         } else {
             0.006 + (1. - hardness.min(1.)) * 0.013
         };
+        if let Some(body) = &mut self.body {
+            body.place(self.id, r);
+        }
         self.stick = Stick::new(hardness, v, mass);
         let patch = radius / (p.size * 0.0127);
         self.patch = patch;
@@ -670,6 +679,9 @@ impl Voice {
             if let Some(bed) = &mut self.bed {
                 bed.damp();
             }
+            if let Some(body) = &mut self.body {
+                body.rest();
+            }
             for pad in &mut *self.pads {
                 pad.rest();
             }
@@ -757,7 +769,12 @@ impl Voice {
                 hoop += mode.x[0];
             }
         }
-        detail += hoop + self.brush.sound;
+        let impact = if self.brush.active() { 0. } else { self.force };
+        let resonance = self
+            .body
+            .as_mut()
+            .map_or(0., |shell| shell.sample(impact, loss));
+        detail += resonance + hoop + self.brush.sound;
         self.under_detail = if let Some(bed) = &mut self.bed {
             // Use the low bits of the same uniform draw for diffuse
             // underside noise. Mic changes must not advance the generator.
@@ -768,7 +785,11 @@ impl Voice {
                 [0.; 2]
             };
             detail += top;
-            bottom + 0.5 * hoop + 0.08 * scatter * self.attack + 0.35 * self.brush.sound
+            bottom
+                + 0.28 * resonance
+                + 0.5 * hoop
+                + 0.08 * scatter * self.attack
+                + 0.35 * self.brush.sound
         } else {
             detail
         };

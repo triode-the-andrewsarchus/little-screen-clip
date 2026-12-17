@@ -113,3 +113,21 @@ We compared 21 stopped crashes and 21 free hits in the centre overhead of [Croce
 The recorded crash fell 20 and 40 dB in 200 and 640 ms. The model took 220 and 620 ms. At 8–16 kHz the 20 dB times were 110 and 120 ms, versus 240 and 200 ms at 1.5–4 kHz. A grip damps the bright wash quickly and leaves low modes ringing. Pressure zero releases the remaining vibration. The [TD-27 MIDI implementation](https://static.roland.com/assets/media/pdf/TD-27_MIDI_Imple_eng04_W.pdf#page=6) describes pad pressure and release.
 
 [Big Rusty Drums](https://github.com/sfzinstruments/karoryfer.big-rusty-drums/tree/f07ce00df34a46b6b08375be56fe116cf15782bc/Samples) supplied paired close and overhead examples across five cymbals. The 18-inch China fell 20 and 40 dB in 150 and 340 ms against 140 and 400 ms rendered. The 22-inch ride took 350 and 1,650 ms against 320 and 1,080 ms. The quiet ride tail remains short. The rendered splash dropped 20 dB in 70 ms, close to the edited Paiste clips. Differences in mic position, editing and unknown hand pressure limit these comparisons.
+
+## Ring after the initial contact
+
+Measure the energy above 1.5 kHz relative to all frequencies in the same 30–220 ms window. Compare the median of three Studio strike strengths with the medians of comparable direct microphones. The kick is the outer mic. The snare and tom recordings here have the wires off.
+
+| Piece | Recorded | Earlier model | With upper modes |
+| --- | ---: | ---: | ---: |
+| DRSKit kick, held, 28 hits | −50 dB | −68 dB | −50 dB |
+| DRSKit kick, released, 29 hits | −54 dB | −72 dB | −55 dB |
+| MDLib 12-inch rack, 96 hits | −43 dB | −72 dB | −44 dB |
+| MDLib 16-inch floor, 96 hits | −52 dB | −74 dB | −53 dB |
+| MDLib and Virtuosity center snare, 32 and 12 hits | −26 and −20 dB | −59 dB | −27 dB |
+
+On the two snare sets 92–95% of that upper energy fell below 3 kHz. The simulator now excites pairs of short resonances at peak compression. They continue through subsequent impacts while the head model determines the changing force. Turning off the strainer leaves that ring audible. The mesh shows the low modes of the playing surface. It cannot resolve all of this higher-frequency radiation, which may also come from the hoop and shell.
+
+The strongest 50 Hz interval above 1.5 kHz during 30–130 ms accounts for 18% of simulated held kick energy in that band versus about 14% recorded. The rack and floor give 30% and 34% versus 20% and 15%. The toms still sound more pitched in this band. The model also loses the quiet top end above 3 kHz early on the kick. These are relative microphone comparisons across different instruments, tunings, rooms and players.
+
+Position matters as much as the center result. At full velocity, moving from 30% to 70% radius initially increased the high fraction by 8.6 dB during attack and 4.5 dB in the body. Scaling the head path by the local overlap of the fundamental reduced the changes to +1.8 and +0.8 dB. Comparable hard off-center strikes in Virtuosity gave 0 and −3.9 dB, and Big Rusty gave +2.4 and −0.9 dB. The sample sets do not specify identical positions.

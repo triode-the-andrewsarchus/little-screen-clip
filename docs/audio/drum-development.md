@@ -36,7 +36,7 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Compare paired top and bottom snare microphones.
 - [x] Check hand chokes against cymbal recordings and verify MIDI pressure, release and device removal.
 - [x] Measure callback timing and reduce unnecessary work while preserving sympathetic motion and microphone delays.
-- [ ] Compare high-frequency body resonance on the unwired snare, kick and toms.
+- [x] Compare high-frequency body resonance on the unwired snare, kick and toms.
 - [ ] Compare sustained wash and attack contrast on repeated crashes and rides.
 - [ ] Keep the strike position for each piece when moving around the kit.
 - [ ] Reduce remaining playback gaps during direct playing on a loaded desktop. The private PipeWire loop ran cleanly, but 12 repeated individual strikes still produced two gaps.
