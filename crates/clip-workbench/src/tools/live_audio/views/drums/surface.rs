@@ -54,7 +54,7 @@ fn root(id: usize, k: usize) -> Option<usize> {
         (TIMP, 0..=4) => Some([1, 2, 4, 6, 9][k]),
         (TIMP, 5) => Some(0),
         (TIMP, 6..=9) => Some([11, 14, 17, 21][k - 6]),
-        (TIMP, 12) => Some(1),
+        (TIMP | SNARE, 12) => Some(1),
         (TIMP, 13..=19) => Some([7, 8, 10, 15, 20, 24, 30][k - 13]),
         (_, 0..=9) => Some(k),
         (_, 14) => Some(0),
@@ -85,7 +85,7 @@ pub fn imbalance(p: &Piece, side: usize, order: i32) -> Pair {
     moment
 }
 
-pub fn split(id: usize, k: usize, p: &Piece) -> Pair {
+pub fn split(id: usize, k: usize, p: &Piece, participation: f32) -> Pair {
     let Some(index) = root(id, k) else {
         return [0.; 2];
     };
@@ -97,7 +97,12 @@ pub fn split(id: usize, k: usize, p: &Piece) -> Pair {
     // Match the reduced transmission of non-axisymmetric waves to
     // the opposite membrane used by radiate().
     let bottom = imbalance(p, 1, order);
-    [0, 1].map(|i| (top[i] + 0.32 * bottom[i]) / 1.32)
+    let share = if id == SNARE && matches!(k, 1 | 12) {
+        participation.powi(2)
+    } else {
+        1. / 1.32
+    };
+    [0, 1].map(|i| top[i] * share + bottom[i] * (1. - share))
 }
 
 // For the cymbal use a free-edge bending approximation with a fixed hub.

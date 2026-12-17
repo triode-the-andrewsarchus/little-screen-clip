@@ -85,7 +85,7 @@ struct Mode {
 }
 
 fn auxiliary(id: usize, k: usize) -> bool {
-    matches!(k, 10 | 11) || (id != TIMP && (12..=13).contains(&k))
+    matches!(k, 10 | 11) || (!matches!(id, TIMP | SNARE) && (12..=13).contains(&k))
 }
 
 impl Mode {
@@ -97,7 +97,7 @@ impl Mode {
         self.tune(1.);
     }
     fn head_radiation(&mut self, id: usize, k: usize, p: &Piece, area: f32, load: f32) {
-        self.asymmetry = surface::split(id, k, p);
+        self.asymmetry = surface::split(id, k, p, self.participation);
         if self.hz <= 0. {
             self.radiation = 1.;
             return;
@@ -114,7 +114,7 @@ impl Mode {
             },
             // Inward motion sends a rarefaction toward the batter mic.
             // The higher modes retain their fitted mixed polarities.
-            SNARE if k < 2 => -1.1,
+            SNARE if matches!(k, 0 | 1 | 12) => -1.1,
             SNARE => 1.1,
             2..=4 => TOM_RESPONSE,
             KICK => KICK_RESPONSE,
@@ -345,6 +345,8 @@ impl Voice {
         };
         let lower = self.modes[0].participation;
         let upper = self.modes[14].participation;
+        let batter = self.modes[1].participation;
+        let resonant = self.modes[12].participation;
 
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
             if !metal(self.id) {
@@ -353,6 +355,8 @@ impl Voice {
             m.underside = match (double, k) {
                 (true, 0) => ratio * upper,
                 (true, 14) => -ratio * lower,
+                (true, 1) if self.id == SNARE => ratio * resonant,
+                (true, 12) if self.id == SNARE => -ratio * batter,
                 (true, _) => 0.32,
                 _ => 1.,
             };
@@ -471,6 +475,31 @@ impl Voice {
         }
     }
 
+    // Resolve the two (1,1) shapes in mass-normalized coordinates.
+    // The tap pitches set the diagonal. A diametric pressure field has
+    // zero mean and couples more weakly as the heads move apart. Estimate
+    // its reach from the first rigid-wall transverse root (kR = 1.841).
+    fn snare_dipoles(&mut self, p: Piece, tail: f32) {
+        let a = p.head_pitch(0);
+        let b = p.head_pitch(1);
+        let coupling = 0.48 * (-1.841 * 2. * p.depth / p.size).exp();
+        let difference = b * b - a * a;
+        let split = difference.hypot(2. * coupling * a * b);
+        let share = (0.5 + 0.5 * difference / split).clamp(0., 1.);
+        let sum = a * a + b * b;
+        let strength = self.modes[1].weight;
+        for (k, square, fraction) in [(1, sum - split, share), (12, sum + split, 1. - share)] {
+            let mode = &mut self.modes[k];
+            mode.configure(
+                (0.5 * square).sqrt(),
+                tail * (0.8 + 0.48 * fraction),
+                strength,
+            );
+            mode.participation = fraction.sqrt();
+        }
+        self.modes[13] = Mode::default();
+    }
+
     fn drum(&mut self, p: Piece) {
         let i = self.id;
         let pitch = p.pitch(i);
@@ -545,16 +574,20 @@ impl Voice {
             air_time = air_time.min(6.908 * max_q / (PI * air));
         }
         self.modes[11].configure(air, air_time, if vent > 0. { 0.45 } else { 0.12 });
-        self.modes[12].configure(
-            p.head_pitch(1),
-            tail * 0.8,
-            0.22 * p.relative_mass(i, 1).sqrt().recip(),
-        );
-        if (2..=4).contains(&i) {
-            // The actual batter dipole above replaces this auxiliary tone.
-            self.modes[13] = Mode::default();
+        if i == SNARE {
+            self.snare_dipoles(p, tail);
         } else {
-            self.modes[13].configure(p.head_pitch(0), tail * 0.64, 0.21);
+            self.modes[12].configure(
+                p.head_pitch(1),
+                tail * 0.8,
+                0.22 * p.relative_mass(i, 1).sqrt().recip(),
+            );
+            if (2..=4).contains(&i) {
+                // The actual batter dipole above replaces this auxiliary tone.
+                self.modes[13] = Mode::default();
+            } else {
+                self.modes[13].configure(p.head_pitch(0), tail * 0.64, 0.21);
+            }
         }
         // Antisymmetric companion of the loaded fundamental. For two
         // membranes, cavity compression adds a rank-one stiffness matrix.
@@ -684,6 +717,7 @@ impl Voice {
         // than the hard stick contact on a kit drum.
         let texture = match self.id {
             TIMP => 0.32,
+            SNARE => 0.42,
             TAIKO => 1.15,
             // Hardness sets bulk contact. Individual birch tips still click
             // sharply as the bundle flexes. These texture gains and the
@@ -1204,7 +1238,7 @@ impl Voice {
             let [top, bottom] = if p.wires_engaged() {
                 // Keep diffuse wire energy between the low head partials.
                 // The bed sets its own radiation cutoff from drum size.
-                bed.sound(&mut self.modes, p, self.low, scatter)
+                bed.sound(&mut self.modes, self.low, scatter)
             } else {
                 [0.; 2]
             };
@@ -1386,6 +1420,51 @@ impl Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snare_dipoles_exchange_energy_across_the_cavity() {
+        let p = Kit::default().pieces[SNARE];
+        let pair = |depth| {
+            let drum = Piece {
+                depth,
+                edge: [280.; 2],
+                ..p
+            };
+            let v = Voice::new(SNARE, drum);
+            let (a, b) = (&v.modes[1], &v.modes[12]);
+            assert!(a.hz < 280. && b.hz > 280.);
+            assert!((a.participation.powi(2) + b.participation.powi(2) - 1.).abs() < 1e-5);
+            // A normal impulse on the batter initially leaves the lower
+            // face at rest. Transfer follows as the phases separate.
+            assert!((a.participation * a.underside + b.participation * b.underside).abs() < 1e-5);
+            b.hz - a.hz
+        };
+        assert!(pair(4.) > pair(9.));
+        let mut bottom = p;
+        bottom.offsets[1][2] = 25;
+        let v = Voice::new(SNARE, bottom);
+        assert!(v.modes[12].asymmetry[0].abs() > v.modes[1].asymmetry[0].abs());
+    }
+
+    #[test]
+    fn centered_stick_cannot_directly_drive_either_snare_dipole() {
+        let p = Piece {
+            released: true,
+            ..Kit::default().pieces[SNARE]
+        };
+        for radius in [0., 0.45] {
+            let mut v = Voice::new(SNARE, p);
+            v.hit(p, radius, 0.78, 0.7);
+            for _ in 0..120 {
+                v.frame(p, 0.);
+            }
+            for i in [1, 12] {
+                let m = &v.modes[i];
+                assert_eq!(dot(m.x, m.x) + dot(m.y, m.y) > 1e-12, radius > 0.);
+            }
+            assert_eq!(v.modes[13].weight, 0.);
+        }
+    }
 
     #[test]
     fn cross_stick_releases_the_batter_when_the_next_stroke_lands() {

@@ -50,7 +50,7 @@ impl Body {
             1.
         };
         let (gain, time) = match id {
-            SNARE => (0.001, 0.51),
+            SNARE => (0.00068, 0.51),
             KICK => (0.000090, 0.210),
             _ => (0.000105 * self.transfer, 0.45 * (12. / p.size).powf(0.8)),
         };
@@ -138,8 +138,8 @@ impl Body {
                 // with the wires off. The low bend releases sooner.
                 [
                     (424. * structure, -56., 0.13),
-                    (543. * head, 0.88 * 78., 0.20),
-                    (701. * structure, 0.72 * 78., 0.20),
+                    (543. * head, 0.88 * 78., 0.155),
+                    (701. * structure, 0.72 * 78., 0.155),
                 ]
             } else {
                 // A short pressure pulse near the first concentric
@@ -153,9 +153,16 @@ impl Body {
                     (900. * structure, -7.5, 0.026),
                 ]
             };
+            // The short contact path follows local compliance. At the
+            // same film mass it falls with the square of the lug pitch.
+            let scale = if self.snare {
+                (174. / p.head_pitch(0)).powi(2).clamp(0.30, 1.)
+            } else {
+                1.
+            };
             for (mode, (hz, gain, tail)) in self.contact.iter_mut().zip(bands) {
                 mode.asymmetry = [0., 0.14];
-                mode.configure(hz, tail * loading, gain);
+                mode.configure(hz, tail * loading, gain * scale);
             }
         }
     }

@@ -159,13 +159,19 @@ impl Bed {
         self.coil = 0.;
         self.last = 0.;
     }
-    pub fn sound(&mut self, modes: &mut [Mode], p: Piece, grain: f32, bottom: f32) -> Pair {
-        // Reconstruct the opposite face of the coupled (0,1) pair. Higher
-        // order shapes transmit less energy across the cavity.
-        let q = |k: usize| modes[k].x.map(|x| x * (RATE / TAU) / modes[k].hz);
-        let ratio = (p.head_mass(SNARE, 0) / p.head_mass(SNARE, 1)).sqrt();
-        let lower = ratio * (q(0)[0] * modes[14].participation - q(14)[0] * modes[0].participation);
-        let shape = [lower, 0.32 * q(1)[0], 0.32 * q(1)[1], 0.32 * q(3)[0]];
+    pub fn sound(&mut self, modes: &mut [Mode], grain: f32, bottom: f32) -> Pair {
+        // Project both pairs onto the bottom head using the same
+        // coefficients as the underside mic and the reaction below.
+        let q = |k: usize| {
+            let m = &modes[k];
+            m.x.map(|x| x * m.underside * (RATE / TAU) / m.hz)
+        };
+        let shape = [
+            q(0)[0] + q(14)[0],
+            q(1)[0] + q(12)[0],
+            q(1)[1] + q(12)[1],
+            q(3)[0],
+        ];
         let mut impact = 0.;
         let mut power = 0.;
         let mut reaction = [0.; 4];
@@ -177,11 +183,18 @@ impl Bed {
         // Apply the equal and opposite impulse through the same mode
         // shapes as the displacement interpolation.
         let reaction = reaction.map(|v| -v * self.node_mass / LANES as f32);
-        modes[0].y[0] += reaction[0] * ratio * modes[14].participation * modes[0].inverse_mass;
-        modes[14].y[0] -= reaction[0] * ratio * modes[0].participation * modes[14].inverse_mass;
-        modes[1].y[0] += reaction[1] * 0.32 * modes[1].inverse_mass;
-        modes[1].y[1] += reaction[2] * 0.32 * modes[1].inverse_mass;
-        modes[3].y[0] += reaction[3] * 0.32 * modes[3].inverse_mass;
+        for (k, normal, tangent) in [
+            (0, reaction[0], 0.),
+            (14, reaction[0], 0.),
+            (1, reaction[1], reaction[2]),
+            (12, reaction[1], reaction[2]),
+            (3, reaction[3], 0.),
+        ] {
+            let m = &mut modes[k];
+            let gain = m.underside * m.inverse_mass;
+            m.y[0] += normal * gain;
+            m.y[1] += tangent * gain;
+        }
         let (high, texture) = self.coils(impact, power);
         self.radiate(high, texture, grain, bottom)
     }
@@ -240,7 +253,9 @@ impl Bed {
         let through_air = through_air - self.cavity_low;
         [
             self.gain
-                * (0.036 * high + 0.126 * texture * (self.shell - self.shell_low) + through_air),
+                * (0.026 * high
+                    + 0.094 * texture * (self.shell - self.shell_low)
+                    + 0.75 * through_air),
             self.gain * (0.023 * high + coil),
         ]
     }
