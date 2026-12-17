@@ -79,7 +79,7 @@ pub(super) fn guided(
             1
         } else if label == "Bell Ø" {
             2
-        } else if matches!(suffix, " Hz" | " dB" | "″") {
+        } else if matches!(suffix, " Hz" | " g" | " dB" | "″") {
             1
         } else if matches!(suffix, "" | " mm" | " m" | " s") {
             2
@@ -437,6 +437,49 @@ fn options(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
         base.damping,
         "",
     );
+    dampers(ui, &mut p.gels);
+}
+
+fn dampers(ui: &mut Ui, pads: &mut [Gel; 2]) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Gel dampers");
+        for (i, pad) in pads.iter_mut().enumerate() {
+            let active = pad.grams > 0.;
+            let label = if active {
+                format!("Remove {}", i + 1)
+            } else {
+                format!("+ Gel {}", i + 1)
+            };
+            if ui
+                .button(label)
+                .on_hover_text("Each pad adds local mass and absorbs motion under its footprint.")
+                .clicked()
+            {
+                *pad = if active {
+                    Gel::default()
+                } else {
+                    Gel {
+                        xy: [if i == 0 { -0.54 } else { 0.54 }, -0.6],
+                        grams: 3.,
+                    }
+                };
+            }
+        }
+    });
+    if pads.iter().any(|pad| pad.grams > 0.) {
+        for (i, pad) in pads.iter_mut().enumerate().filter(|(_, g)| g.grams > 0.) {
+            slider(
+                ui,
+                &format!("Gel {} mass", i + 1),
+                &mut pad.grams,
+                0.5,
+                10.,
+                3.,
+                " g",
+            );
+        }
+        ui.weak("Drag numbered pads on the mesh to move them.");
+    }
 }
 
 impl Drums {
@@ -518,9 +561,9 @@ impl Drums {
                     "Estimated whole-drum pitch. Measure the actual instrument in Tune.",
                 );
             }
-            let decay = if id == KICK { "free ring" } else { "ring" };
+            let decay = if id == KICK || p.gels.iter().any(|g|g.grams>0.) { "free ring" } else { "ring" };
             ui.weak(format!("≈ {:.2} s {decay}", p.decay(id)))
-                .on_hover_text("Estimated decay of the sustained mode by 60 dB before any extra damping from foot pressure.");
+                .on_hover_text("Estimated decay of the sustained mode by 60 dB before any extra damping from foot pressure or gel pads.");
         });
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.page, 0, "Build");

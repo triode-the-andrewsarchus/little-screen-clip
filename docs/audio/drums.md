@@ -23,6 +23,10 @@ Select **Kick → Build**. Set the beater material, assembled weight and the dia
 
 The range draws on [published beater weights](https://dynamicbeaters.com/pages/common-beater-weights) and [interchangeable beater faces](https://www.dwdrums.com/products/dwsm110-control-bass-drum-beater/). The simulator estimates the mass acting at the head as 72% of the assembly weight to allow for the pivoting shaft. Foot pressure controls a local resistance around the resting load. It is a relative setting. The latest 48 kHz close-mic comparisons gave 230 ms buried and 470 ms released to drop 20 dB. The corresponding DRSKit medians were 255 and 430 ms.
 
+## Damp a head
+
+Select a drum, then use **Build → Response → + Gel 1**. Drag the numbered pad on the vibrating mesh. Move it near the rim to tame ringing, or toward the center to change the main pitch too. Add a second pad to reach modes that barely move under the first. Each mass can be adjusted from 0.5 to 10 g. **Remove** lifts that pad. The free ring estimate excludes the pads, which act on local motion during playback.
+
 ## Compare strokes
 
 Press a bar beside **Velocity** to play the current articulation. Drag across the eight steps to hear how a light tap builds into an accent. Space repeats the chosen stroke, including side stick, rimshot or a pedal chick.

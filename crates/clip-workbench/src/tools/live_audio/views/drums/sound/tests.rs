@@ -60,6 +60,27 @@ fn corrupt_kit_cannot_index_a_missing_alloy_or_load_nan() {
 }
 
 #[test]
+fn legacy_kits_start_without_pads_and_reject_bad_positions_and_masses() {
+    let mut kit = Kit::default();
+    let mut json = serde_json::to_value(kit.pieces[2]).unwrap();
+    json.as_object_mut().unwrap().remove("gels");
+    assert!(serde_json::from_value::<Piece>(json).unwrap() == kit.pieces[2]);
+    kit.pieces[2].gels[0] = Gel {
+        xy: [0.4, 0.5],
+        grams: 4.2,
+    };
+    assert!(kit.valid());
+    assert!(serde_json::from_str::<Kit>(&serde_json::to_string(&kit).unwrap()).unwrap() == kit);
+    kit.pieces[2].gels[0].xy = [0.8, 0.8];
+    assert!(!kit.valid());
+    kit.pieces[2].gels[0] = Gel {
+        xy: [0., 0.],
+        grams: f32::NAN,
+    };
+    assert!(!kit.valid());
+}
+
+#[test]
 fn new_strike_preserves_existing_motion_and_choking_damps_it() {
     let p = Kit::default().pieces[2];
     let mut a = Voice::new(2, p);
@@ -158,6 +179,43 @@ fn overhead_alignment_respects_distance_and_preserves_stereo_difference() {
     assert_eq!(m.taps[2].delay, m.taps[0].delay);
 }
 
+fn comparison_kit(id: usize, r: f32, n: &str) -> Kit {
+    let mut kit = Kit {
+        bleed: 0.,
+        coupling: 0.,
+        ..Default::default()
+    };
+    if id == TIMP {
+        kit.pieces[id].mallet = match n {
+            "hard" => 1,
+            "leather" => 2,
+            "wood" => 3,
+            _ => 0,
+        };
+        kit.pieces[id].transpose(id, 142.);
+    }
+    if n.starts_with("gel") {
+        kit.pieces[id].gels[0] = Gel {
+            xy: [if n == "gelrim" { 0.83 } else { 0. }, 0.],
+            grams: 3.,
+        };
+    }
+    if n.starts_with("brush") {
+        kit.pieces[id].stick = BRUSH;
+    }
+    if n == "pinstripe" {
+        kit.pieces[id].heads[0] = 2;
+        kit.pieces[id].transpose(id, 287.);
+    }
+    if n == "released" {
+        kit.pieces[KICK].buried = false;
+    }
+    if id == HAT {
+        kit.pieces[id].open = r;
+    }
+    kit
+}
+
 #[test]
 #[ignore = "write comparison WAVs to a new DRUM_RENDER_DIR"]
 fn render_drum_comparisons() {
@@ -177,6 +235,8 @@ fn render_drum_comparisons() {
         (4, 0.27, "brushfloor"),
         (RIDE, 0.6, "brushride"),
         (2, 0.27, "tom1"),
+        (2, 0.27, "gelrim"),
+        (2, 0.27, "gelcenter"),
         (3, 0.27, "tom2"),
         (4, 0.27, "tom3"),
         (HAT, 0., "closed"),
@@ -199,33 +259,7 @@ fn render_drum_comparisons() {
         (ROTO, 0.5, "pinstripe"),
     ] {
         for (j, velocity) in [0.4, 0.73, 1.].into_iter().enumerate() {
-            let mut kit = Kit {
-                bleed: 0.,
-                coupling: 0.,
-                ..Default::default()
-            };
-            if id == TIMP {
-                kit.pieces[id].mallet = match n {
-                    "hard" => 1,
-                    "leather" => 2,
-                    "wood" => 3,
-                    _ => 0,
-                };
-                kit.pieces[id].transpose(id, 142.);
-            }
-            if n.starts_with("brush") {
-                kit.pieces[id].stick = BRUSH;
-            }
-            if n == "pinstripe" {
-                kit.pieces[id].heads[0] = 2;
-                kit.pieces[id].transpose(id, 287.);
-            }
-            if n == "released" {
-                kit.pieces[KICK].buried = false;
-            }
-            if id == HAT {
-                kit.pieces[id].open = r;
-            }
+            let kit = comparison_kit(id, r, n);
             let play = Play {
                 solo: if matches!(id, CRASH | CHINA | SPLASH) {
                     3

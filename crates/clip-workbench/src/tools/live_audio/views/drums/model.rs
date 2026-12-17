@@ -110,6 +110,20 @@ pub const LAYOUT: [(f32, f32, f32); N] = [
     (0.84, 0.34, 0.105),
 ];
 
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Gel {
+    /// Centre in head radii. Zero mass leaves the pad off.
+    pub xy: [f32; 2],
+    pub grams: f32,
+}
+
+impl Gel {
+    fn valid(self, id: usize) -> bool {
+        self.xy[0].hypot(self.xy[1]) <= 0.98
+            && (self.grams == 0. || (!metal(id) && (0.5..=10.).contains(&self.grams)))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Piece {
     pub variant: usize,
@@ -122,6 +136,8 @@ pub struct Piece {
     /// Per-head taps relative to the target, in cents, clockwise from noon.
     #[serde(default)]
     pub offsets: [[i16; 12]; 2],
+    #[serde(default)]
+    pub gels: [Gel; 2],
     pub damping: f32,
     pub wires: usize,
     pub wire_tension: f32,
@@ -300,6 +316,7 @@ impl Piece {
             },
             edge: [150.; 2],
             offsets: [[0; 12]; 2],
+            gels: [Gel::default(); 2],
             lugs: [10, 10, 6, 6, 8, 8, 8, 8, 8, 8, 8, 12, 6][i],
             damping: if i == KICK { damp + 0.21 } else { damp },
             wires: if preset == 3 { 16 } else { 20 },
@@ -327,23 +344,27 @@ impl Piece {
         }
     }
 
-    fn valid(&self, i: usize) -> bool {
-        let proper_indices = self.material < if metal(i) { ALLOYS.len() } else { SHELLS.len() }
+    fn valid_choices(&self, i: usize) -> bool {
+        self.material < if metal(i) { ALLOYS.len() } else { SHELLS.len() }
             && self.heads.iter().all(|h| *h < HEADS.len())
             && self.holes < HOLES.len()
             && self.stick < STICKS.len()
             && self.tip < TIPS.len()
-            && self.plate.valid()
-            && self.beater.valid();
-        proper_indices
             && self.variant < 5
             && self.mallet < MALLETS.len()
+    }
+
+    fn valid(&self, i: usize) -> bool {
+        self.valid_choices(i)
+            && self.plate.valid()
+            && self.beater.valid()
             && [4, 6, 8, 10, 12].contains(&self.lugs)
             && self
                 .offsets
                 .iter()
                 .flatten()
                 .all(|v| (-300..=300).contains(v))
+            && self.gels.iter().all(|g| g.valid(i))
             && self.wires <= 42
             && [
                 self.damping,

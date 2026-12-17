@@ -21,7 +21,7 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Make it possible to capture a passage for playback, comparison and stereo WAV export. Verify with an offline loop and check that capture remains bounded.
 - [x] Verify that visiting instrument controls leaves the kit untouched, including fractional tuning and cymbal dimensions.
 - [x] Compare pedal-only hi-hat closures and ride bell transients against the recorded examples. Check rebound, pressure and stick hits independently.
-- [ ] Add movable head dampers and compare decay and directional response at different strike and pad positions.
+- [x] Add movable head dampers and compare decay and directional response at different strike and pad positions.
 - [x] Show beater and wire motion, selectable hardware and slow playback for repeated hits. Verify the previous hit changes the next contact force.
 - [x] Show estimated head and lug ranges and sensitivity to wire tension. Flag unusual dimensions and overhead clearance.
 - [x] Project drum shells, pedals and microphone geometry into an angled kit view.
@@ -29,3 +29,4 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Compare measured stereo impulse responses to the adjustable room simulation.
 - [x] Compare held-out cymbal articulations and independent kick, snare, tom, timpani, taiko and rototom sets. Record remaining differences in drum-calibration.md.
 - [x] Add brush strikes and continuous sweeps.
+- [ ] Add direct-microphone decay measurements with pinned strike comparisons.

@@ -57,6 +57,13 @@ impl Face {
             cymbal(p, self, piece);
         } else {
             skin(p, self, piece, i);
+            for gel in piece.gels.iter().filter(|g| g.grams > 0.) {
+                p.add(egui::Shape::ellipse_filled(
+                    self.c + self.project(gel.xy.into()),
+                    self.radii() * (1. / piece.size),
+                    motion::PAD_COLOR,
+                ));
+            }
         }
     }
     fn normal(self, i: usize) -> f32 {

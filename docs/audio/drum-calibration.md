@@ -54,3 +54,17 @@ A fast head can briefly outrun an incoming stick. The solver now tracks the gap 
 The brush study used [Big Rusty Drums](https://karoryfer-samples.myshopify.com/pages/free-big-rusty-drums) and [Swirly Drums](https://shop.karoryfer.com/pages/free-swirly-drums). On the same 14 × 8 inch snare, the top mic attack centroid rose from 273 Hz for 40 stick hits to 586 Hz for 32 brush hits. The fraction above 1.5 kHz rose from −19 to −11 dB. On the simulated studio snare the corresponding figures are 237 to 681 Hz and −24 to −12 dB. Initial brush energy is spread over 18 ms. The quiet part of the snare still dies earlier than in the recordings.
 
 Five patches approximate the wire fan. Its modal drive depends on the position and velocity of the vibrating patch. Velocity sets normal load during sweeps. The traverse speed sets scrape intensity and stopping releases the brush, letting the surface keep moving. The filtered friction term approximates unresolved tip noise. Individual bent wires and stick-slip contacts are not resolved.
+
+## Local damping experiment
+
+The [distributed loading study](https://www.mdpi.com/2624-599X/5/3/47) and [studio damping experiments](https://www.arpjournal.com/asarpwp/sound-at-source-the-creative-practice-of-re-heading-dampening-and-drum-tuning-for-the-contemporary-metal-genre/) motivated separate controls for position and mass. The simulation couples each pad to the moving head through an estimated spring and dashpot. Force is spread over a small footprint. No matched recordings of a particular gel formulation were used.
+
+For the high tom struck at 27% radius at three velocities, the median dominant 30–220 ms peak and −20/−40 dB decay times were as follows.
+
+| Condition | Hz | −20 dB | −40 dB |
+| --- | ---: | ---: | ---: |
+| Bare | 132 | 540 ms | 1120 ms |
+| 3 g at 83% radius | 127 | 160 ms | 450 ms |
+| 3 g at center | 102 | 170 ms | 520 ms |
+
+These are simulated changes. A separate direction test excites two perpendicular modes together. A pad on the stationary diameter of one leaves that component unchanged while braking the other.

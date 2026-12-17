@@ -2,6 +2,7 @@
 //! plate families. Loading, contact losses and shell colour are estimates.
 //! A strike adds momentum to the live bank; it never restarts a sample.
 mod brush;
+mod gel;
 mod plate;
 mod wires;
 use super::{
@@ -92,6 +93,7 @@ pub struct Voice {
     modes: [Mode; PARTS],
     hoop: [Mode; 5],
     brush: brush::Brush,
+    pads: Box<[gel::Pad; 2]>,
     wash: plate::Wash,
     pedal_noise: f32,
     rim_contact: plate::RimContact,
@@ -123,6 +125,7 @@ impl Voice {
             modes: [Mode::default(); PARTS],
             hoop: [Mode::default(); 5],
             brush: Default::default(),
+            pads: Box::default(),
             wash: Default::default(),
             pedal_noise: 0.,
             rim_contact: Default::default(),
@@ -216,6 +219,9 @@ impl Voice {
                 // less air. Normalize at the 18-inch reference crash.
                 m.radiation *= (p.size / 18.).powi(2);
             }
+        }
+        for (pad, gel) in self.pads.iter_mut().zip(p.gels) {
+            pad.configure(self.id, p.size, gel, &self.modes[..self.count]);
         }
     }
     fn drum(&mut self, p: Piece) {
@@ -613,6 +619,9 @@ impl Voice {
             if let Some(bed) = &mut self.bed {
                 bed.damp();
             }
+            for pad in &mut *self.pads {
+                pad.rest();
+            }
             self.age = u32::MAX;
         }
         self.local = [0.; 2];
@@ -656,6 +665,9 @@ impl Voice {
         }
         if metal(self.id) && self.age.is_multiple_of(8) {
             self.scatter(p);
+        }
+        for pad in &mut *self.pads {
+            pad.advance(&mut self.modes[..self.count]);
         }
         let body = self.radiate(p, loss);
         self.output(p, loss, body)

@@ -5,6 +5,7 @@ use egui::{Painter, Pos2, Vec2};
 use std::f32::consts::TAU;
 use surface::{Field, PARTS, dot};
 
+pub(super) const PAD_COLOR: Color32 = Color32::from_rgb(211, 157, 255);
 const RINGS: usize = 22;
 const SPOKES: usize = 64;
 
@@ -284,6 +285,68 @@ impl Motion {
             ui.ctx().request_repaint();
         }
     }
+    fn move_pads(&self, ui: &mut Ui, p: &Painter, c: Pos2, r: f32, piece: &mut Piece) -> bool {
+        let mut busy = false;
+        let scale = vec2(r, r * Layer::default().tilt());
+        for (i, gel) in piece
+            .gels
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, g)| g.grams > 0.)
+        {
+            let uv = Vec2::from(gel.xy);
+            let mut center = c + scale * uv;
+            if let Some(frame) = self.frames.get(self.cursor as usize) {
+                let j = (uv.length() * RINGS as f32).round() as usize;
+                let k =
+                    (uv.angle().rem_euclid(TAU) / TAU * SPOKES as f32).round() as usize % SPOKES;
+                let d = Layer::default().displacement(&self.basis[j * SPOKES + k], &frame.field);
+                center.y += r * 0.30 * (d * 0.32 * [1., 2., 0.5][self.gain]).tanh();
+            }
+            let rect = Rect::from_center_size(center, vec2((2. * r / piece.size).max(28.), 21.));
+            let handle = ui
+                .interact(
+                    rect.expand(3.),
+                    ui.scope_id().with(("drum-gel", i)),
+                    Sense::drag(),
+                )
+                .on_hover_cursor(egui::CursorIcon::Grab)
+                .on_hover_text(format!(
+                    "Gel {} · {:.1} g · {:.0}% of radius · Drag to move",
+                    i + 1,
+                    gel.grams,
+                    100. * uv.length()
+                ));
+            if handle.dragged() {
+                let moved = uv + handle.drag_delta() / scale;
+                gel.xy = (moved / (moved.length() / 0.96).max(1.)).into();
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
+            busy |= handle.dragged() || handle.hovered();
+            p.rect_filled(rect, 8., PAD_COLOR);
+            p.rect_stroke(
+                rect,
+                8.,
+                (
+                    1.5,
+                    if handle.hovered() {
+                        Color32::WHITE
+                    } else {
+                        Color32::BLACK
+                    },
+                ),
+                egui::StrokeKind::Outside,
+            );
+            p.text(
+                center,
+                Align2::CENTER_CENTER,
+                i + 1,
+                FontId::proportional(15.),
+                Color32::BLACK,
+            );
+        }
+        busy
+    }
     fn mesh(&self, ui: &Ui, p: &Painter, c: Pos2, r: f32, layer: Layer) {
         let fg = trace_color(ui, if layer.lower() { BLUE } else { AQUA });
         let accent = trace_color(ui, GOLD);
@@ -524,7 +587,10 @@ impl Drums {
         if mics {
             self.draw_mics(ui, &p, c, r, layer);
         }
-        if let Some(cursor) = res.hover_pos()
+        if !self
+            .motion
+            .move_pads(ui, &p, c, r, &mut self.kit.pieces[id])
+            && let Some(cursor) = res.hover_pos()
             && let Some(delta) = layer.pick((cursor - c) / r)
         {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
