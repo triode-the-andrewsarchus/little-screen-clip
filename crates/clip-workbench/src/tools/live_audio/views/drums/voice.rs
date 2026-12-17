@@ -914,6 +914,14 @@ impl Voice {
             for pad in &mut *self.pads {
                 pad.rest();
             }
+            self.wash.rest();
+            for m in &mut self.hoop {
+                m.x = [0.; 2];
+                m.y = [0.; 2];
+            }
+            self.attack = 0.;
+            self.rasp = 0.;
+            self.filtered = [0.; 2];
             self.moving = 0;
             self.kick_load = 0.;
             self.beater_deflection = 0.;

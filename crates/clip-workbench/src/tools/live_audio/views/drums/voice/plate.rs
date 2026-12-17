@@ -60,7 +60,14 @@ const CRASH_VENTS: [f32; 5] = [0., 1., 1.1, 1.2, 2.5];
 // their low-frequency pulse from the air trapped between the plates.
 fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
     let (gain, cutoff) = match id {
-        HAT => (1., 0.),
+        HAT => {
+            // Broad dip between the paired low ring and the stick sound.
+            let mid = 1. / (1. + ((hz * p.size / 14. - 2360.) / 970.).powi(4));
+            (
+                (0.94 - 0.56 * p.open + 0.18 * p.open.powi(8)) * (1. - 0.53 * mid),
+                0.,
+            )
+        }
         SPLASH => (0.58, 2550. * 18. / p.size),
         CHINA => (0.70, 3150. * 18. / p.size),
         RIDE => (0.70, 500. * 21. / p.size),
@@ -133,7 +140,7 @@ fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
     } else if id == HAT {
         // A free plate leaves a quiet middle register after the hiss.
         let mid = 1. / (1. + ((hz - 3100.) / 1190.).powi(4));
-        t60 * (1. + 2.20 * mid * p.open.powi(5))
+        t60 * (1. + 2.20 * mid * p.open.powi(5)) / (1. + 1.28 * (1. - mid) * p.open * p.open)
     } else {
         t60
     };
@@ -156,9 +163,9 @@ fn plate_split(id: usize, k: usize, p: Piece) -> Pair {
     };
     // Holes lie half a pitch from x, so the perturbation is diagonal
     // in the cosine/sine basis. Hammering adds its own fixed axis.
-    if id == RIDE && !k.is_multiple_of(8) {
+    if matches!(id, RIDE | HAT) && !index.is_multiple_of(8) {
         let (s, c) = (k as f32 * 2.4).sin_cos();
-        let split = 0.017 * p.plate.hammer;
+        let split = (if id == HAT { 0.038 } else { 0.017 }) * p.plate.hammer;
         [cut + split * c, split * s]
     } else {
         [cut, 0.]
@@ -400,21 +407,21 @@ impl Voice {
             }
         }
     }
-    // Each pair has its own speed and mass. Share the normal impulse at
-    // contact, preserving pair momentum and dissipating relative motion.
+    // Sample one point on the rim per frame. Use the existing roughness
+    // sequence to avoid sweeping a fixed repetition tone around the edge.
     pub(super) fn hat_contact(&mut self, p: Piece) {
-        let gap = p.open * p.open * 0.35;
-        let mass = p.plate.bottom_ratio;
-        for [top, bottom] in self.modes.as_chunks_mut::<2>().0 {
-            for j in 0..2 {
-                let penetration = top.x[j] - bottom.x[j] - gap;
-                let closing = top.y[j] - bottom.y[j];
-                if penetration > 0. && closing > 0. {
-                    let fraction = (penetration * 2. + 0.08 * (1. - p.open)).min(0.82);
-                    let impulse = closing * fraction / (1. + mass);
-                    top.y[j] -= mass * impulse;
-                    bottom.y[j] += impulse;
-                }
+        let sector = &self.rim_contact.sectors[self.noise as usize % SECTORS];
+        let pairs = self.modes.as_chunks_mut::<2>().0;
+        let noise = self.noise as i32 as f32 / 2147483648.;
+        let flex = noise * (self.wash.hat_ring + self.wash.fast) * 0.023 * p.open.powi(2);
+        let rough = noise * (self.wash.radiated + self.wash.hat_ring * 0.42);
+        let impulse = sector.collision(pairs, p.open, self.wash.pair_contact, rough);
+        // Only the upper plate receives diffuse stick excitation. A
+        // collision transfers equal and opposite momentum at this point.
+        for ([top, bottom], normal) in pairs.iter_mut().zip(sector.basis) {
+            for (j, n) in normal.into_iter().enumerate() {
+                top.y[j] += n * (flex - impulse * p.plate.bottom_ratio);
+                bottom.y[j] += n * impulse;
             }
         }
     }
@@ -805,6 +812,44 @@ mod tests {
     }
 
     #[test]
+    fn tilted_rim_contacts_only_where_the_local_gap_closes() {
+        let mut p = Kit::default().pieces[HAT];
+        p.open = 0.25;
+        p.plate.tilt_deg = 2.;
+        let mut v = Voice::new(HAT, p);
+        // 180 micrometres closes the near side but leaves the far side clear.
+        v.modes[0].x[0] = 0.00018 * TAU * v.modes[0].hz;
+        v.modes[0].y[0] = 1.;
+        v.noise = (SECTORS / 2) as u32;
+        v.hat_contact(p);
+        assert_eq!(v.modes[1].y, [0.; 2]);
+        v.noise = SECTORS as u32;
+        v.hat_contact(p);
+        assert!(v.modes[1].y[0] > 0. && v.modes[3].y[0] > 0.);
+        let energy: f32 = v.modes.iter().map(|m| dot(m.y, m.y) / m.inverse_mass).sum();
+        assert!(energy < 1. / v.modes[0].inverse_mass);
+    }
+
+    #[test]
+    fn residual_wash_bends_the_hat_until_the_voice_retires() {
+        let mut p = Kit::default().pieces[HAT];
+        p.open = 0.18;
+        let mut v = Voice::new(HAT, p);
+        v.begin(0.86, 0., 0.75);
+        v.wash.shoulder(0.65, p.open);
+        for _ in 0..4800 {
+            v.frame(p, 0.);
+        }
+        let lower = &v.modes[1];
+        assert!(dot(lower.x, lower.x) + dot(lower.y, lower.y) > 1e-6);
+        v.settle();
+        v.ring = 1.;
+        for _ in 0..480 {
+            assert_eq!(v.frame(p, 0.), [0.; 2]);
+        }
+    }
+
+    #[test]
     fn closing_hat_transfers_velocity_and_respects_bottom_mass() {
         let mut p = Kit::default().pieces[HAT];
         p.open = 0.;
@@ -842,6 +887,23 @@ pub(super) struct Wash {
     bright_out: f32,
 }
 impl Wash {
+    pub fn rest(&mut self) {
+        // Keep the configured frequencies and damping. An idle voice
+        // must not restart the previous wash when the pedal opens.
+        for m in &mut self.bands {
+            m.x = [0.; 2];
+            m.y = [0.; 2];
+        }
+        self.hat_ring = 0.;
+        self.directional = 0.;
+        self.moving = 0.;
+        self.radiated = 0.;
+        self.fast = 0.;
+        self.smooth = 0.;
+        self.bright = 0.;
+        self.bright_out = 0.;
+    }
+
     pub fn excite(&mut self, impulse: f32) {
         self.fast = (self.fast + impulse * (1. - 0.68 * self.edge)).min(1.65);
         if self.edge > 0. {
@@ -905,11 +967,13 @@ impl Wash {
     // The moving and radiated envelopes otherwise serve unpaired plates.
     pub fn shoulder(&mut self, impulse: f32, open: f32) {
         self.moving = (self.moving + impulse * 1.24 * (1. - open * open)).min(1.6);
-        self.excite(impulse * (0.28 + 0.72 * open));
+        self.excite(impulse * (0.22 + 1.28 * open));
     }
 
     fn shoulder_noise(&mut self, hiss: f32, loss: f32) -> f32 {
         if self.moving < 1e-8 && self.radiated < 1e-8 {
+            self.moving = 0.;
+            self.radiated = 0.;
             return 0.;
         }
         // The edges lose contact as motion subsides. Foot pressure
@@ -919,13 +983,16 @@ impl Wash {
         let relaxation = 0.000034 + 0.00016 * contact * contact + tail * 0.000039 * (1. - contact);
         self.moving *= (1. - relaxation) * (loss + 0.00027).min(1.);
         self.radiated += (self.moving - self.radiated) * 0.0024;
-        self.radiated * (hiss * 1.2 + self.smooth * (2.73 - 2.48 * contact))
+        self.radiated * ((hiss - self.smooth * 0.8) * (2.10 - 0.72 * contact))
     }
 
     pub fn hat(&mut self, hiss: f32, ring: f32, loss: f32, open: f32) -> f32 {
         // The two plates rub and rattle in contact. When separated the
         // short wavelengths die away first, exposing a darker wash.
-        let sizzle = self.decay_tip(loss).min(1.4);
+        // At the end of the pedal travel the plates separate completely.
+        // Stick attack survives even as the rubbing sound disappears.
+        let free = open.powi(10);
+        let sizzle = self.decay_tip(loss).min(1.4) * (1. - 0.65 * free);
         self.smooth += 0.38 * (hiss - self.smooth);
         self.bright += 0.38 * (self.smooth - self.bright);
         self.bright_out += 0.38 * (self.bright - self.bright_out);
@@ -934,7 +1001,8 @@ impl Wash {
         let shoulder = self.shoulder_noise(hiss, loss);
         let tip = self.contact(0.963 * loss);
         self.hat_ring *= self.fast_loss * loss * (1. - 0.00012 * self.pair_contact);
-        let drive = hiss * (self.hat_ring + 2.15 * tip);
+        let spray = self.hat_ring * (1. - 0.55 * free);
+        let drive = hiss * (1.32 * spray + 1.85 * tip + 0.91 * self.radiated + 0.86 * sizzle);
         let mut paired = 0.;
         for m in &mut self.bands {
             m.y[0] += m.weight * drive;
@@ -943,15 +1011,17 @@ impl Wash {
         }
         shoulder
             + paired
-            + hiss * (sizzle + 0.91 * self.hat_ring + 4.4 * tip)
-            + (0.88 + 1.32 * open * open + loose) * self.bright_out * ring
+            + (hiss - 0.74 * self.smooth) * (sizzle + 1.14 * spray + 4.4 * tip)
+            + (0.40 + 0.30 * open * open + 0.14 * loose)
+                * (self.bright_out - 0.4 * self.bright)
+                * ring
     }
 
     pub fn configure(&mut self, id: usize, p: Piece) {
         if id == HAT {
             self.pair_contact = 1. / (1. + (p.open * 13.).powi(2));
             self.configure_bands(id, p);
-            self.fast_loss = 1. - 0.000032 - 0.000104 * p.open.powi(6) - 0.00006 * p.damping;
+            self.fast_loss = 1. - 0.000032 - 0.000029 * p.open.powi(6) - 0.00006 * p.damping;
             return;
         }
         let g = p.plate;
@@ -1008,11 +1078,11 @@ impl Wash {
                 // Two clusters of upper bending modes on each plate.
                 // Pressure across the edges broadens both pairs.
                 let bottom = g.bottom_ratio;
-                let q = 5. + 17. * p.open;
+                let q = 6. + 10. * p.open;
                 (
                     1.,
-                    [0.71, 0.71 * bottom, 1., bottom],
-                    [0.28, 0.15, 0.32, 0.29],
+                    [0.52, 0.545 * bottom, 0.96, bottom],
+                    [0.13, 0.15, 0.165, 0.18],
                     q,
                 )
             }
@@ -1092,10 +1162,38 @@ impl Wash {
 const SECTORS: usize = 16;
 #[derive(Clone, Copy, Default)]
 struct Sector {
+    // First three bending families on the rim, in the plate frame.
+    basis: [Pair; 3],
     distance: f32,
     pending: f32,
     countdown: u32,
 }
+impl Sector {
+    fn collision(&self, pairs: &[[Mode; 2]], open: f32, pressure: f32, rough: f32) -> f32 {
+        // Mode coordinates store angular frequency times displacement.
+        // Estimate the local gap in metres, including clutch tilt and
+        // residual travel of the unresolved modes. These are effective
+        // clearances, not calibrated pedal distances.
+        let mut closing = 0.;
+        let mut approach = 0.;
+        for ([top, bottom], n) in pairs.iter().zip(self.basis) {
+            closing += dot(n, top.y) - dot(n, bottom.y);
+            approach += dot(n, top.x) / top.hz - dot(n, bottom.x) / bottom.hz;
+        }
+        let lift = open * open * 0.0014 + self.distance * open * 0.065;
+        let overlap = approach / TAU + rough * 0.0013 - lift;
+        let speed = closing + rough * (13. - 4.1 * pressure);
+        if overlap <= 0. || speed <= 0. {
+            return 0.;
+        }
+        // Unit length per projected family. Keeping the fraction below
+        // 1/3 prevents a passive contact from reversing the closing speed.
+        let fraction = (0.0038 + 6. * overlap).min(0.31);
+        let [top, bottom] = &pairs[0];
+        fraction * speed * bottom.inverse_mass / (top.inverse_mass + bottom.inverse_mass)
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct RimContact {
     sectors: [Sector; SECTORS],
@@ -1119,7 +1217,13 @@ impl RimContact {
             } else {
                 0.
             };
-            s.distance = slope * (1. - (TAU * i as f32 / SECTORS as f32).cos()) + ripple;
+            let (sin, cos) = (TAU * i as f32 / SECTORS as f32).sin_cos();
+            s.basis = [
+                [1., 0.],
+                [cos, sin],
+                [cos * cos - sin * sin, 2. * cos * sin],
+            ];
+            s.distance = slope * (1. - cos) + ripple;
         }
     }
     pub fn press(&mut self, force: f32, release: f32, speed: f32) {

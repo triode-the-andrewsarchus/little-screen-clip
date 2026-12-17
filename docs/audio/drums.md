@@ -61,7 +61,7 @@ In **Focus → Percussion**, choose the instrument, then use **Build** to compar
 
 ## Compare strokes
 
-With a regular stick on the hi-hat, open the pedal about a quarter and alternate **Tip** and **Shoulder** at the edge. The shoulder rocks the plates together, so the sound swells after the initial tap. Keep that stroke selected and click across the plate to hear how it changes. Close with Shift during the wash. MIDI note 26 plays a shoulder stroke and follows the current CC4 position. Without pedal control it plays closed.
+With a regular stick on the hi-hat, open the pedal about a quarter and alternate **Tip** and **Shoulder** at the edge. The shoulder rocks the plates together, so the sound swells after the initial tap. Keep that stroke selected and click across the plate to hear how it changes. Close with Shift during the wash. Then try a tip stroke with the pedal fully open. Listen for the upper plate ringing on its own as the rims separate. MIDI note 26 plays a shoulder stroke and follows the current CC4 position. Without pedal control it plays closed.
 
 Press a bar beside **Velocity** to play the current articulation. Drag across the eight steps to hear how a light tap builds into an accent. Space repeats the chosen stroke, including side stick, rimshot or a pedal chick.
 
