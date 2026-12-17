@@ -140,3 +140,38 @@ fn vented_wash_uses_one_decaying_return_network_and_leaves_no_sound_after_reset(
     v.install(None, p);
     assert_eq!(v.wash.scatter.as_ref().unwrap().path, [0; 4]);
 }
+
+#[test]
+fn worked_ride_spreads_the_bow_attack_without_retuning_the_bell() {
+    let (p, blank) = on_blank(RIDE, Template::Plain);
+    for r in [0.1, 0.61] {
+        let mut v = blank.clone();
+        let mut dry = blank.clone();
+        dry.wash.bow_spread = 0.;
+        dry.wash.scatter.as_mut().unwrap().pulse_loss = 0.9975;
+        for voice in [&mut v, &mut dry] {
+            voice.hit(p, r, 0.76, 0.28);
+        }
+        let mut power = [[0.; 2]; 2];
+        let mut distant = [0.; 2];
+        for i in 0..4800 {
+            let [a, b] = [v.frame(p, 0.), dry.frame(p, 0.)];
+            assert_eq!(a[0], b[0]);
+            if r < p.plate.bell {
+                assert_eq!(a, b);
+            }
+            let t = usize::from(i >= 144);
+            // A spot mic hears the local pressure. The far field sees
+            // less of that short-wave energy, even on the same strike.
+            power[0][t] += (v.local[0] + a[1]).powi(2);
+            power[1][t] += (dry.local[0] + b[1]).powi(2);
+            distant[0] += a[1].powi(2);
+            distant[1] += b[1].powi(2);
+        }
+        if r > p.plate.bell {
+            let [wet, hard] = power.map(|[click, wave]| click / wave);
+            assert!(wet < 0.8 * hard, "{power:?}");
+            assert!(distant[0] < distant[1]);
+        }
+    }
+}

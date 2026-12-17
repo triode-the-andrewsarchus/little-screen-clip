@@ -1391,6 +1391,8 @@ pub(super) struct Wash {
     pub(super) bow_focus: f32,
     bow_pressure: f32,
     bow_filter: Pair,
+    bow_drive: [f32; 4],
+    bow_spread: f32,
     moving: f32,
     radiated: f32,
     fast: f32,
@@ -1408,6 +1410,7 @@ impl Wash {
                 Box::new(PlateScatter {
                     memory: [[0.; 4]; PATH_BUFFER],
                     reflection: 1.,
+                    pulse_loss: 0.9975,
                     opening: 0.,
                     direct: 0.,
                     path: [0; 4],
@@ -1435,6 +1438,7 @@ impl Wash {
         self.directional = 0.;
         self.bow_pressure = 0.;
         self.bow_filter = [0.; 2];
+        self.bow_drive = [0.; 4];
         self.moving = 0.;
         self.radiated = 0.;
         self.fast = 0.;
@@ -1471,12 +1475,33 @@ impl Wash {
         self.directional
     }
 
-    pub fn ride(&mut self, hiss: f32, ring: f32, loss: f32, loss_rate: f32) -> Pair {
+    pub fn ride(
+        &mut self,
+        hiss: f32,
+        ring: f32,
+        loss: f32,
+        loss_rate: f32,
+        local: &mut f32,
+    ) -> Pair {
         let mut out = [hiss * ring, 0.];
         if let Some(scatter) = self.scatter.as_mut().filter(|s| s.path[0] > 0) {
-            let [plate, bright] = scatter.reflect::<1>(self.directional, hiss, loss, loss_rate);
-            out[0] += 0.82 * plate;
-            out[1] = bright;
+            // The patch radiates efficiently at short wavelengths.
+            // Shape its initial wave packet, not the returning waves or
+            // the long-lived modal bank. At 48 kHz two samples separate
+            // opposite phases around 12 kHz. The weaker second difference
+            // broadens this band and retains some low-frequency motion.
+            let amount = self.bow_spread;
+            let packet = hiss - 0.5 * amount * (self.bow_drive[1] - 0.4 * self.bow_drive[3]);
+            self.bow_drive.rotate_right(1);
+            self.bow_drive[0] = hiss;
+            let [plate, bright] = scatter.reflect::<1>(self.directional, packet, loss, loss_rate);
+            out[0] += 0.82 * (1. - 0.3 * amount) * plate;
+            // Short waves mostly cancel across the whole plate. A spot
+            // mic samples a smaller area. Its existing distance-dependent
+            // focus blends back to the far field. These two gains are
+            // calibrated radiation weights, not extra energy in the loop.
+            out[1] = (1. - 0.55 * amount) * bright;
+            *local += 3.5 * amount * bright;
         }
         out
     }
@@ -1485,7 +1510,10 @@ impl Wash {
     // about half a millisecond to build up. Difference the two smoothed
     // tip velocities to emphasize the tick without a fixed ringing note.
     fn bow_sound(&mut self, noise: f32, loss: f32) -> f32 {
-        let wave = self.contact(loss * 0.964);
+        // Broaden the initial click as energy travels away from the
+        // stick. This path is local, distinct from the long plate echo.
+        let w = self.bow_spread;
+        let wave = self.contact(loss * (0.964 + 0.012 * w));
         self.bow_filter[0] += 0.56 * (self.smooth - self.bow_filter[0]);
         self.bow_filter[1] += 0.44 * (self.bow_filter[0] - self.bow_filter[1]);
         self.bow_pressure = loss * (0.986 * self.bow_pressure + 0.036 * wave);
@@ -1493,7 +1521,7 @@ impl Wash {
             self.bow_pressure = 0.;
         }
         let motion = self.bow_filter[0] - self.bow_filter[1];
-        0.71 * wave * noise + 6.1 * self.bow_pressure * motion
+        (1. - 0.25 * w) * (0.71 * wave * noise + 6.1 * (1. - 0.5 * w) * self.bow_pressure * motion)
     }
 
     pub fn ping(&mut self, noise: f32, attack: f32, loss: f32, loss_rate: f32) -> Pair {
@@ -1647,6 +1675,7 @@ impl Wash {
 
     pub fn configure(&mut self, id: usize, p: Piece) {
         self.solved_ride = false;
+        self.bow_spread = 0.;
         self.drilled = 0.;
         self.fine = if p.holes == PRACTICE { 1. } else { 0. };
         self.edge_loss = 0.;
@@ -1838,6 +1867,7 @@ const PATH_BUFFER: usize = 1024;
 #[derive(Clone)]
 struct PlateScatter {
     reflection: f32,
+    pulse_loss: f32,
     opening: f32,
     direct: f32,
     memory: [[f32; 4]; PATH_BUFFER],
@@ -1857,6 +1887,7 @@ impl PlateScatter {
     fn configure(&mut self, id: usize, p: Piece, bands: &[Resonator; 4], plate: Option<&Solution>) {
         let (mut thickness, mut flight) = (p.thickness, [0.; 4]);
         self.reflection = 1.;
+        self.pulse_loss = 0.9975;
         self.opening = 0.;
         if let Some(s) = plate {
             let finish = &s.top.finish;
@@ -1956,7 +1987,7 @@ impl PlateScatter {
         loss: f32,
         loss_rate: f32,
     ) -> Pair {
-        self.impulse = (self.impulse * 0.9975 + contact * 0.036).min(1.5) * loss;
+        self.impulse = (self.impulse * self.pulse_loss + contact * 0.036).min(1.5) * loss;
         if self.impulse < 1e-9 {
             self.impulse = 0.;
         }

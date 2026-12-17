@@ -166,6 +166,13 @@ impl Wash {
         }
         if let Some(scatter) = &mut self.scatter {
             scatter.configure(id, p, &self.bands, Some(s));
+            if self.solved_ride {
+                // Shift the balance from direct tick to early reflections.
+                // Shorten the drive into the network, not its ring time.
+                // Fine holes vent the surface on this length scale.
+                self.bow_spread = 1. - top.fine;
+                scatter.pulse_loss -= 0.01125 * self.bow_spread;
+            }
         }
     }
 }

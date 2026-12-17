@@ -1575,7 +1575,11 @@ impl Voice {
             let burst = self.rim_contact.sound(loss);
             self.wash.hat(hiss, ring, bright_loss, p.open, burst)
         } else {
-            (self.wash.ride(hiss, ring, bright_loss, loss_rate), 0.)
+            (
+                self.wash
+                    .ride(hiss, ring, bright_loss, loss_rate, &mut self.local[0]),
+                0.,
+            )
         };
         detail += clash * spray;
         let rate = if self.id == RIDE {
