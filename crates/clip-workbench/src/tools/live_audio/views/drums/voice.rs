@@ -16,6 +16,46 @@ pub use wires::Positions;
 pub const RATE: f32 = super::super::stereo::RATE as f32;
 // Head radiation at the microphone. Calibrated with a lossy kick face.
 const KICK_RESPONSE: f32 = 1.;
+
+// Four short Schroeder allpasses for unresolved propagation paths
+// inside a drum and out to the microphones.
+#[derive(Clone)]
+pub(super) struct Scatter<const LEN: usize = 32> {
+    pub(super) history: [[f32; LEN]; 4],
+    pub(super) gain: f32,
+    pub(super) wet: f32,
+    pub(super) delays: [usize; 4],
+}
+impl<const LEN: usize> Default for Scatter<LEN> {
+    fn default() -> Self {
+        Self {
+            history: [[0.; LEN]; 4],
+            gain: 0.,
+            wet: 0.,
+            delays: [0; 4],
+        }
+    }
+}
+
+impl<const LEN: usize> Scatter<LEN> {
+    pub(super) fn clear(&mut self) {
+        self.history.fill([0.; LEN]);
+    }
+
+    pub(super) fn phase(&mut self, input: f32, pos: usize) -> f32 {
+        if self.wet == 0. {
+            return input;
+        }
+        let mut sample = input;
+        for (buf, lag) in self.history.iter_mut().zip(self.delays) {
+            let prev = buf[pos.wrapping_sub(lag) % LEN];
+            let next = self.gain * sample + prev;
+            buf[pos % LEN] = sample - self.gain * next;
+            sample = next;
+        }
+        input + self.wet * (sample - input)
+    }
+}
 const TOM_RESPONSE: f32 = 1.55;
 
 #[derive(Default, Clone, Copy)]

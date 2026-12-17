@@ -5,7 +5,7 @@ mod room;
 use super::{
     model::*,
     surface::{Buzz, bed_pickup},
-    voice::{RATE, Voice},
+    voice::{RATE, Scatter, Voice},
 };
 pub use console::Incidence;
 use console::{Console, Levels, Spill};
@@ -129,25 +129,6 @@ struct Tap {
     rear: f32,
     rear_delay: usize,
 }
-// Four short Schroeder allpasses, shared by the overhead surface
-// projection and the longer room reflection paths.
-struct Scatter<const LEN: usize = 32> {
-    history: [[f32; LEN]; 4],
-    gain: f32,
-    wet: f32,
-    delays: [usize; 4],
-}
-impl<const LEN: usize> Default for Scatter<LEN> {
-    fn default() -> Self {
-        Self {
-            history: [[0.; LEN]; 4],
-            gain: 0.,
-            wet: 0.,
-            delays: [0; 4],
-        }
-    }
-}
-
 impl Scatter {
     // Matched delay sums retain the geometric arrival difference at low frequencies.
     fn set(&mut self, span: f32, near: bool, kick: bool) {
@@ -163,24 +144,8 @@ impl Scatter {
             (false, false) => [5, 7, 14, 24],
         };
         if self.wet == 0. {
-            self.history = [[0.; 32]; 4];
+            self.clear();
         }
-    }
-}
-
-impl<const LEN: usize> Scatter<LEN> {
-    fn phase(&mut self, input: f32, pos: usize) -> f32 {
-        if self.wet == 0. {
-            return input;
-        }
-        let mut sample = input;
-        for (buf, lag) in self.history.iter_mut().zip(self.delays) {
-            let prev = buf[pos.wrapping_sub(lag) % LEN];
-            let next = self.gain * sample + prev;
-            buf[pos % LEN] = sample - self.gain * next;
-            sample = next;
-        }
-        input + self.wet * (sample - input)
     }
 }
 

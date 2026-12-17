@@ -204,7 +204,7 @@ impl Field {
     }
     fn clear(&mut self) {
         for path in &mut self.reflections {
-            path.history.fill([0.; 512]);
+            path.clear();
         }
         for line in &mut self.lines {
             line.data.fill(0.);

@@ -18,6 +18,7 @@ struct Strand {
 #[derive(Clone, Default)]
 pub(super) struct Bed {
     lanes: [Strand; LANES],
+    cavity: Cavity,
     loss: f32,
     tone: f32,
     gain: f32,
@@ -30,6 +31,7 @@ pub(super) struct Bed {
     colour: f32,
     shell: f32,
     shell_low: f32,
+    cavity_low: f32,
     shell_corner: f32,
     underside: f32,
     previous_coil: f32,
@@ -37,8 +39,59 @@ pub(super) struct Bed {
     last: f32,
 }
 
+// A collision at the bottom head also sends sound back to the batter.
+// Store the pressure itself so changing the strainer never re-excites
+// the cavity from an old envelope.
+#[derive(Clone)]
+struct Cavity {
+    path: Scatter<256>,
+    pressure: [f32; 256],
+    lag: usize,
+    pos: usize,
+    low: f32,
+}
+impl Default for Cavity {
+    fn default() -> Self {
+        Self {
+            path: Scatter::default(),
+            pressure: [0.; 256],
+            lag: 0,
+            pos: 0,
+            low: 0.,
+        }
+    }
+}
+impl Cavity {
+    fn configure(&mut self, p: Piece) {
+        // The lower capsule's delay already includes one traversal from
+        // the batter. Reference both emissions to that same clock.
+        let across = RATE / 34300.;
+        self.lag = (2. * p.shell_cm() * across).round() as usize;
+        let diameter = p.size * 2.54 * across;
+        self.path.delays =
+            [0.66, 1.19, 1.61, 2.43].map(|x| (diameter * x).round().clamp(1., 255.) as usize);
+        self.path.gain = 0.48;
+        self.path.wet = 1.;
+    }
+    fn clear(&mut self) {
+        self.path.clear();
+        self.pressure.fill(0.);
+        self.low = 0.;
+    }
+    fn transmit(&mut self, pressure: f32) -> f32 {
+        self.pressure[self.pos] = pressure;
+        let arrived = self.pressure[self.pos.wrapping_sub(self.lag) % self.pressure.len()];
+        self.low += 0.48 * (arrived - self.low);
+        let reflections = self.path.phase(self.low, self.pos);
+        self.pos = (self.pos + 1) % self.pressure.len();
+        // Fit the weak direct arrival separately from the diffuse return.
+        0.044 * self.low + 0.59 * reflections
+    }
+}
+
 impl Bed {
     pub fn configure(&mut self, p: Piece) {
+        self.cavity.configure(p);
         let t = p.wire_tension;
         let kind = p.variant;
         // Effective transverse wave speeds and brightness for coiled steel,
@@ -93,12 +146,14 @@ impl Bed {
             s.speed.fill(0.);
             s.load.fill(0.);
         }
+        self.cavity.clear();
         self.energy = 0.;
         self.contact_power = 0.;
         self.diffusion = 0.;
         self.colour = 0.;
         self.shell = 0.;
         self.shell_low = 0.;
+        self.cavity_low = 0.;
         self.underside = 0.;
         self.previous_coil = 0.;
         self.coil = 0.;
@@ -178,9 +233,15 @@ impl Bed {
         let mode = drive + 1.20 * self.coil - 0.64 * self.previous_coil;
         self.previous_coil = self.coil;
         self.coil = mode;
+        let coil = 0.10 * texture * self.coil;
+        let through_air = self.cavity.transmit(coil);
+        // Both paths radiate from the same finite batter head.
+        self.cavity_low += self.shell_corner * (through_air - self.cavity_low);
+        let through_air = through_air - self.cavity_low;
         [
-            self.gain * (0.036 * high + 0.15 * texture * (self.shell - self.shell_low)),
-            self.gain * (0.023 * high + 0.10 * texture * self.coil),
+            self.gain
+                * (0.036 * high + 0.126 * texture * (self.shell - self.shell_low) + through_air),
+            self.gain * (0.023 * high + coil),
         ]
     }
 }
@@ -222,6 +283,24 @@ impl Strand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wire_return_follows_the_shell_depth_and_clears_when_released() {
+        let mut p = Kit::default().pieces[SNARE];
+        let mut bed = Bed::default();
+        for depth in [3., 5.5, 8., 24.] {
+            p.depth = depth;
+            bed.configure(p);
+            let arrival = (2. * depth * 0.0254 * RATE / 343.).round() as usize;
+            for i in 0..arrival {
+                assert_eq!(bed.cavity.transmit(f32::from(i == 0)), 0.);
+            }
+            assert!(bed.cavity.transmit(0.) > 0.);
+            assert!((0..256).any(|_| bed.cavity.transmit(0.).abs() > 0.04));
+            bed.damp();
+            assert!((0..1024).all(|_| bed.cavity.transmit(0.) == 0.));
+        }
+    }
 
     #[test]
     fn wire_texture_reaches_the_low_mids_without_a_bass_rumble() {

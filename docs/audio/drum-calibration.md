@@ -658,3 +658,19 @@ The initial stick tip was audible but a fresh noise draw dominated much of the s
 One useful check is whether narrow peaks in the wash persist. Use 80 ms Hann windows at 32–112 and 112–192 ms, average stereo power, subtract the 180 Hz smoothed log spectrum from the 20 Hz smoothed one and correlate the residuals. In 3.9–8 kHz the median on 31 simulated Jazz strokes from the FreeJazz pattern went from 0.11 to 0.81. Both isolated comparisons (120 Sweetwater strokes and 26 ENST strokes) gave 0.78. The 87 MusicDelta jazz examples only gave 0.44. Other instruments and earlier strokes share the recorded channels. Check the strongest individual time lag too. A version without dispersion had a conspicuous repeated echo.
 
 Hand damping is about 3 dB stronger at 250–270 ms. The first millisecond on the ENST timing test is now 9.0 dB above the later tap against 7.6 recorded. The recorded player also accents the rhythm more than the near-constant FreeJazz ride velocities imply.
+
+### Which snare face leads?
+
+The first sound at the top is the stick. On the paired recordings a small part of the *later* treble is heard at the bottom first. A whole-hit correlation masks this reversal. Align on the first crossing of 5% of the pair peak. Filter each channel to 2.1–9.4 kHz, calculate the signed cross-correlation normalized by both window norms, and average the curves across strikes before finding the strongest negative peak within ±110 samples. Positive delay means the bottom leads. Use the captured polarity, before the mixer's inversion, at 48 kHz.
+
+| Pair | 0–8 ms | 8–40 ms | 40–85 ms |
+|---|---:|---:|---:|
+| Crocell | −21 | +14 | +29 |
+| DRS | −29 | +16 | +16 |
+| Big Rusty center | −86 | +73 | +73 |
+| Studio before | −20 | −21 | −19 |
+| Studio after | −20 | +20 | +20 |
+
+Use 72 Studio strikes across six radii and twelve strengths, varying the seed for each. With the same seed at every fresh launch the same noise sequence repeats and dominates the average. The middle window's peak is weak (about −0.10 after, compared with −0.03 before). The estimate includes the microphone geometry. It cannot determine drum depth from a recording.
+
+The wire pressure now reaches the top via a weak direct path and a dispersed return. Depth controls the first arrival, diameter scales the distribution of later paths, and both face-specific textures remain. On eleven ENST performances, comparing the first 30 seconds with strengths estimated from short close-mic bursts, the 1.2–15 kHz power on soft hits at 40–70 ms moved from −7 to −3 dB relative to the first 20 ms. The recorded median was −3 dB. These are different sets of qualifying hits (140 synthetic, 124 recorded). Recorded channels also include other instruments. The model now leans bright around 3.5–8.5 kHz on those soft hits.
