@@ -163,11 +163,6 @@ def compare(kind, path, split="train", extended=False):
             if kind == "kick":
                 name = "kick"
             groups[name].append(stats(audio[:, channel] if audio.ndim == 2 else audio, rate, extended))
-    report(groups, kind, path, extended)
-
-
-def report(groups, kind, path, extended):
-    """Show column medians, summing the optional truncation flag separately."""
     if not groups:
         raise ValueError(f"No {kind} recordings in {path}")
     print(f"{kind:24}   n   attack (Hz, centroid, dB hi)   body   last -20 / -40 dB, peak time (ms)")
@@ -176,14 +171,15 @@ def report(groups, kind, path, extended):
               "(% of band, dB vs attack) at 90–200 ms in 700–1500 and 1500–4000 Hz, "
               "then takes ending near the -40 dB crossing")
     for name, rows in sorted(groups.items()):
-        columns = np.array(rows).T
+        columns = list(np.array(rows).T)
+        counts = []
+        if extended:
+            counts.append(str(int(columns.pop().sum())))
         values = []
-        for column in (columns[:-1] if extended else columns):
+        for column in columns:
             valid = column[np.isfinite(column)]
             values.append(f"{np.median(valid):.0f}" if len(valid) else "–")
-        if extended:
-            values.append(str(int(columns[-1].sum())))
-        print(f"{name:24} {len(rows):3}", " ".join(values))
+        print(f"{name:24} {len(rows):3}", " ".join(values + counts))
 
 
 if __name__ == "__main__":
