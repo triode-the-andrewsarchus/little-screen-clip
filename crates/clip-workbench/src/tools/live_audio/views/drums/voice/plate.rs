@@ -279,6 +279,7 @@ impl Voice {
             // bow also drives a slower wash that can survive the next hit.
             let rim = ((r - 0.70) / 0.26).clamp(0., 1.);
             let rim = rim * rim * (3. - 2. * rim);
+            self.wash.bow_focus = surface::bow_pickup(p, self.strike);
             self.wash.edge = rim;
             self.wash.bow = ((r - p.plate.bell) / 0.18).clamp(0., 1.) * (1. - rim * rim);
             // Perforated cups spread the impulse into the wash instead
@@ -689,6 +690,44 @@ mod tests {
             }
             assert!(circular < 0.09 * total, "{circular} vs {total}");
         }
+    }
+
+    #[test]
+    fn ride_bow_packet_spreads_past_first_contact_and_favors_the_near_mic() {
+        let mut near = Kit::default().pieces[RIDE];
+        near.azimuth = 0.;
+        near.angle = 0.;
+        near.close = 8.;
+        let far = Piece {
+            azimuth: 180.,
+            ..near
+        };
+        let [mut a, mut b] = [near, far].map(|p| {
+            let mut v = Voice::new(RIDE, p);
+            v.hit(p, p.radial, 0.65, 0.);
+            v
+        });
+        let mut packet = [0.; 3];
+        let mut energy = [0.; 2];
+        for i in 0..480 {
+            assert_eq!(a.frame(near, 0.), b.frame(far, 0.));
+            packet[if i < 48 {
+                0
+            } else if i < 144 {
+                1
+            } else {
+                2
+            }] += a.bow_onset.powi(2);
+            energy[0] += a.local[0].powi(2);
+            energy[1] += b.local[0].powi(2);
+        }
+        let [first, next, rest] = packet;
+        assert!(next > first * 0.2 && rest < next, "{packet:?}");
+        assert!(energy[0] > 1.5 * energy[1], "{energy:?}");
+        a.configure(far);
+        assert_eq!(a.wash.bow_focus, b.wash.bow_focus);
+        a.wash.rest();
+        assert_eq!(a.wash.bow_pressure, 0.);
     }
 
     #[test]
@@ -1206,6 +1245,9 @@ pub(super) struct Wash {
     pressure_loss: f32,
     pub(super) rebound: f32,
     directional: f32,
+    pub(super) bow_focus: f32,
+    bow_pressure: f32,
+    bow_filter: Pair,
     moving: f32,
     radiated: f32,
     fast: f32,
@@ -1245,6 +1287,8 @@ impl Wash {
         self.pressure_loss = 0.;
         self.rebound = 0.;
         self.directional = 0.;
+        self.bow_pressure = 0.;
+        self.bow_filter = [0.; 2];
         self.moving = 0.;
         self.radiated = 0.;
         self.fast = 0.;
@@ -1283,10 +1327,25 @@ impl Wash {
         let mut out = [hiss * ring, 0.];
         if let Some(scatter) = self.scatter.as_mut().filter(|s| s.path[0] > 0) {
             let [plate, bright] = scatter.reflect::<1>(self.directional, hiss, loss, loss_rate);
-            out[0] += plate;
+            out[0] += 0.82 * plate;
             out[1] = bright;
         }
         out
+    }
+
+    // Fast contact launches a short packet of bending waves. It takes
+    // about half a millisecond to build up. Difference the two smoothed
+    // tip velocities to emphasize the tick without a fixed ringing note.
+    fn bow_sound(&mut self, noise: f32, loss: f32) -> f32 {
+        let wave = self.contact(loss * 0.964);
+        self.bow_filter[0] += 0.56 * (self.smooth - self.bow_filter[0]);
+        self.bow_filter[1] += 0.44 * (self.bow_filter[0] - self.bow_filter[1]);
+        self.bow_pressure = loss * (0.986 * self.bow_pressure + 0.036 * wave);
+        if self.bow_pressure < 1e-9 {
+            self.bow_pressure = 0.;
+        }
+        let motion = self.bow_filter[0] - self.bow_filter[1];
+        0.71 * wave * noise + 6.1 * self.bow_pressure * motion
     }
 
     pub fn ping(&mut self, noise: f32, attack: f32, loss: f32, loss_rate: f32) -> Pair {
@@ -1299,8 +1358,7 @@ impl Wash {
             m.step(loss);
             ping += m.x[0];
         }
-        // The first contact radiates before the broader diffuse tap.
-        let contact = 2.72 * self.contact(loss * 0.964) * noise;
+        let contact = self.bow_sound(noise, loss);
         ping += contact;
         let onset = 1.6 * contact;
         if self.moving.max(self.radiated) < 1e-6 {

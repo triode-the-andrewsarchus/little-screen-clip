@@ -329,6 +329,9 @@ impl Voice {
                 body.beater_focus = surface::beater_pickup(p.close_mic(), self.strike);
             }
         }
+        if self.id == RIDE {
+            self.wash.bow_focus = surface::bow_pickup(p, self.strike);
+        }
         self.configure_radiation(p.close_mic());
         for (pad, gel) in self.pads.iter_mut().zip(p.gels) {
             pad.configure(self.id, p.size, gel, &self.modes[..self.count]);
@@ -1410,8 +1413,11 @@ impl Voice {
         self.filtered[0] += rate * (detail - self.filtered[0]);
         self.filtered[1] += rate * (self.filtered[0] - self.filtered[1]);
         let [ping, onset] = if self.id == RIDE {
-            self.wash
-                .ping(hiss + 0.56 * self.low, self.attack, bright_loss, loss_rate)
+            let pair = self
+                .wash
+                .ping(hiss + 0.56 * self.low, self.attack, bright_loss, loss_rate);
+            self.local[0] += self.wash.bow_focus * pair[1];
+            pair
         } else {
             [0., hat_onset]
         };

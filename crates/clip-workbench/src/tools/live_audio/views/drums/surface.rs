@@ -163,14 +163,25 @@ fn capsule_radius(p: Piece, height: f32) -> f32 {
     (p.radial - 0.90 * p.polar.gradient() * height * p.angle.to_radians().sin()).max(0.)
 }
 
+// Squared offset of a strike from the projected capsule, in radii.
+fn strike_offset(p: Piece, [r, angle, _]: [f32; 3]) -> f32 {
+    let mic = capsule_radius(p, p.close / (p.size * 1.27));
+    let cos = (angle - p.azimuth.to_radians()).cos();
+    (mic * mic + r * r - 2. * mic * r * cos).max(0.)
+}
+
+// Local bow radiation spreads over a larger patch as the mic recedes.
+// The mixer applies the remaining height loss to all local motion.
+pub fn bow_pickup(p: Piece, strike: [f32; 3]) -> f32 {
+    let height = p.close / (p.size * 1.27);
+    1.24 / (1. + strike_offset(p, strike) / (0.16 + height * height)).sqrt()
+}
+
 // Additional near-field pressure at the beater. Smooth the distance
 // over a few cm of moving film around the contact patch. The exponent
 // and bound are empirical, over and above the ordinary mic attenuation.
-pub fn beater_pickup(p: Piece, [r, angle, _]: [f32; 3]) -> f32 {
-    let radius = p.size * 1.27;
-    let mic = capsule_radius(p, p.close / radius);
-    let cos = (angle - p.azimuth.to_radians()).cos();
-    let lateral_sq = radius.powi(2) * (mic * mic + r * r - 2. * mic * r * cos);
+pub fn beater_pickup(p: Piece, strike: [f32; 3]) -> f32 {
+    let lateral_sq = (p.size * 1.27).powi(2) * strike_offset(p, strike);
     let spread_sq = 5_f32.powi(2) + (p.beater.patch_mm * 0.05).powi(2);
     let distance_sq = p.close.powi(2) + lateral_sq + spread_sq;
     // A capsule further down the shell averages over the patch.
