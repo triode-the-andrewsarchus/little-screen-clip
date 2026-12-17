@@ -388,9 +388,22 @@ impl Voice {
         let scale = response * area * p.head_mass(self.id, 0) / load * patch;
         let top = surface::pickup(self.id, 0, p)[0];
         let bottom = surface::pickup(self.id, 0, under)[0];
+        // The kick's broad pressure field rises with frequency below
+        // ka ≈ 1. Use the one-pole magnitude at each ring, normalized
+        // to the note. Overheads filter their own velocity signal.
+        let corner = if self.id == KICK {
+            343. / (TAU * p.size * 0.0127)
+        } else {
+            0.
+        };
+        let reference = 1_f32.hypot(corner / p.pitch(self.id));
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
             let gain = scale * surface::ring_mean(self.id, k);
+            if gain == 0. {
+                continue;
+            }
             m.radiation += gain;
+            let gain = gain * (reference / 1_f32.hypot(corner / m.hz));
             m.mic[0] += gain * top;
             m.under[0] += gain * bottom * m.underside;
         }
@@ -1439,6 +1452,25 @@ impl Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kick_capsule_hears_rings_at_a_nodal_circle_without_boosting_overheads() {
+        let mut p = Kit::default().pieces[KICK];
+        // At the first zero of J0 on the (0,2) mode the local
+        // patch is stationary. Isolate the broad pressure path.
+        p.radial = 2.40483 / 5.52008;
+        p.angle = 0.;
+        let v = Voice::new(KICK, p);
+        let m = &v.modes[3];
+        let pickup = surface::pickup(KICK, 0, p)[0];
+        let area = PI * (p.size * 0.0127).powi(2);
+        let mean =
+            surface::ring_mean(KICK, 3) * area * p.head_mass(KICK, 0) / (0.016 + 0.06 * area);
+        let ratio = m.mic[0] / (mean * pickup);
+        assert!((1.8..2.3).contains(&ratio), "{ratio}");
+        // The ordinary modal radiation and signed mean have opposite signs.
+        assert!(m.radiation < 0. && m.radiation > mean);
+    }
 
     #[test]
     fn snare_dipoles_exchange_energy_across_the_cavity() {
