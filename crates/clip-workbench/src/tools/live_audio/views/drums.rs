@@ -143,6 +143,7 @@ impl Drums {
 
     fn midi(&mut self, ui: &Ui) {
         if !self.midi_on {
+            self.pad_view.follow = false;
             self.pad_view.learning = None;
             self.release_inputs(|_, _| false);
             self.midi = None;
@@ -248,6 +249,14 @@ impl Drums {
             if !self.motion.focused && !self.mix_mode {
                 ui.selectable_value(&mut self.top_down, false, "Angled");
                 ui.selectable_value(&mut self.top_down, true, "Top");
+                ui.separator();
+            }
+            if self.motion.focused && !self.mix_mode {
+                if ui.checkbox(&mut self.pad_view.follow, "Follow pads")
+                    .on_hover_text("Focus on the last MIDI pad played. Keep this off to watch one instrument while playing the kit.")
+                    .changed() && self.pad_view.follow {
+                    self.midi_on = true;
+                }
                 ui.separator();
             }
             let playing = self.play.looping;
@@ -400,12 +409,12 @@ impl Drums {
                 if ui
                     .selectable_label(
                         self.play.stroke == Stroke::Surface
-                            && stage::zone(i, self.play.radius, piece) == zone,
+                            && stage::zone(i, self.play.radius[i], piece) == zone,
                         zone,
                     )
                     .clicked()
                 {
-                    self.play.radius = r;
+                    self.play.radius[i] = r;
                     self.strike();
                 }
             }

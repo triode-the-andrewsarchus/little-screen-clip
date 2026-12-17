@@ -529,8 +529,8 @@ impl Drums {
         if self.play.selected != i {
             self.select(i);
         }
-        self.play.angle = point.angle();
-        self.play.radius = point.length().min(1.);
+        self.play.angle[i] = point.angle();
+        self.play.radius[i] = point.length().min(1.);
         self.play.stroke = Stroke::Surface;
         self.trigger(Action::Sweep { speed });
     }
@@ -546,11 +546,11 @@ impl Drums {
         ));
         if response.clicked() || response.secondary_clicked() {
             self.select(i);
-            self.play.angle = delta.angle();
-            self.play.radius = radial;
             if response.secondary_clicked() {
                 self.trigger(Action::Choke(i));
             } else {
+                self.play.angle[i] = delta.angle();
+                self.play.radius[i] = radial;
                 self.strike();
             }
         }
@@ -601,7 +601,7 @@ impl Drums {
             selected,
         );
         if selected {
-            let dot = c + face.project(Vec2::angled(self.play.angle) * self.play.radius);
+            let dot = c + face.project(Vec2::angled(self.play.angle[i]) * self.play.radius[i]);
             p.circle_stroke(dot, 5., (2., Color32::BLACK));
             p.circle_stroke(dot, 7., (1.5, Color32::WHITE));
         }

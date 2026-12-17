@@ -71,9 +71,11 @@ impl Play {
                 side: self.stroke == Stroke::CrossStick,
                 velocity,
             },
-            (SNARE, Stroke::Buzz(kind)) => Action::Press(kind, self.radius, velocity),
+            (SNARE, Stroke::Buzz(kind)) => {
+                Action::Press(kind, self.radius[self.selected], velocity)
+            }
             (HAT, Stroke::Pedal) => Action::Foot(velocity),
-            _ => Action::Hit(self.selected, self.radius, velocity),
+            _ => Action::Hit(self.selected, self.radius[self.selected], velocity),
         }
     }
     fn practice(mut self, n: usize) -> (Action, f32, f32) {
@@ -87,7 +89,7 @@ impl Play {
             }
             Pattern::Sweep => {
                 self.stroke = Stroke::Surface;
-                self.radius = 0.06 + (n % 8) as f32 * 0.13;
+                self.radius[self.selected] = 0.06 + (n % 8) as f32 * 0.13;
                 quarter
             }
             Pattern::Doubles => {
@@ -121,9 +123,9 @@ impl Play {
         // Small tangential offset left and right of the chosen playing
         // point, retaining its distance from the rim for both hands.
         let angle = if self.selected == KICK {
-            self.angle
+            0.
         } else {
-            self.angle + side * 0.23
+            side * 0.23
         };
         (self.repeat(), angle, frames)
     }
@@ -137,9 +139,10 @@ impl Engine {
         let quarter = RATE * 60. / play.bpm;
         let frames = match play.groove {
             Pattern::TomRun => {
+                let id = [2, 3, 4, SNARE][s / 4];
                 self.strike(
-                    [2, 3, 4, SNARE][s / 4],
-                    play.radius,
+                    id,
+                    play.radius[id],
                     play.strength * if s.is_multiple_of(2) { 1. } else { 0.54 },
                 );
                 quarter * 0.25
@@ -245,7 +248,7 @@ mod tests {
             else {
                 panic!()
             };
-            assert_eq!(angle < play.angle, i < 2);
+            assert_eq!(angle < 0., i < 2);
             assert_eq!(velocity < play.strength, i % 2 == 1);
         }
     }

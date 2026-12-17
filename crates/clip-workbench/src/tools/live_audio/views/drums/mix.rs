@@ -177,18 +177,19 @@ impl Drums {
         if id < N {
             let p = &mut self.kit.pieces[id];
             let base = Kit::default().pieces[id];
+            let mut place = false;
             panel(ui, "Microphones", color(id), |ui| {
                 slider(ui, "Top", &mut p.level, 0., 1., base.level, "");
                 slider(ui, "Under", &mut p.bottom, 0., 1., base.bottom, "");
                 ui.checkbox(&mut p.invert, "Reverse under polarity");
-                if ui.button("Place microphones").clicked() {
-                    self.mix_mode = false;
-                    self.play.selected = id;
-                    self.play.stroke = Stroke::Surface;
-                    self.page = 2;
-                    self.motion.show_mics = true;
-                }
+                place = ui.button("Place microphones").clicked();
             });
+            if place {
+                self.mix_mode = false;
+                self.select(id);
+                self.page = 2;
+                self.motion.show_mics = true;
+            }
         } else {
             self.bus_controls(ui, id);
         }

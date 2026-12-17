@@ -788,6 +788,28 @@ impl Default for Pads {
         }
     }
 }
+pub fn pad_target(note: u8) -> (usize, f32) {
+    match note {
+        35 | 36 => (KICK, 0.12),
+        37 | 40 => (SNARE, 0.97),
+        38 => (SNARE, 0.23),
+        41 | 43 => (4, if note == 41 { 0.45 } else { 0.88 }),
+        45 | 47 => (3, if note == 45 { 0.42 } else { 0.88 }),
+        48 | 50 => (2, if note == 48 { 0.31 } else { 0.88 }),
+        42 | 44 | 46 => (HAT, 0.72),
+        26 => (HAT, 0.96),
+        49 | 57 => (CRASH, if note == 49 { 0.92 } else { 0.61 }),
+        51 | 59 => (RIDE, if note == 51 { 0.59 } else { 0.94 }),
+        53 => (RIDE, 0.12),
+        52 => (CHINA, 0.84),
+        55 => (SPLASH, 0.8),
+        65 => (TIMP, 0.64),
+        66 => (TAIKO, 0.32),
+        67 => (ROTO, 0.34),
+        _ => unreachable!("pad target is a member of PAD_KEYS"),
+    }
+}
+
 impl Pads {
     fn valid(&self) -> bool {
         self.notes

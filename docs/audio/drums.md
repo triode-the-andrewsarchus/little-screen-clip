@@ -4,7 +4,7 @@ Open **Audio → Drums** or run `clip-workbench --tool drums` in its own window.
 
 ## Start with a sound
 
-1. Pick a kit. Strike a head or cymbal anywhere on its surface. Move from the center toward the rim to hear the attack change. Right-click to damp it. The letter on each instrument plays it, and Space repeats the last selection. **Percussion** switches to timpani, taiko and rototom.
+1. Pick a kit. Strike a head or cymbal anywhere on its surface. Move from the center toward the rim to hear the attack change. Right-click to damp it. Each piece remembers its own strike point for the session. Press its letter to play there again, or Space to repeat the selected stroke. **Percussion** switches to timpani, taiko and rototom.
 2. Start **Repeat selected** on the kick or a tom. Nearby hits can vibrate the snare head and make its wires buzz. Turn **Sympathy** down to zero to hear the same hit without that coupling. **Mic bleed** controls how much the other close mics pick up. It leaves the drum vibrations alone.
 3. Choose **Copy A → B**, switch to B and change one thing. Try releasing the kick beater, opening the port, taking the wires off a snare or drilling a cymbal. Switch between A and B without restarting the beat. The gold lines mark resonances of the other setup. The output plot shows stereo peaks over the last two seconds in dBFS.
 4. Use **Save kit** to store a named setup in `drum-kits.json` next to the user configuration. Presets remain available. Select an existing custom name to update it. Each side keeps an independent history. To recover the setup overwritten by **Copy A → B**, switch to B and undo. A dot before the name marks unsaved edits.
@@ -38,6 +38,8 @@ Press a bar beside **Velocity** to play the current articulation. Drag across th
 Use the loop menu for a hands-free comparison. **Soft to loud** climbs to the chosen velocity in eight hits. **Center to edge** uses surface hits at eight radii. **Double strokes** alternate pairs with a softer rebound. **Flams** let you set the delay from grace note to accent. **Crescendo roll** alternates 32 hits and leaves a beat to hear the tail. These are listening exercises informed by the [PAS rudiments](https://pas.org/wp-content/uploads/2024/04/pas-rudiments.pdf).
 
 ## Set up drum pads
+
+In **Focus**, turn on **Follow pads** to switch the mesh and analysis to the last pad you played. This turns on MIDI input. Leave it off to study one piece as you play the rest of the kit. Kit, Mixer and Pad mapping keep your selection in place.
 
 Open **Pad mapping**. Press **Learn** beside an articulation, then hit the matching pad. An existing assignment swaps places with the one you just changed. Use **Play** to hear a row without sending MIDI. The curve shows how stick velocity maps to the model. Lower the minimum velocity to keep ghost notes and raise it to suppress false triggers. A pedal that opens the hat when pressed needs **Reverse CC4 pedal**. **Save kit** stores the assignments and response controls. The [Addictive Drums MIDI mapping guide](https://support.xlnaudio.com/hc/en-us/articles/16593408783389-MIDI-Mapping-Window) informed this workflow.
 

@@ -22,8 +22,8 @@ pub struct Play {
     pub stroke: Stroke,
     pub flam_ms: f32,
     pub bpm: f32,
-    pub radius: f32,
-    pub angle: f32,
+    pub radius: [f32; N],
+    pub angle: [f32; N],
     pub strength: f32,
     pub looping: bool,
     pub solo: usize,
@@ -33,14 +33,22 @@ pub struct Play {
 }
 impl Default for Play {
     fn default() -> Self {
+        // Each instrument starts on its main pad zone. More specialised
+        // articulations follow it in the mapping.
+        let mut radius = [0.; N];
+        for note in PAD_KEYS.into_iter().rev() {
+            let (id, r) = pad_target(note);
+            radius[id] = r;
+        }
+        radius[SNARE] = 0.29;
         Self {
             selected: SNARE,
             groove: Pattern::Backbeat,
             stroke: Stroke::Surface,
             flam_ms: 26.,
             bpm: 96.,
-            radius: 0.29,
-            angle: 0.,
+            radius,
+            angle: [0.; N],
             strength: 0.76,
             looping: false,
             solo: 0,
@@ -318,25 +326,26 @@ impl Engine {
         self.state = new;
         if let Some(action) = msg.action {
             let duplicate = self.pedal_age <= 1920 && last.kit.pieces[HAT].open <= 0.12;
-            self.articulate(action, new.play.angle, duplicate);
+            self.articulate(action, 0., duplicate);
         }
     }
-    fn articulate(&mut self, action: Action, angle: f32, duplicate: bool) {
+    fn articulate(&mut self, action: Action, offset: f32, duplicate: bool) {
+        let angle = |id: usize| self.state.play.angle[id] + offset;
         let id = match action {
             Action::Sweep { speed } => {
                 let play = self.state.play;
                 let i = play.selected;
                 self.voices[i].sweep(
                     self.state.kit.pieces[i],
-                    play.radius,
-                    angle,
+                    play.radius[i],
+                    angle(i),
                     play.strength,
                     speed,
                 );
                 i
             }
             Action::Hit(i, r, v) => {
-                self.voices[i].hit(self.state.kit.pieces[i], r, v, angle);
+                self.voices[i].hit(self.state.kit.pieces[i], r, v, angle(i));
                 i
             }
             Action::Press(buzz, radius, velocity) => {
@@ -344,13 +353,13 @@ impl Engine {
                     self.state.kit.pieces[SNARE],
                     radius,
                     velocity,
-                    angle,
+                    angle(SNARE),
                     buzz,
                 );
                 SNARE
             }
             Action::Rim { side, velocity } => {
-                self.voices[SNARE].rim(self.state.kit.pieces[SNARE], side, velocity, angle);
+                self.voices[SNARE].rim(self.state.kit.pieces[SNARE], side, velocity, angle(SNARE));
                 SNARE
             }
             Action::Foot(speed) => {
@@ -375,7 +384,7 @@ impl Engine {
         self.pedal_age = 0;
     }
     fn strike(&mut self, i: usize, r: f32, v: f32) {
-        self.articulate(Action::Hit(i, r, v), self.state.play.angle, false);
+        self.articulate(Action::Hit(i, r, v), 0., false);
     }
     fn frame(&mut self) -> [f32; 2] {
         self.pedal_age = self.pedal_age.saturating_add(1);

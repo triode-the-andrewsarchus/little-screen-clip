@@ -634,8 +634,8 @@ impl Drums {
                     tap = self.tuner.show(ui, id, p, setup);
                 });
                 if let Some(angle) = tap {
-                    self.play.angle = angle;
-                    self.play.radius = 1. - 2. / p.size;
+                    self.play.angle[id] = angle;
+                    self.play.radius[id] = 1. - 2. / p.size;
                     self.strike();
                 }
             }

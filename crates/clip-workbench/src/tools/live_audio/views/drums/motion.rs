@@ -629,8 +629,8 @@ impl Drums {
             let travel = res.drag_delta() / vec2(r, r * layer.tilt());
             self.sweep_at(ui, &res, id, delta, travel);
             if res.clicked() && !hardware {
-                self.play.angle = delta.angle();
-                self.play.radius = delta.length().min(1.);
+                self.play.angle[id] = delta.angle();
+                self.play.radius[id] = delta.length().min(1.);
                 self.strike();
             }
         }
