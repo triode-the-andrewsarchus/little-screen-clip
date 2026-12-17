@@ -800,3 +800,9 @@ Use maple as a proxy, 275/340 Hz tap pitches, no damping, a top mic 4 cm up at 7
 Use the [held stick bending mode](https://www.speech.kth.se/publications/masterprojects/2006/AndreasWagner.pdf) on ordinary hits and rolls. A momentary loss of pressure during shaft vibration should barely excite the shell again. The recovery rate is an estimate. With the same estimated open setup at 27% radius and strengths 0.58 to 0.856 in 0.012 increments, the largest adjacent change at 1.4–4 kHz in the first 27 ms was 2.8 dB with flex and immediate retriggering, 1.1 dB with the revised contact and texture.
 
 On the 14 qualifying MusicDelta songs above, 2.1–5.5 kHz moves from −12.6 to −11.8 dB against −11.2. At 850–2,100 Hz it only moves from −14 to −13.7 dB against −11.7. In the FreeJazz fill at 15–18.6 s the simulated backbeats still separate too clearly from the wash.
+
+### Stereo placement in a band
+
+Use **Mixer → Stereo width** to bring the kit towards the centre while leaving individual microphone geometry, pan and compressor detection alone. Mono folds the mix down after master balance and restores the chosen width on release. The setting also affects recordings. Double-click the slider to reset.
+
+Compare RMS of (left − right)/2 to RMS over both channels. In MusicDelta Gospel the stereo difference sits at −25.7 dB. The replay at 100% gives −14.4 dB and 30% gives −24.7 dB. Rock gives −23.0, −13.7 and −23.9 dB respectively. FreeJazz and LatinJazz are effectively mono, while CoolJazz has −10.9 dB in the recording. On eleven ENST excerpts the wet mixes span about −17 to −12 dB and the overhead mics alone about −5 to −4 dB. These differences include production choices. Keep the original stereo mix by default.

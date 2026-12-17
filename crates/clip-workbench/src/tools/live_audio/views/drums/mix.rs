@@ -175,8 +175,19 @@ impl Drums {
     }
     fn channel_bank(&mut self, ui: &mut Ui, h: f32) {
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.kit.mono, "Mono");
-            ui.checkbox(&mut self.kit.align, "Align first arrival");
+            ui.add_enabled_ui(!self.play.bypass_mics, |ui| {
+                ui.add_enabled_ui(!self.kit.mono, |ui| {
+                    ui.label("Stereo width");
+                    ui.spacing_mut().slider_width = 115.;
+                    value_slider(ui, "100%", &mut self.kit.stereo_width, Kit::full_width(), |v| {
+                        egui::Slider::new(v, 0.0..=Kit::full_width()).fixed_decimals(0).suffix("%")
+                    }).on_hover_text("Try 30% for a tight kit in a full band. Double-click to restore the original microphone spread.");
+                });
+                ui.checkbox(&mut self.kit.mono, "Mono")
+                    .on_hover_text("Fold the master to mono. Uncheck to restore the stereo width.");
+                ui.separator();
+                ui.checkbox(&mut self.kit.align, "Align first arrival");
+            });
             ui.separator();
             if ui.button("Clear mutes").clicked() {
                 for c in &mut self.kit.channels {

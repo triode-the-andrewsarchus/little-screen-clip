@@ -81,10 +81,17 @@ impl Strip {
 pub(super) struct Console {
     strips: [Strip; CHANNELS],
     source_mix: f32,
+    width: f32,
+    width_goal: f32,
     pub peaks: Levels,
 }
 impl Console {
     pub fn set(&mut self, k: &Kit, solos: u32) {
+        self.width_goal = if k.mono {
+            0.
+        } else {
+            k.stereo_width / Kit::full_width()
+        };
         for (i, (strip, c)) in self.strips.iter_mut().zip(&k.channels).enumerate() {
             strip.set(
                 c,
@@ -98,26 +105,31 @@ impl Console {
     }
     pub fn settle(&mut self, bypass: bool) {
         self.source_mix = f32::from(bypass);
+        self.width = self.width_goal;
         for s in &mut self.strips {
             s.gain = s.target;
         }
     }
-    pub fn mix(&mut self, buses: Levels, mono: bool, source: f32, bypass: bool) -> [f32; 2] {
+    pub fn mix(&mut self, buses: Levels, source: f32, bypass: bool) -> [f32; 2] {
         let mut sum = [0.; 2];
         for (i, signal) in buses.into_iter().take(MASTER).enumerate() {
             let pair = self.strips[i].sample(signal.map(|v| v * INPUT_GAIN), &mut self.peaks[i]);
             sum[0] += pair[0];
             sum[1] += pair[1];
         }
-        if mono {
-            sum = [(sum[0] + sum[1]) * 0.5; 2];
-        }
         // Keep the entire wet path running so a mid-hit switch restores
         // the actual room tail, filter state and compressor envelopes.
         let master = &mut self.strips[MASTER];
-        let pair = master.sample(sum, &mut [0.; 2]);
-        let wet = pair.map(|v| v / (1. + v.abs()));
+        let mut pair = master.sample(sum, &mut [0.; 2]);
+        // Narrow after master balance and linked dynamics. Folding the
+        // bus here leaves the detector and all microphone paths intact.
         const STEP: f32 = 1. / 256.;
+        self.width += (self.width_goal - self.width).clamp(-STEP, STEP);
+        if self.width < 1. {
+            let mid = (pair[0] + pair[1]) * 0.5;
+            pair = pair.map(|v| mid + self.width * (v - mid));
+        }
+        let wet = pair.map(|v| v / (1. + v.abs()));
         self.source_mix += (f32::from(bypass) - self.source_mix).clamp(-STEP, STEP);
         // A fixed reference level keeps the relative source levels intact.
         // Only the master fader and mute remain in the direct path.

@@ -700,12 +700,7 @@ impl Engine {
         }
         buses[ROOM] = self.room.process(buses[ROOM]);
         buses[OVERHEAD] = self.overhead.process(buses[OVERHEAD], kick);
-        self.console.mix(
-            buses,
-            self.state.kit.mono,
-            source,
-            self.state.play.bypass_mics,
-        )
+        self.console.mix(buses, source, self.state.play.bypass_mics)
     }
 }
 // One controlled hit from rest. Collect each instrument upstream of

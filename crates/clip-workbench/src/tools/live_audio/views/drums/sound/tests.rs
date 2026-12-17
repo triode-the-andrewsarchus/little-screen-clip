@@ -1263,6 +1263,57 @@ fn restoring_studio_balance_preserves_other_mix_decisions() {
 }
 
 #[test]
+fn master_width_folds_after_balance_and_restores_the_previous_image() {
+    let mut kit = Kit::default();
+    kit.channels[MASTER].pan = -1.;
+    kit.channels[ROOM].low_cut = 0.;
+    let mut desk = Console::default();
+    let mut input = Levels::default();
+    input[ROOM] = [0.8, 0.4];
+    desk.set(&kit, 0);
+    desk.settle(false);
+    let sample = |desk: &mut Console| desk.mix(input, 0., false);
+    let wide = sample(&mut desk);
+    assert!(wide[0] > 0.);
+    assert_eq!(wide[1], 0.);
+    kit.stereo_width = 50.;
+    desk.set(&kit, 0);
+    let first = sample(&mut desk);
+    assert!(first[1] > 0. && first[1] < 0.01 * wide[0]);
+    for _ in 0..128 {
+        sample(&mut desk);
+    }
+    let half = sample(&mut desk);
+    let linear = |v: f32| v / (1. - v);
+    assert!((linear(half[0]) - 3. * linear(half[1])).abs() < 1e-6);
+    kit.mono = true;
+    desk.set(&kit, 0);
+    for _ in 0..128 {
+        sample(&mut desk);
+    }
+    let mono = sample(&mut desk);
+    assert_eq!(mono[0], mono[1]);
+    assert!((2. * linear(mono[0]) - linear(wide[0])).abs() < 1e-6);
+    kit.mono = false;
+    desk.set(&kit, 0);
+    for _ in 0..128 {
+        sample(&mut desk);
+    }
+    assert_eq!(sample(&mut desk), half);
+}
+
+#[test]
+fn legacy_kits_keep_the_original_stereo_image() {
+    let mut saved = serde_json::to_value(Kit::default()).unwrap();
+    saved.as_object_mut().unwrap().remove("stereo_width");
+    let mut kit: Kit = serde_json::from_value(saved).unwrap();
+    assert_eq!(kit.stereo_width, 100.);
+    assert!(kit.valid());
+    kit.stereo_width = 101.;
+    assert!(!kit.valid());
+}
+
+#[test]
 fn polarity_and_mono_apply_after_close_channel_pan() {
     let mut kit = Kit::default();
     kit.channels[KICK].pan = -1.;
@@ -1272,7 +1323,7 @@ fn polarity_and_mono_apply_after_close_channel_pan() {
         let mut desk = Console::default();
         desk.set(kit, 0);
         desk.settle(false);
-        desk.mix(input, kit.mono, 0., false)
+        desk.mix(input, 0., false)
     };
     let left = sample(&kit);
     assert!(left[0] > 0.);
@@ -1789,7 +1840,7 @@ fn drum_compressor_links_the_detector_after_eq_and_before_the_fader() {
     // would remove that DC input before it reaches the compressor.
     k.channels[ROOM].low_cut = 0.;
     buses[ROOM] = [1., 0.01];
-    let sample = |console: &mut Console| console.mix(buses, false, 0., false);
+    let sample = |console: &mut Console| console.mix(buses, 0., false);
     console.set(&k, 0);
     console.settle(false);
     let dry = sample(&mut console);

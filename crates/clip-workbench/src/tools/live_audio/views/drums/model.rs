@@ -311,6 +311,8 @@ pub struct Kit {
     #[serde(default)]
     pub ambience: Ambience,
     pub bleed: f32,
+    #[serde(default = "Kit::full_width")]
+    pub stereo_width: f32,
     pub mono: bool,
     pub align: bool,
 }
@@ -321,6 +323,9 @@ impl Default for Kit {
     }
 }
 impl Kit {
+    pub const fn full_width() -> f32 {
+        100.
+    }
     pub const MIC_BLEED: f32 = 0.80;
     pub fn move_piece(&mut self, id: usize, point: [f32; 2]) {
         let pan = &mut self.channels[id].pan;
@@ -397,6 +402,7 @@ impl Kit {
             space: Room::default(),
             ambience: Ambience::default(),
             bleed: Self::MIC_BLEED,
+            stereo_width: Self::full_width(),
             mono: false,
             align: false,
         };
@@ -433,6 +439,7 @@ impl Kit {
             ]
             .iter()
             .all(|v| (0.0..=1.).contains(v))
+            && (0.0..=Self::full_width()).contains(&self.stereo_width)
             && (40.0..=250.).contains(&self.height)
             && (0.0..=240.).contains(&self.spread)
             && (-90.0..=90.).contains(&self.bar.offset)
