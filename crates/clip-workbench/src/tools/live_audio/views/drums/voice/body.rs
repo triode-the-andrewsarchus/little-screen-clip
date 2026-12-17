@@ -21,6 +21,7 @@ pub(super) struct Body {
     exterior: f32,
     tip: [f32; 3],
     texture: [Pair; 2],
+    stick_load: Pair,
 }
 
 impl Body {
@@ -210,8 +211,19 @@ impl Body {
         if matches!(variant, 1..=3) {
             self.coupling *= 0.5 + 1.6 * velocity * velocity;
         }
+        self.configure_tip(hz, gain, 1.);
+    }
+
+    pub(super) fn tom_tip(&mut self, hardness: f32, velocity: f32) {
+        // Approximate the upper contact band from isolated tom strikes.
+        // A less yielding tip and a faster impact excite shorter waves.
+        let hz = (3100. + 2800. * velocity.sqrt()) * (0.70 + 0.30 * hardness).clamp(0.75, 1.18);
+        self.configure_tip(hz, 1., 1.55);
+    }
+
+    fn configure_tip(&mut self, hz: f32, gain: f32, q: f32) {
         let (sin, cos) = (2. * PI * hz / RATE).sin_cos();
-        let scale = 1. / (1. + 0.5 * sin);
+        let scale = 1. / (1. + 0.5 * sin / q);
         self.tip = [
             gain * 0.5 * (1. - cos) * scale,
             2. * cos * scale,
@@ -219,18 +231,49 @@ impl Body {
         ];
     }
 
+    fn tip_sample(&mut self, side: usize, sample: f32) -> f32 {
+        let [gain, a, b] = self.tip;
+        let state = &mut self.texture[side];
+        let input = sample * gain;
+        let out = input + state[0];
+        *state = [2. * input + a * out + state[1], input + b * out];
+        out
+    }
+
+    pub(super) fn tom_click(
+        &mut self,
+        grain: f32,
+        attack: f32,
+        ring: f32,
+        force: f32,
+        strength: f32,
+    ) -> f32 {
+        // The contact band takes a couple of milliseconds to build.
+        // Load the same resonances across rebounds and overlapping strokes.
+        let load = force.max(0.);
+        let pressure = load / (load + 18. * strength + 0.2);
+        let mut drive = attack * (1. + 1.1 * pressure);
+        for stage in &mut self.stick_load {
+            *stage += 0.034 * (drive - *stage);
+            drive = *stage;
+        }
+        self.scatter = (0.0033 * grain * attack + 0.015 * ring) * self.transfer;
+        self.tip_sample(0, grain * drive * 0.45 + ring * 0.31) * self.transfer.powi(2)
+    }
+
+    pub(super) fn silence_tip(&mut self) {
+        self.stick_load = [0.; 2];
+        self.texture = [[0.; 2]; 2];
+    }
+
     pub(super) fn beater_click(&mut self, scatter: f32, low: f32, attack: f32) -> Pair {
         self.exterior += 0.40 * (scatter - self.exterior);
         let rear =
             (0.111 + 0.185 * self.opening) * self.exterior + (0.019 + 0.027 * self.opening) * low;
-        let [gain, a, b] = self.tip;
-        let mut click = [0.30 * low, rear];
-        for (sample, state) in click.iter_mut().zip(&mut self.texture) {
-            let input = *sample * gain;
-            let out = input + state[0];
-            *state = [2. * input + a * out + state[1], input + b * out];
-            *sample = out * attack;
-        }
+        let mut click = [
+            self.tip_sample(0, 0.30 * low) * attack,
+            self.tip_sample(1, rear) * attack,
+        ];
         click[1] += (1.45 - 0.65 * self.opening) * self.outside;
         click
     }
@@ -270,7 +313,7 @@ impl Body {
         self.contact_left = 0;
         self.scatter = 0.;
         self.peak = 0.;
-        self.texture = [[0.; 2]; 2];
+        self.silence_tip();
         for mode in self.modes.iter_mut().chain(&mut self.contact) {
             mode.x = [0.; 2];
             mode.y = [0.; 2];
@@ -371,6 +414,29 @@ mod tests {
             long.rest();
             assert_eq!(long.sample(0., 1.), 0.);
         }
+    }
+
+    #[test]
+    fn tom_tip_pressure_builds_before_the_bright_peak_and_stops_on_choke() {
+        let response = |hardness, velocity, hz: f32, force| {
+            let mut body = Body::default();
+            body.configure(2, Kit::default().pieces[2]);
+            body.tom_tip(hardness, velocity);
+            let mut power = [0.; 4];
+            for n in 0..192 {
+                let grain = (TAU * hz * n as f32 / RATE).sin();
+                let attack = (-(n as f32) / (RATE * 0.0044)).exp();
+                power[n / 48] += body.tom_click(grain, attack, 0., force, velocity).powi(2);
+            }
+            body.silence_tip();
+            assert_eq!(body.tom_click(1., 0., 0., 0., velocity), 0.);
+            power
+        };
+        let wood = response(1., 0.8, 5000., 35.);
+        assert!(wood[2] > wood[0] * 3.);
+        assert!(wood[2] > response(1., 0.8, 5000., 0.)[2] * 2.);
+        assert!(wood[2] > response(1., 0.8, 11000., 35.)[2] * 10.);
+        assert!(wood[2] > response(0.25, 0.1, 5000., 35.)[2] * 2.);
     }
 
     #[test]

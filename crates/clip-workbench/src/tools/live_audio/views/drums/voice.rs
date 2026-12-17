@@ -695,6 +695,8 @@ impl Voice {
             body.place(self.id, self.strike);
             if self.id == KICK {
                 body.beater(p.variant, v);
+            } else if (2..=4).contains(&self.id) {
+                body.tom_tip(p.hardness(), v);
             }
         }
         self.stick = match self.id {
@@ -846,6 +848,9 @@ impl Voice {
         self.attack = 0.;
         if (2..=4).contains(&self.id) {
             self.filtered[0] = 0.;
+            if let Some(body) = &mut self.body {
+                body.silence_tip();
+            }
         }
     }
     fn impact(&mut self, p: Piece) {
@@ -1099,15 +1104,9 @@ impl Voice {
                 // Bright collisions feed a quieter ring across strokes.
                 self.filtered[0] += (self.attack - self.filtered[0]) / (0.05 * RATE);
                 let ring = self.low * self.filtered[0];
-                let click = detail + ring * 0.315;
-                if let Some(body) = &mut self.body {
-                    // Scatter part of the same tip motion into the unresolved
-                    // short modes. Their pressure builds during contact.
-                    body.scatter = (0.0033 * self.low * self.attack + 0.015 * ring) * body.transfer;
-                    click * body.transfer.powi(2)
-                } else {
-                    click
-                }
+                self.body.as_mut().map_or(detail, |body| {
+                    body.tom_click(self.low, self.attack, ring, self.force, self.strike[2])
+                })
             }
             TAIKO => {
                 // Concentrate the short stick texture in the low kilohertz.

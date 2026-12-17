@@ -674,3 +674,17 @@ The first sound at the top is the stick. On the paired recordings a small part o
 Use 72 Studio strikes across six radii and twelve strengths, varying the seed for each. With the same seed at every fresh launch the same noise sequence repeats and dominates the average. The middle window's peak is weak (about −0.10 after, compared with −0.03 before). The estimate includes the microphone geometry. It cannot determine drum depth from a recording.
 
 The wire pressure now reaches the top via a weak direct path and a dispersed return. Depth controls the first arrival, diameter scales the distribution of later paths, and both face-specific textures remain. On eleven ENST performances, comparing the first 30 seconds with strengths estimated from short close-mic bursts, the 1.2–15 kHz power on soft hits at 40–70 ms moved from −7 to −3 dB relative to the first 20 ms. The recorded median was −3 dB. These are different sets of qualifying hits (140 synthetic, 124 recorded). Recorded channels also include other instruments. The model now leans bright around 3.5–8.5 kHz on those soft hits.
+
+### Stick brightness through a tom crescendo
+
+In the MusicDelta FreeJazz kit stem at 85.5–86 seconds, the first five strokes rise by about 18 dB around 165 Hz. The label-based reconstruction played an almost level roll on a 124 Hz drum. Replaying on the higher rack with a rising strength curve is closer, but the recorded roll has a more pronounced stick attack. Separate timing and pitch mistakes from instrument response before tuning the engine.
+
+For attack calibration, use the close channels of 112 DRS and Crocell tom strikes and 59 MuldjordKit strikes, grouped by the eleven drums. Simulate combinations of four radii and ten strengths per tuning. Align each recording to the first crossing of 4.7% peak. Compare each band's mean power in the first 7 ms with 42–380 Hz over 65 ms. Take the median within 6 dB of that drum's strongest bass note, then the median across tunings.
+
+| Close microphone | 3–7.6 kHz | 7.6–14 kHz |
+|---|---:|---:|
+| Recorded | −14 dB | −29 dB |
+| Model before | −19 dB | −21 dB |
+| Model after | −15 dB | −27 dB |
+
+The contact spectrum now depends on tip hardness and speed. Actual pressure contributes to the buildup and rebounds feed the same short resonance. The strongest upper sound takes a few milliseconds to develop. The simulated roll still has less variation between neighboring hits and the recorded kits differ markedly above 8 kHz. The gain and bandwidth are estimates across the microphones and drums, not individual tip measurements.
