@@ -1778,6 +1778,27 @@ fn a_brush_sweep_continues_one_motion_then_releases_without_pointer_up() {
 }
 
 #[test]
+fn an_even_brush_sweep_stays_softer_than_the_tap_without_latching() {
+    let mut p = Kit::default().pieces[SNARE];
+    p.stick = BRUSH;
+    let mut tap = Voice::new(SNARE, p);
+    tap.hit(p, 0.41, 0.78, 0.);
+    let attack = energy(&mut tap, p, 480);
+    let mut drag = Voice::new(SNARE, p);
+    for _ in 0..4 {
+        drag.sweep(p, 0.41, 0., 0.78, 0.65);
+        energy(&mut drag, p, 800);
+    }
+    // Compare the same 10 ms at the source. Allow for the balance
+    // between head and friction changing at the microphones.
+    let ratio = energy(&mut drag, p, 480) / attack;
+    assert!((0.0005..0.03).contains(&ratio));
+    drag.sweep(p, 0.41, 0., 1., 2.);
+    energy(&mut drag, p, 6000);
+    assert!(!drag.brushing());
+}
+
+#[test]
 fn fan_width_changes_the_head_and_a_louder_sweep_adds_more_energy() {
     let mut p = Kit::default().pieces[SNARE];
     let [narrow, wide] = [BRUSH, BRUSH + 1].map(|stick| {

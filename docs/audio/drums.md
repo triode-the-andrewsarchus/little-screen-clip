@@ -165,6 +165,8 @@ Drag the handle at the base of the bell sideways to set its diameter. Drag the l
 
 On a solid crash, play a strong edge hit, then tap halfway between the bell and edge while it rings. MIDI note 49 plays the edge and 57 plays the bow.
 
+Try the same pattern on a solid China or splash. Tap just past halfway out, then strike the outer lip. MIDI notes 52 and 55 play near the edge. Use the kit or Focus view to explore the bow.
+
 Select a crash and change **Holes**. Strike a cutout in the kit or the close-up to hear the nearest edge. The same geometry guides pad and pattern strikes. The holes move with the plate during slow replay. **Perforated · quiet** reduces sound pressure while the plate still moves and the stick rebounds. The drawing uses fewer, larger openings to keep the practice pattern readable. The model estimates the response of the pattern as a whole. It does not calculate stresses around individual edges.
 
 Choose **Hi-hat → Build → Pedal & bottom cymbal**. Start with a plain edge. In Focus, press **Foot chick** and drag the rim motion plot back to the first few milliseconds. The curves follow one point on each rim. Gold dots on the mesh mark the 16 sections as they meet. Increase **Seat tilt** to hear a more gradual closure. **Air release** lets you compare a plain bottom, [four vent holes](https://zildjian.com/products/a-zildjian-quick-beat-hihats) and a [rippled edge](https://meinlcymbals.com/en/products/pa15swh-m169107.html). These change the air pulse and contact sound separately from plate cutouts. The model approximates air escape and rocking of the stand. It does not solve airflow or predict the exact response of a particular product.

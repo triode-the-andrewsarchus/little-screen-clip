@@ -12,6 +12,10 @@ pub(super) struct Brush {
     load: f32,
     low: f32,
     high: f32,
+    flex: f32,
+    grit: f32,
+    filter: Pair,
+    pub normal: f32,
     pub sound: f32,
 }
 
@@ -23,17 +27,24 @@ impl Brush {
         self.tap = speed;
     }
     pub fn active(&self) -> bool {
-        self.tap > 0. || self.remaining > 0 || self.load > 0.
+        self.tap > 0. || self.flex > 0. || self.remaining > 0 || self.load > 0.
     }
-    fn load(&mut self) -> f32 {
+    fn load(&mut self, plate: bool) -> f32 {
         // A missed pointer-up must not leave an indefinitely playing scrape.
         if self.remaining > 0 {
             self.remaining -= 1;
         } else {
             self.target = 0.;
         }
-        self.load += 0.004 * (self.target - self.load);
-        if self.target == 0. && self.load < 0.0001 {
+        // Bristles relax over about 13 ms against a head. Bound the
+        // residual after the final gesture packet as well as its peak.
+        let (rate, floor) = if plate {
+            (0.004, 0.0001)
+        } else {
+            (0.00165, 0.003)
+        };
+        self.load += rate * (self.target - self.load);
+        if self.target == 0. && self.load < floor {
             self.load = 0.;
         }
         self.load
@@ -50,6 +61,34 @@ impl Brush {
             self.tap = 0.;
         }
         self.tap * 4. * phase * (1. - phase)
+    }
+    fn head_contact(&mut self, tap: f32, sweep: f32, roughness: f32, noise: f32) -> f32 {
+        // A loaded fan keeps vibrating after the last wire lands.
+        // About 17 ms per e-fold on the close-mic tap envelope.
+        self.flex = tap.max(0.99875 * self.flex);
+        if self.flex < 0.0001 && tap == 0. {
+            self.flex = 0.;
+        }
+        // Slow fluctuations of the same surface affect both the local
+        // force and the friction heard above the moving fan.
+        self.grit += 0.002 * (noise - self.grit);
+        let drag = sweep * roughness * (1. + 5. * self.grit).clamp(0.5, 1.5);
+        let tap_noise = (self.low - self.high) * self.flex * 0.17;
+        let scrape = (noise - self.high) * drag * 0.028;
+        // Broad bristle response fitted to 4–8 kHz sweep energy.
+        // Second-order low pass, 7.1 kHz, Q 1.18 at 48 kHz.
+        let input = (tap_noise + scrape) * 0.14993322;
+        self.sound = input + self.filter[0];
+        self.filter[0] = 2. * input + 0.8933456 * self.sound + self.filter[1];
+        self.filter[1] = input - 0.4930785 * self.sound;
+
+        // Only the coherent compression of a tap drives the short
+        // structural modes. Individual wire impacts move the membrane.
+        let onset = (self.tick as f32 - RATE * 0.005) / (RATE * 0.0013);
+        let first = 9. * self.concentration / (1. + onset.powi(4));
+        self.normal = tap * (first + 1.) * 1.95;
+        let drag_load = 0.05 + 0.42 * noise * roughness + 0.3 * self.grit;
+        tap * (first + 1. + 2.5 * noise) * 1.35 + sweep * drag_load
     }
 }
 impl Voice {
@@ -104,8 +143,8 @@ impl Voice {
         let noise = self.rand();
         let brush = &mut self.brush;
         let tap = brush.cluster();
-        let sweep = brush.load();
         let plate = metal(self.id);
+        let sweep = brush.load(plate);
         let roughness = if plate {
             0.7 + p.plate.grooves
         } else if p.heads[0] == 1 {
@@ -117,22 +156,19 @@ impl Voice {
         // Thin steel tips on a plate retain more of the high band.
         brush.low += (if plate { 0.88 } else { 0.40 }) * (noise - brush.low);
         brush.high += 0.075 * (brush.low - brush.high);
-        let scratch = brush.low - brush.high;
-        let tap_noise = if plate { 0.3 } else { 0.16 };
-        brush.sound = (tap * tap_noise + sweep * 0.18 * roughness) * scratch;
+        let drive = if plate {
+            let scratch = brush.low - brush.high;
+            brush.sound = (tap * 0.3 + sweep * 0.18 * roughness) * scratch;
+            tap * (1. + 2.5 * noise) + sweep * (0.22 + 0.16 * roughness * scratch)
+        } else {
+            brush.head_contact(tap, sweep, roughness, noise)
+        };
         let speed: f32 = self.modes[..self.count]
             .iter()
             .map(|m| dot(m.tip, m.y))
             .sum();
         // A brief load plus irregular tip collisions, resisted by an
         // already moving head. Sustained dragging damps the touched patch.
-        let onset = (brush.tick as f32 - RATE * 0.005) / (RATE * 0.0013);
-        let first = if plate {
-            0.
-        } else {
-            9.0 * brush.concentration / (1. + onset.powi(4))
-        };
-        let drive = tap * (first + 1. + 2.5 * noise) + sweep * (0.22 + 0.16 * roughness * scratch);
         self.force = (drive - (tap + sweep) * speed * 0.18).clamp(0., 14.);
         for m in &mut self.modes[..self.count] {
             let impulse = self.force / RATE * m.inverse_mass;
@@ -145,6 +181,7 @@ impl Voice {
         }
         if !brush.active() {
             brush.sound = 0.;
+            brush.filter = [0.; 2];
             self.patch = 0.;
         }
     }

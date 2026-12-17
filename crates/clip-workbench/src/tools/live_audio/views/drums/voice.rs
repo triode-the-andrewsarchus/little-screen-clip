@@ -570,6 +570,9 @@ impl Voice {
         if let Some(span) = p.brush_span()
             && !matches!(self.id, KICK | TIMP | TAIKO)
         {
+            if let Some(body) = &mut self.body {
+                body.place(self.id, self.strike);
+            }
             self.place_brush(span);
             self.brush.tap(v, p.pitch(self.id));
             return;
@@ -586,32 +589,40 @@ impl Voice {
             self.metal_hit(p, r, angle, v);
         } else {
             self.head_hit(p, r, v, angle, hardness);
-            self.head_attack(v, hardness);
+            self.head_attack(v, hardness, p.stick);
         }
         let seconds = if self.id == TAIKO {
             0.103
+        } else if (2..=4).contains(&self.id) {
+            0.0044
         } else {
             0.009 + 0.012 * (1. - hardness.min(1.))
         };
         self.attack_decay = (-1. / (RATE * seconds)).exp();
     }
-    fn head_attack(&mut self, v: f32, hardness: f32) {
+    fn head_attack(&mut self, v: f32, hardness: f32, stick: usize) {
         // Felt compresses gradually. Its short fibre noise is quieter
         // than the hard stick contact on a kit drum.
         let texture = match self.id {
             TIMP => 0.32,
             TAIKO => 1.15,
-            // The tom tip noise and structural attack rise approximately
-            // with strike energy, faster than the pitched motion.
-            2..=4 => 2. * v,
+            // Hardness sets bulk contact. Individual birch tips still click
+            // sharply as the bundle flexes. These texture gains and the
+            // 4.4 ms time above are estimates from isolated tom hits.
+            2..=4 => {
+                v * match stick {
+                    4 => 12.5,
+                    5 => 8.,
+                    _ => 5.,
+                }
+            }
             // The beater click grows much faster than the low drum note.
             // Yielding felt changes more with impact speed than hard tips.
             KICK => 2.5 * (v / 0.73).powf(3. - hardness),
             _ => 1.,
         };
-        // Hard kick beaters need enough headroom to keep the click
-        // distinct from felt even at the top of the velocity range.
-        let limit = if self.id == KICK && hardness >= 0.7 {
+        // Keep hard beaters and tom tips distinct from felt on accents.
+        let limit = if (self.id == KICK && hardness >= 0.7) || (2..=4).contains(&self.id) {
             4.
         } else {
             2.
@@ -786,6 +797,9 @@ impl Voice {
             bed.damp();
         }
         self.attack = 0.;
+        if (2..=4).contains(&self.id) {
+            self.filtered[0] = 0.;
+        }
     }
     fn impact(&mut self, p: Piece) {
         self.force = 0.;
@@ -1028,23 +1042,30 @@ impl Voice {
         let body = self.radiate(loss);
         self.output(p, loss, body)
     }
+    fn strike_texture(&mut self) -> f32 {
+        self.attack *= self.attack_decay;
+        let detail = self.low * self.attack * 0.45;
+        match self.id {
+            KICK => 0.,
+            2..=4 => {
+                // Bright collisions feed a quieter ring across strokes.
+                self.filtered[0] += (self.attack - self.filtered[0]) / (0.05 * RATE);
+                detail + self.low * self.filtered[0] * 0.315
+            }
+            TAIKO => {
+                // Concentrate the short stick texture in the low kilohertz.
+                self.filtered[0] += 0.22 * (detail - self.filtered[0]);
+                self.filtered[1] += 0.22 * (self.filtered[0] - self.filtered[1]);
+                self.filtered[1] * 2.85
+            }
+            _ => detail,
+        }
+    }
     fn output(&mut self, p: Piece, loss: f32, mut body: f32) -> [f32; 2] {
         let noise = self.rand();
         self.low += 0.42 * (noise - self.low);
         let hiss = noise - self.low;
-        self.attack *= self.attack_decay;
-        let mut detail = if self.id == KICK {
-            0.
-        } else {
-            self.low * self.attack * 0.45
-        };
-        if self.id == TAIKO {
-            // Concentrate the short stick texture in the low kilohertz.
-            // The longer ring comes from the moving head above.
-            self.filtered[0] += 0.22 * (detail - self.filtered[0]);
-            self.filtered[1] += 0.22 * (self.filtered[0] - self.filtered[1]);
-            detail = self.filtered[1] * 2.85;
-        }
+        let mut detail = self.strike_texture();
         if metal(self.id) {
             detail = self.metal_detail(p, body, detail, hiss, loss);
             if self.id == HAT {
@@ -1060,7 +1081,11 @@ impl Voice {
                 hoop += mode.x[0];
             }
         }
-        let impact = if self.brush.active() { 0. } else { self.force };
+        let impact = if self.brush.active() {
+            self.brush.normal
+        } else {
+            self.force
+        };
         let resonance = self
             .body
             .as_mut()
@@ -1234,6 +1259,31 @@ impl Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tom_tip_texture_falls_quickly_and_keeps_a_quieter_ring() {
+        for id in 2..=4 {
+            let mut p = Kit::default().pieces[id];
+            let [wood, rods, felt] = [0, 4, 5].map(|stick| {
+                p.stick = stick;
+                let mut voice = Voice::new(id, p);
+                voice.hit(p, 0.25, 0.73, 0.);
+                let start = voice.attack;
+                for _ in 0..960 {
+                    voice.frame(p, 0.);
+                }
+                assert!(voice.attack < 0.03 * start);
+                let tail = voice.filtered[0];
+                assert!((0.02 * start..0.15 * start).contains(&tail));
+                voice.hit(p, 0.34, 0.35, 0.5);
+                assert_eq!(voice.filtered[0], tail);
+                voice.choke();
+                assert_eq!(voice.filtered[0], 0.);
+                start
+            });
+            assert!(rods > wood && felt < 0.5 * wood);
+        }
+    }
 
     #[test]
     fn harder_floor_strokes_bend_and_brighten_then_settle() {

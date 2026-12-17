@@ -68,7 +68,9 @@ fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
                 0.,
             )
         }
+        SPLASH if p.holes == 0 => (1.22, 2180. * 18. / p.size),
         SPLASH => (0.58, 2550. * 18. / p.size),
+        CHINA if p.holes == 0 => (0.80, 3010. * 18. / p.size),
         CHINA => (0.70, 3150. * 18. / p.size),
         RIDE => (0.70, 500. * 21. / p.size),
         CRASH if p.holes == 0 => {
@@ -137,6 +139,10 @@ fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
         // this loss it builds up into a drone in continuous playing.
         let coupled = ride_flex(hz, p);
         t60 * (1. + bow * sustained) / (1. + 0.8 * near_mount.powi(2) + 2.35 * coupled)
+    } else if matches!(id, CHINA | SPLASH) && p.holes == 0 {
+        // Longer waves survive the initial spray of short partials.
+        let reach = if id == SPLASH { 2920. } else { 2300. };
+        t60 * (1. + 1.19 / (1. + (hz / reach).powi(6)))
     } else if id == HAT {
         // A free plate leaves a quiet middle register after the hiss.
         let mid = 1. / (1. + ((hz - 3100.) / 1190.).powi(4));
@@ -163,7 +169,9 @@ fn plate_split(id: usize, k: usize, p: Piece) -> Pair {
     };
     // Holes lie half a pitch from x, so the perturbation is diagonal
     // in the cosine/sine basis. Hammering adds its own fixed axis.
-    if matches!(id, RIDE | HAT) && !index.is_multiple_of(8) {
+    if (matches!(id, RIDE | HAT) || (matches!(id, CHINA | SPLASH) && p.holes == 0))
+        && !index.is_multiple_of(8)
+    {
         let (s, c) = (k as f32 * 2.4).sin_cos();
         let split = (if id == HAT { 0.038 } else { 0.017 }) * p.plate.hammer;
         [cut + split * c, split * s]
@@ -274,16 +282,21 @@ impl Voice {
             } else {
                 v + 0.10 * tilt
             };
-        } else if self.id == CRASH {
-            // A tip strike near the cup produces a local tap. Only
-            // the free edge transfers much of its motion into a wash.
-            let rim = ((r - 0.63) / 0.19).clamp(0., 1.);
+        } else {
+            // Only the free edge transfers most of the impulse into
+            // a wash. The upturned China flange starts farther in.
+            let (start, sensitivity, tilt) = if self.id == CRASH {
+                (0.63, 0.978 - 0.04 * v, tilt)
+            } else {
+                (0.59 - 0.18 * p.plate.lip, 0.967 - 0.077 * v, 0.)
+            };
+            let rim = ((r - start) / 0.19).clamp(0., 1.);
             self.wash.bow = if p.holes == 0 {
                 1. - rim * rim * (3. - 2. * rim)
             } else {
                 0.
             };
-            let wash = 1. - self.wash.bow * (0.978 - 0.04 * v);
+            let wash = 1. - self.wash.bow * sensitivity;
             self.excitation[0] *= 1. + 0.24 * tilt;
             self.excitation[1] *= wash * (1. - 0.18 * tilt);
             self.excitation[2] *= wash * (1. + 0.42 * tilt);
@@ -296,10 +309,15 @@ impl Voice {
         if self.id == RIDE {
             self.wash.bow_contact(attack * impulse, wash * impulse);
         }
-        if self.id == CRASH && p.holes == 0 {
-            let tap = (self.wash.bow + 0.19) * attack * impulse;
-            self.wash.directional = (self.wash.directional + tap).min(1.5);
-            self.wash.smooth = (self.wash.smooth + tap).min(2.);
+        if matches!(self.id, CRASH | CHINA | SPLASH) && p.holes == 0 {
+            let bow = self.wash.bow;
+            let (contact, ring) = match self.id {
+                SPLASH => (0.13 + 0.65 * bow, 0.21 + 0.26 * bow),
+                CHINA => (0.13 + 1.17 * bow, 0.52 + 0.26 * bow),
+                _ => (bow + 0.19, bow + 0.19),
+            };
+            self.wash.directional = (self.wash.directional + contact * attack * impulse).min(1.5);
+            self.wash.smooth = (self.wash.smooth + ring * attack * impulse).min(2.);
         }
         if self.shoulder {
             self.wash.shoulder(wash * impulse, p.open);
@@ -484,21 +502,23 @@ mod tests {
     }
 
     #[test]
-    fn repeated_crash_bow_taps_stand_out_above_the_wash() {
-        let p = Kit::default().pieces[CRASH];
-        let [bow, edge] = [0.61, 0.92].map(|r| {
-            let mut v = Voice::new(CRASH, p);
-            let mut contrast = 0.;
-            for _ in 0..6 {
-                v.hit(p, r, 0.64, 0.);
-                let mut block = || (0..144).map(|_| v.frame(p, 0.)[1].powi(2)).sum::<f32>();
-                let peak = (0..8).map(|_| block()).fold(0., f32::max);
-                let body = (0..64).map(|_| block()).sum::<f32>() / 64.;
-                contrast = peak / body;
-            }
-            contrast
-        });
-        assert!(bow > 4. * edge && edge > 0., "{bow}, {edge}");
+    fn repeated_crash_china_and_splash_bow_taps_stand_out_above_the_wash() {
+        for (id, radius) in [(CRASH, 0.61), (CHINA, 0.54), (SPLASH, 0.54)] {
+            let p = Kit::default().pieces[id];
+            let [bow, edge] = [radius, 0.92].map(|r| {
+                let mut v = Voice::new(id, p);
+                let mut contrast = 0.;
+                for _ in 0..6 {
+                    v.hit(p, r, 0.64, 0.);
+                    let mut block = || (0..144).map(|_| v.frame(p, 0.)[1].powi(2)).sum::<f32>();
+                    let peak = (0..8).map(|_| block()).fold(0., f32::max);
+                    let body = (0..64).map(|_| block()).sum::<f32>() / 64.;
+                    contrast = peak / body;
+                }
+                contrast
+            });
+            assert!(bow > 4. * edge && edge > 0., "{id} {bow}, {edge}");
+        }
     }
 
     #[test]
@@ -1086,6 +1106,18 @@ impl Wash {
                     q,
                 )
             }
+            SPLASH if p.holes == 0 => (
+                1.30,
+                [0.46, 0.80, 0.92, 1.29],
+                [0.20, 0.34, 0.79, 0.40],
+                3.7,
+            ),
+            CHINA if p.holes == 0 => (
+                0.78,
+                [0.37, 0.82, 1.11, 1.63],
+                [0.30, 0.46, 0.66, 0.33],
+                1.55,
+            ),
             SPLASH => (
                 1.30,
                 [0.46, 0.84, 0.96, 1.32],

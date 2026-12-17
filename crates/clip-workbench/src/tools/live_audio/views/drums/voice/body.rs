@@ -8,7 +8,8 @@ pub(super) struct Body {
     modes: [Mode; 21],
     contact: [Mode; 3],
     contact_left: u32,
-    snare_phase: Option<f32>,
+    impact_phase: f32,
+    snare: bool,
     coupling: f32,
     peak: f32,
     active: u32,
@@ -99,7 +100,16 @@ impl Body {
         // bands estimated from early close-mic pressure.
         // First dipole root kR = 3.83171. Its pitch sets the
         // transverse phase gradient per Hz on the batter.
-        self.snare_phase = (id == SNARE).then(|| 3.83171 / p.head_pitch(0));
+        self.snare = id == SNARE;
+        // The full snare path exaggerated the differences between
+        // neighbouring tom strokes. Estimate the shorter effective
+        // path from successive hand strikes in recorded fills.
+        let travel = if self.snare { 1. } else { 0.35 };
+        self.impact_phase = if id == KICK {
+            0.
+        } else {
+            3.83171 / p.head_pitch(0) * travel
+        };
         if id != KICK {
             // On the snare the upper contact bands remain audible after
             // the first 35 ms, even with the wires released. Preserve
@@ -210,12 +220,10 @@ impl Body {
         }
         // Rotate the incoming impulse only. Moving the next strike
         // cannot turn the existing vibration or the receiver with it.
-        let phase_per_hz = self.snare_phase.map(|phase| phase * radius * angle.sin());
+        let phase_per_hz = self.impact_phase * radius * angle.sin();
         let orient = |mode: &mut Mode, travel: f32| {
-            mode.tip = phase_per_hz.map_or([1., 0.], |phase| {
-                let (sin, cos) = (mode.hz * phase * travel).sin_cos();
-                [cos, sin]
-            });
+            let (sin, cos) = (mode.hz * phase_per_hz * travel).sin_cos();
+            mode.tip = [cos, sin];
         };
         for mode in &mut self.modes {
             orient(mode, 1.);
@@ -244,7 +252,7 @@ impl Body {
         // The Hertz tangent stiffness rises with the cube root of force.
         // Estimate a weaker dependence for the radiated component.
         // Centre the bounded gain on a typical first compression peak.
-        let force = if self.snare_phase.is_some() && force > 0. {
+        let force = if self.snare && force > 0. {
             force * (1. + 0.38 * (force - 33.) / (force + 33.))
         } else {
             force
@@ -333,26 +341,28 @@ mod tests {
     }
 
     #[test]
-    fn snare_placement_rotates_the_next_stroke_without_moving_the_previous_one() {
-        let p = Kit::default().pieces[SNARE];
-        let mut body = Body::default();
-        body.configure(SNARE, p);
-        body.place(SNARE, [0.34, 0., 0.5]);
-        body.sample(70., 1.);
-        body.sample(0., 1.);
-        let mut second = body.clone();
-        second.place(SNARE, [0.34, 0.23, 0.5]);
-        second.configure(SNARE, p);
-        for mode in second.modes.iter().chain(&second.contact) {
-            assert!((dot(mode.tip, mode.tip) - 1.).abs() < 1e-5);
+    fn placement_rotates_the_next_stroke_without_moving_the_previous_one() {
+        for id in [SNARE, 2, 4] {
+            let p = Kit::default().pieces[id];
+            let mut body = Body::default();
+            body.configure(id, p);
+            body.place(id, [0.34, 0., 0.5]);
+            body.sample(70., 1.);
+            body.sample(0., 1.);
+            let mut second = body.clone();
+            second.place(id, [0.34, 0.23, 0.5]);
+            second.configure(id, p);
+            for mode in second.modes.iter().chain(&second.contact) {
+                assert!((dot(mode.tip, mode.tip) - 1.).abs() < 1e-5);
+            }
+            for _ in 0..64 {
+                assert_eq!(body.sample(0., 1.), second.sample(0., 1.));
+            }
+            assert_ne!(body.sample(70., 1.), second.sample(70., 1.));
+            body.sample(0., 1.);
+            second.sample(0., 1.);
+            assert_ne!(body.modes[0].y, second.modes[0].y);
         }
-        for _ in 0..64 {
-            assert_eq!(body.sample(0., 1.), second.sample(0., 1.));
-        }
-        assert_ne!(body.sample(70., 1.), second.sample(70., 1.));
-        body.sample(0., 1.);
-        second.sample(0., 1.);
-        assert_ne!(body.modes[0].y, second.modes[0].y);
     }
 
     #[test]
