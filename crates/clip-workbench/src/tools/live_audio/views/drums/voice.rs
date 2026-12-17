@@ -622,7 +622,7 @@ impl Voice {
             0.006 + (1. - hardness.min(1.)) * 0.013
         };
         if let Some(body) = &mut self.body {
-            body.place(self.id, r);
+            body.place(self.id, r, angle);
             if self.id == KICK {
                 body.beater(p.variant, v);
             }
@@ -708,7 +708,10 @@ impl Voice {
         for (i, m) in self.hoop.iter_mut().enumerate() {
             m.asymmetry = [-0.01, [0.08, 0.12, 0.11, 0.12, 0.10][i]];
             m.configure(hz[i], decay[i] / (1. + 2. * p.damping), 1.);
-            m.y[0] = (m.y[0] + impulse * strength[i]).min(1.8);
+            // Successive circular harmonics resolve the shoulder position.
+            let (sin, cos) = (angle * i.max(1) as f32).sin_cos();
+            m.y[0] = (m.y[0] + impulse * strength[i] * cos).clamp(-1.8, 1.8);
+            m.y[1] = (m.y[1] + impulse * strength[i] * sin).clamp(-1.8, 1.8);
         }
     }
 
@@ -846,6 +849,7 @@ impl Voice {
                 ROTO => 150.,
                 TAIKO => 52.,
                 TIMP => 55.,
+                SNARE => 155.,
                 _ => 510.,
             };
             let target = (1. + (strain * stretch / tension.max(1.)).min(0.85)).sqrt() - 1.;

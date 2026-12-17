@@ -446,6 +446,28 @@ With the wires off the snare changed from −17.8 to −10.4 dB. The 12 Virtuosi
 
 The pedal kick lost too much upper bass at some microphone positions. For each higher concentric mode with radial root z, add its signed area average 2 J₁(z) / z to the spatial pickup. Give that broad field the fundamental's directivity. This is an approximation to the pressure radiated by the moving head. The two coupled lowest modes already include the fundamental and angular modes integrate to zero.
 
-For 319 kick captures across CrocellKit, DRSKit, Virtuosity, Big Rusty and [Naked Drums](https://github.com/sfzinstruments/WilkinsonAudio.NakedDrums), keep the loudest two thirds of each group. Compare 105–180 and 180–350 Hz at 30–100 and 100–200 ms relative to 30–105 Hz at 0–30 ms. Align at 5% peak and use fourth-order zero-phase Butterworth filters. For the 50 Naked Drums inside hits reserved for this comparison, mean absolute error over those four median levels fell from 10.5 to 3.1 dB. CrocellKit inside fell from 12.0 to 3.7 dB. The DRSKit held beater still differed by 18.3 dB. Damped Big Rusty went from 8.4 to 8.7 dB with the stock Studio kick. The amount of internal muffling was unknown.
+For 319 kick captures across CrocellKit, DRSKit, Virtuosity, Big Rusty and [Naked Drums](https://github.com/sfzinstruments/WilkinsonAudio.NakedDrums), keep the loudest two thirds of each group. Compare 105–180 and 180–350 Hz at 0–30 and 30–100 ms relative to 30–105 Hz at 0–30 ms. Align at 5% peak and use fourth-order zero-phase Butterworth filters. For the 50 Naked Drums inside hits reserved for this comparison, mean absolute error over those four median levels fell from 10.5 to 3.1 dB. CrocellKit inside fell from 12.0 to 3.7 dB. The DRSKit held beater still differed by 18.3 dB. Damped Big Rusty went from 8.4 to 8.7 dB with the stock Studio kick. The amount of internal muffling was unknown.
 
 For hi-hats, separate the initial tip impulse from two high bending bands on each plate. The bottom weight changes the separation within each pair. Closing the plates broadens the peaks. After a 3.8 kHz high pass, compare RMS in the first millisecond to 4–15 ms. The closed and open Studio medians changed from +1.4 and +0.4 dB to +10.7 and +8.6 dB. Big Rusty close hits measured +7.1 and +6.3 dB and Virtuosity overheads +16.7 and +13.4 dB. The 48 and 28 recorded strokes differ in both perspective and technique. Studio used a tip at 58% radius and strengths of 0.36, 0.59, 0.76 and 1.0.
+
+## Alternating hands and overhead snare sound
+
+Compare the first 35 ms of pairs matched within 1.5 dB, using maximum waveform correlation over ±2 ms separately at 350–850 and 850–2200 Hz. At a nominal 190 Hz the centre strokes originally gave 0.99 and 0.92. The DRSKit, CrocellKit, Big Rusty and Virtuosity centre samples gave 0.90–0.96 and 0.48–0.64. The model now gives 0.90 and 0.70 across four angles, or 0.90 and 0.59 for alternating hands at ±0.23 radians, 34% radius and 0.76 strength. The comparable rimshot figures across angles changed from 1.00 and 0.99 to 0.87 and 0.61.
+
+Only the new impulse rotates in each pair. A transverse travel estimate based on the batter's first dipole pitch sets the phase. Using the full travel for the contact groups made adjacent strokes too different, so these use 45%. Stronger contact also excites a somewhat brighter response. For a 190 Hz snare the initial low peak rose 11.7 Hz between strengths 0.19 and 0.79. Reducing the effective stretch gives 3.9 Hz. The loudest vs softest thirds differed by −2.9 to +2.0 Hz across DRSKit, CrocellKit and Virtuosity with and without wires. The model retains [amplitude-dependent tension](https://www.research.ed.ac.uk/files/14078222/BILBAO_S_Time_domain_simulation_and_sound_synthesis_for_the_snare_drum.pdf#page=4). The amount is empirical.
+
+Each overhead now receives an estimate of sound travelling from the wire bed around the nearest rim, in addition to the top impact. The delay depends on depth, diameter and stand position. Below the radiation corner, off-axis motion cancels more strongly. This approximates the frequency dependence seen in [open snare measurements](https://physics.byu.edu/docs/thesis/1793). It does not resolve the shell's full diffraction pattern.
+
+For the following check, use 0–60 ms from 5% of each channel's peak. Compare 850–2100 Hz and 2100–12000 Hz power relative to 100–320 Hz, then subtract the close ratio from the overhead ratio. Use the first overhead or Crocell centre and the louder half of strikes by top mic energy. Positive values mean the overhead has more of that band relative to the low note. Both Studio measurements include the alternating-hand changes.
+
+| Median difference, dB | Strokes | 850–2100 Hz | 2100–12000 Hz |
+| --- | ---: | ---: | ---: |
+| DRSKit | 15 | 2.3 | 2.1 |
+| CrocellKit | 49 | 3.9 | 5.6 |
+| Big Rusty | 20 | 2.8 | 9.0 |
+| Virtuosity | 18 | 4.0 | 1.2 |
+| Virtuosity without wires | 6 | 2.7 | 1.3 |
+| Studio before | 12 | −3.8 | −3.6 |
+| Studio after | 12 | 1.3 | 2.2 |
+
+Studio still understates the first band. The wide spread in the second makes a single larger treble boost difficult to justify. The raw and close channels are independent of this overhead change.

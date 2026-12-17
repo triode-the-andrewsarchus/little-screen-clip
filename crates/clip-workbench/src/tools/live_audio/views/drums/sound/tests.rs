@@ -406,6 +406,31 @@ fn overheads_keep_the_pitched_tom_arrival_and_reset_when_the_pair_collapses() {
 }
 
 #[test]
+fn snare_overheads_hear_the_wire_path_after_the_direct_arrival() {
+    let mut kit = Kit::default();
+    kit.spread = 0.;
+    kit.pieces[SNARE].bottom = 0.;
+    let mut m = Mics::new();
+    let mut last = 0;
+    for depth in [4., 8.] {
+        kit.pieces[SNARE].depth = depth;
+        m.set(SNARE, &kit, 3);
+        let tap = m.taps[2];
+        assert!(tap.rear_delay > last);
+        last = tap.rear_delay;
+        m.line[0][4] = 1.;
+        m.pos = tap.delay;
+        let mut pair = [0.; 2];
+        m.capture_overheads(SNARE, &mut pair);
+        assert_eq!(pair, [0.; 2]);
+        m.pos += tap.rear_delay;
+        m.capture_overheads(SNARE, &mut pair);
+        assert!(pair[0] > 0.);
+        assert_eq!(pair[0], pair[1]);
+    }
+}
+
+#[test]
 fn kick_overheads_reduce_off_axis_bass_and_keep_the_geometric_arrival() {
     let mut k = Kit::default();
     k.pieces[KICK].inside = Some(0.5);

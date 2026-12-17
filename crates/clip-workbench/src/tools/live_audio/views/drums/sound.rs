@@ -127,6 +127,7 @@ struct Tap {
     bow: f32,
     cancellation: f32,
     rear: f32,
+    rear_delay: usize,
 }
 // Short Schroeder allpasses approximate the different paths across
 // a vibrating surface. The two delay sums match, so low frequencies
@@ -243,6 +244,7 @@ impl Mics {
                 bow: 0.,
                 cancellation: 0.,
                 rear: 0.,
+                rear_delay: 0,
                 focus: match n {
                     0 => 1. / (1. + p.close / (p.size * 1.27)),
                     1 => 1. / (1. + p.under.distance / (p.size * 1.27)),
@@ -330,13 +332,27 @@ impl Mics {
                 // The far head provides a second view of the impact.
                 let difference = aperture.min(1.);
                 tap.rear = if near { difference } else { -difference };
+            } else if i == SNARE {
+                // Less coherent bass off the head axis. The partial
+                // cancellation and impact level are fitted to close/OH pairs.
+                let distance = paths[side].distance;
+                let tap = &mut self.taps[side + 2];
+                tap.cancellation = 1. - 0.40 * k.height / distance;
+                tap.bright = 1.4;
+                // Shortest path from the wire bed centre around the hoop.
+                // Use the underside radiation before close-mic processing.
+                let horizontal = (distance.powi(2) - k.height.powi(2)).max(0.).sqrt();
+                let extra = k.pieces[i].shell_cm() + radius + (horizontal - radius).hypot(k.height)
+                    - distance;
+                tap.rear_delay = (extra * RATE / 34300.).round() as usize;
+                tap.rear = 0.17;
             } else if (2..HAT).contains(&i) {
                 // Distant tom mics pick up much less of the coherent low
                 // head motion than close capsules. Roll off below ka ≈ 1.
                 self.taps[side + 2].cancellation = 1.;
             }
         }
-        self.corner = if i == KICK || (2..HAT).contains(&i) {
+        self.corner = if i < HAT {
             1. - (-34300. / (RATE * radius)).exp()
         } else {
             0.
@@ -435,7 +451,12 @@ impl Mics {
             let sample = if metal(id) {
                 scatter.phase(low + (hi + t.bow * directional) * t.bright, self.pos)
             } else {
-                let click = t.bright * (hi + t.rear * back);
+                let rear = if t.rear_delay == 0 {
+                    back
+                } else {
+                    self.line[self.pos.wrapping_sub(t.delay + t.rear_delay) & 4095][4]
+                };
+                let click = t.bright * (hi + t.rear * rear);
                 low - t.cancellation * directional + scatter.phase(click, self.pos)
             };
             bus[side] += sample * t.level[side];

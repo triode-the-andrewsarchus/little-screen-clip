@@ -8,6 +8,7 @@ pub(super) struct Body {
     modes: [Mode; 21],
     contact: [Mode; 3],
     contact_left: u32,
+    snare_phase: Option<f32>,
     coupling: f32,
     peak: f32,
     active: u32,
@@ -96,6 +97,9 @@ impl Body {
         }
         // Short coupled motion of the batter, hoop and stick. Effective
         // bands estimated from early close-mic pressure.
+        // First dipole root kR = 3.83171. Its pitch sets the
+        // transverse phase gradient per Hz on the batter.
+        self.snare_phase = (id == SNARE).then(|| 3.83171 / p.head_pitch(0));
         if id != KICK {
             let (gain, tail) = if id == SNARE {
                 (56., 0.13)
@@ -190,12 +194,29 @@ impl Body {
         click
     }
 
-    pub(super) fn place(&mut self, id: usize, radius: f32) {
+    pub(super) fn place(&mut self, id: usize, radius: f32, angle: f32) {
         // Near the bearing edge the tip can see a large reaction force
         // despite moving very little film. Use the overlap of the first
         // axisymmetric mode for the head path, plus a weaker hoop path.
         let (_, overlap) = surface::radial(id, 0, radius);
         self.coupling = (0.10 + 1.18 * overlap.powi(2)).min(1.);
+        // Rotate the incoming impulse only. Moving the next strike
+        // cannot turn the existing vibration or the receiver with it.
+        let phase_per_hz = self.snare_phase.map(|phase| phase * radius * angle.sin());
+        let orient = |mode: &mut Mode, travel: f32| {
+            mode.tip = phase_per_hz.map_or([1., 0.], |phase| {
+                let (sin, cos) = (mode.hz * phase * travel).sin_cos();
+                [cos, sin]
+            });
+        };
+        for mode in &mut self.modes {
+            orient(mode, 1.);
+        }
+        // The low contact bands vary less between matched strokes
+        // than the short-wavelength shell groups.
+        for mode in &mut self.contact {
+            orient(mode, 0.45);
+        }
     }
 
     pub(super) fn rest(&mut self) {
@@ -212,11 +233,21 @@ impl Body {
     }
 
     pub(super) fn sample(&mut self, force: f32, loss: f32) -> f32 {
+        // The Hertz tangent stiffness rises with the cube root of force.
+        // Estimate a weaker dependence for the radiated component.
+        // Centre the bounded gain on a typical first compression peak.
+        let force = if self.snare_phase.is_some() && force > 0. {
+            force * (1. + 0.38 * (force - 33.) / (force + 33.))
+        } else {
+            force
+        };
         // The compression peak drives a short impulse. A second contact
         // adds to the running bank, including each bounce of a press roll.
         if self.peak > force {
             for mode in &mut self.modes {
-                mode.y[0] += mode.weight * self.peak.min(300.) * self.coupling;
+                let impulse = mode.weight * self.peak.min(300.) * self.coupling;
+                mode.y[0] += impulse * mode.tip[0];
+                mode.y[1] += impulse * mode.tip[1];
             }
             self.active = RATE as u32 * 2;
             // Ignore force fluctuations until the tip actually lifts.
@@ -257,7 +288,8 @@ impl Body {
         let impulse = force * self.coupling / RATE;
         let mut velocity = 0.;
         for mode in &mut self.contact {
-            mode.y[0] += mode.weight * impulse;
+            mode.y[0] += mode.weight * impulse * mode.tip[0];
+            mode.y[1] += mode.weight * impulse * mode.tip[1];
             mode.step(loss);
             velocity += mode.y[0];
             if self.contact_left == 0 {
@@ -278,7 +310,7 @@ mod tests {
         for id in [SNARE, 2, 4] {
             let mut short = Body::default();
             short.configure(id, Kit::default().pieces[id]);
-            short.place(id, 0.3);
+            short.place(id, 0.3, 0.);
             short.sample(70., 1.);
             let mut long = short.clone();
             for _ in 0..32 {
@@ -290,6 +322,29 @@ mod tests {
             long.rest();
             assert_eq!(long.sample(0., 1.), 0.);
         }
+    }
+
+    #[test]
+    fn snare_placement_rotates_the_next_stroke_without_moving_the_previous_one() {
+        let p = Kit::default().pieces[SNARE];
+        let mut body = Body::default();
+        body.configure(SNARE, p);
+        body.place(SNARE, 0.34, 0.);
+        body.sample(70., 1.);
+        body.sample(0., 1.);
+        let mut second = body.clone();
+        second.place(SNARE, 0.34, 0.23);
+        second.configure(SNARE, p);
+        for mode in second.modes.iter().chain(&second.contact) {
+            assert!((dot(mode.tip, mode.tip) - 1.).abs() < 1e-5);
+        }
+        for _ in 0..64 {
+            assert_eq!(body.sample(0., 1.), second.sample(0., 1.));
+        }
+        assert_ne!(body.sample(70., 1.), second.sample(70., 1.));
+        body.sample(0., 1.);
+        second.sample(0., 1.);
+        assert_ne!(body.modes[0].y, second.modes[0].y);
     }
 
     #[test]
@@ -348,7 +403,7 @@ mod tests {
     fn upper_modes_keep_ringing_between_impacts_and_stop_at_rest() {
         let mut body = Body::default();
         body.configure(KICK, Kit::default().pieces[KICK]);
-        body.place(KICK, 0.1);
+        body.place(KICK, 0.1, 0.);
         assert_eq!(body.sample(60., 1.), 0.);
         body.sample(55., 1.);
         let mut free = body.clone();
@@ -359,7 +414,7 @@ mod tests {
         free.sample(0., 1.);
         let mut new_hit = Body::default();
         new_hit.configure(KICK, Kit::default().pieces[KICK]);
-        new_hit.place(KICK, 0.1);
+        new_hit.place(KICK, 0.1, 0.);
         new_hit.sample(60., 1.);
         for _ in 0..256 {
             let expected = free.sample(0., 1.) + new_hit.sample(0., 1.);
