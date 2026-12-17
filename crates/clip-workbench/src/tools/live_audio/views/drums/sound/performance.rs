@@ -3,13 +3,6 @@
 use super::*;
 use std::{ops::Range, sync::atomic::AtomicUsize};
 
-#[derive(Clone, Copy)]
-struct Contact {
-    action: Action,
-    offset: f32,
-    duplicate: bool,
-}
-
 // The scheduler can issue at most two hits alongside one live message.
 #[derive(Default)]
 pub(super) struct Contacts {
@@ -18,13 +11,9 @@ pub(super) struct Contacts {
 }
 
 impl Contacts {
-    pub(super) fn add(&mut self, action: Action, offset: f32, duplicate: bool) {
+    pub(super) fn add(&mut self, contact: Contact) {
         if let Some(slot) = self.hits.get_mut(self.count) {
-            *slot = Some(Contact {
-                action,
-                offset,
-                duplicate,
-            });
+            *slot = Some(contact);
             self.count += 1;
         }
     }
@@ -156,12 +145,9 @@ impl Gesture {
         setup.kit.pieces[HAT].open = self.opening;
         setup.play.grips = self.play.grips;
         engine.apply(setup, (!first || pedal.is_some()) && !foot);
-        let play = engine.state.play;
-        engine.state.play = self.play;
         for c in self.hits.into_iter().flatten() {
-            engine.articulate(c.action, c.offset, c.duplicate);
+            engine.perform(c);
         }
-        engine.state.play = play;
     }
 }
 

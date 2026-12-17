@@ -343,13 +343,13 @@ mod tests {
             ..Play::default()
         };
         let cancel = AtomicBool::new(false);
-        let trial = sound::trial_strike(&kit, play);
+        let trial = sound::trial_strike(&kit, play, None);
         let reference = measure(kit, play, Plates::default(), &cancel).unwrap();
         for piece in &mut kit.pieces {
             piece.level = 0.;
             piece.bottom = 0.;
         }
-        assert_eq!(trial, sound::trial_strike(&kit, play));
+        assert_eq!(trial, sound::trial_strike(&kit, play, None));
         assert!(trial.iter().any(|v| v.abs() > 0.001));
         let raw = measure(kit, play, Plates::default(), &cancel).unwrap();
         assert!(raw.iter().any(|r| r.level > -90.));
@@ -358,7 +358,11 @@ mod tests {
         }
         play.bypass_mics = false;
         assert!(measure(kit, play, Plates::default(), &cancel).is_err());
-        assert!(sound::trial_strike(&kit, play).iter().all(|v| *v == 0.));
+        assert!(
+            sound::trial_strike(&kit, play, None)
+                .iter()
+                .all(|v| *v == 0.)
+        );
     }
 
     #[test]

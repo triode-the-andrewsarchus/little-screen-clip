@@ -574,7 +574,7 @@ impl Drums {
         });
         self.perform(ui);
         if self.analysis.spectrum(ui, self.play, &mut self.kit) {
-            self.strike();
+            self.trigger(self.play.repeat());
         }
     }
 }

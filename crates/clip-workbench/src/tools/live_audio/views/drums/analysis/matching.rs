@@ -81,7 +81,9 @@ fn probe(kit: &Kit, play: Play, plan: &mut meter::Plan) -> Option<f32> {
     let mut trial = Hit {
         id,
         tuning: nominal,
-        wave: sound::trial_strike(kit, play),
+        // Only tensioned heads have a tuning target. Ring check also
+        // auditions constructed plates through the coupled renderer.
+        wave: sound::trial_strike(kit, play, None),
         ..Hit::default()
     };
     trial.measure(plan);
@@ -231,7 +233,7 @@ impl Tuner {
         if let Some(message) = &self.error {
             ui.colored_label(ui.visuals().warn_fg_color, message);
         }
-        let hint = "Try isolated hits, then play the result. Keeps head intervals and lug offsets.";
+        let hint = "Test the current stroke from rest on this drum alone, then play it with the kit. Keeps the tuning interval and lug offsets.";
         match proposed(id, piece, ratio) {
             Ok(edge) => {
                 if ui.button("Tune & strike").on_hover_text(hint).clicked() {

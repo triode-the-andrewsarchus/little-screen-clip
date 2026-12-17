@@ -2507,3 +2507,56 @@ fn pedal_alone_leaves_routing_untouched_but_simultaneous_kit_edits_take_effect()
     let reference = Voice::new(HAT, next.kit.pieces[HAT]);
     assert!(e.voices[HAT].modes().eq(reference.modes()));
 }
+
+#[test]
+fn an_isolated_trial_matches_the_live_excitation_sample_for_sample() {
+    use super::super::surface::{Buzz, construction::Request};
+    use metalwork::{Design, Template};
+    let mut kit = Kit::default();
+    kit.coupling = 0.;
+    kit.pieces[SNARE].stick = 2;
+    kit.pieces[HAT].open = 0.32;
+    let mut plates = Plates::default();
+    let p = kit.pieces[HAT];
+    let mut d = Design::from_piece(p);
+    d.bottom = Some(Template::Vent.face());
+    plates.set(
+        HAT,
+        Some(Arc::new(Request::new(HAT, p, d).solve(&|| false).unwrap())),
+    );
+    let kit = plates.voiced(kit);
+    for (id, stroke) in [
+        (KICK, Stroke::Surface),
+        (SNARE, Stroke::CrossStick),
+        (SNARE, Stroke::Rimshot),
+        (SNARE, Stroke::Buzz(Buzz::Long)),
+        (HAT, Stroke::Shoulder),
+        (HAT, Stroke::Pedal),
+    ] {
+        let mut play = Play {
+            selected: id,
+            stroke,
+            ..Play::default()
+        };
+        play.angle[id] = 0.637;
+        play.radius[id] = 0.68;
+        play.grips[HAT] = 47;
+        play.strength = 0.73;
+        let trial = trial_strike(&kit, play, plates.get(id));
+        let mut live = Engine::new(Setup { kit, play }, Default::default());
+        live.install(plates.clone());
+        live.change(Message {
+            setup: live.state,
+            action: Some(play.repeat()),
+        });
+        assert!(trial.iter().any(|v| v.abs() > 1e-6), "{id} {stroke:?}");
+        for (i, expected) in trial.into_iter().enumerate() {
+            live.frame();
+            assert_eq!(
+                live.mics[id].monitor(false),
+                expected,
+                "{id} {stroke:?} at {i}"
+            );
+        }
+    }
+}

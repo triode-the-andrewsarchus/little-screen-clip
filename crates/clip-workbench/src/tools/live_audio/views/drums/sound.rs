@@ -1,5 +1,7 @@
 //! One bounded, sample-clocked kit. No file I/O, locks, per-hit allocation
 //! or device discovery on the mixer callback.
+mod articulation;
+use articulation::Contact;
 mod console;
 mod room;
 use super::{
@@ -652,81 +654,6 @@ impl Engine {
             self.state.play = new.play;
         }
     }
-    fn articulate(&mut self, action: Action, offset: f32, duplicate: bool) {
-        let target = match action {
-            Action::Hit(i, ..) | Action::Choke(i) => Some(i),
-            Action::Sweep { .. } => Some(self.state.play.selected),
-            _ => None,
-        };
-        if target.is_some_and(|i| !self.state.kit.has(i)) {
-            return;
-        }
-        self.contacts.add(action, offset, duplicate);
-        let angle = |id: usize| self.state.play.angle[id] + offset;
-        let id = match action {
-            Action::Sweep { speed } => {
-                let play = self.state.play;
-                let i = play.selected;
-                self.voices[i].sweep(
-                    self.state.kit.pieces[i],
-                    play.radius[i],
-                    angle(i),
-                    play.strength,
-                    speed,
-                );
-                i
-            }
-            Action::Circle { phase } => {
-                self.brush_circle(phase);
-                return;
-            }
-            Action::BrushTap { radius, velocity } => {
-                let mut snare = self.state.kit.pieces[SNARE];
-                snare.stick = snare.stick.max(BRUSH);
-                self.voices[SNARE].hit(snare, radius, velocity, offset);
-                SNARE
-            }
-            Action::Hit(i, r, v) => {
-                self.voices[i].hit(self.state.kit.pieces[i], r, v, angle(i));
-                i
-            }
-            Action::Press(buzz, radius, velocity) => {
-                self.voices[SNARE].buzz(
-                    self.state.kit.pieces[SNARE],
-                    radius,
-                    velocity,
-                    angle(SNARE),
-                    buzz,
-                );
-                SNARE
-            }
-            Action::Rim { side, velocity } => {
-                self.voices[SNARE].rim(self.state.kit.pieces[SNARE], side, velocity, angle(SNARE));
-                SNARE
-            }
-            Action::Shoulder(radius, velocity) => {
-                let mut piece = self.state.kit.pieces[HAT];
-                if piece.stick < 4 {
-                    piece.tip = SHOULDER;
-                }
-                self.voices[HAT].hit(piece, radius, velocity, angle(HAT));
-                HAT
-            }
-            Action::Foot(speed) => {
-                // Some controllers emit a chick alongside their final CC4.
-                if !duplicate {
-                    self.voices[HAT].foot(speed);
-                }
-                HAT
-            }
-            Action::Choke(i) => {
-                self.voices[i].choke();
-                return;
-            }
-            Action::Pedal { .. } => return,
-        };
-        self.lights.fetch_or(1 << id, Relaxed);
-    }
     fn pedal(&mut self, o: f32) {
         let old = self.state.kit.pieces[HAT].open;
         let speed = ((o - old).abs() * RATE / (self.pedal_age.min(4800) + 1) as f32 / 9.).min(1.);
@@ -815,12 +742,19 @@ pub(super) fn coupled_strike(
 
 // Isolate the selected piece as in Focus. Trial strikes for the tuner
 // have no live kit, room, UI queues or audio device.
-pub(super) fn trial_strike(kit: &Kit, play: Play) -> Vec<f32> {
+pub(super) fn trial_strike(
+    kit: &Kit,
+    play: Play,
+    plate: Option<&Arc<super::surface::construction::Solution>>,
+) -> Vec<f32> {
     let id = play.selected;
     let piece = kit.pieces[id];
     let mut voice = Voice::new(id, piece);
     voice.grip.set(play.grips[id]);
-    voice.hit(piece, play.radius[id], play.strength, play.angle[id]);
+    if let Some(s) = plate {
+        voice.install(Some(s.clone()), piece);
+    }
+    Contact::resolve(&play, play.repeat(), 0., false).excite(&mut voice, piece);
     let mut mics = Mics::new();
     mics.set(id, kit, play.solo);
     (0..HIT_SAMPLES)

@@ -285,16 +285,6 @@ impl Engine {
         }
     }
 
-    pub(super) fn brush_circle(&mut self, phase: f32) {
-        let mut p = self.state.kit.pieces[SNARE];
-        p.stick = p.stick.max(BRUSH);
-        let (sin, cos) = phase.sin_cos();
-        let (x, y) = (-0.34 + 0.23 * cos, 0.48 * sin);
-        let speed = (0.23 * sin).hypot(0.48 * cos) * self.state.play.bpm / 40.;
-        let load = self.state.play.strength * (0.19 + 0.055 * cos * cos) * speed.sqrt();
-        self.voices[SNARE].circle(p, x.hypot(y), y.atan2(x), load);
-    }
-
     fn backbeat(&mut self, quarter: f64) -> f64 {
         let play = self.state.play;
         let feel = play.feel * 0.01;
