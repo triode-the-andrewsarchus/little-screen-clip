@@ -867,20 +867,39 @@ impl Voice {
             self.attack = 0.40 * v * p.hardness();
             self.attack_decay = (-1. / (RATE * 0.016)).exp();
         } else {
-            self.hit(p, 0.48, v, angle);
+            let r = p.rim_tip * 0.01;
+            self.hit(p, r, v, angle);
+            if p.brush_span().is_none() {
+                self.shoulder = true;
+                self.stick.load_shoulder((1. - r) * p.size * 0.0127);
+            }
         }
+        self.excite_hoop(p, side, v, angle);
+    }
+
+    fn excite_hoop(&mut self, p: Piece, side: bool, v: f32, angle: f32) {
         let wood = [1., 0.91, 1.11, 1.15, 0.84, 0.72, 0.85, 0.8][p.stick];
         let shell = [1., 1.04, 0.94, 1.13, 1.36, 1.24][p.material];
         let base = (14. / p.size).powf(1.4) * shell;
+        // The free end bends faster on a shallow ping. Include a compliant
+        // span behind the rim rather than treating it as a rigid clamp.
+        let span = (1. - self.strike[0]) * p.size * 0.0127;
+        let flex = if side {
+            1.
+        } else {
+            (0.39 / (0.30 + span)).powi(2)
+        };
         // From low to high: head/hoop coupling, shell and stick bending.
         // Each split pair beats as the hoop absorbs the initial crack.
         let hz = [
             1.67 * p.pitch(SNARE),
             430. * base,
-            1150. * wood,
-            1880. * wood,
-            3340. * wood,
+            1150. * wood * flex,
+            1880. * wood * flex,
+            3340. * wood * flex,
         ];
+        let bearing = (span / 0.15).min(1.);
+        let taper = (1. - span / 0.095).max(0.).powi(2);
         let (decay, strength) = if side {
             (
                 [0.21, 0.18, 0.192, 0.145, 0.127],
@@ -888,11 +907,31 @@ impl Voice {
             )
         } else {
             (
-                [0.42, 0.44, 0.32, 0.24, 0.18],
-                [0.80, 0.74, 0.46, 0.305, 0.21],
+                [0.36, 0.41, 0.13, 0.12 + 0.42 * taper, 0.10 + 0.22 * taper],
+                [
+                    0.62 * bearing,
+                    0.46 * bearing,
+                    0.22,
+                    0.26 + 0.45 * taper,
+                    0.26 + 0.55 * taper,
+                ],
             )
         };
         let impulse = v * p.hardness().sqrt();
+        if self.shoulder {
+            // The broadband crack at the rim remains audible even when
+            // very little of the head moves under a shallow stroke.
+            if let Some(body) = &mut self.body {
+                body.rimshot(self.strike, impulse * bearing, flex);
+            }
+            if p.wires_engaged()
+                && let Some(bed) = &mut self.bed
+            {
+                bed.shake_anchors(angle, 1.8 * impulse * bearing);
+            }
+            self.attack = (1.02 + taper) * impulse;
+            self.attack_decay = (-1. / (RATE * 0.009)).exp();
+        }
         for (i, m) in self.hoop.iter_mut().enumerate() {
             m.asymmetry = [-0.01, [0.08, 0.12, 0.11, 0.12, 0.10][i]];
             m.configure(hz[i], decay[i] / (1. + 2. * p.damping), 1.);
@@ -960,6 +999,7 @@ impl Voice {
             return;
         }
         self.cross_stick = false;
+        self.shoulder = false;
         self.contact = 2.;
         self.stick = Stick::default();
         if let Some(bed) = &mut self.bed {
@@ -1254,7 +1294,7 @@ impl Voice {
         let body = self.radiate(loss);
         self.output(p, loss, body, sweep)
     }
-    fn strike_texture(&mut self) -> f32 {
+    fn strike_texture(&mut self, noise: f32) -> f32 {
         self.attack *= self.attack_decay;
         let detail = self.low * self.attack * 0.45;
         match self.id {
@@ -1265,6 +1305,9 @@ impl Voice {
             }),
             // The short, diffuse tip component follows the actual
             // compression, including partial lifts during a press roll.
+            SNARE if self.shoulder => self.body.as_mut().map_or(detail, |body| {
+                body.tip_sample(0, (self.low * 0.62 + noise * 0.38) * self.attack)
+            }),
             SNARE => detail + 0.006 * self.low * self.force.min(100.),
             2..=4 => {
                 // Bright collisions feed a quieter ring across strokes.
@@ -1287,7 +1330,7 @@ impl Voice {
         let noise = self.rand();
         self.low += 0.42 * (noise - self.low);
         let hiss = noise - self.low;
-        let mut detail = self.strike_texture();
+        let mut detail = self.strike_texture(noise);
         if metal(self.id) {
             detail = self.metal_detail(p, body, detail, hiss, loss);
             body *= 0.92;
@@ -1597,6 +1640,38 @@ mod tests {
             }
             assert_eq!(v.modes[13].weight, 0.);
         }
+    }
+
+    #[test]
+    fn rimshot_depth_loads_the_shaft_and_changes_the_balance_of_the_head_and_crack() {
+        let strike = |rim_tip| {
+            let p = Piece {
+                rim_tip,
+                ..Kit::default().pieces[SNARE]
+            };
+            let mut voice = Voice::new(SNARE, p);
+            voice.rim(p, false, 0.82, 0.3);
+            assert!(voice.shoulder);
+            assert!((voice.strike[0] * 100. - rim_tip).abs() < 1e-4);
+            let speed = voice.tip_speed();
+            let mut power = [0.; 2];
+            for _ in 0..2400 {
+                let frame = voice.frame(p, 0.);
+                for i in 0..2 {
+                    power[i] += frame[i].powi(2);
+                }
+            }
+            let tone = voice.hoop[3].hz;
+            voice.hit(p, 0.3, 0.5, 0.);
+            assert!(!voice.shoulder);
+            (speed, tone, power[0] / power[1])
+        };
+        let deep = strike(6.);
+        let classic = strike(48.);
+        let ping = strike(86.);
+        assert!(deep.0 > classic.0 && classic.0 > ping.0);
+        assert!(deep.1 < classic.1 && classic.1 < ping.1);
+        assert!(deep.2 > 2. * ping.2);
     }
 
     #[test]

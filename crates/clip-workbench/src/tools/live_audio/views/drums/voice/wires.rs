@@ -139,6 +139,17 @@ impl Bed {
             self.damp();
         }
     }
+    // The hoop also shakes the two snare straps. Apply a velocity
+    // impulse just inboard of the fixed ends. A stroke over one strap
+    // drives that end harder, leaving the bed free to lift and return.
+    pub fn shake_anchors(&mut self, angle: f32, impulse: f32) {
+        let offset = 0.55 * angle.sin();
+        for lane in &mut self.lanes {
+            lane.speed[1] += impulse * (1. - offset);
+            lane.speed[POINTS - 2] += impulse * (1. + offset);
+        }
+    }
+
     pub fn displacement_mm(&self) -> Positions {
         self.lanes
             .each_ref()

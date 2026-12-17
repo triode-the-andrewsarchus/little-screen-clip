@@ -919,3 +919,25 @@ the film farther out, with a shorter vibrating length. The 17 mm example is
 estimated from the close-up around 389 seconds. At 16 strands the difference
 in underside wire level from four strikes on each neighboring Studio tom
 was under 1 dB. There is no added gate or fixed sympathetic attenuation.
+
+## Rimshot depth and stick loading
+
+Compare the three groups of strokes in [Rimshot Lesson](https://www.youtube.com/watch?v=NrfX9kL93Ew&t=58s)
+at 60–64, 80–83 and 92–95 seconds. The last group drives the head much
+harder. As the contact approaches the taper, less energy reaches the low
+note while a bright stick sound remains. Tip radii of 6%, 48% and 86% are
+playing suggestions. The video gives no exact positions, stick speed or
+mic gains. The recorded shallow strokes vary from a rim click to a ringing
+note. The model assumes both surfaces make contact.
+
+For a separate check, take the top snare mic from Virtuosity, Big Rusty
+and CrocellKit. Align labeled rimshots at 7% of peak and keep those within
+9 dB of each group's loudest first 50 ms. In a Hann window at 15–78 ms,
+measure the strongest 52 Hz slice as a fraction of 850–2200 Hz power
+(4 Hz bin spacing). Median concentrations were 38%, 16% and 18%.
+For Studio at 12 strengths from 0.66 to 0.99, with angle in radians
+0.62 × sin(1.91 × strike index), the classic shot went from 62% to 30%.
+The hoop now excites the shell and snare anchors while its reaction changes
+the speed and bending of the stick. The flex frequencies and losses are
+effective estimates. The shallow ping still has a more uniform pitch than
+the recorded examples.

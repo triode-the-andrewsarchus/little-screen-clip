@@ -245,6 +245,13 @@ impl Body {
         ];
     }
 
+    pub(super) fn rimshot(&mut self, strike: [f32; 3], load: f32, flex: f32) {
+        self.orient(1., strike[1], RIM_AXIS);
+        self.excite(61. * load);
+        self.orient(strike[0], strike[1], 0.);
+        self.configure_tip(5000. * flex.sqrt(), 1., 1.25);
+    }
+
     pub(super) fn cross_stick(&mut self, strike: [f32; 3], hardness: f32) {
         // The shaft hits the hoop directly. Use the shell bank even
         // though the tip is resting on the head and produces no impact.

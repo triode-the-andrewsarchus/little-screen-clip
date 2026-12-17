@@ -41,10 +41,15 @@ fn existing_kits_start_even_and_retain_individual_tap_offsets() {
     for piece in legacy["pieces"].as_array_mut().unwrap() {
         piece.as_object_mut().unwrap().remove("offsets");
         piece.as_object_mut().unwrap().remove("beater");
+        piece.as_object_mut().unwrap().remove("rim_tip");
     }
     assert!(serde_json::from_value::<Kit>(legacy).unwrap() == kit);
     kit.pieces[SNARE].offsets[1][3] = -45;
+    kit.pieces[SNARE].rim_tip = 86.;
     assert!(serde_json::from_slice::<Kit>(&serde_json::to_vec(&kit).unwrap()).unwrap() == kit);
+    kit.pieces[SNARE].rim_tip = 91.;
+    assert!(!kit.valid());
+    kit.pieces[SNARE].rim_tip = 48.;
     kit.pieces[SNARE].offsets[0][0] = 301;
     assert!(!kit.valid());
 }

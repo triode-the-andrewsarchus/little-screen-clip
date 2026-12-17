@@ -85,6 +85,8 @@ In **Focus**, turn on **Follow pads** to switch the mesh and analysis to the las
 
 Open **Pad mapping**. Press **Learn** beside an articulation, then hit the matching pad. An existing assignment swaps places with the one you just changed. Use **Play** to hear a row without sending MIDI. The curve shows how stick velocity maps to the model. Lower the minimum velocity to keep ghost notes and raise it to suppress false triggers. A pedal that opens the hat when pressed needs **Reverse CC4 pedal**. **Save kit** stores the assignments and response controls. The [Addictive Drums MIDI mapping guide](https://support.xlnaudio.com/hc/en-us/articles/16593408783389-MIDI-Mapping-Window) informed this workflow.
 
+For a snare rimshot, open **Build → Playing**. Try **Deep**, **Classic** and **Ping** to hear the bead move from near the center toward the hoop. **Rimshot tip** gives the radius as a percentage and the readout below shows how far the tip reaches inside the rim. Drag to fine-tune and release to audition. Save the kit to keep this placement. It applies to rimshots from the pads, MIDI and grooves too. The ordinary **Rim** position only strikes the head.
+
 The default acoustic mapping uses 37 for side stick, 38 for an ordinary snare hit and 40 for a rimshot. In a rimshot the stick hits the head and excites the hoop. Side stick damps the head and excites the hoop directly. Note 44 plays a foot chick. Notes 42 and 46 select closed and open hi-hat sounds until the device sends continuous pedal data. The extended map uses 26 for the hi-hat edge.
 
 ## Inspect one strike

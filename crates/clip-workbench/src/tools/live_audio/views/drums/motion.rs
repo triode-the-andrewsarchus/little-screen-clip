@@ -285,7 +285,11 @@ impl Motion {
             && frame.stick_pose.is_some()
             && frame.pedal_rim.is_none()
         {
-            let contact = if frame.shoulder { "Shoulder" } else { "Tip" };
+            let contact = match (frame.id, frame.shoulder) {
+                (SNARE, true) => "Tip + hoop",
+                (_, true) => "Shoulder",
+                _ => "Tip",
+            };
             let direction = if frame.tip_speed >= 0. { "Down" } else { "Up" };
             p.text(
                 rect.right_top(),
@@ -479,8 +483,20 @@ fn draw_contact(p: &Painter, f: &sound::Snapshot, nodes: &[(Pos2, Color32)], r: 
         } else {
             1.
         };
-        let slope = if f.shoulder { -0.11 } else { -0.34 };
-        let handle = tip + vec2(0.38 * side, slope) * r;
+        let (handle, bead) = match (f.shoulder, f.id) {
+            (true, SNARE) => {
+                let rim = grid::Sample::at(1., f.strike[1]).point(nodes);
+                p.circle_stroke(rim, 7., (2., GOLD));
+                (rim + (rim - pt).normalized() * 0.16 * r + (tip - pt), tip)
+            }
+            (true, HAT) => {
+                // The hat contacts the wood behind the bead.
+                let bead = tip + vec2(-0.17 * side, -0.02) * r;
+                p.line_segment([tip, bead], (4., GOLD));
+                (tip + vec2(0.38 * side, -0.11) * r, bead)
+            }
+            _ => (tip + vec2(0.38 * side, -0.34) * r, tip),
+        };
         let curve = (0.055 * bend).clamp(-0.14, 0.14) * r;
         let shaft: Vec<_> = (0..=12)
             .map(|i| {
@@ -489,14 +505,6 @@ fn draw_contact(p: &Painter, f: &sound::Snapshot, nodes: &[(Pos2, Color32)], r: 
             })
             .collect();
         p.add(egui::Shape::line(shaft, (5., GOLD)));
-        // A shoulder strike contacts the wood behind the bead.
-        let bead = if f.shoulder {
-            let end = tip + vec2(-0.17 * side, -0.02) * r;
-            p.line_segment([tip, end], (4., GOLD));
-            end
-        } else {
-            tip
-        };
         p.circle_filled(bead, 5., GOLD);
         p.circle_stroke(bead, 5., (1., Color32::BLACK));
     }

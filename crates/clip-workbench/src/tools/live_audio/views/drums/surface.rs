@@ -337,6 +337,21 @@ impl Stick {
             ..Self::new(hardness, v, p.stick_mass())
         }
     }
+    // A short impulse at the hoop opposes rigid rotation about the grip
+    // and also loads the first bending mode. The further back the contact,
+    // the less it robs the bead of speed. Effective grip distance and
+    // compliance are estimates for a held kit stick.
+    pub fn load_shoulder(&mut self, overhang: f32) {
+        let lever = (1. - overhang / 0.27).max(0.);
+        let shape = 2. * lever - 1.;
+        let compliance = (overhang / 0.095).min(1.).powi(2);
+        let inverse_mass = lever * lever / self.mass
+            + shape * shape * self.shaft.inverse_mass
+            + (0.17 + 0.83 * compliance) / 0.011;
+        let impulse = 1.25 * self.speed * lever / inverse_mass;
+        self.speed -= impulse * lever / self.mass;
+        self.shaft.velocity -= impulse * shape * self.shaft.inverse_mass;
+    }
     pub fn plate(p: Piece, v: f32) -> Self {
         // Samejima (2021), Table 1, gives a felt mallet law. A wooden
         // or polymer tip is a much smaller, harder Hertzian contact.

@@ -251,6 +251,9 @@ pub struct Piece {
     /// Additional space between the two central snare strands, in mm.
     #[serde(default)]
     pub wire_gap: f32,
+    /// Bead position from the centre, in percent of the head radius.
+    #[serde(default = "Piece::standard_rim_tip")]
+    pub rim_tip: f32,
     #[serde(default)]
     pub released: bool,
     pub wire_tension: f32,
@@ -488,6 +491,9 @@ impl Kit {
     }
 }
 impl Piece {
+    pub fn standard_rim_tip() -> f32 {
+        48.
+    }
     fn factory(
         i: usize,
         preset: usize,
@@ -532,6 +538,7 @@ impl Piece {
             damping: if i == KICK { damp + 0.21 } else { damp },
             wires: if preset == 3 { 16 } else { 20 },
             wire_gap: 0.,
+            rim_tip: Self::standard_rim_tip(),
             released: false,
             wire_tension: 0.55,
             buried: true,
@@ -597,6 +604,7 @@ impl Piece {
             .all(|v| (0.0..=1.).contains(v))
             && [
                 (self.wire_gap, 0., 25.),
+                (self.rim_tip, 0., 90.),
                 (self.size, 6., 30.),
                 (self.depth, 1., 24.),
                 (self.close, 2., 100.),

@@ -664,6 +664,7 @@ impl Drums {
             _ => {}
         }
         let mut apply = false;
+        let mut audition = false;
         panel(ui, "Playing", BLUE, |ui| {
             pick(ui, "Stick", &mut p.stick, &STICKS);
             if p.brush_span().is_some() {
@@ -672,7 +673,26 @@ impl Drums {
             } else {
                 pick(ui, "Contact", &mut p.tip, &TIPS);
             }
-            apply = ui.button("Apply to kit").clicked();
+            apply = ui.button("Apply stick to kit").clicked();
+            if id == SNARE && p.brush_span().is_none() {
+                ui.separator();
+                let normal = Piece::standard_rim_tip();
+                let tip = guided(ui, "Rimshot tip", &mut p.rim_tip, 0.0..=90., normal, "%", None)
+                    .on_hover_text("Distance from the center. Move toward the rim for a thinner, higher ping. Release to play.");
+                audition = tip.drag_stopped() || tip.clicked();
+                ui.horizontal_wrapped(|ui| {
+                    for (label, radius) in [("Deep", 6.), ("Classic", normal), ("Ping", 86.)] {
+                        if ui.selectable_label(p.rim_tip == radius, label).clicked() {
+                            p.rim_tip = radius;
+                            audition = true;
+                        }
+                    }
+                    ui.weak(format!(
+                        "{:.1} cm inside rim",
+                        p.size * 1.27 * (1. - p.rim_tip * 0.01)
+                    ));
+                });
+            }
         });
         if apply {
             let (stick, tip) = (p.stick, p.tip);
@@ -682,6 +702,10 @@ impl Drums {
                     piece.tip = tip;
                 }
             }
+        }
+        if audition {
+            self.play.stroke = Stroke::Rimshot;
+            self.trigger(self.play.repeat());
         }
     }
     fn piece_summary(&self, ui: &mut Ui, id: usize, reference: f32) {
