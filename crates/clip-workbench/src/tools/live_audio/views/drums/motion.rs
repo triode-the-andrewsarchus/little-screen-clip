@@ -713,6 +713,7 @@ fn wire_bed(
         .unwrap_or_default();
     let count = piece.wires;
     let spacing = (0.18 + count as f32 * 0.004) * r;
+    let scale = spacing / (piece.wire_width_mm() + piece.wire_gap);
     let width = 0.83 * r;
     for side in [-1., 1.] {
         let x = mid.x + width * side;
@@ -723,12 +724,22 @@ fn wire_bed(
         );
     }
     for i in 0..count {
-        let t = i as f32 * (lanes.len() - 1) as f32 / (count - 1).max(1) as f32;
+        // Interpolate only between lanes in the same group when split.
+        let group = if piece.wire_gap > 0. {
+            count.div_ceil(2)
+        } else {
+            count
+        };
+        let t = if group < count {
+            (i / group * 2) as f32 + (i % group) as f32 / (group - 1).max(1) as f32
+        } else {
+            i as f32 * (lanes.len() - 1) as f32 / (count - 1).max(1) as f32
+        };
         let mut lane = lanes[t.floor() as usize];
         for (z, b) in lane.iter_mut().zip(lanes[t.ceil() as usize]) {
             *z += t.fract() * (b - *z);
         }
-        let y = mid.y + ((i as f32 + 0.5) / count as f32 - 0.5) * spacing;
+        let y = mid.y + piece.wire_offset_mm((i as f32 + 0.5) / count as f32 - 0.5) * scale;
         let points = lane
             .iter()
             .enumerate()

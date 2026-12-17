@@ -100,7 +100,7 @@ impl Bed {
         let c = [68., 68., 83., 102., 51.][kind] * (0.28 + 1.2 * t).sqrt();
         for (lane, s) in self.lanes.iter_mut().enumerate() {
             let fraction = (lane as f32 + 0.5) / LANES as f32 - 0.5;
-            let x = fraction * (0.0022 * p.wires as f32 / (0.0127 * p.size)).min(1.3);
+            let x = p.wire_offset_mm(fraction) / (12.7 * p.size);
             let reach = (1. - x * x).sqrt();
             let length = reach * p.size * 0.0254;
             let courant = c * (1. + 0.13 * fraction) * (POINTS - 1) as f32 / (length * RATE);
@@ -129,9 +129,12 @@ impl Bed {
         // Coiled wires have short-wavelength resonances below the
         // spacing of the discrete string. Their decay time is separate
         // from the loss of the moving bed and falls with strainer tension.
-        // More independent strands can sustain a diffuse tail after the
-        // main impact. Small empirical change around a 20-strand set.
-        self.tail = 0.99950 + 0.00017 * (1. - t) + 0.0000025 * (p.wires.saturating_sub(20) as f32);
+        // Wider beds have more overlapping coil returns. Use a bounded
+        // loss ratio around the 20-strand reference, tapering back to
+        // the choked loss as the strainer pins the wires to the head.
+        let relative = (p.wires as f32 / 20.).clamp(0.65, 1.65);
+        let decay = (0.00033 + 0.00017 * t) / relative.powf(0.6);
+        self.tail = 1. - (decay + p.wire_choke() * (0.00090 - decay));
         if !p.wires_engaged() {
             self.damp();
         }
@@ -307,6 +310,43 @@ impl Strand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_bed_moves_the_contact_points_without_adding_wire_mass() {
+        let mut p = Kit::default().pieces[SNARE];
+        p.wires = 16;
+        let mut bed = Bed::default();
+        bed.configure(p);
+        let solid = bed.clone();
+        p.wire_gap = 17.;
+        bed.configure(p);
+        assert_eq!(bed.node_mass, solid.node_mass);
+        for (split, single) in bed.lanes.iter().zip(&solid.lanes) {
+            assert!(split.travel > single.travel);
+            assert!(split.shape[POINTS / 2][0] < single.shape[POINTS / 2][0]);
+        }
+    }
+
+    #[test]
+    fn broad_coil_beds_sustain_the_tail_unless_choked() {
+        let mut p = Kit::default().pieces[SNARE];
+        let mut tail = |count, tension| {
+            p.wires = count;
+            p.wire_tension = tension;
+            let mut bed = Bed::default();
+            bed.configure(p);
+            bed.coils(1., 1.);
+            for _ in 0..7200 {
+                bed.coils(0., 0.);
+            }
+            bed.diffusion
+        };
+        let narrow = tail(16, 0.55);
+        let wide = tail(30, 0.55);
+        assert!(wide > 1.4 * narrow);
+        assert!(tail(30, 1.) < 0.2 * narrow);
+        assert!(tail(42, 0.) < 0.4);
+    }
 
     #[test]
     fn wire_return_follows_the_shell_depth_and_clears_when_released() {

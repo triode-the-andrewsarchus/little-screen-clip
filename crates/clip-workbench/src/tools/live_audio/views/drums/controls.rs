@@ -474,6 +474,8 @@ fn wire_controls(ui: &mut Ui, p: &mut Piece, base: &Piece) {
     });
     let knee = p.wire_knee();
     ui.add_enabled_ui(p.wires_engaged(), |ui| {
+        guided(ui, "Center gap", &mut p.wire_gap, 0.0..=25., base.wire_gap, " mm", None)
+            .on_hover_text("Spread the wires into two groups. Zero keeps one continuous row.");
         guided(
             ui, "Wire tension", &mut p.wire_tension, 0.0..=1., base.wire_tension, "",
             [0.22, knee, knee + (1. - knee) * 0.60],

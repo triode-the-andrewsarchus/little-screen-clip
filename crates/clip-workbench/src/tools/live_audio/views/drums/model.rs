@@ -248,6 +248,9 @@ pub struct Piece {
     pub liner: [f32; 2],
     pub damping: f32,
     pub wires: usize,
+    /// Additional space between the two central snare strands, in mm.
+    #[serde(default)]
+    pub wire_gap: f32,
     #[serde(default)]
     pub released: bool,
     pub wire_tension: f32,
@@ -528,6 +531,7 @@ impl Piece {
             lugs: [10, 10, 6, 6, 8, 8, 8, 8, 8, 8, 8, 12, 6][i],
             damping: if i == KICK { damp + 0.21 } else { damp },
             wires: if preset == 3 { 16 } else { 20 },
+            wire_gap: 0.,
             released: false,
             wire_tension: 0.55,
             buried: true,
@@ -592,6 +596,7 @@ impl Piece {
             .iter()
             .all(|v| (0.0..=1.).contains(v))
             && [
+                (self.wire_gap, 0., 25.),
                 (self.size, 6., 30.),
                 (self.depth, 1., 24.),
                 (self.close, 2., 100.),
@@ -706,6 +711,17 @@ impl Piece {
             _ => gm / (1.75 - 0.10 * mismatch.min(0.34)),
         }
     }
+    // Physical width of the strands without the optional centre gap.
+    pub fn wire_width_mm(&self) -> f32 {
+        2.2 * self.wires as f32
+    }
+
+    // Signed position across the bed, in mm. The four simulation lanes
+    // and the individual visible coils share the same contact footprint.
+    pub fn wire_offset_mm(&self, fraction: f32) -> f32 {
+        self.wire_width_mm() * fraction + self.wire_gap * 0.5 * fraction.signum()
+    }
+
     // A normalized strainer control. Estimate where loading the snare side
     // starts to choke it, relative to 20 strands on a 14" head at 360 Hz.
     // This predicts sensitivity, not the breaking load of a wire.

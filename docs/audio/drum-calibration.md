@@ -898,3 +898,24 @@ strengths 0.4, 0.73 and 1.0, the median absolute error against the listed
 pitch rose from 16 to 18 cents after settling (220–540 ms), and from 109 to
 165 cents during the attack. The reference hits have no force labels. A hard
 hit on a very slack head can still overshoot substantially.
+
+### Snare width across three microphone mixes
+
+In the [Art of Drumming wire comparison](https://www.youtube.com/watch?v=3F0EUBH-owA&t=234s)
+each set gets four accents separated by ghost notes. The bottom and snare
+mixes repeat the performances with different balances, so count each
+performance only once. Measure 3.2–10.5 kHz mean power at 135–220 ms relative
+to 35–95 ms. From 16 to 30 strands the median changed by +2.8 dB underneath
+and +2.2 dB in the snare mix. In the Studio simulation with center accents
+at 0.89 strength and lighter intervening taps this used to go the other way
+(−2.4 dB underneath). Scaling the fine coil decay around 20 strands gives
++2.0 dB. The separate Sweetwater recordings have a smaller and inconsistent
+difference. The loss is an estimate and high strainer tension can choke
+even a broad bed.
+
+A [split wire bed](https://www.daddario.com/products/equalizer-series-puresound-snare-wire)
+leaves the center of the head clear. The same four moving lanes now sample
+the film farther out, with a shorter vibrating length. The 17 mm example is
+estimated from the close-up around 389 seconds. At 16 strands the difference
+in underside wire level from four strikes on each neighboring Studio tom
+was under 1 dB. There is no added gate or fixed sympathetic attenuation.

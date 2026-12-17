@@ -1477,6 +1477,7 @@ fn releasing_the_strainer_keeps_the_selected_wires_and_head_motion() {
     let mut kit = Kit::default();
     let p = &mut kit.pieces[SNARE];
     p.wires = 30;
+    p.wire_gap = 14.;
     p.wire_tension = 0.68;
     let mut v = Voice::new(SNARE, *p);
     v.hit(*p, 0.32, 0.85, 0.);
@@ -1505,7 +1506,7 @@ fn releasing_the_strainer_keeps_the_selected_wires_and_head_motion() {
     assert!(!p.wires_engaged());
     p.released = false;
     assert!(p.wires_engaged());
-    assert_eq!((p.wires, p.wire_tension), (30, 0.68));
+    assert_eq!((p.wires, p.wire_tension, p.wire_gap), (30, 0.68, 14.));
 }
 
 #[test]

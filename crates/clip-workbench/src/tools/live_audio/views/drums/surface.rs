@@ -197,9 +197,14 @@ pub fn bed_pickup(p: Piece) -> f32 {
     let radius = p.size * 1.27;
     let height = p.close / radius;
     let across = capsule_radius(p, height) * p.azimuth.to_radians().cos();
-    let half_width = 0.11 * p.wires as f32 / radius;
+    let half_width = p.wire_width_mm() / (20. * radius);
     let spread = 0.20_f32.hypot(half_width);
-    height.hypot(0.36) / height.hypot(across).hypot(spread)
+    // Move the two halves apart without changing the close-mic
+    // calibration of the continuous bed. Combine their mean power.
+    let offset = p.wire_gap / (20. * radius);
+    let distance = height.hypot(spread);
+    let power = |x: f32| (distance * distance + x * x).recip();
+    height.hypot(0.36) * (0.5 * (power(across - offset) + power(across + offset))).sqrt()
 }
 
 // Approximate a cardioid observing a patch of the head. Project the inclined
