@@ -644,7 +644,10 @@ impl Stream {
         if self.rx.is_abandoned() {
             return;
         }
-        let mut margin = 0;
+        // A manual hit starts a cold renderer. Build up to 16 ms of
+        // headroom after the first samples have gone to the device.
+        // MIDI arms the renderer in advance and needs no startup cushion.
+        let mut margin = if self.midi.enabled() { 0 } else { 6 * CHUNK };
         let mut last_write = Instant::now();
         let mut block = [[0.; 2]; CHUNK];
         loop {
