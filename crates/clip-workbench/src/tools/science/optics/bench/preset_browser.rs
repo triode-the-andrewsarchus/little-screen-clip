@@ -17,6 +17,7 @@ pub(super) enum Action {
         group: usize,
         index: usize,
         name: &'static str,
+        full_field: bool,
         project: Box<Project>,
     },
     NewBench,
@@ -82,32 +83,30 @@ impl PresetBrowser {
             .collect()
     }
 
-    pub fn show(&mut self, ui: &mut Ui) -> Option<Action> {
-        let mut action = None;
+    fn filters(&mut self, ui: &mut Ui) -> (bool, bool) {
         let mut reset_scroll = false;
         let previous_category = self.category;
-        ui.horizontal(|ui| {
-            let search = ui.add(
-                egui::TextEdit::singleline(&mut self.query)
-                    .hint_text(format!("Search {} presets…", self.entries.len()))
-                    .desired_width(240.),
-            );
-            reset_scroll = search.changed();
-            if self.query.is_empty() && !ui.ctx().text_edit_focused() {
-                search.request_focus();
-            }
-            if !self.query.is_empty() && ui.button("×").on_hover_text("Clear search").clicked() {
-                self.query.clear();
-                reset_scroll = true;
-            }
-            if ui
-                .button("New bench")
-                .on_hover_text("Reset to blank default 3-part bench")
-                .clicked()
-            {
-                action = Some(Action::NewBench);
-            }
-        });
+        let new_bench = ui
+            .horizontal(|ui| {
+                let search = ui.add(
+                    egui::TextEdit::singleline(&mut self.query)
+                        .hint_text(format!("Search {} presets…", self.entries.len()))
+                        .desired_width(240.),
+                );
+                reset_scroll = search.changed();
+                if self.query.is_empty() && !ui.ctx().text_edit_focused() {
+                    search.request_focus();
+                }
+                if !self.query.is_empty() && ui.button("×").on_hover_text("Clear search").clicked()
+                {
+                    self.query.clear();
+                    reset_scroll = true;
+                }
+                ui.button("New bench")
+                    .on_hover_text("Reset to blank default 3-part bench")
+                    .clicked()
+            })
+            .inner;
         ui.add_space(4.);
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(
@@ -123,14 +122,26 @@ impl PresetBrowser {
                 );
             }
         });
+        (
+            new_bench,
+            reset_scroll || self.category != previous_category,
+        )
+    }
+
+    pub fn show(&mut self, ui: &mut Ui) -> Option<Action> {
+        let (new_bench, reset_scroll) = self.filters(ui);
+        if new_bench {
+            return Some(Action::NewBench);
+        }
         ui.separator();
+        let mut action = None;
         let filtered = self.filter();
         if filtered.is_empty() {
             ui.weak("No presets match your filter.");
             return action;
         }
         let mut list = egui::ScrollArea::vertical().id_salt("preset_browser_list");
-        if reset_scroll || self.category != previous_category {
+        if reset_scroll {
             list = list.vertical_scroll_offset(0.);
         }
         list.auto_shrink([false, true])
@@ -192,6 +203,7 @@ impl PresetBrowser {
                             group: entry.group,
                             index: entry.index,
                             name: entry.name,
+                            full_field: entry.full_field,
                             project: Box::new(presets::make(entry.group, entry.index)),
                         });
                     }

@@ -199,30 +199,21 @@ impl Bench {
                         group,
                         index,
                         name,
+                        full_field,
                         mut project,
                     } => {
                         let was_full_field = self.project.imaging.active;
-                        let supports_full_field =
-                            was_full_field && {
-                                let mut check = project.imaging;
-                                check.active = true;
-                                check.check(&project.scene).is_ok()
-                            };
-                        project.imaging.active = supports_full_field;
+                        project.imaging.active = was_full_field && full_field;
                         self.install(*project);
                         self.presets.active_preset = Some(name.to_owned());
                         self.files.loaded_name = Some(name.to_owned());
-                        self.presets.section_notice =
-                            (was_full_field && !supports_full_field).then(|| {
-                                format!(
-                                    "Switched to Section: \"{name}\" uses elements outside Full field."
-                                )
-                            });
-                        self.selected = match group {
-                            2 => self.project.scene.len() - 1,
-                            1 if index >= 5 => 3,
-                            _ => 1,
-                        };
+                        self.presets.section_notice = (was_full_field && !full_field).then(|| {
+                            format!(
+                                "Switched to Section: \"{name}\" uses elements outside Full field."
+                            )
+                        });
+                        self.selected =
+                            presets::initial_selection(group, index, &self.project.scene);
                     }
                 }
                 ui.close();

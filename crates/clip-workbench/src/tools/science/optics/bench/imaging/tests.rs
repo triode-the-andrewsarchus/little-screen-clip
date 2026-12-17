@@ -7,6 +7,15 @@ use image::{GrayImage, Rgba, RgbaImage};
 use std::sync::atomic::AtomicBool;
 
 #[test]
+fn full_field_cannot_silently_discard_a_second_photo() {
+    let mut p = Project::default();
+    p.scene.push(p.scene[0].clone());
+    assert_eq!(Train::build(&p.scene, &p.imaging).err().unwrap().0, Some(3));
+    p.scene[3].muted = true;
+    assert!(Train::build(&p.scene, &p.imaging).is_ok());
+}
+
+#[test]
 fn skew_rays_meet_at_twice_the_focal_length() {
     let p = Project::default();
     let t = Train::build(&p.scene, &p.imaging).unwrap();

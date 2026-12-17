@@ -1,10 +1,13 @@
 //! Starting layouts use ordinary editable components, including the color effects.
+mod effects;
 use super::{
     Emission,
     Kind::{self, *},
     Part,
     project::Project,
 };
+
+pub(super) const IMAGE_FX: usize = 6;
 
 pub(super) const GROUPS: &[(&str, &[&str])] = &[
     (
@@ -108,6 +111,7 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Anamorphic singlet",
         ],
     ),
+    ("Image FX", &effects::NAMES),
 ];
 
 pub(super) fn make(group: usize, i: usize) -> Project {
@@ -119,9 +123,22 @@ pub(super) fn make(group: usize, i: usize) -> Project {
         2 => polarization(s, i),
         3 => slides(s, i),
         4 => rays(s, i),
+        IMAGE_FX => (effects::RECIPES[i].build)(s),
         _ => assembly(s, i),
     }
     project
+}
+
+pub(super) fn initial_selection(group: usize, index: usize, scene: &[Part]) -> usize {
+    match group {
+        IMAGE_FX => scene
+            .iter()
+            .rposition(|p| p.kind == effects::RECIPES[index].focus)
+            .unwrap_or(1),
+        2 => scene.len() - 1,
+        1 if index >= 5 => 3,
+        _ => 1,
+    }
 }
 
 pub(super) fn description(group: usize, i: usize) -> &'static str {
@@ -201,6 +218,7 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
         (5, 4) => "Cemented F2 / N-BK7 achromatic doublet",
         (5, 5) => "Cemented Cooke-style F2 triplet assembly",
         (5, 6) => "Biconic anamorphic lens with distinct vertical and horizontal power",
+        (IMAGE_FX, i) => effects::RECIPES[i].description,
         _ => "",
     }
 }
@@ -564,6 +582,41 @@ fn rays(s: &mut Vec<Part>, i: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn image_effects_form_distinct_exposures() {
+        use super::super::plate::{Quality, expose};
+        let photo = image::RgbaImage::from_fn(12, 64, |x, y| {
+            image::Rgba([
+                (x * 21) as u8,
+                (y * 4) as u8,
+                if y % 13 < 5 { 208 } else { 56 },
+                255,
+            ])
+        });
+        let mut images = std::collections::HashSet::new();
+        for (i, name) in GROUPS[IMAGE_FX].1.iter().enumerate() {
+            let p = make(IMAGE_FX, i);
+            assert!(p.photo() && p.scene.len() >= 5, "{name}");
+            let selected = initial_selection(IMAGE_FX, i, &p.scene);
+            assert_eq!(p.scene[selected].kind, effects::RECIPES[i].focus, "{name}");
+            let frame = expose(&p.scene, None, &photo, None, Quality::Live, &false.into()).unwrap();
+            let detailed_rows = frame
+                .pixels
+                .rows()
+                .filter(|row| {
+                    let mut values = row.clone().map(|p| p[0]);
+                    let first = values.next().unwrap();
+                    values.any(|r| r.abs_diff(first) > 8)
+                })
+                .count();
+            assert!(detailed_rows > 12, "{name} lost the source image");
+            assert!(
+                images.insert(frame.pixels.into_raw()),
+                "{name} duplicates another effect"
+            );
+        }
+    }
+
     #[test]
     fn every_preset_round_trips_and_projects() {
         use super::super::plate::{Quality, expose};

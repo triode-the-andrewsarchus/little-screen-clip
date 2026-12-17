@@ -127,11 +127,12 @@ fn aperture(settings: &Settings, ray: Vec3, half: f64) -> bool {
 }
 
 impl<'a> Train<'a> {
-    pub fn build(
-        parts: &'a [Part],
-        settings: &'a Settings,
-    ) -> Result<Self, (Option<usize>, String)> {
-        let source = Part::active_photo(parts).ok_or_else(|| {
+    fn camera_source(parts: &'a [Part]) -> Result<&'a Part, (Option<usize>, String)> {
+        let mut photos = parts
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.is_photo_source());
+        let (_, source) = photos.next().ok_or_else(|| {
             (
                 parts
                     .iter()
@@ -140,6 +141,20 @@ impl<'a> Train<'a> {
                 "Select a photo source to form a full-field image.".into(),
             )
         })?;
+        if let Some((i, _)) = photos.next() {
+            return Err((
+                Some(i),
+                "Full field follows one photo source. Use Section to combine exposures.".into(),
+            ));
+        }
+        Ok(source)
+    }
+
+    pub fn build(
+        parts: &'a [Part],
+        settings: &'a Settings,
+    ) -> Result<Self, (Option<usize>, String)> {
+        let source = Self::camera_source(parts)?;
         let (plate_idx, plate) = parts
             .iter()
             .enumerate()

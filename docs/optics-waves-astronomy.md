@@ -8,6 +8,16 @@ Drag the numbered handles, or select a component and type its coordinates in mil
 
 The initial photo and receiving plate are each 140 mm from a 70 mm thin lens. Hover over the source photo to follow one row through the lens. Drag the plate toward the lens to defocus it, then choose **Move plate to focus** to put its center back at the real central image. Add an aperture close to the lens and reduce its opening to trade brightness for a narrower blur. Dropping a photo on the bench replaces the source. Lens distortion and the bench share the original photo.
 
+### Photographic effects
+
+Choose **Layouts → Image FX** to experiment with the current photo. Each layout selects a component you can adjust straight away. Try these in **Section** to see where the light goes.
+
+- **After the rain** sends daylight through a grating above the main lens path. Drag the grating vertically to move the lamp and grating together, or change the groove density to spread the rainbow.
+- **Three-strip print** combines three projections through dichroic splitters. Move the selected source along X by a fraction of a millimetre to shift the blue image against the other two.
+- **Oil slick** puts two graded wave plates between polarizers. Change the retardance gradient to stretch or compress the colored bands.
+- **Carbon relief** stacks a positive slide and an offset negative. Move the negative through Y = 0 to reverse which edges catch the light.
+- **Midnight matinee** projects a warm reflection over a cool negative. Adjust the splitter to balance the two exposures, then try bypassing the slit mask at the intermediate image.
+
 ### Comparing the receiving plate
 
 **Flip output vertically** turns an inverted image upright for comparison. It only changes the preview. **Side by side** keeps both photos in view and lets you hover over the source to trace a row. In **Slider**, drag the divider to reveal the source on the left and the plate on the right. **Blink** shows the plate until you hold Space to see the source. Scroll over either photo to zoom, drag to pan and double-click to fit both. The views share a scale so changes in plate height and magnification stay visible.
@@ -81,7 +91,7 @@ Give parts the same nonzero **Move group** number to translate them together by 
 
 ### Editing a layout
 
-**Layouts** offers 53 starting points. Drag empty space to pan, scroll over the bench to zoom around the pointer and use **Fit** to recover the whole scene. Drag the horizontal divider to give either the photo or the ray diagram more room. The inspector lists every component, including those outside the viewport. Select a handle and press Delete to remove it. Ctrl+Z and Ctrl+Y undo and redo edits, including switching layouts.
+In **Layouts**, choose a category or type a search, then click a layout to load it. Drag empty space to pan, scroll over the bench to zoom around the pointer and use **Fit** to recover the whole scene. Drag the horizontal divider to give either the photo or the ray diagram more room. The inspector lists every component, including those outside the viewport. Select a handle and press Delete to remove it. Ctrl+Z and Ctrl+Y undo and redo edits, including switching layouts.
 
 Use **Save JSON** to write a reusable layout and **Open** or drop a JSON file to load one. Layouts store up to 96 components, their optical settings, the diagram ray count and wavelength mode. The current photograph and viewport are separate. Opening a layout never reads a photo path from the file.
 

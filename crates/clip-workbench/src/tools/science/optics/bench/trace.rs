@@ -250,10 +250,11 @@ impl Part {
             Plate => "Plate",
         }
     }
+    pub fn is_photo_source(&self) -> bool {
+        self.kind == Source && self.emission == Emission::Photo && !self.muted
+    }
     pub fn active_photo(parts: &[Self]) -> Option<&Self> {
-        parts
-            .iter()
-            .find(|p| p.kind == Source && p.emission == Emission::Photo && !p.muted)
+        parts.iter().find(|p| p.is_photo_source())
     }
     pub fn axis(&self) -> V {
         if self.angle == 0. {
