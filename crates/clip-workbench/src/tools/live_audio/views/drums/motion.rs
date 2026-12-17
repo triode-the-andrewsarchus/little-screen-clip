@@ -434,12 +434,18 @@ impl Motion {
 }
 
 fn draw_contact(p: &Painter, f: &sound::Snapshot, nodes: &[(Pos2, Color32)], r: f32, tilt: f32) {
-    let pt = grid::Sample::at(f.strike[0], f.strike[1]).point(nodes);
-    let width = f.patch * r;
+    if let Some(sweep) = f.sweep {
+        draw_brush(p, sweep, nodes, r);
+    }
     if f.brush {
-        draw_brush(p, f, nodes, pt, width);
+        draw_brush(p, [f.strike[0], f.strike[1], f.patch], nodes, r);
         return;
     }
+    if f.sweep.is_some() && f.stick_pose.is_none() {
+        return;
+    }
+    let pt = grid::Sample::at(f.strike[0], f.strike[1]).point(nodes);
+    let width = f.patch * r;
     if let Some([gap, bend]) = f.stick_pose {
         // Draw a foreshortened shaft from the moving tip. Both the
         // head and gap are exaggerated for slow-motion inspection.
@@ -490,20 +496,16 @@ fn draw_contact(p: &Painter, f: &sound::Snapshot, nodes: &[(Pos2, Color32)], r: 
     p.circle_filled(pt, 2., GOLD);
 }
 
-fn draw_brush(
-    p: &Painter,
-    frame: &sound::Snapshot,
-    nodes: &[(Pos2, Color32)],
-    pt: Pos2,
-    width: f32,
-) {
+fn draw_brush(p: &Painter, [radius, angle, span]: [f32; 3], nodes: &[(Pos2, Color32)], r: f32) {
+    let pt = grid::Sample::at(radius, angle).point(nodes);
+    let width = span * r;
     let length = (width * 1.96).min(pt.y - p.clip_rect().top() - 7.).max(16.);
     let handle = pt - vec2(0., length);
     let base = handle + vec2(0., length * 0.30);
-    let uv = Vec2::angled(frame.strike[1]) * frame.strike[0];
+    let uv = Vec2::angled(angle) * radius;
     for wire in -16..=16 {
         let offset = wire as f32 / 16.;
-        let point = uv + vec2(frame.patch * offset, 0.);
+        let point = uv + vec2(span * offset, 0.);
         if point.length_sq() > 1. {
             continue;
         }

@@ -725,3 +725,11 @@ Measure the largest absolute normalized correlation between the close signal and
 | 18–80 ms | 0.26 | 0.37 | 0.31 | 0.72 | 0.40 |
 
 The revised click still peaks earlier than most recorded examples and has less low body than Big Rusty. Variations in the recording space are especially audible in Country1.
+
+### Two brushes on one head
+
+Try Brush ballad at 92 BPM on both Studio and Jazz. One fan follows an ellipse over two beats. A second fan taps independently. Both apply their load to the current modal velocities at their own positions. The selected brush width is retained, with a 95 mm fan for stick kits. The pattern leaves the kit settings untouched. Switch to Cross-stick for a sparse backbeat that makes the hoop easy to hear.
+
+Compare the first 40 ms on the top snare mic of [Big Rusty](https://github.com/sfzinstruments/karoryfer.big-rusty-drums/tree/f07ce00df34a46b6b08375be56fe116cf15782bc) and [Swirly](https://github.com/sfzinstruments/karoryfer.swirly-drums/tree/c40dafe0011cb2e54c0c220ff0fa308a11fc60f5). Each has four repetitions per velocity layer. The ratio of 1.5–14.5 kHz to 110–360 Hz falls from the softest to loudest layer by 16.4 and 16.9 dB. Both kits come from one maker. ENST player two gives a smaller 6.8 dB change, with weaker trends on the others. A sublinear gain on the independent bristle noise changes the Studio response from a 0.7 dB rise to a 9.9 dB drop across 12 velocities and six contact positions. Actual brush loading is unknown.
+
+The MusicDelta CoolJazz annotation contains 286 brush hits and no continuous gestures. The original reconstruction has long empty spaces even when all those hits play. Compare 4–8.5 kHz in gaps (at least 100 ms after a note and 32 ms before the next) with the first 34 ms of taps, excluding crashes within 1.25 seconds. The track gives −15.1 dB. On the new two-bar exercise, the first sweep was roughly −8 dB. The revised one gives −14.2 dB on Jazz and −14.3 on Studio. Replaying the opening 18 seconds of the song with estimated accents and independent sweeping gives −11.5 dB. Pedal attacks remain conspicuous. The original gestures, fan pressure and mixing are unknown.

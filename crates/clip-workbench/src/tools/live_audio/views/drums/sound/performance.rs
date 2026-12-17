@@ -185,22 +185,25 @@ mod tests {
     }
 
     #[test]
-    fn backbeat_replays_simultaneous_hits_without_running_the_pattern_twice() {
-        let mut state = Setup::default();
-        state.play.looping = true;
-        state.play.bpm = 120.;
-        let (events, samples) = record(&mut Engine::new(state, Default::default()), 26000);
-        assert!(events[0].hits[1].is_some());
-        assert_eq!(events.last().unwrap().frame, 24000);
-        let position = Arc::new(AtomicUsize::new(0));
-        let mut replay = Replay::new(&events, 0..samples.len(), position.clone());
-        let mut engine = Engine::new(Setup::default(), Default::default());
-        for expected in samples {
-            replay.advance(&mut engine, None);
-            assert_eq!(engine.frame(), expected);
+    fn simultaneous_hits_and_brush_motion_replay_without_restarting_the_pattern() {
+        for (groove, last_frame) in [(Pattern::Backbeat, 24000), (Pattern::Ballad, 25500)] {
+            let mut state = Setup::default();
+            state.play.groove = groove;
+            state.play.looping = true;
+            state.play.bpm = 120.;
+            let (events, samples) = record(&mut Engine::new(state, Default::default()), 26000);
+            assert!(events[0].hits[1].is_some());
+            assert_eq!(events.last().unwrap().frame, last_frame);
+            let position = Arc::new(AtomicUsize::new(0));
+            let mut replay = Replay::new(&events, 0..samples.len(), position.clone());
+            let mut engine = Engine::new(Setup::default(), Default::default());
+            for expected in samples {
+                replay.advance(&mut engine, None);
+                assert_eq!(engine.frame(), expected);
+            }
+            assert_eq!(position.load(Relaxed), 26000);
+            assert!(!engine.state.play.looping);
         }
-        assert_eq!(position.load(Relaxed), 26000);
-        assert!(!engine.state.play.looping);
     }
 
     #[test]

@@ -202,6 +202,7 @@ pub struct Voice {
     cross_stick: bool,
     body: Option<Box<body::Body>>,
     brush: brush::Brush,
+    sweeper: Option<Box<brush::Sweeper>>,
     pads: Box<[gel::Pad; 2]>,
     wash: plate::Wash,
     pub grip: plate::Grip,
@@ -248,6 +249,7 @@ impl Voice {
             cross_stick: false,
             body: (id < HAT).then(Box::default),
             brush: Default::default(),
+            sweeper: (id == SNARE).then(Box::default),
             pads: Box::default(),
             wash: plate::Wash::new(id),
             grip: Default::default(),
@@ -651,7 +653,7 @@ impl Voice {
                 body.place(self.id, self.strike);
             }
             self.place_brush(span);
-            self.brush.tap(v, p.pitch(self.id));
+            self.brush.tap(v, p.pitch(self.id), self.id);
             return;
         }
         let hardness = match self.id {
@@ -874,6 +876,9 @@ impl Voice {
         }
     }
     pub fn choke(&mut self) {
+        if let Some(hand) = &mut self.sweeper {
+            hand.brush = Default::default();
+        }
         self.brush = brush::Brush::default();
         if metal(self.id) {
             self.grip.grab();
@@ -1098,6 +1103,7 @@ impl Voice {
         } else {
             self.impact(p);
         }
+        let sweep = self.stroke_sweeper(p);
         if self.age.is_multiple_of(64) {
             self.bend(p);
         }
@@ -1135,7 +1141,7 @@ impl Voice {
             self.moving = self.moving.max(self.driven_modes(p));
         }
         let body = self.radiate(loss);
-        self.output(p, loss, body)
+        self.output(p, loss, body, sweep)
     }
     fn strike_texture(&mut self) -> f32 {
         self.attack *= self.attack_decay;
@@ -1163,7 +1169,7 @@ impl Voice {
             _ => detail,
         }
     }
-    fn output(&mut self, p: Piece, loss: f32, mut body: f32) -> [f32; 2] {
+    fn output(&mut self, p: Piece, loss: f32, mut body: f32, sweep: f32) -> [f32; 2] {
         let noise = self.rand();
         self.low += 0.42 * (noise - self.low);
         let hiss = noise - self.low;
@@ -1190,7 +1196,7 @@ impl Voice {
             .body
             .as_mut()
             .map_or(0., |shell| shell.sample(impact, shell_loss));
-        detail += resonance + hoop + self.brush.sound;
+        detail += resonance + hoop + self.brush.sound + sweep;
         self.under_detail = if let Some(bed) = &mut self.bed {
             // Use the low bits of the same uniform draw for diffuse
             // underside noise. Mic changes must not advance the generator.
@@ -1208,7 +1214,7 @@ impl Voice {
                 + 0.28 * resonance
                 + 0.5 * hoop
                 + 0.08 * scatter * self.attack
-                + 0.35 * self.brush.sound
+                + 0.35 * (self.brush.sound + sweep)
         } else if self.id == KICK
             && let Some(shell) = &mut self.body
         {
@@ -1395,6 +1401,25 @@ mod tests {
         voice.hit(p, 0.32, 0.75, 0.);
         assert_eq!(voice.contact, 0.);
         assert_eq!(voice.hoop[2].x, hoop);
+    }
+
+    #[test]
+    fn a_light_snare_brush_tap_has_more_rustle_relative_to_head_load() {
+        let mut p = Kit::default().pieces[SNARE];
+        p.stick = BRUSH;
+        let [soft, firm] = [0.08, 0.8].map(|speed| {
+            let mut v = Voice::new(SNARE, p);
+            v.hit(p, 0.34, speed, 0.);
+            let (mut rustle, mut load) = (0., 0.);
+            for _ in 0..1920 {
+                v.frame(p, 0.);
+                rustle += v.brush.sound.powi(2);
+                load += v.brush.normal.powi(2);
+            }
+            (rustle, rustle / load)
+        });
+        assert!(soft.0 < firm.0);
+        assert!(soft.1 > 4. * firm.1);
     }
 
     #[test]

@@ -68,6 +68,8 @@ pub enum Action {
     Hit(usize, f32, f32),
     Press(Buzz, f32, f32),
     Sweep { speed: f32 },
+    BrushTap { radius: f32, velocity: f32 },
+    Circle { phase: f32 },
     Pedal { from: f32 },
     Foot(f32),
     Shoulder(f32, f32),
@@ -486,7 +488,7 @@ struct Engine {
     voices: [Voice; N],
     mics: [Mics; N],
     transfer: [[(usize, f32); N]; N],
-    next: f32,
+    next: f64,
     step: usize,
     lights: Arc<AtomicU32>,
     pedal_age: u32,
@@ -590,6 +592,16 @@ impl Engine {
                     speed,
                 );
                 i
+            }
+            Action::Circle { phase } => {
+                self.brush_circle(phase);
+                return;
+            }
+            Action::BrushTap { radius, velocity } => {
+                let mut snare = self.state.kit.pieces[SNARE];
+                snare.stick = snare.stick.max(BRUSH);
+                self.voices[SNARE].hit(snare, radius, velocity, offset);
+                SNARE
             }
             Action::Hit(i, r, v) => {
                 self.voices[i].hit(self.state.kit.pieces[i], r, v, angle(i));
@@ -748,6 +760,7 @@ pub struct Snapshot {
     pub field: super::surface::Field,
     pub wires: Option<super::voice::Positions>,
     pub brush: bool,
+    pub sweep: Option<[f32; 3]>,
     pub pressed: bool,
     pub stick_pose: Option<[f32; 2]>,
     pub tip_speed: f32,
@@ -995,6 +1008,7 @@ impl Stream {
                     wires: v.wire_positions(),
                     held: self.engine.state.kit.pieces[id].buried,
                     brush: v.brushing(),
+                    sweep: v.sweep_patch(),
                     pressed: v.pressed,
                     stick_pose: v.stick_pose(),
                     tip_speed: v.tip_speed(),

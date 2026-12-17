@@ -20,6 +20,8 @@ pub enum Pattern {
     Shuffle,
     Pocket,
     Swing,
+    Ballad,
+    SideStick,
     TomRun,
     Tour,
     Repeat,
@@ -31,11 +33,13 @@ pub enum Pattern {
 }
 
 impl Pattern {
-    pub const KIT: [Self; 6] = [
+    pub const KIT: [Self; 8] = [
         Self::Backbeat,
         Self::Pocket,
         Self::Shuffle,
         Self::Swing,
+        Self::Ballad,
+        Self::SideStick,
         Self::TomRun,
         Self::Tour,
     ];
@@ -55,6 +59,10 @@ impl Pattern {
             }
             Self::Shuffle => "Backbeat with a triplet shuffle on the ride",
             Self::Swing => "Ride skip notes, pedal on two and four, soft kick and snare responses",
+            Self::Ballad => {
+                "One brush sweeps the snare under light taps from the other. Uses the selected brush width or a 95 mm fan"
+            }
+            Self::SideStick => "Rest the tip on the snare and strike the hoop on two and four",
             Self::TomRun => "Sixteenths down the toms and back to the snare",
             Self::Tour => "Compare the hi-hat, crash, ride, splash and china in turn",
             Self::Dynamics => "Eight hits from soft to the selected velocity",
@@ -71,6 +79,8 @@ impl Pattern {
             Self::Shuffle => "Shuffle",
             Self::Pocket => "Ghost pocket",
             Self::Swing => "Jazz swing",
+            Self::Ballad => "Brush ballad",
+            Self::SideStick => "Cross-stick",
             Self::TomRun => "Tom run",
             Self::Tour => "Cymbal tour",
             Self::Repeat => "Repeat selected",
@@ -99,8 +109,8 @@ impl Play {
             _ => Action::Hit(self.selected, self.radius[self.selected], velocity),
         }
     }
-    fn practice(mut self, n: usize) -> (Action, f32, f32) {
-        let quarter = RATE * 60. / self.bpm;
+    fn practice(mut self, n: usize) -> (Action, f32, f64) {
+        let quarter = f64::from(RATE) * 60. / f64::from(self.bpm);
         let hand = |index: usize| if index.is_multiple_of(2) { -1. } else { 1. };
         let mut side = 0.;
         let frames = match self.groove {
@@ -121,7 +131,7 @@ impl Play {
                 quarter * 0.25
             }
             Pattern::Flam => {
-                let grace = self.flam_ms * 0.001 * RATE;
+                let grace = f64::from(self.flam_ms) * 0.001 * f64::from(RATE);
                 side = hand(n / 2) * hand(n);
                 if n.is_multiple_of(2) {
                     self.strength *= 0.35;
@@ -157,7 +167,7 @@ impl Engine {
         let play = self.state.play;
         let n = self.step;
         let s = n % 16;
-        let quarter = RATE * 60. / play.bpm;
+        let quarter = f64::from(RATE) * 60. / f64::from(play.bpm);
         let frames = match play.groove {
             Pattern::TomRun => {
                 let id = [2, 3, 4, SNARE][s / 4];
@@ -170,6 +180,11 @@ impl Engine {
             }
             Pattern::Pocket => self.phrase(POCKET, quarter),
             Pattern::Swing => self.phrase(SWING, quarter),
+            Pattern::SideStick => self.phrase(SIDE_STICK, quarter),
+            Pattern::Ballad => {
+                self.ballad(play.strength);
+                quarter / BRUSH_STEPS as f64
+            }
             Pattern::Tour => {
                 self.strike(
                     [HAT, CRASH, RIDE, SPLASH, CHINA][n % 5],
@@ -196,7 +211,7 @@ impl Engine {
         self.next += frames;
         self.step = self.step.wrapping_add(1);
     }
-    fn phrase(&mut self, notes: &[Beat], quarter: f32) -> f32 {
+    fn phrase(&mut self, notes: &[Beat], quarter: f64) -> f64 {
         let index = self.step % notes.len();
         let (tick, offset, touch, relative) = notes[index];
         let v = relative * self.state.play.strength;
@@ -204,10 +219,45 @@ impl Engine {
             Surface(id, r) => Action::Hit(id, r, v),
             Shoulder(r) => Action::Shoulder(r, v),
             Foot => Action::Foot(v),
+            Rim => Action::Rim {
+                side: true,
+                velocity: v,
+            },
         };
         self.articulate(stroke, offset, false);
         let next = notes.get(index + 1).map_or(8 * PPQ, |n| n.0);
-        quarter * f32::from(next - tick) / f32::from(PPQ)
+        quarter * f64::from(next - tick) / f64::from(PPQ)
+    }
+
+    fn ballad(&mut self, strength: f32) {
+        let tick = self.step % (8 * BRUSH_STEPS);
+        let phase = std::f32::consts::PI * tick as f32 / BRUSH_STEPS as f32;
+        self.articulate(Action::Circle { phase }, 0., false);
+        // The tapping hand leaves space for the swish. The other
+        // limbs feather the kick and close the hats on two and four.
+        match tick {
+            1 | 194 => self.strike(KICK, 0.12, 0.18 * strength),
+            46 | 143 | 239 | 335 => self.articulate(Action::Foot(0.28 * strength), 0., false),
+            _ => {
+                if let Some(&(_, radius, angle, level)) = TAPS.iter().find(|t| t.0 == tick) {
+                    let tap = Action::BrushTap {
+                        radius,
+                        velocity: level * strength,
+                    };
+                    self.articulate(tap, angle, false);
+                }
+            }
+        }
+    }
+
+    pub(super) fn brush_circle(&mut self, phase: f32) {
+        let mut p = self.state.kit.pieces[SNARE];
+        p.stick = p.stick.max(BRUSH);
+        let (sin, cos) = phase.sin_cos();
+        let (x, y) = (-0.34 + 0.23 * cos, 0.48 * sin);
+        let speed = (0.23 * sin).hypot(0.48 * cos) * self.state.play.bpm / 40.;
+        let load = self.state.play.strength * (0.19 + 0.055 * cos * cos) * speed.sqrt();
+        self.voices[SNARE].circle(p, x.hypot(y), y.atan2(x), load);
     }
 
     fn backbeat(&mut self, s: usize, a: Play) {
@@ -241,10 +291,61 @@ enum Touch {
     Surface(usize, f32),
     Shoulder(f32),
     Foot,
+    Rim,
 }
 type Beat = (u16, f32, Touch, f32);
 const PPQ: u16 = 480;
-use Touch::{Foot, Shoulder, Surface};
+use Touch::{Foot, Rim, Shoulder, Surface};
+
+const SIDE_STICK: &[Beat] = &[
+    (0, 0., Surface(KICK, 0.13), 0.85),
+    (6, 0.12, Surface(HAT, 0.56), 0.42),
+    (244, -0.12, Surface(HAT, 0.48), 0.19),
+    (478, -0.19, Surface(HAT, 0.54), 0.29),
+    (486, 0.18, Rim, 0.86),
+    (729, 0.1, Surface(HAT, 0.62), 0.26),
+    (957, 0., Surface(KICK, 0.11), 0.82),
+    (961, -0.1, Surface(HAT, 0.55), 0.41),
+    (1204, 0.15, Surface(HAT, 0.51), 0.16),
+    (1442, 0.09, Surface(HAT, 0.56), 0.31),
+    (1450, -0.28, Rim, 0.95),
+    (1677, 0., Surface(KICK, 0.12), 0.49),
+    (1687, 0.22, Surface(HAT, 0.45), 0.17),
+    (1920, 0., Surface(KICK, 0.13), 0.8),
+    (1925, -0.16, Surface(HAT, 0.64), 0.44),
+    (2168, 0.06, Surface(HAT, 0.51), 0.22),
+    (2400, -0.17, Surface(HAT, 0.53), 0.25),
+    (2404, 0.28, Rim, 0.83),
+    (2649, 0.09, Surface(HAT, 0.53), 0.22),
+    (2877, 0., Surface(KICK, 0.14), 0.81),
+    (2886, 0.21, Surface(HAT, 0.63), 0.41),
+    (3127, -0.13, Surface(HAT, 0.51), 0.2),
+    (3358, 0.05, Surface(HAT, 0.65), 0.37),
+    (3367, -0.08, Rim, 1.0),
+    (3602, 0.04, Surface(HAT, 0.47), 0.19),
+    (3725, -0.34, Rim, 0.24),
+];
+
+// At 35 BPM the next coordinate still arrives before the 42 ms
+// gesture timeout. One full ellipse spans two quarter notes.
+const BRUSH_STEPS: usize = 48;
+const TAPS: &[(usize, f32, f32, f32)] = &[
+    (0, 0.39, 0.12, 0.54),
+    (33, 0.48, -0.29, 0.13),
+    (49, 0.32, 0.05, 0.83),
+    (80, 0.44, 0.28, 0.25),
+    (97, 0.34, -0.11, 0.45),
+    (146, 0.36, 0.11, 0.72),
+    (177, 0.52, -0.36, 0.09),
+    (193, 0.40, 0.08, 0.56),
+    (226, 0.42, -0.27, 0.19),
+    (242, 0.33, 0.14, 0.9),
+    (273, 0.45, 0.22, 0.37),
+    (304, 0.5, -0.37, 0.18),
+    (337, 0.36, 0.24, 0.78),
+    (353, 0.41, -0.17, 0.26),
+    (369, 0.53, 0.07, 0.12),
+];
 
 const POCKET: &[Beat] = &[
     (0, 0., Surface(KICK, 0.14), 1.),
@@ -320,7 +421,11 @@ mod tests {
 
     #[test]
     fn two_bar_phrases_keep_independent_attacks_and_return_on_time() {
-        for (groove, notes) in [(Pattern::Pocket, POCKET), (Pattern::Swing, SWING)] {
+        for (groove, notes) in [
+            (Pattern::Pocket, POCKET),
+            (Pattern::Swing, SWING),
+            (Pattern::SideStick, SIDE_STICK),
+        ] {
             assert_eq!(notes[0].0, 0);
             assert!(notes.windows(2).all(|w| w[0].0 < w[1].0));
             assert!(
@@ -343,10 +448,39 @@ mod tests {
                     assert_eq!(engine.lights.swap(0, Relaxed).count_ones(), 1);
                     let skip = engine.next.ceil();
                     engine.next -= skip;
-                    frame += 1. + f64::from(skip);
+                    frame += 1. + skip;
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_second_brush_moves_under_the_tap_and_relaxes_when_playback_stops() {
+        let mut state = Setup::default();
+        state.play.groove = Pattern::Ballad;
+        state.play.bpm = 35.;
+        state.play.looping = true;
+        state.play.selected = KICK;
+        let mut engine = Engine::new(state, Default::default());
+        engine.frame();
+        let snare = &engine.voices[SNARE];
+        let tap = snare.strike;
+        let start = snare.sweep_patch().unwrap();
+        assert!(snare.brushing());
+        for _ in 0..1800 {
+            engine.frame();
+            assert!(engine.voices[SNARE].sweep_patch().is_some());
+        }
+        let snare = &engine.voices[SNARE];
+        assert_ne!(snare.sweep_patch().unwrap(), start);
+        assert_eq!(snare.strike, tap);
+        assert!(engine.state.kit == state.kit);
+        state.play.looping = false;
+        engine.apply(state, false);
+        for _ in 0..7200 {
+            engine.frame();
+        }
+        assert!(engine.voices[SNARE].sweep_patch().is_none());
     }
 
     #[test]
@@ -374,7 +508,7 @@ mod tests {
             engine.frame();
             assert_eq!(engine.step, n + 1);
             let skip = engine.next.ceil();
-            elapsed += 1. + skip as f64;
+            elapsed += 1. + skip;
             engine.next -= skip;
         }
     }

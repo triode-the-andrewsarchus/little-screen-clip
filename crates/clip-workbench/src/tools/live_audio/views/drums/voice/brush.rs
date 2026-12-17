@@ -6,6 +6,7 @@ use super::*;
 pub(super) struct Brush {
     tap: f32,
     concentration: f32,
+    tap_texture: f32,
     tick: usize,
     target: f32,
     remaining: usize,
@@ -20,10 +21,18 @@ pub(super) struct Brush {
 }
 
 impl Brush {
-    pub fn tap(&mut self, speed: f32, pitch: f32) {
+    pub fn tap(&mut self, speed: f32, pitch: f32, id: usize) {
         // Less of a broad contact cluster reaches a low, slow head
         // during the first few milliseconds.
         self.concentration = (pitch / 185.).clamp(0.35, 1.);
+        // Overlapping wire tips radiate less independent rustle per
+        // unit impulse on a firm tap. Fit the saturation to layered
+        // snare taps and leave the coherent head drive unchanged.
+        self.tap_texture = if id == SNARE {
+            0.5 / (0.16 + speed)
+        } else {
+            1.
+        };
         self.tap = speed;
     }
     pub fn active(&self) -> bool {
@@ -73,7 +82,7 @@ impl Brush {
         // force and the friction heard above the moving fan.
         self.grit += 0.002 * (noise - self.grit);
         let drag = sweep * roughness * (1. + 5. * self.grit).clamp(0.5, 1.5);
-        let tap_noise = (self.low - self.high) * self.flex * 0.17;
+        let tap_noise = (self.low - self.high) * self.flex * 0.17 * self.tap_texture;
         let scrape = (noise - self.high) * drag * 0.028;
         // Broad bristle response fitted to 4–8 kHz sweep energy.
         // Second-order low pass, 7.1 kHz, Q 1.18 at 48 kHz.
@@ -103,37 +112,15 @@ impl Voice {
         self.ring = 1.;
         self.strike = [r, angle, pressure];
         self.place_brush(span);
-        self.brush.remaining = (RATE * 0.042) as usize;
-        self.brush.target = pressure * speed.clamp(0., 2.).sqrt();
+        self.brush.drag(pressure * speed.clamp(0., 2.).sqrt());
     }
     pub(super) fn place_brush(&mut self, span: f32) {
         self.stick = Stick::default();
         self.patch = span;
         let [r, angle, _] = self.strike;
-        let x = r * angle.cos();
-        let y = r * angle.sin();
-        // Sample five patches across the metal fan. Overhanging wires
-        // don't load the membrane. Reproject only on a new gesture point.
-        let spots = [-1., -0.5, 0., 0.5, 1.].map(|u| {
-            let x = x + span * u;
-            (x.hypot(y), y.atan2(x))
-        });
+        let project = projection(self.id, r, angle, span);
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
-            m.tip = [0.; 2];
-            for (radius, theta) in spots {
-                if radius > 1. {
-                    continue;
-                }
-                let shape = surface::basis(self.id, k, radius, theta);
-                let weight = if metal(self.id) {
-                    m.weight
-                } else {
-                    m.participation
-                };
-                for (tip, component) in m.tip.iter_mut().zip(shape) {
-                    *tip += component * weight / spots.len() as f32;
-                }
-            }
+            m.tip = project(k, m);
         }
         if metal(self.id) {
             self.glide = 0.;
@@ -141,10 +128,118 @@ impl Voice {
     }
     pub(super) fn stroke_brush(&mut self, p: Piece) {
         let noise = self.rand();
-        let brush = &mut self.brush;
-        let tap = brush.cluster();
-        let plate = metal(self.id);
-        let sweep = brush.load(plate);
+        let (force, rasp) =
+            self.brush
+                .stroke(self.id, p, noise, &mut self.modes[..self.count], |_, m| {
+                    m.tip
+                });
+        self.force = force;
+        if metal(self.id) {
+            self.rasp = (self.rasp + rasp).min(1.65);
+        }
+        if !self.brush.active() {
+            self.patch = 0.;
+        }
+    }
+
+    // The other hand moves independently. It must not replace the
+    // stick's contact point or restart a tap when the path advances.
+    pub fn circle(&mut self, p: Piece, radius: f32, angle: f32, load: f32) {
+        let Some(span) = p.brush_span() else { return };
+        let Some(hand) = &mut self.sweeper else {
+            return;
+        };
+        let project = projection(self.id, radius, angle, span);
+        for (k, m) in self.modes[..self.count].iter().enumerate() {
+            hand.weights[k] = project(k, m);
+        }
+        hand.patch = [radius, angle, span];
+        hand.brush.drag(load);
+        self.ring = 1.;
+        self.moving = self.count;
+    }
+
+    pub fn sweep_patch(&self) -> Option<[f32; 3]> {
+        self.sweeper
+            .as_ref()
+            .filter(|hand| hand.brush.active())
+            .map(|hand| hand.patch)
+    }
+
+    pub(super) fn stroke_sweeper(&mut self, p: Piece) -> f32 {
+        if self.sweep_patch().is_none() {
+            return 0.;
+        }
+        let noise = self.rand();
+        let Some(hand) = &mut self.sweeper else {
+            return 0.;
+        };
+        hand.brush
+            .stroke(self.id, p, noise, &mut self.modes[..self.count], |k, _| {
+                hand.weights[k]
+            });
+        hand.brush.sound
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Sweeper {
+    pub brush: Brush,
+    patch: [f32; 3],
+    weights: Field,
+}
+impl Default for Sweeper {
+    fn default() -> Self {
+        Self {
+            brush: Brush::default(),
+            patch: [0.; 3],
+            weights: [[0.; 2]; PARTS],
+        }
+    }
+}
+
+fn projection(id: usize, r: f32, angle: f32, span: f32) -> impl Fn(usize, &Mode) -> Pair {
+    let x = r * angle.cos();
+    let y = r * angle.sin();
+    // Sample five patches across the metal fan. Overhanging wires
+    // don't load the membrane. Reproject only on a new gesture point.
+    let spots = [-1., -0.5, 0., 0.5, 1.].map(|u| {
+        let x = x + span * u;
+        (x.hypot(y), y.atan2(x))
+    });
+    move |k, m| {
+        let mut weights = [0.; 2];
+        for (radius, theta) in spots {
+            if radius > 1. {
+                continue;
+            }
+            let shape = surface::basis(id, k, radius, theta);
+            let weight = if metal(id) { m.weight } else { m.participation };
+            for (tip, component) in weights.iter_mut().zip(shape) {
+                *tip += component * weight / spots.len() as f32;
+            }
+        }
+        weights
+    }
+}
+
+impl Brush {
+    fn drag(&mut self, load: f32) {
+        self.remaining = (RATE * 0.042) as usize;
+        self.target = load;
+    }
+
+    fn stroke(
+        &mut self,
+        id: usize,
+        p: Piece,
+        noise: f32,
+        modes: &mut [Mode],
+        weight: impl Fn(usize, &Mode) -> Pair,
+    ) -> (f32, f32) {
+        let tap = self.cluster();
+        let plate = metal(id);
+        let sweep = self.load(plate);
         let roughness = if plate {
             0.7 + p.plate.grooves
         } else if p.heads[0] == 1 {
@@ -154,35 +249,34 @@ impl Voice {
         };
         // Wire friction depends on normal pressure and traverse speed.
         // Thin steel tips on a plate retain more of the high band.
-        brush.low += (if plate { 0.88 } else { 0.40 }) * (noise - brush.low);
-        brush.high += 0.075 * (brush.low - brush.high);
+        self.low += (if plate { 0.88 } else { 0.40 }) * (noise - self.low);
+        self.high += 0.075 * (self.low - self.high);
         let drive = if plate {
-            let scratch = brush.low - brush.high;
-            brush.sound = (tap * 0.3 + sweep * 0.18 * roughness) * scratch;
+            let scratch = self.low - self.high;
+            self.sound = (tap * 0.3 + sweep * 0.18 * roughness) * scratch;
             tap * (1. + 2.5 * noise) + sweep * (0.22 + 0.16 * roughness * scratch)
         } else {
-            brush.head_contact(tap, sweep, roughness, noise)
+            self.head_contact(tap, sweep, roughness, noise)
         };
-        let speed: f32 = self.modes[..self.count]
+        let speed: f32 = modes
             .iter()
-            .map(|m| dot(m.tip, m.y))
+            .enumerate()
+            .map(|(k, m)| dot(weight(k, m), m.y))
             .sum();
         // A brief load plus irregular tip collisions, resisted by an
         // already moving head. Sustained dragging damps the touched patch.
-        self.force = (drive - (tap + sweep) * speed * 0.18).clamp(0., 14.);
-        for m in &mut self.modes[..self.count] {
-            let impulse = self.force / RATE * m.inverse_mass;
-            for (v, t) in m.y.iter_mut().zip(m.tip) {
+        let force = (drive - (tap + sweep) * speed * 0.18).clamp(0., 14.);
+        for (k, m) in modes.iter_mut().enumerate() {
+            let impulse = force / RATE * m.inverse_mass;
+            let patch = weight(k, m);
+            for (v, t) in m.y.iter_mut().zip(patch) {
                 *v += impulse * t;
             }
         }
-        if plate {
-            self.rasp = (self.rasp + 0.00044 * tap + 0.000012 * sweep).min(1.65);
+        if !self.active() {
+            self.sound = 0.;
+            self.filter = [0.; 2];
         }
-        if !brush.active() {
-            brush.sound = 0.;
-            brush.filter = [0.; 2];
-            self.patch = 0.;
-        }
+        (force, 0.00044 * tap + 0.000012 * sweep)
     }
 }
