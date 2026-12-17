@@ -2,6 +2,7 @@
 //! plate families. Loading, contact losses and shell colour are estimates.
 //! A strike adds momentum to the live bank; it never restarts a sample.
 mod plate;
+mod wires;
 use super::{
     model::*,
     surface::{self, Field, HEAD_PARTS, PARTS, Pair, Stick, dot},
@@ -63,9 +64,8 @@ pub struct Voice {
     age: u32,
     ring: f32,
     rasp: f32,
-    wire: f32,
+    bed: Option<Box<wires::Bed>>,
     low: f32,
-    colour: f32,
     filtered: [f32; 2],
     contact: f32,
     stick: Stick,
@@ -89,9 +89,8 @@ impl Voice {
             age: u32::MAX,
             ring: 0.,
             rasp: 0.,
-            wire: 0.,
+            bed: (id == SNARE).then(Box::default),
             low: 0.,
-            colour: 0.,
             filtered: [0.; 2],
             contact: 0.,
             stick: Stick::default(),
@@ -123,6 +122,9 @@ impl Voice {
                     );
                 }
             }
+        }
+        if let Some(bed) = &mut self.bed {
+            bed.configure(p);
         }
         let area = PI * (p.size * 0.0127).powi(2);
         let under = Piece {
@@ -241,14 +243,19 @@ impl Voice {
         let hardness = [0.14, 0.56, 0.74, 1.][p.mallet];
         for (k, m) in self.modes[..10].iter_mut().enumerate() {
             m.weight = match k {
-                0 => 0.09,
-                1 => 0.043 + hardness * 0.08,
+                0 => 0.145 + hardness * 0.1,
+                1 => 0.08 + hardness * 0.13,
                 2..=4 => 0.025 + hardness * 0.025,
+                // The axisymmetric subharmonic rapidly loses energy to
+                // radiation. The near-harmonic family sustains the pitch.
+                5 => 0.08,
                 _ => 0.08 + hardness * 0.32,
             };
         }
+        self.modes[5].loss = (-6.908 / (RATE * 0.64)).exp();
+        self.modes[5].tune(1.);
         self.modes[11].configure(343. / (4. * p.depth * 0.0254), 0.32, 0.15);
-        self.modes[12].configure(pitch, tail * 0.12, 0.85);
+        self.modes[12].configure(pitch, tail * 0.18, 0.73);
         // Short upper membrane partials carry mallet hardness. Their
         // relative response increases near the edge.
         for (k, ratio) in [4.8, 5.52, 6.43, 9.82, 12.4, 14.7, 17.3]
@@ -257,8 +264,8 @@ impl Voice {
         {
             self.modes[13 + k].configure(
                 pitch * ratio,
-                0.44 / (1. + p.damping),
-                0.092 + 0.3 * hardness,
+                0.88 / (1. + p.damping),
+                0.50 + 0.95 * hardness,
             );
         }
         self.count = 20;
@@ -291,12 +298,23 @@ impl Voice {
                 let spot = surface::basis(self.id, k, r.min(1. - 0.5 * patch), angle);
                 let rolloff = 1. / (1. + (patch * m.hz / p.pitch(self.id)).powi(2));
                 m.tip = spot.map(|x| x * m.participation * rolloff);
+                // The felt's finite patch suppresses high bending modes,
+                // but surface texture adds a small broadband impulse.
+                if self.id == TIMP && k >= 13 {
+                    let texture = (0.046 + 0.08 * hardness) * v;
+                    for (y, contact) in m.y.iter_mut().zip(spot) {
+                        *y += texture * contact;
+                    }
+                }
                 if k == 10 || k == 11 || (self.id != TIMP && (12..=13).contains(&k)) {
                     m.y[0] = (m.y[0] + v * m.weight * (0.18 + r * 0.38)).min(2.);
                 }
             }
         }
-        self.attack = (self.attack + v * hardness).min(2.);
+        // Felt compresses gradually. Its short fibre noise is quieter
+        // than the hard stick contact on a kit drum.
+        let texture = if self.id == TIMP { 0.32 } else { 1. };
+        self.attack = (self.attack + v * hardness * texture).min(2.);
         self.attack_decay = (-1. / (RATE * (0.009 + 0.012 * (1. - hardness.min(1.))))).exp();
         if metal(self.id) {
             self.rasp = (self.rasp + v * (0.5 + 0.65 * r) * p.hardness().sqrt()).min(1.65);
@@ -322,7 +340,9 @@ impl Voice {
     pub fn choke(&mut self) {
         self.contact = 2.;
         self.stick = Stick::default();
-        self.wire = 0.;
+        if let Some(bed) = &mut self.bed {
+            bed.damp();
+        }
         self.attack = 0.;
     }
     fn impact(&mut self, p: Piece) {
@@ -425,8 +445,10 @@ impl Voice {
         let hiss = noise - self.low;
         self.attack *= self.attack_decay;
         let mut detail = self.low * self.attack * if self.id == KICK { 0.30 } else { 0.45 };
-        if self.id == SNARE && p.wires > 0 {
-            detail += self.wires(p, body, hiss);
+        if let Some(bed) = &mut self.bed
+            && p.wires > 0
+        {
+            detail += bed.sound(&mut self.modes, p, hiss);
         }
         if metal(self.id) {
             detail = self.metal_detail(p, body, detail, hiss, loss);
@@ -473,20 +495,6 @@ impl Voice {
         }
         self.local = local;
         body
-    }
-    fn wires(&mut self, p: Piece, body: f32, hiss: f32) -> f32 {
-        let v = p.variant;
-        // Neighbouring drums already excite the head modes. Feeding their
-        // pressure straight to the wires would bypass the head's selectivity.
-        let impulse = body.abs() * 0.48;
-        self.wire = (self.wire * (0.99973 - p.wire_tension * 0.001)).max(impulse);
-        let grit = [0.62, 0.36, 0.78, 0.25, 0.13][v];
-        self.colour += grit * (hiss - self.colour);
-        (self.colour * 1.1 + hiss * 0.14)
-            * (0.052 + 0.58 * (self.age as f32 / 2400.).min(1.).powi(2))
-            * self.wire.min(1.)
-            * (p.wires as f32 / 20.).sqrt()
-            * (0.6 + p.wire_tension)
     }
     fn metal_detail(&mut self, p: Piece, body: f32, mut detail: f32, hiss: f32, loss: f32) -> f32 {
         let pressure = if self.id == HAT { 1. - p.open } else { 0. };

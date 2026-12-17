@@ -1,0 +1,132 @@
+//! Four representative lanes across the snare bed. A finite-difference
+//! string with fixed ends is free to separate from the resonant head.
+//! Distance is stored in metres times sample rate, velocity in m/s.
+use super::*;
+
+const LANES: usize = 4;
+const POINTS: usize = 11;
+
+#[derive(Clone, Default)]
+struct Strand {
+    position: [f32; POINTS],
+    speed: [f32; POINTS],
+    shape: [[f32; 4]; POINTS],
+    travel: f32,
+}
+#[derive(Clone, Default)]
+pub(super) struct Bed {
+    lanes: [Strand; LANES],
+    loss: f32,
+    tone: f32,
+    gain: f32,
+    spring: f32,
+    node_mass: f32,
+    diffusion: f32,
+    tail: f32,
+    energy: f32,
+    colour: f32,
+    shell: f32,
+    last: f32,
+}
+
+impl Bed {
+    pub fn configure(&mut self, p: Piece) {
+        let t = p.wire_tension;
+        let kind = p.variant;
+        // Effective transverse wave speeds and brightness for coiled steel,
+        // brass, twisted steel, cable and gut. These are engineering estimates.
+        let c = [68., 57., 83., 102., 51.][kind] * (0.28 + 1.2 * t).sqrt();
+        for (lane, s) in self.lanes.iter_mut().enumerate() {
+            let fraction = (lane as f32 + 0.5) / LANES as f32 - 0.5;
+            let x = fraction * (0.0022 * p.wires as f32 / (0.0127 * p.size)).min(1.3);
+            let reach = (1. - x * x).sqrt();
+            let length = reach * p.size * 0.0254;
+            let courant = c * (1. + 0.13 * fraction) * (POINTS - 1) as f32 / (length * RATE);
+            s.travel = courant.min(0.9).powi(2);
+            for (j, b) in s.shape.iter_mut().enumerate() {
+                let y = reach * (2. * j as f32 / (POINTS - 1) as f32 - 1.);
+                let r = x.hypot(y);
+                let dipole = surface::basis(SNARE, 1, r, y.atan2(x));
+                *b = [
+                    surface::radial(SNARE, 0, r).1,
+                    dipole[0],
+                    dipole[1],
+                    surface::radial(SNARE, 3, r).1,
+                ];
+            }
+        }
+        self.tone = [0.62, 0.36, 0.78, 0.25, 0.13][kind];
+        self.loss = 1. - (0.0018 + 0.004 * t) * (1.35 - self.tone);
+        self.gain = (p.wires as f32 / 20.).sqrt() * (0.66 + 0.7 * t);
+        // Effective mobile fraction per strand, distributed over the cells.
+        self.node_mass = 0.000095 * (p.size / 14.) * p.wires as f32 / (POINTS - 1) as f32;
+        self.spring = 0.032 + 0.045 * self.tone;
+        self.tail = 0.998 + 0.0014 * (1. - t);
+        if p.wires == 0 {
+            self.damp();
+        }
+    }
+    pub fn damp(&mut self) {
+        for s in &mut self.lanes {
+            s.position.fill(0.);
+            s.speed.fill(0.);
+        }
+        self.energy = 0.;
+        self.diffusion = 0.;
+        self.colour = 0.;
+        self.shell = 0.;
+        self.last = 0.;
+    }
+    pub fn sound(&mut self, modes: &mut [Mode], p: Piece, hiss: f32) -> f32 {
+        // Reconstruct the opposite face of the coupled (0,1) pair. Higher
+        // order shapes transmit less energy across the cavity.
+        let q = |k: usize| modes[k].x.map(|x| x * (RATE / TAU) / modes[k].hz);
+        let ratio = (p.mass(0) / p.mass(1)).sqrt();
+        let lower = ratio * (q(0)[0] * modes[14].participation - q(14)[0] * modes[0].participation);
+        let shape = [lower, 0.32 * q(1)[0], 0.32 * q(1)[1], 0.32 * q(3)[0]];
+        let mut impact = 0.;
+        let mut reaction = [0.; 4];
+        for lane in &mut self.lanes {
+            impact += lane.advance(shape, self.spring, self.loss, &mut reaction);
+        }
+        // Apply the equal and opposite impulse through the same mode
+        // shapes as the displacement interpolation.
+        let reaction = reaction.map(|v| -v * self.node_mass / LANES as f32);
+        modes[0].y[0] += reaction[0] * ratio * modes[14].participation * modes[0].inverse_mass;
+        modes[14].y[0] -= reaction[0] * ratio * modes[0].participation * modes[14].inverse_mass;
+        modes[1].y[0] += reaction[1] * 0.32 * modes[1].inverse_mass;
+        modes[1].y[1] += reaction[2] * 0.32 * modes[1].inverse_mass;
+        modes[3].y[0] += reaction[3] * 0.32 * modes[3].inverse_mass;
+        let high = impact - self.last;
+        self.last += 0.24 * high;
+        self.energy = (self.energy * self.tail).max(high.abs());
+        self.diffusion += 0.001 * (self.energy - self.diffusion);
+        self.colour += self.tone * (hiss - self.colour);
+        self.shell += (0.20 + 0.34 * self.tone) * (self.colour - self.shell);
+        // The contact pulses excite the fine, unresolved coil resonances.
+        // Keep the transient and the much shorter wavelength texture separate.
+        self.gain * (0.036 * high + 0.18 * self.diffusion * self.shell)
+    }
+}
+
+impl Strand {
+    fn advance(&mut self, head: [f32; 4], spring: f32, loss: f32, reaction: &mut [f32; 4]) -> f32 {
+        let mut total = 0.;
+        for i in 1..POINTS - 1 {
+            let x = self.position[i];
+            let curvature = self.position[i - 1] + self.position[i + 1] - 2. * x;
+            let b = self.shape[i];
+            let surface = b[0] * head[0] + b[1] * head[1] + b[2] * head[2] + b[3] * head[3];
+            let force = spring * (surface - x).max(0.);
+            self.speed[i] = self.speed[i] * loss + self.travel * curvature + force;
+            for (j, v) in reaction.iter_mut().enumerate() {
+                *v += b[j] * force;
+            }
+            total += force;
+        }
+        for (x, v) in self.position.iter_mut().zip(self.speed) {
+            *x += v;
+        }
+        total / LANES as f32
+    }
+}

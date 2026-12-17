@@ -110,17 +110,21 @@ fn pressure_excites_snare_independently_of_mic_bleed_and_decays() {
         for _ in 0..4800 {
             let [l, r] = e.frame();
             assert_eq!(l, r);
-            peak = peak.max(e.radiation[SNARE].abs());
+            peak = peak.max(e.mics[SNARE].pressure(1).abs());
         }
         assert_eq!(peak > 0.001, coupling > 0.);
-        assert_eq!(e.radiation[TAIKO], 0.);
+        assert_eq!(e.mics[TAIKO].pressure(1), 0.);
         for _ in 0..144000 {
             e.frame();
         }
         assert!(
-            e.radiation.iter().all(|v| v.abs() < 0.005),
+            e.mics
+                .each_ref()
+                .map(|m| m.pressure(1))
+                .iter()
+                .all(|v| v.abs() < 0.005),
             "{:?}",
-            e.radiation
+            e.mics.each_ref().map(|m| m.pressure(1))
         );
     }
 }
@@ -254,7 +258,10 @@ fn changing_mic_gain_does_not_change_sympathetic_motion() {
     let mut diff = 0.;
     for _ in 0..4800 {
         diff += (a.frame()[0] - b.frame()[0]).abs();
-        assert_eq!(a.radiation, b.radiation);
+        assert_eq!(
+            a.mics.each_ref().map(|m| m.pressure(1)),
+            b.mics.each_ref().map(|m| m.pressure(1))
+        );
     }
     assert!(diff > 1.);
 }
@@ -517,4 +524,66 @@ fn direct_capture_tracks_capsule_position_but_ignores_solo_and_mix_processing() 
     assert_eq!(original, capture(kit, 3));
     kit.pieces[SNARE].close += 30.;
     assert_ne!(original, capture(kit, 3));
+}
+
+#[test]
+fn neighbouring_heads_wait_for_the_acoustic_wavefront() {
+    let mut e = engine(Kit::default());
+    let (delay, gain) = e.transfer[SNARE][KICK];
+    assert_eq!(e.transfer[KICK][SNARE], (delay, gain));
+    assert!((107..=109).contains(&delay));
+    e.strike(KICK, 0.14, 0.8);
+    for _ in 0..delay {
+        e.frame();
+        assert_eq!(e.mics[SNARE].pressure(1), 0.);
+    }
+    assert!((0..100).any(|_| {
+        e.frame();
+        e.mics[SNARE].pressure(1).abs() > 1e-7
+    }));
+}
+
+#[test]
+fn tight_wires_remain_stable_on_small_and_large_shells() {
+    for size in [6., 14., 30.] {
+        for variant in 0..WIRES.len() {
+            let p = Piece {
+                size,
+                variant,
+                wire_tension: 1.,
+                wires: 42,
+                edge: [520., 580.],
+                heads: [4, 4],
+                ..Kit::default().pieces[SNARE]
+            };
+            let mut v = Voice::new(SNARE, p);
+            for r in [0.2, 0.77, 0.91] {
+                v.hit(p, r, 1., 0.9);
+                let e = energy(&mut v, p, 2400);
+                assert!(e.is_finite() && e < 1e6, "{size} {variant} {e}");
+            }
+            assert!(energy(&mut v, p, 24000) < 1e6);
+        }
+    }
+}
+
+#[test]
+fn snare_strainer_loads_the_head_and_releases_when_switched_off() {
+    let p = Kit::default().pieces[SNARE];
+    let mut live = Voice::new(SNARE, p);
+    let mut dry = live.clone();
+    let off = Piece { wires: 0, ..p };
+    dry.configure(off);
+    live.hit(p, 0.28, 0.76, 0.);
+    dry.hit(off, 0.28, 0.76, 0.);
+    let level = |voice: &mut Voice, p| {
+        (0..4800)
+            .map(|_| voice.frame(p, 0.)[0].powi(2))
+            .sum::<f32>()
+    };
+    assert!(level(&mut live, p) < level(&mut dry, off));
+    live.configure(off);
+    energy(&mut live, off, 480);
+    live.configure(p);
+    assert!(energy(&mut live, p, 4800).is_finite());
 }

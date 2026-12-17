@@ -7,4 +7,5 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Expand plate construction, bell and edge geometry, cutouts, stick choice, nonlinear wash and the hat pair. Provide contrasting, editable instruments. Check bell, bow and edge against recordings.
 - [x] Build a mixer with meters, channel isolation, pan and separate source-to-mic bleed. Verify routing, mono and phase relationships.
 - [x] Refine focused tuning and strike analysis. Check dynamics, changing tension and microphone placement with matched hits.
+- [x] Model inter-drum travel time and two-way wire contact. Compare snare and timpani spectra and decays with recordings.
 - [ ] Check kit performance, MIDI articulations, presets and editing workflows. Review captures at desktop sizes and repeat.

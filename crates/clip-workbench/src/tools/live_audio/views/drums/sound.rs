@@ -99,6 +99,11 @@ impl Mics {
             pos: 0,
         }
     }
+    // This buffer holds the raw radiation, upstream of all microphone processing.
+    fn pressure(&self, delay: usize) -> f32 {
+        let [body, detail, ..] = self.line[self.pos.wrapping_sub(delay) & 4095];
+        (body + 0.22 * detail).clamp(-1., 1.)
+    }
     fn set(&mut self, i: usize, k: &Kit, solo: usize) {
         let p = k.pieces[i];
         let sends = k.channels[i];
@@ -203,8 +208,7 @@ struct Engine {
     console: Console,
     voices: [Voice; N],
     mics: [Mics; N],
-    radiation: [f32; N],
-    transfer: [[f32; N]; N],
+    transfer: [[(usize, f32); N]; N],
     next: f32,
     step: usize,
     lights: Arc<AtomicU32>,
@@ -217,8 +221,7 @@ impl Engine {
             mics: std::array::from_fn(|_| Mics::new()),
             state,
             console: Console::default(),
-            radiation: [0.; N],
-            transfer: [[0.; N]; N],
+            transfer: [[(1, 0.); N]; N],
             next: 0.,
             step: 0,
             lights,
@@ -235,10 +238,15 @@ impl Engine {
             m.set(i, k, self.state.play.solo);
             for (j, g) in self.transfer[i].iter_mut().enumerate() {
                 let d = (LAYOUT[i].0 - LAYOUT[j].0).hypot(LAYOUT[i].1 - LAYOUT[j].1);
+                let height = if metal(i) == metal(j) { 0. } else { 30. };
+                let cm = (180. * d).hypot(height);
                 *g = if i == j || (i < TIMP) != (j < TIMP) {
-                    0.
+                    (1, 0.)
                 } else {
-                    k.coupling / (1. + 4. * d)
+                    (
+                        (cm * RATE / 34300.).round().max(1.) as usize,
+                        k.coupling / (1. + cm / 45.),
+                    )
                 };
             }
         }
@@ -333,20 +341,20 @@ impl Engine {
             self.next -= 1.;
         }
         let mut buses = Levels::default();
-        let mut next = [0.; N];
-        for (i, force) in next.iter_mut().enumerate() {
-            let drive = self.transfer[i]
+        // Read all histories before advancing any. This keeps the same
+        // time of flight in either direction whatever the voice order.
+        let drives = self.transfer.each_ref().map(|paths| {
+            paths
                 .iter()
-                .zip(&self.radiation)
-                .map(|(a, b)| a * b)
-                .sum::<f32>();
+                .zip(&self.mics)
+                .filter(|((_, gain), _)| *gain > 0.)
+                .map(|(&(delay, gain), source)| gain * source.pressure(delay))
+                .sum::<f32>()
+        });
+        for (i, drive) in drives.into_iter().enumerate() {
             let audio = self.voices[i].frame(self.state.kit.pieces[i], drive);
-            // Only sound pressure drives neighbours. Microphone gains and room
-            // returns must never feed back into the membranes.
-            *force = (audio[0] + 0.22 * audio[1]).clamp(-1., 1.);
             self.mics[i].capture(i, audio, self.voices[i].local, &mut buses);
         }
-        self.radiation = next;
         self.console.mix(buses, self.state.kit.mono)
     }
 }

@@ -47,6 +47,10 @@ The renderer uses a spectral approximation to the wave equation. Ordinary heads 
 
 [Timber](https://github.com/mikeday/timber) is a useful Rust comparison with a finite-difference disc. [Avanzini and Marogna](https://avanzini.di.unimi.it/downloads/publications/avanzini_taslp10.pdf) describe tension modulation in a modal model. The reduced model combines circular membrane mode ratios, empirical assembled pitch, an air spring between heads, a vent resonance, shell modes, a short pitch glide, stochastic stick noise and wire excitation. Cymbals use dispersive modes with material, profile and cutout adjustments. Pedal movement changes damping and mode spacing. Contact and residual motion contribute to the sound on release. The pressure proxy from each radiating body excites its neighbors before microphone mixing. The kit and the three auxiliary instruments occupy separate groups.
 
+Pressure travels between instrument centers at 343 m/s, using the kit plan's 1.8 m scale and the cymbal height offset. Each source uses the same pre-microphone history for flight time and bleed. Adjusting gain or moving a mic cannot excite a drum.
+
+The snare uses four representative lines of fixed-ended string cells across the resonant head. Each can separate, collide and push back on the head through a projection onto the coupled low modes. Tension, strand count and wire material change wave speed, inertia, damping and the unresolved high-frequency texture. The reduced model draws on [Bilbao’s snare drum study](https://www.pure.ed.ac.uk/ws/portalfiles/portal/11222120/1.3651240.pdf). It approximates the cavity with modes and the fine helical resonances with filtered noise driven by contact impulses.
+
 Relevant acoustics include [coupled drumheads](https://huskiecommons.lib.niu.edu/allgraduate-thesesdissertations/974/), [strike intensity](https://pubs.aip.org/asa/jasa/article/150/1/202/606515/The-evolution-of-drum-modes-with-strike-intensity), [hi-hat contact](https://www.jstage.jst.go.jp/article/ast/44/5/44_E2293/_article) and [preferred timpani modes](https://wtt.pauken.org/chapter-3/preferred-modes). The model simplifies contact, radiation and losses. Material names, shell dimensions, hole patterns and wire varieties give comparative estimates. Predicting an exact instrument would require its measured geometry, individual head and wire properties, tension field and acoustic environment.
 
 ## Comparing against recordings
@@ -78,6 +82,8 @@ The following historical comparison predates the spatial solver. The table compa
 | High tom | 27 | 136 | 148 | 132 | 160 | 550 | 460 |
 | Mid tom | 30 | 102 | 111 | 93 | 160 | 560 | 1,280 |
 | Floor tom | 30 | 76 | 86 | 101 | 200 | 750 | 650 |
+
+With the spatial solver and wire contact enabled, the three simulated snare velocities give a median 195 Hz body peak, 890 Hz centroid, 50 ms to −20 dB and 130 ms to −40 dB. The 29 reference hits give 193 Hz, 870 Hz, 50 ms and 230 ms. The quieter part still ends sooner. Soft and hard felt on the 142 Hz timpani give a 142 Hz peak with 330 and 450 ms to −20 dB. The soft-felt result remains darker than the pedal timpani recording above the head.
 
 These are tuning comparisons against the same data used during development. Similar averages can conceal very different modal peaks. For example, the recorded kit’s ride has a strong low mode around 344 Hz and the simulated ride has one around 745 Hz. The snare rings longer and the middle tom dies out sooner in the model. The anechoic soft-felt timpani track has a 143 Hz dominant peak and a 395 ms decay at capsule 13, compared with about 142 Hz and 560 ms in the comparison render. The benchmark does not establish an exact acoustic match. Taiko, rototom, splash and china lack direct reference matches in these sets.
 
