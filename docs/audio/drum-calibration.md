@@ -21,7 +21,21 @@ Below are medians for three rendered velocities per articulation. The centroid m
 | Hat closed | 12 | 8647 | 9216 | 9751 | 0 / 20 | 280 / 230 |
 | Hat open | 12 | 5255 | 5957 | 6520 | 0 / 20 | 3160 / 515 |
 
-The crash now swells as energy moves into dense resonances. The short-lived upper bands of the splash fade faster than the lower wash. The ride's early tip sound is strongest away from the cup. The ride still loses too much quiet sustain and the splash is darker than the catalogue median. Open hat clips contain a pedal close. A freely ringing model should ring longer. The [Big Rusty Drums](https://karoryfer-samples.myshopify.com/pages/free-big-rusty-drums) close mic gave 70, 140, 265, 595, 725 and 1290 ms to −20 dB from tight to fully open. The simulation gives 130, 660 and 1330 ms at closed, halfway and open.
+The crash now swells as energy moves into dense resonances. The short-lived upper bands of the splash fade faster than the lower wash. The ride's early tip sound is strongest away from the cup. These numbers record the first pass. The follow-up below revisits ride sustain and splash brightness. Open hat clips contain a pedal close. A freely ringing model should ring longer. The [Big Rusty Drums](https://karoryfer-samples.myshopify.com/pages/free-big-rusty-drums) close mic gave 70, 140, 265, 595, 725 and 1290 ms to −20 dB from tight to fully open. The simulation gives 130, 660 and 1330 ms at closed, halfway and open.
+
+### Follow-up on ride and splash
+
+A single decay time hid an important mismatch. The original ride bow was still above −20 dB at 1.42 s yet fell below −40 dB too soon. The 14 development bow recordings had median last crossings at 0.58 and 6.37 s. The revised simulation separates a short stick transient, slowly beating bending modes and stronger damping near the cup. Hammering splits pairs of directional modes. Two frequency limits let a small splash start brighter and lose its upper bands while the lower wash is still audible. These are empirical estimates. The [cymbal metallurgy study](https://www.jstage.jst.go.jp/article/jinstmet/83/4/83_J2018056/_html/-char/en) illustrates why even detailed construction dimensions cannot determine exact damping.
+
+The previous check set was visible during this follow-up, so these medians describe calibration. They do not measure performance on new cymbals.
+
+| Strike | Revised body centroid | Last −20 dB | Last −40 dB | Check clips at −40 dB |
+| --- | ---: | ---: | ---: | ---: |
+| Ride bow | 6578 Hz | 780 ms | 5440 ms | 5445 ms |
+| Ride bell | 4250 Hz | 780 ms | 4920 ms | 4435 ms |
+| Splash | 8481 Hz | 590 ms | 1330 ms | 1290 ms |
+
+The bell still holds too much early energy compared with the 420 ms median to −20 dB for the 14 development clips. The strongest splash partial also sits too low even though the broadband brightness is closer. The simulator fades residual motion before a voice goes idle at about nine seconds.
 
 To repeat the comparison, place a copy of the CSV next to the corresponding MP3 files. Each numeric filename before its extension is the file ID at `https://www.paiste.com/file/ID`. The script checks SHA-256 hashes and does no downloading. Use the render command in the [drum guide](drums.md) and install NumPy, SciPy and FFmpeg.
 

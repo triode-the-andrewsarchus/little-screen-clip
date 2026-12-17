@@ -30,4 +30,5 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Compare held-out cymbal articulations and independent kick, snare, tom, timpani, taiko and rototom sets. Record remaining differences in drum-calibration.md.
 - [x] Add brush strikes and continuous sweeps.
 - [x] Add direct-microphone decay measurements with pinned strike comparisons.
-- [ ] Compare quiet ride and bell tails by frequency band, and retest the upper register of small splashes.
+- [x] Compare quiet ride and bell tails by frequency band, and retest the upper register of small splashes.
+- [ ] Compare snare tails with the wires engaged and released, including brush strokes and sympathetic rattle.

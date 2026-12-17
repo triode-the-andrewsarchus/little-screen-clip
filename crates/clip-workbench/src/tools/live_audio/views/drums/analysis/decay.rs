@@ -44,6 +44,13 @@ impl Tail {
 }
 
 impl Comparison {
+    pub(in super::super) fn last_decay(&self, id: usize) -> Option<String> {
+        let hit = self
+            .current
+            .as_ref()
+            .filter(|h| h.id == id && h.tail.peak >= 1e-6)?;
+        Some(hit.tail.elapsed(0.01))
+    }
     pub(super) fn decay_plot(&self, ui: &mut Ui, h: f32) {
         let (r, response) = graph(ui, h);
         let p = ui.painter_at(r);

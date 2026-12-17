@@ -560,10 +560,16 @@ impl Drums {
                 .on_hover_text(
                     "Estimated whole-drum pitch. Measure the actual instrument in Tune.",
                 );
+            } else {
+                ui.weak(format!("{:.1}″ · {}",p.size,ALLOYS[p.material]));
             }
-            let decay = if id == KICK || p.gels.iter().any(|g|g.grams>0.) { "free ring" } else { "ring" };
-            ui.weak(format!("≈ {:.2} s {decay}", p.decay(id)))
-                .on_hover_text("Estimated decay of the sustained mode by 60 dB before any extra damping from foot pressure or gel pads.");
+            if let Some(last) = self.analysis.last_decay(id) {
+                ui.weak(format!("Last hit  −40 dB  {last}"))
+                    .on_hover_text("Direct mics, relative to the strongest 10 ms block. ≥ means the sound was still above the threshold. Compare hits in Focus → Decay.");
+            } else if !metal(id) {
+                ui.weak(format!("≈ {:.2} s free ring", p.decay(id)))
+                    .on_hover_text("Estimated decay of the sustained mode by 60 dB before extra damping from foot pressure or gel pads.");
+            }
         });
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.page, 0, "Build");

@@ -15,6 +15,18 @@ fn cup_response(hz: f32, p: Piece) -> f32 {
     1. / (1. + ((hz - center) / (0.18 * center)).powi(2))
 }
 
+// Low-frequency motion cancels between the two faces of a free plate.
+// Scale the displaced air to an 18-inch reference. Paired hats retain
+// their low-frequency pulse from the air trapped between the plates.
+fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
+    let (gain, cutoff) = match id {
+        HAT => (1., 0.),
+        RIDE => (0.70, 500. * 21. / p.size),
+        _ => (0.8, 940. * (18. / p.size) * (1. + p.plate.lip)),
+    };
+    gain * hz / (cutoff * cutoff + hz * hz).sqrt() * (p.size / 18.).powi(2)
+}
+
 fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
     let g = p.plate;
     let bottom = id == HAT && k % 2 == 1;
@@ -40,6 +52,15 @@ fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
     let t60 = p.decay(id) * (1. - 0.72 * t) * (1. + irregular * 0.43 * g.hammer);
     let near_mount = (g.bell * 4.).min(1.) * cup_response(hz, p);
     let t60 = t60 / (1. + near_mount * (2.7 + 7.5 * g.mount));
+    let t60 = if id == RIDE {
+        // The bow carries energy well after the local cup ping has
+        // faded. Broad empirical weighting from the ride recordings.
+        let bow = 1. / (1. + (hz / 2450.).powi(8));
+        let sustained = 0.64 + 2.4 * near_mount + 1.2 * (hz / 1900.).min(1.).powi(2);
+        t60 * (1. + bow * sustained) / (1. + 0.8 * near_mount.powi(2))
+    } else {
+        t60
+    };
     PlateMode { hz, t60, level }
 }
 
@@ -72,7 +93,15 @@ impl Voice {
             };
             m.inverse_mass = 1. / (modal_mass * ratio);
             let mode = resonance(self.id, p, k);
+            // Hammer marks break rotational symmetry. Give each angular
+            // pair a fixed principal axis so the beating survives a roll.
+            if self.id == RIDE && k % 8 != 0 {
+                let (s, c) = (k as f32 * 2.4).sin_cos();
+                let split = 0.017 * p.plate.hammer;
+                m.asymmetry = [split * c, split * s];
+            }
             m.configure(mode.hz, mode.t60, mode.level);
+            m.radiation = radiation(self.id, p, m.hz);
         }
     }
     pub(super) fn metal_hit(&mut self, p: Piece, r: f32, angle: f32, v: f32) {
@@ -314,6 +343,41 @@ mod tests {
     }
 
     #[test]
+    fn ride_hammering_splits_angular_pairs_but_leaves_the_circular_mode_whole() {
+        let mut p = Kit::default().pieces[RIDE];
+        let mut v = Voice::new(RIDE, p);
+        assert_eq!(v.modes[0].rotation, [0.; 2]);
+        assert_ne!(v.modes[1].rotation, [0.; 2]);
+        p.plate.hammer = 0.;
+        v.configure(p);
+        assert_eq!(v.modes[1].rotation, [0.; 2]);
+    }
+
+    #[test]
+    fn even_an_unclamped_ride_settles_continuously_before_voice_retirement() {
+        let mut p = Kit::default().pieces[RIDE];
+        p.damping = 0.;
+        p.plate.mount = 0.;
+        let mut v = Voice::new(RIDE, p);
+        v.age = 400_000;
+        v.ring = 1.4e-5;
+        v.modes[0].x[0] = 1.;
+        let mut last = 1.;
+        for _ in 0..16_000 {
+            let sample = v.frame(p, 0.);
+            if v.age == u32::MAX {
+                assert_eq!(sample, [0.; 2]);
+                assert!(last < 0.0001);
+                assert_eq!(v.field(), [[0.; 2]; PARTS]);
+                return;
+            }
+            let m = v.modes[0];
+            last = (dot(m.x, m.x) + dot(m.y, m.y)).sqrt();
+        }
+        panic!("ride did not settle");
+    }
+
+    #[test]
     fn closing_hat_transfers_velocity_and_respects_bottom_mass() {
         let mut p = Kit::default().pieces[HAT];
         p.open = 0.;
@@ -340,6 +404,7 @@ pub(super) struct Wash {
     radiated: f32,
     fast: f32,
     fast_loss: f32,
+    smooth: f32,
     bright: f32,
     bright_out: f32,
 }
@@ -347,7 +412,11 @@ impl Wash {
     pub fn excite(&mut self, impulse: f32) {
         self.fast = (self.fast + impulse).min(1.65);
     }
-    pub fn decay_tip(&mut self, loss: f32) -> f32 {
+    pub fn ping(&mut self, noise: f32, attack: f32, loss: f32) -> f32 {
+        self.smooth += 0.77 * (noise - self.smooth);
+        (self.decay_tip(loss) * 0.63 + 0.94 * attack) * self.smooth
+    }
+    fn decay_tip(&mut self, loss: f32) -> f32 {
         self.fast *= loss * self.fast_loss;
         self.fast
     }
@@ -363,7 +432,7 @@ impl Wash {
         // High partials shed energy more rapidly than the lower shimmer.
         // Impacts replenish the short-lived band without restarting its clock.
         let seconds = if id == RIDE {
-            0.14
+            0.10
         } else if id == CRASH {
             0.65 / (1. + g.hammer)
         } else {
@@ -375,9 +444,12 @@ impl Wash {
             * (1.1 - 0.5 * g.lip)
             * (0.8 + 0.42 * g.grooves)
             * p.thickness.sqrt())
-        .clamp(780., 7100.);
+        .clamp(780., 9500.);
         for (i, m) in self.bands.iter_mut().enumerate() {
-            let hz = (center * [0.46, 0.84, 1.22, 1.78][i]).min(16200.);
+            // Small splashes have a very bright initial spray. Limit the
+            // long tail separately so its center can fall as the tip dies.
+            let hz = (center.min(if i < 2 { 6800. } else { 9500. }) * [0.46, 0.84, 1.22, 1.78][i])
+                .min(16200.);
             let q = (6. - 3.5 * g.hammer) * (1. + 0.3 * g.bow);
             // Apply Q directly as a decay rate, including very short
             // unresolved resonances below the main bank's 15 ms floor.

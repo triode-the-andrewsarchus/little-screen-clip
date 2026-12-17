@@ -206,18 +206,6 @@ impl Voice {
                 };
                 m.radiation =
                     response * mass / (0.016 + 0.06 * area) * (p.pitch(self.id) / m.hz).min(1.);
-            } else if matches!(self.id, CHINA | SPLASH | CRASH) {
-                // Long-wavelength motion cancels between the front and
-                // back of a free plate. A folded edge strengthens the mid band.
-                let cutoff = 940. * (18. / p.size) * (1. + p.plate.lip);
-                m.radiation = 0.8 * m.hz / (cutoff * cutoff + m.hz * m.hz).sqrt();
-            } else {
-                m.radiation = 1.;
-            }
-            if metal(self.id) {
-                // A similar surface speed on a smaller disc displaces
-                // less air. Normalize at the 18-inch reference crash.
-                m.radiation *= (p.size / 18.).powi(2);
             }
         }
         for (pad, gel) in self.pads.iter_mut().zip(p.gels) {
@@ -626,6 +614,27 @@ impl Voice {
         }
         self.local = [0.; 2];
     }
+    fn damping(&self, p: Piece, drive: f32) -> f32 {
+        let loss = if self.contact > 1. {
+            0.984
+        } else if self.id == TIMP {
+            // Larger excursions transfer energy out of the pitched family
+            // fastest during the attack. Leave the small-signal tail intact.
+            1. - 0.18 * self.glide.powi(2)
+        } else if self.id == HAT {
+            1. - (1. - p.open).powi(4) * 0.00027
+        } else {
+            1.
+        };
+        // Fade mechanical motion through the final fraction of the idle
+        // countdown. Even a very lightly clamped ride must settle before
+        // the callback discards its state. Coupling can keep the voice live.
+        if self.ring < 1.4e-5 && drive.abs() < 1e-6 {
+            loss * 0.9992
+        } else {
+            loss
+        }
+    }
     pub fn frame(&mut self, p: Piece, drive: f32) -> [f32; 2] {
         if self.ring < 0.00001 && self.contact < 0.001 && drive.abs() < 1e-6 {
             self.settle();
@@ -644,17 +653,7 @@ impl Voice {
         self.modes[0].y[0] += incoming;
         self.modes[1].y[0] += incoming * 1.3;
         self.ring = (self.ring * 0.999973).max(drive.abs().min(1.));
-        let loss = if self.contact > 1. {
-            0.984
-        } else if self.id == TIMP {
-            // Larger excursions transfer energy out of the pitched family
-            // fastest during the attack. Leave the small-signal tail intact.
-            1. - 0.18 * self.glide.powi(2)
-        } else if self.id == HAT {
-            1. - (1. - p.open).powi(4) * 0.00027
-        } else {
-            1.
-        };
+        let loss = self.damping(p, drive);
         self.contact *= if self.contact > 1. { 0.9995 } else { 0.99972 };
         if self.id == HAT {
             let touches = self.rim_contact.advance(&mut self.modes);
@@ -751,6 +750,7 @@ impl Voice {
         let pressure = if self.id == HAT { 1. - p.open } else { 0. };
         let base_loss = match self.id {
             CRASH => 0.000019,
+            RIDE => 0.000044,
             CHINA => 0.000033,
             _ => 0.000030,
         };
@@ -773,7 +773,7 @@ impl Voice {
         self.filtered[0] += rate * (detail - self.filtered[0]);
         self.filtered[1] += rate * (self.filtered[0] - self.filtered[1]);
         let ping = if self.id == RIDE {
-            (self.wash.decay_tip(loss) * 0.70 + 1.03 * self.attack) * hiss
+            self.wash.ping(hiss + 0.56 * self.low, self.attack, loss)
         } else {
             0.
         };
