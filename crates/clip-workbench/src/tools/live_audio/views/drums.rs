@@ -34,6 +34,7 @@ pub(in crate::tools::live_audio) struct Drums {
     page: usize,
     reject: Option<usize>,
     mix_mode: bool,
+    top_down: bool,
     mix_channel: usize,
     pedal_open: Option<f32>,
     pedal_source: Option<(std::sync::Arc<str>, u8)>,
@@ -216,6 +217,11 @@ impl Drums {
                 self.select(TIMP);
             }
             ui.separator();
+            if !self.motion.focused && !self.mix_mode {
+                ui.selectable_value(&mut self.top_down, false, "Angled");
+                ui.selectable_value(&mut self.top_down, true, "Top");
+                ui.separator();
+            }
             let playing = self.play.looping;
             ui.toggle_value(
                 &mut self.play.looping,

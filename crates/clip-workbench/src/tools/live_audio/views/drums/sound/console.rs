@@ -52,9 +52,8 @@ impl Strip {
     }
     fn sample(&mut self, mut input: [f32; 2], peaks: &mut [f32; 2]) -> [f32; 2] {
         self.gain += (self.target - self.gain) * 0.012;
-        for i in 0..2 {
-            let f = &mut self.filter[i];
-            let mut v = input[i] * self.balance[i];
+        for ((sample, f), gain) in input.iter_mut().zip(&mut self.filter).zip(self.balance) {
+            let mut v = *sample * gain;
             if self.cutoff > 0. {
                 f.dc += (v - f.dc) * self.cutoff;
                 v -= f.dc;
@@ -64,7 +63,7 @@ impl Strip {
             // One-pole crossover branches at 150 Hz and 6 kHz, 48 kHz clock.
             f.bottom += (v - f.bottom) * 0.01944;
             f.top += (v - f.top) * 0.54406;
-            input[i] = v + f.bottom * self.low + (v - f.top) * self.high;
+            *sample = v + f.bottom * self.low + (v - f.top) * self.high;
         }
         if let Some(comp) = &mut self.compressor {
             self.reduction = comp.frame(&mut input, &self.params);

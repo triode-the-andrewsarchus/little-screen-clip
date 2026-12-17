@@ -7,10 +7,127 @@ pub const KEYS: [egui::Key; N] = {
     [A, S, D, F, G, H, J, K, L, Semicolon, Q, W, E]
 };
 
-fn ring(c: Pos2, r: f32, n: usize) -> impl Iterator<Item = Pos2> {
-    (0..n).map(move |k| c + Vec2::angled(TAU * (k as f32 / n as f32 - 0.25)) * r)
+// A shallow oblique view keeps all head surfaces playable. Vertical
+// distances share a compressed scale so tall stands fit beside the kit.
+#[derive(Clone, Copy)]
+struct Face {
+    c: Pos2,
+    r: f32,
+    aspect: f32,
+    lift: f32,
 }
-fn cymbal(p: &Painter, c: Pos2, r: f32, piece: Piece) {
+impl Face {
+    fn place(i: usize, piece: Piece, base: Piece, angled: bool, origin: Pos2, size: f32) -> Self {
+        let (mut x, mut y, r) = LAYOUT[i];
+        if angled {
+            match i {
+                SPLASH => x -= 0.02,
+                2 | 3 => y += 0.03,
+                KICK => y += 0.047,
+                _ => {}
+            }
+        }
+        let ratio = (piece.size / base.size).sqrt().clamp(0.81, 1.08);
+        Face {
+            c: origin + vec2(x, y) * size,
+            r: r * size * ratio,
+            aspect: if angled { 0.70 } else { 1. },
+            lift: if angled { size * 0.0024 } else { 0. },
+        }
+    }
+    fn paint(self, p: &Painter, piece: Piece, i: usize) {
+        let depth = self.depth(piece, i);
+        if self.lift > 0. && metal(i) {
+            let joint = self.c + vec2(0., self.r * 1.16);
+            p.line_segment([self.c, joint], (3., Color32::from_gray(108)));
+            for sign in [-1., 1.] {
+                p.line_segment(
+                    [joint, joint + vec2(sign * self.r * 0.34, self.r * 0.18)],
+                    (2., Color32::from_gray(136)),
+                );
+            }
+        }
+        let shadow = self.c + vec2(2., 5. + depth);
+        p.add(egui::Shape::ellipse_filled(
+            shadow,
+            self.radii() + Vec2::splat(3.),
+            Color32::from_black_alpha(72),
+        ));
+        if metal(i) {
+            cymbal(p, self, piece);
+        } else {
+            skin(p, self, piece, i);
+        }
+    }
+    fn normal(self, i: usize) -> f32 {
+        if i == KICK { -self.lift } else { self.lift }
+    }
+
+    fn project(self, uv: Vec2) -> Vec2 {
+        vec2(uv.x, self.aspect * uv.y) * self.r
+    }
+    fn local(self, v: Vec2) -> Vec2 {
+        vec2(v.x, v.y / self.aspect) / self.r
+    }
+    fn radii(self) -> Vec2 {
+        self.project(vec2(1., 1.))
+    }
+    fn depth(self, piece: Piece, i: usize) -> f32 {
+        match i {
+            ROTO => self.r * 0.09,
+            _ if metal(i) => 0.,
+            _ => self.normal(i) * 2.54 * piece.depth,
+        }
+    }
+    fn shell(self, p: &Painter, piece: Piece, i: usize, wood: Color32) {
+        if self.lift == 0. {
+            return;
+        }
+        let drop = self.depth(piece, i);
+        let mut mesh = egui::Mesh::default();
+        let shrink = if i == TIMP { 0.5 } else { 1. };
+        let base = self.c + vec2(0., drop);
+        p.add(egui::Shape::ellipse_filled(
+            base,
+            self.radii() * shrink,
+            wood.gamma_multiply(0.58),
+        ));
+        for j in 0..=48 {
+            let angle = std::f32::consts::PI * j as f32 / 48.;
+            let offset = self.project(Vec2::angled(angle * drop.signum()));
+            let light = 0.25 + 0.69 * (angle - 1.97).cos().max(0.);
+            let color = Color32::from_gray(12).lerp_to_gamma(wood, light);
+            mesh.colored_vertex(self.c + offset, color);
+            mesh.colored_vertex(
+                base + offset * shrink,
+                color.lerp_to_gamma(Color32::BLACK, 0.23),
+            );
+            if j > 0 {
+                let n = 2 * j;
+                mesh.add_triangle(n - 2, n - 1, n);
+                mesh.add_triangle(n, n - 1, n + 1);
+            }
+        }
+        p.add(mesh);
+        let edge = (0..=48)
+            .map(|n| {
+                base + self.project(Vec2::angled(TAU * n as f32 / 96. * drop.signum())) * shrink
+            })
+            .collect();
+        p.add(egui::Shape::line(edge, (2.3, Color32::from_gray(150))));
+        for pt in ring(self, piece.lugs).filter(|pt| (pt.y - self.c.y) * drop.signum() > 1.) {
+            let end = base + (pt - self.c) * shrink;
+            p.line_segment([pt, end], (4., Color32::from_gray(48)));
+            p.line_segment([pt, end], (1.6, Color32::from_gray(196)));
+            p.circle_filled(pt.lerp(end, 0.62), 3., Color32::from_gray(175));
+        }
+    }
+}
+fn ring(face: Face, n: usize) -> impl Iterator<Item = Pos2> {
+    (0..n).map(move |k| face.c + face.project(Vec2::angled(TAU * (k as f32 / n as f32 - 0.25))))
+}
+fn cymbal(p: &Painter, face: Face, piece: Piece) {
+    let Face { c, r, .. } = face;
     let rgb = Color32::from_rgb;
     let gold = [
         rgb(209, 157, 83),
@@ -18,7 +135,11 @@ fn cymbal(p: &Painter, c: Pos2, r: f32, piece: Piece) {
         rgb(227, 187, 97),
         rgb(186, 180, 167),
     ][piece.material];
-    p.circle_filled(c, r, gold.gamma_multiply(0.8));
+    p.add(egui::Shape::ellipse_filled(
+        c,
+        face.radii(),
+        gold.gamma_multiply(0.8),
+    ));
     let mut mesh = egui::Mesh::default();
     let shade = |v: f32| {
         gold.lerp_to_gamma(
@@ -34,7 +155,7 @@ fn cymbal(p: &Painter, c: Pos2, r: f32, piece: Piece) {
     for j in 0..=80 {
         let a = TAU * j as f32 / 80.;
         let shine = (2. * a + 1.3).sin() * 0.24 + (5. * a).cos() * 0.09;
-        mesh.colored_vertex(c + Vec2::angled(a) * r, shade(shine));
+        mesh.colored_vertex(c + face.project(Vec2::angled(a)), shade(shine));
         if j > 0 {
             mesh.add_triangle(0, j, j + 1);
         }
@@ -42,26 +163,44 @@ fn cymbal(p: &Painter, c: Pos2, r: f32, piece: Piece) {
     p.add(mesh);
     let rings = (6. + piece.plate.grooves * 21.) as usize;
     for k in 1..rings {
-        p.circle_stroke(
+        p.add(egui::Shape::ellipse_stroke(
             c,
-            r * k as f32 / rings as f32,
+            face.radii() * (k as f32 / rings as f32),
             (0.8, Color32::from_black_alpha(39)),
-        );
+        ));
     }
     if piece.plate.lip > 0. {
-        p.circle_stroke(
+        p.add(egui::Shape::ellipse_stroke(
             c,
-            r * (1. - piece.plate.lip),
+            face.radii() * (1. - piece.plate.lip),
             (r * 0.09, Color32::from_white_alpha(72)),
-        );
+        ));
     }
     let bell = piece.plate.bell;
-    p.circle_filled(c, r * bell, shade(-0.16));
-    p.circle_stroke(c, r * bell, (1., shade(0.19)));
+    p.add(egui::Shape::ellipse_filled(
+        c,
+        face.radii() * bell,
+        shade(-0.16),
+    ));
+    p.add(egui::Shape::ellipse_stroke(
+        c,
+        face.radii() * bell,
+        (1., shade(0.19)),
+    ));
     p.circle_filled(c, 3., Color32::from_gray(45));
     let holes = |distance: f32, n: usize, size: f32| {
-        for pt in ring(c, r * distance, n) {
-            p.circle_filled(pt, r * size, Color32::from_gray(33));
+        for pt in ring(
+            Face {
+                r: r * distance,
+                ..face
+            },
+            n,
+        ) {
+            p.add(egui::Shape::ellipse_filled(
+                pt,
+                face.radii() * size,
+                Color32::from_gray(33),
+            ));
         }
     };
     match piece.holes {
@@ -79,7 +218,8 @@ fn cymbal(p: &Painter, c: Pos2, r: f32, piece: Piece) {
         _ => {}
     }
 }
-fn skin(p: &Painter, c: Pos2, r: f32, piece: Piece, i: usize) {
+fn skin(p: &Painter, face: Face, piece: Piece, i: usize) {
+    let Face { c, r, .. } = face;
     let rgb = Color32::from_rgb;
     let wood = [
         rgb(211, 150, 89),
@@ -89,28 +229,51 @@ fn skin(p: &Painter, c: Pos2, r: f32, piece: Piece, i: usize) {
         rgb(159, 172, 178),
         rgb(207, 161, 74),
     ][piece.material];
-    let face = match i {
+    let skin_color = match i {
         TAIKO => rgb(225, 190, 145),
         KICK => rgb(91, 93, 94),
         _ if piece.heads[0] == 1 => rgb(224, 220, 211),
         _ => rgb(180, 187, 190),
     };
-    p.circle_filled(c, r, wood);
-    p.circle_stroke(c, r * 0.97, (2., Color32::from_gray(184)));
+    face.shell(p, piece, i, wood);
+    p.add(egui::Shape::ellipse_filled(c, face.radii(), wood));
+    p.add(egui::Shape::ellipse_stroke(
+        c,
+        face.radii() * 0.97,
+        (2., Color32::from_gray(184)),
+    ));
     for k in (1..=14).rev() {
-        let tint = face.lerp_to_gamma(Color32::BLACK, 0.18 * (k as f32 / 14.).powi(4));
-        p.circle_filled(c, r * 0.89 * k as f32 / 14., tint);
+        let tint = skin_color.lerp_to_gamma(Color32::BLACK, 0.18 * (k as f32 / 14.).powi(4));
+        p.add(egui::Shape::ellipse_filled(
+            c,
+            face.radii() * (0.89 * k as f32 / 14.),
+            tint,
+        ));
     }
-    p.circle_stroke(c, r * 0.9, (1.5, Color32::from_gray(47)));
-    for pos in ring(c, r * 0.967, piece.lugs) {
+    p.add(egui::Shape::ellipse_stroke(
+        c,
+        face.radii() * 0.9,
+        (1.5, Color32::from_gray(47)),
+    ));
+    for pos in ring(
+        Face {
+            r: r * 0.967,
+            ..face
+        },
+        piece.lugs,
+    ) {
         p.circle_filled(pos, r * 0.051, Color32::from_gray(58));
         p.circle_filled(pos, r * 0.029, Color32::from_gray(220));
     }
-    if i == KICK && piece.port > 0. {
-        let radius = r * piece.port / piece.size;
-        let pos = c + vec2(0.46, 0.30) * r;
-        p.circle_filled(pos, radius, Color32::from_gray(26));
-        p.circle_stroke(pos, radius, (1., wood));
+    if i == KICK && face.lift == 0. && piece.port > 0. {
+        let radius = face.radii() * (piece.port / piece.size);
+        let pos = c + face.project(vec2(0.46, 0.30));
+        p.add(egui::Shape::ellipse_filled(
+            pos,
+            radius,
+            Color32::from_gray(26),
+        ));
+        p.add(egui::Shape::ellipse_stroke(pos, radius, (1., wood)));
     }
 }
 fn badge(p: &Painter, pos: Pos2, label: &str, font: f32, active: bool) {
@@ -136,7 +299,8 @@ fn badge(p: &Painter, pos: Pos2, label: &str, font: f32, active: bool) {
     p.galley(rect.min, text, Color32::WHITE);
 }
 impl Drums {
-    fn mic_placement(&mut self, ui: &mut Ui, p: &Painter, c: Pos2, r: f32, area: Rect) {
+    fn mic_placement(&mut self, ui: &mut Ui, p: &Painter, face: Face, area: Rect) {
+        let c = face.c;
         let id = self.play.selected;
         let piece = &mut self.kit.pieces[id];
         for bottom in [false, true] {
@@ -145,7 +309,21 @@ impl Drums {
                 continue;
             }
             let dir = Vec2::angled(mic.azimuth.to_radians());
-            let tip = c + dir * r * mic.radial;
+            let anchor = c + face.project(dir * mic.radial);
+            let drop = if bottom {
+                face.depth(*piece, id) + mic.close * face.normal(id)
+            } else {
+                -mic.close * face.normal(id)
+            };
+            let offset = vec2(
+                0.,
+                drop.clamp(area.top() - anchor.y + 12., area.bottom() - anchor.y - 12.),
+            );
+            let tip = anchor + offset;
+            if face.lift > 0. {
+                p.line_segment([anchor, tip], (2., Color32::from_black_alpha(176)));
+                p.circle_stroke(anchor, 3., (1., Color32::WHITE));
+            }
             let handle = ui
                 .interact(
                     Rect::from_center_size(tip, vec2(20., 20.)),
@@ -161,7 +339,7 @@ impl Drums {
             if handle.dragged()
                 && let Some(pt) = handle.interact_pointer_pos()
             {
-                let d = (pt - c) / r;
+                let d = face.local(pt - c - offset);
                 let azimuth = d.angle().to_degrees().clamp(-180., 180.);
                 if bottom {
                     piece.under.radial = d.length().min(1.);
@@ -174,12 +352,26 @@ impl Drums {
             motion::capsule(
                 p,
                 tip,
-                if bottom { -dir } else { dir },
+                if face.lift == 0. {
+                    if bottom { -dir } else { dir }
+                } else {
+                    let (sin, cos) = mic.angle.to_radians().sin_cos();
+                    (dir * sin + vec2(0., if bottom == (id != KICK) { cos } else { -cos }))
+                        .normalized()
+                },
                 if bottom { GOLD } else { AQUA },
             );
         }
 
-        let y = area.top() - 24.;
+        self.overhead_pair(ui, p, area, face.lift > 0.);
+    }
+    fn overhead_pair(&mut self, ui: &mut Ui, p: &Painter, area: Rect, angled: bool) {
+        let height_scale = (area.top() - p.clip_rect().top() - 48.).max(1.) / 210.;
+        let y = if angled {
+            area.top() - 24. - (self.kit.height - 40.) * height_scale
+        } else {
+            area.top() - 24.
+        };
         let scale = (area.width() * 0.5 - 40.) / 120.;
         p.hline(
             area.left() + 12. ..=area.right() - 12.,
@@ -188,7 +380,22 @@ impl Drums {
         );
         for sign in [-1., 1.] {
             let start = pos2(area.center().x + sign * scale * self.kit.spread * 0.5, y);
-            let pt = start + vec2(sign * 8., 0.);
+            let pt = start + vec2(sign * 13., 0.);
+            if angled {
+                let foot = pos2(
+                    area.center().x + sign * (area.width() * 0.5 - 18.),
+                    area.center().y,
+                );
+                let joint = pos2(foot.x, y);
+                p.line_segment([joint, foot], (3., Color32::from_gray(108)));
+                p.line_segment([joint, pt], (2., Color32::from_gray(148)));
+                for x in [-12., 0., 12.] {
+                    p.line_segment(
+                        [foot, foot + vec2(x, 15. - x.abs() * 0.55)],
+                        (2., Color32::from_gray(130)),
+                    );
+                }
+            }
             motion::capsule(p, pt, vec2(sign, 0.), GOLD);
             let response = ui
                 .interact(
@@ -196,19 +403,34 @@ impl Drums {
                     ui.scope_id().with(("overhead", sign > 0.)),
                     Sense::drag(),
                 )
-                .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
-                .on_hover_text("Drag to change overhead spacing");
+                .on_hover_cursor(if angled {
+                    egui::CursorIcon::Grab
+                } else {
+                    egui::CursorIcon::ResizeHorizontal
+                })
+                .on_hover_text(if angled {
+                    "Drag horizontally for spacing and vertically for height"
+                } else {
+                    "Drag to change overhead spacing"
+                });
             if response.dragged()
                 && let Some(mouse) = response.interact_pointer_pos()
             {
+                if angled {
+                    self.kit.height =
+                        (self.kit.height - response.drag_delta().y / height_scale).clamp(40., 250.);
+                }
                 self.kit.spread =
-                    (((mouse.x - area.center().x) * sign - 8.) * 2. / scale).clamp(0., 240.);
+                    (((mouse.x - area.center().x) * sign - 13.) * 2. / scale).clamp(0., 240.);
             }
         }
         p.text(
             pos2(area.center().x, y - 6.),
             Align2::CENTER_BOTTOM,
-            format!("Overheads   {:.0} cm apart", self.kit.spread),
+            format!(
+                "Overheads   {:.0} cm apart   ·   {:.0} cm high",
+                self.kit.spread, self.kit.height
+            ),
             FontId::proportional(12.),
             ui.visuals().text_color(),
         );
@@ -218,72 +440,79 @@ impl Drums {
             ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
         let p = ui.painter_at(area);
         p.rect_filled(area, 10., plot_bg(ui));
-        let area = if self.motion.show_mics {
-            Rect::from_min_max(area.min + vec2(0., 48.), area.max)
+        let angled = !self.top_down;
+        let reserve = if !self.motion.show_mics {
+            0.
+        } else if angled {
+            48. + area.height() * 0.19
         } else {
-            area
+            48.
         };
-        let size = area.width().min(area.height() / 0.72);
-        let origin = area.center() - vec2(0.5, 0.36) * size;
+        let area = Rect::from_min_max(area.min + vec2(0., reserve), area.max);
+        let size = (area.width() - 12.).min(area.height() / if angled { 0.84 } else { 0.72 });
+        let origin = area.center() - vec2(0.5, if angled { 0.42 } else { 0.36 }) * size;
         let now = ui.input(|i| i.time);
-        let mut hit = None;
         let base = Kit::default();
-        let at = |i: usize| {
-            let (x, y, r) = LAYOUT[i];
-            let scale = (self.kit.pieces[i].size / base.pieces[i].size)
-                .sqrt()
-                .clamp(0.81, 1.08);
-            (origin + vec2(x, y) * size, r * size * scale)
-        };
-        let range = if self.play.percussion {
-            TIMP..N
+        let at =
+            |i: usize| Face::place(i, self.kit.pieces[i], base.pieces[i], angled, origin, size);
+        let order: &[usize] = if self.play.percussion {
+            &[TIMP, TAIKO, ROTO]
         } else {
-            0..TIMP
+            &[CRASH, RIDE, KICK, 2, 3, SPLASH, CHINA, HAT, 4, SNARE]
         };
-        for i in range.clone() {
-            let (c, r) = at(i);
-            p.circle_filled(c + vec2(2., 5.), r + 3., Color32::from_black_alpha(72));
-            if metal(i) {
-                cymbal(&p, c, r, self.kit.pieces[i]);
-            } else {
-                skin(&p, c, r, self.kit.pieces[i], i);
-            }
-        }
-        for i in range {
-            let (c, r) = at(i);
-            self.mark(ui, &p, i, c, r, now);
-            if let Some(pointer) = response.hover_pos().filter(|pt| pt.distance(c) <= r) {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-                let delta = pointer - c;
-                let radial = delta.length() / r;
-                p.circle_stroke(pointer, 5., (1.5, Color32::BLACK));
-                if response.clicked() || response.secondary_clicked() {
-                    hit = Some((i, radial, delta.angle()));
+        let mut hovered = None;
+        for &i in order {
+            let face = at(i);
+            let piece = self.kit.pieces[i];
+            let depth = face.depth(piece, i);
+            face.paint(&p, piece, i);
+            self.mark(ui, &p, i, face, now);
+            if let Some(pt) = response.hover_pos() {
+                let delta = face.local(pt - face.c);
+                if delta.length_sq() <= 1. {
+                    hovered = Some((i, delta, pt));
+                } else if face
+                    .local(
+                        pt - face.c
+                            - vec2(0., (pt.y - face.c.y).clamp(depth.min(0.), depth.max(0.))),
+                    )
+                    .length_sq()
+                    <= 1.
+                {
+                    hovered = None;
                 }
-                response.clone().on_hover_text(format!(
-                    "{} · {}  ·  Right-click to damp",
-                    NAMES[i],
-                    zone(i, radial, self.kit.pieces[i])
-                ));
             }
         }
         let pedals = [KICK, HAT].map(&at);
         if self.motion.show_mics {
-            let (c, r) = at(self.play.selected);
-            self.mic_placement(ui, &p, c, r, area);
+            self.mic_placement(ui, &p, at(self.play.selected), area);
         }
         if !self.play.percussion {
-            for (i, (c, r)) in [KICK, HAT].into_iter().zip(pedals) {
-                if footboard(ui, &p, c, r, i) {
+            for (i, face) in [KICK, HAT].into_iter().zip(pedals) {
+                if footboard(ui, &p, face.c, face.r * face.aspect, i) {
                     self.inspect_hardware(ui, i);
                     return;
                 }
             }
         }
-        if let Some((i, r, a)) = hit {
+        if let Some((i, delta, pt)) = hovered {
+            self.play_at(ui, response, i, delta, pt);
+        }
+    }
+    fn play_at(&mut self, ui: &mut Ui, response: egui::Response, i: usize, delta: Vec2, pt: Pos2) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        let radial = delta.length();
+        ui.painter_at(response.rect)
+            .circle_stroke(pt, 5., (1.5, Color32::BLACK));
+        let response = response.on_hover_text(format!(
+            "{} · {}  ·  Right-click to damp",
+            NAMES[i],
+            zone(i, radial, self.kit.pieces[i])
+        ));
+        if response.clicked() || response.secondary_clicked() {
             self.select(i);
-            self.play.angle = a;
-            self.play.radius = r;
+            self.play.angle = delta.angle();
+            self.play.radius = radial;
             if response.secondary_clicked() {
                 self.trigger(Action::Choke(i));
             } else {
@@ -305,7 +534,8 @@ pub fn zone(i: usize, r: f32, p: Piece) -> &'static str {
 }
 
 impl Drums {
-    fn mark(&self, ui: &Ui, p: &Painter, i: usize, c: Pos2, r: f32, now: f64) {
+    fn mark(&self, ui: &Ui, p: &Painter, i: usize, face: Face, now: f64) {
+        let Face { c, r, .. } = face;
         let selected = self.play.selected == i;
         let age = if self.flash[i] > 0. {
             (now - self.flash[i]) as f32
@@ -313,11 +543,11 @@ impl Drums {
             1.
         };
         if selected || age < 0.20 {
-            p.circle_stroke(
+            p.add(egui::Shape::ellipse_stroke(
                 c,
-                r + 3.,
+                face.radii() + Vec2::splat(3.),
                 (3., trace_color(ui, if age < 0.20 { GOLD } else { AQUA })),
-            );
+            ));
             if age < 0.20 {
                 ui.ctx().request_repaint_after(Duration::from_millis(40));
             }
@@ -330,13 +560,13 @@ impl Drums {
         };
         badge(
             p,
-            c + vec2(0., 0.35 * r),
+            c + face.project(vec2(0., 0.35)),
             &title,
             (r * 0.19).clamp(11., 17.),
             selected,
         );
         if selected {
-            let dot = c + Vec2::angled(self.play.angle) * (self.play.radius * r);
+            let dot = c + face.project(Vec2::angled(self.play.angle) * self.play.radius);
             p.circle_stroke(dot, 5., (2., Color32::BLACK));
             p.circle_stroke(dot, 7., (1.5, Color32::WHITE));
         }
@@ -392,4 +622,23 @@ fn footboard(ui: &mut Ui, p: &Painter, c: Pos2, r: f32, id: usize) -> bool {
             "Edit hi-hat pedal and bottom cymbal"
         })
         .clicked()
+}
+
+#[test]
+fn stage_projection_and_pick_agree_for_heads_and_microphones() {
+    let mut piece = Kit::default().pieces[SNARE];
+    for aspect in [0.7, 1.] {
+        let face = Face {
+            c: pos2(68., 103.),
+            r: 78.,
+            aspect,
+            lift: if aspect == 1. { 0. } else { 1.5 },
+        };
+        let direction = Vec2::angled(2.3) * 0.86;
+        let tip = face.c + face.project(direction);
+        assert!((face.local(tip - face.c) - direction).length() < 1e-5);
+        let before = face.depth(piece, SNARE);
+        piece.depth += 2.;
+        assert_eq!(face.depth(piece, SNARE) > before, aspect < 1.);
+    }
 }
