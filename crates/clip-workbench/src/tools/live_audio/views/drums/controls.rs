@@ -755,10 +755,22 @@ impl Drums {
         let k = &mut self.kit;
         let p = &mut k.pieces[id];
         let default = Kit::default();
+        if self.play.bypass_mics {
+            ui.colored_label(
+                trace_color(ui, GOLD),
+                "Raw instruments · Select a mic to listen through it",
+            );
+        }
         ui.horizontal_wrapped(|ui| {
             let [front, rear] = p.mic_names(id);
             for (i, label) in ["Mix", front, rear, "Overhead", "Room"].iter().enumerate() {
-                ui.selectable_value(&mut self.play.solo, i, *label);
+                if ui
+                    .selectable_label(!self.play.bypass_mics && self.play.solo == i, *label)
+                    .clicked()
+                {
+                    self.play.bypass_mics = false;
+                    self.play.solo = i;
+                }
             }
         });
         pickup::controls(

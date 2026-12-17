@@ -72,7 +72,14 @@ impl Drums {
                 }
             }
             ui.separator();
-            ui.weak("Solo listens to the mic, including bleed.");
+            if self.play.bypass_mics {
+                ui.colored_label(
+                    trace_color(ui, GOLD),
+                    "Raw instruments · Only master level and mute affect playback",
+                );
+            } else {
+                ui.weak("Solo listens to the mic, including bleed.");
+            }
         });
         let bank = bank(self.play.percussion);
         let count = bank.len() + 3;

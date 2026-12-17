@@ -29,6 +29,7 @@ pub struct Play {
     pub angle: [f32; N],
     pub strength: f32,
     pub looping: bool,
+    pub bypass_mics: bool,
     pub solo: usize,
     pub solos: u32,
     pub percussion: bool,
@@ -54,6 +55,7 @@ impl Default for Play {
             angle: [0.; N],
             strength: 0.76,
             looping: false,
+            bypass_mics: false,
             solo: 0,
             solos: 0,
             percussion: false,
@@ -461,7 +463,7 @@ impl Engine {
             pedal_age: u32::MAX,
         };
         s.route();
-        s.console.settle();
+        s.console.settle(state.play.bypass_mics);
         s
     }
     fn route(&mut self) {
@@ -616,12 +618,19 @@ impl Engine {
                 self.voices[i].tom_pulse(pulse);
             }
         }
+        let mut source = 0.;
         for (i, drive) in drives.into_iter().enumerate() {
             let audio = self.voices[i].frame(self.state.kit.pieces[i], drive);
+            source += audio[0] + audio[1];
             self.mics[i].capture(i, audio, &self.voices[i], &mut buses);
         }
         buses[ROOM] = self.room.process(buses[ROOM]);
-        self.console.mix(buses, self.state.kit.mono)
+        self.console.mix(
+            buses,
+            self.state.kit.mono,
+            source,
+            self.state.play.bypass_mics,
+        )
     }
 }
 // One controlled hit from rest. Collect direct close pairs upstream of

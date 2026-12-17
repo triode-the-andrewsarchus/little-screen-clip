@@ -1154,8 +1154,8 @@ fn polarity_and_mono_apply_after_close_channel_pan() {
     let sample = |kit: &Kit| {
         let mut desk = Console::default();
         desk.set(kit, 0);
-        desk.settle();
-        desk.mix(input, kit.mono)
+        desk.settle(false);
+        desk.mix(input, kit.mono, 0., false)
     };
     let left = sample(&kit);
     assert!(left[0] > 0.);
@@ -1641,9 +1641,9 @@ fn drum_compressor_links_the_detector_after_eq_and_before_the_fader() {
     let mut console = Console::default();
     let mut buses = Levels::default();
     buses[ROOM] = [1., 0.01];
-    let sample = |console: &mut Console| console.mix(buses, false);
+    let sample = |console: &mut Console| console.mix(buses, false, 0., false);
     console.set(&k, 0);
-    console.settle();
+    console.settle(false);
     let dry = sample(&mut console);
     let c = &mut k.channels[ROOM].dynamics;
     c.enabled = true;
@@ -1971,4 +1971,77 @@ fn kick_spill_reduces_side_bass_without_dulling_the_impact() {
     }
     assert!(peak > 0.1);
     assert!(bass[1] > 0. && bass[1] < 0.5 * bass[0]);
+}
+
+#[test]
+fn bypass_hears_the_source_even_with_every_microphone_silent() {
+    for id in [KICK, SNARE, 2, RIDE, TIMP] {
+        let mut state = Setup::default();
+        state.play.bypass_mics = true;
+        state.play.solo = 4;
+        state.play.solos = 1 << ROOM;
+        state.kit.coupling = 0.;
+        state.kit.channels[MASTER].low_cut = 300.;
+        state.kit.channels[MASTER].dynamics.enabled = true;
+        state.kit.channels[MASTER].pan = 1.;
+        state.kit.channels[MASTER].air = -9.;
+        state.kit.channels[MASTER].trim = -6.;
+        for c in &mut state.kit.channels[..MASTER] {
+            c.mute = true;
+        }
+        let p = state.kit.pieces[id];
+        let mut e = Engine::new(state, Default::default());
+        let mut v = Voice::new(id, p);
+        v.hit(p, 0.3, 0.8, 0.);
+        e.strike(id, 0.3, 0.8);
+        let mut peak = 0.0_f32;
+        for _ in 0..3600 {
+            let [body, detail] = v.frame(p, 0.);
+            let expected = (body + detail) * 0.09 * 10f32.powf(-6. / 20.);
+            let pair = e.frame();
+            assert_eq!(pair[0], pair[1]);
+            assert!(
+                (pair[0] - expected).abs() < 1e-6,
+                "{id} {pair:?} {expected}"
+            );
+            peak = peak.max(pair[0].abs());
+        }
+        assert!(peak > 0.001);
+        state.kit.channels[MASTER].mute = true;
+        e.apply(state, false);
+        for _ in 0..1800 {
+            e.frame();
+        }
+        assert!(e.frame()[0].abs() < 1e-7);
+    }
+}
+
+#[test]
+fn switching_during_a_hit_restores_the_original_mix_and_room_tail() {
+    let mut wet = engine(Kit::default());
+    let mut toggle = engine(Kit::default());
+    let mut state = toggle.state;
+    state.play.bypass_mics = true;
+    let mut dry = Engine::new(state, Default::default());
+    for e in [&mut wet, &mut toggle, &mut dry] {
+        e.strike(2, 0.4, 0.75);
+        e.strike(SNARE, 0.28, 0.82);
+    }
+    let mut difference = 0.;
+    for n in 0..13000 {
+        if n == 300 || n == 8000 {
+            state.play.bypass_mics = n == 300;
+            toggle.apply(state, false);
+        }
+        let a = wet.frame();
+        let b = dry.frame();
+        let out = toggle.frame();
+        let mix =
+            ((n as f32 - 299.) / 256.).clamp(0., 1.) - ((n as f32 - 7999.) / 256.).clamp(0., 1.);
+        for ch in 0..2 {
+            assert!((out[ch] - (a[ch] * (1. - mix) + b[ch] * mix)).abs() < 1e-6);
+            difference += (a[ch] - b[ch]).abs();
+        }
+    }
+    assert!(difference > 0.01);
 }

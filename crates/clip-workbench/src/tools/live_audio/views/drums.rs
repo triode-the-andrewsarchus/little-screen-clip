@@ -138,6 +138,9 @@ impl Drums {
         ui.horizontal_wrapped(|ui| {
             self.views(ui);
             ui.separator();
+            ui.toggle_value(&mut self.play.bypass_mics, "Bypass all mics")
+                .on_hover_text("Hear and record the raw instruments in mono, including sympathetic vibration. Master level and mute stay active. Switch back to hear the mic mix.");
+            ui.separator();
             self.library.controls(ui, &mut self.kit);
             ui.separator();
             self.compare_kits(ui);

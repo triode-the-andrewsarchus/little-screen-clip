@@ -79,6 +79,7 @@ impl Strip {
 #[derive(Default)]
 pub(super) struct Console {
     strips: [Strip; CHANNELS],
+    source_mix: f32,
     pub peaks: Levels,
 }
 impl Console {
@@ -94,12 +95,13 @@ impl Console {
     pub fn reductions(&self) -> [f32; CHANNELS] {
         self.strips.each_ref().map(|s| s.reduction)
     }
-    pub fn settle(&mut self) {
+    pub fn settle(&mut self, bypass: bool) {
+        self.source_mix = f32::from(bypass);
         for s in &mut self.strips {
             s.gain = s.target;
         }
     }
-    pub fn mix(&mut self, buses: Levels, mono: bool) -> [f32; 2] {
+    pub fn mix(&mut self, buses: Levels, mono: bool, source: f32, bypass: bool) -> [f32; 2] {
         let mut sum = [0.; 2];
         for (i, signal) in buses.into_iter().take(MASTER).enumerate() {
             let pair = self.strips[i].sample(signal.map(|v| v * INPUT_GAIN), &mut self.peaks[i]);
@@ -109,8 +111,25 @@ impl Console {
         if mono {
             sum = [(sum[0] + sum[1]) * 0.5; 2];
         }
-        let pair = self.strips[MASTER].sample(sum, &mut self.peaks[MASTER]);
-        pair.map(|v| v / (1. + v.abs()))
+        // Keep the entire wet path running so a mid-hit switch restores
+        // the actual room tail, filter state and compressor envelopes.
+        let master = &mut self.strips[MASTER];
+        let pair = master.sample(sum, &mut [0.; 2]);
+        let wet = pair.map(|v| v / (1. + v.abs()));
+        const STEP: f32 = 1. / 256.;
+        self.source_mix += (f32::from(bypass) - self.source_mix).clamp(-STEP, STEP);
+        // A fixed reference level keeps the relative source levels intact.
+        // Only the master fader and mute remain in the direct path.
+        let raw = source * 0.09 * master.gain.abs();
+        let dry = if raw.abs() <= 0.85 {
+            raw
+        } else {
+            raw.signum() * (1. - 0.15 / (1. + (raw.abs() - 0.85) / 0.15))
+        };
+        for (peak, v) in self.peaks[MASTER].iter_mut().zip(pair) {
+            *peak = peak.max((v * (1. - self.source_mix) + dry * self.source_mix).abs());
+        }
+        wet.map(|v| v * (1. - self.source_mix) + dry * self.source_mix)
     }
 }
 
