@@ -66,7 +66,8 @@ impl Voice {
             attack: 0.,
             attack_decay: 0.,
             glide: 0.,
-            age: 0,
+            // Only a direct strike starts the stick and wire attack envelopes.
+            age: u32::MAX,
             ring: 0.,
             rasp: 0.,
             wire: 0.,
@@ -321,7 +322,7 @@ impl Voice {
             }
             self.glide *= 0.943;
         }
-        self.age = self.age.wrapping_add(1);
+        self.age = self.age.saturating_add(1);
         let incoming = drive * ((1. - self.modes[0].loss) * 0.32).min(0.00023);
         self.modes[0].y += incoming;
         self.modes[1].y += incoming * 1.3;
@@ -346,7 +347,7 @@ impl Voice {
         self.attack *= self.attack_decay;
         let mut detail = self.low * self.attack * if self.id == KICK { 0.30 } else { 0.45 };
         if self.id == SNARE && p.wires > 0 {
-            detail += self.wires(p, body, drive, hiss);
+            detail += self.wires(p, body, hiss);
         }
         if metal(self.id) {
             detail = self.metal_detail(p, body, detail, hiss, loss);
@@ -354,9 +355,11 @@ impl Voice {
         }
         [body, detail]
     }
-    fn wires(&mut self, p: Piece, body: f32, drive: f32, hiss: f32) -> f32 {
+    fn wires(&mut self, p: Piece, body: f32, hiss: f32) -> f32 {
         let v = p.variant;
-        let impulse = (body * 0.64 + drive * 1.25).abs();
+        // Neighbouring drums already excite the head modes. Feeding their
+        // pressure straight to the wires would bypass the head's selectivity.
+        let impulse = body.abs() * 0.64;
         self.wire = (self.wire * (0.99973 - p.wire_tension * 0.001)).max(impulse);
         let grit = [0.62, 0.36, 0.78, 0.25, 0.13][v];
         self.colour += grit * (hiss - self.colour);

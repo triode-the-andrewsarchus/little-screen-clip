@@ -5,7 +5,7 @@ Open **Audio → Drums** or run `clip-workbench --tool drums` in its own window.
 ## Start with a sound
 
 1. Pick a kit. Strike a head or cymbal anywhere on its surface. Move from the center toward the rim to hear the attack change. Right-click to damp it. The letter on each instrument plays it, and Space repeats the last selection. **Percussion** switches to timpani, taiko and rototom.
-2. Start **Repeat selected** for a steady comparison, or **Backbeat** to hear the snare react to the kick. Turn **Sympathy** down to isolate acoustic coupling. **Mic bleed** controls how much the other close mics pick up. Those two effects are independent.
+2. Start **Repeat selected** on the kick or a tom. Nearby hits can vibrate the snare head and make its wires buzz. Turn **Sympathy** down to zero to hear the same hit without that coupling. **Mic bleed** controls how much the other close mics pick up. It leaves the drum vibrations alone.
 3. Choose **Copy A → B**, switch to B and change one thing. Try releasing the kick beater, opening the port, taking the wires off a snare or drilling a cymbal. Switch between A and B without restarting the beat. The gold lines mark resonances of the other setup. The output plot shows stereo peaks over the last two seconds in dBFS.
 4. Use **Save kit** to store a named setup in `drum-kits.json` next to the user configuration. Presets remain available. Select an existing custom name to update it. Undo and redo apply to edits within the current comparison.
 

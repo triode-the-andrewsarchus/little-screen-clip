@@ -276,3 +276,32 @@ fn opening_from_rest_has_less_energy_than_an_immediate_rebound() {
     });
     assert!(lift > 0. && splash > lift * 2.);
 }
+
+#[test]
+fn sympathetic_wire_rattle_stays_well_below_direct_hits() {
+    // Subtract matched renders so the beater, the ringing heads and the
+    // microphone paths cancel. Include a kick after the snare has decayed.
+    let mut kit = Kit::default();
+    let mut on = engine(kit);
+    kit.pieces[SNARE].wires = 0;
+    let mut off = engine(kit);
+    for id in [KICK, SNARE, KICK, 2, 3, 4] {
+        for e in [&mut on, &mut off] {
+            e.strike(id, if id == KICK { 0.12 } else { 0.3 }, 0.76);
+        }
+        let mut signal = 0.;
+        let mut difference = 0.;
+        for _ in 0..RATE as usize {
+            for (a, b) in on.frame().into_iter().zip(off.frame()) {
+                signal += a * a;
+                difference += (a - b).powi(2);
+            }
+        }
+        let db = 10. * (difference / signal).log10();
+        if id == SNARE {
+            assert!(db > -30., "direct wires {db} dB");
+        } else {
+            assert!(db.is_finite() && db < -40., "{} wires {db} dB", NAMES[id]);
+        }
+    }
+}
