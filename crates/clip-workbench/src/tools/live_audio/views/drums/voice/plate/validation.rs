@@ -114,3 +114,29 @@ fn unpowered_collisions_with_a_flat_vented_lower_plate_transfer_but_cannot_add_e
         }
     }
 }
+
+#[test]
+fn vented_wash_uses_one_decaying_return_network_and_leaves_no_sound_after_reset() {
+    let (p, mut v) = on_blank(SPLASH, Template::Six);
+    let scatter = v.wash.scatter.as_mut().unwrap();
+    assert!(scatter.opening > 0.5 && scatter.path.iter().all(|&d| d > 0));
+    let mut energy = 0.;
+    for i in 0..(PATH_BUFFER * 12) {
+        let a = if i == 0 { 1. } else { 0. };
+        let y = scatter.apertures(0, 0., [a; 2], 0., 0., 1.);
+        assert!(y.iter().all(|x| x.is_finite()));
+        energy += y.iter().map(|x| x * x).sum::<f32>();
+    }
+    assert!(energy > 0.);
+    assert!(scatter.memory.iter().flatten().all(|x| x.abs() < 1e-4));
+    v.hit(p, 0.74, 0.8, 0.1);
+    for _ in 0..500 {
+        v.frame(p, 0.);
+    }
+    v.wash.rest();
+    for _ in 0..PATH_BUFFER * 2 {
+        assert_eq!(v.wash.frame(0., 0.5, 1., 1., 5234), 0.);
+    }
+    v.install(None, p);
+    assert_eq!(v.wash.scatter.as_ref().unwrap().path, [0; 4]);
+}

@@ -204,6 +204,8 @@ fn fine_perforations_reduce_mass_but_retain_individual_playable_boundaries() {
     let s = q.solve(&|| false).unwrap();
     let face = &s.top.sheet;
     assert!(s.top.homogenized);
+    assert_eq!(s.top.finish.coarse, 0.);
+    assert_eq!(s.top.flight, [0.; 4]);
     assert!((1. - s.top.mass / original - face.open()).abs() < 0.04);
     let hole = face.cuts[40].bore.center;
     assert!(!face.metal(hole));
@@ -250,4 +252,32 @@ fn mic_and_pedal_edits_reuse_geometry_and_cancellation_can_interrupt_a_solve() {
             .is_none()
     );
     assert_eq!(calls.get(), 4);
+}
+
+#[test]
+fn cuts_shorten_bending_paths_and_thicker_stock_speeds_their_return() {
+    let q = crash_request(metalwork::Template::Six);
+    let stock = q.stock;
+    let profile = q.design.top.profile(stock.plate);
+    let sheet = q.design.top.resolve(stock.diameter * 12.7);
+    let mut intact = q.design.top.clone();
+    intact.patterns.clear();
+    let solid = paths::flights(
+        &intact.resolve(stock.diameter * 12.7),
+        stock.disc(),
+        profile,
+    );
+    let cut = paths::flights(&sheet, stock.disc(), profile);
+    let thick = paths::flights(
+        &sheet,
+        Disc {
+            thickness: stock.disc().thickness * 1.44,
+            ..stock.disc()
+        },
+        profile,
+    );
+    assert!(cut.iter().sum::<f32>() < solid.iter().sum::<f32>());
+    for (a, b) in cut.into_iter().zip(thick) {
+        assert!((a / b - 1.2).abs() < 1e-4);
+    }
 }

@@ -75,7 +75,13 @@ pub(super) fn configure(
     let amount = opening * (coupling + (1. - coupling) * fine);
     let gain = radiation(id, p, m.hz) * (1. - amount) + radiation(id, drilled, m.hz) * amount;
     let ring = if id == RIDE { 1. + 0.74 * fine } else { 1. };
-    bank.radiation[k] = gain * ring * projection(id, p, m.hz) * (1. + 0.48 * efficiency.sqrt());
+    let shoulder = if id == SPLASH {
+        1. + 0.3 * finish.coarse / (1. + (m.hz * p.size / 17_000.).powi(4))
+    } else {
+        1.
+    };
+    bank.radiation[k] =
+        gain * shoulder * ring * projection(id, p, m.hz) * (1. + 0.48 * efficiency.sqrt());
 }
 
 /// Diameter and contact radius change which region of the plate the
@@ -159,14 +165,7 @@ impl Wash {
             band.phase = m.rotation(1.);
         }
         if let Some(scatter) = &mut self.scatter {
-            // The reflected paths travel at the inferred group speed.
-            // Match equivalent dispersion to the existing path solver.
-            let mut stock = p;
-            stock.thickness *= top.speed.powi(2);
-            scatter.configure(stock, &self.bands);
-            // Openings interrupt the long reflected paths. Less energy
-            // from the slow band returns to replenish the high band.
-            scatter.reflection = (-1.9 * top.vents).exp();
+            scatter.configure(id, p, &self.bands, Some(s));
         }
     }
 }

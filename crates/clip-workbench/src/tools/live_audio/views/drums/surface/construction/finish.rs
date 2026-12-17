@@ -30,6 +30,8 @@ pub struct Finish {
     /// Likelihood of meeting an interior free edge across a typical
     /// broad bending-wave path. Bounded, even for a few thousand holes.
     pub scatter: f32,
+    /// Strength of the local free-edge reflections, excluding fine bores.
+    pub coarse: f32,
     pub work: f32,
     pub speed: f32,
     remainder: [f32; 4],
@@ -54,10 +56,12 @@ impl Finish {
             .cuts
             .iter()
             .map(|c| {
-                let fraction = (2. - c.cut.tool.width / 0.018).clamp(0., 1.);
+                let fraction = (2. - c.bore.extent() / 0.018).clamp(0., 1.);
                 fraction * c.bore.area()
             })
             .sum();
+        let large_area = (sheet.removed - fine_area).max(0.) / area;
+        let coarse = (1.8 * large_area / (0.08 + large_area)).min(1.);
         let fine = (fine_area / (0.27 * area)).min(1.);
         let vents = (1.8 * holes / (0.08 + holes)) * (1. - fine) + 2.5 * fine;
         // Nominal worked area weighted by relief. Overlapping blows
@@ -88,6 +92,7 @@ impl Finish {
             vents,
             fine,
             scatter,
+            coarse,
             work,
             speed,
             remainder,

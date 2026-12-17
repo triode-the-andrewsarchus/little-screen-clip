@@ -14,6 +14,7 @@ mod eigen;
 mod element;
 mod field;
 mod finish;
+mod paths;
 mod radiation;
 mod rim;
 pub use rim::{Rim, SECTORS};
@@ -121,7 +122,14 @@ impl Request {
                 &trial[..n],
                 families.iter().skip(i).step_by(stride).copied(),
             );
+            let profile = face.profile(stock.plate);
+            let flight = if finish.coarse > 0. && !self.hats {
+                paths::flights(&sheet, stock.disc(), profile)
+            } else {
+                [0.; 4]
+            };
             Some(Skin {
+                flight,
                 finish,
                 sheet,
                 expansion,
@@ -129,7 +137,7 @@ impl Request {
                 stress: modes.stress as f32,
                 blocks: modes.blocks,
                 homogenized: modes.homogenized,
-                profile: face.profile(stock.plate),
+                profile,
             })
         };
         let top = build(0)?;
@@ -150,6 +158,7 @@ impl Request {
 
 pub struct Skin {
     pub finish: finish::Finish,
+    pub flight: [f32; 4],
     pub sheet: Sheet,
     pub mass: f32,
     pub stress: f32,

@@ -221,7 +221,7 @@ impl Voice {
         if let Some(s) = &self.construction {
             self.wash.on_blank(self.id, p, s);
         } else if let Some(scatter) = &mut self.wash.scatter {
-            scatter.configure(p, &self.wash.bands);
+            scatter.configure(self.id, p, &self.wash.bands, None);
         }
         // Linearized amplitude loss per sample, relative to a crash at
         // 100 dB/s. Larger, heavier plates retain more of their motion.
@@ -1404,10 +1404,12 @@ impl Wash {
     pub fn new(id: usize) -> Self {
         // Switching between drilled and solid stock is a live control.
         Self {
-            scatter: matches!(id, CRASH | RIDE | HAT).then(|| {
+            scatter: metal(id).then(|| {
                 Box::new(PlateScatter {
                     memory: [[0.; 4]; PATH_BUFFER],
                     reflection: 1.,
+                    opening: 0.,
+                    direct: 0.,
                     path: [0; 4],
                     head: 0,
                     impulse: 0.,
@@ -1797,8 +1799,25 @@ impl Wash {
             self.bright_out,
         ];
         let scatter = self.scatter.as_mut().filter(|s| s.path[0] != 0);
-        let returns =
-            scatter.map(|s| s.frame(seed, amplitudes, self.smooth, self.moving, bright_loss));
+        let returns = scatter.map(|s| {
+            if s.opening > 0. {
+                // Retain a lower contact component where an opening
+                // interrupts the initial broad-band tip pulse.
+                self.bow_filter[0] += 0.17 * (noise - self.bow_filter[0]);
+                self.bow_filter[1] += 0.17 * (self.bow_filter[0] - self.bow_filter[1]);
+                total += 4.7 * tap * 0.6 * s.opening * (3. * self.bow_filter[1] - noise);
+                s.apertures(
+                    seed,
+                    noise,
+                    [self.radiated, self.bright_out],
+                    self.smooth,
+                    self.moving,
+                    bright_loss,
+                )
+            } else {
+                s.frame(seed, amplitudes, self.smooth, self.moving, bright_loss)
+            }
+        });
         for (i, m) in self.bands.iter_mut().enumerate() {
             m.y[0] += match &returns {
                 Some(input) => m.params.weight * input[i],
@@ -1819,6 +1838,8 @@ const PATH_BUFFER: usize = 1024;
 #[derive(Clone)]
 struct PlateScatter {
     reflection: f32,
+    opening: f32,
+    direct: f32,
     memory: [[f32; 4]; PATH_BUFFER],
     path: [usize; 4],
     head: usize,
@@ -1833,15 +1854,32 @@ impl PlateScatter {
         self.phase = [[0.; 4]; 2];
     }
 
-    fn configure(&mut self, p: Piece, bands: &[Resonator; 4]) {
+    fn configure(&mut self, id: usize, p: Piece, bands: &[Resonator; 4], plate: Option<&Solution>) {
+        let (mut thickness, mut flight) = (p.thickness, [0.; 4]);
         self.reflection = 1.;
-        let path = if p.holes == 0 {
+        self.opening = 0.;
+        if let Some(s) = plate {
+            let finish = &s.top.finish;
+            thickness *= finish.speed.powi(2);
+            self.reflection = (-1.9 * finish.vents).exp();
+            // The hi-hat uses coupled rim returns, below, and does
+            // not have the diffuse-path transit table.
+            if id != HAT {
+                self.opening = finish.coarse;
+            }
+            flight = s.top.flight.map(|x| x / finish.speed);
+        }
+        let local = matches!(id, SPLASH | CHINA);
+        self.direct = if local { 1. - self.opening } else { 0. };
+        let path = if p.holes == 0 && self.direct < 1. {
             std::array::from_fn(|i| {
                 // Thin plate estimate, sqrt(D / areal mass) ≈ 1.085 m²/s
                 // per mm of bronze. Vary the chord lengths around the bell.
-                let speed = 2. * (TAU * bands[i].params.hz * 1.085 * p.thickness).sqrt();
+                let speed = 2. * (TAU * bands[i].params.hz * 1.085 * thickness).sqrt();
                 let distance = 2. * 0.0254 * p.size * [1.04, 0.89, 1.18, 0.98][i];
-                (distance * RATE / speed)
+                let long = distance * RATE / speed;
+                let short = flight[i] * RATE / bands[i].params.hz.max(1.).sqrt();
+                (long + 0.3 * self.opening * (short - long))
                     .round()
                     .clamp(10., (PATH_BUFFER - 1) as f32) as usize
             })
@@ -1852,6 +1890,53 @@ impl PlateScatter {
             self.path = path;
             self.clear();
         }
+    }
+
+    // Re-use the four return paths. Dispersion is an all-pass pair,
+    // and the scatter matrix is orthogonal. Split the envelope between
+    // input and output to limit excess treble as the high band decays.
+    fn apertures(
+        &mut self,
+        seed: u32,
+        noise: f32,
+        amplitudes: Pair,
+        smooth: f32,
+        moving: f32,
+        loss: f32,
+    ) -> [f32; 4] {
+        let mix = self.returns();
+        let w = self.opening;
+        let fb = (0.88 - 0.16 * w - (0.12 + 0.03 * w) * moving).clamp(0.1, 0.95)
+            * (self.reflection + w * (1. - self.reflection));
+        let feed = (1. - fb * fb).sqrt();
+        let envelope = amplitudes.map(|a| (1.24 * a + 0.45 * smooth).max(0.));
+        let levels = envelope.map(|a| {
+            let out = 1. + w * (a.sqrt() - 1.);
+            (a / out.max(1e-10), out)
+        });
+        let next = std::array::from_fn(|i| {
+            let fresh = (seed.to_le_bytes()[i] as f32 - 127.5) / 128.;
+            let wave = mix[i] * 0.5 * fb * loss;
+            // Approach a direct reflection continuously as the last
+            // opening disappears. At a = -1 a section has unity transfer.
+            let bent = self.disperse(i, wave, [1.55 * w - 1., 1.3465 * w - 1.]);
+            bent + feed * fresh * levels[i / 2].0
+        });
+        self.advance(next);
+        let wet = (1. - self.direct * self.direct).sqrt();
+        std::array::from_fn(|i| {
+            wet * next[i] * levels[i / 2].1
+                + self.direct * noise * (amplitudes[i / 2] + 0.45 * smooth)
+        })
+    }
+
+    fn disperse<const N: usize>(&mut self, i: usize, mut wave: f32, coeffs: [f32; N]) -> f32 {
+        for (phase, a) in self.phase.iter_mut().zip(coeffs) {
+            let y = phase[i] - a * wave;
+            phase[i] = wave + a * y;
+            wave = y;
+        }
+        wave
     }
 
     fn returns(&self) -> [f32; 4] {
@@ -1886,12 +1971,7 @@ impl PlateScatter {
             let wave = 0.5 * mix[i] * feedback;
             // A second stage on the paired hats spreads the arrival
             // times without attenuating the returning waves.
-            let mut incident = wave;
-            for phase in &mut self.phase[..STAGES] {
-                let out = phase[i] - 0.54 * incident;
-                phase[i] = incident + 0.54 * out;
-                incident = out;
-            }
+            let incident = self.disperse(i, wave, [0.54; STAGES]);
             // Lose a little high end at each reflection.
             incident + 0.012 * (previous[i] - incident) + [1., 1., -1., -1.][i] * force
         });
