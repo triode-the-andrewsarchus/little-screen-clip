@@ -3,9 +3,18 @@
 //! recording can't distinguish an individual hoop, head or shell path.
 use super::*;
 
+// Seven groups of three pairs. The final three lanes stay silent so that
+// both four- and eight-wide vectors can span the whole bank.
+const GROUPS: usize = 21_usize.next_multiple_of(8);
+
 #[derive(Default, Clone)]
 pub(super) struct Body {
-    modes: [Resonator; 21],
+    hz: [f32; GROUPS],
+    weight: [f32; GROUPS],
+    direction: Axes<GROUPS>,
+    x: Axes<GROUPS>,
+    y: Axes<GROUPS>,
+    phase: Rotation<[f32; GROUPS]>,
     contact: [Resonator; 3],
     contact_left: u32,
     pub(super) transfer: f32,
@@ -112,10 +121,16 @@ impl Body {
             .chain(cluster(second * head, 1., -1.91, center))
             .chain(middle)
             .chain(cluster(4360. * material, 0.75, brightness * upper, 0.8));
-        for (mode, (hz, sustain, level)) in self.modes.iter_mut().zip(bands) {
+        for (i, (hz, sustain, level)) in bands.enumerate() {
             // Resolve each group as a pair instead of one whistling tone.
-            mode.params.asymmetry = [0., 0.026 + (16. + p.depth * 1.25) / hz];
+            let mut mode = Mode {
+                asymmetry: [0., 0.026 + (16. + p.depth * 1.25) / hz],
+                ..Default::default()
+            };
             mode.configure(hz, time * sustain, gain * level);
+            self.hz[i] = mode.hz;
+            self.weight[i] = mode.weight;
+            self.phase.set(i, mode.rotation(1.));
         }
         self.configure_contact(id, p, head, structure, loading);
     }
@@ -341,17 +356,17 @@ impl Body {
         // Rotate the incoming impulse only. Moving the next strike
         // cannot turn the existing vibration or the receiver with it.
         let phase_per_hz = self.impact_phase * radius * angle.sin();
-        let orient = |mode: &mut Resonator, travel: f32| {
-            let (sin, cos) = (mode.params.hz * phase_per_hz * travel + axis).sin_cos();
-            mode.tip = [cos, sin];
+        let orient = |hz: f32, travel: f32| {
+            let (sin, cos) = (hz * phase_per_hz * travel + axis).sin_cos();
+            [cos, sin]
         };
-        for mode in &mut self.modes {
-            orient(mode, 1.);
+        for (i, hz) in self.hz.iter().enumerate() {
+            self.direction.set(i, orient(*hz, 1.));
         }
         // The low contact bands vary less between matched strokes
         // than the short-wavelength shell groups.
         for mode in &mut self.contact {
-            orient(mode, 0.45);
+            mode.tip = orient(mode.params.hz, 0.45);
         }
     }
 
@@ -364,17 +379,18 @@ impl Body {
         self.compression = 0.;
         self.peak = 0.;
         self.silence_tip();
-        for mode in self.modes.iter_mut().chain(&mut self.contact) {
+        self.x.clear(GROUPS);
+        self.y.clear(GROUPS);
+        for mode in &mut self.contact {
             mode.x = [0.; 2];
             mode.y = [0.; 2];
         }
     }
 
     fn excite(&mut self, force: f32) {
-        for mode in &mut self.modes {
-            let impulse = mode.params.weight * force;
-            mode.y[0] += impulse * mode.tip[0];
-            mode.y[1] += impulse * mode.tip[1];
+        for i in 0..GROUPS {
+            self.y
+                .add(i, self.weight[i] * force, self.direction.pair(i));
         }
         self.active = RATE as u32 * 2;
     }
@@ -423,12 +439,8 @@ impl Body {
             return sum;
         }
         self.active -= 1;
-        for mode in &mut self.modes {
-            mode.step(loss);
-            sum += mode.x[0];
-            // The other axis of each pair radiates through the far head.
-            self.outside += mode.x[1];
-        }
+        // The other axis of each pair radiates through the far head.
+        [sum, self.outside] = self.phase.ring(&mut self.x, &mut self.y, loss, [sum, 0.]);
         if self.active == 0 {
             self.rest();
         }
@@ -488,7 +500,7 @@ mod tests {
             for _ in 0..2 {
                 ringing.sample(0., 1.);
             }
-            (struck.modes[0].y[0] - ringing.modes[0].y[0]).abs()
+            (struck.y.first[0] - ringing.y.first[0]).abs()
         };
         let full = response(480);
         assert!(response(1) < 0.1 * full);
@@ -508,7 +520,7 @@ mod tests {
                 short.sample(0., 1.);
                 long.sample(35., 1.);
             }
-            assert_eq!(short.modes[0].x, long.modes[0].x);
+            assert_eq!(short.x.pair(0), long.x.pair(0));
             assert!((short.sample(0., 1.) - long.sample(0., 1.)).abs() > 0.01);
             long.rest();
             assert_eq!(long.sample(0., 1.), 0.);
@@ -557,7 +569,7 @@ mod tests {
         assert_ne!(body.sample(0., 1.), quiet.sample(0., 1.));
         assert_eq!(body.scatter, 0.);
         assert_eq!(body.contact_left, quiet.contact_left);
-        assert_eq!(body.modes[0].y, quiet.modes[0].y);
+        assert_eq!(body.y.pair(0), quiet.y.pair(0));
     }
 
     #[test]
@@ -572,7 +584,10 @@ mod tests {
             let mut second = body.clone();
             second.place(id, [0.34, 0.23, 0.5]);
             second.configure(id, p);
-            for mode in second.modes.iter().chain(&second.contact) {
+            for i in 0..GROUPS {
+                assert!((second.direction.norm_squared(i) - 1.).abs() < 1e-5);
+            }
+            for mode in &second.contact {
                 assert!((dot(mode.tip, mode.tip) - 1.).abs() < 1e-5);
             }
             for _ in 0..64 {
@@ -581,7 +596,7 @@ mod tests {
             assert_ne!(body.sample(70., 1.), second.sample(70., 1.));
             body.sample(0., 1.);
             second.sample(0., 1.);
-            assert_ne!(body.modes[0].y, second.modes[0].y);
+            assert_ne!(body.y.pair(0), second.y.pair(0));
         }
     }
 

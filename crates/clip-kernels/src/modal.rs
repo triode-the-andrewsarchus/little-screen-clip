@@ -107,6 +107,85 @@ where
     }
 }
 
+impl<const N: usize> Rotation<[f32; N]> {
+    pub fn set(&mut self, i: usize, r: Rotation) {
+        self.sin[i] = r.sin;
+        self.cos[i] = r.cos;
+        self.split_cos[i] = r.split_cos;
+        self.split[0][i] = r.split[0];
+        self.split[1][i] = r.split[1];
+    }
+    pub fn at(&self, i: usize) -> Rotation {
+        Rotation {
+            sin: self.sin[i],
+            cos: self.cos[i],
+            split_cos: self.split_cos[i],
+            split: [self.split[0][i], self.split[1][i]],
+        }
+    }
+
+    #[inline(always)]
+    fn advance_chunk<S: Simd>(
+        &self,
+        simd: S,
+        i: usize,
+        q: &mut Axes<N>,
+        v: &mut Axes<N>,
+        loss: S::f32s,
+    ) -> ([S::f32s; 2], [S::f32s; 2]) {
+        let width = S::f32s::LEN;
+        let read = |a: &[f32; N]| S::f32s::from_slice(simd, &a[i..i + width]);
+        let phase = Rotation {
+            sin: read(&self.sin),
+            cos: read(&self.cos),
+            split_cos: read(&self.split_cos),
+            split: [read(&self.split[0]), read(&self.split[1])],
+        };
+        let x = [read(&q.first), read(&q.second)];
+        let y = [read(&v.first), read(&v.second)];
+        let (x, y) = phase.advance(x, y, loss);
+        x[0].store_slice(&mut q.first[i..i + width]);
+        x[1].store_slice(&mut q.second[i..i + width]);
+        y[0].store_slice(&mut v.first[i..i + width]);
+        y[1].store_slice(&mut v.second[i..i + width]);
+        (x, y)
+    }
+
+    /// Advance the structural modes. Each direction radiates independently.
+    pub fn ring(&self, x: &mut Axes<N>, y: &mut Axes<N>, loss: f32, seed: Pair) -> Pair {
+        dispatch!(Level::new(), simd => ring(simd, self, x, y, loss, seed))
+    }
+}
+
+#[simd]
+fn ring<S: Simd, const N: usize>(
+    simd: S,
+    phase: &Rotation<[f32; N]>,
+    x: &mut Axes<N>,
+    y: &mut Axes<N>,
+    loss: f32,
+    mut sum: Pair,
+) -> Pair {
+    let mut i = 0;
+    let width = S::f32s::LEN;
+    while i + width <= N {
+        let ([front, back], _) = phase.advance_chunk(simd, i, x, y, S::f32s::splat(simd, loss));
+        for j in 0..width {
+            sum[0] += front.as_slice()[j];
+            sum[1] += back.as_slice()[j];
+        }
+        i += width;
+    }
+    for k in i..N {
+        let (q, v) = phase.at(k).advance(x.pair(k), y.pair(k), loss);
+        x.set(k, q);
+        y.set(k, v);
+        sum[0] += q[0];
+        sum[1] += q[1];
+    }
+    sum
+}
+
 /// The only copy of the live oscillator coordinates, contact weights and
 /// projections. Frequency and construction metadata stay with the caller.
 #[derive(Clone)]
@@ -119,7 +198,7 @@ pub struct Bank<const N: usize> {
     pub inverse_mass: [f32; N],
     pub radiation: [f32; N],
     pub absorption: [f32; N],
-    phase: Rotation<[f32; N]>,
+    pub phase: Rotation<[f32; N]>,
 }
 
 impl<const N: usize> Default for Bank<N> {
@@ -147,25 +226,11 @@ impl<const N: usize> Bank<N> {
     pub fn motion_squared(&self, i: usize) -> f32 {
         self.x.norm_squared(i) + self.y.norm_squared(i)
     }
-    pub fn tune(&mut self, i: usize, r: Rotation) {
-        self.phase.sin[i] = r.sin;
-        self.phase.cos[i] = r.cos;
-        self.phase.split_cos[i] = r.split_cos;
-        self.phase.split[0][i] = r.split[0];
-        self.phase.split[1][i] = r.split[1];
-    }
-    pub fn rotation(&self, i: usize) -> Rotation {
-        let p = &self.phase;
-        Rotation {
-            sin: p.sin[i],
-            cos: p.cos[i],
-            split_cos: p.split_cos[i],
-            split: [p.split[0][i], p.split[1][i]],
-        }
-    }
+    #[inline]
     pub fn step(&mut self, i: usize, loss: f32) {
         let (x, y) = self
-            .rotation(i)
+            .phase
+            .at(i)
             .advance(self.x.pair(i), self.y.pair(i), loss);
         self.x.set(i, x);
         self.y.set(i, y);
@@ -217,19 +282,13 @@ fn render<S: Simd, const N: usize>(
     let one = S::f32s::splat(simd, 1.);
     while i + width <= range.end {
         let read = |a: &[f32; N]| S::f32s::from_slice(simd, &a[i..i + width]);
-        let phase = Rotation {
-            sin: read(&p.sin),
-            cos: read(&p.cos),
-            split_cos: read(&p.split_cos),
-            split: [read(&p.split[0]), read(&p.split[1])],
-        };
-        let x = [read(&bank.x.first), read(&bank.x.second)];
-        let y = [read(&bank.y.first), read(&bank.y.second)];
-        let (x, y) = phase.advance(x, y, (one - read(&bank.absorption) * grip) * loss);
-        x[0].store_slice(&mut bank.x.first[i..i + width]);
-        x[1].store_slice(&mut bank.x.second[i..i + width]);
-        y[0].store_slice(&mut bank.y.first[i..i + width]);
-        y[1].store_slice(&mut bank.y.second[i..i + width]);
+        let (x, y) = p.advance_chunk(
+            simd,
+            i,
+            &mut bank.x,
+            &mut bank.y,
+            (one - read(&bank.absorption) * grip) * loss,
+        );
         let [a, b] = if plate {
             x
         } else {
@@ -319,7 +378,7 @@ mod tests {
             } else {
                 [0.02 * t, 0.004]
             };
-            bank.tune(i, Rotation::new(t * 3. + 0.1, 0.999, split));
+            bank.phase.set(i, Rotation::new(t * 3. + 0.1, 0.999, split));
             bank.x.set(i, [0.1 - t, 0.2 * t]);
             bank.y.set(i, [-t * t, 0.01 + t]);
             bank.mic.set(i, [0.14 * t, 0.1 - t * t]);
@@ -349,6 +408,22 @@ mod tests {
             b.impulse(count, -0.31);
             assert_eq!(b.y.first, y.first);
             assert_eq!(b.y.second, y.second);
+        }
+    }
+
+    #[test]
+    fn structural_pairs_keep_both_faces_and_the_contact_seed() {
+        let mut b = fixture();
+        let mut reference = b.clone();
+        for _ in 0..128 {
+            let seed = [0.001, 0.];
+            let mut expected = seed;
+            for k in 0..48 {
+                reference.step(k, 0.998);
+                expected[0] += reference.x.first[k];
+                expected[1] += reference.x.second[k];
+            }
+            assert_eq!(b.phase.ring(&mut b.x, &mut b.y, 0.998, seed), expected);
         }
     }
 

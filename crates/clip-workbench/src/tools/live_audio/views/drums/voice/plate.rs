@@ -1085,7 +1085,7 @@ mod tests {
             voice.configure(p);
             for k in 0..PARTS {
                 assert_eq!(
-                    voice.bank.rotation(k).split != [0.; 2],
+                    voice.bank.phase.at(k).split != [0.; 2],
                     split.contains(&k),
                     "{pattern}: {k}"
                 );
@@ -1098,11 +1098,11 @@ mod tests {
         for id in [RIDE, CRASH] {
             let mut p = Kit::default().pieces[id];
             let mut v = Voice::new(id, p);
-            assert_eq!(v.bank.rotation(0).split, [0.; 2]);
-            assert_ne!(v.bank.rotation(1).split, [0.; 2]);
+            assert_eq!(v.bank.phase.at(0).split, [0.; 2]);
+            assert_ne!(v.bank.phase.at(1).split, [0.; 2]);
             p.plate.hammer = 0.;
             v.configure(p);
-            assert_eq!(v.bank.rotation(1).split, [0.; 2]);
+            assert_eq!(v.bank.phase.at(1).split, [0.; 2]);
         }
     }
 

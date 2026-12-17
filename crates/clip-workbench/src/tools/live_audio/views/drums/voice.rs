@@ -377,7 +377,7 @@ impl Voice {
             if self.id == KICK {
                 m.muffle(k, &p, self.bank.inverse_mass[k]);
             }
-            self.bank.tune(k, m.rotation(1.));
+            self.bank.phase.set(k, m.rotation(1.));
         }
         let response = match self.id {
             KICK => KICK_RESPONSE,
@@ -1135,7 +1135,7 @@ impl Voice {
                 14 if pair => (1. + shift / mode.hz.powi(2)).sqrt(),
                 _ => 1. + self.glide,
             };
-            self.bank.tune(k, mode.rotation(scale));
+            self.bank.phase.set(k, mode.rotation(scale));
         }
     }
     pub fn modes(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
@@ -1798,7 +1798,7 @@ mod tests {
         assert_eq!(loose, v.membrane_stretch(p, true));
         v.bend(p);
         let frequency = |k| {
-            let phase = v.bank.rotation(k);
+            let phase = v.bank.phase.at(k);
             phase.sin.atan2(phase.cos) * RATE / TAU
         };
         for k in 10..12 {
@@ -2094,7 +2094,7 @@ mod tests {
         let v = Voice::new(ROTO, p);
         assert!((v.modes[0].hz / uniform - 2_f32.powf(1. / 12.)).abs() < 1e-5);
         for k in 0..v.count {
-            assert_eq!(v.bank.rotation(k).split, [0.; 2]);
+            assert_eq!(v.bank.phase.at(k).split, [0.; 2]);
         }
     }
 
@@ -2108,7 +2108,7 @@ mod tests {
             q.offsets[0][n + 4] = 100;
             Voice::new(ROTO, q)
         });
-        assert!(a.bank.rotation(1).split[0] < 0. && b.bank.rotation(1).split[0] > 0.);
+        assert!(a.bank.phase.at(1).split[0] < 0. && b.bank.phase.at(1).split[0] > 0.);
         for v in [&mut a, &mut b] {
             v.bank.y.set(1, [1., 1.]);
             for _ in 0..1500 {
