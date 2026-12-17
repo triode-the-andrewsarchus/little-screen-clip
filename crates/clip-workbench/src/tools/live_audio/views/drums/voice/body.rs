@@ -8,6 +8,8 @@ pub(super) struct Body {
     modes: [Mode; 21],
     contact: [Mode; 3],
     contact_left: u32,
+    pub(super) transfer: f32,
+    pub(super) scatter: f32,
     impact_phase: f32,
     snare: bool,
     coupling: f32,
@@ -34,10 +36,19 @@ impl Body {
         };
         let structure = material * diameter.powf(0.12) * (8. / p.depth).powf(0.045);
         let head = (p.head_pitch(0) / 230.).powf(0.11);
+        // Tighter toms have weaker ring and tip pressure relative to
+        // the note. Fit these paths to area / tension, proportional
+        // to 1 / tap² for the same film. The diffuse groups vary less,
+        // so use the square root. Bound the empirical extrapolation.
+        self.transfer = if (2..=4).contains(&id) {
+            (185. / p.head_pitch(0)).clamp(0.63, 1.25)
+        } else {
+            1.
+        };
         let (gain, time) = match id {
             SNARE => (0.001, 0.51),
             KICK => (0.000114, 0.333),
-            _ => (0.000116, 0.45 * (12. / p.size).powf(0.8)),
+            _ => (0.000105 * self.transfer, 0.45 * (12. / p.size).powf(0.8)),
         };
         let reference = if id == KICK { 0.40 } else { 0.19 };
         let loading = (1. + 2. * reference) / (1. + 2. * p.damping);
@@ -96,8 +107,12 @@ impl Body {
             mode.asymmetry = [0., 0.026 + (16. + p.depth * 1.25) / hz];
             mode.configure(hz, time * sustain, gain * level);
         }
-        // Short coupled motion of the batter, hoop and stick. Effective
-        // bands estimated from early close-mic pressure.
+        self.configure_contact(id, p, head, structure, loading);
+    }
+
+    // Short coupled motion of the batter, hoop and stick. Effective
+    // bands estimated from early close-mic pressure.
+    fn configure_contact(&mut self, id: usize, p: Piece, head: f32, structure: f32, loading: f32) {
         // First dipole root kR = 3.83171. Its pitch sets the
         // transverse phase gradient per Hz on the batter.
         self.snare = id == SNARE;
@@ -111,19 +126,26 @@ impl Body {
             3.83171 / p.head_pitch(0) * travel
         };
         if id != KICK {
-            // On the snare the upper contact bands remain audible after
-            // the first 35 ms, even with the wires released. Preserve
-            // the quicker decay of the lowest bend under the stick.
-            let ((low_gain, low_time), (gain, time)) = if id == SNARE {
-                ((56., 0.13), (78., 0.20))
+            let bands = if self.snare {
+                // The upper groups remain audible after 35 ms even
+                // with the wires off. The low bend releases sooner.
+                [
+                    (424. * structure, 56., 0.13),
+                    (543. * head, 0.88 * 78., 0.20),
+                    (701. * structure, -0.72 * 78., 0.20),
+                ]
             } else {
-                ((32., 0.20), (32., 0.20))
+                // A short pressure pulse near the first concentric
+                // ring (5.52008 / 3.83171 times the dipole). Keep it
+                // separate from the freely ringing head. Broad groups
+                // above it approximate overlapping, unresolved modes.
+                let area = (p.size / 16.).powi(2).min(1.2);
+                [
+                    (1.44 * p.head_pitch(0), 88. * area, 0.05),
+                    (585. * head, 10., 0.026),
+                    (900. * structure, -7.5, 0.026),
+                ]
             };
-            let bands = [
-                (424. * structure, low_gain, low_time),
-                (543. * head, 0.88 * gain, time),
-                (701. * structure, -0.72 * gain, time),
-            ];
             for (mode, (hz, gain, tail)) in self.contact.iter_mut().zip(bands) {
                 mode.asymmetry = [0., 0.14];
                 mode.configure(hz, tail * loading, gain);
@@ -213,10 +235,10 @@ impl Body {
         // axisymmetric mode for the head path, plus a weaker hoop path.
         let (_, overlap) = surface::radial(id, 0, radius);
         self.coupling = (0.10 + 1.18 * overlap.powi(2)).min(1.);
-        // Match the tip texture's velocity dependence on the toms.
-        // The existing ring and the force on the stick stay unchanged.
+        // The contact groups already receive the stick force.
+        // Add a weaker dependence on stroke speed than at the tip.
         if (2..=4).contains(&id) {
-            self.coupling *= 2. * strength;
+            self.coupling *= (2. * strength).sqrt();
         }
         // Rotate the incoming impulse only. Moving the next strike
         // cannot turn the existing vibration or the receiver with it.
@@ -240,6 +262,7 @@ impl Body {
         self.port.y = [0.; 2];
         self.active = 0;
         self.contact_left = 0;
+        self.scatter = 0.;
         self.peak = 0.;
         self.texture = [[0.; 2]; 2];
         for mode in self.modes.iter_mut().chain(&mut self.contact) {
@@ -302,10 +325,14 @@ impl Body {
         }
         self.contact_left -= 1;
         let impulse = force * self.coupling / RATE;
+        // Diffuse contact has less coherent area than a single
+        // compression. It cannot trigger another impact or extend it.
+        let scatter = std::mem::take(&mut self.scatter);
         let mut velocity = 0.;
-        for mode in &mut self.contact {
-            mode.y[0] += mode.weight * impulse * mode.tip[0];
-            mode.y[1] += mode.weight * impulse * mode.tip[1];
+        for (mode, spread) in self.contact.iter_mut().zip([15., 10., -7.5]) {
+            let drive = mode.weight * impulse + spread * scatter;
+            mode.y[0] += drive * mode.tip[0];
+            mode.y[1] += drive * mode.tip[1];
             mode.step(loss);
             velocity += mode.y[0];
             if self.contact_left == 0 {
@@ -338,6 +365,28 @@ mod tests {
             long.rest();
             assert_eq!(long.sample(0., 1.), 0.);
         }
+    }
+
+    #[test]
+    fn tom_contact_follows_batter_pitch_and_scatters_only_once() {
+        let mut p = Kit::default().pieces[3];
+        let mut body = Body::default();
+        p.edge[0] = 165.;
+        body.configure(3, p);
+        let low = body.contact[0].hz;
+        let gain = body.transfer;
+        p.edge[0] = 250.;
+        body.configure(3, p);
+        assert!(body.contact[0].hz > 1.45 * low);
+        assert!(body.transfer.powi(2) < 0.6 * gain.powi(2));
+        body.place(3, [0.28, 0., 0.75]);
+        body.sample(50., 1.);
+        let mut quiet = body.clone();
+        body.scatter = 0.02;
+        assert_ne!(body.sample(0., 1.), quiet.sample(0., 1.));
+        assert_eq!(body.scatter, 0.);
+        assert_eq!(body.contact_left, quiet.contact_left);
+        assert_eq!(body.modes[0].y, quiet.modes[0].y);
     }
 
     #[test]

@@ -319,7 +319,8 @@ impl Voice {
         // A close capsule also hears the net air displaced by the
         // concentric rings, even when it sits over a nodal circle.
         // Use the fundamental's pickup pattern for that broad field.
-        let scale = response * area * p.head_mass(self.id, 0) / load;
+        let patch = self.body.as_ref().map_or(1., |b| b.transfer.powi(2));
+        let scale = response * area * p.head_mass(self.id, 0) / load * patch;
         let top = surface::pickup(self.id, 0, p)[0];
         let bottom = surface::pickup(self.id, 0, under)[0];
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
@@ -1053,7 +1054,16 @@ impl Voice {
             2..=4 => {
                 // Bright collisions feed a quieter ring across strokes.
                 self.filtered[0] += (self.attack - self.filtered[0]) / (0.05 * RATE);
-                detail + self.low * self.filtered[0] * 0.315
+                let ring = self.low * self.filtered[0];
+                let click = detail + ring * 0.315;
+                if let Some(body) = &mut self.body {
+                    // Scatter part of the same tip motion into the unresolved
+                    // short modes. Their pressure builds during contact.
+                    body.scatter = (0.0033 * self.low * self.attack + 0.015 * ring) * body.transfer;
+                    click * body.transfer.powi(2)
+                } else {
+                    click
+                }
             }
             TAIKO => {
                 // Concentrate the short stick texture in the low kilohertz.
