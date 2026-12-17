@@ -39,6 +39,13 @@ fn silhouettes_agree_with_grid_intersections_and_tip_collisions() {
             },
         }
         .bore();
+        let contour: Vec<_> = bore.vertices(512).collect();
+        let length = contour
+            .iter()
+            .zip(contour.iter().cycle().skip(1))
+            .map(|(a, b)| (a - b).norm())
+            .sum::<f32>();
+        assert!((length / bore.perimeter() - 1.).abs() < 0.0001);
         for y in -20..=20 {
             let a = bore.center + Pt::new(-0.5, y as f32 * 0.011);
             let line = Pt::new(1., 0.036);

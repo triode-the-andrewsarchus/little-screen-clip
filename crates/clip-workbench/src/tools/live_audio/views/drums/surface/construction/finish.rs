@@ -27,6 +27,9 @@ pub struct Finish {
     /// Dense fields of small holes also vent short waves. One or two
     /// large slots with the same area do not have that effect.
     pub fine: f32,
+    /// Likelihood of meeting an interior free edge across a typical
+    /// broad bending-wave path. Bounded, even for a few thousand holes.
+    pub scatter: f32,
     pub work: f32,
     pub speed: f32,
     remainder: [f32; 4],
@@ -42,6 +45,11 @@ impl Finish {
         let radius = sheet.radius_mm;
         let area = sheet.outline.area();
         let holes = sheet.open();
+        let perimeter = sheet.cuts.iter().map(|c| c.bore.perimeter()).sum::<f32>();
+        // A random path of length L crosses on average 2LP/(pi A)
+        // boundaries. L ~ 1.1 R is a characteristic chord, not a
+        // prediction of a particular ray. Count only the cut edges.
+        let scatter = 1. - (-2.2 * perimeter / (std::f32::consts::PI * area)).exp();
         let fine_area: f32 = sheet
             .cuts
             .iter()
@@ -79,6 +87,7 @@ impl Finish {
         Self {
             vents,
             fine,
+            scatter,
             work,
             speed,
             remainder,

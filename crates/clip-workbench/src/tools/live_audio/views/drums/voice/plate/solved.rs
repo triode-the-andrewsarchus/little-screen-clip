@@ -53,17 +53,29 @@ pub(super) fn configure(
     // An efficient radiator also loses more energy. Air impedance
     // divided by areal mass gives about 45 / h(mm) per second. Add only
     // a fraction of the excess over the broad fitted decay.
-    let air = 0.10 * 45. * efficiency / p.thickness;
+    let fine = finish.fine;
+    let air = 0.10 * 45. * efficiency / p.thickness * (1. - 0.985 * fine);
+    // The perforated ride gives up much less energy to air. A long
+    // bow vibration is still measurable well after the bright spray.
+    let dense = if id == RIDE {
+        m.loss = m.loss.powf(1. - 0.57 * fine);
+        1.12 * (f.hz / 4000.).powi(2).min(1.)
+    } else {
+        2.
+    };
     let edge = if id == HAT {
         0.
     } else {
-        0.74 * opening + 1.6 * finish.fine
+        0.74 * opening * (1. - fine) + dense * fine
     };
     m.loss *= (-(air + edge) / RATE).exp();
     let mut drilled = p;
     drilled.holes = 1;
-    let gain = radiation(id, p, m.hz) * (1. - opening) + radiation(id, drilled, m.hz) * opening;
-    bank.radiation[k] = gain * projection(id, p, m.hz) * (1. + 0.48 * efficiency.sqrt());
+    let coupling = if id == CRASH { 0.60 } else { 0.21 };
+    let amount = opening * (coupling + (1. - coupling) * fine);
+    let gain = radiation(id, p, m.hz) * (1. - amount) + radiation(id, drilled, m.hz) * amount;
+    let ring = if id == RIDE { 1. + 0.74 * fine } else { 1. };
+    bank.radiation[k] = gain * ring * projection(id, p, m.hz) * (1. + 0.48 * efficiency.sqrt());
 }
 
 /// Diameter and contact radius change which region of the plate the
@@ -85,35 +97,64 @@ pub(super) fn drive(id: usize, p: Piece, r: f32, f: Family, opening: f32) -> f32
     }
 }
 
+// Broadband radiation fit only. Large holes suppress short reflected
+// paths. Dense perforation leaves a bright local tap, especially on the
+// thick ride. Neither response moves an explicit eigenfrequency.
+fn spray_scale(id: usize, hz: f32, mix: f32, fine: f32) -> f32 {
+    let (large, dense) = match id {
+        CRASH => (0.105, 0.105),
+        SPLASH => (0.06, 0.18),
+        CHINA => (0., 0.335),
+        RIDE => (0., 0.60 * (9000. / hz.max(1.)).min(2.)),
+        _ => return 1.,
+    };
+    (1. - large * mix * (1. - fine)) * (1. + dense * fine)
+}
+
 impl Wash {
+    fn vented_bands(&mut self, id: usize, mut p: Piece, mix: f32) {
+        let solid = self.bands;
+        p.holes = 1;
+        self.configure_bands(id, p);
+        for (band, old) in self.bands.iter_mut().zip(solid) {
+            let m = &mut band.params;
+            m.hz = old.params.hz + (m.hz - old.params.hz) * mix;
+            m.loss = old.params.loss + (m.loss - old.params.loss) * mix;
+            m.weight = old.params.weight + (m.weight - old.params.weight) * mix;
+        }
+    }
+
     pub(super) fn on_blank(&mut self, id: usize, p: Piece, s: &Solution) {
         let top = &s.top.finish;
         let mix = top.vents.min(1.);
         self.solved_ride = id == RIDE;
         self.fine = top.fine;
-        self.drilled = mix;
-        self.output = 0.077_f32.powf(top.fine);
+        self.drilled = mix * (0.63 + 0.37 * top.fine);
+        let pressure = if id == RIDE { 0.06_f32 } else { 0.077 };
+        self.output = pressure.powf(top.fine);
         if id != HAT {
             let growth = if id == RIDE { 0. } else { top.vents };
-            self.transfer *= 1. + 0.37 * growth;
-            self.fast_loss = self.fast_loss.powf(1. + 0.62 * growth);
+            self.transfer *= 1. + 0.25 * growth;
+            self.fast_loss = self.fast_loss.powf(1. + 0.96 * growth);
+            self.fast_loss += top.fine * (practice_loss(id, p.size) - self.fast_loss);
         }
-        let mut drilled = p;
-        drilled.holes = 1;
         if mix > 0. && matches!(id, CRASH | CHINA | SPLASH) {
-            let solid = self.bands;
-            self.configure_bands(id, drilled);
-            for (band, old) in self.bands.iter_mut().zip(solid) {
-                let m = &mut band.params;
-                m.hz = old.params.hz + (m.hz - old.params.hz) * mix;
-                m.loss = old.params.loss + (m.loss - old.params.loss) * mix;
-                m.weight = old.params.weight + (m.weight - old.params.weight) * mix;
-            }
+            // The rate of encounters scales inversely with the
+            // bending-wave travel time. Do not apply this again to
+            // the dense, effectively homogeneous fraction.
+            let rate = match id {
+                CRASH => 1.06,
+                CHINA => 0.45,
+                _ => 0.24,
+            };
+            self.edge_loss = rate / RATE * top.scatter * (18. / p.size).powi(2) * (1. - top.fine);
+            self.vented_bands(id, p, mix);
         }
         for (k, band) in self.bands.iter_mut().enumerate() {
             let finish = &s.skin(id == HAT && k % 2 == 1).finish;
             let m = &mut band.params;
-            m.hz = (m.hz * finish.speed.powi(2)).min(18500.);
+            let scale = spray_scale(id, m.hz, finish.vents.min(1.), finish.fine);
+            m.hz = (m.hz * finish.speed.powi(2) * scale).min(18500.);
             m.weight *= finish.unresolved(m.hz);
             band.phase = m.rotation(1.);
         }

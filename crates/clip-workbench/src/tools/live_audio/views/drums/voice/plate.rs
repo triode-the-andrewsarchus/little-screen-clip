@@ -318,7 +318,7 @@ impl Voice {
             self.wash.bow = ((r - p.plate.bell) / 0.18).clamp(0., 1.) * (1. - rim * rim);
             // Perforated cups spread the impulse into the wash instead
             // of concentrating the contact sound in a dark ping.
-            let cup = if p.holes == PRACTICE { 0. } else { 1. - bow };
+            let cup = (1. - self.wash.fine) * (1. - bow);
             self.wash.tip_band = 0.77 - 0.49 * cup + 0.075 * tilt * bow;
             self.excitation[0] *= (1. + 0.30 * rim) * (1. + 2.5 * cup);
             self.excitation[1] *= (1. - 0.78 * rim) * (0.1 + 0.9 * bow);
@@ -329,8 +329,8 @@ impl Voice {
             self.excitation[0] *= 1. + 0.18 * tilt;
             self.excitation[1] *= 1. + 0.12 * tilt;
             self.excitation[2] *= 1. + 0.18 * tilt;
-            if p.holes == PRACTICE {
-                self.excitation[2] *= 1. + 2. * (1. - bow);
+            if self.wash.fine > 0. {
+                self.excitation[2] *= 1. + 2. * (1. - bow) * self.wash.fine;
             }
         } else if self.id == HAT {
             if p.tip != SHOULDER && p.stick < 4 {
@@ -396,7 +396,9 @@ impl Voice {
                 CHINA => (0.13 + 1.17 * bow, 0.52 + 0.26 * bow),
                 _ => (0.21 + 0.98 * bow, 0.56 + 0.63 * bow),
             };
-            let attack = attack * (1. - self.wash.drilled);
+            // Even well-vented plates have a local stick contact.
+            // Only the dense practice surface fully diffuses it.
+            let attack = attack * (1. - 0.78 * self.wash.drilled) * (1. - self.wash.fine);
             self.wash.directional = (self.wash.directional + contact * attack * impulse).min(1.5);
             self.wash.smooth = (self.wash.smooth + ring * attack * impulse).min(2.);
         }
@@ -610,30 +612,46 @@ mod tests {
     #[test]
     fn practice_cymbals_project_less_sound_but_keep_a_tail() {
         for id in [CRASH, SPLASH, CHINA, RIDE, HAT] {
-            let [solid, quiet] = [0, 4].map(|holes| {
-                let mut p = Kit::default().pieces[id];
-                p.holes = holes;
-                let mut v = Voice::new(id, p);
-                v.hit(p, if id == RIDE { 0.55 } else { 0.82 }, 0.73, 0.);
-                let mut block = || {
-                    (0..480)
-                        .map(|_| {
-                            let [body, detail] = v.frame(p, 0.);
-                            (body + detail).powi(2) + (v.local[0] + detail).powi(2)
-                        })
-                        .sum::<f32>()
-                };
-                let early = (0..25).map(|_| block()).fold(0., f32::max);
-                for _ in 0..44 {
-                    block();
+            for simulate in [false, true] {
+                let [solid, quiet] = [0, PRACTICE].map(|holes| {
+                    let mut p = Kit::default().pieces[id];
+                    p.holes = holes;
+                    let mut v = Voice::new(id, p);
+                    if simulate {
+                        use surface::construction::Request;
+                        let d = metalwork::Design::from_piece(p);
+                        let solution = Request::new(id, p, d).solve(&|| false).unwrap();
+                        p = solution.voicing(p);
+                        v.install(Some(Arc::new(solution)), p);
+                    }
+                    v.hit(p, if id == RIDE { 0.55 } else { 0.82 }, 0.73, 0.);
+                    let mut block = || {
+                        (0..480)
+                            .map(|_| {
+                                let [body, detail] = v.frame(p, 0.);
+                                (body + detail).powi(2) + (v.local[0] + detail).powi(2)
+                            })
+                            .sum::<f32>()
+                    };
+                    let early = (0..25).map(|_| block()).fold(0., f32::max);
+                    for _ in 0..44 {
+                        block();
+                    }
+                    let late = block();
+                    (early, late)
+                });
+                let ratio = quiet.0 / solid.0;
+                assert!((0.0003..0.03).contains(&ratio), "{id} {simulate}: {ratio}");
+                if matches!(id, CRASH | CHINA) {
+                    assert!(
+                        quiet.1 > 0.002 * quiet.0,
+                        "{id} {simulate}: {}",
+                        quiet.1 / quiet.0
+                    );
                 }
-                let late = block();
-                (early, late)
-            });
-            let ratio = quiet.0 / solid.0;
-            assert!((0.0003..0.03).contains(&ratio), "{id}: {ratio}");
-            if matches!(id, CRASH | CHINA) {
-                assert!(quiet.1 > 0.002 * quiet.0, "{id}");
+                if id == RIDE && simulate {
+                    assert!(quiet.1 > 0.0001 * quiet.0, "lost perforated ride tail");
+                }
             }
         }
     }
@@ -1339,6 +1357,16 @@ mod tests {
     }
 }
 
+// Broad decay of the initial spray, from the low-volume recordings.
+fn practice_loss(id: usize, size: f32) -> f32 {
+    let seconds = match id {
+        RIDE => 0.21,
+        CRASH => 0.46 * size / 18.,
+        _ => 0.35 * size / 18.,
+    };
+    (-1. / (RATE * seconds)).exp()
+}
+
 // Dense, unresolved partials of a thin bow or turned edge. Excitation
 // moves into the wash over time. Repeated strokes add to the existing
 // motion, including while the energy is still rising.
@@ -1348,6 +1376,7 @@ pub(super) struct Wash {
     solved_ride: bool,
     drilled: f32,
     pub(super) fine: f32,
+    pub(super) edge_loss: f32,
     pub(super) output: f32,
     scatter: Option<Box<PlateScatter>>,
     transfer: f32,
@@ -1617,7 +1646,8 @@ impl Wash {
     pub fn configure(&mut self, id: usize, p: Piece) {
         self.solved_ride = false;
         self.drilled = 0.;
-        self.fine = 0.;
+        self.fine = if p.holes == PRACTICE { 1. } else { 0. };
+        self.edge_loss = 0.;
         self.output = 1.;
         if id == HAT {
             self.pair_contact = 1. / (1. + (p.open * 13.).powi(2));
@@ -1640,15 +1670,16 @@ impl Wash {
         self.transfer = 1. / (RATE * rise * travel.clamp(0.25, 3.));
         // High partials shed energy more rapidly than the lower shimmer.
         // Impacts replenish the short-lived band without restarting its clock.
-        let seconds = match (id, p.holes) {
-            (RIDE, PRACTICE) => 0.21,
-            (CRASH, PRACTICE) => 0.46 * p.size / 18.,
-            (_, PRACTICE) => 0.35 * p.size / 18.,
-            (RIDE, _) => 0.10,
-            (CRASH, _) => 0.65 / (1. + g.hammer + 0.80 * vent),
-            _ => 0.59 * (p.size / 18.) / (1. + 1.8 * g.hammer + p.holes as f32 * 0.45),
+        self.fast_loss = if p.holes == PRACTICE {
+            practice_loss(id, p.size)
+        } else {
+            let seconds = match id {
+                RIDE => 0.10,
+                CRASH => 0.65 / (1. + g.hammer + 0.80 * vent),
+                _ => 0.59 * (p.size / 18.) / (1. + 1.8 * g.hammer + p.holes as f32 * 0.45),
+            };
+            (-1. / (RATE * seconds)).exp()
         };
-        self.fast_loss = (-1. / (RATE * seconds)).exp();
         if id == RIDE {
             // Fit the initial low ridge of edge strikes on 20–22 inch rides.
             // Opposed kicks in a split pair give a swell before the hiss.

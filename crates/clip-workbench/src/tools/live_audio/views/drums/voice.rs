@@ -1544,9 +1544,16 @@ impl Voice {
         let practice = p.holes == PRACTICE && self.id != HAT;
         if practice {
             detail = 0.3 * detail + 0.68 * hiss * self.attack;
+        } else if self.wash.fine > 0. && self.id != HAT {
+            detail += self.wash.fine * (0.68 * hiss * self.attack - 0.7 * detail);
         }
         let pressure = if self.id == HAT { 1. - p.open } else { 0. };
-        let loss_rate = Self::wash_loss(self.id, p, practice);
+        let mut loss_rate = Self::wash_loss(self.id, p, practice);
+        if self.wash.edge_loss > 0. {
+            // Scattered short waves deplete the loud wash first.
+            // Preserve the ringing modes as the stroke dies away.
+            loss_rate += self.wash.edge_loss * (self.rasp / (self.rasp + 0.12));
+        }
         let bright_loss = loss * (1. - 2.05 * self.grip.loss);
         let loss = loss * (1. - self.grip.loss);
         self.rasp *= loss * (1. - loss_rate);
@@ -1572,7 +1579,11 @@ impl Voice {
         };
         detail += clash * spray;
         let rate = if self.id == RIDE {
-            if practice { 0.54 } else { 0.38 }
+            if practice {
+                0.54
+            } else {
+                0.38 + 0.16 * self.wash.fine
+            }
         } else {
             0.625 + 0.146 * self.wash.tip_band + 0.046 * (1. - p.open)
         };

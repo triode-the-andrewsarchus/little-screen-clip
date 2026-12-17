@@ -101,6 +101,22 @@ impl Bore {
         }
     }
 
+    /// Length of free edge in units of the blank radius. For an ellipse
+    /// Ramanujan's second approximation stays within 0.05% even in the
+    /// limit of a slit.
+    pub fn perimeter(&self) -> f32 {
+        match self.shape {
+            Shape::Circle => 2. * PI * self.a,
+            Shape::Ellipse => {
+                let sum = self.a + self.b;
+                let h = ((self.a - self.b) / sum).powi(2);
+                PI * sum * (1. + 3. * h / (10. + (4. - 3. * h).sqrt()))
+            }
+            Shape::Capsule => 2. * PI * self.b + 4. * (self.a - self.b),
+            Shape::Slot => 4. * (self.a + self.b),
+        }
+    }
+
     pub fn area(&self) -> f32 {
         match self.shape {
             Shape::Circle | Shape::Ellipse => PI * self.a * self.b,
