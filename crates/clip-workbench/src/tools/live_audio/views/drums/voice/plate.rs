@@ -113,6 +113,31 @@ fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
     PlateMode { hz, t60, level }
 }
 
+// For an N-hole ring, only angular pairs with N dividing 2m can
+// split. Two rings can also couple through their common symmetry.
+// First radial branch only. See drum-calibration.md for the flat
+// annulus calculation with model::cutouts and its limitations.
+fn plate_split(id: usize, k: usize, p: Piece) -> Pair {
+    let index = if id == HAT { k / 2 } else { k };
+    let cut = match (p.holes, index) {
+        (1, 3) => -0.036,
+        (1, 6) => 0.022,
+        (2, 4) => -0.019,
+        (3, 2) => -0.0016,
+        (3, 6) => 0.004,
+        _ => 0.,
+    };
+    // Holes lie half a pitch from x, so the perturbation is diagonal
+    // in the cosine/sine basis. Hammering adds its own fixed axis.
+    if id == RIDE && k % 8 != 0 {
+        let (s, c) = (k as f32 * 2.4).sin_cos();
+        let split = 0.017 * p.plate.hammer;
+        [cut + split * c, split * s]
+    } else {
+        [cut, 0.]
+    }
+}
+
 impl Voice {
     pub(super) fn cymbal(&mut self, p: Piece) {
         self.count = PARTS;
@@ -152,13 +177,7 @@ impl Voice {
             };
             m.inverse_mass = 1. / (modal_mass * ratio);
             let mode = resonance(self.id, p, k);
-            // Hammer marks break rotational symmetry. Give each angular
-            // pair a fixed principal axis so the beating survives a roll.
-            if self.id == RIDE && k % 8 != 0 {
-                let (s, c) = (k as f32 * 2.4).sin_cos();
-                let split = 0.017 * p.plate.hammer;
-                m.asymmetry = [split * c, split * s];
-            }
+            m.asymmetry = plate_split(self.id, k, p);
             m.configure(mode.hz, mode.t60, mode.level);
             m.radiation = radiation(self.id, p, m.hz);
             m.absorption = 0.65 + 0.000118 * m.hz;
@@ -611,6 +630,25 @@ mod tests {
             v.scatter(p);
         }
         assert!((energy(&v) - before).abs() < 0.0002);
+    }
+
+    #[test]
+    fn large_cutouts_select_angular_pairs_and_reset_after_an_edit() {
+        let mut p = Kit::default().pieces[CRASH];
+        let mut voice = Voice::new(CRASH, p);
+        for (pattern, split) in [
+            (1, &[3, 6][..]),
+            (2, &[4]),
+            (3, &[2, 6]),
+            (0, &[]),
+            (PRACTICE, &[]),
+        ] {
+            p.holes = pattern;
+            voice.configure(p);
+            for (k, m) in voice.modes.iter().enumerate() {
+                assert_eq!(m.rotation != [0.; 2], split.contains(&k), "{pattern}: {k}");
+            }
+        }
     }
 
     #[test]

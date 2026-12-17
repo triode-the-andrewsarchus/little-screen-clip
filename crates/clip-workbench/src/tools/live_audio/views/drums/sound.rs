@@ -113,6 +113,9 @@ pub fn overheads(i: usize, k: &Kit) -> [Overhead; 2] {
     })
 }
 
+// Direct impact weight for overheads and off-drum kick pickup.
+const DISTANT_IMPACT: f32 = 1.1;
+
 #[derive(Default, Clone, Copy)]
 struct Tap {
     delay: usize,
@@ -174,7 +177,7 @@ struct Mics {
     close_gain: [f32; 2],
     capsule_gain: [f32; 2],
     pair: [f32; 2],
-    bass: [f32; 4],
+    bass: [f32; 3],
     corner: f32,
     lift: [f32; 2],
     taps: [Tap; 4],
@@ -193,7 +196,7 @@ impl Mics {
             close_gain: [0.; 2],
             capsule_gain: [0.; 2],
             pair: [0.; 2],
-            bass: [0.; 4],
+            bass: [0.; 3],
             corner: 0.,
             lift: [0.; 2],
             taps: Default::default(),
@@ -283,7 +286,7 @@ impl Mics {
                 3,
                 (d - aligned).max(0.),
                 paths[side].gain(k.overhead * sends.overhead),
-                1.1,
+                DISTANT_IMPACT,
                 stereo,
             );
         }
@@ -327,9 +330,6 @@ impl Mics {
         }
         if i == KICK {
             self.corner = 1. - (-34300. / (RATE * radius)).exp();
-            if k.spread == 0. {
-                self.bass[3] = self.bass[2];
-            }
         }
     }
     fn capture(&mut self, id: usize, [body, detail]: [f32; 2], source: &Voice, buses: &mut Levels) {
@@ -345,7 +345,7 @@ impl Mics {
             // Once the entire circular history is empty, its position is
             // immaterial. Keep the proximity filters alive through the tail.
             if self.quiet >= self.line.len() && self.bass.iter().all(|v| v.abs() < 1e-20) {
-                self.bass = [0.; 4];
+                self.bass = [0.; 3];
                 self.direct = 0.;
                 self.pair = [0.; 2];
                 return;
@@ -373,6 +373,12 @@ impl Mics {
         };
         self.pressure[self.pos % PRESSURE_HISTORY] = [pressure, front];
         self.line[self.pos] = radiation;
+        // Store the kick's axial component once at emission. It occupies
+        // the slot otherwise used for the ride's bow onset.
+        if id == KICK {
+            self.bass[2] += (body - self.bass[2]) * self.corner;
+            self.line[self.pos][5] = self.bass[2];
+        }
         self.early.feed(self, &mut buses[ROOM]);
         for (tap, bus) in self.spill.iter().zip(buses.iter_mut()) {
             for path in tap {
@@ -403,15 +409,14 @@ impl Mics {
         // One tap per side. Keep pitched snare and tom heads aligned with
         // their close mics. Kick radiation also depends on its axial angle.
         for (side, t) in self.taps[2..].iter().enumerate() {
-            let [low, hi, _, _, back, onset] = self.line[self.pos.wrapping_sub(t.delay) & 4095];
+            let [low, hi, _, _, back, directional] =
+                self.line[self.pos.wrapping_sub(t.delay) & 4095];
             let scatter = &mut self.scatter[side];
             let sample = if metal(id) {
-                scatter.phase(low + (hi + t.bow * onset) * t.bright, self.pos)
+                scatter.phase(low + (hi + t.bow * directional) * t.bright, self.pos)
             } else if id == KICK {
-                let bass = &mut self.bass[side + 2];
-                *bass += (low - *bass) * self.corner;
                 let click = t.bright * (hi + t.rear * back);
-                low - t.cancellation * *bass + scatter.phase(click, self.pos)
+                low - t.cancellation * directional + scatter.phase(click, self.pos)
             } else {
                 low + scatter.phase(hi * t.bright, self.pos)
             };

@@ -116,12 +116,15 @@ impl Console {
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Spill {
+    cancellation: f32,
+    bright: f32,
     delay: usize,
     level: f32,
 }
 pub struct Incidence {
     pub distance: f32,
     pub cosine: f32,
+    axial: f32,
 }
 impl Incidence {
     pub fn at([x, y, z]: [f32; 3], mic: Piece, bottom: bool) -> Self {
@@ -141,7 +144,11 @@ impl Incidence {
         let (sin, cos) = mic.angle.to_radians().sin_cos();
         let cosine =
             ((dz * cos - (dx * phi.cos() + dy * phi.sin()) * sin) / distance).clamp(-1., 1.);
-        Self { distance, cosine }
+        Self {
+            distance,
+            cosine,
+            axial: dy.abs() / distance,
+        }
     }
 }
 
@@ -159,6 +166,8 @@ impl Spill {
         let polarity = if bottom && p.invert { -1. } else { 1. };
         let gain = k.channels[dest].spill[source] * k.bleed * mic.level * polarity;
         Self {
+            cancellation: if source == KICK { 1. - path.axial } else { 0. },
+            bright: if source == KICK { DISTANT_IMPACT } else { 0.58 },
             delay: (path.distance * RATE / 34300.).round() as usize,
             level: gain * mic.polar.response(path.cosine) * 16. / path.distance.max(16.),
         }
@@ -167,8 +176,9 @@ impl Spill {
         if self.level == 0. {
             return;
         }
-        let [body, detail, ..] = mic.line[mic.pos.wrapping_sub(self.delay) & 4095];
-        let v = (body + 0.58 * detail) * self.level;
+        let [body, detail, _, _, _, directional] =
+            mic.line[mic.pos.wrapping_sub(self.delay) & 4095];
+        let v = (body - self.cancellation * directional + self.bright * detail) * self.level;
         bus[0] += v;
         bus[1] += v;
     }

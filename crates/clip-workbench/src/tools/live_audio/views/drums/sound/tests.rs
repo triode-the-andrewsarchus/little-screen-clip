@@ -1924,3 +1924,42 @@ fn old_kits_have_an_omni_pair_and_invalid_geometry_is_rejected() {
     k.bar.offset = 91.;
     assert!(!k.valid());
 }
+
+#[test]
+fn kick_spill_reduces_side_bass_without_dulling_the_impact() {
+    let mut k = Kit {
+        bleed: 1.,
+        ..Kit::default()
+    };
+    let v = Voice::new(KICK, k.pieces[KICK]);
+    k.positions.0[KICK] = [0.5, 0.3];
+    // Equal distance to the front and the side, with identical omni capsules.
+    k.positions.0[SNARE] = [0.5, 0.55];
+    k.positions.0[2] = [0.75, 0.3];
+    k.pieces[SNARE].polar = Polar::Omni;
+    k.pieces[SNARE].radial = 0.;
+    k.pieces[2] = k.pieces[SNARE];
+    let mut m = Mics::new();
+    m.set(KICK, &k, 1);
+    let mut peak = 0.0_f32;
+    let mut bass = [0.; 2];
+    for n in 0..4800 {
+        let mut buses = Levels::default();
+        let low = if n < 256 {
+            0.
+        } else {
+            (std::f32::consts::TAU * 55. * n as f32 / RATE).cos()
+        };
+        m.capture(KICK, [low, f32::from(n == 0)], &v, &mut buses);
+        let [front, side] = [buses[SNARE][0], buses[2][0]];
+        if n < 256 {
+            assert!((front - side).abs() < 1e-6);
+            peak = peak.max(front.abs());
+        } else if n >= 2400 {
+            bass[0] += front * front;
+            bass[1] += side * side;
+        }
+    }
+    assert!(peak > 0.1);
+    assert!(bass[1] > 0. && bass[1] < 0.5 * bass[0]);
+}

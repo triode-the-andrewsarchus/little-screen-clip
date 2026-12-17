@@ -368,3 +368,17 @@ Measure the last distinct hit in the official [10-inch splash](https://zildjian.
 ## Follow-up on quiet toms
 
 The first pass above let the kick feed an almost identically tuned floor tom too strongly. Concentrating the kick pulse near the strike changed the unison response from −23.3 to −31.5 dB and the median 12–24 Hz away by just −0.4 dB. Retuned toward DRS and Crocell, the tom-to-tom upper band moved from −53 and −52 dB to −47 and −46 dB after reducing the dipole loss at small amplitudes. The observed bands were −42 and −41 dB. The studio model's snare-to-tom upper response now runs high at −42 dB against −46 and −52 dB.
+
+## Drilled plate pairs
+
+A ring of N equally spaced bores can split a cosine/sine pair when N divides twice its angular order. [Vinayak and Singh, Table 6](https://doi.org/10.1006/jsvi.1996.0216) report about 1.02% separation for the eight-hole plate's fourth order. Our free annulus calculation yielded 0.97% and averaged 0.52 percentage points absolute error over seven split pairs. [Noga's measurements](https://doi.org/10.1007/s11223-016-9794-8) show strong radial dependence.
+
+For the simulated hole positions we used a flat uniform plate with a clamped hub of radius 0.05 R, free rim and hole edges, and Poisson ratio 0.33. A Rayleigh–Ritz calculation used 32 radial Legendre terms with the clamped boundary factor, angular orders through 144 and integration excluding each bore. The low branch of the six-hole pattern gave signed gaps of −3.58% and +2.21% for orders 3 and 6. Eight holes gave −1.94% for order 4. The two rings share fourfold symmetry and yield weaker splits. Only the lowest radial branch uses these estimates. Dense practice perforations lack a comparable calculation.
+
+On six Sabian O-Zone demos the average attack centroid error changed by only 1 Hz and decay errors were essentially unchanged. Matching peak pairs were no more common than with shifted frequency gaps. This estimates how strike angle affects beating. The recordings cannot validate individual modes of curved bronze plates.
+
+## Kick pickup in neighbouring microphones
+
+Compare 4–9 kHz energy at 0–10 and 30–90 ms to 35–180 Hz at 0–120 ms in each channel. Subtract the left overhead ratio on the same strike. We checked 57 DRSKit and 100 CrocellKit kicks. The studio model now applies the overhead's axial low-frequency attenuation and impact weight to kick spill. The mean absolute discrepancies over rack, floor, hat and ride microphones fell from 5.9/8.6 to 2.4/6.6 dB at onset, and from 12.8/18.2 to 4.6/9.6 dB later. The ride attack still overshoots. Across five default kits and four strengths with wires on and off, median stereo level changed by −0.3 dB and the high band by at most 0.1 dB. Muting bleed preserved the test outputs exactly.
+
+The softest Virtuosity wires-off snare spill was just 0.7 dB above the late noise floor in the high band. Exclude that layer when judging wire response. Separate hits cannot isolate the wire contribution by subtraction.
