@@ -523,6 +523,9 @@ impl Voice {
         };
         if let Some(body) = &mut self.body {
             body.place(self.id, r);
+            if self.id == KICK {
+                body.beater(p.variant, v);
+            }
         }
         self.stick = Stick::new(hardness, v, mass);
         let patch = radius / (p.size * 0.0127);
@@ -871,7 +874,11 @@ impl Voice {
         self.low += 0.42 * (noise - self.low);
         let hiss = noise - self.low;
         self.attack *= self.attack_decay;
-        let mut detail = self.low * self.attack * if self.id == KICK { 0.30 } else { 0.45 };
+        let mut detail = if self.id == KICK {
+            0.
+        } else {
+            self.low * self.attack * 0.45
+        };
         if metal(self.id) {
             detail = self.metal_detail(p, body, detail, hiss, loss);
             if self.id == HAT {
@@ -913,7 +920,9 @@ impl Voice {
         {
             shell.pressure(impact, loss, p.inside.is_some(), &mut self.local);
             let scatter = self.noise as i16 as f32 / 32768.;
-            shell.outside_detail(scatter, self.low, self.attack)
+            let [inner, outer] = shell.beater_click(scatter, self.low, self.attack);
+            detail += inner;
+            outer
         } else {
             detail
         };

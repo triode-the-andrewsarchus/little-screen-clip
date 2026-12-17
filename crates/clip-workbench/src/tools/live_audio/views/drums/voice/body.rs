@@ -13,6 +13,8 @@ pub(super) struct Body {
     port: Mode,
     opening: f32,
     exterior: f32,
+    tip: [f32; 3],
+    texture: [Pair; 2],
 }
 
 impl Body {
@@ -90,11 +92,44 @@ impl Body {
         }
     }
 
-    pub(super) fn outside_detail(&mut self, scatter: f32, low: f32, attack: f32) -> f32 {
+    pub(super) fn beater(&mut self, variant: usize, velocity: f32) {
+        // Tip stiffness governs the force pulse. The upper bands radiated
+        // by the assembled kick depend on face material as well. Model
+        // that separately, with approximate levels and a Q=1 low pass.
+        let (hz, gain) = [
+            (5000., 1.),
+            (6500., 1.),
+            (4600., 0.37),
+            (4400., 0.32),
+            (4000., 1.),
+        ][variant];
+        self.coupling *= gain;
+        if matches!(variant, 1..=3) {
+            self.coupling *= 0.5 + 1.6 * velocity * velocity;
+        }
+        let (sin, cos) = (2. * PI * hz / RATE).sin_cos();
+        let scale = 1. / (1. + 0.5 * sin);
+        self.tip = [
+            gain * 0.5 * (1. - cos) * scale,
+            2. * cos * scale,
+            1. - 2. * scale,
+        ];
+    }
+
+    pub(super) fn beater_click(&mut self, scatter: f32, low: f32, attack: f32) -> Pair {
         self.exterior += 0.40 * (scatter - self.exterior);
-        let click =
+        let rear =
             (0.111 + 0.185 * self.opening) * self.exterior + (0.019 + 0.027 * self.opening) * low;
-        attack * click + (1.45 - 0.65 * self.opening) * self.outside
+        let [gain, a, b] = self.tip;
+        let mut click = [0.30 * low, rear];
+        for (sample, state) in click.iter_mut().zip(&mut self.texture) {
+            let input = *sample * gain;
+            let out = input + state[0];
+            *state = [2. * input + a * out + state[1], input + b * out];
+            *sample = out * attack;
+        }
+        click[1] += (1.45 - 0.65 * self.opening) * self.outside;
+        click
     }
 
     pub(super) fn place(&mut self, id: usize, radius: f32) {
@@ -110,6 +145,7 @@ impl Body {
         self.port.y = [0.; 2];
         self.active = 0;
         self.peak = 0.;
+        self.texture = [[0.; 2]; 2];
         for mode in &mut self.modes {
             mode.x = [0.; 2];
             mode.y = [0.; 2];
@@ -152,6 +188,27 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kick_tips_attenuate_the_top_octave_on_both_mics() {
+        for variant in 0..5 {
+            let [click, treble] = [4000., 10000.].map(|hz| {
+                let mut body = Body::default();
+                body.beater(variant, 0.73);
+                let mut power = [0.; 2];
+                for n in 0..480 {
+                    let x = (TAU * hz * n as f32 / RATE).sin();
+                    let [inside, outside] = body.beater_click(x, x, 1.);
+                    power[0] += inside * inside;
+                    power[1] += outside * outside;
+                }
+                power
+            });
+            for (low, high) in click.into_iter().zip(treble) {
+                assert!(high > 0. && high < 0.2 * low, "{variant}: {high} / {low}");
+            }
+        }
+    }
 
     #[test]
     fn port_tracks_impulses_and_resets_when_the_opening_is_closed() {
