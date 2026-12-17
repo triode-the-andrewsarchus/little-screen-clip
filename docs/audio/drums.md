@@ -51,6 +51,10 @@ On a hi-hat, teal shows the top plate and blue shows the lower plate. The gap fo
 
 The plate model approximates bending modes with a fixed hub and free edge. It redistributes energy between modes more strongly at larger displacements. Top and bottom hats exchange momentum at contact. The presence of stochastic high-frequency wash means a spectrum also includes sound beyond the wireframe modes. Profiles are listening experiments, not reproductions of specific castings. See the studies on [tapered cymbals](https://perso.ensta.fr/~touze/PDF/2019_BaoCT_TaperedCymbals_JASA.pdf), [bell size and radiation](https://www.jstage.jst.go.jp/article/transjsme/86/881/86_19-00237/_article/-char/en) and [hi-hat contact](https://www.jstage.jst.go.jp/article/ast/44/5/44_E2293/_article).
 
+The moving plate feeds its velocity back into stick compression. Compare a wood tip and a felt mallet in **Focus**. Contact time counts the samples under compression. A snare side stick or pedal chick has no stick-tip force. The display shows estimated forces, with no absolute force calibration. Fast rolls use a shorter complete FFT window before the next hit. The duration beside the level shows how much of the hit was analyzed.
+
+The mallet law uses the nonlinear exponent and stiffness from [Samejima, table 1](https://www.jstage.jst.go.jp/article/ast/42/6/42_E2087/_article). For wood we checked the time scale against [motion-driven splash simulations](https://www.mdpi.com/2624-599X/5/1/10). These estimate 0.35 ms for a soft stroke and 0.25 ms for a hard stroke. Our default splash at 78% radius and velocities 0.18 and 0.95 produced 16 and 11 samples of contact at 48 kHz (0.33 and 0.23 ms). This compares the behavior of two models with different plates and stroke speeds.
+
 ## Match your kit
 
 Set dimensions and construction first. Changing diameter rescales pitch at constant ideal tension. When changing the head material at a fixed lug target, the estimated tension changes instead. **Tune** shifts the target by semitones while preserving the relative tuning of the two heads within the available range. In the tom view, choose an interval to tune the two higher toms from the floor tom. Click the pitch readouts to audition the run.
@@ -117,12 +121,12 @@ The additional [CrocellKit 1.1](https://www.drumgizmo.org/wiki/doku.php?id=kits:
 
 | Sound | Simulated body centroid | Recorded body centroid | Simulated time to −20 dB | Recorded time to −20 dB |
 |---|---:|---:|---:|---:|
-| China | 2,294 Hz | 2,909 / 1,990 Hz | 1,230 ms | 1,145 / 1,830 ms |
-| Splash | 5,699 Hz | 5,296 / 5,989 Hz | 710 ms | 830 / 610 ms |
-| Ride bell | 3,034 Hz | 3,342 Hz | 940 ms | 460 ms |
-| Pedal | 8,604 Hz | 3,847 Hz | 70 ms | 70 ms |
+| China | 1,953 Hz | 2,909 / 1,990 Hz | 1,230 ms | 1,145 / 1,830 ms |
+| Splash | 4,853 Hz | 5,296 / 5,989 Hz | 630 ms | 830 / 610 ms |
+| Ride bell | 2,925 Hz | 3,342 Hz | 990 ms | 460 ms |
+| Pedal | 8,605 Hz | 3,847 Hz | 80 ms | 70 ms |
 
-Thin and folded cymbals now develop a band of unresolved partials as energy transfers away from the initial strike. The loudest 10 ms windows for China and splash start at 130 ms and 40 ms. Recorded medians are 70 / 120 ms and 0 / 80 ms. The pedal has an initial stand and air pulse near closure. Its strongest attack peak is 235 Hz against 234 Hz in DRSKit and 56 Hz in CrocellKit. The tail is still too bright, and the bell takes longer to decay. A similar centroid can also conceal very different individual peaks. The comparison uses the same recordings used in development and does not establish an exact acoustic match. Taiko and rototom lack direct reference matches.
+Thin and folded cymbals now develop a band of unresolved partials as energy transfers away from the initial strike. The loudest 10 ms windows for China and splash start at 130 ms and 20 ms. Recorded medians are 70 / 120 ms and 0 / 80 ms. The pedal has an initial stand and air pulse near closure. Its strongest attack peak is 235 Hz against 234 Hz in DRSKit and 56 Hz in CrocellKit. The tail is still too bright, and the bell takes longer to decay. A similar centroid can also conceal very different individual peaks. The comparison uses the same recordings used in development and does not establish an exact acoustic match. Taiko and rototom lack direct reference matches.
 
 ### Reproduce locally
 

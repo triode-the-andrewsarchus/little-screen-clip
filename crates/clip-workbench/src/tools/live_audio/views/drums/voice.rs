@@ -202,6 +202,11 @@ impl Voice {
             } else {
                 m.radiation = 1.;
             }
+            if metal(self.id) {
+                // A similar surface speed on a smaller disc displaces
+                // less air. Normalize at the 18-inch reference crash.
+                m.radiation *= (p.size / 18.).powi(2);
+            }
         }
     }
     fn drum(&mut self, p: Piece) {

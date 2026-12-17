@@ -91,12 +91,13 @@ impl Motion {
             cycle(ui, "Motion", &mut self.gain, &["1×", "2×", "½×"]);
         });
     }
-    pub(super) fn tick(&self) -> usize {
+    pub(super) fn tick(&self, serial: Option<u32>) -> usize {
         self.frames
             .get(self.cursor as usize)
+            .filter(|f| Some(f.serial) == serial)
             .map_or(0, |f| f.tick as usize)
     }
-    fn timeline(&mut self, ui: &mut Ui, id: usize) {
+    fn timeline(&mut self, ui: &mut Ui) {
         let end = self.frames.len().saturating_sub(1) as f32;
         let (rect, res) =
             ui.allocate_exact_size(vec2(ui.available_width(), 42.), Sense::click_and_drag());
@@ -132,7 +133,7 @@ impl Motion {
             FontId::monospace(12.),
             ui.visuals().text_color(),
         );
-        if !self.focused && !metal(id) && rect.width() > 355. {
+        if !self.focused && rect.width() > 355. && self.frames.iter().any(|f| f.force > 0.) {
             let peak = self.frames.iter().map(|f| f.force).fold(0f32, f32::max);
             p.text(
                 rect.right_top(),
@@ -327,7 +328,7 @@ impl Drums {
                 self.strike();
             }
         }
-        self.motion.timeline(ui, id);
+        self.motion.timeline(ui);
     }
 }
 

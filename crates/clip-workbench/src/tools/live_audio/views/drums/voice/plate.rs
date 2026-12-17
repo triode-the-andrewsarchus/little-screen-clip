@@ -53,7 +53,18 @@ impl Voice {
             self.hoop[0].configure(78., 0.098, 0.42);
             self.hoop[1].configure(235. * 14. / p.size, 0.155, 0.34);
         }
+        // Effective bending mass. Integrating a linear radial taper
+        // over the disc gives mean thickness h * (1 - 2*taper/3).
+        let area = PI * (p.size * 0.0127).powi(2);
+        let mass = area * p.thickness * 8.86 * (1. - 2. * p.plate.taper / 3.);
+        let modal_mass = (mass * 0.14).max(0.03);
         for (k, m) in self.modes.iter_mut().enumerate() {
+            let ratio = if self.id == HAT && k % 2 == 1 {
+                p.plate.bottom_ratio
+            } else {
+                1.
+            };
+            m.inverse_mass = 1. / (modal_mass * ratio);
             let mode = resonance(self.id, p, k);
             m.configure(mode.hz, mode.t60, mode.level);
         }
@@ -66,10 +77,12 @@ impl Voice {
             0.
         };
         let flange = ((r - 1. + g.lip) / g.lip.max(0.001)).clamp(0., 1.);
-        let strength = v * (p.stick_mass() / 0.016).sqrt();
+        self.stick = Stick::plate(p, v);
         let hardness = p.hardness();
-        let cutoff = 12000. * hardness.powi(2);
-        self.glide = 0.002 * strength;
+        // A finite tip patch averages short bending wavelengths. The
+        // temporal rolloff comes from the actual contact in Voice::impact.
+        let cutoff = 26000. * hardness;
+        self.glide = 0.002 * v;
         for k in 0..self.count {
             let scatter = self.rand();
             let m = &mut self.modes[k];
@@ -81,17 +94,17 @@ impl Voice {
             let (order, spatial) = surface::radial(self.id, k, r);
             let edge = spatial * (1. - bell * 0.86) * (0.6 + r) * (1. + flange * 0.7);
             let texture = 1. + scatter * (g.hammer * 0.36 + flange * 0.4);
-            let pressure = (edge + bell_gain) * texture * strength * tip;
+            let pressure = (edge + bell_gain) * texture * tip;
             let transfer = if self.id == HAT && k % 2 == 1 {
                 0.65 * (1. - p.open)
             } else {
                 1.
             };
+            // Project and excite with the same coefficients. A plate
+            // moving toward the tip compresses it more on a second hit.
             let level = pressure * m.weight * transfer;
             let (s, c) = (angle * order as f32).sin_cos();
-            for (y, a) in m.y.iter_mut().zip([c, s]) {
-                *y = (*y + level * a).clamp(-2., 2.);
-            }
+            m.tip = [level * c, level * s];
         }
     }
     // Reduced, energy-preserving transfer between bending modes. A large
@@ -140,6 +153,77 @@ impl Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn moving_plate_changes_the_force_and_a_felt_mallet_lingers() {
+        let mut p = Kit::default().pieces[RIDE];
+        let contact = |p: Piece, velocity: f32| {
+            let mut v = Voice::new(RIDE, p);
+            v.modes[0].y[0] = velocity;
+            v.hit(p, 0.8, 0.72, 0.);
+            assert_eq!(v.modes[0].y[0], velocity);
+            let mut peak = 0f32;
+            let mut ticks = 0;
+            for _ in 0..700 {
+                v.frame(p, 0.);
+                assert!(v.force.is_finite() && v.force >= 0.);
+                ticks += usize::from(v.force > 0.);
+                peak = peak.max(v.force);
+            }
+            assert_eq!(v.force, 0.);
+            (peak, ticks)
+        };
+        let (wood, quick) = contact(p, 0.);
+        assert!(contact(p, -1.).0 > wood && wood > contact(p, 1.).0);
+        p.stick = 5;
+        let (felt, slow) = contact(p, 0.);
+        assert!(quick > 1 && slow > quick * 3 && wood > felt * 2.);
+    }
+
+    #[test]
+    fn harder_splash_stroke_has_a_shorter_contact() {
+        // Compare the time scale of the splash study (Acoustics, 2023,
+        // doi:10.3390/acoustics5010010). Their instrument and stroke
+        // speeds are not identical to this preset.
+        let p = Kit::default().pieces[SPLASH];
+        let [soft, hard] = [0.18, 0.95].map(|speed| {
+            let mut v = Voice::new(SPLASH, p);
+            v.hit(p, 0.78, speed, 0.);
+            let mut count = 0;
+            for _ in 0..480 {
+                v.frame(p, 0.);
+                count += usize::from(v.force > 0.);
+            }
+            count as f32 * 1000. / RATE
+        });
+        assert!(
+            soft > hard && (0.18..0.32).contains(&hard) && (0.25..0.46).contains(&soft),
+            "{soft} {hard}"
+        );
+    }
+
+    #[test]
+    fn rapid_strikes_on_extreme_plates_stay_finite() {
+        for id in [RIDE, SPLASH, HAT, CHINA] {
+            let mut p = Kit::default().pieces[id];
+            p.thickness = 0.4;
+            p.plate.taper = 0.75;
+            p.stick = 2;
+            p.tip = 1;
+            let mut v = Voice::new(id, p);
+            for i in 0..32 {
+                v.hit(p, [0.12, 0.46, 0.98][i % 3], 1., 0.3);
+                for _ in 0..1800 {
+                    let [a, b] = v.frame(p, 0.);
+                    assert!(
+                        a.abs() < 100. && b.abs() < 100. && v.force.abs() < 20000.,
+                        "{id} {a} {b} {}",
+                        v.force
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn nonlinear_scattering_redistributes_without_creating_energy() {
         let p = Kit::default().pieces[CRASH];

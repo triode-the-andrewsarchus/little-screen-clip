@@ -20,7 +20,7 @@ impl Hit {
     fn measure(&mut self, plan: &mut meter::Plan) {
         let samples = self.wave.iter().map(|&v| [v; 2]).collect();
         let bins = plan.measure(&samples, 1);
-        self.peak = spectrum::strongest_peak(&bins, RATE / HIT_SAMPLES as f32);
+        self.peak = spectrum::strongest_peak(&bins, RATE / plan.settings.size as f32);
         self.bins = spectrum_row(&bins, RATE as u32);
     }
     fn summary(&self) -> String {
@@ -36,7 +36,7 @@ pub(super) struct Comparison {
     current: Option<Hit>,
     pinned: Option<Hit>,
     pending: Hit,
-    plan: Option<meter::Plan>,
+    plans: [Option<meter::Plan>; 4],
 }
 
 impl Comparison {
@@ -53,13 +53,17 @@ impl Comparison {
     }
 
     fn ingest(&mut self, r: Reading) {
-        let h = &mut self.pending;
         if r.tick == 1 {
+            if self.pending.id == r.id && r.serial == self.pending.serial.wrapping_add(1) {
+                self.finish_hit();
+            }
+            let h = &mut self.pending;
             h.id = r.id;
             h.serial = r.serial;
             h.wave.clear();
             h.contact.clear();
         }
+        let h = &mut self.pending;
         // A changed selection, dropped packet or retrigger must never
         // splice the end of one event onto the start of another.
         if h.id != r.id || h.serial != r.serial || h.wave.len() + 1 != r.tick as usize {
@@ -70,15 +74,27 @@ impl Comparison {
             h.contact.push(r.force.max(0.));
         }
         if h.wave.len() == HIT_SAMPLES {
-            let fft = self.plan.get_or_insert_with(|| {
-                meter::Plan::new(meter::Transform {
-                    size: HIT_SAMPLES,
-                    window: SpectrumWindow::Hann,
-                })
-            });
-            h.measure(fft);
-            self.current = Some(std::mem::take(h));
+            self.finish_hit();
         }
+    }
+    fn finish_hit(&mut self) {
+        // A roll can retrigger before 171 ms. Analyze a complete shorter
+        // attack window and retain the actual length in the display.
+        let len = self.pending.wave.len();
+        if len < 1024 {
+            return;
+        }
+        let order = len.ilog2() as usize;
+        let fft = self.plans[order - 10].get_or_insert_with(|| {
+            meter::Plan::new(meter::Transform {
+                size: 1 << order,
+                window: SpectrumWindow::Hann,
+            })
+        });
+        let mut hit = std::mem::take(&mut self.pending);
+        hit.wave.truncate(fft.settings.size);
+        hit.measure(fft);
+        self.current = Some(hit);
     }
     fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
@@ -108,23 +124,47 @@ impl Comparison {
     }
     fn timeline(&self, ui: &mut Ui, h: f32, force: bool, tick: usize) {
         let samples: fn(&Hit) -> &[f32] = if force { |h| &h.contact } else { |h| &h.wave };
+        // Resolve short hard-tip contacts without cutting off a soft
+        // mallet or the tail of a pinned strike in a comparison.
+        let n = if force {
+            let last = self
+                .traces()
+                .filter_map(|(h, _)| h.contact.iter().rposition(|&f| f > 0.))
+                .max()
+                .unwrap_or(479);
+            [24, 48, 96, 240]
+                .into_iter()
+                .find(|&end| end > last + 2)
+                .unwrap_or(480)
+        } else {
+            self.traces()
+                .map(|(h, _)| h.wave.len())
+                .max()
+                .unwrap_or(HIT_SAMPLES)
+        };
         let max = self
             .traces()
             .flat_map(|(hit, _)| samples(hit))
             .map(|x| x.abs())
             .fold(1e-6, f32::max);
         ui.horizontal_wrapped(|ui| {
-            ui.strong(if force {
-                "Contact  ·  10 ms"
+            if force {
+                ui.strong(format!("Contact  ·  {} ms", n as f32 * 1000. / RATE))
+                    .on_hover_text("Estimated normal force at the stick or beater. Pedal and side-stick sounds have no tip impact.");
             } else {
-                "Direct mics  ·  171 ms"
-            });
+                ui.strong("Direct mics");
+            }
             if let Some(hit) = &self.current {
                 let peak = samples(hit).iter().map(|v| v.abs()).fold(0., f32::max);
                 let text = if force {
-                    format!("≈ {peak:.0} N peak")
+                    if peak > 0. {
+                        let time = hit.contact.iter().filter(|&&x| x > 0.).count() as f32 * 1000. / RATE;
+                        format!("≈ {peak:.0} N peak  ·  {time:.2} ms in contact")
+                    } else {
+                        "No tip contact".to_string()
+                    }
                 } else {
-                    format!("{:.1} dBFS peak", db(peak))
+                    format!("{:.1} dBFS peak  ·  {:.0} ms", db(peak), hit.wave.len() as f32 * 1000. / RATE)
                 };
                 ui.colored_label(trace_color(ui, AQUA), text);
             }
@@ -132,7 +172,6 @@ impl Comparison {
         let (rect, _) = graph(ui, h);
         let p = ui.painter_at(rect);
         let plot = rect.shrink(8.);
-        let n = if force { 480 } else { HIT_SAMPLES };
         let x = |i: usize| plot.left() + plot.width() * i as f32 / (n - 1) as f32;
         let base = if force {
             plot.bottom()
@@ -144,6 +183,7 @@ impl Comparison {
         for (hit, ink) in self.traces() {
             let points = samples(hit)
                 .iter()
+                .take(n)
                 .enumerate()
                 .map(|(i, v)| pos2(x(i), base - scale * v))
                 .collect();
@@ -244,16 +284,11 @@ impl Drums {
         let height = (ui.available_height() * 0.57).max(300.);
         ui.columns(2, |cols| {
             self.closeup(&mut cols[0], height);
-            let tick = self.motion.tick();
-            let metal = metal(selected);
-            let chart = if metal {
-                height - 38.
-            } else {
-                height * 0.5 - 38.
-            };
-            if !metal {
-                self.analysis.timeline(&mut cols[1], chart, true, tick);
-            }
+            let tick = self
+                .motion
+                .tick(self.analysis.current.as_ref().map(|hit| hit.serial));
+            let chart = height * 0.5 - 38.;
+            self.analysis.timeline(&mut cols[1], chart, true, tick);
             self.analysis.timeline(&mut cols[1], chart, false, tick);
         });
         self.perform(ui);
@@ -296,6 +331,20 @@ mod tests {
         }
         assert_eq!(view.pinned.unwrap().peak, Some((hz, level)));
         assert!((view.current.unwrap().peak.unwrap().0 - 267.).abs() < 0.15);
+    }
+
+    #[test]
+    fn retrigger_uses_a_short_complete_attack_instead_of_freezing_the_previous_hit() {
+        let mut view = Comparison::default();
+        for n in 1..=1560 {
+            view.ingest(sine(5, n, 750.));
+        }
+        view.ingest(sine(6, 1, 125.));
+        let hit = view.current.unwrap();
+        assert_eq!(hit.serial, 5);
+        assert_eq!(hit.wave.len(), 1024);
+        assert!((hit.peak.unwrap().0 - 750.).abs() < 1.);
+        assert_eq!(view.pending.wave.len(), 1);
     }
 
     #[test]

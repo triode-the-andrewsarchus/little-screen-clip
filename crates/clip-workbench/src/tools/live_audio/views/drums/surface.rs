@@ -172,6 +172,7 @@ pub struct Stick {
     mass: f32,
     stiffness: f32,
     remaining: u32,
+    felt: bool,
 }
 impl Stick {
     pub fn new(id: usize, hardness: f32, v: f32, stick_mass: f32) -> Self {
@@ -186,6 +187,25 @@ impl Stick {
             },
             stiffness: 0.65e6 * (1. + 24. * hardness.powi(3)),
             remaining: 480,
+            felt: false,
+        }
+    }
+    pub fn plate(p: Piece, v: f32) -> Self {
+        // Samejima (2021), Table 1, gives a felt mallet law. A wooden
+        // or polymer tip is a much smaller, harder Hertzian contact.
+        let felt = p.stick == 5;
+        let stiffness = if felt {
+            1.6e8
+        } else {
+            1.35e8 * p.hardness().powi(3)
+        };
+        Self {
+            speed: 7. * v,
+            mass: p.stick_mass(),
+            stiffness,
+            felt,
+            remaining: 480,
+            compression: 0.,
         }
     }
     pub fn active(self) -> bool {
@@ -202,7 +222,12 @@ impl Stick {
                 self.remaining = 0;
                 break;
             }
-            let j = self.stiffness * self.compression * self.compression.sqrt() * (dt * 0.25);
+            let strain = if self.felt {
+                self.compression.powf(2.54)
+            } else {
+                self.compression * self.compression.sqrt()
+            };
+            let j = self.stiffness * strain * (dt * 0.25);
             self.speed -= j / self.mass;
             velocity += j * inverse_mass;
             impulse += j;
