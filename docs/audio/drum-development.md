@@ -44,7 +44,7 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Use native PipeWire for drum playback when available. With a 128-frame graph and a dedicated monitor callback on the virtual sink, 18 isolated MIDI snare strikes measured a median 36 ms from injection to capture, versus 72 ms on the desktop fallback. The same 144 BPM groove and doubles also played through a 256-frame recorder with median follow-up hit latency dropping from 92 ms to 51 ms. These are end-to-end software timings and vary with system load.
 - [ ] Improve worst-case latency when other work competes for CPU. A stress run during compilation reported two gaps. Keep checking close doubles, simultaneous hits, and the unarmed first strike.
 - [x] Keep the Focus plots live during rapid pad changes. Verified the contact, waveform and spectrum in a 144 BPM groove with Follow pads enabled.
-- [ ] Compare a recorded drum hit with the current model directly in Focus.
+- [x] Compare a recorded drum hit with the current model directly in Focus. Checked a 15-channel DRSKit snare recording, switched from channel 13 to channel 2 and compared their spectra and decay at 1080p.
 - [x] Compare strike dynamics on closed and open hats and on the snare wires.
 - [x] Compare the two kick microphone paths with simultaneous inside and outside recordings.
 - [x] Match the cross-stick body and rimshot attack against labeled snare sessions.

@@ -26,6 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) const DRUMS: usize = 7;
 pub(super) const TABS: &[&str] = &[
     "Live rig",
     "Tuner",
@@ -266,6 +267,10 @@ pub(super) struct State {
     last_input: Option<Route>,
 }
 impl State {
+    pub(super) fn drum_recording(&mut self, path: Option<std::path::PathBuf>, hovered: bool) {
+        self.drums.recording_drop(path, hovered);
+    }
+
     pub(super) fn configure(
         &mut self,
         config: &little_clip_core::config::WorkbenchConfig,
@@ -463,7 +468,7 @@ impl State {
                     4 => self.generator(ui),
                     5 => self.music.show(ui, self.setup.rate),
                     6 => self.neck.show(ui, &mut self.music),
-                    7 => self.drums.show(ui, &self.setup, self.music.reference_hz),
+                    DRUMS => self.drums.show(ui, &self.setup, self.music.reference_hz),
                     _ => self.rig(ui),
                 }
             });

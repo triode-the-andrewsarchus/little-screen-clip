@@ -452,12 +452,12 @@ pub enum Trace {
 // One direct-mic RMS reading per 10 ms, including the attack. A selection
 // change halfway through a block must never blend two different voices.
 #[derive(Default)]
-struct Envelope {
+pub(super) struct Envelope {
     power: f32,
     next: Option<(usize, u32, u32)>,
 }
 impl Envelope {
-    fn push(&mut self, id: usize, serial: u32, tick: u32, sample: f32) -> Option<Trace> {
+    pub(super) fn push(&mut self, id: usize, serial: u32, tick: u32, sample: f32) -> Option<Trace> {
         const BLOCK: u32 = RATE as u32 / 100;
         if tick == 1 {
             self.power = 0.;

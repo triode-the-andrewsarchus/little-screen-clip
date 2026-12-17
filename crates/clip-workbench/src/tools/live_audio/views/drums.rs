@@ -56,6 +56,7 @@ impl Drums {
         self.pad_view.learning = None;
         self.takes.stop(&mut self.audio.input);
         self.audio.stop();
+        self.analysis.stop();
         self.motion.clear();
         self.pedal_open = None;
         self.play.grips = [0; N];
@@ -514,6 +515,8 @@ impl Drums {
         setup: &Setup,
         reference: f32,
     ) {
+        let area = ui.available_rect_before_wrap();
+        self.receive_recording(ui);
         self.poll(ui.ctx());
         self.keys(ui);
         self.midi(ui);
@@ -545,6 +548,7 @@ impl Drums {
         if self.page != 1 {
             self.tuner.stop();
         }
+        self.analysis.overlay(ui, area);
         self.publish_pads();
         self.audio.send(self.playing_kit(), self.play, None);
         if self.audio.pending() {

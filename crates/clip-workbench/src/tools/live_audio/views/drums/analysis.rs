@@ -5,25 +5,41 @@ use super::*;
 use little_clip_core::engineering::analysis::SpectrumWindow;
 use sound::{HIT_SAMPLES, Reading, Trace};
 mod decay;
+mod reference;
 use voice::RATE;
 
 #[derive(Default, Clone)]
 struct Hit {
     id: usize,
     serial: u32,
+    recording: Option<reference::Recording>,
     wave: Vec<f32>,
     tail: decay::Tail,
     contact: Vec<f32>,
     bins: Vec<f32>,
     peak: Option<(f32, f32)>,
+    amplitude: f32,
 }
 
 impl Hit {
     fn measure(&mut self, plan: &mut meter::Plan) {
-        let samples = self.wave.iter().map(|&v| [v; 2]).collect();
+        // Keep quiet captures clear of the transform's numerical floor.
+        // Restore absolute levels before storing any measurement.
+        self.amplitude = self.wave.iter().map(|v| v.abs()).fold(0., f32::max);
+        let divisor = self.amplitude.clamp(1e-5, 1.);
+        let samples = self.wave.iter().map(|&v| [v / divisor; 2]).collect();
         let bins = plan.measure(&samples, 1);
-        self.peak = spectrum::strongest_peak(&bins, RATE / plan.settings.size as f32);
+        let offset = db(divisor);
+        self.peak = spectrum::strongest_peak(&bins, RATE / plan.settings.size as f32)
+            .map(|(hz, peak)| (hz, peak + offset))
+            .filter(|&(_, peak)| peak > -110.);
         self.bins = spectrum_row(&bins, RATE as u32);
+        for level in &mut self.bins {
+            *level += offset;
+        }
+    }
+    fn label(&self) -> &str {
+        self.recording.as_ref().map_or(NAMES[self.id], |r| &r.label)
     }
     fn summary(&self) -> String {
         let Some((hz, level)) = self.peak else {
@@ -39,11 +55,23 @@ pub(super) struct Comparison {
     pinned: Option<Hit>,
     pending: Hit,
     show_decay: bool,
+    match_peaks: bool,
+    reference: reference::Reference,
     follow_pin: bool,
     plans: [Option<meter::Plan>; 5],
 }
 
 impl Comparison {
+    pub(super) fn stop(&mut self) {
+        self.reference.stop();
+        self.follow_pin = false;
+        self.pending = Hit::default();
+    }
+    pub(super) fn overlay(&self, ui: &Ui, area: Rect) {
+        if self.reference.hovering {
+            crate::tools::file_input::drop_overlay(ui, area, "Compare a drum recording in Focus");
+        }
+    }
     pub(super) fn collect(&mut self, id: usize, audio: &mut Audio) {
         while let Some(r) = audio.trace.as_mut().and_then(|q| q.pop().ok()) {
             match r {
@@ -150,17 +178,33 @@ impl Comparison {
                 .on_hover_text("Keep this strike in gold while adjusting the kit")
                 .clicked()
             {
+                self.reference.stop();
+                self.match_peaks = false;
                 self.follow_pin = true;
                 self.pinned.clone_from(&self.current);
             }
+            self.reference.open_button(ui);
             if let Some(hit) = &self.pinned {
-                ui.colored_label(
-                    trace_color(ui, GOLD),
-                    format!("{}  ·  {}", NAMES[hit.id], hit.summary()),
-                );
-                if ui.button("Unpin").clicked() {
-                    self.pinned = None;
+                ui.checkbox(&mut self.match_peaks, "Match peaks")
+                    .on_hover_text(
+                        "Scale each waveform and spectrum to its own peak. Readouts stay in dBFS.",
+                    );
+                let label = hit.label();
+                let name = egui::RichText::new(label).color(trace_color(ui, GOLD));
+                ui.add_sized([130., 26.], egui::Label::new(name).truncate())
+                    .on_hover_text(label);
+                ui.colored_label(trace_color(ui, GOLD), hit.summary());
+                if let Some(recording) = &hit.recording {
+                    self.reference.listen(ui, recording);
                 }
+                if ui.button("Unpin").clicked() {
+                    self.reference.stop();
+                    self.pinned = None;
+                    self.match_peaks = false;
+                    self.follow_pin = false;
+                }
+            } else {
+                ui.weak("or drop a recording to compare");
             }
         });
     }
@@ -195,7 +239,7 @@ impl Comparison {
                     ui.colored_label(trace_color(ui,ink),hit.tail.summary());
                 }
             } else if let Some(hit) = &self.current {
-                let peak = hit.wave.iter().map(|v| v.abs()).fold(0., f32::max);
+                let peak = hit.amplitude;
                 ui.colored_label(trace_color(ui,AQUA),format!("{:.1} dBFS peak  ·  {:.0} ms", db(peak), hit.wave.len() as f32 * 1000. / RATE));
             }
         });
@@ -245,6 +289,14 @@ impl Comparison {
         let scale = plot.height() / max * if force { 1. } else { 0.5 };
         p.hline(plot.x_range(), base, (1., plot_grid(ui)));
         for (hit, ink) in self.traces() {
+            let scale = if self.match_peaks && !force {
+                0.5 * plot.height() / hit.amplitude.max(1e-6)
+            } else {
+                scale
+            };
+            if samples(hit).is_empty() {
+                continue;
+            }
             let points = samples(hit)
                 .iter()
                 .take(n)
@@ -273,14 +325,14 @@ impl Comparison {
     }
     fn spectrum(&mut self, ui: &mut Ui, h: f32) {
         ui.horizontal_wrapped(|ui| {
-            ui.strong("Strongest partial");
+            ui.strong("Strongest partial").on_hover_text("Direct mics before bleed and EQ. The graph shows dB relative to each peak when Match peaks is on.");
+
             if let Some(hit) = &self.current {
                 ui.colored_label(trace_color(ui, AQUA), hit.summary());
             } else {
                 ui.weak("Strike the surface or press Space");
             }
             ui.separator();
-            ui.weak("Direct mics  ·  before bleed and EQ");
             self.toolbar(ui);
         });
         let (r, res) = graph(ui, h);
@@ -313,6 +365,11 @@ impl Comparison {
             label(pos2(x, r.bottom()), Align2::CENTER_BOTTOM, format!("{hz}"));
         }
         for (hit, ink) in self.traces() {
+            let reference = if self.match_peaks {
+                hit.peak.map_or(0., |(_, level)| level)
+            } else {
+                0.
+            };
             let points = hit
                 .bins
                 .iter()
@@ -320,7 +377,7 @@ impl Comparison {
                 .map(|(i, &v)| {
                     pos2(
                         area.left() + area.width() * (i as f32 + 0.5) / hit.bins.len() as f32,
-                        y(v),
+                        y(v - reference),
                     )
                 })
                 .collect();
@@ -335,7 +392,7 @@ impl Comparison {
                     let value = hit.bins[(t * (hit.bins.len() - 1) as f32).round() as usize];
                     ui.colored_label(
                         trace_color(ui, ink),
-                        format!("{}   {value:.1} dBFS", NAMES[hit.id]),
+                        format!("{}   {value:.1} dBFS", hit.label()),
                     );
                 }
             });
@@ -344,6 +401,37 @@ impl Comparison {
 }
 
 impl Drums {
+    pub(in crate::tools::live_audio) fn recording_drop(
+        &mut self,
+        path: Option<std::path::PathBuf>,
+        hovering: bool,
+    ) {
+        self.analysis.reference.hovering = hovering;
+        if let Some(path) = path {
+            self.analysis.reference.load(Some(path));
+        }
+    }
+    pub(super) fn receive_recording(&mut self, ui: &mut Ui) {
+        if self.mix_mode || self.pad_view.visible || !self.motion.focused {
+            self.analysis.reference.player = None;
+        }
+        if let Some(hit) = self.analysis.reference.poll(ui) {
+            self.analysis.reference.stop();
+            if !self
+                .analysis
+                .pinned
+                .as_ref()
+                .is_some_and(|pin| pin.recording.is_some())
+            {
+                self.analysis.match_peaks = true;
+            }
+            self.analysis.pinned = Some(hit);
+            self.analysis.follow_pin = false;
+            self.pad_view.visible = false;
+            self.mix_mode = false;
+            self.motion.focused = true;
+        }
+    }
     pub(super) fn focus_view(&mut self, ui: &mut Ui) {
         let mut selected = self.play.selected;
         ui.horizontal_wrapped(|ui| {

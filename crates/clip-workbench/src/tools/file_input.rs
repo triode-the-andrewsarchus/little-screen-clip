@@ -13,6 +13,7 @@ pub(super) enum Destination {
     SpeakerProject,
     ImageTool(usize),
     Hashes,
+    DrumRecording,
 }
 
 /// Paint above the current frame so a drag never moves the target. Use an
@@ -82,6 +83,11 @@ impl Tools {
                 Some(super::science::SPEAKER_BOX) => Some(Destination::SpeakerProject),
                 _ => None,
             },
+            Some(Category::Audio)
+                if self.selected.get(&Category::Audio) == Some(&super::live_audio::DRUMS) =>
+            {
+                Some(Destination::DrumRecording)
+            }
             Some(Category::Developer)
                 if self.selected.get(&Category::Developer)
                     == Some(&super::developer::HASH_PAGE) =>
@@ -91,6 +97,9 @@ impl Tools {
             _ => None,
         };
         let (mut path, hovered) = self.drops.receive(ctx, owner);
+        if owner == Some(Destination::DrumRecording) {
+            self.audio.drum_recording(path.take(), hovered);
+        }
         if owner == Some(Destination::Hashes) {
             self.developer.hash_drop(path.take(), hovered);
         }

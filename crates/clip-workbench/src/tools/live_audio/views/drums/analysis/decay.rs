@@ -123,7 +123,7 @@ impl Comparison {
                             trace_color(ui, ink),
                             format!(
                                 "{}   {:.1} dB relative   ·   {:.1} dBFS RMS",
-                                NAMES[hit.id],
+                                hit.label(),
                                 hit.tail.relative(amp),
                                 db(amp)
                             ),

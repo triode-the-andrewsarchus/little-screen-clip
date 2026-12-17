@@ -57,6 +57,12 @@ Choose **Focus**, strike the mesh and scrub the timeline. The vertical cursor co
 
 The scope sums the top and under mics including their gains, delays and relative polarity. It excludes other mics, channel processing and solo controls. The spectrum uses a Hann window on the first 8,192 samples at 48 kHz, extended to 16,384 for buzz strokes. Hover for level and frequency. The strongest partial can differ from the perceived pitch. A faster retrigger uses the largest complete power-of-two window before the next stroke.
 
+### Compare a recorded strike
+
+Drop an isolated drum recording onto Drums or use **Focus → Open hit…**. The recording replaces the gold pin. Choose a microphone with **Ch** and use **Listen** to audition it. Playback targets a peak near −12 dBFS. **Match peaks** scales each waveform and each spectrum independently so a quiet recording stays visible. Turn it off to compare digital levels. Readouts always use the original gain. Matching dBFS across two different signal chains says little about actual sound pressure.
+
+The analyzer reads the first ten seconds, up to 32 channels. It starts with the loudest peak and finds one common onset for all channels, preserving mic delays and polarity. Trim long lead-ins and other hits first. Short recordings are zero-padded for the attack spectrum. Only a simulated hit has a contact-force trace.
+
 ## Place the microphones
 
 For kick, choose **Microphones → Inside** and **Add outside mic**. Listen to each mic separately, then return to **Mix** and blend the outside level. Move the inside capsule toward the beater for a shorter direct path. The signed time estimates when the outside mic receives the hit relative to the first mic. The capsule follows the drum depth when resizing. Switching back to **Beater side** restores the external distance. Moving across the batter head flips the relative polarity switch to keep the pair reinforcing or cancelling as before. You can still reverse the outside channel independently.
