@@ -1,0 +1,185 @@
+use super::*;
+use crate::{
+    field::Grid,
+    mask::{
+        Mask, Preset,
+        paint::{Ink, Shape, Stroke},
+    },
+};
+use std::f64::consts::TAU;
+
+fn object(n: usize) -> Field {
+    let g = Grid::new(n, 1. / n as f64, 500.).unwrap();
+    Field::generate(g, |x, y| {
+        C::from(1. + 0.5 * (TAU * 8. * x).cos() + 0.25 * (TAU * 19. * y).sin())
+    })
+}
+fn run(relay: Relay, obj: Field, mask: &Mask, coherence: f64) -> Frame {
+    let cancel = false.into();
+    let front = relay.prepare(obj, &cancel).unwrap();
+    let m = mask.raster(&front.spectrum, None, None, &cancel).unwrap();
+    relay.finish(&front, m, coherence, &cancel).unwrap()
+}
+
+#[test]
+fn coherent_and_incoherent_clear_4f_return_the_inverted_object() {
+    let mut relay = Relay::default();
+    relay.lenses[1].focal_mm = 160.;
+    let a = object(128);
+    for coherence in [0., 0.3, 1.] {
+        let frame = run(relay, a.clone(), &Mask::default(), coherence);
+        for (i, &v) in frame.detected.iter().enumerate() {
+            let wanted = a.data[a.grid.opposite(i)].norm_sqr() / 1.6f64.powi(2);
+            assert!((v - wanted).abs() < 1e-12);
+        }
+    }
+}
+
+#[test]
+fn physical_notch_recovers_orthogonal_texture_and_changes_with_wavelength() {
+    let obj = object(128);
+    let r = Region {
+        center_mm: [0.05, 0.],
+        size_mm: [0.75, 0.85],
+    };
+    let [fx, fy] = r.dominant_frequency(&obj).unwrap();
+    assert!((fx - 8.).abs() < 0.01 && fy.abs() < 0.01);
+    let mut mask = Mask::default();
+    mask.select_peak([fx * 0.05, fy * 0.05], 0.07, true);
+    let frame = run(Relay::default(), obj, &mask, 1.);
+    for (i, v) in frame.detected.iter().enumerate() {
+        let [_, y] = frame.out.grid.xy(i);
+        let want = (1. - 0.25 * (TAU * 19. * y).sin()).powi(2);
+        assert!((v - want).abs() < 2e-12);
+    }
+    let mut red = object(128);
+    red.grid = Grid::new(128, 1. / 128., 650.).unwrap();
+    let frame = run(Relay::default(), red.clone(), &mask, 1.);
+    assert!((frame.out.power() - red.power()).abs() < 1e-10);
+}
+
+#[test]
+fn low_pass_high_pass_and_first_derivative_obey_coherent_transfer() {
+    let obj = object(128);
+    for (preset, amplitude) in [
+        (Preset::LowPass, 1.),
+        (Preset::HighPass, 0.15625),
+        (Preset::Derivative, 0.125),
+    ] {
+        let mask = Mask {
+            preset,
+            radius_mm: if preset == Preset::Derivative {
+                0.4
+            } else {
+                0.12
+            },
+            ..Default::default()
+        };
+        let frame = run(Relay::default(), obj.clone(), &mask, 1.);
+        assert!((frame.out.power() - amplitude).abs() < 1e-10, "{preset:?}");
+    }
+}
+
+#[test]
+fn all_presets_are_finite_and_passive() {
+    for (preset, _) in Preset::ALL {
+        let obj = object(64);
+        let power = obj.power();
+        let frame = run(
+            Relay::default(),
+            obj,
+            &Mask {
+                preset,
+                ..Default::default()
+            },
+            1.,
+        );
+        assert!(frame.out.power() <= power + 1e-12, "{preset:?}");
+    }
+}
+
+#[test]
+fn zero_opd_four_step_fresnel_relay_agrees_with_analytic_solution() {
+    let n = 128;
+    let pitch = (0.0005 * 100. / n as f64).sqrt();
+    let g = Grid::new(n, pitch, 500.).unwrap();
+    let obj = Field::generate(g, |x, y| {
+        C::from((-((x - 0.1).powi(2) + (y + 0.1).powi(2)) / 0.02).exp())
+    });
+    let mut relay = Relay {
+        model: Model::Fresnel,
+        ..Default::default()
+    };
+    relay.lenses.iter_mut().for_each(|l| l.radius_mm = 10.);
+    let a = run(relay, obj.clone(), &Mask::default(), 1.);
+    let b = run(Relay::default(), obj.clone(), &Mask::default(), 1.);
+    let rms = a
+        .out
+        .data
+        .iter()
+        .zip(&b.out.data)
+        .map(|(a, b)| (a - b).norm_sqr())
+        .sum::<f64>()
+        .sqrt();
+    assert!(rms < 1e-8, "{rms}");
+    relay.lenses[1].offsets_mm[1] = 30.;
+    let c = run(relay, obj, &Mask::default(), 1.);
+    assert!(
+        c.detected
+            .iter()
+            .zip(&b.detected)
+            .any(|(a, b)| (a - b).abs() > 0.01)
+    );
+}
+
+#[test]
+fn brushes_and_polygons_erase_back_to_the_procedural_mask() {
+    let obj = object(64);
+    for shape in [
+        Shape::Brush,
+        Shape::Disk,
+        Shape::Rectangle,
+        Shape::Line,
+        Shape::Polygon,
+    ] {
+        let mut stroke = Stroke {
+            shape,
+            radius_mm: 0.08,
+            points: vec![[0.1, 0.1], [0.2, 0.2]],
+            ..Default::default()
+        };
+        if shape == Shape::Polygon {
+            stroke.points = vec![[0.1, 0.1], [0.25, 0.1], [0.15, 0.25]];
+        }
+        let mut mask = Mask {
+            strokes: vec![stroke.clone()],
+            ..Default::default()
+        };
+        let index = 42 * 64 + 42;
+        let plane = mask.raster(&obj, None, None, &false.into()).unwrap();
+        for j in [index, obj.grid.opposite(index)] {
+            assert_eq!(plane.data[j].norm(), 0., "{shape:?}");
+        }
+        stroke.ink = Ink::Restore;
+        mask.strokes.push(stroke);
+        let plane = mask.raster(&obj, None, None, &false.into()).unwrap();
+        assert_eq!(plane.data[index], C::from(1.));
+    }
+}
+
+#[test]
+fn phase_brush_enforces_conjugate_symmetry_for_real_reconstructions() {
+    let obj = object(128);
+    let mask = Mask {
+        strokes: vec![Stroke {
+            points: vec![[0.17, 0.1]],
+            ink: Ink::Phase,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let plane = mask.raster(&obj, None, None, &false.into()).unwrap();
+    for (i, z) in plane.data.iter().enumerate() {
+        assert_eq!(*z, plane.data[obj.grid.opposite(i)].conj());
+    }
+}

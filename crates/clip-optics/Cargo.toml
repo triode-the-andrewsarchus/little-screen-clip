@@ -1,0 +1,17 @@
+[package]
+name = "clip-optics"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+num-complex = "0.4"
+rustfft = "6.4"
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+nalgebra = { version = "0.34", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

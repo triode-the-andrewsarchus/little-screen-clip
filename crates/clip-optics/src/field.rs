@@ -1,0 +1,305 @@
+//! Centered square grids and paraxial scalar propagation.
+//!
+//! A grid of side N has its origin at sample (N/2,N/2) and frequencies
+//! (j−N/2)/(N Δx). The FFT is unitary in both directions. Physical power
+//! integrals additionally include the pixel area.
+pub mod jones;
+mod transform;
+use crate::C;
+use std::f64::consts::{PI, TAU};
+
+pub const MAX_SIDE: usize = 2048;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Grid {
+    side: usize,
+    pitch_mm: f64,
+    nm: f64,
+}
+impl Grid {
+    /// Creates a physical grid with a bounded radix-two FFT size.
+    pub fn new(side: usize, pitch_mm: f64, nm: f64) -> Result<Self, String> {
+        if !side.is_power_of_two() || !(8..=MAX_SIDE).contains(&side) {
+            return Err(format!(
+                "Choose a power of two from 8 to {MAX_SIDE} samples per side."
+            ));
+        }
+        if !(1e-10..=1e6).contains(&pitch_mm) || !(1.0..=1e7).contains(&nm) {
+            return Err(
+                "The wavelength or sample pitch is outside the physical grid range.".into(),
+            );
+        }
+        Ok(Self { side, pitch_mm, nm })
+    }
+
+    pub fn side(self) -> usize {
+        self.side
+    }
+    pub fn pitch_mm(self) -> f64 {
+        self.pitch_mm
+    }
+    pub fn nm(self) -> f64 {
+        self.nm
+    }
+    pub fn wavelength_mm(self) -> f64 {
+        self.nm * 1e-6
+    }
+    pub fn span_mm(self) -> f64 {
+        self.side as f64 * self.pitch_mm
+    }
+    pub fn size(self) -> usize {
+        self.side * self.side
+    }
+
+    pub fn xy(self, index: usize) -> [f64; 2] {
+        let center = (self.side / 2) as f64;
+        [index % self.side, index / self.side].map(|i| (i as f64 - center) * self.pitch_mm)
+    }
+
+    pub fn frequency(self, index: usize) -> [f64; 2] {
+        let scale = 1. / (self.pitch_mm * self.span_mm());
+        self.xy(index).map(|v| v * scale)
+    }
+
+    /// Maps a point to the centered, periodically inverted DFT index.
+    pub fn opposite(self, i: usize) -> usize {
+        let n = self.side;
+        ((n - i / n) % n) * n + (n - i % n) % n
+    }
+
+    pub fn focal(self, f_mm: f64) -> Result<Self, String> {
+        Grid::new(
+            self.side,
+            self.wavelength_mm() * f_mm.abs() / self.span_mm(),
+            self.nm,
+        )
+    }
+
+    pub fn sampling_distance(self) -> f64 {
+        self.span_mm() * self.pitch_mm / self.wavelength_mm()
+    }
+
+    pub fn sampling_warning(self, distance: f64, model: Propagation) -> Option<String> {
+        let lambda = self.wavelength_mm();
+        let limit = self.sampling_distance();
+        let ratio = lambda / (2. * self.pitch_mm);
+        let z = distance.abs();
+        match model {
+            Propagation::Fresnel if z>limit => Some(format!("Fresnel transfer phase undersampled above {limit:.3} mm. Add padding or reduce the step.")),
+            Propagation::Angular if ratio>=1. => Some("Grid includes evanescent frequencies. Forward steps attenuate them and reverse steps discard them.".into()),
+            Propagation::Angular if z>limit*(1.-2.*ratio*ratio).max(0.).sqrt() => Some("Angular spectrum phase changes by more than π per bin near Nyquist. Increase the field of view or padding.".into()),
+            Propagation::FarField if z<limit => Some("Far-field output phase may be undersampled. Check the Fresnel number of the illuminated area.".into()),
+            _=>None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Propagation {
+    #[default]
+    Fresnel,
+    Angular,
+    FarField,
+}
+
+#[derive(Debug, Clone)]
+pub struct Field {
+    pub(crate) grid: Grid,
+    pub(crate) data: Vec<C>,
+}
+
+/// Forms a unit phasor with the argument in cycles, reducing large piston
+/// terms before conversion to radians.
+pub fn phasor(cycles: f64) -> C {
+    let (s, c) = (TAU * cycles.fract()).sin_cos();
+    C::new(c, s)
+}
+
+impl Field {
+    pub fn from_samples(grid: Grid, data: Vec<C>) -> Result<Self, String> {
+        if data.len() != grid.size() || !data.iter().all(|z| z.is_finite()) {
+            return Err("Invalid field dimensions or non-finite complex amplitude.".into());
+        }
+        Ok(Self { grid, data })
+    }
+
+    pub fn generate(grid: Grid, mut sample: impl FnMut(f64, f64) -> C) -> Self {
+        let data = (0..grid.size())
+            .map(|i| {
+                let [x, y] = grid.xy(i);
+                sample(x, y)
+            })
+            .collect();
+        Self { grid, data }
+    }
+
+    pub fn grid(&self) -> Grid {
+        self.grid
+    }
+    pub fn samples(&self) -> &[C] {
+        &self.data
+    }
+    pub fn samples_mut(&mut self) -> &mut [C] {
+        &mut self.data
+    }
+    pub fn power(&self) -> f64 {
+        self.data.iter().map(|z| z.norm_sqr()).sum::<f64>() * self.grid.pitch_mm.powi(2)
+    }
+
+    /// Returns the power fraction in the outermost 5% of the array.
+    pub fn edge_fraction(&self) -> f64 {
+        let n = self.grid.side;
+        let rim = (n / 20).max(1);
+        let mut total = 0.;
+        let mut outer = 0.;
+        for (i, z) in self.data.iter().enumerate() {
+            let v = z.norm_sqr();
+            total += v;
+            if !(rim..n - rim).contains(&(i % n)) || !(rim..n - rim).contains(&(i / n)) {
+                outer += v;
+            }
+        }
+        outer / total.max(f64::MIN_POSITIVE)
+    }
+
+    /// Center-crops or zero-extends without changing the pitch or origin.
+    pub fn resize_window(&self, side: usize) -> Result<Self, String> {
+        let old = self.grid.side;
+        let grid = Grid::new(side, self.grid.pitch_mm, self.grid.nm)?;
+        let mut data = vec![C::default(); grid.size()];
+        let n = old.min(side);
+        let a = (old - n) / 2;
+        let b = (side - n) / 2;
+        for y in 0..n {
+            let source = (y + a) * old + a;
+            let target = (y + b) * side + b;
+            data[target..target + n].copy_from_slice(&self.data[source..source + n]);
+        }
+        Ok(Self { grid, data })
+    }
+
+    pub fn multiply(&mut self, mut transmission: impl FnMut(f64, f64) -> C) {
+        for (i, v) in self.data.iter_mut().enumerate() {
+            let [x, y] = self.grid.xy(i);
+            *v *= transmission(x, y);
+        }
+    }
+
+    pub fn fft(&mut self, inverse: bool) {
+        transform::centered(&mut self.data, self.grid.side, inverse);
+    }
+
+    /// Propagates from a front focal plane to the back focal plane of an
+    /// infinite paraxial lens, including piston phase and the area Jacobian.
+    pub fn focal_transform(&mut self, f_mm: f64) -> Result<(), String> {
+        let out = self.grid.focal(f_mm)?;
+        self.fft(f_mm < 0.);
+        let scale = -C::i()
+            * f_mm.signum()
+            * phasor(2. * f_mm / self.grid.wavelength_mm())
+            * (self.grid.pitch_mm / out.pitch_mm);
+        for v in &mut self.data {
+            *v *= scale;
+        }
+        self.grid = out;
+        Ok(())
+    }
+
+    /// Applies the phase of a thin lens and an optional circular clear aperture.
+    pub fn lens(
+        &mut self,
+        f_mm: f64,
+        center: [f64; 2],
+        radius_mm: Option<f64>,
+    ) -> Result<(), String> {
+        if !f_mm.is_finite() || f_mm.abs() < 1e-9 {
+            return Err("A lens needs nonzero focal length.".into());
+        }
+        let k = -0.5 / (self.grid.wavelength_mm() * f_mm);
+        self.multiply(|x, y| {
+            let r2 = (x - center[0]).powi(2) + (y - center[1]).powi(2);
+            if radius_mm.is_some_and(|r| r2 > r * r) {
+                C::default()
+            } else {
+                phasor(r2 * k)
+            }
+        });
+        Ok(())
+    }
+
+    /// Propagates an isolated angular spectrum or quadratic Fresnel envelope.
+    /// Both transfer-function methods retain the input pitch and are periodic.
+    pub fn propagate(&mut self, z_mm: f64, model: Propagation) -> Result<(), String> {
+        if !z_mm.is_finite() {
+            return Err("Propagation distance must be finite.".into());
+        }
+        if z_mm == 0. {
+            return Ok(());
+        }
+        if model == Propagation::FarField {
+            return self.far_field(z_mm);
+        }
+        let g = self.grid;
+        let lambda = g.wavelength_mm();
+        let piston = phasor(z_mm / lambda);
+        self.fft(false);
+        for (i, z) in self.data.iter_mut().enumerate() {
+            let [fx, fy] = g.frequency(i);
+            let f2 = fx * fx + fy * fy;
+            let s2 = lambda * lambda * f2;
+            let h = if model == Propagation::Fresnel {
+                piston * phasor(-0.5 * z_mm * lambda * f2)
+            } else if s2 <= 1. {
+                // Rationalize sqrt(1-s²)-1 to avoid cancellation at small angles.
+                piston * phasor(-z_mm * lambda * f2 / (1. + (1. - s2).sqrt()))
+            } else if z_mm > 0. {
+                C::from((-TAU * z_mm / lambda * (s2 - 1.).sqrt()).exp())
+            } else {
+                C::default()
+            };
+            *z *= h;
+        }
+        self.fft(true);
+        Ok(())
+    }
+
+    fn far_field(&mut self, z_mm: f64) -> Result<(), String> {
+        let g = self.grid;
+        let out = g.focal(z_mm)?;
+        self.fft(z_mm < 0.);
+        self.grid = out;
+        let k = 0.5 / (g.wavelength_mm() * z_mm);
+        let scale = -C::i()
+            * z_mm.signum()
+            * phasor(z_mm / g.wavelength_mm())
+            * (g.pitch_mm / out.pitch_mm);
+        self.multiply(|x, y| scale * phasor((x * x + y * y) * k));
+        Ok(())
+    }
+
+    /// Unwraps a one-dimensional phase cut. Zeros reset the phase reference.
+    pub fn phase_cut(&self, row: usize, unwrap: bool) -> Vec<f64> {
+        let n = self.grid.side;
+        let Some(line) = self.data.chunks_exact(n).nth(row) else {
+            return Vec::new();
+        };
+        let mut last: Option<f64> = None;
+        line.iter()
+            .map(|v| {
+                if v.norm_sqr() < 1e-24 {
+                    last = None;
+                    return f64::NAN;
+                }
+                let mut phase = v.arg();
+                if unwrap && let Some(previous) = last {
+                    phase = previous + (phase - previous + PI).rem_euclid(TAU) - PI;
+                }
+                last = Some(phase);
+                phase
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests;

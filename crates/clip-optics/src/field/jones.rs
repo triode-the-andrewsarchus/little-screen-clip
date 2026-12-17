@@ -1,0 +1,92 @@
+//! Transverse Jones fields, expressed in the same S/P basis as the ray engine.
+//! A polarized coherent mode always has unit polarization where its power is
+//! nonzero. Incoherent mixtures are summed in Stokes space at the detector.
+use super::{Field, Grid, Propagation, phasor};
+use crate::C;
+
+#[derive(Debug, Clone)]
+pub struct Jones {
+    s: Field,
+    p: Field,
+}
+
+pub fn vector(axis_deg: f64, ellipticity_deg: f64) -> [C; 2] {
+    let (s, c) = axis_deg.to_radians().sin_cos();
+    let (b, a) = ellipticity_deg.to_radians().sin_cos();
+    [C::new(c * a, -s * b), C::new(s * a, c * b)]
+}
+
+pub fn stokes([s, p]: [C; 2]) -> [f64; 4] {
+    let z = 2. * p * s.conj();
+    [
+        s.norm_sqr() + p.norm_sqr(),
+        s.norm_sqr() - p.norm_sqr(),
+        z.re,
+        z.im,
+    ]
+}
+
+/// Applies a rotated diagonal Jones matrix. Axis angles are measured from
+/// S toward P. Retardance is the phase of the slow axis minus the fast axis.
+pub fn element([s, p]: [C; 2], axis_deg: f64, [a, b]: [C; 2]) -> [C; 2] {
+    let (sin, cos) = axis_deg.to_radians().sin_cos();
+    let u = a * (s * cos + p * sin);
+    let v = b * (p * cos - s * sin);
+    [u * cos - v * sin, u * sin + v * cos]
+}
+
+impl Jones {
+    pub fn new(s: Field, p: Field) -> Result<Self, String> {
+        if s.grid() != p.grid() {
+            return Err("Jones components need identical sampling.".into());
+        }
+        Ok(Self { s, p })
+    }
+    pub fn polarized(mut s: Field, axis_deg: f64, ellipticity_deg: f64) -> Self {
+        let mut p = s.clone();
+        let [a, b] = vector(axis_deg, ellipticity_deg);
+        for (s, p) in s.data.iter_mut().zip(&mut p.data) {
+            *s *= a;
+            *p *= b;
+        }
+        Self { s, p }
+    }
+    pub fn grid(&self) -> Grid {
+        self.s.grid
+    }
+    pub fn components(&self) -> [&Field; 2] {
+        [&self.s, &self.p]
+    }
+    pub fn samples(&self) -> impl Iterator<Item = [C; 2]> + '_ {
+        self.s.data.iter().zip(&self.p.data).map(|(&s, &p)| [s, p])
+    }
+    pub fn map(&mut self, mut op: impl FnMut(f64, f64, [C; 2]) -> [C; 2]) {
+        for (i, (s, p)) in self.s.data.iter_mut().zip(&mut self.p.data).enumerate() {
+            let [x, y] = self.s.grid.xy(i);
+            [*s, *p] = op(x, y, [*s, *p]);
+        }
+    }
+    pub fn plate(&mut self, axis_deg: f64, delay_nm: f64) {
+        let b = phasor(delay_nm / self.grid().nm);
+        self.map(|_, _, v| element(v, axis_deg, [C::from(1.), b]));
+    }
+    pub fn analyzer(&mut self, axis_deg: f64, leakage: f64) {
+        let b = C::from(leakage.clamp(0., 1.).sqrt());
+        self.map(|_, _, v| element(v, axis_deg, [C::from(1.), b]));
+    }
+    pub fn propagate(&mut self, z_mm: f64, model: Propagation) -> Result<(), String> {
+        self.s.propagate(z_mm, model)?;
+        self.p.propagate(z_mm, model)
+    }
+    pub fn focal_transform(&mut self, f_mm: f64) -> Result<(), String> {
+        self.s.focal_transform(f_mm)?;
+        self.p.focal_transform(f_mm)
+    }
+    pub fn lens(&mut self, f_mm: f64, center: [f64; 2], radius: Option<f64>) -> Result<(), String> {
+        self.s.lens(f_mm, center, radius)?;
+        self.p.lens(f_mm, center, radius)
+    }
+    pub fn power(&self) -> f64 {
+        self.s.power() + self.p.power()
+    }
+}

@@ -1916,6 +1916,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "clip-optics"
+version = "0.1.0"
+dependencies = [
+ "nalgebra 0.34.2",
+ "num-complex",
+ "rayon",
+ "rustfft",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "clip-orbit"
 version = "0.1.0"
 dependencies = [
@@ -2057,6 +2069,7 @@ dependencies = [
  "cc",
  "chrono",
  "chrono-tz",
+ "clip-optics",
  "clip-studios",
  "clip-ui",
  "crc",

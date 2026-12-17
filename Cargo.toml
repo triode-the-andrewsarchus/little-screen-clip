@@ -4,6 +4,7 @@ resolver = "2"
 members = [
     "crates/clip-font-assets",
     "crates/clip-kernels",
+    "crates/clip-optics",
     "crates/little-clip-core",
     "crates/little-clip-driver",
     "crates/little-clip-render",
@@ -91,6 +92,9 @@ opt-level = 3
 
 # Optimize the CPU loops used by live previews without applying -O3 to
 # parsers, IPC, configuration and the other shared application code.
+[profile.dev.package.clip-optics]
+opt-level = 3
+
 [profile.dev.package.clip-kernels]
 opt-level = 3
 

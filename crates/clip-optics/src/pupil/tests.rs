@@ -1,0 +1,61 @@
+use super::*;
+#[test]
+fn circular_mtf_matches_disk_overlap_and_airy_first_ring_energy() {
+    let g = Grid::new(512, 0.01, 550.).unwrap();
+    let radius = 0.64;
+    let f = 100.;
+    let p = circular(g, radius, Aberration::default());
+    let r = Response::new(&p, f).unwrap();
+    assert!((r.strehl - 1.).abs() < 1e-10);
+    let cutoff = 2. * radius / (f * g.wavelength_mm());
+    for j in 0..=10 {
+        let u = j as f64 / 10.;
+        let exact = 2. / PI * (u.acos() - u * (1. - u * u).sqrt());
+        let measured = r.transfer(u * cutoff, 0., 0.).unwrap();
+        assert!((measured.re - exact).abs() < 0.008);
+        assert!(measured.im.abs() < 1e-10);
+    }
+    let first = 0.61 * g.wavelength_mm() * f / radius;
+    let enc = r.encircled();
+    let energy = enc[(first / r.psf.grid().pitch_mm()).round() as usize];
+    assert!((energy - 0.838).abs() < 0.015, "{energy}");
+    assert!(
+        r.transfer(0.5 * cutoff, 0., 0.02).unwrap().norm()
+            < r.transfer(0.5 * cutoff, 0., 0.).unwrap().norm()
+    );
+}
+
+#[test]
+fn zernike_recovery_and_small_error_strehl() {
+    let g = Grid::new(128, 0.01, 550.).unwrap();
+    let mut a = Aberration::default();
+    a.0[3] = 0.012;
+    a.0[7] = 0.009;
+    let data = (0..g.size()).filter_map(|i| {
+        let [x, y] = g.xy(i).map(|v| v / 0.42);
+        (x * x + y * y <= 1.).then(|| ([x, y], a.opd_um(x, y), 1.))
+    });
+    let recovered = Aberration::fit(data).unwrap();
+    for (x, y) in recovered.0.iter().zip(a.0) {
+        assert!((x - y).abs() < 1e-10);
+    }
+    let p = circular(g, 0.42, a);
+    let response = Response::new(&p, 100.).unwrap();
+    let marechal = (-(2. * PI * 0.015 / 0.55).powi(2)).exp();
+    assert!((response.strehl - marechal).abs() < 0.002);
+}
+
+#[test]
+fn increasing_padding_refines_airy_zero_without_changing_the_pupil() {
+    let g = Grid::new(128, 0.01, 500.).unwrap();
+    let p = circular(g, 0.4, Aberration::default());
+    let mut error = Vec::new();
+    for side in [128, 256, 512] {
+        let r = Response::new(&p.resize_window(side).unwrap(), 50.).unwrap();
+        let distance = 0.61 * 0.0005 * 50. / 0.4;
+        let index = (distance / r.psf.grid().pitch_mm()).round() as usize;
+        let middle = (side + 1) * side / 2;
+        error.push(r.psf.data[middle + index].re / r.psf.data[middle].re);
+    }
+    assert!(error[2] < 1e-3 && error[2] <= error[0] + 1e-9, "{error:?}");
+}

@@ -1,0 +1,263 @@
+//! Passive complex Fourier masks. Geometry is stored in Fourier-plane mm,
+//! independent of array resolution. Optional strokes replace amplitude or
+//! phase locally and can be erased back to the procedural base.
+pub mod paint;
+use crate::{
+    C,
+    field::Field,
+    formula::{Expr, parse_field},
+};
+use paint::Stroke;
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Preset {
+    #[default]
+    Clear,
+    LowPass,
+    HighPass,
+    BandPass,
+    BandStop,
+    Directional,
+    Derivative,
+    Laplacian,
+    Notch,
+    Sharpen,
+    DarkField,
+    PhaseContrast,
+    Vortex,
+    PhaseOnly,
+    AmplitudeOnly,
+    Matched,
+    Knife,
+    Isolate,
+    Formula,
+}
+
+impl Preset {
+    pub const ALL: [(Self, &'static str); 19] = [
+        (Self::Clear, "Clear plane"),
+        (Self::LowPass, "Low pass"),
+        (Self::HighPass, "High pass"),
+        (Self::BandPass, "Band pass"),
+        (Self::BandStop, "Band stop"),
+        (Self::Directional, "Directional edges"),
+        (Self::Derivative, "First derivative"),
+        (Self::Laplacian, "Laplacian"),
+        (Self::Notch, "Moiré rejection"),
+        (Self::Sharpen, "Optical sharpening"),
+        (Self::DarkField, "Dark field"),
+        (Self::PhaseContrast, "Zernike phase contrast"),
+        (Self::Vortex, "Spiral phase"),
+        (Self::PhaseOnly, "Phase-only reconstruction"),
+        (Self::AmplitudeOnly, "Amplitude-only reconstruction"),
+        (Self::Matched, "Matched correlation"),
+        (Self::Knife, "Schlieren knife edge"),
+        (Self::Isolate, "Isolate peaks"),
+        (Self::Formula, "Formula"),
+    ];
+
+    pub fn name(self) -> &'static str {
+        Self::ALL
+            .iter()
+            .find(|(p, _)| *p == self)
+            .map_or("", |(_, label)| label)
+    }
+
+    pub fn adaptive(self) -> bool {
+        matches!(self, Self::PhaseOnly | Self::AmplitudeOnly | Self::Matched)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mask {
+    pub preset: Preset,
+    pub center_mm: [f64; 2],
+    pub radius_mm: f64,
+    pub width_mm: f64,
+    pub feather_mm: f64,
+    pub angle_deg: f64,
+    pub phase_deg: f64,
+    pub transmission: f64,
+    pub charge: i32,
+    pub amplitude_expr: String,
+    pub phase_expr: String,
+    pub strokes: Vec<Stroke>,
+}
+
+impl Default for Mask {
+    fn default() -> Self {
+        Self {
+            preset: Preset::Clear,
+            center_mm: [0.; 2],
+            radius_mm: 0.32,
+            width_mm: 0.14,
+            feather_mm: 0.01,
+            angle_deg: 0.,
+            phase_deg: 90.,
+            transmission: 1.,
+            charge: 1,
+            amplitude_expr: "clamp(1 - r / 0.5, 0, 1)".into(),
+            phase_expr: "2 * theta".into(),
+            strokes: vec![],
+        }
+    }
+}
+
+pub(crate) fn falloff(sd: f64, width: f64) -> f64 {
+    let t = (0.5 - sd / width.max(1e-15)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+struct ExpressionMask(Expr, Expr);
+impl ExpressionMask {
+    fn sample(&self, x: f64, y: f64, nm: f64) -> Result<C, String> {
+        let a = self.0.at(x, y, nm);
+        let phase = self.1.at(x, y, nm);
+        if !a.is_finite() || !phase.is_finite() {
+            return Err(format!("Mask is undefined at ({x:.5}, {y:.5}) mm."));
+        }
+        Ok(C::from_polar(a.clamp(0., 1.), phase))
+    }
+}
+
+impl Mask {
+    pub fn valid(&self) -> bool {
+        self.center_mm.iter().all(|v| v.abs() <= 1e5)
+            && (1e-7..=1e4).contains(&self.radius_mm)
+            && (1e-7..=1e4).contains(&self.width_mm)
+            && (0.0..=1e4).contains(&self.feather_mm)
+            && self.angle_deg.abs() <= 360.
+            && self.phase_deg.abs() <= 3600.
+            && (0.0..=1.).contains(&self.transmission)
+            && (-40..=40).contains(&self.charge)
+            && self.amplitude_expr.len() <= 4096
+            && self.phase_expr.len() <= 4096
+            && self.strokes.len() <= 128
+            && self.strokes.iter().all(Stroke::valid)
+            && self.strokes.iter().map(|s| s.points.len()).sum::<usize>() <= 8192
+    }
+
+    /// Uses a conjugate spectral pair to remove or retain a real texture.
+    pub fn select_peak(&mut self, xy: [f64; 2], radius_mm: f64, reject: bool) {
+        self.preset = if reject {
+            Preset::Notch
+        } else {
+            Preset::Isolate
+        };
+        self.center_mm = xy;
+        self.radius_mm = radius_mm.max(1e-7);
+    }
+
+    fn passive(&self, [x, y]: [f64; 2], pitch: f64) -> C {
+        use Preset::*;
+        let [cx, cy] = self.center_mm;
+        let (x0, y0) = (x - cx, y - cy);
+        let r = x0.hypot(y0);
+        let width = self.feather_mm.max(pitch);
+        let disk = falloff(r - self.radius_mm, width);
+        let stop = falloff((r - self.radius_mm).abs() - 0.5 * self.width_mm, width);
+        let (sin, cos) = self.angle_deg.to_radians().sin_cos();
+        let projection = x0 * cos + y0 * sin;
+
+        match self.preset {
+            LowPass => C::from(disk),
+            HighPass | DarkField => C::from(1. - disk),
+            BandPass => C::from(stop),
+            BandStop => C::from(1. - stop),
+            Directional => C::from(
+                (1. - disk) * falloff((y0 * cos - x0 * sin).abs() - 0.5 * self.width_mm, width),
+            ),
+            Derivative => C::i() * (projection / self.radius_mm).clamp(-1., 1.),
+            Laplacian => C::from(-(r / self.radius_mm).powi(2).min(1.)),
+            Notch | Isolate => {
+                let other = falloff((x + cx).hypot(y + cy) - self.radius_mm, width);
+                let pair = disk.max(other);
+                C::from(if self.preset == Notch {
+                    1. - pair
+                } else {
+                    pair
+                })
+            }
+            Sharpen => C::from(1. - 0.72 * disk),
+            PhaseContrast => C::from_polar(1., self.phase_deg.to_radians() * disk),
+            Vortex if r <= 1e-14 && self.charge != 0 => C::default(),
+            Vortex => C::from_polar(1., self.charge as f64 * y0.atan2(x0)),
+            Knife => C::from(falloff(-projection, width)),
+            _ => C::from(1.),
+        }
+    }
+
+    /// Builds the field transmission. A reference spectrum is used for
+    /// correlation. Image mask samples must already be on the physical grid.
+    pub fn raster(
+        &self,
+        spectrum: &Field,
+        reference: Option<&Field>,
+        image: Option<&[C]>,
+        cancel: &AtomicBool,
+    ) -> Result<Field, String> {
+        if !self.valid() {
+            return Err("Invalid mask dimensions or drawing budget exceeded.".into());
+        }
+        let g = spectrum.grid();
+        if image.is_some_and(|v| v.len() != g.size()) || reference.is_some_and(|v| v.grid() != g) {
+            return Err("Mask or correlation reference uses a different sampling grid.".into());
+        }
+        let formula = if self.preset == Preset::Formula {
+            Some(ExpressionMask(
+                parse_field(&self.amplitude_expr)?,
+                parse_field(&self.phase_expr)?,
+            ))
+        } else {
+            None
+        };
+        let data = reference
+            .filter(|_| self.preset == Preset::Matched)
+            .unwrap_or(spectrum)
+            .samples();
+        let peak = if self.preset.adaptive() {
+            data.iter().map(|v| v.norm_sqr()).fold(0., f64::max).sqrt()
+        } else {
+            1.
+        };
+        let mut plane = Vec::with_capacity(g.size());
+        for (i, z) in data.iter().enumerate() {
+            if i % g.side() == 0 && cancel.load(Ordering::Relaxed) {
+                return Err("Cancelled".into());
+            }
+            let [x, y] = g.xy(i);
+            let h = if let Some(eq) = &formula {
+                eq.sample(x - self.center_mm[0], y - self.center_mm[1], g.nm())?
+            } else if self.preset.adaptive() {
+                self.adapt(*z, peak)
+            } else {
+                self.passive([x, y], g.pitch_mm())
+            };
+            plane.push(h * image.map_or(C::from(1.), |v| v[i]) * self.transmission);
+        }
+        if !self.strokes.is_empty() {
+            let base = plane.clone();
+            for stroke in &self.strokes {
+                stroke.apply(g, &mut plane, &base, cancel)?;
+            }
+        }
+        Field::from_samples(g, plane)
+    }
+
+    fn adapt(&self, z: C, peak: f64) -> C {
+        if peak == 0. || z.norm() < peak * 1e-12 {
+            return C::default();
+        }
+        match self.preset {
+            // A passive attenuator cannot amplify weak spectral components.
+            // Level down to the threshold and retain the tail below it.
+            Preset::PhaseOnly => C::from((peak * 1e-6 / z.norm()).min(1.)),
+            Preset::AmplitudeOnly => C::from_polar(1., -z.arg()),
+            Preset::Matched => z.conj() / peak,
+            _ => C::from(1.),
+        }
+    }
+}
