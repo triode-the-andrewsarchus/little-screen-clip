@@ -544,6 +544,8 @@ impl Drums {
             self.mixer(ui, height);
         } else {
             self.kit_view(ui, height, setup, reference);
+            // Advance only after the mesh, force and waveform share one sample.
+            self.motion.advance_replay(ui);
         }
         if self.page != 1 {
             self.tuner.stop();

@@ -156,6 +156,28 @@ impl Voice {
             m.absorption = 0.65 + 0.000118 * m.hz;
         }
     }
+    // Convert normal impulse to excitation of the unresolved partials.
+    // Store the gains at strike time. The contact solver supplies the
+    // impulse on every sample, including any subsequent tip contacts.
+    pub(super) fn plate_excitation(&mut self, p: Piece, r: f32, v: f32, hardness: f32) {
+        let bow = (r / p.plate.bell.max(0.01)).min(1.);
+        let edge = if matches!(self.id, CHINA | SPLASH) {
+            0.18 + 0.82 * bow * bow
+        } else {
+            1.
+        };
+        let rasp = (0.5 + 0.65 * r) * p.hardness().sqrt() * edge;
+        let (attack, wash) = if self.id == HAT {
+            (0.45 + 0.55 * v, v.powf(1.15))
+        } else {
+            (1., bow)
+        };
+        // Reference stroke at 7 m/s with a 16 g effective mass. The
+        // thicker ride sends less energy into the diffuse wash.
+        let response = if self.id == RIDE { 2. } else { 1.38 };
+        let scale = 1. / (7. * response * (0.016 * p.stick_mass()).sqrt());
+        self.excitation = [hardness * attack, rasp, rasp * wash].map(|x| x * scale);
+    }
     pub(super) fn metal_hit(&mut self, p: Piece, r: f32, angle: f32, v: f32) {
         self.grip.manual = false;
         let g = p.plate;
@@ -368,14 +390,38 @@ mod tests {
     }
 
     #[test]
+    fn plate_attack_receives_the_contact_impulse_and_the_stick_loses_energy() {
+        for id in [HAT, RIDE, CRASH, SPLASH, CHINA] {
+            let mut p = Kit::default().pieces[id];
+            for stick in 0..BRUSH {
+                p.stick = stick;
+                let mut voice = Voice::new(id, p);
+                voice.hit(p, 0.78, 0.76, 0.);
+                assert_eq!((voice.attack, voice.rasp), (0., 0.));
+                let incoming = voice.stick.speed;
+                let mut impulse = 0.;
+                for _ in 0..480 {
+                    voice.frame(p, 0.);
+                    impulse += voice.force / RATE;
+                }
+                assert!(voice.attack > 0. && voice.rasp > 0.);
+                let outgoing = voice.stick.speed;
+                let momentum = (incoming - outgoing) * p.stick_mass();
+                assert!((momentum - impulse).abs() < 1e-5);
+                assert!(outgoing.abs() < incoming * 0.85, "{id} {stick} {outgoing}");
+            }
+        }
+    }
+
+    #[test]
     fn harder_splash_stroke_has_a_shorter_contact() {
-        // Compare the time scale of the splash study (Acoustics, 2023,
-        // doi:10.3390/acoustics5010010). Their instrument and stroke
-        // speeds are not identical to this preset.
-        let p = Kit::default().pieces[SPLASH];
-        let [soft, hard] = [0.18, 0.95].map(|speed| {
+        // Acoustics 2023, doi:10.3390/acoustics5010010 figure 3.
+        // Approximate vertical speeds from the motion capture plot.
+        let mut p = Kit::default().pieces[SPLASH];
+        p.size = 8.;
+        let [soft, medium, hard] = [0.18, 0.46, 0.69].map(|speed| {
             let mut v = Voice::new(SPLASH, p);
-            v.hit(p, 0.78, speed, 0.);
+            v.hit(p, 2. / 3., speed, 0.);
             let mut count = 0;
             for _ in 0..480 {
                 v.frame(p, 0.);
@@ -384,8 +430,11 @@ mod tests {
             count as f32 * 1000. / RATE
         });
         assert!(
-            soft > hard && (0.18..0.32).contains(&hard) && (0.25..0.46).contains(&soft),
-            "{soft} {hard}"
+            soft > medium
+                && medium > hard
+                && (hard - 0.25).abs() < 0.045
+                && (soft - 0.35).abs() < 0.045,
+            "{soft} {medium} {hard}"
         );
     }
 

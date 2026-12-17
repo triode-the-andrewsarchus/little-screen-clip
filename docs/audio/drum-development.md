@@ -50,3 +50,4 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Match the cross-stick body and rimshot attack against labeled snare sessions.
 - [x] Compare hi-hat pedal closure and splash, including release after sustained pressure.
 - [x] Check loud and soft kick decay for both rebound and buried beater techniques.
+- [x] Couple plate attack to shaft flex, contact loss and transferred impulse. Verify the force, velocity, stick and plate motion during replay and compare audio with the cymbal references.

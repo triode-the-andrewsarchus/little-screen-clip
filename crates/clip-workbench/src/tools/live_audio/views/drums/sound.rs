@@ -434,8 +434,8 @@ pub struct Snapshot {
     pub wires: Option<super::voice::Positions>,
     pub brush: bool,
     pub pressed: bool,
-    pub lift_mm: Option<f32>,
-    pub beater_speed: f32,
+    pub stick_pose: Option<[f32; 2]>,
+    pub tip_speed: f32,
     pub held: bool,
 }
 pub const HIT_SAMPLES: usize = 8192;
@@ -586,8 +586,8 @@ impl Iterator for Stream {
                     held: self.engine.state.kit.pieces[id].buried,
                     brush: v.brushing(),
                     pressed: v.pressed,
-                    lift_mm: v.press_lift_mm(),
-                    beater_speed: v.beater_speed(),
+                    stick_pose: v.stick_pose(),
+                    tip_speed: v.tip_speed(),
                 })
                 .is_ok()
             {

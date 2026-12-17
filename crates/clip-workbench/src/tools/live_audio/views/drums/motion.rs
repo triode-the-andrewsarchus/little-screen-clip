@@ -271,6 +271,20 @@ impl Motion {
             FontId::monospace(12.),
             ui.visuals().text_color(),
         );
+        if self.focused
+            && rect.width() > 450.
+            && frame.stick_pose.is_some()
+            && frame.pedal_rim.is_none()
+        {
+            let direction = if frame.tip_speed >= 0. { "Down" } else { "Up" };
+            p.text(
+                rect.right_top(),
+                Align2::RIGHT_TOP,
+                format!("Tip  ·  {direction} {:.2} m/s", frame.tip_speed.abs()),
+                FontId::proportional(13.),
+                trace_color(ui, GOLD),
+            );
+        }
         if !self.focused && rect.width() > 355. && self.frames.iter().any(|f| f.force > 0.) {
             let peak = self.frames.iter().map(|f| f.force).fold(0f32, f32::max);
             p.text(
@@ -287,7 +301,13 @@ impl Motion {
             5.,
             trace_color(ui, AQUA),
         );
-        if !self.paused && self.replay {
+    }
+    pub(super) fn advance_replay(&mut self, ui: &Ui) {
+        if !self.paused
+            && self.replay
+            && let Some(frame) = self.frames.get(self.cursor as usize)
+        {
+            let end = self.frames.len().saturating_sub(1) as f32;
             let last = if frame.pressed { 16_384 } else { 3072 };
             if frame.tick >= last || self.cursor >= end {
                 self.replay = false;
@@ -427,13 +447,30 @@ fn draw_contact(p: &Painter, f: &sound::Snapshot, nodes: &[(Pos2, Color32)], r: 
         draw_brush(p, f, nodes, pt, width);
         return;
     }
-    if let Some(gap) = f.lift_mm {
+    if let Some([gap, bend]) = f.stick_pose {
         // Draw a foreshortened shaft from the moving tip. Both the
         // head and gap are exaggerated for slow-motion inspection.
-        let tip = pt - vec2(0., gap.min(100.) * r * 0.004);
-        let handle = tip + vec2(0.29, -0.34) * r;
-        p.line_segment([tip, handle], (5., GOLD));
-        p.circle_filled(tip, 4., GOLD);
+        let tip = pt
+            - vec2(
+                0.,
+                (gap * if f.pressed { 0.004 } else { 0.016 }).min(0.40) * r,
+            );
+        let side = if pt.x > p.clip_rect().center().x {
+            -1.
+        } else {
+            1.
+        };
+        let handle = tip + vec2(0.38 * side, -0.34) * r;
+        let curve = (0.055 * bend).clamp(-0.14, 0.14) * r;
+        let shaft: Vec<_> = (0..=12)
+            .map(|i| {
+                let t = i as f32 / 12.;
+                tip.lerp(handle, t) - vec2(0., 4. * t * (1. - t) * curve)
+            })
+            .collect();
+        p.add(egui::Shape::line(shaft, (5., GOLD)));
+        p.circle_filled(tip, 5., GOLD);
+        p.circle_stroke(tip, 5., (1., Color32::BLACK));
     }
     if width > 0. {
         let radii = vec2(width, width * tilt);
@@ -575,6 +612,7 @@ impl Drums {
         let (area, res) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         let p = ui.painter_at(area);
+        self.motion.timeline(ui);
         p.rect_filled(area, 10., plot_bg(ui));
         let mics = self.motion.show_mics;
         let wires = id == SNARE && self.kit.pieces[id].wires > 0;
@@ -634,7 +672,6 @@ impl Drums {
                 self.strike();
             }
         }
-        self.motion.timeline(ui);
     }
 }
 
@@ -733,7 +770,7 @@ fn beater(
         if held || f.force > 0. {
             0.
         } else {
-            (f.beater_speed.abs() * f.tick as f32 / (voice::RATE * 0.14)).min(1.)
+            (f.tip_speed.abs() * f.tick as f32 / (voice::RATE * 0.14)).min(1.)
         }
     });
     let radius = (r * piece.beater.patch_mm / (25.4 * piece.size)).clamp(7., r.max(80.) * 0.14);

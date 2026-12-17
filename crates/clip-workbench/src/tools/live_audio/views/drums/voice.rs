@@ -117,6 +117,7 @@ pub struct Voice {
     age: u32,
     ring: f32,
     rasp: f32,
+    excitation: [f32; 3],
     bed: Option<Box<wires::Bed>>,
     low: f32,
     filtered: [f32; 2],
@@ -156,6 +157,7 @@ impl Voice {
             age: u32::MAX,
             ring: 0.,
             rasp: 0.,
+            excitation: [0.; 3],
             bed: (id == SNARE).then(Box::default),
             low: 0.,
             filtered: [0.; 2],
@@ -441,13 +443,22 @@ impl Voice {
         };
         if metal(self.id) {
             self.metal_hit(p, r, angle, v);
+            self.plate_excitation(p, r, v, hardness);
         } else {
             self.head_hit(p, r, v, angle, hardness);
+            self.head_attack(v, hardness);
         }
+        let seconds = if self.id == TAIKO {
+            0.092
+        } else {
+            0.009 + 0.012 * (1. - hardness.min(1.))
+        };
+        self.attack_decay = (-1. / (RATE * seconds)).exp();
+    }
+    fn head_attack(&mut self, v: f32, hardness: f32) {
         // Felt compresses gradually. Its short fibre noise is quieter
         // than the hard stick contact on a kit drum.
         let texture = match self.id {
-            HAT => 0.45 + 0.55 * v,
             TIMP => 0.32,
             TAIKO => 1.15,
             // The beater click grows much faster than the low drum note.
@@ -463,29 +474,6 @@ impl Voice {
             2.
         };
         self.attack = (self.attack + v * hardness * texture).min(limit);
-        let seconds = if self.id == TAIKO {
-            0.092
-        } else {
-            0.009 + 0.012 * (1. - hardness.min(1.))
-        };
-        self.attack_decay = (-1. / (RATE * seconds)).exp();
-        if metal(self.id) {
-            let bow = (r / p.plate.bell.max(0.01)).min(1.);
-            // A cup stroke has a distinct tip attack and less delayed wash.
-            let edge = if matches!(self.id, CHINA | SPLASH) {
-                0.18 + 0.82 * bow * bow
-            } else {
-                1.
-            };
-            let impulse = v * (0.5 + 0.65 * r) * p.hardness().sqrt() * edge;
-            self.rasp = (self.rasp + impulse).min(1.65);
-
-            if self.id == HAT {
-                self.wash.excite(impulse * v.powf(1.15));
-            } else {
-                self.wash.excite(impulse * bow);
-            }
-        }
     }
     fn head_hit(&mut self, p: Piece, r: f32, v: f32, angle: f32, hardness: f32) {
         // A pivoted shaft contributes less than its scale weight to the
@@ -660,6 +648,12 @@ impl Voice {
         let j = if self.stick.active() {
             let impulse = self.stick.advance(speed, inverse_mass, 1. / RATE);
             self.force = impulse * RATE;
+            if metal(self.id) && impulse > 0. {
+                let [attack, rasp, wash] = self.excitation;
+                self.attack = (self.attack + attack * impulse).min(2.);
+                self.rasp = (self.rasp + rasp * impulse).min(1.65);
+                self.wash.excite(wash * impulse);
+            }
             // Later impacts renew the tip noise in proportion to transferred
             // momentum. The original attack already includes the first one.
             if self.pressed && self.age > 480 && impulse > 0. {
@@ -688,11 +682,18 @@ impl Voice {
     pub fn wire_positions(&self) -> Option<Positions> {
         self.bed.as_ref().map(|bed| bed.displacement_mm())
     }
-    pub fn press_lift_mm(&self) -> Option<f32> {
-        (self.pressed && self.stick.active()).then_some((-1000. * self.stick.compression).max(0.))
+    pub fn stick_pose(&self) -> Option<[f32; 2]> {
+        ((self.pressed || metal(self.id)) && self.stick.active() && !self.brush.active()).then(
+            || {
+                [
+                    (-1000. * self.stick.compression).max(0.),
+                    self.stick.bend_mm(),
+                ]
+            },
+        )
     }
-    pub fn beater_speed(&self) -> f32 {
-        self.stick.speed
+    pub fn tip_speed(&self) -> f32 {
+        self.stick.tip_speed()
     }
     pub fn age(&self) -> u32 {
         self.age

@@ -187,6 +187,52 @@ pub enum Buzz {
     Long,
 }
 
+// A normal force opposes both rigid translation and bending at the tip.
+// In tip coordinates each bending mode receives the same impulse, with
+// its own effective mass. The spring stores energy between contacts.
+#[derive(Default, Clone, Copy)]
+struct Shaft {
+    offset: f32,
+    velocity: f32,
+    inverse_mass: f32,
+    omega: f32,
+    damping: f32,
+    loss: f32,
+}
+impl Shaft {
+    fn plate(p: Piece) -> Self {
+        // Wagner, appendix B. Approximate first bending mode for a held
+        // wooden stick. The participation and grip losses are estimates.
+        let hz = match p.stick {
+            1 => 385.,
+            2 => 435.,
+            3 => 455.,
+            4 => 305.,
+            5 => 175.,
+            _ => 410.,
+        };
+        let omega = std::f32::consts::TAU * hz;
+        let (participation, damping, loss) = match p.stick {
+            5 => (0.20, 0.19, 0.24),
+            4 => (0.48, 0.24, 0.14),
+            _ => (0.38, 0.08, 0.035 / p.hardness()),
+        };
+        Self {
+            inverse_mass: participation / p.stick_mass(),
+            omega,
+            damping: 2. * omega * damping,
+            loss,
+            ..Self::default()
+        }
+    }
+    fn advance(&mut self, dt: f32) -> f32 {
+        let restoring = self.omega * self.omega * self.offset;
+        self.velocity -= dt * (restoring + self.damping * self.velocity);
+        self.offset += dt * self.velocity;
+        self.velocity
+    }
+}
+
 #[derive(Default, Clone, Copy)]
 pub struct Stick {
     pub speed: f32,
@@ -196,6 +242,7 @@ pub struct Stick {
     stiffness: f32,
     remaining: u32,
     felt: bool,
+    shaft: Shaft,
     spring: f32,
     preload: f32,
     squeeze: f32,
@@ -219,13 +266,14 @@ impl Stick {
         let stiffness = if felt {
             1.6e8
         } else {
-            1.35e8 * p.hardness().powi(3)
+            9.7e7 * p.hardness().powi(3)
         };
         Self {
             speed: 7. * v,
             mass: p.stick_mass(),
             stiffness,
             felt,
+            shaft: Shaft::plate(p),
             remaining: 480,
             ..Self::default()
         }
@@ -245,6 +293,12 @@ impl Stick {
         self.squeeze = (self.limit - self.spring) / (duration * rate * 0.5);
         self.preload = load * self.speed / 5.32;
     }
+    pub fn bend_mm(&self) -> f32 {
+        self.shaft.offset * 1000.
+    }
+    pub fn tip_speed(&self) -> f32 {
+        self.speed + self.shaft.velocity
+    }
     pub fn active(self) -> bool {
         self.remaining > 0
     }
@@ -258,9 +312,10 @@ impl Stick {
             self.speed += dt * (self.preload - self.spring * self.compression - 10. * self.speed);
         }
         for _ in 0..4 {
-            self.compression += (self.speed - velocity) * (dt * 0.25);
+            let relative = self.speed + self.shaft.advance(dt * 0.25) - velocity;
+            self.compression += relative * (dt * 0.25);
             if self.compression <= 0. {
-                if self.speed <= 0. && self.spring == 0. {
+                if self.speed <= 0. && self.spring == 0. && self.shaft.omega == 0. {
                     self.remaining = 0;
                     break;
                 }
@@ -273,7 +328,11 @@ impl Stick {
             } else {
                 self.compression * self.compression.sqrt()
             };
-            let j = self.stiffness * strain * (dt * 0.25);
+            // Hunt–Crossley damping. Compression takes more work
+            // than unloading returns. Never pull the surfaces together.
+            let factor = (1. + self.shaft.loss * relative).clamp(0., 4.);
+            let j = self.stiffness * strain * (dt * 0.25) * factor;
+            self.shaft.velocity -= j * self.shaft.inverse_mass;
             self.speed -= j / self.mass;
             velocity += j * inverse_mass;
             impulse += j;
