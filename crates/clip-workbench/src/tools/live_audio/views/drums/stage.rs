@@ -311,14 +311,17 @@ impl Drums {
         let id = self.play.selected;
         let piece = &mut self.kit.pieces[id];
         for bottom in [false, true] {
-            let mic = if bottom { piece.underside() } else { *piece };
+            let mic = piece.mic(bottom);
             if bottom && mic.level == 0. {
                 continue;
             }
             let dir = Vec2::angled(mic.azimuth.to_radians());
             let anchor = c + face.project(dir * mic.radial);
+            let reversed = bottom || mic.inside.is_some();
             let drop = if bottom {
                 face.depth(*piece, id) + mic.close * face.normal(id)
+            } else if reversed {
+                mic.close * face.normal(id)
             } else {
                 -mic.close * face.normal(id)
             };
@@ -338,11 +341,10 @@ impl Drums {
                     Sense::drag(),
                 )
                 .on_hover_cursor(egui::CursorIcon::Grab)
-                .on_hover_text(if bottom {
-                    "Drag to move the under mic independently"
-                } else {
-                    "Drag to move the top mic"
-                });
+                .on_hover_text(format!(
+                    "Drag to place the {} mic",
+                    piece.mic_names(id)[usize::from(bottom)].to_lowercase()
+                ));
             if handle.dragged()
                 && let Some(pt) = handle.interact_pointer_pos()
             {
@@ -360,10 +362,10 @@ impl Drums {
                 p,
                 tip,
                 if face.lift == 0. {
-                    if bottom { -dir } else { dir }
+                    if reversed { -dir } else { dir }
                 } else {
                     let (sin, cos) = mic.angle.to_radians().sin_cos();
-                    (dir * sin + vec2(0., if bottom == (id != KICK) { cos } else { -cos }))
+                    (dir * sin + vec2(0., if reversed == (id != KICK) { cos } else { -cos }))
                         .normalized()
                 },
                 if bottom { GOLD } else { AQUA },

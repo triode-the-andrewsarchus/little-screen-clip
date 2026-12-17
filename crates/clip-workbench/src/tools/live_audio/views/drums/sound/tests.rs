@@ -1151,6 +1151,61 @@ fn pressure_gradient_changes_proximity_and_rear_polarity() {
 }
 
 #[test]
+fn inside_kick_mic_stays_between_heads_without_changing_the_external_distance() {
+    let mut kit = Kit::default();
+    let p = &mut kit.pieces[KICK];
+    let old = p.close;
+    p.inside = Some(0.5);
+    let current = p.close_mic();
+    p.position_mic(current, false);
+    assert_eq!(p.inside, Some(0.5));
+    let mut moved = current;
+    moved.close *= 1.5;
+    p.position_mic(moved, false);
+    p.depth *= 0.5;
+    assert!((p.close_mic().close / p.shell_cm() - 0.75).abs() < 1e-5);
+    assert_eq!(p.close, old);
+    assert!(p.underside().inside.is_none());
+    assert!(kit.valid());
+    assert!(serde_json::from_slice::<Kit>(&serde_json::to_vec(&kit).unwrap()).unwrap() == kit);
+    kit.pieces[KICK].inside = Some(1.1);
+    assert!(!kit.valid());
+    kit.pieces[KICK].inside = None;
+    kit.pieces[SNARE].inside = Some(0.5);
+    assert!(!kit.valid());
+}
+
+#[test]
+fn kick_mic_pair_has_separate_paths_and_shared_mechanical_motion() {
+    let mut kit = Kit::default();
+    let p = kit.pieces[KICK];
+    let mut outside = Voice::new(KICK, p);
+    let mut mics = Mics::new();
+    kit.pieces[KICK].bottom = 0.45;
+    mics.set(KICK, &kit, 0);
+    let [old, far, ..] = mics.taps;
+    kit.pieces[KICK].inside = Some(0.5);
+    kit.pieces[KICK].invert = false;
+    mics.set(KICK, &kit, 0);
+    let [near, rear, ..] = mics.taps;
+    assert!(old.delay < near.delay && near.delay < rear.delay);
+    assert_eq!(far.delay, rear.delay);
+    assert!(near.level[0] < 0. && rear.level[0] < 0.);
+    let q = kit.pieces[KICK];
+    let mut inside = Voice::new(KICK, q);
+    inside.hit(q, 0.12, 0.8, 0.);
+    outside.hit(p, 0.12, 0.8, 0.);
+    let mut diff = 0.;
+    for _ in 0..4800 {
+        let a = inside.frame(q, 0.);
+        assert_eq!(a, outside.frame(p, 0.));
+        diff += (inside.under_detail - a[1]).powi(2);
+    }
+    assert!(diff > 0.01);
+    assert_eq!(outside.field(), inside.field());
+}
+
+#[test]
 fn legacy_mic_pair_separates_on_first_move_and_round_trips() {
     let mut kit = Kit::default();
     let p = &mut kit.pieces[SNARE];

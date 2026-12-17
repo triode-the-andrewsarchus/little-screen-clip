@@ -179,9 +179,16 @@ impl Drums {
             let base = Kit::default().pieces[id];
             let mut place = false;
             panel(ui, "Microphones", color(id), |ui| {
-                slider(ui, "Top", &mut p.level, 0., 1., base.level, "");
-                slider(ui, "Under", &mut p.bottom, 0., 1., base.bottom, "");
-                ui.checkbox(&mut p.invert, "Reverse under polarity");
+                if id == KICK {
+                    pickup::kick_pair(ui, p);
+                }
+                let [front, rear] = p.mic_names(id);
+                slider(ui, front, &mut p.level, 0., 1., base.level, "");
+                slider(ui, rear, &mut p.bottom, 0., 1., base.bottom, "");
+                ui.checkbox(
+                    &mut p.invert,
+                    format!("Reverse {} polarity", rear.to_lowercase()),
+                );
                 place = ui.button("Place microphones").clicked();
             });
             if place {

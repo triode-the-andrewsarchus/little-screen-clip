@@ -131,7 +131,9 @@ impl Incidence {
         let dy = (LAYOUT[source].1 - LAYOUT[dest].1) * 180. - offset * phi.sin();
         let height = 30. * (i32::from(metal(dest)) - i32::from(metal(source))) as f32;
         let dz = if bottom {
-            mic.close + 2.54 * mic.depth - height
+            mic.close + mic.shell_cm() - height
+        } else if mic.inside.is_some() {
+            mic.close - height
         } else {
             mic.close + height
         };
@@ -152,7 +154,7 @@ impl Spill {
             return Self::default();
         }
         let p = k.pieces[dest];
-        let mic = if bottom { p.underside() } else { p };
+        let mic = p.mic(bottom);
         let path = Incidence::at(source, dest, mic, bottom);
         let polarity = if bottom && p.invert { -1. } else { 1. };
         let gain = k.channels[dest].spill[source] * k.bleed * mic.level * polarity;

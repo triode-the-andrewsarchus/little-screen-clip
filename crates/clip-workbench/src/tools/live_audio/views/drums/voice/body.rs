@@ -9,6 +9,7 @@ pub(super) struct Body {
     coupling: f32,
     peak: f32,
     active: u32,
+    pub(super) outside: f32,
 }
 
 impl Body {
@@ -82,6 +83,7 @@ impl Body {
         if force == 0. || self.peak >= 0. {
             self.peak = force;
         }
+        self.outside = 0.;
         if self.active == 0 {
             return 0.;
         }
@@ -90,6 +92,8 @@ impl Body {
         for mode in &mut self.modes {
             mode.step(loss);
             sum += mode.x[0];
+            // The other axis of each pair radiates through the far head.
+            self.outside += mode.x[1];
         }
         if self.active == 0 {
             self.rest();
@@ -127,6 +131,16 @@ mod tests {
         assert_eq!(body.sample(0., 1.), 0.);
     }
 
+    fn upper_energy(id: usize, piece: Piece, radius: f32, velocity: f32, start: usize) -> f32 {
+        let mut voice = Voice::new(id, piece);
+        voice.hit(piece, radius, velocity, 0.);
+        for _ in 0..start {
+            voice.frame(piece, 0.);
+        }
+        let mut body = voice.body.unwrap();
+        (0..2400).map(|_| body.sample(0., 1.).powi(2)).sum()
+    }
+
     #[test]
     fn unwired_drums_retain_short_bright_modes_that_respond_to_damping() {
         for id in 0..HAT {
@@ -134,13 +148,7 @@ mod tests {
             piece.wires = 0;
             let [open, damped] = [0.12, 0.82].map(|damping| {
                 piece.damping = damping;
-                let mut voice = Voice::new(id, piece);
-                voice.hit(piece, 0.27, 0.73, 0.);
-                for _ in 0..4800 {
-                    voice.frame(piece, 0.);
-                }
-                let mut body = voice.body.unwrap();
-                (0..2400).map(|_| body.sample(0., 1.).powi(2)).sum::<f32>()
+                upper_energy(id, piece, 0.27, 0.73, 4800)
             });
             assert!(open > 1e-7 && open > damped * 3., "{id}: {open} {damped}");
         }
@@ -149,15 +157,7 @@ mod tests {
     #[test]
     fn larger_edge_forces_do_not_overdrive_the_upper_resonances() {
         let piece = Kit::default().pieces[SNARE];
-        let [center, outer] = [0.3, 0.7].map(|r| {
-            let mut voice = Voice::new(SNARE, piece);
-            voice.hit(piece, r, 1., 0.);
-            for _ in 0..1440 {
-                voice.frame(piece, 0.);
-            }
-            let mut body = voice.body.unwrap();
-            (0..2400).map(|_| body.sample(0., 1.).powi(2)).sum::<f32>()
-        });
+        let [center, outer] = [0.3, 0.7].map(|r| upper_energy(SNARE, piece, r, 1., 1440));
         assert!(
             outer > center * 0.025 && outer < center,
             "{outer} / {center}"

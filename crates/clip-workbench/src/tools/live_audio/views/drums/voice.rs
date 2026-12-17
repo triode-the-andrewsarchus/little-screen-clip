@@ -117,6 +117,7 @@ pub struct Voice {
     rasp: f32,
     bed: Option<Box<wires::Bed>>,
     low: f32,
+    exterior: f32,
     filtered: [f32; 2],
     contact: f32,
     stick: Stick,
@@ -154,6 +155,7 @@ impl Voice {
             rasp: 0.,
             bed: (id == SNARE).then(Box::default),
             low: 0.,
+            exterior: 0.,
             filtered: [0.; 2],
             contact: 0.,
             stick: Stick::default(),
@@ -196,7 +198,7 @@ impl Voice {
         if let Some(body) = &mut self.body {
             body.configure(self.id, p);
         }
-        self.configure_radiation(p);
+        self.configure_radiation(p.close_mic());
         for (pad, gel) in self.pads.iter_mut().zip(p.gels) {
             pad.configure(self.id, p.size, gel, &self.modes[..self.count]);
         }
@@ -796,6 +798,12 @@ impl Voice {
                 + 0.5 * hoop
                 + 0.08 * scatter * self.attack
                 + 0.35 * self.brush.sound
+        } else if self.id == KICK {
+            // Same impact envelope, different texture at the front head.
+            let scatter = self.noise as i16 as f32 / 32768.;
+            self.exterior += 0.40 * (scatter - self.exterior);
+            let ring = self.body.as_ref().map_or(0., |b| b.outside);
+            self.attack * (0.111 * self.exterior + 0.019 * self.low) + 1.45 * ring
         } else {
             detail
         };

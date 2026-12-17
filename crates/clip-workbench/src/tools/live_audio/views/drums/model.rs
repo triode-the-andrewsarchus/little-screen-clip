@@ -159,6 +159,10 @@ pub struct Piece {
     pub open: f32,
     pub level: f32,
     pub close: f32,
+    // Fraction of shell depth from the batter head. Preserve the
+    // external mic distance independently when moving back outside.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inside: Option<f32>,
     pub radial: f32,
     #[serde(default)]
     pub azimuth: f32,
@@ -335,6 +339,7 @@ impl Piece {
             tip: 0,
             plate: Plate::factory(i),
             level: if i < HAT { 0.81 } else { 0.48 },
+            inside: None,
             close: if i < HAT { 6. } else { 22. },
             radial: 0.65,
             azimuth: -45.,
@@ -355,6 +360,9 @@ impl Piece {
             && self.tip < TIPS.len()
             && self.variant < 5
             && self.mallet < MALLETS.len()
+            && self
+                .inside
+                .is_none_or(|fraction| i == KICK && (0.05..=0.95).contains(&fraction))
     }
 
     fn valid(&self, i: usize) -> bool {
@@ -1014,6 +1022,49 @@ impl Piece {
             self.azimuth = degrees;
         }
     }
+    pub fn mic(self, bottom: bool) -> Self {
+        if bottom {
+            self.underside()
+        } else {
+            self.close_mic()
+        }
+    }
+
+    pub fn mic_limits(self) -> [f32; 2] {
+        if self.inside.is_some() {
+            let depth = self.shell_cm();
+            [depth * 0.05, depth * 0.95]
+        } else {
+            [2., 100.]
+        }
+    }
+
+    pub fn close_mic(mut self) -> Self {
+        if let Some(fraction) = self.inside {
+            self.close = fraction * self.shell_cm();
+        }
+        self
+    }
+
+    pub fn shell_cm(self) -> f32 {
+        self.depth * 2.54
+    }
+
+    pub fn mic_names(self, id: usize) -> [&'static str; 2] {
+        if id == KICK {
+            [
+                if self.inside.is_some() {
+                    "Inside"
+                } else {
+                    "Beater"
+                },
+                "Outside",
+            ]
+        } else {
+            ["Close", "Under"]
+        }
+    }
+
     pub fn position_mic(&mut self, mic: Self, bottom: bool) {
         if bottom {
             if mic.azimuth != self.under.azimuth.unwrap_or(self.azimuth) {
@@ -1028,7 +1079,11 @@ impl Piece {
         } else {
             self.move_top(mic.azimuth);
             self.level = mic.level;
-            self.close = mic.close;
+            if self.inside.is_none() {
+                self.close = mic.close;
+            } else if self.close_mic().close != mic.close {
+                self.inside = Some((mic.close / self.shell_cm()).clamp(0.05, 0.95));
+            }
             self.radial = mic.radial;
             self.angle = mic.angle;
             self.polar = mic.polar;
@@ -1037,6 +1092,7 @@ impl Piece {
     }
     pub fn underside(self) -> Self {
         Self {
+            inside: None,
             close: self.under.distance,
             radial: self.under.radial,
             angle: self.under.angle,

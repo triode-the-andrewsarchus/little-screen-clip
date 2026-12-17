@@ -791,22 +791,11 @@ impl Drums {
             if bottom && piece.bottom == 0. {
                 continue;
             }
-            let phi = if bottom {
-                piece.under.azimuth.unwrap_or(piece.azimuth)
-            } else {
-                piece.azimuth
-            };
-            let dir = Vec2::angled(phi.to_radians());
-            let (radius, distance, angle) = if bottom {
-                (
-                    piece.under.radial,
-                    &mut piece.under.distance,
-                    &mut piece.under.angle,
-                )
-            } else {
-                (piece.radial, &mut piece.close, &mut piece.angle)
-            };
-            let sign = if bottom { 1. } else { -1. };
+            let mut mic = piece.mic(bottom);
+            let dir = Vec2::angled(mic.azimuth.to_radians());
+            let radius = mic.radial;
+            let below = bottom || mic.inside.is_some();
+            let sign = if below { 1. } else { -1. };
             let color = trace_color(ui, if bottom { GOLD } else { AQUA });
             let mic_layer = Layer {
                 hat: layer.hat.map(|_| usize::from(bottom)),
@@ -815,17 +804,24 @@ impl Drums {
             let lift = mic_layer.height(dir * radius).abs() * r;
             let anchor =
                 c + vec2(dir.x, dir.y * layer.tilt()) * (radius * r) + vec2(0., sign * lift);
-            let edge = if bottom {
+            let edge = if below {
                 rect.bottom() - 35.
             } else {
                 rect.top() + 35.
             };
-            let space = (anchor.y - edge).abs().max(20.);
-            let offset = space * (*distance / 100.).sqrt();
+            let room = (anchor.y - edge).abs().max(20.);
+            // For a kick reserve the first half below the batter for
+            // the cavity and the rest for the external microphone.
+            let (start, space, limit) = match (id, bottom, mic.inside) {
+                (KICK, true, _) => (room * 0.5, room * 0.5, 100.),
+                (KICK, false, Some(_)) => (0., room * 0.5, mic.shell_cm()),
+                _ => (0., room, 100.),
+            };
+            let offset = start + space * (mic.close / limit).sqrt();
             let pos = anchor + vec2(0., sign * offset);
             let aim = vec2(
-                if dir.x >= 0. { 1. } else { -1. } * angle.to_radians().sin(),
-                sign * angle.to_radians().cos(),
+                if dir.x >= 0. { 1. } else { -1. } * mic.angle.to_radians().sin(),
+                sign * mic.angle.to_radians().cos(),
             );
             let end = pos + aim * 27.;
             p.line_segment([pos, anchor], (1., color.gamma_multiply(0.4)));
@@ -848,21 +844,24 @@ impl Drums {
                 .on_hover_cursor(egui::CursorIcon::ResizeVertical)
                 .on_hover_text("Drag vertically to set distance");
             if let Some(pt) = height.interact_pointer_pos().filter(|_| height.dragged()) {
-                *distance =
-                    (((pt.y - anchor.y) * sign / space).clamp(0., 1.).powi(2) * 100.).max(2.);
+                let travel = ((pt.y - anchor.y) * sign - start) / space;
+                let distance = travel.clamp(0., 1.).powi(2) * limit;
+                let [near, far] = mic.mic_limits();
+                mic.close = distance.clamp(near, far);
             }
             let tilt = handle(1, end)
                 .on_hover_cursor(egui::CursorIcon::Grab)
                 .on_hover_text("Drag the handle to aim the mic");
             if let Some(pt) = tilt.interact_pointer_pos().filter(|_| tilt.dragged()) {
-                *angle = (pt.x - pos.x)
+                mic.angle = (pt.x - pos.x)
                     .abs()
                     .atan2((pt.y - pos.y) * sign)
                     .to_degrees()
                     .clamp(0., 90.);
             }
             p.circle_filled(end, 4., color);
-            let label = if bottom { "Under" } else { "Top" };
+            piece.position_mic(mic, bottom);
+            let label = piece.mic_names(id)[usize::from(bottom)];
             p.text(
                 if bottom {
                     rect.left_bottom() + vec2(10., -8.)
@@ -874,7 +873,7 @@ impl Drums {
                 } else {
                     Align2::LEFT_TOP
                 },
-                format!("{label}   {distance:.0} cm   {angle:.0}°"),
+                format!("{label}   {:.1} cm   {:.0}°", mic.close, mic.angle),
                 FontId::proportional(13.),
                 color,
             );

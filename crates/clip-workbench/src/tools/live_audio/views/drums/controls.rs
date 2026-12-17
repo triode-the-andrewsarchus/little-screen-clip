@@ -79,7 +79,7 @@ pub(super) fn guided(
             1
         } else if label == "Bell Ø" {
             2
-        } else if matches!(suffix, " Hz" | " g" | " dB" | "″") {
+        } else if matches!(suffix, " cm" | " Hz" | " g" | " dB" | "″") {
             1
         } else if matches!(suffix, "" | " mm" | " m" | " s") {
             2
@@ -664,10 +664,8 @@ impl Drums {
         let p = &mut k.pieces[id];
         let default = Kit::default();
         ui.horizontal_wrapped(|ui| {
-            for (i, label) in ["Mix", "Close", "Under", "Overhead", "Room"]
-                .iter()
-                .enumerate()
-            {
+            let [front, rear] = p.mic_names(id);
+            for (i, label) in ["Mix", front, rear, "Overhead", "Room"].iter().enumerate() {
                 ui.selectable_value(&mut self.play.solo, i, *label);
             }
         });

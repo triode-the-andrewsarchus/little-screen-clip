@@ -262,7 +262,7 @@ impl Comparison {
                 ui.weak("Strike the surface or press Space");
             }
             ui.separator();
-            ui.weak("Close + under  ·  before bleed and EQ");
+            ui.weak("Direct mics  ·  before bleed and EQ");
             self.toolbar(ui);
         });
         let (r, res) = graph(ui, h);

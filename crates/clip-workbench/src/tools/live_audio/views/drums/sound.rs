@@ -128,7 +128,7 @@ impl Mics {
         (body + 0.22 * detail).clamp(-1., 1.)
     }
     fn set(&mut self, i: usize, k: &Kit, solo: usize) {
-        let p = k.pieces[i];
+        let p = k.pieces[i].close_mic();
         let under = p.underside();
         self.lift = [p.bass_lift(), under.bass_lift()];
         let sends = k.channels[i];
@@ -156,11 +156,14 @@ impl Mics {
             0,
             1,
             p.close,
-            p.level * near * p.polar.response(p.axis_cosine()),
+            p.level
+                * near
+                * p.polar.response(p.axis_cosine())
+                * if p.inside.is_some() { -1. } else { 1. },
             0.28 + 0.68 * p.radial + 0.45 * p.angle.to_radians().cos(),
             pan,
         );
-        let back = p.under.distance + 2.54 * p.depth;
+        let back = p.under.distance + p.shell_cm();
         add(
             1,
             2,
@@ -169,7 +172,11 @@ impl Mics {
                 * under.polar.response(under.axis_cosine())
                 * (10. / (4. + p.under.distance)).sqrt()
                 * if p.invert { 1. } else { -1. },
-            if i == SNARE { 2.1 } else { 0.21 },
+            match i {
+                SNARE => 2.1,
+                KICK => 1.,
+                _ => 0.21,
+            },
             pan,
         );
         let aligned = if k.align {

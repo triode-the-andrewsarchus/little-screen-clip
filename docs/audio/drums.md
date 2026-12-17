@@ -53,6 +53,8 @@ The scope sums the top and under mics including their gains, delays and relative
 
 ## Place the microphones
 
+For kick, choose **Microphones → Inside** and **Add outside mic**. Listen to each mic separately, then return to **Mix** and blend the outside level. Move the inside capsule toward the beater for a shorter direct path. The signed time estimates when the outside mic receives the hit relative to the first mic. The capsule follows the drum depth when resizing. Switching back to **Beater side** restores the external distance. Moving across the batter head flips the relative polarity switch to keep the pair reinforcing or cancelling as before. You can still reverse the outside channel independently.
+
 For a clearer wire sound, solo the snare's **Under** mic and move it near the strand bed. The wires run along the 90° diameter. Set a short distance and vary **Azimuth** at a fixed radius to hear the difference between the bed and open film. Listen to both mics together and compare **Reverse polarity** for low-end cancellation.
 
 Choose the snare, open **Microphones** and select **Hi-hat** under **Spill from**. Compare cardioid and supercardioid. **Reduce spill** tries positions around the rim and tilts the capsule. It keeps the drum center within 3 dB of the front response and leaves the mic distance and radius alone. The number beside the button describes angular rejection of the selected source. Distance loss, source loudness and the receiving fader also affect what you hear. This follows the snare placement exercise in [Shure’s microphone guide](https://content-files.shure.com/Pubs/microphone-techniques-for-drums/microphone_techniques_for_drums_english.pdf#page=6).

@@ -4,6 +4,31 @@ use super::*;
 use controls::slider;
 use sound::Incidence;
 
+pub(super) fn kick_pair(ui: &mut Ui, p: &mut Piece) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("First mic");
+        let mut inside = p.inside.is_some();
+        ui.selectable_value(&mut inside, false, "Beater side");
+        ui.selectable_value(&mut inside, true, "Inside");
+        if inside != p.inside.is_some() {
+            // The batter face reverses. Preserve the user's relative
+            // phase choice for the pair when crossing the head.
+            p.invert = !p.invert;
+            p.inside = inside.then_some(0.5);
+        }
+        ui.separator();
+        if p.bottom == 0. {
+            if ui.button("Add outside mic").clicked() {
+                p.bottom = 0.45;
+            }
+        } else {
+            let delta = (p.shell_cm() + p.under.distance - p.close_mic().close) / 34.3;
+            ui.monospace(format!("Outside {delta:+.2} ms")).on_hover_text(
+                "Direct path difference from the batter head. Positive means the outside mic receives the hit later.");
+        }
+    });
+}
+
 pub(super) fn controls(
     ui: &mut Ui,
     id: usize,
@@ -11,6 +36,9 @@ pub(super) fn controls(
     default: &Piece,
     target: &mut Option<usize>,
 ) {
+    if id == KICK {
+        kick_pair(ui, p);
+    }
     let other = |&src: &usize| src != id && (src < TIMP) == (id < TIMP);
     let mut source = target.filter(other).unwrap_or(match id {
         SNARE => HAT,
@@ -34,16 +62,12 @@ pub(super) fn controls(
         ui.weak("Drag the mics on the kit or in the side view");
     });
     for bottom in [false, true] {
-        let title = if bottom { "Under mic" } else { "Close mic" };
+        let title = p.mic_names(id)[usize::from(bottom)];
         let ink = if bottom { GOLD } else { AQUA };
         ui.push_id(title, |ui| {
             panel(ui, title, ink, |ui| {
-                let mut mic = if bottom { p.underside() } else { *p };
-                let base = if bottom {
-                    default.underside()
-                } else {
-                    *default
-                };
+                let mut mic = p.mic(bottom);
+                let base = default.mic(bottom);
                 slider(ui, "Level", &mut mic.level, 0., 1., base.level, "");
                 ui.horizontal_wrapped(|ui| {
                     polar(ui, &mut mic.polar, ink);
@@ -66,7 +90,13 @@ pub(super) fn controls(
                     base.azimuth,
                     "°",
                 );
-                slider(ui, "Distance", &mut mic.close, 2., 100., base.close, " cm");
+                let [near, far] = mic.mic_limits();
+                let (label, reset) = if mic.inside.is_some() {
+                    ("From batter", mic.shell_cm() * 0.5)
+                } else {
+                    ("Distance", base.close)
+                };
+                slider(ui, label, &mut mic.close, near, far, reset, " cm");
                 slider(ui, "Angle", &mut mic.angle, 0., 90., base.angle, "°");
                 rejection(ui, id, source, &mut mic, bottom);
                 p.position_mic(mic, bottom);
