@@ -1,9 +1,11 @@
 //! One bounded, sample-clocked kit. No file I/O, locks, per-hit allocation
 //! or device discovery on the mixer callback.
+mod console;
 use super::{
     model::*,
     voice::{RATE, Voice},
 };
+use console::{Console, Levels, Spill};
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering::Relaxed},
@@ -26,6 +28,7 @@ pub struct Play {
     pub strength: f32,
     pub looping: bool,
     pub solo: usize,
+    pub solos: u32,
     pub percussion: bool,
 }
 impl Default for Play {
@@ -39,6 +42,7 @@ impl Default for Play {
             strength: 0.76,
             looping: false,
             solo: 0,
+            solos: 0,
             percussion: false,
         }
     }
@@ -77,7 +81,8 @@ struct Tap {
     focus: f32,
 }
 struct Mics {
-    taps: [Tap; 7],
+    taps: [Tap; 6],
+    spill: [Spill; N],
     line: Vec<[f32; 4]>,
     pos: usize,
 }
@@ -85,16 +90,17 @@ impl Mics {
     fn new() -> Self {
         Self {
             taps: Default::default(),
+            spill: Default::default(),
             line: vec![[0.; 4]; 4096],
             pos: 0,
         }
     }
     fn set(&mut self, i: usize, k: &Kit, solo: usize) {
         let p = k.pieces[i];
-        let x = LAYOUT[i].0;
+        let sends = k.channels[i];
         let distances = distances(i, k);
         let delay = |cm: f32| (cm * RATE / 34300.).round() as usize;
-        let pan = [(1. - x).sqrt(), x.sqrt()];
+        let pan = [1.; 2];
         let near = (10. / (4. + p.close)).sqrt();
         let mut add = |n: usize, group, cm, level: f32, b: f32, stereo: [f32; 2]| {
             let on = solo == 0 || group == solo;
@@ -138,7 +144,7 @@ impl Mics {
                 2 + side,
                 3,
                 (d - aligned).max(0.),
-                k.overhead * 74. / d.max(40.),
+                k.overhead * sends.overhead * 74. / d.max(40.),
                 1.1,
                 stereo,
             );
@@ -146,29 +152,44 @@ impl Mics {
                 4 + side,
                 4,
                 d + if side == 0 { 530. } else { 790. },
-                k.room * 0.49,
+                k.room * sends.room * 0.49,
                 0.54,
                 stereo,
             );
         }
-        add(6, 1, 56. + x * 44., k.bleed * 0.6, 0.58, [pan[1], pan[0]]);
+        for (dest, tap) in self.spill.iter_mut().enumerate() {
+            *tap = Spill::between(i, dest, k, solo);
+        }
     }
-    fn frame(&mut self, [body, detail]: [f32; 2], local: [f32; 2]) -> [f32; 2] {
+    fn capture(
+        &mut self,
+        id: usize,
+        [body, detail]: [f32; 2],
+        local: [f32; 2],
+        buses: &mut Levels,
+    ) {
         self.line[self.pos] = [body, detail, local[0], local[1]];
-        let mut mix = [0.; 2];
+        for (tap, bus) in self.spill.iter().zip(buses.iter_mut()) {
+            tap.feed(self, bus);
+        }
         for (i, t) in self.taps.iter().enumerate() {
             let [low, hi, top, under] = self.line[self.pos.wrapping_sub(t.delay) & 4095];
             let patch = if i == 0 { top } else { under };
             let sample = low + (patch - low) * t.focus + hi * t.bright;
+            let mix = &mut buses[match i {
+                0 | 1 => id,
+                2 | 3 => OVERHEAD,
+                _ => ROOM,
+            }];
             mix[0] += sample * t.level[0];
             mix[1] += sample * t.level[1];
         }
         self.pos = (self.pos + 1) & 4095;
-        mix
     }
 }
 struct Engine {
     state: Setup,
+    console: Console,
     voices: [Voice; N],
     mics: [Mics; N],
     radiation: [f32; N],
@@ -184,6 +205,7 @@ impl Engine {
             voices: std::array::from_fn(|i| Voice::new(i, state.kit.pieces[i])),
             mics: std::array::from_fn(|_| Mics::new()),
             state,
+            console: Console::default(),
             radiation: [0.; N],
             transfer: [[0.; N]; N],
             next: 0.,
@@ -192,10 +214,12 @@ impl Engine {
             pedal_age: 0,
         };
         s.route();
+        s.console.settle();
         s
     }
     fn route(&mut self) {
         let k = &self.state.kit;
+        self.console.set(k, self.state.play.solos);
         for (i, m) in self.mics.iter_mut().enumerate() {
             m.set(i, k, self.state.play.solo);
             for (j, g) in self.transfer[i].iter_mut().enumerate() {
@@ -215,7 +239,10 @@ impl Engine {
             self.step = 0;
             self.next = 0.;
         }
-        if new.kit != last.kit || new.play.solo != last.play.solo {
+        if new.kit != last.kit
+            || new.play.solo != last.play.solo
+            || new.play.solos != last.play.solos
+        {
             let aperture = new.kit.pieces[HAT].open;
             if aperture != last.kit.pieces[HAT].open {
                 self.pedal(aperture);
@@ -294,7 +321,7 @@ impl Engine {
             }
             self.next -= 1.;
         }
-        let mut sum = [0.; 2];
+        let mut buses = Levels::default();
         let mut next = [0.; N];
         for (i, force) in next.iter_mut().enumerate() {
             let drive = self.transfer[i]
@@ -306,18 +333,10 @@ impl Engine {
             // Only sound pressure drives neighbours. Microphone gains and room
             // returns must never feed back into the membranes.
             *force = (audio[0] + 0.22 * audio[1]).clamp(-1., 1.);
-            let [l, r] = self.mics[i].frame(audio, self.voices[i].local);
-            sum[0] += l;
-            sum[1] += r;
+            self.mics[i].capture(i, audio, self.voices[i].local, &mut buses);
         }
         self.radiation = next;
-        if self.state.kit.mono {
-            sum = [(sum[0] + sum[1]) * 0.5; 2];
-        }
-        sum.map(|x| {
-            let v = x * 0.28;
-            v / (1. + v.abs())
-        })
+        self.console.mix(buses, self.state.kit.mono)
     }
 }
 // 4 ms peak buckets retain the attack of a stick even at low UI frame rates.
@@ -331,7 +350,7 @@ pub struct Snapshot {
 }
 struct Stream {
     motion: rtrb::Producer<Snapshot>,
-    scope: rtrb::Producer<[f32; 2]>,
+    scope: rtrb::Producer<([f32; 2], Levels)>,
     peak: [f32; 2],
     frames: usize,
     engine: Engine,
@@ -368,7 +387,9 @@ impl Iterator for Stream {
         self.peak[1] = self.peak[1].max(r.abs());
         self.frames += 1;
         if self.frames == 192 {
-            let _ = self.scope.push(self.peak);
+            let _ = self
+                .scope
+                .push((self.peak, std::mem::take(&mut self.engine.console.peaks)));
             self.peak = [0.; 2];
             self.frames = 0;
         }
@@ -378,7 +399,8 @@ impl Iterator for Stream {
 #[derive(Default)]
 pub struct Audio {
     pub motion: Option<rtrb::Consumer<Snapshot>>,
-    scope: Option<rtrb::Consumer<[f32; 2]>>,
+    scope: Option<rtrb::Consumer<([f32; 2], Levels)>>,
+    pub meters: Levels,
     pub peaks: std::collections::VecDeque<[f32; 2]>,
     activity: Option<std::time::Instant>,
     tx: Option<rtrb::Producer<Message>>,
@@ -403,7 +425,12 @@ impl Audio {
             self.stop();
             return false;
         }
-        while let Ok(peak) = rx.pop() {
+        while let Ok((peak, levels)) = rx.pop() {
+            for (channel, amps) in self.meters.iter_mut().zip(levels) {
+                for (v, x) in channel.iter_mut().zip(amps) {
+                    *v = (*v * 0.986).max(x);
+                }
+            }
             if self.peaks.len() >= 500 {
                 self.peaks.pop_front();
             }

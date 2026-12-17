@@ -17,14 +17,22 @@ fn pick(ui: &mut Ui, label: &str, v: &mut usize, names: &[&str]) {
             });
     });
 }
-fn slider(ui: &mut Ui, label: &str, v: &mut f32, min: f32, max: f32, reset: f32, suffix: &str) {
+pub(super) fn slider(
+    ui: &mut Ui,
+    label: &str,
+    v: &mut f32,
+    min: f32,
+    max: f32,
+    reset: f32,
+    suffix: &str,
+) {
     ui.horizontal(|ui| {
         ui.add_sized(
             [105., 24.],
             egui::Label::new(label).halign(egui::Align::LEFT),
         );
         ui.spacing_mut().slider_width = (ui.available_width() - 112.).clamp(50., 330.);
-        let decimals = if suffix == " Hz" || suffix == "″" {
+        let decimals = if suffix == " Hz" || suffix == " dB" || suffix == "″" {
             1
         } else if suffix.is_empty() || suffix == " mm" {
             2

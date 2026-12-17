@@ -398,3 +398,93 @@ fn all_cymbal_designs_ring_across_the_playable_dynamic_range() {
         }
     }
 }
+
+#[test]
+fn close_mic_spill_is_a_delayed_receiver_path_independent_of_source_fader() {
+    let mut kit = Kit {
+        coupling: 0.,
+        bleed: 1.,
+        ..Default::default()
+    };
+    let capture = |kit| {
+        let mut e = Engine::new(
+            Setup {
+                kit,
+                play: Play {
+                    solos: 1 << SNARE,
+                    ..Default::default()
+                },
+            },
+            Default::default(),
+        );
+        e.strike(HAT, 0.79, 0.91);
+        (0..1920).map(|_| e.frame()[0]).collect::<Vec<_>>()
+    };
+    let original = capture(kit);
+    assert!(original[..20].iter().all(|&x| x == 0.));
+    assert!(original.iter().any(|x| x.abs() > 0.0001));
+    kit.channels[HAT].mute = true;
+    assert_eq!(capture(kit), original);
+    kit.channels[SNARE].spill[HAT] = 0.;
+    assert!(capture(kit).iter().all(|&x| x == 0.));
+    kit.channels[SNARE].spill[HAT] = 1.;
+    kit.channels[SNARE].mute = true;
+    assert!(capture(kit).iter().all(|&x| x == 0.));
+}
+
+#[test]
+fn close_mute_does_not_remove_the_drum_from_overheads() {
+    let mut kit = Kit {
+        coupling: 0.,
+        bleed: 0.,
+        ..Default::default()
+    };
+    kit.channels[KICK].mute = true;
+    kit.channels[ROOM].mute = true;
+    let mut e = engine(kit);
+    e.strike(KICK, 0.15, 0.8);
+    for _ in 0..4800 {
+        e.frame();
+    }
+    assert_eq!(e.console.peaks[KICK], [0.; 2]);
+    assert!(e.console.peaks[OVERHEAD][0] > 0.);
+    assert_eq!(e.console.peaks[MASTER], e.console.peaks[OVERHEAD]);
+}
+
+#[test]
+fn old_kit_documents_load_with_flat_channel_strips() {
+    let mut document = serde_json::to_value(Kit::default()).unwrap();
+    document.as_object_mut().unwrap().remove("channels");
+    for p in document["pieces"].as_array_mut().unwrap() {
+        for field in ["plate", "stick", "tip", "azimuth", "under"] {
+            p.as_object_mut().unwrap().remove(field);
+        }
+    }
+    let kit: Kit = serde_json::from_value(document).unwrap();
+    assert!(kit.valid());
+    assert_eq!(kit.channels[SNARE].trim, 0.);
+    assert_eq!(kit.pieces[SNARE].under.distance, 6.);
+}
+
+#[test]
+fn polarity_and_mono_apply_after_close_channel_pan() {
+    let mut kit = Kit::default();
+    kit.channels[KICK].pan = -1.;
+    let mut input = Levels::default();
+    input[KICK] = [1.; 2];
+    let sample = |kit: &Kit| {
+        let mut desk = Console::default();
+        desk.set(kit, 0);
+        desk.settle();
+        desk.mix(input, kit.mono)
+    };
+    let left = sample(&kit);
+    assert!(left[0] > 0.);
+    assert_eq!(left[1], 0.);
+    kit.channels[KICK].invert = true;
+    assert_eq!(sample(&kit), [-left[0], 0.]);
+    kit.mono = true;
+    let mono = sample(&kit);
+    assert_eq!(mono[0], mono[1]);
+    assert!(mono[0] < 0.);
+}

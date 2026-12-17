@@ -1,6 +1,7 @@
 //! Playable drum workbench and guided acoustic tuning.
 mod controls;
 mod library;
+mod mix;
 mod model;
 mod motion;
 mod profiles;
@@ -26,6 +27,8 @@ pub(in crate::tools::live_audio) struct Drums {
     motion: motion::Motion,
     flash: [f64; N],
     page: usize,
+    mix_mode: bool,
+    mix_channel: usize,
     pedal_source: Option<(std::sync::Arc<str>, u8)>,
     tuner: tune::Tuner,
     audio: Audio,
@@ -50,7 +53,11 @@ impl Drums {
         self.error.clear();
     }
     fn select(&mut self, i: usize) {
+        if self.play.percussion != (i >= TIMP) {
+            self.play.solos = 0;
+        }
         self.play.selected = i;
+        self.mix_channel = i;
         self.play.percussion = i >= TIMP;
         if metal(i) && self.page == 1 {
             self.page = 0;
@@ -157,32 +164,23 @@ impl Drums {
     }
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
+            if ui.selectable_label(!self.mix_mode, "Kit").clicked() {
+                self.mix_mode = false;
+            }
+            if ui.selectable_label(self.mix_mode, "Mixer").clicked() {
+                self.mix_mode = true;
+                self.mix_channel = self.play.selected;
+                self.play.solo = 0;
+                self.tuner.stop();
+            }
+            if (self.play.solos != 0 || self.play.solo != 0) && ui.button("Clear solo").clicked() {
+                self.play.solos = 0;
+                self.play.solo = 0;
+            }
+            ui.separator();
             self.library.controls(ui, &mut self.kit);
             ui.separator();
-            if ui
-                .button(if self.b {
-                    "Copy B → A"
-                } else {
-                    "Copy A → B"
-                })
-                .clicked()
-            {
-                self.other = Some(self.kit);
-                self.other_name.clone_from(&self.library.selected);
-            }
-            for (b, name) in [(false, "A"), (true, "B")] {
-                if ui.selectable_label(self.b == b, name).clicked() && self.b != b {
-                    if self.other.is_none() {
-                        self.other_name.clone_from(&self.library.selected);
-                    }
-                    std::mem::swap(&mut self.other_name, &mut self.library.selected);
-                    self.library.name.clear();
-                    let other = self.other.get_or_insert(self.kit);
-                    std::mem::swap(&mut self.kit, other);
-                    self.b = b;
-                    self.undo = Default::default();
-                }
-            }
+            self.compare_kits(ui);
             crate::tools::history(ui, &mut self.undo, &mut self.kit);
             ui.separator();
             let label = if self.midi_on {
@@ -372,29 +370,7 @@ impl Drums {
         }
         bars(&voice, AQUA, 0.);
     }
-    pub(in crate::tools::live_audio) fn show(
-        &mut self,
-        ui: &mut Ui,
-        setup: &Setup,
-        reference: f32,
-    ) {
-        self.poll(ui.ctx());
-        self.keys(ui);
-        self.midi(ui);
-        let now = ui.input(|i| i.time);
-        let lights = self.audio.lights.swap(0, Relaxed);
-        for (i, t) in self.flash.iter_mut().enumerate() {
-            if lights & (1 << i) != 0 {
-                *t = now;
-            }
-        }
-        if self.audio.poll() || self.play.looping {
-            ui.ctx().request_repaint_after(Duration::from_millis(25));
-        }
-        ui.spacing_mut().interact_size.y = 26.;
-        ui.spacing_mut().item_spacing = vec2(7., 5.);
-        self.header(ui);
-        let height = ui.available_height().clamp(610., 2000.);
+    fn kit_view(&mut self, ui: &mut Ui, height: f32, setup: &Setup, reference: f32) {
         let width = (ui.available_width() * 0.38).clamp(410., 610.);
         crate::tools::layout::split(ui, height - 4., width, |left, right| {
             self.transport(right);
@@ -418,6 +394,36 @@ impl Drums {
             }
             self.inspector(left, setup, reference);
         });
+    }
+    pub(in crate::tools::live_audio) fn show(
+        &mut self,
+        ui: &mut Ui,
+        setup: &Setup,
+        reference: f32,
+    ) {
+        self.poll(ui.ctx());
+        self.keys(ui);
+        self.midi(ui);
+        let now = ui.input(|i| i.time);
+        let lights = self.audio.lights.swap(0, Relaxed);
+        for (i, t) in self.flash.iter_mut().enumerate() {
+            if lights & (1 << i) != 0 {
+                *t = now;
+            }
+        }
+        if self.audio.poll() || self.play.looping {
+            ui.ctx().request_repaint_after(Duration::from_millis(25));
+        }
+        ui.spacing_mut().interact_size.y = 26.;
+        ui.spacing_mut().item_spacing = vec2(7., 5.);
+        self.header(ui);
+        self.motion.capture(self.play.selected, &mut self.audio);
+        let height = ui.available_height().clamp(610., 2000.);
+        if self.mix_mode {
+            self.mixer(ui, height);
+        } else {
+            self.kit_view(ui, height, setup, reference);
+        }
         if self.page != 1 {
             self.tuner.stop();
         }
@@ -450,4 +456,33 @@ fn mapping(note: u8) -> Option<(usize, f32)> {
         67 => (ROTO, 0.34),
         _ => return None,
     })
+}
+
+impl Drums {
+    fn compare_kits(&mut self, ui: &mut Ui) {
+        if ui
+            .button(if self.b {
+                "Copy B → A"
+            } else {
+                "Copy A → B"
+            })
+            .clicked()
+        {
+            self.other = Some(self.kit);
+            self.other_name.clone_from(&self.library.selected);
+        }
+        for (b, name) in [(false, "A"), (true, "B")] {
+            if ui.selectable_label(self.b == b, name).clicked() && self.b != b {
+                if self.other.is_none() {
+                    self.other_name.clone_from(&self.library.selected);
+                }
+                std::mem::swap(&mut self.other_name, &mut self.library.selected);
+                self.library.name.clear();
+                let other = self.other.get_or_insert(self.kit);
+                std::mem::swap(&mut self.kit, other);
+                self.b = b;
+                self.undo = Default::default();
+            }
+        }
+    }
 }

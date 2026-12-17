@@ -26,7 +26,7 @@ impl Motion {
         self.cursor = 0.;
         self.paused = false;
     }
-    fn capture(&mut self, id: usize, audio: &mut Audio) {
+    pub(super) fn capture(&mut self, id: usize, audio: &mut Audio) {
         if self.id != Some(id) {
             self.clear();
             self.id = Some(id);
@@ -219,7 +219,6 @@ fn cycle(ui: &mut Ui, title: &str, index: &mut usize, values: &[&str]) {
 
 impl Drums {
     pub fn surfaces(&mut self, ui: &mut Ui, h: f32) {
-        self.motion.capture(self.play.selected, &mut self.audio);
         if self.motion.focused {
             self.closeup(ui, h);
         } else if ui.available_width() > 825. {

@@ -11,6 +11,12 @@ Open **Audio → Drums** or run `clip-workbench --tool drums` in its own window.
 
 Set the hi-hat opening, strike the hat and hold Shift to close it. Release quickly for a splash. For a partial close use the **Open** control or a MIDI pedal. Enable **MIDI** for all inputs. The kit accepts common GM drum notes, note velocity, polyphonic pressure to choke and CC4 for continuous hi-hat pressure. With CC4, the pedal sets the gap even when the pad sends a closed-hat note. Notes 65–67 are local extensions for the three percussion pieces. **Stop all** turns off the loop, MIDI and audio.
 
+## Mix a kit
+
+Open **Mixer** and play a loop. Each strip listens to one microphone pair or stereo bus. Use **Edit mic** to set the top and underside balance or **Place microphones** to move them. **M** mutes the channel, **S** solos it and **Ø** reverses its polarity. Solo several channels to hear them together. Check **Mono** while changing the under-mic polarity or aligning the overheads to hear cancellations.
+
+To hear the kick through the snare mic, solo the snare strip, then strike the kick. Adjust **Kick** under **Bleed into this mic**. The **Kit bleed** control sets the overall strength. The overhead and room sends work independently of close-mic mutes. The room bus approximates two delayed paths, without a full room impulse response. Each channel has a low cut and two broad shelves. Channel settings follow the saved kit, while solos are temporary.
+
 ## Compare cymbals
 
 Pick a piece, then choose **Load a design** in Build. This replaces plate construction and mounting. It leaves your mics, pedal position, stick and damping alone. Try the same Bell, Bow and Edge strikes with Copy A → B. A zero-diameter bell makes a flat ride. The turned lip is a fraction of the radius, taper is the reduction in gauge at the edge, and Bottom / top changes the relative thickness of the lower hat.

@@ -386,7 +386,10 @@ impl Voice {
         }
     }
     pub fn modes(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
-        self.modes[..self.count].iter().map(|m| (m.hz, m.weight))
+        self.modes[..self.count]
+            .iter()
+            .filter(|m| m.hz > 0.)
+            .map(|m| (m.hz, m.weight))
     }
     pub fn frame(&mut self, p: Piece, drive: f32) -> [f32; 2] {
         if self.ring < 0.00001 && self.contact < 0.001 && drive.abs() < 1e-6 {

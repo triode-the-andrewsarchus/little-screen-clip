@@ -147,6 +147,8 @@ pub struct Piece {
 }
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Kit {
+    #[serde(default = "channels")]
+    pub channels: [Channel; CHANNELS],
     pub pieces: [Piece; N],
     pub overhead: f32,
     pub height: f32,
@@ -218,6 +220,7 @@ impl Kit {
         });
         Self {
             pieces,
+            channels: channels(),
             coupling: 0.38,
             overhead: 0.45,
             height: 120.,
@@ -230,6 +233,7 @@ impl Kit {
     }
     pub fn valid(&self) -> bool {
         self.pieces.iter().enumerate().all(|(i, p)| p.valid(i))
+            && self.channels.iter().all(Channel::valid)
             && [self.coupling, self.overhead, self.room, self.bleed]
                 .iter()
                 .all(|v| (0.0..=1.).contains(v))
@@ -547,5 +551,58 @@ impl Plate {
         let cup = (1. - (r / self.bell.max(0.001)).powi(2)).max(0.).powi(2) * self.bell * 0.45;
         let flange = (r - 1. + self.lip).max(0.) / self.lip.max(0.001);
         cup + self.bow * 0.22 * (1. - r * r) + self.lip * 0.84 * flange.powi(2)
+    }
+}
+
+pub const OVERHEAD: usize = N;
+pub const ROOM: usize = N + 1;
+pub const MASTER: usize = N + 2;
+pub const CHANNELS: usize = N + 3;
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Channel {
+    pub trim: f32,
+    pub pan: f32,
+    pub mute: bool,
+    pub invert: bool,
+    pub low_cut: f32,
+    pub bass: f32,
+    pub air: f32,
+    pub overhead: f32,
+    pub room: f32,
+    pub spill: [f32; N],
+}
+impl Default for Channel {
+    fn default() -> Self {
+        Self {
+            trim: 0.,
+            pan: 0.,
+            mute: false,
+            invert: false,
+            low_cut: 0.,
+            bass: 0.,
+            air: 0.,
+            overhead: 1.,
+            room: 1.,
+            spill: [1.; N],
+        }
+    }
+}
+pub fn channels() -> [Channel; CHANNELS] {
+    std::array::from_fn(|i| Channel {
+        pan: LAYOUT.get(i).map_or(0., |pos| pos.0 * 2. - 1.),
+        ..Default::default()
+    })
+}
+impl Channel {
+    fn valid(&self) -> bool {
+        (-60.0..=12.).contains(&self.trim)
+            && (-1.0..=1.).contains(&self.pan)
+            && (0.0..=360.).contains(&self.low_cut)
+            && (-12.0..=12.).contains(&self.bass)
+            && (-12.0..=12.).contains(&self.air)
+            && (0.0..=1.).contains(&self.overhead)
+            && (0.0..=1.).contains(&self.room)
+            && self.spill.iter().all(|v| (0.0..=1.).contains(v))
     }
 }
