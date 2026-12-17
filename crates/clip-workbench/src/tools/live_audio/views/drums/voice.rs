@@ -15,6 +15,7 @@ pub use wires::Positions;
 
 pub const RATE: f32 = super::super::stereo::RATE as f32;
 const KICK_RESPONSE: f32 = 0.82;
+const TOM_RESPONSE: f32 = 1.55;
 
 #[derive(Default, Clone, Copy)]
 struct Mode {
@@ -68,7 +69,7 @@ impl Mode {
                 _ => 1.2,
             },
             SNARE => 1.1,
-            2..=4 => 1.55,
+            2..=4 => TOM_RESPONSE,
             KICK => KICK_RESPONSE,
             TAIKO => 0.14,
             _ => 3.15,
@@ -310,19 +311,22 @@ impl Voice {
                 m.tune(1.);
             }
         }
-        if self.id == KICK {
-            // A close capsule also hears the net air displaced by the
-            // concentric rings, even when it sits over a nodal circle.
-            // Use the fundamental's pickup pattern for that broad field.
-            let scale = KICK_RESPONSE * area * p.head_mass(KICK, 0) / load;
-            let top = surface::pickup(KICK, 0, p)[0];
-            let bottom = surface::pickup(KICK, 0, under)[0];
-            for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
-                let gain = scale * surface::ring_mean(KICK, k);
-                m.radiation += gain;
-                m.mic[0] += gain * top;
-                m.under[0] += gain * bottom * m.underside;
-            }
+        let response = match self.id {
+            KICK => KICK_RESPONSE,
+            2..=4 => TOM_RESPONSE,
+            _ => return,
+        };
+        // A close capsule also hears the net air displaced by the
+        // concentric rings, even when it sits over a nodal circle.
+        // Use the fundamental's pickup pattern for that broad field.
+        let scale = response * area * p.head_mass(self.id, 0) / load;
+        let top = surface::pickup(self.id, 0, p)[0];
+        let bottom = surface::pickup(self.id, 0, under)[0];
+        for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
+            let gain = scale * surface::ring_mean(self.id, k);
+            m.radiation += gain;
+            m.mic[0] += gain * top;
+            m.under[0] += gain * bottom * m.underside;
         }
     }
     fn kettle_ratios(p: Piece, pitch: f32) -> [f32; 10] {
@@ -486,11 +490,16 @@ impl Voice {
         let b = stiff(1);
         let delta = (p.head_pitch(0).powi(2) - p.head_pitch(1).powi(2)) / 1.593_f32.powi(2);
         let split = (a - b + delta).hypot(2. * (a * b).sqrt());
-        self.modes[14].configure(
-            (pitch * pitch + split).sqrt(),
-            tail * 0.35,
-            0.23 / (1. + vent * 15.),
-        );
+        let companion = (pitch * pitch + split).sqrt();
+        // Both tom modes move the same patch of film. For this pair
+        // compare velocities, cancelling the 1/f displacement scaling
+        // in head_radiation. Keep each head's participation below.
+        let weight = if (2..=4).contains(&i) {
+            companion / pitch
+        } else {
+            0.23 / (1. + vent * 15.)
+        };
+        self.modes[14].configure(companion, tail * 0.35, weight);
         // Eigenvectors of the two mass-normalised heads. The companion
         // compresses the cavity, so its far head moves in the opposite direction.
         let top = (0.5 * (1. - (a - b + delta) / split.max(1e-6))).clamp(0., 1.);
@@ -590,6 +599,9 @@ impl Voice {
         let texture = match self.id {
             TIMP => 0.32,
             TAIKO => 1.15,
+            // The tom tip noise and structural attack rise approximately
+            // with strike energy, faster than the pitched motion.
+            2..=4 => 2. * v,
             // The beater click grows much faster than the low drum note.
             // Yielding felt changes more with impact speed than hard tips.
             KICK => 2.5 * (v / 0.73).powf(3. - hardness),
@@ -622,7 +634,7 @@ impl Voice {
             0.006 + (1. - hardness.min(1.)) * 0.013
         };
         if let Some(body) = &mut self.body {
-            body.place(self.id, r, angle);
+            body.place(self.id, self.strike);
             if self.id == KICK {
                 body.beater(p.variant, v);
             }
@@ -845,6 +857,9 @@ impl Voice {
             let tension = p.tension(self.id, 0) * PI * (0.0127 * p.size).powi(2);
             let stretch = match self.id {
                 KICK => 56.,
+                // The two-head tom recordings bend most at low tension.
+                // The effective compliance is fitted to isolated strikes.
+                2..=4 if p.two_heads(self.id) => 64.,
                 2..=4 => 16.,
                 ROTO => 150.,
                 TAIKO => 52.,
@@ -901,6 +916,10 @@ impl Voice {
             0.984
         } else if self.id == KICK {
             1. - 0.00022 * (0.4 + 1.5 * p.damping.min(0.4)) * self.kick_load
+        } else if (2..=4).contains(&self.id) && p.two_heads(self.id) {
+            // Small excess loss during large excursions. Because glide
+            // tracks the running strain, a soft tap cannot reset it.
+            1. - 0.00032 * self.glide
         } else if self.id == TIMP {
             // Larger excursions transfer energy out of the pitched family
             // fastest during the attack. Leave the small-signal tail intact.
@@ -1195,6 +1214,52 @@ impl Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn harder_floor_strokes_bend_and_brighten_then_settle() {
+        let p = Kit::default().pieces[4];
+        let hit = |velocity| {
+            let mut v = Voice::new(4, p);
+            v.hit(p, 0.27, velocity, 0.);
+            let mut glide = 0.;
+            let mut head = 0.;
+            let mut detail = 0.;
+            for _ in 0..3360 {
+                let [_, high] = v.frame(p, 0.);
+                glide += v.glide;
+                head += v.local[0].powi(2);
+                detail += high.powi(2);
+            }
+            for _ in 3360..21600 {
+                v.frame(p, 0.);
+            }
+            (glide / 3360., detail / head, v.glide)
+        };
+        let soft = hit(0.26);
+        let hard = hit(1.);
+        assert!(soft.0 < 0.03 && (0.07..0.20).contains(&hard.0));
+        assert!(hard.1 > 5. * soft.1);
+        assert!(hard.2 < 0.02);
+    }
+
+    #[test]
+    fn a_floor_tom_radiates_the_first_ring_and_the_compression_mode() {
+        let p = Kit::default().pieces[4];
+        let mut voice = Voice::new(4, p);
+        voice.hit(p, 0.27, 0.73, 0.);
+        let mut energy = [0.; 3];
+        for _ in 0..4320 {
+            voice.frame(p, 0.);
+            for (e, k) in energy.iter_mut().zip([0, 3, 14]) {
+                let mode = &voice.modes[k];
+                *e += dot(mode.y, mode.mic).powi(2);
+            }
+        }
+        assert!(energy[0] > 0.);
+        for partial in &energy[1..] {
+            assert!((0.002..0.25).contains(&(partial / energy[0])));
+        }
+    }
 
     #[test]
     fn tom_air_ring_is_limited_separately_from_the_heads() {

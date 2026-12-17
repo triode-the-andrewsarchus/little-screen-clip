@@ -407,8 +407,10 @@ fn overheads_keep_the_pitched_tom_arrival_and_reset_when_the_pair_collapses() {
 
 #[test]
 fn snare_overheads_hear_the_wire_path_after_the_direct_arrival() {
-    let mut kit = Kit::default();
-    kit.spread = 0.;
+    let mut kit = Kit {
+        spread: 0.,
+        ..Kit::default()
+    };
     kit.pieces[SNARE].bottom = 0.;
     let mut m = Mics::new();
     let mut last = 0;

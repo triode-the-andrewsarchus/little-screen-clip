@@ -194,12 +194,17 @@ impl Body {
         click
     }
 
-    pub(super) fn place(&mut self, id: usize, radius: f32, angle: f32) {
+    pub(super) fn place(&mut self, id: usize, [radius, angle, strength]: [f32; 3]) {
         // Near the bearing edge the tip can see a large reaction force
         // despite moving very little film. Use the overlap of the first
         // axisymmetric mode for the head path, plus a weaker hoop path.
         let (_, overlap) = surface::radial(id, 0, radius);
         self.coupling = (0.10 + 1.18 * overlap.powi(2)).min(1.);
+        // Match the tip texture's velocity dependence on the toms.
+        // The existing ring and the force on the stick stay unchanged.
+        if (2..=4).contains(&id) {
+            self.coupling *= 2. * strength;
+        }
         // Rotate the incoming impulse only. Moving the next strike
         // cannot turn the existing vibration or the receiver with it.
         let phase_per_hz = self.snare_phase.map(|phase| phase * radius * angle.sin());
@@ -310,7 +315,7 @@ mod tests {
         for id in [SNARE, 2, 4] {
             let mut short = Body::default();
             short.configure(id, Kit::default().pieces[id]);
-            short.place(id, 0.3, 0.);
+            short.place(id, [0.3, 0., 0.5]);
             short.sample(70., 1.);
             let mut long = short.clone();
             for _ in 0..32 {
@@ -329,11 +334,11 @@ mod tests {
         let p = Kit::default().pieces[SNARE];
         let mut body = Body::default();
         body.configure(SNARE, p);
-        body.place(SNARE, 0.34, 0.);
+        body.place(SNARE, [0.34, 0., 0.5]);
         body.sample(70., 1.);
         body.sample(0., 1.);
         let mut second = body.clone();
-        second.place(SNARE, 0.34, 0.23);
+        second.place(SNARE, [0.34, 0.23, 0.5]);
         second.configure(SNARE, p);
         for mode in second.modes.iter().chain(&second.contact) {
             assert!((dot(mode.tip, mode.tip) - 1.).abs() < 1e-5);
@@ -403,7 +408,7 @@ mod tests {
     fn upper_modes_keep_ringing_between_impacts_and_stop_at_rest() {
         let mut body = Body::default();
         body.configure(KICK, Kit::default().pieces[KICK]);
-        body.place(KICK, 0.1, 0.);
+        body.place(KICK, [0.1, 0., 0.5]);
         assert_eq!(body.sample(60., 1.), 0.);
         body.sample(55., 1.);
         let mut free = body.clone();
@@ -414,7 +419,7 @@ mod tests {
         free.sample(0., 1.);
         let mut new_hit = Body::default();
         new_hit.configure(KICK, Kit::default().pieces[KICK]);
-        new_hit.place(KICK, 0.1, 0.);
+        new_hit.place(KICK, [0.1, 0., 0.5]);
         new_hit.sample(60., 1.);
         for _ in 0..256 {
             let expected = free.sample(0., 1.) + new_hit.sample(0., 1.);

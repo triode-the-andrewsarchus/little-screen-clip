@@ -72,6 +72,19 @@ fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
     gain * hz / (cutoff * cutoff + hz * hz).sqrt() * (p.size / 18.).powi(2)
 }
 
+// The bow and edge share the low bending band of the same ride.
+fn ride_flex_hz(p: Piece) -> f32 {
+    (425. * (21. / p.size) * (p.thickness / 1.4).sqrt()).clamp(180., 1100.)
+}
+
+fn ride_flex(hz: f32, p: Piece) -> f32 {
+    if p.holes == PRACTICE {
+        return 0.;
+    }
+    let center = ride_flex_hz(p);
+    1. / (1. + ((hz / center - 1.) * 4.).powi(4))
+}
+
 fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
     let g = p.plate;
     let bottom = id == HAT && k % 2 == 1;
@@ -101,8 +114,12 @@ fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
         // The bow carries energy well after the local cup ping has
         // faded. Broad empirical weighting from the ride recordings.
         let bow = 1. / (1. + (hz / 2450.).powi(8));
-        let sustained = 0.64 + 2.4 * near_mount + 1.2 * (hz / 1900.).min(1.).powi(2);
-        t60 * (1. + bow * sustained) / (1. + 0.8 * near_mount.powi(2))
+        let sustain = if p.holes == PRACTICE { 0.64 } else { 0.82 };
+        let sustained = sustain + 2.4 * near_mount + 1.2 * (hz / 1900.).min(1.).powi(2);
+        // The stronger low motion also loses energy faster. Without
+        // this loss it builds up into a drone in continuous playing.
+        let coupled = ride_flex(hz, p);
+        t60 * (1. + bow * sustained) / (1. + 0.8 * near_mount.powi(2) + 2.35 * coupled)
     } else if id == HAT {
         // A free plate leaves a quiet middle register after the hiss.
         let mid = 1. / (1. + ((hz - 3100.) / 1190.).powi(4));
@@ -224,6 +241,10 @@ impl Voice {
             self.wash.tip_band = 0.77 - 0.49 * cup + 0.075 * tilt * bow;
             self.excitation[0] *= (1. + 0.30 * rim) * (1. + 2.5 * cup);
             self.excitation[1] *= (1. - 0.78 * rim) * (0.1 + 0.9 * bow);
+            // Gentle bow strokes excite fewer short wavelengths.
+            let pressure = 1. - (1. - v) * self.wash.bow;
+            self.wash.tip_band *= 0.77 + 0.23 * pressure;
+            self.excitation[2] *= 0.61 + 0.39 * pressure;
             self.excitation[0] *= 1. + 0.18 * tilt;
             self.excitation[1] *= 1. + 0.12 * tilt;
             self.excitation[2] *= 1. + 0.18 * tilt;
@@ -302,7 +323,14 @@ impl Voice {
             let (order, spatial) = surface::radial(self.id, k, r);
             let edge = spatial * (1. - bell).powi(2) * (0.6 + r) * (1. + flange * 0.7);
             let texture = 1. + scatter * (g.hammer * 0.36 + flange * 0.4);
-            let pressure = (edge + bell_gain) * texture * tip;
+            // Flexural motion extends inward from the free edge. A
+            // short tip hit also couples through the stiff cup.
+            let flex = if self.id == RIDE {
+                (1. - self.wash.edge) * (0.65 - 0.53 * bell) * ride_flex(m.hz, p)
+            } else {
+                0.
+            };
+            let pressure = (edge + bell_gain + flex) * texture * tip;
             let transfer = if self.id == HAT && k % 2 == 1 {
                 0.65 * (1. - p.open)
             } else {
@@ -431,11 +459,11 @@ mod tests {
     }
 
     #[test]
-    fn hat_tip_adds_a_brief_treble_attack_before_the_ringing_pair() {
-        for open in [0., 1.] {
-            let mut p = Kit::default().pieces[HAT];
+    fn hat_and_ride_tips_add_a_brief_treble_attack_before_the_ring() {
+        for (id, open) in [(HAT, 0.), (HAT, 1.), (RIDE, 0.)] {
+            let mut p = Kit::default().pieces[id];
             p.open = open;
-            let mut v = Voice::new(HAT, p);
+            let mut v = Voice::new(id, p);
             v.hit(p, 0.58, 0.76, 0.);
             let mut previous = 0.;
             let mut treble = |frames| {
@@ -451,7 +479,10 @@ mod tests {
             let first = treble(48);
             treble(144);
             let ring = treble(528);
-            assert!(ring > 0. && first > 3. * ring, "{open}: {first}, {ring}");
+            assert!(
+                ring > 0. && first > 3. * ring,
+                "{id} {open}: {first}, {ring}"
+            );
         }
     }
 
@@ -775,12 +806,29 @@ impl Wash {
         self.directional = (self.directional + transient * self.bow).min(2.8);
     }
 
+    // Sub-millisecond contact on the ride bow or the upper hi-hat.
+    fn contact(&mut self, loss: f32) -> f32 {
+        self.directional *= loss;
+        if self.directional < 1e-9 {
+            self.directional = 0.;
+        }
+        self.directional
+    }
+
     pub fn ping(&mut self, noise: f32, attack: f32, loss: f32, loss_rate: f32) -> Pair {
         self.smooth += self.tip_band * (noise - self.smooth);
-        let ping = (self.decay_tip(loss) * 0.63 + 0.94 * attack) * self.smooth;
-        // About 9 ms including the tip sound's own decay.
-        self.directional *= loss * 0.99769;
-        let onset = self.directional * self.smooth;
+        let tap = self.decay_tip(loss);
+        let mut ping = (tap * 0.38 + 0.86 * attack) * self.smooth;
+        let drive = noise * (tap + 0.36 * attack);
+        for m in &mut self.bands[2..] {
+            m.y[0] += m.weight * drive;
+            m.step(loss);
+            ping += m.x[0];
+        }
+        // The first contact radiates before the broader diffuse tap.
+        let contact = 2.72 * self.contact(loss * 0.964) * noise;
+        ping += contact;
+        let onset = 1.6 * contact;
         if self.moving.max(self.radiated) < 1e-6 {
             return [ping, onset];
         }
@@ -832,12 +880,9 @@ impl Wash {
         // The loose pair sustains more midrange than a tight tick.
         let loose = 4. * open * (1. - open).powi(2);
         let shoulder = self.shoulder_noise(hiss, loss);
-        self.directional *= 0.963 * loss;
-        if self.directional < 1e-9 {
-            self.directional = 0.;
-        }
+        let tip = self.contact(0.963 * loss);
         self.hat_ring *= self.fast_loss * loss * (1. - 0.00012 * self.pair_contact);
-        let drive = hiss * (self.hat_ring + 2.15 * self.directional);
+        let drive = hiss * (self.hat_ring + 2.15 * tip);
         let mut paired = 0.;
         for m in &mut self.bands {
             m.y[0] += m.weight * drive;
@@ -846,7 +891,7 @@ impl Wash {
         }
         shoulder
             + paired
-            + hiss * (sizzle + 0.91 * self.hat_ring + 4.4 * self.directional)
+            + hiss * (sizzle + 0.91 * self.hat_ring + 4.4 * tip)
             + (0.88 + 1.32 * open * open + loose) * self.bright_out * ring
     }
 
@@ -886,9 +931,17 @@ impl Wash {
         if id == RIDE {
             // Fit the initial low ridge of edge strikes on 20–22 inch rides.
             // Opposed kicks in a split pair give a swell before the hiss.
-            let hz = (425. * (21. / p.size) * (p.thickness / 1.4).sqrt()).clamp(180., 1100.);
+            let hz = ride_flex_hz(p);
             self.bands[0].configure(hz - 7., 0.535, 1.);
             self.bands[1].configure(hz + 7., 0.535, 1.);
+            // Two unresolved groups of higher partials colour the
+            // tip sound. Scale them with the plate, as for the edge.
+            let center = (hz / 425.).clamp(0.64, 1.3);
+            self.bands[2].configure(5120. * center, 0.030, 1.);
+            self.bands[3].configure(11300. * center, 0.016, 1.);
+            for (m, g) in self.bands[2..].iter_mut().zip([0.34, 0.25]) {
+                m.weight = (2. * (1. - m.loss * m.loss)).sqrt() * g;
+            }
         } else {
             self.configure_bands(id, p);
         }

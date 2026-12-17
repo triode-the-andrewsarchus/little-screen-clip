@@ -471,3 +471,17 @@ For the following check, use 0–60 ms from 5% of each channel's peak. Compare 8
 | Studio after | 12 | 1.3 | 2.2 |
 
 Studio still understates the first band. The wide spread in the second makes a single larger treble boost difficult to justify. The raw and close channels are independent of this overhead change.
+
+## Floor tom dynamics
+
+The earlier model reproduced a plausible bass tail on several dry drums but barely changed character between light and heavy strokes. Higher concentric modes now radiate through the same area average used for kick. Both members of the coupled fundamental pair radiate according to their normal velocities. The attack gains follow the strike strength, leaving the existing ring alone. On double-headed toms, stronger strain raises the effective tension and adds a little loss while the head is moving furthest.
+
+Compare the early 0–70 ms pitch to 220–540 ms in cents. At 27% radius, strengths 0.26 and 1 gave glides of 4 and 54 cents on the Studio floor tom. The new estimates are 15 and 181 cents. The relative 1–4.4 kHz change grew from 1.1 to 9.6 dB. DRSKit and CrocellKit floors had 16–57 cents of glide on light hits, 255–345 on the strongest. The [MDLib](https://www.mattprockup.com/percussion-dataset) centre strokes gave 49 and 244 cents. See Prockup, Schmidt, Scott and Kim, *Toward Understanding Expressive Percussion Through Content Based Analysis*, ISMIR 2013. Real stroke energy and the simulated strength scale have no absolute calibration.
+
+For consecutive hits use 110–210 ms for the later pitch. Three [Tama 16×14 passages](https://www.bonedo.de/artikel/tama-superstar-classic-schlagzeug-test/) and two [Sonor 14×12 passages](https://www.bonedo.de/artikel/sonor-player-special-edition-sse-13-player-4pc-test/) gave median drops of 31, 65, 75, 121 and 162 cents. Before, the corresponding renders gave 9, 12, 11, 14 and 19. Now they give 36, 42, 43, 75 and 77. These are inferred floor tom runs in mixed reviews. The stroke pattern and pitches are approximate. Across 34 EXA tunings tested at three strengths the settled error rose from 18.7 to 20.0 cents. Comparing the attack to the published pitch gave 35.6 to 75.1 cents. Hard strikes can overshoot the pitch on those examples, which lack force labels.
+
+## Continuous ride strokes
+
+Compare the first six taps of [24 rides played by Nick D’Virgilio](https://www.sweetwater.com/insync/ride-cymbal-shootout-with-sound-samples/). The same wood tips and overheads let us compare the initial contact and low ringing sound across diameters. The low band already responded to edge hits. Exciting the existing bending modes from the bow and more weakly from the cup made the Studio bow's 20 dB decay grow from 780 to 1670 ms in a first trial. Increasing loss in that band brought it back to 780 ms. Two short groups of higher partials colour the stick sound. The model estimates group centres from size and thickness.
+
+For repeated taps the 260–672 Hz share rose from −14.6 to −8.2 dB against −6.4 dB on 18 rides and −4.3 dB on six more used to check the initial design. The final revision used feedback from both sets. For 188 matched bow events in FreeJazz, LatinJazz and ModalJazz, the Studio mix rose from −14.2 to −9.3 dB against −9.3 dB recorded. The spectral centroid still averaged higher, about 5.2 vs 3.5 kHz. Seven FreeJazz bell hits showed the opposite problem, with more low ring than recorded. Bell position, previous notes and model choice matter. Perforated practice rides skip the extra low coupling.
