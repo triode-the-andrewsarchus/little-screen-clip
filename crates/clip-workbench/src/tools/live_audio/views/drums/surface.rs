@@ -163,6 +163,22 @@ fn capsule_radius(p: Piece, height: f32) -> f32 {
     (p.radial - 0.90 * p.polar.gradient() * height * p.angle.to_radians().sin()).max(0.)
 }
 
+// Additional near-field pressure at the beater. Smooth the distance
+// over a few cm of moving film around the contact patch. The exponent
+// and bound are empirical, over and above the ordinary mic attenuation.
+pub fn beater_pickup(p: Piece, [r, angle, _]: [f32; 3]) -> f32 {
+    let radius = p.size * 1.27;
+    let mic = capsule_radius(p, p.close / radius);
+    let cos = (angle - p.azimuth.to_radians()).cos();
+    let lateral_sq = radius.powi(2) * (mic * mic + r * r - 2. * mic * r * cos);
+    let spread_sq = 5_f32.powi(2) + (p.beater.patch_mm * 0.05).powi(2);
+    let distance_sq = p.close.powi(2) + lateral_sq + spread_sq;
+    // A capsule further down the shell averages over the patch.
+    // Fit this extra loss to the damped, ported kick comparisons.
+    let axial = 1. / (1. + (p.close / 15.).powi(4));
+    axial * (16_f32.powi(2) / distance_sq).powf(0.75).min(4.)
+}
+
 // The strand lanes run along the y diameter. A close mic just under
 // the wires picks up more local detail than one facing the open film.
 // Smooth the distance over the finite patch of moving coils.

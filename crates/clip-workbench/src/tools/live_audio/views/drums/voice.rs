@@ -326,6 +326,7 @@ impl Voice {
             body.configure(self.id, p);
             if self.id == KICK {
                 body.configure_port(p, self.modes[11].hz);
+                body.beater_focus = surface::beater_pickup(p.close_mic(), self.strike);
             }
         }
         self.configure_radiation(p.close_mic());
@@ -766,6 +767,7 @@ impl Voice {
             body.place(self.id, self.strike);
             if self.id == KICK {
                 body.beater(p.variant, v);
+                body.beater_focus = surface::beater_pickup(p.close_mic(), self.strike);
             } else if (2..=4).contains(&self.id) {
                 body.tom_tip(p.hardness(), v);
             }
@@ -1255,6 +1257,7 @@ impl Voice {
             shell.pressure(impact, loss, p.inside.is_some(), &mut self.local);
             let scatter = self.noise as i16 as f32 / 32768.;
             let [inner, outer] = shell.beater_click(scatter, self.low, self.attack);
+            self.local[0] += shell.knock(impact, resonance, inner);
             detail += inner;
             outer
         } else {

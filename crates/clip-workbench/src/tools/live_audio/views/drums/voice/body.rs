@@ -22,6 +22,8 @@ pub(super) struct Body {
     tip: [f32; 3],
     texture: [Pair; 2],
     stick_load: Pair,
+    pub(super) beater_focus: f32,
+    face_gain: f32,
 }
 
 impl Body {
@@ -214,6 +216,7 @@ impl Body {
             (4400., 0.32),
             (4000., 1.),
         ][variant];
+        self.face_gain = gain;
         self.coupling *= gain;
         if matches!(variant, 1..=3) {
             self.coupling *= 0.5 + 1.6 * velocity * velocity;
@@ -283,6 +286,18 @@ impl Body {
     pub(super) fn silence_tip(&mut self) {
         self.stick_load = [0.; 2];
         self.texture = [[0.; 2]; 2];
+    }
+
+    // A close capsule hears the moving patch before the load spreads
+    // over the head. Reject the slow force component already carried by
+    // the low modes, including sustained pressure from a buried beater.
+    pub(super) fn knock(&mut self, force: f32, ring: f32, click: f32) -> f32 {
+        let load = &mut self.stick_load[0];
+        *load += (2. * PI * 200. / RATE) * (force - *load);
+        if load.abs() < 1e-20 {
+            *load = 0.;
+        }
+        self.beater_focus * (0.020 * self.face_gain * (*load - force) + 8.0 * ring + 1.6 * click)
     }
 
     pub(super) fn beater_click(&mut self, scatter: f32, low: f32, attack: f32) -> Pair {
@@ -518,6 +533,34 @@ mod tests {
             second.sample(0., 1.);
             assert_ne!(body.modes[0].y, second.modes[0].y);
         }
+    }
+
+    #[test]
+    fn local_beater_pressure_follows_the_patch_and_rejects_static_load() {
+        let mut p = Kit::default().pieces[KICK];
+        p.radial = 0.48;
+        p.angle = 0.;
+        p.azimuth = 90.;
+        let strike = [p.radial, PI * 0.5, 0.76];
+        let near = surface::beater_pickup(p, strike);
+        p.azimuth = -90.;
+        assert!(near > 3. * surface::beater_pickup(p, strike));
+        p.azimuth = 90.;
+        p.inside = Some(0.55);
+        assert!(near > 6. * surface::beater_pickup(p.close_mic(), strike));
+
+        let mut body = Body {
+            beater_focus: near,
+            ..Default::default()
+        };
+        body.beater(0, strike[2]);
+        assert!(body.knock(20., 0., 0.) < -0.2);
+        for _ in 0..960 {
+            body.knock(20., 0., 0.);
+        }
+        assert!(body.knock(20., 0., 0.).abs() < 1e-5);
+        body.rest();
+        assert_eq!(body.knock(0., 0., 0.), 0.);
     }
 
     #[test]
