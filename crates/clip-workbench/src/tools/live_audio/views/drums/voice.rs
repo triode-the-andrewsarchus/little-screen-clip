@@ -222,6 +222,7 @@ impl Resonator {
 pub struct Voice {
     modes: [Mode; PARTS],
     bank: Motion,
+    tip: Axes<PARTS>,
     hoop: [Resonator; 5],
     pub(super) cross_stick: bool,
     body: Option<Box<body::Body>>,
@@ -280,6 +281,7 @@ impl Voice {
         let mut v = Self {
             modes: [Mode::default(); PARTS],
             bank: Motion::default(),
+            tip: Axes::default(),
             hoop: [Resonator::default(); 5],
             cross_stick: false,
             body: (id < HAT).then(Box::default),
@@ -334,7 +336,7 @@ impl Voice {
         self.modes[k] = Mode::default();
         self.bank.x.set(k, [0.; 2]);
         self.bank.y.set(k, [0.; 2]);
-        self.bank.tip.set(k, [0.; 2]);
+        self.tip.set(k, [0.; 2]);
     }
     #[cfg(test)]
     fn install(&mut self, solution: Option<Arc<Solution>>, p: Piece) {
@@ -914,9 +916,7 @@ impl Voice {
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
             let spot = surface::basis(self.id, k, r.min(1. - 0.5 * patch), angle);
             let rolloff = 1. / (1. + (patch * m.hz / p.pitch(self.id)).powi(2));
-            self.bank
-                .tip
-                .set(k, spot.map(|x| x * m.participation * rolloff));
+            self.tip.set(k, spot.map(|x| x * m.participation * rolloff));
             // The felt's finite patch suppresses high bending modes,
             // but surface texture adds a small broadband impulse.
             if self.id == TIMP && k >= 13 {
@@ -1115,7 +1115,7 @@ impl Voice {
             self.beater_deflection = 0.;
             return;
         }
-        let [speed, inverse_mass] = self.bank.contact(self.count);
+        let [speed, inverse_mass] = self.bank.contact(self.count, &self.tip);
         // A held foot damps the struck patch. Modes with a node under
         // the beater lose no energy to it, unlike a global decay change.
         let j = if self.stick.active() {
@@ -1140,7 +1140,7 @@ impl Voice {
                 1. / RATE,
             )
         };
-        self.bank.impulse(self.count, j);
+        self.bank.impulse(self.count, &self.tip, j);
     }
     pub fn field(&self) -> Field {
         let mut field = [[0.; 2]; PARTS];

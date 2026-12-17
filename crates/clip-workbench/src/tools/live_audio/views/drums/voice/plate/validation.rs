@@ -26,7 +26,7 @@ fn contact_motion_and_microphone_share_the_solved_axes_even_after_a_second_hit()
     let shapes = s.sample(r, a);
     for (k, q) in shapes.into_iter().enumerate() {
         assert_eq!(v.modes[k].asymmetry, [s.families[k].split, 0.]);
-        let tip = v.bank.tip.pair(k);
+        let tip = v.tip.pair(k);
         assert!((tip[0] * q[1] - tip[1] * q[0]).abs() < 2e-5);
     }
     let mut energy = 0.;

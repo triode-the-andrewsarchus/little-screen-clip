@@ -192,7 +192,6 @@ fn ring<S: Simd, const N: usize>(
 pub struct Bank<const N: usize> {
     pub x: Axes<N>,
     pub y: Axes<N>,
-    pub tip: Axes<N>,
     pub mic: Axes<N>,
     pub under: Axes<N>,
     pub inverse_mass: [f32; N],
@@ -208,7 +207,6 @@ impl<const N: usize> Default for Bank<N> {
         Self {
             x: Axes::default(),
             y: Axes::default(),
-            tip: Axes::default(),
             mic: Axes::default(),
             under: Axes::default(),
             inverse_mass: [0.; N],
@@ -262,13 +260,13 @@ impl<const N: usize> Bank<N> {
         dispatch!(Level::new(), simd => render(simd, self, range, loss, grip, plate, seed))
     }
     /// The speed of the contact patch and its inverse effective mass.
-    pub fn contact(&self, count: usize) -> Pair {
+    pub fn contact(&self, count: usize, tip: &Axes<N>) -> Pair {
         assert!(count <= N);
-        dispatch!(Level::new(), simd => contact(simd, self, count))
+        dispatch!(Level::new(), simd => contact(simd, self, count, tip))
     }
-    pub fn impulse(&mut self, count: usize, impulse: f32) {
+    pub fn impulse(&mut self, count: usize, tip: &Axes<N>, impulse: f32) {
         assert!(count <= N);
-        dispatch!(Level::new(), simd => excite(simd, self, count, impulse))
+        dispatch!(Level::new(), simd => excite(simd, self, count, tip, impulse))
     }
 }
 
@@ -329,15 +327,15 @@ fn render<S: Simd, const N: usize>(
 }
 
 #[simd]
-fn contact<S: Simd, const N: usize>(simd: S, bank: &Bank<N>, count: usize) -> Pair {
+fn contact<S: Simd, const N: usize>(simd: S, bank: &Bank<N>, count: usize, tip: &Axes<N>) -> Pair {
     let mut speed = 0.;
     let mut mass = 0.;
     let width = S::f32s::LEN;
     let mut i = 0;
     while i + width <= count {
         let read = |a: &[f32; N]| S::f32s::from_slice(simd, &a[i..i + width]);
-        let a = read(&bank.tip.first);
-        let b = read(&bank.tip.second);
+        let a = read(&tip.first);
+        let b = read(&tip.second);
         let v = read(&bank.y.first) * a + read(&bank.y.second) * b;
         let m = (a * a + b * b) * read(&bank.inverse_mass);
         for j in 0..width {
@@ -347,7 +345,7 @@ fn contact<S: Simd, const N: usize>(simd: S, bank: &Bank<N>, count: usize) -> Pa
         i += width;
     }
     for k in i..count {
-        let [a, b] = bank.tip.pair(k);
+        let [a, b] = tip.pair(k);
         speed += bank.y.first[k] * a + bank.y.second[k] * b;
         mass += (a * a + b * b) * bank.inverse_mass[k];
     }
@@ -355,20 +353,26 @@ fn contact<S: Simd, const N: usize>(simd: S, bank: &Bank<N>, count: usize) -> Pa
 }
 
 #[simd]
-fn excite<S: Simd, const N: usize>(simd: S, bank: &mut Bank<N>, count: usize, j: f32) {
+fn excite<S: Simd, const N: usize>(
+    simd: S,
+    bank: &mut Bank<N>,
+    count: usize,
+    tip: &Axes<N>,
+    j: f32,
+) {
     let width = S::f32s::LEN;
     let mut i = 0;
     while i + width <= count {
         let read = |a: &[f32; N]| S::f32s::from_slice(simd, &a[i..i + width]);
         let gain = read(&bank.inverse_mass) * j;
-        let a = read(&bank.y.first) + gain * read(&bank.tip.first);
-        let b = read(&bank.y.second) + gain * read(&bank.tip.second);
+        let a = read(&bank.y.first) + gain * read(&tip.first);
+        let b = read(&bank.y.second) + gain * read(&tip.second);
         a.store_slice(&mut bank.y.first[i..i + width]);
         b.store_slice(&mut bank.y.second[i..i + width]);
         i += width;
     }
     for k in i..count {
-        bank.y.add(k, j * bank.inverse_mass[k], bank.tip.pair(k));
+        bank.y.add(k, j * bank.inverse_mass[k], tip.pair(k));
     }
 }
 
@@ -390,7 +394,6 @@ mod tests {
             bank.y.set(i, [-t * t, 0.01 + t]);
             bank.mic.set(i, [0.14 * t, 0.1 - t * t]);
             bank.under.set(i, [0.06 - t, -0.13 * t]);
-            bank.tip.set(i, [t - 0.46, t * t + 0.001]);
             bank.inverse_mass[i] = if i % 5 == 3 { 0. } else { 2. + t };
             bank.absorption[i] = 0.4 + t;
             bank.radiation[i] = 2. * t - 0.5;
@@ -403,17 +406,22 @@ mod tests {
     fn ordered_contact_and_impulse_match_scalar_at_every_length() {
         for count in 0..=48 {
             let mut b = fixture();
+            let mut tip = Axes::default();
+            for i in 0..count {
+                let t = i as f32 * 0.017;
+                tip.set(i, [t - 0.46, t * t + 0.001]);
+            }
             let mut speed = 0.;
             let mut mass = 0.;
             let mut y = b.y.clone();
             for i in 0..count {
-                let [a, c] = b.tip.pair(i);
+                let [a, c] = tip.pair(i);
                 speed += a * y.first[i] + c * y.second[i];
                 mass += (a * a + c * c) * b.inverse_mass[i];
                 y.add(i, -0.31 * b.inverse_mass[i], [a, c]);
             }
-            assert_eq!(b.contact(count), [speed, mass]);
-            b.impulse(count, -0.31);
+            assert_eq!(b.contact(count, &tip), [speed, mass]);
+            b.impulse(count, &tip, -0.31);
             assert_eq!(b.y.first, y.first);
             assert_eq!(b.y.second, y.second);
         }

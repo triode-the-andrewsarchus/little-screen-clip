@@ -120,16 +120,16 @@ impl Voice {
         let [r, angle, _] = self.strike;
         let project = projection(self.id, r, angle, span, self.construction.as_deref());
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
-            self.bank.tip.set(k, project(k, m));
+            self.tip.set(k, project(k, m));
         }
         // A brush adds no impact stiffening. Let any existing plate
         // stretch relax on its own clock rather than freezing its phase.
     }
     pub(super) fn stroke_brush(&mut self, p: Piece) {
         let noise = self.rand();
-        let (force, rasp) = self
-            .brush
-            .stroke(self.id, p, noise, &mut self.bank, self.count, None);
+        let (force, rasp) =
+            self.brush
+                .stroke(self.id, p, noise, &mut self.bank, self.count, &self.tip);
         self.force = force;
         if metal(self.id) {
             self.rasp = (self.rasp + rasp).min(1.65);
@@ -171,14 +171,8 @@ impl Voice {
         let Some(hand) = &mut self.sweeper else {
             return 0.;
         };
-        hand.brush.stroke(
-            self.id,
-            p,
-            noise,
-            &mut self.bank,
-            self.count,
-            Some(&hand.weights),
-        );
+        hand.brush
+            .stroke(self.id, p, noise, &mut self.bank, self.count, &hand.weights);
         hand.brush.sound
     }
 }
@@ -252,7 +246,7 @@ impl Brush {
         noise: f32,
         bank: &mut Motion,
         count: usize,
-        weights: Option<&Axes<PARTS>>,
+        patch: &Axes<PARTS>,
     ) -> (f32, f32) {
         let tap = self.cluster();
         let plate = metal(id);
@@ -275,7 +269,6 @@ impl Brush {
         } else {
             self.head_contact(tap, sweep, roughness, noise)
         };
-        let patch = weights.unwrap_or(&bank.tip);
         let speed: f32 = (0..count).map(|k| dot(patch.pair(k), bank.y.pair(k))).sum();
         // A brief load plus irregular tip collisions, resisted by an
         // already moving head. Sustained dragging damps the touched patch.

@@ -423,38 +423,51 @@ impl Stick {
     pub fn active(self) -> bool {
         self.remaining > 0
     }
-    // Hertz F = K delta^(3/2). Integrate only compression; an outgoing
-    // stick cannot pull on the membrane. Substep the light head / hard tip.
-    pub fn advance(&mut self, mut velocity: f32, inverse_mass: f32, dt: f32) -> f32 {
-        let mut impulse = 0.;
+    // Separate the grip update from the contact quadrature so every
+    // hand sees the same moving surface at the start of each substep.
+    pub fn begin_step(&mut self, dt: f32) {
         self.remaining -= 1;
         if self.spring > 0. {
             self.spring = (self.spring + self.squeeze).min(self.limit);
             self.speed += dt * (self.preload - self.spring * self.compression - 10. * self.speed);
         }
-        for _ in 0..4 {
-            let relative = self.speed + self.shaft.advance(dt * 0.25) - velocity;
-            self.compression += relative * (dt * 0.25);
-            if self.compression <= 0. {
-                if self.speed <= 0. && self.spring == 0. && self.shaft.omega == 0. {
-                    self.remaining = 0;
-                    break;
-                }
-                // Local waves can briefly outrun an incoming tip. Keep
-                // tracking its gap so the head can touch it again.
-                continue;
+    }
+
+    // Hertz F = K delta^(3/2). A separating tip cannot pull the film.
+    // Return None only when no further collision is possible this step.
+    pub fn collide(&mut self, velocity: f32, dt: f32) -> Option<f32> {
+        let relative = self.speed + self.shaft.advance(dt) - velocity;
+        self.compression += relative * dt;
+        if self.compression <= 0. {
+            if self.speed <= 0. && self.spring == 0. && self.shaft.omega == 0. {
+                self.remaining = 0;
+                return None;
             }
-            let strain = if self.felt {
-                self.compression.powf(2.54)
-            } else {
-                self.compression * self.compression.sqrt()
+            // Local waves can briefly outrun an incoming tip. Keep
+            // tracking its gap so the head can touch it again.
+            return Some(0.);
+        }
+        let strain = if self.felt {
+            self.compression.powf(2.54)
+        } else {
+            self.compression * self.compression.sqrt()
+        };
+        // Hunt–Crossley damping. Compression takes more work than
+        // unloading returns. Never pull the surfaces together.
+        let factor = (1. + self.shaft.loss * relative).clamp(0., 4.);
+        let j = self.stiffness * strain * dt * factor;
+        self.shaft.velocity -= j * self.shaft.inverse_mass;
+        self.speed -= j / self.mass;
+        Some(j)
+    }
+
+    pub fn advance(&mut self, mut velocity: f32, inverse_mass: f32, dt: f32) -> f32 {
+        self.begin_step(dt);
+        let mut impulse = 0.;
+        for _ in 0..4 {
+            let Some(j) = self.collide(velocity, dt * 0.25) else {
+                break;
             };
-            // Hunt–Crossley damping. Compression takes more work
-            // than unloading returns. Never pull the surfaces together.
-            let factor = (1. + self.shaft.loss * relative).clamp(0., 4.);
-            let j = self.stiffness * strain * (dt * 0.25) * factor;
-            self.shaft.velocity -= j * self.shaft.inverse_mass;
-            self.speed -= j / self.mass;
             velocity += j * inverse_mass;
             impulse += j;
         }

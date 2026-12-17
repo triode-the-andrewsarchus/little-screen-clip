@@ -473,7 +473,7 @@ impl Voice {
                     * m.weight
                     * solved::drive(self.id, p, r, solution.families[k], self.wash.drilled)
                     / (1. + (m.hz / patch).powi(2));
-                self.bank.tip.set(k, shape.map(|x| x * level));
+                self.tip.set(k, shape.map(|x| x * level));
             }
             return;
         }
@@ -530,7 +530,7 @@ impl Voice {
             // moving toward the tip compresses it more on a second hit.
             let level = pressure * m.weight * transfer;
             let (s, c) = (angle * order as f32).sin_cos();
-            self.bank.tip.set(k, [level * c, level * s]);
+            self.tip.set(k, [level * c, level * s]);
         }
     }
     // Reduced, energy-preserving transfer between bending modes. A large
