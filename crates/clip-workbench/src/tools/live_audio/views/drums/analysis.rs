@@ -70,9 +70,7 @@ impl Comparison {
             return;
         }
         h.wave.push(r.sample);
-        if h.contact.len() < 480 {
-            h.contact.push(r.force.max(0.));
-        }
+        h.contact.push(r.force.max(0.));
         if h.wave.len() == HIT_SAMPLES {
             self.finish_hit();
         }
@@ -299,6 +297,14 @@ impl Drums {
     }
 }
 
+pub(super) fn peak_force(newtons: f32) -> String {
+    if newtons < 1. {
+        format!("≈ {:.0} mN peak", newtons * 1000.)
+    } else {
+        format!("≈ {newtons:.1} N peak")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,7 +326,7 @@ mod tests {
             view.ingest(sine(1, tick, 142.));
         }
         let h = view.current.as_ref().unwrap();
-        assert_eq!(h.contact.len(), 480);
+        assert_eq!(h.contact.len(), HIT_SAMPLES);
         assert_eq!(h.contact[29], 75.);
         let (hz, level) = h.peak.unwrap();
         assert!(
@@ -333,6 +339,18 @@ mod tests {
         }
         assert_eq!(view.pinned.unwrap().peak, Some((hz, level)));
         assert!((view.current.unwrap().peak.unwrap().0 - 267.).abs() < 0.15);
+    }
+
+    #[test]
+    fn brush_contacts_are_kept_beyond_the_first_ten_milliseconds() {
+        let mut view = Comparison::default();
+        for tick in 1..=HIT_SAMPLES as u32 {
+            let mut r = sine(1, tick, 180.);
+            r.force = if tick <= 864 { 0.12 } else { 0. };
+            view.ingest(r);
+        }
+        let h = view.current.unwrap();
+        assert_eq!(h.contact.iter().rposition(|&f| f > 0.), Some(863));
     }
 
     #[test]
@@ -362,13 +380,5 @@ mod tests {
             view.ingest(sine(if tick < 300 { 2 } else { 3 }, tick, 200.));
         }
         assert!(view.current.is_none());
-    }
-}
-
-pub(super) fn peak_force(newtons: f32) -> String {
-    if newtons < 1. {
-        format!("≈ {:.0} mN peak", newtons * 1000.)
-    } else {
-        format!("≈ {newtons:.1} N peak")
     }
 }
