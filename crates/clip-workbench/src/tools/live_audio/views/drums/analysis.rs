@@ -3,7 +3,8 @@
 use super::super::spectrum;
 use super::*;
 use little_clip_core::engineering::analysis::SpectrumWindow;
-use sound::{HIT_SAMPLES, Reading};
+use sound::{HIT_SAMPLES, Reading, Trace};
+mod decay;
 use voice::RATE;
 
 #[derive(Default, Clone)]
@@ -11,6 +12,7 @@ struct Hit {
     id: usize,
     serial: u32,
     wave: Vec<f32>,
+    tail: decay::Tail,
     contact: Vec<f32>,
     bins: Vec<f32>,
     peak: Option<(f32, f32)>,
@@ -36,6 +38,8 @@ pub(super) struct Comparison {
     current: Option<Hit>,
     pinned: Option<Hit>,
     pending: Hit,
+    show_decay: bool,
+    follow_pin: bool,
     plans: [Option<meter::Plan>; 4],
 }
 
@@ -46,14 +50,40 @@ impl Comparison {
         }
         let Some(q) = &mut audio.trace else { return };
         while let Ok(r) = q.pop() {
-            if r.id == id {
-                self.ingest(r);
+            match r {
+                Trace::Attack(attack) if attack.id == id => self.ingest(attack),
+                Trace::Level {
+                    id: piece,
+                    serial,
+                    block,
+                    rms,
+                } if piece == id => self.level(id, serial, block, rms),
+                _ => {}
+            }
+        }
+    }
+
+    fn level(&mut self, id: usize, serial: u32, block: usize, rms: f32) {
+        if self.pending.id == id && self.pending.serial == serial && !self.pending.wave.is_empty() {
+            self.pending.tail.append(block, rms);
+            return;
+        }
+        if let Some(hit) = &mut self.current
+            && hit.id == id
+            && hit.serial == serial
+        {
+            hit.tail.append(block, rms);
+            if self.follow_pin
+                && let Some(pin) = &mut self.pinned
+            {
+                pin.tail.append(block, rms);
             }
         }
     }
 
     fn ingest(&mut self, r: Reading) {
         if r.tick == 1 {
+            self.follow_pin = false;
             if self.pending.id == r.id && r.serial == self.pending.serial.wrapping_add(1) {
                 self.finish_hit();
             }
@@ -61,6 +91,7 @@ impl Comparison {
             h.id = r.id;
             h.serial = r.serial;
             h.wave.clear();
+            h.tail = decay::Tail::default();
             h.contact.clear();
         }
         let h = &mut self.pending;
@@ -101,6 +132,7 @@ impl Comparison {
                 .on_hover_text("Keep this strike in gold while adjusting the kit")
                 .clicked()
             {
+                self.follow_pin = true;
                 self.pinned.clone_from(&self.current);
             }
             if let Some(hit) = &self.pinned {
@@ -119,6 +151,41 @@ impl Comparison {
             .iter()
             .map(|h| (h, GOLD))
             .chain(self.current.iter().map(|h| (h, AQUA)))
+    }
+    fn contact_header(&self, ui: &mut Ui, n: usize) {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(format!("Contact  ·  {:.2} ms", n as f32 * 1000. / RATE))
+                .on_hover_text("Estimated normal force at the stick, brush or beater. Pedal and side-stick sounds have no tip impact.");
+            if let Some(hit) = &self.current {
+                let peak = hit.contact.iter().copied().fold(0., f32::max);
+                let text = if peak > 0. {
+                    let time = hit.contact.iter().filter(|&&x| x > 0.).count() as f32 * 1000. / RATE;
+                    format!("{}  ·  {time:.2} ms in contact", peak_force(peak))
+                } else {
+                    "No tip contact".to_string()
+                };
+                ui.colored_label(trace_color(ui, AQUA), text);
+            }
+        });
+    }
+    fn direct_plot(&mut self, ui: &mut Ui, h: f32, tick: usize) {
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.show_decay,false,"Waveform").on_hover_text("Direct mics during the attack");
+            ui.selectable_value(&mut self.show_decay,true,"Decay").on_hover_text("Time since the strike to the last 10 ms block above each threshold, relative to the strongest block. ≥ marks an unfinished tail.");
+            if self.show_decay {
+                for (hit,ink) in self.traces() {
+                    ui.colored_label(trace_color(ui,ink),hit.tail.summary());
+                }
+            } else if let Some(hit) = &self.current {
+                let peak = hit.wave.iter().map(|v| v.abs()).fold(0., f32::max);
+                ui.colored_label(trace_color(ui,AQUA),format!("{:.1} dBFS peak  ·  {:.0} ms", db(peak), hit.wave.len() as f32 * 1000. / RATE));
+            }
+        });
+        if self.show_decay {
+            self.decay_plot(ui, h);
+        } else {
+            self.timeline(ui, h, false, tick);
+        }
     }
     fn timeline(&self, ui: &mut Ui, h: f32, force: bool, tick: usize) {
         let samples: fn(&Hit) -> &[f32] = if force { |h| &h.contact } else { |h| &h.wave };
@@ -145,28 +212,9 @@ impl Comparison {
             .flat_map(|(hit, _)| samples(hit))
             .map(|x| x.abs())
             .fold(1e-6, f32::max);
-        ui.horizontal_wrapped(|ui| {
-            if force {
-                ui.strong(format!("Contact  ·  {} ms", n as f32 * 1000. / RATE))
-                    .on_hover_text("Estimated normal force at the stick, brush or beater. Pedal and side-stick sounds have no tip impact.");
-            } else {
-                ui.strong("Direct mics");
-            }
-            if let Some(hit) = &self.current {
-                let peak = samples(hit).iter().map(|v| v.abs()).fold(0., f32::max);
-                let text = if force {
-                    if peak > 0. {
-                        let time = hit.contact.iter().filter(|&&x| x > 0.).count() as f32 * 1000. / RATE;
-                        format!("{}  ·  {time:.2} ms in contact", peak_force(peak))
-                    } else {
-                        "No tip contact".to_string()
-                    }
-                } else {
-                    format!("{:.1} dBFS peak  ·  {:.0} ms", db(peak), hit.wave.len() as f32 * 1000. / RATE)
-                };
-                ui.colored_label(trace_color(ui, AQUA), text);
-            }
-        });
+        if force {
+            self.contact_header(ui, n);
+        }
         let (rect, _) = graph(ui, h);
         let p = ui.painter_at(rect);
         let plot = rect.shrink(8.);
@@ -289,7 +337,7 @@ impl Drums {
             if !self.motion.pedal_plot(&mut cols[1], chart) {
                 self.analysis.timeline(&mut cols[1], chart, true, tick);
             }
-            self.analysis.timeline(&mut cols[1], chart, false, tick);
+            self.analysis.direct_plot(&mut cols[1], chart, tick);
         });
         self.perform(ui);
         self.analysis

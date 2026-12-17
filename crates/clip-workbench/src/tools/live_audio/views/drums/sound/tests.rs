@@ -179,6 +179,48 @@ fn overhead_alignment_respects_distance_and_preserves_stereo_difference() {
     assert_eq!(m.taps[2].delay, m.taps[0].delay);
 }
 
+#[test]
+fn decay_trace_uses_complete_rms_blocks_from_a_single_hit() {
+    let mut meter = Envelope::default();
+    for tick in 1..=960 {
+        let level = meter.push(SNARE, 7, tick, if tick % 2 == 0 { 1. } else { 0. });
+        if tick % 480 == 0 {
+            let Some(Trace::Level {
+                id: SNARE,
+                serial: 7,
+                block,
+                rms,
+            }) = level
+            else {
+                panic!("missing level")
+            };
+            assert_eq!(block, tick as usize / 480 - 1);
+            assert!((rms - 0.5f32.sqrt()).abs() < 1e-6);
+        } else {
+            assert!(level.is_none());
+        }
+    }
+    for tick in 961..=1440 {
+        assert!(
+            meter
+                .push(if tick == 1100 { KICK } else { SNARE }, 7, tick, 0.5)
+                .is_none()
+        );
+    }
+    for tick in 1..480 {
+        assert!(meter.push(SNARE, 8, tick, 0.).is_none());
+    }
+    assert!(matches!(
+        meter.push(SNARE, 8, 480, 0.),
+        Some(Trace::Level {
+            block: 0,
+            rms: 0.,
+            ..
+        })
+    ));
+    assert!(meter.push(SNARE, 8, u32::MAX, 0.).is_none());
+}
+
 fn comparison_kit(id: usize, r: f32, n: &str) -> Kit {
     let mut kit = Kit {
         bleed: 0.,

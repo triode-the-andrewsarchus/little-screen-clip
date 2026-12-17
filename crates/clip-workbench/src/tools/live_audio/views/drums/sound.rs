@@ -388,6 +388,47 @@ pub struct Snapshot {
     pub held: bool,
 }
 pub const HIT_SAMPLES: usize = 8192;
+pub enum Trace {
+    Attack(Reading),
+    Level {
+        serial: u32,
+        id: usize,
+        block: usize,
+        rms: f32,
+    },
+}
+
+// One direct-mic RMS reading per 10 ms, including the attack. A selection
+// change halfway through a block must never blend two different voices.
+#[derive(Default)]
+struct Envelope {
+    power: f32,
+    next: Option<(usize, u32, u32)>,
+}
+impl Envelope {
+    fn push(&mut self, id: usize, serial: u32, tick: u32, sample: f32) -> Option<Trace> {
+        const BLOCK: u32 = RATE as u32 / 100;
+        if tick == 1 {
+            self.power = 0.;
+        } else if self.next != Some((id, serial, tick)) || tick > 10 * RATE as u32 {
+            self.next = None;
+            return None;
+        }
+        self.next = Some((id, serial, tick + 1));
+        self.power += sample * sample;
+        if !tick.is_multiple_of(BLOCK) {
+            return None;
+        }
+        let rms = (std::mem::take(&mut self.power) / BLOCK as f32).sqrt();
+        Some(Trace::Level {
+            serial,
+            id,
+            block: (tick / BLOCK - 1) as usize,
+            rms,
+        })
+    }
+}
+
 pub struct Reading {
     pub serial: u32,
     pub id: usize,
@@ -408,7 +449,8 @@ fn capture_tick(tick: u32) -> bool {
 type MeterFrame = ([f32; 2], Levels, [f32; CHANNELS]);
 struct Stream {
     tap: super::take::Tap,
-    trace: rtrb::Producer<Reading>,
+    trace: rtrb::Producer<Trace>,
+    envelope: Envelope,
     motion: rtrb::Producer<Snapshot>,
     last_motion: Option<(usize, u32, u32)>,
     scope: rtrb::Producer<MeterFrame>,
@@ -434,14 +476,18 @@ impl Iterator for Stream {
         let id = self.engine.state.play.selected;
         let v = &self.engine.voices[id];
         let tick = v.age();
+        let sample = self.engine.mics[id].direct * console::INPUT_GAIN;
         if tick <= HIT_SAMPLES as u32 {
-            let _ = self.trace.push(Reading {
+            let _ = self.trace.push(Trace::Attack(Reading {
                 serial: v.serial,
                 id,
                 tick,
-                sample: self.engine.mics[id].direct * console::INPUT_GAIN,
+                sample,
                 force: v.force,
-            });
+            }));
+        }
+        if let Some(level) = self.envelope.push(id, v.serial, tick, sample) {
+            let _ = self.trace.push(level);
         }
         let settled = tick == u32::MAX;
         let final_tick = self
@@ -490,7 +536,7 @@ impl Iterator for Stream {
 #[derive(Default)]
 pub struct Audio {
     pub input: super::take::Input,
-    pub trace: Option<rtrb::Consumer<Reading>>,
+    pub trace: Option<rtrb::Consumer<Trace>>,
     pub motion: Option<rtrb::Consumer<Snapshot>>,
     scope: Option<rtrb::Consumer<MeterFrame>>,
     pub meters: Levels,
@@ -557,6 +603,7 @@ impl Audio {
             let stream = Stream {
                 tap: self.input.connect(),
                 trace,
+                envelope: Envelope::default(),
                 motion,
                 last_motion: None,
                 scope,
