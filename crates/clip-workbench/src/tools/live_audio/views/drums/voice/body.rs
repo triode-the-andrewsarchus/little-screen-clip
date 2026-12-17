@@ -6,6 +6,8 @@ use super::*;
 #[derive(Default, Clone)]
 pub(super) struct Body {
     modes: [Mode; 21],
+    contact: [Mode; 3],
+    contact_left: u32,
     coupling: f32,
     peak: f32,
     active: u32,
@@ -91,6 +93,24 @@ impl Body {
             // Resolve each group as a pair instead of one whistling tone.
             mode.asymmetry = [0., 0.026 + (16. + p.depth * 1.25) / hz];
             mode.configure(hz, time * sustain, gain * level);
+        }
+        // Short coupled motion of the batter, hoop and stick. Effective
+        // bands estimated from early close-mic pressure.
+        if id != KICK {
+            let (gain, tail) = if id == SNARE {
+                (56., 0.13)
+            } else {
+                (32., 0.20)
+            };
+            let bands = [
+                (424. * structure, 1.),
+                (543. * head, 0.88),
+                (701. * structure, -0.72),
+            ];
+            for (mode, (hz, weight)) in self.contact.iter_mut().zip(bands) {
+                mode.asymmetry = [0., 0.14];
+                mode.configure(hz, tail * loading, weight * gain);
+            }
         }
     }
 
@@ -182,9 +202,10 @@ impl Body {
         self.port.x = [0.; 2];
         self.port.y = [0.; 2];
         self.active = 0;
+        self.contact_left = 0;
         self.peak = 0.;
         self.texture = [[0.; 2]; 2];
-        for mode in &mut self.modes {
+        for mode in self.modes.iter_mut().chain(&mut self.contact) {
             mode.x = [0.; 2];
             mode.y = [0.; 2];
         }
@@ -205,11 +226,11 @@ impl Body {
             self.peak = force;
         }
         self.outside = 0.;
+        let mut sum = self.contact_motion(force, loss);
         if self.active == 0 {
-            return 0.;
+            return sum;
         }
         self.active -= 1;
-        let mut sum = 0.;
         for mode in &mut self.modes {
             mode.step(loss);
             sum += mode.x[0];
@@ -221,11 +242,55 @@ impl Body {
         }
         sum
     }
+
+    // Integrate the reaction force through release. Two strokes with
+    // the same peak but different contact times excite different modes.
+    fn contact_motion(&mut self, force: f32, loss: f32) -> f32 {
+        if force > 0. && self.contact[0].weight != 0. {
+            // Even the least damped tom loses over 120 dB in 0.6 s.
+            self.contact_left = (RATE * 0.6) as u32;
+        }
+        if self.contact_left == 0 {
+            return 0.;
+        }
+        self.contact_left -= 1;
+        let impulse = force * self.coupling / RATE;
+        let mut velocity = 0.;
+        for mode in &mut self.contact {
+            mode.y[0] += mode.weight * impulse;
+            mode.step(loss);
+            velocity += mode.y[0];
+            if self.contact_left == 0 {
+                mode.x = [0.; 2];
+                mode.y = [0.; 2];
+            }
+        }
+        velocity
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tip_pressure_after_the_peak_changes_the_ring_without_a_second_impact() {
+        for id in [SNARE, 2, 4] {
+            let mut short = Body::default();
+            short.configure(id, Kit::default().pieces[id]);
+            short.place(id, 0.3);
+            short.sample(70., 1.);
+            let mut long = short.clone();
+            for _ in 0..32 {
+                short.sample(0., 1.);
+                long.sample(35., 1.);
+            }
+            assert_eq!(short.modes[0].x, long.modes[0].x);
+            assert!((short.sample(0., 1.) - long.sample(0., 1.)).abs() > 0.01);
+            long.rest();
+            assert_eq!(long.sample(0., 1.), 0.);
+        }
+    }
 
     #[test]
     fn kick_tips_attenuate_the_top_octave_on_both_mics() {

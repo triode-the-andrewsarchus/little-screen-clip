@@ -14,6 +14,7 @@ use std::f32::consts::{PI, TAU};
 pub use wires::Positions;
 
 pub const RATE: f32 = super::super::stereo::RATE as f32;
+const KICK_RESPONSE: f32 = 0.82;
 
 #[derive(Default, Clone, Copy)]
 struct Mode {
@@ -50,6 +51,36 @@ impl Mode {
         self.loss = (-6.908 / (RATE * t60.max(0.015))).exp();
         self.tune(1.);
     }
+    fn head_radiation(&mut self, id: usize, k: usize, p: &Piece, area: f32, load: f32) {
+        self.asymmetry = surface::split(id, k, p);
+        if self.hz <= 0. {
+            self.radiation = 1.;
+            return;
+        }
+        let mass = area * p.head_mass(id, 0) * surface::mass_fraction(id, k);
+        self.inverse_mass = 1. / mass.max(0.0004);
+        // Displacement falls as 1/omega for the same momentum.
+        let response = match id {
+            TIMP => match k {
+                12 => 0.92,
+                0 => 1.7,
+                13.. => 7.,
+                _ => 1.2,
+            },
+            SNARE => 1.1,
+            2..=4 => 1.55,
+            KICK => KICK_RESPONSE,
+            TAIKO => 0.14,
+            _ => 3.15,
+        };
+        // Shell and air resonances receive their weight in head_hit.
+        self.radiation = if auxiliary(id, k) {
+            1.
+        } else {
+            response * mass / load * (p.pitch(id) / self.hz).min(1.) * self.weight
+        };
+    }
+
     // Stationary pillow against the lower part of one or both heads.
     // Average the squared mode over a broad patch. Non-axisymmetric
     // modes also average sin² or cos² over the contact arc. Resistance
@@ -246,6 +277,7 @@ impl Voice {
     }
     fn configure_radiation(&mut self, p: Piece) {
         let area = PI * (p.size * 0.0127).powi(2);
+        let load = 0.016 + 0.06 * area;
         let under = p.underside();
         let double = p.two_heads(self.id);
         let ratio = if double {
@@ -258,35 +290,7 @@ impl Voice {
 
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
             if !metal(self.id) {
-                m.asymmetry = surface::split(self.id, k, &p);
-            }
-            if !metal(self.id) && m.hz > 0. {
-                let mass = area * p.head_mass(self.id, 0) * surface::mass_fraction(self.id, k);
-                m.inverse_mass = 1. / mass.max(0.0004);
-                // Displacement falls as 1/omega for the same momentum.
-                let response = match self.id {
-                    TIMP => match k {
-                        12 => 0.92,
-                        0 => 1.7,
-                        13.. => 7.,
-                        _ => 1.2,
-                    },
-                    SNARE => 1.1,
-                    2..=4 => 1.55,
-                    KICK => 0.82,
-                    TAIKO => 0.14,
-                    _ => 3.15,
-                };
-                // Shell and air resonances receive their weight in head_hit.
-                m.radiation = if auxiliary(self.id, k) {
-                    1.
-                } else {
-                    response * mass / (0.016 + 0.06 * area)
-                        * (p.pitch(self.id) / m.hz).min(1.)
-                        * m.weight
-                };
-            } else if !metal(self.id) {
-                m.radiation = 1.;
+                m.head_radiation(self.id, k, &p, area, load);
             }
             m.underside = match (double, k) {
                 (true, 0) => ratio * upper,
@@ -304,6 +308,20 @@ impl Voice {
             }
             if !metal(self.id) {
                 m.tune(1.);
+            }
+        }
+        if self.id == KICK {
+            // A close capsule also hears the net air displaced by the
+            // concentric rings, even when it sits over a nodal circle.
+            // Use the fundamental's pickup pattern for that broad field.
+            let scale = KICK_RESPONSE * area * p.head_mass(KICK, 0) / load;
+            let top = surface::pickup(KICK, 0, p)[0];
+            let bottom = surface::pickup(KICK, 0, under)[0];
+            for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
+                let gain = scale * surface::ring_mean(KICK, k);
+                m.radiation += gain;
+                m.mic[0] += gain * top;
+                m.under[0] += gain * bottom * m.underside;
             }
         }
     }
@@ -1146,7 +1164,7 @@ impl Voice {
         let rate = if self.id == RIDE {
             if practice { 0.54 } else { 0.38 }
         } else {
-            0.625 + 0.046 * (1. - p.open)
+            0.625 + 0.146 * self.wash.tip_band + 0.046 * (1. - p.open)
         };
         let mut stick = p;
         if self.shoulder {
@@ -1234,6 +1252,28 @@ mod tests {
             assert!(second > 0.05 && second < 1., "{hz} {second}");
             assert!(third > 0.015 && third < 1., "{hz} {third}");
         }
+    }
+
+    #[test]
+    fn kick_rings_radiate_across_a_pickup_node_and_keep_moving_between_hits() {
+        let p = Piece {
+            inside: Some(0.5),
+            ..Kit::default().pieces[KICK]
+        };
+        let mut voice = Voice::new(KICK, p);
+        let pickup = surface::pickup(KICK, 3, p.close_mic())[0];
+        assert!(pickup.abs() < 0.01);
+        assert!(voice.modes[3].mic[0] < -0.05);
+        assert!(voice.modes[8].mic[0] > 0.);
+        voice.hit(p, 0.14, 0.73, 0.);
+        for _ in 0..2400 {
+            voice.frame(p, 0.);
+        }
+        let ring = voice.modes[3];
+        assert!(ring.x[0].hypot(ring.y[0]) > 0.01);
+        voice.hit(p, 0.23, 0.4, 0.);
+        assert_eq!(voice.modes[3].x, ring.x);
+        assert_eq!(voice.modes[3].y, ring.y);
     }
 
     #[test]

@@ -428,3 +428,24 @@ Using the three paired sets from *Wire radiation at the underside capsule*, meas
 | Studio with local impacts | 48 | 2.3 dB | 4.0 dB |
 
 The simulation used six radii from 0.12 to 0.43, eight strengths from 0.45 to 0.961 and a changing azimuth. Median time of the underside envelope maximum in the first 60 ms moved from 41.6 to 27.8 ms, against 18.4–31.7 ms recorded. Top mic high-band level relative to 100–450 Hz changed by just 0.1 dB. The top mic still has less total envelope variation across this window than any of the recorded kits. Contact alone does not account for the difference.
+
+## Hearing the stick, the head and the plate together
+
+The rolling snare in Britpop was missing the middle of the impact. On the Studio kit its 350–850 Hz response remained weak with the wires released. Three short split resonances now follow the reaction force throughout contact. Their effective frequencies vary with shell dimensions, material and head pitch. Their velocities add to the upper groups excited at peak force. The recordings constrain the combined response but cannot tell us which part belongs to the hoop or stick.
+
+Measure the first 35 ms from 5.5% of peak with third-order causal Butterworth filters. Report the median ratio of 350–850 Hz power to the sum of 40–120 and 120–350 Hz power in dB. Use the direct capsule, 12 Studio strikes per drum, the same 127 recorded snares and 96 toms as in *Ring after the attack*.
+
+| Piece | Before | After | DRSKit | CrocellKit |
+| --- | ---: | ---: | ---: | ---: |
+| Snare | −16.1 | −8.0 | −7.7 | −11.6 |
+| High tom | −24.9 | −14.9 | −12.6 | −19.3 |
+| Mid tom | −28.2 | −16.7 | −15.3 | −14.8 |
+| Floor tom | −27.7 | −15.4 | −15.2 | −14.4 |
+
+With the wires off the snare changed from −17.8 to −10.4 dB. The 12 Virtuosity strikes measured −8.3 dB. The mid tom remains relatively weak. These band ratios can hide different fundamentals.
+
+The pedal kick lost too much upper bass at some microphone positions. For each higher concentric mode with radial root z, add its signed area average 2 J₁(z) / z to the spatial pickup. Give that broad field the fundamental's directivity. This is an approximation to the pressure radiated by the moving head. The two coupled lowest modes already include the fundamental and angular modes integrate to zero.
+
+For 319 kick captures across CrocellKit, DRSKit, Virtuosity, Big Rusty and [Naked Drums](https://github.com/sfzinstruments/WilkinsonAudio.NakedDrums), keep the loudest two thirds of each group. Compare 105–180 and 180–350 Hz at 30–100 and 100–200 ms relative to 30–105 Hz at 0–30 ms. Align at 5% peak and use fourth-order zero-phase Butterworth filters. For the 50 Naked Drums inside hits reserved for this comparison, mean absolute error over those four median levels fell from 10.5 to 3.1 dB. CrocellKit inside fell from 12.0 to 3.7 dB. The DRSKit held beater still differed by 18.3 dB. Damped Big Rusty went from 8.4 to 8.7 dB with the stock Studio kick. The amount of internal muffling was unknown.
+
+For hi-hats, separate the initial tip impulse from two high bending bands on each plate. The bottom weight changes the separation within each pair. Closing the plates broadens the peaks. After a 3.8 kHz high pass, compare RMS in the first millisecond to 4–15 ms. The closed and open Studio medians changed from +1.4 and +0.4 dB to +10.7 and +8.6 dB. Big Rusty close hits measured +7.1 and +6.3 dB and Virtuosity overheads +16.7 and +13.4 dB. The 48 and 28 recorded strokes differ in both perspective and technique. Studio used a tip at 58% radius and strengths of 0.36, 0.59, 0.76 and 1.0.

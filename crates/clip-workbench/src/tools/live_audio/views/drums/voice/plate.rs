@@ -230,6 +230,12 @@ impl Voice {
             if p.holes == PRACTICE {
                 self.excitation[2] *= 1. + 2. * (1. - bow);
             }
+        } else if self.id == HAT {
+            self.wash.tip_band = if p.tip == SHOULDER {
+                0.
+            } else {
+                v + 0.10 * tilt
+            };
         } else if self.id == CRASH {
             self.excitation[0] *= 1. + 0.24 * tilt;
             self.excitation[1] *= 1. - 0.18 * tilt;
@@ -245,6 +251,10 @@ impl Voice {
         }
         if self.shoulder {
             self.wash.shoulder(wash * impulse, p.open);
+        } else if self.id == HAT {
+            // Separate the short stick contact from flexural vibration.
+            self.wash.directional = (self.wash.directional + attack * impulse).min(1.5);
+            self.wash.hat_ring = (self.wash.hat_ring + wash * impulse).min(1.5);
         } else {
             self.wash.excite(wash * impulse);
         }
@@ -417,6 +427,31 @@ mod tests {
             assert!(cut.wash.fast_loss < solid.wash.fast_loss);
             assert!(cut.modes[0].loss >= solid.modes[0].loss);
             assert!(radiation(CRASH, p, 600.) / low < radiation(CRASH, p, 8000.) / high);
+        }
+    }
+
+    #[test]
+    fn hat_tip_adds_a_brief_treble_attack_before_the_ringing_pair() {
+        for open in [0., 1.] {
+            let mut p = Kit::default().pieces[HAT];
+            p.open = open;
+            let mut v = Voice::new(HAT, p);
+            v.hit(p, 0.58, 0.76, 0.);
+            let mut previous = 0.;
+            let mut treble = |frames| {
+                let mut sum = 0.;
+                for _ in 0..frames {
+                    let [plate, tip] = v.frame(p, 0.);
+                    let sample = plate + tip;
+                    sum += (sample - previous).powi(2);
+                    previous = sample;
+                }
+                sum / frames as f32
+            };
+            let first = treble(48);
+            treble(144);
+            let ring = treble(528);
+            assert!(ring > 0. && first > 3. * ring, "{open}: {first}, {ring}");
         }
     }
 
@@ -711,8 +746,9 @@ pub(super) struct Wash {
     transfer: f32,
     pub(super) pair_contact: f32,
     edge: f32,
-    tip_band: f32,
+    pub(super) tip_band: f32,
     bow: f32,
+    hat_ring: f32,
     directional: f32,
     moving: f32,
     radiated: f32,
@@ -795,14 +831,29 @@ impl Wash {
         self.bright_out += 0.38 * (self.bright - self.bright_out);
         // The loose pair sustains more midrange than a tight tick.
         let loose = 4. * open * (1. - open).powi(2);
-        self.shoulder_noise(hiss, loss)
-            + hiss * sizzle
+        let shoulder = self.shoulder_noise(hiss, loss);
+        self.directional *= 0.963 * loss;
+        if self.directional < 1e-9 {
+            self.directional = 0.;
+        }
+        self.hat_ring *= self.fast_loss * loss * (1. - 0.00012 * self.pair_contact);
+        let drive = hiss * (self.hat_ring + 2.15 * self.directional);
+        let mut paired = 0.;
+        for m in &mut self.bands {
+            m.y[0] += m.weight * drive;
+            m.step(loss);
+            paired += m.x[0];
+        }
+        shoulder
+            + paired
+            + hiss * (sizzle + 0.91 * self.hat_ring + 4.4 * self.directional)
             + (0.88 + 1.32 * open * open + loose) * self.bright_out * ring
     }
 
     pub fn configure(&mut self, id: usize, p: Piece) {
         if id == HAT {
             self.pair_contact = 1. / (1. + (p.open * 13.).powi(2));
+            self.configure_bands(id, p);
             self.fast_loss = 1. - 0.000032 - 0.000104 * p.open.powi(6) - 0.00006 * p.damping;
             return;
         }
@@ -848,6 +899,18 @@ impl Wash {
         // diameter. The turned China flange shifts less with diameter.
         let g = p.plate;
         let (exponent, ratios, gains, q_factor) = match id {
+            HAT => {
+                // Two clusters of upper bending modes on each plate.
+                // Pressure across the edges broadens both pairs.
+                let bottom = g.bottom_ratio;
+                let q = 5. + 17. * p.open;
+                (
+                    1.,
+                    [0.71, 0.71 * bottom, 1., bottom],
+                    [0.28, 0.15, 0.32, 0.29],
+                    q,
+                )
+            }
             SPLASH => (
                 1.30,
                 [0.46, 0.84, 0.96, 1.32],

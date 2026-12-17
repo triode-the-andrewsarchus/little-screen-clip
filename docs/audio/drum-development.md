@@ -86,3 +86,8 @@ Each pass should check the result in the running workbench or on rendered audio.
 
 - [x] Check direction, relative level, signed rear response, arrival differences and saved kit round trips for A/B, X/Y, ORTF, NOS and Blumlein. The 30 one-second shell comparison renders retained identical WAV bytes using the default pair.
 - [x] At 1080p switch from A/B to ORTF, center on the snare, drag the bar, select Blumlein and play the floor tom through the image display. Centered ORTF gave 3.66 ms on both snare paths. Switching to Blumlein preserved coincident arrivals and gave the off-axis China a polarity warning.
+
+## Critical listening
+
+- [x] Switch the whole kit to raw sound while playing, retain ongoing mic and room histories, and keep the master mute and safety limiter. Check the source label, strike analysis, pin and matched-peak replay in Focus.
+- [x] Check stick contact on both wired and unwired snares, upper bass from the kick across a nodal circle and tip contact in open and closed hats. Compare against isolated recordings and the same performances at matched level.

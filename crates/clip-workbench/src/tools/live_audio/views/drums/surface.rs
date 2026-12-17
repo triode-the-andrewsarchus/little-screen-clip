@@ -141,6 +141,19 @@ pub fn mass_fraction(id: usize, k: usize) -> f32 {
     (scale * libm::jn(m + 1, z as f64) as f32).powi(2) * if m == 0 { 1. } else { 0.5 }
 }
 
+// Signed mean over the entire head. Angular modes cancel. For a
+// concentric mode, integrate J0(z r) over the unit disc. Skip the
+// fundamental shape, already present in the coupled head pair.
+pub fn ring_mean(id: usize, k: usize) -> f32 {
+    match root(id, k) {
+        Some(n) if n != 0 && ROOTS[n].0 == 0 => {
+            let z = ROOTS[n].1;
+            2. * libm::j1(z.into()) as f32 / z
+        }
+        _ => 0.,
+    }
+}
+
 fn capsule_radius(p: Piece, height: f32) -> f32 {
     (p.radial - 0.90 * p.polar.gradient() * height * p.angle.to_radians().sin()).max(0.)
 }
