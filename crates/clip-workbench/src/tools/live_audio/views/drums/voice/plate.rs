@@ -129,7 +129,7 @@ fn plate_split(id: usize, k: usize, p: Piece) -> Pair {
     };
     // Holes lie half a pitch from x, so the perturbation is diagonal
     // in the cosine/sine basis. Hammering adds its own fixed axis.
-    if id == RIDE && k % 8 != 0 {
+    if id == RIDE && !k.is_multiple_of(8) {
         let (s, c) = (k as f32 * 2.4).sin_cos();
         let split = 0.017 * p.plate.hammer;
         [cut + split * c, split * s]

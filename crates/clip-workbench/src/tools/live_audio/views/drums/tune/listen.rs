@@ -13,10 +13,10 @@ pub(super) struct Session {
 }
 
 impl Session {
-    pub fn start(port: String, rate: u32, target: f32, continuous: bool) -> Self {
+    pub fn start(port: String, rate: u32, target: f32, continuous: bool, tom: bool) -> Self {
         let (tx, events) = sync_channel(4);
         let task = Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
-            let mut gate = Gate::new(rate, target);
+            let mut gate = Gate::new(rate, target, tom);
             let mut elapsed = 0_u64;
             let mut heard = false;
             capture::run(&port, None, rate, cancel, |[v, _]| {
@@ -55,6 +55,7 @@ impl Session {
 struct Gate {
     rate: u32,
     target: f32,
+    tail: usize,
     block: usize,
     peak: f32,
     background: f32,
@@ -65,17 +66,21 @@ struct Gate {
 }
 
 impl Gate {
-    fn new(rate: u32, target: f32) -> Self {
+    fn new(rate: u32, target: f32, tom: bool) -> Self {
+        // A hard tom strike can start well above the settled note.
+        // For whole toms only, also sample from 300 to 550 ms.
+        let tail = if tom { rate as usize * 23 / 80 } else { 0 };
         Self {
             rate,
             target,
+            tail,
             block: 0,
             peak: 0.,
             background: 0.,
             since: 0,
             recording: false,
             clipped_samples: 0,
-            data: Vec::with_capacity(rate as usize / 4),
+            data: Vec::with_capacity(tail + rate as usize / 4),
         }
     }
 
@@ -106,7 +111,7 @@ impl Gate {
         if self.since >= rate / 80 {
             self.data.push(x);
         }
-        if self.data.len() < rate / 4 {
+        if self.data.len() < self.tail + rate / 4 {
             return None;
         }
         self.recording = false;
@@ -114,8 +119,24 @@ impl Gate {
         Some(if self.clipped_samples >= 5 {
             Err("Input clipped. Lower the mic gain.".into())
         } else {
-            measure(&self.data, self.rate, self.target)
+            self.reading()
         })
+    }
+    fn reading(&self) -> Reading {
+        let early = &self.data[..self.rate as usize / 4];
+        let late = &self.data[self.tail..];
+        // Keep the early reading if less than 5% of the power remains,
+        // a second hit dominates, or the later spectrum is unclear.
+        if self.tail != 0 {
+            let power = |data: &[f32]| data.iter().map(|x| x * x).sum::<f32>();
+            let start = power(early);
+            if (start * 0.05..=start).contains(&power(late))
+                && let Ok(hz) = measure(late, self.rate, self.target)
+            {
+                return Ok(hz);
+            }
+        }
+        measure(early, self.rate, self.target)
     }
 }
 
@@ -123,9 +144,33 @@ impl Gate {
 mod tests {
     use super::*;
     #[test]
+    fn a_whole_tom_reports_the_settled_note_unless_it_fades() {
+        let sample = |tom, tail| {
+            let mut gate = Gate::new(48000, 75., tom);
+            (0..48000)
+                .find_map(|n| {
+                    let t = n as f32 / 48000. - 0.25;
+                    let (amp, hz) = if t < 0. {
+                        (0., 82.)
+                    } else if t < 0.28 {
+                        (0.2, 82.)
+                    } else {
+                        (tail, 75.)
+                    };
+                    gate.sample(amp * (std::f32::consts::TAU * hz * t).sin())
+                })
+                .unwrap()
+                .unwrap()
+        };
+        assert!((sample(true, 0.08) - 75.).abs() < 0.1);
+        assert!((sample(true, 0.04) - 82.).abs() < 0.1);
+        assert!((sample(false, 0.08) - 82.).abs() < 0.1);
+    }
+
+    #[test]
     fn decaying_hits_rearm_once_and_clipping_does_not_block_the_next_lug() {
         for rate in [44100, 48000, 96000] {
-            let mut gate = Gate::new(rate, 220.);
+            let mut gate = Gate::new(rate, 220., false);
             let mut readings = Vec::new();
             for i in 0..rate * 4 {
                 let time = i as f32 / rate as f32;

@@ -293,17 +293,7 @@ impl Tuner {
         tap
     }
     fn listen_controls(&mut self, ui: &mut Ui, id: usize, p: &Piece, rate: u32, target: f32) {
-        if let Some(session) = &self.job {
-            let (reading, finished) = session.poll();
-            let advance = self.advance && self.side != 2 && session.continuous;
-            if finished {
-                self.job = None;
-            }
-            if let Some(value) = reading {
-                self.accept(value, id, p.lugs, target, advance);
-                ui.ctx().request_repaint();
-            }
-        }
+        self.poll_reading(ui, id, p.lugs, target);
         ui.horizontal_wrapped(|ui| {
             if self.job.is_some() {
                 if ui.button("Stop mic").clicked() {
@@ -328,6 +318,7 @@ impl Tuner {
                                 rate,
                                 target,
                                 continuous,
+                                self.side == 2 && (2..=4).contains(&id) && p.two_heads(id),
                             ));
                         }
                     }
@@ -342,6 +333,20 @@ impl Tuner {
         });
         if self.side != 2 {
             self.lug_sequence(ui, p.lugs);
+        }
+    }
+
+    fn poll_reading(&mut self, ui: &Ui, id: usize, lugs: usize, target: f32) {
+        if let Some(session) = &self.job {
+            let (reading, finished) = session.poll();
+            let advance = self.advance && self.side != 2 && session.continuous;
+            if finished {
+                self.job = None;
+            }
+            if let Some(value) = reading {
+                self.accept(value, id, lugs, target, advance);
+                ui.ctx().request_repaint();
+            }
         }
     }
 
