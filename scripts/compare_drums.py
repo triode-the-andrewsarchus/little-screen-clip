@@ -35,6 +35,28 @@ def spectrum(x, rate, start, end):
             10 * np.log10(power[1500:].sum() + 1e-10))
 
 
+def ring_stats(x, rate):
+    """Strongest 25 Hz slice of the low and high midrange after the attack."""
+    def power(start, end):
+        segment = x[round(start * rate):round(end * rate)]
+        window = segment * np.hanning(len(segment))
+        return abs(np.fft.rfft(window, rate) / len(segment)) ** 2
+
+    if len(x) < round(0.2 * rate) or rate < 8000:
+        return [np.nan] * 4
+    attack = power(0, 0.02).sum()
+    tail = power(0.09, 0.2)
+    values = []
+    for band in (tail[700:1500], tail[1500:4000]):
+        total = band.sum()
+        if not attack or total < attack * 1e-9:
+            values.extend([np.nan, np.nan])
+            continue
+        strongest = np.convolve(band, np.ones(25), mode="valid").max()
+        values.extend([100 * strongest / total, 10 * np.log10(strongest / attack)])
+    return values
+
+
 def stats(audio, rate, extended=False):
     """Attack and body power spectra plus relative decay times."""
     x = audio.astype(np.float64)
@@ -60,6 +82,7 @@ def stats(audio, rate, extended=False):
             audible = len(window) == 19 and window.mean() > energy.max() * 1e-4
             result.append(spectrum(x, rate, start / 1000, (start + 190) / 1000)[1]
                           if audible else np.nan)
+        result.extend(ring_stats(x, rate))
         result.append(10 * len(energy) - result[7] < 100)
     return result
 
@@ -140,15 +163,22 @@ def compare(kind, path, split="train", extended=False):
             if kind == "kick":
                 name = "kick"
             groups[name].append(stats(audio[:, channel] if audio.ndim == 2 else audio, rate, extended))
+    report(groups, kind, path, extended)
+
+
+def report(groups, kind, path, extended):
+    """Show column medians, summing the optional truncation flag separately."""
     if not groups:
         raise ValueError(f"No {kind} recordings in {path}")
     print(f"{kind:24}   n   attack (Hz, centroid, dB hi)   body   last -20 / -40 dB, peak time (ms)")
     if extended:
-        print("Extra columns: centroid at 250 and 800 ms (Hz), takes ending near -40 dB crossing")
+        print("Extra columns include centroids at 250 and 800 ms (Hz), strongest 25 Hz slice "
+              "(% of band, dB vs attack) at 90–200 ms in 700–1500 and 1500–4000 Hz, "
+              "then takes ending near the -40 dB crossing")
     for name, rows in sorted(groups.items()):
         columns = np.array(rows).T
         values = []
-        for column in columns[:11]:
+        for column in (columns[:-1] if extended else columns):
             valid = column[np.isfinite(column)]
             values.append(f"{np.median(valid):.0f}" if len(valid) else "–")
         if extended:

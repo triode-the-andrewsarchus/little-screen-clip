@@ -326,11 +326,17 @@ impl Mics {
                 // The far head provides a second view of the impact.
                 let difference = aperture.min(1.);
                 tap.rear = if near { difference } else { -difference };
+            } else if (2..HAT).contains(&i) {
+                // Distant tom mics pick up much less of the coherent low
+                // head motion than close capsules. Roll off below ka ≈ 1.
+                self.taps[side + 2].cancellation = 1.;
             }
         }
-        if i == KICK {
-            self.corner = 1. - (-34300. / (RATE * radius)).exp();
-        }
+        self.corner = if i == KICK || (2..HAT).contains(&i) {
+            1. - (-34300. / (RATE * radius)).exp()
+        } else {
+            0.
+        };
     }
     fn capture(&mut self, id: usize, [body, detail]: [f32; 2], source: &Voice, buses: &mut Levels) {
         let radiation = [
@@ -373,9 +379,9 @@ impl Mics {
         };
         self.pressure[self.pos % PRESSURE_HISTORY] = [pressure, front];
         self.line[self.pos] = radiation;
-        // Store the kick's axial component once at emission. It occupies
-        // the slot otherwise used for the ride's bow onset.
-        if id == KICK {
+        // Store the low component once at emission. Use the same history
+        // slot as the ride's bow onset. Its delay tracks each overhead.
+        if self.corner > 0. {
             self.bass[2] += (body - self.bass[2]) * self.corner;
             self.line[self.pos][5] = self.bass[2];
         }
@@ -406,19 +412,17 @@ impl Mics {
     }
 
     fn capture_overheads(&mut self, id: usize, bus: &mut [f32; 2]) {
-        // One tap per side. Keep pitched snare and tom heads aligned with
-        // their close mics. Kick radiation also depends on its axial angle.
+        // One tap per side. Scatter only the impact on drums, leaving
+        // the pitched head's first arrival at the geometric delay.
         for (side, t) in self.taps[2..].iter().enumerate() {
             let [low, hi, _, _, back, directional] =
                 self.line[self.pos.wrapping_sub(t.delay) & 4095];
             let scatter = &mut self.scatter[side];
             let sample = if metal(id) {
                 scatter.phase(low + (hi + t.bow * directional) * t.bright, self.pos)
-            } else if id == KICK {
+            } else {
                 let click = t.bright * (hi + t.rear * back);
                 low - t.cancellation * directional + scatter.phase(click, self.pos)
-            } else {
-                low + scatter.phase(hi * t.bright, self.pos)
             };
             bus[side] += sample * t.level[side];
         }

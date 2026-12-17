@@ -5,7 +5,7 @@ use super::*;
 
 #[derive(Default, Clone)]
 pub(super) struct Body {
-    modes: [Mode; 9],
+    modes: [Mode; 21],
     coupling: f32,
     peak: f32,
     active: u32,
@@ -46,17 +46,47 @@ impl Body {
         } else {
             1.
         };
-        let bands = [
-            (lower * material, 1.1, 2.2),
-            (1230. * head, 1., -1.91),
+        // The isolated lower and top groups were too concentrated in
+        // one pair. Share energy with neighbouring modes, keeping the
+        // sum of squared weights and the original decay. Recorded snare
+        // peaks are more distinct than those on the kick and toms.
+        let cluster = |hz: f32, sustain, level: f32, center: f32| {
+            let side = level * ((1. - center * center) * 0.5).sqrt();
+            [
+                (hz, sustain, level * center),
+                (hz * 0.88, sustain, -side),
+                (hz * 1.085, sustain, side),
+            ]
+        };
+        let center = if id == SNARE { 0.93 } else { 0.8 };
+        // Adjacent groups overlap more in the middle register. Stagger
+        // a weaker pair roughly a semitone above or below each centre.
+        let middle = [
             (1630. * structure.sqrt(), 1.04, 0.93 * upper),
             (1780. * material, 0.92, -0.85 * upper),
             (2040. * structure.sqrt(), 0.96, 0.98 * upper),
             (2460. * head, 0.99, -0.93),
             (2730. * material, 0.87, 0.88 * upper),
             (3490. * structure, 0.85, -brightness * upper),
-            (4360. * material, 0.75, brightness * upper),
-        ];
+        ]
+        .into_iter()
+        .enumerate()
+        .flat_map(|(index, (hz, time, weight))| {
+            let (ratio, polarity) = if index % 2 == 0 {
+                (1.066, -1.)
+            } else {
+                (0.941, 1.)
+            };
+            [
+                (hz, time, 0.8 * weight),
+                (hz * ratio, time, 0.6 * polarity * weight),
+            ]
+        });
+        let bands = cluster(lower * material, 1.1, 2.2, center)
+            .into_iter()
+            .chain(cluster(1230. * head, 1., -1.91, center))
+            .chain(middle)
+            .chain(cluster(4360. * material, 0.75, brightness * upper, 0.8));
         for (mode, (hz, sustain, level)) in self.modes.iter_mut().zip(bands) {
             // Resolve each group as a pair instead of one whistling tone.
             mode.asymmetry = [0., 0.026 + (16. + p.depth * 1.25) / hz];

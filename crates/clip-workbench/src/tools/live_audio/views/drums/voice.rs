@@ -438,7 +438,15 @@ impl Voice {
         } else {
             343. / (2. * 0.0254 * p.depth)
         };
-        self.modes[11].configure(air, tail * 0.46, if vent > 0. { 0.45 } else { 0.12 });
+        let mut air_time = tail * 0.46;
+        if (2..=4).contains(&i) {
+            // A long-lived head needn't sustain the axial air mode for
+            // as long. Bound Q on shallow toms. Deep floor toms retain
+            // their lower, broader note. See drum-calibration.md.
+            let max_q = 150. * (900. / air).max(1.);
+            air_time = air_time.min(6.908 * max_q / (PI * air));
+        }
+        self.modes[11].configure(air, air_time, if vent > 0. { 0.45 } else { 0.12 });
         self.modes[12].configure(
             p.head_pitch(1),
             tail * 0.8,
@@ -1165,6 +1173,27 @@ impl Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tom_air_ring_is_limited_separately_from_the_heads() {
+        for id in 2..=4 {
+            let p = Kit::default().pieces[id];
+            let v = Voice::new(id, p);
+            let air = &v.modes[11];
+            let time = -6.908 / (RATE * air.loss.ln());
+            let head_limit = 0.46 * p.decay(id);
+            assert!((air.hz - 343. / (2. * 0.0254 * p.depth)).abs() < 0.01);
+            if id == 4 {
+                assert!((time - head_limit).abs() < 0.002);
+            } else {
+                assert!(
+                    time < head_limit && time > 0.28 && time < 0.45,
+                    "{id} {time}"
+                );
+            }
+            assert_eq!(v.modes[1].hz, p.head_pitch(0));
+        }
+    }
 
     #[test]
     fn the_quiet_tom_dipole_decays_slowly_but_remains_passive() {

@@ -382,3 +382,19 @@ On six Sabian O-Zone demos the average attack centroid error changed by only 1 H
 Compare 4–9 kHz energy at 0–10 and 30–90 ms to 35–180 Hz at 0–120 ms in each channel. Subtract the left overhead ratio on the same strike. We checked 57 DRSKit and 100 CrocellKit kicks. The studio model now applies the overhead's axial low-frequency attenuation and impact weight to kick spill. The mean absolute discrepancies over rack, floor, hat and ride microphones fell from 5.9/8.6 to 2.4/6.6 dB at onset, and from 12.8/18.2 to 4.6/9.6 dB later. The ride attack still overshoots. Across five default kits and four strengths with wires on and off, median stereo level changed by −0.3 dB and the high band by at most 0.1 dB. Muting bleed preserved the test outputs exactly.
 
 The softest Virtuosity wires-off snare spill was just 0.7 dB above the late noise floor in the high band. Exclude that layer when judging wire response. Separate hits cannot isolate the wire contribution by subtraction.
+
+## Ring after the attack
+
+Run `scripts/compare_drums.py sim "$DRUM_RENDER_DIR" --extended` with Python 3. For each close strike, measure the strongest 25 Hz slice of each band in a Hann window 90–200 ms after onset. Compare both its share of band power and its level relative to the full 0–20 ms attack. Medians below use three Studio strengths. The DRSKit and CrocellKit columns use the inside kick, snare top and individual tom channels. The 380 strikes comprise 157 kicks, 127 snares and 96 toms. The two kits differ in sizes, positions, recording chains and player.
+
+| 700–1500 Hz share | Before | After | DRSKit | CrocellKit |
+|---|---:|---:|---:|---:|
+| Kick | 52% | 27% | 24% | 20% |
+| Snare | 31% | 26% | 20% | 25% |
+| High tom | 92% | 40% | 40% | 28% |
+| Mid tom | 87% | 40% | 30% | 25% |
+| Floor tom | 45% | 30% | 29% | 32% |
+
+The high and mid tom whistles followed the calculated axial air mode. Limiting its Q to 150 above 900 Hz and relaxing the limit inversely with frequency preserved the Studio floor tom. A lower cap removed too much of the deeper note in the EXA comparison. The limit is empirical. Shell groups distribute their original squared weights across neighbouring pairs with unchanged decay, keeping more energy in the middle of each low snare group. A uniform treble decay adjustment lost late energy in several comparisons. The five close renders retained their main peak frequencies and last −20 dB crossing at 10 ms resolution. The high tom's strongest 1.5–4 kHz slice remains about 11–16 dB above those recorded relative to the attack. These measurements cannot establish a listening preference.
+
+A separate check over 112 tom strikes compared the 35–250 Hz balance relative to 1–4 kHz between close and overhead mics. The overheads had 11.8 and 15.0 dB less relative bass in the recordings. The first four simulated kits had 3.1 dB more. Rolling off distant tom motion below the radius-dependent radiation corner gave 7.9 dB less. This changes phase as well as level. The stock high tom's overhead used to cancel about 6.9 dB of close bass and now cancels about 0.1 dB. Some mixed toms consequently get louder. The model retains the flight time, attack and sympathetic excitation.

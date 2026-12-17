@@ -374,14 +374,23 @@ fn overheads_keep_the_pitched_tom_arrival_and_reset_when_the_pair_collapses() {
     let v = Voice::new(2, kit.pieces[2]);
     m.set(2, &kit, 3);
     let arrival = [m.taps[2], m.taps[3]];
+    let mut area = [0.; 2];
     for n in 0..512 {
         let mut buses = Levels::default();
         m.capture(2, [f32::from(n == 0), 0.], &v, &mut buses);
         for (side, t) in arrival.iter().enumerate() {
-            let expected = if n == t.delay { t.level[side] } else { 0. };
-            assert_eq!(buses[OVERHEAD][side], expected);
+            let sample = buses[OVERHEAD][side];
+            area[side] += sample;
+            if n < t.delay {
+                assert_eq!(sample, 0.);
+            } else if n == t.delay {
+                assert!(sample > 0.85 * t.level[side]);
+            } else {
+                assert!(sample <= 0.);
+            }
         }
     }
+    assert!(area.into_iter().all(|x: f32| x.abs() < 1e-5));
     for n in 0..512 {
         m.capture(2, [0., f32::from(n == 0)], &v, &mut Levels::default());
     }
@@ -392,7 +401,7 @@ fn overheads_keep_the_pitched_tom_arrival_and_reset_when_the_pair_collapses() {
     for _ in 0..64 {
         let mut buses = Levels::default();
         m.capture(2, [0.; 2], &v, &mut buses);
-        assert_eq!(buses[OVERHEAD], [0.; 2]);
+        assert!(buses[OVERHEAD].iter().all(|x| x.abs() < 1e-9));
     }
 }
 
