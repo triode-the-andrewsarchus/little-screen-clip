@@ -175,12 +175,14 @@ impl Bed {
         self.coil = 0.;
         self.last = 0.;
     }
-    pub fn sound(&mut self, modes: &mut [Mode], grain: f32, bottom: f32) -> Pair {
+    pub fn sound(&mut self, modes: &[Mode], bank: &mut Motion, grain: f32, bottom: f32) -> Pair {
         // Project both pairs onto the bottom head using the same
         // coefficients as the underside mic and the reaction below.
         let q = |k: usize| {
             let m = &modes[k];
-            m.x.map(|x| x * m.underside * (RATE / TAU) / m.hz)
+            bank.x
+                .pair(k)
+                .map(|x| x * m.underside * (RATE / TAU) / m.hz)
         };
         let shape = [
             q(0)[0] + q(14)[0],
@@ -206,10 +208,8 @@ impl Bed {
             (12, reaction[1], reaction[2]),
             (3, reaction[3], 0.),
         ] {
-            let m = &mut modes[k];
-            let gain = m.underside * m.inverse_mass;
-            m.y[0] += normal * gain;
-            m.y[1] += tangent * gain;
+            let gain = modes[k].underside * bank.inverse_mass[k];
+            bank.y.add(k, gain, [normal, tangent]);
         }
         let (high, texture) = self.coils(impact, power);
         // A large excursion carries the bed away from the head. Fewer
@@ -431,13 +431,13 @@ mod tests {
         let p = Kit::default().pieces[SNARE];
         let mut bed = Bed::default();
         bed.configure(p);
-        let mut modes = Voice::new(SNARE, p).modes;
+        let mut voice = Voice::new(SNARE, p);
         bed.energy = 0.5;
         bed.diffusion = 0.5;
         let mut lifted = bed.clone();
         lifted.excursion = 0.002 * RATE;
-        let quiet = lifted.sound(&mut modes, 0., 1.)[1];
-        let normal = bed.sound(&mut modes, 0., 1.)[1];
+        let quiet = lifted.sound(&voice.modes, &mut voice.bank, 0., 1.)[1];
+        let normal = bed.sound(&voice.modes, &mut voice.bank, 0., 1.)[1];
         assert!(quiet > 0. && quiet < 0.7 * normal);
         lifted.damp();
         assert_eq!(lifted.excursion, 0.);

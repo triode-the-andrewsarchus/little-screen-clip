@@ -120,7 +120,7 @@ impl Voice {
         let [r, angle, _] = self.strike;
         let project = projection(self.id, r, angle, span);
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
-            m.tip = project(k, m);
+            self.bank.tip.set(k, project(k, m));
         }
         if metal(self.id) {
             self.glide = 0.;
@@ -128,11 +128,9 @@ impl Voice {
     }
     pub(super) fn stroke_brush(&mut self, p: Piece) {
         let noise = self.rand();
-        let (force, rasp) =
-            self.brush
-                .stroke(self.id, p, noise, &mut self.modes[..self.count], |_, m| {
-                    m.tip
-                });
+        let (force, rasp) = self
+            .brush
+            .stroke(self.id, p, noise, &mut self.bank, self.count, None);
         self.force = force;
         if metal(self.id) {
             self.rasp = (self.rasp + rasp).min(1.65);
@@ -151,7 +149,7 @@ impl Voice {
         };
         let project = projection(self.id, radius, angle, span);
         for (k, m) in self.modes[..self.count].iter().enumerate() {
-            hand.weights[k] = project(k, m);
+            hand.weights.set(k, project(k, m));
         }
         hand.patch = [radius, angle, span];
         hand.brush.drag(load);
@@ -174,10 +172,14 @@ impl Voice {
         let Some(hand) = &mut self.sweeper else {
             return 0.;
         };
-        hand.brush
-            .stroke(self.id, p, noise, &mut self.modes[..self.count], |k, _| {
-                hand.weights[k]
-            });
+        hand.brush.stroke(
+            self.id,
+            p,
+            noise,
+            &mut self.bank,
+            self.count,
+            Some(&hand.weights),
+        );
         hand.brush.sound
     }
 }
@@ -186,14 +188,14 @@ impl Voice {
 pub(super) struct Sweeper {
     pub brush: Brush,
     patch: [f32; 3],
-    weights: Field,
+    weights: Axes<PARTS>,
 }
 impl Default for Sweeper {
     fn default() -> Self {
         Self {
             brush: Brush::default(),
             patch: [0.; 3],
-            weights: [[0.; 2]; PARTS],
+            weights: Axes::default(),
         }
     }
 }
@@ -234,8 +236,9 @@ impl Brush {
         id: usize,
         p: Piece,
         noise: f32,
-        modes: &mut [Mode],
-        weight: impl Fn(usize, &Mode) -> Pair,
+        bank: &mut Motion,
+        count: usize,
+        weights: Option<&Axes<PARTS>>,
     ) -> (f32, f32) {
         let tap = self.cluster();
         let plate = metal(id);
@@ -258,20 +261,14 @@ impl Brush {
         } else {
             self.head_contact(tap, sweep, roughness, noise)
         };
-        let speed: f32 = modes
-            .iter()
-            .enumerate()
-            .map(|(k, m)| dot(weight(k, m), m.y))
-            .sum();
+        let patch = weights.unwrap_or(&bank.tip);
+        let speed: f32 = (0..count).map(|k| dot(patch.pair(k), bank.y.pair(k))).sum();
         // A brief load plus irregular tip collisions, resisted by an
         // already moving head. Sustained dragging damps the touched patch.
         let force = (drive - (tap + sweep) * speed * 0.18).clamp(0., 14.);
-        for (k, m) in modes.iter_mut().enumerate() {
-            let impulse = force / RATE * m.inverse_mass;
-            let patch = weight(k, m);
-            for (v, t) in m.y.iter_mut().zip(patch) {
-                *v += impulse * t;
-            }
+        for k in 0..count {
+            bank.y
+                .add(k, force / RATE * bank.inverse_mass[k], patch.pair(k));
         }
         if !self.active() {
             self.sound = 0.;

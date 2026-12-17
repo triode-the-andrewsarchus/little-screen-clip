@@ -10,8 +10,10 @@ use super::{
     model::*,
     surface::{self, Field, HEAD_PARTS, PARTS, Pair, Stick, dot},
 };
+use little_clip_core::audio::modal::{Axes, Bank, Rotation};
 use std::f32::consts::{PI, TAU};
 pub use wires::Positions;
+type Motion = Bank<PARTS>;
 
 pub const RATE: f32 = super::super::stereo::RATE as f32;
 // Head radiation at the microphone. Calibrated with a lossy kick face.
@@ -63,23 +65,10 @@ const TOM_RESPONSE: f32 = 1.55;
 
 #[derive(Default, Clone, Copy)]
 struct Mode {
-    // Generalized displacement times angular frequency, and velocity.
-    x: Pair,
-    y: Pair,
-    tip: Pair,
-    mic: Pair,
-    under: Pair,
-    inverse_mass: f32,
-    radiation: f32,
-    absorption: f32,
     strip_drag: Pair,
     participation: f32,
     underside: f32,
     asymmetry: Pair,
-    rotation: Pair,
-    split_cos: f32,
-    s: f32,
-    c: f32,
     hz: f32,
     loss: f32,
     weight: f32,
@@ -95,16 +84,21 @@ impl Mode {
         self.participation = 1.;
         self.weight = if hz < 19500. { weight } else { 0. };
         self.loss = (-6.908 / (RATE * t60.max(0.015))).exp();
-        self.tune(1.);
     }
-    fn head_radiation(&mut self, id: usize, k: usize, p: &Piece, area: f32, load: f32) {
+    fn head_radiation(
+        &mut self,
+        id: usize,
+        k: usize,
+        p: &Piece,
+        area: f32,
+        load: f32,
+    ) -> (f32, f32) {
         self.asymmetry = surface::split(id, k, p, self.participation);
         if self.hz <= 0. {
-            self.radiation = 1.;
-            return;
+            return (0., 1.);
         }
         let mass = area * p.head_mass(id, 0) * surface::mass_fraction(id, k);
-        self.inverse_mass = 1. / mass.max(0.0004);
+        let inverse_mass = 1. / mass.max(0.0004);
         // Displacement falls as 1/omega for the same momentum.
         let response = match id {
             TIMP => match k {
@@ -123,18 +117,19 @@ impl Mode {
             _ => 3.15,
         };
         // Shell and air resonances receive their weight in head_hit.
-        self.radiation = if auxiliary(id, k) {
+        let radiation = if auxiliary(id, k) {
             1.
         } else {
             response * mass / load * (p.pitch(id) / self.hz).min(1.) * self.weight
         };
+        (inverse_mass, radiation)
     }
 
     // Stationary pillow against the lower part of one or both heads.
     // Average the squared mode over a broad patch. Non-axisymmetric
     // modes also average sin² or cos² over the contact arc. Resistance
     // dissipates energy proportional to local normal velocity squared.
-    fn muffle(&mut self, k: usize, p: &Piece) {
+    fn muffle(&mut self, k: usize, p: &Piece, inverse_mass: f32) {
         self.strip_drag = [0.; 2];
         let (shape, motion) = match k {
             10 | 11 => return, // shell and air
@@ -149,7 +144,7 @@ impl Mode {
             // loss in the 110–190 Hz ring of a single-ply resonant head.
             let f2 = (self.hz / 68.).powi(2);
             let resistance = 15. * (1. + f2) / (1. + f2 / 12.);
-            let drag = -resistance * load * self.inverse_mass / RATE;
+            let drag = -resistance * load * inverse_mass / RATE;
             self.strip_drag =
                 surface::strip_overlap(p.felt, p.size, shape).map(|area| 1. - (drag * area).exp());
         }
@@ -160,59 +155,41 @@ impl Mode {
         let [(order, a), (_, b), (_, c)] =
             [0.50, 0.67, 0.84].map(|r| surface::radial(KICK, shape, r));
         let overlap = (a * a + b * b + c * c) / if order == 0 { 3. } else { 6. };
-        let rate = 0.5 * self.inverse_mass * overlap * resistance;
+        let rate = 0.5 * inverse_mass * overlap * resistance;
         self.loss *= (-rate / RATE).exp();
     }
 
-    fn tune(&mut self, scale: f32) {
-        let mut angle = TAU * self.hz * scale / RATE;
-        let [a, b] = self.asymmetry;
-        let depth = a.hypot(b);
-        if depth > 1e-6 {
-            let hi = angle * (1. + depth).sqrt();
-            let lo = angle * (1. - depth).sqrt();
-            angle = 0.5 * (hi + lo);
-            let (s, c) = (0.5 * (hi - lo)).sin_cos();
-            self.rotation = [s * a / depth, s * b / depth];
-            self.split_cos = c;
-        } else {
-            self.split_cos = 1.;
-            self.rotation = [0.; 2];
-        }
-        let (s, c) = angle.sin_cos();
-        self.s = s * self.loss;
-        self.c = c * self.loss;
+    fn rotation(&self, scale: f32) -> Rotation {
+        Rotation::new(TAU * self.hz * scale / RATE, self.loss, self.asymmetry)
     }
+}
+
+// Short independent banks (stick, shell, hoop and wash filters) have no
+// spatial pickup or distributed contact. They use the same phase update.
+#[derive(Clone, Copy, Default)]
+struct Resonator {
+    params: Mode,
+    x: Pair,
+    y: Pair,
+    tip: Pair,
+    phase: Rotation,
+}
+impl Resonator {
+    fn configure(&mut self, hz: f32, t60: f32, weight: f32) {
+        self.params.configure(hz, t60, weight);
+        self.phase = self.params.rotation(1.);
+    }
+
     fn step(&mut self, loss: f32) {
-        for j in 0..2 {
-            let x = self.x[j] * loss;
-            let y = self.y[j] * loss;
-            self.x[j] = x * self.c + y * self.s;
-            self.y[j] = y * self.c - x * self.s;
-        }
-        if self.rotation != [0.; 2] {
-            // Advance the two principal axes by opposite extra phases.
-            // Keep the state in the instrument frame so a change of lug
-            // tension cannot rotate a previous strike or the microphone.
-            let [a, b] = self.rotation;
-            let [x, y] = [self.x, self.y];
-            let c = self.split_cos;
-            self.x = [
-                c * x[0] + a * y[0] + b * y[1],
-                c * x[1] + b * y[0] - a * y[1],
-            ];
-            self.y = [
-                c * y[0] - a * x[0] - b * x[1],
-                c * y[1] - b * x[0] + a * x[1],
-            ];
-        }
+        (self.x, self.y) = self.phase.advance(self.x, self.y, loss);
     }
 }
 
 #[derive(Clone)]
 pub struct Voice {
     modes: [Mode; PARTS],
-    hoop: [Mode; 5],
+    bank: Motion,
+    hoop: [Resonator; 5],
     pub(super) cross_stick: bool,
     body: Option<Box<body::Body>>,
     brush: brush::Brush,
@@ -260,7 +237,8 @@ impl Voice {
         let id = kind(slot);
         let mut v = Self {
             modes: [Mode::default(); PARTS],
-            hoop: [Mode::default(); 5],
+            bank: Motion::default(),
+            hoop: [Resonator::default(); 5],
             cross_stick: false,
             body: (id < HAT).then(Box::default),
             brush: Default::default(),
@@ -307,6 +285,12 @@ impl Voice {
         v.configure(p);
         v
     }
+    fn reset_mode(&mut self, k: usize) {
+        self.modes[k] = Mode::default();
+        self.bank.x.set(k, [0.; 2]);
+        self.bank.y.set(k, [0.; 2]);
+        self.bank.tip.set(k, [0.; 2]);
+    }
     pub fn configure(&mut self, p: Piece) {
         if metal(self.id) {
             self.cymbal(p);
@@ -314,7 +298,7 @@ impl Voice {
             self.drum(p);
             if self.id != TIMP {
                 for k in self.count..15 {
-                    self.modes[k] = Mode::default();
+                    self.reset_mode(k);
                 }
                 self.count = HEAD_PARTS;
                 for k in 15..self.count {
@@ -349,7 +333,7 @@ impl Voice {
         }
         self.configure_radiation(p.close_mic());
         for (pad, gel) in self.pads.iter_mut().zip(p.gels) {
-            pad.configure(self.id, p.size, gel, &self.modes[..self.count]);
+            pad.configure(self.id, p.size, gel, &self.modes[..self.count], &self.bank);
         }
     }
     fn configure_radiation(&mut self, p: Piece) {
@@ -369,7 +353,8 @@ impl Voice {
 
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
             if !metal(self.id) {
-                m.head_radiation(self.id, k, &p, area, load);
+                (self.bank.inverse_mass[k], self.bank.radiation[k]) =
+                    m.head_radiation(self.id, k, &p, area, load);
             }
             m.underside = match (double, k) {
                 (true, 0) => ratio * upper,
@@ -380,16 +365,19 @@ impl Voice {
                 _ => 1.,
             };
             // The projection of each mode is fixed until the next edit.
-            let bottom = m.radiation * m.underside;
-            m.radiation *= m.participation;
-            m.mic = surface::pickup(self.id, k, p).map(|v| v * m.radiation);
-            m.under = surface::pickup(self.id, k, under).map(|v| v * bottom);
+            let bottom = self.bank.radiation[k] * m.underside;
+            self.bank.radiation[k] *= m.participation;
+            self.bank.mic.set(
+                k,
+                surface::pickup(self.id, k, p).map(|v| v * self.bank.radiation[k]),
+            );
+            self.bank
+                .under
+                .set(k, surface::pickup(self.id, k, under).map(|v| v * bottom));
             if self.id == KICK {
-                m.muffle(k, &p);
+                m.muffle(k, &p, self.bank.inverse_mass[k]);
             }
-            if !metal(self.id) {
-                m.tune(1.);
-            }
+            self.bank.tune(k, m.rotation(1.));
         }
         let response = match self.id {
             KICK => KICK_RESPONSE,
@@ -417,10 +405,10 @@ impl Voice {
             if gain == 0. {
                 continue;
             }
-            m.radiation += gain;
+            self.bank.radiation[k] += gain;
             let gain = gain * (reference / 1_f32.hypot(corner / m.hz));
-            m.mic[0] += gain * top;
-            m.under[0] += gain * bottom * m.underside;
+            self.bank.mic.first[k] += gain * top;
+            self.bank.under.first[k] += gain * bottom * m.underside;
         }
     }
     fn kettle_ratios(p: Piece, pitch: f32) -> [f32; 10] {
@@ -548,7 +536,7 @@ impl Voice {
             );
             mode.participation = fraction.sqrt();
         }
-        self.modes[13] = Mode::default();
+        self.reset_mode(13);
     }
 
     fn drum(&mut self, p: Piece) {
@@ -635,7 +623,7 @@ impl Voice {
             );
             if (2..=4).contains(&i) {
                 // The actual batter dipole above replaces this auxiliary tone.
-                self.modes[13] = Mode::default();
+                self.reset_mode(13);
             } else {
                 self.modes[13].configure(p.head_pitch(0), tail * 0.64, 0.21);
             }
@@ -683,7 +671,6 @@ impl Voice {
             };
         }
         self.modes[5].loss = (-6.908 / (RATE * 0.40)).exp();
-        self.modes[5].tune(1.);
         self.modes[11].configure(343. / (4. * p.depth * 0.0254), 0.32, 0.15);
         self.modes[12].configure(pitch, tail * 0.15, 1.03);
         // Short upper membrane partials carry mallet hardness. Their
@@ -835,7 +822,9 @@ impl Voice {
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
             let spot = surface::basis(self.id, k, r.min(1. - 0.5 * patch), angle);
             let rolloff = 1. / (1. + (patch * m.hz / p.pitch(self.id)).powi(2));
-            m.tip = spot.map(|x| x * m.participation * rolloff);
+            self.bank
+                .tip
+                .set(k, spot.map(|x| x * m.participation * rolloff));
             // The felt's finite patch suppresses high bending modes,
             // but surface texture adds a small broadband impulse.
             if self.id == TIMP && k >= 13 {
@@ -844,12 +833,11 @@ impl Voice {
                 let texture = (0.046 + 0.08 * hardness)
                     * v
                     * (0.10 + [110., 82., 137., 82.][p.mallet] * v.powi(4));
-                for (y, contact) in m.y.iter_mut().zip(spot) {
-                    *y += texture * contact;
-                }
+                self.bank.y.add(k, texture, spot);
             }
             if auxiliary(self.id, k) {
-                m.y[0] = (m.y[0] + v * m.weight * (0.18 + r * 0.38)).min(2.);
+                self.bank.y.first[k] =
+                    (self.bank.y.first[k] + v * m.weight * (0.18 + r * 0.38)).min(2.);
             }
         }
     }
@@ -876,8 +864,8 @@ impl Voice {
             }
             // The palm damps the batter, but the reaction at the stick's
             // resting end still moves the head and drives the wire bed.
-            self.modes[0].y[0] += 0.85 * v * (1. - p.damping);
-            self.modes[10].y[0] += 0.45 * v;
+            self.bank.y.first[0] += 0.85 * v * (1. - p.damping);
+            self.bank.y.first[10] += 0.45 * v;
             self.attack = 0.40 * v * p.hardness();
             self.attack_decay = (-1. / (RATE * 0.016)).exp();
         } else {
@@ -947,7 +935,7 @@ impl Voice {
             self.attack_decay = (-1. / (RATE * 0.009)).exp();
         }
         for (i, m) in self.hoop.iter_mut().enumerate() {
-            m.asymmetry = [-0.01, [0.08, 0.12, 0.11, 0.12, 0.10][i]];
+            m.params.asymmetry = [-0.01, [0.08, 0.12, 0.11, 0.12, 0.10][i]];
             m.configure(hz[i], decay[i] / (1. + 2. * p.damping), 1.);
             // Successive circular harmonics resolve the shoulder position.
             let (sin, cos) = (angle * i.max(1) as f32 + if side { RIM_AXIS } else { 0. }).sin_cos();
@@ -972,7 +960,7 @@ impl Voice {
         // so a single foot note and a series of CC4 steps both work.
         let close = ((1. - new).powi(5) - (1. - old).powi(5)).max(0.);
         for m in &mut self.hoop[..2] {
-            m.y[0] = (m.y[0] + m.weight * close * speed).min(1.5);
+            m.y[0] = (m.y[0] + m.params.weight * close * speed).min(1.5);
         }
         let release = (new - old).max(0.);
         // Only residual vibration and rim pressure can feed a rebound.
@@ -999,7 +987,8 @@ impl Voice {
             for k in 0..self.count {
                 let scatter = self.rand();
                 let m = &mut self.modes[k];
-                m.y[0] = (m.y[0] + 1.26 * scatter * m.weight * splash).clamp(-2., 2.);
+                self.bank.y.first[k] =
+                    (self.bank.y.first[k] + 1.26 * scatter * m.weight * splash).clamp(-2., 2.);
             }
         }
     }
@@ -1034,12 +1023,7 @@ impl Voice {
             self.beater_deflection = 0.;
             return;
         }
-        let mut speed = 0.;
-        let mut inverse_mass = 0.;
-        for m in &self.modes[..self.count] {
-            speed += dot(m.y, m.tip);
-            inverse_mass += dot(m.tip, m.tip) * m.inverse_mass;
-        }
+        let [speed, inverse_mass] = self.bank.contact(self.count);
         // A held foot damps the struck patch. Modes with a node under
         // the beater lose no energy to it, unlike a global decay change.
         let j = if self.stick.active() {
@@ -1064,17 +1048,17 @@ impl Voice {
                 1. / RATE,
             )
         };
-        for m in &mut self.modes[..self.count] {
-            for i in 0..2 {
-                m.y[i] += j * m.inverse_mass * m.tip[i];
-            }
-        }
+        self.bank.impulse(self.count, j);
     }
     pub fn field(&self) -> Field {
         let mut field = [[0.; 2]; PARTS];
         let pitch = self.modes[0].hz;
-        for (q, m) in field.iter_mut().zip(&self.modes[..self.count]) {
-            *q = m.x.map(|x| x * m.participation * pitch / m.hz.max(1.));
+        for (k, (q, m)) in field.iter_mut().zip(&self.modes[..self.count]).enumerate() {
+            *q = self
+                .bank
+                .x
+                .pair(k)
+                .map(|x| x * m.participation * pitch / m.hz.max(1.));
         }
         field
     }
@@ -1102,10 +1086,11 @@ impl Voice {
     // cannot alias upper partials into the pitch envelope. Exclude air and
     // shell motion. Only part of the compression mode stretches the film.
     fn paired_strain(&self) -> f32 {
-        let energy = |m: &Mode| 0.5 * (dot(m.x, m.x) + dot(m.y, m.y)) / m.inverse_mass.max(1.);
+        let energy =
+            |i: usize| 0.5 * self.bank.motion_squared(i) / self.bank.inverse_mass[i].max(1.);
         let compression = &self.modes[14];
         let film = self.modes[0].hz / compression.hz;
-        self.modes[..10].iter().map(energy).sum::<f32>() + film * film * energy(compression)
+        (0..10).map(energy).sum::<f32>() + film * film * energy(14)
     }
     fn membrane_stretch(&self, p: Piece, pair: bool) -> f32 {
         let batter = p.tension(self.id, 0);
@@ -1118,9 +1103,8 @@ impl Voice {
             let preload = (batter * p.tension(self.id, 1)).sqrt();
             return self.paired_strain() * 64. * (1170. / preload).clamp(0.6, 2.4) / load;
         }
-        let strain = self.modes[..self.count]
-            .iter()
-            .map(|m| dot(m.x, m.x) / m.inverse_mass.max(1.))
+        let strain = (0..self.count)
+            .map(|i| self.bank.x.norm_squared(i) / self.bank.inverse_mass[i].max(1.))
             .sum::<f32>();
         let stretch = match self.id {
             KICK => 56.,
@@ -1151,7 +1135,7 @@ impl Voice {
                 14 if pair => (1. + shift / mode.hz.powi(2)).sqrt(),
                 _ => 1. + self.glide,
             };
-            mode.tune(scale);
+            self.bank.tune(k, mode.rotation(scale));
         }
     }
     pub fn modes(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
@@ -1174,10 +1158,8 @@ impl Voice {
         // An idle voice sends no more samples. Invalidate its capture
         // clock so a stale last frame can never be queued repeatedly.
         if self.moving != 0 {
-            for m in &mut self.modes[..self.moving] {
-                m.x = [0.; 2];
-                m.y = [0.; 2];
-            }
+            self.bank.x.clear(self.moving);
+            self.bank.y.clear(self.moving);
             if let Some(bed) = &mut self.bed {
                 bed.damp();
             }
@@ -1254,8 +1236,8 @@ impl Voice {
         self.ring = self.ring.max(pulse.abs().min(1.));
         // Fit the fundamental and first diametric mode separately.
         // Limit sensitivity on very small or unusually light heads.
-        self.modes[0].y[0] += pulse * self.modes[0].inverse_mass.min(200.) * 0.00067;
-        self.modes[1].y[0] += pulse * self.modes[1].inverse_mass.min(600.) * 0.00305;
+        self.bank.y.first[0] += pulse * self.bank.inverse_mass[0].min(200.) * 0.00067;
+        self.bank.y.first[1] += pulse * self.bank.inverse_mass[1].min(600.) * 0.00305;
     }
 
     pub fn frame(&mut self, p: Piece, drive: f32) -> [f32; 2] {
@@ -1279,17 +1261,17 @@ impl Voice {
             // their difference onto the cavity-compressing mode, which can
             // drive the wire bed without a direct stick or synthetic rattle.
             let pair = &mut self.modes[14];
-            pair.y[0] += drive * 0.0025 * (pair.participation - pair.underside);
+            self.bank.y.first[14] += drive * 0.0025 * (pair.participation - pair.underside);
         }
-        self.modes[0].y[0] += incoming;
-        self.modes[1].y[0] += incoming * 1.3;
+        self.bank.y.first[0] += incoming;
+        self.bank.y.first[1] += incoming * 1.3;
         self.ring = (self.ring * 0.999973).max(drive.abs().min(1.));
         // About 385 ms for the excess kick loss to fall by a factor of e.
         self.kick_load *= 0.999946;
         let loss = self.damping(p, drive);
         self.contact *= if self.contact > 1. { 0.9995 } else { 0.99972 };
         if self.id == HAT {
-            let touches = self.rim_contact.advance(&mut self.modes);
+            let touches = self.rim_contact.advance(&self.modes, &mut self.bank);
             if let Some(mask) = &mut self.pedal_rim {
                 *mask |= touches;
             }
@@ -1306,16 +1288,15 @@ impl Voice {
 
     fn apply_dampers(&mut self, p: Piece) {
         for pad in &mut *self.pads {
-            pad.advance(&mut self.modes[..self.count]);
+            pad.advance(&mut self.bank, self.count);
         }
         if self.moving < self.count {
             self.moving = self.moving.max(self.driven_modes(p));
         }
         if self.id == KICK && p.felt.active() {
-            for mode in &mut self.modes[..self.moving] {
-                for (velocity, drag) in mode.y.iter_mut().zip(mode.strip_drag) {
-                    *velocity *= 1. - drag;
-                }
+            for (i, mode) in self.modes[..self.moving].iter().enumerate() {
+                self.bank.y.first[i] *= 1. - mode.strip_drag[0];
+                self.bank.y.second[i] *= 1. - mode.strip_drag[1];
             }
         }
     }
@@ -1394,7 +1375,7 @@ impl Voice {
             let [top, bottom] = if p.wires_engaged() {
                 // Keep diffuse wire energy between the low head partials.
                 // The bed sets its own radiation cutoff from drum size.
-                bed.sound(&mut self.modes, self.low, scatter)
+                bed.sound(&self.modes, &mut self.bank, self.low, scatter)
             } else {
                 [0.; 2]
             };
@@ -1454,47 +1435,46 @@ impl Voice {
         }
     }
     fn radiate(&mut self, loss: f32) -> f32 {
-        let mut body = 0.;
-        let mut local = [0.; 2];
         if self.dipole_load > 0. {
             // Restore the usual strong-strike loss as the first two
             // modes build up. The receiving mic never enters this estimate.
-            let power = |m: &Mode| (dot(m.x, m.x) + dot(m.y, m.y)) * m.radiation.powi(2);
-            let movement = power(&self.modes[0]) + power(&self.modes[1]);
+            let power = |k: usize| self.bank.motion_squared(k) * self.bank.radiation[k].powi(2);
+            let movement = power(0) + power(1);
             let gain = 1. - self.dipole_load * movement / (movement + 0.0016);
-            let dipole = &mut self.modes[1];
-            dipole.x = dipole.x.map(|v| v * gain);
-            dipole.y = dipole.y.map(|v| v * gain);
+            for axis in [&mut self.bank.x, &mut self.bank.y] {
+                axis.first[1] *= gain;
+                axis.second[1] *= gain;
+            }
         }
-        for (k, m) in self.modes[..self.moving].iter_mut().enumerate() {
-            m.step(loss * (1. - m.absorption * self.grip.loss));
-            // A slowly displaced patch radiates very little while the
-            // stick follows it. Use normal velocity for membrane pickup.
-            let motion = if self.id == SNARE && k == 0 {
-                // Pressure only. Stick contact and wires use the
-                // unfiltered motion, including across repeated strikes.
-                let [gain, a, b] = self.dipole;
-                let v = gain * m.y[0];
-                let out = v + self.filtered[0];
-                self.filtered = [self.filtered[1] - 2. * v + a * out, v + b * out];
-                [out, m.y[1]]
-            } else if !metal(self.id) && m.inverse_mass > 0. {
-                m.y
-            } else {
-                m.x
-            };
-            body += dot(motion, [1., 0.42]) * m.radiation;
-            local[0] += dot(motion, m.mic);
-            local[1] += dot(motion, m.under);
-        }
+        let snare = self.id == SNARE && self.moving > 0;
+        let seed = if snare {
+            // Filter only the fundamental pressure. Stick contact and the
+            // wires still see its actual motion, including across strikes.
+            self.bank.step(0, loss);
+            let [gain, a, b] = self.dipole;
+            let v = gain * self.bank.y.first[0];
+            let out = v + self.filtered[0];
+            self.filtered = [self.filtered[1] - 2. * v + a * out, v + b * out];
+            self.bank.project(0, [out, self.bank.y.second[0]])
+        } else {
+            [0.; 3]
+        };
+        let [body, near, far] = self.bank.render(
+            usize::from(snare)..self.moving,
+            loss,
+            self.grip.loss,
+            metal(self.id),
+            seed,
+        );
+        let mut local = [near, far];
         if metal(self.id) {
             // Direct sound from the nearest patch plus diffuse plate radiation.
             local = local.map(|patch| body * 0.82 + patch * 0.32);
         }
         if self.id == KICK {
             // Split the normal velocity before either close-mic projection.
-            let fundamental = &self.modes[0];
-            self.kick_overtones = body - dot(fundamental.y, [1., 0.42]) * fundamental.radiation;
+            self.kick_overtones =
+                body - dot(self.bank.y.pair(0), [1., 0.42]) * self.bank.radiation[0];
         }
         self.local = local;
         body
@@ -1589,15 +1569,14 @@ mod tests {
         p.radial = 2.40483 / 5.52008;
         p.angle = 0.;
         let v = Voice::new(KICK, p);
-        let m = &v.modes[3];
         let pickup = surface::pickup(KICK, 0, p)[0];
         let area = PI * (p.size * 0.0127).powi(2);
         let mean =
             surface::ring_mean(KICK, 3) * area * p.head_mass(KICK, 0) / (0.016 + 0.06 * area);
-        let ratio = m.mic[0] / (mean * pickup);
+        let ratio = v.bank.mic.first[3] / (mean * pickup);
         assert!((1.8..2.3).contains(&ratio), "{ratio}");
         // The ordinary modal radiation and signed mean have opposite signs.
-        assert!(m.radiation < 0. && m.radiation > mean);
+        assert!(v.bank.radiation[3] < 0. && v.bank.radiation[3] > mean);
     }
 
     #[test]
@@ -1644,8 +1623,7 @@ mod tests {
             v.frame(p, 0.);
         }
         assert!(v.stick_pose().is_none());
-        let ring = &v.modes[1];
-        assert!(dot(ring.x, ring.x) + dot(ring.y, ring.y) > 0.);
+        assert!(v.bank.motion_squared(1) > 0.);
     }
 
     #[test]
@@ -1661,8 +1639,7 @@ mod tests {
                 v.frame(p, 0.);
             }
             for i in [1, 12] {
-                let m = &v.modes[i];
-                assert_eq!(dot(m.x, m.x) + dot(m.y, m.y) > 1e-12, radius > 0.);
+                assert_eq!(v.bank.motion_squared(i) > 1e-12, radius > 0.);
             }
             assert_eq!(v.modes[13].weight, 0.);
         }
@@ -1687,7 +1664,7 @@ mod tests {
                     power[i] += frame[i].powi(2);
                 }
             }
-            let tone = voice.hoop[3].hz;
+            let tone = voice.hoop[3].params.hz;
             voice.hit(p, 0.3, 0.5, 0.);
             assert!(!voice.shoulder);
             (speed, tone, power[0] / power[1])
@@ -1796,8 +1773,7 @@ mod tests {
         for _ in 0..4320 {
             voice.frame(p, 0.);
             for (e, k) in energy.iter_mut().zip([0, 3, 14]) {
-                let mode = &voice.modes[k];
-                *e += dot(mode.y, mode.mic).powi(2);
+                *e += dot(voice.bank.y.pair(k), voice.bank.mic.pair(k)).powi(2);
             }
         }
         assert!(energy[0] > 0.);
@@ -1811,23 +1787,26 @@ mod tests {
         let mut p = Kit::default().pieces[4];
         p.edge = [116., 100.];
         let mut v = Voice::new(4, p);
-        let frequency = |m: &Mode| m.s.atan2(m.c) * RATE / TAU;
-        v.modes[10].x[0] = 30.;
-        v.modes[11].x[0] = 30.;
+        v.bank.x.first[10] = 30.;
+        v.bank.x.first[11] = 30.;
         v.bend(p);
         assert_eq!(v.glide, 0.);
-        v.modes[0].x[0] = 4.;
+        v.bank.x.first[0] = 4.;
         let loose = v.membrane_stretch(p, true);
-        v.modes[0].x[0] = 0.;
-        v.modes[0].y[0] = 4.;
+        v.bank.x.first[0] = 0.;
+        v.bank.y.first[0] = 4.;
         assert_eq!(loose, v.membrane_stretch(p, true));
         v.bend(p);
-        for m in &v.modes[10..12] {
-            assert!((frequency(m) - m.hz).abs() < 0.001);
+        let frequency = |k| {
+            let phase = v.bank.rotation(k);
+            phase.sin.atan2(phase.cos) * RATE / TAU
+        };
+        for k in 10..12 {
+            assert!((frequency(k) - v.modes[k].hz).abs() < 0.001);
         }
-        let rise = |m: &Mode| frequency(m).powi(2) - m.hz.powi(2);
-        assert!(rise(&v.modes[0]) > 1.);
-        assert!((rise(&v.modes[0]) - rise(&v.modes[14])).abs() < 0.05);
+        let rise = |k| frequency(k).powi(2) - v.modes[k].hz.powi(2);
+        assert!(rise(0) > 1.);
+        assert!((rise(0) - rise(14)).abs() < 0.05);
         p.edge[1] = 156.;
         assert!(loose > 1.3 * v.membrane_stretch(p, true));
     }
@@ -1860,12 +1839,11 @@ mod tests {
             p.damping = damping;
             let mut voice = Voice::new(2, p);
             voice.moving = 2;
-            voice.modes[1].y[0] = level;
+            voice.bank.y.first[1] = level;
             for _ in 0..13440 {
                 voice.radiate(1.);
             }
-            let mode = &voice.modes[1];
-            mode.x[0].hypot(mode.y[0]) / level
+            voice.bank.x.first[1].hypot(voice.bank.y.first[1]) / level
         };
         let quiet = retention(0.001, 0.19);
         assert!((0.35..0.8).contains(&quiet), "{quiet}");
@@ -1884,8 +1862,8 @@ mod tests {
                 v.frame(p, 0.);
             }
             let power = |n: usize| {
-                let m = &v.modes[n];
-                (m.x[0].powi(2) + m.y[0].powi(2)) * m.radiation.powi(2)
+                (v.bank.x.first[n].powi(2) + v.bank.y.first[n].powi(2))
+                    * v.bank.radiation[n].powi(2)
             };
             let second = power(2) / power(0);
             let third = power(5) / power(0);
@@ -1903,17 +1881,17 @@ mod tests {
         let mut voice = Voice::new(KICK, p);
         let pickup = surface::pickup(KICK, 3, p.close_mic())[0];
         assert!(pickup.abs() < 0.01);
-        assert!(voice.modes[3].mic[0] < -0.05);
-        assert!(voice.modes[8].mic[0] > 0.);
+        assert!(voice.bank.mic.first[3] < -0.05);
+        assert!(voice.bank.mic.first[8] > 0.);
         voice.hit(p, 0.14, 0.73, 0.);
         for _ in 0..2400 {
             voice.frame(p, 0.);
         }
-        let ring = voice.modes[3];
-        assert!(ring.x[0].hypot(ring.y[0]) > 0.01);
+        let ring = (voice.bank.x.pair(3), voice.bank.y.pair(3));
+        assert!(ring.0[0].hypot(ring.1[0]) > 0.01);
         voice.hit(p, 0.23, 0.4, 0.);
-        assert_eq!(voice.modes[3].x, ring.x);
-        assert_eq!(voice.modes[3].y, ring.y);
+        assert_eq!(voice.bank.x.pair(3), ring.0);
+        assert_eq!(voice.bank.y.pair(3), ring.1);
     }
 
     #[test]
@@ -1926,9 +1904,9 @@ mod tests {
             voice.hit(p, 0.14, 0.5, 0.);
             let mut crossings = Vec::new();
             for n in 0..10080 {
-                let before = voice.modes[0].x[0];
+                let before = voice.bank.x.first[0];
                 voice.frame(p, 0.);
-                if n >= 5280 && before < 0. && voice.modes[0].x[0] >= 0. {
+                if n >= 5280 && before < 0. && voice.bank.x.first[0] >= 0. {
                     crossings.push(n);
                 }
             }
@@ -1994,11 +1972,11 @@ mod tests {
             voice.frame(p, 0.);
         }
         assert!(voice.beater_deflection.abs() > 1e-6);
-        let prior = voice.modes[0];
+        let prior = (voice.bank.x.pair(0), voice.bank.y.pair(0));
         voice.hit(p, 0.14, 0.34, 0.);
         assert_eq!(voice.beater_deflection, 0.);
-        assert_eq!(voice.modes[0].x, prior.x);
-        assert_eq!(voice.modes[0].y, prior.y);
+        assert_eq!(voice.bank.x.pair(0), prior.0);
+        assert_eq!(voice.bank.y.pair(0), prior.1);
     }
 
     #[test]
@@ -2115,8 +2093,8 @@ mod tests {
         p.offsets[0].fill(100);
         let v = Voice::new(ROTO, p);
         assert!((v.modes[0].hz / uniform - 2_f32.powf(1. / 12.)).abs() < 1e-5);
-        for m in &v.modes[..v.count] {
-            assert_eq!(m.rotation, [0.; 2]);
+        for k in 0..v.count {
+            assert_eq!(v.bank.rotation(k).split, [0.; 2]);
         }
     }
 
@@ -2128,20 +2106,20 @@ mod tests {
             let mut q = p;
             q.offsets[0][n] = 100;
             q.offsets[0][n + 4] = 100;
-            Voice::new(ROTO, q).modes[1]
+            Voice::new(ROTO, q)
         });
-        assert!(a.rotation[0] < 0. && b.rotation[0] > 0.);
-        a.y = [1., 1.];
-        b.y = a.y;
-        for _ in 0..1500 {
-            a.step(1.);
-            b.step(1.);
+        assert!(a.bank.rotation(1).split[0] < 0. && b.bank.rotation(1).split[0] > 0.);
+        for v in [&mut a, &mut b] {
+            v.bank.y.set(1, [1., 1.]);
+            for _ in 0..1500 {
+                v.bank.step(1, 1.);
+            }
         }
-        assert!((a.x[0] - a.x[1]).abs() > 0.01);
-        assert!((a.x[0] - b.x[1]).abs() < 0.0001);
-        assert!((a.x[1] - b.x[0]).abs() < 0.0001);
-        let power = dot(a.x, a.x) + dot(a.y, a.y);
-        assert!((power - 2. * a.loss.powi(3000)).abs() < 0.0005);
+        let (x, y) = (a.bank.x.pair(1), b.bank.x.pair(1));
+        assert!((x[0] - x[1]).abs() > 0.01);
+        assert!((x[0] - y[1]).abs() < 0.0001);
+        assert!((x[1] - y[0]).abs() < 0.0001);
+        assert!((a.bank.motion_squared(1) - 2. * a.modes[1].loss.powi(3000)).abs() < 0.0005);
     }
     #[test]
     fn old_kits_have_no_contact_and_new_kits_validate_both_sides() {
@@ -2184,10 +2162,10 @@ mod tests {
         for _ in 0..1000 {
             v.frame(p, 0.);
         }
-        let xy = (v.modes[0].x, v.modes[0].y);
+        let xy = (v.bank.x.pair(0), v.bank.y.pair(0));
         p.close = 13.;
         v.configure(p);
-        assert_eq!(xy, (v.modes[0].x, v.modes[0].y));
+        assert_eq!(xy, (v.bank.x.pair(0), v.bank.y.pair(0)));
         assert_eq!(v.modes.map(|m| m.loss), both);
         p.liner = [0., 0.];
         v.configure(p);

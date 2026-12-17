@@ -5,8 +5,8 @@ use super::*;
 
 #[derive(Default, Clone)]
 pub(super) struct Body {
-    modes: [Mode; 21],
-    contact: [Mode; 3],
+    modes: [Resonator; 21],
+    contact: [Resonator; 3],
     contact_left: u32,
     pub(super) transfer: f32,
     pub(super) scatter: f32,
@@ -17,7 +17,7 @@ pub(super) struct Body {
     compression: f32,
     active: u32,
     outside: f32,
-    port: Mode,
+    port: Resonator,
     opening: f32,
     exterior: f32,
     tip: [f32; 3],
@@ -114,7 +114,7 @@ impl Body {
             .chain(cluster(4360. * material, 0.75, brightness * upper, 0.8));
         for (mode, (hz, sustain, level)) in self.modes.iter_mut().zip(bands) {
             // Resolve each group as a pair instead of one whistling tone.
-            mode.asymmetry = [0., 0.026 + (16. + p.depth * 1.25) / hz];
+            mode.params.asymmetry = [0., 0.026 + (16. + p.depth * 1.25) / hz];
             mode.configure(hz, time * sustain, gain * level);
         }
         self.configure_contact(id, p, head, structure, loading);
@@ -167,7 +167,7 @@ impl Body {
                 1.
             };
             for (mode, (hz, gain, tail)) in self.contact.iter_mut().zip(bands) {
-                mode.asymmetry = [0., 0.14];
+                mode.params.asymmetry = [0., 0.14];
                 mode.configure(hz, tail * loading, gain * scale);
             }
         }
@@ -176,7 +176,7 @@ impl Body {
     pub(super) fn configure_port(&mut self, p: Piece, air_hz: f32) {
         self.opening = (p.port / 5.).clamp(0., 1.);
         if self.opening == 0. {
-            self.port = Mode::default();
+            self.port = Resonator::default();
             return;
         }
         // Effective pressure pickup, not another moving head. The vent
@@ -200,9 +200,9 @@ impl Body {
         // of the vent produce frequency-dependent phase, even at equal gain.
         let [x, y] = [m.x[0], m.y[0]];
         if inside {
-            local[0] += m.weight * (0.82 * y - 0.15 * x);
+            local[0] += m.params.weight * (0.82 * y - 0.15 * x);
         }
-        local[1] = (1. - 0.57 * self.opening) * local[1] + m.weight * (1.38 * y + 0.92 * x);
+        local[1] = (1. - 0.57 * self.opening) * local[1] + m.params.weight * (1.38 * y + 0.92 * x);
         if x.abs() + y.abs() < 1e-20 {
             m.x[0] = 0.;
             m.y[0] = 0.;
@@ -341,8 +341,8 @@ impl Body {
         // Rotate the incoming impulse only. Moving the next strike
         // cannot turn the existing vibration or the receiver with it.
         let phase_per_hz = self.impact_phase * radius * angle.sin();
-        let orient = |mode: &mut Mode, travel: f32| {
-            let (sin, cos) = (mode.hz * phase_per_hz * travel + axis).sin_cos();
+        let orient = |mode: &mut Resonator, travel: f32| {
+            let (sin, cos) = (mode.params.hz * phase_per_hz * travel + axis).sin_cos();
             mode.tip = [cos, sin];
         };
         for mode in &mut self.modes {
@@ -372,7 +372,7 @@ impl Body {
 
     fn excite(&mut self, force: f32) {
         for mode in &mut self.modes {
-            let impulse = mode.weight * force;
+            let impulse = mode.params.weight * force;
             mode.y[0] += impulse * mode.tip[0];
             mode.y[1] += impulse * mode.tip[1];
         }
@@ -438,7 +438,7 @@ impl Body {
     // Integrate the reaction force through release. Two strokes with
     // the same peak but different contact times excite different modes.
     fn contact_motion(&mut self, force: f32, loss: f32) -> f32 {
-        if force > 0. && self.contact[0].weight != 0. {
+        if force > 0. && self.contact[0].params.weight != 0. {
             // Even the least damped tom loses over 120 dB in 0.6 s.
             self.contact_left = (RATE * 0.6) as u32;
         }
@@ -452,7 +452,7 @@ impl Body {
         let scatter = std::mem::take(&mut self.scatter);
         let mut velocity = 0.;
         for (mode, spread) in self.contact.iter_mut().zip([15., 10., -7.5]) {
-            let drive = mode.weight * impulse + spread * scatter;
+            let drive = mode.params.weight * impulse + spread * scatter;
             mode.y[0] += drive * mode.tip[0];
             mode.y[1] += drive * mode.tip[1];
             mode.step(loss);
@@ -544,11 +544,11 @@ mod tests {
         let mut body = Body::default();
         p.edge[0] = 165.;
         body.configure(3, p);
-        let low = body.contact[0].hz;
+        let low = body.contact[0].params.hz;
         let gain = body.transfer;
         p.edge[0] = 250.;
         body.configure(3, p);
-        assert!(body.contact[0].hz > 1.45 * low);
+        assert!(body.contact[0].params.hz > 1.45 * low);
         assert!(body.transfer.powi(2) < 0.6 * gain.powi(2));
         body.place(3, [0.28, 0., 0.75]);
         body.sample(50., 1.);

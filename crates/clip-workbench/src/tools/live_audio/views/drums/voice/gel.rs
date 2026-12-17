@@ -38,7 +38,14 @@ impl Pad {
         self.speed = 0.;
     }
 
-    pub(super) fn configure(&mut self, id: usize, size: f32, gel: Gel, modes: &[Mode]) {
+    pub(super) fn configure(
+        &mut self,
+        id: usize,
+        size: f32,
+        gel: Gel,
+        modes: &[Mode],
+        bank: &Motion,
+    ) {
         if self.gel != gel {
             self.rest();
             self.gel = gel;
@@ -59,28 +66,25 @@ impl Pad {
                     w[i] += 0.2 * m.participation * shape[i];
                 }
             }
-            self.relative_inverse_mass += dot(*w, *w) * m.inverse_mass;
+            self.relative_inverse_mass += dot(*w, *w) * bank.inverse_mass[k];
         }
         self.impulse_scale = 1. / (self.inverse_mass + DRAG * self.relative_inverse_mass);
     }
 
-    pub(super) fn advance(&mut self, modes: &mut [Mode]) {
+    pub(super) fn advance(&mut self, bank: &mut Motion, count: usize) {
         if self.gel.grams == 0. {
             return;
         }
-        let relative = modes
-            .iter()
-            .zip(&self.weights)
-            .fold(-self.speed, |v, (m, w)| v + dot(m.y, *w));
+        let relative =
+            (0..count).fold(-self.speed, |v, k| v + dot(bank.y.pair(k), self.weights[k]));
         // Implicit spring and dashpot. Solve with the inverse mass of BOTH
         // bodies, then apply equal and opposite impulses at this same patch.
         let impulse = (ELASTIC * self.compression + DRAG * relative) * self.impulse_scale;
         self.compression += (relative - impulse * self.relative_inverse_mass) / RATE;
         self.speed += impulse * self.inverse_mass;
-        for (m, w) in modes.iter_mut().zip(&self.weights) {
-            let dv = impulse * m.inverse_mass;
-            m.y[0] -= dv * w[0];
-            m.y[1] -= dv * w[1];
+        for k in 0..count {
+            bank.y
+                .add(k, -impulse * bank.inverse_mass[k], self.weights[k]);
         }
     }
 }
@@ -97,9 +101,9 @@ mod tests {
             grams: 3.,
         };
         let mut voice = Voice::new(2, p);
-        voice.modes[1].y = [1., 1.];
-        voice.pads[0].advance(&mut voice.modes);
-        let [across, along] = voice.modes[1].y;
+        voice.bank.y.set(1, [1., 1.]);
+        voice.pads[0].advance(&mut voice.bank, voice.count);
+        let [across, along] = voice.bank.y.pair(1);
         assert!(across < 0.999 && (along - 1.).abs() < 1e-6);
         assert!(voice.pads[0].speed > 0.);
         let speed = voice.pads[0].speed;
@@ -127,17 +131,15 @@ mod tests {
                 },
             ];
             let mut v = Voice::new(id, p);
-            let modes = &mut v.modes[..v.count];
-            modes[0].y[0] = 1.;
-            let mut last = 1. / modes[0].inverse_mass;
+            v.bank.y.first[0] = 1.;
+            let mut last = 1. / v.bank.inverse_mass[0];
             for _ in 0..2048 {
                 for pad in &mut *v.pads {
-                    pad.advance(modes);
+                    pad.advance(&mut v.bank, v.count);
                 }
-                let heads = modes
-                    .iter()
-                    .filter(|m| m.inverse_mass > 0.)
-                    .map(|m| (dot(m.y, m.y) + dot(m.x, m.x)) / m.inverse_mass)
+                let heads = (0..v.count)
+                    .filter(|&i| v.bank.inverse_mass[i] > 0.)
+                    .map(|i| v.bank.motion_squared(i) / v.bank.inverse_mass[i])
                     .sum::<f32>();
                 let pads = v
                     .pads
@@ -146,8 +148,8 @@ mod tests {
                     .sum::<f32>();
                 assert!(heads + pads <= last * 1.00001);
                 last = heads + pads;
-                for m in &mut *modes {
-                    m.step(1.);
+                for i in 0..v.count {
+                    v.bank.step(i, 1.);
                 }
             }
         }
