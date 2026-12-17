@@ -105,16 +105,38 @@ fn drum_controls_reach_the_kit_without_flooding_the_fretboard() {
     assert!(Filter::Monitor.accepts(&[0xf8]));
 }
 
-pub struct Worker {
+/// Choose the representation before entering the MIDI callback. The
+/// monitor retains arbitrary payloads, while a real-time instrument can
+/// send small, owned values without allocating or retiring byte buffers.
+pub(crate) trait InputEvent: Send + Sized + 'static {
+    fn receive(id: u64, device: &Arc<str>, elapsed: f64, timestamp: u64, bytes: &[u8]) -> Self;
+    fn disconnected(_id: u64, _elapsed: f64) -> Option<Self> {
+        None
+    }
+}
+
+impl InputEvent for Packet {
+    fn receive(_: u64, device: &Arc<str>, elapsed: f64, timestamp: u64, bytes: &[u8]) -> Self {
+        Self {
+            device: device.clone(),
+            timestamp,
+            elapsed,
+            size: bytes.len(),
+            bytes: bytes[..MAX_BYTES.min(bytes.len())].into(),
+        }
+    }
+}
+
+pub struct Worker<E = Packet> {
     requests: Sender<Selection>,
     pub ports: Receiver<Inventory>,
-    pub events: Receiver<Packet>,
+    pub events: Receiver<E>,
     pub dropped: Arc<AtomicU64>,
 }
-impl Worker {
+impl<E: InputEvent> Worker<E> {
     /// Exercise the real bounded receive path without opening any MIDI devices.
     #[cfg(test)]
-    pub(crate) fn injected() -> (Self, SyncSender<Packet>) {
+    pub(crate) fn injected() -> (Self, SyncSender<E>) {
         let (tx, events) = mpsc::sync_channel(4096);
         (
             Self {
@@ -191,10 +213,10 @@ impl Worker {
 }
 
 type Links = BTreeMap<String, (String, MidiInputConnection<()>)>;
-fn refresh(
+fn refresh<E: InputEvent>(
     selected: &Selection,
     connections: &mut Links,
-    tx: &SyncSender<Packet>,
+    tx: &SyncSender<E>,
     dropped: &Arc<AtomicU64>,
     start: Instant,
     ctx: &egui::Context,
@@ -237,9 +259,34 @@ fn refresh(
     snapshot.active = connections.keys().cloned().collect();
     snapshot
 }
-fn subscribe(
+struct Connection<E: InputEvent> {
+    id: u64,
+    tx: SyncSender<E>,
+    dropped: Arc<AtomicU64>,
+    start: Instant,
+}
+
+impl<E: InputEvent> Connection<E> {
+    fn send(&self, event: E) {
+        if self.tx.try_send(event).is_err() {
+            self.dropped.fetch_add(1, Relaxed);
+        }
+    }
+}
+
+// A new device can reuse the old port name. Order the release with
+// that connection's last note and tag it with its own lifetime.
+impl<E: InputEvent> Drop for Connection<E> {
+    fn drop(&mut self) {
+        if let Some(end) = E::disconnected(self.id, self.start.elapsed().as_secs_f64()) {
+            self.send(end);
+        }
+    }
+}
+
+fn subscribe<E: InputEvent>(
     port: midir::MidiInputPort,
-    tx: SyncSender<Packet>,
+    tx: SyncSender<E>,
     dropped: Arc<AtomicU64>,
     start: Instant,
     ctx: egui::Context,
@@ -248,6 +295,13 @@ fn subscribe(
     let mut input = MidiInput::new("Little Clip MIDI").map_err(|e| e.to_string())?;
     input.ignore(Ignore::None);
     let device: Arc<str> = Arc::from(port.id());
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let output = Connection {
+        id: NEXT.fetch_add(1, Relaxed),
+        tx,
+        dropped,
+        start,
+    };
     input
         .connect(
             &port,
@@ -256,16 +310,13 @@ fn subscribe(
                 if !filter.accepts(bytes) {
                     return;
                 }
-                let packet = Packet {
-                    device: device.clone(),
+                output.send(E::receive(
+                    output.id,
+                    &device,
+                    start.elapsed().as_secs_f64(),
                     timestamp,
-                    elapsed: start.elapsed().as_secs_f64(),
-                    size: bytes.len(),
-                    bytes: bytes[..MAX_BYTES.min(bytes.len())].into(),
-                };
-                if tx.try_send(packet).is_err() {
-                    dropped.fetch_add(1, Relaxed);
-                }
+                    bytes,
+                ));
                 // The armed drum renderer polls this queue directly. Its
                 // meter refresh also covers pad feedback. Taking the UI
                 // lock here would hold up the next strike in a fast roll.

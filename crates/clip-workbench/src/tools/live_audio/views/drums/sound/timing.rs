@@ -119,31 +119,107 @@ fn control(block: usize, formed: &Plates, empty: &Plates) -> Option<Update> {
     })
 }
 
+struct Rig {
+    stream: Stream,
+    tx: rtrb::Producer<Update>,
+    meters: rtrb::Consumer<MeterFrame>,
+    snapshots: rtrb::Consumer<Snapshot>,
+    samples: rtrb::Consumer<Trace>,
+}
+
+impl Rig {
+    fn new(load: Load, plates: &Plates) -> Self {
+        let (tx, rx) = rtrb::RingBuffer::new(128);
+        let mut setup = load.setup();
+        setup.kit = plates.voiced(setup.kit);
+        let (scope, meters) = rtrb::RingBuffer::new(512);
+        let (motion, snapshots) = rtrb::RingBuffer::new(2048);
+        let (trace, samples) = rtrb::RingBuffer::new(HIT_SAMPLES * 2);
+        let mut stream = Stream {
+            replay: None,
+            midi: Default::default(),
+            tap: super::super::take::Input::default().connect(),
+            trace,
+            envelope: Envelope::default(),
+            raw_trace: false,
+            motion,
+            last_motion: None,
+            scope,
+            frames: 0,
+            engine: Engine::new(setup, Default::default()),
+            rx,
+        };
+        stream.engine.install(plates.clone());
+        Self {
+            stream,
+            tx,
+            meters,
+            snapshots,
+            samples,
+        }
+    }
+}
+
+#[test]
+fn midi_burst_and_grid_replay_match_a_live_stream_at_the_original_sample_offsets() {
+    let mut rig = Rig::new(Load::Groove, &Plates::default());
+    let stream = &mut rig.stream;
+    stream.engine.state.play.feel = 0.;
+    let send = stream.midi.inject();
+    for (frame, bytes) in [
+        (0, [0x99, 38, 107]),
+        (0, [0xb9, 4, 31]),
+        (0, [0x99, 49, 114]),
+        (0, [0x99, 51, 122]),
+        (7, [0x99, 50, 89]),
+        (27, [0xa9, 49, 36]),
+        (29, [0xb9, 4, 127]),
+        (29, [0x99, 44, 69]),
+        (31, [0x99, 38, 74]),
+        (405, [0xa9, 49, 0]),
+    ] {
+        send(frame, bytes);
+    }
+    let mut take = vec![stream.engine.contacts.initial];
+    let audio: Vec<_> = (0..3200)
+        .map(|frame| {
+            let out = stream.next().unwrap();
+            let contacts = &stream.engine.contacts;
+            assert!(!contacts.incomplete);
+            take.extend(contacts.events.iter().map(|g| {
+                let mut event = *g;
+                event.frame = frame;
+                event
+            }));
+            out
+        })
+        .collect();
+    assert!(take.iter().filter(|e| e.frame == 0 && e.struck()).count() >= 5);
+    for expected in [7, 27, 29, 31, 405] {
+        assert!(
+            take.iter().any(|e| e.frame == expected),
+            "lost input at sample {expected}"
+        );
+    }
+    let position = Arc::new(std::sync::atomic::AtomicUsize::default());
+    let mut replay = Replay::new(&take, 0..audio.len(), position.clone());
+    let mut clean = Engine::new(Setup::default(), Default::default());
+    for (i, output) in audio.into_iter().enumerate() {
+        replay.advance(&mut clean, None);
+        assert_eq!(clean.frame(), output, "frame {i}");
+    }
+}
+
 fn measure<const FRAMES: usize>(load: Load, plates: &Plates) -> u64 {
     let blocks = BLOCKS * CHUNK / FRAMES;
-    let mut audio = Audio::default();
-    let (mut tx, rx) = rtrb::RingBuffer::new(128);
     let empty = Plates::default();
-    let mut setup = load.setup();
-    setup.kit = plates.voiced(setup.kit);
-    let (scope, mut meters) = rtrb::RingBuffer::new(512);
-    let (motion, mut snapshots) = rtrb::RingBuffer::new(2048);
-    let (trace, mut samples) = rtrb::RingBuffer::new(HIT_SAMPLES * 2);
-    let mut stream = Stream {
-        replay: None,
-        midi: audio.midi.clone(),
-        tap: audio.input.connect(),
-        trace,
-        envelope: Envelope::default(),
-        raw_trace: false,
-        motion,
-        last_motion: None,
-        scope,
-        frames: 0,
-        engine: Engine::new(setup, Default::default()),
-        rx,
-    };
-    stream.engine.install(plates.clone());
+    let Rig {
+        mut stream,
+        mut tx,
+        mut meters,
+        mut snapshots,
+        mut samples,
+    } = Rig::new(load, plates);
     let send = matches!(load, Load::Pedal | Load::Spill).then(|| stream.midi.inject());
     let mut cc = 0;
     let mut times = Vec::with_capacity(blocks);

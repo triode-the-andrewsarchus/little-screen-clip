@@ -1,8 +1,49 @@
 //! One owner interprets each packet, including pedal and pressure changes.
 //! Only the drum producer polls it. The desktop mixer never touches this link.
 use super::*;
-use crate::tools::midi_monitor::input::{Inventory, Packet};
+use crate::tools::midi_monitor::input::InputEvent;
 use std::sync::Mutex;
+
+#[derive(Clone, Copy)]
+struct Packet {
+    device: u64,
+    elapsed: f64,
+    bytes: [u8; 3],
+}
+
+impl InputEvent for Packet {
+    fn receive(device: u64, _: &Arc<str>, elapsed: f64, _: u64, bytes: &[u8]) -> Self {
+        Self {
+            device,
+            elapsed,
+            bytes: bytes.try_into().unwrap_or([0xff, 0, 0]),
+        }
+    }
+
+    fn disconnected(device: u64, elapsed: f64) -> Option<Self> {
+        Some(Self {
+            device,
+            elapsed,
+            bytes: [0xff, 0, 0],
+        })
+    }
+}
+
+struct Pressure {
+    source: (u64, u8, u8),
+    id: usize,
+    value: u8,
+}
+
+// A MIDI choke is tracked per device, channel and pad, not per note
+// event. Never allocate a tree node on the render thread.
+struct Grips(Vec<Pressure>);
+
+impl Default for Grips {
+    fn default() -> Self {
+        Self(Vec::with_capacity(128))
+    }
+}
 
 #[derive(Default)]
 struct Contacts {
@@ -11,9 +52,10 @@ struct Contacts {
     hold: bool,
     open: f32,
     pedal_open: Option<f32>,
-    pedal_source: Option<(Arc<str>, u8, bool)>,
+    pedal_source: Option<(u64, u8, bool)>,
     pressure: [u8; N],
-    grips: std::collections::BTreeMap<(Arc<str>, u8, u8), (usize, u8)>,
+    grips: Grips,
+    overflow: bool,
     learning: Option<usize>,
     learned: Option<(usize, u8)>,
     last: Option<(u8, u8, Option<usize>)>,
@@ -36,38 +78,37 @@ impl Contacts {
         }
     }
 
-    fn release_inputs(&mut self, keep: impl Fn(&str, u8) -> bool) {
+    fn release_inputs(&mut self, keep: impl Fn(u64, u8) -> bool) {
         if self
             .pedal_source
             .as_ref()
-            .is_some_and(|(d, ch, _)| !keep(d, *ch))
+            .is_some_and(|(d, ch, _)| !keep(*d, *ch))
         {
             self.pedal_source = None;
             self.pedal_open = None;
         }
-        self.grips.retain(|(d, ch, _), _| keep(d, *ch));
+        self.grips.0.retain(|g| keep(g.source.0, g.source.1));
         self.update_pressure();
     }
 
     fn update_pressure(&mut self) {
         self.pressure.fill(0);
-        for &(id, value) in self.grips.values() {
+        for &Pressure { id, value, .. } in &self.grips.0 {
             self.pressure[id] = self.pressure[id].max(value);
         }
     }
 
     fn packet(&mut self, event: Packet) -> Option<Action> {
-        match *event.bytes {
-            [status, key, value] => self.midi_message(event.device, status, key, value),
-            [0xff] => {
-                self.release_inputs(|d, _| d != event.device.as_ref());
-                None
-            }
-            _ => None,
+        let [status, key, value] = event.bytes;
+        if status == 0xff {
+            self.release_inputs(|d, _| d != event.device);
+            None
+        } else {
+            self.midi_message(event.device, status, key, value)
         }
     }
 
-    fn midi_message(&mut self, device: Arc<str>, status: u8, key: u8, value: u8) -> Option<Action> {
+    fn midi_message(&mut self, device: u64, status: u8, key: u8, value: u8) -> Option<Action> {
         let channel = status & 15;
         match (status & 0xf0, key, value) {
             (0xb0, 4, _) => {
@@ -77,7 +118,7 @@ impl Contacts {
             }
             (0xa0, _, _) => {
                 let source = (device, channel, key);
-                self.grips.remove(&source);
+                self.grips.0.retain(|g| g.source != source);
                 if value > 0
                     && let Some(i) = self.pads.notes.iter().position(|n| *n == key)
                 {
@@ -86,20 +127,22 @@ impl Contacts {
                         self.update_pressure();
                         return Some(Action::Choke(id));
                     }
-                    self.grips.insert(source, (id, value));
+                    if self.grips.0.len() < self.grips.0.capacity() {
+                        self.grips.0.push(Pressure { source, id, value });
+                    } else {
+                        self.overflow = true;
+                    }
                 }
                 self.update_pressure();
             }
-            (0xb0, 120 | 121 | 123, _) => {
-                self.release_inputs(|d, ch| d != device.as_ref() || ch != channel)
-            }
+            (0xb0, 120 | 121 | 123, _) => self.release_inputs(|d, ch| d != device || ch != channel),
             (0x90, _, 1..) => return self.note_on(device, channel, key, value),
             _ => {}
         }
         None
     }
 
-    fn note_on(&mut self, device: Arc<str>, channel: u8, key: u8, value: u8) -> Option<Action> {
+    fn note_on(&mut self, device: u64, channel: u8, key: u8, value: u8) -> Option<Action> {
         if let Some(i) = self.learning.take() {
             self.pads.assign(i, key);
             self.learned = Some((i, key));
@@ -152,22 +195,37 @@ pub(super) fn pad_action(
 #[derive(Default)]
 struct Timing {
     previous: Option<(f64, u64)>,
+    fraction: f64,
+    last_rendered: u64,
     pending: Option<Packet>,
 }
 impl Timing {
     fn schedule(&mut self, elapsed: f64, now: u64) -> u64 {
         let rate = f64::from(voice::RATE);
         let mut due = now;
+        let residual = std::mem::take(&mut self.fraction);
         if let Some((then, frame)) = self.previous {
             let gap = elapsed - then;
             if (0.0..0.050).contains(&gap) {
-                due = (frame + (gap * rate).round() as u64).clamp(now, now + (0.016 * rate) as u64);
+                let frames = gap * rate + residual;
+                let requested = frame.saturating_add(frames.round() as u64);
+                due = requested.clamp(now, now + (0.016 * rate) as u64);
+                if requested == due {
+                    self.fraction = frames - frames.round();
+                }
             }
         }
         self.previous = Some((elapsed, due));
         due
     }
-    fn ready(&mut self, worker: &Worker, frame: u64) -> Option<Packet> {
+    fn ready(&mut self, worker: &Worker<Packet>, frame: u64) -> Option<Packet> {
+        // A renderer restart creates a new sample clock. An already
+        // accepted packet must not wait for the old clock to catch up.
+        if frame < self.last_rendered {
+            self.previous = self.pending.map(|event| (event.elapsed, frame));
+            self.fraction = 0.;
+        }
+        self.last_rendered = frame;
         if self.pending.is_none() {
             let packet = worker.events.try_recv().ok()?;
             self.schedule(packet.elapsed, frame);
@@ -181,43 +239,25 @@ impl Timing {
 }
 
 struct Session {
-    worker: Worker,
+    worker: Worker<Packet>,
     contacts: Contacts,
-    inventory: Option<Inventory>,
-    changed: bool,
     timing: Timing,
     displayed_pedal: Option<f32>,
 }
 impl Session {
-    fn refresh(&mut self) -> bool {
-        let Some(ports) = self.worker.ports.try_iter().last() else {
-            return false;
-        };
-        self.contacts
-            .release_inputs(|d, _| ports.active.contains(d));
-        self.inventory = Some(ports);
-        self.changed = true;
-        true
-    }
     // Learning remains useful even without a desktop audio output.
     fn read_offline(&mut self) {
-        self.refresh();
-        let Some(ports) = &self.inventory else { return };
+        if let Some(packet) = self.timing.pending.take() {
+            self.contacts.packet(packet);
+        }
+        self.timing = Timing::default();
         for packet in self.worker.events.try_iter().take(64) {
-            if ports.active.contains(packet.device.as_ref()) {
-                self.contacts.packet(packet);
-            }
+            self.contacts.packet(packet);
         }
     }
+
     fn next(&mut self, frame: u64) -> Option<Update> {
-        if self.refresh() {
-            return Some(self.contacts.snapshot(None));
-        }
-        let ports = self.inventory.as_ref()?;
         let packet = self.timing.ready(&self.worker, frame)?;
-        if !ports.active.contains(packet.device.as_ref()) {
-            return None;
-        }
         let action = self.contacts.packet(packet);
         Some(self.contacts.snapshot(action))
     }
@@ -226,19 +266,21 @@ impl Session {
 #[derive(Clone, Default)]
 pub(in super::super) struct Link(Arc<Mutex<Option<Session>>>);
 
+#[derive(Clone, Copy)]
 pub(in super::super) struct Update {
     pub action: Option<Action>,
-    gap: f32,
-    pressure: [u8; N],
+    pub gap: f32,
+    pub pressure: [u8; N],
     focus: Option<usize>,
 }
 impl Update {
+    pub fn selected(&self, present: u32) -> Option<usize> {
+        assignment(present, self.focus?).map(|(id, _)| id)
+    }
     pub fn apply(&self, kit: &mut Kit, play: &mut Play) {
         kit.pieces[HAT].open = self.gap;
         play.grips = self.pressure;
-        if let Some(i) = self.focus
-            && let Some((id, _)) = assignment(kit.present, i)
-        {
+        if let Some(id) = self.selected(kit.present) {
             play.selected = id;
         }
     }
@@ -259,27 +301,18 @@ impl Link {
     #[cfg(test)]
     pub fn inject(&self) -> impl Fn(u64, [u8; 3]) + use<> {
         let (worker, tx) = Worker::injected();
-        let device: Arc<str> = "drum test".into();
         *self.0.lock().unwrap() = Some(Session {
             worker,
             contacts: Contacts::default(),
-            inventory: Some(Inventory {
-                names: Default::default(),
-                active: [device.to_string()].into(),
-                errors: Vec::new(),
-            }),
-            changed: false,
             timing: Timing::default(),
             displayed_pedal: None,
         });
         move |frame, bytes| {
             assert!(
                 tx.try_send(Packet {
-                    device: device.clone(),
+                    device: 1,
                     elapsed: frame as f64 / f64::from(voice::RATE),
-                    timestamp: frame,
-                    size: 3,
-                    bytes: Box::new(bytes),
+                    bytes,
                 })
                 .is_ok()
             );
@@ -298,8 +331,32 @@ impl Link {
         let guard = self.0.try_lock().map_err(|_| ())?;
         Ok(guard.as_ref().map(|s| s.contacts.snapshot(None)))
     }
-    pub fn poll(&self, frame: u64) -> Option<Update> {
-        self.0.try_lock().ok()?.as_mut()?.next(frame)
+    // The deadline applies to each sample, never to a complete MIDI
+    // buffer. Leave later events queued. Release the UI guard before
+    // applying anything to the vibrating kit.
+    pub fn drain<const B: usize>(&self, frame: u64, mut apply: impl FnMut(Update)) {
+        let Ok(mut guard) = self.0.try_lock() else {
+            return;
+        };
+        let Some(session) = guard.as_mut() else {
+            return;
+        };
+        let Some(first) = session.next(frame) else {
+            return;
+        };
+        let mut batch = [first; B];
+        let mut n = 1;
+        while n < B {
+            let Some(event) = session.next(frame) else {
+                break;
+            };
+            batch[n] = event;
+            n += 1;
+        }
+        drop(guard);
+        for &update in &batch[..n] {
+            apply(update);
+        }
     }
 }
 
@@ -328,8 +385,6 @@ impl Drums {
                         worker,
                         contacts: Contacts::default(),
                         timing: Timing::default(),
-                        inventory: None,
-                        changed: false,
                         displayed_pedal: None,
                     });
                     self.publish_pads();
@@ -344,7 +399,7 @@ impl Drums {
         let link = self.audio.midi.clone();
         let mut guard = link.0.lock().unwrap();
         let Some(live) = guard.as_mut() else { return };
-        if live.worker.dropped.swap(0, Relaxed) > 0 {
+        if live.contacts.overflow || live.worker.dropped.swap(0, Relaxed) > 0 {
             drop(guard);
             self.release_pads();
             self.error = "MIDI overflow · reconnecting".into();
@@ -354,12 +409,11 @@ impl Drums {
         if self.audio.output_failed() {
             live.read_offline();
         }
-        if live.changed
-            && let Some(ports) = &live.inventory
-        {
+        // Inventory updates own strings and maps. Consume and retire
+        // them on the UI thread. Device releases travel in the MIDI FIFO.
+        if let Some(ports) = live.worker.ports.try_iter().last() {
             self.error = ports.errors.join(" · ");
             self.ports = ports.active.len();
-            live.changed = false;
         }
         let c = &mut live.contacts;
         self.play.grips = c.pressure;
@@ -388,7 +442,7 @@ impl Drums {
         if c.present != Some(self.kit.present) {
             c.present = Some(self.kit.present);
             c.last = None;
-            c.grips.clear();
+            c.grips.0.clear();
             c.update_pressure();
             c.focus = None;
         }
@@ -418,15 +472,68 @@ mod tests {
     }
 
     #[test]
+    fn fractional_sample_intervals_do_not_accumulate_rounding_error() {
+        let mut timing = Timing::default();
+        for i in 0..4000 {
+            let t = f64::from(i) * 0.0002379;
+            let frame = t * f64::from(voice::RATE);
+            let due = timing.schedule(t, (frame - 10.).floor().max(0.) as u64);
+            assert_eq!(due, frame.round() as u64);
+        }
+    }
+
+    #[test]
+    fn equal_timestamps_share_a_sample_and_restarting_delivers_a_pending_hit() {
+        let link = Link::default();
+        let send = link.inject();
+        for note in [36, 38, 42, 49, 51] {
+            send(0, [0x99, note, 100]);
+        }
+        send(7, [0x99, 38, 120]);
+        send(51, [0x99, 36, 100]);
+        let mut hits = Vec::new();
+        for frame in [812, 813, 818, 819, 0] {
+            link.drain::<32>(frame, |u| {
+                if let Some(Action::Hit(id, ..)) = u.action {
+                    hits.push((frame, id));
+                }
+            });
+        }
+        assert_eq!(
+            hits,
+            [
+                (812, KICK),
+                (812, SNARE),
+                (812, HAT),
+                (812, CRASH),
+                (812, RIDE),
+                (819, SNARE),
+                (0, KICK)
+            ]
+        );
+    }
+
+    #[test]
+    fn removing_a_device_releases_its_pressure_without_touching_a_replacement() {
+        let mut c = Contacts::default();
+        c.midi_message(41, 0xa9, 49, 121);
+        c.midi_message(42, 0xa9, 49, 56);
+        c.midi_message(41, 0xb9, 4, 121);
+        c.packet(Packet::disconnected(41, 0.).unwrap());
+        assert_eq!(c.pressure[CRASH], 56);
+        assert!(c.pedal_open.is_none());
+    }
+
+    #[test]
     fn controller_snapshot_preserves_a_choke_and_pedal_across_mixer_edits() {
         let mut c = Contacts {
             follow: true,
             open: 0.8,
             ..Default::default()
         };
-        c.midi_message("kit".into(), 0xa9, 49, 97);
-        c.midi_message("kit".into(), 0xb9, 4, 127);
-        let hit = c.midi_message("kit".into(), 0x99, 38, 127);
+        c.midi_message(1, 0xa9, 49, 97);
+        c.midi_message(1, 0xb9, 4, 127);
+        let hit = c.midi_message(1, 0x99, 38, 127);
         assert!(matches!(hit, Some(Action::Hit(SNARE, _, 1.))));
         let (mut kit, mut play) = (Kit::default(), Play::default());
         play.selected = KICK;
@@ -445,12 +552,12 @@ mod tests {
     #[test]
     fn pressure_follows_the_strongest_active_zone_and_releases_by_device() {
         let mut drums = Contacts::default();
-        let one: Arc<str> = "kit".into();
-        drums.midi_message(one.clone(), 0xa9, 49, 127);
-        drums.midi_message(one.clone(), 0xa9, 57, 80);
-        drums.midi_message("pad".into(), 0xa9, 49, 43);
+        let one = 1;
+        drums.midi_message(one, 0xa9, 49, 127);
+        drums.midi_message(one, 0xa9, 57, 80);
+        drums.midi_message(2, 0xa9, 49, 43);
         assert_eq!(drums.pressure[CRASH], 127);
-        drums.midi_message(one.clone(), 0xa9, 49, 0);
+        drums.midi_message(one, 0xa9, 49, 0);
         assert_eq!(drums.pressure[CRASH], 80);
         drums.midi_message(one, 0xb9, 121, 0);
         assert_eq!(drums.pressure[CRASH], 43);
@@ -463,17 +570,17 @@ mod tests {
         let mut drums = Contacts::default();
         drums.pads.threshold = 90;
         drums.learning = Some(0);
-        let device: Arc<str> = "kit".into();
-        drums.midi_message(device.clone(), 0x99, 38, 0);
-        drums.midi_message(device.clone(), 0x89, 38, 92);
+        let device = 1;
+        drums.midi_message(device, 0x99, 38, 0);
+        drums.midi_message(device, 0x89, 38, 92);
         assert_eq!(drums.learning, Some(0));
-        drums.midi_message(device.clone(), 0x99, 38, 30);
+        drums.midi_message(device, 0x99, 38, 30);
         assert_eq!(drums.learning, None);
         assert_eq!(drums.pads.notes[0], 38);
         assert_eq!(drums.pads.notes[2], 36);
         assert_eq!(drums.last, Some((38, 30, Some(0))));
         drums.hold = true;
-        drums.midi_message(device.clone(), 0xb9, 4, 127);
+        drums.midi_message(device, 0xb9, 4, 127);
         assert_eq!(drums.pedal_open, Some(0.));
         drums.pads.reversed = true;
         drums.midi_message(device, 0xb9, 4, 127);

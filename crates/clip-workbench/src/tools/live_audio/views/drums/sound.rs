@@ -527,7 +527,7 @@ struct Engine {
     console: Console,
     room: room::Tail,
     overhead: room::OverheadField,
-    voices: [Voice; N],
+    voices: [Box<Voice>; N],
     mics: [Mics; N],
     transfer: [[(usize, f32); N]; N],
     next: f64,
@@ -543,7 +543,7 @@ impl Engine {
             voices: std::array::from_fn(|i| {
                 let mut voice = Voice::new(i, state.kit.pieces[i]);
                 voice.grip.set(state.play.grips[i]);
-                voice
+                Box::new(voice)
             }),
             mics: std::array::from_fn(|_| Mics::new()),
             state,
@@ -601,7 +601,10 @@ impl Engine {
     fn change(&mut self, msg: Message) {
         let old_gap = self.state.kit.pieces[HAT].open;
         self.apply(msg.setup, !matches!(msg.action, Some(Action::Foot(_))));
-        if let Some(action) = msg.action {
+        self.live_action(old_gap, msg.action);
+    }
+    fn live_action(&mut self, old_gap: f32, action: Option<Action>) {
+        if let Some(action) = action {
             let duplicate = self.pedal_age <= 1920
                 && old_gap <= 0.12
                 && matches!(action, Action::Foot(speed) if self.voices[HAT].pedal_covers(speed));
@@ -955,12 +958,7 @@ impl Iterator for Stream {
                 return None;
             }
         } else {
-            let msg = self.next_message();
-            if let Some(replay) = &mut self.replay {
-                replay.advance(&mut self.engine, msg);
-            } else if let Some(message) = msg {
-                self.engine.change(message);
-            }
+            self.dispatch_inputs();
         }
         let output = self.engine.frame();
         self.monitor_selected();
@@ -1061,31 +1059,56 @@ impl Stream {
 
     // Preserve every queued gesture. MIDI owns the live contacts even
     // when a concurrent mixer or tuning edit supplies a new kit.
-    fn next_message(&mut self) -> Option<Message> {
-        if !self.rx.is_empty() {
-            let overlay = self.midi.controls().ok()?;
-            let Update {
+    fn dispatch_inputs(&mut self) {
+        if !self.rx.is_empty()
+            && let Ok(overlay) = self.midi.controls()
+            && let Ok(Update {
                 message: mut msg,
                 plates,
-            } = self.rx.pop().ok()?;
+            }) = self.rx.pop()
+        {
             if let Some(plates) = plates {
                 self.engine.install(plates);
             }
             if let Some(update) = overlay {
                 update.apply(&mut msg.setup.kit, &mut msg.setup.play);
             }
-            return Some(msg);
+            if let Some(replay) = &mut self.replay {
+                replay.dispatch(&mut self.engine, msg);
+            } else {
+                self.engine.change(msg);
+            }
         }
-        if !self.frames.is_multiple_of(16) {
-            return None;
+        let engine = &mut self.engine;
+        self.midi
+            .drain::<{ performance::INPUT_BURST }>(self.frames, |update| {
+                if let Some(replay) = &mut self.replay {
+                    let mut setup = engine.state;
+                    update.apply(&mut setup.kit, &mut setup.play);
+                    replay.dispatch(
+                        engine,
+                        Message {
+                            setup,
+                            action: update.action,
+                        },
+                    );
+                    return;
+                }
+                let old = engine.state.kit.pieces[HAT].open;
+                let control = PlayingControls {
+                    opening: update.gap,
+                    grips: update.pressure,
+                };
+                let pedal = !matches!(update.action, Some(Action::Foot(_)));
+                engine.touch(control, engine.motion(update.gap, pedal));
+                if let Some(selected) = update.selected(engine.state.kit.present) {
+                    engine.state.play.selected = selected;
+                }
+                engine.live_action(old, update.action);
+            });
+        if let Some(replay) = &mut self.replay {
+            replay.advance(engine, None);
         }
-        let update = self.midi.poll(self.frames)?;
-        let mut setup = self.engine.state;
-        update.apply(&mut setup.kit, &mut setup.play);
-        Some(Message {
-            setup,
-            action: update.action,
-        })
     }
 
     fn render(mut self, gaps: Arc<AtomicU32>) {

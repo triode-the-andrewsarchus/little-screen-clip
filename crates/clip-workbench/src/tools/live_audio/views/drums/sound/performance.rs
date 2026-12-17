@@ -135,12 +135,13 @@ impl Replay {
         }
     }
 
-    fn dispatch(&mut self, engine: &mut Engine, mut msg: Message) {
+    pub(super) fn dispatch(&mut self, engine: &mut Engine, mut msg: Message) {
         // A live strike takes over. Mixer and tuning edits keep the
         // recorded gestures running under the new settings.
         if msg.action.is_some() || msg.setup.play.looping {
             self.frames.start = self.frames.end;
             self.live = None;
+            self.position.store(usize::MAX, Relaxed);
         } else if !self.frames.is_empty() {
             self.live = Some((msg.setup.kit.pieces[HAT].open, msg.setup.play.grips));
             if self.cursor > 0 {
