@@ -5,7 +5,7 @@ use super::super::{
     Part, V,
     capture::solve::{Map, Pixel},
     light::Stokes,
-    plate::{Exposure, Quality},
+    plate::{Exposure, Progress, Quality},
 };
 use super::{
     Settings,
@@ -93,6 +93,8 @@ fn extend_edges(grid: &mut [Landing], side: usize) {
 #[derive(Clone, Copy)]
 struct Target<'a> {
     camera: &'a Train<'a>,
+    pairs: &'a [([usize; 2], f64)],
+    progress: &'a Progress,
     width: usize,
     height: usize,
     grid: usize,
@@ -162,11 +164,7 @@ impl Target<'_> {
         cancel: &AtomicBool,
     ) -> Option<(Vec<f32>, f32)> {
         let mut stray = self.camera.settings.stray;
-        let pairs = if stray.active {
-            super::ghosts::rank(self.camera)
-        } else {
-            Vec::new()
-        };
+        let pairs = self.pairs;
         stray.isolate(stray.only.filter(|path| pairs.iter().any(|v| v.0 == *path)));
         let (mut image, mut fraction) = if stray.active && stray.only.is_some() {
             (vec![0.; source.len()], 0.)
@@ -174,7 +172,7 @@ impl Target<'_> {
             self.channel(source, c, single, depth, cancel)?
         };
         if stray.active {
-            for (pair, _) in pairs {
+            for &(pair, _) in pairs {
                 if stray.only.is_some_and(|path| path != pair) {
                     continue;
                 }
@@ -240,6 +238,7 @@ impl Target<'_> {
                 v.weight = v.weight.map(|x| x * power as f32);
             }
             accepted += self.project(&grid, &pixels, depth, &mut out);
+            self.progress.advance();
         }
         let (radius, distance) = camera.entrance();
         let gain =
@@ -312,8 +311,14 @@ fn pixels(photo: &RgbaImage, map: Option<&Map>, source: &Part, w: u32, h: u32) -
         }
         return data;
     }
-    let small = image::imageops::thumbnail(photo, w, h);
-    small
+    let small;
+    let image = if photo.dimensions() == (w, h) {
+        photo
+    } else {
+        small = image::imageops::thumbnail(photo, w, h);
+        &small
+    };
+    image
         .pixels()
         .map(|pixel| {
             let [r, g, b, a] = pixel.0;
@@ -345,19 +350,20 @@ pub(in super::super) fn expose(
     single: Option<f64>,
     quality: Quality,
     cancel: &AtomicBool,
+    progress: &Progress,
 ) -> Option<Exposure> {
     let camera = Train::build(scene, settings).ok()?;
     let spectral = super::super::spectrum::uses_spectral(scene);
-    let (limit, grid, rays) = match quality {
-        Quality::Live => (288., 4, 8),
-        Quality::Full => {
+    let (w, h) = quality.dimensions(photo);
+    let (grid, rays) = match quality {
+        Quality::Live => (4, 8),
+        Quality::Full | Quality::Limit(_) => {
             let bands = if spectral && settings.spectrum.bands == 3 {
                 31
             } else {
                 settings.spectrum.bands
             };
             (
-                800.,
                 10,
                 if single.is_none() {
                     settings.rays.max(bands)
@@ -367,14 +373,25 @@ pub(in super::super) fn expose(
             )
         }
     };
-    let scale = (limit / photo.width().max(photo.height()) as f64).min(1.);
-    let w = (photo.width() as f64 * scale).round().max(1.) as u32;
-    let h = (photo.height() as f64 * scale).round().max(1.) as u32;
     let src = pixels(photo, map, camera.source, w, h);
     let depth = depth
         .map(|d| image::imageops::resize(d, w, h, image::imageops::FilterType::Triangle).into_raw())
         .unwrap_or_default();
+    let pairs = if settings.stray.active {
+        super::ghosts::rank(&camera)
+    } else {
+        Vec::new()
+    };
+    let isolated = pairs.iter().any(|v| Some(v.0) == settings.stray.only);
+    let extra = if isolated {
+        0
+    } else {
+        pairs.len() * rays.clamp(4, 12)
+    };
+    progress.begin("Pupil samples", 3 * (rays + extra));
     let target = Target {
+        progress,
+        pairs: &pairs,
         camera: &camera,
         width: w as usize,
         height: h as usize,
@@ -401,10 +418,11 @@ pub(in super::super) fn expose(
     super::super::plate::bleed_aux_sources(
         scene,
         single,
-        w as usize,
-        h as usize,
+        (w as usize, h as usize),
         &mut channels,
+        quality,
         cancel,
+        progress,
     )?;
     if settings.camera.active {
         let mm = [
@@ -413,12 +431,13 @@ pub(in super::super) fn expose(
         ];
         return settings.camera.capture(
             super::sensor::Plate {
+                progress,
                 channels: &channels,
                 w: w as usize,
                 h: h as usize,
                 mm,
             },
-            limit as usize,
+            (w.max(h) as usize).clamp(2, 4096),
             cancel,
         );
     }

@@ -599,7 +599,16 @@ mod tests {
             assert!(p.photo() && p.scene.len() >= 5, "{name}");
             let selected = initial_selection(IMAGE_FX, i, &p.scene);
             assert_eq!(p.scene[selected].kind, effects::RECIPES[i].focus, "{name}");
-            let frame = expose(&p.scene, None, &photo, None, Quality::Live, &false.into()).unwrap();
+            let frame = expose(
+                &p.scene,
+                None,
+                &photo,
+                None,
+                Quality::Live,
+                &false.into(),
+                &Default::default(),
+            )
+            .unwrap();
             let detailed_rows = frame
                 .pixels
                 .rows()
@@ -633,8 +642,16 @@ mod tests {
                 let restored = Project::decode(&bytes).unwrap();
                 assert_eq!(restored.scene.len(), p.scene.len());
                 if p.photo() {
-                    let frame =
-                        expose(&p.scene, None, &photo, None, Quality::Live, &false.into()).unwrap();
+                    let frame = expose(
+                        &p.scene,
+                        None,
+                        &photo,
+                        None,
+                        Quality::Live,
+                        &false.into(),
+                        &Default::default(),
+                    )
+                    .unwrap();
                     let max = frame
                         .pixels
                         .pixels()

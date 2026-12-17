@@ -45,6 +45,7 @@ fn measured_light_reproduces_four_exposures_through_the_bench() {
             Some(&field),
             Quality::Full,
             &false.into(),
+            &Default::default(),
         )
         .unwrap();
         for (actual, expected) in plate.pixels[(2, 24)].0.into_iter().zip(expected) {
@@ -62,6 +63,7 @@ fn measured_light_reproduces_four_exposures_through_the_bench() {
         Some(&field),
         Quality::Full,
         &false.into(),
+        &Default::default(),
     )
     .unwrap();
     assert!(output.pixels[(2, 24)][0].abs_diff(gamma_u8_from_linear_f32(values[2][0])) <= 1);

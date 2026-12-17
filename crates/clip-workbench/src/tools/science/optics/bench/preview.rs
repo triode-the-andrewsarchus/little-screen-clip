@@ -2,7 +2,7 @@ use super::{
     Project,
     capture::solve::Map,
     imaging,
-    plate::{Quality, expose},
+    plate::{Progress, Quality, expose},
     trace::Part,
 };
 use crate::{
@@ -30,6 +30,7 @@ const SETTLE: Duration = Duration::from_millis(120);
 
 #[derive(PartialEq)]
 struct Key {
+    target: Quality,
     scene: Vec<Part>,
     imaging: imaging::Settings,
     source: egui::TextureId,
@@ -51,6 +52,7 @@ impl Key {
         quality: Quality,
         map: Option<Arc<Map>>,
         depth: Option<Arc<image::GrayImage>>,
+        progress: Arc<Progress>,
     ) -> Task<Option<Frame>> {
         let ctx = ctx.clone();
         let photo = image.clone();
@@ -70,15 +72,24 @@ impl Key {
                     nm,
                     quality,
                     cancel,
+                    &progress,
                 )?
             } else {
-                expose(&scene, nm, &photo, map.as_deref(), quality, cancel)?
+                expose(
+                    &scene,
+                    nm,
+                    &photo,
+                    map.as_deref(),
+                    quality,
+                    cancel,
+                    &progress,
+                )?
             };
-            let size = [
-                exposure.pixels.width() as usize,
-                exposure.pixels.height() as usize,
-            ];
-            let image = ColorImage::from_rgba_unmultiplied(size, &exposure.pixels);
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                return None;
+            }
+            progress.begin("Preparing texture", 0);
+            let image = display_image(&ctx, &exposure.pixels);
             let texture = ctx.load_texture("Optical bench plate", image, TextureOptions::LINEAR);
             ctx.request_repaint();
             Some(Frame {
@@ -89,6 +100,21 @@ impl Key {
             })
         })
     }
+}
+
+// Keep the export at the requested resolution on GPUs with a smaller texture limit.
+fn display_image(ctx: &egui::Context, pixels: &RgbaImage) -> ColorImage {
+    let max = ctx.input(|i| i.max_texture_side) as u32;
+    let edge = pixels.width().max(pixels.height());
+    let small;
+    let shown = if edge > max {
+        let (w, h) = Quality::Limit(max).dimensions(pixels);
+        small = image::imageops::thumbnail(pixels, w, h);
+        &small
+    } else {
+        pixels
+    };
+    ColorImage::from_rgba_unmultiplied([shown.width() as usize, shown.height() as usize], shown)
 }
 
 struct Frame {
@@ -106,9 +132,15 @@ enum Compare {
     Slider,
 }
 
+struct Pass {
+    quality: Quality,
+    progress: Arc<Progress>,
+}
+
 pub(super) struct Preview {
     depth: imaging::Depth,
     estimating: bool,
+    target: Quality,
     mode: Compare,
     flip: bool,
     viewport: Viewport,
@@ -119,7 +151,7 @@ pub(super) struct Preview {
     key: Option<Key>,
     due: Option<Instant>,
     live_needed: bool,
-    task: Option<AsyncSlot<Quality, Option<Frame>>>,
+    task: Option<AsyncSlot<Pass, Option<Frame>>>,
     last: Option<Frame>,
     error: Option<String>,
 }
@@ -129,6 +161,7 @@ impl Default for Preview {
         Self {
             depth: Default::default(),
             estimating: false,
+            target: Quality::Limit(960),
             mode: Compare::default(),
             flip: false,
             viewport: Viewport::default(),
@@ -149,6 +182,7 @@ impl Default for Preview {
 impl Preview {
     pub fn clear(&mut self) {
         *self = Self {
+            target: self.target,
             mode: self.mode,
             flip: self.flip,
             pinned_row: self.pinned_row,
@@ -157,8 +191,19 @@ impl Preview {
         };
     }
     fn change(&mut self, key: Key, now: Instant) {
-        if self.key.as_ref() == Some(&key) {
-            return;
+        if let Some(previous) = self.key.as_mut() {
+            let resized = previous.target != key.target;
+            previous.target = key.target;
+            if *previous == key {
+                if resized {
+                    // The existing frame is already a valid preview of this scene.
+                    self.task = None;
+                    self.error = None;
+                    self.live_needed = false;
+                    self.due = Some(now);
+                }
+                return;
+            }
         }
         // Let a short live pass finish even when input is faster than rendering.
         // Only the newest position is kept for the next pass.
@@ -171,7 +216,7 @@ impl Preview {
             || self
                 .task
                 .as_ref()
-                .is_some_and(|job| job.key == Quality::Full)
+                .is_some_and(|job| job.key.quality != Quality::Live)
         {
             self.task = None;
         }
@@ -222,17 +267,23 @@ impl Preview {
             (Quality::Live, art.small)
         } else if now >= deadline {
             self.due = None;
-            (Quality::Full, art.full)
+            (self.target, art.full)
         } else {
             ui.ctx().request_repaint_after(deadline - now);
             return;
         };
         if let Some(key) = &self.key {
             self.error = None;
-            self.task = Some(AsyncSlot::new(
+            let progress = Arc::new(Progress::default());
+            let task = key.render(
+                ui.ctx(),
+                source,
                 quality,
-                key.render(ui.ctx(), source, quality, art.map.cloned(), depth),
-            ));
+                art.map.cloned(),
+                depth,
+                progress.clone(),
+            );
+            self.task = Some(AsyncSlot::new(Pass { quality, progress }, task));
             ui.ctx().request_repaint_after(Duration::from_millis(10));
         }
     }
@@ -248,6 +299,7 @@ impl Preview {
         self.update(
             ui,
             Key {
+                target: self.target,
                 scene: project.traced_scene().into_owned(),
                 imaging: project.imaging,
                 source: art.original.id(),
@@ -256,20 +308,15 @@ impl Preview {
             &art,
         );
         let bottom = ui.cursor().top() + height;
-        let (blink, clear_ghost) = self.controls(ui, art.map.is_some(), save);
-        self.canvas(
-            ui,
-            art.original,
-            (bottom - ui.cursor().top()).max(45.),
-            blink,
-        );
+        let (blink, clear_ghost) = self.controls(ui, &art, save);
+        self.canvas(ui, &art, (bottom - ui.cursor().top()).max(45.), blink);
         clear_ghost
     }
 
     fn controls(
         &mut self,
         ui: &mut Ui,
-        measured: bool,
+        art: &Source<'_>,
         save: &mut super::super::ToolExport,
     ) -> (bool, bool) {
         let mut clear_ghost = false;
@@ -298,7 +345,8 @@ impl Preview {
                 }
                 let zoom_pct = (self.last_fit_scale * self.viewport.zoom * 100.).round();
                 ui.weak(format!("{zoom_pct:.0}%"));
-                if let Some(frame) = &self.last {
+                self.output_size(ui, art.full);
+                if let Some(frame) = self.ready_frame() {
                     let pixels = frame.pixels.clone();
                     let flip = self.flip;
                     save.png_export(ui, "optical-plate.png", move |_| {
@@ -309,15 +357,21 @@ impl Preview {
                 }
                 ui.separator();
                 let blink = self.mode == Compare::Blink && blink_requested(ui);
-                let source = if measured {
+                let source = if art.map.is_some() {
                     "Measured source"
                 } else {
                     "Source"
                 };
                 match self.mode {
-                    Compare::Pair => {
-                        ui.weak(format!("{source} first · Hover to trace · Click to pin"))
-                    }
+                    Compare::Pair => ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!(
+                                "{source} first · Hover to trace · Click to pin"
+                            ))
+                            .weak(),
+                        )
+                        .extend(),
+                    ),
                     Compare::Slider => {
                         ui.weak(format!("{source} on left · Drag wipe · Click to pin"))
                     }
@@ -372,32 +426,108 @@ impl Preview {
         (blink, clear_ghost)
     }
 
+    fn ready_frame(&self) -> Option<&Frame> {
+        if self.task.is_some()
+            || self.due.is_some()
+            || self.error.is_some()
+            || self.key.as_ref()?.target != self.target
+        {
+            return None;
+        }
+        self.last.as_ref()
+    }
+
+    fn output_size(&mut self, ui: &mut Ui, photo: &RgbaImage) {
+        let (w, h) = photo.dimensions();
+        let label = |target: Quality| {
+            let (width, height) = target.dimensions(photo);
+            let size = format!("{width} × {height}");
+            if (width, height) == (w, h) {
+                format!("Source · {size}")
+            } else {
+                size
+            }
+        };
+        let previous = self.target;
+        egui::ComboBox::from_id_salt("plate_resolution")
+            .selected_text(format!("Plate · {}", label(self.target)))
+            .show_ui(ui, |ui| {
+                ui.strong("Plate resolution");
+                for px in [640, 960, 1280, 1920, 2560, 3840] {
+                    if px < w.max(h) {
+                        let target = Quality::Limit(px);
+                        ui.selectable_value(&mut self.target, target, label(target));
+                    }
+                }
+                ui.selectable_value(&mut self.target, Quality::Full, label(Quality::Full));
+            })
+            .response
+            .on_hover_text(
+                "Resolution after editing stops. The simulated sensor can crop or bin the plate.",
+            );
+        if self.target != previous {
+            ui.ctx().request_repaint();
+        }
+    }
+
     fn status(&self, ui: &mut Ui) {
         if let Some(err) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, err);
         } else if self.estimating {
-            ui.spinner();
             ui.weak("Estimating depth…");
-        } else if self.due.is_some() || self.task.is_some() {
-            ui.spinner();
-            ui.weak(if self.due.is_some() {
-                "Live preview"
+        } else if let Some(task) = &self.task {
+            let pass = if task.key.quality == Quality::Live {
+                "Preview"
             } else {
-                "Refining…"
-            });
+                "Render"
+            };
+            let (stage, done, total) = task.key.progress.read();
+            if total > 0 {
+                let height = ui.spacing().interact_size.y;
+                let (rect, _) = ui.allocate_exact_size(vec2(250., height), egui::Sense::hover());
+                let track = rect.with_min_y(rect.bottom() - 4.);
+                ui.painter()
+                    .rect_filled(track, 2., ui.visuals().extreme_bg_color);
+                let fraction = done as f32 / total as f32;
+                ui.painter().rect_filled(
+                    track.with_max_x(track.left() + fraction * track.width()),
+                    2.,
+                    ui.visuals().selection.bg_fill,
+                );
+                ui.painter().text(
+                    rect.left_top(),
+                    egui::Align2::LEFT_TOP,
+                    format!("{pass} · {stage} {done} / {total}"),
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    ui.visuals().text_color(),
+                );
+            } else {
+                ui.weak(if stage.is_empty() {
+                    "Preparing render…"
+                } else {
+                    stage
+                });
+            }
+        } else if self.due.is_some() {
+            ui.weak("Live preview");
         } else if let Some(last) = &self.last {
+            let (w, h) = last.pixels.dimensions();
+            if self
+                .key
+                .as_ref()
+                .is_some_and(|key| key.imaging.active && key.imaging.camera.active)
+            {
+                ui.weak(format!("PNG {w} × {h}"));
+            }
             if last.fraction == 0. {
                 ui.weak("No rays reached the plate");
             } else {
-                ui.weak(format!(
-                    "Plate · {:.1}% of rays received",
-                    100. * last.fraction
-                ));
+                ui.weak(format!("{:.1}% of rays received", 100. * last.fraction));
             }
         }
     }
 
-    fn canvas(&mut self, ui: &mut Ui, original: &TextureHandle, height: f32, blink: bool) {
+    fn canvas(&mut self, ui: &mut Ui, art: &Source<'_>, height: f32, blink: bool) {
         let (outer, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         let p = ui.painter_at(outer);
@@ -406,7 +536,10 @@ impl Preview {
         // Both planes have the same physical width. Fit their union and use
         // the same scale and pan even when the output is taller or shorter.
         let ratio = self.last.as_ref().map_or(1., |f| f.height_ratio);
-        let size = original.size_vec2() * vec2(1., ratio.max(1.));
+        let size = vec2(
+            art.full.width() as f32,
+            art.full.height() as f32 * ratio.max(1.),
+        );
         let (mut left, mut right) = if pair {
             let panes = pair_rects(outer, size, ui.spacing().item_spacing.x);
             p.rect_filled(panes.1, 5., view::plot_bg(ui));
@@ -434,7 +567,7 @@ impl Preview {
         let uv = Rect::from_min_size(egui::Pos2::ZERO, vec2(1., 1.));
         if pair || slider || blink {
             p.with_clip_rect(left)
-                .image(original.id(), source, uv, Color32::WHITE);
+                .image(art.original.id(), source, uv, Color32::WHITE);
         }
         if !blink && let Some(frame) = &self.last {
             let mut uv = uv;

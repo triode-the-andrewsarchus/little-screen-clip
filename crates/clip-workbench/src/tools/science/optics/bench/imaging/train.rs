@@ -13,6 +13,8 @@ use std::f64::consts::{PI, TAU};
 pub(super) struct Ray {
     pub point: Vec3,
     pub direction: Vec3,
+    // Constant over a pupil sample's field grid so its landing map remains coherent.
+    pub sample: f64,
 }
 #[derive(Clone, Copy)]
 pub(super) struct Surface<'a> {
@@ -55,6 +57,27 @@ impl<'a> Surface<'a> {
         let n = self.part.ior(nm);
         if self.face == 0 { (1., n) } else { (n, 1.) }
     }
+    fn scatter(&self, ray: &mut Ray, light: &mut Stokes, nm: f64) -> Option<()> {
+        let p = self.part;
+        let mut d = self.local(ray.direction);
+        let sample = (ray.sample + self.number as f64 * 0.61803398875).fract();
+        if p.kind == Diffuser {
+            // Sample a truncated Gaussian in the section plane. The diagram's
+            // discrete ray count does not limit the camera's pupil integration.
+            let angle = super::super::trace::scatter_angle(sample) * p.diffuser_spread.to_radians();
+            let (sin, cos) = angle.sin_cos();
+            d = Vec3::new(d.x * cos - d.y * sin, d.y * cos + d.x * sin, d.z);
+            light.depolarize_partial(0.75);
+            light.scale(p.diffuser_transmission);
+        } else {
+            // For grooves parallel to Z, conserve that direction cosine.
+            let order = super::super::trace::sample_order(p, nm, d.y, d.z, sample)?;
+            d.y = order;
+            d.x = (1. - d.y * d.y - d.z * d.z).sqrt();
+        }
+        ray.direction = self.vector(d);
+        (d.x > 0. && ray.direction.x > 0.).then_some(())
+    }
     fn intersect(&self, ray: &mut Ray) -> Option<(Vec3, Vec3)> {
         let start = self.local(ray.point - self.origin);
         let d = self.local(ray.direction);
@@ -66,6 +89,15 @@ impl<'a> Surface<'a> {
         let (t, normal) = self.profile.intersect(start, d, half, self.form)?;
         ray.point += ray.direction * t;
         Some((start + d * t, self.vector(normal)))
+    }
+}
+
+fn forward_surface(p: &Part) -> bool {
+    match p.kind {
+        Grating => !p.grating_reflective,
+        Thin | Thick | Diffuser | Slab | Stop | Blocker | SlitMask | Filter | Polarizer
+        | Depolarizer | Rotator | Retarder | Plate => true,
+        _ => false,
     }
 }
 
@@ -179,20 +211,8 @@ impl<'a> Train<'a> {
             if matches!(p.kind, Source | Probe) || p.muted {
                 continue;
             }
-            if !matches!(
-                p.kind,
-                Thin | Thick
-                    | Slab
-                    | Stop
-                    | Blocker
-                    | SlitMask
-                    | Filter
-                    | Polarizer
-                    | Depolarizer
-                    | Rotator
-                    | Retarder
-                    | Plate
-            ) || p.angle.abs() >= 89.
+            if !forward_surface(p)
+                || p.angle.abs() >= 89.
                 || p.pos.x <= source.pos.x
                 || p.pos.x > plate.pos.x
             {
@@ -251,10 +271,24 @@ impl<'a> Train<'a> {
         if direction.x * axis.x + direction.y * axis.y < self.source.half_angle.to_radians().cos() {
             return None;
         }
-        Some(Ray { point, direction })
+        Some(Ray {
+            point,
+            direction,
+            sample: pupil.norm_squared().fract(),
+        })
     }
     pub fn trace(&self, ray: Ray, nm: f64, light: Stokes) -> Option<Hit> {
         self.follow(ray, nm, light, None, |_| {})
+    }
+    fn admits(&self, i: usize, point: Vec3) -> bool {
+        let p = self.surfaces[i].part;
+        match p.kind {
+            Stop => aperture(self.settings, point, p.half),
+            Thin | Thick if i == self.pupil => aperture(self.settings, point, p.half),
+            Blocker => !aperture(self.settings, point, p.half),
+            SlitMask => !p.slit_mask_blocks(point.y),
+            _ => true,
+        }
     }
     pub fn follow(
         &self,
@@ -277,6 +311,14 @@ impl<'a> Train<'a> {
         for (i, backward, reflect) in outward.chain(returning).chain(transmitted) {
             let surface = &self.surfaces[i];
             let start = ray.point;
+            if matches!(surface.part.kind, Diffuser | Grating) {
+                // A finite side-arm element can miss the imaging beam entirely.
+                if surface.intersect(&mut ray).is_some() {
+                    visit(ray.point);
+                    surface.scatter(&mut ray, &mut light, nm)?;
+                }
+                continue;
+            }
             let (point, normal) = surface.intersect(&mut ray)?;
             visit(ray.point);
             let p = surface.part;
@@ -291,15 +333,7 @@ impl<'a> Train<'a> {
                     flux: light.i,
                 });
             }
-            if (p.kind == Stop || (i == self.pupil && matches!(p.kind, Thin | Thick)))
-                && !aperture(self.settings, point, p.half)
-            {
-                return None;
-            }
-            if p.kind == Blocker && aperture(self.settings, point, p.half) {
-                return None;
-            }
-            if p.kind == SlitMask && p.slit_mask_blocks(point.y) {
+            if !self.admits(i, point) {
                 return None;
             }
             let distance = (ray.point - start).norm();

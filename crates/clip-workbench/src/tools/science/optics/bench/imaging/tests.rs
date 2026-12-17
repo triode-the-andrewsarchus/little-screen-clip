@@ -15,6 +15,83 @@ fn full_field_cannot_silently_discard_a_second_photo() {
     assert!(Train::build(&p.scene, &p.imaging).is_ok());
 }
 
+// A black photograph isolates the auxiliary light, which should agree pixel for pixel.
+fn compare_plates(
+    p: &Project,
+    photo: &RgbaImage,
+    quality: Quality,
+    size: (u32, u32),
+    rows: usize,
+) -> (RgbaImage, (&'static str, usize, usize)) {
+    let progress = Default::default();
+    let section = super::super::plate::expose(
+        &p.scene,
+        None,
+        photo,
+        None,
+        quality,
+        &false.into(),
+        &progress,
+    )
+    .unwrap();
+    assert_eq!(section.pixels.dimensions(), size);
+    assert!((0.0..=1.).contains(&section.fraction));
+    assert_eq!(progress.read(), ("Rows", rows, rows));
+    let full = expose(
+        &p.scene,
+        &p.imaging,
+        Input {
+            photo,
+            map: None,
+            depth: None,
+        },
+        None,
+        quality,
+        &false.into(),
+        &progress,
+    )
+    .unwrap();
+    assert_eq!(full.pixels, section.pixels);
+    (full.pixels, progress.read())
+}
+
+#[test]
+fn ember_lamp_is_smooth_and_matches_in_both_modes() {
+    let index = presets::GROUPS[presets::IMAGE_FX]
+        .1
+        .iter()
+        .position(|&s| s == "Ember leak")
+        .unwrap();
+    let p = presets::make(presets::IMAGE_FX, index);
+    let dark = RgbaImage::from_pixel(2, 480, Rgba([0, 0, 0, 255]));
+    let (pixels, stage) = compare_plates(&p, &dark, Quality::Full, (2, 480), 960);
+    assert_eq!(stage, ("Lamp rows", 480, 480));
+    let red: Vec<_> = pixels
+        .rows()
+        .map(|mut row| i32::from(row.next().unwrap()[0]))
+        .collect();
+    assert!(red.iter().max().unwrap() > &120);
+    let stripes = red
+        .windows(3)
+        .filter(|w| (w[0] + w[2] - 2 * w[1]).abs() > 4)
+        .count();
+    assert!(stripes < red.len() / 20, "{stripes} abrupt row changes");
+}
+
+#[test]
+fn portrait_plate_can_render_at_source_size_or_limit_in_both_modes() {
+    let p = Project::default();
+    let photo = RgbaImage::new(100, 1000);
+    for (quality, size) in [
+        (Quality::Full, (100, 1000)),
+        (Quality::Limit(640), (64, 640)),
+    ] {
+        let (_, (stage, done, total)) = compare_plates(&p, &photo, quality, size, size.1 as usize);
+        assert_eq!(stage, "Pupil samples");
+        assert!(total > 0 && done == total);
+    }
+}
+
 #[test]
 fn skew_rays_meet_at_twice_the_focal_length() {
     let p = Project::default();
@@ -72,6 +149,7 @@ fn plate_inverts_only_vertical_axis_and_depth_defocuses_point() {
             None,
             Quality::Full,
             &cancel,
+            &Default::default(),
         )
     };
     let sharp = render(None).unwrap().pixels;
@@ -178,6 +256,23 @@ fn real_analyzer_leaks_and_material_retards() {
     assert!((light.i - 0.5).abs() < 1e-8);
 }
 
+fn live_camera(p: &Project, photo: &RgbaImage) -> super::super::plate::Exposure {
+    expose(
+        &p.scene,
+        &p.imaging,
+        Input {
+            photo,
+            map: None,
+            depth: None,
+        },
+        None,
+        Quality::Live,
+        &AtomicBool::new(false),
+        &Default::default(),
+    )
+    .unwrap()
+}
+
 #[test]
 fn complete_camera_project_roundtrips_and_rejects_invalid_settings() {
     let mut p = presets::make(5, 4);
@@ -191,19 +286,7 @@ fn complete_camera_project_roundtrips_and_rejects_invalid_settings() {
     assert_eq!(loaded.imaging, p.imaging);
     assert_eq!(loaded.scene[0].light.curve.0[2], 0.25);
     let photo = RgbaImage::from_pixel(40, 32, Rgba([120, 105, 130, 255]));
-    let out = expose(
-        &loaded.scene,
-        &loaded.imaging,
-        Input {
-            photo: &photo,
-            map: None,
-            depth: None,
-        },
-        None,
-        Quality::Live,
-        &AtomicBool::new(false),
-    )
-    .unwrap();
+    let out = live_camera(&loaded, &photo);
     assert!(out.pixels.pixels().any(|p| p[0] > 20));
     for (section, key, value) in [
         ("spectrum", "bands", 82),
@@ -221,19 +304,7 @@ fn full_field_renders_auxiliary_beam_bleed_alongside_photo() {
     let mut p = presets::make(0, 9);
     p.imaging.active = true;
     let photo = RgbaImage::from_pixel(32, 24, Rgba([15, 15, 15, 255]));
-    let out = expose(
-        &p.scene,
-        &p.imaging,
-        Input {
-            photo: &photo,
-            map: None,
-            depth: None,
-        },
-        None,
-        Quality::Live,
-        &AtomicBool::new(false),
-    )
-    .unwrap();
+    let out = live_camera(&p, &photo);
     let max_blue = out.pixels.pixels().map(|px| px[2]).max().unwrap();
     let max_red = out.pixels.pixels().map(|px| px[0]).max().unwrap();
     assert!(max_blue > 80 && max_red > 50);
@@ -244,19 +315,7 @@ fn full_field_renders_graduated_nd_gel_filter() {
     let mut p = presets::make(1, 10);
     p.imaging.active = true;
     let photo = RgbaImage::from_pixel(24, 24, Rgba([180, 180, 180, 255]));
-    let out = expose(
-        &p.scene,
-        &p.imaging,
-        Input {
-            photo: &photo,
-            map: None,
-            depth: None,
-        },
-        None,
-        Quality::Live,
-        &AtomicBool::new(false),
-    )
-    .unwrap();
+    let out = live_camera(&p, &photo);
     let top = out.pixels[(12, 2)].0;
     let bot = out.pixels[(12, 21)].0;
     assert_ne!(top, bot);
@@ -273,19 +332,7 @@ fn full_field_renders_multi_slit_gobo_pattern() {
     p.scene.push(gobo);
     p.imaging.active = true;
     let photo = RgbaImage::from_pixel(24, 30, Rgba([200, 200, 200, 255]));
-    let out = expose(
-        &p.scene,
-        &p.imaging,
-        Input {
-            photo: &photo,
-            map: None,
-            depth: None,
-        },
-        None,
-        Quality::Live,
-        &AtomicBool::new(false),
-    )
-    .unwrap();
+    let out = live_camera(&p, &photo);
     let bright = out.pixels.pixels().filter(|px| px[0] > 40).count();
     let dark = out.pixels.pixels().filter(|px| px[0] < 10).count();
     assert!(

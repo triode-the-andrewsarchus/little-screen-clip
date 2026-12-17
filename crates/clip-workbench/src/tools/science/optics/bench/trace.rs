@@ -632,11 +632,54 @@ fn transmit(ray: &mut Ray, normal: V, ratio: f64) -> bool {
         true
     }
 }
+// Inverse CDF of a Gaussian truncated to the diffuser's angular spread.
+// Tabulate once for both the section plate and the full-field camera.
+pub(super) fn scatter_angle(sample: f64) -> f64 {
+    static CDF: std::sync::OnceLock<Vec<f64>> = std::sync::OnceLock::new();
+    let cdf = CDF.get_or_init(|| {
+        let mut v = vec![0.];
+        for i in 0..512 {
+            let offset = ((i as f64 + 0.5) / 256. - 1.) / 0.55;
+            v.push(v[i] + (-0.5 * offset * offset).exp());
+        }
+        v
+    });
+    let target = sample * cdf[512];
+    let i = cdf.partition_point(|v| *v < target).clamp(1, 512);
+    let t = (target - cdf[i - 1]) / (cdf[i] - cdf[i - 1]);
+    (i as f64 - 1. + t) / 256. - 1.
+}
+
+fn orders(p: &Part, nm: f64, y: f64, z: f64) -> impl Iterator<Item = (f64, f64)> {
+    let max = i32::from(p.grating_orders.min(3));
+    let step = nm * p.grating_lines.max(1.) / 1_000_000.;
+    (-max..=max).filter_map(move |m| {
+        let sin = y + f64::from(m) * step;
+        let power = if m == 0 {
+            0.45
+        } else {
+            0.55 / f64::from(m * m)
+        };
+        (sin * sin + z * z < 0.999_f64.powi(2)).then_some((power, sin))
+    })
+}
+
+pub(super) fn sample_order(p: &Part, nm: f64, y: f64, z: f64, sample: f64) -> Option<f64> {
+    let mut pick = sample * orders(p, nm, y, z).map(|(w, _)| w).sum::<f64>();
+    orders(p, nm, y, z).find_map(|(w, sin)| {
+        pick -= w;
+        (pick <= 0.).then_some(sin)
+    })
+}
+
 #[derive(Clone)]
 pub(super) struct Path {
     pub ray: Ray,
     pub light: Stokes,
     pub slides: Vec<(f64, bool)>,
+    // Diagram rays use the ends of the fan. Photometric integration sweeps
+    // the interior of each angular stratum across successive source samples.
+    pub scatter_phase: Option<f64>,
     glass: Option<usize>,
 }
 impl Path {
@@ -645,6 +688,7 @@ impl Path {
             ray,
             light: Stokes::emit(source, row, nm),
             slides: Vec::new(),
+            scatter_phase: None,
             glass: None,
         }
     }
@@ -663,7 +707,11 @@ impl Path {
         let sigma = (spread * 0.55).max(1e-4);
         let mut scattered = Vec::with_capacity(n);
         for k in 0..n {
-            let u = k as f64 / (n - 1) as f64 * 2. - 1.;
+            let fraction = match self.scatter_phase {
+                Some(phase) => (k as f64 + phase) / n as f64,
+                None => k as f64 / (n - 1) as f64,
+            };
+            let u = 2. * fraction - 1.;
             let offset = u * spread;
             let a = base_angle + offset;
             let dir = V::new(a.cos(), a.sin());
@@ -715,23 +763,15 @@ impl Path {
             in_sign
         };
         let sin_i = tangent.dot(&self.ray.d);
-        let period_nm = 1_000_000.0 / p.grating_lines.max(1.0);
-        let max_order = p.grating_orders.min(3) as i32;
-        let mut orders: Vec<(f64, V)> = Vec::new();
-        for m in -max_order..=max_order {
-            let sin_m = sin_i + (m as f64) * nm / period_nm;
-            if sin_m.abs() >= 0.999 {
-                continue;
-            }
-            let cos_m = (1.0 - sin_m * sin_m).max(0.0).sqrt();
-            let dir = (axis * (out_sign * cos_m) + tangent * sin_m).normalize();
-            let raw_w = if m == 0 {
-                0.45
-            } else {
-                0.55 / (m.abs() as f64).powi(2)
-            };
-            orders.push((raw_w, dir));
-        }
+        let orders: Vec<_> = orders(p, nm, sin_i, 0.)
+            .map(|(power, sin_m)| {
+                let cos_m = (1. - sin_m * sin_m).sqrt();
+                (
+                    power,
+                    (axis * (out_sign * cos_m) + tangent * sin_m).normalize(),
+                )
+            })
+            .collect();
         let total: f64 = orders.iter().map(|(w, _)| *w).sum();
         if total <= 0. || orders.is_empty() {
             return false;

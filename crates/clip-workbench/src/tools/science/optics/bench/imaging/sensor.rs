@@ -295,6 +295,7 @@ impl Camera {
 }
 
 pub(super) struct Plate<'a> {
+    pub progress: &'a super::super::plate::Progress,
     pub channels: &'a [(Vec<f32>, f32)],
     pub w: usize,
     pub h: usize,
@@ -443,6 +444,7 @@ impl Camera {
             h,
             data: Vec::with_capacity(w * h),
         };
+        plate.progress.begin("Sensor rows", 2 * h);
         let mut rng = StdRng::seed_from_u64(self.seed);
         for y in 0..h {
             if cancel.load(Ordering::Relaxed) {
@@ -457,8 +459,12 @@ impl Camera {
                 };
                 raw.data.push(self.digital(energy, bin, &mut rng));
             }
+            plate.progress.advance();
         }
         let pixels = RgbaImage::from_fn(w as u32, h as u32, |x, y| {
+            if x == 0 {
+                plate.progress.advance();
+            }
             let encode = |v: f32| {
                 if self.stage == Stage::Linear {
                     (v * 255.).round() as u8
@@ -523,6 +529,7 @@ mod tests {
         let capture = |c: &Camera| {
             c.capture(
                 Plate {
+                    progress: &Default::default(),
                     channels: &data,
                     w: 8,
                     h: 8,

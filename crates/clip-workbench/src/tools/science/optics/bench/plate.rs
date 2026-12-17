@@ -9,15 +9,31 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Quality {
     Live,
+    Limit(u32),
     Full,
 }
 
 impl Quality {
+    pub fn dimensions(self, photo: &RgbaImage) -> (u32, u32) {
+        let (w, h) = photo.dimensions();
+        let edge = match self {
+            Self::Full => return (w, h),
+            Self::Limit(px) => px,
+            Self::Live => 288,
+        };
+        let scale = (f64::from(edge) / f64::from(w.max(h))).min(1.);
+        let dim = |n| (f64::from(n) * scale).round().max(1.) as u32;
+        (dim(w), dim(h))
+    }
+
     // Keep the sample counts divisible by eight for subpixel stratification.
     // Glass traces three separate paths and needs a smaller preview budget.
-    fn budget(self, glass: bool) -> (f64, f64, usize) {
+    fn budget(self, glass: bool, photo: &RgbaImage) -> (f64, f64, usize) {
         match self {
-            Self::Full => (960., 640., 896),
+            Self::Full | Self::Limit(_) => {
+                let (w, h) = self.dimensions(photo);
+                (f64::from(w), f64::from(h), 896)
+            }
             Self::Live if glass => (320., 216., 56),
             Self::Live => (384., 256., 112),
         }
@@ -25,6 +41,24 @@ impl Quality {
 }
 
 pub(super) const RGB: [f64; 3] = [656.3, 546.1, 486.1];
+
+/// Each render owns its counter, including when cancelled jobs are still winding down.
+#[derive(Default)]
+pub(super) struct Progress(std::sync::Mutex<(&'static str, usize, usize)>);
+
+impl Progress {
+    pub fn begin(&self, stage: &'static str, count: usize) {
+        *self.0.lock().unwrap() = (stage, 0, count);
+    }
+
+    pub fn advance(&self) {
+        self.0.lock().unwrap().1 += 1;
+    }
+
+    pub fn read(&self) -> (&'static str, usize, usize) {
+        *self.0.lock().unwrap()
+    }
+}
 
 pub(super) struct Exposure {
     pub pixels: RgbaImage,
@@ -46,30 +80,40 @@ fn bin(y: f64, n: usize) -> usize {
     (((y + 1.) * 0.5 * n as f64) as usize).min(n - 1)
 }
 impl Impulse {
-    fn record(&mut self, end: End, path: &Path, weight: Energy, lum: f64) {
+    fn deposit(&mut self, dest: usize, energy: Energy) {
+        if !self.touched_flag[dest] {
+            self.touched_flag[dest] = true;
+            self.touched.push(dest);
+        }
+        for (w, v) in self.weights[dest].iter_mut().zip(energy) {
+            *w += v;
+        }
+    }
+    fn record(&mut self, end: End, path: &Path, weight: Energy, lamp: bool) {
         let End::Plate(y) = end else { return };
         let n = self.weights.len();
         let dest = bin(y, n);
-        let w = if path.slides.is_empty() {
-            let w = &mut self.weights[dest];
-            if !self.touched_flag[dest] {
-                self.touched_flag[dest] = true;
-                self.touched.push(dest);
-            }
-            w
-        } else {
+        let energy = weight.map(|v| v * path.light.i as f32);
+        if !path.slides.is_empty() {
             let masks = path
                 .slides
                 .iter()
                 .map(|&(h, neg)| (bin(h, n), neg))
                 .collect();
-            self.masked.entry((dest, masks)).or_default()
-        };
-        let i = path.light.i as f32;
-        for c in 0..3 {
-            w[c] += i * weight[c];
+            let weights = self.masked.entry((dest, masks)).or_default();
+            for (w, v) in weights.iter_mut().zip(energy) {
+                *w += v;
+            }
+        } else if lamp {
+            // Reconstruct the continuous irradiance between row centres. Keep
+            // the entire contribution on the plate even at its top/bottom rim.
+            let at = ((y + 1.) * 0.5 * n as f64 - 0.5).clamp(0., (n - 1) as f64);
+            let t = at.fract() as f32;
+            self.deposit(at as usize, energy.map(|v| v * (1. - t)));
+            self.deposit(at.ceil() as usize, energy.map(|v| v * t));
+        } else {
+            self.deposit(dest, energy);
         }
-        self.received += lum;
     }
     fn sample(&mut self, setup: &Setup<'_>, row: f64) {
         let source = setup.source;
@@ -78,19 +122,33 @@ impl Impulse {
             let subrow = ((i % 8) as f64 - 3.5) / (4. * self.weights.len() as f64);
             let ray = match source.emission {
                 Emission::Photo => source.photo_ray(row + subrow, t * source.photo_slope()),
-                Emission::Point => {
+                Emission::Point | Emission::Collimated => {
                     source.launch((row + t / self.weights.len() as f64).clamp(-1., 1.))
                 }
                 _ => source.launch(row),
             };
             let mut send = |nm, weight, lum| {
+                let mut path = Path::launch(source, ray, row, nm);
+                if setup.samples > 1 {
+                    // Permute strata rather than correlating source position and angle.
+                    path.scatter_phase =
+                        Some(((i * 17 % setup.samples) as f64 + 0.5) / setup.samples as f64);
+                }
+                // Count a launch once even if many scattered paths reach the plate.
+                let mut arrived = false;
                 propagate(
                     setup.scene,
-                    Path::launch(source, ray, row, nm),
+                    path,
                     nm,
                     |_, _, _| {},
-                    |end, path| self.record(end, path, weight, lum),
+                    |end, path| {
+                        arrived |= matches!(end, End::Plate(_));
+                        self.record(end, path, weight, source.emission == Emission::Collimated)
+                    },
                 );
+                if arrived {
+                    self.received += lum;
+                }
             };
             if let Some(nm) = setup.single {
                 send(nm, [1.; 3], 3.0);
@@ -113,6 +171,7 @@ impl Impulse {
 }
 #[derive(Clone, Copy)]
 struct Setup<'a> {
+    progress: &'a Progress,
     source: &'a Part,
     scene: &'a [Part],
     samples: usize,
@@ -171,15 +230,25 @@ impl Film {
             }
         }
     }
-    fn project(&mut self, setup: Setup<'_>, cancel: &AtomicBool) -> Option<f64> {
-        if self.measured.is_some() && setup.source.emission == Emission::Photo {
-            return self.measured_pass(setup, cancel);
+    fn passes(&self, source: &Part) -> usize {
+        match source.emission {
+            Emission::Photo if self.measured.is_some() => 3,
+            Emission::Photo if source.light.highlights && source.light.degree != 0. => 2,
+            _ => 1,
         }
-        if !setup.source.light.highlights
-            || setup.source.emission != Emission::Photo
-            || setup.source.light.degree == 0.
-        {
-            return self.pass(setup, Component::Ordinary, cancel);
+    }
+    fn rows(&self, source: &Part) -> usize {
+        if source.emission == Emission::SingleRay {
+            1
+        } else {
+            self.out.len() / self.width
+        }
+    }
+    fn project(&mut self, setup: Setup<'_>, cancel: &AtomicBool) -> Option<f64> {
+        match self.passes(setup.source) {
+            3 => return self.measured_pass(setup, cancel),
+            1 => return self.pass(setup, Component::Ordinary, cancel),
+            _ => {}
         }
         // A Stokes transfer is linear, so two endpoint exposures suffice for
         // every pixel's mixture of diffuse and polarized emission.
@@ -266,7 +335,7 @@ impl Film {
         let mut line = vec![[1.; 3]; self.width];
         let mut filtered = line.clone();
         let single_ray = setup.source.emission == Emission::SingleRay;
-        let rows = if single_ray { 1 } else { h };
+        let rows = self.rows(setup.source);
         for y in 0..rows {
             if cancel.load(Ordering::Relaxed) {
                 return None;
@@ -277,6 +346,7 @@ impl Film {
                 (y as f64 + 0.5) * 2. / h as f64 - 1.
             };
             impulse.sample(&setup, row);
+            setup.progress.advance();
             self.illuminate(&mut line, setup.source, y, component);
             for dest in impulse.touched.drain(..) {
                 impulse.touched_flag[dest] = false;
@@ -326,16 +396,17 @@ pub(super) fn expose(
     map: Option<&Map>,
     quality: Quality,
     cancel: &AtomicBool,
+    progress: &Progress,
 ) -> Option<Exposure> {
     let plate = scene.iter().find(|p| p.kind == Kind::Plate)?;
     let use_spd = super::spectrum::uses_spectral(scene);
     let spectral = use_spd || scene.iter().any(Part::dispersive);
     let single = single.or((!spectral).then_some(RGB[1]));
-    let (width, height, base_samples) = quality.budget(single.is_none());
+    let (width, height, base_samples) = quality.budget(single.is_none(), photo);
     let samples = if single.is_none() && use_spd {
         match quality {
             Quality::Live => ((base_samples / 2) / 8).max(1) * 8,
-            Quality::Full => base_samples.min(256),
+            Quality::Full | Quality::Limit(_) => base_samples.min(256),
         }
     } else {
         base_samples
@@ -359,18 +430,14 @@ pub(super) fn expose(
     if count == 0 {
         return None;
     }
+    let steps = sources.clone().map(|s| film.rows(s) * film.passes(s)).sum();
+    progress.begin("Rows", steps);
     for source in sources {
-        let (samples, gain) = aux_or_photo_params(
-            source,
-            plate,
-            scene.len(),
-            count,
-            samples,
-            map.is_some(),
-            quality,
-        );
+        let (samples, gain) =
+            aux_or_photo_params(source, plate, scene, count, samples, map.is_some(), quality);
         total += film.project(
             Setup {
+                progress,
                 source,
                 scene,
                 samples,
@@ -398,7 +465,7 @@ pub(super) fn expose(
 fn aux_or_photo_params(
     source: &Part,
     plate: &Part,
-    scene_len: usize,
+    scene: &[Part],
     source_count: usize,
     base_samples: usize,
     measured: bool,
@@ -408,7 +475,7 @@ fn aux_or_photo_params(
         Emission::Photo => {
             let samples = if quality == Quality::Live {
                 (base_samples
-                    / (source_count * scene_len.div_ceil(6) * if measured { 3 } else { 1 })
+                    / (source_count * scene.len().div_ceil(6) * if measured { 3 } else { 1 })
                     / 8)
                 .max(1)
                     * 8
@@ -430,8 +497,16 @@ fn aux_or_photo_params(
             (samples, gain)
         }
         Emission::Collimated => {
-            let gain = (source.half / plate.half * plate.light.power) as f32;
-            (1, gain)
+            let active = |kind| scene.iter().any(|p| !p.muted && p.kind == kind);
+            let samples = if active(Kind::Diffuser) {
+                if quality == Quality::Live { 8 } else { 32 }
+            } else if active(Kind::Grating) {
+                4
+            } else {
+                1
+            };
+            let gain = (source.half / plate.half * plate.light.power / samples as f64) as f32;
+            (samples, gain)
         }
     }
 }
@@ -439,10 +514,11 @@ fn aux_or_photo_params(
 pub(super) fn bleed_aux_sources(
     scene: &[Part],
     single: Option<f64>,
-    w: usize,
-    h: usize,
+    (w, h): (usize, usize),
     channels: &mut [(Vec<f32>, f32); 3],
+    quality: Quality,
     cancel: &AtomicBool,
+    progress: &Progress,
 ) -> Option<()> {
     let Some(plate) = scene.iter().find(|p| p.kind == Kind::Plate) else {
         return Some(());
@@ -456,11 +532,13 @@ pub(super) fn bleed_aux_sources(
     }
     let spectral = super::spectrum::uses_spectral(scene);
     let mut film = Film::new_white(h);
+    let steps = aux.iter().map(|s| film.rows(s)).sum();
+    progress.begin("Lamp rows", steps);
     for source in aux {
-        let (samples, gain) =
-            aux_or_photo_params(source, plate, scene.len(), 1, 1, false, Quality::Live);
+        let (samples, gain) = aux_or_photo_params(source, plate, scene, 1, 1, false, quality);
         film.project(
             Setup {
+                progress,
                 source,
                 scene,
                 samples,
@@ -502,6 +580,7 @@ mod tests {
             None,
             Quality::Full,
             &AtomicBool::new(false),
+            &Default::default(),
         )
         .unwrap()
     }
@@ -528,6 +607,7 @@ mod tests {
             None,
             Quality::Live,
             &AtomicBool::new(false),
+            &Default::default(),
         )
         .unwrap();
         assert_eq!(live.pixels.dimensions(), (341, 256));
@@ -576,6 +656,7 @@ mod tests {
             None,
             Quality::Full,
             &AtomicBool::new(false),
+            &Default::default(),
         )
         .unwrap();
         assert!(mono.fraction > 0.);
@@ -597,7 +678,8 @@ mod tests {
                 &source,
                 None,
                 Quality::Full,
-                &AtomicBool::new(true)
+                &AtomicBool::new(true),
+                &Default::default()
             )
             .is_none()
         );
@@ -609,7 +691,8 @@ mod tests {
                 &source,
                 None,
                 Quality::Full,
-                &AtomicBool::new(false)
+                &AtomicBool::new(false),
+                &Default::default()
             )
             .is_none()
         );
