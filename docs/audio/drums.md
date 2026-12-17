@@ -11,6 +11,12 @@ Open **Audio → Drums** or run `clip-workbench --tool drums` in its own window.
 
 Set the hi-hat opening, strike the hat and hold Shift to close it. Release quickly for a splash. For a partial close use the **Open** control or a MIDI pedal. Enable **MIDI** for all inputs. The kit accepts common GM drum notes, note velocity, polyphonic pressure to choke and CC4 for continuous hi-hat pressure. With CC4, the pedal sets the gap even when the pad sends a closed-hat note. Notes 65–67 are local extensions for the three percussion pieces. **Stop all** turns off the loop, MIDI and audio.
 
+## Dial in a kick pedal
+
+Select **Kick → Build**. Set the beater material, assembled weight and the diameter of the part of the beater that touches the batter head. A rounded face can touch a much smaller area than a flat one. **Rebound** lets the head ring freely. With **Bury beater**, raise **Foot pressure** to damp motion at the point of impact. In Focus, the gold ellipse shows the nominal contact patch on the last strike. It fills while the impact is compressing the tip. The ring time in the inspector describes the drum with the pedal released.
+
+The range draws on [published beater weights](https://dynamicbeaters.com/pages/common-beater-weights) and [interchangeable beater faces](https://www.dwdrums.com/products/dwsm110-control-bass-drum-beater/). The simulator estimates the mass acting at the head as 72% of the assembly weight to allow for the pivoting shaft. Foot pressure controls a local resistance around the resting load. It is a relative setting. The latest 48 kHz close-mic comparisons gave 230 ms buried and 470 ms released to drop 20 dB. The corresponding DRSKit medians were 255 and 430 ms.
+
 ## Compare strokes
 
 Press a bar beside **Velocity** to play the current articulation. Drag across the eight steps to hear how a light tap builds into an accent. Space repeats the chosen stroke, including side stick, rimshot or a pedal chick.

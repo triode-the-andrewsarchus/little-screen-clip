@@ -180,7 +180,6 @@ impl Stick {
             speed: v * 7.,
             compression: 0.,
             mass: match id {
-                KICK => 0.065,
                 TAIKO => 0.055,
                 TIMP => 0.028,
                 _ => stick_mass,

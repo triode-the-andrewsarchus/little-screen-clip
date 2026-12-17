@@ -127,6 +127,8 @@ pub struct Piece {
     pub wire_tension: f32,
     pub port: f32,
     pub buried: bool,
+    #[serde(default)]
+    pub beater: Beater,
     pub mallet: usize,
     pub thickness: f32,
     #[serde(default)]
@@ -296,6 +298,7 @@ impl Piece {
             wires: if preset == 3 { 16 } else { 20 },
             wire_tension: 0.55,
             buried: true,
+            beater: Beater::default(),
             mallet: 0,
             port: if preset == 1 { 0. } else { 5. },
             thickness: [1.0, 1., 1., 1., 1., 1.15, 0.94, 1.4, 0.72, 0.93, 1., 1., 1.][i],
@@ -321,7 +324,8 @@ impl Piece {
             && self.holes < HOLES.len()
             && self.stick < STICKS.len()
             && self.tip < TIPS.len()
-            && self.plate.valid();
+            && self.plate.valid()
+            && self.beater.valid();
         proper_indices
             && self.variant < 5
             && self.mallet < MALLETS.len()
@@ -442,7 +446,7 @@ impl Piece {
                 * (self.size / 18.).sqrt();
         }
         if i == KICK {
-            return (if self.buried { 1.65 } else { 2.75 }) * (1.55 + 0.025 * self.depth)
+            return 2.75 * (1.55 + 0.025 * self.depth)
                 / (1. + 5. * self.damping + 0.16 * self.port);
         }
         if i == TIMP {
@@ -788,5 +792,36 @@ impl Room {
         ]
         .iter()
         .all(|&(x, min, max)| (min..=max).contains(&x))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Beater {
+    pub grams: f32,
+    pub patch_mm: f32,
+    pub pressure: f32,
+}
+impl Default for Beater {
+    fn default() -> Self {
+        Self {
+            grams: 90.,
+            patch_mm: 28.,
+            pressure: 0.55,
+        }
+    }
+}
+impl Beater {
+    fn valid(self) -> bool {
+        (35.0..=150.).contains(&self.grams)
+            && (6.0..=55.).contains(&self.patch_mm)
+            && (0.0..=1.).contains(&self.pressure)
+    }
+
+    // Linearized resistance around the static foot load. The dashpot
+    // sees only the velocity averaged over the contact patch. Solve
+    // implicitly to keep even a small, light head passive.
+    pub fn drag(self, speed: f32, inverse_mass: f32, dt: f32) -> f32 {
+        let resistance = 0.95 * self.pressure * (self.patch_mm / 28.).sqrt();
+        -speed * resistance * dt / (1. + inverse_mass * resistance * dt)
     }
 }

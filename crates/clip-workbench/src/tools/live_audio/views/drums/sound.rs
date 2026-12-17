@@ -352,6 +352,7 @@ pub struct Snapshot {
     pub tick: u32,
     pub force: f32,
     pub strike: [f32; 3],
+    pub patch: f32,
     pub field: super::surface::Field,
 }
 pub const HIT_SAMPLES: usize = 8192;
@@ -404,6 +405,7 @@ impl Iterator for Stream {
                 tick,
                 force: v.force,
                 strike: v.strike,
+                patch: v.patch,
                 field: v.field(),
             });
         }

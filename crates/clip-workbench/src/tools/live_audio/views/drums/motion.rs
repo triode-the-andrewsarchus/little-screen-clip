@@ -198,9 +198,21 @@ impl Motion {
             let j = (f.strike[0] * RINGS as f32).round() as usize;
             let k = (f.strike[1].rem_euclid(TAU) / TAU * SPOKES as f32).round() as usize % SPOKES;
             let pt = nodes[j.min(RINGS) * SPOKES + k].0;
-            p.circle_filled(pt, 6., Color32::BLACK);
-            p.circle_filled(pt, 4., GOLD);
-            p.circle_stroke(pt, 10., (1.5, GOLD));
+            let width = f.patch * r;
+            if width > 0. {
+                let radii = vec2(width, width * layer.tilt());
+                let fill = if f.force > 0. { 0.8 } else { 0.16 };
+                p.add(egui::Shape::ellipse_filled(
+                    pt,
+                    radii,
+                    GOLD.gamma_multiply(fill),
+                ));
+                p.add(egui::Shape::ellipse_stroke(pt, radii, (1.5, GOLD)));
+            } else {
+                p.circle_stroke(pt, 10., (1.5, GOLD));
+            }
+            p.circle_filled(pt, 3., Color32::BLACK);
+            p.circle_filled(pt, 2., GOLD);
         }
     }
 }

@@ -106,6 +106,7 @@ pub struct Voice {
     stick: Stick,
     pub local: Pair,
     pub strike: [f32; 3],
+    pub patch: f32,
     pub serial: u32,
 
     pub force: f32,
@@ -135,6 +136,7 @@ impl Voice {
             serial: 0,
 
             strike: [0.; 3],
+            patch: 0.,
             force: 0.,
         };
         v.configure(p);
@@ -335,12 +337,13 @@ impl Voice {
         self.age = 0;
         self.serial = self.serial.wrapping_add(1);
         self.strike = [r, angle, v];
+        self.patch = 0.;
         self.ring = 1.;
     }
     pub fn hit(&mut self, p: Piece, r: f32, v: f32, angle: f32) {
         self.begin(r, angle, v);
         let hardness = match self.id {
-            KICK => [0.29, 0.54, 0.83, 1., 0.15][p.variant] * (1. + 0.08 * p.port),
+            KICK => [0.39, 0.7, 1., 1.1, 0.2][p.variant],
             TIMP => [0.18, 0.37, 0.65, 0.84][p.mallet],
             TAIKO => 0.45,
             _ if metal(self.id) => (0.48 + r * 0.45) * p.hardness(),
@@ -361,9 +364,16 @@ impl Voice {
         }
     }
     fn head_hit(&mut self, p: Piece, r: f32, v: f32, angle: f32, hardness: f32) {
-        self.stick = Stick::new(self.id, hardness, v, p.stick_mass());
-        // Average the strike over a finite tip patch near the hoop.
-        let patch = (0.006 + (1. - hardness.min(1.)) * 0.013) / (p.size * 0.0127);
+        // A pivoted shaft contributes less than its scale weight to the
+        // effective striking mass. Allow for a head-heavy assembly.
+        let (mass, radius) = if self.id == KICK {
+            (p.beater.grams * 0.00072, p.beater.patch_mm * 0.0005)
+        } else {
+            (p.stick_mass(), 0.006 + (1. - hardness.min(1.)) * 0.013)
+        };
+        self.stick = Stick::new(self.id, hardness, v, mass);
+        let patch = radius / (p.size * 0.0127);
+        self.patch = patch;
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
             let spot = surface::basis(self.id, k, r.min(1. - 0.5 * patch), angle);
             let rolloff = 1. / (1. + (patch * m.hz / p.pitch(self.id)).powi(2));
@@ -461,7 +471,7 @@ impl Voice {
     }
     fn impact(&mut self, p: Piece) {
         self.force = 0.;
-        let pinned = self.id == KICK && p.buried && self.age < 48000;
+        let pinned = self.id == KICK && p.buried && self.serial != 0;
         if !self.stick.active() && !pinned {
             return;
         }
@@ -474,11 +484,12 @@ impl Voice {
         // A held foot damps the struck patch. Modes with a node under
         // the beater lose no energy to it, unlike a global decay change.
         let j = if self.stick.active() {
-            self.stick.advance(speed, inverse_mass, 1. / RATE)
+            let impulse = self.stick.advance(speed, inverse_mass, 1. / RATE);
+            self.force = impulse * RATE;
+            impulse
         } else {
-            -speed * (0.0008 + 0.001 * p.mass(0)) / inverse_mass.max(1.)
+            p.beater.drag(speed, inverse_mass, 1. / RATE)
         };
-        self.force = j * RATE;
         for m in &mut self.modes[..self.count] {
             for i in 0..2 {
                 m.y[i] += j * m.inverse_mass * m.tip[i];

@@ -98,14 +98,15 @@ fn dimensions(ui: &mut Ui, id: usize, p: &mut Piece, b: &Piece) {
         pick(ui, "Shell", &mut p.material, &SHELLS);
     }
     let name = match id {
-        KICK => "Beater",
         SNARE => "Wires",
         TIMP => "Bowl",
         TAIKO => "Wood",
         ROTO => "Frame",
         _ => "Hoop",
     };
-    pick(ui, name, &mut p.variant, &choices(id));
+    if id != KICK {
+        pick(ui, name, &mut p.variant, &choices(id));
+    }
     if id == TIMP {
         pick(ui, "Mallet", &mut p.mallet, &MALLETS);
     }
@@ -224,6 +225,47 @@ fn metal_controls(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
         });
     }
 }
+fn pedal(ui: &mut Ui, p: &mut Piece) {
+    let base = Beater::default();
+    panel(ui, "Kick pedal", GOLD, |ui| {
+        pick(ui, "Beater", &mut p.variant, &choices(KICK));
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut p.buried, false, "Rebound")
+                .on_hover_text("Let the beater leave the head so it can ring.");
+            ui.selectable_value(&mut p.buried, true, "Bury beater")
+                .on_hover_text("Hold the beater against the head after impact.");
+        });
+        slider(
+            ui,
+            "Weight",
+            &mut p.beater.grams,
+            35.,
+            150.,
+            base.grams,
+            " g",
+        );
+        slider(
+            ui,
+            "Contact Ø",
+            &mut p.beater.patch_mm,
+            6.,
+            55.,
+            base.patch_mm,
+            " mm",
+        );
+        ui.add_enabled_ui(p.buried, |ui| {
+            slider(
+                ui,
+                "Foot pressure",
+                &mut p.beater.pressure,
+                0.,
+                1.,
+                base.pressure,
+                "",
+            );
+        });
+    });
+}
 fn options(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
     if id == KICK {
         ui.horizontal_wrapped(|ui| {
@@ -234,10 +276,6 @@ fn options(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
                 p.port = 5.;
             }
         });
-        ui.checkbox(&mut p.buried, "Bury beater after the strike")
-            .on_hover_text(
-                "Hold the beater against the head for a shorter kick. Release for more sustain.",
-            );
         if p.port > 0. {
             slider(
                 ui,
@@ -317,6 +355,29 @@ impl Drums {
             });
         });
     }
+    fn playing_controls(&mut self, ui: &mut Ui, id: usize) {
+        let p = &mut self.kit.pieces[id];
+        match id {
+            KICK => return pedal(ui, p),
+            TIMP | TAIKO => return,
+            _ => {}
+        }
+        let mut apply = false;
+        panel(ui, "Playing", BLUE, |ui| {
+            pick(ui, "Stick", &mut p.stick, &STICKS);
+            pick(ui, "Tip", &mut p.tip, &TIPS);
+            apply = ui.button("Apply to kit").clicked();
+        });
+        if apply {
+            let (stick, tip) = (p.stick, p.tip);
+            for (i, piece) in self.kit.pieces.iter_mut().enumerate() {
+                if !matches!(i, KICK | TIMP | TAIKO) {
+                    piece.stick = stick;
+                    piece.tip = tip;
+                }
+            }
+        }
+    }
     pub fn inspector(&mut self, ui: &mut Ui, setup: &Setup, reference: f32) {
         let id = self.play.selected;
         let base = Kit::default().pieces[id];
@@ -333,8 +394,9 @@ impl Drums {
                     "Estimated whole-drum pitch. Measure the actual instrument in Tune.",
                 );
             }
-            ui.weak(format!("≈ {:.2} s ring", p.decay(id)))
-                .on_hover_text("Estimated decay of the sustained mode by 60 dB.");
+            let decay = if id == KICK { "free ring" } else { "ring" };
+            ui.weak(format!("≈ {:.2} s {decay}", p.decay(id)))
+                .on_hover_text("Estimated decay of the sustained mode by 60 dB before any extra damping from foot pressure.");
         });
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.page, 0, "Build");
@@ -352,21 +414,8 @@ impl Drums {
         if (2..=4).contains(&id) && self.page == 1 {
             self.toms(ui, reference);
         }
-        if self.page == 0 && !matches!(id, KICK | TIMP | TAIKO) {
-            let p = &mut self.kit.pieces[id];
-            let mut apply = false;
-            panel(ui, "Playing", BLUE, |ui| {
-                pick(ui, "Stick", &mut p.stick, &STICKS);
-                pick(ui, "Tip", &mut p.tip, &TIPS);
-                apply = ui.button("Apply to kit").clicked();
-            });
-            if apply {
-                let (stick, tip) = (p.stick, p.tip);
-                for piece in &mut self.kit.pieces {
-                    piece.stick = stick;
-                    piece.tip = tip;
-                }
-            }
+        if self.page == 0 {
+            self.playing_controls(ui, id);
         }
         let p = &mut self.kit.pieces[id];
         match self.page {

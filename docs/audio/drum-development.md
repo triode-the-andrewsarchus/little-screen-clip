@@ -15,4 +15,5 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Give the room pair independent placement, early reflections and a diffuse tail. Check decay, routing isolation and stereo timing.
 - [x] Compare the same articulation across a range of velocities and playing positions, plus doubles, rolls and flams. Check Space, MIDI, looping, held notes and chokes.
 - [x] Couple the stick to a ringing cymbal over a finite contact time. Check the attack against bell, bow and edge measurements and expose the contact trace.
-- [ ] Refine kick beater mass, contact patch and sustained pressure. Check open rebounds against buried strokes.
+- [x] Refine kick beater mass, contact patch and sustained pressure. Check open rebounds against buried strokes.
+- [ ] Give each close microphone an independent polar pattern and azimuth. Verify underside bleed, off-axis rejection, proximity and polarity.

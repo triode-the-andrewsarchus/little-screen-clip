@@ -40,6 +40,7 @@ fn existing_kits_start_even_and_retain_individual_tap_offsets() {
     let mut legacy = serde_json::to_value(kit).unwrap();
     for piece in legacy["pieces"].as_array_mut().unwrap() {
         piece.as_object_mut().unwrap().remove("offsets");
+        piece.as_object_mut().unwrap().remove("beater");
     }
     assert!(serde_json::from_value::<Kit>(legacy).unwrap() == kit);
     kit.pieces[SNARE].offsets[1][3] = -45;
@@ -262,12 +263,43 @@ fn kick_contact_port_and_cymbal_holes_reduce_sustain() {
     let ringing = kick.decay(KICK);
     kick.port = 5.;
     let vented = kick.decay(KICK);
-    kick.buried = true;
-    assert!(ringing > vented && vented > kick.decay(KICK));
+    assert!(ringing > vented);
+    let [open, light, firm] = [0., 0.3, 1.].map(|pressure| {
+        kick.buried = pressure > 0.;
+        kick.beater.pressure = pressure;
+        let mut v = Voice::new(KICK, kick);
+        v.hit(kick, 0.1, 0.8, 0.);
+        energy(&mut v, kick, 9600);
+        energy(&mut v, kick, 14400)
+    });
+    assert!(open > light && light > firm, "{open} {light} {firm}");
     let mut crash = kit.pieces[CRASH];
     let solid = crash.decay(CRASH);
     crash.holes = 4;
     assert!(crash.decay(CRASH) < solid * 0.5);
+}
+
+#[test]
+fn beater_weight_and_contact_diameter_change_impact_without_touching_pitch() {
+    let mut p = Kit::default().pieces[KICK];
+    let pitch = p.pitch(KICK);
+    let mut impulse = |mass, patch| {
+        p.beater.grams = mass;
+        p.beater.patch_mm = patch;
+        assert_eq!(p.pitch(KICK), pitch);
+        let mut v = Voice::new(KICK, p);
+        v.hit(p, 0.15, 0.84, 0.3);
+        let mut impulse = 0.;
+        for _ in 0..500 {
+            v.frame(p, 0.);
+            impulse += v.force / RATE;
+        }
+        impulse
+    };
+    let light = impulse(50., 24.);
+    let heavy = impulse(135., 24.);
+    assert!(heavy > light, "{light} {heavy}");
+    assert!((impulse(90., 8.) - impulse(90., 48.)).abs() > 1e-4);
 }
 
 #[test]
