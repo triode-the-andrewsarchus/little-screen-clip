@@ -1149,12 +1149,27 @@ impl Beater {
             && (0.0..=1.).contains(&self.pressure)
     }
 
-    // Linearized resistance around the static foot load. The dashpot
-    // sees only the velocity averaged over the contact patch. Solve
-    // implicitly to keep even a small, light head passive.
-    pub fn drag(self, speed: f32, inverse_mass: f32, load: f32, dt: f32) -> f32 {
-        let resistance = (0.8 + 0.4 * load) * self.pressure * (self.patch_mm / 28.).sqrt();
-        -speed * resistance * dt / (1. + inverse_mass * resistance * dt)
+    // A buried beater both resists motion and supports the film.
+    // Fit the elastic and viscous terms to the held/released pitch
+    // and decay differences. The spring stiffens sublinearly with
+    // pressure as the contact broadens.
+    pub fn held_impulse(
+        self,
+        deflection: &mut f32,
+        speed: f32,
+        inverse_mass: f32,
+        load: f32,
+        dt: f32,
+    ) -> f32 {
+        let contact = self.pressure * (self.patch_mm / 28.).sqrt();
+        let stiffness = 2400. * contact.sqrt();
+        let resistance = 1.7 * (0.8 + 0.4 * load) * contact + stiffness * dt;
+        // Use the end-of-step velocity for both elements, as in the
+        // gel contact. Only the local patch sees this reaction.
+        let impulse = -(resistance * speed + stiffness * *deflection) * dt
+            / (1. + inverse_mass * resistance * dt);
+        *deflection += dt * (speed + inverse_mass * impulse);
+        impulse
     }
 }
 

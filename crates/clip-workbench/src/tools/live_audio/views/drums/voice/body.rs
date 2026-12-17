@@ -34,7 +34,7 @@ impl Body {
         let structure = material * diameter.powf(0.12) * (8. / p.depth).powf(0.045);
         let head = (p.head_pitch(0) / 230.).powf(0.11);
         let (gain, time) = match id {
-            SNARE => (0.00066, 0.51),
+            SNARE => (0.001, 0.51),
             KICK => (0.000114, 0.333),
             _ => (0.000116, 0.45 * (12. / p.size).powf(0.8)),
         };
@@ -101,19 +101,22 @@ impl Body {
         // transverse phase gradient per Hz on the batter.
         self.snare_phase = (id == SNARE).then(|| 3.83171 / p.head_pitch(0));
         if id != KICK {
-            let (gain, tail) = if id == SNARE {
-                (56., 0.13)
+            // On the snare the upper contact bands remain audible after
+            // the first 35 ms, even with the wires released. Preserve
+            // the quicker decay of the lowest bend under the stick.
+            let ((low_gain, low_time), (gain, time)) = if id == SNARE {
+                ((56., 0.13), (78., 0.20))
             } else {
-                (32., 0.20)
+                ((32., 0.20), (32., 0.20))
             };
             let bands = [
-                (424. * structure, 1.),
-                (543. * head, 0.88),
-                (701. * structure, -0.72),
+                (424. * structure, low_gain, low_time),
+                (543. * head, 0.88 * gain, time),
+                (701. * structure, -0.72 * gain, time),
             ];
-            for (mode, (hz, weight)) in self.contact.iter_mut().zip(bands) {
+            for (mode, (hz, gain, tail)) in self.contact.iter_mut().zip(bands) {
                 mode.asymmetry = [0., 0.14];
-                mode.configure(hz, tail * loading, weight * gain);
+                mode.configure(hz, tail * loading, gain);
             }
         }
     }

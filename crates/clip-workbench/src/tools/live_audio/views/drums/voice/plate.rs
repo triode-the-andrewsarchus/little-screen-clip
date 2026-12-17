@@ -64,6 +64,16 @@ fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
         SPLASH => (0.58, 2550. * 18. / p.size),
         CHINA => (0.70, 3150. * 18. / p.size),
         RIDE => (0.70, 500. * 21. / p.size),
+        CRASH if p.holes == 0 => {
+            // Broad dip between the low plate ring and the bright
+            // wash, estimated from 16–20 inch solid crashes.
+            let f = hz * (p.size / 18.);
+            let mid = 1. / (1. + ((f - 1500.) / 725.).powi(4));
+            (
+                0.8 * (1. - 0.75 * mid),
+                1060. * 18. / p.size * (1. + p.plate.lip),
+            )
+        }
         _ => (
             0.8,
             940. * (18. / p.size) * (1. + p.plate.lip) * (1. + 0.75 * CRASH_VENTS[p.holes]),
@@ -258,9 +268,18 @@ impl Voice {
                 v + 0.10 * tilt
             };
         } else if self.id == CRASH {
+            // A tip strike near the cup produces a local tap. Only
+            // the free edge transfers much of its motion into a wash.
+            let rim = ((r - 0.63) / 0.19).clamp(0., 1.);
+            self.wash.bow = if p.holes == 0 {
+                1. - rim * rim * (3. - 2. * rim)
+            } else {
+                0.
+            };
+            let wash = 1. - self.wash.bow * (0.978 - 0.04 * v);
             self.excitation[0] *= 1. + 0.24 * tilt;
-            self.excitation[1] *= 1. - 0.18 * tilt;
-            self.excitation[2] *= 1. + 0.42 * tilt;
+            self.excitation[1] *= wash * (1. - 0.18 * tilt);
+            self.excitation[2] *= wash * (1. + 0.42 * tilt);
         }
     }
     pub(super) fn plate_contact(&mut self, p: Piece, impulse: f32) {
@@ -269,6 +288,11 @@ impl Voice {
         self.rasp = (self.rasp + rasp * impulse).min(1.65);
         if self.id == RIDE {
             self.wash.bow_contact(attack * impulse, wash * impulse);
+        }
+        if self.id == CRASH && p.holes == 0 {
+            let tap = (self.wash.bow + 0.19) * attack * impulse;
+            self.wash.directional = (self.wash.directional + tap).min(1.5);
+            self.wash.smooth = (self.wash.smooth + tap).min(2.);
         }
         if self.shoulder {
             self.wash.shoulder(wash * impulse, p.open);
@@ -329,6 +353,16 @@ impl Voice {
                 (1. - self.wash.edge) * (0.65 - 0.53 * bell) * ride_flex(m.hz, p)
             } else {
                 0.
+            };
+            let edge = if self.id == CRASH && p.holes == 0 {
+                // A local tap couples less to the sharp higher modes
+                // of the whole plate than a full edge deflection.
+                let bow = self.wash.bow;
+                let center = 625. * (18. / p.size) * p.thickness.sqrt();
+                let low = 1. / (1. + ((m.hz / center - 1.) * 5.).powi(4));
+                (1. - 0.54 * bow) * edge + 1.02 * low * (1. - bell)
+            } else {
+                edge
             };
             let pressure = (edge + bell_gain + flex) * texture * tip;
             let transfer = if self.id == HAT && k % 2 == 1 {
@@ -440,6 +474,24 @@ mod tests {
                 assert!(quiet.1 > 0.002 * quiet.0, "{id}");
             }
         }
+    }
+
+    #[test]
+    fn repeated_crash_bow_taps_stand_out_above_the_wash() {
+        let p = Kit::default().pieces[CRASH];
+        let [bow, edge] = [0.61, 0.92].map(|r| {
+            let mut v = Voice::new(CRASH, p);
+            let mut contrast = 0.;
+            for _ in 0..6 {
+                v.hit(p, r, 0.64, 0.);
+                let mut block = || (0..144).map(|_| v.frame(p, 0.)[1].powi(2)).sum::<f32>();
+                let peak = (0..8).map(|_| block()).fold(0., f32::max);
+                let body = (0..64).map(|_| block()).sum::<f32>() / 64.;
+                contrast = peak / body;
+            }
+            contrast
+        });
+        assert!(bow > 4. * edge && edge > 0., "{bow}, {edge}");
     }
 
     #[test]
@@ -976,6 +1028,12 @@ impl Wash {
                 [0.23, 0.50, 0.68, 0.33],
                 1.35,
             ),
+            CRASH if p.holes == 0 => (
+                1.65,
+                [0.52, 0.74, 1.12, 1.67],
+                [0.27, 0.47, 0.60, 0.42],
+                2.6,
+            ),
             _ => (1.65, [0.46, 0.84, 1.22, 1.78], [0.29, 0.39, 0.66, 0.42], 1.),
         };
         let q = q_factor * (6. - 3.5 * g.hammer) * (1. + 0.3 * g.bow);
@@ -1005,14 +1063,21 @@ impl Wash {
         self.bright = (self.bright + self.transfer * (fast - self.bright)) * bright_loss;
         self.bright_out =
             (self.bright_out + self.transfer * (self.bright - self.bright_out)) * bright_loss;
-        let mut total = 0.;
+        // The tip attack and its nearby bending waves subside before
+        // the diffuse edge wash. Subsequent strikes replenish each.
+        let tap = self.contact(0.957 * bright_loss);
+        self.smooth *= 0.99984 * bright_loss;
+        if self.smooth < 1e-9 {
+            self.smooth = 0.;
+        }
+        let mut total = 4.7 * tap * noise;
         for (i, m) in self.bands.iter_mut().enumerate() {
             let amplitude = if i < 2 {
                 self.radiated
             } else {
                 self.bright_out
             };
-            m.y[0] += m.weight * noise * amplitude;
+            m.y[0] += m.weight * noise * (amplitude + 0.45 * self.smooth);
             m.step(loss);
             total += m.x[0];
         }

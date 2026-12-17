@@ -35,7 +35,7 @@ The new performance starts from rest. It uses only the strikes, pedal and grip m
 
 ## Dial in a kick pedal
 
-Select **Kick → Build**. Set the beater material, assembled weight and the diameter of the part of the beater that touches the batter head. A rounded face can touch a much smaller area than a flat one. **Rebound** lets the head ring freely. With **Bury beater**, raise **Foot pressure** to damp motion at the point of impact. In Focus, the gold ellipse shows the nominal contact patch on the last strike. It fills while the impact is compressing the tip. Before you strike, the inspector estimates free ring with the pedal released. Afterward it shows the last hit’s measured −40 dB time.
+Select **Kick → Build**. Set the beater material, assembled weight and the diameter of the part of the beater that touches the batter head. A rounded face can touch a much smaller area than a flat one. **Rebound** lets the head ring freely. With **Bury beater**, raise **Foot pressure** to hold the head at the point of impact. Listen for a shorter ring and a rise in pitch as the beater supports the head. In Focus, the gold ellipse shows the nominal contact patch on the last strike. It fills while the impact is compressing the tip. Before you strike, the inspector estimates free ring with the pedal released. Afterward it shows the last hit’s measured −40 dB time.
 
 To compare dynamics, choose **Soft to loud** and start the loop. The quiet free-ring estimate assumes a gentle hit and a released pedal. A stronger hit loses energy faster. Use **Focus → Decay** to compare actual simulated hits.
 
@@ -162,6 +162,8 @@ Each room mic receives direct sound and a first-order reflection from each wall,
 Pick a piece, then choose a design in **Build → Cymbal**. This replaces plate construction and mounting. It leaves your mics, pedal position, stick and damping alone. Try the same Bell, Bow and Edge strikes with Copy A → B. A zero-diameter bell makes a flat ride. The turned lip is a fraction of the radius, taper is the reduction in gauge at the edge, and Bottom / top changes the relative thickness of the lower hat.
 
 Drag the handle at the base of the bell sideways to set its diameter. Drag the left handle vertically to reshape the bow or the right handle to raise the lip. The cross section exaggerates height and gauge. Click the curved plate in Focus to strike it.
+
+On a solid crash, play a strong edge hit, then tap halfway between the bell and edge while it rings. MIDI note 49 plays the edge and 57 plays the bow.
 
 Select a crash and change **Holes**. Strike a cutout in the kit or the close-up to hear the nearest edge. The same geometry guides pad and pattern strikes. The holes move with the plate during slow replay. **Perforated · quiet** reduces sound pressure while the plate still moves and the stick rebounds. The drawing uses fewer, larger openings to keep the practice pattern readable. The model estimates the response of the pattern as a whole. It does not calculate stresses around individual edges.
 

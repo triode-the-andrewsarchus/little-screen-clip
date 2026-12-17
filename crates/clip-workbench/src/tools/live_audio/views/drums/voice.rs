@@ -167,6 +167,7 @@ pub struct Voice {
     attack_decay: f32,
     glide: f32,
     kick_load: f32,
+    beater_deflection: f32,
     dipole_load: f32,
     age: u32,
     ring: f32,
@@ -209,6 +210,7 @@ impl Voice {
             attack_decay: 0.,
             glide: 0.,
             kick_load: 0.,
+            beater_deflection: 0.,
             dipole_load: 0.,
             // Only a direct strike starts the stick and wire attack envelopes.
             age: u32::MAX,
@@ -628,6 +630,9 @@ impl Voice {
         let radius = if self.id == KICK {
             // Empirical extra loss after a hard attack. A quiet follow-up
             // adds to the remaining load without erasing the first stroke.
+            // Each new pedal stroke lifts the old constraint without
+            // clearing the motion of either head.
+            self.beater_deflection = 0.;
             self.kick_load += (1. - self.kick_load) * v.min(1.).powi(2);
             p.beater.patch_mm * 0.0005
         } else {
@@ -784,8 +789,9 @@ impl Voice {
     }
     fn impact(&mut self, p: Piece) {
         self.force = 0.;
-        let pinned = self.id == KICK && p.buried && self.serial != 0;
+        let pinned = self.id == KICK && p.buried && p.beater.pressure > 0. && self.serial != 0;
         if !self.stick.active() && !pinned {
+            self.beater_deflection = 0.;
             return;
         }
         let mut speed = 0.;
@@ -810,8 +816,13 @@ impl Voice {
             }
             impulse
         } else {
-            p.beater
-                .drag(speed, inverse_mass, self.kick_load, 1. / RATE)
+            p.beater.held_impulse(
+                &mut self.beater_deflection,
+                speed,
+                inverse_mass,
+                self.kick_load,
+                1. / RATE,
+            )
         };
         for m in &mut self.modes[..self.count] {
             for i in 0..2 {
@@ -905,6 +916,7 @@ impl Voice {
             }
             self.moving = 0;
             self.kick_load = 0.;
+            self.beater_deflection = 0.;
             self.age = u32::MAX;
         }
         self.local = [0.; 2];
@@ -1343,6 +1355,47 @@ mod tests {
         voice.hit(p, 0.23, 0.4, 0.);
         assert_eq!(voice.modes[3].x, ring.x);
         assert_eq!(voice.modes[3].y, ring.y);
+    }
+
+    #[test]
+    fn a_held_beater_raises_the_sounding_note_until_release() {
+        let pitch = |buried, pressure| {
+            let mut p = Kit::default().pieces[KICK];
+            p.buried = buried;
+            p.beater.pressure = pressure;
+            let mut voice = Voice::new(KICK, p);
+            voice.hit(p, 0.14, 0.5, 0.);
+            let mut crossings = Vec::new();
+            for n in 0..10080 {
+                let before = voice.modes[0].x[0];
+                voice.frame(p, 0.);
+                if n >= 5280 && before < 0. && voice.modes[0].x[0] >= 0. {
+                    crossings.push(n);
+                }
+            }
+            let cycles = crossings.len() - 1;
+            RATE * cycles as f32 / (crossings[cycles] - crossings[0]) as f32
+        };
+        let free = pitch(false, 0.55);
+        let held = pitch(true, 0.55);
+        assert_eq!(free, pitch(true, 0.));
+        assert!((1.05..1.14).contains(&(held / free)), "{held} / {free}");
+    }
+
+    #[test]
+    fn a_new_kick_releases_the_previous_constraint_without_resetting_the_film() {
+        let p = Kit::default().pieces[KICK];
+        let mut voice = Voice::new(KICK, p);
+        voice.hit(p, 0.14, 1., 0.);
+        for _ in 0..3000 {
+            voice.frame(p, 0.);
+        }
+        assert!(voice.beater_deflection.abs() > 1e-6);
+        let prior = voice.modes[0];
+        voice.hit(p, 0.14, 0.34, 0.);
+        assert_eq!(voice.beater_deflection, 0.);
+        assert_eq!(voice.modes[0].x, prior.x);
+        assert_eq!(voice.modes[0].y, prior.y);
     }
 
     #[test]
