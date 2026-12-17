@@ -423,6 +423,10 @@ impl Piece {
         self.edge = ratios.map(|r| (hz * r).clamp(35., 600.));
         if i == SNARE {
             self.edge[1] = self.edge[1].min(400.);
+        } else if (2..=4).contains(&i) {
+            // Keep the requested note as the interval changes, including
+            // the contribution of any existing per-lug adjustments.
+            self.transpose(i, hz);
         }
     }
     pub fn two_heads(&self, i: usize) -> bool {
@@ -469,7 +473,7 @@ impl Piece {
             TAIKO => gm / 1.645,
             KICK => gm / 1.60,
             SNARE => gm / 1.665,
-            _ => gm / (1.75 - 0.4 * mismatch.min(0.34)),
+            _ => gm / (1.75 - 0.10 * mismatch.min(0.34)),
         }
     }
     // A normalized strainer control. Estimate where loading the snare side

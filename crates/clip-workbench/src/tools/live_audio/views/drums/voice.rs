@@ -273,6 +273,7 @@ impl Voice {
                 1., 1.593, 2.136, 2.296, 2.653, 2.918, 3.156, 3.50, 3.60, 3.647,
             ],
         };
+        let double_tom = (2..=4).contains(&i) && p.two_heads(i);
         let mass = p.mass(0) / 0.353;
         for (k, r) in ratios.into_iter().enumerate() {
             let strength = if k == 0 { 1. } else { 0.55 / (r * mass.sqrt()) };
@@ -286,7 +287,14 @@ impl Voice {
                 (TAIKO, 2..=3) => (strength * 10., 0.84),
                 _ => (strength, 1. / r),
             };
-            self.modes[k].configure(pitch * r, tail * sustained, strength);
+            // The diametric mode displaces little net air. Its pitch
+            // follows the batter lug taps even as the other head moves.
+            let hz = if double_tom && k == 1 {
+                p.head_pitch(0)
+            } else {
+                pitch * r
+            };
+            self.modes[k].configure(hz, tail * sustained, strength);
         }
         self.count = 10;
         if i == ROTO {
@@ -329,7 +337,12 @@ impl Voice {
             tail * 0.8,
             0.22 * (0.353 / p.mass(1)).sqrt(),
         );
-        self.modes[13].configure(p.head_pitch(0), tail * 0.64, 0.21);
+        if double_tom {
+            // The actual batter dipole above replaces this auxiliary tone.
+            self.modes[13] = Mode::default();
+        } else {
+            self.modes[13].configure(p.head_pitch(0), tail * 0.64, 0.21);
+        }
         // Antisymmetric companion of the loaded fundamental. For two
         // membranes, cavity compression adds a rank-one stiffness matrix.
         // Effective radiating area and moving mass use the (0,1) shape.
@@ -940,6 +953,26 @@ mod tests {
         receiver.ring = 0.;
         receiver.frame(p, 0.);
         assert_eq!(receiver.field(), [[0.; 2]; PARTS]);
+    }
+
+    #[test]
+    fn tom_profiles_keep_the_note_while_the_batter_partial_moves() {
+        let mut tom = Kit::default().pieces[3];
+        tom.offsets[0][2] = 36;
+        for profile in 0..4 {
+            tom.tune(3, 110., profile);
+            assert!((tom.pitch(3) - 110.).abs() < 0.001);
+            let v = Voice::new(3, tom);
+            assert_eq!(v.modes[1].hz, tom.head_pitch(0));
+            assert_eq!(v.modes[13].weight, 0.);
+        }
+        tom.offsets = [[0; 12]; 2];
+        tom.edge = [185., 240.];
+        assert!((tom.pitch(3) - 124.).abs() < 2.);
+        let mut voice = Voice::new(3, tom);
+        tom.edge[1] = 185.;
+        voice.configure(tom);
+        assert_eq!(voice.modes[1].hz, 185.);
     }
 
     #[test]
