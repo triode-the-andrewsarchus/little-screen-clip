@@ -27,7 +27,13 @@ The scope sums the top and under mics including their gains, delays and relative
 
 Open **Mixer** and play a loop. Each strip listens to one microphone pair or stereo bus. Use **Edit mic** to set the top and underside balance or **Place microphones** to move them. **M** mutes the channel, **S** solos it and **Ø** reverses its polarity. Solo several channels to hear them together. Check **Mono** while changing the under-mic polarity or aligning the overheads to hear cancellations.
 
-To hear the kick through the snare mic, solo the snare strip, then strike the kick. Adjust **Kick** under **Bleed into this mic**. The **Kit bleed** control sets the overall strength. The overhead and room sends work independently of close-mic mutes. The room bus approximates two delayed paths, without a full room impulse response. Each channel has a low cut and two broad shelves. Channel settings follow the saved kit, while solos are temporary.
+To hear the kick through the snare mic, solo the snare strip, then strike the kick. Adjust **Kick** under **Bleed into this mic**. The **Kit bleed** control sets the overall strength. The overhead and room sends work independently of close-mic mutes. Each channel has a low cut and two broad shelves. Channel settings follow the saved kit, while solos are temporary.
+
+### Place the room pair
+
+In **Mixer**, choose **Edit bus** on the Room strip. Pick a room or change the dimensions, then drag either mic in the plan to set distance and spacing. The other mic mirrors it. Compare the arrival times for the selected instrument. Solo Room, play a loop, then stop the loop to hear how the tail fades. The decay control sets a nominal low-frequency time to −60 dB. HF damping shortens the bright part of the tail.
+
+Each room mic receives direct sound and a first-order reflection from each wall, floor and ceiling using [Allen and Berkley's image method](https://www.umiacs.umd.edu/~ramani/cmsc828d_audio/AllenBerkley79.pdf). An eight-line [feedback delay network](https://acris.aalto.fi/ws/portalfiles/portal/44331990/ScatteringFDN.pdf) approximates later reflections using orthogonal mixing, frequency-dependent damping and loss per metre. The late field is statistical. The room assumes omnidirectional sources and receivers, a rectangular boundary and average surface absorption. It does not model furniture, obstacles or measured room modes.
 
 ## Compare cymbals
 
@@ -51,7 +57,7 @@ For a real drum, pause playback. In **Tune**, choose a PipeWire input and select
 
 The wireframe replays the first 64 ms of the selected strike. Drag the timeline to freeze it, change the replay speed or exaggerate the motion. **Focus** gives that instrument the whole stage. The mesh shows relative displacement, with an exaggerated vertical scale. The force readout is a model estimate.
 
-In **Microphones**, drag the capsule on the kit to move around the head. In the side view drag the capsule up or down to set the distance and the handle to change the angle. Raise the under-mic level to see both. Drag the overhead pair horizontally to change spacing. Check mono while changing polarity and moving overheads. Alignment advances each instrument's overhead pair to its first close arrival, preserving the stereo delay between capsules. Room sound is a pair of early reflections. The under mic uses a depth delay and different balance of attack and body. These are virtual listening positions, with no stored microphone impulse responses or room survey.
+In **Microphones**, drag the capsule on the kit to move around the head. In the side view drag the capsule up or down to set the distance and the handle to change the angle. Raise the under-mic level to see both. Drag the overhead pair horizontally to change spacing. Check mono while changing polarity and moving overheads. Alignment advances each instrument's overhead pair to its first close arrival, preserving the stereo delay between capsules. The under mic uses a depth delay and different balance of attack and body. These are virtual listening positions, with no stored microphone impulse responses or room survey.
 
 ## Design and model
 

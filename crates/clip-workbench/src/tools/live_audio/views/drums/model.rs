@@ -160,6 +160,8 @@ pub struct Kit {
     pub spread: f32,
     pub coupling: f32,
     pub room: f32,
+    #[serde(default)]
+    pub space: Room,
     pub bleed: f32,
     pub mono: bool,
     pub align: bool,
@@ -232,13 +234,15 @@ impl Kit {
             height: 120.,
             spread: 90.,
             room: 0.19,
+            space: Room::default(),
             bleed: 0.08,
             mono: false,
             align: false,
         }
     }
     pub fn valid(&self) -> bool {
-        self.pads.valid()
+        self.space.valid()
+            && self.pads.valid()
             && self.pieces.iter().enumerate().all(|(i, p)| p.valid(i))
             && self.channels.iter().all(Channel::valid)
             && [self.coupling, self.overhead, self.room, self.bleed]
@@ -673,5 +677,116 @@ impl Pads {
         } else {
             self.notes[index] = note;
         }
+    }
+}
+
+/// Rectangular live room. Dimensions and receiver offsets are in metres.
+/// The kit's reference point is 1.4 m from the back wall.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Room {
+    pub width: f32,
+    pub depth: f32,
+    pub ceiling: f32,
+    pub distance: f32,
+    pub spacing: f32,
+    pub height: f32,
+    pub rt60: f32,
+    pub damping: f32,
+}
+impl Default for Room {
+    fn default() -> Self {
+        Self::PRESETS[1].1
+    }
+}
+impl Room {
+    pub const PRESETS: [(&'static str, Self); 4] = [
+        (
+            "Booth",
+            Self {
+                width: 3.2,
+                depth: 4.,
+                ceiling: 2.5,
+                distance: 1.45,
+                spacing: 0.8,
+                height: 1.1,
+                rt60: 0.24,
+                damping: 0.82,
+            },
+        ),
+        (
+            "Studio",
+            Self {
+                width: 5.,
+                depth: 6.5,
+                ceiling: 3.2,
+                distance: 2.8,
+                spacing: 1.8,
+                height: 1.55,
+                rt60: 0.62,
+                damping: 0.55,
+            },
+        ),
+        (
+            "Garage",
+            Self {
+                width: 4.,
+                depth: 7.,
+                ceiling: 2.6,
+                distance: 4.2,
+                spacing: 2.,
+                height: 1.2,
+                rt60: 1.13,
+                damping: 0.28,
+            },
+        ),
+        (
+            "Hall",
+            Self {
+                width: 9.,
+                depth: 12.,
+                ceiling: 6.,
+                distance: 6.,
+                spacing: 3.,
+                height: 1.8,
+                rt60: 2.25,
+                damping: 0.37,
+            },
+        ),
+    ];
+    pub fn source(self, id: usize) -> [f32; 3] {
+        let (x, y, _) = LAYOUT[id];
+        [
+            self.width * 0.5 + 1.8 * (x - 0.5),
+            1.4 + 1.8 * (0.36 - y),
+            match id {
+                KICK => 0.33,
+                _ if metal(id) => 1.23,
+                _ => 0.85,
+            },
+        ]
+    }
+    pub fn pair(self) -> [[f32; 3]; 2] {
+        [-0.5, 0.5].map(|side| {
+            [
+                self.width * 0.5 + side * self.spacing,
+                1.4 + self.distance,
+                self.height,
+            ]
+        })
+    }
+    fn valid(self) -> bool {
+        [
+            (self.width, 3., 10.),
+            (self.depth, 3.5, 12.),
+            (self.ceiling, 2.3, 7.),
+            (self.distance, 0.9, self.depth - 1.7),
+            (self.spacing, 0., self.width - 0.5),
+            (self.height, 0.35, self.ceiling - 0.2),
+            (self.rt60, 0.15, 3.5),
+            (self.damping, 0., 1.),
+        ]
+        .iter()
+        .all(|&(x, min, max)| (min..=max).contains(&x))
     }
 }

@@ -1,0 +1,208 @@
+//! First-order image sources plus a diffuse late field. All delay storage
+//! is allocated at stream creation. Distances are in metres.
+use super::*;
+
+#[derive(Default, Clone, Copy)]
+struct Path {
+    delay: usize,
+    fraction: f32,
+    level: f32,
+    detail: f32,
+}
+
+impl Path {
+    fn new(mic: [f32; 3], source: [f32; 3], gain: f32, detail: f32) -> Self {
+        let distance = (mic[0] - source[0])
+            .hypot(mic[1] - source[1])
+            .hypot(mic[2] - source[2]);
+        let samples = distance * RATE / 343.;
+        // The most distant first-order image in the largest room
+        // is within the existing 4096-frame (29.26 m) source history.
+        debug_assert!(samples < 4095.);
+        Self {
+            delay: samples as usize,
+            fraction: samples.fract(),
+            level: gain / distance.max(0.75),
+            detail,
+        }
+    }
+
+    fn sample(&self, mic: &Mics) -> f32 {
+        let j = mic.pos.wrapping_sub(self.delay);
+        let at = |i: usize| {
+            let [body, detail, ..] = mic.line[i & 4095];
+            body + detail * self.detail
+        };
+        let a = at(j);
+        self.level * (a + self.fraction * (at(j.wrapping_sub(1)) - a))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Early {
+    paths: [[Path; 7]; 2],
+    active: bool,
+}
+impl Early {
+    pub fn set(&mut self, id: usize, k: &Kit) {
+        let room = k.space;
+        let source = room.source(id);
+        let size = [room.width, room.depth, room.ceiling];
+        let send = k.channels[id].room;
+        self.active = send > 0.;
+        // Mean free path 4V/S. Approximate the wall reflection amplitude
+        // from the requested decay over that flight time.
+        let mean = 2. / size.iter().map(|x| 1. / x).sum::<f32>();
+        let reflect = (-6.908 * mean / (343. * room.rt60)).exp();
+        for (paths, receiver) in self.paths.iter_mut().zip(room.pair()) {
+            paths[0] = Path::new(receiver, source, send, 0.88);
+            for axis in 0..3 {
+                for wall in 0..2 {
+                    let mut image = source;
+                    image[axis] = 2. * wall as f32 * size[axis] - source[axis];
+                    paths[1 + 2 * axis + wall] = Path::new(
+                        receiver,
+                        image,
+                        send * reflect,
+                        0.88 * (1. - room.damping * 0.8),
+                    );
+                }
+            }
+        }
+    }
+    pub fn feed(&self, mic: &Mics, pair: &mut [f32; 2]) {
+        if !self.active || mic.quiet >= 4096 {
+            return;
+        }
+        for (out, paths) in pair.iter_mut().zip(&self.paths) {
+            *out += paths.iter().map(|p| p.sample(mic)).sum::<f32>();
+        }
+    }
+}
+
+struct Line {
+    data: Vec<f32>,
+    index: usize,
+    gain: f32,
+    low: f32,
+}
+pub(super) struct Tail {
+    lines: [Line; 8],
+    damping: f32,
+    diffuse: f32,
+    width: f32,
+    gain: f32,
+}
+impl Tail {
+    pub fn new() -> Self {
+        // Distinct, mutually prime lengths decorrelate repeated echoes.
+        let lines = [883, 1061, 1193, 1301, 1499, 1699, 1867, 2081].map(|n| Line {
+            data: vec![0.; n],
+            index: 0,
+            gain: 0.,
+            low: 0.,
+        });
+        Self {
+            lines,
+            damping: 0.,
+            diffuse: 0.,
+            width: 0.,
+            gain: 0.,
+        }
+    }
+    pub fn set(&mut self, k: &Kit, solo: usize) {
+        let r = k.space;
+        self.gain = if matches!(solo, 0 | 4) { k.room } else { 0. };
+        self.damping = 1. - (-std::f32::consts::TAU * (17500. - 16200. * r.damping) / RATE).exp();
+        self.width = 1. - (-3. * r.spacing).exp();
+        self.diffuse = 0.48 * (r.rt60 / 0.62).sqrt().min(1.5);
+        for line in &mut self.lines {
+            line.gain = (-6.908 * line.data.len() as f32 / (RATE * r.rt60)).exp();
+        }
+    }
+    pub fn process(&mut self, input: [f32; 2]) -> [f32; 2] {
+        let mut out = [0.; 2];
+        let mut sum = 0.;
+        for (i, line) in self.lines.iter_mut().enumerate() {
+            let v = line.data[line.index];
+            line.low += self.damping * (v - line.low);
+            sum += line.low;
+            out[i % 2] += line.low * if i < 4 { 0.5 } else { -0.5 };
+        }
+        for (i, line) in self.lines.iter_mut().enumerate() {
+            // Orthogonal Householder mixing keeps the loop passive before
+            // applying the lowpass and per-path loss. Offset the return
+            // permutation so even a centred impulse excites both sides.
+            let feedback = 0.25 * sum - line.low;
+            let sample = 0.5 * input[(i / 2) % 2] + feedback * line.gain;
+            line.data[line.index] = if sample.abs() < 1e-20 { 0. } else { sample };
+            line.index = (line.index + 1) % line.data.len();
+        }
+        let mid = (out[0] + out[1]) * 0.5;
+        [0, 1].map(|side| {
+            let late = mid + self.width * (out[side] - mid);
+            self.gain * (input[side] + self.diffuse * late)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn image_sources_follow_room_geometry_and_ignore_overhead_movement() {
+        let mut k = Kit::default();
+        let mut early = Early::default();
+        for (_, room) in Room::PRESETS {
+            k.space = room;
+            assert!(k.valid());
+            early.set(HAT, &k);
+            let left = early.paths[0][0].delay;
+            assert!(left < early.paths[1][0].delay);
+            for paths in &early.paths {
+                for reflection in &paths[1..] {
+                    assert!(reflection.delay > paths[0].delay);
+                    assert!(reflection.level < paths[0].level);
+                }
+            }
+            k.height = 241.;
+            k.spread = 115.;
+            early.set(HAT, &k);
+            assert_eq!(left, early.paths[0][0].delay);
+            k.space.spacing = 0.;
+            early.set(HAT, &k);
+            assert_eq!(early.paths[0][0].delay, early.paths[1][0].delay);
+        }
+    }
+
+    #[test]
+    fn late_field_decays_and_respects_mic_spacing_and_solo() {
+        let [booth, hall] = [0, 3].map(|i| {
+            let mut k = Kit {
+                space: Room::PRESETS[i].1,
+                ..Default::default()
+            };
+            k.space.spacing = 0.;
+            let mut tail = Tail::new();
+            tail.set(&k, 0);
+            tail.process([1.; 2]);
+            let mut energy = [0.; 3];
+            for j in 0..96000 {
+                let [l, r] = tail.process([0.; 2]);
+                assert_eq!(l, r);
+                energy[if j < 9600 {
+                    0
+                } else if j < 48000 {
+                    1
+                } else {
+                    2
+                }] += l * l;
+            }
+            assert!(energy[0] > 0. && energy[0] > energy[1] && energy[1] > energy[2]);
+            tail.set(&k, 1);
+            assert_eq!(tail.process([1.; 2]), [0.; 2]);
+            energy[1] / energy[0]
+        });
+        assert!(hall > booth * 100.);
+    }
+}

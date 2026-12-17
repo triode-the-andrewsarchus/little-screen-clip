@@ -710,3 +710,35 @@ fn side_stick_resting_on_the_head_has_no_tip_force() {
         assert_eq!(force == 0., side);
     }
 }
+
+#[test]
+fn room_only_output_tracks_the_spaced_pair_and_excludes_other_buses() {
+    let kit = Kit {
+        coupling: 0.,
+        ..Default::default()
+    };
+    let render = |k: Kit| {
+        let mut engine = Engine::new(
+            Setup {
+                kit: k,
+                play: Play {
+                    solo: 4,
+                    ..Default::default()
+                },
+            },
+            Default::default(),
+        );
+        engine.strike(HAT, 0.73, 0.75);
+        (0..6000).map(|_| engine.frame()).collect::<Vec<_>>()
+    };
+    let room = render(kit);
+    let [l, r] = [0, 1].map(|i| room.iter().position(|s| s[i].abs() > 1e-7).unwrap());
+    assert!(l < r);
+    let mut moved = kit;
+    moved.height = 240.;
+    moved.spread = 170.;
+    moved.pieces[HAT].close = 31.;
+    assert_eq!(room, render(moved));
+    moved.channels[HAT].room = 0.;
+    assert!(render(moved).iter().all(|v| *v == [0.; 2]));
+}

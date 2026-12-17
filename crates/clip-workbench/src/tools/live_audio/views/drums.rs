@@ -63,8 +63,10 @@ impl Drums {
         if self.play.percussion != (i >= TIMP) {
             self.play.solos = 0;
         }
+        if !self.mix_mode || (self.mix_channel < N && self.play.percussion != (i >= TIMP)) {
+            self.mix_channel = i;
+        }
         self.play.selected = i;
-        self.mix_channel = i;
         self.play.percussion = i >= TIMP;
         if metal(i) && self.page == 1 {
             self.page = 0;

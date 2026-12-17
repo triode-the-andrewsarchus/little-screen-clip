@@ -12,4 +12,5 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Compare China and splash recordings, bell vs bow and pedal actions. Recheck simulated attacks and room tails.
 - [x] Bring per-lug tuning into the sound model. Test against rotated and even tension patterns and check the Tune view at 1080p.
 - [x] Show both moving hi-hat plates and their gap, and check controller motion while playing.
-- [ ] Give the room pair independent placement, early reflections and a diffuse tail. Check decay, routing isolation and stereo timing.
+- [x] Give the room pair independent placement, early reflections and a diffuse tail. Check decay, routing isolation and stereo timing.
+- [ ] Compare the same articulation across a range of velocities and playing positions, plus doubles, rolls and flams. Check Space, MIDI, looping, held notes and chokes.

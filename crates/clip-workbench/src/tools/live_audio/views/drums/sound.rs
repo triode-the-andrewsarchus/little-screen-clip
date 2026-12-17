@@ -1,6 +1,7 @@
 //! One bounded, sample-clocked kit. No file I/O, locks, per-hit allocation
 //! or device discovery on the mixer callback.
 mod console;
+mod room;
 use super::{
     model::*,
     voice::{RATE, Voice},
@@ -85,7 +86,9 @@ struct Tap {
 struct Mics {
     direct: f32,
     close_gain: [f32; 2],
-    taps: [Tap; 6],
+    taps: [Tap; 4],
+    early: room::Early,
+    quiet: usize,
     spill: [Spill; N],
     line: Vec<[f32; 4]>,
     pos: usize,
@@ -96,6 +99,8 @@ impl Mics {
             direct: 0.,
             close_gain: [0.; 2],
             taps: Default::default(),
+            early: Default::default(),
+            quiet: 4096,
             spill: Default::default(),
             line: vec![[0.; 4]; 4096],
             pos: 0,
@@ -162,15 +167,8 @@ impl Mics {
                 1.1,
                 stereo,
             );
-            add(
-                4 + side,
-                4,
-                d + if side == 0 { 530. } else { 790. },
-                k.room * sends.room * 0.49,
-                0.54,
-                stereo,
-            );
         }
+        self.early.set(i, k);
         for (dest, tap) in self.spill.iter_mut().enumerate() {
             *tap = Spill::between(i, dest, k, solo);
         }
@@ -183,6 +181,12 @@ impl Mics {
         buses: &mut Levels,
     ) {
         self.line[self.pos] = [body, detail, local[0], local[1]];
+        self.quiet = if body == 0. && detail == 0. {
+            self.quiet.saturating_add(1)
+        } else {
+            0
+        };
+        self.early.feed(self, &mut buses[ROOM]);
         for (tap, bus) in self.spill.iter().zip(buses.iter_mut()) {
             tap.feed(self, bus);
         }
@@ -194,11 +198,7 @@ impl Mics {
             if i < 2 {
                 self.direct += sample * self.close_gain[i];
             }
-            let mix = &mut buses[match i {
-                0 | 1 => id,
-                2 | 3 => OVERHEAD,
-                _ => ROOM,
-            }];
+            let mix = &mut buses[if i < 2 { id } else { OVERHEAD }];
             mix[0] += sample * t.level[0];
             mix[1] += sample * t.level[1];
         }
@@ -208,6 +208,7 @@ impl Mics {
 struct Engine {
     state: Setup,
     console: Console,
+    room: room::Tail,
     voices: [Voice; N],
     mics: [Mics; N],
     transfer: [[(usize, f32); N]; N],
@@ -223,6 +224,7 @@ impl Engine {
             mics: std::array::from_fn(|_| Mics::new()),
             state,
             console: Console::default(),
+            room: room::Tail::new(),
             transfer: [[(1, 0.); N]; N],
             next: 0.,
             step: 0,
@@ -235,6 +237,7 @@ impl Engine {
     }
     fn route(&mut self) {
         let k = &self.state.kit;
+        self.room.set(k, self.state.play.solo);
         self.console.set(k, self.state.play.solos);
         for (i, m) in self.mics.iter_mut().enumerate() {
             m.set(i, k, self.state.play.solo);
@@ -370,6 +373,7 @@ impl Engine {
             let audio = self.voices[i].frame(self.state.kit.pieces[i], drive);
             self.mics[i].capture(i, audio, self.voices[i].local, &mut buses);
         }
+        buses[ROOM] = self.room.process(buses[ROOM]);
         self.console.mix(buses, self.state.kit.mono)
     }
 }

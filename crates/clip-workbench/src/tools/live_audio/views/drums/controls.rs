@@ -32,9 +32,9 @@ pub(super) fn slider(
             egui::Label::new(label).halign(egui::Align::LEFT),
         );
         ui.spacing_mut().slider_width = (ui.available_width() - 112.).clamp(50., 330.);
-        let decimals = if suffix == " Hz" || suffix == " dB" || suffix == "″" {
+        let decimals = if matches!(suffix, " Hz" | " dB" | "″") {
             1
-        } else if suffix.is_empty() || suffix == " mm" {
+        } else if matches!(suffix, "" | " mm" | " m" | " s") {
             2
         } else {
             0

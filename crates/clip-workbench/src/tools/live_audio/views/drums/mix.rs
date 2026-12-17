@@ -160,6 +160,7 @@ impl Drums {
                 ui.checkbox(&mut p.invert, "Reverse under polarity");
                 if ui.button("Place microphones").clicked() {
                     self.mix_mode = false;
+                    self.play.selected = id;
                     self.page = 2;
                     self.motion.show_mics = true;
                 }
@@ -200,16 +201,139 @@ impl Drums {
         }
     }
     fn bus_controls(&mut self, ui: &mut Ui, i: usize) {
+        if i == ROOM {
+            self.room_panel(ui);
+            return;
+        }
         let k = &mut self.kit;
         panel(ui, "Pickup", BLUE, |ui| {
-            if i != ROOM {
-                slider(ui, "Overheads", &mut k.overhead, 0., 1., 0.45, "");
-                slider(ui, "Height", &mut k.height, 40., 250., 120., " cm");
-                slider(ui, "Spacing", &mut k.spread, 0., 240., 90., " cm");
-            }
+            slider(ui, "Overheads", &mut k.overhead, 0., 1., 0.45, "");
+            slider(ui, "Height", &mut k.height, 40., 250., 120., " cm");
+            slider(ui, "Spacing", &mut k.spread, 0., 240., 90., " cm");
             if i != OVERHEAD {
                 slider(ui, "Room", &mut k.room, 0., 1., 0.19, "");
             }
         });
     }
+}
+
+impl Drums {
+    fn room_panel(&mut self, ui: &mut Ui) {
+        let s = &mut self.kit.space;
+        let base = Room::default();
+        panel(ui, "Live room", BLUE, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (name, room) in Room::PRESETS {
+                    if ui.selectable_label(*s == room, name).clicked() {
+                        *s = room;
+                    }
+                }
+            });
+            room_plan(ui, s, self.play.selected);
+            slider(ui, "Room level", &mut self.kit.room, 0., 1., 0.19, "");
+            slider(
+                ui,
+                "Distance",
+                &mut s.distance,
+                0.9,
+                s.depth - 1.7,
+                base.distance.min(s.depth - 1.7),
+                " m",
+            );
+            slider(
+                ui,
+                "Spacing",
+                &mut s.spacing,
+                0.,
+                s.width - 0.5,
+                base.spacing,
+                " m",
+            );
+            slider(
+                ui,
+                "Mic height",
+                &mut s.height,
+                0.35,
+                s.ceiling - 0.2,
+                base.height,
+                " m",
+            );
+        });
+        panel(ui, "Dimensions & decay", GOLD, |ui| {
+            slider(ui, "Width", &mut s.width, 3., 10., base.width, " m");
+            slider(ui, "Depth", &mut s.depth, 3.5, 12., base.depth, " m");
+            slider(ui, "Ceiling", &mut s.ceiling, 2.3, 7., base.ceiling, " m");
+            s.distance = s.distance.min(s.depth - 1.7);
+            s.spacing = s.spacing.min(s.width - 0.5);
+            s.height = s.height.min(s.ceiling - 0.2);
+            slider(ui, "Decay (T60)", &mut s.rt60, 0.15, 3.5, base.rt60, " s");
+            slider(ui, "HF damping", &mut s.damping, 0., 1., base.damping, "");
+        });
+    }
+}
+
+fn room_plan(ui: &mut Ui, s: &mut Room, selected: usize) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 209.), Sense::hover());
+    let p = ui.painter_at(rect);
+    let scale = ((rect.width() - 12.) / s.width).min((rect.height() - 14.) / s.depth);
+    let walls = Rect::from_center_size(rect.center(), vec2(s.width, s.depth) * scale);
+    p.rect_filled(walls.expand(2.), 3., ui.visuals().weak_text_color());
+    p.rect_filled(walls, 1., plot_bg(ui));
+    let pos = |v: [f32; 3]| walls.min + vec2(v[0], v[1]) * scale;
+    let hit = ui.interact(
+        walls,
+        ui.scope_id().with("room-pair"),
+        Sense::click_and_drag(),
+    );
+    if let Some(pt) = hit.interact_pointer_pos() {
+        let offset = (pt - walls.min) / scale;
+        s.distance = (offset.y - 1.4).clamp(0.9, s.depth - 1.7);
+        s.spacing = (2. * offset.x - s.width).abs().min(s.width - 0.5);
+    }
+    hit.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text(
+        "Drag either room mic to set distance and spacing. The other mic mirrors it.",
+    );
+    for i in bank(selected >= TIMP) {
+        let point = pos(s.source(i));
+        let radius = (LAYOUT[i].2 * 1.6 * scale).max(2.);
+        p.circle_filled(
+            point,
+            radius,
+            trace_color(ui, color(i)).gamma_multiply(0.67),
+        );
+        if i == selected {
+            p.circle_stroke(point, radius + 1., (1., ui.visuals().text_color()));
+        }
+    }
+    let source = s.source(selected);
+    let pair = s.pair();
+    let ms = [0, 1].map(|side| {
+        let mic = pair[side];
+        let tip = pos(mic);
+        p.line_segment(
+            [pos(source), tip],
+            (1., trace_color(ui, AQUA).gamma_multiply(0.55)),
+        );
+        p.circle_filled(tip, 7., trace_color(ui, AQUA));
+        p.circle_stroke(tip, 7., (1., plot_bg(ui)));
+        if s.spacing * scale > 14. {
+            p.text(
+                tip,
+                egui::Align2::CENTER_CENTER,
+                ["L", "R"][side],
+                egui::FontId::monospace(11.),
+                plot_bg(ui),
+            );
+        }
+        (mic[0] - source[0])
+            .hypot(mic[1] - source[1])
+            .hypot(mic[2] - source[2])
+            / 0.343
+    });
+    ui.weak(format!(
+        "{} → L {:.1} ms   R {:.1} ms",
+        name(selected),
+        ms[0],
+        ms[1]
+    ));
 }
