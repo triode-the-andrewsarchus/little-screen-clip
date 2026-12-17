@@ -261,6 +261,28 @@ impl Drums {
 
 impl Drums {
     fn room_panel(&mut self, ui: &mut Ui) {
+        panel(ui, "Room mics", BLUE, |ui| {
+            let source = &mut self.kit.ambience;
+            egui::ComboBox::from_id_salt("drum-space")
+                .width(ui.available_width())
+                .selected_text(source.label())
+                .show_ui(ui, |ui| {
+                    for (space, name) in Ambience::ALL {
+                        ui.selectable_value(source, space, name);
+                    }
+                });
+            let note = match source {
+                Ambience::Modeled => "Move the microphones and change the room dimensions.",
+                Ambience::Wood => "Open air · short reflections among trees",
+                Ambience::Wide => "Wide stereo pair · church floor",
+                Ambience::Balcony => "Distant balcony pair · longer reflections",
+            };
+            ui.weak(note).on_hover_text("Recorded spaces use a fixed stereo pair from OpenAIR, University of York. Each instrument sends to the same position.");
+            slider(ui, "Room level", &mut self.kit.room, 0., 1., 0.19, "");
+        });
+        if self.kit.ambience != Ambience::Modeled {
+            return;
+        }
         let s = &mut self.kit.space;
         let base = Room::default();
         panel(ui, "Live room", BLUE, |ui| {
@@ -272,7 +294,6 @@ impl Drums {
                 }
             });
             room_plan(ui, s, self.play.selected);
-            slider(ui, "Room level", &mut self.kit.room, 0., 1., 0.19, "");
             slider(
                 ui,
                 "Distance",

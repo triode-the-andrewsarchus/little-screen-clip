@@ -1,6 +1,34 @@
 //! First-order image sources plus a diffuse late field. All delay storage
 //! is allocated at stream creation. Distances are in metres.
 use super::*;
+use crate::tools::live_audio::effects::Convolver;
+
+const CAPTURES: [&[u8]; 3] = [
+    include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/assets/live_audio/room-wood.wav"
+    )),
+    include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/assets/live_audio/room-wide.wav"
+    )),
+    include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/assets/live_audio/room-balcony.wav"
+    )),
+];
+
+// These fixed, checked-in responses are stereo PCM16. Only prepare them
+// when creating the stream. Changing presets never plans an FFT.
+fn prepare(bytes: &[u8]) -> [Convolver; 2] {
+    let mut reader =
+        hound::WavReader::new(std::io::Cursor::new(bytes)).expect("bundled room response");
+    let mut channels = [Vec::new(), Vec::new()];
+    for (n, x) in reader.samples::<i16>().enumerate() {
+        channels[n % 2].push(x.expect("bundled stereo PCM16") as f32 / 32768.);
+    }
+    channels.map(|ir| Convolver::new(&ir))
+}
 
 #[derive(Default, Clone, Copy)]
 struct Path {
@@ -42,6 +70,7 @@ impl Path {
 pub(super) struct Early {
     paths: [[Path; 7]; 2],
     active: bool,
+    recorded_send: Option<f32>,
 }
 impl Early {
     pub fn set(&mut self, id: usize, k: &Kit) {
@@ -50,6 +79,10 @@ impl Early {
         let size = [room.width, room.depth, room.ceiling];
         let send = k.channels[id].room;
         self.active = send > 0.;
+        self.recorded_send = (k.ambience != Ambience::Modeled).then_some(send);
+        if self.recorded_send.is_some() {
+            return;
+        }
         // Mean free path 4V/S. Approximate the wall reflection amplitude
         // from the requested decay over that flight time.
         let mean = 2. / size.iter().map(|x| 1. / x).sum::<f32>();
@@ -74,6 +107,15 @@ impl Early {
         if !self.active || mic.quiet >= 4096 {
             return;
         }
+        if let Some(send) = self.recorded_send {
+            // One source position per capture. Preserve the measured
+            // left/right arrival times and avoid a second early field.
+            let [body, detail, ..] = mic.line[mic.pos];
+            let dry = send * (body + 0.88 * detail);
+            pair[0] += dry;
+            pair[1] += dry;
+            return;
+        }
         for (out, paths) in pair.iter_mut().zip(&self.paths) {
             *out += paths.iter().map(|p| p.sample(mic)).sum::<f32>();
         }
@@ -88,6 +130,8 @@ struct Line {
 }
 pub(super) struct Tail {
     lines: [Line; 8],
+    spaces: Vec<[Convolver; 2]>,
+    active: Option<usize>,
     damping: f32,
     diffuse: f32,
     width: f32,
@@ -104,6 +148,8 @@ impl Tail {
         });
         Self {
             lines,
+            spaces: CAPTURES.into_iter().map(prepare).collect(),
+            active: None,
             damping: 0.,
             diffuse: 0.,
             width: 0.,
@@ -111,6 +157,20 @@ impl Tail {
         }
     }
     pub fn set(&mut self, k: &Kit, solo: usize) {
+        let active = (k.ambience as usize).checked_sub(1);
+        if self.active != active {
+            self.active = active;
+            if let Some(index) = active {
+                for convolution in &mut self.spaces[index] {
+                    convolution.reset();
+                }
+            } else {
+                for line in &mut self.lines {
+                    line.data.fill(0.);
+                    line.low = 0.;
+                }
+            }
+        }
         let r = k.space;
         self.gain = if matches!(solo, 0 | 4) { k.room } else { 0. };
         self.damping = 1. - (-std::f32::consts::TAU * (17500. - 16200. * r.damping) / RATE).exp();
@@ -121,6 +181,9 @@ impl Tail {
         }
     }
     pub fn process(&mut self, input: [f32; 2]) -> [f32; 2] {
+        if let Some(index) = self.active {
+            return [0, 1].map(|i| self.gain * self.spaces[index][i].sample(input[i]));
+        }
         let mut out = [0.; 2];
         let mut sum = 0.;
         for (i, line) in self.lines.iter_mut().enumerate() {
@@ -204,5 +267,53 @@ mod tests {
             energy[1] / energy[0]
         });
         assert!(hall > booth * 100.);
+    }
+}
+
+#[test]
+fn measured_rooms_preserve_stereo_arrivals_and_clear_tails_on_switch() {
+    let mut room = Tail::new();
+    let mut kit = Kit {
+        room: 1.,
+        ..Default::default()
+    };
+    for (n, (space, _)) in Ambience::ALL.into_iter().skip(1).enumerate() {
+        let input = hound::WavReader::new(std::io::Cursor::new(CAPTURES[n])).unwrap();
+        assert_eq!(input.spec().channels, 2);
+        assert_eq!(input.spec().sample_rate, 48000);
+        kit.ambience = space;
+        room.set(&kit, 4);
+        let mut stereo = 0.;
+        let mut power = 0.;
+        let frames = input.duration() as usize;
+        let mut published = input.into_samples::<i16>();
+        for index in 0..(frames + 256) {
+            let frame = room.process([f32::from(index == 0); 2]);
+            for channel in frame {
+                let expected = if index < 256 {
+                    0.
+                } else {
+                    published.next().unwrap().unwrap() as f32 / 32768.
+                };
+                assert!(
+                    (channel - expected).abs() < 1e-5,
+                    "{index} {channel} vs {expected}"
+                );
+            }
+            power += frame[0] * frame[0];
+            stereo += (frame[0] - frame[1]).abs();
+        }
+        assert!(
+            stereo > 0.1 && (0.4..0.5).contains(&power),
+            "{stereo} {power}"
+        );
+        room.process([1.; 2]);
+        kit.ambience = Ambience::Modeled;
+        room.set(&kit, 4);
+        kit.ambience = space;
+        room.set(&kit, 4);
+        for _ in 0..2400 {
+            assert_eq!(room.process([0.; 2]), [0.; 2]);
+        }
     }
 }

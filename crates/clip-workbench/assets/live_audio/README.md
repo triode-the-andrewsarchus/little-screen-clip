@@ -149,3 +149,15 @@ can need a different stretch based on their measured partials.
 
 For guided or MIDI-triggered instrument capture see the
 [multisampler guide](../../../../docs/multisampler.md).
+
+## Drum room responses
+
+Three stereo impulse responses from [OpenAIR, AudioLab, University of York](https://www.openair.hosted.york.ac.uk/), licensed under [CC BY 4.0](CC-BY-4.0.txt). The [source WAVs](https://github.com/usein-abilev/web-audio-fx/tree/main/static/impulse-responses) and [credits](https://github.com/usein-abilev/web-audio-fx/blob/main/CREDITS.md) identify the recordings.
+
+| Local asset | Recording | Credit |
+| --- | --- | --- |
+| room-wood.wav | [Wheldrake Wood](https://www.openair.hosted.york.ac.uk/?page_id=1293), S1R1_MS.wav | www.openairlib.net |
+| room-wide.wav | [1st Baptist Church Nashville](https://www.openair.hosted.york.ac.uk/?page_id=406), 1st_baptist_nashville_far_wide.wav | Adam Townsell |
+| room-balcony.wav | [1st Baptist Church Nashville](https://www.openair.hosted.york.ac.uk/?page_id=406), 1st_baptist_nashville_balcony.wav | Adam Townsell |
+
+Adapted for playback at 48 kHz, 16-bit stereo. We removed 256 leading frames to compensate for convolution latency, trimmed the tails at 0.56, 1.30 and 1.88 seconds respectively, applied fades and normalized each stereo pair together.

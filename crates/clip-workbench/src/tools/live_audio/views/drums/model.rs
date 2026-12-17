@@ -168,6 +168,8 @@ pub struct Kit {
     pub room: f32,
     #[serde(default)]
     pub space: Room,
+    #[serde(default)]
+    pub ambience: Ambience,
     pub bleed: f32,
     pub mono: bool,
     pub align: bool,
@@ -241,6 +243,7 @@ impl Kit {
             spread: 90.,
             room: 0.19,
             space: Room::default(),
+            ambience: Ambience::default(),
             bleed: 0.08,
             mono: false,
             align: false,
@@ -634,6 +637,25 @@ impl Plate {
     }
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Ambience {
+    #[default]
+    Modeled,
+    Wood,
+    Wide,
+    Balcony,
+}
+impl Ambience {
+    pub const ALL: [(Self, &'static str); 4] = [
+        (Self::Modeled, "Adjustable room"),
+        (Self::Wood, "Wheldrake Wood"),
+        (Self::Wide, "Nashville · wide"),
+        (Self::Balcony, "Nashville · balcony"),
+    ];
+    pub fn label(self) -> &'static str {
+        Self::ALL[self as usize].1
+    }
+}
 pub const OVERHEAD: usize = N;
 pub const ROOM: usize = N + 1;
 pub const MASTER: usize = N + 2;

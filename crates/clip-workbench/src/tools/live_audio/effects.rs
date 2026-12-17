@@ -64,7 +64,7 @@ impl Amp {
 pub struct Chain {
     comp: Option<Compressor>,
     amp: Option<[Amp; 2]>,
-    cab: Option<[Cab; 2]>,
+    cab: Option<[Convolver; 2]>,
 }
 impl Chain {
     pub fn new(amp: &Choice, cab: &Choice, rate: u32) -> Result<Self, String> {
@@ -119,7 +119,7 @@ impl Chain {
         if cab.index > 0 {
             let mut ir = read_ir(&cab.read(CABS)?, rate)?;
             prepare(&mut ir);
-            chain.cab = Some(ir.map(|taps| Cab::new(&taps)));
+            chain.cab = Some(ir.map(|taps| Convolver::new(&taps)));
         }
         Ok(chain)
     }
@@ -220,12 +220,13 @@ fn cabinet_peak(channels: &[Vec<f32>; 2]) -> f32 {
 
 const HOP: usize = 256;
 type Block = [Complex32; 2 * HOP];
-struct Cab {
+pub(super) struct Convolver {
     fft: Arc<dyn Fft<f32>>,
     inverse: Arc<dyn Fft<f32>>,
     scratch: Vec<Complex32>,
     ir: Vec<Block>,
     history: Vec<Block>,
+    valid: usize,
     sum: Block,
     input: [f32; HOP],
     output: [f32; HOP],
@@ -233,8 +234,8 @@ struct Cab {
     pos: usize,
     head: usize,
 }
-impl Cab {
-    fn new(taps: &[f32]) -> Self {
+impl Convolver {
+    pub fn new(taps: &[f32]) -> Self {
         let mut planner = FftPlanner::new();
         let fft = planner.plan_fft_forward(2 * HOP);
         let inverse = planner.plan_fft_inverse(2 * HOP);
@@ -258,6 +259,7 @@ impl Cab {
             fft,
             inverse,
             scratch,
+            valid: 0,
             history: vec![[Complex32::ZERO; 2 * HOP]; ir.len()],
             ir,
             sum: [Complex32::ZERO; 2 * HOP],
@@ -268,7 +270,14 @@ impl Cab {
             head: 0,
         }
     }
-    fn sample(&mut self, x: f32) -> f32 {
+    // Discard old partitions without clearing megabytes on the audio thread.
+    pub fn reset(&mut self) {
+        self.valid = 0;
+        self.pos = 0;
+        self.tail.fill(0.);
+        self.output.fill(0.);
+    }
+    pub fn sample(&mut self, x: f32) -> f32 {
         let y = self.output[self.pos];
         self.input[self.pos] = x;
         self.pos += 1;
@@ -286,7 +295,8 @@ impl Cab {
         }
         self.fft.process_with_scratch(bins, &mut self.scratch);
         self.sum.fill(Complex32::ZERO);
-        for (part, taps) in self.ir.iter().enumerate() {
+        self.valid = (self.valid + 1).min(self.ir.len());
+        for (part, taps) in self.ir[..self.valid].iter().enumerate() {
             let i = (self.head + self.ir.len() - part) % self.ir.len();
             for ((sum, x), h) in self.sum.iter_mut().zip(&self.history[i]).zip(taps) {
                 *sum += *x * *h;
@@ -311,7 +321,7 @@ mod tests {
         taps[0] = 1.;
         taps[HOP - 1] = 0.3;
         taps[2 * HOP + 16] = -0.5;
-        let mut cab = Cab::new(&taps);
+        let mut cab = Convolver::new(&taps);
         for i in 0..8 * HOP {
             let v = cab.sample(if i == HOP - 1 { 1. } else { 0. });
             let expected = taps.get(i.wrapping_sub(2 * HOP - 1)).copied().unwrap_or(0.);
@@ -368,7 +378,7 @@ mod tests {
     #[test]
     fn cab_blends_aligned_dry_with_delayed_wet_and_bypass() {
         let mut chain = Chain {
-            cab: Some([Cab::new(&[1.]), Cab::new(&[-1.])]),
+            cab: Some([Convolver::new(&[1.]), Convolver::new(&[-1.])]),
             ..Default::default()
         };
         let mut input = [Sample::default(); HOP];
