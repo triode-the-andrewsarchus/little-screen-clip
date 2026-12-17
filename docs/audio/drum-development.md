@@ -28,4 +28,4 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Add stereo channel and bus compression with gain reduction metering.
 - [x] Compare measured stereo impulse responses to the adjustable room simulation.
 - [x] Compare held-out cymbal articulations and independent kick, snare, tom, timpani, taiko and rototom sets. Record remaining differences in drum-calibration.md.
-- [ ] Add brush strikes and continuous sweeps.
+- [x] Add brush strikes and continuous sweeps.

@@ -36,7 +36,8 @@ fn pick(ui: &mut Ui, label: &str, v: &mut usize, names: &[&str]) {
             egui::Label::new(label).halign(egui::Align::LEFT),
         );
         ComboBox::from_id_salt(label)
-            .width(ui.available_width().min(220.))
+            .width(ui.available_width().min(242.))
+            .height(360.)
             .selected_text(names[*v])
             .show_ui(ui, |ui| {
                 for (k, name) in names.iter().enumerate() {
@@ -483,7 +484,12 @@ impl Drums {
         let mut apply = false;
         panel(ui, "Playing", BLUE, |ui| {
             pick(ui, "Stick", &mut p.stick, &STICKS);
-            pick(ui, "Tip", &mut p.tip, &TIPS);
+            if p.brush_span().is_some() {
+                ui.label("Tap to strike · Drag across the surface to sweep");
+                ui.weak("Velocity sets brush pressure during a sweep.");
+            } else {
+                pick(ui, "Tip", &mut p.tip, &TIPS);
+            }
             apply = ui.button("Apply to kit").clicked();
         });
         if apply {

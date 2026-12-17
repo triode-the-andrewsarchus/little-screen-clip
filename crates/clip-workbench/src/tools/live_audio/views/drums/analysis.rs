@@ -132,10 +132,10 @@ impl Comparison {
                 .filter_map(|(h, _)| h.contact.iter().rposition(|&f| f > 0.))
                 .max()
                 .unwrap_or(479);
-            [24, 48, 96, 240]
+            [24, 48, 96, 240, 480, 960, 2400, 4800]
                 .into_iter()
                 .find(|&end| end > last + 2)
-                .unwrap_or(480)
+                .unwrap_or(HIT_SAMPLES)
         } else {
             self.traces()
                 .map(|(h, _)| h.wave.len())
@@ -150,7 +150,7 @@ impl Comparison {
         ui.horizontal_wrapped(|ui| {
             if force {
                 ui.strong(format!("Contact  ·  {} ms", n as f32 * 1000. / RATE))
-                    .on_hover_text("Estimated normal force at the stick or beater. Pedal and side-stick sounds have no tip impact.");
+                    .on_hover_text("Estimated normal force at the stick, brush or beater. Pedal and side-stick sounds have no tip impact.");
             } else {
                 ui.strong("Direct mics");
             }
@@ -159,7 +159,7 @@ impl Comparison {
                 let text = if force {
                     if peak > 0. {
                         let time = hit.contact.iter().filter(|&&x| x > 0.).count() as f32 * 1000. / RATE;
-                        format!("≈ {peak:.0} N peak  ·  {time:.2} ms in contact")
+                        format!("{}  ·  {time:.2} ms in contact", peak_force(peak))
                     } else {
                         "No tip contact".to_string()
                     }
@@ -362,5 +362,13 @@ mod tests {
             view.ingest(sine(if tick < 300 { 2 } else { 3 }, tick, 200.));
         }
         assert!(view.current.is_none());
+    }
+}
+
+pub(super) fn peak_force(newtons: f32) -> String {
+    if newtons < 1. {
+        format!("≈ {:.0} mN peak", newtons * 1000.)
+    } else {
+        format!("≈ {newtons:.1} N peak")
     }
 }

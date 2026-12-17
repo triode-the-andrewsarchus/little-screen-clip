@@ -173,6 +173,9 @@ fn render_drum_comparisons() {
         (KICK, 0.1, "kick"),
         (KICK, 0.1, "released"),
         (SNARE, 0.3, "snare"),
+        (SNARE, 0.3, "brush"),
+        (4, 0.27, "brushfloor"),
+        (RIDE, 0.6, "brushride"),
         (2, 0.27, "tom1"),
         (3, 0.27, "tom2"),
         (4, 0.27, "tom3"),
@@ -209,6 +212,9 @@ fn render_drum_comparisons() {
                     _ => 0,
                 };
                 kit.pieces[id].transpose(id, 142.);
+            }
+            if n.starts_with("brush") {
+                kit.pieces[id].stick = BRUSH;
             }
             if n == "pinstripe" {
                 kit.pieces[id].heads[0] = 2;
@@ -976,4 +982,51 @@ fn drum_compressor_links_the_detector_after_eq_and_before_the_fader() {
     assert_eq!(console.reductions()[ROOM], 0.);
     bypass.channels[ROOM].dynamics.blend = f32::NAN;
     assert!(!bypass.valid());
+}
+
+#[test]
+fn a_brush_sweep_continues_one_motion_then_releases_without_pointer_up() {
+    let mut kit = Kit::default();
+    kit.pieces[SNARE].stick = BRUSH;
+    let mut e = engine(kit);
+    let action = Action::Sweep { speed: 0.65 };
+    e.articulate(action, 0., false);
+    let hit = e.voices[SNARE].serial;
+    let mut output = 0.;
+    for n in 0..8 {
+        e.articulate(action, n as f32 * 0.25, false);
+        for _ in 0..800 {
+            output += e.frame()[0].abs();
+        }
+    }
+    let v = &e.voices[SNARE];
+    assert!(output > 0.01 && v.brushing());
+    assert_eq!(v.serial, hit);
+    assert_eq!(v.strike[1], 1.75);
+    assert!(v.field().iter().flatten().any(|x| x.abs() > 1e-6));
+    for _ in 0..6000 {
+        e.frame();
+    }
+    assert!(!e.voices[SNARE].brushing());
+    assert_eq!(e.voices[SNARE].force, 0.);
+}
+
+#[test]
+fn fan_width_changes_the_head_and_a_louder_sweep_adds_more_energy() {
+    let mut p = Kit::default().pieces[SNARE];
+    let [narrow, wide] = [BRUSH, BRUSH + 1].map(|stick| {
+        p.stick = stick;
+        let mut v = Voice::new(SNARE, p);
+        v.hit(p, 0.22, 0.7, 0.);
+        energy(&mut v, p, 400);
+        assert!(v.brushing());
+        v.field()
+    });
+    assert_ne!(narrow, wide);
+    let [slow, fast] = [0.06, 0.84].map(|speed| {
+        let mut v = Voice::new(SNARE, p);
+        v.sweep(p, 0.43, 1., 0.75, speed);
+        energy(&mut v, p, 1400)
+    });
+    assert!(fast > slow * 3.);
 }

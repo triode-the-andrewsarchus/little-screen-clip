@@ -50,6 +50,7 @@ impl Default for Play {
 #[derive(Clone, Copy)]
 pub enum Action {
     Hit(usize, f32, f32),
+    Sweep { speed: f32 },
     Pedal { from: f32 },
     Foot(f32),
     Rim { side: bool, velocity: f32 },
@@ -300,6 +301,18 @@ impl Engine {
     }
     fn articulate(&mut self, action: Action, angle: f32, duplicate: bool) {
         let id = match action {
+            Action::Sweep { speed } => {
+                let play = self.state.play;
+                let i = play.selected;
+                self.voices[i].sweep(
+                    self.state.kit.pieces[i],
+                    play.radius,
+                    angle,
+                    play.strength,
+                    speed,
+                );
+                i
+            }
             Action::Hit(i, r, v) => {
                 self.voices[i].hit(self.state.kit.pieces[i], r, v, angle);
                 i
@@ -370,6 +383,7 @@ pub struct Snapshot {
     pub pedal_rim: Option<u16>,
     pub field: super::surface::Field,
     pub wires: Option<super::voice::Positions>,
+    pub brush: bool,
     pub beater_speed: f32,
     pub held: bool,
 }
@@ -448,6 +462,7 @@ impl Iterator for Stream {
                     field: v.field(),
                     wires: v.wire_positions(),
                     held: self.engine.state.kit.pieces[id].buried,
+                    brush: v.brushing(),
                     beater_speed: v.beater_speed(),
                 })
                 .is_ok()

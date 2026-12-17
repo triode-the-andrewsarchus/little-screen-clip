@@ -547,13 +547,16 @@ impl Default for UnderMic {
     }
 }
 
-pub const STICKS: [&str; 6] = [
+pub const BRUSH: usize = 6;
+pub const STICKS: [&str; 8] = [
     "Hickory 5A",
     "Maple 7A",
     "Oak 5B",
     "Hickory 2B",
     "Birch rods",
     "Felt mallet",
+    "Wire brush · 95 mm",
+    "Wire brush · 127 mm",
 ];
 pub const TIPS: [&str; 5] = [
     "Wood acorn",
@@ -564,9 +567,20 @@ pub const TIPS: [&str; 5] = [
 ];
 impl Piece {
     pub fn stick_mass(self) -> f32 {
-        [0.016, 0.010, 0.021, 0.025, 0.012, 0.026][self.stick]
+        [0.016, 0.010, 0.021, 0.025, 0.012, 0.026, 0.003, 0.002][self.stick]
+    }
+    pub fn brush_span(self) -> Option<f32> {
+        let mm = match self.stick {
+            BRUSH => 95.,
+            7 => 127.,
+            _ => return None,
+        };
+        Some(mm / (25.4 * self.size))
     }
     pub fn hardness(self) -> f32 {
+        if self.stick >= BRUSH {
+            return if self.stick == BRUSH { 0.42 } else { 0.31 };
+        }
         ([1., 0.82, 1.14, 1.04, 0.48, 0.19][self.stick]
             * [1., 1.39, 0.89, 1.16, 0.67][self.tip] as f32)
             .min(1.55)

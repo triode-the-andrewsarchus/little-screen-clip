@@ -437,7 +437,7 @@ impl Drums {
     }
     pub fn stage(&mut self, ui: &mut Ui, h: f32) {
         let (area, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+            ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click_and_drag());
         let p = ui.painter_at(area);
         p.rect_filled(area, 10., plot_bg(ui));
         let angled = !self.top_down;
@@ -470,7 +470,7 @@ impl Drums {
             if let Some(pt) = response.hover_pos() {
                 let delta = face.local(pt - face.c);
                 if delta.length_sq() <= 1. {
-                    hovered = Some((i, delta, pt));
+                    hovered = Some((i, delta, pt, face));
                 } else if face
                     .local(
                         pt - face.c
@@ -495,9 +495,37 @@ impl Drums {
                 }
             }
         }
-        if let Some((i, delta, pt)) = hovered {
+        if let Some((i, delta, pt, face)) = hovered {
+            self.sweep_at(ui, &response, i, delta, face.local(response.drag_delta()));
             self.play_at(ui, response, i, delta, pt);
         }
+    }
+    pub(super) fn sweep_at(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        i: usize,
+        point: Vec2,
+        movement: Vec2,
+    ) {
+        let piece = self.kit.pieces[i];
+        if piece.brush_span().is_none()
+            || !response.dragged_by(egui::PointerButton::Primary)
+            || movement == Vec2::ZERO
+        {
+            return;
+        }
+        // Use metres per second so the same gesture sounds alike in
+        // the magnified view, on a small kit and across display rates.
+        let dt = ui.input(|input| input.stable_dt).max(0.001);
+        let speed = movement.length() * piece.size * 0.0127 / dt;
+        if self.play.selected != i {
+            self.select(i);
+        }
+        self.play.angle = point.angle();
+        self.play.radius = point.length().min(1.);
+        self.play.stroke = Stroke::Surface;
+        self.trigger(Action::Sweep { speed });
     }
     fn play_at(&mut self, ui: &mut Ui, response: egui::Response, i: usize, delta: Vec2, pt: Pos2) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);

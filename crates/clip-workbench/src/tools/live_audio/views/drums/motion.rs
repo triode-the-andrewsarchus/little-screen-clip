@@ -259,7 +259,7 @@ impl Motion {
             p.text(
                 rect.right_top(),
                 Align2::RIGHT_TOP,
-                format!("≈ {peak:.0} N peak"),
+                analysis::peak_force(peak),
                 FontId::proportional(13.),
                 trace_color(ui, GOLD),
             );
@@ -335,6 +335,10 @@ impl Motion {
             let k = (f.strike[1].rem_euclid(TAU) / TAU * SPOKES as f32).round() as usize % SPOKES;
             let pt = nodes[j.min(RINGS) * SPOKES + k].0;
             let width = f.patch * r;
+            if f.brush {
+                draw_brush(p, f, &nodes, pt, width);
+                return;
+            }
             if width > 0. {
                 let radii = vec2(width, width * layer.tilt());
                 let fill = if f.force > 0. { 0.8 } else { 0.16 };
@@ -351,6 +355,37 @@ impl Motion {
             p.circle_filled(pt, 2., GOLD);
         }
     }
+}
+
+fn draw_brush(
+    p: &Painter,
+    frame: &sound::Snapshot,
+    nodes: &[(Pos2, Color32)],
+    pt: Pos2,
+    width: f32,
+) {
+    let length = (width * 1.96).min(pt.y - p.clip_rect().top() - 7.).max(16.);
+    let handle = pt - vec2(0., length);
+    let base = handle + vec2(0., length * 0.30);
+    let uv = Vec2::angled(frame.strike[1]) * frame.strike[0];
+    for wire in -16..=16 {
+        let offset = wire as f32 / 16.;
+        let point = uv + vec2(frame.patch * offset, 0.);
+        if point.length_sq() > 1. {
+            continue;
+        }
+        let ring = (point.length() * RINGS as f32).round() as usize;
+        let spoke = (point.angle().rem_euclid(TAU) / TAU * SPOKES as f32).round() as usize % SPOKES;
+        let mut tip = nodes[ring * SPOKES + spoke].0;
+        tip.x = pt.x + offset * width;
+        let start = base + vec2(offset * 4., 0.);
+        p.line_segment([start, tip], (1., Color32::from_gray(204)));
+        if wire % 8 == 0 {
+            p.circle_filled(tip, 2.5, GOLD);
+        }
+    }
+    p.line_segment([handle, base], (12., Color32::from_gray(40)));
+    p.line_segment([handle, base], (8., GOLD));
 }
 
 // The plate bank interleaves upper and lower modes. Keep the fields
@@ -444,7 +479,7 @@ impl Drums {
         self.motion.controls(ui, id);
         let height = (h - (ui.cursor().top() - start) - 47.).max(150.);
         let (area, res) =
-            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         let p = ui.painter_at(area);
         p.rect_filled(area, 10., plot_bg(ui));
         let mics = self.motion.show_mics;
@@ -494,6 +529,8 @@ impl Drums {
         {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
             p.circle_stroke(cursor, 6., (2., GOLD));
+            let travel = res.drag_delta() / vec2(r, r * layer.tilt());
+            self.sweep_at(ui, &res, id, delta, travel);
             if res.clicked() && !hardware {
                 self.play.angle = delta.angle();
                 self.play.radius = delta.length().min(1.);

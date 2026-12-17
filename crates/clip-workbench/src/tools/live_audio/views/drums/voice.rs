@@ -1,6 +1,7 @@
 //! Reduced-order instrument model. Mode positions start from membrane or
 //! plate families. Loading, contact losses and shell colour are estimates.
 //! A strike adds momentum to the live bank; it never restarts a sample.
+mod brush;
 mod plate;
 mod wires;
 use super::{
@@ -90,6 +91,7 @@ impl Mode {
 pub struct Voice {
     modes: [Mode; PARTS],
     hoop: [Mode; 5],
+    brush: brush::Brush,
     wash: plate::Wash,
     pedal_noise: f32,
     rim_contact: plate::RimContact,
@@ -120,6 +122,7 @@ impl Voice {
         let mut v = Self {
             modes: [Mode::default(); PARTS],
             hoop: [Mode::default(); 5],
+            brush: Default::default(),
             wash: Default::default(),
             pedal_noise: 0.,
             rim_contact: Default::default(),
@@ -353,6 +356,14 @@ impl Voice {
     }
     pub fn hit(&mut self, p: Piece, r: f32, v: f32, angle: f32) {
         self.begin(r, angle, v);
+        self.brush = brush::Brush::default();
+        if let Some(span) = p.brush_span()
+            && !matches!(self.id, KICK | TIMP | TAIKO)
+        {
+            self.place_brush(span);
+            self.brush.tap(v, p.pitch(self.id));
+            return;
+        }
         let hardness = match self.id {
             KICK => [0.39, 0.7, 1., 1.1, 0.2][p.variant],
             TIMP => [0.18, 0.37, 0.65, 0.84][p.mallet],
@@ -441,7 +452,7 @@ impl Voice {
         } else {
             self.hit(p, 0.48, v, angle);
         }
-        let wood = [1., 0.91, 1.11, 1.15, 0.84, 0.72][p.stick];
+        let wood = [1., 0.91, 1.11, 1.15, 0.84, 0.72, 0.85, 0.8][p.stick];
         let shell = [1., 1.04, 0.94, 1.13, 1.36, 1.24][p.material];
         let base = (14. / p.size).powf(1.4) * shell;
         for (i, m) in self.hoop.iter_mut().enumerate() {
@@ -503,6 +514,7 @@ impl Voice {
         }
     }
     pub fn choke(&mut self) {
+        self.brush = brush::Brush::default();
         self.contact = 2.;
         self.stick = Stick::default();
         if let Some(bed) = &mut self.bed {
@@ -590,24 +602,31 @@ impl Voice {
                 std::iter::once(shifted(depth)).chain((depth > 1e-6).then(|| shifted(-depth)))
             })
     }
+    fn settle(&mut self) {
+        // An idle voice sends no more samples. Invalidate its capture
+        // clock so a stale last frame can never be queued repeatedly.
+        if self.age != u32::MAX {
+            for m in &mut self.modes[..self.count] {
+                m.x = [0.; 2];
+                m.y = [0.; 2];
+            }
+            if let Some(bed) = &mut self.bed {
+                bed.damp();
+            }
+            self.age = u32::MAX;
+        }
+        self.local = [0.; 2];
+    }
     pub fn frame(&mut self, p: Piece, drive: f32) -> [f32; 2] {
         if self.ring < 0.00001 && self.contact < 0.001 && drive.abs() < 1e-6 {
-            // An idle voice sends no more samples. Invalidate its capture
-            // clock so a stale last frame can never be queued repeatedly.
-            if self.age != u32::MAX {
-                for m in &mut self.modes[..self.count] {
-                    m.x = [0.; 2];
-                    m.y = [0.; 2];
-                }
-                if let Some(bed) = &mut self.bed {
-                    bed.damp();
-                }
-                self.age = u32::MAX;
-            }
-            self.local = [0.; 2];
+            self.settle();
             return [0.; 2];
         }
-        self.impact(p);
+        if self.brush.active() {
+            self.stroke_brush(p);
+        } else {
+            self.impact(p);
+        }
         if self.age.is_multiple_of(64) {
             self.bend(p);
         }
@@ -666,7 +685,7 @@ impl Voice {
                 detail += mode.x[0];
             }
         }
-        [body, detail]
+        [body, detail + self.brush.sound]
     }
     fn radiate(&mut self, p: Piece, loss: f32) -> f32 {
         let mut body = 0.;
