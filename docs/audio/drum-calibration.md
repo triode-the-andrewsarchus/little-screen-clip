@@ -131,3 +131,19 @@ On the two snare sets 92–95% of that upper energy fell below 3 kHz. The simula
 The strongest 50 Hz interval above 1.5 kHz during 30–130 ms accounts for 18% of simulated held kick energy in that band versus about 14% recorded. The rack and floor give 30% and 34% versus 20% and 15%. The toms still sound more pitched in this band. The model also loses the quiet top end above 3 kHz early on the kick. These are relative microphone comparisons across different instruments, tunings, rooms and players.
 
 Position matters as much as the center result. At full velocity, moving from 30% to 70% radius initially increased the high fraction by 8.6 dB during attack and 4.5 dB in the body. Scaling the head path by the local overlap of the fundamental reduced the changes to +1.8 and +0.8 dB. Comparable hard off-center strikes in Virtuosity gave 0 and −3.9 dB, and Big Rusty gave +2.4 and −0.9 dB. The sample sets do not specify identical positions.
+
+## Repeated strikes
+
+The comparison render includes `rideroll` and `crashroll`. Each begins with a single strike, then four intervals of 630 ms and eight of 315 ms. Measure changes within each take and use the median across instruments or simulated velocities. The reference patterns came from 13 rides and five Wild Crashes in the [Paiste audio catalogue](https://www.paiste.com/en/support/s-dealers/product-data). They have no calibrated force or position metadata.
+
+| When the pace doubles | Recorded change | Rendered change |
+| --- | ---: | ---: |
+| Ride level before impact | +4.5 dB | +5.9 dB |
+| Ride attack, strongest 10 ms | −0.8 dB | +0.8 dB |
+| Ride attack above the ringing sound | −5.1 dB | −5.2 dB |
+| Crash level before impact | +7.6 dB | +7.9 dB |
+| Crash peak in the first 50 ms | +3.5 dB | +4.0 dB |
+| Crash peak below 1 kHz | +0.2 dB | +0.5 dB |
+| Crash peak at 60–270 ms | +3.2 dB | +2.9 dB |
+
+The existing moving plate and wash reproduce most of the change in contrast. The ride body from 60–180 ms still rises about 2 dB more than in the recordings. The recordings cannot distinguish a playing adjustment from an effect of the vibrating surface. We kept the force calculation and added no automatic attenuation for fast rolls.

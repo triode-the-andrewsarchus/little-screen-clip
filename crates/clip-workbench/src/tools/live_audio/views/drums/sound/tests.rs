@@ -293,6 +293,8 @@ fn render_drum_comparisons() {
         (HAT, 0.5, "semi"),
         (HAT, 1., "open"),
         (CRASH, 0.82, "crash"),
+        (CRASH, 0.82, "crashroll"),
+        (RIDE, 0.6, "rideroll"),
         (CRASH, 0.82, "crashgrab"),
         (RIDE, 0.6, "ridegrab"),
         (CHINA, 0.75, "chinagrab"),
@@ -338,7 +340,18 @@ fn render_drum_comparisons() {
             }
             let mut writer =
                 hound::WavWriter::create(dir.join(format!("{n}-{j}.wav")), spec).unwrap();
+            // Four spaced intervals followed by eight at double time.
+            let step = spec.sample_rate * 315 / 1000;
+            let mut strikes = [2, 4, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+                .into_iter()
+                .filter(|_| n.ends_with("roll"))
+                .map(|index| index * step);
+            let mut next = strikes.next();
             for tick in 0..spec.sample_rate * if metal(id) { 9 } else { 4 } {
+                if next == Some(tick) {
+                    e.strike(id, r, velocity);
+                    next = strikes.next();
+                }
                 if tick == spec.sample_rate * 290 / 1000 && n.ends_with("grab") {
                     e.voices[id].choke();
                 }
