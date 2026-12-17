@@ -297,13 +297,17 @@ pub fn designs(id: usize) -> &'static [Design] {
     }
 }
 
-pub fn profile(ui: &mut Ui, id: usize, p: &Piece) {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 86.), Sense::hover());
+pub fn profile(ui: &mut Ui, id: usize, p: &mut Piece) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 102.), Sense::hover());
+    let span = rect.width() * 0.465;
+    let base = rect.bottom() - 24.;
+    let vertical = 150.;
+    let plate = p.plate;
     let paint = ui.painter_at(rect);
     let point = |r: f32| {
         pos2(
-            rect.center().x + r * rect.width() * 0.48,
-            rect.bottom() - 19. - p.plate.elevation(r.abs()) * 155.,
+            rect.center().x + r * span,
+            base - plate.elevation(r.abs()) * vertical,
         )
     };
     let color = trace_color(ui, GOLD);
@@ -334,5 +338,38 @@ pub fn profile(ui: &mut Ui, id: usize, p: &Piece) {
         FontId::monospace(12.),
         ui.visuals().text_color(),
     );
-    response.on_hover_text("Height and gauge exaggerated for comparison");
+    for (n, r, label) in [
+        (0, plate.bell, "Bell · drag sideways to set diameter"),
+        (1, -0.5, "Bow · drag vertically to change height"),
+        (2, 1., "Lip · drag vertically to turn up the edge"),
+    ] {
+        let center = point(r);
+        let handle = ui
+            .interact(
+                egui::Rect::from_center_size(center, vec2(24., 24.)),
+                ui.scope_id().with(("cymbal-profile", n)),
+                Sense::drag(),
+            )
+            .on_hover_cursor(if n == 0 {
+                egui::CursorIcon::ResizeHorizontal
+            } else {
+                egui::CursorIcon::ResizeVertical
+            })
+            .on_hover_text(label);
+        let selected = handle.hovered() || handle.dragged();
+        paint.circle_filled(center, 5., plot_bg(ui));
+        paint.circle_stroke(
+            center,
+            if selected { 7. } else { 5. },
+            (2., trace_color(ui, AQUA)),
+        );
+        if let Some(pt) = handle.interact_pointer_pos().filter(|_| handle.dragged()) {
+            let lift = (base - pt.y) / vertical;
+            match n {
+                0 => p.plate.bell = ((pt.x - rect.center().x) / span).clamp(0., 0.45),
+                1 => p.plate.bow = (lift / (0.22 * 0.75)).clamp(0., 1.),
+                _ => p.plate.lip = (lift / 0.84).clamp(0., 0.4),
+            }
+        }
+    }
 }

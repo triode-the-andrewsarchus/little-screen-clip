@@ -31,7 +31,11 @@ To hear the kick through the snare mic, solo the snare strip, then strike the ki
 
 ## Compare cymbals
 
-Pick a piece, then choose **Load a design** in Build. This replaces plate construction and mounting. It leaves your mics, pedal position, stick and damping alone. Try the same Bell, Bow and Edge strikes with Copy A → B. A zero-diameter bell makes a flat ride. The turned lip is a fraction of the radius, taper is the reduction in gauge at the edge, and Bottom / top changes the relative thickness of the lower hat.
+Pick a piece, then choose a design in **Build → Cymbal**. This replaces plate construction and mounting. It leaves your mics, pedal position, stick and damping alone. Try the same Bell, Bow and Edge strikes with Copy A → B. A zero-diameter bell makes a flat ride. The turned lip is a fraction of the radius, taper is the reduction in gauge at the edge, and Bottom / top changes the relative thickness of the lower hat.
+
+Drag the handle at the base of the bell sideways to set its diameter. Drag the left handle vertically to reshape the bow or the right handle to raise the lip. The cross section exaggerates height and gauge. Click the curved plate in Focus to strike it.
+
+On a hi-hat, teal shows the top plate and blue shows the lower plate. The gap follows the live pedal, with extra separation for visibility. The moving grid replays recorded vibration. **Foot chick** presses the pedal and **Release pedal** returns it to the saved opening. Hold Shift to close temporarily. Neither MIDI performance nor these controls change the stored kit. Change **Open** in the pedal settings to set its resting position.
 
 The plate model approximates bending modes with a fixed hub and free edge. It redistributes energy between modes more strongly at larger displacements. Top and bottom hats exchange momentum at contact. The presence of stochastic high-frequency wash means a spectrum also includes sound beyond the wireframe modes. Profiles are listening experiments, not reproductions of specific castings. See the studies on [tapered cymbals](https://perso.ensta.fr/~touze/PDF/2019_BaoCT_TaperedCymbals_JASA.pdf), [bell size and radiation](https://www.jstage.jst.go.jp/article/transjsme/86/881/86_19-00237/_article/-char/en) and [hi-hat contact](https://www.jstage.jst.go.jp/article/ast/44/5/44_E2293/_article).
 

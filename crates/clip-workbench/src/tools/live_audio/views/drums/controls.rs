@@ -127,9 +127,14 @@ fn dimensions(ui: &mut Ui, id: usize, p: &mut Piece, b: &Piece) {
 }
 fn metal_controls(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
     panel(ui, "Cymbal", GOLD, |ui| {
+        let selection = profiles::designs(id).iter().find(|d| {
+            let mut candidate = *p;
+            d.apply(&mut candidate);
+            candidate == *p
+        });
         ComboBox::from_id_salt("cymbal-designs")
             .width(ui.available_width())
-            .selected_text("Load a design…")
+            .selected_text(selection.map_or("Custom · load design…", |d| d.label))
             .show_ui(ui, |ui| {
                 for recipe in profiles::designs(id) {
                     if ui
@@ -378,7 +383,13 @@ impl Drums {
                 }
             }
             2 => self.mics(ui),
-            _ if metal(id) => metal_controls(ui, id, p, &base),
+            _ if metal(id) => {
+                let old = p.open;
+                metal_controls(ui, id, p, &base);
+                if id == HAT && old != p.open {
+                    self.pedal_open = None;
+                }
+            }
             _ => {
                 panel(ui, "Construction", GOLD, |ui| dimensions(ui, id, p, &base));
                 panel(ui, "Heads & tension", AQUA, |ui| heads(ui, id, p, &base));

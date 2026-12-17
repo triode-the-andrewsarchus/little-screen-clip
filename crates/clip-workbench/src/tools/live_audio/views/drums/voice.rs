@@ -412,7 +412,6 @@ impl Voice {
     }
 
     pub fn foot(&mut self, speed: f32) {
-        self.begin(1., 0., speed);
         // GM pedal notes can arrive without a separate controller stream.
         // A press still collides at the edge even if the resting gap is zero.
         self.pedal(0.82, 0., speed);
@@ -432,6 +431,13 @@ impl Voice {
         self.contact = (self.contact + close * speed).min(1.);
         let spring = 0.08 * (1. - old).powi(3);
         let splash = release * speed * (spring + self.contact + energy * 0.5).min(1.);
+        // Mark the contact or separation once for the replay. Starting a
+        // new capture must not reset the second plate or previous oscillation.
+        if (old > 0.05 && new <= 0.05) || (old < 0.18 && new >= 0.18) {
+            let ring = self.ring;
+            self.begin(1., 0., speed);
+            self.ring = ring;
+        }
         self.rasp = (self.rasp + close * speed * 0.45 + splash).min(1.65);
         self.ring = self.ring.max(splash).max(close * speed);
         for k in 0..self.count {

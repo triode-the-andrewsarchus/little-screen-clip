@@ -50,7 +50,7 @@ impl Default for Play {
 #[derive(Clone, Copy)]
 pub enum Action {
     Hit(usize, f32, f32),
-    Pedal(f32),
+    Pedal { from: f32 },
     Foot(f32),
     Rim { side: bool, velocity: f32 },
     Choke(usize),
@@ -297,20 +297,13 @@ impl Engine {
                 self.lights.fetch_or(1 << HAT, Relaxed);
             }
             Some(Action::Choke(i)) => self.voices[i].choke(),
-            Some(Action::Pedal(o)) => self.pedal(o),
-            None => {}
+            Some(Action::Pedal { .. }) | None => {}
         }
     }
     fn pedal(&mut self, o: f32) {
-        let p = &mut self.state.kit.pieces[HAT];
-        if o == p.open {
-            return;
-        }
-        let speed =
-            ((o - p.open).abs() * RATE / (self.pedal_age.min(4800) + 1) as f32 / 9.).min(1.);
-        self.voices[HAT].pedal(p.open, o, speed);
-        p.open = o;
-        self.voices[HAT].configure(*p);
+        let old = self.state.kit.pieces[HAT].open;
+        let speed = ((o - old).abs() * RATE / (self.pedal_age.min(4800) + 1) as f32 / 9.).min(1.);
+        self.voices[HAT].pedal(old, o, speed);
         self.pedal_age = 0;
     }
     fn strike(&mut self, i: usize, r: f32, v: f32) {
@@ -511,13 +504,19 @@ impl Audio {
             let (scope, peaks) = rtrb::RingBuffer::new(512);
             let (motion, frames) = rtrb::RingBuffer::new(2048);
             let (trace, samples) = rtrb::RingBuffer::new(HIT_SAMPLES * 2);
+            // The first event can itself be a pedal movement. Start with
+            // the previous gap so it produces the same impulse as a warm stream.
+            let mut initial = setup;
+            if let Some(Action::Pedal { from }) = action {
+                initial.kit.pieces[HAT].open = from;
+            }
             let stream = Stream {
                 trace,
                 motion,
                 scope,
                 peak: [0.; 2],
                 frames: 0,
-                engine: Engine::new(setup, self.lights.clone()),
+                engine: Engine::new(initial, self.lights.clone()),
                 rx,
                 fade: 1.,
             };

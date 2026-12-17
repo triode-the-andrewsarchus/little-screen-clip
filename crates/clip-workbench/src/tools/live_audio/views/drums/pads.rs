@@ -69,9 +69,10 @@ impl Drums {
                 let v = f32::from(value) / 127.;
                 let open = if pads.reversed { v } else { 1. - v };
                 self.pedal_source = Some((device, channel));
-                self.kit.pieces[HAT].open = open;
+                let from = self.playing_kit().pieces[HAT].open;
+                self.pedal_open = Some(open);
                 if !self.hold {
-                    self.trigger(Action::Pedal(open));
+                    self.trigger(Action::Pedal { from });
                 }
             }
             (0xa0, _, 1..) => {
@@ -109,13 +110,13 @@ impl Drums {
             },
             44 => {
                 if !controlled {
-                    self.kit.pieces[HAT].open = 0.;
+                    self.pedal_open = Some(0.);
                 }
                 Action::Foot(v)
             }
             _ => {
                 if id == HAT && !controlled {
-                    self.kit.pieces[HAT].open = if key == 46 { 1. } else { 0. };
+                    self.pedal_open = Some(if key == 46 { 1. } else { 0. });
                 }
                 Action::Hit(id, r, v)
             }
@@ -285,10 +286,13 @@ mod tests {
         assert_eq!(drums.pad_view.last, Some((38, 30, Some(0))));
         drums.hold = true;
         drums.midi_message(device.clone(), 0xb9, 4, 127);
-        assert_eq!(drums.kit.pieces[HAT].open, 0.);
+        assert_eq!(drums.pedal_open, Some(0.));
         drums.kit.pads.reversed = true;
         drums.midi_message(device, 0xb9, 4, 127);
-        assert_eq!(drums.kit.pieces[HAT].open, 1.);
+        assert_eq!(drums.playing_kit().pieces[HAT].open, 0.);
+        drums.hold = false;
+        assert_eq!(drums.playing_kit().pieces[HAT].open, 1.);
+        assert_eq!(drums.kit.pieces[HAT].open, Kit::default().pieces[HAT].open);
         assert!(PAD_KEYS.iter().all(|&n| target(n).0 < N));
     }
 }

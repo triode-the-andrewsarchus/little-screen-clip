@@ -669,7 +669,7 @@ fn foot_note_produces_a_chick_without_a_stick_or_second_cc4_collision() {
     setup.kit.pieces[HAT].open = 0.;
     e.change(Message {
         setup,
-        action: Some(Action::Pedal(0.)),
+        action: Some(Action::Pedal { from: 1. }),
     });
     assert!(e.frame()[0].is_finite());
     let baseline = e.voices[HAT].field();
@@ -678,7 +678,7 @@ fn foot_note_produces_a_chick_without_a_stick_or_second_cc4_collision() {
         action: Some(Action::Foot(0.75)),
     });
     assert_eq!(e.voices[HAT].field(), baseline);
-    assert_eq!(e.voices[HAT].serial, 0);
+    assert_eq!(e.voices[HAT].serial, 1);
     let mut standalone = engine(setup.kit);
     standalone.change(Message {
         setup,

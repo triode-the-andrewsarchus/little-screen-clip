@@ -32,6 +32,7 @@ pub(in crate::tools::live_audio) struct Drums {
     page: usize,
     mix_mode: bool,
     mix_channel: usize,
+    pedal_open: Option<f32>,
     pedal_source: Option<(std::sync::Arc<str>, u8)>,
     tuner: tune::Tuner,
     audio: Audio,
@@ -52,6 +53,7 @@ impl Drums {
         self.audio.stop();
         self.motion.clear();
         self.pedal_source = None;
+        self.pedal_open = None;
         self.midi = None;
         self.tuner.stop();
         self.hold = false;
@@ -71,12 +73,18 @@ impl Drums {
             self.tuner.stop();
         }
     }
-    fn trigger(&mut self, a: Action) {
+    fn playing_kit(&self) -> Kit {
         let mut kit = self.kit;
-        if self.hold && !matches!(a, Action::Pedal(_)) {
-            kit.pieces[HAT].open = 0.;
-        }
-        self.audio.send(kit, self.play, Some(a));
+        let gap = &mut kit.pieces[HAT].open;
+        *gap = if self.hold {
+            0.
+        } else {
+            self.pedal_open.unwrap_or(*gap)
+        };
+        kit
+    }
+    fn trigger(&mut self, a: Action) {
+        self.audio.send(self.playing_kit(), self.play, Some(a));
     }
     fn strike(&mut self) {
         self.trigger(Action::Hit(
@@ -89,10 +97,11 @@ impl Drums {
         let enabled =
             ui.is_enabled() && !ui.ctx().text_edit_focused() && !egui::Popup::is_any_open(ui.ctx());
         let pedal = enabled && ui.input(|i| i.modifiers.shift_only() && i.focused);
-        if pedal && !self.hold {
-            self.trigger(Action::Pedal(0.));
+        if self.hold != pedal {
+            let from = self.playing_kit().pieces[HAT].open;
+            self.hold = pedal;
+            self.trigger(Action::Pedal { from });
         }
-        self.hold = pedal;
         if !enabled {
             return;
         }
@@ -113,7 +122,9 @@ impl Drums {
     fn midi(&mut self, ui: &Ui) {
         if !self.midi_on {
             self.pad_view.learning = None;
-            self.pedal_source = None;
+            if self.pedal_source.take().is_some() || self.midi.is_some() {
+                self.pedal_open = None;
+            }
             self.midi = None;
             return;
         }
@@ -209,6 +220,20 @@ impl Drums {
             );
         });
     }
+    fn pedal_controls(&mut self, ui: &mut Ui) {
+        if ui.button("Foot chick").clicked() {
+            self.pedal_open = Some(0.);
+            self.trigger(Action::Foot(self.play.strength));
+        }
+        if let Some(from) = self.pedal_open
+            && ui.button("Release pedal").clicked()
+        {
+            self.pedal_open = None;
+            if !self.hold {
+                self.trigger(Action::Pedal { from });
+            }
+        }
+    }
     fn perform(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             if ui.button("Strike  ·  Space").clicked() {
@@ -247,9 +272,8 @@ impl Drums {
                     }
                 }
             }
-            if i == HAT && ui.button("Foot chick").clicked() {
-                self.kit.pieces[HAT].open = 0.;
-                self.trigger(Action::Foot(self.play.strength));
+            if i == HAT {
+                self.pedal_controls(ui);
             }
         });
         ui.horizontal_wrapped(|ui| {
@@ -419,11 +443,7 @@ impl Drums {
         if self.page != 1 {
             self.tuner.stop();
         }
-        let mut kit = self.kit;
-        if self.hold {
-            kit.pieces[HAT].open = 0.;
-        }
-        self.audio.send(kit, self.play, None);
+        self.audio.send(self.playing_kit(), self.play, None);
         if self.audio.pending() {
             ui.ctx().request_repaint_after(Duration::from_millis(25));
         }
