@@ -184,3 +184,9 @@ The [tune-bot guide](https://tune-bot.com/tuning-guide/) provides reference tuni
 Wire tension is relative to the strainer. A very tight set of wires reduces wire response and drum sustain. The onset of choking depends on the number of strands and the support of the resonant head. This is a listening estimate. Compare with wires off, then bring them just above the loose region. See [Sound On Sound on tuning and damping](https://www.soundonsound.com/techniques/engineers-guide-tuning-and-damping-drums). The cymbal diameter ranges approximate common sizes in the [Paiste catalog](https://www.paiste.com/en/support/s-dealers/product-data).
 
 Click the kick beater, a pedal or the snare wires to find their controls. **Slow on hit** automatically replays the attack. Live motion follows the audio engine during the decay. The snare bed shows four representative vibrating strands interpolated across the chosen number of wires.
+
+## Compressing the kit
+
+In **Mixer**, use **Comp** on a strip and select **Edit mic** or **Edit bus**. The gold meter shows gain reduction with marks at 3, 6 and 12 dB. The stereo detector listens after tone shaping and before the fader. Bleed enters the receiving mic's compressor. Overheads, room and master each have independent settings. The master hears the summed kit.
+
+Use **Amount** for linked changes to threshold, ratio and timing, or adjust them separately. Longer attack preserves more stick impact. Start with a low threshold and a short attack on Room, then lower **Blend** to mix the compressed sound with the original room. Try the 80 Hz detector filter if each kick makes the whole kit duck. It preserves the audio bass. Use the strip toggle to compare at matched loudness. Compression starts bypassed and is saved with the kit.

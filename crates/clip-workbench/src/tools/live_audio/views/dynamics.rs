@@ -190,11 +190,13 @@ pub(super) fn controls(ui: &mut Ui, c: &mut Settings) {
             .button("▾")
             .accessible_name("Compressor settings")
             .on_hover_text("Compressor settings");
-        popover(&settings, "Compressor", 327., |ui| settings_panel(ui, c));
+        popover(&settings, "Compressor", 327., |ui| {
+            settings_panel(ui, c, true)
+        });
     });
 }
 
-fn settings_panel(ui: &mut Ui, c: &mut Settings) {
+pub(super) fn settings_panel(ui: &mut Ui, c: &mut Settings, enable_control: bool) {
     let mut percent = c.amount * 100.;
     if slider(ui, "Amount", &mut percent, 50., 0.0..=100., " %") {
         c.amount = percent / 100.;
@@ -244,18 +246,26 @@ fn settings_panel(ui: &mut Ui, c: &mut Settings) {
     ui.checkbox(&mut c.high_pass, "80 Hz high-pass on detector")
         .on_hover_text("Reduce pumping on low notes. The audio keeps its full bass response.");
     ui.separator();
-    if c.auto {
-        c.makeup = c.makeup_gain(c.curve());
+    let automatic = c.makeup_gain(c.curve());
+    if ui.checkbox(&mut c.auto, "Auto makeup").changed() && !c.auto {
+        c.makeup = automatic;
     }
-    ui.checkbox(&mut c.auto, "Auto makeup");
-    ui.add_enabled_ui(!c.auto, |ui| {
-        slider(ui, "Makeup", &mut c.makeup, 0., 0.0..=24., " dB")
-    });
+    let mut makeup = c.makeup_gain(c.curve());
+    if ui
+        .add_enabled_ui(!c.auto, |ui| {
+            slider(ui, "Makeup", &mut makeup, 0., 0.0..=24., " dB")
+        })
+        .inner
+    {
+        c.makeup = makeup;
+    }
     slider(ui, "Blend", &mut c.blend, 85., 0.0..=100., " %");
     slider(ui, "Level", &mut c.level, 0., -24.0..=12., " dB");
     ui.separator();
     ui.horizontal(|ui| {
-        ui.checkbox(&mut c.enabled, "Enabled");
+        if enable_control {
+            ui.checkbox(&mut c.enabled, "Enabled");
+        }
         if ui.button("Reset compressor").clicked() {
             *c = Settings {
                 enabled: c.enabled,

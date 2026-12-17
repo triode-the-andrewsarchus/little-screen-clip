@@ -641,6 +641,7 @@ pub const CHANNELS: usize = N + 3;
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Channel {
+    pub dynamics: crate::tools::live_audio::compressor::Settings,
     pub trim: f32,
     pub pan: f32,
     pub mute: bool,
@@ -655,6 +656,7 @@ pub struct Channel {
 impl Default for Channel {
     fn default() -> Self {
         Self {
+            dynamics: Default::default(),
             trim: 0.,
             pan: 0.,
             mute: false,
@@ -676,7 +678,8 @@ pub fn channels() -> [Channel; CHANNELS] {
 }
 impl Channel {
     fn valid(&self) -> bool {
-        (-60.0..=12.).contains(&self.trim)
+        self.dynamics.valid()
+            && (-60.0..=12.).contains(&self.trim)
             && (-1.0..=1.).contains(&self.pan)
             && (0.0..=360.).contains(&self.low_cut)
             && (-12.0..=12.).contains(&self.bass)

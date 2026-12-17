@@ -883,3 +883,40 @@ fn snare_choke_tracks_resonant_support_and_disengages_with_wires() {
     p.wires = 0;
     assert_eq!(p.decay(SNARE), open);
 }
+
+#[test]
+fn drum_compressor_links_the_detector_after_eq_and_before_the_fader() {
+    let mut k = Kit::default();
+    let mut console = Console::default();
+    let mut buses = Levels::default();
+    buses[ROOM] = [1., 0.01];
+    let sample = |console: &mut Console| console.mix(buses, false);
+    console.set(&k, 0);
+    console.settle();
+    let dry = sample(&mut console);
+    let c = &mut k.channels[ROOM].dynamics;
+    c.enabled = true;
+    c.high_pass = false;
+    c.auto = false;
+    c.blend = 100.;
+    c.amount = 1.;
+    let k: Kit = serde_json::from_str(&serde_json::to_string(&k).unwrap()).unwrap();
+    assert!(k.valid());
+    console.set(&k, 0);
+    for _ in 0..9600 {
+        sample(&mut console);
+    }
+    let wet = sample(&mut console);
+    assert!(console.reductions()[ROOM] > 10.);
+    assert_eq!(console.reductions()[MASTER], 0.);
+    for i in 0..2 {
+        assert!(wet[i] < dry[i] * 0.5);
+    }
+    let mut bypass = k;
+    bypass.channels[ROOM].dynamics.enabled = false;
+    console.set(&bypass, 0);
+    assert_eq!(sample(&mut console), dry);
+    assert_eq!(console.reductions()[ROOM], 0.);
+    bypass.channels[ROOM].dynamics.blend = f32::NAN;
+    assert!(!bypass.valid());
+}

@@ -38,6 +38,20 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn valid(&self) -> bool {
+        (0.0..=1.).contains(&self.amount)
+            && (0.0..=100.).contains(&self.blend)
+            && (0.0..=24.).contains(&self.makeup)
+            && (-24.0..=12.).contains(&self.level)
+            && [
+                self.trim.threshold,
+                self.trim.ratio,
+                self.trim.attack,
+                self.trim.release,
+            ]
+            .into_iter()
+            .all(f32::is_finite)
+    }
     // Keep the user's edits relative to the knob, even if a sweep hits
     // a slider limit. A round trip must recover the exact original setting.
     pub fn nominal(&self) -> Curve {
@@ -93,49 +107,52 @@ impl Compressor {
 
     pub fn process(&mut self, block: &mut [Sample]) {
         for s in block {
-            let m = &s.mix;
-            let mut peak = 0f32;
-            for (low, &x) in self.low.iter_mut().zip(&s.frame.audio) {
-                *low += self.pole * (x - *low);
-                peak = peak.max((x - m[HighPass] * *low).abs());
-            }
-            // A short peak hold with exponential decay avoids tracking
-            // individual half cycles on the low strings.
-            self.peak = peak.max(self.peak - self.peak / (1. + 12. * self.samples_per_ms));
-            let over = 20. * self.peak.max(1e-8).log10() - m[Threshold];
-            // Continuous slope over a 6 dB knee.
-            let target = m[Slope]
-                * if over >= 3. {
-                    over
-                } else {
-                    (over + 3.).max(0.).powi(2) / 12.
-                };
-            let ms = if target > self.reduction {
-                m[Attack]
-            } else {
-                m[Release]
-            };
-            self.reduction += (target - self.reduction) / (1. + ms * self.samples_per_ms);
-            // A sustained phrase builds a second, slower release tail.
-            // Brief picks barely charge it and recover at the dialed rate.
-            let memory_ms = if self.reduction > self.sustained {
-                250.
-            } else {
-                2. * m[Release]
-            };
-            self.sustained +=
-                (self.reduction - self.sustained) / (1. + memory_ms * self.samples_per_ms);
-            self.reduction = self.reduction.max(0.4 * self.sustained);
-            if m[CompBlend] == 0. && m[CompLevel] == 1. {
-                continue;
-            }
-            let gain = 10f32.powf(-self.reduction / 20.) * m[Makeup];
-            for x in &mut s.frame.audio {
-                // A soft, unity-slope saturation stage on the wet path.
-                let wet = (*x * gain * 1.5).tanh() / 1.5;
-                *x = blend(*x, wet, m[CompBlend]) * m[CompLevel];
-            }
+            self.frame(&mut s.frame.audio, &s.mix);
         }
+    }
+    pub fn frame(&mut self, audio: &mut [f32; 2], m: &super::engine::mix::Mix) -> f32 {
+        let mut peak = 0f32;
+        for (low, &x) in self.low.iter_mut().zip(audio.iter()) {
+            *low += self.pole * (x - *low);
+            peak = peak.max((x - m[HighPass] * *low).abs());
+        }
+        // A short peak hold with exponential decay avoids tracking
+        // individual half cycles on the low strings.
+        self.peak = peak.max(self.peak - self.peak / (1. + 12. * self.samples_per_ms));
+        let over = 20. * self.peak.max(1e-8).log10() - m[Threshold];
+        // Continuous slope over a 6 dB knee.
+        let target = m[Slope]
+            * if over >= 3. {
+                over
+            } else {
+                (over + 3.).max(0.).powi(2) / 12.
+            };
+        let ms = if target > self.reduction {
+            m[Attack]
+        } else {
+            m[Release]
+        };
+        self.reduction += (target - self.reduction) / (1. + ms * self.samples_per_ms);
+        // A sustained phrase builds a second, slower release tail.
+        // Brief picks barely charge it and recover at the dialed rate.
+        let memory_ms = if self.reduction > self.sustained {
+            250.
+        } else {
+            2. * m[Release]
+        };
+        self.sustained +=
+            (self.reduction - self.sustained) / (1. + memory_ms * self.samples_per_ms);
+        self.reduction = self.reduction.max(0.4 * self.sustained);
+        if m[CompBlend] == 0. && m[CompLevel] == 1. {
+            return 0.;
+        }
+        let gain = 10f32.powf(-self.reduction / 20.) * m[Makeup];
+        for x in audio {
+            // A soft, unity-slope saturation stage on the wet path.
+            let wet = (*x * gain * 1.5).tanh() / 1.5;
+            *x = blend(*x, wet, m[CompBlend]) * m[CompLevel];
+        }
+        self.reduction
     }
 }
 

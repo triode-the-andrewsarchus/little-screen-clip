@@ -55,6 +55,24 @@ fn gain(db: f32) -> f32 {
         0.
     }
 }
+impl Mix {
+    pub fn set_compressor(&mut self, c: &super::super::compressor::Settings) {
+        let curve = c.curve();
+        self[Threshold] = curve.threshold;
+        self[Slope] = 1. - curve.ratio.recip();
+        self[Attack] = curve.attack;
+        self[Release] = curve.release;
+        self[Makeup] = gain(c.makeup_gain(curve));
+        // Ease the wet path (including saturation) out near unity ratio.
+        self[CompBlend] = if c.enabled {
+            c.blend / 100. * ((curve.ratio - 1.) * 2.).min(1.)
+        } else {
+            0.
+        };
+        self[CompLevel] = if c.enabled { gain(c.level) } else { 1. };
+        self[HighPass] = f32::from(c.high_pass);
+    }
+}
 impl From<&Signal> for Mix {
     fn from(s: &Signal) -> Self {
         let mut m = Self::default();
@@ -65,21 +83,7 @@ impl From<&Signal> for Mix {
         m[ReturnR] = gain(s.returns[1]);
         m[Send] = gain(s.send).min(1.);
         m[Hardware] = f32::from(!s.fx_bypass);
-        let c = &s.comp;
-        let curve = c.curve();
-        m[Threshold] = curve.threshold;
-        m[Slope] = 1. - curve.ratio.recip();
-        m[Attack] = curve.attack;
-        m[Release] = curve.release;
-        m[Makeup] = gain(c.makeup_gain(curve));
-        // Ease the wet path (including saturation) out near unity ratio.
-        m[CompBlend] = if c.enabled {
-            c.blend / 100. * ((curve.ratio - 1.) * 2.).min(1.)
-        } else {
-            0.
-        };
-        m[CompLevel] = if c.enabled { gain(c.level) } else { 1. };
-        m[HighPass] = f32::from(c.high_pass);
+        m.set_compressor(&s.comp);
         m[AmpInput] = gain(s.amp_in);
         m[AmpOutput] = gain(s.amp_out);
         for (band, db) in [Bass, Mid, Treble].into_iter().zip(s.eq) {

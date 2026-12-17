@@ -391,12 +391,13 @@ fn capture_tick(tick: u32) -> bool {
         _ => false,
     }
 }
+type MeterFrame = ([f32; 2], Levels, [f32; CHANNELS]);
 struct Stream {
     tap: super::take::Tap,
     trace: rtrb::Producer<Reading>,
     motion: rtrb::Producer<Snapshot>,
     last_motion: Option<(usize, u32, u32)>,
-    scope: rtrb::Producer<([f32; 2], Levels)>,
+    scope: rtrb::Producer<MeterFrame>,
     peak: [f32; 2],
     frames: usize,
     engine: Engine,
@@ -458,9 +459,11 @@ impl Iterator for Stream {
         self.peak[1] = self.peak[1].max(r.abs());
         self.frames += 1;
         if self.frames == 192 {
-            let _ = self
-                .scope
-                .push((self.peak, std::mem::take(&mut self.engine.console.peaks)));
+            let _ = self.scope.push((
+                self.peak,
+                std::mem::take(&mut self.engine.console.peaks),
+                self.engine.console.reductions(),
+            ));
             self.peak = [0.; 2];
             self.frames = 0;
         }
@@ -474,8 +477,9 @@ pub struct Audio {
     pub input: super::take::Input,
     pub trace: Option<rtrb::Consumer<Reading>>,
     pub motion: Option<rtrb::Consumer<Snapshot>>,
-    scope: Option<rtrb::Consumer<([f32; 2], Levels)>>,
+    scope: Option<rtrb::Consumer<MeterFrame>>,
     pub meters: Levels,
+    pub reductions: [f32; CHANNELS],
     pub peaks: std::collections::VecDeque<[f32; 2]>,
     activity: Option<std::time::Instant>,
     tx: Option<rtrb::Producer<Message>>,
@@ -502,7 +506,8 @@ impl Audio {
             self.stop();
             return false;
         }
-        while let Ok((peak, levels)) = rx.pop() {
+        while let Ok((peak, levels, reduction)) = rx.pop() {
+            self.reductions = reduction;
             for (channel, amps) in self.meters.iter_mut().zip(levels) {
                 for (v, x) in channel.iter_mut().zip(amps) {
                     *v = (*v * 0.986).max(x);

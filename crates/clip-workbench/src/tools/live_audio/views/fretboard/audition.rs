@@ -59,18 +59,7 @@ impl Sound {
             .into_iter()
             .all(|x| (-24.0..=24.).contains(&x))
             && self.eq.iter().all(|x| (-12.0..=12.).contains(x))
-            && (0.0..=1.).contains(&c.amount)
-            && (0.0..=100.).contains(&c.blend)
-            && (0.0..=24.).contains(&c.makeup)
-            && (-24.0..=12.).contains(&c.level)
-            && [
-                c.trim.threshold,
-                c.trim.ratio,
-                c.trim.attack,
-                c.trim.release,
-            ]
-            .into_iter()
-            .all(f32::is_finite)
+            && c.valid()
     }
 }
 

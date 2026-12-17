@@ -21,6 +21,24 @@ fn color(i: usize) -> Color32 {
         _ => AQUA,
     }
 }
+fn reduction_meter(ui: &mut Ui, db: f32, enabled: bool) {
+    let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), 9.), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(r, 2., ui.visuals().extreme_bg_color);
+    let amount = if enabled { db } else { 0. };
+    let x = |value: f32| r.right() - r.width() * (value / 18.).clamp(0., 1.);
+    p.rect_filled(
+        Rect::from_min_max(pos2(x(amount), r.top()), r.max),
+        2.,
+        trace_color(ui, GOLD),
+    );
+    for mark in [3., 6., 12.] {
+        p.vline(x(mark), r.y_range(), (1., ui.visuals().weak_text_color()));
+    }
+    res.on_hover_text(format!(
+        "Gain reduction  {amount:.1} dB · ticks at 3, 6 and 12 dB"
+    ));
+}
 fn bank(percussion: bool) -> std::ops::Range<usize> {
     if percussion { TIMP..N } else { 0..TIMP }
 }
@@ -114,6 +132,11 @@ impl Drums {
         let mut strip = Strip::new(name(i), &mut channel.trim, &self.audio.meters[i]);
         strip.max = 12.;
         strip.show(ui, h, color(i));
+        ui.toggle_value(&mut channel.dynamics.enabled, "Comp")
+            .on_hover_text(
+                "Stereo compression after EQ, before the fader. Select this channel for settings.",
+            );
+        reduction_meter(ui, self.audio.reductions[i], channel.dynamics.enabled);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.;
             ui.spacing_mut().button_padding.x = 5.;
@@ -170,6 +193,25 @@ impl Drums {
             self.bus_controls(ui, id);
         }
         let channel = &mut self.kit.channels[id];
+        panel(ui, "Compressor", GOLD, |ui| {
+            let c = &mut channel.dynamics;
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut c.enabled, "Enabled")
+                    .on_hover_text("Bypass or engage compression for this channel");
+                ui.monospace(format!(
+                    "Reduction  {:.1} dB",
+                    if c.enabled {
+                        self.audio.reductions[id]
+                    } else {
+                        0.
+                    }
+                ));
+            });
+            reduction_meter(ui, self.audio.reductions[id], c.enabled);
+            if c.enabled {
+                super::super::dynamics::settings_panel(ui, c, false);
+            }
+        });
         panel(ui, "Tone", AQUA, |ui| {
             slider(ui, "Low cut", &mut channel.low_cut, 0., 360., 0., " Hz");
             slider(ui, "150 Hz", &mut channel.bass, -12., 12., 0., " dB");

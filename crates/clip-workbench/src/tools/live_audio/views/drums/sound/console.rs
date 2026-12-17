@@ -2,6 +2,7 @@
 //! mechanical state. Spill travels from a source into another close mic,
 //! before the receiving strip's pan, filters, mute and fader.
 use super::*;
+use crate::tools::live_audio::{compressor::Compressor, engine::mix::Mix};
 
 pub(super) const INPUT_GAIN: f32 = 0.28;
 pub type Levels = [[f32; 2]; CHANNELS];
@@ -11,8 +12,11 @@ struct Filter {
     bottom: f32,
     top: f32,
 }
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct Strip {
+    compressor: Option<Compressor>,
+    params: Mix,
+    reduction: f32,
     gain: f32,
     target: f32,
     cutoff: f32,
@@ -23,6 +27,14 @@ struct Strip {
 }
 impl Strip {
     fn set(&mut self, c: &Channel, audible: bool, stereo: bool) {
+        self.params.set_compressor(&c.dynamics);
+        if c.dynamics.enabled {
+            self.compressor
+                .get_or_insert_with(|| Compressor::new(RATE as u32));
+        } else {
+            self.compressor = None;
+            self.reduction = 0.;
+        }
         let amplitude = |db: f32| 10f32.powf(db * 0.05);
         self.target = if !audible || c.mute || c.trim <= -60. {
             0.
@@ -52,8 +64,14 @@ impl Strip {
             // One-pole crossover branches at 150 Hz and 6 kHz, 48 kHz clock.
             f.bottom += (v - f.bottom) * 0.01944;
             f.top += (v - f.top) * 0.54406;
-            input[i] = (v + f.bottom * self.low + (v - f.top) * self.high) * self.gain;
-            peaks[i] = peaks[i].max(input[i].abs());
+            input[i] = v + f.bottom * self.low + (v - f.top) * self.high;
+        }
+        if let Some(comp) = &mut self.compressor {
+            self.reduction = comp.frame(&mut input, &self.params);
+        }
+        for (v, peak) in input.iter_mut().zip(peaks) {
+            *v *= self.gain;
+            *peak = peak.max(v.abs());
         }
         input
     }
@@ -73,6 +91,9 @@ impl Console {
                 i >= OVERHEAD,
             );
         }
+    }
+    pub fn reductions(&self) -> [f32; CHANNELS] {
+        self.strips.each_ref().map(|s| s.reduction)
     }
     pub fn settle(&mut self) {
         for s in &mut self.strips {
