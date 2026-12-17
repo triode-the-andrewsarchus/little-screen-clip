@@ -40,3 +40,5 @@ Each pass should check the result in the running workbench or on rendered audio.
 - [x] Compare sustained wash and attack contrast on repeated crashes and rides.
 - [x] Keep the strike position for each piece when moving around the kit.
 - [ ] Reduce remaining playback gaps during direct playing on a loaded desktop. The private PipeWire loop ran cleanly, but 12 repeated individual strikes still produced two gaps.
+- [x] Compare strike dynamics on closed and open hats and on the snare wires.
+- [ ] Compare the two kick microphone paths with simultaneous inside and outside recordings.

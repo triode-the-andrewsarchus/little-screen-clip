@@ -116,7 +116,11 @@ impl Bed {
         modes[3].y[0] += reaction[3] * 0.32 * modes[3].inverse_mass;
         let high = impact - self.last;
         self.last += 0.24 * high;
-        self.energy = (self.energy * self.tail).max(high.abs());
+        // Successive coil contacts overlap. The radiated texture rises
+        // less than proportionally at high loads. Apply this at excitation
+        // so a decaying stroke retains its own loss rate.
+        let excitation = high.abs() * 1.57 / (1. + 0.34 * high.abs());
+        self.energy = (self.energy * self.tail).max(excitation);
         self.diffusion += 0.0024 * (self.energy - self.diffusion);
         self.colour += self.tone * (hiss - self.colour);
         self.shell += (0.20 + 0.34 * self.tone) * (self.colour - self.shell);

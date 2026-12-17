@@ -147,3 +147,18 @@ The comparison render includes `rideroll` and `crashroll`. Each begins with a si
 | Crash peak at 60–270 ms | +3.2 dB | +2.9 dB |
 
 The existing moving plate and wash reproduce most of the change in contrast. The ride body from 60–180 ms still rises about 2 dB more than in the recordings. The recordings cannot distinguish a playing adjustment from an effect of the vibrating surface. We kept the force calculation and added no automatic attenuation for fast rolls.
+
+## Strike dynamics
+
+For the [14-inch Big Rusty hi-hat](https://github.com/sfzinstruments/karoryfer.big-rusty-drums/tree/f07ce00df34a46b6b08375be56fe116cf15782bc/Samples/hihat_14) we measured 70 stick strikes across six pedal positions. The Paiste comparison added 47 paired open and closed examples. Those often include a pedal close, so we used them to assess attack contrast only. The additional render sweep covered 11 openings at 64% radius and three velocities, plus the same openings at 95% radius and medium velocity.
+
+| Measurement | Recording | Model before | Model after |
+| --- | ---: | ---: | ---: |
+| Closed attack centroid, soft to hard | 3.9–9.9 kHz | 9.14–9.15 kHz | 5.9–8.3 kHz |
+| Open attack centroid, soft to hard | 2.4–5.3 kHz | 6.46–6.41 kHz | 2.4–4.7 kHz |
+| Open decay to −20 dB above 8 kHz | 380 ms | 1,010 ms | 340 ms |
+| Open decay to −40 dB above 1.5 kHz | 4,655 ms | 2,200 ms | 2,920 ms |
+
+The strike excites a short, bright band more strongly at high speed. Its decay depends on separation. The quieter middle register of a free plate rings longer. Median broadband −20 dB times for closed, half and open are now 120, 640 and 1,430 ms. The recorded middle tail is still longer, and recorded velocity layers have no measured tip speeds.
+
+For snare center hits, compare 1.5–9 kHz RMS at 30–90 ms with the first 5 ms. Across a rise of 8 dB in initial 100–350 Hz energy, the ratio fell by 1.0, 2.2, 3.1 and 7.5 dB on Virtuosity, Big Rusty, Crocell and DRSKit respectively. The old model rose 0.2 dB. Allowing the radiation from overlapping coil contacts to saturate gave a 2.1 dB fall. The mechanical reaction and decay rate are unchanged. Subtracting otherwise identical renders with wires on and off keeps sympathetic wire contributions more than 40 dB below direct kick and tom hits in the Studio setup.

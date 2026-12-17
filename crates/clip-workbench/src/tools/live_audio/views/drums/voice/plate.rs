@@ -93,6 +93,10 @@ fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
         let bow = 1. / (1. + (hz / 2450.).powi(8));
         let sustained = 0.64 + 2.4 * near_mount + 1.2 * (hz / 1900.).min(1.).powi(2);
         t60 * (1. + bow * sustained) / (1. + 0.8 * near_mount.powi(2))
+    } else if id == HAT {
+        // A free plate leaves a quiet middle register after the hiss.
+        let mid = 1. / (1. + ((hz - 3100.) / 1190.).powi(4));
+        t60 * (1. + 1.10 * mid * p.open.powi(5))
     } else {
         t60
     };
@@ -237,6 +241,39 @@ impl Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn soft_hat_strokes_are_darker_and_open_plates_lose_the_sizzle_first() {
+        for open in [0., 0.5, 1.] {
+            let mut piece = Kit::default().pieces[HAT];
+            piece.open = open;
+            let [soft, hard] = [0.4, 1.].map(|velocity| {
+                let mut voice = Voice::new(HAT, piece);
+                voice.hit(piece, 0.64, velocity, 0.);
+                let mut previous = 0.;
+                let mut brightness = |frames| {
+                    let mut changes = 0.;
+                    let mut energy = 0.;
+                    for _ in 0..frames {
+                        let [body, detail] = voice.frame(piece, 0.);
+                        let sample = body + detail;
+                        changes += (sample - previous).powi(2);
+                        energy += sample * sample;
+                        previous = sample;
+                    }
+                    changes / energy
+                };
+                let attack = brightness(1440);
+                if open == 1. {
+                    brightness(19200);
+                    let tail = brightness(4800);
+                    assert!(tail < attack * 0.75, "attack {attack}, tail {tail}");
+                }
+                attack
+            });
+            assert!(hard > soft * 1.2, "gap {open}, soft {soft}, hard {hard}");
+        }
+    }
+
     #[test]
     fn pedal_replay_collects_the_contacts_and_a_stick_hit_clears_the_markers() {
         let mut p = Kit::default().pieces[HAT];
@@ -467,7 +504,21 @@ impl Wash {
         self.fast *= loss * self.fast_loss;
         self.fast
     }
+    pub fn hat(&mut self, hiss: f32, ring: f32, loss: f32, open: f32) -> f32 {
+        // The two plates rub and rattle in contact. When separated the
+        // short wavelengths die away first, exposing a darker wash.
+        let sizzle = self.decay_tip(loss).min(1.4);
+        self.smooth += 0.38 * (hiss - self.smooth);
+        self.bright += 0.38 * (self.smooth - self.bright);
+        self.bright_out += 0.38 * (self.bright - self.bright_out);
+        hiss * sizzle + (0.88 + 1.32 * open * open) * self.bright_out * ring
+    }
+
     pub fn configure(&mut self, id: usize, p: Piece) {
+        if id == HAT {
+            self.fast_loss = 1. - 0.000032 - 0.000104 * p.open.powi(6) - 0.00006 * p.damping;
+            return;
+        }
         let g = p.plate;
         let travel = (p.size / 18.).powi(2) / p.thickness;
         let rise = if id == CRASH {

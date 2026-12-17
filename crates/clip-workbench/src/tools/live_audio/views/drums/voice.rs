@@ -421,6 +421,7 @@ impl Voice {
         // Felt compresses gradually. Its short fibre noise is quieter
         // than the hard stick contact on a kit drum.
         let texture = match self.id {
+            HAT => 0.45 + 0.55 * v,
             TIMP => 0.32,
             TAIKO => 1.15,
             // The beater click grows much faster than the low drum note.
@@ -440,7 +441,11 @@ impl Voice {
             self.rasp = (self.rasp + impulse).min(1.65);
             // Direct stick ping couples best to the bow, away from the cup.
             let bow = (r / p.plate.bell.max(0.01)).min(1.);
-            self.wash.excite(impulse * bow);
+            if self.id == HAT {
+                self.wash.excite(impulse * v.powf(1.15));
+            } else {
+                self.wash.excite(impulse * bow);
+            }
         }
     }
     fn head_hit(&mut self, p: Piece, r: f32, v: f32, angle: f32, hardness: f32) {
@@ -557,6 +562,7 @@ impl Voice {
         }
         self.rim_contact.press(close * speed, release);
         self.rasp = (self.rasp + splash).min(1.65);
+        self.wash.excite(splash);
         self.ring = self.ring.max(splash).max(close * speed);
         if splash > 0. {
             for k in 0..self.count {
@@ -841,7 +847,13 @@ impl Voice {
         }
         let clash =
             (1. + p.plate.lip * 2.6) * (0.62 + 0.8 * p.plate.hammer + 0.20 * p.plate.grooves);
-        detail += hiss * clash * (self.rasp.min(1.4) + body.abs() * (0.41 + pressure * 0.32));
+        let ring = self.rasp.min(1.4) + body.abs() * (0.41 + pressure * 0.32);
+        detail += clash
+            * if self.id == HAT {
+                self.wash.hat(hiss, ring, bright_loss, p.open)
+            } else {
+                hiss * ring
+            };
         let rate = if self.id == RIDE {
             0.38
         } else {
