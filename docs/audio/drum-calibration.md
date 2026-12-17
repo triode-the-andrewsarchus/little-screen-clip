@@ -864,3 +864,37 @@ The video gave 17–27 dB with a 10 ms onset search. The small drums still
 have less energy in the 0.9–2.8 kHz band than the recording.
 The room, head tensions and microphone gains are unknown. These six strokes
 are a calibration reference, not an independent validation set.
+
+### Tracking the falling pitch of a two-headed tom
+
+Listen to the accents around 237.66 and 264.77 seconds in
+[Art of Drumming's floor tom demonstration](https://www.youtube.com/watch?v=afrSVcDbkmE&t=235s).
+The first 75 ms and a window of the same length starting 650 ms later give
+roughly 93 to 81 Hz and 79 to 65 Hz. The head settings, force and processing
+are unknown. On a simulated 16 × 15 at full strength, hold the batter tap
+at 116 Hz and change the underside from 156 to 100 Hz. With damping at 2%
+and the strike at 24% radius, these went from 88 to 78 and 69 to 62 Hz in
+the earlier build. They now go from 92 to 79 and 75 to 63 Hz.
+
+Use the cycle-average energy of each membrane mode to estimate stretching.
+Only the film contribution of the compression mode counts. Preload depends
+on both heads. Preserve the squared frequency separation due to the cavity
+and keep the shell and air resonances fixed. This is still a reduced model.
+[Nonlinear Effects in Drum Membranes](https://www.pure.ed.ac.uk/ws/files/16389380/Nonlinear_Effects_in_Drum_Membranes.pdf)
+reports a smaller shift for a particular diametric mode at much higher
+tension. A pitch track of the strongest bass peak is a different measurement.
+
+For a broader check, compare the strongest peak between 0.82 and 1.4 times
+the approximate note in 0–70 and 235–530 ms on the eleven DRS, Crocell and
+Muldjord toms above. Simulate ten strengths at four radii per note. Group
+by 37–320 Hz power in the first 83 ms relative to the loudest hit on each
+drum, separately for recordings and renders. Median absolute error of the
+per-drum pitch drops fell from 114 to 59 cents at −15 to −6 dB, and from
+157 to 52 cents within 6 dB of the peak. The softest strokes still bend too
+little. The velocity layers are uneven and the recorded mic positions differ.
+
+The 34 EXA tuning pairs offer a separate check on the resting note. Across
+strengths 0.4, 0.73 and 1.0, the median absolute error against the listed
+pitch rose from 16 to 18 cents after settling (220–540 ms), and from 109 to
+165 cents during the attack. The reference hits have no force labels. A hard
+hit on a very slack head can still overshoot substantially.

@@ -1043,34 +1043,61 @@ impl Voice {
     pub fn age(&self) -> u32 {
         self.age
     }
-    fn bend(&mut self, p: Piece) {
-        if !metal(self.id) {
-            // Extra tension scales with integrated squared slope. Smooth
-            // over a few audio blocks to suppress twice-frequency ripple.
-            let strain = self.modes[..self.count]
-                .iter()
-                .map(|m| dot(m.x, m.x) / m.inverse_mass.max(1.))
-                .sum::<f32>();
-            let tension = p.tension(self.id, 0) * PI * (0.0127 * p.size).powi(2);
-            let stretch = match self.id {
-                KICK => 56.,
-                // The two-head tom recordings bend most at low tension.
-                // The effective compliance is fitted to isolated strikes.
-                2..=4 if p.two_heads(self.id) => 64.,
-                2..=4 => 150.,
-                ROTO => 150.,
-                TAIKO => 52.,
-                TIMP => 55.,
-                SNARE => 155.,
-                _ => 510.,
-            };
-            let target = (1. + (strain * stretch / tension.max(1.)).min(0.85)).sqrt() - 1.;
-            self.glide += (target - self.glide) * 0.22;
-        } else {
-            self.glide *= 0.943;
+    // The stored coordinates are omega times displacement and velocity.
+    // Average their energies over one cycle so the 64-sample control rate
+    // cannot alias upper partials into the pitch envelope. Exclude air and
+    // shell motion. Only part of the compression mode stretches the film.
+    fn paired_strain(&self) -> f32 {
+        let energy = |m: &Mode| 0.5 * (dot(m.x, m.x) + dot(m.y, m.y)) / m.inverse_mass.max(1.);
+        let compression = &self.modes[14];
+        let film = self.modes[0].hz / compression.hz;
+        self.modes[..10].iter().map(energy).sum::<f32>() + film * film * energy(compression)
+    }
+    fn membrane_stretch(&self, p: Piece, pair: bool) -> f32 {
+        let batter = p.tension(self.id, 0);
+        let area = PI * (0.0127 * p.size).powi(2);
+        let load = (area * batter).max(1.);
+        if pair {
+            // For a given modal energy, a slack head covers more distance.
+            // The fractional change in restoring force also depends on the
+            // preload of the pair. Bound the fit outside measured tunings.
+            let preload = (batter * p.tension(self.id, 1)).sqrt();
+            return self.paired_strain() * 64. * (1170. / preload).clamp(0.6, 2.4) / load;
         }
-        for mode in &mut self.modes[..self.count] {
-            mode.tune(1. + self.glide);
+        let strain = self.modes[..self.count]
+            .iter()
+            .map(|m| dot(m.x, m.x) / m.inverse_mass.max(1.))
+            .sum::<f32>();
+        let stretch = match self.id {
+            KICK => 56.,
+            2..=4 | ROTO => 150.,
+            TAIKO => 52.,
+            TIMP => 55.,
+            SNARE => 155.,
+            _ => 510.,
+        };
+        strain * stretch / load
+    }
+    fn bend(&mut self, p: Piece) {
+        let pair = tom(self.id) && p.two_heads(self.id);
+        if metal(self.id) {
+            self.glide *= 0.943;
+        } else {
+            let stretch = self.membrane_stretch(p, pair);
+            let target = (1. + stretch.min(0.85)).sqrt() - 1.;
+            self.glide += (target - self.glide) * 0.22;
+        }
+        let shift = self.modes[0].hz.powi(2) * self.glide * (2. + self.glide);
+        for (k, mode) in self.modes[..self.count].iter_mut().enumerate() {
+            // Raising membrane tension doesn't retune the shell or air.
+            // Add the same stiffness increment to both central modes,
+            // preserving the cavity contribution to their squared split.
+            let scale = match k {
+                10 | 11 if pair => 1.,
+                14 if pair => (1. + shift / mode.hz.powi(2)).sqrt(),
+                _ => 1. + self.glide,
+            };
+            mode.tune(scale);
         }
     }
     pub fn modes(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
@@ -1116,6 +1143,7 @@ impl Voice {
             self.filtered = [0.; 2];
             self.moving = 0;
             self.kick_load = 0.;
+            self.glide = 0.;
             self.beater_deflection = 0.;
             self.age = u32::MAX;
             self.cross_stick = false;
@@ -1134,7 +1162,7 @@ impl Voice {
         } else if (2..=4).contains(&self.id) && p.two_heads(self.id) {
             // Small excess loss during large excursions. Because glide
             // tracks the running strain, a soft tap cannot reset it.
-            1. - 0.00032 * self.glide
+            1. - 0.00024 * self.glide
         } else if tom(self.id) {
             1. - 0.0030 * self.glide
         } else if self.id == TIMP {
@@ -1675,6 +1703,32 @@ mod tests {
         for partial in &energy[1..] {
             assert!((0.002..0.25).contains(&(partial / energy[0])));
         }
+    }
+
+    #[test]
+    fn tom_strain_changes_membrane_stiffness_without_bending_the_air_or_shell() {
+        let mut p = Kit::default().pieces[4];
+        p.edge = [116., 100.];
+        let mut v = Voice::new(4, p);
+        let frequency = |m: &Mode| m.s.atan2(m.c) * RATE / TAU;
+        v.modes[10].x[0] = 30.;
+        v.modes[11].x[0] = 30.;
+        v.bend(p);
+        assert_eq!(v.glide, 0.);
+        v.modes[0].x[0] = 4.;
+        let loose = v.membrane_stretch(p, true);
+        v.modes[0].x[0] = 0.;
+        v.modes[0].y[0] = 4.;
+        assert_eq!(loose, v.membrane_stretch(p, true));
+        v.bend(p);
+        for m in &v.modes[10..12] {
+            assert!((frequency(m) - m.hz).abs() < 0.001);
+        }
+        let rise = |m: &Mode| frequency(m).powi(2) - m.hz.powi(2);
+        assert!(rise(&v.modes[0]) > 1.);
+        assert!((rise(&v.modes[0]) - rise(&v.modes[14])).abs() < 0.05);
+        p.edge[1] = 156.;
+        assert!(loose > 1.3 * v.membrane_stretch(p, true));
     }
 
     #[test]
