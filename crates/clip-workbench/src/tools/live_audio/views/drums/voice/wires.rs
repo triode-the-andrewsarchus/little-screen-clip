@@ -29,6 +29,8 @@ pub(super) struct Bed {
     energy: f32,
     colour: f32,
     shell: f32,
+    shell_low: f32,
+    shell_corner: f32,
     underside: f32,
     previous_coil: f32,
     coil: f32,
@@ -62,6 +64,9 @@ impl Bed {
             }
         }
         self.tone = [0.62, 0.58, 0.78, 0.25, 0.13][kind];
+        // Estimate the low cutoff at ka ≈ 1 using the head radius.
+        // This gives about 307 Hz on a 14-inch drum.
+        self.shell_corner = 1. - (-343. / (p.size * 0.0127 * RATE)).exp();
         self.loss = 1. - (0.0018 + 0.004 * t) * (1.35 - self.tone);
         self.gain = (p.wires as f32 / 20.).sqrt() * (0.66 + 0.7 * t) * (1. - 0.72 * p.wire_choke());
         // Effective mobile fraction per strand, distributed over the cells.
@@ -93,12 +98,13 @@ impl Bed {
         self.diffusion = 0.;
         self.colour = 0.;
         self.shell = 0.;
+        self.shell_low = 0.;
         self.underside = 0.;
         self.previous_coil = 0.;
         self.coil = 0.;
         self.last = 0.;
     }
-    pub fn sound(&mut self, modes: &mut [Mode], p: Piece, hiss: f32, bottom: f32) -> Pair {
+    pub fn sound(&mut self, modes: &mut [Mode], p: Piece, grain: f32, bottom: f32) -> Pair {
         // Reconstruct the opposite face of the coupled (0,1) pair. Higher
         // order shapes transmit less energy across the cavity.
         let q = |k: usize| modes[k].x.map(|x| x * (RATE / TAU) / modes[k].hz);
@@ -122,7 +128,7 @@ impl Bed {
         modes[1].y[1] += reaction[2] * 0.32 * modes[1].inverse_mass;
         modes[3].y[0] += reaction[3] * 0.32 * modes[3].inverse_mass;
         let (high, texture) = self.coils(impact, power);
-        self.radiate(high, texture, hiss, bottom)
+        self.radiate(high, texture, grain, bottom)
     }
 
     fn coils(&mut self, impact: f32, power: f32) -> (f32, f32) {
@@ -154,9 +160,12 @@ impl Bed {
         (high, texture)
     }
 
-    fn radiate(&mut self, high: f32, texture: f32, hiss: f32, bottom: f32) -> Pair {
-        self.colour += self.tone * (hiss - self.colour);
+    fn radiate(&mut self, high: f32, texture: f32, grain: f32, bottom: f32) -> Pair {
+        self.colour += self.tone * (grain - self.colour);
         self.shell += (0.20 + 0.34 * self.tone) * (self.colour - self.shell);
+        // Remove only the slow component of the diffuse shell path.
+        // The collision pulses and the direct underside keep their spectrum.
+        self.shell_low += self.shell_corner * (self.shell - self.shell_low);
         // The contact pulses excite the fine, unresolved coil resonances.
         // Keep the transient and the much shorter wavelength texture separate.
         // The near face hears individual coils with less screening by
@@ -170,7 +179,7 @@ impl Bed {
         self.previous_coil = self.coil;
         self.coil = mode;
         [
-            self.gain * (0.036 * high + 0.19 * texture * self.shell),
+            self.gain * (0.036 * high + 0.15 * texture * (self.shell - self.shell_low)),
             self.gain * (0.023 * high + 0.10 * texture * self.coil),
         ]
     }
@@ -213,6 +222,32 @@ impl Strand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wire_texture_reaches_the_low_mids_without_a_bass_rumble() {
+        let p = Kit::default().pieces[SNARE];
+        for v in [0.1, 0.76] {
+            let mut a = Voice::new(SNARE, p);
+            a.hit(p, 0.34, v, 0.);
+            a.attack = 0.;
+            let mut b = a.clone();
+            b.noise = !a.noise;
+            // Cancel the identical head and shell motion. Block averages
+            // isolate progressively lower bands of the remaining wire sound.
+            let wire: Vec<_> = (0..4800)
+                .map(|_| a.frame(p, 0.)[1] - b.frame(p, 0.)[1])
+                .collect();
+            let power = |width| {
+                wire[1440..]
+                    .chunks_exact(width)
+                    .map(|s| s.iter().sum::<f32>().powi(2) / width as f32)
+                    .sum::<f32>()
+            };
+            let middle = power(16) / power(1);
+            let bass = power(240) / power(1);
+            assert!(middle > 0.10 && bass < 0.02, "mid {middle}, bass {bass}");
+        }
+    }
 
     #[test]
     fn a_light_tap_exposes_more_wire_burst_relative_to_the_head() {

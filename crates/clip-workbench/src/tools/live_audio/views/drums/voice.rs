@@ -1109,7 +1109,9 @@ impl Voice {
             // underside noise. Mic changes must not advance the generator.
             let scatter = self.noise as i16 as f32 / 32768.;
             let [top, bottom] = if p.wires_engaged() {
-                bed.sound(&mut self.modes, p, hiss, scatter)
+                // Keep diffuse wire energy between the low head partials.
+                // The bed sets its own radiation cutoff from drum size.
+                bed.sound(&mut self.modes, p, self.low, scatter)
             } else {
                 [0.; 2]
             };

@@ -316,12 +316,18 @@ impl Voice {
         }
     }
     pub(super) fn plate_contact(&mut self, p: Piece, impulse: f32) {
-        let [attack, rasp, wash] = self.excitation;
+        let [mut attack, rasp, mut wash] = self.excitation;
+        if self.id == RIDE {
+            // The tip rebounds quickly on the bow. Separate its short
+            // direct impulse from the quieter spray of bending waves.
+            let bow = if p.holes == 0 { self.wash.bow } else { 0. };
+            self.wash
+                .bow_contact(attack * impulse * (1. + 0.57 * bow), wash * impulse);
+            attack *= 1. - 0.55 * bow;
+            wash *= 1. - 0.39 * bow;
+        }
         self.attack = (self.attack + attack * impulse).min(2.);
         self.rasp = (self.rasp + rasp * impulse).min(1.65);
-        if self.id == RIDE {
-            self.wash.bow_contact(attack * impulse, wash * impulse);
-        }
         if matches!(self.id, CRASH | CHINA | SPLASH) && p.holes == 0 {
             let bow = self.wash.bow;
             let (contact, ring) = match self.id {
@@ -392,7 +398,15 @@ impl Voice {
             } else {
                 0.
             };
-            let edge = if self.id == CRASH && p.holes == 0 {
+            let edge = if self.id == RIDE && p.holes == 0 {
+                // The simple radial shape favours circular modes too
+                // strongly away from the edge. Broaden the bow response
+                // in the measured 2–4 kHz region, retaining the low flex.
+                let mobility = 1. / (1. + ((m.hz - 3200.) / 950.).powi(4));
+                let focus = (2.76 - 2. * g.hammer) * order.min(3) as f32 * mobility - 0.68;
+                let upper = ((m.hz / ride_flex_hz(p) - 1.) * 2.).clamp(0., 1.);
+                edge * (1. + self.wash.bow * focus * upper)
+            } else if self.id == CRASH && p.holes == 0 {
                 // A local tap couples less to the sharp higher modes
                 // of the whole plate than a full edge deflection.
                 let bow = self.wash.bow;
@@ -586,6 +600,36 @@ mod tests {
                 band += 2. * dot(z, z) / 144.;
             }
             assert!(band < 0.03 * total, "{tip}: {band} vs {total}");
+        }
+    }
+
+    #[test]
+    fn repeated_ride_bow_strokes_spread_across_angular_modes() {
+        for p in [Kit::default().pieces[RIDE], Kit::preset(1).pieces[RIDE]] {
+            let mut voice = Voice::new(RIDE, p);
+            let mut circular = 0.;
+            let mut total = 0.;
+            for (radius, angle, ms) in [
+                (0.50, 0.1, 500),
+                (0.60, -0.24, 340),
+                (0.53, 0.2, 160),
+                (0.57, -0.1, 160),
+            ] {
+                voice.hit(p, radius, 0.60, angle);
+                for frame in 0..ms * 48 {
+                    let [plate, wash] = voice.frame(p, 0.);
+                    if (60 * 48..160 * 48).contains(&frame) {
+                        // The first two upper circular modes have no
+                        // angular nodes. Neither should dominate the bow.
+                        for i in [8, 16] {
+                            let m = &voice.modes[i];
+                            circular += (m.x[0] * m.radiation).powi(2);
+                        }
+                        total += (plate + wash).powi(2);
+                    }
+                }
+            }
+            assert!(circular < 0.09 * total, "{circular} vs {total}");
         }
     }
 
