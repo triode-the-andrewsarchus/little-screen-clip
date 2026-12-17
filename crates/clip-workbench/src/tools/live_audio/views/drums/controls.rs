@@ -119,6 +119,25 @@ fn dimensions(ui: &mut Ui, id: usize, p: &mut Piece, b: &Piece) {
 }
 fn metal_controls(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
     panel(ui, "Cymbal", GOLD, |ui| {
+        ComboBox::from_id_salt("cymbal-designs")
+            .width(ui.available_width())
+            .selected_text("Load a design…")
+            .show_ui(ui, |ui| {
+                for recipe in profiles::designs(id) {
+                    if ui
+                        .button(format!("{}″   {}", recipe.diameter, recipe.label))
+                        .clicked()
+                    {
+                        recipe.apply(p);
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_hover_text(
+                "Replace plate geometry, alloy and mounting. Keep sticks and microphone settings.",
+            );
+        profiles::profile(ui, id, p);
         slider(ui, "Diameter", &mut p.size, 6., 30., base.size, "″");
         slider(
             ui,
@@ -130,12 +149,56 @@ fn metal_controls(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
             " mm",
         );
         pick(ui, "Alloy", &mut p.material, &ALLOYS);
+        let old = p.variant;
         pick(ui, "Profile", &mut p.variant, &choices(id));
+        if old != p.variant {
+            let g = &mut p.plate;
+            g.bell = [base.plate.bell, 0., 0.34, 0.16, 0.24][p.variant];
+            g.hammer = [base.plate.hammer, 0.48, 0.16, 0.86, 0.22][p.variant];
+            g.bow = [base.plate.bow, 0.12, 0.68, 0.34, 0.56][p.variant];
+            g.grooves = [base.plate.grooves, 0.25, 0.49, 0.18, 0.91][p.variant];
+        }
         pick(ui, "Holes", &mut p.holes, &HOLES);
         slider(ui, "Damping", &mut p.damping, 0., 1., base.damping, "");
     });
+    panel(ui, "Shape & finish", AQUA, |ui| {
+        let g = &mut p.plate;
+        let b = base.plate;
+        let mut bell = g.bell * p.size;
+        slider(
+            ui,
+            "Bell Ø",
+            &mut bell,
+            0.,
+            0.45 * p.size,
+            b.bell * p.size,
+            "″",
+        );
+        if (bell - g.bell * p.size).abs() > 1e-5 {
+            g.bell = (bell / p.size).min(0.45);
+        }
+        for (label, value, max, default) in [
+            ("Bow height", &mut g.bow, 1., b.bow),
+            ("Taper", &mut g.taper, 0.75, b.taper),
+            ("Turned lip", &mut g.lip, 0.4, b.lip),
+            ("Hammering", &mut g.hammer, 1., b.hammer),
+            ("Lathing", &mut g.grooves, 1., b.grooves),
+            ("Clamp", &mut g.mount, 1., b.mount),
+        ] {
+            slider(ui, label, value, 0., max, default, "");
+        }
+    });
     if id == HAT {
         panel(ui, "Pedal", AQUA, |ui| {
+            slider(
+                ui,
+                "Bottom / top",
+                &mut p.plate.bottom_ratio,
+                0.65,
+                1.8,
+                1.24,
+                "",
+            );
             slider(ui, "Open", &mut p.open, 0., 1., base.open, "");
             ui.horizontal_wrapped(|ui| {
                 for (name, v) in [("Tight", 0.), ("Closed", 0.1), ("Loose", 0.4), ("Open", 1.)] {
@@ -275,6 +338,22 @@ impl Drums {
         ui.add_space(6.);
         if (2..=4).contains(&id) && self.page == 1 {
             self.toms(ui, reference);
+        }
+        if self.page == 0 && !matches!(id, KICK | TIMP | TAIKO) {
+            let p = &mut self.kit.pieces[id];
+            let mut apply = false;
+            panel(ui, "Playing", BLUE, |ui| {
+                pick(ui, "Stick", &mut p.stick, &STICKS);
+                pick(ui, "Tip", &mut p.tip, &TIPS);
+                apply = ui.button("Apply to kit").clicked();
+            });
+            if apply {
+                let (stick, tip) = (p.stick, p.tip);
+                for piece in &mut self.kit.pieces {
+                    piece.stick = stick;
+                    piece.tip = tip;
+                }
+            }
         }
         let p = &mut self.kit.pieces[id];
         match self.page {

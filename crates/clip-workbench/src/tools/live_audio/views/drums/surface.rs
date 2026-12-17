@@ -67,6 +67,7 @@ fn root(id: usize, k: usize) -> Option<usize> {
 // These are trial functions, not exact modes of a hammered plate.
 pub fn radial(id: usize, k: usize, r: f32) -> (i32, f32) {
     if metal(id) {
+        let k = if id == HAT { k / 2 } else { k };
         let n = (k % 8) as i32;
         let bend = (PI * (0.5 + (k / 8) as f32) * r).sin();
         return (n, bend * r.powi(n.min(3)));
@@ -136,7 +137,7 @@ pub struct Stick {
     remaining: u32,
 }
 impl Stick {
-    pub fn new(id: usize, hardness: f32, v: f32) -> Self {
+    pub fn new(id: usize, hardness: f32, v: f32, stick_mass: f32) -> Self {
         Self {
             speed: v * 7.,
             compression: 0.,
@@ -144,7 +145,7 @@ impl Stick {
                 KICK => 0.065,
                 TAIKO => 0.055,
                 TIMP => 0.028,
-                _ => 0.016,
+                _ => stick_mass,
             },
             stiffness: 0.65e6 * (1. + 24. * hardness.powi(3)),
             remaining: 480,

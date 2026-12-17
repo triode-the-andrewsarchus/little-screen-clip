@@ -126,6 +126,12 @@ pub struct Piece {
     pub buried: bool,
     pub mallet: usize,
     pub thickness: f32,
+    #[serde(default)]
+    pub plate: Plate,
+    #[serde(default)]
+    pub stick: usize,
+    #[serde(default)]
+    pub tip: usize,
     pub holes: usize,
     pub open: f32,
     pub level: f32,
@@ -279,6 +285,9 @@ impl Piece {
             thickness: [1.0, 1., 1., 1., 1., 1.15, 0.94, 1.4, 0.72, 0.93, 1., 1., 1.][i],
             holes: if preset == 4 { 4 } else { 0 },
             open: 0.09,
+            stick: 0,
+            tip: 0,
+            plate: Plate::factory(i),
             level: if i < HAT { 0.81 } else { 0.48 },
             close: if i < HAT { 6. } else { 22. },
             radial: 0.65,
@@ -293,7 +302,10 @@ impl Piece {
     fn valid(&self, i: usize) -> bool {
         let proper_indices = self.material < if metal(i) { ALLOYS.len() } else { SHELLS.len() }
             && self.heads.iter().all(|h| *h < HEADS.len())
-            && self.holes < HOLES.len();
+            && self.holes < HOLES.len()
+            && self.stick < STICKS.len()
+            && self.tip < TIPS.len()
+            && self.plate.valid();
         proper_indices
             && self.variant < 5
             && self.mallet < MALLETS.len()
@@ -387,6 +399,9 @@ impl Piece {
             return sustain
                 * [1., 0.75, 0.63, 0.53, 0.24][self.holes]
                 * (1. - 0.67 * self.damping)
+                * (1.18 - 0.60 * self.plate.mount)
+                * (1.14 - 0.40 * self.plate.hammer)
+                * (self.thickness / 1.1).sqrt().clamp(0.72, 1.3)
                 * (self.size / 18.).sqrt();
         }
         if i == KICK {
@@ -436,5 +451,101 @@ impl Default for UnderMic {
             angle: 25.,
             radial: 0.45,
         }
+    }
+}
+
+pub const STICKS: [&str; 6] = [
+    "Hickory 5A",
+    "Maple 7A",
+    "Oak 5B",
+    "Hickory 2B",
+    "Birch rods",
+    "Felt mallet",
+];
+pub const TIPS: [&str; 5] = [
+    "Wood acorn",
+    "Nylon ball",
+    "Wood barrel",
+    "Small round",
+    "Shoulder",
+];
+impl Piece {
+    pub fn stick_mass(self) -> f32 {
+        [0.016, 0.010, 0.021, 0.025, 0.012, 0.026][self.stick]
+    }
+    pub fn hardness(self) -> f32 {
+        ([1., 0.82, 1.14, 1.04, 0.48, 0.19][self.stick]
+            * [1., 1.39, 0.89, 1.16, 0.67][self.tip] as f32)
+            .min(1.55)
+    }
+}
+
+// Bell / lip dimensions are fractions of the radius. Taper is the fractional
+// reduction of stock thickness from the inner bow to the edge.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Plate {
+    pub bell: f32,
+    pub taper: f32,
+    pub bow: f32,
+    pub hammer: f32,
+    pub grooves: f32,
+    pub lip: f32,
+    pub mount: f32,
+    pub bottom_ratio: f32,
+}
+impl Default for Plate {
+    fn default() -> Self {
+        Self {
+            bell: 0.22,
+            taper: 0.26,
+            bow: 0.46,
+            hammer: 0.35,
+            grooves: 0.55,
+            lip: 0.,
+            mount: 0.30,
+            bottom_ratio: 1.24,
+        }
+    }
+}
+impl Plate {
+    pub fn factory(id: usize) -> Self {
+        let mut p = Self::default();
+        match id {
+            CHINA => {
+                p.lip = 0.23;
+                p.bow = 0.62;
+                p.hammer = 0.62;
+                p.bell = 0.17;
+            }
+            SPLASH => {
+                p.taper = 0.38;
+                p.bell = 0.24;
+            }
+            HAT => {
+                p.bell = 0.19;
+                p.taper = 0.14;
+            }
+            RIDE => {
+                p.bell = 0.25;
+                p.taper = 0.18;
+            }
+            _ => {}
+        }
+        p
+    }
+    fn valid(self) -> bool {
+        [self.hammer, self.grooves, self.mount, self.bow]
+            .iter()
+            .all(|v| (0.0..=1.).contains(v))
+            && (0.0..=0.45).contains(&self.bell)
+            && (0.0..=0.75).contains(&self.taper)
+            && (0.0..=0.4).contains(&self.lip)
+            && (0.65..=1.8).contains(&self.bottom_ratio)
+    }
+    pub fn elevation(self, r: f32) -> f32 {
+        let cup = (1. - (r / self.bell.max(0.001)).powi(2)).max(0.).powi(2) * self.bell * 0.45;
+        let flange = (r - 1. + self.lip).max(0.) / self.lip.max(0.001);
+        cup + self.bow * 0.22 * (1. - r * r) + self.lip * 0.84 * flange.powi(2)
     }
 }

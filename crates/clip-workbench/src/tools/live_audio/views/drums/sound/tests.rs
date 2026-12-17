@@ -371,3 +371,30 @@ fn moving_a_mic_changes_the_signal_but_never_the_vibration() {
     assert!(delta > 1.);
     assert_eq!(a.field(), b.field());
 }
+
+#[test]
+fn all_cymbal_designs_ring_across_the_playable_dynamic_range() {
+    for id in HAT..=CHINA {
+        let mut kit = Kit::default();
+        for design in super::super::profiles::designs(id) {
+            design.apply(&mut kit.pieces[id]);
+            assert!(kit.valid(), "{}", design.label);
+            let p = kit.pieces[id];
+            let mut response = Vec::new();
+            for radius in [0.12, 0.58, 0.92] {
+                let [soft, hard] = [0.22, 0.95].map(|velocity| {
+                    let mut voice = Voice::new(id, p);
+                    voice.hit(p, radius, velocity, 0.3);
+                    energy(&mut voice, p, 4800)
+                });
+                assert!(
+                    soft > 0. && hard > soft && hard.is_finite(),
+                    "{} {radius} {soft} {hard}",
+                    design.label
+                );
+                response.push(hard);
+            }
+            assert!((response[0] - response[2]).abs() > 0.01);
+        }
+    }
+}

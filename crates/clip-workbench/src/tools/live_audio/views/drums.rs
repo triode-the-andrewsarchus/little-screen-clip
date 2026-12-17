@@ -3,6 +3,7 @@ mod controls;
 mod library;
 mod model;
 mod motion;
+mod profiles;
 mod sound;
 mod stage;
 mod surface;
@@ -250,10 +251,19 @@ impl Drums {
             if ui.button("Damp").clicked() {
                 self.trigger(Action::Choke(i));
             }
-            for r in [0.1, 0.52, 0.94] {
-                let zone = stage::zone(i, r);
+            let piece = self.kit.pieces[i];
+            let start = if metal(i) {
+                piece.plate.bell * 0.55
+            } else {
+                0.1
+            };
+            for r in [start, 0.52, 0.94] {
+                if metal(i) && r == 0. {
+                    continue;
+                }
+                let zone = stage::zone(i, r, piece);
                 if ui
-                    .selectable_label(stage::zone(i, self.play.radius) == zone, zone)
+                    .selectable_label(stage::zone(i, self.play.radius, piece) == zone, zone)
                     .clicked()
                 {
                     self.play.radius = r;

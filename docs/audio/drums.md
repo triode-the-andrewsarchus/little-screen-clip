@@ -11,6 +11,12 @@ Open **Audio → Drums** or run `clip-workbench --tool drums` in its own window.
 
 Set the hi-hat opening, strike the hat and hold Shift to close it. Release quickly for a splash. For a partial close use the **Open** control or a MIDI pedal. Enable **MIDI** for all inputs. The kit accepts common GM drum notes, note velocity, polyphonic pressure to choke and CC4 for continuous hi-hat pressure. With CC4, the pedal sets the gap even when the pad sends a closed-hat note. Notes 65–67 are local extensions for the three percussion pieces. **Stop all** turns off the loop, MIDI and audio.
 
+## Compare cymbals
+
+Pick a piece, then choose **Load a design** in Build. This replaces plate construction and mounting. It leaves your mics, pedal position, stick and damping alone. Try the same Bell, Bow and Edge strikes with Copy A → B. A zero-diameter bell makes a flat ride. The turned lip is a fraction of the radius, taper is the reduction in gauge at the edge, and Bottom / top changes the relative thickness of the lower hat.
+
+The plate model approximates bending modes with a fixed hub and free edge. It redistributes energy between modes more strongly at larger displacements. Top and bottom hats exchange momentum at contact. The presence of stochastic high-frequency wash means a spectrum also includes sound beyond the wireframe modes. Profiles are listening experiments, not reproductions of specific castings. See the studies on [tapered cymbals](https://perso.ensta.fr/~touze/PDF/2019_BaoCT_TaperedCymbals_JASA.pdf), [bell size and radiation](https://www.jstage.jst.go.jp/article/transjsme/86/881/86_19-00237/_article/-char/en) and [hi-hat contact](https://www.jstage.jst.go.jp/article/ast/44/5/44_E2293/_article).
+
 ## Match your kit
 
 Set dimensions and construction first. Changing diameter rescales pitch at constant ideal tension. When changing the head material at a fixed lug target, the estimated tension changes instead. **Tune** shifts the target by semitones while preserving the relative tuning of the two heads within the available range. In the tom view, choose an interval to tune the two higher toms from the floor tom. Click the pitch readouts to audition the run.

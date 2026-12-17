@@ -1,0 +1,157 @@
+//! Reduced bending model for bowed plates. These are comparative estimates,
+//! not measurements of a particular casting or a finite-element solution.
+use super::*;
+
+struct PlateMode {
+    hz: f32,
+    t60: f32,
+    level: f32,
+}
+fn resonance(id: usize, p: Piece, k: usize) -> PlateMode {
+    let g = p.plate;
+    let bottom = id == HAT && k % 2 == 1;
+    let index = if id == HAT { k / 2 * 2 } else { k };
+    let t = index as f32 / (PARTS - 1) as f32;
+    let cut = [0., 0.13, 0.19, 0.28, 0.47][p.holes];
+    let irregular = (index as f32 * 73.42).sin();
+    let edge = (1. - t).powi(2);
+    // Bending frequency scales as thickness / radius² and with the
+    // square root of specific stiffness. Outer modes see thinner stock.
+    let thickness = p.thickness * (1. - g.taper * edge);
+    let shape = (0.84 + 0.34 * g.bow) * (1. - 0.65 * g.lip * edge);
+    let base = 310. * thickness * (18. / p.size).powi(2) * [1., 1.06, 0.88, 0.95][p.material];
+    let spread = 0.05 + 0.35 * g.hammer + cut;
+    let ratio =
+        (1. + t * (8. + 36. * t) + irregular * spread) * [1., 0.87, 1.16, 0.94, 1.05][p.variant];
+    let pair = if bottom { g.bottom_ratio } else { 1. };
+    let hz = (base * shape * ratio * pair).max(32.);
+    let center = if id == RIDE { 2700. } else { 5500. } * (0.72 + g.grooves * 0.5);
+    let brightness = [1., 1.15, 0.88, 0.91][p.material];
+    let efficiency = brightness * (0.95 + t.sqrt()) * 0.16 / (1. + (hz / center).powi(2));
+    let level = efficiency * (1. + cut * irregular) * (1. + (g.grooves - 0.5) * t);
+    let t60 = p.decay(id) * (1. - 0.72 * t) * (1. + irregular * 0.43 * g.hammer);
+    PlateMode { hz, t60, level }
+}
+
+impl Voice {
+    pub(super) fn cymbal(&mut self, p: Piece) {
+        self.count = PARTS;
+        for (k, m) in self.modes.iter_mut().enumerate() {
+            let mode = resonance(self.id, p, k);
+            m.configure(mode.hz, mode.t60, mode.level);
+        }
+    }
+    pub(super) fn metal_hit(&mut self, p: Piece, r: f32, angle: f32, v: f32) {
+        let g = p.plate;
+        let bell = if g.bell > 0. {
+            (1. - (r / g.bell).powi(2)).max(0.)
+        } else {
+            0.
+        };
+        let flange = ((r - 1. + g.lip) / g.lip.max(0.001)).clamp(0., 1.);
+        let strength = v * (p.stick_mass() / 0.016).sqrt();
+        let hardness = p.hardness();
+        let cutoff = 12000. * hardness.powi(2);
+        let bell_hz = 4800. / (1. + (g.bell / 0.22).powi(2));
+        self.glide = 0.002 * strength;
+        for k in 0..self.count {
+            let scatter = self.rand();
+            let m = &mut self.modes[k];
+            // A large bell radiates more in the middle band. Its presence
+            // need not shift every frequency of the plate.
+            let ping = 1. / (1. + ((m.hz - bell_hz) / (0.24 * bell_hz)).powi(2));
+            let bell_gain = bell * (0.22 + 2.7 * ping);
+            let tip = 1. / (1. + (m.hz / cutoff).powi(2));
+            let (order, spatial) = surface::radial(self.id, k, r);
+            let edge = spatial * (0.6 + r) * (1. + flange * 0.7);
+            let texture = 1. + scatter * (g.hammer * 0.36 + flange * 0.4);
+            let pressure = (edge + bell_gain) * texture * strength * tip;
+            let transfer = if self.id == HAT && k % 2 == 1 {
+                0.65 * (1. - p.open)
+            } else {
+                1.
+            };
+            let level = pressure * m.weight * transfer;
+            let (s, c) = (angle * order as f32).sin_cos();
+            for (y, a) in m.y.iter_mut().zip([c, s]) {
+                *y = (*y + level * a).clamp(-2., 2.);
+            }
+        }
+    }
+    // Reduced, energy-preserving transfer between bending modes. A large
+    // deformation opens more paths to upper partials. Use a Cayley rotation
+    // of normalized velocities so repeated strikes cannot pump the bank.
+    pub(super) fn scatter(&mut self, p: Piece) {
+        let g = p.plate;
+        let amount = (0.08 + g.taper * 0.5 + g.hammer * 0.28 + g.lip) / (p.thickness * p.thickness);
+        for k in 0..PARTS - 8 {
+            let (low, high) = self.modes.split_at_mut(k + 8);
+            let a = &mut low[k];
+            let b = &mut high[0];
+            if b.weight == 0. {
+                continue;
+            }
+            let t = (amount * dot(a.x, a.x)).min(0.24);
+            let c = (1. - t * t) / (1. + t * t);
+            let s = 2. * t / (1. + t * t);
+            for j in 0..2 {
+                let (u, v) = (a.y[j], b.y[j]);
+                a.y[j] = c * u - s * v;
+                b.y[j] = s * u + c * v;
+            }
+        }
+    }
+    // Each pair has its own speed and mass. Share the normal impulse at
+    // contact, preserving pair momentum and dissipating relative motion.
+    pub(super) fn hat_contact(&mut self, p: Piece) {
+        let gap = p.open * p.open * 0.35;
+        let mass = p.plate.bottom_ratio;
+        for [top, bottom] in self.modes.as_chunks_mut::<2>().0 {
+            for j in 0..2 {
+                let penetration = top.x[j] - bottom.x[j] - gap;
+                let closing = top.y[j] - bottom.y[j];
+                if penetration > 0. && closing > 0. {
+                    let fraction = (penetration * 2. + 0.08 * (1. - p.open)).min(0.82);
+                    let impulse = closing * fraction / (1. + mass);
+                    top.y[j] -= mass * impulse;
+                    bottom.y[j] += impulse;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn nonlinear_scattering_redistributes_without_creating_energy() {
+        let p = Kit::default().pieces[CRASH];
+        let mut v = Voice::new(CRASH, p);
+        v.modes[0].x = [0.8, 0.3];
+        v.modes[0].y = [0.7, -0.4];
+        let energy = |v: &Voice| v.modes.iter().map(|m| dot(m.y, m.y)).sum::<f32>();
+        let before = energy(&v);
+        v.scatter(p);
+        assert!(v.modes[8].y[0].abs() > 0.01);
+        for _ in 0..2000 {
+            v.scatter(p);
+        }
+        assert!((energy(&v) - before).abs() < 0.0002);
+    }
+
+    #[test]
+    fn closing_hat_transfers_velocity_and_respects_bottom_mass() {
+        let mut p = Kit::default().pieces[HAT];
+        p.open = 0.;
+        let mut v = Voice::new(HAT, p);
+        v.modes[0].x = [0.4, 0.];
+        v.modes[0].y = [1., 0.];
+        v.hat_contact(p);
+        let a = v.modes[0].y[0];
+        let b = v.modes[1].y[0];
+        assert!(b > 0. && a < 1.);
+        assert!((a + b * p.plate.bottom_ratio - 1.).abs() < 1e-6);
+        assert!(a * a + b * b * p.plate.bottom_ratio < 1.);
+    }
+}

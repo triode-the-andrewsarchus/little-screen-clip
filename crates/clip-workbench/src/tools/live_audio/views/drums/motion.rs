@@ -160,11 +160,19 @@ impl Motion {
             ui.ctx().request_repaint();
         }
     }
-    fn mesh(&self, p: &Painter, c: Pos2, r: f32, id: usize, fg: Color32, accent: Color32) {
+    fn mesh(
+        &self,
+        p: &Painter,
+        c: Pos2,
+        r: f32,
+        plate: Option<Plate>,
+        fg: Color32,
+        accent: Color32,
+    ) {
         let frame = self.frames.get(self.cursor as usize);
         let gain = [1., 2., 0.5][self.gain];
         let tilt = 0.45;
-        let scale = if metal(id) { 2.5 } else { 0.32 };
+        let scale = if plate.is_some() { 5.5 } else { 0.32 };
         let mut nodes = Vec::with_capacity(self.basis.len());
         for (j, shape) in self.basis.iter().enumerate() {
             let d = frame.map_or(0., |f| {
@@ -177,7 +185,8 @@ impl Motion {
             let a = TAU * (j % SPOKES) as f32 / SPOKES as f32;
             let uv = Vec2::angled(a) * ((j / SPOKES) as f32 / RINGS as f32);
             let displacement = (d * scale * gain).tanh();
-            let pt = c + vec2(uv.x, tilt * uv.y + 0.30 * displacement) * r;
+            let elevation = plate.map_or(0., |g| g.elevation(uv.length()));
+            let pt = c + vec2(uv.x, tilt * uv.y + 0.30 * displacement - elevation) * r;
             let ink = fg.lerp_to_gamma(accent, (displacement.abs() * 1.65).min(1.));
             nodes.push((pt, ink));
         }
@@ -235,8 +244,14 @@ impl Drums {
         let mics = self.motion.show_mics;
         let r = (area.width() * 0.45).min(height * if mics { 0.52 } else { 0.69 });
         let c = area.center() + vec2(0., if mics { 0.06 * height } else { 0. });
-        self.motion
-            .mesh(&p, c, r, id, trace_color(ui, AQUA), trace_color(ui, GOLD));
+        self.motion.mesh(
+            &p,
+            c,
+            r,
+            metal(id).then_some(self.kit.pieces[id].plate),
+            trace_color(ui, AQUA),
+            trace_color(ui, GOLD),
+        );
         if mics {
             self.draw_mics(ui, &p, c, r);
         }

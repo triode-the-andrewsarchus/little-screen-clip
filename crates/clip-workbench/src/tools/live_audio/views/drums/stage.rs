@@ -10,7 +10,7 @@ pub const KEYS: [egui::Key; N] = {
 fn ring(c: Pos2, r: f32, n: usize) -> impl Iterator<Item = Pos2> {
     (0..n).map(move |k| c + Vec2::angled(TAU * (k as f32 / n as f32 - 0.25)) * r)
 }
-fn cymbal(p: &Painter, c: Pos2, r: f32, piece: Piece, i: usize) {
+fn cymbal(p: &Painter, c: Pos2, r: f32, piece: Piece) {
     let rgb = Color32::from_rgb;
     let gold = [
         rgb(209, 157, 83),
@@ -40,19 +40,22 @@ fn cymbal(p: &Painter, c: Pos2, r: f32, piece: Piece, i: usize) {
         }
     }
     p.add(mesh);
-    for k in 1..17 {
-        p.circle_stroke(c, r * k as f32 / 17., (0.8, Color32::from_black_alpha(39)));
+    let rings = (6. + piece.plate.grooves * 21.) as usize;
+    for k in 1..rings {
+        p.circle_stroke(
+            c,
+            r * k as f32 / rings as f32,
+            (0.8, Color32::from_black_alpha(39)),
+        );
     }
-    if i == CHINA {
-        p.circle_stroke(c, r * 0.77, (r * 0.09, Color32::from_white_alpha(72)));
+    if piece.plate.lip > 0. {
+        p.circle_stroke(
+            c,
+            r * (1. - piece.plate.lip),
+            (r * 0.09, Color32::from_white_alpha(72)),
+        );
     }
-    let bell = if piece.variant == 2 {
-        0.32
-    } else if piece.variant == 1 {
-        0.08
-    } else {
-        0.20
-    };
+    let bell = piece.plate.bell;
     p.circle_filled(c, r * bell, shade(-0.16));
     p.circle_stroke(c, r * bell, (1., shade(0.19)));
     p.circle_filled(c, 3., Color32::from_gray(45));
@@ -224,7 +227,7 @@ impl Drums {
             let (c, r) = at(i);
             p.circle_filled(c + vec2(2., 5.), r + 3., Color32::from_black_alpha(72));
             if metal(i) {
-                cymbal(&p, c, r, self.kit.pieces[i], i);
+                cymbal(&p, c, r, self.kit.pieces[i]);
             } else {
                 skin(&p, c, r, self.kit.pieces[i], i);
             }
@@ -243,7 +246,7 @@ impl Drums {
                 response.clone().on_hover_text(format!(
                     "{} · {}  ·  Right-click to damp",
                     NAMES[i],
-                    zone(i, radial)
+                    zone(i, radial, self.kit.pieces[i])
                 ));
             }
         }
@@ -264,10 +267,10 @@ impl Drums {
     }
 }
 
-pub fn zone(i: usize, r: f32) -> &'static str {
+pub fn zone(i: usize, r: f32, p: Piece) -> &'static str {
     match (metal(i), r) {
-        (true, x) if x < 0.24 => "Bell",
-        (true, x) if x < 0.77 => "Bow",
+        (true, x) if x < p.plate.bell => "Bell",
+        (true, x) if x < 0.82_f32.min(1. - p.plate.lip) => "Bow",
         (true, _) => "Edge",
         (false, x) if x < 0.3 => "Center",
         (false, x) if x < 0.85 => "Off center",
