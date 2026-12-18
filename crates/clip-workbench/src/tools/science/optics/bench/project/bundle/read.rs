@@ -24,6 +24,25 @@ impl Inputs {
         Ok(())
     }
 
+    fn native(
+        &mut self,
+        ctx: &Context,
+        role: Role,
+        native: Native,
+        linear: bool,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        let shot = Shot::from_project(ctx, native, cancel)?;
+        if role == Role::Camera {
+            let mut original = Original::prepare(ctx, shot);
+            original.exposure.linear = linear || original.exposure.shot.is_float();
+            self.camera = Some(Active::Original(original));
+        } else {
+            self.wave.original = Some(Exposure { shot, linear });
+        }
+        Ok(())
+    }
+
     fn optical(
         &mut self,
         ctx: &Context,
@@ -81,14 +100,7 @@ impl Snapshot {
                     linear,
                     pixels,
                 } => {
-                    let shot = Shot::from_project(ctx, Native::unpack(size, pixels)?, cancel)?;
-                    if role == Role::Camera {
-                        let mut original = Original::prepare(ctx, shot);
-                        original.exposure.linear = linear || original.exposure.shot.is_float();
-                        inputs.camera = Some(Active::Original(original));
-                    } else {
-                        inputs.wave.original = Some(Exposure { shot, linear });
-                    }
+                    inputs.native(ctx, role, Native::unpack(size, pixels)?, linear, cancel)?;
                 }
                 Asset::Optical(raw) => inputs.optical(ctx, role, &raw, cancel)?,
             }
