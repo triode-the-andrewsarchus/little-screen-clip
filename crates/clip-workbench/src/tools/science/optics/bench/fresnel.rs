@@ -34,6 +34,26 @@ impl Boundary {
 }
 
 impl Stokes {
+    /// The common normal of the two directions is an invariant axis of the
+    /// shortest rotation. This also works at zero bend, where any axis works.
+    pub fn redirect(self, from: Vec3, to: Vec3) -> Self {
+        let frame = Frame::incident(from, to, self);
+        frame.outgoing(to, frame.local)
+    }
+
+    /// Factor a reflective grating into a specular reflection and a bend.
+    /// The reflected P axis flips exactly once.
+    pub fn reflected(self, from: Vec3, normal: Vec3) -> Outcome {
+        let frame = Frame::incident(from, normal, self);
+        let direction = from - 2. * from.dot(&normal) * normal;
+        let mut side = frame.local;
+        side.mirror();
+        Outcome {
+            direction,
+            light: frame.outgoing(direction, side),
+        }
+    }
+
     pub fn apply(&mut self, coefficients: [C; 2]) {
         [self.i, self.q, self.u, self.v] =
             clip_optics::fresnel::transform([self.i, self.q, self.u, self.v], coefficients);
@@ -102,7 +122,10 @@ impl Incidence {
     fn send(self, frame: Frame, dir: Vec3, coeff: [C; 2], sign: f64) -> Outcome {
         let mut light = frame.scatter(dir, coeff);
         if self.finish.roughness > 0. {
-            light.scale(self.finish.masking(dir.dot(&self.normal) * sign));
+            light.scale(
+                clip_optics::microfacet::Ggx(self.finish.roughness)
+                    .masking(dir.dot(&self.normal) * sign),
+            );
         }
         Outcome {
             direction: dir,
@@ -161,6 +184,32 @@ impl Scatter {
 }
 
 impl super::Part {
+    /// Across the plate, 0° follows Z and +90° points along −tangent.
+    /// Reverse propagation automatically reverses the apparent roll.
+    pub fn projected_axis(&self, dir: Vec3, roll: f64) -> f64 {
+        let (s, c) = roll.to_radians().sin_cos();
+        angle(dir, (-self.tangent() * s).push(c))
+    }
+
+    /// Both engines use identical orthogonal eigenstates at the splitter.
+    /// The reflected port reverses handedness in the incidence frame.
+    pub fn split_ports(&self, dir: Vec3, normal: Vec3, light: &mut Stokes, nm: f64) -> Outcome {
+        let frame = Frame::incident(dir, normal, *light);
+        let mut pass = frame.local;
+        let roll = if self.finish.project_splitter {
+            self.projected_axis(dir, self.light.axis) - angle(dir, frame.s)
+        } else {
+            self.light.axis
+        };
+        let side = pass.split(self, nm, roll);
+        *light = frame.outgoing(dir, pass);
+        let direction = dir - 2. * dir.dot(&normal) * normal;
+        Outcome {
+            direction,
+            light: frame.outgoing(direction, side),
+        }
+    }
+
     pub fn incidence(
         &self,
         dir: Vec3,

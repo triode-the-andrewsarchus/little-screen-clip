@@ -1,4 +1,5 @@
-//! Stokes vectors in the local s/p frame, with s perpendicular to the bench.
+//! Stokes vectors relative to projected bench Z and k × S. At an
+//! interface use the actual scattering plane and rotate back on departure.
 //! A retarder changes phase within a ray. Independent paths sum incoherently.
 use super::{
     catalog::{AGED, CUSTOM, index},
@@ -267,21 +268,16 @@ impl Stokes {
         let l = p.light;
         let h = xy[1];
         let cos = dir.xy().dot(&p.axis());
-        let axis_angle = |angle: f64| {
-            let (s, c) = angle.to_radians().sin_cos();
-            let axis = (-p.tangent() * s).push(c);
-            super::fresnel::angle(dir, axis)
-        };
         match p.kind {
             Kind::Polarizer => {
-                let axis = axis_angle(l.axis + l.gradient * h);
+                let axis = p.projected_axis(dir, l.axis + l.gradient * h);
                 self.rotate(-axis);
                 self.diattenuate(1., l.leakage, 0.);
                 self.rotate(axis);
             }
             Kind::Retarder => {
                 let (angle, [a, b]) = l.retarder(xy, cos);
-                let axis = axis_angle(angle);
+                let axis = p.projected_axis(dir, angle);
                 self.rotate(-axis);
                 self.phase(std::f64::consts::TAU * (b - a) / nm);
                 self.rotate(axis);
@@ -296,12 +292,12 @@ impl Stokes {
             _ => {}
         }
     }
-    pub fn split(&mut self, p: &Part, nm: f64) -> Self {
+    pub fn split(&mut self, p: &Part, nm: f64, axis: f64) -> Self {
         let mut reflected = *self;
         match p.kind {
             Kind::PolarSplit => {
-                self.polarize(p.light.axis);
-                reflected.polarize(p.light.axis + 90.);
+                self.polarize(axis);
+                reflected.polarize(axis + 90.);
             }
             Kind::CopyBeam => {}
             _ => {

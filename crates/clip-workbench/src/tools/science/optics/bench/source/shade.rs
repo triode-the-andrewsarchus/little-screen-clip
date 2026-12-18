@@ -66,9 +66,9 @@ impl Coating {
         let f = self.surface.finish;
         // Finite roughness represents an unresolved source even for a
         // polished highlight. Use alpha, not perceptual roughness.
-        let a2 = f.roughness.max(0.025).powi(2);
-        let d = a2 / (PI * (1. + (a2 - 1.) * nh * nh).powi(2));
-        let g = f.masking(cos) * f.masking(nl);
+        let surface = clip_optics::microfacet::Ggx(f.roughness.max(0.025));
+        let d = surface.density(nh);
+        let g = surface.masking(cos) * surface.masking(nl);
         let direct = s.energy * d * g / (4. * cos);
         let env = self.surface.reflection(cos);
         let [x, y] = basis(normal);

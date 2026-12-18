@@ -4,7 +4,6 @@ use super::super::{
     Kind::*,
     Part, V,
     detector::Leg,
-    fresnel::Frame,
     lens::{Face, Form, Prescription, Vec3},
     light::Stokes,
 };
@@ -65,32 +64,21 @@ impl<'a> Surface<'a> {
     fn scatter(&self, ray: &mut Ray, light: &mut Stokes, nm: f64) -> Option<()> {
         let p = self.part;
         let mut d = self.local(ray.direction);
-        let frame = Frame::incident(ray.direction, self.axis, *light);
-        *light = frame.local;
-        let sample = (ray.sample + self.number as f64 * 0.61803398875).fract();
+        let incoming = ray.direction;
         if p.kind == Diffuser {
-            // Sample a truncated Gaussian in the section plane. The diagram's
-            // discrete ray count does not limit the camera's pupil integration.
-            let angle = super::super::trace::scatter_angle(sample) * p.diffuser_spread.to_radians();
-            let (sin, cos) = angle.sin_cos();
-            d = Vec3::new(d.x * cos - d.y * sin, d.y * cos + d.x * sin, d.z);
-            p.diffuse_light(light);
+            d = p.scatter_3d(d, ray.sample, self.number);
+            ray.direction = self.vector(d);
+            *light = p.diffuse_light(*light, incoming, ray.direction, false);
         } else {
             // For grooves parallel to Z, conserve that direction cosine.
-            let order = super::super::trace::sample_order(p, nm, d.y, d.z, sample)?;
-            if p.grating_reflective {
-                light.mirror();
-            }
-            d.y = order;
+            let sample = (ray.sample + self.number as f64 * 0.61803398875).fract();
+            d.y = super::super::trace::sample_order(p, nm, d.y, d.z, sample)?;
             d.x = d.x.signum()
                 * (if p.grating_reflective { -1. } else { 1. })
-                * (1. - d.y * d.y - d.z * d.z).sqrt();
+                * (1. - d.y * d.y - d.z * d.z).max(0.).sqrt();
+            ray.direction = self.vector(d);
+            *light = p.grating_light(*light, incoming, ray.direction);
         }
-        ray.direction = self.vector(d);
-        // Scattering can change the plane of incidence. Use the outgoing
-        // plane to express the local polarization at the new direction.
-        let outgoing = Frame::incident(ray.direction, self.axis, *light);
-        *light = outgoing.outgoing(ray.direction, *light);
         (d.x.abs() > 1e-10).then_some(())
     }
     fn intersect(&self, ray: &mut Ray) -> Option<(Vec3, Vec3)> {
@@ -431,8 +419,7 @@ impl Surface<'_> {
                         d.z / d.x.abs() - point.z / f,
                     ))
                     .normalize();
-                let frame = Frame::incident(incoming, ray.direction, *light);
-                *light = frame.outgoing(ray.direction, frame.local);
+                *light = light.redirect(incoming, ray.direction);
             }
             Thick | Slab => {
                 let (a, b) = self.media(nm);

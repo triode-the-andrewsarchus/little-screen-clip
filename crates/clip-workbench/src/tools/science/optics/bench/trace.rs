@@ -728,52 +728,37 @@ impl Path {
             parent: None,
         }
     }
-    fn reflect(&mut self, normal: V) {
-        self.ray.d -= 2. * self.ray.d.dot(&normal) * normal;
-    }
     fn diffuse(&mut self, p: &Part, branches: &mut Vec<Self>) -> bool {
-        let axis = p.axis();
-        let facing = axis.dot(&self.ray.d);
-        if facing.abs() < 1e-8 {
-            return false;
-        }
-        let base_angle = self.ray.d.y.atan2(self.ray.d.x);
-        let n = p.diffuser_rays.clamp(3, 9) as usize;
-        let spread = p.diffuser_spread.clamp(1.0, 85.0).to_radians();
-        let sigma = (spread * 0.55).max(1e-4);
-        let mut scattered = Vec::with_capacity(n);
-        for k in 0..n {
-            let fraction = match self.scatter_phase {
-                Some(phase) => (k as f64 + phase) / n as f64,
-                None => k as f64 / (n - 1) as f64,
-            };
-            let u = 2. * fraction - 1.;
-            let offset = u * spread;
-            let a = base_angle + offset;
-            let dir = V::new(a.cos(), a.sin());
-            if dir.dot(&axis) * facing > 0.05 {
-                let weight = (-0.5 * (offset / sigma).powi(2)).exp();
-                scattered.push((weight, dir));
-            }
-        }
+        let scattered = p.fan(self.ray.d, self.scatter_phase);
+        self.distribute(&scattered, branches, |light, from, to| {
+            p.diffuse_light(light, from, to, true)
+        })
+    }
+
+    fn distribute(
+        &mut self,
+        scattered: &[(f64, V)],
+        branches: &mut Vec<Self>,
+        transfer: impl Fn(Stokes, Vec3, Vec3) -> Stokes,
+    ) -> bool {
         let total: f64 = scattered.iter().map(|(w, _)| *w).sum();
         if total <= 0. || scattered.is_empty() {
             return false;
         }
-        let mut base = self.clone();
-        p.diffuse_light(&mut base.light);
-        let (w0, dir0) = scattered[0];
-        self.ray.d = dir0;
-        self.light = base.light;
-        self.light.scale(w0 / total);
-        for &(w, dir) in &scattered[1..] {
-            let mut branch = base.clone();
-            branch.ray.d = dir;
-            branch.light.scale(w / total);
+        let from = self.ray.d.push(0.);
+        let set = |path: &mut Self, (weight, d): (f64, V)| {
+            path.light = transfer(path.light, from, d.push(0.));
+            path.light.scale(weight / total);
+            path.ray.d = d;
+        };
+        for &ray in &scattered[1..] {
+            let mut branch = self.clone();
+            set(&mut branch, ray);
             if branch.light.i > 1e-10 {
                 branches.push(branch);
             }
         }
+        set(self, scattered[0]);
         true
     }
     fn lens(&mut self, p: &Part, h: f64) {
@@ -806,29 +791,9 @@ impl Path {
                 )
             })
             .collect();
-        let total: f64 = orders.iter().map(|(w, _)| *w).sum();
-        if total <= 0. || orders.is_empty() {
-            return false;
-        }
-        let base = self.clone();
-        let (w0, dir0) = orders[0];
-        self.ray.d = dir0;
-        self.light.scale(w0 / total);
-        if p.grating_reflective {
-            self.light.mirror();
-        }
-        for &(w, dir) in &orders[1..] {
-            let mut branch = base.clone();
-            branch.ray.d = dir;
-            branch.light.scale(w / total);
-            if p.grating_reflective {
-                branch.light.mirror();
-            }
-            if branch.light.i > 1e-10 {
-                branches.push(branch);
-            }
-        }
-        true
+        self.distribute(&orders, branches, |light, from, to| {
+            p.grating_light(light, from, to)
+        })
     }
     fn set(&mut self, out: Outcome) {
         self.light = out.light;
@@ -925,8 +890,12 @@ impl Path {
             }
             Splitter | CopyBeam | PolarSplit | Dichroic => {
                 let mut side = self.clone();
-                side.light = self.light.split(p, nm);
-                side.reflect(hit.normal);
+                side.set(p.split_ports(
+                    self.ray.d.push(0.),
+                    hit.normal.push(0.),
+                    &mut self.light,
+                    nm,
+                ));
                 if side.light.i > 1e-10 {
                     branches.push(side);
                 }

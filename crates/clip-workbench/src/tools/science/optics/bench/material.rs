@@ -1,14 +1,18 @@
 //! Isotropic single-scattering GGX. Sample a visible facet (Heitz, 2018)
 //! and apply the outgoing Smith masking term. Missing multiple scattering
 //! is a loss. The section projects the visible slopes onto its drawing plane.
+mod scatter;
 use super::{Part, branch::random, fresnel::Coefficients, lens::Vec3};
 use num_complex::Complex64 as C;
+pub(super) use scatter::Distribution;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Finish {
     pub roughness: f64,
+    pub project_splitter: bool,
+    pub distribution: Distribution,
     pub metal: bool,
     pub nk: [[f64; 2]; 3],
     pub depolarize: f64,
@@ -20,6 +24,8 @@ impl Default for Finish {
     fn default() -> Self {
         Self {
             roughness: 0.,
+            project_splitter: false,
+            distribution: Distribution::Fan,
             metal: false,
             nk: [[1.4, 1.9], [0.55, 2.3], [0.2, 3.8]],
             depolarize: 0.75,
@@ -46,6 +52,7 @@ impl Finish {
 
     pub fn controls(&mut self, ui: &mut egui::Ui, mirror: bool, diffuser: bool) {
         if diffuser {
+            ui.weak("S follows projected bench Z at the entrance.");
             ui.add(egui::Slider::new(&mut self.depolarize, 0.0..=1.).text("Depolarization"));
             ui.add(egui::Slider::new(&mut self.diffuse_s, 0.0..=1.).text("S throughput"));
             ui.add(egui::Slider::new(&mut self.diffuse_p, 0.0..=1.).text("P throughput"));
@@ -95,53 +102,16 @@ impl Finish {
         }
     }
 
-    pub fn masking(self, cos: f64) -> f64 {
-        if cos <= 0. {
-            return 0.;
-        }
-        2. * cos
-            / (cos
-                + (cos * cos + self.roughness.powi(2) * (1. - cos * cos))
-                    .max(0.)
-                    .sqrt())
-    }
-
     pub fn facet(self, dir: Vec3, normal: Vec3, sample: f64, depth: usize, section: bool) -> Vec3 {
-        let n = normal * dir.dot(&normal).signum();
-        let alpha = self.roughness;
-        if alpha == 0. {
-            return n;
+        if self.roughness == 0. {
+            return normal;
         }
-        let c = dir.dot(&n);
-        let x = (dir - n * c).try_normalize(1e-10).unwrap_or_else(|| {
-            let anchor = if n.z.abs() < 0.9 {
-                Vec3::z()
-            } else {
-                Vec3::y()
-            };
-            n.cross(&anchor).normalize()
-        });
-        let v = (x * (alpha * (1. - c * c).max(0.).sqrt()) + n * c).normalize();
-        let t1 = n.cross(&x);
-        let t2 = v.cross(&t1);
-        let radius = random(sample, depth, 1).sqrt();
-        let (sin, cos) = (std::f64::consts::TAU * random(sample, depth, 2)).sin_cos();
-        let u = radius * cos;
-        let s = 0.5 * (1. + v.dot(&n));
-        let w = (1. - s) * (1. - u * u).sqrt() + s * radius * sin;
-        let h = t1 * u + t2 * w + v * (1. - u * u - w * w).max(0.).sqrt();
-        let mut m = h * alpha + n * ((1. - alpha) * h.dot(&n).max(0.));
+        let u = [1, 2].map(|dimension| random(sample, depth, dimension));
+        let mut m = clip_optics::microfacet::Ggx(self.roughness).visible(dir, normal, u);
         if section {
             m.z = 0.;
+            return m.try_normalize(1e-12).unwrap_or(normal);
         }
-        m.try_normalize(1e-12).unwrap_or(n)
-    }
-}
-
-impl Part {
-    pub fn diffuse_light(&self, light: &mut super::light::Stokes) {
-        light.diattenuate(self.finish.diffuse_s, self.finish.diffuse_p, 0.);
-        light.depolarize_partial(self.finish.depolarize);
-        light.scale(self.diffuser_transmission);
+        m
     }
 }

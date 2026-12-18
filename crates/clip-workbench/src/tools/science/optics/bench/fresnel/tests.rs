@@ -214,3 +214,141 @@ fn ggx_visible_facets_are_finite_and_do_not_add_power() {
         assert!(t.light.i + glass.reflected.light.i <= 1. + 1e-10);
     }
 }
+
+#[test]
+fn plate_fixed_splitter_follows_the_same_axis_as_a_projected_analyzer_on_both_sides() {
+    let mut splitter = Part::new(PolarSplit, 0.);
+    splitter.finish.project_splitter = true;
+    splitter.angle = 26.;
+    let normal = splitter.axis().push(0.);
+    for input in [
+        normal,
+        -normal,
+        Vec3::new(0.7, 0.44, -0.55).normalize(),
+        Vec3::new(-0.4, 0.71, 0.6).normalize(),
+    ] {
+        for axis in [0., 31., 90., 140.] {
+            splitter.light.axis = axis;
+            let mut polar = splitter.clone();
+            polar.kind = Polarizer;
+            let original = beam(76., -22.);
+            let mut expected = original;
+            expected.filter_at(&polar, [0.; 2], 550., input);
+            // Projection does not preserve a 90° offset on the plate.
+            // The rejected eigenvector is orthogonal *after* projection.
+            let (s, c) = axis.to_radians().sin_cos();
+            let rejected_axis = input.cross(&(-splitter.tangent() * s).push(c));
+            let mut rejected = beam(super::angle(input, rejected_axis), 0.);
+            rejected.scale(1. - expected.i);
+            let bounce = rejected.reflected(input, normal);
+            let mut pass = original;
+            let side = splitter.split_ports(input, normal, &mut pass, 550.);
+            compare(pass, expected);
+            compare(side.light, bounce.light);
+            close(pass.i + side.light.i, 1.);
+            close((side.direction - bounce.direction).norm(), 0.);
+        }
+    }
+}
+
+#[test]
+fn isotropic_redirect_does_not_spin_the_field_when_the_incidence_azimuth_changes() {
+    use nalgebra::UnitQuaternion;
+    let d = Vec3::new(1., 1e-5, 0.).normalize();
+    let out = Vec3::new(1., 0., 1e-5).normalize();
+    let angle = 37_f64.to_radians();
+    let electric = reference(d) * angle.cos() + d.cross(&reference(d)) * angle.sin();
+    let transported = UnitQuaternion::rotation_between(&d, &out).unwrap() * electric;
+    let expected = beam(super::angle(out, transported), 13.);
+    let incident = beam(37., 13.);
+    let mut p = Part::new(Diffuser, 0.);
+    p.finish.depolarize = 0.;
+    p.diffuser_transmission = 1.;
+    compare(p.diffuse_light(incident, d, out, false), expected);
+    p.kind = Grating;
+    p.grating_reflective = false;
+    compare(p.grating_light(incident, d, out), expected);
+    p.grating_reflective = true;
+    let specular = incident.reflected(d, Vec3::x());
+    compare(
+        p.grating_light(incident, d, specular.direction),
+        specular.light,
+    );
+}
+
+#[test]
+fn a_rotated_rayleigh_scatterer_projects_the_lab_electric_field() {
+    use super::super::material::Distribution;
+    let mut p = Part::new(Diffuser, 0.);
+    p.finish.distribution = Distribution::Rayleigh;
+    p.finish.depolarize = 0.;
+    p.diffuser_transmission = 1.;
+    for angle in [0., 0.7, 1.3, 2.5] {
+        let rotation =
+            Rotation3::from_axis_angle(&Unit::new_normalize(Vec3::new(1., 2., -2.)), angle);
+        let from = rotation * Vec3::x();
+        let e = rotation * Vec3::new(0., -0.6, 0.8);
+        let input = beam(super::angle(from, e), 0.);
+        for c in [-0.5_f64, 0., 0.3, 0.99] {
+            let to = rotation * Vec3::new(c, (1. - c * c).sqrt(), 0.);
+            let out = p.diffuse_light(input, from, to, false);
+            let field = e - to * e.dot(&to);
+            let mut expected = beam(super::angle(to, field), 0.);
+            expected.scale(1.5 * field.norm_squared());
+            compare(out, expected);
+            let mut unpolarized = input;
+            unpolarized.depolarize_partial(1.);
+            let s = p.diffuse_light(unpolarized, from, to, false);
+            close(s.i, 0.75 * (1. + c * c));
+            close(s.polarized_fraction(), (1. - c * c) / (1. + c * c));
+        }
+    }
+}
+
+#[test]
+fn scattered_power_and_cosine_moments_converge_for_both_diffuser_geometries() {
+    use super::super::material::Distribution;
+    let mut p = Part::new(Diffuser, 0.);
+    p.diffuser_transmission = 0.83;
+    p.finish.diffuse_s = 0.3;
+    p.finish.diffuse_p = 0.85;
+    p.finish.depolarize = 0.2;
+    let d = Vec3::new(0.79, 0.23, 0.51).normalize();
+    let n = 20_000;
+    for (distribution, mean) in [
+        (Distribution::Lambert, 2. / 3.),
+        (Distribution::Rayleigh, 0.5),
+    ] {
+        p.finish.distribution = distribution;
+        let mut moment = Vec3::zeros();
+        let mut powers = [0.; 3];
+        let inputs = [beam(0., 0.), beam(90., 0.), beam(0., 45.)];
+        for j in 0..n {
+            let target = p.scatter_3d(d, j as f64 / n as f64, 2);
+            moment += target;
+            for (power, state) in powers.iter_mut().zip(inputs) {
+                let out = p.diffuse_light(state, d, target, false);
+                assert!(out.i >= 0. && out.polarized_fraction() <= 1. + 1e-9);
+                *power += out.i;
+            }
+        }
+        assert!((moment / (n as f64) - Vec3::x() * mean).norm() < 0.011);
+        for (power, expected) in powers.into_iter().zip([0.3, 0.85, 0.575]) {
+            assert!((power / n as f64 - 0.83 * expected).abs() < 0.01);
+        }
+        for phase in [None, Some(0.05), Some(0.75)] {
+            let from = V::new(1., -0.45).normalize();
+            let dirs = p.fan(from, phase);
+            let total = dirs.iter().map(|d| d.0).sum::<f64>();
+            let power = dirs
+                .iter()
+                .map(|(w, to)| {
+                    w * p
+                        .diffuse_light(inputs[1], from.push(0.), to.push(0.), true)
+                        .i
+                })
+                .sum::<f64>();
+            close(power / total, 0.83 * 0.85);
+        }
+    }
+}

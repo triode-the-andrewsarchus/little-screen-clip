@@ -186,8 +186,7 @@ impl Surface<'_> {
             return None;
         }
         let out = self.vector(Vec3::new(x2.sqrt(), y, z));
-        let frame = Frame::incident(ray.direction, out, *light);
-        *light = frame.outgoing(out, frame.local);
+        *light = light.redirect(ray.direction, out);
         ray.direction = out;
         Some(())
     }

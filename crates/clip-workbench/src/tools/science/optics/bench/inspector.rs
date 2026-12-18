@@ -1092,30 +1092,33 @@ fn optical_controls(
             ));
         }
         Diffuser => {
-            ui.horizontal_wrapped(|ui| {
-                for (label, spread, trans) in [
-                    ("Mist 8°", 8., 0.92),
-                    ("Frosted 25°", 25., 0.85),
-                    ("Softbox 65°", 65., 0.72),
-                ] {
-                    if ui
-                        .selectable_label((p.diffuser_spread - spread).abs() < 0.1, label)
-                        .clicked()
-                    {
-                        p.diffuser_spread = spread;
-                        p.diffuser_transmission = trans;
+            p.finish.scattering_controls(ui);
+            if p.finish.distribution == super::material::Distribution::Fan {
+                ui.horizontal_wrapped(|ui| {
+                    for (label, spread, trans) in [
+                        ("Mist 8°", 8., 0.92),
+                        ("Frosted 25°", 25., 0.85),
+                        ("Softbox 65°", 65., 0.72),
+                    ] {
+                        if ui
+                            .selectable_label((p.diffuser_spread - spread).abs() < 0.1, label)
+                            .clicked()
+                        {
+                            p.diffuser_spread = spread;
+                            p.diffuser_transmission = trans;
+                        }
                     }
-                }
-            });
-            reset_field(
-                ui,
-                "Scatter spread ±",
-                &mut p.diffuser_spread,
-                defaults.diffuser_spread,
-                1.0..=85.,
-                "°",
-                0.5,
-            );
+                });
+                reset_field(
+                    ui,
+                    "Scatter spread ±",
+                    &mut p.diffuser_spread,
+                    defaults.diffuser_spread,
+                    1.0..=85.,
+                    "°",
+                    0.5,
+                );
+            }
             reset_slider(
                 ui,
                 &mut p.diffuser_transmission,
@@ -1240,6 +1243,14 @@ fn polarization(ui: &mut Ui, p: &mut Part, defaults: &Part) {
         _ => "Axis",
     };
     reset_field(ui, label, &mut l.axis, d.axis, -180.0..=180., "°", 0.5);
+    if p.kind == PolarSplit {
+        ui.checkbox(&mut p.finish.project_splitter, "Pass axis fixed to plate");
+        ui.weak(if p.finish.project_splitter {
+            "Project the physical axis into each ray’s transverse plane, as for a polarizer."
+        } else {
+            "Pass angle measured from local S at each incidence. At normal incidence S follows bench Z."
+        });
+    }
     if p.kind == Polarizer {
         reset_field(
             ui,

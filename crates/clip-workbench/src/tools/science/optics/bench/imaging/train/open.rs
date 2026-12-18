@@ -79,9 +79,6 @@ impl Surface<'_> {
 }
 
 impl Beam {
-    fn reflect(&mut self, n: Vec3) {
-        self.ray.direction -= n * (2. * self.ray.direction.dot(&n));
-    }
     fn visit(&mut self, number: usize, reflected: bool) {
         // Field interpolation must never join different branches of a splitter.
         self.route =
@@ -196,12 +193,9 @@ impl Beam {
             }
             Splitter | PolarSplit | Dichroic | CopyBeam => {
                 let mut reflected = self.clone();
-                let frame = Frame::incident(self.ray.direction, hit.normal, self.light);
-                let mut pass = frame.local;
-                let side = pass.split(p, nm);
-                self.light = frame.outgoing(self.ray.direction, pass);
-                reflected.reflect(hit.normal);
-                reflected.light = frame.outgoing(reflected.ray.direction, side);
+                let side = p.split_ports(self.ray.direction, hit.normal, &mut self.light, nm);
+                reflected.ray.direction = side.direction;
+                reflected.light = side.light;
                 reflected.visit(s.number * 4 + s.face, true);
                 if reflected.light.i > 1e-10 {
                     pending.push(reflected);
