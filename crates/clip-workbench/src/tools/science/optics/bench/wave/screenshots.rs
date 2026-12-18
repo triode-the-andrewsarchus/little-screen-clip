@@ -222,4 +222,10 @@ fn geometric_views(h: &mut Harness<'_, Workshop>) {
     capture(h, "trace");
     h.set_size(vec2(680., 490.));
     capture(h, "trace-small");
+    h.get_by_label("Photos").click();
+    h.run_steps(24);
+    capture(h, "trace-photos");
+    h.get_by_label("Apparatus").click();
+    h.run_steps(24);
+    assert!(h.state().bench.preview.detector_path().is_some());
 }

@@ -544,7 +544,7 @@ impl Bench {
             let nm = self.project.nm;
             if self.project.photo() {
                 preview_ready = true;
-                self.photo_bench(right, height, nm, photo, item, save);
+                self.photo_bench(right, height, photo, item, save);
             } else {
                 self.preview.clear();
                 self.canvas(right, (height - 112.).max(120.), nm);
@@ -593,7 +593,52 @@ impl Bench {
         &mut self,
         ui: &mut Ui,
         height: f32,
-        nm: f64,
+        photo: &mut super::photo::Photo,
+        item: Option<&crate::ClipItem>,
+        save: &mut super::ToolExport,
+    ) {
+        // A tall optical stack can outgrow a small host window. Keep
+        // both views live, including their shared selection and jobs.
+        let docked = !self.detached && self.receives_image();
+        let compact =
+            (height < 570. || ui.available_width() < 530.) && self.page != imaging::Page::Quality;
+        if !compact {
+            self.photo_workspace(ui, height, photo, item, save);
+            return;
+        }
+        let mut top = false;
+        let mut end = false;
+        if docked {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("Jump to");
+                top = ui.small_button("Apparatus").clicked();
+                end = ui.small_button("Photos").clicked();
+            });
+        }
+        let workspace = if docked {
+            height.max(740.)
+        } else {
+            height.max(370.)
+        };
+        egui::ScrollArea::vertical()
+            .id_salt(("optical-stack", self.page as u8))
+            .auto_shrink([false, false])
+            .min_scrolled_height(0.)
+            .show(ui, |ui| {
+                if top {
+                    ui.scroll_to_cursor(Some(egui::Align::Min));
+                }
+                self.photo_workspace(ui, workspace, photo, item, save);
+                if end {
+                    ui.scroll_to_cursor(Some(egui::Align::Max));
+                }
+            });
+    }
+
+    fn photo_workspace(
+        &mut self,
+        ui: &mut Ui,
+        height: f32,
         photo: &mut super::photo::Photo,
         item: Option<&crate::ClipItem>,
         save: &mut super::ToolExport,
@@ -628,7 +673,8 @@ impl Bench {
             let h = bottom - ui.cursor().top();
             egui::ScrollArea::vertical()
                 .id_salt("quality")
-                .max_height(h)
+                .min_scrolled_height(0.)
+                .max_height(h.max(0.))
                 .show(ui, |ui| {
                     self.quality.show(ui, &mut self.project, source, h, save)
                 });
@@ -649,7 +695,7 @@ impl Bench {
         } else if self.project.imaging.active && self.page == imaging::Page::Ghosts {
             imaging::paths(ui, &mut self.project, diagram, &mut self.selected);
         } else {
-            self.canvas(ui, diagram, nm);
+            self.canvas(ui, diagram, self.project.nm);
         }
         if !self.detached {
             if self.receives_image() {

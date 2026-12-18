@@ -339,7 +339,17 @@ impl Preview {
         );
         let bottom = ui.cursor().top() + height;
         let (blink, clear_ghost) = self.controls(ui, &art, save);
-        self.canvas(ui, &art, (bottom - ui.cursor().top()).max(45.), blink);
+        let min_height = if ui.available_width() < 530. {
+            155.
+        } else {
+            45.
+        };
+        self.canvas(
+            ui,
+            &art,
+            (bottom - ui.cursor().top()).max(min_height),
+            blink,
+        );
         if let (Some(probe), Some(key), Some(frame)) = (&mut self.inspection, &self.key, &self.last)
         {
             probe.poll(ui.ctx(), key, &art, frame);
@@ -378,15 +388,17 @@ impl Preview {
                 let blink = self.mode == Compare::Blink && blink_requested(ui);
                 let source = art.map.map_or("Source", |m| m.source_name());
                 match self.mode {
-                    Compare::Pair => ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(format!(
-                                "{source} first · Click a row to pin or a plate pixel to trace"
-                            ))
-                            .weak(),
+                    Compare::Pair => ui
+                        .add(
+                            egui::Label::new(
+                                egui::RichText::new(
+                                    "Click left to pin a row · Right to trace a pixel",
+                                )
+                                .weak(),
+                            )
+                            .extend(),
                         )
-                        .extend(),
-                    ),
+                        .on_hover_text(format!("Left · {source}. Right · Receiving plate.")),
                     Compare::Slider => ui.weak(format!(
                         "{source} on left · Drag wipe · Click plate to trace"
                     )),
@@ -538,7 +550,16 @@ impl Preview {
             if last.fraction == 0. {
                 ui.weak("No rays reached the plate");
             } else {
-                ui.weak(format!("{:.1}% of rays received", 100. * last.fraction));
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(format!(
+                            "{:.1}% of rays received",
+                            100. * last.fraction
+                        ))
+                        .weak(),
+                    )
+                    .extend(),
+                );
             }
         }
     }

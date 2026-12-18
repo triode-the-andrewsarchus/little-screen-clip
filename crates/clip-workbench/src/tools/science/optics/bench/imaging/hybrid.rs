@@ -110,18 +110,32 @@ impl Panel {
     }
 
     fn controls(&mut self, ui: &mut Ui, p: &mut Project, have_photo: bool) {
-        ui.horizontal_wrapped(|ui| {
-            for (page, label) in [
-                (Page::Psf, "Point spread"),
-                (Page::Pupil, "Pupil & OPD"),
-                (Page::Transfer, "Transfer"),
-                (Page::Survey, "Field & focus"),
-                (Page::Fans, "Ray fans"),
-                (Page::Images, "Image comparison"),
-            ] {
+        let compact = ui.available_width() < 520.;
+        if compact {
+            ui.spacing_mut().slider_width = (ui.available_width() - 282.).clamp(48., 100.);
+        }
+        let pages = [
+            (Page::Psf, "Point spread"),
+            (Page::Pupil, "Pupil & OPD"),
+            (Page::Transfer, "Transfer"),
+            (Page::Survey, "Field & focus"),
+            (Page::Fans, "Ray fans"),
+            (Page::Images, "Image comparison"),
+        ];
+        let selected = pages.iter().find(|(page, _)| self.page == *page).unwrap().1;
+        let mut choose = |ui: &mut Ui| {
+            for (page, label) in pages {
                 ui.selectable_value(&mut self.page, page, label);
             }
-        });
+        };
+        if compact {
+            egui::ComboBox::from_id_salt("hybrid-page")
+                .width(180.)
+                .selected_text(selected)
+                .show_ui(ui, &mut choose);
+        } else {
+            ui.horizontal_wrapped(choose);
+        }
         ui.horizontal_wrapped(|ui| {
             let name = ui.label("Pupil grid");
             egui::ComboBox::from_id_salt("pupil_grid")
@@ -139,7 +153,7 @@ impl Panel {
                     .text("Field")
                     .fixed_decimals(3),
             );
-            let name = ui.label("Wavelength");
+            let name = ui.label(if compact { "λ" } else { "Wavelength" });
             ui.add(
                 DragValue::new(&mut p.nm)
                     .range(380.0..=780.)
@@ -169,7 +183,8 @@ impl Panel {
                     .speed(0.05),
             )
             .labelled_by(name.id);
-            ui.add(Slider::new(&mut self.fill, 0.01..=1.).text("Area fill"));
+            ui.add(Slider::new(&mut self.fill, 0.01..=1.).text("Fill"))
+                .on_hover_text("Sensitive fraction of each pixel’s area");
             if self.page == Page::Images {
                 ui.selectable_value(&mut self.use_photo, false, "Test chart");
                 ui.add_enabled_ui(have_photo, |ui| {
