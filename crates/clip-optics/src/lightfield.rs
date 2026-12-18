@@ -8,11 +8,13 @@
 mod frame;
 mod render;
 mod stack;
+mod target;
 use crate::sampling::bilinear;
 pub use frame::{Frame, Radiance};
 pub use render::Aim;
 use serde::{Deserialize, Serialize};
 pub use stack::Stack;
+pub use target::target;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Plane {

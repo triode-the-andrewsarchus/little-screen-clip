@@ -330,3 +330,37 @@ fn aiming_at_a_view_recovers_it_and_nearer_pupils_vary_across_the_field() {
         .unwrap();
     assert!(image.iter().all(|v| v == &[0.; 4]));
 }
+
+#[test]
+fn resolution_target_changes_focus_at_ten_mm_in_front_and_behind() {
+    assert!(target(&true.into()).is_err());
+    let scene = target(&false.into()).unwrap();
+    let contrast = |z_mm| {
+        let img = scene
+            .refocus(
+                Focus {
+                    z_mm,
+                    ..Default::default()
+                },
+                &false.into(),
+            )
+            .unwrap();
+        let variation = |cx: usize, cy: usize, c: usize| {
+            let mut edges = 0.;
+            for y in cy - 36..cy + 36 {
+                for x in cx - 36..cx + 36 {
+                    let i = y * 384 + x;
+                    edges += (img[i][0][c] - img[i - 1][0][c]).abs();
+                }
+            }
+            edges
+        };
+        [variation(111, 110, 0), variation(273, 146, 2)]
+    };
+    let [near, other] = contrast(10.);
+    let [blur, far] = contrast(-10.);
+    assert!(
+        near > 2. * blur && far > 2. * other,
+        "{near} {blur} {far} {other}"
+    );
+}
