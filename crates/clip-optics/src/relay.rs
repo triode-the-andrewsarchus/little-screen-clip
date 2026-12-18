@@ -16,6 +16,7 @@ pub enum Model {
     Ideal,
     Fresnel,
     Angular,
+    BandLimited,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -95,13 +96,11 @@ impl Lens {
         }
         let g = field.grid();
         let f = self.focal(g.nm());
-        if model == Model::Ideal {
-            return field.focal_transform(f);
-        }
-        let propagation = if model == Model::Angular {
-            Propagation::Angular
-        } else {
-            Propagation::Fresnel
+        let propagation = match model {
+            Model::Ideal => return field.focal_transform(f),
+            Model::Angular => Propagation::Angular,
+            Model::BandLimited => Propagation::BandLimited,
+            Model::Fresnel => Propagation::Fresnel,
         };
         let distances = self.offsets_mm.map(|d| self.focal_mm + d);
         for z in distances {

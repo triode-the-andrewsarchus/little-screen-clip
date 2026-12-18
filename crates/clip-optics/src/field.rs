@@ -79,16 +79,37 @@ impl Grid {
         self.span_mm() * self.pitch_mm / self.wavelength_mm()
     }
 
+    /// On-axis cutoff from the local transfer-function phase gradient.
+    /// The width here includes any zero padding (frequency step 1/width).
+    pub fn angular_cutoff(self, distance: f64) -> f64 {
+        1. / (self.wavelength_mm() * (2. * distance / self.span_mm()).hypot(1.))
+    }
+
     pub fn sampling_warning(self, distance: f64, model: Propagation) -> Option<String> {
-        let lambda = self.wavelength_mm();
+        if distance == 0. {
+            return None;
+        }
         let limit = self.sampling_distance();
-        let ratio = lambda / (2. * self.pitch_mm);
+        let ratio = self.wavelength_mm() / (2. * self.pitch_mm);
         let z = distance.abs();
+        let evanescent = 2. * ratio * ratio > 1.;
+        let angular_limit = limit * (1. - 2. * ratio * ratio).max(0.).sqrt();
         match model {
-            Propagation::Fresnel if z>limit => Some(format!("Fresnel transfer phase undersampled above {limit:.3} mm. Add padding or reduce the step.")),
-            Propagation::Angular if ratio>=1. => Some("Grid includes evanescent frequencies. Forward steps attenuate them and reverse steps discard them.".into()),
-            Propagation::Angular if z>limit*(1.-2.*ratio*ratio).max(0.).sqrt() => Some("Angular spectrum phase changes by more than π per bin near Nyquist. Increase the field of view or padding.".into()),
-            Propagation::FarField if z<limit => Some("Far-field output phase may be undersampled. Check the Fresnel number of the illuminated area.".into()),
+            Propagation::Fresnel if z>limit => Some(format!(
+                "Fresnel transfer phase undersampled above {limit:.3} mm. Add padding or reduce the step."
+            )),
+            Propagation::Angular if evanescent => Some(
+                "The grid includes evanescent frequencies. Forward steps attenuate them and reverse steps discard them.".into()
+            ),
+            Propagation::Angular if z>angular_limit => Some(
+                "Angular spectrum phase changes by more than π per bin near Nyquist. Add padding or limit bandwidth.".into()
+            ),
+            Propagation::BandLimited if z>angular_limit => Some(format!(
+                "Angular spectrum bandwidth limited to {:.2} lp/mm on axis. High frequencies and evanescent waves may be lost.",self.angular_cutoff(distance)
+            )),
+            Propagation::FarField if z<limit => Some(
+                "Far-field output phase may be undersampled. Check the Fresnel number of the illuminated area.".into()
+            ),
             _=>None,
         }
     }
@@ -99,6 +120,9 @@ pub enum Propagation {
     #[default]
     Fresnel,
     Angular,
+    /// Retain propagating bins whose transfer phase satisfies the local
+    /// Nyquist test in both directions (Matsushima & Shimobaba, 2009).
+    BandLimited,
     FarField,
 }
 
@@ -253,12 +277,19 @@ impl Field {
         let lambda = g.wavelength_mm();
         let piston = phasor(z_mm / lambda);
         self.fft(false);
+        // |dφ/dfx| Δfx ≤ π, and similarly for fy. Test the intersection
+        // of the two ellipses rather than keeping a rectangular passband.
+        let width_ratio = 2. * z_mm.abs() * lambda / g.span_mm();
         for (i, z) in self.data.iter_mut().enumerate() {
             let [fx, fy] = g.frequency(i);
             let f2 = fx * fx + fy * fy;
             let s2 = lambda * lambda * f2;
             let h = if model == Propagation::Fresnel {
                 piston * phasor(-0.5 * z_mm * lambda * f2)
+            } else if model == Propagation::BandLimited
+                && (width_ratio * fx.abs().max(fy.abs())).powi(2) > 1. - s2
+            {
+                C::default()
             } else if s2 <= 1. {
                 // Rationalize sqrt(1-s²)-1 to avoid cancellation at small angles.
                 piston * phasor(-z_mm * lambda * f2 / (1. + (1. - s2).sqrt()))

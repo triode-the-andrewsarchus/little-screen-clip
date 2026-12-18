@@ -176,3 +176,43 @@ fn unwrapping_resets_on_opaque_gaps() {
         assert!((pair[1] - pair[0] - PI / 2.).abs() < 1e-12);
     }
 }
+
+#[test]
+fn band_limited_angular_spectrum_uses_the_gradient_along_both_axes() {
+    // λ = 0.55 µm, pitch = 0.50 µm. At this z the on-axis cutoff
+    // is 750 lp/mm. A bin at 718.75 lp/mm passes on axis but the
+    // corresponding diagonal bin violates the gradient condition.
+    let g = Grid::new(64, 0.0005, 550.).unwrap();
+    let lambda = g.wavelength_mm();
+    let z = g.span_mm() * 0.5 * ((750. * lambda).powi(-2) - 1.).sqrt();
+    assert!((g.angular_cutoff(z) - 750.).abs() < 1e-10);
+    for (u, v, pass) in [
+        (23., 0., true),
+        (23., 23., false),
+        (0., 25., false),
+        (-18., 9., true),
+    ] {
+        let mut f = Field::generate(g, |x, y| phasor((x * u + y * v) / g.span_mm()));
+        let source = f.clone();
+        f.propagate(z, Propagation::BandLimited).unwrap();
+        f.propagate(-z, Propagation::BandLimited).unwrap();
+        if pass {
+            assert!(relative(&source, &f) < 1e-10);
+        } else {
+            assert!(f.power() < 1e-20 * source.power());
+        }
+    }
+    let corner = Grid::new(64, 0.00035, 550.).unwrap();
+    assert!(
+        corner
+            .sampling_warning(z, Propagation::Angular)
+            .unwrap()
+            .contains("evanescent")
+    );
+    assert!(
+        g.sampling_warning(z, Propagation::BandLimited)
+            .unwrap()
+            .contains("750.00")
+    );
+    assert!(g.sampling_warning(0., Propagation::FarField).is_none());
+}

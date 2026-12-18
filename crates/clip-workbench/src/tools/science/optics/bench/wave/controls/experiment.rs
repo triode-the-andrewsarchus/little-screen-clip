@@ -43,31 +43,10 @@ impl Lab {
     }
 
     pub(super) fn beam(&mut self, ui: &mut Ui, s: &mut Settings) {
-        let e = &mut s.experiment;
         ui.strong("Coherent illumination");
         ui.checkbox(&mut s.object_beam, "Use input as illumination");
-        if s.object_beam {
-            ui.label(s.input.title());
-            if s.input == Input::Emitter || s.coherent < 1. {
-                ui.weak("Choose a coherent input for this experiment.");
-            }
-            if s.input != Input::Emitter
-                && s.coherent < 1.
-                && ui.button("Set coherent share to 1").clicked()
-            {
-                s.coherent = 1.;
-            }
-        } else {
-            ui.weak(
-                if s.mode == Mode::Experiment
-                    && matches!(e.kind, Demo::Poisson | Demo::Speckle | Demo::Modulator)
-                {
-                    "Gaussian beam with a 1/e amplitude radius of 28% of the object width."
-                } else {
-                    "Uniform plane wave within the physical object window."
-                },
-            );
-        }
+        beam_description(ui, s);
+        let e = &mut s.experiment;
         if !s.object_beam || s.input != Input::Complex {
             ui.add(Slider::new(&mut e.axis_deg, -90.0..=90.).text("Azimuth °"));
             ui.add(Slider::new(&mut e.ellipticity_deg, -45.0..=45.).text("Ellipticity °"));
@@ -338,6 +317,7 @@ fn screen(ui: &mut Ui, e: &mut Experiment, nm: f64) {
     ui.horizontal_wrapped(|ui| {
         ui.selectable_value(&mut e.model, Propagation::Fresnel, "Fresnel");
         ui.selectable_value(&mut e.model, Propagation::Angular, "Angular");
+        ui.selectable_value(&mut e.model, Propagation::BandLimited, "Band-limited");
         if e.kind != Hologram {
             ui.selectable_value(&mut e.model, Propagation::FarField, "Far field");
         }
@@ -356,5 +336,33 @@ fn screen(ui: &mut Ui, e: &mut Experiment, nm: f64) {
     }
     if !matches!(e.kind, Stress | Hologram) {
         aberrations(ui, &mut e.aberration);
+    }
+}
+
+fn beam_description(ui: &mut Ui, s: &mut Settings) {
+    if s.object_beam {
+        ui.label(s.input.title());
+        if s.input == Input::Emitter || s.coherent < 1. {
+            ui.weak("Choose a coherent input for this experiment.");
+        }
+        if s.input != Input::Emitter
+            && s.coherent < 1.
+            && ui.button("Set coherent share to 1").clicked()
+        {
+            s.coherent = 1.;
+        }
+    } else {
+        ui.weak(
+            if s.mode == Mode::Experiment
+                && matches!(
+                    s.experiment.kind,
+                    Demo::Poisson | Demo::Speckle | Demo::Modulator
+                )
+            {
+                "Gaussian beam with a 1/e amplitude radius of 28% of the object width."
+            } else {
+                "Uniform plane wave within the physical object window."
+            },
+        );
     }
 }

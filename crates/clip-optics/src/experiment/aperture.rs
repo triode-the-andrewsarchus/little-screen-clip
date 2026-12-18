@@ -160,18 +160,11 @@ impl Experiment {
             rotation: self.angle_deg.to_radians().sin_cos(),
             formula,
         };
-        let mut s = Vec::with_capacity(g.size());
-        let mut p = Vec::with_capacity(g.size());
-        for (i, v) in input.samples().enumerate() {
-            if i % g.side() == 0 {
-                check(cancel)?;
-            }
-            let [x, y] = g.xy(i);
-            let [a, b] = screen.apply(x, y, v)?;
-            s.push(a);
-            p.push(b);
-        }
-        let intermediate = Jones::new(Field::from_samples(g, s)?, Field::from_samples(g, p)?)?;
+        let mut intermediate = input.clone();
+        intermediate.try_map(|x, y, v| {
+            check(cancel)?;
+            screen.apply(x, y, v)
+        })?;
         let mut detector = intermediate.clone();
         check(cancel)?;
         detector.propagate(self.distance_mm, self.model)?;

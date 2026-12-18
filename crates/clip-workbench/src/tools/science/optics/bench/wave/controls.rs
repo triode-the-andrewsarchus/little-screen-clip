@@ -370,6 +370,7 @@ impl Lab {
                 (Model::Ideal, "Ideal FFT"),
                 (Model::Fresnel, "Fresnel"),
                 (Model::Angular, "Angular"),
+                (Model::BandLimited, "Band-limited"),
             ] {
                 ui.selectable_value(&mut s.relay.model, v, title);
             }

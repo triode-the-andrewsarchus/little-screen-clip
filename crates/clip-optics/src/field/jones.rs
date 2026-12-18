@@ -61,11 +61,23 @@ impl Jones {
         self.s.data.iter().zip(&self.p.data).map(|(&s, &p)| [s, p])
     }
     pub fn map(&mut self, mut op: impl FnMut(f64, f64, [C; 2]) -> [C; 2]) {
+        let Ok(()) = self.try_map(|x, y, v| Ok::<_, std::convert::Infallible>(op(x, y, v)));
+    }
+
+    /// Evaluate a local element in row-major order. On failure the caller
+    /// discards the partially transformed field. Useful for sampled formulas
+    /// and early cancellation during expensive screen evaluations.
+    pub fn try_map<E>(
+        &mut self,
+        mut op: impl FnMut(f64, f64, [C; 2]) -> Result<[C; 2], E>,
+    ) -> Result<(), E> {
         for (i, (s, p)) in self.s.data.iter_mut().zip(&mut self.p.data).enumerate() {
             let [x, y] = self.s.grid.xy(i);
-            [*s, *p] = op(x, y, [*s, *p]);
+            [*s, *p] = op(x, y, [*s, *p])?;
         }
+        Ok(())
     }
+
     pub fn plate(&mut self, axis_deg: f64, delay_nm: f64) {
         let b = phasor(delay_nm / self.grid().nm);
         self.map(|_, _, v| element(v, axis_deg, [C::from(1.), b]));

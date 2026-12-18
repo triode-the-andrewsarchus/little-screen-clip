@@ -30,6 +30,11 @@ impl Default for Setup {
     }
 }
 
+fn valid_sample(values: [f64; 7]) -> bool {
+    let [a, d, n, k, _, _, _] = values;
+    values.iter().all(|v| v.is_finite()) && (0.0..=1.).contains(&a) && d >= 0. && n > 0. && k >= 0.
+}
+
 impl Setup {
     fn terms(&self) -> [&str; 7] {
         [
@@ -59,35 +64,33 @@ impl Setup {
             .collect::<Result<Vec<_>, _>>()?;
         let g = field.grid();
         let nm = g.nm();
-        let mut problem = None;
         let mut next = 0;
-        let mut row = vec![0.; g.side()];
+        let mut row = vec![[0.; 2]; g.side()];
         let mut alias = false;
-        field.map(|x,y,v| {
-            let i=next;
-            next+=1;
-            if problem.is_some() || i%g.side()==0 && cancelled(cancel).is_err() {
-                problem.get_or_insert_with(||"Cancelled".to_owned());
-                return [C::default();2];
-            }
-            let values=std::array::from_fn(|j|expr[j].at(x,y,nm));
+        field.try_map(|x,y,v|{
+            let j=next%g.side();
+            if j==0{cancelled(cancel)?;}
+            let values=std::array::from_fn(|k|expr[k].at(x,y,nm));
             let [a,d,n,k,phase,delay,axis]=values;
-            if !values.iter().all(|v|v.is_finite()) || !(0.0..=1.).contains(&a) || d<0. || n<=0. || k<0. {
-                problem=Some(format!("Invalid screen at ({x:.5},{y:.5}) mm. Use amplitude 0–1, nonnegative thickness and extinction, and positive index."));
-                return [C::default();2];
+            if !valid_sample(values){
+                return Err(format!(
+                    "Invalid screen at ({x:.5},{y:.5}) mm. Use amplitude 0–1, nonnegative thickness and extinction, and positive index."
+                ));
             }
             let cycles=(n-1.)*d/g.wavelength_mm()+phase/std::f64::consts::TAU;
-            let j=i%g.side();
-            if (j>0 && (row[j-1]-cycles).abs()>0.5) || (i>=g.side() && (row[j]-cycles).abs()>0.5) {alias=true;}
-            row[j]=cycles;
+            let pair=[cycles,cycles+delay/nm];
+            if !pair.iter().all(|u|u.abs()<1e12){
+                return Err(format!("Phase at ({x:.5},{y:.5}) mm exceeds numerical precision."));
+            }
+            let jump=|prior:[f64;2]|(0..2).any(|k|(prior[k]-pair[k]).abs()>0.5);
+            alias|=j>0&&jump(row[j-1])||next>=g.side()&&jump(row[j]);
+            row[j]=pair;
+            next+=1;
             let h=phasor(cycles)*(a*(-std::f64::consts::TAU*k*d/g.wavelength_mm()).exp());
-            jones::element(v,axis,[h,h*phasor(delay/nm)])
-        });
-        if let Some(reason) = problem {
-            return Err(reason);
-        }
+            Ok(jones::element(v,axis,[h,h*phasor(delay/nm)]))
+        })?;
         if alias {
-            notes.push("Expression phase exceeds half a cycle per sample at some locations. Check wrapped discontinuities or refine sampling.".into());
+            notes.push("Screen phase or retardance exceeds half a cycle per sample at some locations. Check wrapped discontinuities or refine sampling.".into());
         }
         Ok(())
     }
@@ -182,5 +185,20 @@ mod tests {
                 .apply(&mut field, &false.into(), &mut Vec::new())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn retardance_alone_can_exceed_the_phase_sampling_budget() {
+        let screen = Setup {
+            enabled: true,
+            retardance: "nm * 28 * y".into(),
+            ..Default::default()
+        };
+        let g = Grid::new(16, 0.02, 550.).unwrap();
+        let mut field = Jones::polarized(Field::generate(g, |_, _| C::from(1.)), 45., 0.);
+        let mut notes = Vec::new();
+        screen.apply(&mut field, &false.into(), &mut notes).unwrap();
+        assert_eq!(notes.len(), 1);
+        assert!(screen.apply(&mut field, &true.into(), &mut notes).is_err());
     }
 }

@@ -16,6 +16,7 @@ impl Lab {
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut s.train.model, Propagation::Fresnel, "Fresnel");
             ui.selectable_value(&mut s.train.model, Propagation::Angular, "Angular");
+            ui.selectable_value(&mut s.train.model, Propagation::BandLimited, "Band-limited");
         });
         let source = &p.scene[ordered[0]];
         ui.weak("The bench supplies the distances, apertures, material and plate. Input or Beam sets the incident field.");
