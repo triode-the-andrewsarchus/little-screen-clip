@@ -2,7 +2,7 @@
 //! different position in the same history, never a resampled oscillator.
 use super::*;
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq)]
 pub(super) struct Tap {
     pub(super) delay: usize,
     pub(super) fraction: f32,
@@ -151,6 +151,8 @@ pub(super) struct Pickup {
     reflections: [f32; 4],
     pub(super) scatter: [Scatter; 2],
     spill: Vec<(usize, Spill)>,
+    shared_main: bool,
+    changed_spill: u32,
 }
 impl Pickup {
     pub(super) fn prepare(i: usize, k: &Kit, geometry: &Geometry) -> Box<Self> {
@@ -391,13 +393,46 @@ impl Pickup {
             let low = 0.5 * (self.bass[2] + self.bass[3]);
             self.bass[2..].fill(low);
         }
+        // Compare the two actual endpoints here. Edits can have been
+        // coalesced while a previous move was still fading.
+        self.shared_main = self.bass == old.bass
+            && self.taps == old.taps
+            && self.close_gain == old.close_gain
+            && self.reflections == old.reflections
+            && self.early.shared(&old.early)
+            && self
+                .reflected
+                .iter()
+                .zip(&old.reflected)
+                .all(|(a, b)| a.shared(b));
+        self.changed_spill = self.spill_changes(old);
+    }
+
+    fn spill_changes(&self, old: &Self) -> u32 {
+        if self.spill.len() != old.spill.len() {
+            return u32::MAX;
+        }
+        let mut mask = 0;
+        for ((dest, a), (prior, b)) in self.spill.iter().zip(&old.spill) {
+            if dest != prior {
+                return u32::MAX;
+            }
+            if !a.same_path(b) {
+                mask |= 1 << *dest;
+            }
+        }
+        mask
     }
 
     fn collect(&mut self, mic: &History, id: usize, buses: &mut Levels) {
-        self.early.feed(mic, &mut buses[ROOM]);
+        self.capture_main(mic, id, buses);
         for (dest, path) in &mut self.spill {
             path.feed(mic, &mut buses[*dest]);
         }
+    }
+
+    fn capture_main(&mut self, mic: &History, id: usize, buses: &mut Levels) {
+        self.early.feed(mic, &mut buses[ROOM]);
         self.capture_pair(mic, &mut buses[id]);
         self.capture_overheads(mic, id, &mut buses[OVERHEAD]);
         for (side, channel) in buses[OVERHEAD].iter_mut().enumerate() {
@@ -598,8 +633,25 @@ impl Mics {
         let (old, old_gain) = self.motion.previous().unwrap();
         let mut a = Levels::default();
         let mut b = Levels::default();
-        old.collect(&self.history, id, &mut a);
         self.current.collect(&self.history, id, &mut b);
+        // An unchanged bus only needs one read. The outgoing listener
+        // is retired after this fade, so only the new filters need to run.
+        if self.current.shared_main {
+            for dest in [id, OVERHEAD, ROOM] {
+                a[dest] = b[dest];
+            }
+            old.direct = self.current.direct;
+            old.pair = self.current.pair;
+        } else {
+            old.capture_main(&self.history, id, &mut a);
+        }
+        for (dest, path) in &mut old.spill {
+            if self.current.changed_spill & (1 << *dest) != 0 {
+                path.feed(&self.history, &mut a[*dest]);
+            } else {
+                a[*dest] = b[*dest];
+            }
+        }
         let blend = |prev: f32, next: f32| prev * old_gain + next * (1. - old_gain);
         for ((out, x), y) in buses
             .iter_mut()
@@ -614,4 +666,46 @@ impl Mics {
         self.motion
             .advance(&mut self.current, Self::start(self.history.quiet));
     }
+}
+
+#[test]
+fn dragging_one_capsule_reuses_other_listeners_without_changing_the_mix() {
+    let mut state = Setup::default();
+    state.kit.bleed = 1.;
+    let plates = Plates::default();
+    let mut fast = Engine::new(state, Default::default());
+    let mut reference = Engine::new(state, Default::default());
+    let mut cache = scene::Cache::new(&state);
+    for engine in [&mut fast, &mut reference] {
+        engine.route(&cache);
+        engine.strike(SNARE, 0.65, 0.78);
+        engine.strike(KICK, 0.37, 0.9);
+    }
+    let mut reused = 0;
+    for n in 0..3500 {
+        if (1100..2100).contains(&n) && n % 103 == 0 {
+            state.kit.pieces[SNARE].azimuth = (n - 1100) as f32 * 0.25 - 120.;
+            let mut banks = cache.update(&state, &plates, &plates).unwrap();
+            fast.mount(&mut banks, &state.kit);
+            fast.apply(state, false);
+            // Independent construction forces both endpoints through the
+            // full reader, including the delayed snare and kick spill.
+            let mut other = scene::Cache::new(&reference.state);
+            let mut full = other.update(&state, &plates, &plates).unwrap();
+            reference.mount(&mut full, &state.kit);
+            reference.apply(state, false);
+        }
+        for mic in &mut reference.mics {
+            mic.current.shared_main = false;
+            mic.current.changed_spill = u32::MAX;
+        }
+        let kick = &fast.mics[KICK];
+        if kick.motion.moving() && kick.current.shared_main {
+            assert_eq!(kick.current.changed_spill, 1 << SNARE);
+            reused += 1;
+        }
+        assert_eq!(fast.frame(), reference.frame(), "frame {n}");
+        assert_eq!(fast.mics[KICK].pair, reference.mics[KICK].pair);
+    }
+    assert!(reused > usize::from(MOTION));
 }

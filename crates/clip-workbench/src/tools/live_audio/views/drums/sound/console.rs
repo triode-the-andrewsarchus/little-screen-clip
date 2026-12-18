@@ -185,7 +185,7 @@ pub(super) struct Spill {
     frames: [f32; 4],
     index: usize,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Response {
     delay: usize,
     fraction: f32,
@@ -272,6 +272,9 @@ impl Spill {
             frames: [0.; 4],
             index: 4,
         })
+    }
+    pub fn same_path(&self, old: &Self) -> bool {
+        self.direct == old.direct && self.floor == old.floor && self.bright == old.bright
     }
     pub fn scaled(mut self, gain: f32) -> Self {
         self.direct.level *= gain;

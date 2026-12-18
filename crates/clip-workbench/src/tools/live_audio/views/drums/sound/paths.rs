@@ -176,7 +176,7 @@ fn keep(paths: &mut Vec<Arrival>, start: usize, limit: usize) {
     }
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq)]
 pub(super) struct Tap {
     delay: usize,
     fraction: f32,
@@ -259,10 +259,15 @@ impl Wave {
     }
 }
 
-#[derive(Clone, Default)]
-pub(super) struct PickupPaths {
+#[derive(Default)]
+struct Flights {
     front: Vec<Tap>,
     rear: Vec<Tap>,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct PickupPaths {
+    flights: Arc<Flights>,
     frames: [f32; 4],
     index: usize,
     span: usize,
@@ -280,21 +285,27 @@ impl PickupPaths {
                 .map(|p| p.tap(advance))
                 .collect()
         };
-        self.front = make(false);
-        if matches!(kind(projector.id), SNARE | KICK) {
-            self.rear = make(true);
+        let front = make(false);
+        let rear = if matches!(kind(projector.id), SNARE | KICK) {
+            make(true)
         } else {
-            self.rear.clear();
-        }
+            Vec::new()
+        };
+        self.flights = Arc::new(Flights { front, rear });
         self.span = self
+            .flights
             .front
             .iter()
-            .chain(&self.rear)
+            .chain(&self.flights.rear)
             .map(|tap| tap.delay + 1)
             .min()
             .unwrap_or(4)
             .min(4);
         self.index = self.span;
+    }
+
+    pub(super) fn shared(&self, old: &Self) -> bool {
+        Arc::ptr_eq(&self.flights, &old.flights)
     }
 
     // Later arrivals use only pressure that was emitted in the past.
@@ -308,8 +319,8 @@ impl PickupPaths {
             }
             values
         };
-        let first = sum(&self.front, &mic.air);
-        let second = sum(&self.rear, &mic.back);
+        let first = sum(&self.flights.front, &mic.air);
+        let second = sum(&self.flights.rear, &mic.back);
         self.frames = std::array::from_fn(|i| (first[i] + second[i]).reduce_add());
         self.index = 0;
     }

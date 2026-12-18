@@ -189,18 +189,20 @@ fn batched_paths_are_causal_and_match_scalar_samples_at_wrap_and_reset() {
             weight: f32x4::new([0.04, 0.18, 0.72, -0.08]),
         };
         let mut paths = PickupPaths {
-            front: vec![
-                tap,
-                Tap {
-                    delay: HISTORY - 2,
-                    fraction: 0.6,
+            flights: Arc::new(Flights {
+                front: vec![
+                    tap,
+                    Tap {
+                        delay: HISTORY - 2,
+                        fraction: 0.6,
+                        ..tap
+                    },
+                ],
+                rear: vec![Tap {
+                    fraction: 0.15,
                     ..tap
-                },
-            ],
-            rear: vec![Tap {
-                fraction: 0.15,
-                ..tap
-            }],
+                }],
+            }),
             span: (delay + 1).min(4),
             ..Default::default()
         };
@@ -215,9 +217,9 @@ fn batched_paths_are_causal_and_match_scalar_samples_at_wrap_and_reset() {
             let pulse = (frame as f32 * 0.0381).sin();
             h.air.emit(h.pos, pulse, 0.28 * pulse);
             h.back.emit(h.pos, pulse * 0.4, 0.);
-            let expected = (paths.front[0].sample(&h.air, h.pos)
-                + paths.front[1].sample(&h.air, h.pos)
-                + paths.rear[0].sample(&h.back, h.pos))
+            let expected = (paths.flights.front[0].sample(&h.air, h.pos)
+                + paths.flights.front[1].sample(&h.air, h.pos)
+                + paths.flights.rear[0].sample(&h.back, h.pos))
             .reduce_add();
             assert_eq!(paths.sample(h), expected, "{frame}, delay {delay}");
             assert_eq!(

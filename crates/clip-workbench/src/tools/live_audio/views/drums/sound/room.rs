@@ -86,6 +86,9 @@ impl Early {
             );
         }
     }
+    pub(super) fn shared(&self, old: &Self) -> bool {
+        self.send == old.send && self.paths.iter().zip(&old.paths).all(|(a, b)| a.shared(b))
+    }
     pub fn clear(&mut self) {
         for path in &mut self.paths {
             path.reset();
