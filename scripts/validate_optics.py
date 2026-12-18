@@ -2,7 +2,8 @@
 """Compare the public Rust optics API with independent numerical references.
 
 Run from any directory with NumPy and SciPy. Pass --lightpipes to require a
-second propagation solver and --mitsuba for polarized interfaces.
+second propagation solver, --poppy for Noll modes and matrix diffraction,
+and --mitsuba for polarized interfaces.
 Calculations use mm, centered samples and exp(-i wt).
 The example writes arrays to stdout and does not open a desktop application.
 """
@@ -266,6 +267,36 @@ def polarimeter(calibration):
     check("Analyzer residual", calibration["rms"], rms)
 
 
+def aberrated_pupil(data):
+    import poppy
+    from poppy import matrixDFT, zernike
+
+    x, y = coordinates(DX)
+    radius = np.hypot(x, y)
+    support = (radius >= 0.047) & (radius < 0.194) & ~((x > 0.135) & (y > 0.032))
+    amplitude = support * (0.85 + 0.5*x - 0.2*y)
+    theta = np.arctan2(y, x)
+    print(f"POPPY {poppy.__version__} · asymmetric annulus, 15 Noll modes")
+    opd = sum(
+        c * zernike.zernike1(j, rho=radius/0.2, theta=theta, outside=0.)
+        for j, c in enumerate(data["coefficients_um"], 1)
+    )
+    pupil = amplitude * np.exp(1j * TAU * opd * 1e-3 / WAVELENGTH)
+    field(data, "pupil", pupil)
+    # POPPY 1.x increases phase with time and uses a positive exponent in
+    # forward diffraction. Conjugate the input into that convention.
+    mft = matrixDFT.MatrixFourierTransform(centering="FFTSTYLE")
+    psf = np.abs(mft.perform(pupil.conj(), N, N)) ** 2
+    ideal = np.abs(mft.perform(amplitude, N, N)) ** 2
+    check("POPPY peak Strehl, same apodization", data["strehl"], psf.max()/ideal.max())
+    psf /= psf.sum()
+    field(data, "psf", psf, WAVELENGTH * 81.3 / (N * DX))
+    check("POPPY PSF · complex OTF", samples(data["otf"]), ft(psf))
+    x, y = coordinates(1)
+    energy = [psf[x*x + y*y <= r*r].sum() for r in range(N // 2 + 1)]
+    check("POPPY PSF · encircled energy", data["encircled"], energy)
+
+
 def interfaces(cases):
     import mitsuba as mi
     from drjit.scalar import Complex2f
@@ -359,6 +390,7 @@ def rough_interfaces(cases):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lightpipes", action="store_true", help="also check LightPipes Forvard")
+    parser.add_argument("--poppy", action="store_true", help="also check POPPY pupil optics")
     parser.add_argument("--mitsuba", action="store_true", help="also check Mitsuba interfaces")
     parser.add_argument("--offline", action="store_true", help="pass --offline to Cargo")
     args = parser.parse_args()
@@ -376,6 +408,8 @@ def main():
     mask = relay(data, a)
     polarized(data, mask)
     polarimeter(data["calibration"])
+    if args.poppy:
+        aberrated_pupil(data["aberrated"])
     if args.mitsuba:
         interfaces(data["interfaces"])
         rough_interfaces(data["rough"])

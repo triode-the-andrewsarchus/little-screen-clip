@@ -93,6 +93,7 @@ fn main() -> Result<(), String> {
     data["rough"] = json!(rough::cases());
     data["finite"] = physical::finite(&input, &cancel)?;
     data["etalon"] = physical::etalon();
+    data["aberrated"] = physical::aberrated(g)?;
     for (name, model, z) in [
         ("fresnel", Propagation::Fresnel, 8.7),
         ("integral", Propagation::Fresnel, g.sampling_distance()),

@@ -61,3 +61,31 @@ pub(super) fn etalon() -> Value {
     }
     json!(result)
 }
+
+/// Truncated, apodized annulus with all Noll modes through order four.
+/// Its coordinates are asymmetric so a phase sign reversal cannot pass.
+pub(super) fn aberrated(g: Grid) -> Result<Value, String> {
+    use clip_optics::pupil::{Aberration, Response};
+    let aberration = Aberration([
+        0.056, 0.024, -0.022, 0.032, -0.018, 0.009, 0.025, -0.023, 0.008, -0.006, -0.019, 0.009,
+        0.003, -0.004, 0.006,
+    ]);
+    let pupil = Field::generate(g, |x, y| {
+        let radius = x.hypot(y);
+        if !(0.047..0.194).contains(&radius) || x > 0.135 && y > 0.032 {
+            return C::default();
+        }
+        let opd = aberration.opd_um(x / 0.2, y / 0.2);
+        C::from_polar(
+            0.85 + 0.5 * x - y * 0.2,
+            std::f64::consts::TAU * opd * 1000. / g.nm(),
+        )
+    });
+    let response = Response::new(&pupil, 81.3)?;
+    Ok(json!({
+        "coefficients_um": aberration.0, "pupil":sampled(&pupil),
+        "psf":sampled(&response.psf), "strehl":response.strehl,
+        "encircled":response.encircled(),
+        "otf":response.otf.iter().map(|v|[v.re,v.im]).collect::<Vec<_>>()
+    }))
+}

@@ -170,10 +170,16 @@ impl Response {
     /// the optical axis. The radial step equals the detector pixel pitch.
     pub fn encircled(&self) -> Vec<f64> {
         let g = self.psf.grid();
-        let mut bins = vec![0.; g.side().div_ceil(2) + 1];
+        let n = g.side();
+        let mut bins = vec![0.; n.div_ceil(2) + 1];
         for (i, v) in self.psf.samples().iter().enumerate() {
-            let [x, y] = g.xy(i);
-            let j = (x.hypot(y) / g.pitch_mm()).ceil() as usize;
+            // Bin in exact sample coordinates. Multiplying by pitch in mm
+            // and dividing again can place a boundary point one bin late.
+            let dx = (i % n).abs_diff(n / 2);
+            let dy = (i / n).abs_diff(n / 2);
+            let r2 = dx * dx + dy * dy;
+            let floor = r2.isqrt();
+            let j = floor + usize::from(floor * floor != r2);
             if let Some(bin) = bins.get_mut(j) {
                 *bin += v.re;
             }

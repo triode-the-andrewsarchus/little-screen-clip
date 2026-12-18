@@ -85,3 +85,19 @@ fn circle_cell_integrals_preserve_area_across_subpixel_sizes_and_offsets() {
     assert!((disk(0., 0., 0.5, 1.) - PI / 4.).abs() < 1e-14);
     assert!((disk(1., 0., 1., 1e-7) - 0.5).abs() < 1e-7);
 }
+
+#[test]
+fn energy_includes_exact_radii_independently_of_physical_pitch() {
+    for pitch in [0.1, 0.0540645, 0.0034] {
+        let g = Grid::new(64, pitch, 532.).unwrap();
+        let mut psf = Field::generate(g, |_, _| C::default());
+        for (x, y) in [(0, 0), (3, 0), (5, 12), (19, 0), (21, 20), (21, 21)] {
+            psf.samples_mut()[(32 + y) * 64 + 32 + x] = C::from(1.);
+        }
+        let energy = Response::from_intensity(psf, 1.).encircled();
+        for (j, e) in energy.iter().enumerate() {
+            let expected = [0, 3, 13, 19, 29, 30].iter().filter(|&&r| r <= j).count() as f64 / 6.;
+            assert!((e - expected).abs() < 1e-12, "pitch {pitch} at r={j}");
+        }
+    }
+}
