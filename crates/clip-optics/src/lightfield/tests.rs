@@ -297,3 +297,36 @@ fn reduced_radiance_is_linear_and_angular_motion_is_subpixel() {
     assert!(scene.resized([1, 3], &false.into()).is_err());
     assert!(Frame::rgb([4, 4], &false.into(), |_| [-1.; 3]).is_err());
 }
+
+#[test]
+fn aiming_at_a_view_recovers_it_and_nearer_pupils_vary_across_the_field() {
+    let s = depth_target();
+    let aim = Aim::Point {
+        offset_mm: [-2., 2.],
+        distance_mm: 40.,
+    };
+    let rays = s.illuminate(aim, 13., 0, &false.into()).unwrap();
+    for (k, ray) in rays.into_iter().enumerate() {
+        assert_eq!(ray, s.frames()[11].at(k).map(|v| v[0]));
+    }
+    let image = s
+        .illuminate(
+            Aim::Point {
+                offset_mm: [0.; 2],
+                distance_mm: 20.,
+            },
+            13.,
+            0,
+            &false.into(),
+        )
+        .unwrap();
+    for (k, ray) in image.into_iter().enumerate() {
+        let x = (k % 21) as f64 - 10.;
+        let y = (k / 21) as f64 - 6.;
+        assert_eq!(ray, s.channel(k, 0, [2. - x * 0.5, 1. - y * 0.5]));
+    }
+    let image = s
+        .illuminate(Aim::Parallel([1., 0.]), 13., 0, &false.into())
+        .unwrap();
+    assert!(image.iter().all(|v| v == &[0.; 4]));
+}

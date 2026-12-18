@@ -101,3 +101,60 @@ impl Stack {
         )
     }
 }
+
+/// One pupil sample in the emitting plane's own coordinates. A finite
+/// point may be on a tilted or displaced entrance stop.
+#[derive(Clone, Copy, Debug)]
+pub enum Aim {
+    Point {
+        offset_mm: [f64; 2],
+        distance_mm: f64,
+    },
+    Parallel([f64; 2]),
+}
+
+impl Aim {
+    pub fn slopes(self, position: [f64; 2]) -> [f64; 2] {
+        match self {
+            Self::Parallel(q) => q,
+            Self::Point {
+                offset_mm,
+                distance_mm,
+            } => std::array::from_fn(|k| (offset_mm[k] - position[k]) / distance_mm),
+        }
+    }
+}
+
+impl Stack {
+    /// Evaluate the source *before* any optical elements, for a fan of
+    /// rays reaching one pupil position. Both spatial axes remain on the
+    /// source grid. Pupil and slope coordinates are separable here.
+    pub fn illuminate(
+        &self,
+        aim: Aim,
+        height_mm: f64,
+        band: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<[f32; 4]>, String> {
+        check(cancel)?;
+        if band > 2 || !(height_mm > 0. && height_mm.is_finite()) {
+            return Err("Check the source height and color channel.".into());
+        }
+        let [w, h] = self.size().map(|n| n as usize);
+        let pitch = height_mm / h as f64;
+        let index = |x: usize, n: usize, k: usize| {
+            let s = (x as f64 - 0.5 * (n - 1) as f64) * pitch;
+            self.array.project([s; 2], aim.slopes([s; 2]))[k]
+        };
+        let columns: Vec<_> = (0..w).map(|x| index(x, w, 0)).collect();
+        let mut output = Vec::with_capacity(w * h);
+        for y in 0..h {
+            check(cancel)?;
+            let v = index(y, h, 1);
+            for &u in &columns {
+                output.push(self.channel(output.len(), band, [u, v]));
+            }
+        }
+        Ok(output)
+    }
+}

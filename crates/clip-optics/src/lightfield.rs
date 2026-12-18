@@ -10,6 +10,7 @@ mod render;
 mod stack;
 use crate::sampling::bilinear;
 pub use frame::{Frame, Radiance};
+pub use render::Aim;
 use serde::{Deserialize, Serialize};
 pub use stack::Stack;
 
