@@ -1,0 +1,333 @@
+//! Cached, unscaled acoustic paths live on the producer. A command contains
+//! only the changed listeners. The renderer never needs the path builder.
+use super::*;
+#[cfg(test)]
+mod tests;
+
+pub(super) type Transfer = [[(usize, f32); N]; N];
+
+fn coupling(k: &Kit, g: &Geometry) -> Box<Transfer> {
+    let mut out = Box::new([[(1, 0.); N]; N]);
+    for i in (0..N).filter(|&i| k.has(i)) {
+        for j in (0..i).filter(|&j| k.has(j) && percussion(i) == percussion(j)) {
+            let metres = (g.instruments[i].anchor - g.instruments[j].anchor).norm();
+            let path = (
+                travel(metres).round().max(1.) as usize,
+                k.coupling / (1. + metres / 0.45),
+            );
+            out[i][j] = path;
+            out[j][i] = path;
+        }
+    }
+    out
+}
+
+pub(super) struct Edit {
+    pickups: [Option<Box<Pickup>>; N],
+    transfer: Option<Box<Transfer>>,
+}
+impl Edit {
+    pub(super) fn install(&mut self, engine: &mut Engine) {
+        if let Some(transfer) = &mut self.transfer {
+            std::mem::swap(&mut engine.transfer, transfer);
+        }
+        for (mic, slot) in engine.mics.iter_mut().zip(&mut self.pickups) {
+            if let Some(next) = slot.take() {
+                *slot = mic.offer(next);
+            }
+        }
+    }
+}
+
+pub(super) struct Source {
+    main: Box<Pickup>,
+    spill: Vec<(usize, bool, Spill)>,
+}
+impl Source {
+    pub(super) fn new(i: usize, kit: &Kit, geometry: &Geometry) -> Self {
+        let mut source = Self {
+            main: Pickup::prepare(i, kit, geometry),
+            spill: Vec::with_capacity(N * 2),
+        };
+        for dest in 0..N {
+            source.spill_to(i, dest, kit, geometry);
+        }
+        source
+    }
+
+    fn spill_to(&mut self, i: usize, dest: usize, kit: &Kit, geometry: &Geometry) {
+        for bottom in [false, true] {
+            if let Some(path) = Spill::between(i, dest, kit, bottom, geometry) {
+                self.spill.push((dest, bottom, path));
+            }
+        }
+    }
+
+    pub(super) fn listen(&self, i: usize, kit: &Kit, solo: usize) -> Box<Pickup> {
+        let mut pickup = self.main.clone();
+        pickup.listen(i, kit, solo, &self.spill);
+        pickup
+    }
+
+    fn refresh(&mut self, i: usize, delta: &Change, g: &Geometry) -> Option<Box<Pickup>> {
+        let k = &delta.next.kit;
+        let outgoing = delta.outgoing(i);
+        let own = delta.own(i);
+        if outgoing {
+            *self = Self::new(i, k, g);
+        } else {
+            if own {
+                self.main = Pickup::prepare(i, k, g);
+            }
+            if delta.receivers != 0 {
+                self.spill
+                    .retain(|&(dest, _, _)| delta.receivers & (1 << dest) == 0);
+                for dest in (0..N).filter(|&id| delta.receivers & (1 << id) != 0) {
+                    self.spill_to(i, dest, k, g);
+                }
+                self.spill.sort_unstable_by_key(|&(id, b, _)| (id, b));
+            }
+        }
+        (outgoing || own || delta.mixed(i)).then(|| self.listen(i, k, delta.next.play.solo))
+    }
+}
+
+pub(super) fn mechanical_change(next: &Piece, previous: &Piece) -> bool {
+    if next == previous {
+        return false;
+    }
+    // Stage, pick and continuous playing controls do not change construction.
+    let mut prior = *previous;
+    prior.level = next.level;
+    prior.bottom = next.bottom;
+    prior.invert = next.invert;
+    prior.close = next.close;
+    prior.inside = next.inside;
+    prior.radial = next.radial;
+    prior.azimuth = next.azimuth;
+    prior.angle = next.angle;
+    prior.polar = next.polar;
+    prior.under = next.under;
+    prior.proximity = next.proximity;
+    prior.open = next.open;
+    prior.stick = next.stick;
+    prior.tip = next.tip;
+    prior.rim_tip = next.rim_tip;
+    prior.buried = next.buried;
+    prior.mallet = next.mallet;
+    *next != prior
+}
+
+pub(super) fn room_changed(a: &Setup, b: &Setup) -> bool {
+    let settings = |s: &Setup| {
+        let k = &s.kit;
+        (
+            k.space,
+            k.ambience,
+            k.reflections,
+            k.overhead,
+            k.room,
+            k.spread,
+            k.height,
+            s.play.solo,
+        )
+    };
+    settings(a) != settings(b)
+}
+
+// Keep signatures local to the stage that consumes them. In particular
+// opening the hats, changing a stick or EQ and tuning a lug cannot move
+// a source or any of the receivers.
+fn dimensions(p: &Piece) -> [f32; 3] {
+    [p.size, p.depth, p.thickness]
+}
+
+fn microphones(p: &Piece) -> (f32, Option<f32>, f32, f32, f32, Polar, bool, UnderMic) {
+    (
+        p.close,
+        p.inside,
+        p.radial,
+        p.azimuth,
+        p.angle,
+        p.polar,
+        p.proximity,
+        p.under,
+    )
+}
+fn levels(p: &Piece) -> (f32, f32, bool) {
+    (p.level, p.bottom, p.invert)
+}
+
+fn geometry_changed(a: &Kit, b: &Kit) -> bool {
+    let scene = |k: &Kit| (k.placement, k.positions, k.space, k.bar, k.height, k.spread);
+    scene(a) != scene(b)
+        || a.pieces
+            .iter()
+            .zip(&b.pieces)
+            .any(|(p, q)| dimensions(p) != dimensions(q) || microphones(p) != microphones(q))
+}
+
+struct Change<'a> {
+    old: &'a Setup,
+    next: &'a Setup,
+    moved: u32,
+    receivers: u32,
+    common: bool,
+    master: bool,
+}
+
+impl<'a> Change<'a> {
+    fn new(old: &'a Setup, next: &'a Setup, g: &Geometry, h: &Geometry) -> Self {
+        let (a, b) = (&old.kit, &next.kit);
+        let mut moved = a.present ^ b.present;
+        let mut receivers = moved;
+        for i in 0..N {
+            if g.instruments[i] != h.instruments[i] {
+                moved |= 1 << i;
+            }
+            if g.close[i] != h.close[i] {
+                receivers |= 1 << i;
+            }
+        }
+        Self {
+            old,
+            next,
+            moved,
+            receivers,
+            common: g.overhead != h.overhead
+                || g.room != h.room
+                || g.bounds.size != h.bounds.size
+                || a.ambience != b.ambience
+                || a.space.rt60 != b.space.rt60
+                || a.align != b.align,
+            master: a.overhead != b.overhead
+                || a.bleed != b.bleed
+                || old.play.solo != next.play.solo,
+        }
+    }
+    fn outgoing(&self, i: usize) -> bool {
+        self.moved & (1 << i) != 0 || self.old.kit.space.damping != self.next.kit.space.damping
+    }
+    fn own(&self, i: usize) -> bool {
+        let (a, b) = (&self.old.kit.pieces[i], &self.next.kit.pieces[i]);
+        self.common
+            || microphones(a) != microphones(b)
+            || (i == SNARE && (a.wires, a.wire_gap) != (b.wires, b.wire_gap))
+    }
+    fn mixed(&self, i: usize) -> bool {
+        let (a, b) = (&self.old.kit, &self.next.kit);
+        let sends = |k: &Kit| (k.channels[i].overhead, k.channels[i].room);
+        self.master
+            || sends(a) != sends(b)
+            || levels(&a.pieces[i]) != levels(&b.pieces[i])
+            || (0..N).any(|d| {
+                let spill = |k: &Kit| {
+                    let gain = k.channels[d].spill[i] * k.bleed;
+                    let p = k.pieces[d];
+                    (
+                        gain * p.level,
+                        gain * p.bottom * if p.invert { -1. } else { 1. },
+                    )
+                };
+                d != i
+                    && (a.has(d) || b.has(d))
+                    && percussion(i) == percussion(d)
+                    && ((self.receivers & (1 << d) != 0 && spill(b) != (0., 0.))
+                        || spill(a) != spill(b))
+            })
+    }
+}
+
+struct Scene {
+    last: Setup,
+    geometry: Geometry,
+    sources: [Source; N],
+}
+#[derive(Default)]
+pub(super) struct Cache(Option<Box<Scene>>);
+impl Cache {
+    pub(super) fn new(state: &Setup) -> Self {
+        let g = Geometry::new(&state.kit);
+        let sources = std::array::from_fn(|i| Source::new(i, &state.kit, &g));
+        Self(Some(Box::new(Scene {
+            last: *state,
+            geometry: g,
+            sources,
+        })))
+    }
+    pub(super) fn initial(&self, state: &Setup) -> Box<Edit> {
+        let scene = self.0.as_ref().unwrap();
+        Box::new(Edit {
+            pickups: std::array::from_fn(|i| {
+                Some(scene.sources[i].listen(i, &state.kit, state.play.solo))
+            }),
+            transfer: Some(coupling(&state.kit, &scene.geometry)),
+        })
+    }
+    fn edit(&mut self, state: &Setup) -> Option<Box<Edit>> {
+        let Some(scene) = &mut self.0 else {
+            *self = Self::new(state);
+            return Some(self.initial(state));
+        };
+        let last = &scene.last;
+        let k = &state.kit;
+        if *k == last.kit && state.play.solo == last.play.solo {
+            return None;
+        }
+        let geometry = geometry_changed(&last.kit, k).then(|| Geometry::new(k));
+        let current = geometry.as_ref().unwrap_or(&scene.geometry);
+        let delta = Change::new(last, state, &scene.geometry, current);
+        let pickups: [_; N] = std::array::from_fn(|i| scene.sources[i].refresh(i, &delta, current));
+        let transfer =
+            (delta.moved != 0 || k.coupling != last.kit.coupling).then(|| coupling(k, current));
+        if let Some(g) = geometry {
+            scene.geometry = g;
+        }
+        scene.last = *state;
+        if transfer.is_none() && pickups.iter().all(Option::is_none) {
+            return None;
+        }
+        Some(Box::new(Edit { pickups, transfer }))
+    }
+    pub(super) fn update(
+        &mut self,
+        state: &Setup,
+        before: &Plates,
+        after: &Plates,
+    ) -> Option<Banks> {
+        let previous = self.0.as_ref().map(|s| s.last);
+        let edit = self.edit(state);
+        if edit.is_none() && before == after {
+            return None;
+        }
+        let mut banks = Banks::prepare(&state.kit, before, after);
+        if let Some(old) = previous {
+            for (i, q) in state.kit.pieces.iter().enumerate() {
+                let p = &old.kit.pieces[i];
+                if before.serial(i) == after.serial(i)
+                    && microphones(p) != microphones(q)
+                    && !mechanical_change(q, p)
+                {
+                    banks.projections[i] = Some(Box::new(Projection::prepare(
+                        i,
+                        *q,
+                        after.get(i).map(AsRef::as_ref),
+                    )));
+                }
+            }
+        }
+        banks.scene = edit;
+        Some(banks)
+    }
+}
+
+#[cfg(test)]
+impl Engine {
+    pub(super) fn edit(&mut self, state: Setup, pedal: bool) {
+        let mut cache = Cache::new(&self.state);
+        if let Some(mut edit) = cache.edit(&state) {
+            edit.install(self);
+        }
+        self.apply(state, pedal);
+    }
+}

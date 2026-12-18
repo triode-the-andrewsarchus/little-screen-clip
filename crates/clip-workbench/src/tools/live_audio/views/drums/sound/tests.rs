@@ -178,8 +178,12 @@ fn cached_pressure_matches_raw_radiation_across_the_stage_and_buffer_wraps() {
         e.frame();
         let m = &e.mics[RIDE];
         for lag in [1, delay, PRESSURE_HISTORY] {
-            let [body, detail, ..] = m.line[m.pos.wrapping_sub(lag) & (HISTORY - 1)];
-            assert_eq!(m.pressure(lag), (body + 0.22 * detail).clamp(-1., 1.));
+            let [body, detail, ..] =
+                m.history.line[m.history.pos.wrapping_sub(lag) & (HISTORY - 1)];
+            assert_eq!(
+                m.history.pressure(lag),
+                (body + 0.22 * detail).clamp(-1., 1.)
+            );
         }
     }
 }
@@ -201,7 +205,7 @@ fn a_tom_rings_most_when_a_neighbour_matches_its_pitch() {
         for n in 0..18720 {
             e.frame();
             if n < delay {
-                assert_eq!(e.mics[to].pressure(1), 0.);
+                assert_eq!(e.mics[to].history.pressure(1), 0.);
             }
             if n < 3840 {
                 source += e.mics[from].direct.powi(2);
@@ -244,7 +248,7 @@ fn stacked_tom_rolls_settle_at_full_sympathy() {
         assert!(e.frame().iter().all(|v| v.is_finite()));
     }
     for mic in &e.mics[2..HAT] {
-        assert!(mic.pressure(1).abs() < 0.005);
+        assert!(mic.history.pressure(1).abs() < 0.005);
     }
 }
 
@@ -262,21 +266,21 @@ fn pressure_excites_snare_independently_of_mic_bleed_and_decays() {
         for _ in 0..4800 {
             let [l, r] = e.frame();
             assert_eq!(l, r);
-            peak = peak.max(e.mics[SNARE].pressure(1).abs());
+            peak = peak.max(e.mics[SNARE].history.pressure(1).abs());
         }
         assert_eq!(peak > 0.001, coupling > 0.);
-        assert_eq!(e.mics[TAIKO].pressure(1), 0.);
+        assert_eq!(e.mics[TAIKO].history.pressure(1), 0.);
         for _ in 0..144000 {
             e.frame();
         }
         assert!(
             e.mics
                 .each_ref()
-                .map(|m| m.pressure(1))
+                .map(|m| m.history.pressure(1))
                 .iter()
                 .all(|v| v.abs() < 0.005),
             "{:?}",
-            e.mics.each_ref().map(|m| m.pressure(1))
+            e.mics.each_ref().map(|m| m.history.pressure(1))
         );
     }
 }
@@ -356,7 +360,7 @@ fn spaced_cymbal_pickups_spread_the_impulse_without_changing_energy_or_arrival()
     let mut cross = 0.;
     for n in 0..4096 {
         let input = f32::from(n == 0);
-        let [a, b] = m.scatter.each_mut().map(|s| s.phase(input, n));
+        let [a, b] = m.current.scatter.each_mut().map(|s| s.phase(input, n));
         assert!(n > 0 || (a > 0. && b > 0.));
         cross += a * b;
         for (i, v) in [a, b].into_iter().enumerate() {
@@ -371,7 +375,7 @@ fn spaced_cymbal_pickups_spread_the_impulse_without_changing_energy_or_arrival()
     m.set(RIDE, &kit, 3);
     for (n, sample) in [0.25, -0.9, 0.].into_iter().enumerate() {
         assert_eq!(
-            m.scatter.each_mut().map(|s| s.phase(sample, n)),
+            m.current.scatter.each_mut().map(|s| s.phase(sample, n)),
             [sample; 2]
         );
     }
@@ -383,7 +387,7 @@ fn overheads_keep_the_pitched_tom_arrival_and_reset_when_the_pair_collapses() {
     let mut kit = Kit::default();
     let v = Voice::new(2, kit.pieces[2]);
     m.set(2, &kit, 3);
-    let arrival = [m.taps[2], m.taps[3]];
+    let arrival = [m.current.taps[2], m.current.taps[3]];
     let mut area = [0.; 2];
     for n in 0..512 {
         let mut buses = Levels::default();
@@ -394,11 +398,12 @@ fn overheads_keep_the_pitched_tom_arrival_and_reset_when_the_pair_collapses() {
             if n < t.delay {
                 assert_eq!(sample, 0.);
             } else if n == t.delay {
-                let expected = (1. - t.fraction) * (1. - m.corner) * t.level[side];
+                let expected = (1. - t.fraction) * (1. - m.current.corner) * t.level[side];
                 assert!((sample - expected).abs() < 1e-6);
             } else if n == t.delay + 1 {
-                let expected =
-                    (t.fraction - (1. - t.fraction) * m.corner) * (1. - m.corner) * t.level[side];
+                let expected = (t.fraction - (1. - t.fraction) * m.current.corner)
+                    * (1. - m.current.corner)
+                    * t.level[side];
                 assert!((sample - expected).abs() < 1e-6);
             } else {
                 assert!(sample <= 0.);
@@ -432,16 +437,16 @@ fn snare_overheads_hear_the_wire_path_after_the_direct_arrival() {
     for depth in [4., 8.] {
         kit.pieces[SNARE].depth = depth;
         m.set(SNARE, &kit, 3);
-        let tap = m.taps[2];
+        let tap = m.current.taps[2];
         assert!(tap.rear_delay > last);
         last = tap.rear_delay;
-        m.line[0][4] = 1.;
-        m.pos = tap.delay;
+        m.history.line[0][4] = 1.;
+        m.history.pos = tap.delay;
         let mut pair = [0.; 2];
-        m.capture_overheads(SNARE, &mut pair);
+        m.current.capture_overheads(&m.history, SNARE, &mut pair);
         assert_eq!(pair, [0.; 2]);
-        m.pos += tap.rear_delay;
-        m.capture_overheads(SNARE, &mut pair);
+        m.history.pos += tap.rear_delay;
+        m.current.capture_overheads(&m.history, SNARE, &mut pair);
         assert!(pair[0] > 0.);
         assert_eq!(pair[0], pair[1]);
     }
@@ -456,7 +461,7 @@ fn kick_overheads_reduce_off_axis_bass_and_keep_the_geometric_arrival() {
     let [near, far] = [45., 220.].map(|height| {
         k.height = height;
         m.set(KICK, &k, 3);
-        let tap = m.taps[2];
+        let tap = m.current.taps[2];
         let mut energy = 0.;
         for n in 0..4800 {
             let x = (std::f32::consts::TAU * 55. * n as f32 / RATE).cos();
@@ -472,7 +477,7 @@ fn kick_overheads_reduce_off_axis_bass_and_keep_the_geometric_arrival() {
     k.align = true;
     k.spread = 0.;
     m.set(KICK, &k, 3);
-    assert_eq!(m.taps[2].delay, m.taps[0].delay);
+    assert_eq!(m.current.taps[2].delay, m.current.taps[0].delay);
     for _ in 0..512 {
         let mut buses = Levels::default();
         m.capture(KICK, [0., 1.], &v, &mut buses);
@@ -485,13 +490,13 @@ fn overhead_alignment_respects_distance_and_preserves_stereo_difference() {
     let mut m = Mics::new();
     let mut kit = Kit::default();
     m.set(HAT, &kit, 3);
-    let dt = m.taps[3].delay - m.taps[2].delay;
+    let dt = m.current.taps[3].delay - m.current.taps[2].delay;
     assert!(dt > 0);
-    assert_eq!(m.taps[0].level, [0., 0.]);
+    assert_eq!(m.current.taps[0].level, [0., 0.]);
     kit.align = true;
     m.set(HAT, &kit, 3);
-    assert_eq!(m.taps[3].delay - m.taps[2].delay, dt);
-    assert_eq!(m.taps[2].delay, m.taps[0].delay);
+    assert_eq!(m.current.taps[3].delay - m.current.taps[2].delay, dt);
+    assert_eq!(m.current.taps[2].delay, m.current.taps[0].delay);
 }
 
 #[test]
@@ -755,8 +760,8 @@ fn changing_mic_gain_does_not_change_sympathetic_motion() {
     for _ in 0..4800 {
         diff += (a.frame()[0] - b.frame()[0]).abs();
         assert_eq!(
-            a.mics.each_ref().map(|m| m.pressure(1)),
-            b.mics.each_ref().map(|m| m.pressure(1))
+            a.mics.each_ref().map(|m| m.history.pressure(1)),
+            b.mics.each_ref().map(|m| m.history.pressure(1))
         );
     }
     assert!(diff > 1.);
@@ -1498,11 +1503,11 @@ fn neighbouring_heads_wait_for_the_acoustic_wavefront() {
     e.strike(KICK, 0.14, 0.8);
     for _ in 0..delay {
         e.frame();
-        assert_eq!(e.mics[SNARE].pressure(1), 0.);
+        assert_eq!(e.mics[SNARE].history.pressure(1), 0.);
     }
     assert!((0..100).any(|_| {
         e.frame();
-        e.mics[SNARE].pressure(1).abs() > 1e-7
+        e.mics[SNARE].history.pressure(1).abs() > 1e-7
     }));
 }
 
@@ -1833,11 +1838,11 @@ fn kick_mic_pair_has_separate_paths_and_shared_mechanical_motion() {
     let mut mics = Mics::new();
     kit.pieces[KICK].bottom = 0.45;
     mics.set(KICK, &kit, 0);
-    let [old, far, ..] = mics.taps;
+    let [old, far, ..] = mics.current.taps;
     kit.pieces[KICK].inside = Some(0.5);
     kit.pieces[KICK].invert = false;
     mics.set(KICK, &kit, 0);
-    let [near, rear, ..] = mics.taps;
+    let [near, rear, ..] = mics.current.taps;
     assert!(old.delay < near.delay);
     let g = Geometry::new(&kit);
     for (n, t) in [near, rear].into_iter().enumerate() {
@@ -2040,13 +2045,18 @@ fn quiet_microphones_keep_delayed_local_motion_and_reawaken_in_time() {
             impulses.push(tick);
         }
     }
-    let delay = mic.taps[0].delay;
-    let (first,second) = impulses.split_at(impulses.len()/2);
+    let delay = mic.current.taps[0].delay;
+    let (first, second) = impulses.split_at(impulses.len() / 2);
     assert!(!first.is_empty());
-    assert!(first.iter().all(|n|n.abs_diff(delay)<=2));
-    assert!(first.iter().zip(second).all(|(x,y)|*y==*x+HISTORY+64));
+    assert!(first.iter().all(|n| n.abs_diff(delay) <= 2));
+    assert!(
+        first
+            .iter()
+            .zip(second)
+            .all(|(x, y)| *y == *x + HISTORY + 64)
+    );
     assert_eq!(mic.direct, 0.);
-    assert!(mic.line.iter().all(|f| *f == [0.; 6]));
+    assert!(mic.history.line.iter().all(|f| *f == [0.; 6]));
 }
 
 #[test]
@@ -2167,7 +2177,7 @@ fn snare_top_pressure_builds_after_first_contact() {
         for radius in [0.16, 0.32, 0.46] {
             let mut e = engine(Kit::preset(0));
             e.strike(SNARE, radius, velocity);
-            for _ in 0..e.mics[SNARE].taps[0].delay {
+            for _ in 0..e.mics[SNARE].current.taps[0].delay {
                 e.frame();
             }
             for (power, sum) in energy.iter_mut().zip(&mut signed) {
@@ -2240,7 +2250,7 @@ fn crossed_mics_localize_by_level_and_spaced_pairs_add_arrival_time() {
         assert_eq!(l.distance == r.distance, spacing == 0., "{label}");
         assert_eq!(l.response == r.response, pattern == Polar::Omni, "{label}");
         let mic = &engine(kit).mics[HAT];
-        let [left, right] = [mic.taps[2].level[0], mic.taps[3].level[1]];
+        let [left, right] = [mic.current.taps[2].level[0], mic.current.taps[3].level[1]];
         assert!(left > right.abs(), "{label}");
         assert_eq!(right < 0., pattern == Polar::Eight, "{label}");
         kit.bar.offset = (kit.positions.0[HAT][0] - 0.5) * 180.;
@@ -2311,7 +2321,7 @@ fn kick_spill_reduces_side_bass_without_dulling_the_impact() {
     assert!(peak > 0.1);
     // Both direct and mirrored rays now see exactly the same axial
     // null at the side. Neither path should leak translation there.
-    assert!(bass[0]>1. && bass[1]<1e-8,"{bass:?}");
+    assert!(bass[0] > 1. && bass[1] < 1e-8, "{bass:?}");
 }
 
 #[test]
@@ -2403,7 +2413,7 @@ fn kick_translation_cancels_across_the_shell_but_its_rings_remain_audible() {
         voice.kick_overtones = ring;
         let mut buses = Levels::default();
         m.capture(KICK, [translation + ring, 0.], &voice, &mut buses);
-        energy[n / 4800] += (buses[OVERHEAD][0] / m.taps[2].level[0]).powi(2);
+        energy[n / 4800] += (buses[OVERHEAD][0] / m.current.taps[2].level[0]).powi(2);
     }
     assert_eq!(energy[0], 0.);
     assert!(energy[1] > 1000.);
@@ -2435,7 +2445,7 @@ fn independent_kicks_and_missing_mics_follow_the_kit() {
         e.frame();
         e.mics[LEFT_KICK].direct.abs() > 0.00001
     }));
-    e.apply(
+    e.edit(
         Setup {
             kit: Kit::preset(6),
             ..Default::default()
@@ -2529,7 +2539,7 @@ fn pedal_alone_leaves_routing_untouched_but_simultaneous_kit_edits_take_effect()
     assert_eq!(e.transfer[KICK][SNARE], (7, 0.123));
     next.kit.pieces[HAT].open = 0.;
     next.kit.pieces[HAT].size = 16.;
-    e.apply(next, true);
+    e.edit(next, true);
     assert_eq!(e.transfer[KICK][SNARE], before);
     let reference = Voice::new(HAT, next.kit.pieces[HAT]);
     assert!(e.voices[HAT].modes().eq(reference.modes()));
@@ -2539,8 +2549,10 @@ fn pedal_alone_leaves_routing_untouched_but_simultaneous_kit_edits_take_effect()
 fn an_isolated_trial_matches_the_live_excitation_sample_for_sample() {
     use super::super::surface::{Buzz, construction::Request};
     use metalwork::{Design, Template};
-    let mut kit = Kit::default();
-    kit.coupling = 0.;
+    let mut kit = Kit {
+        coupling: 0.,
+        ..Kit::default()
+    };
     kit.pieces[SNARE].stick = 2;
     kit.pieces[HAT].open = 0.32;
     let mut plates = Plates::default();

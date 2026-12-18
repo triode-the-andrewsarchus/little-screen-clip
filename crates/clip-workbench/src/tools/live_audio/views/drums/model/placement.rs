@@ -120,7 +120,7 @@ impl Placement {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bounds {
     pub size: Point,
     pub origin: Point,
@@ -160,7 +160,7 @@ impl Bounds {
 
 /// Orthonormal local axes. At zero tilt, toward points at the player.
 /// At 90 degrees it points down the batter of the kick.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
     pub right: Point,
     pub toward: Point,
@@ -195,7 +195,7 @@ impl Frame {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Instrument {
     pub axes: Frame,
     pub anchor: Point,
@@ -290,7 +290,7 @@ impl Instrument {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Capsule {
     pub position: Point,
     pub axis: Point,

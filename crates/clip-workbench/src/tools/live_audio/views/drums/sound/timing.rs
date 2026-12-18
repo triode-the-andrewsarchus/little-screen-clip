@@ -97,7 +97,12 @@ fn worked_kit() -> Plates {
 
 /// Supply pedal and microphone motion at 62.5 Hz. Switch whole cached
 /// banks on downbeats without moving the solve into the timing interval.
-fn control(block: usize, formed: &Plates, empty: &Plates) -> Option<Update> {
+fn control(
+    cache: &mut scene::Cache,
+    block: usize,
+    formed: &Plates,
+    empty: &Plates,
+) -> Option<Update> {
     if !block.is_multiple_of(6) {
         return None;
     }
@@ -115,10 +120,14 @@ fn control(block: usize, formed: &Plates, empty: &Plates) -> Option<Update> {
             setup,
             action: None,
         },
-        banks: (block != 0 && block.is_multiple_of(450)).then(|| {
-            let before = if plates == formed { empty } else { formed };
-            Banks::prepare(&setup.kit, before, plates)
-        }),
+        banks: {
+            let before = if block != 0 && block.is_multiple_of(450) {
+                if plates == formed { empty } else { formed }
+            } else {
+                plates
+            };
+            cache.update(&setup, before, plates)
+        },
     })
 }
 
@@ -264,6 +273,7 @@ fn measure<const FRAMES: usize>(load: Load, plates: &Plates) -> u64 {
         mut snapshots,
         mut samples,
     } = Rig::new(load, plates);
+    let mut cache = scene::Cache::new(&stream.engine.state);
     let send = matches!(load, Load::Pedal | Load::Spill).then(|| stream.midi.inject());
     let mut cc = 0;
     let mut times = Vec::with_capacity(blocks);
@@ -280,7 +290,7 @@ fn measure<const FRAMES: usize>(load: Load, plates: &Plates) -> u64 {
             }
         }
         if matches!(load, Load::Adjust)
-            && let Some(update) = control(block, plates, &empty)
+            && let Some(update) = control(&mut cache, block, plates, &empty)
         {
             assert!(tx.push(update).is_ok());
         }

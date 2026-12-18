@@ -89,6 +89,16 @@ pub(super) struct Console {
     pub peaks: Levels,
 }
 impl Console {
+    pub fn update(&mut self, previous: &Setup, next: &Setup) {
+        let (a, b) = (&previous.kit, &next.kit);
+        let mask = |s: &Setup| (s.kit.present, s.play.solos);
+        if mask(previous) != mask(next)
+            || a.channels != b.channels
+            || (a.mono, a.stereo_width) != (b.mono, b.stereo_width)
+        {
+            self.set(b, next.play.solos);
+        }
+    }
     pub fn set(&mut self, k: &Kit, solos: u32) {
         self.width_goal = if k.mono {
             0.
@@ -166,11 +176,13 @@ fn protect(sample: f32, amount: f32) -> f32 {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Spill {
     direct: Response,
     floor: Response,
     bright: f32,
 }
+#[derive(Clone, Copy)]
 struct Response {
     delay: usize,
     fraction: f32,
@@ -178,7 +190,7 @@ struct Response {
     cancellation: f32,
 }
 impl Response {
-    fn sample(&self, source: &Mics, bright: f32) -> f32 {
+    fn sample(&self, source: &History, bright: f32) -> f32 {
         let [body, detail, _, _, _, low] = source.arrival(self.delay, self.fraction);
         self.level * (body - self.cancellation * low + bright * detail)
     }
@@ -189,7 +201,6 @@ impl Spill {
         source: usize,
         dest: usize,
         k: &Kit,
-        listen: usize,
         bottom: bool,
         geometry: &Geometry,
     ) -> Option<Self> {
@@ -197,19 +208,11 @@ impl Spill {
             || percussion(source) != percussion(dest)
             || !k.has(source)
             || !k.has(dest)
-            || (listen != 0 && listen != 1 + usize::from(bottom))
         {
             return None;
         }
-        let p = k.pieces[dest];
-        let mic = p.mic(bottom);
         let body = geometry.instruments[source];
         let capsule = geometry.close[dest][usize::from(bottom)];
-        let polarity = if bottom && p.invert { -1. } else { 1. };
-        let gain = k.channels[dest].spill[source] * k.bleed * mic.level * polarity;
-        if gain == 0. {
-            return None;
-        }
         let path = Ray::direct(body.anchor, capsule.position);
         let floor = Ray::reflected(
             &geometry.bounds,
@@ -238,7 +241,7 @@ impl Spill {
                     SNARE..HAT => 0.66,
                     _ => 0.,
                 },
-                level: gain * radius * ray.response(capsule) * attenuation
+                level: radius * ray.response(capsule) * attenuation
                     / ray.distance.hypot(2. * radius),
             }
         };
@@ -248,7 +251,12 @@ impl Spill {
             bright,
         })
     }
-    pub fn feed(&self, mic: &Mics, bus: &mut [f32; 2]) {
+    pub fn scaled(mut self, gain: f32) -> Self {
+        self.direct.level *= gain;
+        self.floor.level *= gain;
+        self
+    }
+    pub fn feed(&self, mic: &History, bus: &mut [f32; 2]) {
         let v = self.direct.sample(mic, self.bright) + self.floor.sample(mic, self.bright);
         bus[0] += v;
         bus[1] += v;

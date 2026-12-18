@@ -86,7 +86,7 @@ impl Path {
     }
 
     #[inline]
-    fn sample<const OMNI: bool>(&self, mic: &Mics) -> f32 {
+    fn sample<const OMNI: bool>(&self, mic: &History) -> f32 {
         let j = mic.pos.wrapping_sub(self.delay);
         let at = |i: usize| {
             let frame = mic.line[i & (HISTORY - 1)];
@@ -101,12 +101,12 @@ impl Path {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Early {
     paths: [[Path; 7]; 2],
-    active: bool,
+    pub(super) send: f32,
     omni: bool,
-    recorded_send: Option<(f32, Radiation)>,
+    recorded_send: Option<Radiation>,
 }
 impl Early {
     #[cfg(test)]
@@ -117,12 +117,11 @@ impl Early {
         let room = k.space;
         let source = geometry.instruments[id].anchor;
         let size = geometry.bounds.size;
-        let send = k.channels[id].room;
-        self.active = send > 0.;
+        self.send = k.channels[id].room;
         // The recorded spaces have one fixed source position. Use a
         // representative radiation angle regardless of adjustable geometry.
         self.recorded_send =
-            (k.ambience != Ambience::Modeled).then(|| (send, Radiation::new(id, 0.65, 0., 1.)));
+            (k.ambience != Ambience::Modeled).then(|| Radiation::new(id, 0.65, 0., 1.));
         if self.recorded_send.is_some() {
             return;
         }
@@ -136,7 +135,7 @@ impl Early {
                 Ray::direct(source, receiver.position),
                 geometry,
                 receiver,
-                send,
+                1.,
                 1.,
             );
             for (path, wall) in paths[1..].iter_mut().zip(Wall::ALL) {
@@ -147,7 +146,7 @@ impl Early {
                             ray,
                             geometry,
                             receiver,
-                            send * reflect,
+                            reflect,
                             1. - room.damping * 0.52,
                         )
                     })
@@ -162,24 +161,25 @@ impl Early {
             .flatten()
             .all(|p| p.radiation.cancellation == 0. && p.radiation.back == 0.);
     }
-    pub fn feed(&self, mic: &Mics, pair: &mut [f32; 2]) {
-        if !self.active || mic.quiet >= HISTORY {
+    pub fn feed(&self, mic: &History, pair: &mut [f32; 2]) {
+        if self.send == 0. || mic.quiet >= HISTORY {
             return;
         }
-        if let Some((send, radiation)) = self.recorded_send {
+        if let Some(radiation) = self.recorded_send {
             // One source position per capture. Preserve the measured
             // left/right arrival times and avoid a second early field.
-            let dry = send * radiation.sample(mic.line[mic.pos]);
+            let dry = self.send * radiation.sample(mic.line[mic.pos]);
             pair[0] += dry;
             pair[1] += dry;
             return;
         }
         for (out, paths) in pair.iter_mut().zip(&self.paths) {
-            *out += if self.omni {
-                paths.iter().map(|p| p.sample::<true>(mic)).sum::<f32>()
-            } else {
-                paths.iter().map(|p| p.sample::<false>(mic)).sum::<f32>()
-            };
+            *out += self.send
+                * if self.omni {
+                    paths.iter().map(|p| p.sample::<true>(mic)).sum::<f32>()
+                } else {
+                    paths.iter().map(|p| p.sample::<false>(mic)).sum::<f32>()
+                };
         }
     }
 }
@@ -472,31 +472,31 @@ mod tests {
         // Isolate the underside without the top or the low-band history.
         let mut underside = [0.; 6];
         underside[4] = 1.;
-        mic.line.fill(underside);
-        mic.quiet = 0;
+        mic.history.line.fill(underside);
+        mic.history.quiet = 0;
         for (space, _) in Ambience::ALL {
             k.ambience = space;
-            mic.early.set(SNARE, &k);
+            mic.current.early.set(SNARE, &k);
             let mut pair = [0.; 2];
-            mic.early.feed(&mic, &mut pair);
+            mic.current.early.feed(&mic.history, &mut pair);
             assert!(pair.iter().all(|v| *v > 0.));
             if space == Ambience::Modeled {
-                let paths = mic.early.paths[0];
+                let paths = mic.current.early.paths[0];
                 let floor = paths[5].radiation.sample(underside);
                 let ceiling = paths[6].radiation.sample(underside);
                 assert!(floor > ceiling && ceiling > 0.);
             } else {
                 // The capture is already stereo and has its own flight time.
                 k.space = Room::PRESETS[3].1;
-                mic.early.set(SNARE, &k);
+                mic.current.early.set(SNARE, &k);
                 let mut moved = [0.; 2];
-                mic.early.feed(&mic, &mut moved);
+                mic.current.early.feed(&mic.history, &mut moved);
                 assert_eq!(moved, pair);
             }
         }
-        mic.early.set(CRASH, &k);
+        mic.current.early.set(CRASH, &k);
         let mut pair = [0.; 2];
-        mic.early.feed(&mic, &mut pair);
+        mic.current.early.feed(&mic.history, &mut pair);
         assert_eq!(pair, [0.; 2]);
     }
 

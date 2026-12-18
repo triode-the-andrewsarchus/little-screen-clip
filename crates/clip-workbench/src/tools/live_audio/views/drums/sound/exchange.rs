@@ -7,7 +7,9 @@ const RELEASE: u16 = 2304; // 48 ms at the engine sample rate
 pub(super) const QUEUE: usize = 128;
 
 pub(super) struct Banks {
+    pub(super) scene: Option<Box<scene::Edit>>,
     voices: [Option<Box<Voice>>; N],
+    pub(super) projections: [Option<Box<Projection>>; N],
     opening: f32,
 }
 
@@ -24,6 +26,8 @@ impl Banks {
             )))
         });
         Self {
+            scene: None,
+            projections: Default::default(),
             voices,
             opening: kit.pieces[HAT].open,
         }
@@ -91,13 +95,11 @@ impl Release {
         self.finish(current, piece, 0);
     }
 
-    pub(super) fn configure(&mut self, current: &mut Voice, piece: Piece) {
-        if self.waiting.is_some()
-            && let Some(next) = &mut self.incoming
-        {
-            next.configure(piece);
+    pub(super) fn target<'a>(&'a mut self, current: &'a mut Voice) -> &'a mut Voice {
+        if self.waiting.is_some() {
+            self.incoming.as_deref_mut().expect("queued release bank")
         } else {
-            current.configure(piece);
+            current
         }
     }
 
@@ -150,7 +152,15 @@ impl Engine {
     }
 
     pub(super) fn mount(&mut self, banks: &mut Banks, kit: &Kit) {
+        if let Some(scene) = &mut banks.scene {
+            scene.install(self);
+        }
         for (id, slot) in banks.voices.iter_mut().enumerate() {
+            if let Some(projection) = &banks.projections[id] {
+                self.release[id]
+                    .target(&mut self.voices[id])
+                    .aim(kit.pieces[id], projection);
+            }
             let Some(mut ready) = slot.take() else {
                 continue;
             };
@@ -197,7 +207,10 @@ mod tests {
         }
         let blank = blank(state.kit.pieces[CRASH]);
         a.install(blank.clone());
-        assert_eq!(a.mics[CRASH].line, reference.mics[CRASH].line);
+        assert_eq!(
+            a.mics[CRASH].history.line,
+            reference.mics[CRASH].history.line
+        );
         assert_eq!(a.frame(), reference.frame());
         assert_eq!(a.mics[CRASH].pair, reference.mics[CRASH].pair);
         let mut retained = 0.;

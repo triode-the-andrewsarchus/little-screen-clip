@@ -5,7 +5,9 @@ mod body;
 mod brush;
 mod gel;
 mod hands;
+mod pickup;
 mod plate;
+pub(super) use pickup::Projection;
 mod wires;
 use super::surface::construction::Solution;
 use super::{
@@ -223,6 +225,7 @@ impl Resonator {
 pub struct Voice {
     modes: [Mode; PARTS],
     bank: Motion,
+    emission: [pickup::Emission; PARTS],
     hands: Box<hands::Pool>,
     hoop: [Resonator; 5],
     pub(super) cross_stick: bool,
@@ -278,6 +281,7 @@ impl Voice {
         let mut v = Self {
             modes: [Mode::default(); PARTS],
             bank: Motion::default(),
+            emission: [pickup::Emission::default(); PARTS],
             hands: Box::default(),
             hoop: [Resonator::default(); 5],
             cross_stick: false,
@@ -378,13 +382,13 @@ impl Voice {
             body.configure(self.id, p);
             if self.id == KICK {
                 body.configure_port(p, self.modes[11].hz);
-                body.beater_focus = surface::beater_pickup(p.close_mic(), self.strike);
             }
         }
-        if self.id == RIDE {
-            self.wash.bow_focus = surface::bow_pickup(p, self.strike);
-        }
-        self.configure_radiation(p.close_mic());
+        self.configure_radiation(p);
+        self.aim(
+            p,
+            &Projection::prepare(self.id, p, self.construction.as_deref()),
+        );
         for (pad, gel) in self.pads.iter_mut().zip(p.gels) {
             pad.configure(
                 self.id,
@@ -399,7 +403,6 @@ impl Voice {
     fn configure_radiation(&mut self, p: Piece) {
         let area = PI * (p.size * 0.0127).powi(2);
         let load = 0.016 + 0.06 * area;
-        let under = p.underside();
         let double = p.two_heads(self.id);
         let ratio = if double {
             (p.head_mass(self.id, 0) / p.head_mass(self.id, 1)).sqrt()
@@ -411,10 +414,6 @@ impl Voice {
         let batter = self.modes[1].participation;
         let resonant = self.modes[12].participation;
 
-        let solved = self
-            .construction
-            .as_ref()
-            .map(|s| [s.pickup(p), s.pickup(under)]);
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
             if !metal(self.id) {
                 (self.bank.inverse_mass[k], self.bank.radiation[k]) =
@@ -431,19 +430,11 @@ impl Voice {
             // The projection of each mode is fixed until the next edit.
             let bottom = self.bank.radiation[k] * m.underside;
             self.bank.radiation[k] *= m.participation;
-            let mic = solved
-                .as_ref()
-                .map_or_else(|| surface::pickup(self.id, k, p), |s| s[0][k]);
-            let back = solved
-                .as_ref()
-                .map_or_else(|| surface::pickup(self.id, k, under), |s| s[1][k]);
-            if let Some(gap) = self.aperture.as_mut() {
-                gap.pickup(k, mic, back);
-            }
-            self.bank
-                .mic
-                .set(k, mic.map(|v| v * self.bank.radiation[k]));
-            self.bank.under.set(k, back.map(|v| v * bottom));
+            self.emission[k] = pickup::Emission {
+                front: self.bank.radiation[k],
+                back: bottom,
+                ring: 0.,
+            };
             if self.id == KICK {
                 m.muffle(k, &p, self.bank.inverse_mass[k]);
             }
@@ -461,8 +452,6 @@ impl Voice {
         // Use the fundamental's pickup pattern for that broad field.
         let patch = self.body.as_ref().map_or(1., |b| b.transfer.powi(2));
         let scale = response * area * p.head_mass(self.id, 0) / load * patch;
-        let top = surface::pickup(self.id, 0, p)[0];
-        let bottom = surface::pickup(self.id, 0, under)[0];
         // The kick's broad pressure field rises with frequency below
         // ka ≈ 1. Use the one-pole magnitude at each ring, normalized
         // to the note. Overheads filter their own velocity signal.
@@ -479,8 +468,7 @@ impl Voice {
             }
             self.bank.radiation[k] += gain;
             let gain = gain * (reference / 1_f32.hypot(corner / m.hz));
-            self.bank.mic.first[k] += gain * top;
-            self.bank.under.first[k] += gain * bottom * m.underside;
+            self.emission[k].ring = gain;
         }
     }
     fn kettle_ratios(p: Piece, pitch: f32) -> [f32; 10] {

@@ -1,0 +1,127 @@
+use super::*;
+
+#[test]
+fn pedal_mixer_lugs_and_gain_have_distinct_invalidation_scopes() {
+    let mut s = Setup::default();
+    let plates = Plates::default();
+    s.kit.bleed = 0.;
+    let mut cache = Cache::new(&s);
+    let mut next = s;
+    next.kit.pieces[HAT].open = 0.72;
+    next.kit.channels[KICK].trim += 2.;
+    next.kit.pieces[SNARE].stick = 2;
+    assert!(cache.update(&next, &plates, &plates).is_none());
+    s = next;
+    next.kit.pieces[SNARE].level = 0.;
+    let banks = cache.update(&next, &plates, &plates).unwrap();
+    assert!(banks.projections.iter().all(Option::is_none));
+    let edit = banks.scene.unwrap();
+    assert!(edit.transfer.is_none());
+    for (i, p) in edit.pickups.iter().enumerate() {
+        assert_eq!(p.is_some(), i == SNARE);
+    }
+    assert!(!mechanical_change(
+        &s.kit.pieces[SNARE],
+        &next.kit.pieces[SNARE]
+    ));
+    s = next;
+    next.kit.pieces[2].offsets[0][2] = 36;
+    assert!(mechanical_change(&s.kit.pieces[2], &next.kit.pieces[2]));
+    assert!(cache.edit(&next).is_none());
+    next.kit.pieces[SNARE].move_top(42.);
+    let banks = cache.update(&next, &plates, &plates).unwrap();
+    assert!(banks.projections[SNARE].is_some());
+    let edit = banks.scene.unwrap();
+    assert!(edit.transfer.is_none());
+    assert!(edit.pickups[SNARE].is_some());
+    assert!(edit.pickups[KICK].is_none());
+    next.kit.placement.stands[2].height = Some(1.27);
+    let edit = cache.edit(&next).unwrap();
+    assert!(edit.transfer.is_some());
+    assert!(edit.pickups[2].is_some());
+    assert!(edit.pickups[KICK].is_none());
+}
+
+#[test]
+fn rapid_mic_drag_keeps_the_wave_and_converges_to_the_last_endpoint() {
+    let mut state = Setup::default();
+    state.kit.coupling = 0.;
+    let mut a = Engine::new(state, Default::default());
+    let mut fixed = Engine::new(state, Default::default());
+    let plates = Plates::default();
+    let mut cache = Cache::new(&state);
+    for engine in [&mut a, &mut fixed] {
+        engine.strike(2, 0.65, 0.78);
+        for _ in 0..4800 {
+            engine.frame();
+        }
+    }
+    let mut changed = 0.;
+    let mut expected = state;
+    expected.kit.pieces[2].close = 36.;
+    expected.kit.pieces[2].move_top(74.);
+    let mut final_mic = Engine::new(expected, Default::default());
+    final_mic.strike(2, 0.65, 0.78);
+    for _ in 0..4800 {
+        final_mic.frame();
+    }
+    for n in 0..4200 {
+        if n < 300 && n % 30 == 0 {
+            state.kit.pieces[2].close = 9. + n as f32 * 0.1;
+            state.kit.pieces[2].move_top(20. + n as f32 * 0.2);
+            let mut banks = cache.update(&state, &plates, &plates).unwrap();
+            a.mount(&mut banks, &state.kit);
+            a.apply(state, false);
+        }
+        let out = a.frame();
+        let before = fixed.frame();
+        final_mic.frame();
+        assert_eq!(a.voices[2].field(), fixed.voices[2].field());
+        assert_eq!(a.mics[2].raw, fixed.mics[2].raw);
+        if n == 0 {
+            assert_eq!(out, before);
+        }
+        changed += (a.mics[2].direct - fixed.mics[2].direct).abs();
+        if n > 3500 {
+            assert_eq!(a.mics[2].fade, 0);
+            assert!((a.mics[2].direct - final_mic.mics[2].direct).abs() < 2e-6);
+        }
+    }
+    assert!(changed > 0.1);
+}
+
+#[test]
+fn incremental_scene_matches_a_new_engine_after_swaps_removals_and_moves() {
+    let start = Setup::default();
+    let mut cache = Cache::new(&start);
+    let mut engine = Engine::new(start, Default::default());
+    let plates = Plates::default();
+    for preset in [8, 6, 1, 0] {
+        let mut state = Setup {
+            kit: Kit::preset(preset),
+            ..start
+        };
+        state.kit.space.ceiling = 3.5;
+        state.kit.placement.stands[2].yaw = 38.;
+        state.kit.bleed = 0.92;
+        state.kit.pieces[HAT].move_top(30.);
+        state.kit.pieces[SNARE].bottom = 0.47;
+        let mut update = cache.update(&state, &plates, &plates).unwrap();
+        engine.mount(&mut update, &state.kit);
+        engine.apply(state, false);
+    }
+    // Compare the final route independently of changes to pedal motion.
+    let state = engine.state;
+    let mut comparison = Engine::new(state, Default::default());
+    let mut fresh = Engine::new(state, Default::default());
+    std::mem::swap(&mut engine.mics, &mut comparison.mics);
+    comparison.transfer = engine.transfer;
+    for e in [&mut fresh, &mut comparison] {
+        e.strike(SNARE, 0.28, 0.65);
+        e.strike(HAT, 0.87, 0.41);
+        e.strike(2, 0.58, 0.62);
+    }
+    for n in 0..4800 {
+        assert_eq!(comparison.frame(), fresh.frame(), "sample {n}");
+    }
+}
