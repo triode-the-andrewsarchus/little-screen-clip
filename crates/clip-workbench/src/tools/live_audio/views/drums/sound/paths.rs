@@ -1,0 +1,263 @@
+//! Acoustic path construction is shared by the editor and renderer. A
+//! destination names a physical capsule, before polarity and bus gains.
+use super::*;
+use acoustics::{Bands, Quality};
+use placement::Capsule;
+use wide::f32x4;
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Destination {
+    Close(usize, bool),
+    Overhead(usize),
+    Room(usize),
+}
+
+impl Destination {
+    pub fn mic(self, g: &Geometry) -> Capsule {
+        match self {
+            Self::Close(i, bottom) => g.close[i][usize::from(bottom)],
+            Self::Overhead(side) => g.overhead[side],
+            Self::Room(side) => g.room[side],
+        }
+    }
+
+    // Preserve the floor before ranking the other images. The live
+    // budget includes the floor even for the nearest spot microphone.
+    fn budget(self, quality: Quality) -> (usize, usize) {
+        use Quality::*;
+        match (self, quality) {
+            (_, Direct) => (0, 0),
+            (Self::Close(..) | Self::Overhead(_), Live) => (1, 0),
+            (Self::Close(..), Studio) => (2, 0),
+            (Self::Room(_), Studio) | (Self::Overhead(_), Detailed) => (6, 4),
+            (Self::Room(_), Detailed) => (6, 18),
+            _ => (6, 0),
+        }
+    }
+
+    fn spreading(self, distance: f32) -> f32 {
+        match self {
+            Self::Close(..) => 0.18 / distance.hypot(0.36),
+            Self::Overhead(_) => 0.74 / distance.max(0.40),
+            Self::Room(_) => 1. / distance.max(0.75),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Arrival {
+    pub ray: Ray,
+    pub gain: Bands,
+    pub cancellation: f32,
+}
+
+impl Arrival {
+    fn score(&self) -> f32 {
+        self.gain.iter().map(|v| v * v).sum()
+    }
+    pub(super) fn tap(&self, advance: f32) -> Tap {
+        let samples = travel((self.ray.distance - advance).max(0.));
+        debug_assert!(samples < (HISTORY - 1) as f32);
+        let [l, m, h] = self.gain;
+        Tap {
+            delay: samples as usize,
+            fraction: samples.fract(),
+            // Two one-pole low passes and the unchanged signal. Equal
+            // gains collapse to a pure fractional delay, without phase EQ.
+            weight: f32x4::new([l - m, m - h, h, l * (1. - self.cancellation)]),
+        }
+    }
+}
+
+pub struct Projector<'a> {
+    pub id: usize,
+    pub target: Destination,
+    pub geometry: &'a Geometry,
+    pub kit: &'a Kit,
+}
+
+impl Projector<'_> {
+    pub fn origin(&self, rear: bool) -> Point {
+        let body = &self.geometry.instruments[self.id];
+        if rear { body.faces[1] } else { body.anchor }
+    }
+    pub fn ray(&self, origin: Point) -> Ray {
+        Ray::direct(origin, self.target.mic(self.geometry).position)
+    }
+
+    fn radial(&self, ray: Ray, rear: bool) -> (Bands, f32) {
+        let axial = self.geometry.instruments[self.id]
+            .axes
+            .normal
+            .dot(&ray.departure)
+            .clamp(-1., 1.);
+        if rear {
+            let rear = if self.id == SNARE {
+                2.10 - 1.11 * axial
+            } else {
+                0.84
+            };
+            return ([rear; 3], 0.);
+        }
+        match kind(self.id) {
+            KICK => ([1.; 3], 1. - 0.65 * axial.abs()),
+            SNARE => ([1.; 3], 0.39 - 0.27 * axial),
+            2..HAT => ([1.; 3], 1. - 0.25 * axial.abs()),
+            HAT..=CHINA => {
+                // The long-wave dipole reverses polarity below the plate.
+                // Many shorter bending waves radiate off-axis as well.
+                (
+                    [axial, 0.78 + 0.22 * axial.abs(), 0.48 + 0.52 * axial.abs()],
+                    0.,
+                )
+            }
+            _ => ([1.; 3], 0.),
+        }
+    }
+
+    pub fn arrival(&self, ray: Ray, rear: bool) -> Arrival {
+        let mic = self.target.mic(self.geometry);
+        let amp = self.target.spreading(ray.distance) * ray.response(mic);
+        let pressure = self.kit.space.treatment.pressure(ray);
+        let (radial, cancellation) = self.radial(ray, rear);
+        Arrival {
+            ray,
+            gain: std::array::from_fn(|i| amp * pressure[i] * radial[i]),
+            cancellation,
+        }
+    }
+
+    pub fn images(&self, rear: bool) -> Vec<Arrival> {
+        let q = self.kit.space.treatment.quality;
+        let (first, second) = self.target.budget(q);
+        let mic = self.target.mic(self.geometry);
+        if first == 0 || mic.internal {
+            return Vec::new();
+        }
+        let mut paths = Vec::with_capacity(6 + second);
+        let source = self.origin(rear);
+        let image = |a, b| {
+            Ray::reflected(&self.geometry.bounds, source, mic.position, a, b)
+                .map(|ray| self.arrival(ray, rear))
+        };
+        if let Some(floor) = image(Wall::Floor, None) {
+            paths.push(floor);
+        }
+        if first > 1 {
+            let begin = paths.len();
+            paths.extend(
+                Wall::ALL
+                    .into_iter()
+                    .filter(|w| *w != Wall::Floor)
+                    .filter_map(|w| image(w, None)),
+            );
+            keep(&mut paths, begin, first);
+        }
+        if second > 0 {
+            let begin = paths.len();
+            for a in Wall::ALL {
+                paths.extend(Wall::ALL.into_iter().filter_map(|b| image(a, Some(b))));
+            }
+            keep(&mut paths, begin, begin + second);
+        }
+        paths
+    }
+}
+
+fn keep(paths: &mut Vec<Arrival>, start: usize, limit: usize) {
+    if paths.len() > limit {
+        paths[start..].sort_by(|a, b| b.score().total_cmp(&a.score()));
+        paths.truncate(limit);
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+pub(super) struct Tap {
+    delay: usize,
+    fraction: f32,
+    pub(super) weight: f32x4,
+}
+
+impl Tap {
+    #[inline]
+    pub(super) fn sample(self, wave: &Wave, cursor: usize) -> f32x4 {
+        let pos = cursor.wrapping_sub(self.delay);
+        let a = wave.line[pos & (HISTORY - 1)];
+        let b = wave.line[pos.wrapping_sub(1) & (HISTORY - 1)];
+        (a + (b - a) * self.fraction) * self.weight
+    }
+}
+
+// Compute each band once per radiator, even when thirty different
+// microphones receive its sound from a hundred different directions.
+pub(super) struct Wave {
+    line: Box<[f32x4]>,
+    low: f32,
+    mid: f32,
+}
+impl Default for Wave {
+    fn default() -> Self {
+        Self {
+            line: vec![f32x4::ZERO; HISTORY].into_boxed_slice(),
+            low: 0.,
+            mid: 0.,
+        }
+    }
+}
+impl Wave {
+    pub(super) fn clear(&mut self) {
+        self.line.fill(f32x4::ZERO);
+        self.low = 0.;
+        self.mid = 0.;
+    }
+    pub(super) fn emit(&mut self, cursor: usize, pressure: f32, axial: f32) {
+        // Separate the long-wave head component before filtering. Its
+        // directional null must survive a frequency-dependent reflection.
+        let pressure = pressure - axial;
+        // 300 and 2000 Hz at 48 kHz. The guard is below -390 dBFS.
+        let pole = |value: f32, alpha: f32| {
+            let y = value + alpha * (pressure - value);
+            if y.abs() < 1e-20 { 0. } else { y }
+        };
+        self.low = pole(self.low, 0.03850884);
+        self.mid = pole(self.mid, 0.230_334_6);
+        self.line[cursor] = f32x4::new([self.low, self.mid, pressure, axial]);
+    }
+}
+
+#[derive(Clone, Default)]
+pub(super) struct PickupPaths {
+    front: Vec<Tap>,
+    rear: Vec<Tap>,
+}
+impl PickupPaths {
+    pub(super) fn prepare(&mut self, projector: &Projector<'_>, advance: f32) {
+        let direct = matches!(projector.target, Destination::Room(_));
+        let make = |rear| {
+            let source = projector.origin(rear);
+            let first = direct.then(|| projector.arrival(projector.ray(source), rear));
+            first
+                .into_iter()
+                .chain(projector.images(rear))
+                .filter(|p| p.score() > 1e-12)
+                .map(|p| p.tap(advance))
+                .collect()
+        };
+        self.front = make(false);
+        if matches!(kind(projector.id), SNARE | KICK) {
+            self.rear = make(true);
+        } else {
+            self.rear.clear();
+        }
+    }
+    #[inline]
+    pub(super) fn sample(&self, mic: &History) -> f32 {
+        let sum = |taps: &[Tap], line: &Wave| {
+            taps.iter()
+                .fold(f32x4::ZERO, |v, t| v + t.sample(line, mic.pos))
+        };
+        (sum(&self.front, &mic.air) + sum(&self.rear, &mic.back)).reduce_add()
+    }
+}

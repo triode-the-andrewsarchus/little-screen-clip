@@ -480,6 +480,7 @@ impl Drums {
                     }
                 }
             });
+            space::quality(ui, s);
             room_plan(ui, s, self.play.selected, &geometry, ids);
             slider(
                 ui,
@@ -516,9 +517,9 @@ impl Drums {
             s.distance = s.distance.min(s.depth - 1.7);
             s.spacing = s.spacing.min(s.width - 0.5);
             s.height = s.height.min(s.ceiling - 0.2);
-            slider(ui, "Decay (T60)", &mut s.rt60, 0.15, 3.5, base.rt60, " s");
-            slider(ui, "HF damping", &mut s.damping, 0., 1., base.damping, "");
+            space::decay(ui, s);
         });
+        space::surfaces(ui, s);
     }
 }
 

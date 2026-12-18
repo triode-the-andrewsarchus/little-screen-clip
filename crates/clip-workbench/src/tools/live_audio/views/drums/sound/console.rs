@@ -179,7 +179,7 @@ fn protect(sample: f32, amount: f32) -> f32 {
 #[derive(Clone, Copy)]
 pub(super) struct Spill {
     direct: Response,
-    floor: Response,
+    floor: paths::Tap,
     bright: f32,
 }
 #[derive(Clone, Copy)]
@@ -221,7 +221,18 @@ impl Spill {
             Wall::Floor,
             None,
         )?;
-        let reflection = 1. - 0.45 * k.space.damping;
+        let floor = if k.space.treatment.quality == acoustics::Quality::Direct || capsule.internal {
+            paths::Tap::default()
+        } else {
+            let target = paths::Destination::Close(dest, bottom);
+            let p = paths::Projector {
+                id: source,
+                target,
+                geometry,
+                kit: k,
+            };
+            p.arrival(floor, false).tap(0.)
+        };
         // Effective source radii and off-axis losses from reciprocal
         // close-mic comparisons. See drum-calibration.md. Only the heads
         // store a low-band history. The ride uses that slot for its ping.
@@ -230,7 +241,7 @@ impl Spill {
             SNARE..HAT => (0.18, 1.86),
             _ => (0.16, 1.05),
         };
-        let response = |ray: Ray, attenuation: f32| {
+        let response = |ray: Ray| {
             let samples = travel(ray.distance);
             let axial = ray.departure.dot(&body.axes.normal).abs();
             Response {
@@ -241,23 +252,23 @@ impl Spill {
                     SNARE..HAT => 0.66,
                     _ => 0.,
                 },
-                level: radius * ray.response(capsule) * attenuation
-                    / ray.distance.hypot(2. * radius),
+                level: radius * ray.response(capsule) / ray.distance.hypot(2. * radius),
             }
         };
         Some(Self {
-            direct: response(path, 1.),
-            floor: response(floor, reflection),
+            direct: response(path),
+            floor,
             bright,
         })
     }
     pub fn scaled(mut self, gain: f32) -> Self {
         self.direct.level *= gain;
-        self.floor.level *= gain;
+        self.floor.weight *= gain;
         self
     }
     pub fn feed(&self, mic: &History, bus: &mut [f32; 2]) {
-        let v = self.direct.sample(mic, self.bright) + self.floor.sample(mic, self.bright);
+        let v = self.direct.sample(mic, self.bright)
+            + self.floor.sample(&mic.air, mic.pos).reduce_add();
         bus[0] += v;
         bus[1] += v;
     }

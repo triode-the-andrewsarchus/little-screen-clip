@@ -35,6 +35,8 @@ impl Scatter {
 }
 
 pub(super) struct History {
+    pub(super) air: paths::Wave,
+    pub(super) back: paths::Wave,
     lower_head: f32,
     pub(super) quiet: usize,
     pressure: Box<[[f32; 4]]>,
@@ -45,6 +47,8 @@ pub(super) struct History {
 impl History {
     fn new() -> Self {
         Self {
+            air: paths::Wave::default(),
+            back: paths::Wave::default(),
             pressure: vec![[0.; 4]; PRESSURE_HISTORY].into_boxed_slice(),
             line: vec![[0.; 6]; HISTORY],
             quiet: HISTORY,
@@ -68,6 +72,64 @@ impl History {
         let b = self.line[j.wrapping_sub(1) & (HISTORY - 1)];
         std::array::from_fn(|i| a[i] + (b[i] - a[i]) * fraction)
     }
+
+    fn launch_pressure(&mut self, id: usize, source: &Voice, body: f32, detail: f32) {
+        // All sympathetic paths read the same source at different delays.
+        let pressure = (body + 0.22 * detail).clamp(-1., 1.);
+        // The early wave at a neighbouring tom depends on acceleration.
+        // Its scale and the 120 ms taper are estimates from close captures.
+        let rear = source.rear_pressure(body);
+        let front = if kind(id) < HAT {
+            // The kick's low-band energy arrives earlier than the toms'.
+            // A shorter pulse limits coherent buildup close to unison.
+            let attack = source.onset().powi(2);
+            let weight = match kind(id) {
+                KICK => 8. * attack.powi(4),
+                SNARE => 0.08 * attack.powi(8),
+                _ => source.onset(),
+            };
+            let previous = self.wave(1);
+            // The local inward impulse launches a short rarefaction
+            // before the fitted, spatially averaged modes dominate.
+            // Include actual stick/skin contact only on the struck face.
+            let impulse = 4. * source.force / RATE;
+            [
+                weight * (pressure - previous[0]) - impulse,
+                weight * (rear - previous[1]),
+            ]
+        } else {
+            [0.; 2]
+        };
+        self.pressure[self.pos % PRESSURE_HISTORY] = [pressure, rear, front[0], front[1]];
+    }
+
+    fn emit(&mut self, id: usize, source: &Voice, radiation: [f32; 6], corner: f32) {
+        let [body, detail, ..] = radiation;
+        self.launch_pressure(id, source, body, detail);
+        self.line[self.pos] = radiation;
+        // Store the low component once at emission. Use the same history
+        // slot as the ride's bow onset. Its delay tracks each overhead.
+        if kind(id) == KICK {
+            // Use only the translation mode for directional cancellation.
+            // Filtering the whole kick also removed its higher rings.
+            self.line[self.pos][5] = body - source.kick_overtones;
+        } else if corner > 0. {
+            self.low += (body - self.low) * corner;
+            self.line[self.pos][5] = self.low;
+        }
+        let [_, _, _, _, under, low] = self.line[self.pos];
+        let axial = if kind(id) < HAT { low } else { 0. };
+        let impact = match kind(id) {
+            KICK => 1.36,
+            SNARE => 0.74,
+            2..HAT => 1.48,
+            _ => 1.,
+        };
+        self.air.emit(self.pos, body + impact * detail, axial);
+        if matches!(kind(id), KICK | SNARE) {
+            self.back.emit(self.pos, under, 0.);
+        }
+    }
 }
 
 // The editor computes all paths. Only the small filter memories and the
@@ -85,6 +147,8 @@ pub(super) struct Pickup {
     lift: [f32; 2],
     pub(super) taps: [Tap; 4],
     pub(super) early: room::Early,
+    reflected: [paths::PickupPaths; 4],
+    reflections: [f32; 4],
     pub(super) scatter: [Scatter; 2],
     spill: Vec<(usize, Spill)>,
 }
@@ -182,6 +246,22 @@ impl Pickup {
         }
         self.configure_overheads(i, k, paths);
         self.early.configure(i, k, geometry);
+        for (n, path) in self.reflected.iter_mut().enumerate() {
+            let (target, advance) = if n < 2 {
+                (paths::Destination::Close(i, n == 1), 0.)
+            } else {
+                (paths::Destination::Overhead(n - 2), aligned)
+            };
+            path.prepare(
+                &paths::Projector {
+                    id: i,
+                    target,
+                    geometry,
+                    kit: k,
+                },
+                advance,
+            );
+        }
     }
 
     pub(super) fn listen(
@@ -197,8 +277,13 @@ impl Pickup {
         for (n, (tap, gain)) in self.taps.iter_mut().zip(gains).enumerate() {
             let audible = solo == 0 || solo == (n + 1).min(3);
             tap.level = tap.level.map(|v| if audible { v * gain } else { 0. });
+            self.reflections[n] = if audible {
+                if n < 2 { gain } else { gain * k.reflections }
+            } else {
+                0.
+            };
             if n < 2 {
-                self.close_gain[n] = self.capsule_gain[n] * gain;
+                self.close_gain[n] = gain;
             }
         }
         self.early.send = k.channels[i].room;
@@ -308,6 +393,12 @@ impl Pickup {
         }
         self.capture_pair(mic, &mut buses[id]);
         self.capture_overheads(mic, id, &mut buses[OVERHEAD]);
+        for (side, channel) in buses[OVERHEAD].iter_mut().enumerate() {
+            let i = side + 2;
+            if self.reflections[i] != 0. {
+                *channel += self.reflected[i].sample(mic) * self.reflections[i];
+            }
+        }
     }
 
     fn capture_pair(&mut self, mic: &History, bus: &mut [f32; 2]) {
@@ -325,10 +416,11 @@ impl Pickup {
             self.interpolation[i] = if state.abs() < 1e-20 { 0. } else { state };
             self.bass[i] += (sample - self.bass[i]) * 0.02073;
             sample += self.lift[i] * self.bass[i];
-            self.direct += sample * self.close_gain[i];
-            self.pair[i] = sample * self.capsule_gain[i];
-            bus[0] += sample * t.level[0];
-            bus[1] += sample * t.level[1];
+            self.pair[i] = sample * self.capsule_gain[i] + self.reflected[i].sample(mic);
+            self.direct += self.pair[i] * self.close_gain[i];
+            let output = self.pair[i] * self.reflections[i];
+            bus[0] += output;
+            bus[1] += output;
         }
     }
 
@@ -426,6 +518,8 @@ impl Mics {
         self.current.clear();
         self.history.pressure.fill([0.; 4]);
         self.history.line.fill([0.; 6]);
+        self.history.air.clear();
+        self.history.back.clear();
         self.history.quiet = HISTORY;
         self.history.low = 0.;
         self.history.lower_head = 0.;
@@ -497,45 +591,7 @@ impl Mics {
         } else {
             self.history.quiet = 0;
         }
-        // All sympathetic paths read the same source at different delays.
-        let pressure = (body + 0.22 * detail).clamp(-1., 1.);
-        // The early wave at a neighbouring tom depends on acceleration.
-        // Its scale and the 120 ms taper are estimates from close captures.
-        let rear = source.rear_pressure(body);
-        let front = if kind(id) < HAT {
-            // The kick's low-band energy arrives earlier than the toms'.
-            // A shorter pulse limits coherent buildup close to unison.
-            let attack = source.onset().powi(2);
-            let weight = match kind(id) {
-                KICK => 8. * attack.powi(4),
-                SNARE => 0.08 * attack.powi(8),
-                _ => source.onset(),
-            };
-            let previous = self.history.wave(1);
-            // The local inward impulse launches a short rarefaction
-            // before the fitted, spatially averaged modes dominate.
-            // Include actual stick/skin contact only on the struck face.
-            let impulse = 4. * source.force / RATE;
-            [
-                weight * (pressure - previous[0]) - impulse,
-                weight * (rear - previous[1]),
-            ]
-        } else {
-            [0.; 2]
-        };
-        self.history.pressure[self.history.pos % PRESSURE_HISTORY] =
-            [pressure, rear, front[0], front[1]];
-        self.history.line[self.history.pos] = radiation;
-        // Store the low component once at emission. Use the same history
-        // slot as the ride's bow onset. Its delay tracks each overhead.
-        if kind(id) == KICK {
-            // Use only the translation mode for directional cancellation.
-            // Filtering the whole kick also removed its higher rings.
-            self.history.line[self.history.pos][5] = body - source.kick_overtones;
-        } else if path.corner > 0. {
-            self.history.low += (body - self.history.low) * path.corner;
-            self.history.line[self.history.pos][5] = self.history.low;
-        }
+        self.history.emit(id, source, radiation, path.corner);
         if self.fade == 0 {
             self.current.collect(&self.history, id, buses);
             self.direct = self.current.direct;

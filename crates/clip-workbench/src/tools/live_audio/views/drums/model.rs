@@ -12,6 +12,7 @@ pub const CHINA: usize = 9;
 pub const TIMP: usize = 10;
 pub const TAIKO: usize = 11;
 pub const ROTO: usize = 12;
+pub mod acoustics;
 mod layout;
 pub mod metalwork;
 pub mod placement;
@@ -1161,7 +1162,7 @@ impl Pads {
 }
 
 /// Rectangular live room. Dimensions and receiver offsets are in metres.
-/// The kit's reference point is 1.4 m from the back wall.
+/// Stand coordinates are referenced to the kit origin in Placement.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Room {
@@ -1173,6 +1174,8 @@ pub struct Room {
     pub height: f32,
     pub rt60: f32,
     pub damping: f32,
+    #[serde(default = "acoustics::Treatment::legacy")]
+    pub treatment: acoustics::Treatment,
 }
 impl Default for Room {
     fn default() -> Self {
@@ -1192,6 +1195,7 @@ impl Room {
                 height: 1.1,
                 rt60: 0.24,
                 damping: 0.82,
+                treatment: acoustics::Treatment::BOOTH,
             },
         ),
         (
@@ -1205,6 +1209,7 @@ impl Room {
                 height: 1.55,
                 rt60: 0.62,
                 damping: 0.55,
+                treatment: acoustics::Treatment::STUDIO,
             },
         ),
         (
@@ -1218,6 +1223,7 @@ impl Room {
                 height: 1.2,
                 rt60: 1.13,
                 damping: 0.28,
+                treatment: acoustics::Treatment::GARAGE,
             },
         ),
         (
@@ -1231,6 +1237,7 @@ impl Room {
                 height: 1.8,
                 rt60: 2.25,
                 damping: 0.37,
+                treatment: acoustics::Treatment::HALL,
             },
         ),
     ];
@@ -1247,6 +1254,7 @@ impl Room {
         ]
         .iter()
         .all(|&(x, min, max)| (min..=max).contains(&x))
+            && self.treatment.rug.valid()
     }
 }
 

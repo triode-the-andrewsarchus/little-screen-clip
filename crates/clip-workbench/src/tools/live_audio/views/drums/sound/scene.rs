@@ -182,9 +182,10 @@ impl<'a> Change<'a> {
                 || g.room != h.room
                 || g.bounds.size != h.bounds.size
                 || a.ambience != b.ambience
-                || a.space.rt60 != b.space.rt60
+                || a.space.treatment != b.space.treatment
                 || a.align != b.align,
             master: a.overhead != b.overhead
+                || a.reflections != b.reflections
                 || a.bleed != b.bleed
                 || old.play.solo != next.play.solo,
         }
@@ -216,7 +217,7 @@ impl<'a> Change<'a> {
         Some(network.render(b.coupling))
     }
     fn outgoing(&self, i: usize) -> bool {
-        self.moved & (1 << i) != 0 || self.old.kit.space.damping != self.next.kit.space.damping
+        self.moved & (1 << i) != 0 || self.old.kit.space.treatment != self.next.kit.space.treatment
     }
     fn own(&self, i: usize) -> bool {
         let (a, b) = (&self.old.kit.pieces[i], &self.next.kit.pieces[i]);

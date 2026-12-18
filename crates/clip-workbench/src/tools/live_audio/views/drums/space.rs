@@ -1,0 +1,92 @@
+//! Room controls share the same named planes and pressure coefficients as
+//! the path inspector. Surface edits stay independent of the mixer sends.
+use super::*;
+use acoustics::{Material, Quality};
+use controls::slider;
+use placement::Wall;
+
+fn assembly(ui: &mut Ui, label: &str, material: &mut Material) {
+    ui.horizontal(|ui| {
+        ui.add_sized([70.,24.],egui::Label::new(label).halign(egui::Align::LEFT));
+        egui::ComboBox::from_id_salt(("surface",label))
+            .width((ui.available_width()-53.).max(110.))
+            .height(415.)
+            .selected_text(material.label()).show_ui(ui,|ui|{
+                for m in Material::ALL {
+                    ui.selectable_value(material,m,m.label());
+                }
+            });
+        let (area,response)=ui.allocate_exact_size(vec2(40.,21.),egui::Sense::hover());
+        let [low,mid,high]=material.reflection();
+        for (n,(r,color)) in [(low,GOLD),(mid,AQUA),(high,BLUE)].into_iter().enumerate() {
+            let x=area.left()+n as f32*13.;
+            let bar=Rect::from_min_max(pos2(x,area.bottom()-area.height()*r),pos2(x+10.,area.bottom()));
+            ui.painter().rect_filled(bar,1.,trace_color(ui,color));
+        }
+        response.on_hover_text(format!("Approximate reflected pressure\nLow   {:.0}%     Mid   {:.0}%     High   {:.0}%\nGeneric assemblies. Diffuser scattering is estimated.",low*100.,mid*100.,high*100.));
+    });
+}
+
+pub(super) fn quality(ui: &mut Ui, s: &mut Room) {
+    ui.horizontal_wrapped(|ui|{
+        for (q,name,help) in [
+            (Quality::Direct,"Direct","Turn off modeled returns, including the late field."),
+            (Quality::Live,"Live","Floor to spots and overheads. Six surfaces to the room pair."),
+            (Quality::Studio,"Studio","Floor plus one other reflection at close mics. Six at overheads and up to ten at room mics."),
+            (Quality::Detailed,"Detailed","Up to six spot reflections, ten overhead images and all 24 room images per radiating face."),
+        ] {
+            ui.selectable_value(&mut s.treatment.quality,q,name).on_hover_text(help);
+        }
+    });
+}
+pub(super) fn surfaces(ui: &mut Ui, s: &mut Room) {
+    panel(ui, "Surfaces", BLUE, |ui| {
+        let walls = &mut s.treatment.walls;
+        for (wall, label) in [
+            (Wall::Floor, "Floor"),
+            (Wall::Ceiling, "Ceiling"),
+            (Wall::Left, "Left"),
+            (Wall::Right, "Right"),
+            (Wall::Back, "Back"),
+            (Wall::Front, "Front"),
+        ] {
+            assembly(ui, label, &mut walls[wall as usize]);
+        }
+    });
+    panel(ui, "Drum rug", GOLD, |ui| {
+        let r = &mut s.treatment.rug;
+        ui.checkbox(&mut r.enabled, "Cover part of the floor");
+        if r.enabled {
+            assembly(ui, "Surface", &mut r.material);
+            slider(ui, "Width", &mut r.size[0], 0.1, s.width, 2.2, " m");
+            slider(ui, "Depth", &mut r.size[1], 0.1, s.depth, 1.8, " m");
+            slider(
+                ui,
+                "From left",
+                &mut r.centre[0],
+                0.,
+                s.width,
+                s.width * 0.5,
+                " m",
+            );
+            slider(ui, "From back", &mut r.centre[1], 0., s.depth, 1.45, " m");
+        }
+    });
+}
+
+pub(super) fn decay(ui: &mut Ui, s: &mut Room) {
+    let manual = Room::default();
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Decay");
+        ui.selectable_value(&mut s.treatment.physical, true, "From surfaces");
+        ui.selectable_value(&mut s.treatment.physical, false, "Manual");
+    });
+    if !s.treatment.physical {
+        slider(ui, "Decay (T60)", &mut s.rt60, 0.15, 3.5, manual.rt60, " s");
+        slider(ui, "HF damping", &mut s.damping, 0., 1., manual.damping, "");
+    }
+    let d = s.decay();
+    let [lo, mid, hi] = d.seconds;
+    ui.weak(format!("T60    Low {lo:.2}    Mid {mid:.2}    High {hi:.2} s"))
+        .on_hover_text(format!("Estimated decay to −60 dB\nVolume   {:.1} m³\nMean free path   {:.2} m\nFloor absorption at 1 kHz   {:.0}%",d.volume,d.free_path,100.*d.faces[Wall::Floor as usize][1]));
+}

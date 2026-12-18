@@ -179,3 +179,19 @@ fn equal_distance_placement_works_for_a_rotated_overhead_pair() {
         }
     }
 }
+
+#[test]
+fn a_source_at_the_room_centre_has_one_image_per_corner() {
+    let room = Bounds::new(&Kit::default());
+    let p = room.size * 0.5;
+    let mut count = 0;
+    for a in Wall::ALL {
+        for b in Wall::ALL {
+            if let Some(ray) = Ray::reflected(&room, p, p, a, Some(b)) {
+                count += 1;
+                near((ray.image_vector(ray.departure) + ray.arrival).norm(), 0.);
+            }
+        }
+    }
+    assert_eq!(count, 18);
+}

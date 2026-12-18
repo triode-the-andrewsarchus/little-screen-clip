@@ -11,6 +11,7 @@ mod pads;
 mod pickup;
 mod profiles;
 mod sound;
+mod space;
 mod stage;
 mod surface;
 mod take;

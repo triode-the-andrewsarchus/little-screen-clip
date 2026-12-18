@@ -141,6 +141,7 @@ fn travel(metres: f32) -> f32 {
 const DISTANT_IMPACT: f32 = 1.1;
 
 mod microphones;
+pub(super) mod paths;
 use microphones::{History, Mics, Pickup};
 
 // A ray with at most two bounces is shorter than three room

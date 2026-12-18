@@ -393,7 +393,10 @@ fn spaced_cymbal_pickups_spread_the_impulse_without_changing_energy_or_arrival()
 #[test]
 fn overheads_keep_the_pitched_tom_arrival_and_reset_when_the_pair_collapses() {
     let mut m = Mics::new();
-    let mut kit = Kit::default();
+    let mut kit = Kit {
+        reflections: 0.,
+        ..Default::default()
+    };
     let v = Voice::new(2, kit.pieces[2]);
     m.set(2, &kit, 3);
     let arrival = [m.current.taps[2], m.current.taps[3]];
@@ -463,7 +466,11 @@ fn snare_overheads_hear_the_wire_path_after_the_direct_arrival() {
 
 #[test]
 fn kick_overheads_reduce_off_axis_bass_and_keep_the_geometric_arrival() {
-    let mut k = Kit::default();
+    // Isolate the direct path. Reflections arrive on other axes.
+    let mut k = Kit {
+        reflections: 0.,
+        ..Default::default()
+    };
     k.pieces[KICK].inside = Some(0.5);
     let v = Voice::new(KICK, k.pieces[KICK]);
     let mut m = Mics::new();
@@ -1222,14 +1229,15 @@ fn floor_spill_follows_the_receiving_mic_even_when_the_room_pair_is_muted() {
             })
             .collect::<Vec<_>>()
     };
-    kit.space.damping = 0.;
+    kit.space.treatment.walls[Wall::Floor as usize] = acoustics::Material::Tile;
     let hard = impulse(&kit);
-    // Two causal interpolation taps per arrival.
-    assert_eq!(hard.len(), 4);
+    // Two causal interpolation taps at the onset of each arrival.
+    // The filters leave a tail only on the reflected pressure.
+    assert!(hard.len() > 4);
     assert_eq!(hard[1].0, hard[0].0 + 1);
     assert_eq!(hard[3].0, hard[2].0 + 1);
     assert!(hard[2].0 > hard[0].0 + 100);
-    kit.space.damping = 1.;
+    kit.space.treatment.walls[Wall::Floor as usize] = acoustics::Material::Padded;
     let soft = impulse(&kit);
     assert_eq!(soft[..2], hard[..2]);
     for i in 2..4 {
@@ -2411,7 +2419,11 @@ fn switching_during_a_hit_restores_the_original_mix_and_room_tail() {
 
 #[test]
 fn kick_translation_cancels_across_the_shell_but_its_rings_remain_audible() {
-    let mut kit = Kit::default();
+    // Isolate the direct path. Reflections arrive on other axes.
+    let mut kit = Kit {
+        reflections: 0.,
+        ..Default::default()
+    };
     kit.positions.0[KICK] = [0.25, 0.36];
     let mut voice = Voice::new(KICK, kit.pieces[KICK]);
     let mut m = Mics::new();

@@ -41,13 +41,14 @@ impl Wall {
         let axis = self.axis();
         let offset = end - start;
         let t = (self.plane(bounds) - start[axis]) / offset[axis];
-        if !(0.0..=1.).contains(&t) {
+        const EPS: f32 = 2e-6;
+        if !(-EPS..=1. + EPS).contains(&t) {
             return None;
         }
-        let mut point = start + offset * t;
+        let mut point = start + offset * t.clamp(0., 1.);
         point[axis] = self.plane(bounds);
         (0..3)
-            .all(|i| i == axis || (0.0..bounds.size[i]).contains(&point[i]))
+            .all(|i| (-EPS..=bounds.size[i] + EPS).contains(&point[i]))
             .then_some(point)
     }
 }
@@ -101,6 +102,14 @@ impl Ray {
         };
         let via = bounces[1].map_or(receiver, |b| b.point);
         let point = first.intercept(bounds, via, first_image)?;
+        // When both walls meet at the impact point, two orders produce
+        // the same image. Keep one path, including on positive planes.
+        if let Some(last) = bounces[1]
+            && (last.point - point).norm_squared() < 2e-11
+            && first.axis() > last.wall.axis()
+        {
+            return None;
+        }
         bounces[0] = Some(Bounce { wall: first, point });
         Some(Self {
             distance: (receiver - image).norm(),

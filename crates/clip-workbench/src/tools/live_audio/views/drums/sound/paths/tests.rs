@@ -1,0 +1,179 @@
+use super::*;
+use acoustics::Material;
+
+#[test]
+fn floor_return_in_the_audio_signal_has_the_predicted_comb_spacing() {
+    let mut signal = Wave::default();
+    let p = Point::new(1., 1., 0.8);
+    let q = Point::new(1., 1., 2.);
+    let b = placement::Bounds::new(&Kit::default());
+    let taps = [
+        Ray::direct(p, q),
+        Ray::reflected(&b, p, q, Wall::Floor, None).unwrap(),
+    ]
+    .map(|ray| {
+        Arrival {
+            ray,
+            gain: [1.; 3],
+            cancellation: 0.,
+        }
+        .tap(0.)
+    });
+    for (i, t) in taps.iter().enumerate() {
+        let expected = travel([1.2, 2.8][i]);
+        assert!((t.delay as f32 + t.fraction - expected).abs() < 0.001);
+    }
+    signal.emit(0, 1., 0.);
+    let response = |hz: f32| {
+        let mut part = [0.; 2];
+        for i in 0..700 {
+            let x = taps
+                .iter()
+                .map(|t| t.sample(&signal, i).reduce_add())
+                .sum::<f32>();
+            let (s, c) = (i as f32 * std::f32::consts::TAU * hz / RATE).sin_cos();
+            part[0] += s * x;
+            part[1] += c * x;
+        }
+        part[0].hypot(part[1])
+    };
+    assert!(response(107.1875) < 0.0001);
+    assert!(response(214.375) > 1.999);
+    assert!(response(321.5625) < 0.001);
+    assert!(response(428.75) > 1.998);
+}
+
+#[test]
+fn reflection_budgets_keep_the_floor_and_bound_every_history_read() {
+    let mut kit = Kit::default();
+    kit.space.width = 10.;
+    kit.space.depth = 12.;
+    kit.space.ceiling = 7.;
+    let g = Geometry::new(&kit);
+    use Quality::*;
+    for (quality, count) in [
+        (Direct, [0, 0, 0]),
+        (Live, [1, 1, 6]),
+        (Studio, [2, 6, 10]),
+        (Detailed, [6, 10, 24]),
+    ] {
+        kit.space.treatment.quality = quality;
+        for (target, n) in [
+            Destination::Close(SNARE, false),
+            Destination::Overhead(0),
+            Destination::Room(0),
+        ]
+        .into_iter()
+        .zip(count)
+        {
+            let p = Projector {
+                id: SNARE,
+                target,
+                geometry: &g,
+                kit: &kit,
+            };
+            let paths = p.images(false);
+            assert_eq!(paths.len(), n);
+            if n > 0 {
+                assert_eq!(paths[0].ray.bounces[0].unwrap().wall, Wall::Floor);
+            }
+            for arrival in paths {
+                assert!(arrival.tap(0.).delay + 1 < HISTORY);
+                assert!(arrival.ray.distance > p.ray(p.origin(false)).distance);
+            }
+        }
+    }
+}
+
+#[test]
+fn underside_wire_pressure_uses_its_own_floor_image_at_the_overheads() {
+    let mut kit = Kit {
+        room: 0.,
+        bleed: 0.,
+        ..Default::default()
+    };
+    kit.space.treatment.quality = Quality::Live;
+    kit.bar.pattern = Polar::Omni;
+    let g = Geometry::new(&kit);
+    let floor = Ray::reflected(
+        &g.bounds,
+        g.instruments[SNARE].faces[1],
+        g.overhead[0].position,
+        Wall::Floor,
+        None,
+    )
+    .unwrap();
+    let t = travel(floor.distance) as usize;
+    let bounce = floor.bounces[0].unwrap().point;
+    let rug = &mut kit.space.treatment.rug;
+    rug.centre = [bounce.x, bounce.y];
+    rug.material = Material::Panel;
+    let mut voice = Voice::new(SNARE, kit.pieces[SNARE]);
+    let waves = [false, true].map(|on| {
+        kit.space.treatment.rug.enabled = on;
+        let mut mic = Mics::new();
+        mic.set(SNARE, &kit, 3);
+        let mut wave = Vec::new();
+        for n in 0..t + 6 {
+            voice.under_detail = f32::from(n == 0);
+            let mut bus = Levels::default();
+            mic.capture(SNARE, [0.; 2], &voice, &mut bus);
+            wave.push(bus[OVERHEAD][0]);
+        }
+        wave
+    });
+    assert_eq!(waves[0][..t], waves[1][..t]);
+    let peak = |x: &[f32]| x[t..].iter().map(|v| v.abs()).fold(0., f32::max);
+    assert!(peak(&waves[0]) > 0.01);
+    assert!(peak(&waves[1]) < 0.2 * peak(&waves[0]));
+}
+
+#[test]
+fn raising_the_ceiling_and_moving_a_room_mic_change_only_the_expected_flights() {
+    let mut kit = Kit::default();
+    let distances = |kit: &Kit| {
+        let g = Geometry::new(kit);
+        let p = Projector {
+            id: RIDE,
+            target: Destination::Room(0),
+            geometry: &g,
+            kit,
+        };
+        [Wall::Floor, Wall::Ceiling, Wall::Left].map(|wall| {
+            p.images(false)
+                .into_iter()
+                .find(|v| v.ray.bounces[0].unwrap().wall == wall)
+                .unwrap()
+                .ray
+                .distance
+        })
+    };
+    let a = distances(&kit);
+    kit.space.ceiling += 0.5;
+    let b = distances(&kit);
+    assert!(b[1] > a[1] && b[0] == a[0] && b[2] == a[2]);
+    kit.placement.room_x -= 0.25;
+    let c = distances(&kit);
+    assert!(c[2] < b[2]);
+}
+
+#[test]
+fn free_field_falls_by_six_db_and_a_plate_flips_its_low_lobe() {
+    let kit = Kit::default();
+    let mut g = Geometry::new(&kit);
+    let body = g.instruments[RIDE];
+    g.room[0].pattern = Polar::Omni;
+    let mut values = Vec::new();
+    for d in [1., 2., -1.] {
+        g.room[0].position = body.anchor + body.axes.normal * d;
+        let p = Projector {
+            id: RIDE,
+            target: Destination::Room(0),
+            geometry: &g,
+            kit: &kit,
+        };
+        values.push(p.arrival(p.ray(body.anchor), false).gain[0]);
+    }
+    assert!((values[0] / values[1] - 2.).abs() < 0.001);
+    assert!((values[0] + values[2]).abs() < 1e-5);
+}
