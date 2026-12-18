@@ -43,7 +43,7 @@ fn attached_capsules_and_strike_points_rotate_with_the_heads() {
         let g = Geometry::new(&k);
         let body = g.instruments[SNARE];
         let positions = g.close[SNARE].map(|mic| {
-            assert!(!mic.internal && !mic.adjusted && !body.contains(mic.position));
+            assert!(!mic.internal && mic.limit.is_none() && !body.contains(mic.position));
             near(mic.axis.norm(), 1.);
             (
                 body.axes.local(mic.position - body.center),
@@ -101,10 +101,10 @@ fn low_tilted_drums_and_long_mic_stands_respect_all_six_boundaries() {
     assert!(
         g.overhead
             .into_iter()
-            .all(|m| m.adjusted && inside(m.position))
+            .all(|m| m.limit.is_some() && inside(m.position))
     );
     for (id, ins) in g.instruments.iter().enumerate() {
-        assert!(ins.adjusted);
+        assert!(ins.limit.is_some());
         for face in ins.faces {
             for i in 0..128 {
                 assert!(inside(face + ins.radius * ins.axes.radial(i as f32 * 0.05)));
@@ -194,4 +194,98 @@ fn a_source_at_the_room_centre_has_one_image_per_corner() {
         }
     }
     assert_eq!(count, 18);
+}
+
+#[test]
+fn independent_stands_transfer_the_actual_bar_and_stay_put_when_kit_moves() {
+    let mut k = Kit::preset(0);
+    k.space = Room::PRESETS[0].room;
+    k.set_overhead_height(3.2);
+    k.placement.bar_tilt = 35.;
+    k.placement.bar_yaw = -62.;
+    k.placement.room_yaw = 172.;
+    k.placement.room_angle = 106.;
+    let g = Geometry::new(&k);
+    assert_eq!(g.overhead[0].limit, Some(Limit::Surface(Wall::Ceiling)));
+    Pair::Overheads.unlink(&mut k, &g);
+    Pair::Room.unlink(&mut k, &g);
+    k.placement.kit_x += 0.25;
+    k.placement.kit_y += 0.15;
+    assert!(k.valid());
+    let read: Kit = serde_json::from_value(serde_json::to_value(k).unwrap()).unwrap();
+    let moved = Geometry::new(&read);
+    for (old, new) in g
+        .overhead
+        .into_iter()
+        .chain(g.room)
+        .zip(moved.overhead.into_iter().chain(moved.room))
+    {
+        near((old.axis - new.axis).norm(), 0.);
+        assert_eq!(old.position, new.position);
+        assert!(new.limit.is_none());
+    }
+    let target = Destination::Overhead(1);
+    let position = Point::new(1., 1., 1.);
+    target.move_to(&mut k, &moved, position);
+    let g = Geometry::new(&k);
+    assert_eq!(g.overhead[0], moved.overhead[0]);
+    assert_eq!(g.overhead[1].position, position);
+    k.balance_overheads(SNARE);
+    let g = Geometry::new(&k);
+    let [l, r] = g
+        .overhead
+        .map(|c| (g.instruments[SNARE].anchor - c.position).norm());
+    near(l, r);
+    assert!(k.valid());
+}
+
+#[test]
+fn dragged_spots_round_trip_in_their_own_rotated_head_frames() {
+    for (id, bottom, inside) in [
+        (SNARE, true, false),
+        (KICK, true, false),
+        (KICK, false, true),
+        (2, false, false),
+    ] {
+        let mut k = Kit::preset(0);
+        k.placement.stands[id].yaw = -58.;
+        if inside {
+            k.pieces[id].inside = Some(0.4);
+        }
+        let g = Geometry::new(&k);
+        let b = g.instruments[id];
+        let wanted = b.faces[usize::from(bottom)]
+            + b.axes.radial(1.6) * b.radius * 0.45
+            + b.axes.normal * if bottom || inside { -0.126 } else { 0.126 };
+        let d = Destination::Close(id, bottom);
+        d.move_to(&mut k, &g, wanted);
+        assert!(k.valid());
+        let new = Geometry::new(&k);
+        near((d.mic(&new).position - wanted).norm(), 0.);
+        assert_eq!(
+            new.close[id][usize::from(!bottom)],
+            g.close[id][usize::from(!bottom)]
+        );
+        assert_eq!(d.mic(&new).internal, inside);
+    }
+}
+
+#[test]
+fn dragging_a_linked_capsule_moves_the_pair_without_changing_spread() {
+    let mut k = Kit::preset(0);
+    let g = Geometry::new(&k);
+    let delta = Point::new(0.18, -0.12, 0.07);
+    for d in [Destination::Overhead(1), Destination::Room(0)] {
+        d.move_to(&mut k, &g, d.mic(&g).position + delta);
+    }
+    assert!(k.valid());
+    let moved = Geometry::new(&k);
+    for (old, new) in g
+        .overhead
+        .iter()
+        .chain(&g.room)
+        .zip(moved.overhead.iter().chain(&moved.room))
+    {
+        near((old.position + delta - new.position).norm(), 0.);
+    }
 }

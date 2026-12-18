@@ -4,7 +4,7 @@ use super::*;
 use acoustics::modes::Spectrum;
 use acoustics::{Material, Quality};
 use controls::slider;
-use placement::Wall;
+use placement::{Destination, Geometry, Pair, Wall};
 use std::sync::Arc;
 
 fn spectrum(ui: &Ui, s: &Room) -> Arc<Spectrum> {
@@ -60,6 +60,70 @@ pub(super) fn preset(ui: &mut Ui, room: &mut Room) {
         "Load room dimensions, surfaces and room mic spacing.",
         |p| p.description,
     ));
+}
+
+pub(super) fn mount(ui: &mut Ui, k: &mut Kit, pair: Pair) -> bool {
+    let free = pair.stands(&mut k.placement).is_some();
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .selectable_label(!free, "Stereo bar")
+            .on_hover_text("Recall the bar geometry and follow the kit")
+            .clicked()
+        {
+            *pair.stands(&mut k.placement) = None;
+        }
+        if ui
+            .selectable_label(free, "Independent")
+            .on_hover_text(
+                "Put each mic on its own stand. Keep both positions when moving the kit.",
+            )
+            .clicked()
+            && !free
+        {
+            pair.unlink(k, &Geometry::new(k));
+        }
+    });
+    pair.stands(&mut k.placement).is_some()
+}
+
+pub(super) fn stand_position(ui: &mut Ui, k: &mut Kit, id: usize, d: Destination) {
+    let Some((pair, side)) = d.pair() else {
+        return;
+    };
+    let g = Geometry::new(k);
+    let c = d.mic(&g);
+    let mut position = c.position;
+    for (axis, name) in ["From left", "From back", "Above floor"]
+        .into_iter()
+        .enumerate()
+    {
+        let max = g.bounds.size[axis] - 0.01;
+        let reset = [0.5 * g.bounds.size.x, g.bounds.origin.y, 1.6][axis].clamp(0.01, max);
+        slider(ui, name, &mut position[axis], 0.01, max, reset, " m");
+    }
+    if position != c.position {
+        d.move_to(k, &g, position);
+    }
+    if let Some(stands) = pair.stands(&mut k.placement) {
+        let mic = &mut stands[side];
+        slider(ui, "Tilt from up", &mut mic.tilt, 0., 180., 90., "°");
+        slider(ui, "Azimuth", &mut mic.yaw, -180., 180., 0., "°");
+        if ui.button(format!("Aim at {}", NAMES[id])).clicked() {
+            mic.aim(g.instruments[id].anchor - position);
+        }
+    }
+}
+
+pub(super) fn pair_positions(ui: &mut Ui, k: &mut Kit, id: usize, pair: Pair) {
+    for (i, label) in ["Left stand", "Right stand"].into_iter().enumerate() {
+        ui.collapsing(label, |ui| {
+            let destination = match pair {
+                Pair::Room => Destination::Room(i),
+                Pair::Overheads => Destination::Overhead(i),
+            };
+            stand_position(ui, k, id, destination);
+        });
+    }
 }
 
 pub(super) fn quality(ui: &mut Ui, s: &mut Room) {

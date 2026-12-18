@@ -470,12 +470,23 @@ impl Drums {
         }
         let ids = self.kit.bank(self.play.percussion);
         let geometry = placement::Geometry::new(&self.kit);
-        let s = &mut self.kit.space;
         let base = Room::default();
         panel(ui, "Live room", BLUE, |ui| {
-            space::preset(ui, s);
-            space::quality(ui, s);
-            room_plan(ui, s, self.play.selected, &geometry, ids);
+            space::preset(ui, &mut self.kit.space);
+            space::quality(ui, &mut self.kit.space);
+            if space::mount(ui, &mut self.kit, placement::Pair::Room) {
+                space::pair_positions(ui, &mut self.kit, self.play.selected, placement::Pair::Room);
+                return;
+            }
+            let s = &mut self.kit.space;
+            room_plan(
+                ui,
+                s,
+                self.play.selected,
+                &geometry,
+                ids,
+                self.kit.placement.room_yaw,
+            );
             slider(
                 ui,
                 "Distance",
@@ -504,6 +515,7 @@ impl Drums {
                 " m",
             );
         });
+        let s = &mut self.kit.space;
         panel(ui, "Dimensions & decay", GOLD, |ui| {
             slider(ui, "Width", &mut s.width, 3., 10., base.width, " m");
             slider(ui, "Depth", &mut s.depth, 3.5, 12., base.depth, " m");
@@ -523,6 +535,7 @@ fn room_plan(
     selected: usize,
     geometry: &placement::Geometry,
     ids: impl Iterator<Item = usize>,
+    yaw: f32,
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 209.), Sense::hover());
     let p = ui.painter_at(rect);
@@ -531,22 +544,24 @@ fn room_plan(
     p.rect_filled(walls.expand(2.), 3., ui.visuals().weak_text_color());
     p.rect_filled(walls, 1., plot_bg(ui));
     let pos = |v: placement::Point| walls.left_bottom() + vec2(v.x, -v.y) * scale;
-    let hit = ui.interact(
-        walls,
-        ui.scope_id().with("room-pair"),
-        Sense::click_and_drag(),
-    );
-    if let Some(pt) = hit.interact_pointer_pos() {
-        let offset = (pt - walls.min) / scale;
-        s.distance = (s.depth - offset.y - geometry.bounds.origin.y).clamp(0.9, s.depth - 1.7);
-        s.spacing = (2.
-            * (offset.x - 0.5 * (geometry.room[0].position.x + geometry.room[1].position.x)))
-            .abs()
-            .min(s.width - 0.5);
+    if yaw == 0. {
+        let hit = ui.interact(
+            walls,
+            ui.scope_id().with("room-pair"),
+            Sense::click_and_drag(),
+        );
+        if let Some(pt) = hit.interact_pointer_pos() {
+            let offset = (pt - walls.min) / scale;
+            s.distance = (s.depth - offset.y - geometry.bounds.origin.y).clamp(0.9, s.depth - 1.7);
+            s.spacing = (2.
+                * (offset.x - 0.5 * (geometry.room[0].position.x + geometry.room[1].position.x)))
+                .abs()
+                .min(s.width - 0.5);
+        }
+        hit.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text(
+            "Drag either room mic to set distance and spacing. The other mic mirrors it.",
+        );
     }
-    hit.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text(
-        "Drag either room mic to set distance and spacing. The other mic mirrors it.",
-    );
     for i in ids {
         let point = pos(geometry.instruments[i].anchor);
         let radius = (geometry.instruments[i].radius * scale).max(2.);
@@ -570,7 +585,7 @@ fn room_plan(
         );
         p.circle_filled(tip, 7., trace_color(ui, AQUA));
         p.circle_stroke(tip, 7., (1., plot_bg(ui)));
-        if s.spacing * scale > 14. {
+        if (pair[0] - pair[1]).norm() * scale > 14. {
             p.text(
                 tip,
                 egui::Align2::CENTER_CENTER,
@@ -604,7 +619,9 @@ impl Drums {
         let half = (width - 92.) * 0.5;
         // The microphones cannot differ in path length by more than
         // their separation. Keep near-coincident delays visible.
-        let limit_ms = (placement::milliseconds(self.kit.spread * 0.01)).max(0.1);
+        let geometry = placement::Geometry::new(&self.kit);
+        let [left, right] = geometry.overhead.map(|c| c.position);
+        let limit_ms = placement::milliseconds((left - right).norm()).max(0.1);
         let font = FontId::proportional(row.clamp(10., 14.));
         let label = ui.visuals().text_color();
         for (column, title) in ["Earlier mic", "Stronger mic"].into_iter().enumerate() {
@@ -637,7 +654,7 @@ impl Drums {
             if response.hovered() || self.play.selected == id {
                 p.rect_filled(area, 3., ui.visuals().faint_bg_color);
             }
-            let [l, r] = sound::overheads(id, &self.kit);
+            let [l, r] = geometry.overhead_paths(id);
             let lag = placement::milliseconds(l.distance - r.distance);
             let difference = db(r.gain(1.)) - db(l.gain(1.));
             let y = area.center().y;

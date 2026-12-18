@@ -176,12 +176,16 @@ fn diameter(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
 pub(super) fn overheads(ui: &mut Ui, k: &mut Kit, id: usize) {
     ui.horizontal_wrapped(|ui| {
         for (name, pattern, spacing, angle) in StereoBar::SETUPS {
-            let active = k.bar.pattern == pattern && k.spread == spacing && k.bar.angle == angle;
+            let active = k.placement.overhead_stands.is_none()
+                && k.bar.pattern == pattern
+                && k.spread == spacing
+                && k.bar.angle == angle;
             if ui
                 .selectable_label(active, name)
                 .on_hover_text(format!("{spacing} cm spacing · {angle}° between axes"))
                 .clicked()
             {
+                k.placement.overhead_stands = None;
                 k.bar.pattern = pattern;
                 k.spread = spacing;
                 k.bar.angle = angle;
@@ -191,6 +195,12 @@ pub(super) fn overheads(ui: &mut Ui, k: &mut Kit, id: usize) {
     ui.horizontal(|ui| {
         pickup::polar(ui, &mut k.bar.pattern, AQUA);
     });
+    slider(ui, "Reflections", &mut k.reflections, 0., 1., 0.65, "");
+    if space::mount(ui, k, placement::Pair::Overheads) {
+        space::pair_positions(ui, k, id, placement::Pair::Overheads);
+        pickup::bar_view(ui, k, id);
+        return;
+    }
     if k.bar.pattern != Polar::Omni {
         slider(ui, "Pair angle", &mut k.bar.angle, 0., 180., 90., "°");
     }
@@ -216,7 +226,6 @@ pub(super) fn overheads(ui: &mut Ui, k: &mut Kit, id: usize) {
             format!("At ceiling · lower to {clearance:.0} cm or raise the ceiling"),
         );
     }
-    slider(ui, "Reflections", &mut k.reflections, 0., 1., 0.65, "");
     slider(ui, "Spacing", &mut k.spread, 0., 240., 90., " cm");
     slider(ui, "Left / right", &mut k.bar.offset, -90., 90., 0., " cm");
     ui.horizontal_wrapped(|ui| {
@@ -241,7 +250,7 @@ pub(super) fn overheads(ui: &mut Ui, k: &mut Kit, id: usize) {
     if placement::Geometry::new(k)
         .overhead
         .iter()
-        .any(|c| c.adjusted)
+        .any(|c| c.limit.is_some())
         && height <= clearance
     {
         ui.colored_label(

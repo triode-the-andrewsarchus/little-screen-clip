@@ -94,7 +94,7 @@ impl Drums {
             {
                 *mount = placement::Stand::factory(id);
             }
-            if body.adjusted {
+            if body.limit.is_some() {
                 ui.colored_label(
                     ui.visuals().warn_fg_color,
                     format!("Room limit · {:.1} cm high", body.anchor.z * 100.),

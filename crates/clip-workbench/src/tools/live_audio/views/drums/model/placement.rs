@@ -2,7 +2,9 @@
 //! the room and Z points up from the floor. Positive polar angles on a
 //! playing surface still turn clockwise, as on the existing stage.
 use super::*;
+mod edit;
 mod ray;
+pub use edit::*;
 #[cfg(test)]
 mod tests;
 use nalgebra::Vector3;
@@ -87,6 +89,9 @@ pub struct Placement {
     pub room_tilt: f32,
     pub room_angle: f32,
     pub room_pattern: Polar,
+    /// Releasing a bar puts its two capsules on independent floor stands.
+    pub overhead_stands: Option<[MicStand; 2]>,
+    pub room_stands: Option<[MicStand; 2]>,
 }
 
 impl Default for Placement {
@@ -103,6 +108,8 @@ impl Default for Placement {
             room_tilt: 100.,
             room_angle: 0.,
             room_pattern: Polar::Omni,
+            room_stands: None,
+            overhead_stands: None,
         }
     }
 }
@@ -110,6 +117,12 @@ impl Default for Placement {
 impl Placement {
     pub(super) fn valid(&self) -> bool {
         self.stands.iter().all(Stand::valid)
+            && self
+                .room_stands
+                .iter()
+                .chain(&self.overhead_stands)
+                .flatten()
+                .all(MicStand::valid)
             && [self.kit_x, self.kit_y, self.bar_y, self.room_x]
                 .into_iter()
                 .all(|v| v.abs() <= 30.)
@@ -203,7 +216,7 @@ pub struct Instrument {
     pub faces: [Point; 2],
     pub radius: f32,
     pub depth: f32,
-    pub adjusted: bool,
+    pub limit: Option<Limit>,
 }
 
 impl Instrument {
@@ -244,7 +257,7 @@ impl Instrument {
             faces: [center + front, center - front],
             radius,
             depth,
-            adjusted: center != requested,
+            limit: Limit::between(requested, center),
         }
     }
 
@@ -285,7 +298,9 @@ impl Instrument {
             capsule.position = face + delta * fraction.clamp(0., 1.);
         }
         capsule.internal = internal;
-        capsule.adjusted |= r != mic.radial;
+        if r != mic.radial {
+            capsule.limit.get_or_insert(Limit::Shell);
+        }
         capsule
     }
 }
@@ -295,7 +310,7 @@ pub struct Capsule {
     pub position: Point,
     pub axis: Point,
     pub pattern: Polar,
-    pub adjusted: bool,
+    pub limit: Option<Limit>,
     pub internal: bool,
 }
 impl Capsule {
@@ -305,7 +320,7 @@ impl Capsule {
             position,
             axis,
             pattern,
-            adjusted: position != point,
+            limit: Limit::between(point, position),
             internal: false,
         }
     }
@@ -329,7 +344,17 @@ struct Bar {
     polar: Polar,
 }
 impl Bar {
-    fn capsules(&self, bounds: &Bounds) -> [Capsule; 2] {
+    fn capsules(&self, bounds: &Bounds, independent: Option<[MicStand; 2]>) -> [Capsule; 2] {
+        if let Some(stands) = independent {
+            return stands.map(|s| {
+                Capsule::new(
+                    bounds,
+                    s.position.into(),
+                    Frame::new(s.tilt, s.yaw).normal,
+                    self.polar,
+                )
+            });
+        }
         let (s, c) = (self.angle.to_radians() * 0.5).sin_cos();
         [-1., 1.].map(|side| {
             let position = self.center + self.frame.right * (0.5 * side * self.spacing);
@@ -360,6 +385,14 @@ impl Kit {
     pub fn balance_overheads(&mut self, id: usize) {
         let g = Geometry::new(self);
         let m = &mut self.placement;
+        if let Some(stands) = &mut m.overhead_stands {
+            // Shrink the longer arm, never push a capsule through a boundary.
+            let source = g.instruments[id].anchor;
+            let arms = g.overhead.map(|c| c.position - source);
+            let far = usize::from(arms[1].norm_squared() > arms[0].norm_squared());
+            stands[far].position = (source + unit(arms[far]) * arms[1 - far].norm()).into();
+            return;
+        }
         let center = Point::new(self.bar.offset * 0.01, m.bar_y, 0.);
         let baseline = Frame::new(0., m.bar_yaw).right;
         let offset = baseline.dot(&(g.instruments[id].anchor - g.bounds.origin - center));
@@ -388,7 +421,7 @@ impl Geometry {
             angle: k.bar.angle,
             polar: k.bar.pattern,
         }
-        .capsules(&bounds);
+        .capsules(&bounds, m.overhead_stands);
         let room = Bar {
             center: bounds.origin + Point::new(m.room_x, k.space.distance, k.space.height),
             spacing: k.space.spacing,
@@ -396,7 +429,7 @@ impl Geometry {
             angle: m.room_angle,
             polar: m.room_pattern,
         }
-        .capsules(&bounds);
+        .capsules(&bounds, m.room_stands);
         Self {
             bounds,
             instruments,

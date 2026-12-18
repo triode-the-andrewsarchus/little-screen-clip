@@ -151,7 +151,7 @@ fn rejection(
         }
         let capsule=geometry.instruments[id].close(&geometry.bounds,*mic,bottom);
         let gain=capsule.gain(geometry.instruments[source].anchor).abs();
-        if capsule.adjusted {ui.colored_label(ui.visuals().warn_fg_color,"Mic at room or shell limit");}
+        if capsule.limit.is_some() {ui.colored_label(ui.visuals().warn_fg_color,"Mic at room or shell limit");}
         let text = if gain < 0.001 {"< −60".to_string()} else { format!("{:.1}",20.*gain.log10()) };
         ui.label(format!("{}  {text} dB",NAMES[source])).on_hover_text("Off-axis response relative to the same sound directly in front. Excludes distance loss and mixer settings.");
         if mic.bass_lift()>0. { ui.weak(format!("Bass +{:.1} dB",20.*(1.+mic.bass_lift()).log10())); }
@@ -198,15 +198,22 @@ pub(super) fn bar_view(ui: &mut Ui, k: &mut Kit, id: usize) {
     let p = ui.painter_at(r);
     p.rect_filled(r, 6., plot_bg(ui));
     let base = pos2(r.center().x, r.bottom() - 20.);
-    let unit = ((r.width() - 26.) / 4.2)
+    let half_width = geometry
+        .overhead
+        .iter()
+        .map(|c| (c.position.x - geometry.bounds.origin.x).abs())
+        .fold(2.1_f32, f32::max);
+    let unit = ((r.width() - 26.) / (half_width * 2.))
         .min((r.height() - 55.) / k.space.ceiling.max(k.overhead_height()));
     let pos = |v: Point| base + vec2(v.x - geometry.bounds.origin.x, -v.z) * unit;
     let source = pos(geometry.instruments[id].anchor);
     p.hline(r.shrink(9.).x_range(), base.y, (1., plot_grid(ui)));
-    p.line_segment(
-        geometry.overhead.map(|c| pos(c.position)),
-        (3., ui.visuals().weak_text_color()),
-    );
+    if k.placement.overhead_stands.is_none() {
+        p.line_segment(
+            geometry.overhead.map(|c| pos(c.position)),
+            (3., ui.visuals().weak_text_color()),
+        );
+    }
     for (i, side) in [-1., 1.].into_iter().enumerate() {
         let capsule = geometry.overhead[i];
         let mic = pos(capsule.position);
@@ -273,6 +280,9 @@ pub(super) fn bar_view(ui: &mut Ui, k: &mut Kit, id: usize) {
         FontId::proportional(12.),
         ui.visuals().text_color(),
     );
+    if k.placement.overhead_stands.is_some() {
+        return;
+    }
     let response = response.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text("Drag the pair sideways or up and down. Times are acoustic arrivals before alignment. Gain shows directional pickup alone. Ø marks a reversed rear lobe.");
     if response.dragged() {
         let delta = response.drag_delta() / unit;

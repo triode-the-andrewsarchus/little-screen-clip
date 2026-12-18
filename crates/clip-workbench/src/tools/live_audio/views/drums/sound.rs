@@ -117,6 +117,7 @@ impl Overhead {
     }
 }
 
+#[cfg(test)]
 pub fn overheads(i: usize, k: &Kit) -> [Overhead; 2] {
     Geometry::new(k).overhead_paths(i)
 }

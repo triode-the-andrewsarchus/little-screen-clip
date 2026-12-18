@@ -194,7 +194,7 @@ fn rooms_fit_the_default_rig_and_remain_editable_after_round_trip() {
         let g = Geometry::new(&k);
         let label = k.space.preset().unwrap().name;
         for mic in g.room {
-            assert!(!mic.adjusted, "{label} · {:?}", mic.position);
+            assert!(mic.limit.is_none(), "{label} · {:?}", mic.position);
         }
         let encoded = serde_json::to_string(&k).unwrap();
         let changed: Kit = serde_json::from_str(&encoded).unwrap();

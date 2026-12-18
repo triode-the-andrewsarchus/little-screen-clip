@@ -2,27 +2,13 @@
 //! destination names a physical capsule, before polarity and bus gains.
 use super::*;
 use acoustics::{Bands, Quality};
-use placement::Capsule;
 use wide::f32x4;
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Destination {
-    Close(usize, bool),
-    Overhead(usize),
-    Room(usize),
-}
+pub use placement::Destination;
 
 impl Destination {
-    pub fn mic(self, g: &Geometry) -> Capsule {
-        match self {
-            Self::Close(i, bottom) => g.close[i][usize::from(bottom)],
-            Self::Overhead(side) => g.overhead[side],
-            Self::Room(side) => g.room[side],
-        }
-    }
-
     // Preserve the floor before ranking the other images. The live
     // budget includes the floor even for the nearest spot microphone.
     fn budget(self, quality: Quality) -> (usize, usize) {
