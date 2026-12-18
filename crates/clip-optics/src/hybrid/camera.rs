@@ -12,22 +12,15 @@ mod convolution;
 mod projection;
 mod raster;
 use super::{Grid, Pupil, Response};
+use crate::check_cancelled as check;
 use convolution::Kernel;
 use nalgebra::Vector2;
 use projection::Mesh;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 type V = Vector2<f64>;
 const MAX_AREA: usize = 16 * 1024 * 1024;
 const MAX_RADIUS: usize = 256;
-
-fn check(cancel: &AtomicBool) -> Result<(), String> {
-    if cancel.load(Ordering::Relaxed) {
-        Err("Cancelled".into())
-    } else {
-        Ok(())
-    }
-}
 
 /// Centered detector-space response. A sampled wave PSF uses a regular
 /// grid. Geometric rays and calibrated point responses may be irregular.

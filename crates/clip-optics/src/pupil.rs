@@ -8,6 +8,8 @@ use nalgebra::{SMatrix, SVector};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
+mod amplitude;
+pub use amplitude::Amplitude;
 mod peak;
 pub use peak::Peak;
 

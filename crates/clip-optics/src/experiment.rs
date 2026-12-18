@@ -6,6 +6,7 @@ pub mod etalon;
 mod hologram;
 mod interference;
 pub mod paths;
+use crate::check_cancelled as check;
 use crate::{
     C,
     field::{
@@ -16,7 +17,7 @@ use crate::{
     pupil::Aberration,
 };
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Kind {
@@ -256,14 +257,6 @@ impl Observation {
 
     pub fn stokes(&self) -> Vec<[f64; 4]> {
         self.measurements().collect()
-    }
-}
-
-fn check(cancel: &AtomicBool) -> Result<(), String> {
-    if cancel.load(Ordering::Relaxed) {
-        Err("Cancelled".into())
-    } else {
-        Ok(())
     }
 }
 

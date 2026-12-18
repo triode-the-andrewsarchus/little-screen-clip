@@ -5,20 +5,11 @@
 //!
 //! See [McGuire and Chipman, JOSA A 7, 1614](https://doi.org/10.1364/JOSAA.7.001614).
 use super::*;
-use crate::field::jones::Matrix;
-
-fn check(cancel: &AtomicBool) -> Result<(), String> {
-    if cancel.load(Ordering::Relaxed) {
-        Err("Cancelled".into())
-    } else {
-        Ok(())
-    }
-}
+use crate::check_cancelled as check;
+use crate::{field::jones::Matrix, pupil::Amplitude};
 
 pub(super) struct Impulse<'a> {
-    entries: [Field; 4],
-    output: Grid,
-    ideal_peak: f64,
+    amplitude: Amplitude,
     cancel: &'a AtomicBool,
 }
 
@@ -37,65 +28,36 @@ impl Signal {
 
 impl<'a> Impulse<'a> {
     pub fn new(
-        mut a: Field,
+        a: Field,
         element: PolarMask,
         output: Grid,
         selector: impl Fn(usize) -> C,
         cancel: &'a AtomicBool,
     ) -> Result<Self, String> {
-        check(cancel)?;
         let g = a.grid();
         let plate = Plate::new(element, g.nm());
-        let [mut b, mut c, mut d] = std::array::from_fn(|_| Field {
-            grid: g,
-            data: vec![C::default(); g.size()],
-        });
-        let mut ideal = 0.;
-        for i in 0..g.size() {
-            if i % 16384 == 0 {
-                check(cancel)?;
-            }
-            let h = plate.matrix(g.xy(i), a.data[i]);
-            let factor = selector(i);
-            let entries = h.0.map(|z| z * factor);
-            // Flat phase and aligned polarizations, keeping the total
-            // local unpolarized throughput (Frobenius Cauchy bound).
-            ideal += (0.5 * entries.iter().map(C::norm_sqr).sum::<f64>()).sqrt();
-            [a.data[i], b.data[i], c.data[i], d.data[i]] = entries;
-        }
-        let mut entries = [a, b, c, d];
-        for f in &mut entries {
-            check(cancel)?;
-            f.fft(false);
-        }
-        Ok(Self {
-            entries,
+        let amplitude = Amplitude::transform(
+            a,
             output,
-            ideal_peak: (ideal / g.side() as f64).powi(2),
+            |i, sample| {
+                let h = plate.matrix(g.xy(i), sample);
+                let factor = selector(i);
+                Matrix(h.0.map(|z| z * factor))
+            },
             cancel,
-        })
+        )?;
+        Ok(Self { amplitude, cancel })
     }
 
     pub fn response(self) -> Response {
-        let [mut h, b, c, d] = self.entries;
-        for (i, z) in h.data.iter_mut().enumerate() {
-            *z = C::from(
-                0.5 * (z.norm_sqr()
-                    + b.data[i].norm_sqr()
-                    + c.data[i].norm_sqr()
-                    + d.data[i].norm_sqr()),
-            );
-        }
-        h.grid = self.output;
-        Response::from_intensity(h, self.ideal_peak)
+        self.amplitude.response()
     }
 
     fn project(&self, kernel: &mut Field, basis: Stokes, pair: usize) -> Result<(), String> {
-        let components = self.entries.each_ref().map(Field::samples);
         crate::try_tiles(kernel.data.chunks_mut(8192).enumerate(), |(block, row)| {
             check(self.cancel)?;
             for (i, z) in row.iter_mut().enumerate() {
-                let h = Matrix(components.map(|data| data[block * 8192 + i]));
+                let h = self.amplitude.raw(block * 8192 + i);
                 let v = h.transfer(basis);
                 *z = C::new(v[pair * 2], v[pair * 2 + 1]);
             }
@@ -134,9 +96,10 @@ impl<'a> Impulse<'a> {
         source: Grid,
         object: impl Fn(usize) -> Stokes,
     ) -> Result<Signal, String> {
-        let gain = (source.pitch_mm() / self.output.pitch_mm()).powi(2) / source.side() as f64;
+        let gain =
+            (source.pitch_mm() / self.amplitude.grid().pitch_mm()).powi(2) / source.side() as f64;
         let blank = || Field {
-            grid: self.output,
+            grid: self.amplitude.grid(),
             data: vec![C::default(); source.size()],
         };
         let mut result = [blank(), blank()];
