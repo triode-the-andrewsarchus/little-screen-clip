@@ -3,7 +3,12 @@
 //! formatted a number or ordered object keys.
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
-use std::io::Read;
+use std::{
+    io::{Read, Write},
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+pub(crate) const BLOCK: usize = 128 * 1024;
 
 const PREFIX: usize = 12;
 pub(crate) const DIGEST: u64 = 32;
@@ -59,4 +64,82 @@ pub(crate) fn verify(hash: Sha256, input: &mut impl Read) -> Result<(), String> 
         return Err("Optical file checksum failed. The settings or samples have changed.".into());
     }
     Ok(())
+}
+
+fn check(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) {
+        Err("Cancelled optical transfer.".into())
+    } else {
+        Ok(())
+    }
+}
+
+type Emit<'a> = dyn FnMut(&[u8]) -> Result<(), String> + 'a;
+
+/// Include the original prefix in the digest. Permit borrowed data even
+/// for large source frames, limiting the distance between cancel checks.
+pub(crate) fn write(
+    output: &mut impl Write,
+    prefix: &[u8],
+    cancel: &AtomicBool,
+    payload: impl FnOnce(&mut Emit<'_>) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut hash = Sha256::new();
+    let mut put = |bytes: &[u8]| {
+        for block in bytes.chunks(BLOCK) {
+            check(cancel)?;
+            hash.update(block);
+            output.write_all(block).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    };
+    put(prefix)?;
+    payload(&mut put)?;
+    check(cancel)?;
+    output
+        .write_all(&hash.finalize())
+        .map_err(|e| e.to_string())
+}
+
+pub(crate) struct Reader<'a, R> {
+    input: &'a mut R,
+    hash: Sha256,
+    cancel: &'a AtomicBool,
+    scratch: Vec<u8>,
+}
+
+impl<'a, R: Read> Reader<'a, R> {
+    pub(crate) fn new(
+        input: &'a mut R,
+        prefix: &[u8],
+        cancel: &'a AtomicBool,
+    ) -> Result<Self, String> {
+        check(cancel)?;
+        Ok(Self {
+            input,
+            hash: Sha256::new().chain_update(prefix),
+            cancel,
+            scratch: vec![0; BLOCK],
+        })
+    }
+
+    pub(crate) fn read(
+        &mut self,
+        bytes: usize,
+        mut accept: impl FnMut(&[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        for offset in (0..bytes).step_by(BLOCK) {
+            check(self.cancel)?;
+            let chunk = &mut self.scratch[..BLOCK.min(bytes - offset)];
+            self.input.read_exact(chunk).map_err(|e| e.to_string())?;
+            self.hash.update(&*chunk);
+            accept(chunk)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(self) -> Result<(), String> {
+        verify(self.hash, self.input)?;
+        check(self.cancel)
+    }
 }

@@ -2,14 +2,12 @@
 //! words and IEEE floats use little endian. A final SHA-256 covers the
 //! original prefix and samples, so changes to calibration are detected too.
 use super::{Encoding, Exposure, Manifest};
-use sha2::{Digest, Sha256};
+use crate::archive::checked::{self, BLOCK};
 use std::{
     borrow::Cow,
     io::{Read, Write},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::AtomicBool,
 };
-
-const BLOCK: usize = 128 * 1024;
 
 #[derive(Debug, PartialEq)]
 pub enum Pixels<'a> {
@@ -18,16 +16,8 @@ pub enum Pixels<'a> {
     Float(Cow<'a, [f32]>),
 }
 
-fn check(cancel: &AtomicBool) -> Result<(), String> {
-    if cancel.load(Ordering::Relaxed) {
-        Err("Cancelled capture transfer.".into())
-    } else {
-        Ok(())
-    }
-}
-
 impl Pixels<'_> {
-    fn layout(&self) -> (Encoding, usize) {
+    pub(crate) fn layout(&self) -> (Encoding, usize) {
         match self {
             Self::Byte(data) => (Encoding::Rgb8, data.len()),
             Self::Word(data) => (Encoding::Rgb16, data.len() * 2),
@@ -35,7 +25,10 @@ impl Pixels<'_> {
         }
     }
 
-    fn blocks(&self, mut emit: impl FnMut(&[u8]) -> Result<(), String>) -> Result<(), String> {
+    pub(crate) fn blocks(
+        &self,
+        mut emit: impl FnMut(&[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut buffer = Vec::with_capacity(BLOCK);
         match self {
             Self::Byte(data) => {
@@ -73,24 +66,16 @@ pub fn encode<'a>(
     cancel: &AtomicBool,
     mut source: impl FnMut(usize) -> Option<Pixels<'a>>,
 ) -> Result<(), String> {
-    let mut hash = Sha256::new();
-    let mut put = |block: &[u8]| {
-        check(cancel)?;
-        hash.update(block);
-        output.write_all(block).map_err(|e| e.to_string())
-    };
-    put(&manifest.prefix()?)?;
-    for (i, frame) in manifest.frames() {
-        let samples = source(i).ok_or("Missing exposure in capture.")?;
-        if samples.layout() != (frame.encoding, frame.bytes()?) {
-            return Err(format!("Exposure {} has changed size or encoding.", i + 1));
+    checked::write(output, &manifest.prefix()?, cancel, |put| {
+        for (i, frame) in manifest.frames() {
+            let samples = source(i).ok_or("Missing exposure in capture.")?;
+            if samples.layout() != (frame.encoding, frame.bytes()?) {
+                return Err(format!("Exposure {} has changed size or encoding.", i + 1));
+            }
+            samples.blocks(&mut *put)?;
         }
-        samples.blocks(&mut put)?;
-    }
-    check(cancel)?;
-    output
-        .write_all(&hash.finalize())
-        .map_err(|e| e.to_string())
+        Ok(())
+    })
 }
 
 impl Pixels<'static> {
@@ -137,27 +122,13 @@ impl Pixels<'static> {
         }
         Ok(())
     }
-}
-
-struct Reader<'a, R> {
-    input: &'a mut R,
-    hash: Sha256,
-    cancel: &'a AtomicBool,
-    scratch: Vec<u8>,
-}
-
-impl<R: Read> Reader<'_, R> {
-    fn frame(&mut self, frame: &Exposure) -> Result<Pixels<'static>, String> {
-        check(self.cancel)?;
-        let bytes = frame.bytes()?;
-        let mut data = Pixels::empty(frame.encoding, bytes)?;
-        for offset in (0..bytes).step_by(BLOCK) {
-            check(self.cancel)?;
-            let chunk = &mut self.scratch[..BLOCK.min(bytes - offset)];
-            self.input.read_exact(chunk).map_err(|e| e.to_string())?;
-            self.hash.update(&*chunk);
-            data.append(chunk)?;
-        }
+    pub(crate) fn read(
+        reader: &mut checked::Reader<'_, impl Read>,
+        encoding: Encoding,
+        bytes: usize,
+    ) -> Result<Self, String> {
+        let mut data = Pixels::empty(encoding, bytes)?;
+        reader.read(bytes, |block| data.append(block))?;
         Ok(data)
     }
 }
@@ -170,18 +141,12 @@ pub fn decode(
     cancel: &AtomicBool,
     mut receive: impl FnMut(usize, &Exposure, Pixels<'static>) -> Result<(), String>,
 ) -> Result<Manifest, String> {
-    check(cancel)?;
     let (manifest, prefix) = Manifest::parse(input, length)?;
-    let mut reader = Reader {
-        input,
-        hash: Sha256::new().chain_update(&prefix),
-        cancel,
-        scratch: vec![0; BLOCK],
-    };
+    let mut reader = checked::Reader::new(input, &prefix, cancel)?;
     for (i, frame) in manifest.frames() {
-        receive(i, frame, reader.frame(frame)?)?;
+        let samples = Pixels::read(&mut reader, frame.encoding, frame.bytes()?)?;
+        receive(i, frame, samples)?;
     }
-    crate::archive::checked::verify(reader.hash, input)?;
-    check(cancel)?;
+    reader.finish()?;
     Ok(manifest)
 }
