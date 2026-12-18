@@ -235,6 +235,8 @@ pub(super) struct Lab {
     capture_requested: bool,
     panel: Pane,
     spatial: bool,
+    peak: usize,
+    all_bands: bool,
     mask_import: super::data::Import<Mask>,
     editor: editor::Editor,
     plate_grab: Option<plate::Grab>,

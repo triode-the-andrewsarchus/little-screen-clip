@@ -247,6 +247,8 @@ impl Lab {
                 let size =
                     std::array::from_fn(|i| (origin[i] - pos[i]).abs().max(map.grid.pitch_mm()));
                 let center = std::array::from_fn(|i| 0.5 * (origin[i] + pos[i]));
+                self.peak = 0;
+                self.panel = Pane::Mask;
                 s.patch = Some(Region {
                     center_mm: center,
                     size_mm: size,
@@ -311,13 +313,30 @@ impl Lab {
             }
             p.circle_stroke(map.pos(plate.center_mm), 5., (1.5, GOLD));
         }
-        if let Some(freq) = r.peak
-            && s.patch.is_some()
+        if let Some(scan) = &r.cache.texture
+            && s.patch == Some(scan.region)
             && s.relay.model == Model::Ideal
         {
-            let scale = r.central_nm * 1e-6 * s.relay.lenses[0].focal(r.central_nm);
-            for sign in [-1., 1.] {
-                p.circle_stroke(map.pos(freq.map(|v| v * scale * sign)), 6., (1.5, GOLD));
+            for (i, &peak) in scan.peaks.iter().enumerate().rev() {
+                let active = i == self.peak;
+                let (radius, stroke) = if active {
+                    (7., (1.8, GOLD))
+                } else {
+                    (4., (1., AQUA.gamma_multiply(0.72)))
+                };
+                for order in s.orders(r.central_nm, peak) {
+                    let pos = map.pos(order);
+                    p.circle_stroke(pos, radius, stroke);
+                    if active || map.rect.width() > 350. {
+                        p.text(
+                            pos + vec2(radius, -radius),
+                            Align2::LEFT_BOTTOM,
+                            i + 1,
+                            FontId::monospace(11.),
+                            stroke.1,
+                        );
+                    }
+                }
             }
         }
         if matches!(self.editor.tool, Tool::Center | Tool::Radius) && s.mask.preset != Preset::Clear

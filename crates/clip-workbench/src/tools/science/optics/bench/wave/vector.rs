@@ -189,7 +189,7 @@ impl process::Band<'_> {
         let mut input = s.illumination(self.assets, self.nm, self.channel, self.cancel)?;
         let obs = if s.mode == Mode::Train {
             r.cache
-                .1
+                .train
                 .run(s, &self.assets.scene, &mut input, self.cancel)?
         } else {
             s.experiment.run(&input, self.cancel)?

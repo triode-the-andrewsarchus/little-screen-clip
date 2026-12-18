@@ -5,6 +5,7 @@ mod illumination;
 mod link;
 mod polarized;
 mod scale;
+mod texture;
 use super::{
     display::View,
     process::{Plane, ResultSet},
@@ -178,6 +179,10 @@ impl Lab {
     ) {
         let s = &mut p.wave;
         let nm = s.reference_nm(p.nm);
+        if s.patch.is_some() && !s.input.independent() {
+            self.patch_controls(ui, s);
+            ui.separator();
+        }
         let picker_label = ui.strong("Fourier plane");
         let m = &mut s.mask;
         let before = m.preset;
@@ -201,6 +206,9 @@ impl Lab {
             preset(m, pitch);
         }
         ui.weak(lesson(m.preset));
+        if s.patch.is_none() && !s.input.independent() {
+            ui.weak("Drag a box in Input to find repeated textures.");
+        }
         let units = Units::picker(ui, &mut self.spatial, s.relay, nm);
         mask_fields(ui, m, units);
         ui.horizontal_wrapped(|ui| {
@@ -237,9 +245,6 @@ impl Lab {
             self.editor.tool = editor::Tool::Inspect;
         }
         self.editor.controls(ui, &mut s.mask, units);
-        if s.patch.is_some() && !s.input.independent() {
-            self.patch_controls(ui, s);
-        }
     }
 
     fn light(
@@ -379,56 +384,6 @@ impl Lab {
             ui.add(Slider::new(&mut s.exposure, -8.0..=24.).text("EV"));
             ui.add(Slider::new(&mut s.log_span, 1.0..=14.).text("Log decades"));
             ui.weak("Only display images and PNG exports use these settings.");
-        });
-    }
-
-    fn patch_controls(&mut self, ui: &mut Ui, s: &mut Settings) {
-        ui.separator();
-        let Some(region) = s.patch else {
-            ui.weak("Drag over a texture in Input to locate its Fourier peaks.");
-            return;
-        };
-        ui.label(format!(
-            "Patch · {:.3} × {:.3} mm",
-            region.size_mm[0], region.size_mm[1]
-        ));
-        if let Some(result) = self.job.result.as_ref().filter(|_| !self.job.busy)
-            && let Some(freq) = result.peak
-        {
-            ui.label(format!("Peak ({:+.2}, {:+.2}) lp/mm", freq[0], freq[1]));
-            if s.illumination.extended() {
-                ui.weak("Guide rings mark the object's unilluminated spectrum. Each source direction shifts this pair.");
-            }
-            let scale = result.central_nm * 1e-6 * s.relay.lenses[0].focal(result.central_nm);
-            ui.horizontal_wrapped(|ui| {
-                for (reject, label) in [(true, "Suppress"), (false, "Isolate")] {
-                    if ui.button(label).clicked() {
-                        s.mask.select_peak(
-                            freq.map(|v| v * scale),
-                            1.5 * scale / region.size_mm[0].min(region.size_mm[1]),
-                            reject,
-                        );
-                        self.panel = Pane::Mask;
-                    }
-                }
-            });
-        } else {
-            ui.weak("Looking for periodic structure in the patch…");
-        }
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    s.coherence() == 1. && !s.illumination.extended(),
-                    egui::Button::new("Match patch"),
-                )
-                .on_disabled_hover_text("Matching requires a single coherent direction")
-                .clicked()
-            {
-                s.mask.preset = Preset::Matched;
-            }
-            if ui.small_button("Clear patch").clicked() {
-                s.patch = None;
-            }
         });
     }
 
@@ -634,6 +589,7 @@ fn formula_hint(ui: &mut Ui) {
 
 fn preset(m: &mut Mask, pitch: f64) {
     m.center_mm = [0.; 2];
+    m.pair_origin_mm = [0.; 2];
     m.radius_mm = pitch
         * match m.preset {
             Preset::DarkField | Preset::PhaseContrast => 1.6,
@@ -681,6 +637,11 @@ fn mask_fields(ui: &mut Ui, m: &mut Mask, units: Units) {
     }
     if m.preset != Clear && !m.preset.adaptive() {
         units.coordinate(ui, &mut m.center_mm);
+    }
+    if matches!(m.preset, Preset::Notch | Preset::Isolate) {
+        ui.collapsing("Midpoint of pair", |ui| {
+            units.coordinate(ui, &mut m.pair_origin_mm);
+        });
     }
     ui.add(Slider::new(&mut m.transmission, 0.0..=1.).text("Amplitude gain"));
 }

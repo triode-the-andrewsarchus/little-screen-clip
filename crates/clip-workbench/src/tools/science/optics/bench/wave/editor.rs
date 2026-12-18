@@ -94,6 +94,20 @@ fn room(m: &Mask) -> usize {
 }
 
 impl Editor {
+    pub fn can_add(&self, m: &Mask, count: usize) -> bool {
+        room(m) >= count && m.strokes.len() + count <= 128
+    }
+
+    pub fn block_peaks(&mut self, m: &mut Mask, stops: Vec<Stroke>) {
+        if stops.is_empty() || !self.can_add(m, stops.len()) {
+            return;
+        }
+        self.finish();
+        self.tool = Tool::Move;
+        self.selected = Some(m.strokes.len());
+        m.strokes.extend(stops);
+    }
+
     pub fn controls(&mut self, ui: &mut Ui, m: &mut Mask, units: Units) {
         ui.strong("Edit the spectrum");
         let before = self.tool;

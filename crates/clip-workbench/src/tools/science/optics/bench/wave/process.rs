@@ -4,7 +4,7 @@ use super::*;
 use clip_optics::relay::polarized::Emitter;
 use clip_optics::{
     field::jones::stokes,
-    relay::{Front, Lens},
+    relay::{Front, Lens, Peak},
 };
 use display::{Tile, View};
 use std::{
@@ -34,9 +34,53 @@ pub(super) struct Incident {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Cache(Vec<(FirstKey, Arc<Incident>)>, pub train::PrefixCache);
+pub(super) struct Cache {
+    bands: Vec<(FirstKey, Arc<Incident>)>,
+    pub train: train::PrefixCache,
+    pub texture: Option<Texture>,
+}
+
+#[derive(Clone)]
+pub(super) struct Texture {
+    source: std::sync::Weak<Incident>,
+    pub region: Region,
+    pub peaks: Vec<Peak>,
+}
 
 impl Cache {
+    // Keep the windowed transform independent of the second lens and all
+    // mask edits. The weak identity cannot keep a discarded field alive.
+    fn analyze(&mut self, beam: &Arc<Incident>, s: &Settings) {
+        let Some(region) = s.patch.filter(|_| s.coherence() > 0.) else {
+            self.texture = None;
+            return;
+        };
+        let source = Arc::downgrade(beam);
+        if self
+            .texture
+            .as_ref()
+            .is_some_and(|scan| scan.region == region && scan.source.ptr_eq(&source))
+        {
+            return;
+        }
+        // prepare_lit folds a single illumination ramp into the object,
+        // while multi-mode fronts retain the unilluminated object.
+        let light = s.illumination;
+        let mut object = std::borrow::Cow::Borrowed(&beam.front.object);
+        if !light.extended() && light.center != [0.; 2] {
+            clip_optics::illumination::Mode {
+                direction: light.center.map(|v| -v * 1e-3),
+                weight: 1.,
+            }
+            .illuminate(object.to_mut());
+        }
+        self.texture = Some(Texture {
+            source,
+            region,
+            peaks: region.peaks(&object),
+        });
+    }
+
     fn prepare(
         &mut self,
         s: &Settings,
@@ -63,7 +107,7 @@ impl Cache {
             model: s.relay.model,
             lens: s.relay.lenses[0],
         };
-        if let Some((_, front)) = self.0.iter().find(|(k, _)| *k == key) {
+        if let Some((_, front)) = self.bands.iter().find(|(k, _)| *k == key) {
             return Ok(front.clone());
         }
         let front = Arc::new(if s.input.independent() {
@@ -81,9 +125,9 @@ impl Cache {
                 light: None,
             }
         });
-        self.0
+        self.bands
             .retain(|(k, _)| k.band != band && k.band.is_some() == band.is_some());
-        self.0.push((key, front.clone()));
+        self.bands.push((key, front.clone()));
         Ok(front)
     }
 }
@@ -142,7 +186,6 @@ pub(super) struct ResultSet {
     pub planes: Vec<(Plane, Arc<Data>)>,
     pub tiles: Vec<Tile>,
     pub warnings: Vec<String>,
-    pub peak: Option<[f64; 2]>,
     pub detected: Vec<f64>,
     pub difference: Vec<f32>,
     pub coherent: bool,
@@ -299,7 +342,7 @@ impl Band<'_> {
         result.warnings.extend(frame.warnings.iter().cloned());
         if self.reference() {
             result.magnification = m;
-            result.peak = s.patch.and_then(|r| r.dominant_frequency(&front.object));
+            result.cache.analyze(&beam, s);
             result.store(front, frame)?;
         }
         Ok(())
