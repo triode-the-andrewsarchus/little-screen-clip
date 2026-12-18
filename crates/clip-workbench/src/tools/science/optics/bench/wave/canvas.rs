@@ -243,18 +243,8 @@ impl Lab {
                 self.display.sample = Some((view, map.grid.xy(idx)));
                 ui.ctx().request_repaint();
             }
-            if self.panel == Pane::Measure && primary {
-                self.display.profile.drag(view, map.grid, origin, pos);
-            } else if view == View::Input && !r.vector && r.emitter.is_none() && primary {
-                let size =
-                    std::array::from_fn(|i| (origin[i] - pos[i]).abs().max(map.grid.pitch_mm()));
-                let center = std::array::from_fn(|i| 0.5 * (origin[i] + pos[i]));
-                self.peak = 0;
-                self.panel = Pane::Mask;
-                s.patch = Some(Region {
-                    center_mm: center,
-                    size_mm: size,
-                });
+            if primary {
+                self.drag_plane(s, r, view, map.grid, origin, pos);
             }
             if view.fourier() && self.panel != Pane::Measure {
                 self.edit_mask(&response, s, map, origin, pos);
@@ -264,10 +254,37 @@ impl Lab {
                 self.panel = Pane::Measure;
             }
             if !primary {
-                r.hover(response, view, idx, s);
+                r.hover(response, view, idx, s, self.panel);
             }
         }
         self.overlays(&p, view, map, s, r);
+    }
+
+    fn drag_plane(
+        &mut self,
+        s: &mut Settings,
+        r: &ResultSet,
+        view: View,
+        g: Grid,
+        origin: [f64; 2],
+        pos: [f64; 2],
+    ) {
+        if self.panel == Pane::Measure {
+            self.display.profile.drag(view, g, origin, pos);
+        } else if view == View::Input && !r.vector && r.emitter.is_none() {
+            // The padding is computational space outside the illuminated object.
+            let half = 0.5 * s.width_mm;
+            let [a, b] = [origin, pos].map(|q| q.map(|v| v.clamp(-half, half)));
+            if a == b {
+                return;
+            }
+            self.peak = 0;
+            self.panel = Pane::Mask;
+            s.patch = Some(Region {
+                center_mm: std::array::from_fn(|i| 0.5 * (a[i] + b[i])),
+                size_mm: std::array::from_fn(|i| (a[i] - b[i]).abs().max(g.pitch_mm())),
+            });
+        }
     }
 
     fn edit_mask(
@@ -306,15 +323,7 @@ impl Lab {
         }
     }
 
-    fn fourier_guides(&self, p: &egui::Painter, map: Map, s: &Settings, r: &ResultSet) {
-        if let Some((plate, size)) = self.active_plate(s) {
-            let corners = plate.corners(size).map(|q| map.pos(q));
-            p.add(egui::Shape::closed_line(corners.to_vec(), (1.4, AQUA)));
-            for corner in corners {
-                p.circle_filled(corner, 3.5, GOLD);
-            }
-            p.circle_stroke(map.pos(plate.center_mm), 5., (1.5, GOLD));
-        }
+    fn texture_guides(&self, p: &egui::Painter, map: Map, s: &Settings, r: &ResultSet) {
         if let Some(scan) = &r.cache.texture
             && s.patch == Some(scan.region)
             && s.relay.model == Model::Ideal
@@ -341,6 +350,18 @@ impl Lab {
                 }
             }
         }
+    }
+
+    fn fourier_guides(&self, p: &egui::Painter, map: Map, s: &Settings, r: &ResultSet) {
+        if let Some((plate, size)) = self.active_plate(s) {
+            let corners = plate.corners(size).map(|q| map.pos(q));
+            p.add(egui::Shape::closed_line(corners.to_vec(), (1.4, AQUA)));
+            for corner in corners {
+                p.circle_filled(corner, 3.5, GOLD);
+            }
+            p.circle_stroke(map.pos(plate.center_mm), 5., (1.5, GOLD));
+        }
+        self.texture_guides(p, map, s, r);
         if matches!(self.editor.tool, Tool::Center | Tool::Radius) && s.mask.preset != Preset::Clear
         {
             let radius = s.mask.radius_mm as f32 * map.scale();
@@ -405,14 +426,15 @@ impl Lab {
 }
 
 impl ResultSet {
-    fn hover(&self, response: egui::Response, view: View, idx: usize, s: &Settings) {
+    fn hover(&self, response: egui::Response, view: View, idx: usize, s: &Settings, panel: Pane) {
         response.on_hover_ui_at_pointer(|ui| {
             ui.label(self.title(view));
             controls::readout(ui, self, view, idx, s);
-            if view.fourier() {
-                ui.weak("Paint here · scroll to zoom · middle drag to pan");
-            }
-            if view == View::Input && !self.vector && self.emitter.is_none() {
+            if panel == Pane::Measure {
+                ui.weak("Click to probe · select Ruler and drag to measure");
+            } else if view.fourier() {
+                ui.weak("Edit here · scroll to zoom · middle drag to pan");
+            } else if view == View::Input && !self.vector && self.emitter.is_none() {
                 ui.weak("Drag to identify a texture.");
             }
         });
@@ -526,4 +548,28 @@ impl display::Display {
         }
         (map, clip, response)
     }
+}
+
+#[test]
+fn texture_gestures_ignore_padding_and_inspection_never_crops_the_input() {
+    let mut lab = Lab::default();
+    let frame = ResultSet::default();
+    let mut s = Settings {
+        samples: 64,
+        padding: 4,
+        width_mm: 1000.,
+        ..Default::default()
+    };
+    let grid = s.grid(550.).unwrap();
+    let edge = [-1400., -1200.];
+    lab.drag_plane(&mut s, &frame, View::Input, grid, edge, [-900., -650.]);
+    assert!(s.patch.is_none());
+    lab.drag_plane(&mut s, &frame, View::Input, grid, edge, [210., 1000.]);
+    let patch = s.patch.unwrap();
+    assert_eq!(patch.center_mm, [-145., 0.]);
+    assert_eq!(patch.size_mm, [710., 1000.]);
+    assert!(s.valid());
+    lab.panel = Pane::Measure;
+    lab.drag_plane(&mut s, &frame, View::Input, grid, [-100.; 2], [200.; 2]);
+    assert_eq!(s.patch, Some(patch));
 }
