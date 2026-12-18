@@ -651,7 +651,7 @@ pub(super) struct Hit {
     rim: bool,
     face: Option<usize>,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Ray {
     pub p: V,
     pub d: V,

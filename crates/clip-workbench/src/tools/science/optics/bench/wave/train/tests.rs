@@ -66,14 +66,14 @@ fn the_checkpoint_is_reused_for_later_edits_and_invalidated_when_the_incident_pa
     let mut s = Settings::default();
     s.train.station = 2;
     let a = cache.run(&s, &scene, &mut beam(), &false.into()).unwrap();
-    let first = cache.0[0].clone();
+    let first = cache.straight[0].clone();
     scene[3].light.delay = 0.;
     let b = cache.run(&s, &scene, &mut beam(), &false.into()).unwrap();
-    assert!(Arc::ptr_eq(&first, &cache.0[0]));
+    assert!(Arc::ptr_eq(&first, &cache.straight[0]));
     assert_ne!(a.stokes()[0], b.stokes()[0]);
     scene[1].light.axis = 90.;
     let c = cache.run(&s, &scene, &mut beam(), &false.into()).unwrap();
-    assert!(!Arc::ptr_eq(&first, &cache.0[0]));
+    assert!(!Arc::ptr_eq(&first, &cache.straight[0]));
     assert!(c.detector.power() < 1e-24);
     scene[3].kind = Splitter;
     assert!(order(&scene).is_err());
@@ -102,7 +102,7 @@ fn coherent_plate_replaces_air_and_shifted_input_face_invalidates_cache() {
             .unwrap();
         let expected = clip_optics::field::phasor((10. - d) / 0.00055 + count);
         assert!((obs.detector.samples().next().unwrap()[0] - expected).norm() < 1e-9);
-        let current = cache.0[0].clone();
+        let current = cache.straight[0].clone();
         if let Some(old) = prev {
             assert!(!Arc::ptr_eq(&old, &current));
         }

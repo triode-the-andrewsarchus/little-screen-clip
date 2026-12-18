@@ -150,7 +150,7 @@ Select **Experiments → Setup** and choose an experiment. **Beam** sets illumin
 | Phase modulator | Edit amplitude and phase, view the spatial spectrum and move the detector. |
 | Off-axis hologram | Inspect the recording and reconstruction planes. Change the reference tilt to separate diffraction orders. Use **Reconstruct at recording distance**. |
 
-The interferometers use explicit optical paths, splitter phases and polarization overlap. Their diagrams describe dedicated calculations. A general folded geometric layout does not automatically become an interferometer. Use the 4f setups for Fourier filtering and phase contrast.
+The interferometers use explicit optical paths, splitter phases and polarization overlap. These presets use collimated beams. To route a real bench through the diffraction engine, switch to **Bench → Folded paths**. Use the 4f setups for Fourier filtering and phase contrast.
 
 ## Share a layout across engines
 
@@ -159,7 +159,8 @@ The interferometers use explicit optical paths, splitter phases and polarization
 | **Section** | Fast ray diagrams, polarized paths, folds, construction and vertical image effects | A two-dimensional slice is applied to each image column. |
 | **Full field** | Camera photos, skew rays, shaped stops, scatter, ghosts and depth | Geometric paths add as independent intensities. |
 | Polarized geometric | Both ray modes transport Stokes vectors through polarizing surfaces and elements. | A Stokes vector does not record an absolute field phase. |
-| **Wave optics · 4f → Bench** | Coherent Jones propagation through compatible stations | One left-to-right, smooth, untilted path |
+| **Bench → Straight train** | Jones propagation through smooth glass, lenses, crystals and thin screens | One left-to-right, untilted path |
+| **Bench → Folded paths** | Interference in an editable planar assembly of mirrors, splitters and thin elements | Paraxial envelopes around traced center rays, with open paths and small residual alignment errors |
 | **4f processor** | Coherent or partially coherent transparency and incoherent, polarized emitters | Independent pixels require a shift-invariant ideal relay. |
 | Hybrid image quality | Diffraction from a sampled geometric pupil, aberrations and design studies | Local evaluation at the selected field and wavelength |
 
@@ -168,6 +169,20 @@ In **4f processor → Optics**, the **Ideal FFT** model has infinite, perfectly 
 **Read and link current section** expects a source, two positive thin lenses with a circular stop between them and a plate, in that order. **Replace section with linked 4f** builds those five parts and replaces the geometric layout in one undoable edit. Change the stop in Section and return to 4f. Its mask radius and vertical displacement follow. Geometry changes in the relay go back to Section, too. The geometric stop has no horizontal position in this slice. Complex masks, strokes, incident fields and polarization choices remain wave settings. A non-circular base filter releases the link. A shifted or defocused section selects explicit propagation.
 
 Choose **Wave optics · 4f → Bench** to propagate through an existing straight train. Supply one collimated or photo source and a receiving plate. Add smooth glass, lenses, apertures, filters and Jones elements. **Match source width** sets the grid extent. **Use source polarization** models partial polarization by an intensity sum of orthogonal source modes. Intermediate planes then show the first mode. **Inspect before and after** selects a station. **Add thin screen at selected plane** adds a programmable material and polarization layer at that selection. The bench reports incompatible elements so you can mute them or use the appropriate geometric model. See the [model notes](optical-models.md) for thin-element approximations.
+
+### Align a real interferometer
+
+Choose **Wave optics · 4f → Bench → Folded paths**. Switch an existing compatible apparatus into wave mode or choose **Michelson** or **Mach–Zehnder**. The two example buttons replace the Section layout. **Undo** restores it. The top diagram and the Section editor now control the same parts.
+
+1. Start with **Michelson**. Read the percentage of launch power entering the plate at 550 nm. Switch between **Plate** and **Source return**. One port starts bright, the other dark.
+2. With a plane mirror selected, press **+λ/4** to move it by 137.5 nm. Its two passes change the path by 275 nm. The bright and dark ports exchange. Horizontal dragging in the diagram also moves a mirror along its normal. **Set zero** anchors the fine controls at the current setting. **Restore** moves back to that anchor.
+3. Set **Tilt** to 440 µrad, or drag a mirror vertically. The returning wave tilts by twice that angle. Expect fringes about 625 µm apart. Click the detector and measure a column. The readout gives the predicted carrier spacing, while diffraction and clipping shape the observed fringes.
+4. Decrease **Overlap** to reduce the shared coherent fraction. A nonzero **Length** also attenuates the interference between unequal paths with a Gaussian envelope. The diagram shows the signed free-space delay A − B at detector center and the associated coherence magnitude. Polarization mismatch reduces the contrast further.
+5. Try **Mach–Zehnder**. Select the **Beam probe** for the complementary output. Change the reflectance of one splitter and compare the two ports. The probe samples without absorbing light. Use **Arm** and **Edit encounter** to distinguish passes through the same part. **Arrivals** compares the fields registered at the detector. **Before / after** instead shows the incident and outgoing fields at that encounter.
+
+For a picture, explicitly choose a coherent object interpretation in **Input**, then enable **Use input as illumination**. Interlace a pair of tilted copies with the mirror controls. Keep **Normalize output peak** off for absolute bright/dark comparisons. In a partially polarized source the intermediate fields represent the first source mode. The detector sums both polarization modes.
+
+Aim the center ray through every participating part. Keep thin lenses, plates, probes, filters, stops, retarders, rotators and polarizers within 10 mrad of perpendicular. Plane mirrors, ordinary splitters, dichroics and polarizing splitters can fold the beam. Unsupported parts must be muted or changed. The folded calculation omits multiple cavity round trips. Use the **Fabry–Pérot** experiment for a cavity. See [the path and sampling model](optical-models.md#folded-propagation).
 
 ## Trace polarization and reflections
 

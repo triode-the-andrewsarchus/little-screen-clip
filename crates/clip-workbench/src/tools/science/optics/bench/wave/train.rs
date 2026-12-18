@@ -106,7 +106,10 @@ pub(super) fn order(scene: &[Part]) -> Result<Vec<usize>, String> {
 /// Cache the field immediately before the selected part. A mask edit, a
 /// focus sweep or a change to a later component can start at this plane.
 #[derive(Clone, Default)]
-pub(super) struct PrefixCache(Vec<Arc<Checkpoint>>);
+pub(super) struct PrefixCache {
+    straight: Vec<Arc<Checkpoint>>,
+    folded: folded::Cache,
+}
 
 struct Checkpoint {
     prefix: Vec<Part>,
@@ -158,7 +161,7 @@ impl PrefixCache {
         input: &Jones,
         cancel: &AtomicBool,
     ) -> Result<(Jones, Vec<String>), String> {
-        if let Some(c) = self.0.iter().find(|c| c.matches(s, parts, input)) {
+        if let Some(c) = self.straight.iter().find(|c| c.matches(s, parts, input)) {
             return Ok((c.field.clone(), c.warnings.clone()));
         }
         let mut wave = input.clone();
@@ -179,11 +182,11 @@ impl PrefixCache {
         let g = input.grid();
         if g.side() <= 512 {
             let count = parts.len() - 1;
-            self.0.retain(|c| c.input.grid().nm() != g.nm());
-            if self.0.len() >= 3 {
-                self.0.remove(0);
+            self.straight.retain(|c| c.input.grid().nm() != g.nm());
+            if self.straight.len() >= 3 {
+                self.straight.remove(0);
             }
-            self.0.push(Arc::new(Checkpoint {
+            self.straight.push(Arc::new(Checkpoint {
                 prefix: parts[..count].iter().map(|p| (*p).clone()).collect(),
                 distance: faces(parts[count])[0],
                 method: s.model,
@@ -262,7 +265,7 @@ impl PrefixCache {
             )
         };
         let pass = |cache: &mut Self, beam: &Jones| match &plan {
-            Some(folded) => folded.pass(&s.train, scene, beam, cancel),
+            Some(folded) => folded.pass(&s.train, scene, beam, cancel, &mut cache.folded),
             None => cache.pass(&s.train, &parts, beam, cancel),
         };
         let g = input.grid();

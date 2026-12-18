@@ -76,6 +76,7 @@ impl Step {
 
 struct Pass<'a> {
     setup: &'a Setup,
+    cache: Option<&'a mut cache::Band>,
     scene: &'a [Part],
     notes: Vec<String>,
     selection: Option<(Jones, Jones)>,
@@ -89,16 +90,28 @@ impl Pass<'_> {
         first: bool,
         input: &Jones,
     ) -> Result<(Projection, Jones), String> {
-        let mut wave = input.clone();
+        let messages = self.notes.len();
         let projection = route.projection(self.scene);
         let last = route.0.len() - 1;
         let selected = self.setup.station.clamp(1, route.0.len()) - 1;
-        for (i, &step) in route.0.iter().enumerate() {
+        let inspect = first && self.setup.folded.inspect;
+        let limit = if inspect { selected } else { last };
+        let start = self
+            .cache
+            .as_mut()
+            .and_then(|b| b.resume(route, limit, &mut self.notes));
+        let cached = start.is_some();
+        let (skip, mut wave) = start.unwrap_or_else(|| (0, input.clone()));
+        for (i, &step) in route.0.iter().enumerate().skip(skip) {
             cancelled(self.cancel)?;
-            travel(&mut wave, step.distance, self.setup.model, &mut self.notes)?;
+            if !cached || i != skip {
+                travel(&mut wave, step.distance, self.setup.model, &mut self.notes)?;
+                if let Some(cache) = &mut self.cache {
+                    cache.save(route, i, &wave, &self.notes[messages..]);
+                }
+            }
             let p = &self.scene[step.id];
-            let before =
-                (first && self.setup.folded.inspect && i == selected).then(|| wave.clone());
+            let before = (inspect && i == selected).then(|| wave.clone());
             if i == last {
                 projection.register(&mut wave)?;
                 wave.map(|_, y, v| {
@@ -131,6 +144,7 @@ impl Plan {
         scene: &[Part],
         input: &Jones,
         cancel: &AtomicBool,
+        cache: &mut Cache,
     ) -> Result<Observation, String> {
         let bytes = self.routes.len() * input.grid().size() * 2 * size_of::<C>();
         if bytes > 256 * 1024 * 1024 {
@@ -140,6 +154,7 @@ impl Plan {
         }
         let mut pass = Pass {
             setup: s,
+            cache: cache.band(scene, input, s.model, &self.routes),
             scene,
             notes: self.warnings.clone(),
             selection: None,

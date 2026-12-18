@@ -1,7 +1,9 @@
 //! A beam follows the center ray from plane to plane. Plan all reachable
 //! output paths before allocating fields, so feedback and excessive fan-out
 //! fail as explicit model limits instead of incomplete interference sums.
+mod cache;
 mod controls;
+pub(super) use cache::Cache;
 mod example;
 mod view;
 pub(in super::super) use controls::Tuner;
