@@ -144,6 +144,30 @@ impl Lab {
         }
     }
 
+    fn relay_tabs(&mut self, ui: &mut Ui, s: &Settings) {
+        let title = if s.object_mask.is_clear() {
+            "Draw input"
+        } else {
+            "Draw input · on"
+        };
+        if ui
+            .selectable_value(&mut self.panel, Pane::Object, title)
+            .on_hover_text("Paint an amplitude or phase transparency directly on the input")
+            .clicked()
+        {
+            self.display.focus = View::Input;
+        }
+        if ui
+            .selectable_value(&mut self.panel, Pane::Explore, "Frequencies")
+            .on_hover_text("Check the contribution of a region without changing the mask")
+            .clicked()
+        {
+            self.open_frequencies();
+        }
+        ui.selectable_value(&mut self.panel, Pane::Design, "Design phase")
+            .on_hover_text("Draw a detector image and find a phase-only plate that produces it.");
+    }
+
     fn navigation(&mut self, ui: &mut Ui, s: &mut Settings) {
         self.mode_picker(ui, s);
         let relay = s.mode == Mode::Relay;
@@ -166,29 +190,7 @@ impl Lab {
                 ui.selectable_value(&mut self.panel, p, title);
             }
             if relay {
-                let title = if s.object_mask.is_clear() {
-                    "Draw input"
-                } else {
-                    "Draw input · on"
-                };
-                if ui
-                    .selectable_value(&mut self.panel, Pane::Object, title)
-                    .on_hover_text("Paint an amplitude or phase transparency directly on the input")
-                    .clicked()
-                {
-                    self.display.focus = View::Input;
-                }
-                if ui
-                    .selectable_value(&mut self.panel, Pane::Explore, "Frequencies")
-                    .on_hover_text("Check the contribution of a region without changing the mask")
-                    .clicked()
-                {
-                    self.open_frequencies();
-                }
-                ui.selectable_value(&mut self.panel, Pane::Design, "Design phase")
-                    .on_hover_text(
-                        "Draw a detector image and find a phase-only plate that produces it.",
-                    );
+                self.relay_tabs(ui, s);
             }
             if native {
                 ui.selectable_value(&mut self.panel, Pane::Native, "Render")

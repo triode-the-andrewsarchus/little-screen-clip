@@ -108,6 +108,12 @@ impl Request {
         progress.begin("Preparing the plate", 0);
         let total: f64 = target.iter().flatten().sum();
         let efficiency = sol.history[sol.best].efficiency;
+        if efficiency <= 1e-24 {
+            return Err(
+                "No light reached the target box. Widen the box or try a different starting phase."
+                    .into(),
+            );
+        }
         for p in target.iter_mut().flatten() {
             *p = (*p / total) * efficiency;
         }

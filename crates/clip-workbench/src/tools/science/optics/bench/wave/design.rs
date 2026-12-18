@@ -117,6 +117,9 @@ pub(super) struct Session {
 
 impl Session {
     pub(super) fn open_photo(&mut self, ctx: &Context, path: &std::path::Path) {
+        // A dropped file may switch the target from a drawing to Photo.
+        // Do not start a live calculation with an earlier photo during decode.
+        self.target.art = None;
         self.target.open(ctx, path.to_owned());
         self.goal.pattern = Pattern::Photo;
         self.changed();

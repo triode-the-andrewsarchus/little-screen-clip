@@ -370,6 +370,30 @@ impl Lab {
         self.studio.poll(ctx);
     }
 
+    // Bind the scene and mask after the sidebar has processed edits so the
+    // job and the visible pane use the same revision of the apparatus.
+    fn render_view(
+        &mut self,
+        canvas: &mut Ui,
+        height: f32,
+        project: &mut Project,
+        mut assets: Assets,
+    ) {
+        if project.wave.mode == Mode::Train {
+            assets.scene = project.traced_scene().into_owned().into();
+        }
+        if self.panel == Pane::Design {
+            self.design_bar(canvas, &mut project.wave);
+        }
+        assets.mask = self.plate_pixels(&project.wave);
+        self.job.tick(canvas.ctx(), project, assets);
+        if self.panel == Pane::Design {
+            self.design.canvas(canvas, height);
+        } else if self.panel != Pane::Native || !self.native.view(canvas, height) {
+            self.show_result(canvas, project, height);
+        }
+    }
+
     fn poll_imports(&mut self, ui: &Ui, project: &mut Project) {
         self.precision.poll(ui, &mut project.wave);
         self.sync_image_plate(ui, &mut project.wave);
@@ -455,7 +479,7 @@ impl Bench {
         if self.project.wave.mode == Mode::Relay {
             lab.sync_scene(&mut self.project);
         }
-        let mut assets = Assets {
+        let assets = Assets {
             map: self
                 .capture
                 .source()
@@ -489,20 +513,7 @@ impl Bench {
                 save,
                 &assets,
             );
-            if self.project.wave.mode == Mode::Train {
-                assets.scene = self.project.traced_scene().into_owned().into();
-            }
-            if lab.panel == Pane::Design {
-                lab.design_bar(canvas, &mut self.project.wave);
-            }
-            // The sidebar can recall an entire plate during this frame.
-            assets.mask = lab.plate_pixels(&self.project.wave);
-            lab.job.tick(canvas.ctx(), &self.project, assets);
-            if lab.panel == Pane::Design {
-                lab.design.canvas(canvas, height);
-            } else if lab.panel != Pane::Native || !lab.native.view(canvas, height) {
-                lab.show_result(canvas, &mut self.project, height);
-            }
+            lab.render_view(canvas, height, &mut self.project, assets);
         });
         if let Some(example) = lab.layout_example.take() {
             let mut updated = self.project.clone();
