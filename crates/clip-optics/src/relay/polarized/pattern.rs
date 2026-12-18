@@ -1,6 +1,7 @@
 //! Spatially varying eigenpolarizations in the physical Fourier plane.
 //! The positive azimuth follows S toward P. In image coordinates P is up.
 use super::*;
+use crate::field::jones::Matrix;
 
 #[derive(Clone, Copy, Default, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Orientation {
@@ -59,29 +60,6 @@ impl Pattern {
             Orientation::Grating if self.period_mm<2.*g.pitch_mm()=>Some("The polarization grating exceeds pupil Nyquist. Increase its period or reduce the Fourier pitch.".into()),
             _=>None,
         }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct Matrix(pub [C; 4]);
-
-impl Matrix {
-    pub fn apply(self, [s, p]: [C; 2]) -> [C; 2] {
-        let [a, b, c, d] = self.0;
-        [a * s + b * p, c * s + d * p]
-    }
-
-    /// Map an arbitrary coherency matrix as J W J†. Linear in the
-    /// input Stokes coordinates, including the signed Mueller basis.
-    pub fn transfer(self, [i, q, u, v]: Stokes) -> Stokes {
-        let [a, b, c, d] = self.0;
-        let (s, p, z) = (0.5 * (i + q), 0.5 * (i - q), 0.5 * C::new(u, v));
-        let [x, y] = self.apply([C::from(s), z]);
-        let [w, t] = self.apply([z.conj(), C::from(p)]);
-        let s = (x * a.conj() + w * b.conj()).re;
-        let p = (y * c.conj() + t * d.conj()).re;
-        let z = 2. * (y * a.conj() + t * b.conj());
-        [s + p, s - p, z.re, z.im]
     }
 }
 

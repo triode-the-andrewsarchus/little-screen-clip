@@ -1,8 +1,10 @@
 //! Transverse Jones fields, expressed in the same S/P basis as the ray engine.
 //! A polarized coherent mode always has unit polarization where its power is
 //! nonzero. Incoherent mixtures are summed in Stokes space at the detector.
+mod matrix;
 use super::{Field, Grid, Propagation, phasor};
 use crate::C;
+pub use matrix::Matrix;
 
 /// Bench S is the projection of the horizontal image axis Z into the plane
 /// transverse to the unit propagation direction. Near the poles use Y.

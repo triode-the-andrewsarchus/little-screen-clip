@@ -4,7 +4,8 @@
 //! two complex convolutions producing I+iQ and U+iV.
 //!
 //! See [McGuire and Chipman, JOSA A 7, 1614](https://doi.org/10.1364/JOSAA.7.001614).
-use super::{pattern::Matrix, *};
+use super::*;
+use crate::field::jones::Matrix;
 
 fn check(cancel: &AtomicBool) -> Result<(), String> {
     if cancel.load(Ordering::Relaxed) {
