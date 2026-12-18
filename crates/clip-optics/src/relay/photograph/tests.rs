@@ -120,3 +120,140 @@ fn striped_modulation_matches_inspectable_masks_at_partial_tile_edges() {
         }
     }
 }
+
+fn linear(i: usize) -> C {
+    C::from_polar(((i * 23) % 97) as f64 / 150., (i % 12) as f64 * 0.13)
+}
+
+#[test]
+fn cropped_photographs_match_inspectable_relays_and_chromatic_pitches() {
+    use crate::mask::Preset;
+    let layout = Layout::new([35, 63], 1.25).unwrap();
+    let grid = layout.grid(1.54, 625.).unwrap();
+    let cancel = false.into();
+    let mut relay = Relay::default();
+    relay.lenses[1].dispersion = 0.04;
+    relay.lenses[1].focal_mm = 110.;
+    let input = layout.object(grid, &cancel, linear).unwrap();
+    for (model, fraction) in [
+        (Model::Ideal, 1.),
+        (Model::Ideal, 0.),
+        (Model::Ideal, 0.37),
+        (Model::Fresnel, 1.),
+        (Model::Angular, 1.),
+        (Model::BandLimited, 1.),
+    ] {
+        relay.model = model;
+        let front = relay.prepare(input.clone(), &cancel).unwrap();
+        for preset in [Preset::Vortex, Preset::Knife, Preset::Matched] {
+            let mask = Mask {
+                preset,
+                ..Default::default()
+            };
+            let patch = Region {
+                center_mm: [0.13, 0.09],
+                size_mm: [0.3; 2],
+            };
+            let exposure = Exposure {
+                layout,
+                grid,
+                relay: &relay,
+                mask: &mask,
+                image_mask: None,
+                cancel: &cancel,
+                reference_nm: 550.,
+                upright: false,
+            };
+            let result = exposure.scalar(fraction, Some(patch), linear);
+            if preset.adaptive() && fraction < 1. {
+                assert!(result.is_err());
+                continue;
+            }
+            let signal = result.unwrap();
+            let reference = relay.prepare(patch.window(&input, false), &cancel).unwrap();
+            let filter = mask
+                .raster(&front.spectrum, Some(&reference.spectrum), None, &cancel)
+                .unwrap();
+            let frame = relay.finish(&front, filter, fraction, &cancel).unwrap();
+            for (i, &value) in signal.values.iter().enumerate() {
+                let j = layout.detector(i, false);
+                let expected = frame
+                    .out
+                    .grid
+                    .interpolate(j, exposure.ratio(), |k| frame.detected[k]);
+                assert!(
+                    (f64::from(value) - expected).abs() < 3e-7,
+                    "{model:?} {preset:?} #{i} {value} ≠ {expected}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn native_mueller_terms_reassemble_before_analyzing_a_rectangular_crop() {
+    use super::super::polarized::{Action, Axis, Emitter, PolarMask};
+    let layout = Layout::new([29, 17], 1.).unwrap();
+    let grid = layout.grid(1.03, 540.).unwrap();
+    let cancel = false.into();
+    let relay = Relay::default();
+    let mask = Mask {
+        preset: Preset::BandStop,
+        ..Default::default()
+    };
+    let exposure = Exposure {
+        layout,
+        grid,
+        relay: &relay,
+        mask: &mask,
+        image_mask: None,
+        cancel: &cancel,
+        reference_nm: 540.,
+        upright: true,
+    };
+    let source = |i| {
+        let z = linear(i);
+        [1., z.re, z.im, -0.3]
+    };
+    let plane = mask
+        .fixed(exposure.pupil().unwrap(), None, &cancel)
+        .unwrap();
+    let emitter = Emitter::new(
+        grid,
+        (0..grid.size())
+            .map(|i| layout.source(i).map_or([0.; 4], source))
+            .collect(),
+    )
+    .unwrap();
+    for action in [
+        Action::Polarizer,
+        Action::Reference,
+        Action::Retarder,
+        Action::Complement,
+        Action::Both,
+    ] {
+        let element = PolarMask {
+            action,
+            axis: Axis {
+                angle_deg: 28.,
+                ellipticity_deg: 14.,
+            },
+            delay_nm: 97.,
+        };
+        let expected = relay.image(&emitter, &plane, element, &cancel).unwrap();
+        let cropped = exposure.stokes(element, source).unwrap();
+        for (i, p) in cropped.into_iter().enumerate() {
+            for (v, want) in p
+                .into_iter()
+                .zip(expected.detector[layout.detector(i, true)])
+            {
+                assert!((v as f64 - want).abs() < 1e-6);
+            }
+        }
+    }
+    assert!(
+        exposure
+            .stokes(PolarMask::default(), |_| [0., 1., 0., 0.])
+            .is_err()
+    );
+}

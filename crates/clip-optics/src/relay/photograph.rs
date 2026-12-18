@@ -1,8 +1,11 @@
 //! Full-size photographic relays. A single padded FFT spans the photograph.
 //! Only the local pixel operations may be tiled. Splitting the FFT at tile
 //! boundaries would change the spatial frequencies passed by a physical mask.
-use super::{C, Field};
-use crate::field::Grid;
+use super::{C, Field, Model, Region, Relay, polarized::integrate_impulse};
+use crate::{
+    field::Grid,
+    mask::{Mask, Preset},
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const MAX_SIDE: usize = 8192;
@@ -122,6 +125,164 @@ impl Layout {
             },
         )?;
         Field::from_samples(grid, data)
+    }
+}
+
+/// One spectral band at the original photographic sample spacing. Only
+/// the physical detector crop is retained between wavelength evaluations.
+/// The detector coordinates use the pitch at `reference_nm`.
+pub struct Exposure<'a> {
+    pub layout: Layout,
+    pub grid: Grid,
+    pub relay: &'a Relay,
+    pub mask: &'a Mask,
+    pub image_mask: Option<&'a [C]>,
+    pub cancel: &'a AtomicBool,
+    pub reference_nm: f64,
+    pub upright: bool,
+}
+
+pub struct Signal {
+    pub values: Vec<f32>,
+    pub warnings: Vec<String>,
+}
+
+impl Exposure<'_> {
+    pub fn pupil(&self) -> Result<Grid, String> {
+        let nm = self.grid.nm();
+        if self.layout.side() != self.grid.side() || !(1.0..=1e7).contains(&self.reference_nm) {
+            return Err("Invalid photo sampling or reference wavelength.".into());
+        }
+        if self
+            .relay
+            .lenses
+            .iter()
+            .any(|l| !l.valid() || l.focal(nm) <= 0. || l.focal(self.reference_nm) <= 0.)
+        {
+            return Err("Invalid relay focal length or spacing.".into());
+        }
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
+        if self.relay.model == Model::Ideal {
+            self.grid.focal(self.relay.lenses[0].focal(nm))
+        } else {
+            Ok(self.grid)
+        }
+    }
+
+    pub(super) fn fixed(&self) -> Result<(Field, Grid), String> {
+        if self.relay.model != Model::Ideal {
+            return Err("Independent emitters require an ideal shift-invariant 4f relay.".into());
+        }
+        let g = self.pupil()?;
+        let output = g.focal(self.relay.lenses[1].focal(g.nm()))?;
+        let mask = self.mask.fixed(g, self.image_mask, self.cancel)?;
+        Ok((mask, output))
+    }
+
+    pub(super) fn ratio(&self) -> f64 {
+        if self.relay.model == Model::Ideal {
+            self.relay.magnification(self.reference_nm) / self.relay.magnification(self.grid.nm())
+        } else {
+            1.
+        }
+    }
+
+    fn crop(&self, field: Field, coherent: bool) -> Result<Vec<f32>, String> {
+        let ratio = self.ratio();
+        let mut pixels = vec![0.; self.layout.pixels()];
+        crate::try_tiles(pixels.chunks_mut(16384).enumerate(), |(chunk, line)| {
+            if self.cancel.load(Ordering::Relaxed) {
+                return Err("Cancelled".to_owned());
+            }
+            for (j, p) in line.iter_mut().enumerate() {
+                let i = self.layout.detector(chunk * 16384 + j, self.upright);
+                let value = field.grid.interpolate(i, ratio, |k| {
+                    let z = field.data[k];
+                    if coherent { z.norm_sqr() } else { z.re.max(0.) }
+                });
+                *p = value as f32;
+                if !p.is_finite() {
+                    return Err("Invalid detector intensity.".to_owned());
+                }
+            }
+            Ok(())
+        })?;
+        Ok(pixels)
+    }
+
+    fn coherent(
+        &self,
+        mut object: Field,
+        patch: Option<Region>,
+        warnings: &mut Vec<String>,
+    ) -> Result<Vec<f32>, String> {
+        let mut reference = patch
+            .filter(|_| self.mask.preset == Preset::Matched)
+            .map(|r| r.window(&object, false));
+        if let Some(f) = &mut reference {
+            self.relay.illuminate(f, self.cancel, warnings)?;
+        }
+        self.relay.illuminate(&mut object, self.cancel, warnings)?;
+        self.mask.modulate(
+            &mut object,
+            reference.as_ref(),
+            self.image_mask,
+            self.cancel,
+        )?;
+        drop(reference);
+        self.relay.project(&mut object, self.cancel, warnings)?;
+        self.crop(object, true)
+    }
+
+    fn independent(&self, sample: impl Fn(usize) -> C + Send + Sync) -> Result<Vec<f32>, String> {
+        let (mut kernel, output) = self.fixed()?;
+        kernel.fft(false);
+        for v in kernel.samples_mut() {
+            *v = C::from(v.norm_sqr());
+        }
+        let image = self
+            .layout
+            .object(self.grid, self.cancel, |i| C::from(sample(i).norm_sqr()))?;
+        self.crop(
+            integrate_impulse(kernel, image, output, self.cancel)?,
+            false,
+        )
+    }
+
+    /// Mix the image of one mutually coherent field with that of independent
+    /// emitters. The latter contribute their irradiances only, even if the
+    /// source reader specified phase. No PSF or intermediate image is retained.
+    pub fn scalar(
+        &self,
+        coherent: f64,
+        patch: Option<Region>,
+        sample: impl Fn(usize) -> C + Send + Sync,
+    ) -> Result<Signal, String> {
+        self.pupil()?;
+        if !(0.0..=1.).contains(&coherent) {
+            return Err("Invalid coherent fraction.".into());
+        }
+        if coherent < 1. && (self.relay.model != Model::Ideal || self.mask.preset.adaptive()) {
+            return Err("Independent light needs a fixed mask and an ideal relay.".into());
+        }
+        let mut warnings = Vec::new();
+        let mut values = if coherent > 0. {
+            let field = self.layout.object(self.grid, self.cancel, &sample)?;
+            self.coherent(field, patch, &mut warnings)?
+        } else {
+            self.independent(&sample)?
+        };
+        if coherent > 0. && coherent < 1. {
+            let incoherent = self.independent(sample)?;
+            for (v, b) in values.iter_mut().zip(incoherent) {
+                *v = (*v as f64 * coherent + b as f64 * (1. - coherent)) as f32;
+            }
+        }
+        warnings.sort();
+        warnings.dedup();
+        Ok(Signal { values, warnings })
     }
 }
 

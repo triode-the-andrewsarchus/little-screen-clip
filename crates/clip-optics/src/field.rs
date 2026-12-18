@@ -72,6 +72,29 @@ impl Grid {
         ((n - i / n) % n) * n + (n - i % n) % n
     }
 
+    /// Sample linear quantities at common detector coordinates when
+    /// the reference pitch is `ratio` times this grid's band pitch.
+    pub fn interpolate(self, i: usize, ratio: f64, at: impl Fn(usize) -> f64) -> f64 {
+        if (ratio - 1.).abs() < 1e-12 {
+            return at(i);
+        }
+        let n = self.side();
+        let [x, y] = self
+            .xy(i)
+            .map(|x| x * ratio / self.pitch_mm() + n as f64 * 0.5);
+        if x < 0. || y < 0. || x > n as f64 - 1. || y > n as f64 - 1. {
+            return 0.;
+        }
+        let (a, b) = (x as usize, y as usize);
+        let row = |j: usize| {
+            let left = at(j * n + a);
+            let right = at(j * n + (a + 1).min(n - 1));
+            left + x.fract() * (right - left)
+        };
+        let low = row(b);
+        low + y.fract() * (row((b + 1).min(n - 1)) - low)
+    }
+
     pub fn focal(self, f_mm: f64) -> Result<Self, String> {
         Self::sampled(
             self.side,

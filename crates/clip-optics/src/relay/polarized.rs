@@ -8,7 +8,7 @@
 //!
 //! See W. S. T. Lam, *Anisotropic Ray Trace* (2015),
 //! [Fig. 1.11 and ch. 6](https://wp.optics.arizona.edu/alumni/wp-content/uploads/sites/113/2023/06/Wai-Sze-T-Lam-Dissertation.pdf).
-use super::{C, Field, Model, Relay, Response, phasor};
+use super::{C, Field, Model, Relay, Response, phasor, photograph::Exposure};
 use crate::field::Grid;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -118,6 +118,14 @@ impl PolarMask {
     }
 }
 
+fn validate([i, q, u, v]: Stokes) -> Result<(), String> {
+    let polarized = q.hypot(u).hypot(v);
+    if !(0.0..=1e30).contains(&i) || !polarized.is_finite() || polarized > i * (1. + 1e-5) {
+        return Err("An emitter needs finite physical Stokes samples.".into());
+    }
+    Ok(())
+}
+
 pub struct Emitter {
     grid: Grid,
     states: Vec<Stokes>,
@@ -131,10 +139,7 @@ impl Emitter {
         }
         let mut mean = [0.; 4];
         for &[i, q, u, v] in &states {
-            let polarized = q.hypot(u).hypot(v);
-            if !(0.0..=1e30).contains(&i) || !polarized.is_finite() || polarized > i * (1. + 1e-5) {
-                return Err("An emitter needs finite physical Stokes samples.".into());
-            }
+            validate([i, q, u, v])?;
             for (sum, value) in mean.iter_mut().zip([i, q, u, v]) {
                 *sum += value;
             }
@@ -196,8 +201,34 @@ impl Term {
     }
 }
 
+// Unitary FFT of the pupil gives N times its impulse amplitude. Take
+// an inverse FFT of the source here to include 4f inversion without an
+// extra image copy. The final Jacobian preserves integrated power.
+pub(super) fn integrate_impulse(
+    mut kernel: Field,
+    mut image: Field,
+    output: Grid,
+    cancel: &AtomicBool,
+) -> Result<Field, String> {
+    let gain = (image.grid.pitch_mm() / output.pitch_mm()).powi(2) / output.side() as f64;
+    kernel.fft(false);
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Cancelled".into());
+    }
+    image.fft(true);
+    for (z, h) in image.data.iter_mut().zip(kernel.data) {
+        *z *= h * gain;
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Cancelled".into());
+    }
+    image.fft(true);
+    image.grid = output;
+    Ok(image)
+}
+
 struct Kernels<'a> {
-    source: &'a Emitter,
+    source: Grid,
     basis: Basis,
     a: Field,
     b: Field,
@@ -206,35 +237,26 @@ struct Kernels<'a> {
 }
 
 impl Kernels<'_> {
-    fn integrate(&self, term: Term) -> Result<Vec<C>, String> {
+    fn integrate(&self, term: Term, sample: impl Fn(usize) -> Stokes) -> Result<Vec<C>, String> {
         if self.cancel.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
         }
-        let grid = self.source.grid;
-        // Unitary transform of the pupil gives N times the amplitude
-        // impulse. Circular convolution with a unitary FFT needs a factor
-        // N. The final Jacobian accounts for unequal focal lengths.
-        let gain = (grid.pitch_mm() / self.output.pitch_mm()).powi(2) / grid.side() as f64;
         let mut kernel = self.a.clone();
         for (k, &b) in kernel.data.iter_mut().zip(&self.b.data) {
-            *k = term.impulse(*k, b) * gain;
+            *k = term.impulse(*k, b);
         }
-        kernel.fft(false);
-        let image = (0..grid.size())
-            .map(|i| {
-                let source = self.source.states[grid.opposite(i)];
-                term.object(self.basis.resolve(source))
-            })
+        let image = (0..self.source.size())
+            .map(|i| term.object(self.basis.resolve(sample(i))))
             .collect();
-        let mut image = Field::from_samples(self.output, image)?;
-        image.filter(&kernel.data);
-        Ok(image.data)
+        let image = Field::from_samples(self.source, image)?;
+        Ok(integrate_impulse(kernel, image, self.output, self.cancel)?.data)
     }
 
-    fn detector(&self) -> Result<Vec<Stokes>, String> {
-        let a = self.integrate(Term::First)?;
-        let b = self.integrate(Term::Second)?;
-        let cross = self.integrate(Term::Mutual)?;
+    fn detector(&self, source: &Emitter) -> Result<Vec<Stokes>, String> {
+        let at = |i: usize| source.states[i];
+        let a = self.integrate(Term::First, at)?;
+        let b = self.integrate(Term::Second, at)?;
+        let cross = self.integrate(Term::Mutual, at)?;
         Ok(a.into_iter()
             .zip(b)
             .zip(cross)
@@ -296,7 +318,7 @@ impl Relay {
         a.fft(false);
         b.fft(false);
         let kernel = Kernels {
-            source,
+            source: source.grid,
             basis,
             a,
             b,
@@ -304,10 +326,64 @@ impl Relay {
             cancel,
         };
         Ok(Image {
-            detector: kernel.detector()?,
+            detector: kernel.detector(source)?,
             masked,
             response: kernel.response(ideal),
         })
+    }
+}
+
+impl Exposure<'_> {
+    /// Convolve one Mueller term at a time. Crop on the common detector
+    /// grid before admitting the next term so padded full-frame results
+    /// and four-component source arrays never accumulate across channels.
+    pub fn stokes(
+        &self,
+        element: PolarMask,
+        sample: impl Fn(usize) -> Stokes,
+    ) -> Result<Vec<[f32; 4]>, String> {
+        if !element.valid() {
+            return Err("Invalid polarization pupil.".into());
+        }
+        for i in 0..self.layout.pixels() {
+            if i % 16384 == 0 && self.cancel.load(Ordering::Relaxed) {
+                return Err("Cancelled".into());
+            }
+            validate(sample(i))?;
+        }
+        let (mut a, output) = self.fixed()?;
+        let mut b = element.pair(&a);
+        a.fft(false);
+        b.fft(false);
+        let basis = element.axis.basis();
+        let kernel = Kernels {
+            source: self.grid,
+            basis,
+            a,
+            b,
+            output,
+            cancel: self.cancel,
+        };
+        let mut pixels = vec![[0f32; 4]; self.layout.pixels()];
+        let ratio = self.ratio();
+        for term in [Term::First, Term::Second, Term::Mutual] {
+            let signal =
+                kernel.integrate(term, |i| self.layout.source(i).map_or([0.; 4], &sample))?;
+            for (i, pixel) in pixels.iter_mut().enumerate() {
+                let at = self.layout.detector(i, self.upright);
+                let real = output.interpolate(at, ratio, |k| signal[k].re);
+                match term {
+                    Term::First => pixel[0] = real.max(0.) as f32,
+                    Term::Second => pixel[1] = real.max(0.) as f32,
+                    Term::Mutual => {
+                        let (a, b) = (f64::from(pixel[0]), f64::from(pixel[1]));
+                        let im = output.interpolate(at, ratio, |k| signal[k].im);
+                        *pixel = basis.restore([a + b, a - b, real, im]).map(|v| v as f32);
+                    }
+                }
+            }
+        }
+        Ok(pixels)
     }
 }
 

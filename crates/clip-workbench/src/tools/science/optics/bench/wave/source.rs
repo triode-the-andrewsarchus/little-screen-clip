@@ -68,8 +68,8 @@ fn slide(s: &Settings, assets: &Assets, g: Grid, band: Option<usize>) -> Result<
     let w = img.width() as usize;
     let h = img.height() as usize;
     let mut data = vec![C::default(); g.size()];
-    let left = (g.side() - w) / 2;
-    let top = (g.side() - h) / 2;
+    let left = g.side() / 2 - w / 2;
+    let top = g.side() / 2 - h / 2;
     for (x, y, pixel) in img.enumerate_pixels() {
         let t = channel(pixel.0, band).max(0.);
         data[(top + y as usize) * g.side() + left + x as usize] = match s.input {

@@ -35,7 +35,7 @@ fn mapped(
 ) -> Result<Vec<Stokes>, String> {
     let (_,map)=assets.map.as_ref().ok_or("Choose a Stokes source. Apply a capture, an imported map or a design from Photo light first.")?;
     let (w, h) = source::fitted(map.size, s.samples);
-    let (left, top) = ((g.side() - w as usize) / 2, (g.side() - h as usize) / 2);
+    let (left, top) = (g.side() / 2 - w as usize / 2, g.side() / 2 - h as usize / 2);
     let mut states = vec![[0.; 4]; g.size()];
     let pixels = map.reduced(w, h);
     for (y, row) in pixels.chunks_exact(w as usize).enumerate() {
@@ -167,7 +167,7 @@ impl Detector {
             let v = if (ratio - 1.).abs() < 1e-12 {
                 states[i]
             } else {
-                std::array::from_fn(|c| display::interpolate(g, i, ratio, |k| states[k][c]))
+                std::array::from_fn(|c| g.interpolate(i, ratio, |k| states[k][c]))
             };
             for (dst, value) in [&mut p.i, &mut p.q, &mut p.u, &mut p.v].into_iter().zip(v) {
                 if let Some(k) = channel {

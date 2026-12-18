@@ -151,19 +151,49 @@ impl Relay {
         -self.lenses[1].focal(nm) / self.lenses[0].focal(nm)
     }
 
-    pub fn prepare(&self, object: Field, cancel: &AtomicBool) -> Result<Front, String> {
-        if !self.lenses.iter().all(Lens::valid) {
-            return Err("Invalid lens or optical spacing.".into());
+    fn illuminate(
+        &self,
+        spectrum: &mut Field,
+        cancel: &AtomicBool,
+        warnings: &mut Vec<String>,
+    ) -> Result<(), String> {
+        if !self.lenses.iter().all(Lens::valid)
+            || self
+                .lenses
+                .iter()
+                .any(|l| l.focal(spectrum.grid.nm()) <= 0.)
+        {
+            return Err("Invalid lens or optical spacing at this wavelength.".into());
         }
-        let mut spectrum = object.clone();
-        let mut warnings = Vec::new();
-        self.lenses[0].pass(&mut spectrum, self.model, cancel, &mut warnings)?;
+        self.lenses[0].pass(spectrum, self.model, cancel, warnings)?;
         if spectrum.edge_fraction() > 0.02 {
             warnings.push(
                 "Power near the Fourier boundary may alias. Use more samples across the object."
                     .into(),
             );
         }
+        Ok(())
+    }
+
+    fn project(
+        &self,
+        out: &mut Field,
+        cancel: &AtomicBool,
+        warnings: &mut Vec<String>,
+    ) -> Result<(), String> {
+        self.lenses[1].pass(out, self.model, cancel, warnings)?;
+        if self.model != Model::Ideal && out.edge_fraction() > 0.02 {
+            warnings.push(
+                "Detector edges contain light. Check wraparound by increasing padding.".into(),
+            );
+        }
+        Ok(())
+    }
+
+    pub fn prepare(&self, object: Field, cancel: &AtomicBool) -> Result<Front, String> {
+        let mut spectrum = object.clone();
+        let mut warnings = Vec::new();
+        self.illuminate(&mut spectrum, cancel, &mut warnings)?;
         Ok(Front {
             object,
             spectrum,
@@ -197,7 +227,7 @@ impl Relay {
             *v *= h;
         }
         let lens = self.lenses[1];
-        lens.pass(&mut out, self.model, cancel, &mut warnings)?;
+        self.project(&mut out, cancel, &mut warnings)?;
         let mut detected = out.data.iter().map(|v| v.norm_sqr()).collect::<Vec<_>>();
         let response = if self.model == Model::Ideal {
             let response = Response::new(&mask, lens.focal(mask.grid().nm()))?;
@@ -209,11 +239,6 @@ impl Relay {
             }
             Some(response)
         } else {
-            if out.edge_fraction() > 0.02 {
-                warnings.push(
-                    "Detector edges contain light. Check wraparound by increasing padding.".into(),
-                );
-            }
             None
         };
         warnings.sort();
