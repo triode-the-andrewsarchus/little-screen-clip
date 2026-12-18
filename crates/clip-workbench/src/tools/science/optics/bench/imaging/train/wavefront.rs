@@ -5,6 +5,45 @@ use super::*;
 use clip_optics::hybrid::{Model, Pupil, Ray as PupilRay};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod polarization;
+use polarization::Path;
+pub(in super::super) use polarization::Polarized;
+
+fn disk<T: Send>(
+    side: usize,
+    cancel: &AtomicBool,
+    sample: impl Fn(V, f64) -> Option<T> + Sync,
+) -> Result<Vec<T>, String> {
+    if !side.is_power_of_two() || !(32..=1024).contains(&side) {
+        return Err("Use 32–1024 power-of-two pupil samples.".into());
+    }
+    let radius = (side / 4 - 1) as i32;
+    let mut rows = Vec::new();
+    rows.resize_with((2 * radius + 1) as usize, Vec::new);
+    let step = 1. / radius as f64;
+    // Equal-weight quadrature on the complete entrance disk. Count
+    // before clipping so a clear pupil transmits exactly unit power
+    // while masked and vignetted rays retain their physical losses.
+    let limit = |y: i32| ((radius * radius - y * y) as f64).sqrt() as i32;
+    let samples: i32 = (-radius..=radius).map(|y| 2 * limit(y) + 1).sum();
+    let weight = 1. / f64::from(samples);
+    clip_optics::try_tiles(rows.iter_mut().enumerate(), |(j, row)| {
+        if cancel.load(Ordering::Relaxed) {
+            return Err::<(), String>("Cancelled".into());
+        }
+        let y = j as i32 - radius;
+        let n = limit(y);
+        for x in -n..=n {
+            let uv = V::new(x as f64 * step, y as f64 * step);
+            if let Some(value) = sample(uv, weight) {
+                row.push(value);
+            }
+        }
+        Ok(())
+    })?;
+    Ok(rows.into_iter().flatten().collect())
+}
+
 pub(in super::super) struct Sampler<'a> {
     train: &'a Train<'a>,
     pub model: Model,
@@ -14,6 +53,10 @@ pub(in super::super) struct Sampler<'a> {
 
 impl<'a> Sampler<'a> {
     pub fn new(train: &'a Train<'a>) -> Result<Self, String> {
+        Self::build(train, false)
+    }
+
+    fn build(train: &'a Train<'a>, polarized: bool) -> Result<Self, String> {
         let mut refracted = train.source.angle != 0.;
         let mut coating = false;
         let mut thin = false;
@@ -22,6 +65,7 @@ impl<'a> Sampler<'a> {
             let p = s.part;
             match p.kind {
                 Stop | Blocker | SlitMask | Filter | Plate => {}
+                Polarizer | Retarder | Rotator if polarized => {}
                 Thin => {
                     thin = true;
                     power = true;
@@ -33,7 +77,7 @@ impl<'a> Sampler<'a> {
                 }
                 _ => {
                     return Err(format!(
-                        "Hybrid analysis needs one smooth scalar path. Component {} · {} is unsupported. Use geometric spots or the Jones bench.",
+                        "This pupil needs a single smooth path. Component {} · {} is unsupported. Use Jones pupil for polarizers and retarders or geometric spots for scattering.",
                         s.number + 1,
                         p.name()
                     ));
@@ -78,38 +122,11 @@ impl<'a> Sampler<'a> {
         side: usize,
         cancel: &AtomicBool,
     ) -> Result<Option<Pupil>, String> {
-        if !side.is_power_of_two() || !(32..=1024).contains(&side) {
-            return Err("Use 32–1024 power-of-two pupil samples.".into());
-        }
-        let radius = (side / 4 - 1) as i32;
-        let mut rows = vec![Vec::new(); (2 * radius + 1) as usize];
-        let step = 1. / radius as f64;
-        // Equal-weight quadrature on the complete entrance disk. Count
-        // before clipping so a clear pupil transmits exactly unit power
-        // while masked and vignetted rays retain their physical losses.
-        let limit = |y: i32| ((radius * radius - y * y) as f64).sqrt() as i32;
-        let samples: i32 = (-radius..=radius).map(|y| 2 * limit(y) + 1).sum();
-        let weight = 1. / f64::from(samples);
-        clip_optics::try_tiles(rows.iter_mut().enumerate(), |(j, row)| {
-            if cancel.load(Ordering::Relaxed) {
-                return Err::<(), String>("Cancelled".into());
-            }
-            let y = j as i32 - radius;
-            let n = limit(y);
-            for x in -n..=n {
-                let uv = V::new(x as f64 * step, y as f64 * step);
-                if let Some(mut ray) = self.trace(object, uv, nm) {
-                    ray.power *= weight;
-                    row.push(ray);
-                }
-            }
-            Ok(())
+        let rays = disk(side, cancel, |uv, w| {
+            let mut r = self.trace(object, uv, nm)?;
+            r.power *= w;
+            (r.power > 0.).then_some(r)
         })?;
-        let rays: Vec<_> = rows
-            .into_iter()
-            .flatten()
-            .filter(|r| r.power > 0.)
-            .collect();
         if rays.is_empty() {
             return Ok(None);
         }
@@ -117,8 +134,13 @@ impl<'a> Sampler<'a> {
     }
 
     pub fn trace(&self, object: V, uv: V, nm: f64) -> Option<PupilRay> {
+        self.follow(object, uv, nm, &mut Path::scalar(self.model, nm))
+    }
+
+    fn follow(&self, object: V, uv: V, nm: f64, path: &mut Path) -> Option<PupilRay> {
         let t = self.train;
         let mut ray = t.launch(object, uv, 0.)?;
+        path.bend(t.source.axis().push(0.), ray.direction);
         let cosine = ray.direction.dot(&t.source.axis().push(0.));
         let mut light = Stokes {
             i: t.source.angular_radiance(cosine),
@@ -126,7 +148,6 @@ impl<'a> Sampler<'a> {
             u: 0.,
             v: 0.,
         };
-        let mut path = 0.;
         for (index, surface) in t.surfaces.iter().enumerate() {
             let start = ray.point;
             let (point, normal) = surface.intersect(&mut ray)?;
@@ -134,28 +155,13 @@ impl<'a> Sampler<'a> {
                 return None;
             }
             let delta = ray.point - start;
-            path += surface.segment(self.model, nm, delta, normal.dot(&ray.direction))?;
-            let p = surface.part;
-            if p.kind == Plate {
+            path.mm += surface.segment(self.model, nm, delta)?;
+            if surface.part.kind == Plate {
                 let hit = surface.landing(ray.direction, point, light)?;
-                return Some(hit.pupil_ray(self.model, uv, path, cosine));
+                path.bend(ray.direction, surface.axis);
+                return Some(hit.pupil_ray(self.model, uv, path.mm, cosine));
             }
-            if p.kind == Thin {
-                let f = p.signed_focal();
-                path -= 0.5 * (point.y * point.y + point.z * point.z) / f;
-                if self.model == Model::Refracted {
-                    surface.phase_plate(&mut ray, &mut light, point, f)?;
-                    continue;
-                }
-            }
-            surface.interact(
-                &mut ray,
-                &mut light,
-                nm,
-                (false, false),
-                (point, normal, delta.norm()),
-                None,
-            )?;
+            path.interact(surface, &mut ray, &mut light, (point, normal, delta.norm()))?;
         }
         None
     }
@@ -182,7 +188,7 @@ impl Hit {
 impl Surface<'_> {
     /// Optical path to the incoming face. Use the same approximation
     /// for every free-space segment as for the power of the thin lenses.
-    fn segment(&self, model: Model, nm: f64, delta: Vec3, cos: f64) -> Option<f64> {
+    fn segment(&self, model: Model, nm: f64, delta: Vec3) -> Option<f64> {
         if model == Model::Paraxial {
             return (delta.x > 0.)
                 .then(|| delta.x + 0.5 * (delta.y * delta.y + delta.z * delta.z) / delta.x);
@@ -191,18 +197,7 @@ impl Surface<'_> {
         if !matches!(self.part.kind, Thick | Slab) {
             return Some(distance);
         }
-        let (a, b) = self.media(nm);
-        let path = a * distance;
-        if !self.part.film.coated() || (a != 1. && b != 1.) {
-            return Some(path);
-        }
-        // A scalar pupil uses the mean transmitted phase relative to the
-        // on-axis stack, while ray throughput retains both S and P.
-        let stack = self.part.film;
-        let t = stack.amplitudes([a, b], cos.abs().min(1.), nm).t;
-        let normal = stack.amplitudes([a, b], 1., nm).t;
-        let relative = t[0] * normal[0].conj() + t[1] * normal[1].conj();
-        (relative.norm_sqr() > 1e-24).then(|| path + relative.arg() * nm * 1e-6 / TAU)
+        Some(self.media(nm).0 * distance)
     }
 
     /// For mixed real and ideal optics the quadratic phase screen changes

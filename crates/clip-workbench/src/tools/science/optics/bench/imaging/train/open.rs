@@ -224,7 +224,7 @@ impl Beam {
                     nm,
                     (backward, false),
                     (hit.point, hit.normal, hit.distance),
-                    None,
+                    |_, _| {},
                 )?;
             }
         }

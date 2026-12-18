@@ -74,11 +74,14 @@ pub(super) struct Frame {
 }
 
 impl Frame {
-    pub fn incident(dir: Vec3, normal: Vec3, mut light: Stokes) -> Self {
-        let s = dir
-            .cross(&normal)
+    pub fn axis(dir: Vec3, normal: Vec3) -> Vec3 {
+        dir.cross(&normal)
             .try_normalize(1e-9)
-            .unwrap_or_else(|| reference(dir));
+            .unwrap_or_else(|| reference(dir))
+    }
+
+    pub fn incident(dir: Vec3, normal: Vec3, mut light: Stokes) -> Self {
+        let s = Self::axis(dir, normal);
         light.rotate(-angle(dir, s));
         Self { s, local: light }
     }

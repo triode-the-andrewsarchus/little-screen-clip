@@ -109,3 +109,79 @@ fn disk_quadrature_remains_normalized_off_axis_and_records_blocked_fields() {
     );
     assert!(s.sample(field, 550., 64, &false.into()).is_err());
 }
+
+#[test]
+fn four_channel_pupil_of_a_centered_ideal_lens_reduces_to_the_scalar_result() {
+    let p = Project::default();
+    let t = Train::build(&p.scene, &p.imaging).unwrap();
+    let pol = Polarized::new(&t)
+        .unwrap()
+        .sample(V::zeros(), 550., 64, &false.into())
+        .unwrap();
+    let scalar = Sampler::new(&t)
+        .unwrap()
+        .sample(V::zeros(), 550., 64, &false.into())
+        .unwrap();
+    let psf = scalar.response(0., false).unwrap();
+    let response = pol.focus(0., false, &false.into()).unwrap();
+    for (m, z) in response.matrices().zip(psf.psf.samples()) {
+        let [a, b, c, d] = m.0;
+        assert!((a - d).norm() + b.norm() + c.norm() < 1e-12);
+        assert!((a.norm_sqr() - z.re).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn coated_skew_rays_match_stokes_through_physical_plates_in_a_common_frame() {
+    let mut p = Project::default();
+    p.scene[1] = Part::new(Thick, 160.);
+    p.scene[1].half = 12.;
+    p.scene[1].angle = -3.;
+    let mut stack = serde_json::to_value(p.scene[1].film).unwrap();
+    stack["count"] = 3.into();
+    p.scene[1].film = serde_json::from_value(stack).unwrap();
+    for (kind, x, roll) in [
+        (Retarder, 120., 40.),
+        (Polarizer, 201., -29.),
+        (Rotator, 250., -12.),
+    ] {
+        let mut part = Part::new(kind, x);
+        part.half = 25.;
+        part.angle = 13.;
+        part.light.axis = roll;
+        part.light.delay = 135.;
+        part.light.gradient = 41.;
+        part.light.leakage = 0.04;
+        p.scene.push(part);
+    }
+    let train = Train::build(&p.scene, &p.imaging).unwrap();
+    assert!(Sampler::new(&train).is_err());
+    let pol = Polarized::new(&train).unwrap();
+    let field = V::new(2.6, -5.);
+    let launch = Stokes {
+        i: 1.,
+        q: -0.25,
+        u: 0.42,
+        v: 0.7,
+    };
+    for uv in [V::new(0.35, -0.22), V::new(-0.58, 0.45)] {
+        let ray = train.launch(field, uv, 0.).unwrap();
+        let input = launch.redirect(train.source.axis().push(0.), ray.direction);
+        for nm in [435., 550., 660.] {
+            let mut last = ray.direction;
+            let hit = train
+                .travel::<false>(ray, nm, input, None, |leg| last = leg.direction)
+                .unwrap();
+            let v = hit.light.redirect(last, train.plate.axis().push(0.));
+            let (sample, op) = pol.trace(field, uv, nm).unwrap();
+            assert!((V::from(sample.point) - hit.point).norm() < 1e-10);
+            let out = op.transfer([launch.i, launch.q, launch.u, launch.v]);
+            for (actual, expected) in out.into_iter().zip([v.i, v.q, v.u, v.v]) {
+                assert!(
+                    (actual - expected).abs() < 1e-10,
+                    "{nm} nm · {actual} vs {expected}"
+                );
+            }
+        }
+    }
+}

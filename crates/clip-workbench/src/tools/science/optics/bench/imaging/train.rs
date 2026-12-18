@@ -4,6 +4,7 @@ use super::super::{
     Kind::*,
     Part, V,
     detector::Leg,
+    fresnel::{Incidence, Scatter},
     lens::{Face, Form, Prescription, Vec3},
     light::Stokes,
 };
@@ -410,7 +411,11 @@ impl<'a> Train<'a> {
                 nm,
                 (backward, reflect),
                 (point, normal, distance),
-                KEEP_PORTS.then_some(&mut leg),
+                |incidence, event| {
+                    if KEEP_PORTS {
+                        leg.inspect(incidence, event, Some(surface.face));
+                    }
+                },
             );
             visit(leg);
             propagated?;
@@ -438,7 +443,7 @@ impl Surface<'_> {
         nm: f64,
         (backward, reflect): (bool, bool),
         (point, normal, distance): (Vec3, Vec3, f64),
-        leg: Option<&mut Leg>,
+        inspect: impl FnOnce(Incidence, Scatter),
     ) -> Option<()> {
         let p = self.part;
         match p.kind {
@@ -477,9 +482,7 @@ impl Surface<'_> {
                     false,
                 );
                 let event = incidence.glass([a, b], p.film, nm);
-                if let Some(leg) = leg {
-                    leg.inspect(incidence, event, Some(self.face));
-                }
+                inspect(incidence, event);
                 let out = if reflect {
                     event.reflected
                 } else {
