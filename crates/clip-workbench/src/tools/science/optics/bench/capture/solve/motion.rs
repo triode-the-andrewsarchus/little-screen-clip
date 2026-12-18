@@ -19,7 +19,7 @@ impl Registration {
     ) -> Result<(), String> {
         let result = motion::estimate(
             self.size,
-            &self.fit,
+            self.calibration.nominal(),
             &self.gain,
             o.white,
             o.noise,

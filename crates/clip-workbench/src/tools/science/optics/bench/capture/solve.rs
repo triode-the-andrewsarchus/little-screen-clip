@@ -1,4 +1,4 @@
-//! Calibrated RGB polarimetry, computed in tiles with one SVD per channel.
+//! Calibrated RGB polarimetry, computed in tiles with cached per-channel fits.
 //! Photographic samples and their metadata remain linear until display.
 mod map;
 mod motion;
@@ -8,7 +8,10 @@ use super::{
 };
 use clip_optics::{
     archive::Origin,
-    polarimetry::{Analyzer, Estimate, Fit, MAX_EXPOSURES},
+    polarimetry::{
+        MAX_EXPOSURES,
+        capture::{Calibration, ChannelFit},
+    },
 };
 #[cfg(test)]
 use image::Rgb32FImage;
@@ -30,6 +33,8 @@ pub struct Quality {
     pub consistency: [u8; 3],
     pub confidence: [u8; 3],
     pub clipped: u8,
+    pub recovered: u8,
+    pub exact: u8,
     pub dark: u8,
     pub nonphysical: u8,
 }
@@ -43,8 +48,7 @@ pub struct Registration {
     pub gain: Vec<f32>,
     pub original: [u32; 2],
     pub working: [u32; 2],
-    pub instrument: Vec<Analyzer>,
-    pub fit: [Fit; 3],
+    pub calibration: std::sync::Arc<Calibration>,
     comparison: Option<std::sync::Arc<motion::Comparison>>,
 }
 
@@ -63,9 +67,7 @@ impl Registration {
         if previews.len() != o.count || previews.iter().any(|v| v.mean.dimensions() != (w, h)) {
             return Err("All active analyzer exposures need matching dimensions.".into());
         }
-        let instrument = o.instrument();
-        let [r, g, b] = [0, 1, 2].map(|c| Fit::prepare(&instrument, c, o.full_stokes));
-        let fit = [r?, g?, b?];
+        let calibration = std::sync::Arc::new(Calibration::new(o)?);
         let auto = if o.align {
             align::register(
                 &previews.iter().map(|p| &p.mean).collect::<Vec<_>>(),
@@ -87,8 +89,7 @@ impl Registration {
         let mut reg = Self {
             poses,
             comparison: None,
-            instrument,
-            fit,
+            calibration,
             maps: Vec::new(),
             start: [0; 2],
             size: [w, h],
@@ -170,13 +171,13 @@ impl Registration {
         samples: &Readings,
         c: usize,
         o: &Options,
-    ) -> Result<Estimate, String> {
-        let mut estimate = self.fit[c].solve(&samples.channels[c][..o.count], f64::MAX, o.noise)?;
-        if samples.clipped[c] != 0 {
-            estimate.clipped = true;
-            estimate.confidence = 0.;
-        }
-        Ok(estimate)
+    ) -> Result<ChannelFit<'_>, String> {
+        self.calibration.solve(
+            c,
+            &samples.channels[c][..o.count],
+            samples.clipped[c],
+            o.noise,
+        )
     }
 }
 
@@ -194,9 +195,16 @@ impl Solver<'_> {
         };
         let mut quality = Quality::default();
         for c in 0..3 {
-            let estimate = self.registration.estimate(&samples, c, self.options)?;
-            if estimate.clipped {
+            let solution = self.registration.estimate(&samples, c, self.options)?;
+            let estimate = solution.estimate;
+            if samples.clipped[c] != 0 {
                 quality.clipped |= 1 << c;
+            }
+            if solution.omitted != 0 {
+                quality.recovered |= 1 << c;
+            }
+            if estimate.consistency.is_none() {
+                quality.exact |= 1 << c;
             }
             if estimate.dark {
                 quality.dark |= 1 << c;
@@ -232,12 +240,9 @@ pub(super) fn solve(
     {
         return Err("Use matching exposure dimensions and calibration.".into());
     }
-    let condition = registration
-        .fit
-        .iter()
-        .map(|f| f.condition)
-        .fold(0., f64::max);
-    let redundancy = registration.fit[0].redundancy();
+    let nominal = registration.calibration.nominal();
+    let condition = nominal.iter().map(|f| f.condition).fold(0., f64::max);
+    let redundancy = nominal[0].redundancy();
     let solver = Solver {
         options: o,
         registration: &registration,

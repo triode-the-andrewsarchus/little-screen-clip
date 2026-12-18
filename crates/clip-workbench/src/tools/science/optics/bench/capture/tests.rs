@@ -559,3 +559,39 @@ fn the_motion_probe_uses_preview_footprints_but_reports_original_pixel_units() {
     assert_eq!(reg.motion_at([187, 97]).unwrap().2, shift);
     assert!(!View::Motion.available(None));
 }
+
+#[test]
+fn bracket_refits_only_the_qualified_channel_and_keeps_sensor_warnings() {
+    let frames = [
+        [1., 1., 0.6],
+        [0.8, 1., 0.5],
+        [0.3, 0.3, 0.2],
+        [0.6, 0.6, 0.3],
+    ]
+    .map(|v| Rgb32FImage::from_pixel(5, 48, Rgb(v)));
+    let options = Options {
+        linear: true,
+        align: false,
+        recover_clipped: true,
+        protect: false,
+        ..Options::default()
+    };
+    let m = solve::reconstruct(frames.each_ref(), options, &false.into()).unwrap();
+    let q = m.quality[0];
+    assert_eq!(std::mem::size_of::<solve::Quality>(), 24);
+    assert_eq!((q.clipped, q.recovered, q.exact), (3, 1, 1));
+    assert!(q.confidence[0] > 200 && q.confidence[2] > 200);
+    assert_eq!(q.confidence[1], 0);
+    for (actual, expected) in m.pixels[0]
+        .state(Some(0))
+        .into_iter()
+        .zip([1.4, 0.8, 0.2, 0.])
+    {
+        assert!((actual - expected).abs() < 1e-6);
+    }
+    assert!(View::Recovery.available(Some(&m)));
+    assert_eq!(m.image(View::Recovery, 0.)[(0, 0)].0, [255, 0, 0, 255]);
+    assert_eq!(m.image(View::Consistency, 0.)[(0, 0)][0], 128);
+    assert_eq!(m.image(View::Problems, 0.)[(0, 0)][0], 255);
+    assert!(!View::Recovery.available(Some(&map([[0.1; 3]; 4]))));
+}

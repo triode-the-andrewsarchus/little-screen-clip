@@ -8,6 +8,14 @@ use super::*;
 mod measurement;
 use measurement::{Measurement, Observation, readings};
 
+fn channels(mask: u8) -> String {
+    ['R', 'G', 'B']
+        .into_iter()
+        .enumerate()
+        .filter_map(|(k, c)| (mask & (1 << k) != 0).then_some(c))
+        .collect()
+}
+
 fn instrument_table(ui: &mut Ui, rows: &[Observation]) {
     ui.weak("Linear recorded units after optional gain matching. * includes a retarder. ! marks clipping. Fit precedes protection.");
     egui::Grid::new("polarimeter-readings")
@@ -22,7 +30,13 @@ fn instrument_table(ui: &mut Ui, rows: &[Observation]) {
                     "{:.1}°{}{}",
                     m.angle,
                     if m.retarder { " *" } else { "" },
-                    if m.clipped { " !" } else { "" }
+                    if m.excluded != 0 {
+                        format!(" !−{}", channels(m.excluded))
+                    } else if m.clipped {
+                        " !".into()
+                    } else {
+                        String::new()
+                    }
                 ));
                 ui.monospace(format!("{:.5}", m.measured));
                 ui.monospace(format!("{:.5}", m.predicted));
@@ -124,16 +138,33 @@ fn diagnostics(ui: &mut Ui, map: &solve::Map, index: usize) {
         ));
         let percent = |a: [u8; 3]| a.map(|v| (100. * v as f64 / 255.).round() as u8);
         ui.label(format!("Confidence {:?} %", percent(q.confidence)));
-        if map.redundancy > 0 {
-            ui.label(format!("Consistency {:?} %", percent(q.consistency)));
+        if map.redundancy > 0 && q.exact != 7 {
+            let [r, g, b] = [0, 1, 2].map(|i| {
+                if q.exact & (1 << i) == 0 {
+                    format!("{}%", percent(q.consistency)[i])
+                } else {
+                    "—".into()
+                }
+            });
+            ui.label(format!("Consistency RGB   {r}   {g}   {b}"));
+            if q.exact != 0 {
+                ui.weak("— No spare reading to check this channel.");
+            }
             if q.consistency.iter().any(|v| *v < 155) {
                 ui.weak("Possible motion, exposure drift or registration error.");
             }
         } else {
             ui.weak("No redundant exposure to check the fit.");
         }
-        if q.clipped != 0 {
-            ui.weak("At least one contributing sensor sample clipped");
+        if q.recovered != 0 {
+            ui.weak(format!(
+                "Refit from unsaturated readings · {}. A minus sign marks the excluded colors.",
+                channels(q.recovered)
+            ));
+        }
+        let failed = q.clipped & !q.recovered;
+        if failed != 0 {
+            ui.weak(format!("Unresolved clipping · {}", channels(failed)));
         }
         if q.dark != 0 {
             ui.weak("Low signal relative to the noise setting");

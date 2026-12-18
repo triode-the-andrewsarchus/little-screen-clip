@@ -58,7 +58,22 @@ impl Pixel {
             }
             Confidence => [1. - self.confidence, self.confidence * 0.8, 0.08],
             ChannelConfidence => return quality.map_or([0; 3], |q| q.confidence),
-            Consistency => return quality.map_or([0; 3], |q| q.consistency),
+            Consistency => {
+                return quality.map_or([0; 3], |q| {
+                    std::array::from_fn(|i| {
+                        if q.exact & (1 << i) == 0 {
+                            q.consistency[i]
+                        } else {
+                            128
+                        }
+                    })
+                });
+            }
+            Recovery => {
+                return quality.map_or([0; 3], |q| {
+                    std::array::from_fn(|i| if q.recovered & (1 << i) != 0 { 255 } else { 0 })
+                });
+            }
             Residual => quality.map_or([0.; 3], |q| q.residual.map(|e| (e * 12.).min(1.))),
             Problems => {
                 return quality.map_or([0; 3], |q| {
@@ -120,6 +135,7 @@ pub enum View {
     Confidence,
     ChannelConfidence,
     Consistency,
+    Recovery,
     Residual,
     Problems,
     Motion,
@@ -132,6 +148,7 @@ impl View {
             Self::Confidence
                 | Self::ChannelConfidence
                 | Self::Consistency
+                | Self::Recovery
                 | Self::Residual
                 | Self::Problems
                 | Self::Motion
@@ -146,6 +163,10 @@ impl View {
             return false;
         };
         match self {
+            Self::Recovery => m
+                .registration
+                .as_ref()
+                .is_some_and(|r| r.calibration.recovery_enabled()),
             Self::Motion => m
                 .registration
                 .as_ref()

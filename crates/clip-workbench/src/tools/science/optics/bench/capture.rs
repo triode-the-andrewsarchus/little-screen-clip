@@ -348,6 +348,7 @@ impl Capture {
                 (View::Confidence, "Confidence"),
                 (View::ChannelConfidence, "RGB confidence"),
                 (View::Consistency, "Consistency"),
+                (View::Recovery, "Recovered RGB"),
                 (View::Residual, "RMS residual"),
                 (View::Problems, "Warnings"),
                 (View::Motion, "Apparent motion"),
@@ -394,10 +395,13 @@ impl Capture {
                 ui.weak("RGB channel confidence. Includes the noise model, conditioning, saturation and fit.");
             }
             View::Consistency => {
-                ui.weak("RGB agreement with redundant analyzer readings. Agreement alone does not establish accuracy.");
+                ui.weak("RGB agreement with redundant readings. A channel at 50% gray may lack a spare reading. Click to check.");
+            }
+            View::Recovery => {
+                ui.weak("Each lit color marks a successful refit without clipped readings. White means all three. Warnings still shows the original clips.");
             }
             View::Residual => {
-                ui.weak("RGB root-mean-square sensor residual before protection. Brightness amplified 12×.");
+                ui.weak("RGB RMS residual of retained readings before protection. Brightness amplified 12×.");
             }
             View::Problems => {
                 ui.weak("Red clipped · blue underexposed · green inconsistent or nonphysical. Motion is one possible cause.");

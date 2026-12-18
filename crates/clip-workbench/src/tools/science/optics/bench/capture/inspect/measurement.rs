@@ -11,6 +11,7 @@ pub(super) struct Observation {
     pub plain: Option<f64>,
     pub retarder: bool,
     pub clipped: bool,
+    pub excluded: u8,
 }
 
 pub(super) struct Measurement {
@@ -23,6 +24,7 @@ pub(super) struct Measurement {
 struct Sample {
     sensor: solve::Readings,
     fits: [Estimate; 3],
+    omitted: [u16; 3],
     weights: [f64; 3],
 }
 
@@ -53,6 +55,9 @@ impl Sample {
             plain,
             retarder,
             clipped,
+            excluded: (0..3)
+                .filter(|&i| used(i) && self.omitted[i] & (1 << k) != 0)
+                .fold(0u8, |bits, i| bits | 1 << i),
         }
     }
 }
@@ -76,14 +81,16 @@ pub(super) fn readings(
     let sensor = reg.record(&frames, x, y, o.white);
     let [r, g, b] = [0, 1, 2].map(|i| reg.estimate(&sensor, i, o).ok());
     let weights = channel.map_or(LUMA, |k| std::array::from_fn(|i| f64::from(i == k)));
+    let solved = [r?, g?, b?];
     let sample = Sample {
         sensor,
-        fits: [r?, g?, b?],
+        fits: solved.map(|s| s.estimate),
+        omitted: solved.map(|s| s.omitted),
         weights,
     };
     let valid = (0..3).all(|i| weights[i] == 0. || !sample.fits[i].clipped);
     let covariance = if valid {
-        let [r, g, b] = reg.fit.each_ref().map(|fit| fit.covariance(o.noise));
+        let [r, g, b] = solved.map(|s| s.fit.covariance(o.noise));
         r.zip(g)
             .zip(b)
             .map(|((r, g), b)| Covariance::combine_rgb([r, g, b], weights))
@@ -93,7 +100,8 @@ pub(super) fn readings(
     Some(Measurement {
         raw: std::array::from_fn(|k| sample.combine(|c| sample.fits[c].raw[k])),
         rows: reg
-            .instrument
+            .calibration
+            .instrument()
             .iter()
             .enumerate()
             .map(|(k, a)| sample.row(k, a))

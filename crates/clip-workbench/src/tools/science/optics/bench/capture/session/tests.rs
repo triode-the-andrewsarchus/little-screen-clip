@@ -11,6 +11,7 @@ fn synthetic(ctx: &Context) -> Capture {
         linear: true,
         align: false,
         pitch_um: 3.76,
+        recover_clipped: true,
         ..Default::default()
     };
     options.analyzer[3].angle = 131.;

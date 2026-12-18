@@ -212,6 +212,8 @@ impl Capture {
             egui::Checkbox::new(&mut o.calibrate, "Match opposing exposures"),
         )
         .on_hover_text("Estimates relative gain for the standard linear four-shot sequence.");
+        ui.checkbox(&mut o.recover_clipped,"Refit without clipped readings")
+            .on_hover_text("Include shorter exposures at calibrated gains. Each color needs three independent analyzer readings, or four for full Stokes. Insufficient data keeps zero confidence.");
         ui.checkbox(&mut o.protect,"Suppress unreliable polarization")
             .on_hover_text("Attenuate Q, U and V per channel when clipping, disagreement or noise lowers confidence.");
         ui.checkbox(&mut o.reverse, "Reverse analyzer and retarder angles");
@@ -276,7 +278,7 @@ impl Capture {
             ui.weak("Exact fit. Add more exposures to check consistency or detect motion from residuals.");
         }
         ui.label(format!(
-            "Condition number {:.2} · {} redundant measurements",
+            "All frames · condition {:.2} · {} redundant measurements",
             r.map.condition, r.map.redundancy
         ));
         if r.map.condition > 10. {

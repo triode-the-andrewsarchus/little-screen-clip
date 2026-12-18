@@ -159,6 +159,12 @@ impl Contact {
             "Linear noise RMS {:.5} · RGB multipliers {:.3?}",
             o.noise, a.noise_scale
         ));
+        if o.recover_clipped {
+            ui.weak(format!(
+                "Refit without clipped readings · clip level {:.5}",
+                o.white
+            ));
+        }
         ui.weak(format!(
             "Manual shift {:+.2?} px · rotation {:+.3}° · scale {:.5}×",
             p.offset, p.angle, p.scale
