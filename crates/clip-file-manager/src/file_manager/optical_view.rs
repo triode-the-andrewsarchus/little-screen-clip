@@ -88,6 +88,24 @@ fn snapshot(
     Ok(Some(Arc::new(data)))
 }
 
+/// A sparse preview has not visited every sample. The worker verifies
+/// complete data before taking the desktop selection. Mask loading has
+/// already validated the full, immutable drawing and its raster.
+fn copy_native(kind: Media, bytes: &[u8], cancel: &AtomicBool) -> Result<String, String> {
+    match kind {
+        Media::Mask => (),
+        Media::Capture => capture::validate_copy(bytes, cancel)?,
+        Media::Bench => project::validate_copy(bytes, cancel)?,
+        Media::Field | Media::LightField | Media::Stokes => Raster::validate_copy(bytes, cancel)?,
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Cancelled optical copy.".into());
+    }
+    let (name, mime, _) = kind.details();
+    copy_bytes_to_system_clipboard(bytes, mime).map_err(|e| e.to_string())?;
+    Ok(format!("Copied optical {name} · {} bytes", bytes.len()))
+}
+
 impl Viewer {
     pub fn load(path: &Path, kind: Media, cancel: &AtomicBool) -> Result<Self, String> {
         let (mut file, identity) = ReadCheck::default().open(path, None, cancel)?;
@@ -224,29 +242,17 @@ impl Viewer {
     }
 
     fn copy(&self, ui: &mut Ui, copies: &mut Copies) {
-        let (name, mime, _) = self.kind.details();
-        if let Some(raw) = &self.raw {
-            let copy = egui::Button::new(format!("Copy {name}"));
-            if ui.add_enabled(!copies.busy(), copy)
-                .on_hover_text("Paste the original data into another optical bench with the matching Paste button.")
-                .clicked()
-            {
-                let bytes = raw.clone();
-                let kind = self.kind;
-                copies.start(ui.ctx(), move |cancel| {
-                    // A decimated preview has not visited every sample.
-                    match kind {
-                        Media::Mask => (),
-                        Media::Capture=>capture::validate_copy(&bytes,cancel)?,
-                        Media::Bench=>project::validate_copy(&bytes,cancel)?,
-                        _=>Raster::validate_copy(&bytes,cancel)?,
-                    }
-                    copy_bytes_to_system_clipboard(&bytes, mime).map_err(|e| e.to_string())?;
-                    Ok(format!("Copied optical {name} · {} bytes", bytes.len()))
-                });
-            }
-        } else {
+        let Some(raw) = &self.raw else {
             ui.weak("Above the clipboard limit. Drag the file to the optical bench.");
+            return;
+        };
+        let kind = self.kind;
+        let button = egui::Button::new(format!("Copy {}", kind.details().0));
+        if ui.add_enabled(!copies.busy(),button)
+            .on_hover_text("Paste the original data into another optical bench with the matching Paste button.")
+            .clicked() {
+            let bytes=raw.clone();
+            copies.start(ui.ctx(), move|cancel|copy_native(kind,&bytes,cancel));
         }
     }
 
