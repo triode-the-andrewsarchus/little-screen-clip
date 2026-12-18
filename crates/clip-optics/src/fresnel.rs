@@ -1,6 +1,7 @@
 //! Flux-normalized Fresnel amplitudes for fields with exp(-iωt) time dependence.
 //! The transverse basis is (s, k × s). Reflected p therefore reverses its
 //! tangential component. Positive V means 2 Im(Ep conj(Es)) > 0.
+pub mod dispersion;
 pub mod layers;
 use crate::C;
 

@@ -1,4 +1,4 @@
-//! Bounded numeric expressions shared by lens profiles and optical fields.
+//! Bounded numeric expressions for lens profiles, optical fields and dispersion.
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -208,7 +208,7 @@ struct Parser {
     toks: Vec<Tok>,
     pos: usize,
     nodes: usize,
-    field: bool,
+    scope: Scope,
 }
 
 impl Parser {
@@ -347,7 +347,7 @@ impl Parser {
     fn identifier(&mut self, name: &str, depth: usize) -> Result<Expr, String> {
         let variables = ["x", "y", "nm", "r", "theta"];
         if let Some(i) = variables.iter().position(|v| *v == name)
-            && (self.field || i == 0)
+            && self.scope.allows(i)
         {
             return Ok(Expr::Variable(i));
         }
@@ -417,20 +417,29 @@ impl Parser {
 pub enum Scope {
     Profile,
     Field,
+    Spectrum,
 }
 
 impl Scope {
+    fn allows(self, variable: usize) -> bool {
+        match self {
+            Self::Profile => variable == 0,
+            Self::Field => true,
+            Self::Spectrum => variable == 2,
+        }
+    }
+
     pub fn cached(self, src: &str) -> Result<Arc<Expr>, String> {
         type Programs = HashMap<String, Arc<Expr>>;
         thread_local! {
-            static CACHE: RefCell<[Programs;2]> = RefCell::new(Default::default());
+            static CACHE: RefCell<[Programs;3]> = RefCell::new(Default::default());
         }
         CACHE.with(|cache| {
             let cache = &mut cache.borrow_mut()[self as usize];
             if let Some(expr) = cache.get(src) {
                 return Ok(expr.clone());
             }
-            let expr = Arc::new(parse(src, self == Self::Field)?);
+            let expr = Arc::new(parse(src, self)?);
             if cache.len() >= 64 {
                 cache.clear();
             }
@@ -442,15 +451,15 @@ impl Scope {
 
 /// Parses a bounded one-dimensional lens profile.
 pub fn parse_expr(src: &str) -> Result<Expr, String> {
-    parse(src, false)
+    parse(src, Scope::Profile)
 }
 
 /// Parses an expression with x, y, r, theta and nm variables.
 pub fn parse_field(src: &str) -> Result<Expr, String> {
-    parse(src, true)
+    parse(src, Scope::Field)
 }
 
-fn parse(src: &str, field: bool) -> Result<Expr, String> {
+fn parse(src: &str, scope: Scope) -> Result<Expr, String> {
     if src.len() > 4096 {
         return Err("Formula exceeds 4096 bytes".into());
     }
@@ -462,7 +471,7 @@ fn parse(src: &str, field: bool) -> Result<Expr, String> {
         toks,
         pos: 0,
         nodes: 0,
-        field,
+        scope,
     };
     let expr = parser.parse_add(0)?;
     if parser.pos != parser.toks.len() {
@@ -484,6 +493,15 @@ mod tests {
             &Scope::Field.cached("2.5e-4*y+1E+2").unwrap()
         ));
         assert!(parse_field("3e+").is_err());
+        for name in ["x", "y", "r", "theta"] {
+            assert!(Scope::Field.cached(name).is_ok());
+            assert!(Scope::Spectrum.cached(name).is_err());
+        }
+        assert_eq!(
+            Scope::Spectrum.cached("nm/2").unwrap().at(0., 0., 550.),
+            275.
+        );
+        assert!(Scope::Profile.cached("nm/2").is_err());
     }
     #[test]
     fn depth_counts_nested_expressions_independently_of_operator_precedence() {
