@@ -29,25 +29,45 @@ impl Cell {
     }
 }
 
-pub(super) fn bin(side: usize, nm: f64, terms: &[Term]) -> Result<(Grid, Vec<Cell>), String> {
-    let mut min = Vector2::repeat(f64::INFINITY);
-    let mut max = Vector2::repeat(f64::NEG_INFINITY);
-    for t in terms {
-        min = min.inf(&t.q);
-        max = max.sup(&t.q);
-    }
-    let mid = (min + max) * 0.5;
-    let pitch = (max - min).max() / (side / 2 - 2) as f64;
-    let grid = Grid::new(side, pitch, nm)?;
-    let mut bins = vec![Cell::default(); grid.size()];
-    for t in terms {
-        // The FFT has a negative kernel. Input frequency is −q/λ.
-        let a = (mid - t.q) / pitch + Vector2::repeat((side / 2) as f64);
-        for (i, w) in crate::sampling::bilinear([side; 2], a.x, a.y) {
-            bins[i].add(t.path, w * t.ray.power);
+pub(super) struct Projection {
+    pub grid: Grid,
+    mid: Vector2<f64>,
+}
+
+impl Projection {
+    pub fn new(side: usize, nm: f64, terms: &[Term]) -> Result<Self, String> {
+        let mut min = Vector2::repeat(f64::INFINITY);
+        let mut max = Vector2::repeat(f64::NEG_INFINITY);
+        for t in terms {
+            min = min.inf(&t.q);
+            max = max.sup(&t.q);
         }
+        let mid = (min + max) * 0.5;
+        let pitch = (max - min).max() / (side / 2 - 2) as f64;
+        Ok(Self {
+            grid: Grid::new(side, pitch, nm)?,
+            mid,
+        })
     }
-    Ok((grid, bins))
+
+    /// Deposit scalar powers and polarization operators in the exact same
+    /// direction bins. The Fourier kernel is negative, hence −q/λ.
+    pub fn weights(&self, t: &Term) -> impl Iterator<Item = (usize, f64)> + use<> {
+        let side = self.grid.side();
+        let a = (self.mid - t.q) / self.grid.pitch_mm() + Vector2::repeat((side / 2) as f64);
+        let power = t.ray.power;
+        crate::sampling::bilinear([side; 2], a.x, a.y).map(move |(i, w)| (i, w * power))
+    }
+
+    pub fn bin(&self, terms: &[Term]) -> Vec<Cell> {
+        let mut bins = vec![Cell::default(); self.grid.size()];
+        for t in terms {
+            for (i, w) in self.weights(t) {
+                bins[i].add(t.path, w);
+            }
+        }
+        bins
+    }
 }
 
 pub(super) fn sampling(cells: &[Cell], grid: Grid, z: f64) -> (f64, f64) {

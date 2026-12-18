@@ -1,4 +1,4 @@
-//! Scalar diffraction from a sampled, directly transmitted ray family.
+//! Diffraction from a sampled, directly transmitted ray family.
 //!
 //! A ray with transverse direction q, arriving at h with optical path L,
 //! supplies the tangent plane L + q·(x−h) + k_z Δz near the detector.
@@ -15,6 +15,7 @@ use nalgebra::{Matrix3, Vector2, Vector3};
 pub mod camera;
 pub mod image;
 mod project;
+pub mod vector;
 use project::Cell;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -110,7 +111,7 @@ pub struct Pupil {
     terms: Vec<Term>,
     bins: Vec<Cell>,
     reference: [Vector2<f64>; 2],
-    grid: Grid,
+    projection: project::Projection,
     power: f64,
 }
 
@@ -140,18 +141,19 @@ impl Pupil {
             return Err("Too few transmitted rays to reconstruct this pupil. Increase the grid or open the stop.".into());
         }
         let reference = detrend(&mut terms)?;
-        let (grid, bins) = project::bin(side, nm, &terms)?;
+        let projection = project::Projection::new(side, nm, &terms)?;
+        let bins = projection.bin(&terms);
         Ok(Self {
             terms,
             bins,
             reference,
-            grid,
+            projection,
             power,
         })
     }
 
     pub fn grid(&self) -> Grid {
-        self.grid
+        self.projection.grid
     }
     pub fn count(&self) -> usize {
         self.terms.len()
@@ -165,7 +167,7 @@ impl Pupil {
 
     /// Detector-plane incoherent cutoff in cycles/mm along the widest axis.
     pub fn cutoff(&self) -> f64 {
-        (self.grid.side() / 2 - 2) as f64 * self.grid.pitch_mm() / self.grid.wavelength_mm()
+        (self.grid().side() / 2 - 2) as f64 * self.grid().pitch_mm() / self.grid().wavelength_mm()
     }
 
     /// Detector translation minimizing power-weighted RMS wavefront error.
@@ -198,7 +200,7 @@ impl Pupil {
             max = max.max(path);
             sum += t.ray.power * path * path;
         }
-        let (max_step_waves, spread_waves) = project::sampling(&self.bins, self.grid, z_mm);
+        let (max_step_waves, spread_waves) = project::sampling(&self.bins, self.grid(), z_mm);
         Statistics {
             rms_um: 1000. * (sum / self.power).sqrt(),
             peak_to_valley_um: 1000. * (max - min),
@@ -231,7 +233,7 @@ impl Pupil {
     }
 
     pub fn field(&self, z_mm: f64, ideal: bool) -> Result<Field, String> {
-        let scale = self.grid.size() as f64 / self.power;
+        let scale = self.grid().size() as f64 / self.power;
         let data = self
             .bins
             .iter()
@@ -242,12 +244,12 @@ impl Pupil {
                 let cycles = if ideal {
                     0.
                 } else {
-                    b.mean(z_mm) / self.grid.wavelength_mm()
+                    b.mean(z_mm) / self.grid().wavelength_mm()
                 };
                 phasor(cycles) * (b.weight * scale).sqrt()
             })
             .collect();
-        Field::from_samples(self.grid, data)
+        Field::from_samples(self.grid(), data)
     }
 
     pub fn response(&self, z_mm: f64, ideal: bool) -> Result<Response, String> {
