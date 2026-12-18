@@ -17,18 +17,6 @@ pub struct Layout {
     side: usize,
 }
 
-fn efficient(mut n: usize) -> bool {
-    if !n.is_multiple_of(2) {
-        return false;
-    }
-    for radix in [2, 3, 5] {
-        while n.is_multiple_of(radix) {
-            n /= radix;
-        }
-    }
-    n == 1
-}
-
 impl Layout {
     /// Keeps the original sample pitch and rounds the padded window up
     /// to an even 5-smooth side, without stretching the shorter edge.
@@ -37,7 +25,7 @@ impl Layout {
             return Err("Choose a nonempty image and 1× to 4× native padding.".into());
         }
         let need = (f64::from(size[0].max(size[1])) * padding).ceil() as usize;
-        let side = (need.max(8)..=MAX_SIDE).find(|&n| efficient(n))
+        let side = Grid::fft_side(need,MAX_SIDE)
             .ok_or_else(|| format!("A {need}-pixel window exceeds the {MAX_SIDE}-sample limit. Reduce padding or crop the source."))?;
         Ok(Self {
             size: size.map(|v| v as usize),

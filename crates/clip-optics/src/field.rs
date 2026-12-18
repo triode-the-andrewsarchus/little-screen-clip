@@ -21,6 +21,25 @@ pub struct Grid {
     nm: f64,
 }
 impl Grid {
+    /// Smallest even FFT length above the lower bound (inclusive)
+    /// using only radices 2, 3 and 5. Shared by padded photographs and
+    /// overlap-add convolution tiles.
+    pub(crate) fn fft_side(need: usize, limit: usize) -> Option<usize> {
+        fn efficient(mut n: usize) -> bool {
+            if !n.is_multiple_of(2) {
+                return false;
+            }
+            for radix in [2, 3, 5] {
+                while n.is_multiple_of(radix) {
+                    n /= radix;
+                }
+            }
+            n == 1
+        }
+
+        (need.max(8)..=limit).find(|&n| efficient(n))
+    }
+
     /// Creates a physical grid with a bounded radix-two FFT size.
     pub fn new(side: usize, pitch_mm: f64, nm: f64) -> Result<Self, String> {
         if !side.is_power_of_two() || !(8..=MAX_SIDE).contains(&side) {

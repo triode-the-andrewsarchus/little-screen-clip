@@ -12,6 +12,7 @@ use crate::{
     pupil::{Aberration, Response},
 };
 use nalgebra::{Matrix3, Vector2, Vector3};
+pub mod camera;
 pub mod image;
 mod project;
 use project::Cell;
