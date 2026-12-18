@@ -2,11 +2,13 @@
 //! Stokes maps. The UTF-8 JSON header is followed by little-endian samples.
 //! No paths, executable expressions, or tone mapping are stored.
 pub(crate) mod checked;
+mod mask_file;
 mod media;
 use crate::{
     C,
     field::{Field, Grid, jones::Jones},
 };
+pub use mask_file::MaskFile;
 pub use media::{Drawing, Media};
 use serde::{Deserialize, Serialize};
 

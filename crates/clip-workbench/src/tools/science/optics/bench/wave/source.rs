@@ -3,22 +3,14 @@
 pub(super) use super::super::sampling::{channel, fitted, linear};
 use super::*;
 use clip_optics::{field::phasor, formula::parse_field};
-use image::{
-    Rgb, Rgb32FImage,
-    imageops::{self, FilterType},
-};
+use image::Rgb32FImage;
 use std::{f64::consts::TAU, sync::atomic::AtomicBool};
 
-pub(super) fn linear_image(image: &RgbaImage, side: usize, fit: bool) -> Rgb32FImage {
-    let linear = Rgb32FImage::from_fn(image.width(), image.height(), |x, y| {
-        Rgb(linear(image[(x, y)].0))
-    });
-    let (w, h) = if fit {
-        fitted([image.width(), image.height()], side)
-    } else {
-        (side as u32, side as u32)
-    };
-    imageops::resize(&linear, w, h, FilterType::Triangle)
+fn linear_image(image: &RgbaImage, side: usize) -> Rgb32FImage {
+    let size = image.dimensions().into();
+    clip_optics::sampling::resize_linear(size, fitted(size, side).into(), |x, y| {
+        linear(image[(x, y)].0)
+    })
 }
 
 pub(super) fn interpret(input: Input, t: f64) -> C {
@@ -54,7 +46,7 @@ fn slide(
             .as_ref()
             .ok_or("Load an image for this source.")?
             .1;
-        linear_image(img, s.samples, true)
+        linear_image(img, s.samples)
     };
     let w = img.width() as usize;
     let h = img.height() as usize;

@@ -81,14 +81,7 @@ impl Input {
     }
 }
 
-#[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
-pub(super) enum ImageMask {
-    #[default]
-    Off,
-    Amplitude,
-    Phase,
-    Delay,
-}
+pub(super) use clip_optics::mask::plate::ImageMask;
 
 #[derive(Clone, Copy, Default, PartialEq, Debug, Serialize, Deserialize)]
 pub(super) enum Mode {

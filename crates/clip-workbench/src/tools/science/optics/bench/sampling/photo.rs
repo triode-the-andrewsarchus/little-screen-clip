@@ -9,21 +9,16 @@ use super::super::{
     },
 };
 use clip_optics::lightfield::{Frame, Stack};
-use egui::ecolor::linear_f32_from_gamma_u8;
 use image::{GrayImage, Rgb32FImage, RgbaImage};
 use std::borrow::Cow;
 use std::sync::{
-    Arc, Mutex, OnceLock,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 
 type Rgb = [f32; 3];
 
-pub(in super::super) fn linear([r, g, b, a]: [u8; 4]) -> Rgb {
-    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
-    let lut = LUT.get_or_init(|| std::array::from_fn(|i| linear_f32_from_gamma_u8(i as u8)));
-    [r, g, b].map(|v| lut[v as usize] * (a as f32 / 255.))
-}
+pub(in super::super) use clip_optics::sampling::linear_rgba as linear;
 
 pub(in super::super) fn linear_source([r, g, b, a]: [u8; 4], negative: bool) -> Rgb {
     linear(if negative {

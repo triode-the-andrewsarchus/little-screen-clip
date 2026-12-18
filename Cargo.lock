@@ -1921,6 +1921,7 @@ name = "clip-optics"
 version = "0.1.0"
 dependencies = [
  "cudarc",
+ "image 0.25.10",
  "nalgebra 0.34.2",
  "num-complex",
  "rayon",

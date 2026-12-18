@@ -44,6 +44,36 @@ pub fn footprint(
     }
 }
 
+/// Decode straight-alpha sRGB and apply its coverage in linear light.
+pub fn linear_rgba([r, g, b, a]: [u8; 4]) -> [f32; 3] {
+    use std::sync::OnceLock;
+    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
+    let lut = LUT.get_or_init(|| {
+        std::array::from_fn(|n| {
+            let x = n as f32;
+            if n <= 10 {
+                x / 3294.6
+            } else {
+                ((x + 14.025) / 269.025).powf(2.4)
+            }
+        })
+    });
+    [r, g, b].map(|v| lut[v as usize] * (f32::from(a) / 255.))
+}
+
+/// Resize display-range RGB only. HDR samples use integration over pixel
+/// footprints, since the generic image resizer clips values above white.
+#[cfg(feature = "image-plates")]
+pub fn resize_linear(
+    [w, h]: [u32; 2],
+    [nx, ny]: [u32; 2],
+    pixel: impl Fn(u32, u32) -> [f32; 3],
+) -> image::Rgb32FImage {
+    use image::{Rgb, Rgb32FImage, imageops};
+    let source = Rgb32FImage::from_fn(w, h, |x, y| Rgb(pixel(x, y)));
+    imageops::resize(&source, nx, ny, imageops::FilterType::Triangle)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

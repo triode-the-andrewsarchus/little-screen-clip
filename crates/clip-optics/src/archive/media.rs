@@ -28,7 +28,11 @@ impl Media {
     pub fn details(self) -> (&'static str, &'static str, usize) {
         match self {
             Self::Field => ("field", "application/x-lsc-optical-field", 64 << 20),
-            Self::Mask => ("mask", "application/x-lsc-fourier-mask", Drawing::LIMIT),
+            Self::Mask => (
+                "mask",
+                "application/x-lsc-fourier-mask",
+                super::MaskFile::LIMIT,
+            ),
             Self::LightField => ("light field", "application/x-lsc-light-field", 128 << 20),
             Self::Capture => (
                 "capture",
@@ -60,7 +64,7 @@ impl Drawing {
             pupil,
         }
     }
-    fn valid(&self) -> bool {
+    pub(super) fn valid(&self) -> bool {
         self.mask.valid()
             && match (self.version, self.pupil) {
                 (1, None) => true,

@@ -1,7 +1,7 @@
 //! Image plates use calibrated physical coordinates. The older fit-to-grid
 //! behavior remains available for existing projects and relative masks.
 use super::{controls::Units, editor::Tool, *};
-use clip_optics::{field::phasor, mask::plate::Plate};
+use clip_optics::mask::plate::{Bitmap, Plate};
 use egui::PointerButton;
 use std::sync::atomic::AtomicBool;
 
@@ -19,27 +19,18 @@ pub(super) fn image_mask(
         .as_ref()
         .ok_or("Choose a mask image or turn off Image mask.")?
         .1;
-    let transfer = |rgb| {
-        let t = source::channel(rgb, None);
-        match s.image_mask {
-            ImageMask::Amplitude => C::from(t),
-            ImageMask::Phase => phasor(t),
-            ImageMask::Delay => phasor(t * s.image_delay_nm / g.nm()),
-            ImageMask::Off => C::from(1.),
+    s.bitmap(image).sample(image, g, cancel).map(Some)
+}
+
+impl Settings {
+    pub(super) fn bitmap(&self, image: &RgbaImage) -> Bitmap {
+        Bitmap {
+            size: image.dimensions().into(),
+            mode: self.image_mask,
+            delay_nm: self.image_delay_nm,
+            plate: self.image_plate,
         }
-    };
-    let samples = if let Some(plate) = s.image_plate {
-        plate.sample(
-            g,
-            image.dimensions().into(),
-            |x, y| transfer(source::linear(image[(x, y)].0)),
-            cancel,
-        )?
-    } else {
-        let image = source::linear_image(image, g.side(), false);
-        image.pixels().map(|p| transfer(p.0)).collect()
-    };
-    Ok(Some(samples))
+    }
 }
 
 struct Geometry {
@@ -281,7 +272,7 @@ mod tests {
             let g = Grid::new(n, pitch, nm).unwrap();
             let samples = image_mask(&s, &input, g, &false.into()).unwrap().unwrap();
             let center = n / 2 + n * n / 2;
-            let delay = phasor(300. / nm);
+            let delay = clip_optics::field::phasor(300. / nm);
             assert!((samples[center] - delay).norm() < 1e-12);
             assert!((samples.iter().sum::<C>() * pitch.powi(2) - 0.32 * delay).norm() < 1e-11);
         }

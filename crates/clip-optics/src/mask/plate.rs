@@ -3,6 +3,9 @@
 //! its overlap with the FFT sampling cell, including partially covered edges.
 //! This is an amplitude projection onto the resolved grid. Destructive
 //! cancellation in a cell can send power into unresolved diffraction orders.
+mod bitmap;
+pub use bitmap::{Bitmap, ImageMask};
+
 use super::{AtomicBool, C, Deserialize, Grid, Ordering, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
