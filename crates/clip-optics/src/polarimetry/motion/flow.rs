@@ -70,9 +70,9 @@ impl Window {
 }
 
 pub(super) struct Image {
-    pub width: usize,
-    pub height: usize,
-    pub data: Vec<f32>,
+    width: usize,
+    height: usize,
+    data: Vec<f32>,
 }
 
 impl Image {
@@ -98,15 +98,32 @@ impl Image {
         }
     }
 
-    pub fn pyramid(self) -> Vec<Self> {
-        let mut levels = vec![self];
+    pub fn pyramid(
+        [width, height]: [usize; 2],
+        sample: impl Fn(u32, u32) -> f32 + Sync,
+        cancel: &super::AtomicBool,
+    ) -> Result<Vec<Self>, String> {
+        let mut data = vec![0.; width * height];
+        crate::try_tiles(data.chunks_mut(width).enumerate(), |(y, row)| {
+            super::cancelled(cancel)?;
+            for (x, v) in row.iter_mut().enumerate() {
+                *v = sample(x as u32, y as u32);
+            }
+            Ok::<_, String>(())
+        })?;
+        let mut levels = vec![Self {
+            width,
+            height,
+            data,
+        }];
         while let Some(last) = levels.last() {
             if levels.len() >= 3 || last.width.min(last.height) < 24 {
                 break;
             }
+            super::cancelled(cancel)?;
             levels.push(last.reduced());
         }
-        levels
+        Ok(levels)
     }
 }
 

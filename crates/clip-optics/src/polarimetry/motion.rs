@@ -121,21 +121,12 @@ pub fn estimate(
     let Some(first) = groups.first() else {
         return Ok(None);
     };
-    let images = |g: &Group| -> Result<Vec<Image>, String> {
-        let mut data = vec![0.; width * height];
-        crate::try_tiles(data.chunks_mut(width).enumerate(), |(y, row)| {
-            cancelled(cancel)?;
-            for (x, v) in row.iter_mut().enumerate() {
-                *v = g.read(|slot| sample(slot, x as u32, y as u32), white);
-            }
-            Ok::<_, String>(())
-        })?;
-        Ok(Image {
-            width,
-            height,
-            data,
-        }
-        .pyramid())
+    let images = |g: &Group| {
+        Image::pyramid(
+            [width, height],
+            |x, y| g.read(|slot| sample(slot, x, y), white),
+            cancel,
+        )
     };
     let reference = images(first)?;
     let mut map = Map {

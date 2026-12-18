@@ -201,6 +201,28 @@ pub(in super::super) struct Samples<'a> {
     maps: [Option<Cow<'a, [Pixel]>>; 2],
 }
 
+#[derive(Clone, Copy, Default)]
+struct Usage {
+    emitter: bool,
+    slide: bool,
+    highlights: bool,
+}
+
+impl Usage {
+    fn in_scene(scene: &[Part]) -> [Self; 2] {
+        let mut uses = [Self::default(); 2];
+        for p in scene.iter().filter(|p| !p.muted) {
+            let request = &mut uses[usize::from(p.negative)];
+            if p.is_photo_source() {
+                request.emitter = true;
+                request.highlights |= p.light.highlights && p.light.degree != 0.;
+            }
+            request.slide |= p.kind == Kind::Slide;
+        }
+        uses
+    }
+}
+
 impl<'a> Input<'a> {
     pub fn prepare(
         self,
@@ -209,29 +231,24 @@ impl<'a> Input<'a> {
         cancel: &AtomicBool,
     ) -> Option<Samples<'a>> {
         let mut result = Samples::default();
-        for negative in [false, true] {
-            let k = usize::from(negative);
-            let mut sources = scene
-                .iter()
-                .filter(|p| p.is_photo_source() && p.negative == negative)
-                .peekable();
-            let emitter = sources.peek().is_some();
-            let slide = scene
-                .iter()
-                .any(|p| !p.muted && p.kind == Kind::Slide && p.negative == negative);
-            if emitter && let Some(map) = self.map {
+        for (k, usage) in Usage::in_scene(scene).into_iter().enumerate() {
+            let negative = k == 1;
+            let measured = self.map.filter(|_| usage.emitter);
+            if let Some(map) = measured {
                 result.maps[k] = Some(map.camera_samples(size, negative, cancel)?);
             }
-            if slide || (emitter && self.map.is_none()) {
-                let highlights = self.map.is_none()
-                    && sources.any(|p| p.light.highlights && p.light.degree != 0.);
-                result.images[k] = Some(self.light(size, negative, highlights, cancel)?);
+            if usage.slide || (usage.emitter && measured.is_none()) {
+                result.images[k] = Some(self.light(
+                    size,
+                    negative,
+                    usage.highlights && measured.is_none(),
+                    cancel,
+                )?);
             }
         }
         Some(result)
     }
 }
-
 impl Samples<'_> {
     pub fn image(&self, negative: bool) -> Option<&Light> {
         self.images[usize::from(negative)].as_deref()

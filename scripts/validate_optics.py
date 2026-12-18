@@ -317,6 +317,17 @@ def facet_response(mi, dist, wi, m, metal):
     ])
 
 
+def hemisphere(mi, order=112, slices=256):
+    """Gauss quadrature in cos(theta), periodic midpoint rule in azimuth."""
+    nodes, weights = np.polynomial.legendre.leggauss(order)
+    phi = (np.arange(slices) + 0.5) * TAU / slices
+    azimuths = list(zip(np.cos(phi).tolist(), np.sin(phi).tolist()))
+    for z, weight in zip(((nodes + 1) / 2).tolist(), weights.tolist()):
+        radius = (1 - z * z) ** 0.5
+        for a, b in azimuths:
+            yield mi.Vector3f(radius * a, radius * b, z), weight * TAU / (2 * slices)
+
+
 def rough_interfaces(cases):
     """Integrate the Mitsuba visible-normal PDF directly over solid angle."""
     import mitsuba as mi
@@ -324,9 +335,7 @@ def rough_interfaces(cases):
 
     mi.set_variant("scalar_rgb")
     metal = Complex2f(0.25, -3.1)
-    nodes, weights = np.polynomial.legendre.leggauss(112)
-    phi = np.arange(256) * TAU / 256
-    azimuths = list(zip(np.cos(phi).tolist(), np.sin(phi).tolist()))
+    directions = list(hemisphere(mi))
     for case in cases:
         alpha, cosine = case["alpha"], case["cos"]
         dist = mi.MicrofacetDistribution(mi.MicrofacetType.GGX, alpha, True)
@@ -334,16 +343,12 @@ def rough_interfaces(cases):
         wi = mi.Vector3f(sine, 0, cosine)
         means = np.zeros(8)
         mass = 0.0
-        for z, weight in zip(((nodes + 1) / 2).tolist(), weights.tolist()):
-            radius = (1 - z * z) ** 0.5
-            for a, b in azimuths:
-                x, y = radius * a, radius * b
-                m = mi.Vector3f(x, y, z)
-                probability = dist.pdf(wi, m) * weight * (TAU / 512)
-                if probability <= 0:
-                    continue
-                mass += probability
-                means += probability * facet_response(mi, dist, wi, m, metal)
+        for m, weight in directions:
+            probability = dist.pdf(wi, m) * weight
+            if probability <= 0:
+                continue
+            mass += probability
+            means += probability * facet_response(mi, dist, wi, m, metal)
         error = np.abs(means - case["means"])
         print(f"Mitsuba GGX α={alpha:.2f}, cos={cosine:.2f} · PDF integral {mass:.7f}, "
               f"max absolute error {error.max():.3e}")
