@@ -3,6 +3,7 @@
 //! - Cable mode: Custom multi-end cable builder (incl. TRS Y-cables) with live DRC & JSON save/load.
 //! - Checklist mode: Step-by-step continuity testing with pass/open/short logging & Markdown report.
 
+mod cable;
 mod catalog;
 mod model;
 mod render;
@@ -33,6 +34,7 @@ pub(super) struct Bench {
     hovered_pin: Option<usize>,
     show_labels: bool,
     swap_faces: bool,
+    cable: cable::CableState,
 }
 
 impl Default for Bench {
@@ -50,13 +52,14 @@ impl Default for Bench {
             hovered_pin: None,
             show_labels: true,
             swap_faces: false,
+            cable: cable::CableState::default(),
         }
     }
 }
 
 impl Bench {
-    pub fn poll_save(&mut self, _ctx: &egui::Context) -> bool {
-        false
+    pub fn poll_save(&mut self, ctx: &egui::Context) -> bool {
+        self.cable.poll_save(ctx)
     }
 
     pub fn select_connector(&mut self, id: &str) {
@@ -84,7 +87,11 @@ impl Bench {
         match self.mode {
             Mode::Inspector => self.show_inspector(ui),
             Mode::Cable => {
-                ui.weak("Cable Builder workspace ready in next commit.");
+                let mut go_checklist = false;
+                self.cable.show(ui, &mut go_checklist);
+                if go_checklist {
+                    self.mode = Mode::Checklist;
+                }
             }
             Mode::Checklist => {
                 ui.weak("Continuity Checklist workspace ready in next commit.");
@@ -231,6 +238,15 @@ impl Bench {
                     ui.separator();
                     ui.checkbox(&mut self.swap_faces, "Swap L/R");
                     ui.checkbox(&mut self.show_labels, "Pin numbers");
+                    if ui
+                        .button("Build cable with this →")
+                        .on_hover_text("Create a new custom cable starting from this connector")
+                        .clicked()
+                    {
+                        self.cable
+                            .start_with_connector(def.id, prof.id, self.gender);
+                        self.mode = Mode::Cable;
+                    }
                 });
                 ui.weak(prof.summary);
                 ui.add_space(6.0);
