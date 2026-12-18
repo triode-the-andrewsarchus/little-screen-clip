@@ -74,3 +74,49 @@ fn reject_excessive_dimensions_and_invalid_or_cancelled_requests() {
             .is_err()
     );
 }
+
+#[test]
+fn striped_modulation_matches_inspectable_masks_at_partial_tile_edges() {
+    use crate::mask::{
+        Mask, Preset,
+        paint::{Ink, Shape, Stroke},
+    };
+    let l = Layout::new([83, 44], 1.).unwrap();
+    let g = l.grid(2., 650.).unwrap();
+    let spectrum = Field::generate(g, |x, y| C::new(x + 0.03, y - 0.049));
+    let template = Field::generate(g, |x, y| C::new(y - x, 1.3));
+    let mut image = template.clone();
+    image.multiply(|_, _| C::from(0.2));
+    let cancel = false.into();
+    for (preset, _) in Preset::ALL {
+        let mut mask = Mask {
+            preset,
+            ..Default::default()
+        };
+        for ink in [Ink::Amplitude, Ink::Phase, Ink::Restore] {
+            mask.strokes.push(Stroke {
+                shape: Shape::Line,
+                ink,
+                points: vec![[-0.8, -1.], [0.5, 1.1]],
+                radius_mm: if ink == Ink::Restore { 0.02 } else { 0.07 },
+                amplitude: 0.2,
+                ..Default::default()
+            });
+            let mut f = spectrum.clone();
+            let m = mask
+                .raster(&spectrum, Some(&template), Some(image.samples()), &cancel)
+                .unwrap();
+            mask.modulate(&mut f, Some(&template), Some(image.samples()), &cancel)
+                .unwrap();
+            for (i, &z) in f.samples().iter().enumerate() {
+                assert_eq!(z, m.samples()[i] * spectrum.samples()[i]);
+            }
+            let fixed = mask.fixed(g, Some(image.samples()), &cancel);
+            if preset.adaptive() {
+                assert!(fixed.is_err());
+            } else {
+                assert_eq!(fixed.unwrap().samples(), m.samples());
+            }
+        }
+    }
+}

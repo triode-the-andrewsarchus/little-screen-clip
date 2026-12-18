@@ -4,7 +4,7 @@
 pub mod paint;
 use crate::{
     C,
-    field::Field,
+    field::{Field, Grid},
     formula::{Expr, parse_field},
 };
 use paint::Stroke;
@@ -199,10 +199,53 @@ impl Mask {
         image: Option<&[C]>,
         cancel: &AtomicBool,
     ) -> Result<Field, String> {
+        let mut mask = spectrum.clone();
+        self.render(&mut mask, reference, image, false, cancel)?;
+        Ok(mask)
+    }
+
+    /// Render an object-independent mask without allocating a dummy spectrum.
+    pub fn fixed(
+        &self,
+        grid: Grid,
+        image: Option<&[C]>,
+        cancel: &AtomicBool,
+    ) -> Result<Field, String> {
+        if self.preset.adaptive() {
+            return Err("This mask requires a coherent spectrum.".into());
+        }
+        let mut mask = Field {
+            grid,
+            data: vec![C::default(); grid.size()],
+        };
+        self.render(&mut mask, None, image, false, cancel)?;
+        Ok(mask)
+    }
+
+    /// Propagate a coherent field through the mask in place. The adaptive
+    /// presets read the original spectrum before writing each strip.
+    pub fn modulate(
+        &self,
+        spectrum: &mut Field,
+        reference: Option<&Field>,
+        image: Option<&[C]>,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        self.render(spectrum, reference, image, true, cancel)
+    }
+
+    fn render(
+        &self,
+        field: &mut Field,
+        reference: Option<&Field>,
+        image: Option<&[C]>,
+        multiply: bool,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
         if !self.valid() {
             return Err("Invalid mask dimensions or drawing budget exceeded.".into());
         }
-        let g = spectrum.grid();
+        let g = field.grid();
         if image.is_some_and(|v| v.len() != g.size()) || reference.is_some_and(|v| v.grid() != g) {
             return Err("Mask or correlation reference uses a different sampling grid.".into());
         }
@@ -214,53 +257,36 @@ impl Mask {
         } else {
             None
         };
-        let data = reference
+        let template = reference
             .filter(|_| self.preset == Preset::Matched)
-            .unwrap_or(spectrum)
-            .samples();
+            .map(Field::samples);
         let peak = if self.preset.adaptive() {
-            data.iter().map(|v| v.norm_sqr()).fold(0., f64::max).sqrt()
+            template
+                .unwrap_or(field.samples())
+                .iter()
+                .map(|v| v.norm_sqr())
+                .fold(0., f64::max)
+                .sqrt()
         } else {
             1.
         };
-        let mut plane = vec![C::default(); g.size()];
-        crate::try_tiles(plane.chunks_mut(g.side()).enumerate(), |(row, line)| {
-            if cancel.load(Ordering::Relaxed) {
-                return Err("Cancelled".to_owned());
-            }
-            for (x, pixel) in line.iter_mut().enumerate() {
-                let i = row * g.side() + x;
-                let [x, y] = g.xy(i);
-                let h = if let Some(eq) = &formula {
-                    eq.sample(x - self.center_mm[0], y - self.center_mm[1], g.nm())?
-                } else if self.preset.adaptive() {
-                    self.adapt(data[i], peak)
-                } else {
-                    self.passive([x, y], g.pitch_mm())
-                };
-                *pixel = h * image.map_or(C::from(1.), |v| v[i]) * self.transmission;
-            }
-            Ok(())
-        })?;
-        self.paint(g, &mut plane, cancel)?;
-        Field::from_samples(g, plane)
-    }
-
-    fn paint(
-        &self,
-        g: crate::field::Grid,
-        plane: &mut [C],
-        cancel: &AtomicBool,
-    ) -> Result<(), String> {
-        if self.strokes.is_empty() {
-            return Ok(());
-        }
-        let mut coverage = vec![0f32; g.size()];
-        let base = plane.to_vec();
-        for stroke in &self.strokes {
-            stroke.apply(g, plane, &base, &mut coverage, cancel)?;
-        }
-        Ok(())
+        let shader = Shader {
+            mask: self,
+            grid: g,
+            formula,
+            peak,
+            template,
+            image,
+        };
+        let n = g.side();
+        let (first, rest) = field.samples_mut().split_at_mut(n);
+        let strips = rest
+            .chunks_mut(n * 32)
+            .enumerate()
+            .map(|(i, d)| (i * 32 + 1, d));
+        crate::try_tiles(std::iter::once((0, first)).chain(strips), |(row, data)| {
+            shader.draw(row, data, multiply, cancel)
+        })
     }
 
     fn adapt(&self, z: C, peak: f64) -> C {
@@ -275,5 +301,66 @@ impl Mask {
             Preset::Matched => z.conj() / peak,
             _ => C::from(1.),
         }
+    }
+}
+
+struct Shader<'a> {
+    mask: &'a Mask,
+    grid: Grid,
+    formula: Option<ExpressionMask>,
+    peak: f64,
+    template: Option<&'a [C]>,
+    image: Option<&'a [C]>,
+}
+
+impl Shader<'_> {
+    fn sample(&self, i: usize, z: C) -> Result<C, String> {
+        let g = self.grid;
+        let mask = self.mask;
+        let [x, y] = g.xy(i);
+        let h = if let Some(eq) = &self.formula {
+            eq.sample(x - mask.center_mm[0], y - mask.center_mm[1], g.nm())?
+        } else if mask.preset.adaptive() {
+            mask.adapt(self.template.map_or(z, |v| v[i]), self.peak)
+        } else {
+            mask.passive([x, y], g.pitch_mm())
+        };
+        let result = h * self.image.map_or(C::from(1.), |v| v[i]) * mask.transmission;
+        if !result.is_finite() {
+            return Err("The mask contains a non-finite transmission.".into());
+        }
+        Ok(result)
+    }
+
+    fn draw(
+        &self,
+        row: usize,
+        data: &mut [C],
+        multiply: bool,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        let g = self.grid;
+        let mut scratch = Vec::new();
+        let strip = if multiply && !self.mask.strokes.is_empty() {
+            scratch.extend_from_slice(data);
+            &mut scratch[..]
+        } else {
+            &mut data[..]
+        };
+        let direct = multiply && self.mask.strokes.is_empty();
+        for (y, line) in strip.chunks_exact_mut(g.side()).enumerate() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Cancelled".to_owned());
+            }
+            for (x, z) in line.iter_mut().enumerate() {
+                let t = self.sample((row + y) * g.side() + x, *z)?;
+                *z = if direct { *z * t } else { t };
+            }
+        }
+        paint::paint(&self.mask.strokes, g, row, strip, cancel)?;
+        for (z, t) in data.iter_mut().zip(scratch) {
+            *z *= t;
+        }
+        Ok(())
     }
 }

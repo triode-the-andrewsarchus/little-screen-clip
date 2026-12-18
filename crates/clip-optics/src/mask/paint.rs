@@ -235,58 +235,81 @@ impl Stroke {
         Ok(())
     }
 
-    pub(super) fn apply(
-        &self,
-        g: Grid,
-        dest: &mut [C],
-        base: &[C],
-        coverage: &mut [f32],
-        cancel: &AtomicBool,
-    ) -> Result<(), String> {
-        if self.points.is_empty() {
-            return Ok(());
-        }
-        self.coverage(
-            Raster {
-                size: [g.side(); 2],
-                origin_px: [(g.side() / 2) as f64; 2],
-                pitch_mm: g.pitch_mm(),
-            },
-            coverage,
-            cancel,
-        )?;
-        let phase = self.phase_deg.to_radians();
-        for (i, z) in dest.iter_mut().enumerate() {
-            let other = g.opposite(i);
-            let symmetric = self.conjugate
-                && (coverage[other] > coverage[i] || (coverage[other] == coverage[i] && other < i));
-            let w = coverage[if symmetric { other } else { i }] as f64;
-            if w == 0. {
-                continue;
+    fn blend(&self, z: C, base: C, w: f64, symmetric: bool, fixed: bool) -> C {
+        let target = match self.ink {
+            Ink::Amplitude => C::from_polar(self.amplitude, z.arg()),
+            Ink::Restore => base,
+            Ink::Phase => {
+                // Interpolate on the unit circle. A linear complex blend
+                // would turn a π phase edge into an absorbing strip.
+                let phase = self.phase_deg.to_radians();
+                let target = if symmetric { -phase } else { phase };
+                let delta = target - z.arg();
+                let step = delta.sin().atan2(delta.cos());
+                let angle = z.arg() + w * step;
+                return if self.conjugate && fixed {
+                    // DC and the self-paired Nyquist bins must be real.
+                    C::from(z.norm().copysign(angle.cos()))
+                } else {
+                    C::from_polar(z.norm(), angle)
+                };
             }
-            let target = match self.ink {
-                Ink::Amplitude => C::from_polar(self.amplitude, z.arg()),
-                Ink::Phase => {
-                    // Interpolate on the unit circle. A linear complex blend
-                    // would turn a π phase edge into an absorbing strip.
-                    let target = if symmetric { -phase } else { phase };
-                    let delta = target - z.arg();
-                    let step = delta.sin().atan2(delta.cos());
-                    let angle = z.arg() + w * step;
-                    *z = if self.conjugate && other == i {
-                        // DC and the self-paired Nyquist bins must be real.
-                        C::from(z.norm().copysign(angle.cos()))
-                    } else {
-                        C::from_polar(z.norm(), angle)
-                    };
-                    continue;
-                }
-                Ink::Restore => base[i],
-            };
-            *z += w * (target - *z);
-        }
-        Ok(())
+        };
+        z + w * (target - z)
     }
+}
+
+/// Contiguous rows in the Fourier plane and their periodically inverted
+/// partners. The Nyquist row is processed alone so the partner rows always
+/// form a contiguous strip. Keep only two coverage strips across all strokes.
+pub(super) fn paint(
+    strokes: &[Stroke],
+    g: Grid,
+    start: usize,
+    dest: &mut [C],
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    if strokes.is_empty() {
+        return Ok(());
+    }
+    let base = dest.to_vec();
+    let n = g.side();
+    let rows = dest.len() / n;
+    let mirror = (n - (start + rows - 1)) % n;
+    let tile = |y: usize| Raster {
+        size: [n, rows],
+        origin_px: [(n / 2) as f64, (n / 2) as f64 - y as f64],
+        pitch_mm: g.pitch_mm(),
+    };
+    let mut local = vec![0f32; dest.len()];
+    let mut reflected = Vec::new();
+    for stroke in strokes {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
+        stroke.coverage(tile(start), &mut local, cancel)?;
+        if stroke.conjugate {
+            reflected.resize(dest.len(), 0.);
+            stroke.coverage(tile(mirror), &mut reflected, cancel)?;
+        }
+        for (j, z) in dest.iter_mut().enumerate() {
+            let i = start * n + j;
+            let other = g.opposite(i);
+            let (weight, symmetric) = if stroke.conjugate {
+                let w = reflected[other - mirror * n];
+                (
+                    local[j].max(w),
+                    w > local[j] || (w == local[j] && other < i),
+                )
+            } else {
+                (local[j], false)
+            };
+            if weight > 0. {
+                *z = stroke.blend(*z, base[j], weight as f64, symmetric, i == other);
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
