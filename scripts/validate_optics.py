@@ -693,7 +693,16 @@ def camera_vector(data):
     peak = (np.sqrt(np.maximum(0, upper)).sum() / N)**2
     check("Camera · analyzed gain", data["gain"], value.sum())
     check("Camera · analyzed peak", data["peak"], value.max() / peak)
-    field(data, "psf", value / value.sum(), 550e-6 / (N * 0.004))
+    from scipy.ndimage import map_coordinates
+
+    pitch = 550e-6 / (N * 0.004)
+    psf = value / value.sum()
+    field(data, "psf", psf, pitch)
+    otf = np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(psf)))
+    fx, fy, re, im = np.asarray(data["otf"]).T
+    coords = np.stack([fy, fx]) * (N * pitch) + N / 2
+    pixel = np.sinc(fx * 0.004) * np.sinc(fy * 0.004)
+    check("Camera · sparse polarized OTF", re + 1j*im, pixel * map_coordinates(otf, coords, order=1))
     vector_photo(data["photo"], h, offset)
 
 

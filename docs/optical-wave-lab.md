@@ -406,7 +406,7 @@ Choose **Jones · Stokes** in **Hybrid camera**. Try **Polarization split focus*
 - An ordinary photo and the chart take their polarization from the bench source. Try a gradient or weighting by highlights. A measured or designed map supplies its own I, Q, U and V in each color. The camera uses one flat view in either case. Light from separate source pixels adds incoherently.
 - Click the plate and open **Detector polarization**. The ellipse, sphere and Stokes values describe the combined light before the analyzer, including contributions from neighboring object points. The projected intensity follows the analyzer. A spot outside the geometric image can still receive diffracted light.
 - **Inspect … nm PSF** opens **Jones pupil** with the chosen object point, wavelength, focus and analyzer. For a map it selects the corresponding source channel and normalizes that point to unit intensity. The **PSF grid** and nearest-pupil figures on the camera page describe an unpolarized test point before the analyzer.
-- Changing the analyzer or display exposure reuses all three calculated plates. PNG and linear TIFF include the analyzer. **Copy Stokes**, **hybrid.lscstokes** and **Send Stokes to 4f** take the full floating-point state before it. The relay uses independent emitters at the detector pitch and wavelengths. **Use bench source** releases the plate. The original object stays on the camera bench.
+- Changing the analyzer or display exposure reuses all three calculated plates. PNG and linear TIFF include the analyzer. **Copy Stokes map**, **hybrid.lscstokes** and **Send Stokes to 4f** take the full floating-point state before it. The relay uses independent emitters at the detector pitch and wavelengths. **Use bench source** releases the plate. The original object stays on the camera bench.
 - Inspect **Power by wavelength** for finite-grid errors. Refine the pupil for rapid matrix changes. The flat-phase image retains polarization-dependent phase from coatings and wave plates. This transverse approximation leaves out high-aperture longitudinal fields and depolarizing scattering.
 
 ### Compare sharpness across the field
@@ -421,8 +421,18 @@ Switch to **PSF grid**. The tiles follow the **object** from left to right and t
 
 1. Pick a pupil or a detail in a photograph and choose **Pin for study**. Pin up to five points. To set a specific MTF axis, frequency or sensitive area, pin from that MTF map. Try one red and one blue point or pin the same point at several **Shift** values.
 2. Open **Study points**. Review the object coordinates, offsets and wavelengths. Choose **MTF** or **RMS WFE**, then **Use in Optimize** or **Use in Tolerances**. This replaces the study’s probes, leaving the apparatus unchanged. The grid density at handoff applies to all probes. You still choose which variables to vary and when to run.
-3. Adjust each probe as needed. **Share wavelength, offset and pixel** applies the first point’s conditions to all probes. Uncheck it to use the separate settings again. A picked detector keeps its pitch and fill fraction, including the whole-plate sampling pitch. **Use camera pixel** ties the calculation to the camera pitch with full fill. A plate offset follows the plate in every trial.
+3. Adjust each probe as needed. **Share probe settings** applies the first point’s wavelength, focus offset, sensitive area and polarization to all probes. Uncheck it to use the separate settings again. A picked detector keeps its pitch and fill fraction, including the whole-plate sampling pitch. **Use camera pixel** ties the calculation to the camera pitch with full fill. A plate offset follows the plate in every trial.
 4. Compare individual results alongside the weighted mean in Optimize or the worst field in Tolerances. Weights apply only to optimization. If a phase map is undersampled, increase the pupil density or optimize the wavefront error first.
+
+### Optimize contrast through an analyzer
+
+Open **Polarization split focus**. Choose an **Unpolarized** point and **Linear S** for the analyzer. Open **Transfer after analyzer**. Choose **Vertical MTF**, set **Measure** to 79 lp/mm and select **Pin for study**. The pin includes the normalized incident polarization, analyzer, field, wavelength, offset, pitch and fill. The source and analyzer in a probe stay fixed while the apparatus changes. In the camera’s PSF grid **Pin unpolarized PSF** takes the reference point without an analyzer.
+
+1. In **Study points** select **MTF → Use in Optimize**. Under **Jones pupil**, set **Min. transmission** to 0.49. **Optical only** isolates the lens and wave plate. You can also choose a sensor pitch and repeat the experiment.
+2. Choose **None** in **Adjust within ±**, then enable the wave plate’s **Axis** with ±45°. Run **Optimize**. The initial two lobes almost cancel at this frequency. Rotating the wave plate can put one lobe through the analyzer and restore most of the contrast. Compare **Probe power** with the MTF. The geometric preview alone cannot show the interference within the pupil.
+3. Review the proposed axis and apply it if desired. Go back to **Jones pupil** to check the result. Alternatively send the probes to **Tolerances** and vary the axis and delay around their nominal settings.
+
+The transmission threshold is the fraction of input power that must reach the detector after analysis. Complete extinction makes normalized contrast undefined. A trial that misses the threshold is invalid. **RMS WFE** uses the residual geometric optical path even for Jones pupils. Phase from a patterned wave plate can strongly affect MTF with no change to this error.
 
 ## Save and exchange optical data
 

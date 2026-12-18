@@ -96,11 +96,26 @@ pub(super) fn measure(cancel: &AtomicBool) -> Result<Value, String> {
         angle_deg: -27.,
         ellipticity_deg: 14.,
     };
-    let m = f.measure([1., -0.41, 0.33, 0.58], Some(analyzer), cancel)?;
+    let input = [1., -0.41, 0.33, 0.58];
+    let m = f.measure(input, Some(analyzer), cancel)?;
+    let contrast = f.pupil.correlation(f.z_mm, input, Some(analyzer), cancel)?;
+    let mut otf = Vec::new();
+    for [fx, fy] in [
+        [0., 0.],
+        [23.271, -38.8],
+        [93., 71.1],
+        [-9.8, -61.5],
+        [-171.79, 11.9],
+    ] {
+        let h = contrast
+            .transfer(fx, fy, 0.004)
+            .ok_or("Missing MTF sample")?;
+        otf.push([fx, fy, h.re, h.im]);
+    }
     Ok(json!({
         "photo":photograph(f.amplitude.grid().pitch_mm(),cancel)?,
         "states":m.states, "psf":sampled(&m.response.psf),
-        "gain":m.response.gain, "peak":m.response.strehl,
+        "gain":m.response.gain, "peak":m.response.strehl, "otf":otf,
         "averaging_loss":f.pupil.averaging_loss(),
         "operator": f.amplitude.matrices().map(|m| m.0.map(|z| [z.re, z.im])).collect::<Vec<_>>(),
     }))

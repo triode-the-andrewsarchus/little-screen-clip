@@ -161,6 +161,12 @@ Apply the unitary two-dimensional transform to each of the four entries of this 
 - A Stokes image export stores the unprojected simulated detector irradiance per mm² with the original point-state provenance. A field export contains the selected input column for both output axes, divided by the sample pitch. Integrating the squared amplitudes over area recovers the point power. A pupil export uses a 1 mm reference distance.
 - The camera retains a pupil and four complex fields for one focus. Changing the test polarization or analyzer reuses them. Changing detector shift rebuilds the four transforms while retaining the rays. Measuring a new field position or wavelength traces a new family.
 
+### Sparse transfer in design studies
+
+For a few frequencies the optimizer uses [pupil autocorrelation](https://doi.org/10.1364/AO.29.003345) directly. Write the source coherency as `W = L L†`, with columns of L equal to orthogonal Jones modes scaled by the square roots of their powers. At each angular cell j, set `Hⱼ = Jⱼ L` or `Hⱼ = e† Jⱼ L` with an analyzer. Each matrix entry is one independent contribution to detected intensity. The scalar case has one entry. For a shift d on the padded pupil grid the unnormalized OTF is `Σⱼ tr(Hⱼ H†ⱼ₊d)`. Its zero shift gives the measured power. Divide by this value, interpolate the four complex neighbors in detector frequency, then multiply by the square photosite transfer. The sign corresponds to the negative-exponent Fourier propagation convention.
+
+The [direct calculation](../crates/clip-optics/src/hybrid/correlation.rs) uses O(N²) time per requested frequency and retains only the central support of the padded pupil. The camera plots use the full focal response. The tests compare these paths for defocus and mixed Stokes inputs and compare the complex result with the transform of an independently calculated analyzed PSF. A Jones probe’s minimum transmission applies to unit incident power before normalization. A gain at or below 10⁻¹⁴ is treated as extinction. An unresolved pupil rejects the MTF trial.
+
 ### Space-varying camera
 
 A regular [grid of PSFs](https://ansyshelp.ansys.com/public/views/secured/zemax/v26103/en/opticstudio_user_guide/OpticStudio_Help/topics/Image_Simulation.html) spans the source in each spectral band. Count samples over the complete entrance disk before applying vignetting. Each knot records throughput, best-fit image position, ray intercepts and centered wave PSFs with actual and flat phase. A completely blocked pupil has zero weight. Too few surviving rays to recover a pupil produce a diagnostic. The model needs a smooth, single-valued mapping without folds.
@@ -296,6 +302,7 @@ Representative results from the included cases follow. Errors are relative L2 un
 | SciPy incident, transmitted and landed flux | 2.60 × 10⁻¹⁵ |
 | Direct matrix transform of a distorted Jones pupil, complex response | 3.60 × 10⁻¹⁵ |
 | Independent coherency product, worst focal I/Q/U/V error | 8.65 × 10⁻¹⁶ |
+| Independent analyzed PSF, sparse complex OTF with 4 µm square pixel | 1.38 × 10⁻¹⁵ |
 | SciPy direct full-frame Mueller convolution, worst photographic I/Q/U/V error | 4.45 × 10⁻⁸ |
 | SciPy integrated polarized camera power | 1.54 × 10⁻⁹ |
 | Elliptical analyzer, sampled peak relative to the aligned bound | 2.71 × 10⁻¹⁵ |
