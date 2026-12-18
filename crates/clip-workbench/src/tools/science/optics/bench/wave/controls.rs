@@ -222,22 +222,8 @@ impl Lab {
         self.sampling(ui, project);
     }
 
-    fn mask(
-        &mut self,
-        ui: &mut Ui,
-        p: &mut Project,
-        item: Option<&crate::ClipItem>,
-        save: &mut ToolExport,
-    ) {
-        let s = &mut p.wave;
-        self.tutorial(ui, s, p.nm);
-        let nm = s.reference_nm(p.nm);
-        if s.patch.is_some() && !s.input.independent() {
-            self.patch_controls(ui, s);
-            ui.separator();
-        }
+    fn mask_preset(&self, ui: &mut Ui, m: &mut Mask) {
         let picker_label = ui.strong("Fourier plane");
-        let m = &mut s.mask;
         let before = m.preset;
         ComboBox::from_id_salt("mask-preset")
             .width(ui.available_width().min(260.))
@@ -259,6 +245,27 @@ impl Lab {
             preset(m, pitch);
         }
         ui.weak(lesson(m.preset));
+    }
+
+    fn mask(
+        &mut self,
+        ui: &mut Ui,
+        p: &mut Project,
+        item: Option<&crate::ClipItem>,
+        save: &mut ToolExport,
+    ) {
+        let s = &mut p.wave;
+        self.tutorial(ui, s, p.nm);
+        let nm = s.reference_nm(p.nm);
+        if s.input.independent() || s.jones_relay() {
+            self.pupil_pattern(ui, s, nm);
+        }
+        if s.patch.is_some() && !s.input.independent() {
+            self.patch_controls(ui, s);
+            ui.separator();
+        }
+        let m = &mut s.mask;
+        self.mask_preset(ui, m);
         if s.patch.is_none() && !s.input.independent() {
             ui.weak("Drag a box in Input to find repeated textures.");
         }
@@ -359,7 +366,7 @@ impl Lab {
                 illumination::controls(ui, s, project.nm);
             }
             if s.input.independent() || s.jones_relay() {
-                polarized::controls(ui, s);
+                polarized::controls(ui, s, project.nm);
             }
         }
         if s.input != Input::Complex {
@@ -560,7 +567,9 @@ impl Lab {
             .unwrap_or(g.size() / 2 + g.side() / 2);
         readout(ui, result, view, index, s);
         ui.separator();
-        if let Some(at) = self.display.profile.draw(ui, result, view, data, index) {
+        if view != View::PupilAxes
+            && let Some(at) = self.display.profile.draw(ui, result, view, data, index)
+        {
             self.display.sample = Some((view, at));
         }
         ui.add_enabled_ui(self.job.current(project,assets), |ui| {
@@ -655,6 +664,12 @@ pub(super) fn readout(ui: &mut Ui, r: &ResultSet, view: View, i: usize, s: &Sett
     if view.fourier() {
         throughput(ui, r, i);
     }
+    if view == View::PupilAxes
+        && let Some(pupil) = r.patterned
+    {
+        polarized::local_axis(ui, pupil.axes(data.field())(i));
+        return;
+    }
     if view == View::Difference {
         if let Some(delta) = r.difference.get(i) {
             ui.monospace(format!("|ΔI| {delta:.6}"));
@@ -674,20 +689,8 @@ pub(super) fn readout(ui: &mut Ui, r: &ResultSet, view: View, i: usize, s: &Sett
         });
     }
     describe_sample(ui, r, view, v, g);
-    if matches!(data.as_ref(), process::Data::Jones(_))
-        || (r.emitter.is_some()
-            && matches!(
-                view.plane(),
-                Plane::Object | Plane::Output | Plane::Spectrum | Plane::Filtered
-            ))
-    {
-        if (r.emitter.is_some() || r.jones_relay) && view.plane() == Plane::Output {
-            ui.weak("Simulated Stokes before viewing analyzer");
-        }
-        let [i, q, u, v] = r.observed(view.plane(), i);
-        let light = super::super::light::Stokes { i, q, u, v };
-        super::super::polarization::state(ui, light);
-        super::super::polarization::graphics(ui, light, None);
+    if matches!(data.as_ref(), process::Data::Jones(_)) || r.emitter.is_some() {
+        polarized::beam_state(ui, r, view.plane(), i);
     }
 }
 
@@ -793,11 +796,13 @@ impl ResultSet {
             || self.coherent
             || matches!(view.plane(), Plane::Mask | Plane::Transparency | Plane::Otf))
             && view.plane() != Plane::Psf
+            && view != View::PupilAxes
             && view != View::Difference
             && (view.plane() != Plane::Output || self.coherent)
     }
     pub(super) fn exportable_plane(&self, view: View) -> bool {
         self.has_phase(view)
+            && !(self.axis_drawing() && view.plane() == Plane::Mask)
             && !matches!(view.plane(), Plane::Otf | Plane::Spatial)
             && (self.vector
                 || self.coherent
@@ -807,6 +812,12 @@ impl ResultSet {
 
 fn describe_sample(ui: &mut Ui, r: &ResultSet, view: View, v: C, g: Grid) {
     match view.plane() {
+        Plane::Mask if r.axis_drawing() => {
+            ui.monospace(format!("Amplitude {:.5}", v.norm()));
+            if v.norm_sqr() > 1e-24 {
+                ui.label(format!("Axis offset {:+.2}°", 0.5 * v.arg().to_degrees()));
+            }
+        }
         Plane::Psf => {
             ui.monospace(format!("PSF {:.6}", v.re));
         }

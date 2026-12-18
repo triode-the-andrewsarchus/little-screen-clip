@@ -91,6 +91,12 @@ impl ResultSet {
             .map_or([0.; 4], |v| v.stokes(i))
     }
 
+    pub fn axis_drawing(&self) -> bool {
+        self.patterned.is_some_and(|v| {
+            v.pattern.orientation == clip_optics::relay::polarized::Orientation::Drawing
+        })
+    }
+
     pub fn title(&self, view: View) -> &'static str {
         let arms = self.arriving_arms || self.experiment.is_some_and(Demo::arms);
         match (self.experiment, view) {
@@ -98,6 +104,7 @@ impl ResultSet {
             (_, View::Psf) if self.emitter.is_some() || self.jones_relay => {
                 "Unpolarized PSF · log I"
             }
+            (_, View::MaskPhase) if self.axis_drawing() => "Axis offset × 2",
             (_, View::Mask) if self.emitter.is_some() || self.jones_relay => {
                 "First axis · amplitude"
             }
@@ -136,9 +143,9 @@ impl ResultSet {
     }
 }
 
-fn polarization([i, q, u, v]: [f64; 4], circular: bool, scale: f64) -> Rgba<u8> {
+pub(super) fn polarization([i, q, u, v]: [f64; 4], circular: bool, scale: f64) -> Rgba<u8> {
     if i <= 1e-18 {
-        return Rgba([12, 14, 18, 255]);
+        return Rgba([0, 0, 0, 255]);
     }
     let brightness = (i / scale).clamp(0., 1.).sqrt() as f32;
     let (hue, saturation) = if circular {

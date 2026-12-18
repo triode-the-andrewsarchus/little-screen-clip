@@ -24,6 +24,7 @@ pub(super) enum View {
     Log,
     Phase,
     Mask,
+    PupilAxes,
     MaskPhase,
     Filtered,
     Output,
@@ -79,6 +80,7 @@ impl View {
             Self::Log => "Fourier · log I",
             Self::Phase => "Fourier phase",
             Self::Mask => "Mask · amplitude",
+            Self::PupilAxes => "Pupil axes",
             Self::MaskPhase => "Mask · phase",
             Self::Filtered => "Filtered · log I",
             Self::Output => "Output",
@@ -101,7 +103,7 @@ impl View {
     pub fn plane(self) -> Plane {
         match self {
             Self::Input | Self::InputPhase => Plane::Object,
-            Self::Mask | Self::MaskPhase => Plane::Mask,
+            Self::Mask | Self::MaskPhase | Self::PupilAxes => Plane::Mask,
             Self::Transparency | Self::SheetPhase => Plane::Transparency,
             Self::Filtered => Plane::Filtered,
             Self::Output
@@ -328,6 +330,7 @@ pub(super) fn textures(
             Log,
             Output,
             Mask,
+            PupilAxes,
             MaskPhase,
             Difference,
             Spectrum,
@@ -360,6 +363,15 @@ pub(super) fn textures(
         let field = data.field();
         let g = field.grid();
         let pixels = match view {
+            PupilAxes => {
+                let Some(pupil) = result.patterned else {
+                    continue;
+                };
+                let axis = pupil.axes(field);
+                RgbaImage::from_fn(g.side() as u32, g.side() as u32, |x, y| {
+                    vector::polarization(axis(y as usize * g.side() + x as usize), false, 1.)
+                })
+            }
             Output => rgb(&colors.output, g, s.normalize, s.exposure),
             _ if result.vector || stokes => vector::pixels(result, data, view, s),
             Input => rgb(&colors.input, g, false, 0.),

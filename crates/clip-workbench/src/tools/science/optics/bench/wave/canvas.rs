@@ -1,5 +1,6 @@
 //! Synchronized image, pupil and detector views. The display transform is
 //! inverted at the centers of FFT samples, including the even grid's DC bin.
+pub(super) mod axes;
 mod diagram;
 mod frequency;
 use super::super::imaging::plots::{AQUA, GOLD};
@@ -187,25 +188,41 @@ impl Lab {
                 };
                 vec![Input, Intermediate, Output, IntermediatePhase, second, last]
             }
-            Layout::Compare => {
-                let spectrum = self.display.spectrum;
-                let plane = if r.tile(spectrum).is_some() {
-                    spectrum
-                } else {
-                    Log
-                };
-                let drawing = self.panel == Pane::Object
-                    || (self.panel == Pane::Measure
-                        && self.display.focus.plane() == Plane::Transparency);
-                let [amplitude, phase] = if drawing && r.tile(Transparency).is_some() {
-                    [Transparency, SheetPhase]
-                } else {
-                    [Mask, MaskPhase]
-                };
-                vec![Input, plane, Output, amplitude, phase, Difference]
-            }
+            Layout::Compare => self.relay_views(r),
             Layout::All => r.tiles.iter().map(|t| t.view).collect(),
         }
+    }
+
+    fn relay_views(&self, r: &ResultSet) -> Vec<View> {
+        use View::*;
+        let spectrum = self.display.spectrum;
+        let plane = if r.tile(spectrum).is_some() {
+            spectrum
+        } else {
+            Log
+        };
+        let drawing = self.panel == Pane::Object
+            || (self.panel == Pane::Measure && self.display.focus.plane() == Plane::Transparency);
+        let [a, b, c] = if drawing && r.tile(Transparency).is_some() {
+            [Transparency, SheetPhase, Difference]
+        } else if r.patterned.is_some() {
+            [
+                if r.tile(OutputPhase).is_some() {
+                    OutputPhase
+                } else {
+                    Mask
+                },
+                PupilAxes,
+                if r.axis_drawing() {
+                    Polarization
+                } else {
+                    Circular
+                },
+            ]
+        } else {
+            [Mask, MaskPhase, Difference]
+        };
+        vec![Input, plane, Output, a, b, c]
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
@@ -234,12 +251,10 @@ impl Lab {
                 let prior = *pick;
                 let picker_label = ui.label("View");
                 egui::ComboBox::from_id_salt("view")
-                    .selected_text(pick.name())
+                    .selected_text(r.title(*pick))
                     .show_ui(ui, |ui| {
                         for tile in &r.tiles {
-                            if d.layout == Layout::Detail
-                                || tile.view.fourier() && tile.view.plane() != Plane::Mask
-                            {
+                            if d.layout == Layout::Detail || r.spectrum_choice(tile.view) {
                                 ui.selectable_value(pick, tile.view, r.title(tile.view));
                             }
                         }
@@ -323,7 +338,7 @@ impl Lab {
             if primary {
                 self.drag_plane(s, r, view, map.grid, origin, pos);
             }
-            let tool = self.drawing_tool(view);
+            let tool = self.drawing_tool(view, s);
             if tool != Tool::Inspect {
                 self.edit_mask(&response, s, map, origin, pos);
             } else if response.double_clicked() {
@@ -337,11 +352,12 @@ impl Lab {
         self.overlays(&p, view, map, s, r);
     }
 
-    fn drawing_tool(&self, view: View) -> Tool {
+    fn drawing_tool(&self, view: View, s: &Settings) -> Tool {
         match self.panel {
             Pane::Measure => Tool::Inspect,
             Pane::Object if view.object() => self.object.editor.tool,
             Pane::Object => Tool::Inspect,
+            _ if axes::steerable(s, view) => Tool::Inspect,
             _ if view.fourier() => self.editor.tool,
             _ => Tool::Inspect,
         }
@@ -356,8 +372,13 @@ impl Lab {
         origin: [f64; 2],
         pos: [f64; 2],
     ) {
+        if self.panel == Pane::Measure && view == View::PupilAxes {
+            return;
+        }
         if self.panel == Pane::Measure {
             self.display.profile.drag(view, g, origin, pos);
+        } else if axes::steerable(s, view) {
+            axes::drag(s, origin, pos);
         } else if self.panel != Pane::Object
             && view == View::Input
             && !r.vector
@@ -497,12 +518,19 @@ impl Lab {
             );
             p.rect_stroke(rect, 0., (1.5, GOLD), StrokeKind::Inside);
         }
-        if self.panel == Pane::Object && view.object() {
+        if view == View::PupilAxes {
+            axes::overlay(p, map, r);
+        } else if self.panel == Pane::Object && view.object() {
             Self::drawing_guides(p, map, &self.object.editor, &s.object_mask);
         } else if view.fourier() && self.panel != Pane::Object {
             self.fourier_guides(p, map, s, r);
         }
-        if self.panel == Pane::Measure
+        if self.panel == Pane::Measure {
+            self.measurements(p, view, map);
+        }
+    }
+    fn measurements(&self, p: &egui::Painter, view: View, map: Map) {
+        if view != View::PupilAxes
             && let Some(ends) = self.display.profile.ends(view, map.grid)
         {
             let points = ends.map(|at| map.pos(at));
@@ -518,9 +546,7 @@ impl Lab {
                 );
             }
         }
-        if self.panel == Pane::Measure
-            && let Some(i) = self.display.probe(view, map.grid)
-        {
+        if let Some(i) = self.display.probe(view, map.grid) {
             let pos = map.pos(map.grid.xy(i));
             p.line_segment([pos - Vec2::X * 6., pos + Vec2::X * 6.], (1., GOLD));
             p.line_segment([pos - Vec2::Y * 6., pos + Vec2::Y * 6.], (1., GOLD));
@@ -529,11 +555,25 @@ impl Lab {
 }
 
 impl ResultSet {
+    fn spectrum_choice(&self, view: View) -> bool {
+        match view {
+            View::Mask | View::MaskPhase => self.patterned.is_some(),
+            View::PupilAxes => false,
+            _ => view.fourier(),
+        }
+    }
+
     fn hover(&self, response: egui::Response, view: View, idx: usize, s: &Settings, panel: Pane) {
         response.on_hover_ui_at_pointer(|ui| {
             ui.label(self.title(view));
             controls::readout(ui, self, view, idx, s);
-            if panel == Pane::Measure {
+            if view == View::PupilAxes {
+                ui.weak(if panel == Pane::Measure {
+                    "Click to pin the local polarization."
+                } else {
+                    axes::hint(s)
+                });
+            } else if panel == Pane::Measure {
                 ui.weak("Click to probe · select Ruler and drag to measure");
             } else if panel == Pane::Object {
                 if view.object() {
@@ -571,7 +611,11 @@ impl ResultSet {
         if !self.warnings.is_empty() {
             ui.colored_label(
                 ui.visuals().warn_fg_color,
-                format!("{} sampling warnings", self.warnings.len()),
+                if self.warnings.len() == 1 {
+                    "1 sampling warning".into()
+                } else {
+                    format!("{} sampling warnings", self.warnings.len())
+                },
             )
             .on_hover_text(self.warnings.join("\n"));
         }

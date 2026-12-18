@@ -266,6 +266,7 @@ pub(super) struct ResultSet {
     pub experiment: Option<Demo>,
     pub arriving_arms: bool,
     pub port_fraction: Option<f64>,
+    pub patterned: Option<clip_optics::relay::polarized::PolarMask>,
     pub vector: bool,
     pub jones_relay: bool,
     pub p_component: bool,
@@ -475,6 +476,10 @@ pub(super) fn render(
     let start = Instant::now();
     let mut result = ResultSet {
         cache,
+        patterned: (s.mode == Mode::Relay
+            && (s.jones_relay() || s.input.independent())
+            && s.polarized.pupil.pattern.varies())
+        .then_some(s.polarized.pupil),
         experiment: (s.mode == Mode::Experiment).then_some(s.experiment.kind),
         arriving_arms: s.mode == Mode::Train && s.train.folded.enabled && !s.train.folded.inspect,
         p_component: s.p_component,

@@ -39,6 +39,7 @@ impl Options {
         ui.checkbox(&mut self.upright,"Rotate output upright").on_hover_text("Rotate the physical 4f image by 180° after detection. The preview shows optical inversion.");
         if settings.input == Input::Emitter
             && settings.polarized.pupil.action == clip_optics::relay::polarized::Action::Both
+            && !settings.polarized.pupil.pattern.varies()
         {
             ui.checkbox(&mut self.retain, "Keep Stokes map");
         }

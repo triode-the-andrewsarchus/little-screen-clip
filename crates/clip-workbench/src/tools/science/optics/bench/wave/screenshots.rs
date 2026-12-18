@@ -459,3 +459,42 @@ fn geometric_views(h: &mut Harness<'_, Workshop>) {
     h.run_steps(24);
     assert!(h.state().bench.preview.detector_path().is_some());
 }
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_patterned_pupil() {
+    use super::super::drag_between;
+    let mut w = Workshop::default();
+    w.bench.project.wave.active = true;
+    let mut h = workshop(w);
+    h.run_steps(4);
+    for (label, view) in [
+        ("Turn spin into a vortex", "qplate"),
+        ("Separate circular states", "orders"),
+        ("Paint a wave plate", "waveplate"),
+    ] {
+        h.get_by_label("Try a 4f experiment").click();
+        h.run_steps(3);
+        h.get_by_label(label).click();
+        h.hover_at(egui::pos2(850., 21.));
+        capture(&mut h, view);
+        let before = h.state().bench.project.wave.clone();
+        drag_between(&mut h, egui::pos2(787., 679.), egui::pos2(833., 716.));
+        h.hover_at(egui::pos2(850., 21.));
+        capture(&mut h, &format!("{view}-edited"));
+        let after = &h.state().bench.project.wave;
+        if view == "waveplate" {
+            assert_eq!(after.mask.strokes.len(), 2);
+            assert_eq!(
+                after.mask.strokes[1].ink,
+                clip_optics::mask::paint::Ink::Phase
+            );
+        } else {
+            assert_eq!(before.mask, after.mask);
+            assert_ne!(
+                before.polarized.pupil.pattern,
+                after.polarized.pupil.pattern
+            );
+        }
+    }
+}

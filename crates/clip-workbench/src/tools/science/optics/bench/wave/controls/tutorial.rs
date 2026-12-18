@@ -13,10 +13,13 @@ pub(in super::super) enum Guide {
     Transfer,
     Matched,
     Polarization,
+    Vortex,
+    SortSpin,
+    DrawAxes,
     Focus,
 }
 
-const EXAMPLES: [(Guide, &str); 10] = [
+const EXAMPLES: [(Guide, &str); 13] = [
     (Guide::Iris, "Open the iris"),
     (Guide::Crossed, "Separate two textures"),
     (Guide::Phase, "Reveal transparent cells"),
@@ -26,6 +29,9 @@ const EXAMPLES: [(Guide, &str); 10] = [
     (Guide::Transfer, "Change the coherence"),
     (Guide::Matched, "Find a repeated motif"),
     (Guide::Polarization, "Cancel the background"),
+    (Guide::Vortex, "Turn spin into a vortex"),
+    (Guide::SortSpin, "Separate circular states"),
+    (Guide::DrawAxes, "Paint a wave plate"),
     (Guide::Focus, "Defocus a real aperture"),
 ];
 
@@ -44,6 +50,41 @@ fn motifs() -> String {
 }
 
 impl Guide {
+    fn plate(self, s: &mut Settings, nm: f64, scale: f64) {
+        use clip_optics::{
+            mask::paint::{Ink, Shape},
+            relay::polarized::Orientation,
+        };
+        s.polarized.jones = true;
+        let p = &mut s.polarized.pupil;
+        p.delay_nm = 0.5 * nm;
+        s.amplitude = "exp(-48*r^2)".into();
+        p.pattern.orientation = match self {
+            Self::Vortex => {
+                s.polarized.launch.ellipticity_deg = 45.;
+                Orientation::Azimuth
+            }
+            Self::SortSpin => {
+                p.pattern.period_mm = scale / 0.375;
+                Orientation::Grating
+            }
+            Self::DrawAxes => {
+                s.polarized.analyze = true;
+                s.polarized.detector.angle_deg = 90.;
+                s.mask.strokes.push(Stroke {
+                    points: vec![[0., 0.], [scale * 1.4, 0.]],
+                    ink: Ink::Phase,
+                    phase_deg: 90.,
+                    shape: Shape::Disk,
+                    conjugate: false,
+                    ..Default::default()
+                });
+                Orientation::Drawing
+            }
+            _ => unreachable!(),
+        };
+    }
+
     fn setup(self, nm: f64) -> Settings {
         let mut s = Settings {
             active: true,
@@ -125,6 +166,7 @@ impl Guide {
                 s.polarized.analyze = true;
                 s.polarized.detector.angle_deg = -45.;
             }
+            Self::Vortex | Self::SortSpin | Self::DrawAxes => self.plate(&mut s, nm, scale),
             Self::Focus => {
                 s.input = Input::Chart;
                 s.padding = 2;
@@ -168,6 +210,15 @@ impl Guide {
             Self::Polarization => {
                 "One polarization passes a low-pass filter. The other sees a clear plane. Cross the analyzer to subtract the two fields and leave fine detail. Compare with Parallel."
             }
+            Self::Vortex => {
+                "A half-wave q-plate flips circular polarization and winds phase around a dark core. Move the center in Pupil axes or try order 2."
+            }
+            Self::SortSpin => {
+                "Each circular component goes its own way. Drag a shorter line on Pupil axes to push the spots apart. In Input, launch +V to leave one spot."
+            }
+            Self::DrawAxes => {
+                "A crossed analyzer reveals the frequencies that you turn by 90°. Paint near the center of Pupil axes or compare with Parallel."
+            }
             Self::Focus => {
                 "The detector is 12 mm too close. In Optics, set Lens 2 → After · Δz to zero and compare. Shrink the clear radius to try a smaller lens."
             }
@@ -191,12 +242,18 @@ impl Lab {
                         self.link = None;
                         self.link_error = None;
                         self.display = Default::default();
+                        if s.polarized.pupil.pattern.varies() {
+                            self.display.frequency.zoom = 8.;
+                        }
                         self.editor = Default::default();
                         self.object = Default::default();
                         if guide == Guide::Draw {
                             self.panel = Pane::Object;
                             self.display.focus = View::Input;
                             self.object.editor.pen.ink = clip_optics::mask::paint::Ink::Phase;
+                        }
+                        if guide == Guide::DrawAxes {
+                            self.paint_axes();
                         }
                         self.peak = 0;
                         self.spatial = false;
@@ -244,7 +301,12 @@ mod tests {
                 max > 0. && frame.detected.iter().all(|i| i.is_finite() && *i >= 0.),
                 "{name}"
             );
-            assert!(frame.warnings.is_empty(), "{name}: {:?}", frame.warnings);
+            if guide == Guide::Vortex {
+                assert_eq!(frame.warnings.len(), 1);
+                assert!(frame.warnings[0].contains("Vortex core"));
+            } else {
+                assert!(frame.warnings.is_empty(), "{name}: {:?}", frame.warnings);
+            }
             if guide == Guide::Crossed {
                 assert_eq!(frame.cache.texture.unwrap().peaks.len(), 2);
             }
@@ -290,6 +352,35 @@ mod tests {
             let total = crossed.observed(process::Plane::Output, i)[0];
             assert!((total - crossed.detected[i] - parallel.detected[i]).abs() < 1e-11);
         }
+    }
+
+    #[test]
+    fn patterned_pupils_show_the_actual_state_after_the_second_lens() {
+        let s = Guide::Vortex.setup(550.);
+        let g = s.grid(550.).unwrap();
+        let center = display::nearest(g, [0.; 2]);
+        let vortex = run(&s);
+        assert!(vortex.tile(View::PupilAxes).is_some());
+        assert!(vortex.detected[center] < 1e-15);
+        let [i, _, _, v] = vortex.observed(Plane::Output, center + 24);
+        assert!(i > 0.02 && (i + v).abs() < 1e-11);
+        let spots = run(&Guide::SortSpin.setup(550.));
+        for position in [center - 48, center + 48] {
+            let [i, _, _, v] = spots.observed(Plane::Output, position);
+            assert!((i - 0.5).abs() < 1e-10);
+            assert!((i - v.abs()).abs() < 1e-10);
+        }
+        assert!(
+            spots.observed(Plane::Output, center - 48)[3]
+                * spots.observed(Plane::Output, center + 48)[3]
+                < 0.
+        );
+        let mut s = Guide::DrawAxes.setup(550.);
+        let painted = run(&s);
+        assert!(painted.detected[center] > 0.01);
+        assert!(!painted.exportable_plane(View::MaskPhase));
+        s.mask.strokes.clear();
+        assert!(run(&s).detected.iter().all(|&i| i < 1e-20));
     }
 
     #[test]

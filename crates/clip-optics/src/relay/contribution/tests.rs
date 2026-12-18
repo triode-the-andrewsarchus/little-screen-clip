@@ -2,7 +2,10 @@ use super::*;
 use crate::{
     field::{jones::stokes, phasor},
     illumination::{Profile, Source},
-    relay::{Model, polarized::Action},
+    relay::{
+        Model,
+        polarized::{Action, Orientation, Pattern},
+    },
 };
 
 const CYCLE: [C; 4] = [
@@ -89,6 +92,10 @@ fn finite_defocused_vector_lens_and_elliptical_analyzer_agree_with_fresh_propaga
         let beam = Jones::polarized(front.spectrum, 24., -15.);
         let pupil = PolarMask {
             action: Action::Reference,
+            pattern: Pattern {
+                orientation: Orientation::Drawing,
+                ..Default::default()
+            },
             delay_nm: 115.,
             ..Default::default()
         };
@@ -152,6 +159,12 @@ fn selection_is_downstream_of_both_pupil_axes_for_independent_stokes_points() {
     let (mask, gate) = screens(source.spectrum(100.).unwrap().0);
     let pupil = PolarMask {
         action: Action::Complement,
+        pattern: Pattern {
+            orientation: Orientation::Grating,
+            period_mm: 0.5,
+            direction_deg: -17.,
+            ..Default::default()
+        },
         delay_nm: 115.,
         ..Default::default()
     };

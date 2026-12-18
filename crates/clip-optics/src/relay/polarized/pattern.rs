@@ -147,12 +147,15 @@ impl Plate {
 }
 
 impl PolarMask {
-    /// Incident Stokes state at the first eigenaxis of this mask sample.
-    /// Its linear part is zero at a q-plate's unresolved central point.
-    pub fn axis_at(self, xy: [f64; 2], sample: C) -> Stokes {
-        let plate = Plate::new(self, 550.);
-        let linear = plate.linear(xy, sample);
-        [1., linear.re, linear.im, plate.circular]
+    /// Stokes coordinates of the first pupil axis at the given mask
+    /// sample. Its linear part vanishes at an unresolved q-plate core.
+    pub fn axes(self, mask: &Field) -> impl Fn(usize) -> Stokes + '_ {
+        let grid = mask.grid();
+        let plate = Plate::new(self, grid.nm());
+        move |index| {
+            let linear = plate.linear(grid.xy(index), mask.samples()[index]);
+            [1., linear.re, linear.im, plate.circular]
+        }
     }
 
     /// Local transfer before the second lens, excluding other pupil points.

@@ -256,3 +256,31 @@ fn input_drawings_follow_source_coordinates_at_all_native_padding_factors() {
         }
     }
 }
+
+#[test]
+fn unpolarized_native_point_splits_into_opposite_circular_orders_without_requesting_a_map() {
+    let (mut p, mut assets) = scene(Input::Emitter);
+    p.nm = 550.;
+    let s = &mut p.wave;
+    s.rgb = false;
+    let pitch = s.width_mm / 35.;
+    s.polarized.pupil.delay_nm = p.nm * 0.5;
+    let t = &mut s.polarized.pupil.pattern;
+    t.orientation = clip_optics::relay::polarized::Orientation::Grating;
+    t.period_mm = s.relay.lenses[0].focal(p.nm) * p.nm * 1e-6 / (pitch * 4.);
+    let mut src = image::RgbaImage::new(35, 19);
+    src.put_pixel(17, 9, image::Rgba([255; 4]));
+    assets.photo = Some((TextureId::Managed(16), Arc::new(src)));
+    let print = run(&p, &assets, Options::default());
+    let map = print.map.unwrap();
+    let [a, b] = [13, 21].map(|x| map.pixels[x + 9 * 35].v[1]);
+    assert!((a * b + 0.25).abs() < 1e-6);
+    for (x, y, v) in print.rgb.enumerate_pixels() {
+        let expected = if y == 9 && (x == 13 || x == 21) {
+            0.5
+        } else {
+            0.
+        };
+        assert!((v[1] - expected).abs() < 1e-6, "({x}, {y}) {:?}", v);
+    }
+}

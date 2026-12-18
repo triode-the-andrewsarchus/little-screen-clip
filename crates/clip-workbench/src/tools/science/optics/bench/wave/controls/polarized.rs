@@ -1,7 +1,7 @@
 //! Input interpretation and detection stay separate. A slide uses the
 //! projected transmission. An emitter retains its input Stokes map.
 use super::*;
-use clip_optics::relay::polarized::{Action, Axis};
+use clip_optics::relay::polarized::{Action, Axis, Orientation, PolarMask};
 
 impl Lab {
     pub(super) fn map_controls(&mut self, ui: &mut Ui, p: &mut Project, map: Option<&LightMap>) {
@@ -113,7 +113,8 @@ pub(super) fn illumination(ui: &mut Ui, s: &mut Settings) {
     }
 }
 
-pub(super) fn controls(ui: &mut Ui, s: &mut Settings) {
+pub(super) fn controls(ui: &mut Ui, s: &mut Settings, nm: f64) {
+    let nm = s.reference_nm(nm);
     if s.input.independent()
         && s.relay.model != Model::Ideal
         && ui
@@ -150,10 +151,10 @@ pub(super) fn controls(ui: &mut Ui, s: &mut Settings) {
         .response
         .labelled_by(label.id);
     if p.action != Action::Polarizer {
-        number(ui, "Axis 2 delay", &mut p.delay_nm, -1e6..=1e6, " nm", 0.5);
+        delay(ui, p, nm);
     }
-    if p.action != Action::Both || p.delay_nm != 0. {
-        ui.weak("The drawing sets the first axis. Its orthogonal partner follows the rule above.");
+    if p.action != Action::Both || p.delay_nm != 0. || p.pattern.varies() {
+        ui.weak("The drawing sets the first axis. Its orthogonal partner follows the rule above. Edit the local orientation in Mask.");
         ui.push_id("pupil-axis", |ui| axis(ui, &mut p.axis));
     }
     ui.checkbox(&mut setup.analyze, "Viewing analyzer");
@@ -161,4 +162,155 @@ pub(super) fn controls(ui: &mut Ui, s: &mut Settings) {
         ui.push_id("view-axis", |ui| axis(ui, &mut setup.detector));
         ui.weak("Output and difference include the analyzer. Fields and Stokes maps stay before it. Ideal PSF and MTF use unpolarized light.");
     }
+}
+
+fn delay(ui: &mut Ui, p: &mut PolarMask, nm: f64) {
+    number(ui, "Axis 2 delay", &mut p.delay_nm, -1e6..=1e6, " nm", 0.5);
+    ui.horizontal_wrapped(|ui| {
+        ui.weak(format!("At {nm:.0} nm"));
+        for (label, m) in [("Zero", 0.), ("λ/4", 0.25), ("λ/2", 0.5)] {
+            if ui.small_button(label).clicked() {
+                p.delay_nm = nm * m;
+            }
+        }
+    });
+}
+
+fn geometry(ui: &mut Ui, p: &mut PolarMask, nm: f64) {
+    let t = &mut p.pattern;
+    match t.orientation {
+        Orientation::Azimuth => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Order 2q");
+                ui.add(DragValue::new(&mut t.order).range(-32..=32));
+                if ui
+                    .small_button("Radial")
+                    .on_hover_text("Pass radial polarization and block the tangential axis")
+                    .clicked()
+                {
+                    p.axis = Axis::default();
+                    p.action = Action::Polarizer;
+                    t.order = 2;
+                }
+                if ui
+                    .small_button("q-plate")
+                    .on_hover_text("Half-wave delay with q = ½")
+                    .clicked()
+                {
+                    p.axis = Axis::default();
+                    p.action = Action::Both;
+                    p.delay_nm = nm * 0.5;
+                    t.order = 1;
+                }
+            });
+        }
+        Orientation::Grating => {
+            number(ui, "Period", &mut t.period_mm, 1e-6..=1e5, " mm", 0.001);
+            ui.add(
+                Slider::new(&mut t.direction_deg, -180.0..=180.)
+                    .text("Direction")
+                    .suffix("°"),
+            );
+        }
+        _ => return,
+    }
+    ui.horizontal_wrapped(|ui| {
+        for (label, v) in ["x", "y"].into_iter().zip(&mut t.center_mm) {
+            ui.label(label);
+            ui.add(
+                DragValue::new(v)
+                    .range(-1e5..=1e5)
+                    .suffix(" mm")
+                    .speed(0.001),
+            );
+        }
+        if ui.small_button("Recenter").clicked() {
+            t.center_mm = [0.; 2];
+        }
+    });
+}
+
+impl Lab {
+    pub(super) fn paint_axes(&mut self) {
+        self.editor.pen.ink = clip_optics::mask::paint::Ink::Phase;
+        self.editor.pen.phase_deg = 90.;
+        self.editor.pen.conjugate = false;
+        self.editor.tool = editor::Tool::Draw;
+    }
+
+    pub(super) fn pupil_pattern(&mut self, ui: &mut Ui, s: &mut Settings, nm: f64) {
+        let p = &mut s.polarized.pupil;
+        let previous = p.pattern.orientation;
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Pupil axes");
+            for (value, name) in [
+                (Orientation::Uniform, "Fixed"),
+                (Orientation::Azimuth, "Vortex"),
+                (Orientation::Grating, "Grating"),
+                (Orientation::Drawing, "Painted"),
+            ] {
+                ui.selectable_value(&mut p.pattern.orientation, value, name);
+            }
+        });
+        let orientation = p.pattern.orientation;
+        if orientation == Orientation::Uniform {
+            return;
+        }
+        if previous != orientation {
+            if p.action == Action::Both && p.delay_nm == 0. {
+                p.delay_nm = nm * 0.5;
+            }
+            if orientation == Orientation::Drawing {
+                self.paint_axes();
+            }
+        }
+        geometry(ui, p, nm);
+        if orientation == Orientation::Drawing && ui.small_button("Use 90° phase brush").clicked()
+        {
+            self.paint_axes();
+        }
+        if p.action != Action::Polarizer {
+            delay(ui, p, nm);
+        }
+        if p.action == Action::Both && p.delay_nm == 0. {
+            ui.weak("Equal phase on both axes hides the pattern. Try λ/2.");
+        }
+        if p.axis.ellipticity_deg.abs() == 45. {
+            ui.weak(
+                "Circular eigenstates have no preferred direction. Change ellipticity in Input.",
+            );
+        }
+        ui.weak(canvas::axes::hint(s));
+        ui.separator();
+    }
+}
+
+pub(super) fn local_axis(ui: &mut Ui, [i, q, u, v]: [f64; 4]) {
+    ui.strong("First eigenpolarization");
+    if q.hypot(u).hypot(v) < 0.99999 {
+        ui.weak("Unresolved axis · averaged Jones matrix at the defect.");
+    } else {
+        show_state(ui, [i, q, u, v]);
+    }
+}
+
+pub(super) fn beam_state(ui: &mut Ui, r: &ResultSet, plane: Plane, i: usize) {
+    if r.emitter.is_some()
+        && !matches!(
+            plane,
+            Plane::Object | Plane::Output | Plane::Spectrum | Plane::Filtered
+        )
+    {
+        return;
+    }
+    if (r.emitter.is_some() || r.jones_relay) && plane == Plane::Output {
+        ui.weak("Simulated Stokes before viewing analyzer");
+    }
+    show_state(ui, r.observed(plane, i));
+}
+fn show_state(ui: &mut Ui, [i, q, u, v]: [f64; 4]) {
+    use super::super::super::{light::Stokes, polarization};
+    let light = Stokes { i, q, u, v };
+    polarization::state(ui, light);
+    polarization::graphics(ui, light, None);
 }
