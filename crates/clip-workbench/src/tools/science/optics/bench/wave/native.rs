@@ -26,6 +26,16 @@ impl Default for Options {
     }
 }
 
+impl Settings {
+    /// Equal masks with a uniform retardance leave independent
+    /// unpolarized points unpolarized, so their intensity PSF suffices.
+    fn scalar_emitter(&self) -> bool {
+        self.input == Input::Emitter
+            && self.polarized.pupil.action == clip_optics::relay::polarized::Action::Both
+            && !self.polarized.pupil.pattern.varies()
+    }
+}
+
 impl Options {
     fn edit(&mut self, ui: &mut Ui, settings: &Settings) {
         ui.strong("Original photo size");
@@ -37,10 +47,7 @@ impl Options {
             }
         });
         ui.checkbox(&mut self.upright,"Rotate output upright").on_hover_text("Rotate the physical 4f image by 180° after detection. The preview shows optical inversion.");
-        if settings.input == Input::Emitter
-            && settings.polarized.pupil.action == clip_optics::relay::polarized::Action::Both
-            && !settings.polarized.pupil.pattern.varies()
-        {
+        if settings.scalar_emitter() {
             ui.checkbox(&mut self.retain, "Keep Stokes map");
         }
         if clip_optics::field::accelerator::COMPILED {

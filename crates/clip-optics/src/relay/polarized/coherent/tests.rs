@@ -110,12 +110,7 @@ fn arbitrary_jones_field_matches_each_independent_component_through_shifted_lens
     let cancel = AtomicBool::new(false);
     let a = Field::generate(g, |x, y| C::new((17. * x + 9. * y).cos(), y));
     let b = Field::generate(g, |x, y| C::new(0.3 * x, (31. * y - 4. * x).sin()));
-    for model in [
-        Model::Ideal,
-        Model::Fresnel,
-        Model::Angular,
-        Model::BandLimited,
-    ] {
+    for model in Model::ALL {
         let mut relay = Relay {
             model,
             ..Default::default()

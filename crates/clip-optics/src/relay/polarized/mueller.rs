@@ -104,6 +104,28 @@ impl<'a> Impulse<'a> {
         Ok(())
     }
 
+    /// Leave dark Stokes columns out of the transform entirely. This
+    /// avoids three source and six kernel FFTs for unpolarized photos.
+    fn transform_column(
+        &self,
+        input: &mut Field,
+        object: &impl Fn(usize) -> Stokes,
+        column: usize,
+    ) -> Result<bool, String> {
+        let mut active = false;
+        for (i, row) in input.data.chunks_mut(16384).enumerate() {
+            check(self.cancel)?;
+            for (j, z) in row.iter_mut().enumerate() {
+                *z = C::from(object(i * 16384 + j)[column]);
+                active |= z.re != 0.;
+            }
+        }
+        if active {
+            input.fft(true);
+        }
+        Ok(active)
+    }
+
     /// Reuse the source transform across output pairs. The inverse
     /// transform on the input includes the ordinary 4f inversion.
     pub fn integrate(
@@ -122,18 +144,9 @@ impl<'a> Impulse<'a> {
         for column in 0..4 {
             let mut channel = [0.; 4];
             channel[column] = 1.;
-            let mut active = false;
-            for (i, z) in input.data.iter_mut().enumerate() {
-                if i % 16384 == 0 {
-                    check(self.cancel)?;
-                }
-                *z = C::from(object(i)[column]);
-                active |= z.re != 0.;
-            }
-            if !active {
+            if !self.transform_column(&mut input, &object, column)? {
                 continue;
             }
-            input.fft(true);
             for (pair, signal) in result.iter_mut().enumerate() {
                 self.project(&mut kernel, channel, pair)?;
                 for ((v, k), p) in signal.data.iter_mut().zip(&kernel.data).zip(&input.data) {

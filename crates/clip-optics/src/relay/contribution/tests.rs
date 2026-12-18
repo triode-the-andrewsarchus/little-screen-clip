@@ -76,12 +76,7 @@ fn inserted(mask: &Field, gate: &Field, weight: C) -> Field {
 #[test]
 fn finite_defocused_vector_lens_and_elliptical_analyzer_agree_with_fresh_propagation() {
     let cancel = false.into();
-    for model in [
-        Model::Ideal,
-        Model::Fresnel,
-        Model::Angular,
-        Model::BandLimited,
-    ] {
+    for model in Model::ALL {
         let mut relay = Relay {
             model,
             ..Default::default()

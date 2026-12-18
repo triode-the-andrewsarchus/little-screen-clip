@@ -26,6 +26,11 @@ pub enum Model {
     BandLimited,
 }
 
+#[cfg(test)]
+impl Model {
+    const ALL: [Self; 4] = [Self::Ideal, Self::Fresnel, Self::Angular, Self::BandLimited];
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Lens {

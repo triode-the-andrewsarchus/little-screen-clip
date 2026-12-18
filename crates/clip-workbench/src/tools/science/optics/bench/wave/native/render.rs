@@ -7,7 +7,7 @@ use clip_optics::{
     field::accelerator,
     relay::{
         photograph::{Exposure, Layout},
-        polarized::{Action, Axis},
+        polarized::Axis,
     },
 };
 use image::{Rgb32FImage, Rgba, codecs::tiff::TiffEncoder};
@@ -150,12 +150,8 @@ impl Plan {
         let size = Photo::get(s, assets)?.size();
         capture::check_dimensions(size.into())?;
         let layout = Layout::new(size, options.padding)?;
-        let polarized = s.jones_relay()
-            || s.input == Input::StokesEmitter
-            || s.input == Input::Emitter
-                && (s.polarized.pupil.action != Action::Both
-                    || s.polarized.pupil.pattern.varies()
-                    || options.retain);
+        let polarized =
+            s.jones_relay() || s.input.independent() && (options.retain || !s.scalar_emitter());
         let nm = s.reference_nm(p.nm);
         let grid = layout.grid(s.width_mm, nm)?;
         let pitch_mm = if s.relay.model == Model::Ideal {

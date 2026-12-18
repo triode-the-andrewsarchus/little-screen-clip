@@ -430,21 +430,34 @@ impl Exposure<'_> {
         let b = element.pair(&a);
         let basis = element.axis.basis();
         let kernel = Kernels::transform(a, b, output, self.cancel)?;
-        let mut pixels = vec![[0f32; 4]; self.layout.pixels()];
-        let ratio = self.ratio();
+        kernel.photograph(self, basis, sample)
+    }
+}
+impl Kernels<'_> {
+    fn photograph(
+        &self,
+        exposure: &Exposure<'_>,
+        basis: Basis,
+        sample: impl Fn(usize) -> Stokes,
+    ) -> Result<Vec<[f32; 4]>, String> {
+        let mut pixels = vec![[0f32; 4]; exposure.layout.pixels()];
+        let ratio = exposure.ratio();
         for term in [Term::First, Term::Second, Term::Mutual] {
-            let signal = kernel.integrate(term, self.grid, basis, |i| {
-                self.layout.source(i).map_or([0.; 4], &sample)
+            let signal = self.integrate(term, exposure.grid, basis, |i| {
+                exposure.layout.source(i).map_or([0.; 4], &sample)
             })?;
             for (i, pixel) in pixels.iter_mut().enumerate() {
-                let at = self.layout.detector(i, self.upright);
-                let real = output.interpolate(at, ratio, |k| signal[k].re);
+                if i % 16384 == 0 && self.cancel.load(Ordering::Relaxed) {
+                    return Err("Cancelled".into());
+                }
+                let at = exposure.layout.detector(i, exposure.upright);
+                let real = self.output.interpolate(at, ratio, |k| signal[k].re);
                 match term {
                     Term::First => pixel[0] = real.max(0.) as f32,
                     Term::Second => pixel[1] = real.max(0.) as f32,
                     Term::Mutual => {
                         let (a, b) = (f64::from(pixel[0]), f64::from(pixel[1]));
-                        let im = output.interpolate(at, ratio, |k| signal[k].im);
+                        let im = self.output.interpolate(at, ratio, |k| signal[k].im);
                         *pixel = basis.restore([a + b, a - b, real, im]).map(|v| v as f32);
                     }
                 }
