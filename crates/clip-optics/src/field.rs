@@ -189,6 +189,16 @@ impl Field {
         transform::centered(&mut self.data, self.grid.side, inverse);
     }
 
+    /// Apply a centered transfer function with the same sample grid.
+    pub(crate) fn filter(&mut self, transfer: &[C]) {
+        debug_assert_eq!(self.data.len(), transfer.len());
+        self.fft(false);
+        for (z, h) in self.data.iter_mut().zip(transfer) {
+            *z *= h;
+        }
+        self.fft(true);
+    }
+
     /// Propagates from a front focal plane to the back focal plane of an
     /// infinite paraxial lens, including piston phase and the area Jacobian.
     pub fn focal_transform(&mut self, f_mm: f64) -> Result<(), String> {

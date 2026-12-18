@@ -234,11 +234,7 @@ fn convolve(object: &Field, response: &Response) -> Vec<f64> {
     for (i, z) in intensity.data.iter_mut().enumerate() {
         *z = C::from(object.data[g.opposite(i)].norm_sqr() * scale);
     }
-    intensity.fft(false);
-    for (z, h) in intensity.data.iter_mut().zip(&response.otf) {
-        *z *= h;
-    }
-    intensity.fft(true);
+    intensity.filter(&response.otf);
     intensity.data.into_iter().map(|z| z.re.max(0.)).collect()
 }
 

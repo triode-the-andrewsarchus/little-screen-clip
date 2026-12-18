@@ -100,6 +100,12 @@ pub struct Response {
     pub strehl: f64,
 }
 
+/// Presampling transfer of a square pixel with a centered sensitive area.
+pub fn pixel_transfer(fx: f64, fy: f64, width_mm: f64) -> f64 {
+    let sinc = |v: f64| if v.abs() < 1e-12 { 1. } else { v.sin() / v };
+    sinc(PI * fx * width_mm) * sinc(PI * fy * width_mm)
+}
+
 impl Response {
     /// Forms a point response by propagating an amplitude pupil through the
     /// final Fourier lens. The Strehl reference uses the same apodization.
@@ -152,9 +158,8 @@ impl Response {
             self.otf[y + x.floor() as usize] * (1. - x.fract())
                 + self.otf[y + x.ceil() as usize] * x.fract()
         };
-        let sinc = |v: f64| if v.abs() < 1e-12 { 1. } else { v.sin() / v };
         let h = row(y.floor() as usize) * (1. - y.fract()) + row(y.ceil() as usize) * y.fract();
-        Some(h * sinc(PI * fx * pixel_mm) * sinc(PI * fy * pixel_mm))
+        Some(h * pixel_transfer(fx, fy, pixel_mm))
     }
 
     /// Returns the cumulative energy inside concentric circles centered on

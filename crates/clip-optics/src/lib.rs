@@ -8,6 +8,7 @@ pub mod archive;
 pub mod experiment;
 pub mod field;
 pub mod formula;
+pub mod hybrid;
 pub mod mask;
 pub mod polarimetry;
 pub mod pupil;
