@@ -213,7 +213,13 @@ For glare suppression, send unpolarized light toward a smooth glass surface near
 
 ## Build a polarized photo source
 
-Choose **Photo light…** on the bench. **Unpolarized** and **Artistic** use the shared picture. Artistic light can give brighter pixels more polarization. The other choices let you prepare a map.
+Choose **Photo light…** on the bench. **Unpolarized** and **Artistic** use the shared picture or the selected original file. Artistic light can give brighter pixels more polarization. Above unit luminance the weighting saturates, while intensity continues to increase.
+
+For a radiometric photograph choose **Open original / RAW…**, or drop a TIFF, EXR, HDR or supported RAW file onto a ray workspace. Choose **sRGB** or **Linear** for integer files. Floating-point and developed RAW images are linear. Use finite, nonnegative RGB values. The importer ignores alpha. Choose **Shared photo** to return to a composited or transparent clipboard image.
+
+The small source preview can clip highlights. Section, full-field and hybrid imaging read intensity at the original precision before averaging. **Open in 4f** reuses those pixels as independent, unpolarized emitters. The long edge derives from the source height and image aspect ratio. A 3:2 landscape on a 20 mm high source spans 30 mm, while a portrait on that source spans 20 mm. Choose **Illuminated transparency** in 4f to illuminate the same image with a coherent beam.
+
+The other choices let you prepare a map.
 
 | Source | How to author it |
 | --- | --- |

@@ -3,6 +3,8 @@ mod align;
 mod controls;
 mod display;
 mod input;
+pub(super) mod original;
+use original::{Active, Original};
 mod inspect;
 mod raster;
 pub(super) mod solve;
@@ -21,7 +23,8 @@ use std::{path::PathBuf, time::Duration};
 
 pub(super) struct Capture {
     pub editing: bool,
-    active: Option<ResultImage>,
+    active: Option<Active>,
+    original: super::data::Import<Original>,
     dirty: bool,
     auto_fit: bool,
     target: usize,
@@ -45,6 +48,7 @@ impl Default for Capture {
         Self {
             editing: false,
             active: None,
+            original: Default::default(),
             dirty: false,
             auto_fit: false,
             target: 0,
@@ -157,9 +161,13 @@ impl Capture {
 
     pub fn single(&mut self) {
         self.active = None;
+        self.original = Default::default();
     }
     pub fn source(&self) -> Option<preview::Source<'_>> {
-        let r = self.active.as_ref()?;
+        let r = match self.active.as_ref()? {
+            Active::Original(photo) => return Some(photo.source()),
+            Active::Map(plane) => plane,
+        };
         Some(preview::Source {
             original: &r.texture,
             angular: r.angular.as_ref(),
@@ -198,14 +206,20 @@ impl Capture {
         {
             self.editing = true;
         }
-        if self.source().is_some() && ui.button("Single photo").clicked() {
+        self.opening(ui);
+        let title = if matches!(self.active, Some(Active::Original(_))) {
+            "Shared photo"
+        } else {
+            "Single photo"
+        };
+        if self.active.is_some() && ui.button(title).clicked() {
             self.single();
         }
     }
     // The diagram traces a whole row. Combine its Stokes components before
     // deriving the axis, so opposite polarizations cancel in the diagram too.
     pub fn diagram_source(&self, mut source: Part, row: f64, channel: Option<usize>) -> Part {
-        let Some(result) = self
+        let Some(Active::Map(result)) = self
             .active
             .as_ref()
             .filter(|_| source.emission == Emission::Photo)
@@ -515,7 +529,8 @@ impl Bench {
             .map
             .pitch_mm
             .map(|pitch| pitch * f64::from(result.map.size[1]));
-        self.capture.active = Some(result);
+        self.capture.original = Default::default();
+        self.capture.active = Some(Active::Map(result));
         if !self
             .project
             .scene

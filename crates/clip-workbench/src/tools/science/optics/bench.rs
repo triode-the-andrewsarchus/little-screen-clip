@@ -160,6 +160,9 @@ impl Bench {
             return self.wave.drop_mask_image(ctx, path, &self.project.wave)
                 || self.wave.drop_exposure(ctx, path, &self.project.wave);
         }
+        if self.capture.drop_original(ctx, path) {
+            return true;
+        }
         self.capture.single();
         if !self.project.photo() {
             self.set_source(Emission::Photo);
@@ -482,6 +485,7 @@ impl Bench {
         photo: &mut super::photo::Photo,
         item: Option<&crate::ClipItem>,
     ) {
+        self.poll_original(ui.ctx());
         self.capture.poll(ui.ctx());
         if self.light_field.editing {
             self.quality.suspend();
@@ -670,16 +674,7 @@ impl Bench {
     ) {
         let area = ui.available_rect_before_wrap();
         let bottom = ui.cursor().top() + height;
-        if let Some(source) = self.capture.source() {
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(source.map.map_or("Polarization map", |m| m.source_name()));
-                ui.weak(format!(
-                    "{} × {}   ·   Any additional retardance is simulated",
-                    source.full.width(),
-                    source.full.height()
-                ));
-            });
-        } else {
+        if !self.photographic_input(ui) {
             photo.poll_input(ui);
             photo.input.show(ui, item);
         }
@@ -696,7 +691,10 @@ impl Bench {
             if let Some(picture) = self.quality.picture.take() {
                 self.wave.receive_picture(
                     &mut self.project,
-                    picture.shot,
+                    sampling::Exposure {
+                        shot: picture.shot,
+                        linear: true,
+                    },
                     picture.span_mm,
                     &picture.lines,
                 );

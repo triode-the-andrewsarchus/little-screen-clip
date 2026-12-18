@@ -320,7 +320,7 @@ impl Lab {
     pub(super) fn receive_picture(
         &mut self,
         p: &mut Project,
-        shot: Arc<super::capture::Shot>,
+        exposure: super::sampling::Exposure,
         span_mm: f64,
         lines: &[f64],
     ) {
@@ -329,7 +329,11 @@ impl Lab {
         s.mode = Mode::Relay;
         s.input = Input::Emitter;
         s.width_mm = span_mm;
-        s.precision = precision::Encoding::Linear;
+        s.precision = if exposure.linear {
+            precision::Encoding::Linear
+        } else {
+            precision::Encoding::Srgb
+        };
         s.relay.model = Model::Ideal;
         s.patch = None;
         s.guide = None;
@@ -341,7 +345,7 @@ impl Lab {
             p.nm = nm;
         }
         self.precision = Default::default();
-        self.precision.shot = Some(shot);
+        self.precision.shot = Some(exposure.shot);
         self.link = None;
         self.link_error = None;
         self.display = Default::default();

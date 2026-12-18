@@ -176,10 +176,11 @@ impl Bench {
     pub(super) fn source_menu(&mut self, ui: &mut Ui) {
         let menu = ui.menu_button("Photo light…", |ui| {
             ui.strong("Single photograph");
+            self.capture.original_button(ui);
             for (artistic, title) in [(false, "Unpolarized"), (true, "Artistic")] {
                 if ui.button(title).clicked() {
                     self.set_source(Emission::Photo);
-                    self.capture.single();
+                    self.capture.keep_rgb_source();
                     if let Some(p) = self
                         .project
                         .scene

@@ -2,15 +2,15 @@
 //! linear camera data and transfer-function choices as polarimetry.
 use super::{
     super::{
-        capture::{Shot, decode_exposure},
+        capture::{
+            Shot,
+            original::{LIMIT, TITLE, decoder, high_precision},
+        },
         data::Import,
     },
     *,
 };
-use std::{path::Path, sync::atomic::AtomicBool};
-
-const LIMIT: usize = 768 * 1024 * 1024;
-const TITLE: &str = "Open original / RAW…";
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Encoding {
@@ -33,19 +33,6 @@ impl Encoding {
 pub(super) struct Source {
     import: Import<Arc<Shot>>,
     pub shot: Option<Arc<Shot>>,
-}
-
-fn decoder(
-    ctx: egui::Context,
-) -> impl FnOnce(&Path, &[u8], &AtomicBool) -> Result<Arc<Shot>, String> {
-    move |path, bytes, cancel| {
-        let name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        decode_exposure(&ctx, name, bytes, false, cancel)
-    }
 }
 
 impl Source {
@@ -115,13 +102,7 @@ impl Lab {
         path: &Path,
         s: &Settings,
     ) -> bool {
-        let special = little_clip_core::raw_image::is_raw_image_path(path)
-            || path.extension().is_some_and(|suffix| {
-                ["tif", "tiff", "exr", "hdr"]
-                    .iter()
-                    .any(|ext| suffix.eq_ignore_ascii_case(ext))
-            });
-        if !special && !(s.input.photo() && s.precision.active()) {
+        if !high_precision(path) && !(s.input.photo() && s.precision.active()) {
             return false;
         }
         self.precision
