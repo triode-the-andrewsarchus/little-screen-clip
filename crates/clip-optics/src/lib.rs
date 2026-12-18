@@ -19,6 +19,7 @@ pub mod photoelastic;
 pub mod polarimetry;
 pub mod pupil;
 pub mod relay;
+pub mod sampling;
 
 use std::sync::OnceLock;
 fn workers() -> Option<&'static rayon::ThreadPool> {

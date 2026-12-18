@@ -36,7 +36,7 @@ impl Kernel {
         spot.visit(|q, w| {
             total += w;
             let [x, y] = q.map(|v| v / pitch + radius as f64);
-            for (i, a) in super::super::project::bilinear(side, x, y) {
+            for (i, a) in crate::sampling::bilinear([side; 2], x, y) {
                 bins[i] += a * w;
             }
         });

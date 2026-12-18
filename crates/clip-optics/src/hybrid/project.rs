@@ -43,27 +43,11 @@ pub(super) fn bin(side: usize, nm: f64, terms: &[Term]) -> Result<(Grid, Vec<Cel
     for t in terms {
         // The FFT has a negative kernel. Input frequency is −q/λ.
         let a = (mid - t.q) / pitch + Vector2::repeat((side / 2) as f64);
-        for (i, w) in bilinear(side, a.x, a.y) {
+        for (i, w) in crate::sampling::bilinear([side; 2], a.x, a.y) {
             bins[i].add(t.path, w * t.ray.power);
         }
     }
     Ok((grid, bins))
-}
-
-pub(super) fn bilinear(n: usize, x: f64, y: f64) -> impl Iterator<Item = (usize, f64)> {
-    let (u, v) = (x - x.floor(), y - y.floor());
-    [
-        (0, 0, (1. - u) * (1. - v)),
-        (0, 1, (1. - u) * v),
-        (1, 0, u * (1. - v)),
-        (1, 1, u * v),
-    ]
-    .into_iter()
-    .filter_map(move |(a, b, w)| {
-        let x = (x.floor() as isize).saturating_add(a) as usize;
-        let y = (y.floor() as isize).saturating_add(b) as usize;
-        (x < n && y < n && w > 0.).then(|| (x + n * y, w))
-    })
 }
 
 pub(super) fn sampling(cells: &[Cell], grid: Grid, z: f64) -> (f64, f64) {

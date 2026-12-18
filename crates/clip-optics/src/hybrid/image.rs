@@ -1,7 +1,8 @@
 //! Image-space comparison of geometric and incoherent diffraction models.
 //! Frequencies are cycles/mm on the detector. The pixel aperture precedes
 //! sampling. Aliasing is possible whenever energy lies above Nyquist.
-use super::{Pupil, project::bilinear};
+use super::Pupil;
+use crate::sampling::bilinear;
 use crate::{
     C,
     field::{Field, Grid},
@@ -22,7 +23,7 @@ impl Pupil {
         let mut contained = 0.;
         let at = |v: f64| v / grid.pitch_mm() + (n / 2) as f64;
         for ([x, y], energy) in self.intercepts(z_mm) {
-            for (i, w) in bilinear(n, at(x), at(y)) {
+            for (i, w) in bilinear([n; 2], at(x), at(y)) {
                 psf.data[i].re += w * energy;
                 contained += w * energy;
             }
