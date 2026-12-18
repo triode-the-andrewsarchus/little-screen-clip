@@ -66,7 +66,7 @@ impl Cavity {
     fn configure(&mut self, p: Piece) {
         // The lower capsule's delay already includes one traversal from
         // the batter. Reference both emissions to that same clock.
-        let across = RATE / 34300.;
+        let across = RATE / (placement::SOUND_SPEED * 100.);
         self.lag = (2. * p.shell_cm() * across).round() as usize;
         let diameter = p.size * 2.54 * across;
         self.path.delays =
@@ -120,7 +120,7 @@ impl Bed {
         self.tone = [0.62, 0.58, 0.78, 0.25, 0.13][kind];
         // Estimate the low cutoff at ka ≈ 1 using the head radius.
         // This gives about 307 Hz on a 14-inch drum.
-        self.shell_corner = 1. - (-343. / (p.size * 0.0127 * RATE)).exp();
+        self.shell_corner = 1. - (-placement::SOUND_SPEED / (p.size * 0.0127 * RATE)).exp();
         self.loss = 1. - (0.0018 + 0.004 * t) * (1.35 - self.tone);
         self.gain = (p.wires as f32 / 20.).sqrt() * (0.66 + 0.7 * t) * (1. - 0.72 * p.wire_choke());
         // Effective mobile fraction per strand, distributed over the cells.
@@ -366,7 +366,7 @@ mod tests {
         for depth in [3., 5.5, 8., 24.] {
             p.depth = depth;
             bed.configure(p);
-            let arrival = (2. * depth * 0.0254 * RATE / 343.).round() as usize;
+            let arrival = (2. * depth * 0.0254 * RATE / placement::SOUND_SPEED).round() as usize;
             for i in 0..arrival {
                 assert_eq!(bed.cavity.transmit(f32::from(i == 0)), 0.);
             }

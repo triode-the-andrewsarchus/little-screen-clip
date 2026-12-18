@@ -14,6 +14,7 @@ pub const TAIKO: usize = 11;
 pub const ROTO: usize = 12;
 mod layout;
 pub mod metalwork;
+pub mod placement;
 pub use layout::*;
 pub const LEFT_KICK: usize = 13;
 pub const RACK_3: usize = 14;
@@ -205,15 +206,6 @@ impl Positions {
             .iter()
             .all(|&[x, y]| (0.0..=1.).contains(&x) && (0.0..=0.72).contains(&y))
     }
-    pub fn relative_cm(&self, source: usize, dest: usize) -> [f32; 3] {
-        let [x, y] = self.0[source];
-        let [a, b] = self.0[dest];
-        [
-            (x - a) * 180.,
-            (y - b) * 180.,
-            30. * (i32::from(metal(source)) - i32::from(metal(dest))) as f32,
-        ]
-    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -356,6 +348,8 @@ pub struct Kit {
     #[serde(default)]
     pub positions: Positions,
     #[serde(default)]
+    pub placement: placement::Placement,
+    #[serde(default)]
     pub pads: Pads,
     #[serde(default = "channels", deserialize_with = "layout::mixer")]
     pub channels: [Channel; CHANNELS],
@@ -459,6 +453,7 @@ impl Kit {
             present: layout::original(),
             pieces,
             positions: Positions::default(),
+            placement: Default::default(),
             pads: Pads::default(),
             channels: channels(),
             coupling: 0.38,
@@ -504,6 +499,7 @@ impl Kit {
                 .all(|(i, p)| p.valid(kind(i)))
             && self.channels.iter().all(Channel::valid)
             && self.positions.valid()
+            && self.placement.valid()
             && [
                 self.coupling,
                 self.overhead,
@@ -1238,27 +1234,6 @@ impl Room {
             },
         ),
     ];
-    pub fn source(self, id: usize, positions: &Positions) -> [f32; 3] {
-        let [x, y] = positions.0[id];
-        [
-            self.width * 0.5 + 1.8 * (x - 0.5),
-            1.4 + 1.8 * (0.36 - y),
-            match kind(id) {
-                KICK => 0.33,
-                _ if metal(id) => 1.23,
-                _ => 0.85,
-            },
-        ]
-    }
-    pub fn pair(self) -> [[f32; 3]; 2] {
-        [-0.5, 0.5].map(|side| {
-            [
-                self.width * 0.5 + side * self.spacing,
-                1.4 + self.distance,
-                self.height,
-            ]
-        })
-    }
     fn valid(self) -> bool {
         [
             (self.width, 3., 10.),
@@ -1311,7 +1286,7 @@ impl Beater {
     }
 }
 
-#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Polar {
     Omni,
     Wide,
@@ -1449,7 +1424,8 @@ impl Piece {
         }
         let distance = self.close.hypot(self.size * 0.45);
         let gradient = self.polar.gradient() * self.axis_cosine();
-        let ratio = gradient * 34300. / (std::f32::consts::TAU * 160. * distance);
+        let ratio =
+            gradient * placement::SOUND_SPEED / (std::f32::consts::TAU * 160. * distance * 0.01);
         (ratio.hypot(1.) - 1.).min(3.)
     }
 }

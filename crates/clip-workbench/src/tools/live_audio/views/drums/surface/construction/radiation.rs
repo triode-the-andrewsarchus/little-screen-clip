@@ -55,7 +55,7 @@ pub(super) fn project(
             continue;
         }
         for (lane, hz) in f.frequencies().into_iter().enumerate() {
-            let ka = TAU * hz * r / 343.;
+            let ka = TAU * hz * r / super::placement::SOUND_SPEED;
             let (mut real, mut imag) = ([0.; VIEWS], [0.; VIEWS]);
             let mut power = 0.;
             for p in &points {

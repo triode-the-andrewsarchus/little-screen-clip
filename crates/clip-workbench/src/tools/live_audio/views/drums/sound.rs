@@ -11,8 +11,8 @@ use super::{
     surface::{Buzz, bed_pickup, construction::Plates},
     voice::{RATE, Scatter, Voice},
 };
-pub use console::Incidence;
 use console::{Console, Levels, Spill};
+use placement::{Geometry, Point, Ray, SOUND_SPEED, Wall};
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering::Relaxed},
@@ -102,31 +102,37 @@ struct Message {
 pub struct Overhead {
     pub distance: f32,
     pub response: f32,
-    lateral: f32,
+    local: Point,
 }
 
 impl Overhead {
     // Match the geometric pickup displayed in the mixer to the direct
     // sound path. Cap near-field gain for unusually low stands.
     pub fn gain(self, send: f32) -> f32 {
-        send * 74. / self.distance.max(40.) * self.response
+        send * 0.74 / self.distance.max(0.40) * self.response
     }
 }
 
 pub fn overheads(i: usize, k: &Kit) -> [Overhead; 2] {
-    let [x, y] = k.positions.0[i];
-    let height = k.height - if metal(i) { 30. } else { 0. };
-    let (sin, cos) = (0.5 * k.bar.angle.to_radians()).sin_cos();
-    [-1., 1.].map(|side| {
-        let dx = (x - 0.5) * 180. - k.bar.offset - side * k.spread * 0.5;
-        let distance = (height.powi(2) + dx.powi(2) + ((y - 0.36) * 180.).powi(2)).sqrt();
-        let incidence = (cos * height + side * sin * dx) / distance;
-        Overhead {
-            distance,
-            response: k.bar.pattern.response(incidence),
-            lateral: dx / distance,
-        }
-    })
+    Geometry::new(k).overhead_paths(i)
+}
+
+impl Geometry {
+    pub(super) fn overhead_paths(&self, i: usize) -> [Overhead; 2] {
+        let body = self.instruments[i];
+        self.overhead.map(|mic| {
+            let ray = Ray::direct(body.anchor, mic.position);
+            Overhead {
+                distance: ray.distance,
+                response: ray.response(mic),
+                local: body.axes.local(ray.departure),
+            }
+        })
+    }
+}
+
+fn travel(metres: f32) -> f32 {
+    metres * (RATE / SOUND_SPEED)
 }
 
 // Direct impact weight for overheads and off-drum kick pickup.
@@ -135,6 +141,7 @@ const DISTANT_IMPACT: f32 = 1.1;
 #[derive(Default, Clone, Copy)]
 struct Tap {
     delay: usize,
+    fraction: f32,
     level: [f32; 2],
     bright: f32,
     focus: f32,
@@ -163,9 +170,12 @@ impl Scatter {
     }
 }
 
-// Opposite stage corners, including stand height, are under 225 cm
-// apart (315 samples at 48 kHz). Mic paths use the longer history below.
-const PRESSURE_HISTORY: usize = 512;
+// A ray with at most two bounces is shorter than three room
+// diagonals, even for a 10 × 12 × 7 m room. Reserve one extra tap
+// for fractional interpolation. Contact and pressure share a clock.
+const HISTORY: usize = 8192;
+const PRESSURE_HISTORY: usize = HISTORY;
+const _: () = assert!(3. * 17.2 * RATE / SOUND_SPEED + 1. < HISTORY as f32);
 
 struct Mics {
     raw: f32,
@@ -176,6 +186,7 @@ struct Mics {
     lower_head: f32,
     pair: [f32; 2],
     bass: [f32; 5],
+    interpolation: [f32; 2],
     corner: f32,
     lift: [f32; 2],
     taps: [Tap; 4],
@@ -183,7 +194,7 @@ struct Mics {
     scatter: [Scatter; 2],
     quiet: usize,
     spill: Vec<(usize, Spill)>,
-    pressure: Box<[[f32; 2]; PRESSURE_HISTORY]>,
+    pressure: Box<[[f32; 2]]>,
     line: Vec<[f32; 6]>,
     pos: usize,
 }
@@ -198,16 +209,17 @@ impl Mics {
             lower_head: 0.,
             pair: [0.; 2],
             bass: [0.; 5],
+            interpolation: [0.; 2],
             corner: 0.,
             lift: [0.; 2],
             taps: Default::default(),
             early: Default::default(),
             scatter: Default::default(),
-            quiet: 4096,
+            quiet: HISTORY,
             // Two capsules per destination. Rerouting never grows this buffer.
             spill: Vec::with_capacity(2 * N),
-            pressure: Box::new([[0.; 2]; PRESSURE_HISTORY]),
-            line: vec![[0.; 6]; 4096],
+            pressure: vec![[0.; 2]; PRESSURE_HISTORY].into_boxed_slice(),
+            line: vec![[0.; 6]; HISTORY],
             pos: 0,
         }
     }
@@ -219,6 +231,7 @@ impl Mics {
         self.pressure.fill([0.; 2]);
         self.line.fill([0.; 6]);
         self.bass.fill(0.);
+        self.interpolation.fill(0.);
         self.raw = 0.;
         self.direct = 0.;
         self.pair = [0.; 2];
@@ -231,6 +244,21 @@ impl Mics {
         self.pressure[self.pos.wrapping_sub(delay) % PRESSURE_HISTORY]
     }
     fn set(&mut self, i: usize, k: &Kit, solo: usize) {
+        self.configure(i, k, solo, &Geometry::new(k));
+    }
+    fn configure(&mut self, i: usize, k: &Kit, solo: usize, geometry: &Geometry) {
+        let body = geometry.instruments[i];
+        let close = geometry.close[i];
+        let direct = [0, 1].map(|n| Ray::direct(body.faces[n], close[n].position));
+        // A local pressure projection averages a patch under the
+        // capsule. Its footprint depends on normal standoff, even
+        // for mics moved out toward the rim.
+        let height = [0, 1].map(|n| {
+            body.axes
+                .normal
+                .dot(&(close[n].position - body.faces[n]))
+                .abs()
+        });
         let p = k.pieces[i].close_mic();
         let under = p.underside();
         self.wire_focus = if i == SNARE {
@@ -240,18 +268,19 @@ impl Mics {
         };
         self.lift = [p.bass_lift(), under.bass_lift()];
         let sends = k.channels[i];
-        let paths = overheads(i, k);
+        let paths = geometry.overhead_paths(i);
         let distances = paths.map(|path| path.distance);
-        let delay = |cm: f32| (cm * RATE / 34300.).round() as usize;
+
         let pan = [1.; 2];
-        let near = (10. / (4. + p.close)).sqrt();
-        let mut add = |n: usize, group, cm, level: f32, b: f32, stereo: [f32; 2]| {
+
+        let mut add = |n: usize, group, distance, level: f32, b: f32, stereo: [f32; 2]| {
             if n < 2 {
                 self.close_gain[n] = level;
             }
             let on = solo == 0 || group == solo;
             self.taps[n] = Tap {
-                delay: delay(cm),
+                delay: travel(distance) as usize,
+                fraction: travel(distance).fract(),
                 level: stereo.map(|v| if on { v * level } else { 0. }),
                 bright: b,
                 bow: 0.,
@@ -259,27 +288,28 @@ impl Mics {
                 rear: 0.,
                 rear_delay: 0,
                 focus: match n {
-                    0 => 1. / (1. + p.close / (p.size * 1.27)),
-                    1 => 1. / (1. + p.under.distance / (p.size * 1.27)),
+                    0 | 1 => 1. / (1. + height[n] / body.radius),
                     _ => 0.,
                 },
             };
         };
         // Keep both capsules available before the pair's level and polarity
         // controls, including a mic currently turned all the way down.
-        self.capsule_gain = [
-            near * p.polar.response(p.axis_cosine()) * if p.inside.is_some() { -1. } else { 1. },
-            -under.polar.response(under.axis_cosine()) * (10. / (4. + p.under.distance)).sqrt(),
-        ];
+        self.capsule_gain = [0, 1].map(|n| {
+            let sign = if n == 1 || close[n].internal { -1. } else { 1. };
+            sign * direct[n].response(close[n]) * (0.1 / (0.04 + height[n])).sqrt()
+        });
         add(
             0,
             1,
-            p.close,
+            direct[0].distance,
             p.level * self.capsule_gain[0],
             0.28 + 0.68 * p.radial + 0.45 * p.angle.to_radians().cos(),
             pan,
         );
-        let back = p.under.distance + p.shell_cm();
+        // The resonant head and port already have their own coupled modal
+        // motion. Its radiation travels only from that face to the capsule.
+        let back = direct[1].distance;
         add(
             1,
             2,
@@ -293,7 +323,7 @@ impl Mics {
             pan,
         );
         let aligned = if k.align {
-            distances[0].min(distances[1]) - p.close
+            distances[0].min(distances[1]) - direct[0].distance
         } else {
             0.
         };
@@ -309,49 +339,50 @@ impl Mics {
                 stereo,
             );
         }
-        if i == RIDE {
-            // Measured bow transients favour the nearer overhead, then
-            // spread out. Normalize the directional part for equal power.
-            let [l, r] = distances.map(|d| 1. / d.max(40.));
-            let bias = (2.64 * (r - l) / (r + l)).clamp(-0.5, 0.5);
-            let norm = l.hypot(r) / ((1. - bias) * l).hypot((1. + bias) * r);
-            self.taps[2].bow = (1. - bias) * norm - 1.;
-            self.taps[3].bow = (1. + bias) * norm - 1.;
-        }
-        if !percussion(i) {
-            self.overhead_paths(i, k, paths);
-        }
-        self.early.set(i, k);
+        self.configure_overheads(i, k, paths);
+        self.early.configure(i, k, geometry);
         self.spill.clear();
         for dest in 0..N {
             for bottom in [false, true] {
-                if let Some(path) = Spill::between(i, dest, k, solo, bottom) {
+                if let Some(path) = Spill::between(i, dest, k, solo, bottom, geometry) {
                     self.spill.push((dest, path));
                 }
             }
         }
     }
-    fn overhead_paths(&mut self, i: usize, k: &Kit, paths: [Overhead; 2]) {
+    fn configure_overheads(&mut self, i: usize, k: &Kit, paths: [Overhead; 2]) {
+        let distances = paths.map(|path| path.distance);
+        if i == RIDE {
+            // Measured bow transients favour the nearer overhead, then
+            // spread out. Normalize the directional part for equal power.
+            let [l, r] = distances.map(|d| 1. / d.max(0.40));
+            let bias = (2.64 * (r - l) / (r + l)).clamp(-0.5, 0.5);
+            let norm = l.hypot(r) / ((1. - bias) * l).hypot((1. + bias) * r);
+            self.taps[2].bow = (1. - bias) * norm - 1.;
+            self.taps[3].bow = (1. + bias) * norm - 1.;
+        }
+        if percussion(i) {
+            return;
+        }
+
         // The microphones see different regions of the same moving
         // surface. Project one radius onto their two sight lines.
-        let aperture = (paths[0].lateral - paths[1].lateral).abs();
-        let dx = (k.positions.0[i][0] - 0.5) * 180. - k.bar.offset;
+        let aperture = (paths[0].local - paths[1].local).xy().norm();
         if kind(i) == KICK && aperture == 0. {
             // When collapsing a spaced pair, discard the old side signal.
             self.bass[3] = 0.5 * (self.bass[3] + self.bass[4]);
             self.bass[4] = self.bass[3];
         }
-        let radius = k.pieces[i].size * 1.27;
-        let span = radius * RATE / 34300. * aperture;
+        let radius = k.pieces[i].size * 0.0127;
+        let span = travel(radius) * aperture;
         for (side, path) in self.scatter.iter_mut().enumerate() {
-            let near = side == usize::from(dx > 0.);
+            let near = side == usize::from(paths[1].distance < paths[0].distance);
             path.set(span, near, kind(i) == KICK);
             if kind(i) == KICK {
                 // The lowest mode radiates mainly along the drum axis.
                 // Concentric rings contribute even over the side of the drum.
-                let dy = (k.positions.0[i][1] - 0.36) * 180.;
                 let tap = &mut self.taps[side + 2];
-                tap.cancellation = 1. - dy.abs() / paths[side].distance;
+                tap.cancellation = 1. - paths[side].local.z.abs();
                 // The far head provides a second view of the impact.
                 let difference = aperture.min(1.);
                 tap.rear = if near { difference } else { -difference };
@@ -360,19 +391,24 @@ impl Mics {
                 // cancellation and impact level are fitted to close/OH pairs.
                 let distance = paths[side].distance;
                 let tap = &mut self.taps[side + 2];
-                tap.cancellation = 1. - 0.40 * k.height / distance;
+                tap.cancellation = 1. - 0.40 * paths[side].local.z;
                 tap.bright = 1.04;
                 // Shortest path from the wire bed centre around the hoop.
                 // Use the underside radiation before close-mic processing.
-                let horizontal = (distance.powi(2) - k.height.powi(2)).max(0.).sqrt();
-                let extra = k.pieces[i].shell_cm() + radius + (horizontal - radius).hypot(k.height)
-                    - distance;
-                tap.rear_delay = (extra * RATE / 34300.).round() as usize;
+                let axial = distance * paths[side].local.z;
+                let horizontal = distance * paths[side].local.xy().norm();
+                let depth = k.pieces[i].shell_cm() * 0.01;
+                let from_wires = if axial > 0. {
+                    depth + radius + (horizontal - radius).hypot(axial)
+                } else {
+                    horizontal.hypot(axial + depth)
+                };
+                tap.rear_delay = travel((from_wires - distance).max(0.)).round() as usize;
                 tap.rear = 0.62;
             } else if i == HAT {
                 // A tip collision projects most strongly along the
                 // cymbal axis. Leave the edge wash on the diffuse path.
-                self.taps[side + 2].bow = (k.height - 30.) / paths[side].distance;
+                self.taps[side + 2].bow = paths[side].local.z.abs();
             } else if tom(i) {
                 // Distant tom mics pick up much less of the coherent low
                 // head motion than close capsules. Roll off below ka ≈ 1.
@@ -380,7 +416,7 @@ impl Mics {
             }
         }
         self.corner = if kind(i) < HAT {
-            1. - (-34300. / (RATE * radius)).exp()
+            1. - (-SOUND_SPEED / (RATE * radius)).exp()
         } else {
             0.
         };
@@ -473,13 +509,29 @@ impl Mics {
         }
         self.capture_pair(&mut buses[id]);
         self.capture_overheads(id, &mut buses[OVERHEAD]);
-        self.pos = (self.pos + 1) & 4095;
+        self.pos = (self.pos + 1) & (HISTORY - 1);
     }
 
+    #[inline]
+    fn arrival(&self, delay: usize, fraction: f32) -> [f32; 6] {
+        let j = self.pos.wrapping_sub(delay);
+        let a = self.line[j & (HISTORY - 1)];
+        let b = self.line[j.wrapping_sub(1) & (HISTORY - 1)];
+        std::array::from_fn(|i| a[i] + (b[i] - a[i]) * fraction)
+    }
     fn capture_pair(&mut self, bus: &mut [f32; 2]) {
         self.direct = 0.;
         for (i, t) in self.taps[..2].iter().enumerate() {
-            let mut sample = self.line[self.pos.wrapping_sub(t.delay) & 4095][2 + i];
+            // The first-order Thiran section has unity magnitude at
+            // every frequency. That matters for close wire and tip sounds.
+            // Borrow an integer sample for a bounded pole at short fractions.
+            let borrow = usize::from(t.fraction < 0.5 && t.delay > 0);
+            let delay = t.fraction + borrow as f32;
+            let a = (1. - delay) / (1. + delay);
+            let input = self.line[self.pos.wrapping_sub(t.delay - borrow) & (HISTORY - 1)][2 + i];
+            let mut sample = a * input + self.interpolation[i];
+            let state = input - a * sample;
+            self.interpolation[i] = if state.abs() < 1e-20 { 0. } else { state };
             self.bass[i] += (sample - self.bass[i]) * 0.02073;
             sample += self.lift[i] * self.bass[i];
             self.direct += sample * self.close_gain[i];
@@ -493,16 +545,14 @@ impl Mics {
         // One tap per side. Scatter only the impact on drums, leaving
         // the pitched head's first arrival at the geometric delay.
         for (side, t) in self.taps[2..].iter().enumerate() {
-            let [low, hi, _, _, back, directional] =
-                self.line[self.pos.wrapping_sub(t.delay) & 4095];
-            let scatter = &mut self.scatter[side];
+            let [low, hi, _, _, back, directional] = self.arrival(t.delay, t.fraction);
             let sample = if metal(id) {
-                scatter.phase(low + (hi + t.bow * directional) * t.bright, self.pos)
+                self.scatter[side].phase(low + (hi + t.bow * directional) * t.bright, self.pos)
             } else {
                 let rear = if t.rear_delay == 0 {
                     back
                 } else {
-                    self.line[self.pos.wrapping_sub(t.delay + t.rear_delay) & 4095][4]
+                    self.arrival(t.delay + t.rear_delay, t.fraction)[4]
                 };
                 let click = t.bright * (hi + t.rear * rear);
                 let body = low - t.cancellation * directional;
@@ -517,7 +567,7 @@ impl Mics {
                 } else {
                     body
                 };
-                head + scatter.phase(click, self.pos)
+                head + self.scatter[side].phase(click, self.pos)
             };
             bus[side] += sample * t.level[side];
         }
@@ -567,20 +617,21 @@ impl Engine {
     }
     fn route(&mut self) {
         let k = &self.state.kit;
+        let geometry = Geometry::new(k);
         self.room.set(k, self.state.play.solo);
         self.overhead.set(k, self.state.play.solo);
         self.console.set(k, self.state.play.solos);
         for (i, m) in self.mics.iter_mut().enumerate() {
-            m.set(i, k, self.state.play.solo);
+            m.configure(i, k, self.state.play.solo, &geometry);
             for (j, g) in self.transfer[i].iter_mut().enumerate() {
-                let [x, y, z] = k.positions.relative_cm(i, j);
-                let cm = x.hypot(y).hypot(z);
+                let metres =
+                    (geometry.instruments[i].anchor - geometry.instruments[j].anchor).norm();
                 *g = if i == j || percussion(i) != percussion(j) || !k.has(i) || !k.has(j) {
                     (1, 0.)
                 } else {
                     (
-                        (cm * RATE / 34300.).round().max(1.) as usize,
-                        k.coupling / (1. + cm / 45.),
+                        travel(metres).round().max(1.) as usize,
+                        k.coupling / (1. + metres / 0.45),
                     )
                 };
             }

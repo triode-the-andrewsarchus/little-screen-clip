@@ -194,21 +194,26 @@ pub(super) fn overheads(ui: &mut Ui, k: &mut Kit, id: usize) {
     if k.bar.pattern != Polar::Omni {
         slider(ui, "Pair angle", &mut k.bar.angle, 0., 180., 90., "°");
     }
-    let clearance = k.space.ceiling * 100. - 85.;
-    guided(
+    let clearance = k.space.ceiling * 100. - 1.;
+    let mut height = k.overhead_height() * 100.;
+    if guided(
         ui,
-        "Height",
-        &mut k.height,
-        40.0..=250.,
-        120.,
+        "Above floor",
+        &mut height,
+        125.0..=335.,
+        205.,
         " cm",
-        [65., (clearance - 15.).min(175.), clearance],
+        [150., (clearance - 15.).min(260.), clearance],
     )
-    .on_hover_text("Above the drum heads. Red places the capsules above the room ceiling.");
-    if k.height > clearance {
+    .on_hover_text("Height of the stereo bar above the floor. Capsules stop at the ceiling.")
+    .changed()
+    {
+        k.set_overhead_height(height * 0.01);
+    }
+    if height > clearance {
         ui.colored_label(
             ui.visuals().warn_fg_color,
-            format!("Above ceiling · lower to {clearance:.0} cm or raise the ceiling"),
+            format!("At ceiling · lower to {clearance:.0} cm or raise the ceiling"),
         );
     }
     slider(ui, "Reflections", &mut k.reflections, 0., 1., 0.65, "");
@@ -216,27 +221,32 @@ pub(super) fn overheads(ui: &mut Ui, k: &mut Kit, id: usize) {
     slider(ui, "Left / right", &mut k.bar.offset, -90., 90., 0., " cm");
     ui.horizontal_wrapped(|ui| {
         ui.label("Center on");
-        let reference = if percussion(id) { TIMP } else { SNARE };
         if ui.button("Kit").clicked() {
             k.bar.offset = 0.;
+            k.placement.bar_y = 0.;
         }
-        let targets = std::iter::once(reference).chain((id != reference).then_some(id));
-        for i in targets {
-            let label = NAMES[i];
-            let offset = (k.positions.0[i][0] - 0.5) * 180.;
+        for target in k
+            .bank(percussion(id))
+            .filter(|&slot| matches!(slot, SNARE | KICK) || slot == id)
+        {
             if ui
-                .button(label)
-                .on_hover_text("Move the stereo pair sideways to equalize both path lengths")
+                .button(NAMES[target])
+                .on_hover_text("Move the pair to equalize both distances to this instrument")
                 .clicked()
             {
-                k.bar.offset = offset;
+                k.balance_overheads(target);
             }
         }
     });
-    if k.spread * 0.5 + k.bar.offset.abs() > k.space.width * 50. {
+    if placement::Geometry::new(k)
+        .overhead
+        .iter()
+        .any(|c| c.adjusted)
+        && height <= clearance
+    {
         ui.colored_label(
             ui.visuals().warn_fg_color,
-            "Beyond side wall · reduce spacing or offset",
+            "At wall · reduce spacing or offset",
         );
     }
     pickup::bar_view(ui, k, id);
@@ -936,6 +946,7 @@ impl Drums {
     fn mics(&mut self, ui: &mut Ui) {
         let id = self.play.selected;
         let k = &mut self.kit;
+        let geometry = placement::Geometry::new(k);
         let p = &mut k.pieces[id];
         let default = Kit::default();
         if self.play.bypass_mics {
@@ -961,7 +972,7 @@ impl Drums {
             id,
             p,
             &default.pieces[id],
-            &k.positions,
+            &geometry,
             k.present,
             &mut self.reject,
         );

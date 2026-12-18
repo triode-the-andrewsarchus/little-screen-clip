@@ -508,7 +508,8 @@ impl Drums {
             Align2::CENTER_BOTTOM,
             format!(
                 "Overheads   {:.0} cm apart   ·   {:.0} cm high",
-                self.kit.spread, self.kit.height
+                self.kit.spread,
+                self.kit.overhead_height() * 100.
             ),
             FontId::proportional(12.),
             ui.visuals().text_color(),

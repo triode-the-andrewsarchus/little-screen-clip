@@ -116,7 +116,7 @@ pub(super) fn candidates(mesh: &Mesh, cancel: &impl Fn() -> bool) -> Option<Vec<
 // order m, angular integration of a plane wave gives J_m(kr sin θ).
 // A tap on the bell, bow and edge should all find responsive modes.
 fn visibility(mesh: &Mesh, v: &[f64], order: usize, omega: f64) -> f64 {
-    let ka = omega * mesh.radius / 343.;
+    let ka = omega * mesh.radius / f64::from(super::placement::SOUND_SPEED);
     let mut rays = [0.; 5];
     let mut area = 0.;
     let mut power = 0.;

@@ -467,7 +467,7 @@ impl Voice {
         // ka ≈ 1. Use the one-pole magnitude at each ring, normalized
         // to the note. Overheads filter their own velocity signal.
         let corner = if self.id == KICK {
-            343. / (TAU * p.size * 0.0127)
+            placement::SOUND_SPEED / (TAU * p.size * 0.0127)
         } else {
             0.
         };
@@ -512,7 +512,7 @@ impl Voice {
         // Relative air loading (Marogna & Avanzini, eqs. 13–14).
         // The specified fundamental already includes its air load.
         let radius = p.size * 0.0127;
-        let cutoff = 343. / (4. * PI * radius);
+        let cutoff = placement::SOUND_SPEED / (4. * PI * radius);
         let air = 8. * 1.2 * radius / (3. * PI);
         let loaded = |f: f32| p.head_mass(ROTO, 0) + air * (cutoff / f).min(1.).powi(2);
         // Avoid crossing the next partial on oversized thin heads.
@@ -623,7 +623,7 @@ impl Voice {
             // H(s) = s² / (s² + 2qs + 2q²), q = sound speed / radius.
             // Match gain at the note and limit compensation on slack film.
             let note = (PI * pitch / RATE).tan();
-            let k = (343. / (2. * RATE * p.size * 0.0127)).min(1.75 * note);
+            let k = (placement::SOUND_SPEED / (2. * RATE * p.size * 0.0127)).min(1.75 * note);
             let norm = 1. / (1. + 2. * k + 2. * k * k);
             let gain = 1_f32.hypot(2. * (k / note).powi(2));
             self.dipole = [
@@ -672,9 +672,10 @@ impl Voice {
         }
         let vent = if i == KICK { p.port * 0.0127 } else { 0. };
         let air = if vent > 0. {
-            343. / TAU * (PI * vent * vent / (p.volume() * 0.001 * (0.003 + 1.7 * vent))).sqrt()
+            placement::SOUND_SPEED / TAU
+                * (PI * vent * vent / (p.volume() * 0.001 * (0.003 + 1.7 * vent))).sqrt()
         } else {
-            343. / (2. * 0.0254 * p.depth)
+            placement::SOUND_SPEED / (2. * 0.0254 * p.depth)
         };
         let mut air_time = tail * 0.46;
         if (2..=4).contains(&i) {
@@ -760,7 +761,7 @@ impl Voice {
         // air act in parallel. Only the former tracks changes of tension.
         self.modes[5].film = (0.54 * pitch / self.modes[5].hz).powi(2);
         self.modes[5].loss = (-6.908 / (RATE * 0.40)).exp();
-        self.modes[11].configure(343. / (4. * p.depth * 0.0254), 0.32, 0.15);
+        self.modes[11].configure(placement::SOUND_SPEED / (4. * p.depth * 0.0254), 0.32, 0.15);
         self.modes[12].membrane(pitch, tail * 0.15, 1.03);
         // Short upper membrane partials carry mallet hardness. Their
         // relative response increases near the edge.
@@ -1979,7 +1980,7 @@ mod tests {
             let air = &v.modes[11];
             let time = -6.908 / (RATE * air.loss.ln());
             let head_limit = 0.46 * p.decay(id);
-            assert!((air.hz - 343. / (2. * 0.0254 * p.depth)).abs() < 0.01);
+            assert!((air.hz - placement::SOUND_SPEED / (2. * 0.0254 * p.depth)).abs() < 0.01);
             if id == 4 {
                 assert!((time - head_limit).abs() < 0.002);
             } else {

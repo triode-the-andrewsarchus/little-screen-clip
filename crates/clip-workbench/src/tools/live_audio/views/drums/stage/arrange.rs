@@ -31,12 +31,14 @@ impl Drums {
                 for i in ids.clone() {
                     let [x, y] = self.kit.positions.0[i];
                     self.kit.move_piece(i, [1. - x, y]);
+                    self.kit.placement.stands[i].yaw *= -1.;
                 }
             }
             if ui.button("Reset positions").clicked() {
                 let default = self.kit.home_positions();
                 for i in ids.clone() {
                     self.kit.move_piece(i, default.0[i]);
+                    self.kit.placement.stands[i] = placement::Stand::factory(i);
                 }
             }
             if ui
@@ -50,6 +52,54 @@ impl Drums {
             }
             ui.separator();
             ui.weak("Drag to move or swap · Click to play");
+        });
+    }
+
+    fn stand_controls(&mut self, ui: &mut Ui) {
+        let id = self.play.selected;
+        let body = placement::Geometry::new(&self.kit).instruments[id];
+        let auto = placement::Stand::nominal_height(id, self.kit.pieces[id]);
+        let mount = &mut self.kit.placement.stands[id];
+        let mut height = mount.height.unwrap_or(auto) * 100.;
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(trace_color(ui, mix::color(id)), NAMES[id]);
+            ui.label(if kind(id) == KICK { "Center" } else { "Height" });
+            if ui
+                .add(
+                    egui::DragValue::new(&mut height)
+                        .fixed_decimals(1)
+                        .suffix(" cm")
+                        .range(0.0..=700.)
+                        .speed(0.2),
+                )
+                .on_hover_text("Measured from the floor to the batter, cymbal or kick center")
+                .changed()
+            {
+                mount.height = Some(height * 0.01);
+            }
+            for (label, angle) in [("Tilt", &mut mount.tilt), ("Azimuth", &mut mount.yaw)] {
+                ui.label(label);
+                ui.add(
+                    egui::DragValue::new(angle)
+                        .fixed_decimals(1)
+                        .suffix("°")
+                        .range(-180.0..=180.)
+                        .speed(0.25),
+                );
+            }
+            if ui
+                .button("Reset stand")
+                .on_hover_text("Restore automatic height and original angles")
+                .clicked()
+            {
+                *mount = placement::Stand::factory(id);
+            }
+            if body.adjusted {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    format!("Room limit · {:.1} cm high", body.anchor.z * 100.),
+                );
+            }
         });
     }
 
@@ -114,6 +164,7 @@ impl Drums {
 
     pub(in super::super) fn arrange(&mut self, ui: &mut Ui) {
         self.arrange_tools(ui);
+        self.stand_controls(ui);
         let h = (ui.available_height() - 116.).max(245.);
         let (area, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click_and_drag());
@@ -156,13 +207,11 @@ impl Drums {
             let f = face(i, &preview);
             f.paint(&p, preview.pieces[i], i, &self.builder);
         }
-        let source = face(id, &preview).c;
-        for (side, label) in [(-1., "L"), (1., "R")] {
-            let mic = area.center()
-                + vec2(
-                    size * (preview.bar.offset + side * preview.spread * 0.5) / 180.,
-                    0.,
-                );
+        let geometry = placement::Geometry::new(&preview);
+        let selected = geometry.instruments[id];
+        let source = origin + Vec2::from(geometry.bounds.stage(selected.anchor)) * size;
+        for (capsule, (side, label)) in geometry.overhead.into_iter().zip([(-1., "L"), (1., "R")]) {
+            let mic = origin + Vec2::from(geometry.bounds.stage(capsule.position)) * size;
             p.add(egui::Shape::dashed_line(
                 &[source, mic],
                 (1.5, Color32::from_white_alpha(175)),
@@ -181,15 +230,18 @@ impl Drums {
             self.mark(ui, &p, i, face(i, &preview), now);
         }
         let [x, y] = preview.positions.0[id];
-        let [l, r] = sound::overheads(id, &preview).map(|p| p.distance / 34.3);
+        let [l, r] = geometry
+            .overhead_paths(id)
+            .map(|p| placement::milliseconds(p.distance));
         ui.horizontal_wrapped(|ui| {
-            ui.strong(NAMES[id]);
+            let position = (selected.anchor - geometry.bounds.origin) * 100.;
             ui.monospace(format!(
                 "{:+.0} cm across   {:+.0} cm forward",
-                (x - 0.5) * 180.,
-                (0.36 - y) * 180.
+                position.x, position.y
             ));
             ui.separator();
+            let strike=selected.strike(self.play.radius[id],self.play.angle[id]);
+            ui.label(format!("Impact {:.1} cm high",strike.z*100.)).on_hover_text("Strike height at the current position on the head. The sound of the whole instrument radiates from its surfaces.");
             ui.label("Overheads");
             ui.monospace(format!("L {l:.2} ms   R {r:.2} ms"));
             if self.moving.is_some()

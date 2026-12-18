@@ -167,41 +167,20 @@ fn protect(sample: f32, amount: f32) -> f32 {
 }
 
 pub(super) struct Spill {
-    floor_level: f32,
-    floor_delay: usize,
-    cancellation: f32,
+    direct: Response,
+    floor: Response,
     bright: f32,
+}
+struct Response {
     delay: usize,
+    fraction: f32,
     level: f32,
+    cancellation: f32,
 }
-pub struct Incidence {
-    pub distance: f32,
-    pub cosine: f32,
-    axial: f32,
-}
-impl Incidence {
-    pub fn at([x, y, z]: [f32; 3], mic: Piece, bottom: bool) -> Self {
-        let phi = mic.azimuth.to_radians();
-        let offset = mic.size * 1.27 * mic.radial;
-        let dx = x - offset * phi.cos();
-        let dy = y - offset * phi.sin();
-        let height = -z;
-        let dz = if bottom {
-            mic.close + mic.shell_cm() - height
-        } else if mic.inside.is_some() {
-            mic.close - height
-        } else {
-            mic.close + height
-        };
-        let distance = (dx * dx + dy * dy + dz * dz).sqrt().max(1.);
-        let (sin, cos) = mic.angle.to_radians().sin_cos();
-        let cosine =
-            ((dz * cos - (dx * phi.cos() + dy * phi.sin()) * sin) / distance).clamp(-1., 1.);
-        Self {
-            distance,
-            cosine,
-            axial: dy.abs() / distance,
-        }
+impl Response {
+    fn sample(&self, source: &Mics, bright: f32) -> f32 {
+        let [body, detail, _, _, _, low] = source.arrival(self.delay, self.fraction);
+        self.level * (body - self.cancellation * low + bright * detail)
     }
 }
 
@@ -212,6 +191,7 @@ impl Spill {
         k: &Kit,
         listen: usize,
         bottom: bool,
+        geometry: &Geometry,
     ) -> Option<Self> {
         if source == dest
             || percussion(source) != percussion(dest)
@@ -223,50 +203,53 @@ impl Spill {
         }
         let p = k.pieces[dest];
         let mic = p.mic(bottom);
-        let mut offset = k.positions.relative_cm(source, dest);
-        let path = Incidence::at(offset, mic, bottom);
+        let body = geometry.instruments[source];
+        let capsule = geometry.close[dest][usize::from(bottom)];
         let polarity = if bottom && p.invert { -1. } else { 1. };
         let gain = k.channels[dest].spill[source] * k.bleed * mic.level * polarity;
         if gain == 0. {
             return None;
         }
-        // A close mic hears the floor even with the room pair muted. Mirror
-        // the source in the stage floor and evaluate the capsule again.
-        let height = |id| k.space.source(id, &k.positions)[2] * 100.;
-        offset[2] = -height(source) - height(dest);
-        let floor = Incidence::at(offset, mic, bottom);
-        // Extreme under-mic offsets can put the capsule below the modelled
-        // floor. Never let the image arrive before the direct wave.
-        let reflected = floor.distance.max(path.distance);
+        let path = Ray::direct(body.anchor, capsule.position);
+        let floor = Ray::reflected(
+            &geometry.bounds,
+            body.anchor,
+            capsule.position,
+            Wall::Floor,
+            None,
+        )?;
         let reflection = 1. - 0.45 * k.space.damping;
         // Effective source radii and off-axis losses from reciprocal
         // close-mic comparisons. See drum-calibration.md. Only the heads
         // store a low-band history. The ride uses that slot for its ping.
-        let (radius, cancellation, bright) = match kind(source) {
-            KICK => (18., 1. - path.axial, DISTANT_IMPACT),
-            SNARE..HAT => (18., 0.66, 1.86),
-            _ => (16., 0., 1.05),
+        let (radius, bright) = match kind(source) {
+            KICK => (0.18, DISTANT_IMPACT),
+            SNARE..HAT => (0.18, 1.86),
+            _ => (0.16, 1.05),
         };
-        let level = gain * radius;
-        let delay = |cm: f32| (cm * RATE / 34300.).round() as usize;
-        let path = Self {
-            floor_level: level * mic.polar.response(floor.cosine) * reflection / reflected.max(40.),
-            floor_delay: delay(reflected),
-            cancellation,
+        let response = |ray: Ray, attenuation: f32| {
+            let samples = travel(ray.distance);
+            let axial = ray.departure.dot(&body.axes.normal).abs();
+            Response {
+                delay: samples as usize,
+                fraction: samples.fract(),
+                cancellation: match kind(source) {
+                    KICK => 1. - axial,
+                    SNARE..HAT => 0.66,
+                    _ => 0.,
+                },
+                level: gain * radius * ray.response(capsule) * attenuation
+                    / ray.distance.hypot(2. * radius),
+            }
+        };
+        Some(Self {
+            direct: response(path, 1.),
+            floor: response(floor, reflection),
             bright,
-            delay: delay(path.distance),
-            level: level * mic.polar.response(path.cosine) / path.distance.hypot(2. * radius),
-        };
-        (path.level != 0. || path.floor_level != 0.).then_some(path)
+        })
     }
     pub fn feed(&self, mic: &Mics, bus: &mut [f32; 2]) {
-        let sample = |delay, cancellation| {
-            let [body, detail, _, _, _, low] = mic.line[mic.pos.wrapping_sub(delay) & 4095];
-            body - cancellation * low + self.bright * detail
-        };
-        // The reflection is less grazing, retaining more low head motion.
-        let v = sample(self.delay, self.cancellation) * self.level
-            + sample(self.floor_delay, 0.70 * self.cancellation) * self.floor_level;
+        let v = self.direct.sample(mic, self.bright) + self.floor.sample(mic, self.bright);
         bus[0] += v;
         bus[1] += v;
     }

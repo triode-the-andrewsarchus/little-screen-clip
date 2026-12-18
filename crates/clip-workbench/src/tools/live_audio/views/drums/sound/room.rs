@@ -68,29 +68,20 @@ struct Path {
 impl Path {
     fn new(
         id: usize,
-        mic: [f32; 3],
-        source: [f32; 3],
+        ray: Ray,
+        geometry: &Geometry,
+        mic: placement::Capsule,
         gain: f32,
         brightness: f32,
-        reflected_vertical: bool,
     ) -> Self {
-        let distance = (mic[0] - source[0])
-            .hypot(mic[1] - source[1])
-            .hypot(mic[2] - source[2]);
-        // A floor or ceiling image also mirrors the drum's normal.
-        let norm = distance.max(1e-6);
-        let along = (mic[1] - source[1]) / norm;
-        let up = (mic[2] - source[2]) / norm;
-        let up = if reflected_vertical { -up } else { up };
-        let samples = distance * RATE / 343.;
-        // The most distant first-order image in the largest room
-        // is within the existing 4096-frame (29.26 m) source history.
-        debug_assert!(samples < 4095.);
+        let samples = travel(ray.distance);
+        debug_assert!(samples < (HISTORY - 1) as f32);
+        let axial = geometry.instruments[id].axes.normal.dot(&ray.departure);
         Self {
             delay: samples as usize,
             fraction: samples.fract(),
-            level: gain / distance.max(0.75),
-            radiation: Radiation::new(id, along, up, brightness),
+            level: gain * ray.response(mic) / ray.distance.max(0.75),
+            radiation: Radiation::new(id, axial, axial, brightness),
         }
     }
 
@@ -98,7 +89,7 @@ impl Path {
     fn sample<const OMNI: bool>(&self, mic: &Mics) -> f32 {
         let j = mic.pos.wrapping_sub(self.delay);
         let at = |i: usize| {
-            let frame = mic.line[i & 4095];
+            let frame = mic.line[i & (HISTORY - 1)];
             if OMNI {
                 frame[0] + self.radiation.front * frame[1]
             } else {
@@ -118,10 +109,14 @@ pub(super) struct Early {
     recorded_send: Option<(f32, Radiation)>,
 }
 impl Early {
+    #[cfg(test)]
     pub fn set(&mut self, id: usize, k: &Kit) {
+        self.configure(id, k, &Geometry::new(k));
+    }
+    pub fn configure(&mut self, id: usize, k: &Kit, geometry: &Geometry) {
         let room = k.space;
-        let source = room.source(id, &k.positions);
-        let size = [room.width, room.depth, room.ceiling];
+        let source = geometry.instruments[id].anchor;
+        let size = geometry.bounds.size;
         let send = k.channels[id].room;
         self.active = send > 0.;
         // The recorded spaces have one fixed source position. Use a
@@ -134,22 +129,29 @@ impl Early {
         // Mean free path 4V/S. Approximate the wall reflection amplitude
         // from the requested decay over that flight time.
         let mean = 2. / size.iter().map(|x| 1. / x).sum::<f32>();
-        let reflect = (-6.908 * mean / (343. * room.rt60)).exp();
-        for (paths, receiver) in self.paths.iter_mut().zip(room.pair()) {
-            paths[0] = Path::new(id, receiver, source, send, 1., false);
-            for axis in 0..3 {
-                for wall in 0..2 {
-                    let mut image = source;
-                    image[axis] = 2. * wall as f32 * size[axis] - source[axis];
-                    paths[1 + 2 * axis + wall] = Path::new(
-                        id,
-                        receiver,
-                        image,
-                        send * reflect,
-                        1. - room.damping * 0.52,
-                        axis == 2,
-                    );
-                }
+        let reflect = (-6.908 * mean / (SOUND_SPEED * room.rt60)).exp();
+        for (paths, receiver) in self.paths.iter_mut().zip(geometry.room) {
+            paths[0] = Path::new(
+                id,
+                Ray::direct(source, receiver.position),
+                geometry,
+                receiver,
+                send,
+                1.,
+            );
+            for (path, wall) in paths[1..].iter_mut().zip(Wall::ALL) {
+                *path = Ray::reflected(&geometry.bounds, source, receiver.position, wall, None)
+                    .map(|ray| {
+                        Path::new(
+                            id,
+                            ray,
+                            geometry,
+                            receiver,
+                            send * reflect,
+                            1. - room.damping * 0.52,
+                        )
+                    })
+                    .unwrap_or_default();
             }
         }
         // Many instruments have no directional or rear path. Choose once
@@ -161,7 +163,7 @@ impl Early {
             .all(|p| p.radiation.cancellation == 0. && p.radiation.back == 0.);
     }
     pub fn feed(&self, mic: &Mics, pair: &mut [f32; 2]) {
-        if !self.active || mic.quiet >= 4096 {
+        if !self.active || mic.quiet >= HISTORY {
             return;
         }
         if let Some((send, radiation)) = self.recorded_send {

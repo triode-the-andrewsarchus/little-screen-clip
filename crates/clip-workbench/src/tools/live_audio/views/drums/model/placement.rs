@@ -1,0 +1,408 @@
+//! One room frame, in metres. X is the drummer's right, Y points into
+//! the room and Z points up from the floor. Positive polar angles on a
+//! playing surface still turn clockwise, as on the existing stage.
+use super::*;
+mod ray;
+#[cfg(test)]
+mod tests;
+use nalgebra::Vector3;
+pub use ray::*;
+
+pub type Point = Vector3<f32>;
+pub const SOUND_SPEED: f32 = 343.;
+pub const STAGE_WIDTH: f32 = 1.8;
+const STAGE_MIDDLE: [f32; 2] = [0.5, 0.36];
+const CLEARANCE: f32 = 0.01;
+const LEGACY_PLANE: f32 = 0.85;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Stand {
+    /// None follows the dimensions of the current instrument.
+    pub height: Option<f32>,
+    /// Degrees from vertical toward the drummer. At 90 the batter is upright.
+    pub tilt: f32,
+    /// Rotation about world Z, also rotating the instrument's local axes.
+    pub yaw: f32,
+}
+
+impl Stand {
+    pub fn factory(id: usize) -> Self {
+        let (tilt, yaw) = match kind(id) {
+            KICK => (90., 0.),
+            2 => (16., 12.),
+            3 => (14., -12.),
+            RIDE => (19., -40.),
+            CRASH | SPLASH => (12., 0.),
+            CHINA => (26., -48.),
+            TAIKO => (28., 0.),
+            ROTO => (19., 0.),
+            _ => (0., 0.),
+        };
+        Self {
+            height: None,
+            tilt,
+            yaw,
+        }
+    }
+
+    fn valid(&self) -> bool {
+        self.height.is_none_or(|z| (0.0..=10.).contains(&z))
+            && (-180.0..=180.).contains(&self.tilt)
+            && (-180.0..=180.).contains(&self.yaw)
+    }
+
+    pub fn nominal_height(id: usize, p: Piece) -> f32 {
+        match kind(id) {
+            KICK => p.size * 0.0127 + 0.035,
+            SNARE => 0.715,
+            2 => 1.02,
+            3 => 0.98,
+            4 => 0.72,
+            HAT => 0.995,
+            CRASH => 1.39,
+            RIDE => 1.17,
+            SPLASH => 1.23,
+            CHINA => 1.44,
+            TIMP => 0.86,
+            TAIKO => 1.06,
+            ROTO => 0.96,
+            _ => unreachable!(),
+        }
+    }
+}
+
+/// Preserve the 180 cm stage and the independent, movable stands of old kits.
+/// A zero X offset places the kit on the room's centre line.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Placement {
+    pub stands: [Stand; N],
+    pub kit_x: f32,
+    pub kit_y: f32,
+    pub bar_y: f32,
+    pub bar_yaw: f32,
+    pub bar_tilt: f32,
+    pub room_x: f32,
+    pub room_yaw: f32,
+    pub room_tilt: f32,
+    pub room_angle: f32,
+    pub room_pattern: Polar,
+}
+
+impl Default for Placement {
+    fn default() -> Self {
+        Self {
+            stands: std::array::from_fn(Stand::factory),
+            kit_x: 0.,
+            kit_y: 1.4,
+            bar_y: 0.,
+            bar_yaw: 0.,
+            bar_tilt: 0.,
+            room_x: 0.,
+            room_yaw: 0.,
+            room_tilt: 100.,
+            room_angle: 0.,
+            room_pattern: Polar::Omni,
+        }
+    }
+}
+
+impl Placement {
+    pub(super) fn valid(&self) -> bool {
+        self.stands.iter().all(Stand::valid)
+            && [self.kit_x, self.kit_y, self.bar_y, self.room_x]
+                .into_iter()
+                .all(|v| v.abs() <= 30.)
+            && [self.bar_yaw, self.bar_tilt, self.room_yaw, self.room_tilt]
+                .into_iter()
+                .all(|v| v.abs() <= 180.)
+            && (0.0..=180.).contains(&self.room_angle)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Bounds {
+    pub size: Point,
+    pub origin: Point,
+}
+
+impl Bounds {
+    pub fn new(k: &Kit) -> Self {
+        let s = k.space;
+        let position = &k.placement;
+        Self {
+            size: Point::new(s.width, s.depth, s.ceiling),
+            origin: Point::new(s.width * 0.5 + position.kit_x, position.kit_y, 0.),
+        }
+    }
+
+    pub fn world(&self, [x, y]: [f32; 2], z: f32) -> Point {
+        self.origin
+            + Point::new(
+                (x - STAGE_MIDDLE[0]) * STAGE_WIDTH,
+                (STAGE_MIDDLE[1] - y) * STAGE_WIDTH,
+                z,
+            )
+    }
+
+    pub fn stage(&self, position: Point) -> [f32; 2] {
+        let d = (position - self.origin) / STAGE_WIDTH;
+        [STAGE_MIDDLE[0] + d.x, STAGE_MIDDLE[1] - d.y]
+    }
+
+    fn fit(&self, position: Point, radius: Point) -> Point {
+        Point::from_fn(|i, _| {
+            let extent = (radius[i] + CLEARANCE).min(self.size[i] * 0.5);
+            position[i].clamp(extent, self.size[i] - extent)
+        })
+    }
+}
+
+/// Orthonormal local axes. At zero tilt, toward points at the player.
+/// At 90 degrees it points down the batter of the kick.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    pub right: Point,
+    pub toward: Point,
+    pub normal: Point,
+}
+impl Frame {
+    pub fn new(tilt: f32, yaw: f32) -> Self {
+        let (s, c) = tilt.to_radians().sin_cos();
+        // Preserve exact nulls for orthogonal axes (sin π, cos π/2).
+        let snap = |x: f32| if x.abs() < 1e-7 { 0. } else { x };
+        let (s, c) = (snap(s), snap(c));
+        let (sy, cy) = yaw.to_radians().sin_cos();
+        let (sy, cy) = (snap(sy), snap(cy));
+        let right = Point::new(cy, sy, 0.);
+        let normal = Point::new(s * sy, -s * cy, c);
+        Self {
+            right,
+            toward: right.cross(&normal),
+            normal,
+        }
+    }
+    pub fn radial(&self, angle: f32) -> Point {
+        let (s, c) = angle.sin_cos();
+        self.right * c + self.toward * s
+    }
+    pub fn local(&self, world: Point) -> Point {
+        Point::new(
+            self.right.dot(&world),
+            self.toward.dot(&world),
+            self.normal.dot(&world),
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Instrument {
+    pub axes: Frame,
+    pub anchor: Point,
+    pub center: Point,
+    pub faces: [Point; 2],
+    pub radius: f32,
+    pub depth: f32,
+    pub adjusted: bool,
+}
+
+impl Instrument {
+    fn new(id: usize, k: &Kit, room: &Bounds) -> Self {
+        let mount = k.placement.stands[id];
+        let p = k.pieces[id];
+        let axes = Frame::new(mount.tilt, mount.yaw);
+        let radius = p.size * 0.0127;
+        // Hi-hat closure is internal to the pair. Its moving gap affects
+        // radiation and contact, not the stand or the room geometry.
+        let depth = if metal(id) {
+            if id == HAT {
+                0.012
+            } else {
+                p.thickness * 0.001
+            }
+        } else {
+            p.shell_cm() * 0.01
+        };
+        let front = axes.normal * (depth * 0.5);
+        let from_center = if kind(id) == KICK {
+            Point::zeros()
+        } else {
+            front
+        };
+        let z = mount.height.unwrap_or_else(|| Stand::nominal_height(id, p));
+        let requested = room.world(k.positions.0[id], z) - from_center;
+        // The projection of a cylinder onto each world axis bounds both
+        // the edges of tilted heads and the full width of an upright kick.
+        let extents = axes
+            .normal
+            .map(|x| radius * (1. - x * x).max(0.).sqrt() + x.abs() * depth * 0.5);
+        let center = room.fit(requested, extents);
+        Self {
+            axes,
+            anchor: center + from_center,
+            center,
+            faces: [center + front, center - front],
+            radius,
+            depth,
+            adjusted: center != requested,
+        }
+    }
+
+    pub fn strike(&self, radius: f32, angle: f32) -> Point {
+        self.faces[0] + self.axes.radial(angle) * (radius * self.radius)
+    }
+
+    pub fn contains(&self, point: Point) -> bool {
+        let p = self.axes.local(point - self.center);
+        p.z.abs() < self.depth * 0.5 && p.x.hypot(p.y) < self.radius
+    }
+
+    pub fn close(&self, room: &Bounds, mic: Piece, bottom: bool) -> Capsule {
+        let radial = self.axes.radial(mic.azimuth.to_radians());
+        let internal = mic.inside.is_some();
+        let outward = if bottom || internal {
+            -self.axes.normal
+        } else {
+            self.axes.normal
+        };
+        let r = if internal {
+            mic.radial.min(0.96)
+        } else {
+            mic.radial
+        };
+        let face = self.faces[usize::from(bottom)];
+        let position = face + radial * (r * self.radius) + outward * (mic.close * 0.01);
+        let (s, c) = mic.angle.to_radians().sin_cos();
+        let mut capsule = Capsule::new(room, position, -outward * c - radial * s, mic.polar);
+        if !internal && self.contains(capsule.position) {
+            // Clip along the line from the head instead of sliding a
+            // tilted under-mic through the shell at a wall or the floor.
+            let delta = position - face;
+            let fraction = (0..3)
+                .filter(|&i| delta[i] != 0.)
+                .map(|i| (capsule.position[i] - face[i]) / delta[i])
+                .fold(1., f32::min);
+            capsule.position = face + delta * fraction.clamp(0., 1.);
+        }
+        capsule.internal = internal;
+        capsule.adjusted |= r != mic.radial;
+        capsule
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Capsule {
+    pub position: Point,
+    pub axis: Point,
+    pub pattern: Polar,
+    pub adjusted: bool,
+    pub internal: bool,
+}
+impl Capsule {
+    fn new(room: &Bounds, point: Point, axis: Point, pattern: Polar) -> Self {
+        let position = room.fit(point, Point::zeros());
+        Self {
+            position,
+            axis,
+            pattern,
+            adjusted: position != point,
+            internal: false,
+        }
+    }
+    pub fn cosine(&self, origin: Point) -> f32 {
+        self.axis.dot(&unit(origin - self.position)).clamp(-1., 1.)
+    }
+    pub fn gain(&self, origin: Point) -> f32 {
+        self.pattern.response(self.cosine(origin))
+    }
+}
+
+pub fn unit(v: Point) -> Point {
+    v.try_normalize(1e-7).unwrap_or_default()
+}
+
+struct Bar {
+    center: Point,
+    spacing: f32,
+    frame: Frame,
+    angle: f32,
+    polar: Polar,
+}
+impl Bar {
+    fn capsules(&self, bounds: &Bounds) -> [Capsule; 2] {
+        let (s, c) = (self.angle.to_radians() * 0.5).sin_cos();
+        [-1., 1.].map(|side| {
+            let position = self.center + self.frame.right * (0.5 * side * self.spacing);
+            let axis = self.frame.normal * c + self.frame.right * (side * s);
+            Capsule::new(bounds, position, axis, self.polar)
+        })
+    }
+}
+
+#[derive(Clone)]
+pub struct Geometry {
+    pub bounds: Bounds,
+    pub instruments: [Instrument; N],
+    pub close: [[Capsule; 2]; N],
+    pub overhead: [Capsule; 2],
+    pub room: [Capsule; 2],
+}
+
+impl Kit {
+    // Older kits store bar height in cm above a nominal drum plane.
+    // Only this conversion knows about that plane. All acoustic paths
+    // and the editor use height above the physical floor.
+    pub fn overhead_height(&self) -> f32 {
+        self.height * 0.01 + LEGACY_PLANE
+    }
+    // Project the displacement onto the stereo baseline. Move the
+    // whole bar within its plane. No electronic delay is involved.
+    pub fn balance_overheads(&mut self, id: usize) {
+        let g = Geometry::new(self);
+        let m = &mut self.placement;
+        let center = Point::new(self.bar.offset * 0.01, m.bar_y, 0.);
+        let baseline = Frame::new(0., m.bar_yaw).right;
+        let offset = baseline.dot(&(g.instruments[id].anchor - g.bounds.origin - center));
+        let balanced = center + baseline * offset;
+        self.bar.offset = (balanced.x * 100.).clamp(-90., 90.);
+        m.bar_y = balanced.y;
+    }
+    pub fn set_overhead_height(&mut self, z: f32) {
+        self.height = ((z - LEGACY_PLANE) * 100.).clamp(40., 250.);
+    }
+}
+
+impl Geometry {
+    pub fn new(k: &Kit) -> Self {
+        let bounds = Bounds::new(k);
+        let instruments = std::array::from_fn(|i| Instrument::new(i, k, &bounds));
+        let close = std::array::from_fn(|i| {
+            [false, true]
+                .map(|bottom| instruments[i].close(&bounds, k.pieces[i].mic(bottom), bottom))
+        });
+        let m = &k.placement;
+        let overhead = Bar {
+            center: bounds.origin + Point::new(k.bar.offset * 0.01, m.bar_y, k.overhead_height()),
+            spacing: k.spread * 0.01,
+            frame: Frame::new(180. - m.bar_tilt, m.bar_yaw),
+            angle: k.bar.angle,
+            polar: k.bar.pattern,
+        }
+        .capsules(&bounds);
+        let room = Bar {
+            center: bounds.origin + Point::new(m.room_x, k.space.distance, k.space.height),
+            spacing: k.space.spacing,
+            frame: Frame::new(m.room_tilt, m.room_yaw),
+            angle: m.room_angle,
+            polar: m.room_pattern,
+        }
+        .capsules(&bounds);
+        Self {
+            bounds,
+            instruments,
+            close,
+            overhead,
+            room,
+        }
+    }
+}

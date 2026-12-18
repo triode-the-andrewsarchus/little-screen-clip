@@ -178,7 +178,7 @@ fn cached_pressure_matches_raw_radiation_across_the_stage_and_buffer_wraps() {
         e.frame();
         let m = &e.mics[RIDE];
         for lag in [1, delay, PRESSURE_HISTORY] {
-            let [body, detail, ..] = m.line[m.pos.wrapping_sub(lag) & 4095];
+            let [body, detail, ..] = m.line[m.pos.wrapping_sub(lag) & (HISTORY - 1)];
             assert_eq!(m.pressure(lag), (body + 0.22 * detail).clamp(-1., 1.));
         }
     }
@@ -288,12 +288,12 @@ fn repositioning_moves_the_acoustic_source_and_keeps_the_same_instrument() {
     let before = engine(k);
     let [x, y] = k.positions.0[HAT];
     let [l, r] = overheads(HAT, &k).map(|p| p.distance);
-    let source = k.space.source(HAT, &k.positions);
+    let source = Geometry::new(&k).instruments[HAT].anchor;
     k.move_piece(HAT, [1. - x, y]);
     let after = engine(k);
     let [a, b] = overheads(HAT, &k).map(|p| p.distance);
     assert!((a - r).abs() < 0.001 && (b - l).abs() < 0.001);
-    assert!(source[0] < k.space.source(HAT, &k.positions)[0]);
+    assert!(source[0] < Geometry::new(&k).instruments[HAT].anchor[0]);
     assert!(k.pieces[HAT] == old && k.channels[HAT].pan > 0.);
     let (dt0, g0) = before.transfer[SNARE][HAT];
     let (dt1, g1) = after.transfer[SNARE][HAT];
@@ -394,7 +394,12 @@ fn overheads_keep_the_pitched_tom_arrival_and_reset_when_the_pair_collapses() {
             if n < t.delay {
                 assert_eq!(sample, 0.);
             } else if n == t.delay {
-                assert!(sample > 0.85 * t.level[side]);
+                let expected = (1. - t.fraction) * (1. - m.corner) * t.level[side];
+                assert!((sample - expected).abs() < 1e-6);
+            } else if n == t.delay + 1 {
+                let expected =
+                    (t.fraction - (1. - t.fraction) * m.corner) * (1. - m.corner) * t.level[side];
+                assert!((sample - expected).abs() < 1e-6);
             } else {
                 assert!(sample <= 0.);
             }
@@ -1205,13 +1210,18 @@ fn floor_spill_follows_the_receiving_mic_even_when_the_room_pair_is_muted() {
     };
     kit.space.damping = 0.;
     let hard = impulse(&kit);
-    assert_eq!(hard.len(), 2);
-    assert!(hard[1].0 > hard[0].0 + 100);
+    // Two causal interpolation taps per arrival.
+    assert_eq!(hard.len(), 4);
+    assert_eq!(hard[1].0, hard[0].0 + 1);
+    assert_eq!(hard[3].0, hard[2].0 + 1);
+    assert!(hard[2].0 > hard[0].0 + 100);
     kit.space.damping = 1.;
     let soft = impulse(&kit);
-    assert_eq!(soft[0], hard[0]);
-    assert_eq!(soft[1].0, hard[1].0);
-    assert!(soft[1].1.abs() < hard[1].1.abs());
+    assert_eq!(soft[..2], hard[..2]);
+    for i in 2..4 {
+        assert_eq!(soft[i].0, hard[i].0);
+        assert!(soft[i].1.abs() < hard[i].1.abs());
+    }
     kit.bleed = 0.;
     assert!(impulse(&kit).is_empty());
 }
@@ -1472,7 +1482,7 @@ fn under_mic_hears_local_wire_texture_without_moving_the_head() {
         }
     }
     assert_eq!(pair[0].1.field(), pair[1].1.field());
-    assert!(power[0] > 3. * power[1]);
+    assert!(power[0] > 3. * power[1], "{power:?}");
     assert!(cross.abs() < 0.3 * (top * power[0]).sqrt());
 }
 
@@ -1481,7 +1491,10 @@ fn neighbouring_heads_wait_for_the_acoustic_wavefront() {
     let mut e = engine(Kit::default());
     let (delay, gain) = e.transfer[SNARE][KICK];
     assert_eq!(e.transfer[KICK][SNARE], (delay, gain));
-    assert!((107..=109).contains(&delay));
+    let g = Geometry::new(&e.state.kit);
+    let expected = (g.instruments[SNARE].anchor - g.instruments[KICK].anchor).norm();
+    assert_eq!(delay, travel(expected).round() as usize);
+    assert!(delay > 109); // Different stand heights add to the 2D path.
     e.strike(KICK, 0.14, 0.8);
     for _ in 0..delay {
         e.frame();
@@ -1825,7 +1838,12 @@ fn kick_mic_pair_has_separate_paths_and_shared_mechanical_motion() {
     kit.pieces[KICK].invert = false;
     mics.set(KICK, &kit, 0);
     let [near, rear, ..] = mics.taps;
-    assert!(old.delay < near.delay && near.delay < rear.delay);
+    assert!(old.delay < near.delay);
+    let g = Geometry::new(&kit);
+    for (n, t) in [near, rear].into_iter().enumerate() {
+        let distance = (g.instruments[KICK].faces[n] - g.close[KICK][n].position).norm();
+        assert!((t.delay as f32 + t.fraction - travel(distance)).abs() < 1e-4);
+    }
     assert_eq!(far.delay, rear.delay);
     assert!(near.level[0] < 0. && rear.level[0] < 0.);
     let q = kit.pieces[KICK];
@@ -2013,9 +2031,9 @@ fn quiet_microphones_keep_delayed_local_motion_and_reawaken_in_time() {
     let mut mic = Mics::new();
     mic.set(SNARE, &k, 0);
     let mut impulses = Vec::new();
-    for tick in 0..14_000 {
+    for tick in 0..2 * (HISTORY + 64) {
         // A mode can cancel in the far field yet still reach a close mic.
-        v.local[0] = f32::from(tick == 0 || tick == 7000);
+        v.local[0] = f32::from(tick == 0 || tick == HISTORY + 64);
         let mut buses = Levels::default();
         mic.capture(SNARE, [0.; 2], &v, &mut buses);
         if mic.direct.abs() > 0.1 {
@@ -2023,7 +2041,10 @@ fn quiet_microphones_keep_delayed_local_motion_and_reawaken_in_time() {
         }
     }
     let delay = mic.taps[0].delay;
-    assert_eq!(impulses, [delay, 7000 + delay]);
+    let (first,second) = impulses.split_at(impulses.len()/2);
+    assert!(!first.is_empty());
+    assert!(first.iter().all(|n|n.abs_diff(delay)<=2));
+    assert!(first.iter().zip(second).all(|(x,y)|*y==*x+HISTORY+64));
     assert_eq!(mic.direct, 0.);
     assert!(mic.line.iter().all(|f| *f == [0.; 6]));
 }
@@ -2262,6 +2283,10 @@ fn kick_spill_reduces_side_bass_without_dulling_the_impact() {
     k.pieces[SNARE].polar = Polar::Omni;
     k.pieces[SNARE].radial = 0.;
     k.pieces[2] = k.pieces[SNARE];
+    k.placement.stands[2] = placement::Stand {
+        height: Some(0.715),
+        ..k.placement.stands[SNARE]
+    };
     let mut m = Mics::new();
     m.set(KICK, &k, 1);
     let mut peak = 0.0_f32;
@@ -2284,7 +2309,9 @@ fn kick_spill_reduces_side_bass_without_dulling_the_impact() {
         }
     }
     assert!(peak > 0.1);
-    assert!(bass[1] > 0. && bass[1] < 0.5 * bass[0]);
+    // Both direct and mirrored rays now see exactly the same axial
+    // null at the side. Neither path should leak translation there.
+    assert!(bass[0]>1. && bass[1]<1e-8,"{bass:?}");
 }
 
 #[test]

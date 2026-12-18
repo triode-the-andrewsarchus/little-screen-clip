@@ -2,9 +2,9 @@
 //! Use the same signed pattern and 3D paths as the live mixer.
 use super::*;
 use controls::slider;
-use sound::Incidence;
+use placement::{Geometry, Point, milliseconds};
 
-pub(super) fn kick_pair(ui: &mut Ui, p: &mut Piece) {
+pub(super) fn kick_pair(ui: &mut Ui, id: usize, p: &mut Piece, geometry: &Geometry) {
     ui.horizontal_wrapped(|ui| {
         ui.label("First mic");
         let mut inside = p.inside.is_some();
@@ -22,9 +22,11 @@ pub(super) fn kick_pair(ui: &mut Ui, p: &mut Piece) {
                 p.bottom = 0.45;
             }
         } else {
-            let delta = (p.shell_cm() + p.under.distance - p.close_mic().close) / 34.3;
+            let body=geometry.instruments[id];
+            let [a,b]=[0,1].map(|n| (body.faces[n]-body.close(&geometry.bounds,p.mic(n==1),n==1).position).norm());
+            let delta=milliseconds(b-a);
             ui.monospace(format!("Outside {delta:+.2} ms")).on_hover_text(
-                "Direct path difference from the batter head. Positive means the outside mic receives the hit later.");
+                "Air travel from each head to its capsule. Resonance and port motion add their own phase shift.");
         }
     });
 }
@@ -34,12 +36,12 @@ pub(super) fn controls(
     id: usize,
     p: &mut Piece,
     default: &Piece,
-    positions: &Positions,
+    geometry: &Geometry,
     present: u32,
     target: &mut Option<usize>,
 ) {
     if kind(id) == KICK {
-        kick_pair(ui, p);
+        kick_pair(ui, id, p, geometry);
     }
     let other =
         |&src: &usize| src != id && present & (1 << src) != 0 && percussion(src) == percussion(id);
@@ -101,13 +103,7 @@ pub(super) fn controls(
                 };
                 slider(ui, label, &mut mic.close, near, far, reset, " cm");
                 slider(ui, "Angle", &mut mic.angle, 0., 90., base.angle, "°");
-                rejection(
-                    ui,
-                    positions.relative_cm(source, id),
-                    source,
-                    &mut mic,
-                    bottom,
-                );
+                rejection(ui, geometry, id, source, &mut mic, bottom);
                 p.position_mic(mic, bottom);
             })
         });
@@ -141,29 +137,36 @@ pub(super) fn polar(ui: &mut Ui, pattern: &mut Polar, ink: Color32) {
         });
 }
 
-fn rejection(ui: &mut Ui, offset: [f32; 3], source: usize, mic: &mut Piece, bottom: bool) {
+fn rejection(
+    ui: &mut Ui,
+    geometry: &Geometry,
+    id: usize,
+    source: usize,
+    mic: &mut Piece,
+    bottom: bool,
+) {
     ui.horizontal_wrapped(|ui|{
         if ui.add_enabled(mic.polar!=Polar::Omni, egui::Button::new("Reduce spill")).on_hover_text("Move around the drum and tilt toward the best rejection while keeping the drum center within 3 dB of on axis.").clicked(){
-            *mic=aim(offset,*mic,bottom);
+            *mic=aim(geometry,id,source,*mic,bottom);
         }
-        let incident = Incidence::at(offset,*mic,bottom);
-        let gain=mic.polar.response(incident.cosine).abs();
+        let capsule=geometry.instruments[id].close(&geometry.bounds,*mic,bottom);
+        let gain=capsule.gain(geometry.instruments[source].anchor).abs();
+        if capsule.adjusted {ui.colored_label(ui.visuals().warn_fg_color,"Mic at room or shell limit");}
         let text = if gain < 0.001 {"< −60".to_string()} else { format!("{:.1}",20.*gain.log10()) };
         ui.label(format!("{}  {text} dB",NAMES[source])).on_hover_text("Off-axis response relative to the same sound directly in front. Excludes distance loss and mixer settings.");
         if mic.bass_lift()>0. { ui.weak(format!("Bass +{:.1} dB",20.*(1.+mic.bass_lift()).log10())); }
     });
 }
 
-fn aim(offset: [f32; 3], mic: Piece, bottom: bool) -> Piece {
+fn aim(geometry: &Geometry, id: usize, source: usize, mic: Piece, bottom: bool) -> Piece {
+    let body = geometry.instruments[id];
     let score = |p: Piece| {
-        let direct = p.polar.response(p.axis_cosine());
+        let capsule = body.close(&geometry.bounds, p, bottom);
+        let direct = capsule.gain(body.faces[usize::from(bottom)]);
         if direct < 0.708 {
             return f32::INFINITY;
         }
-        let spill = p
-            .polar
-            .response(Incidence::at(offset, p, bottom).cosine)
-            .abs();
+        let spill = capsule.gain(geometry.instruments[source].anchor).abs();
         spill + 0.002 * (1. - direct)
     };
     let mut best = mic;
@@ -188,30 +191,27 @@ fn aim(offset: [f32; 3], mic: Piece, bottom: bool) -> Piece {
 /// Front elevation. The trace lengths and pattern gains use the actual
 /// 3D paths, including displacement along the stage depth.
 pub(super) fn bar_view(ui: &mut Ui, k: &mut Kit, id: usize) {
-    let paths = sound::overheads(id, k);
+    let geometry = Geometry::new(k);
+    let paths = geometry.overhead_paths(id);
     let (r, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), 168.), egui::Sense::drag());
     let p = ui.painter_at(r);
     p.rect_filled(r, 6., plot_bg(ui));
     let base = pos2(r.center().x, r.bottom() - 20.);
-    let unit = ((r.width() - 26.) / 420.).min((r.height() - 55.) / 250.);
-    let source = base
-        + vec2(
-            (k.positions.0[id][0] - 0.5) * 180.,
-            if metal(id) { -30. } else { 0. },
-        ) * unit;
-    let center = base + vec2(k.bar.offset, -k.height) * unit;
-    let half = 0.5 * k.spread * unit;
+    let unit = ((r.width() - 26.) / 4.2)
+        .min((r.height() - 55.) / k.space.ceiling.max(k.overhead_height()));
+    let pos = |v: Point| base + vec2(v.x - geometry.bounds.origin.x, -v.z) * unit;
+    let source = pos(geometry.instruments[id].anchor);
     p.hline(r.shrink(9.).x_range(), base.y, (1., plot_grid(ui)));
-    p.hline(
-        center.x - half..=center.x + half,
-        center.y,
+    p.line_segment(
+        geometry.overhead.map(|c| pos(c.position)),
         (3., ui.visuals().weak_text_color()),
     );
     for (i, side) in [-1., 1.].into_iter().enumerate() {
-        let mic = center + vec2(side * half, 0.);
+        let capsule = geometry.overhead[i];
+        let mic = pos(capsule.position);
         let ink = trace_color(ui, [AQUA, GOLD][i]);
-        let axis = std::f32::consts::FRAC_PI_2 - side * k.bar.angle.to_radians() * 0.5;
+        let axis = (-capsule.axis.z).atan2(capsule.axis.x);
         let outline = (0..=64)
             .map(|n| {
                 let a = n as f32 * std::f32::consts::TAU / 64.;
@@ -221,6 +221,23 @@ pub(super) fn bar_view(ui: &mut Ui, k: &mut Kit, id: usize) {
         p.add(egui::Shape::line(outline, (1., ink.gamma_multiply(0.65))));
         p.line_segment([mic, source], (1.5, ink));
         p.circle_filled(mic + vec2(3. * side, 0.), 4., ink);
+        let anchor = geometry.instruments[id].anchor;
+        if let Some(ray) = placement::Ray::reflected(
+            &geometry.bounds,
+            anchor,
+            capsule.position,
+            placement::Wall::Floor,
+            None,
+        ) && let Some(bounce) = ray.bounces[0].filter(|b| b.wall == placement::Wall::Floor)
+        {
+            let floor = pos(bounce.point);
+            p.add(egui::Shape::dashed_line(
+                &[source, floor, mic],
+                (1., ink.gamma_multiply(0.58)),
+                3.,
+                4.,
+            ));
+        }
         let path = paths[i];
         let level = if path.response.abs() < 0.001 {
             "null".into()
@@ -239,7 +256,7 @@ pub(super) fn bar_view(ui: &mut Ui, k: &mut Kit, id: usize) {
         p.text(
             anchor,
             align,
-            format!("{label}  {:.2} ms  {level}", path.distance / 34.3),
+            format!("{label}  {:.2} ms  {level}", milliseconds(path.distance)),
             FontId::monospace(11.),
             ink,
         );
@@ -251,7 +268,7 @@ pub(super) fn bar_view(ui: &mut Ui, k: &mut Kit, id: usize) {
         format!(
             "{}   Δ {:.2} ms",
             NAMES[id],
-            (paths[0].distance - paths[1].distance).abs() / 34.3
+            milliseconds((paths[0].distance - paths[1].distance).abs())
         ),
         FontId::proportional(12.),
         ui.visuals().text_color(),
@@ -259,8 +276,8 @@ pub(super) fn bar_view(ui: &mut Ui, k: &mut Kit, id: usize) {
     let response = response.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text("Drag the pair sideways or up and down. Times are acoustic arrivals before alignment. Gain shows directional pickup alone. Ø marks a reversed rear lobe.");
     if response.dragged() {
         let delta = response.drag_delta() / unit;
-        k.bar.offset = (k.bar.offset + delta.x).clamp(-90., 90.);
-        k.height = (k.height - delta.y).clamp(40., 250.);
+        k.bar.offset = (k.bar.offset + 100. * delta.x).clamp(-90., 90.);
+        k.set_overhead_height(k.overhead_height() - delta.y);
     }
 }
 
@@ -271,13 +288,14 @@ mod tests {
     fn avoiding_the_hat_retains_the_snare_and_improves_rejection() {
         let mut p = Kit::default().pieces[SNARE];
         p.polar = Polar::Super;
-        let offset = Positions::default().relative_cm(HAT, SNARE);
+        let geometry = Geometry::new(&Kit::default());
         let pickup = |mic: Piece| {
-            mic.polar
-                .response(Incidence::at(offset, mic, false).cosine)
+            geometry.instruments[SNARE]
+                .close(&geometry.bounds, mic, false)
+                .gain(geometry.instruments[HAT].anchor)
                 .abs()
         };
-        let tilted = aim(offset, p, false);
+        let tilted = aim(&geometry, SNARE, HAT, p, false);
         assert!(pickup(tilted) < pickup(p) && pickup(tilted) < 0.01);
         assert!(tilted.polar.response(tilted.axis_cosine()) >= 0.708);
         assert_eq!(tilted.radial, p.radial);

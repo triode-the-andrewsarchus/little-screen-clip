@@ -1,0 +1,181 @@
+use super::*;
+
+fn near(a: f32, b: f32) {
+    assert!((a - b).abs() < 2e-5, "{a} vs {b}");
+}
+
+#[test]
+fn old_kits_retain_stage_layout_and_adopt_floor_referenced_stands() {
+    let mut k = Kit::preset(8);
+    k.positions.0[SNARE] = [0.19, 0.65];
+    let mut json = serde_json::to_value(k).unwrap();
+    json.as_object_mut().unwrap().remove("placement");
+    let read: Kit = serde_json::from_value(json).unwrap();
+    assert!(read == k);
+    let g = Geometry::new(&read);
+    near(g.overhead[0].position.z, 2.05);
+    for (id, body) in g.instruments.iter().enumerate() {
+        let [x, y] = g.bounds.stage(body.anchor);
+        near(x, k.positions.0[id][0]);
+        near(y, k.positions.0[id][1]);
+    }
+    k.placement.stands[3].height = Some(0.73);
+    k.placement.stands[HAT].yaw = 38.;
+    k.placement.bar_tilt = -18.;
+    assert!(serde_json::from_slice::<Kit>(&serde_json::to_vec(&k).unwrap()).unwrap() == k);
+    k.placement.kit_y = f32::NAN;
+    assert!(!k.valid());
+}
+
+#[test]
+fn attached_capsules_and_strike_points_rotate_with_the_heads() {
+    let mut k = Kit::default();
+    k.pieces[SNARE].radial = 0.66;
+    k.pieces[SNARE].azimuth = 72.;
+    k.pieces[SNARE].under.azimuth = Some(-34.);
+    let mut reference = None;
+    for (tilt, yaw) in [(0., 0.), (27., 35.), (-49., -108.), (90., 63.)] {
+        k.placement.stands[SNARE] = Stand {
+            height: Some(1.1),
+            tilt,
+            yaw,
+        };
+        let g = Geometry::new(&k);
+        let body = g.instruments[SNARE];
+        let positions = g.close[SNARE].map(|mic| {
+            assert!(!mic.internal && !mic.adjusted && !body.contains(mic.position));
+            near(mic.axis.norm(), 1.);
+            (
+                body.axes.local(mic.position - body.center),
+                body.axes.local(mic.axis),
+            )
+        });
+        for ((a, u), (b, v)) in positions
+            .into_iter()
+            .zip(*reference.get_or_insert(positions))
+        {
+            near((a - b).norm(), 0.);
+            near((u - v).norm(), 0.);
+        }
+        let strike = body.axes.local(body.strike(0.87, 0.) - body.faces[0]);
+        near(strike.x, 0.87 * body.radius);
+        near(strike.z, 0.);
+    }
+}
+
+#[test]
+fn kick_stands_follow_radius_and_an_inside_capsule_stays_inside() {
+    let mut k = Kit::default();
+    for size in [16., 22., 26.] {
+        k.pieces[KICK].size = size;
+        k.pieces[KICK].inside = Some(0.1);
+        k.pieces[KICK].radial = 1.;
+        let g = Geometry::new(&k);
+        let body = g.instruments[KICK];
+        near(body.center.z, size * 0.0127 + 0.035);
+        assert!(body.faces[0].y < body.faces[1].y);
+        assert!(body.contains(g.close[KICK][0].position));
+        assert!(!body.contains(g.close[KICK][1].position));
+        near(
+            (body.faces[0] - body.faces[1]).norm(),
+            k.pieces[KICK].depth * 0.0254,
+        );
+    }
+}
+
+#[test]
+fn low_tilted_drums_and_long_mic_stands_respect_all_six_boundaries() {
+    let mut k = Kit::default();
+    k.space.ceiling = 2.3;
+    k.height = 250.;
+    k.placement.kit_x = -6.;
+    k.placement.kit_y = -2.;
+    for (id, p) in k.pieces.iter_mut().enumerate() {
+        k.placement.stands[id].height = Some(if metal(id) { 4. } else { 0. });
+        k.placement.stands[id].tilt = if kind(id) == KICK { 89. } else { 35. };
+        p.under.distance = 100.;
+        p.close = 95.;
+    }
+    let g = Geometry::new(&k);
+    let inside = |p: Point| (0..3).all(|n| p[n] > 0. && p[n] < g.bounds.size[n]);
+    assert!(
+        g.overhead
+            .into_iter()
+            .all(|m| m.adjusted && inside(m.position))
+    );
+    for (id, ins) in g.instruments.iter().enumerate() {
+        assert!(ins.adjusted);
+        for face in ins.faces {
+            for i in 0..128 {
+                assert!(inside(face + ins.radius * ins.axes.radial(i as f32 * 0.05)));
+            }
+        }
+        for m in g.close[id] {
+            assert!(inside(m.position));
+            assert!(m.internal || !ins.contains(m.position), "{id} {m:?}");
+        }
+    }
+}
+
+#[test]
+fn floor_paths_reproduce_the_analytic_comb_and_an_oblique_capsule_response() {
+    let bounds = Bounds::new(&Kit::default());
+    let a = Point::new(2., 2., 0.8);
+    let b = Point::new(2., 2., 2.);
+    let direct = Ray::direct(a, b);
+    let floor = Ray::reflected(&bounds, a, b, Wall::Floor, None).unwrap();
+    near(direct.distance, 1.2);
+    near(floor.distance, 2.8);
+    let lag = floor.distance - direct.distance;
+    near(milliseconds(lag), 4.664723);
+    near(SOUND_SPEED / (2. * lag), 107.1875);
+    let rotated = Capsule::new(&bounds, b, unit(Point::new(0.5, 0., -0.5)), Polar::Eight);
+    near(floor.response(rotated), std::f32::consts::FRAC_1_SQRT_2);
+    near(floor.departure.z, -1.);
+    near(direct.departure.z, 1.);
+    near(milliseconds(3.43), 10.);
+}
+
+#[test]
+fn specular_paths_have_reciprocal_length_and_physical_bounce_order() {
+    let g = Geometry::new(&Kit::default());
+    let source = g.instruments[RIDE].anchor;
+    let receiver = g.room[0].position;
+    let mut count = 0;
+    for a in Wall::ALL {
+        for b in Wall::ALL {
+            let Some(ray) = Ray::reflected(&g.bounds, source, receiver, a, Some(b)) else {
+                continue;
+            };
+            count += 1;
+            let reverse = Ray::reflected(&g.bounds, receiver, source, b, Some(a)).unwrap();
+            near(reverse.distance, ray.distance);
+            near((ray.departure - reverse.arrival).norm(), 0.);
+            assert_eq!(ray.bounces.map(|b| b.unwrap().wall), [a, b]);
+            let [p, q] = ray.bounces.map(|b| b.unwrap().point);
+            near(
+                (source - p).norm() + (q - p).norm() + (receiver - q).norm(),
+                ray.distance,
+            );
+            assert!(ray.distance > Ray::direct(source, receiver).distance);
+        }
+    }
+    assert_eq!(count, 18);
+}
+
+#[test]
+fn equal_distance_placement_works_for_a_rotated_overhead_pair() {
+    let mut kit = Kit::default();
+    for angle in [0., 30., -76., 90., 150.] {
+        kit.placement.bar_yaw = angle;
+        for id in [KICK, SNARE] {
+            kit.balance_overheads(id);
+            let world = Geometry::new(&kit);
+            let [l, r] = world
+                .overhead
+                .map(|mic| (mic.position - world.instruments[id].anchor).norm());
+            near(l, r);
+            assert!(!kit.align);
+        }
+    }
+}
