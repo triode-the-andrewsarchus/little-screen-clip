@@ -257,3 +257,40 @@ fn image_mask_preserves_calibrated_opd_and_edges_in_the_reference_preview() {
     *bytes.last_mut().unwrap() ^= 4;
     assert!(sample("corrupt.lscmask", &bytes).is_err());
 }
+
+#[test]
+fn project_inspection_reads_only_the_cover_and_copy_checks_the_whole_package() {
+    use archive::bundle::{self, Asset, Role};
+    let mut bytes = Vec::new();
+    let items = [
+        (
+            Role::Preview,
+            Asset::Rgba([3, 2], [1, 2, 3, 255].repeat(6).into()),
+        ),
+        (Role::Layout, Asset::Layout(b"{}".as_slice().into())),
+        (
+            Role::Photo,
+            Asset::Rgba([384, 256], vec![89; 384 * 256 * 4].into()),
+        ),
+    ];
+    bundle::encode(&mut bytes, &items, &false.into()).unwrap();
+    let mut input = bytes.as_slice();
+    let (description, preview) = project::view(&mut input, bytes.len() as u64).unwrap();
+    assert!(input.len() >= 384 * 256 * 4);
+    assert!(description.contains("shared photograph 384 × 256"));
+    let Preview::Input(cover) = preview else {
+        panic!("missing project preview")
+    };
+    assert_eq!(cover.image.size, [3, 2]);
+    assert_eq!(cover.image.pixels[3], Color32::from_rgb(1, 2, 3));
+    let view = sample("instrument.LSCBENCH", &bytes).unwrap();
+    assert_eq!(view.raw.as_deref(), Some(&bytes));
+    assert!(viewer(view).query_by_label("Copy project").is_some());
+    project::validate_copy(&bytes, &false.into()).unwrap();
+    bytes[9000] ^= 1;
+    assert!(
+        project::validate_copy(&bytes, &false.into())
+            .unwrap_err()
+            .contains("checksum")
+    );
+}

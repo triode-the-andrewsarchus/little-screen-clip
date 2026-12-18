@@ -1,8 +1,8 @@
 //! Analyzer frames are instrument readings. Show them before registration
 //! with a common display transfer so exposure differences stay visible.
-use super::raster::SampleGrid;
+use super::{Thumb, raster::SampleGrid};
 use clip_optics::polarimetry::capture::{self, Encoding, Exposure, Manifest};
-use egui::{Color32, ColorImage, Rect, Sense, TextureHandle, TextureOptions, Ui, vec2};
+use egui::{Color32, ColorImage, Rect, Sense, Ui, vec2};
 use std::{
     io::{Read, Seek},
     sync::atomic::AtomicBool,
@@ -43,28 +43,6 @@ fn sampling(frame: &Exposure, offset: u64, count: usize) -> SampleGrid {
         shown: [w, h].map(|v| ((v as f64 * scale).floor() as usize).max(1)),
         offset,
         stride,
-    }
-}
-
-struct Thumb {
-    image: ColorImage,
-    texture: Option<TextureHandle>,
-}
-
-impl Thumb {
-    fn show(&mut self, ui: &Ui, rect: Rect) {
-        let handle = self.texture.get_or_insert_with(|| {
-            ui.ctx()
-                .load_texture("Analyzer frame", self.image.clone(), TextureOptions::LINEAR)
-        });
-        let size = handle.size_vec2();
-        let dst = Rect::from_center_size(rect.center(), size * (rect.size() / size).min_elem());
-        ui.painter_at(rect).image(
-            handle.id(),
-            dst,
-            Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-            Color32::WHITE,
-        );
     }
 }
 

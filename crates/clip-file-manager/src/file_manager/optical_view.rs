@@ -2,6 +2,7 @@
 //! decoding and rasterization run on the regular Files viewer worker.
 //! Copying preserves the validated archive, including phase and provenance.
 mod capture;
+mod project;
 mod raster;
 use super::preview_copy::Copies;
 use crate::{file_source::ReadCheck, shell::StudioShell};
@@ -22,9 +23,32 @@ pub(super) fn media(path: &Path) -> Option<Media> {
     Media::for_extension(path.extension()?.to_str()?)
 }
 
+struct Thumb {
+    image: egui::ColorImage,
+    texture: Option<TextureHandle>,
+}
+
+impl Thumb {
+    fn show(&mut self, ui: &Ui, rect: Rect) {
+        let handle = self.texture.get_or_insert_with(|| {
+            ui.ctx()
+                .load_texture("Optical input", self.image.clone(), TextureOptions::LINEAR)
+        });
+        let size = handle.size_vec2();
+        let dst = Rect::from_center_size(rect.center(), size * (rect.size() / size).min_elem());
+        ui.painter_at(rect).image(
+            handle.id(),
+            dst,
+            Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+            Color32::WHITE,
+        );
+    }
+}
+
 enum Preview {
     Field(Box<Raster>),
     Capture(Box<capture::Contact>),
+    Input(Thumb),
     Description,
 }
 
@@ -104,7 +128,9 @@ impl Viewer {
         kind: Media,
         cancel: &AtomicBool,
     ) -> Result<(String, Preview), String> {
-        if kind == Media::Capture {
+        if kind == Media::Bench {
+            project::view(input, length)
+        } else if kind == Media::Capture {
             let contact = capture::Contact::read(input, length, cancel)?;
             Ok((contact.description(), Preview::Capture(Box::new(contact))))
         } else {
@@ -212,6 +238,7 @@ impl Viewer {
                     match kind {
                         Media::Mask => (),
                         Media::Capture=>capture::validate_copy(&bytes,cancel)?,
+                        Media::Bench=>project::validate_copy(&bytes,cancel)?,
                         _=>Raster::validate_copy(&bytes,cancel)?,
                     }
                     copy_bytes_to_system_clipboard(&bytes, mime).map_err(|e| e.to_string())?;
@@ -247,6 +274,13 @@ impl Viewer {
         });
         let r = match &mut self.preview {
             Preview::Capture(sheet) => return sheet.ui(ui),
+            Preview::Input(thumb) => {
+                ui.weak("Input preview · the workbench recomputes the output when you open the project.");
+                let area = ui.available_rect_before_wrap();
+                thumb.show(ui, area);
+                ui.allocate_rect(area, Sense::hover());
+                return;
+            }
             Preview::Description => return,
             Preview::Field(r) => r,
         };

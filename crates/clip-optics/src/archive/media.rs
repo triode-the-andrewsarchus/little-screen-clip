@@ -10,6 +10,7 @@ pub enum Media {
     Stokes,
     LightField,
     Capture,
+    Bench,
 }
 
 impl Media {
@@ -20,6 +21,7 @@ impl Media {
             "lscstokes" => Some(Self::Stokes),
             "lsclight" => Some(Self::LightField),
             "lsccapture" => Some(Self::Capture),
+            "lscbench" => Some(Self::Bench),
             _ => None,
         }
     }
@@ -34,6 +36,7 @@ impl Media {
                 super::MaskFile::LIMIT,
             ),
             Self::LightField => ("light field", "application/x-lsc-light-field", 128 << 20),
+            Self::Bench => ("project", "application/x-lsc-optical-bench", 128 << 20),
             Self::Capture => (
                 "capture",
                 "application/x-lsc-polarimetric-capture",

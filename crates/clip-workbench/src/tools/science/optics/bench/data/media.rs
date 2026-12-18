@@ -216,9 +216,20 @@ mod tests {
             Some(Pixels::Word(vec![4567; 64 * 48 * 3].into()))
         })
         .unwrap();
+        use archive::bundle::{self, Asset, Role};
+        let project = super::super::super::Project::default();
+        let layout = serde_json::to_vec(&project).unwrap();
+        let mut portable = Vec::new();
+        let bindings = [
+            (Role::Layout, Asset::Layout(layout.as_slice().into())),
+            (Role::Camera, Asset::Optical(map.encode().unwrap().into())),
+            (Role::Field, Asset::Optical(field.as_slice().into())),
+        ];
+        bundle::encode(&mut portable, &bindings, &false.into()).unwrap();
         for (kind, bytes) in [
+            (Media::Bench, portable),
             (Media::Capture, capture),
-            (Media::Field, field),
+            (Media::Field, field.clone()),
             (Media::Stokes, map.encode().unwrap()),
             (Media::Mask, file.encode(&rgba, &false.into()).unwrap()),
             (Media::LightField, stack.encode().unwrap()),
@@ -236,6 +247,20 @@ mod tests {
             assert_eq!(data.len(), bytes.len());
             assert!(data == bytes);
             match kind {
+                Media::Bench => {
+                    let mut records = Vec::new();
+                    bundle::decode(
+                        &mut data.as_slice(),
+                        data.len() as u64,
+                        &false.into(),
+                        |role, asset| {
+                            records.push((role, asset));
+                            Ok(())
+                        },
+                    )
+                    .unwrap();
+                    assert_eq!(records, bindings);
+                }
                 Media::Capture => {
                     let read = session::decode(
                         &mut data.as_slice(),
