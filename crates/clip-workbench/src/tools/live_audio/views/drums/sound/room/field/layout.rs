@@ -295,6 +295,7 @@ pub struct Layout {
     network: Network,
     sources: Arc<Vec<Source>>,
     mixes: [Mix; PACKS],
+    pub(super) shared_drive: bool,
 }
 
 impl Layout {
@@ -305,8 +306,23 @@ impl Layout {
             .unwrap_or_default()
     }
     pub fn inherit(&mut self, old: &Self) {
+        // A survey replaces its sources on any change of room shape,
+        // treatment or emitting surface. Mic-only edits keep the same
+        // pressure field if the sends to each SIMD lane also agree.
+        self.shared_drive = Arc::ptr_eq(&self.sources, &old.sources)
+            && self
+                .mixes
+                .iter()
+                .zip(&old.mixes)
+                .all(|(a, b)| a.injection == b.injection);
         if let (Some(now), Some(was)) = (&mut self.chamber, &old.chamber) {
             now.inherit(was, &mut self.mixes, &old.mixes);
+        }
+    }
+
+    pub(super) fn follow(&mut self, active: &Self) {
+        if let (Some(old), Some(now)) = (&mut self.chamber, &active.chamber) {
+            old.follow(now, &mut self.mixes, &active.mixes);
         }
     }
 

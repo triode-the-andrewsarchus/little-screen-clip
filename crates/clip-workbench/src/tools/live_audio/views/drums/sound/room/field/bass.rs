@@ -181,6 +181,19 @@ impl Chamber {
         }
     }
 
+    // When only listeners move, advance the oscillators once and
+    // project their motion at both sets of capsule locations.
+    pub fn follow(&mut self, active: &Self, old: &mut [Mix; PACKS], current: &[Mix; PACKS]) {
+        self.phase = active.phase;
+        if self.phase == 1 {
+            for (outgoing, mix) in old.iter_mut().zip(current) {
+                for mic in &mut outgoing.outputs {
+                    mic.bass.observe(&mix.coords, mic.lane);
+                }
+            }
+        }
+    }
+
     pub fn inherit(&mut self, prior: &Self, mixes: &mut [Mix; PACKS], before: &[Mix; PACKS]) {
         self.phase = prior.phase;
         for (mix, old) in mixes.iter_mut().zip(before) {

@@ -171,6 +171,7 @@ impl Bank {
         &mut self,
         mut new: Option<Endpoint<'_>>,
         mut old: Option<Endpoint<'_>>,
+        shared_drive: bool,
         t: f32,
         buses: &mut Levels,
     ) {
@@ -192,8 +193,12 @@ impl Bank {
         now.receive(self, buses, 1. - t);
         prev.receive(self, buses, t);
         let blend = |a: Frame, b: Frame| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t);
-        let delayed = blend(self.feedback(now.room), self.feedback(prev.room));
-        let input = blend(now.drive(), prev.drive());
+        let mut delayed = self.feedback(now.room);
+        let mut input = now.drive();
+        if !shared_drive {
+            delayed = blend(delayed, self.feedback(prev.room));
+            input = blend(input, prev.drive());
+        }
         let loss = std::array::from_fn(|i| {
             std::array::from_fn(|b| now.room.losses[i][b] * (1. - t) + prev.room.losses[i][b] * t)
         });
@@ -220,11 +225,21 @@ impl Field {
     ) {
         let next = plan.pressure(mics);
         let t = old.as_ref().map_or(0., |(_, t)| *t);
-        let mut prior = old.map(|(p, _)| (p.pressure(mics), p));
+        let mut prior = old.map(|(p, _)| {
+            if plan.shared_drive {
+                p.follow(plan);
+                (None, p)
+            } else {
+                (Some(p.pressure(mics)), p)
+            }
+        });
+        let shared_drive = plan.shared_drive;
         for (i, bank) in self.banks.iter_mut().enumerate() {
             let now = plan.endpoint(i, &next);
-            let prev = prior.as_mut().and_then(|(input, p)| p.endpoint(i, input));
-            bank.process(now, prev, t, buses);
+            let prev = prior
+                .as_mut()
+                .and_then(|(input, p)| p.endpoint(i, input.as_ref().unwrap_or(&next)));
+            bank.process(now, prev, shared_drive, t, buses);
         }
     }
 }

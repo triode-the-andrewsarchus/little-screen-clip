@@ -136,6 +136,7 @@ impl Survey {
             chamber: self.chamber.clone(),
             network: self.shape.network,
             sources: self.sources.clone(),
+            shared_drive: false,
             mixes,
         }
     }
@@ -154,12 +155,17 @@ mod tests {
         let before = survey.listen(&k, 0);
         k.pieces[SNARE].move_top(87.);
         k.pieces[SNARE].level = 0.74;
-        k.channels[KICK].room = 0.71;
         k.space.spacing *= 0.5;
         g = Geometry::new(&k);
         survey.place(&k, &g, 0);
-        let after = survey.listen(&k, 0);
-        assert!(Arc::ptr_eq(&before.sources, &after.sources));
+        let mut after = survey.listen(&k, 0);
+        after.inherit(&before);
+        assert!(after.shared_drive);
+        k.channels[KICK].room = 0.71;
+        let mut send = survey.listen(&k, 0);
+        send.inherit(&after);
+        assert!(!send.shared_drive);
+        assert!(Arc::ptr_eq(&before.sources, &send.sources));
         assert_eq!(survey.probe(SNARE, 0).capsule, g.close[SNARE][0]);
         assert_eq!(survey.probe(ROOM, 1).capsule, g.room[1]);
 
