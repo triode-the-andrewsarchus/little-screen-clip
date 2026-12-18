@@ -111,6 +111,7 @@ fn main() -> Result<(), String> {
     data["rough"] = json!(rough::cases());
     data["camera"] = camera::measure(&input, &cancel)?;
     data["lightfield"] = angular::measure(&cancel)?;
+    data["phase_design"] = phase_design(&input, &cancel)?;
     data["finite"] = physical::finite(&input, &cancel)?;
     data["etalon"] = physical::etalon();
     data["aberrated"] = physical::aberrated(g)?;
@@ -261,4 +262,28 @@ fn extended(
     Ok(json!(
         relay.average_jones(modes, mask, pupil, cancel)?.detector
     ))
+}
+
+fn phase_design(input: &Field, cancel: &AtomicBool) -> Result<Value, String> {
+    use clip_optics::relay::design::{Options, design};
+    let mut pupil = input.clone();
+    let g = pupil.grid();
+    let mut target = Vec::with_capacity(g.size());
+    for (j, z) in pupil.samples_mut().iter_mut().enumerate() {
+        let [x, y] = g.xy(j);
+        *z += C::from_polar(0.55, 5.31 * x - 3.71 * y);
+        let v = ((x + 0.041) / 0.049).powi(2) + ((y - 0.067) / 0.036).powi(2);
+        target.push((x.abs() < 0.29 && y.abs() < 0.32).then(|| (-v).exp()));
+    }
+    let options = Options {
+        iterations: 9,
+        levels: 32,
+        seed: None,
+        mixing: 0.42,
+    };
+    let sol = design(&pupil, &target, options, cancel, |_, _| {})?;
+    Ok(json!({
+        "history":sol.history.iter().map(|s|[s.efficiency,s.amplitude_error,s.intensity_error]).collect::<Vec<_>>(),
+        "codes":sol.codes, "power":sol.power,
+    }))
 }

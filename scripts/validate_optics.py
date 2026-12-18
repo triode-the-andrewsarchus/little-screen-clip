@@ -597,6 +597,37 @@ def rough_interfaces(cases):
             raise AssertionError(f"GGX angular moments or throughput disagree: {error}")
 
 
+def phase_design(result, a):
+    """Quantized projection with a dense matrix instead of FFT plans."""
+    x, y = coordinates(DX)
+    u = np.arange(N) - N // 2
+    f = np.exp((-1j * TAU / N) * np.outer(u, u)) / np.sqrt(N)
+    pupil = a + 0.55 * np.exp(1j * (5.31 * x - 3.71 * y))
+    pupil /= linalg.norm(pupil)
+    active = (abs(x) < 0.29) & (abs(y) < 0.32)
+    target = np.exp(-((x + 0.041) / 0.049) ** 2 - ((y - 0.067) / 0.036) ** 2)
+    target /= target[active].sum()
+    codes = np.zeros_like(target)
+    results = []
+    for _ in range(10):
+        image = f @ (pupil * np.exp((1j * TAU / 256) * codes)) @ f.T
+        power = abs(image) ** 2
+        fraction = power[active].sum()
+        known = target[active]
+        p = power[active] / fraction
+        results.append((
+            fraction, linalg.norm(np.sqrt(p) - np.sqrt(known)),
+            linalg.norm(p - known) / linalg.norm(known), codes, power,
+        ))
+        y = np.where(active, 0.42 * np.sqrt(target) * np.exp(1j * np.angle(image)), 0.58 * image)
+        back = f.conj().T @ y @ f.conj()
+        codes = (np.rint(32 * np.angle(back / pupil) / TAU) % 32) * 8
+    chosen = min(results, key=lambda r: r[1])
+    check("Phase design · convergence and efficiency", result["history"], np.array([r[:3] for r in results]))
+    np.testing.assert_array_equal(result["codes"], chosen[3].ravel())
+    check("Phase design · discrete mask replay", result["power"], chosen[4].ravel())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lightpipes", action="store_true", help="also check LightPipes Forvard")
@@ -615,6 +646,7 @@ def main():
     windowed_spectrum(data["camera"], a)
     camera(data["camera"])
     angular(data["lightfield"])
+    phase_design(data["phase_design"], a)
     free_space(data, a, args.lightpipes)
     finite_relay(data["finite"], a)
     etalon(data["etalon"])
