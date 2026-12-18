@@ -21,6 +21,10 @@ impl Input {
             self.files.reference(ui.ctx(), reference);
             self.initial = true;
         }
+        self.poll_loaded(ui)
+    }
+    /// Polls an optional user-supplied image without installing a stock example.
+    pub(in crate::tools) fn poll_loaded(&mut self, ui:&Ui) -> bool {
         if let Some(a) = self.files.poll_image(ui.ctx()) {
             self.art = Some(a);
             return true;

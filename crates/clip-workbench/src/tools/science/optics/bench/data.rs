@@ -1,0 +1,90 @@
+//! Bounded, asynchronous imports for optical artifacts. Layouts carry
+//! configuration only. Files are chosen explicitly in each session.
+use crate::{BackgroundJobs, tools::file_input::choose_file};
+use egui::{Context, Ui};
+use little_clip_core::{file_source::read_file_snapshot, jobs::task::Task};
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+pub(super) struct Import<T> {
+    path: String,
+    task: Option<Task<Result<Option<T>, String>>>,
+    pub loaded: Option<Arc<T>>,
+    pub error: Option<String>,
+}
+impl<T> Default for Import<T> {
+    fn default() -> Self {
+        Self {
+            path: String::new(),
+            task: None,
+            loaded: None,
+            error: None,
+        }
+    }
+}
+
+impl<T: Send + 'static> Import<T> {
+    pub fn button(
+        &mut self,
+        ui: &mut Ui,
+        title: &'static str,
+        limit: usize,
+        decode: fn(&[u8]) -> Result<T, String>,
+    ) {
+        let chooser = clip_studios::ui_ext::is_zenity_available();
+        if !chooser {
+            ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("Optical file path"));
+        }
+        if ui
+            .add_enabled(
+                self.task.is_none() && (chooser || !self.path.is_empty()),
+                egui::Button::new(title),
+            )
+            .clicked()
+        {
+            let path = (!chooser).then(|| PathBuf::from(self.path.trim()));
+            self.start(path, title, limit, decode);
+        }
+        if self.task.is_some() {
+            ui.spinner();
+        }
+        if let Some(msg) = &self.error {
+            ui.colored_label(ui.visuals().warn_fg_color, msg);
+        }
+    }
+    pub fn start(
+        &mut self,
+        path: Option<PathBuf>,
+        title: &'static str,
+        limit: usize,
+        decode: fn(&[u8]) -> Result<T, String>,
+    ) {
+        self.error = None;
+        self.task = Some(Task::start_unbounded(
+            BackgroundJobs::global(),
+            move |cancel| {
+                let path = if path.is_some() {
+                    path
+                } else {
+                    choose_file(&[&format!("--title={title}")], cancel)?
+                };
+                let Some(path) = path else { return Ok(None) };
+                let bytes = read_file_snapshot(&path, limit as _).map_err(|e| e.to_string())?;
+                decode(&bytes).map(Some)
+            },
+        ));
+    }
+    pub fn poll(&mut self, ctx: &Context) -> Option<T> {
+        let Some(done) = self.task.as_ref()?.poll() else {
+            ctx.request_repaint_after(Duration::from_millis(30));
+            return None;
+        };
+        self.task = None;
+        match done.map_err(|e| e.to_string()).and_then(|result| result) {
+            Ok(v) => v,
+            Err(msg) => {
+                self.error = Some(msg);
+                None
+            }
+        }
+    }
+}

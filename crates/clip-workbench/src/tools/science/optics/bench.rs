@@ -5,6 +5,7 @@ mod capture;
 mod catalog;
 mod controls;
 mod custom_glass;
+mod data;
 mod fresnel;
 mod grin;
 mod imaging;
@@ -25,6 +26,7 @@ mod project;
 mod snap;
 mod spectrum;
 mod trace;
+mod wave;
 
 use super::{CHANNELS, accent, value, view};
 use Kind::*;
@@ -34,6 +36,7 @@ use trace::{Emission, Kind, Part, V, crossing, trace};
 
 pub(in crate::tools::science) struct Bench {
     capture: capture::Capture,
+    wave: wave::Lab,
     ray_inspector: polarization::Inspector,
     project: Project,
     files: project::Files,
@@ -55,6 +58,7 @@ impl Default for Bench {
     fn default() -> Self {
         Self {
             capture: Default::default(),
+            wave: Default::default(),
             ray_inspector: Default::default(),
             project: Project::default(),
             files: Default::default(),
@@ -228,6 +232,21 @@ impl Bench {
                 self.snap_hud = None;
             }
             ui.separator();
+            if ui.selectable_label(!self.project.wave.active && !self.project.imaging.active,"Section").clicked() {
+                self.project.wave.active=false;
+                self.project.imaging.active=false;
+            }
+            if ui.selectable_label(!self.project.wave.active && self.project.imaging.active,"Full field").clicked() {
+                self.project.wave.active=false;
+                self.project.imaging.active=true;
+            }
+            if ui.selectable_label(self.project.wave.active,"Wave optics · 4f").clicked() {
+                self.project.wave.active=true;
+                self.detached=false;
+                self.preview.clear();
+            }
+            if self.project.wave.active { return; }
+            ui.separator();
             let mode = self
                 .project
                 .scene
@@ -276,12 +295,13 @@ impl Bench {
                     .on_hover_text("Show the source and plate in a separate window. Close it to dock them here.");
             }
             ui.separator();
-            ui.selectable_value(&mut self.project.imaging.active, false, "Section")
-                .on_hover_text("Trace one vertical slice and reuse it across the width of the photo");
-            ui.selectable_value(&mut self.project.imaging.active, true, "Full field")
-                .on_hover_text("Trace both image axes through the pupil, following folds and split beams");
             save.export_status(ui, &["optics.json"]);
         });
+        if self.project.wave.active {
+            save.export_status(ui, &["optics.json"]);
+            return;
+        }
+        self.wave.suspend();
         if self.project.imaging.active {
             let sequential = self.project.imaging.sequential(&self.project.scene);
             if !sequential {
@@ -405,6 +425,10 @@ impl Bench {
         let top = ui.cursor().top();
         self.toolbar(ui, save);
         let height = (h - ui.cursor().top() + top).max(250.);
+        if self.project.wave.active {
+            self.wave_lab(ui, height, save, photo, item);
+            return;
+        }
         let mut preview_ready = false;
         crate::tools::layout::panes(ui, height, 326., |left, right| {
             egui::ScrollArea::vertical()

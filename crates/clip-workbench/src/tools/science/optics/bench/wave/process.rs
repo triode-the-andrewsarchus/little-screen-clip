@@ -1,0 +1,235 @@
+//! Background 4f calculation. Cache the object-to-mask propagation separately
+//! for each spectral sample. A new drawing only evaluates the return arm.
+use super::*;
+use clip_optics::{
+    field::jones::stokes,
+    relay::{Front, Lens},
+};
+use display::{Tile, View};
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Instant,
+};
+
+#[derive(Clone, PartialEq)]
+struct FirstKey {
+    input: Input,
+    grid: Grid,
+    band: Option<usize>,
+    samples: usize,
+    photo: Option<TextureId>,
+    complex: Option<FieldId>,
+    amplitude: String,
+    phase: String,
+    analyzer: f64,
+    model: Model,
+    lens: Lens,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Cache(Vec<(FirstKey, Arc<Front>)>);
+
+impl Cache {
+    fn prepare(
+        &mut self,
+        s: &Settings,
+        assets: &Assets,
+        nm: f64,
+        band: Option<usize>,
+        cancel: &AtomicBool,
+    ) -> Result<Arc<Front>, String> {
+        let key = FirstKey {
+            input: s.input,
+            grid: s.grid(nm)?,
+            band,
+            samples: s.samples,
+            photo: assets.photo.as_ref().map(|a| a.0),
+            complex: assets.complex.as_ref().map(|a| FieldId(Arc::downgrade(a))),
+            amplitude: s.amplitude.clone(),
+            phase: s.phase.clone(),
+            analyzer: s.analyzer,
+            model: s.relay.model,
+            lens: s.relay.lenses[0],
+        };
+        if let Some((_, front)) = self.0.iter().find(|(k, _)| *k == key) {
+            return Ok(front.clone());
+        }
+        let obj = source::object(s, assets, nm, band)?;
+        let front = Arc::new(s.relay.prepare(obj, cancel)?);
+        self.0
+            .retain(|(k, _)| k.band != band && k.band.is_some() == band.is_some());
+        self.0.push((key, front.clone()));
+        Ok(front)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Plane {
+    Object,
+    Spectrum,
+    Mask,
+    Filtered,
+    Output,
+    Psf,
+    Otf,
+}
+
+pub(super) enum Data {
+    Scalar(Field),
+    Jones(Jones),
+}
+
+impl Data {
+    pub fn field(&self) -> &Field {
+        match self {
+            Self::Scalar(f) => f,
+            Self::Jones(v) => v.components()[0],
+        }
+    }
+    pub fn stokes(&self, index: usize) -> [f64; 4] {
+        let z = self.field().samples()[index];
+        let p = match self {
+            Self::Scalar(_) => C::default(),
+            Self::Jones(v) => v.components()[1].samples()[index],
+        };
+        stokes([z, p])
+    }
+    pub fn encode(&self, plane: Plane) -> Result<Vec<u8>, String> {
+        let p = match self {
+            Self::Scalar(_) => None,
+            Self::Jones(v) => Some(v.components()[1]),
+        };
+        archive::encode_field(self.field(), p, &format!("{plane:?}"))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ResultSet {
+    pub planes: Vec<(Plane, Arc<Data>)>,
+    pub tiles: Vec<Tile>,
+    pub warnings: Vec<String>,
+    pub peak: Option<[f64; 2]>,
+    pub detected: Vec<f64>,
+    pub strehl: Option<f64>,
+    pub millis: u128,
+    pub cache: Cache,
+    pub magnification: f64,
+    pub central_nm: f64,
+}
+
+impl ResultSet {
+    pub fn plane(&self, which: Plane) -> Option<&Arc<Data>> {
+        self.planes
+            .iter()
+            .find(|(k, _)| *k == which)
+            .map(|(_, v)| v)
+    }
+
+    pub fn tile(&self, which: View) -> Option<&Tile> {
+        self.tiles.iter().find(|t| t.view == which)
+    }
+
+    pub fn scalar(&mut self, which: Plane, f: Field) {
+        self.planes.push((which, Arc::new(Data::Scalar(f))));
+    }
+
+    fn store(&mut self, front: &Front, frame: clip_optics::relay::Frame) -> Result<(), String> {
+        self.central_nm = front.object.grid().nm();
+        self.warnings = frame.warnings;
+        let mut filtered = front.spectrum.clone();
+        for (v, h) in filtered.samples_mut().iter_mut().zip(frame.mask.samples()) {
+            *v *= h;
+        }
+        self.scalar(Plane::Object, front.object.clone());
+        self.scalar(Plane::Spectrum, front.spectrum.clone());
+        self.scalar(Plane::Filtered, filtered);
+        self.scalar(Plane::Mask, frame.mask);
+        self.scalar(Plane::Output, frame.out);
+        self.detected = frame.detected;
+        if let Some(response) = frame.response {
+            self.strehl = Some(response.strehl);
+            let g = response.psf.grid();
+            let fg = Grid::new(g.side(), 1. / g.span_mm(), g.nm())?;
+            self.scalar(Plane::Psf, response.psf);
+            self.scalar(Plane::Otf, Field::from_samples(fg, response.otf)?);
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn cancelled(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) {
+        Err("Cancelled".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn validate(s: &Settings) -> Result<(), String> {
+    if !s.valid() {
+        return Err("Check grid size, wave settings and mask drawing limits.".into());
+    }
+    if s.coherence() < 1. && s.mask.preset.adaptive() {
+        return Err("Spectrum-dependent masks need a coherent object. Choose an illuminated transparency or a fixed mask.".into());
+    }
+    if s.input == Input::Complex && s.rgb {
+        return Err("A complex field carries one measured wavelength.".into());
+    }
+    Ok(())
+}
+
+pub(super) fn render(
+    ctx: &egui::Context,
+    s: &Settings,
+    assets: &Assets,
+    nm: f64,
+    cache: Cache,
+    cancel: &AtomicBool,
+) -> Result<ResultSet, String> {
+    validate(s)?;
+    let start = Instant::now();
+    let mut result = ResultSet {
+        cache,
+        ..Default::default()
+    };
+    let bands = if s.rgb {
+        vec![(650., Some(0)), (450., Some(2)), (550., Some(1))]
+    } else {
+        vec![(nm, None)]
+    };
+    let mut colors = display::ColorPlanes::default();
+    for (nm, channel) in bands {
+        cancelled(cancel)?;
+        let front = result.cache.prepare(s, assets, nm, channel, cancel)?;
+        let reference = if s.mask.preset == Preset::Matched
+            && let Some(region) = s.patch
+        {
+            Some(
+                s.relay
+                    .prepare(region.window(&front.object, false), cancel)?
+                    .spectrum,
+            )
+        } else {
+            None
+        };
+        let image = source::image_mask(s, assets, front.spectrum.grid())?;
+        let mask = s.mask.raster(
+            &front.spectrum,
+            reference.as_ref(),
+            image.as_deref(),
+            cancel,
+        )?;
+        let frame = s.relay.finish(&front, mask, s.coherence(), cancel)?;
+        let m = s.relay.magnification(nm);
+        colors.add(channel, &front.object, &frame.out, &frame.detected, m);
+        if channel.is_none_or(|c| c == 1) {
+            result.magnification = m;
+            result.peak = s.patch.and_then(|r| r.dominant_frequency(&front.object));
+            result.store(&front, frame)?;
+        }
+    }
+    cancelled(cancel)?;
+    result.tiles = display::textures(ctx, &result, &colors, s, cancel)?;
+    result.millis = start.elapsed().as_millis();
+    Ok(result)
+}

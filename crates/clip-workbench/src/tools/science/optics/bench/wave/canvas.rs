@@ -1,0 +1,395 @@
+//! Synchronized image, pupil and detector views. The display transform is
+//! inverted at the centers of FFT samples, including the even grid's DC bin.
+mod diagram;
+use super::super::imaging::plots::{AQUA, GOLD};
+use super::{
+    display::{Layout, Tile, View},
+    editor::Tool,
+    process::{Plane, ResultSet},
+    *,
+};
+use egui::{
+    Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, StrokeKind, Vec2, pos2, vec2,
+};
+
+#[derive(Clone, Copy)]
+struct Map {
+    grid: Grid,
+    rect: Rect,
+}
+impl Map {
+    fn scale(self) -> f32 {
+        self.rect.width() / self.grid.span_mm() as f32
+    }
+    fn zero(self) -> Pos2 {
+        self.rect.center() + Vec2::splat(0.5 * self.rect.width() / self.grid.side() as f32)
+    }
+    fn pos(self, [x, y]: [f64; 2]) -> Pos2 {
+        self.zero() + vec2(x as f32, y as f32) * self.scale()
+    }
+    fn point(self, p: Pos2) -> [f64; 2] {
+        let p = (p - self.zero()) / self.scale();
+        [p.x as f64, p.y as f64]
+    }
+    fn index(self, p: Pos2) -> usize {
+        let n = self.grid.side();
+        let [x, y] = self.point(p).map(|x| {
+            (x / self.grid.pitch_mm() + n as f64 * 0.5)
+                .round()
+                .clamp(0., n as f64 - 1.) as usize
+        });
+        x + n * y
+    }
+}
+
+impl Lab {
+    pub(super) fn show_result(&mut self, ui: &mut Ui, project: &mut Project, height: f32) {
+        let start = ui.cursor().top();
+        let s = &mut project.wave;
+        self.toolbar(ui);
+        diagram::draw(ui, s);
+        self.status(ui, s);
+        let Some(result) = self.job.result.clone() else {
+            return;
+        };
+        let views = self.visible(&result);
+        let remaining = height - (ui.cursor().top() - start);
+        let width = ui.available_width().max(1.);
+        let cols = match self.display.layout {
+            Layout::Compare => {
+                if width < 420. {
+                    2
+                } else {
+                    3
+                }
+            }
+            Layout::All => (width / 165.).floor().clamp(2., 5.) as usize,
+            Layout::Detail => 1,
+        };
+        let rows = views.len().div_ceil(cols);
+        if rows == 0 {
+            return;
+        }
+        let gap = 6.;
+        let w = (width + gap) / cols as f32 - gap;
+        let h = ((remaining + gap) / rows as f32 - gap)
+            .max(135.)
+            .min(w + 22.);
+        let (area, _) =
+            ui.allocate_exact_size(vec2(width, (h + gap) * rows as f32 - gap), Sense::hover());
+        for (idx, view) in views.into_iter().enumerate() {
+            let min = area.min
+                + vec2(
+                    (idx % cols) as f32 * (w + gap),
+                    (idx / cols) as f32 * (h + gap),
+                );
+            if let Some(tile) = result.tile(view) {
+                self.draw_tile(ui, s, &result, tile, Rect::from_min_size(min, vec2(w, h)));
+            }
+        }
+    }
+
+    fn visible(&self, r: &ResultSet) -> Vec<View> {
+        use View::*;
+        match self.display.layout {
+            Layout::Detail => vec![if r.tile(self.display.focus).is_some() {
+                self.display.focus
+            } else {
+                Output
+            }],
+            Layout::Compare => vec![
+                Input,
+                self.display.spectrum,
+                Output,
+                Mask,
+                MaskPhase,
+                Difference,
+            ],
+            Layout::All => r.tiles.iter().map(|t| t.view).collect(),
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut Ui) {
+        let d = &mut self.display;
+        ui.horizontal_wrapped(|ui| {
+            for (layout, title) in [
+                (Layout::Compare, "Compare"),
+                (Layout::All, "All planes"),
+                (Layout::Detail, "Detail"),
+            ] {
+                ui.selectable_value(&mut d.layout, layout, title);
+            }
+            if let Some(r) = &self.job.result
+                && d.layout != Layout::All
+            {
+                let pick = if d.layout == Layout::Compare {
+                    &mut d.spectrum
+                } else {
+                    &mut d.focus
+                };
+                egui::ComboBox::from_id_salt("view")
+                    .selected_text(pick.name())
+                    .show_ui(ui, |ui| {
+                        for tile in &r.tiles {
+                            if d.layout == Layout::Detail
+                                || tile.view.fourier() && tile.view.plane() != Plane::Mask
+                            {
+                                ui.selectable_value(pick, tile.view, tile.view.name());
+                            }
+                        }
+                    });
+            }
+            ui.checkbox(&mut d.show_padding, "Padding");
+            if ui.small_button("Fit").clicked() {
+                d.object.fit();
+                d.frequency.fit();
+                d.other.fit();
+            }
+            ui.toggle_value(&mut self.job.paused, "Pause");
+        });
+    }
+
+    fn status(&self, ui: &mut Ui, s: &Settings) {
+        if let Some(reason) = &self.job.error {
+            ui.colored_label(ui.visuals().error_fg_color, reason);
+            if self.job.result.is_some() {
+                ui.weak("Showing the last successful calculation.");
+            }
+            return;
+        }
+        ui.horizontal_wrapped(|ui|{
+            if self.job.paused {ui.strong("Paused");}
+            else if self.job.busy {
+                ui.spinner();
+                ui.label(if self.job.result.is_some() {"Updating · previous frame"}else{"Propagating…"});
+            } else if self.job.draft {ui.label("Interactive preview");}
+            if let Some(r)=&self.job.result {
+                let side=r.plane(Plane::Output).map_or(0,|v|v.field().grid().side());
+                ui.weak(format!("{side}² · {:.0} nm · {:+.3}× · {} ms",r.central_nm,r.magnification,r.millis))
+                    .on_hover_text("A negative ratio inverts both axes. The difference view uses the inverted, scaled input. Scroll to zoom and drag the middle button to pan.");
+                if let Some(ratio)=r.strehl {
+                    ui.weak(format!("Strehl {ratio:.3}")).on_hover_text("Peak relative to a flat phase with the same amplitude pupil.");
+                }
+                if !r.warnings.is_empty(){
+                    ui.colored_label(ui.visuals().warn_fg_color,format!("⚠ {} sampling notes",r.warnings.len()))
+                        .on_hover_text(r.warnings.join("\n"));
+                }
+            }
+        });
+        if s.coherence() < 1. {
+            ui.weak("The Fourier views show a coherent reference. Only the detector combines independent intensities.");
+        }
+        if self.link_error.is_some() && self.panel != Pane::Optics {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "Section unlinked · see Optics for details",
+            );
+        }
+    }
+
+    pub(super) fn draw_tile(
+        &mut self,
+        ui: &mut Ui,
+        s: &mut Settings,
+        r: &ResultSet,
+        t: &Tile,
+        rect: Rect,
+    ) {
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        let view = t.view;
+        let label = rect.with_max_y(rect.top() + 21.);
+        let outer = rect.with_min_y(label.bottom());
+        let id = ui.scope_id().with(("field", view as u8));
+        let title = ui.interact(label, id.with("title"), Sense::click());
+        if title.clicked() {
+            self.display.focus = view;
+            self.display.layout = if self.display.layout == Layout::Detail {
+                Layout::Compare
+            } else {
+                Layout::Detail
+            };
+        }
+        let response = ui.interact(outer, id, Sense::click_and_drag());
+        let bg = ui.visuals().faint_bg_color;
+        let fg = if self.display.focus == view {
+            ui.visuals().selection.stroke.color
+        } else {
+            ui.visuals().text_color()
+        };
+        ui.painter().rect_filled(rect, 4., bg);
+        ui.painter_at(label).text(
+            label.left_center() + vec2(5., 0.),
+            Align2::LEFT_CENTER,
+            view.name(),
+            FontId::proportional(12.),
+            fg,
+        );
+        title.on_hover_text("Toggle large view");
+        let p = ui.painter_at(outer);
+        p.rect_filled(outer, 0., Color32::from_rgb(13, 15, 21));
+        let image = matches!(view.plane(), Plane::Object | Plane::Output);
+        let viewport = if view.fourier() {
+            &mut self.display.frequency
+        } else if image {
+            &mut self.display.object
+        } else {
+            &mut self.display.other
+        };
+        let mut frame = viewport.edit(ui, outer, &response, Vec2::splat(t.grid.side() as f32));
+        let clip = outer.intersect(frame);
+        if !self.display.show_padding && image {
+            frame = Rect::from_center_size(frame.center(), frame.size() * s.padding as f32);
+        }
+        let map = Map {
+            grid: t.grid,
+            rect: frame,
+        };
+        let p = ui.painter_at(clip);
+        p.image(
+            t.texture.id(),
+            frame,
+            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+            Color32::WHITE,
+        );
+        if self.display.focus == view {
+            ui.painter()
+                .rect_stroke(rect, 4., (1., fg), StrokeKind::Inside);
+        }
+        if let Some(cursor) = response
+            .interact_pointer_pos()
+            .or_else(|| response.hover_pos())
+            && (clip.contains(cursor) || response.dragged_by(PointerButton::Primary))
+        {
+            let at = clip.clamp(cursor);
+            let idx = map.index(at);
+            let pos = map.point(at);
+            let primary = response.dragged_by(PointerButton::Primary);
+            if response.clicked() || primary {
+                self.display.focus = view;
+                self.display.sample = Some((view, idx));
+                ui.ctx().request_repaint();
+            }
+            let origin = ui
+                .input(|i| i.pointer.press_origin())
+                .map(|v| map.point(clip.clamp(v)))
+                .unwrap_or(pos);
+            if view == View::Input && primary {
+                let size =
+                    std::array::from_fn(|i| (origin[i] - pos[i]).abs().max(t.grid.pitch_mm()));
+                let center = std::array::from_fn(|i| 0.5 * (origin[i] + pos[i]));
+                s.patch = Some(Region {
+                    center_mm: center,
+                    size_mm: size,
+                });
+            }
+            if view.fourier() && self.panel != Pane::Measure {
+                self.edit_mask(&response, s, map, origin, pos);
+            }
+            if response.double_clicked() && (!view.fourier() || self.editor.tool == Tool::Inspect) {
+                self.display.layout = Layout::Detail;
+                self.panel = Pane::Measure;
+            }
+            if !primary {
+                response.clone().on_hover_ui_at_pointer(|ui| {
+                    ui.label(view.name());
+                    controls::readout(ui, r, view, idx, s);
+                    if view.fourier() {
+                        ui.weak("Paint here · scroll to zoom · middle drag to pan");
+                    }
+                    if view == View::Input {
+                        ui.weak("Drag to identify a texture.");
+                    }
+                });
+            }
+        }
+        self.overlays(&p, view, map, s, r);
+    }
+
+    fn edit_mask(
+        &mut self,
+        resp: &egui::Response,
+        s: &mut Settings,
+        map: Map,
+        origin: [f64; 2],
+        pos: [f64; 2],
+    ) {
+        let pitch = map.grid.pitch_mm();
+        let button = PointerButton::Primary;
+        if resp.drag_started_by(button) {
+            self.editor.begin(&mut s.mask, origin, pitch);
+        }
+        if resp.dragged_by(button) || resp.drag_stopped_by(button) {
+            self.editor.update(&mut s.mask, pos, pitch);
+        }
+        if resp.clicked() {
+            self.editor.begin(&mut s.mask, pos, pitch);
+        }
+        if resp.double_clicked() {
+            self.editor.finish();
+        }
+        if resp.hovered() && self.editor.tool == Tool::Draw {
+            let p = resp
+                .ctx
+                .layer_painter(resp.layer_id)
+                .with_clip_rect(resp.rect);
+            let radius = (self.editor.pen.radius_mm as f32 * map.scale()).clamp(2., 2000.);
+            p.circle_stroke(map.pos(pos), radius, (1., AQUA));
+        }
+    }
+
+    fn overlays(&self, p: &egui::Painter, view: View, map: Map, s: &Settings, r: &ResultSet) {
+        if view.plane() == Plane::Object
+            && let Some(patch) = s.patch
+        {
+            let [w, h] = patch.size_mm;
+            let rect = Rect::from_center_size(
+                map.pos(patch.center_mm),
+                vec2(w as f32, h as f32) * map.scale(),
+            );
+            p.rect_stroke(rect, 0., (1.5, GOLD), StrokeKind::Inside);
+        }
+        if view.fourier() {
+            if let Some(freq) = r.peak
+                && s.patch.is_some()
+                && s.relay.model == Model::Ideal
+            {
+                let scale = r.central_nm * 1e-6 * s.relay.lenses[0].focal(r.central_nm);
+                for sign in [-1., 1.] {
+                    p.circle_stroke(map.pos(freq.map(|v| v * scale * sign)), 6., (1.5, GOLD));
+                }
+            }
+            if matches!(self.editor.tool, Tool::Center | Tool::Radius)
+                && s.mask.preset != Preset::Clear
+            {
+                let radius = s.mask.radius_mm as f32 * map.scale();
+                if radius < 1e5 {
+                    p.circle_stroke(map.pos(s.mask.center_mm), radius, (1., AQUA));
+                }
+            }
+            if let Some(stroke) = self.editor.selected.and_then(|i| s.mask.strokes.get(i))
+                && matches!(self.editor.tool, Tool::Move | Tool::Draw)
+            {
+                let points = &stroke.points;
+                if stroke.shape == clip_optics::mask::paint::Shape::Polygon {
+                    for pair in points.windows(2) {
+                        p.line_segment([map.pos(pair[0]), map.pos(pair[1])], (1., AQUA));
+                    }
+                }
+                for &point in points.iter().step_by(points.len().div_ceil(20).max(1)) {
+                    p.circle_filled(map.pos(point), 1.8, AQUA);
+                }
+            }
+        }
+        if let Some((v, i)) = self.display.sample
+            && i < map.grid.size()
+            && (v == view || v.fourier() && view.fourier())
+            && self.panel == Pane::Measure
+        {
+            let pos = map.pos(map.grid.xy(i));
+            p.line_segment([pos - Vec2::X * 6., pos + Vec2::X * 6.], (1., GOLD));
+            p.line_segment([pos - Vec2::Y * 6., pos + Vec2::Y * 6.], (1., GOLD));
+        }
+    }
+}

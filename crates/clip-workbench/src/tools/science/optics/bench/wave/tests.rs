@@ -1,0 +1,184 @@
+use super::*;
+use display::View;
+use egui::{Pos2, Rect, vec2};
+use egui_kittest::{Harness, kittest::Queryable};
+use process::{Plane, render};
+
+#[test]
+fn illumination_is_explicit_and_slides_average_linear_light() {
+    let mut s = Settings {
+        samples: 64,
+        padding: 1,
+        ..Default::default()
+    };
+    let image = RgbaImage::from_fn(128, 128, |x, y| {
+        let c = if (x + y) % 2 == 0 { 255 } else { 0 };
+        image::Rgba([c, c, c, 255])
+    });
+    let photo = Assets {
+        photo: Some((TextureId::Managed(42), Arc::new(image))),
+        ..Default::default()
+    };
+    let [a, b] =
+        [&photo, &Assets::default()].map(|assets| source::object(&s, assets, 550., None).unwrap());
+    assert_eq!(a.samples(), b.samples());
+    s.input = Input::Slide;
+    let slide = source::object(&s, &photo, 550., None).unwrap();
+    assert!((slide.samples()[32 * 64 + 32].norm_sqr() - 0.5).abs() < 1e-6);
+    s.input = Input::Emitter;
+    let ctx = egui::Context::default();
+    let r = render(&ctx, &s, &photo, 550., Default::default(), &false.into()).unwrap();
+    assert!(r.tile(View::OutputPhase).is_none());
+    assert!((r.detected[32 * 64 + 32] - 0.5).abs() < 1e-6);
+    s.mask.preset = Preset::PhaseOnly;
+    assert!(render(&ctx, &s, &photo, 550., Default::default(), &false.into()).is_err());
+}
+
+#[test]
+fn complete_wave_project_round_trips_and_section_edits_flow_both_ways() {
+    let mut p = Project::default();
+    let mut lab = Lab::default();
+    let mut ui = Harness::builder()
+        .with_size(vec2(460., 900.))
+        .build_ui_state(
+            |ui, (lab, p): &mut (Lab, Project)| lab.link_controls(ui, p),
+            (lab, p),
+        );
+    ui.get_by_label("Replace section with linked 4f").click();
+    ui.run_steps(3);
+    (lab, p) = std::mem::take(ui.state_mut());
+    assert!(p.wave.linked);
+    p.scene[2].half = 0.16;
+    p.scene[2].pos.y = -0.05;
+    p.scene[1].pos.x += 1.;
+    lab.sync_scene(&mut p);
+    assert_eq!(p.wave.mask.radius_mm, 0.16);
+    assert_eq!(p.wave.mask.center_mm[1], -0.05);
+    assert_eq!(p.wave.relay.model, Model::Fresnel);
+    assert_eq!(p.wave.relay.lenses[0].offsets_mm, [1., -1.]);
+    p.wave.mask.radius_mm = 0.26;
+    lab.write_scene(&mut p);
+    assert_eq!(p.scene[2].half, 0.26);
+    lab.editor.begin(&mut p.wave.mask, [0.1, 0.2], 0.01);
+    lab.editor.update(&mut p.wave.mask, [0.2, 0.3], 0.01);
+    let json = serde_json::to_vec(&p).unwrap();
+    let q = Project::decode(&json).unwrap();
+    assert_eq!(p.wave, q.wave);
+    p.wave.mask.preset = Preset::Knife;
+    lab.write_scene(&mut p);
+    assert!(!p.wave.linked && lab.link_error.is_some());
+    assert_eq!(p.scene[2].half, 0.26);
+}
+
+#[test]
+fn drawing_on_the_spectrum_is_physical_reversible_and_updates_the_detector() {
+    let s = Settings {
+        samples: 64,
+        padding: 1,
+        ..Default::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(vec2(470., 470.))
+        .build_ui_state(
+            |ui, (lab, s): &mut (Lab, Settings)| {
+                let result = lab
+                    .job
+                    .result
+                    .get_or_insert_with(|| {
+                        Arc::new(
+                            render(
+                                ui.ctx(),
+                                s,
+                                &Assets::default(),
+                                550.,
+                                Default::default(),
+                                &false.into(),
+                            )
+                            .unwrap(),
+                        )
+                    })
+                    .clone();
+                let rect = Rect::from_min_size(Pos2::new(20., 20.), vec2(400., 421.));
+                lab.draw_tile(ui, s, &result, result.tile(View::Log).unwrap(), rect);
+            },
+            (Lab::default(), s),
+        );
+    let a = Pos2::new(190., 241.);
+    let b = Pos2::new(248., 241.);
+    h.hover_at(a);
+    h.step();
+    h.drag_at(a);
+    h.step();
+    h.hover_at(b);
+    h.step();
+    h.drop_at(b);
+    h.step();
+    let (lab, s) = h.state();
+    assert_eq!(s.mask.strokes.len(), 1);
+    let points = &s.mask.strokes[0].points;
+    assert!(points.len() >= 2 && points[0][0] < 0. && points.last().unwrap()[0] > 0.);
+    let result = lab.job.result.as_ref().unwrap();
+    let ctx = egui::Context::default();
+    let painted = render(
+        &ctx,
+        s,
+        &Assets::default(),
+        550.,
+        result.cache.clone(),
+        &false.into(),
+    )
+    .unwrap();
+    let total = |r: &process::ResultSet| r.detected.iter().sum::<f64>();
+    let spectrum = result.plane(Plane::Spectrum).unwrap().field();
+    let g = spectrum.grid();
+    let dc = g.size() / 2 + g.side() / 2;
+    let removed = spectrum.samples()[dc].norm_sqr() * g.pitch_mm().powi(2);
+    let detector = painted.plane(Plane::Output).unwrap().field();
+    let loss = (total(result) - total(&painted)) * detector.grid().pitch_mm().powi(2);
+    assert!(removed > 0. && loss >= removed - 1e-10);
+    let transmitted = painted.plane(Plane::Filtered).unwrap().field();
+    assert_eq!(transmitted.samples()[dc].norm(), 0.);
+    assert!((transmitted.power() - detector.power()).abs() < 1e-10);
+    let mut s = s.clone();
+    s.mask.strokes.clear();
+    let clean = render(
+        &ctx,
+        &s,
+        &Assets::default(),
+        550.,
+        painted.cache,
+        &false.into(),
+    )
+    .unwrap();
+    assert_eq!(clean.detected, result.detected);
+    let field = clean.plane(Plane::Output).unwrap();
+    let (_, file) = archive::decode_field(&field.encode(Plane::Output).unwrap()).unwrap();
+    assert_eq!(file.components()[0].samples(), field.field().samples());
+}
+
+#[test]
+fn mask_and_exposure_edits_preserve_the_spectrum_but_focal_changes_rescale_it() {
+    let s = Settings {
+        samples: 64,
+        padding: 1,
+        ..Default::default()
+    };
+    let ctx = egui::Context::default();
+    let mut cache = process::Cache::default();
+    let mut old = Vec::new();
+    for n in 0..3 {
+        let mut s = s.clone();
+        s.mask.preset = Preset::HighPass;
+        s.mask.radius_mm += n as f64 * 0.05;
+        s.exposure = n as f32;
+        if n == 2 {
+            s.relay.lenses[0].focal_mm = 70.;
+        }
+        let frame = render(&ctx, &s, &Assets::default(), 550., cache, &false.into()).unwrap();
+        let power = frame.plane(Plane::Spectrum).unwrap().field().grid();
+        old.push(power);
+        cache = frame.cache;
+    }
+    assert_eq!(old[0], old[1]);
+    assert_ne!(old[1], old[2]);
+}

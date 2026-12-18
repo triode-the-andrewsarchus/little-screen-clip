@@ -429,6 +429,7 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool, enable_rgb: &m
     } else if !matches!(p.kind, GlassShape)
         && !(p.kind == Source && matches!(p.emission, Emission::Point | Emission::SingleRay))
     {
+        let min_half = p.min_half();
         reset_field(
             ui,
             if p.kind == Stop {
@@ -438,7 +439,7 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool, enable_rgb: &m
             },
             &mut p.half,
             defaults.half,
-            1.0..=500.,
+            min_half..=500.,
             "mm",
             0.2,
         );

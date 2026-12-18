@@ -686,7 +686,12 @@ impl Bench {
                     if let Some(part) = self.project.scene.get_mut(self.selected) {
                         let at = s.unmap(point);
                         let raw = (at - part.pos).dot(&part.tangent()).abs();
-                        part.half = if bypass_snap { raw } else { raw.round() }.clamp(1., 500.);
+                        part.half = if bypass_snap || raw < 1. {
+                            raw
+                        } else {
+                            raw.round()
+                        }
+                        .clamp(part.min_half(), 500.);
                     }
                 }
                 Some(DragMode::Focal) => {

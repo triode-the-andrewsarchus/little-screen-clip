@@ -28,6 +28,8 @@ pub(super) struct Project {
     version: u32,
     #[serde(default)]
     pub imaging: super::imaging::Settings,
+    #[serde(default)]
+    pub wave: super::wave::Settings,
     pub scene: Vec<Part>,
     pub rgb: bool,
     pub count: usize,
@@ -49,6 +51,7 @@ impl Default for Project {
         Self {
             version: 1,
             imaging: Default::default(),
+            wave: Default::default(),
             scene: vec![source, lens, Part::new(Plate, 300.)],
             rgb: true,
             count: 3,
@@ -108,6 +111,7 @@ impl Project {
         let scene = &result.scene;
         if result.version != 1
             || !result.imaging.valid()
+            || !result.wave.valid()
             || scene.len() > MAX_PARTS
             || !(2..=20).contains(&result.count)
             || !(380.0..=780.).contains(&result.nm)
@@ -146,11 +150,17 @@ impl Part {
                 .as_ref()
                 .is_none_or(|g| self.kind == GlassShape && g.valid())
     }
-    fn valid_dims(&self) -> bool {
+    pub fn min_half(&self) -> f64 {
+        match self.kind {
+            Source | Thin | Plate | Stop | Blocker | SlitMask => 0.0005,
+            _ => 1.,
+        }
+    }
+    pub fn valid_dims(&self) -> bool {
         self.group <= 32
             && self.pos.abs().max() <= 10000.
             && self.angle.abs() <= 180.
-            && (1.0..=500.).contains(&self.half)
+            && (self.min_half()..=500.).contains(&self.half)
             && (5.0..=2000.).contains(&self.focal)
             && (5.0..=5000.).contains(&self.radius)
             && (1.0..=200.).contains(&self.thick)
@@ -233,6 +243,7 @@ impl Bench {
         self.undo.add_undo(&self.project);
         self.project = project;
         self.ray_inspector = Default::default();
+        self.wave.reset_view();
         self.picker.placement = None;
         self.selected = if self.project.scene.len() > 1 { 1 } else { 0 };
         self.camera = Default::default();
@@ -259,7 +270,7 @@ impl Bench {
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .map(ToOwned::to_owned);
-            let bytes = read_file_snapshot(&path, 1024 * 1024).map_err(|e| e.to_string())?;
+            let bytes = read_file_snapshot(&path, 4 * 1024 * 1024).map_err(|e| e.to_string())?;
             Project::decode(&bytes).map(|p| Some((p, name)))
         });
         self.files.pending = Some(Load {

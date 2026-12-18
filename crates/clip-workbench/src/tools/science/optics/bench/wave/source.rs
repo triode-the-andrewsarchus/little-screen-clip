@@ -1,0 +1,153 @@
+//! Input is an explicit optical interpretation. Image values are linearized
+//! before low-pass resampling and are never taken as mutually coherent by default.
+use super::*;
+use clip_optics::{field::phasor, formula::parse_field};
+use egui::ecolor::linear_f32_from_gamma_u8;
+use image::{
+    Rgb, Rgb32FImage,
+    imageops::{self, FilterType},
+};
+use std::f64::consts::TAU;
+
+fn linear_image(image: &RgbaImage, side: usize, fit: bool) -> Rgb32FImage {
+    let lut: [f32; 256] = std::array::from_fn(|i| linear_f32_from_gamma_u8(i as u8));
+    let linear = Rgb32FImage::from_fn(image.width(), image.height(), |x, y| {
+        let [r, g, b, a] = image[(x, y)].0;
+        Rgb([r, g, b].map(|v| lut[v as usize] * (a as f32 / 255.)))
+    });
+    let size = side as u32;
+    let (w, h) = if fit {
+        let scale = side as f64 / image.width().max(image.height()) as f64;
+        let scaled = |v: u32| (v as f64 * scale).round().clamp(1., side as f64) as u32;
+        (scaled(image.width()), scaled(image.height()))
+    } else {
+        (size, size)
+    };
+    imageops::resize(&linear, w, h, FilterType::Triangle)
+}
+
+fn channel([r, g, b]: [f32; 3], band: Option<usize>) -> f64 {
+    f64::from(band.map_or(0.2126 * r + 0.7152 * g + 0.0722 * b, |k| [r, g, b][k]))
+}
+
+pub(super) fn image_mask(s: &Settings, assets: &Assets, g: Grid) -> Result<Option<Vec<C>>, String> {
+    if s.image_mask == ImageMask::Off {
+        return Ok(None);
+    }
+    let image = &assets
+        .mask
+        .as_ref()
+        .ok_or("Choose a mask image or turn off Image mask.")?
+        .1;
+    let image = linear_image(image, g.side(), false);
+    Ok(Some(
+        image
+            .pixels()
+            .map(|v| {
+                let t = channel(v.0, None);
+                if s.image_mask == ImageMask::Amplitude {
+                    C::from(t)
+                } else {
+                    phasor(t)
+                }
+            })
+            .collect(),
+    ))
+}
+
+fn slide(s: &Settings, assets: &Assets, g: Grid, band: Option<usize>) -> Result<Field, String> {
+    let img = &assets
+        .photo
+        .as_ref()
+        .ok_or("Load an image for this source.")?
+        .1;
+    let img = linear_image(img, s.samples, true);
+    let w = img.width() as usize;
+    let h = img.height() as usize;
+    let mut data = vec![C::default(); g.size()];
+    let left = (g.side() - w) / 2;
+    let top = (g.side() - h) / 2;
+    for (x, y, pixel) in img.enumerate_pixels() {
+        let t = channel(pixel.0, band).max(0.);
+        data[(top + y as usize) * g.side() + left + x as usize] = match s.input {
+            Input::Amplitude => C::from(t),
+            Input::Phase => phasor(t),
+            _ => C::from(t.sqrt()),
+        };
+    }
+    Field::from_samples(g, data)
+}
+
+fn chart(x: f64, y: f64) -> C {
+    let r = x.hypot(y);
+    let bars = if x < 0. {
+        (TAU * 12. * x).cos()
+    } else {
+        (TAU * 24. * y).cos()
+    };
+    let transmission = if r < 0.24 {
+        0.54 + 0.46 * (18. * y.atan2(x)).cos()
+    } else if (r - 0.265).abs() < 0.012 {
+        1.
+    } else if x.abs().max(y.abs()) < 0.46 {
+        0.55 + 0.4 * bars
+    } else {
+        0.
+    };
+    let phase = if (x - 0.3).hypot(y + 0.3) < 0.08 {
+        0.22
+    } else {
+        0.
+    };
+    phasor(phase) * transmission
+}
+
+pub(super) fn object(
+    s: &Settings,
+    assets: &Assets,
+    nm: f64,
+    band: Option<usize>,
+) -> Result<Field, String> {
+    let g = s.grid(nm)?;
+    if s.input.photo() {
+        return slide(s, assets, g, band);
+    }
+    if s.input == Input::Complex {
+        let field = assets
+            .complex
+            .as_deref()
+            .ok_or("Open a complex field first.")?;
+        if field.grid() != g {
+            return Err(
+                "Imported sampling has changed. Restore the field grid to continue.".into(),
+            );
+        }
+        let (sin, cos) = s.analyzer.to_radians().sin_cos();
+        return Field::from_samples(g, field.samples().map(|[a, b]| a * cos + b * sin).collect());
+    }
+    let grid = Grid::new(s.samples, g.pitch_mm(), nm)?;
+    let obj = if s.input == Input::Formula {
+        let a = parse_field(&s.amplitude)?;
+        let p = parse_field(&s.phase)?;
+        let mut v = Vec::with_capacity(grid.size());
+        for i in 0..grid.size() {
+            let [x, y] = grid.xy(i);
+            let power = a.at(x, y, nm);
+            let phase = p.at(x, y, nm);
+            if !power.is_finite() || !(0.0..=1e6).contains(&power) || !phase.is_finite() {
+                return Err(format!(
+                    "Check the source formula at ({x:.4},{y:.4}) mm. Amplitude must be finite and nonnegative."
+                ));
+            }
+            v.push(C::from_polar(power, phase));
+        }
+        Field::from_samples(grid, v)?
+    } else {
+        Field::generate(grid, |x, y| chart(x / s.width_mm, y / s.width_mm))
+    };
+    if grid == g {
+        Ok(obj)
+    } else {
+        obj.resize_window(g.side())
+    }
+}

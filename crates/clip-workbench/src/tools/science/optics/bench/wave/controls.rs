@@ -1,0 +1,602 @@
+//! Controls for physical illumination, the two-lens relay and mask settings.
+mod link;
+use super::{
+    display::View,
+    process::{Plane, ResultSet},
+    *,
+};
+use clip_optics::pupil::{Aberration, LABELS};
+use egui::{ComboBox, DragValue, Slider};
+pub(super) use link::Link;
+
+pub(super) fn number(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    unit: &str,
+    speed: f64,
+) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        ui.add(
+            DragValue::new(value)
+                .range(range)
+                .speed(speed)
+                .suffix(unit)
+                .max_decimals(6),
+        );
+    });
+}
+
+impl Lab {
+    pub(in super::super) fn suspend(&mut self) {
+        self.job.suspend();
+    }
+    pub(in super::super) fn reset_view(&mut self) {
+        self.job = Default::default();
+        self.link = None;
+        self.link_error = None;
+        self.editor = Default::default();
+        self.display = Default::default();
+    }
+
+    pub(super) fn sidebar(
+        &mut self,
+        ui: &mut Ui,
+        project: &mut Project,
+        photo: &mut ImageInput,
+        item: Option<&crate::ClipItem>,
+        save: &mut ToolExport,
+    ) {
+        ui.horizontal_wrapped(|ui| {
+            for (p, title) in [
+                (Pane::Mask, "Mask"),
+                (Pane::Light, "Input"),
+                (Pane::Optics, "Optics"),
+                (Pane::Measure, "Inspect"),
+            ] {
+                ui.selectable_value(&mut self.panel, p, title);
+            }
+        });
+        ui.separator();
+        ui.push_id(self.panel as u8, |ui| match self.panel {
+            Pane::Mask => self.mask(ui, &mut project.wave, item),
+            Pane::Light => self.light(ui, project, photo, item),
+            Pane::Optics => self.optics(ui, project),
+            Pane::Measure => self.measure(ui, &project.wave, save),
+        });
+        ui.separator();
+        self.sampling(ui, project);
+    }
+
+    fn mask(&mut self, ui: &mut Ui, s: &mut Settings, item: Option<&crate::ClipItem>) {
+        ui.strong("Fourier plane");
+        let m = &mut s.mask;
+        let before = m.preset;
+        ComboBox::from_id_salt("mask-preset")
+            .width(ui.available_width().min(260.))
+            .selected_text(m.preset.name())
+            .show_ui(ui, |ui| {
+                for (preset, label) in Preset::ALL {
+                    ui.selectable_value(&mut m.preset, preset, label);
+                }
+            });
+        if before != m.preset {
+            let pitch = self
+                .job
+                .result
+                .as_ref()
+                .and_then(|r| r.plane(Plane::Spectrum))
+                .map_or(0.02, |v| v.field().grid().pitch_mm());
+            preset(m, pitch);
+        }
+        mask_fields(ui, m);
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .small_button("Remember")
+                .on_hover_text("Keep a reusable copy of this mask for this session")
+                .clicked()
+            {
+                self.bookmark = Some(m.clone());
+            }
+            if let Some(stored) = &self.bookmark
+                && ui.small_button("Recall").clicked()
+            {
+                *m = stored.clone();
+            }
+            if ui.small_button("Clear plane").clicked() {
+                *m = Mask::default();
+                s.image_mask = ImageMask::Off;
+            }
+        });
+        ui.collapsing("Image mask", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (v,label) in [(ImageMask::Off,"Off"),(ImageMask::Amplitude,"Amplitude"),(ImageMask::Phase,"Phase")] {
+                    ui.selectable_value(&mut s.image_mask,v,label);
+                }
+            });
+            if s.image_mask!=ImageMask::Off {
+                self.mask_input.show(ui,item);
+                ui.weak("Fit to the entire Fourier grid. Linear luminance maps to amplitude or 0–2π phase.");
+            }
+        });
+        ui.separator();
+        self.editor.controls(ui, m);
+        if s.patch.is_some() {
+            self.patch_controls(ui, s);
+        }
+    }
+
+    fn light(
+        &mut self,
+        ui: &mut Ui,
+        project: &mut Project,
+        photo: &mut ImageInput,
+        item: Option<&crate::ClipItem>,
+    ) {
+        let s = &mut project.wave;
+        ui.strong("Object interpretation");
+        let before = s.input;
+        ComboBox::from_id_salt("object-type")
+            .width(ui.available_width().min(260.))
+            .selected_text(s.input.title())
+            .show_ui(ui, |ui| {
+                for v in [
+                    Input::Chart,
+                    Input::Slide,
+                    Input::Amplitude,
+                    Input::Phase,
+                    Input::Emitter,
+                    Input::Formula,
+                    Input::Complex,
+                ] {
+                    ui.selectable_value(&mut s.input, v, v.title());
+                }
+            });
+        if before != s.input {
+            s.patch = None;
+        }
+        if s.input.photo() {
+            photo.show(ui, item);
+        }
+        match s.input {
+            Input::Chart => {
+                ui.weak(
+                    "A coherent test target with periodic textures and a transparent phase disk.",
+                );
+            }
+            Input::Emitter => {
+                ui.weak("Independent emitting pixels. The ideal relay convolves intensities with its PSF.");
+            }
+            Input::Amplitude => {
+                ui.weak(
+                    "Linear pixel values set field amplitude. The illumination has a common phase.",
+                );
+            }
+            Input::Slide => {
+                ui.weak("A plane wave illuminates a slide. Linear photo intensity sets power transmission.");
+            }
+            Input::Phase => {
+                ui.weak("Unit amplitude inside the image. Linear intensity maps to 0–2π phase.");
+            }
+            Input::Formula => {
+                ui.label("Amplitude");
+                ui.text_edit_singleline(&mut s.amplitude);
+                ui.label("Phase · radians");
+                ui.text_edit_singleline(&mut s.phase);
+                formula_hint(ui);
+            }
+            Input::Complex => self.complex_input(ui, project.nm, s),
+        }
+        if s.input != Input::Emitter {
+            ui.add(Slider::new(&mut s.coherent, 0.0..=1.).text("Coherent share"));
+            if s.coherent < 1. {
+                ui.weak("Mix a coherent field and independent pixels by intensity. Requires the ideal relay.");
+            }
+        }
+        if s.input != Input::Complex {
+            ui.checkbox(&mut s.rgb, "Three wavelengths · RGB");
+            if s.rgb {
+                ui.weak("650, 550 and 450 nm add independently. Phase and mask views use green.");
+            }
+        }
+        ui.weak("A photo supplies no measured optical phase or new viewpoint.");
+        self.patch_controls(ui, s);
+    }
+
+    fn complex_input(&mut self, ui: &mut Ui, nm: f64, s: &mut Settings) {
+        self.import
+            .button(ui, "Open optical field…", 160 * 1024 * 1024, |bytes| {
+                archive::decode_field(bytes).map(|(_, field)| field)
+            });
+        if let Some(field) = &self.import.loaded {
+            let g = field.grid();
+            ui.label(format!(
+                "{}² · {:.3} µm · {:.1} nm",
+                g.side(),
+                g.pitch_mm() * 1000.,
+                g.nm()
+            ));
+            if s.grid(nm).ok() != Some(g) {
+                ui.weak("Reload the field to restore its sampling.");
+            }
+            ui.add(Slider::new(&mut s.analyzer, -90.0..=90.).text("Project Jones °"));
+            ui.weak("The scalar relay takes the field projected onto this axis.");
+        }
+    }
+
+    fn sampling(&self, ui: &mut Ui, project: &mut Project) {
+        let s = &mut project.wave;
+        ui.strong("Sampling");
+        ui.add_enabled_ui(s.input != Input::Complex, |ui| {
+            if !s.rgb {
+                ui.add(Slider::new(&mut project.nm, 380.0..=780.).text("λ · nm"));
+            }
+            number(
+                ui,
+                "Object width",
+                &mut s.width_mm,
+                0.001..=1000.,
+                " mm",
+                0.01,
+            );
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Grid");
+                for n in [64, 128, 256, 512, 1024] {
+                    if ui
+                        .selectable_value(&mut s.samples, n, n.to_string())
+                        .clicked()
+                    {
+                        s.padding = s.padding.min(1024 / n);
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Padding");
+                for n in [1, 2, 4] {
+                    if s.samples * n <= 1024 {
+                        ui.selectable_value(&mut s.padding, n, format!("{n}×"));
+                    }
+                }
+            });
+        });
+        if let Ok(g) = s.grid(if s.rgb { 550. } else { project.nm }) {
+            ui.weak(format!(
+                "{}² FFT · Δx {:.3} µm · Nyquist {:.1} lp/mm",
+                g.side(),
+                g.pitch_mm() * 1000.,
+                0.5 / g.pitch_mm()
+            ));
+        }
+        ui.collapsing("Display exposure", |ui| {
+            ui.checkbox(&mut s.normalize, "Normalize output peak");
+            ui.add(Slider::new(&mut s.exposure, -8.0..=24.).text("EV"));
+            ui.add(Slider::new(&mut s.log_span, 1.0..=14.).text("Log decades"));
+            ui.weak("Only display images and PNG exports use these settings.");
+        });
+    }
+
+    fn patch_controls(&mut self, ui: &mut Ui, s: &mut Settings) {
+        ui.separator();
+        let Some(region) = s.patch else {
+            ui.weak("Drag over a texture in Input to locate its Fourier peaks.");
+            return;
+        };
+        ui.label(format!(
+            "Patch · {:.3} × {:.3} mm",
+            region.size_mm[0], region.size_mm[1]
+        ));
+        if let Some(result) = self.job.result.as_ref().filter(|_| !self.job.busy)
+            && let Some(freq) = result.peak
+        {
+            ui.label(format!("Peak ({:+.2}, {:+.2}) lp/mm", freq[0], freq[1]));
+            let scale = result.central_nm * 1e-6 * s.relay.lenses[0].focal(result.central_nm);
+            ui.horizontal_wrapped(|ui| {
+                for (reject, label) in [(true, "Suppress"), (false, "Isolate")] {
+                    if ui.button(label).clicked() {
+                        s.mask.select_peak(
+                            freq.map(|v| v * scale),
+                            1.5 * scale / region.size_mm[0].min(region.size_mm[1]),
+                            reject,
+                        );
+                        self.panel = Pane::Mask;
+                    }
+                }
+            });
+        } else {
+            ui.weak("Looking for periodic structure in the patch…");
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Match patch").clicked() {
+                s.mask.preset = Preset::Matched;
+            }
+            if ui.small_button("Clear patch").clicked() {
+                s.patch = None;
+            }
+        });
+    }
+
+    fn optics(&mut self, ui: &mut Ui, project: &mut Project) {
+        let s = &mut project.wave;
+        ui.strong("Relay model");
+        ui.horizontal_wrapped(|ui| {
+            for (v, title) in [
+                (Model::Ideal, "Ideal FFT"),
+                (Model::Fresnel, "Fresnel"),
+                (Model::Angular, "Angular"),
+            ] {
+                ui.selectable_value(&mut s.relay.model, v, title);
+            }
+        });
+        let general = s.relay.model != Model::Ideal;
+        ui.weak(if general {"Explicit free-space steps through finite paraxial lenses. The mask is at its actual axial position."}
+            else {"Infinite thin lenses at the exact focal distances. The image inverts in both axes."});
+        let nm = if s.rgb { 550. } else { project.nm };
+        ui.label(format!(
+            "Signed magnification {:+.3}×",
+            s.relay.magnification(nm)
+        ));
+        for (i, l) in s.relay.lenses.iter_mut().enumerate() {
+            ui.push_id(i, |ui| {
+                ui.separator();
+                ui.strong(format!("Lens {}", i + 1));
+                number(
+                    ui,
+                    "Focal length",
+                    &mut l.focal_mm,
+                    0.01..=10000.,
+                    " mm",
+                    0.25,
+                );
+                number(
+                    ui,
+                    "Δf/f per 100 nm",
+                    &mut l.dispersion,
+                    -0.2..=0.2,
+                    "",
+                    0.001,
+                );
+                if general {
+                    number(
+                        ui,
+                        "Clear radius",
+                        &mut l.radius_mm,
+                        0.001..=5000.,
+                        " mm",
+                        0.01,
+                    );
+                    for k in 0..2 {
+                        number(
+                            ui,
+                            ["Shift X", "Shift Y"][k],
+                            &mut l.center_mm[k],
+                            -100.0..=100.,
+                            " mm",
+                            0.001,
+                        );
+                        number(
+                            ui,
+                            ["Before · Δz", "After · Δz"][k],
+                            &mut l.offsets_mm[k],
+                            -l.focal_mm + 1e-5..=1000.,
+                            " mm",
+                            0.1,
+                        );
+                    }
+                    aberrations(ui, &mut l.aberration);
+                }
+            });
+        }
+        if general && ui.button("Balance sampling for lens 1").clicked() {
+            let n = (s.samples * s.padding) as f64;
+            s.width_mm = (s.relay.lenses[0].focal(nm) * nm * 1e-6 / n).sqrt() * s.samples as f64;
+        }
+        ui.separator();
+        self.link_controls(ui, project);
+    }
+
+    fn measure(&mut self, ui: &mut Ui, s: &Settings, save: &mut ToolExport) {
+        let Some(result) = self.job.result.as_ref() else {
+            ui.label("Waiting for a field.");
+            return;
+        };
+        let view = self.display.focus;
+        let Some(tile) = result.tile(view) else {
+            ui.label("Choose a visible plane.");
+            return;
+        };
+        let Some(data) = result.plane(view.plane()) else {
+            return;
+        };
+        let g = tile.grid;
+        ui.strong(view.name());
+        ui.label(if view.plane() == Plane::Otf {
+            format!("Δf {:.3} lp/mm", g.pitch_mm())
+        } else {
+            format!(
+                "Δx {:.4} µm · {:.3} mm wide",
+                g.pitch_mm() * 1000.,
+                g.span_mm()
+            )
+        });
+        let index = self
+            .display
+            .sample
+            .filter(|(v, i)| *v == view && *i < g.size())
+            .map_or(g.size() / 2 + g.side() / 2, |(_, i)| i);
+        readout(ui, result, view, index, s);
+        ui.separator();
+        ui.checkbox(&mut self.display.unwrap, "Unwrap phase across this row");
+        let cut = data
+            .field()
+            .phase_cut(index / g.side(), self.display.unwrap);
+        super::super::imaging::plots::Chart {
+            title: "Phase · radians",
+            x: "sample",
+            range: [0., (g.side() - 1) as f64],
+            cursor: Some((index % g.side()) as f64),
+            lines: vec![(super::super::imaging::plots::AQUA, "", cut)],
+        }
+        .draw(ui, 158.);
+        ui.add_enabled_ui(!self.job.busy && self.job.error.is_none(), |ui| {
+            let pixels = tile.pixels.clone();
+            save.png_export(ui, "optical-view.png", move |_| Ok((*pixels).clone()));
+            if ui.button("Copy view").clicked() {
+                ui.ctx()
+                    .copy_image(egui::ColorImage::from_rgba_unmultiplied(
+                        [g.side(); 2],
+                        &tile.pixels,
+                    ));
+            }
+            if !matches!(view.plane(), Plane::Otf | Plane::Psf)
+                && (s.coherence() == 1. || view.plane() == Plane::Mask)
+            {
+                let data = data.clone();
+                save.bytes_export(ui, "plane.lscfield", move |_| data.encode(view.plane()));
+                save.export_status(ui, &["plane.lscfield"]);
+                ui.weak("Export retains complex amplitude, phase, pitch and wavelength.");
+            }
+        });
+    }
+}
+
+pub(super) fn readout(ui: &mut Ui, r: &ResultSet, view: View, i: usize, s: &Settings) {
+    let Some(data) = r.plane(view.plane()) else {
+        return;
+    };
+    let g = data.field().grid();
+    let Some(&v) = data.field().samples().get(i) else {
+        return;
+    };
+    let [x, y] = g.xy(i);
+    let unit = if view.plane() == Plane::Otf {
+        "lp/mm"
+    } else {
+        "mm"
+    };
+    ui.monospace(format!("({x:+.4}, {y:+.4}) {unit}"));
+    if view.fourier() {
+        let scale = g.wavelength_mm() * s.relay.lenses[0].focal(g.nm());
+        let label = if s.relay.model == Model::Ideal {
+            ""
+        } else {
+            "nominal "
+        };
+        ui.label(format!(
+            "{label}({:+.2}, {:+.2}) lp/mm",
+            x / scale,
+            y / scale
+        ));
+    }
+    if view == View::Output
+        && let Some(intensity) = r.detected.get(i)
+    {
+        ui.label(format!("Detected I {intensity:.6}"));
+    }
+    if view.plane() != Plane::Output || s.coherence() == 1. {
+        ui.monospace(format!("|E| {:.5} · φ {:+.3} rad", v.norm(), v.arg()));
+        if view.phase() {
+            ui.weak(format!(
+                "Wrapped OPD {:+.1} nm",
+                v.arg() / std::f64::consts::TAU * g.nm()
+            ));
+        }
+        if matches!(data.as_ref(), process::Data::Jones(_)) {
+            let [i, q, u, v] = data.stokes(i);
+            let light = super::super::light::Stokes { i, q, u, v };
+            super::super::polarization::state(ui, light);
+            super::super::polarization::graphics(ui, light, None);
+        }
+    }
+}
+
+fn formula_hint(ui: &mut Ui) {
+    ui.weak("x, y, r in mm · theta in radians · nm for wavelength. Use sin, cos, exp, atan2, sqrt, min, max, clamp and ^.");
+}
+
+fn preset(m: &mut Mask, pitch: f64) {
+    m.center_mm = [0.; 2];
+    m.radius_mm = pitch
+        * match m.preset {
+            Preset::DarkField | Preset::PhaseContrast => 1.6,
+            Preset::Notch | Preset::Isolate => 3.,
+            _ => 24.,
+        };
+    if matches!(m.preset, Preset::Notch | Preset::Isolate) {
+        m.center_mm = [24. * pitch, 0.];
+    }
+    m.width_mm = 8. * pitch;
+    m.feather_mm = pitch * 0.5;
+}
+
+fn mask_fields(ui: &mut Ui, m: &mut Mask) {
+    use Preset::*;
+    match m.preset {
+        Formula => {
+            ui.label("Amplitude · 0 to 1");
+            ui.text_edit_singleline(&mut m.amplitude_expr);
+            ui.label("Phase · radians");
+            ui.text_edit_singleline(&mut m.phase_expr);
+            formula_hint(ui);
+        }
+        Clear => {
+            ui.weak("Draw on the spectrum or choose a physical filter.");
+        }
+        Matched => {
+            ui.weak("Conjugate of a selected patch spectrum. With no selection this computes autocorrelation.");
+        }
+        PhaseOnly => {
+            ui.weak(
+                "Level spectral amplitudes down to one millionth of the peak while keeping phase.",
+            );
+        }
+        AmplitudeOnly => {
+            ui.weak("Cancel spectral phase while retaining amplitudes.");
+        }
+        Vortex => {
+            ui.add(Slider::new(&mut m.charge, -12..=12).text("Charge"));
+        }
+        _ => {
+            if m.preset != Knife {
+                number(ui, "Radius", &mut m.radius_mm, 1e-7..=1e4, " mm", 0.002);
+            }
+            if matches!(m.preset, BandPass | BandStop | Directional) {
+                number(ui, "Band width", &mut m.width_mm, 1e-7..=1e4, " mm", 0.002);
+            }
+            if matches!(m.preset, Directional | Derivative | Knife) {
+                ui.add(Slider::new(&mut m.angle_deg, -180.0..=180.).text("Angle °"));
+            }
+            if m.preset == PhaseContrast {
+                ui.add(Slider::new(&mut m.phase_deg, -180.0..=180.).text("Phase °"));
+            }
+            number(ui, "Feather", &mut m.feather_mm, 0.0..=1e4, " mm", 0.001);
+        }
+    }
+    if m.preset != Clear && !m.preset.adaptive() {
+        ui.horizontal_wrapped(|ui| {
+            for (label, v) in ["X ", "Y "].into_iter().zip(&mut m.center_mm) {
+                ui.add(
+                    DragValue::new(v)
+                        .prefix(label)
+                        .suffix(" mm")
+                        .range(-1e4..=1e4)
+                        .speed(0.001),
+                );
+            }
+        });
+    }
+    ui.add(Slider::new(&mut m.transmission, 0.0..=1.).text("Amplitude gain"));
+}
+
+pub(super) fn aberrations(ui: &mut Ui, ab: &mut Aberration) {
+    ui.collapsing("Wavefront · Zernike OPD", |ui| {
+        ui.weak("Micrometers RMS on the clear unit disk. Noll modes 1–15.");
+        for (label, value) in LABELS.iter().zip(&mut ab.0) {
+            number(ui, label, value, -100.0..=100., " µm", 0.002);
+        }
+        if ui.small_button("Flat wavefront").clicked() {
+            *ab = Aberration::default();
+        }
+    });
+}
