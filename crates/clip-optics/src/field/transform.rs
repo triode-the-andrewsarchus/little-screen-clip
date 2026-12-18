@@ -4,7 +4,7 @@ use rayon::prelude::*;
 use rustfft::{Fft, FftPlanner};
 use std::sync::{Arc, Mutex, OnceLock};
 
-fn plan(n: usize, inverse: bool) -> Arc<dyn Fft<f64>> {
+pub(super) fn plan(n: usize, inverse: bool) -> Arc<dyn Fft<f64>> {
     static PLANNER: OnceLock<Mutex<FftPlanner<f64>>> = OnceLock::new();
     let mut planner = PLANNER
         .get_or_init(|| Mutex::new(FftPlanner::new()))

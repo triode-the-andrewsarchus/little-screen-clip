@@ -35,6 +35,32 @@ impl Cell {
             self.point(u, t),
         ]
     }
+    fn invert(self, target: V) -> Option<[f64; 2]> {
+        let [lo, hi] = bounds(&self.corners([0., 1.], [0., 1.]));
+        let scale = (hi - lo).norm().max(1e-9);
+        if (target - hi).max() > 1e-10 * scale || (lo - target).max() > 1e-10 * scale {
+            return None;
+        }
+        let (mut u, mut v) = (0.5, 0.5);
+        for _ in 0..20 {
+            let err = target - self.point(u, v);
+            if err.norm() <= scale * 1e-11 {
+                let clamped = [u, v].map(|k| k.clamp(0., 1.));
+                return ((u - clamped[0]).abs().max((v - clamped[1]).abs()) < 1e-8)
+                    .then_some(clamped);
+            }
+            let du = self.dx + self.twist * v;
+            let dv = self.dy + self.twist * u;
+            let det = du.perp(&dv);
+            if det == 0. {
+                break;
+            }
+            u += err.perp(&dv) / det;
+            v += du.perp(&err) / det;
+        }
+        None
+    }
+
     fn handedness(self) -> Result<bool, String> {
         let det = self.dx.perp(&self.dy);
         let a = self.dx.perp(&self.twist);
@@ -140,6 +166,13 @@ impl Mesh {
                 .point(u - x as f64, v - y as f64)
                 .into(),
         )
+    }
+    pub fn object_at(&self, position: [f64; 2]) -> Option<[f64; 2]> {
+        self.cells.iter().find_map(|&c| {
+            let [u, v] = c.invert(position.into())?;
+            let n = self.intervals as f64;
+            Some([(c.x as f64 + u) / n, (c.y as f64 + v) / n])
+        })
     }
     pub fn on_sensor(&self, d: Detector, size: [usize; 2]) -> Self {
         let pitch = d.subpitch_mm();

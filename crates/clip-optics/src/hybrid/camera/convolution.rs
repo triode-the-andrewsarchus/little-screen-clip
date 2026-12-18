@@ -2,7 +2,7 @@
 //! directly. Larger ones reuse a padded FFT of the kernel for all tiles.
 //! Every tile owns disjoint **input** samples and accumulates its entire
 //! output halo. Cropping happens after convolution, including at edges.
-use super::{Grid, MAX_RADIUS, Spot, check, raster::Patch};
+use super::{Blur, Grid, MAX_RADIUS, Spot, check, raster::Patch};
 use crate::{C, field::Field};
 use std::sync::atomic::AtomicBool;
 
@@ -22,6 +22,11 @@ impl Kernel {
     /// A shifted, uniformly bright subpixel overlaps up to four detector
     /// subpixels. The triangular weights preserve both mass and first moment.
     pub fn new(spot: &Spot, pitch: f64) -> Result<Self, String> {
+        if let Blur::Regular(grid, data) = &spot.blur
+            && pitch < grid.pitch_mm() * 3.
+        {
+            return Self::wave(*grid, data, pitch);
+        }
         let mut extent = 0f64;
         spot.visit(|[x, y], _| extent = extent.max(x.abs().max(y.abs())));
         let radius = ((extent / pitch).ceil() as usize).min(MAX_RADIUS);
@@ -35,6 +40,44 @@ impl Kernel {
                 bins[i] += a * w;
             }
         });
+        Self::from_bins(bins, side, total)
+    }
+
+    /// Evaluate the band-limited intensity PSF at the subpixel pitch.
+    /// A source subpixel is an emitting square and a receiving subpixel
+    /// integrates a square. Each contributes one sinc per axis to the OTF.
+    fn wave(grid: Grid, values: &[f32], pitch: f64) -> Result<Self, String> {
+        let data = values.iter().map(|&v| C::from(f64::from(v))).collect();
+        let mut spectrum = Field::from_samples(grid, data)?;
+        spectrum.fft(false);
+        for (i, h) in spectrum.data.iter_mut().enumerate() {
+            let [fx, fy] = grid.frequency(i);
+            *h *= crate::pupil::pixel_transfer(fx, fy, pitch).powi(2);
+        }
+        let half = 0.5 * grid.span_mm() / pitch;
+        let radius = ((half + 0.5).floor() as usize).min(MAX_RADIUS);
+        let side = 2 * radius + 1;
+        let step = pitch / grid.pitch_mm();
+        let response = spectrum.fourier_window(side, step, [0.; 2], true)?;
+        // Retain just one physical period. When the end samples
+        // coincide, each gets half weight. A truncated halo keeps
+        // the true power loss, even for a normalized input response.
+        let fraction = |j: usize| (half + 0.5 - j.abs_diff(radius) as f64).clamp(0., 1.);
+        let bins: Vec<_> = response
+            .into_iter()
+            .enumerate()
+            .map(|(i, z)| z.re.max(0.) * step * step * fraction(i % side) * fraction(i / side))
+            .collect();
+        let kept = bins.iter().sum::<f64>();
+        let total = if half > radius as f64 + 0.5 {
+            kept.max(1.)
+        } else {
+            kept
+        };
+        Self::from_bins(bins, side, total)
+    }
+
+    fn from_bins(bins: Vec<f64>, side: usize, total: f64) -> Result<Self, String> {
         if !(total > 0. && total.is_finite()) {
             return Err("The sampled image response has no finite power.".into());
         }
@@ -181,5 +224,46 @@ impl Transfer {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f64::consts::TAU;
+    #[test]
+    fn arbitrary_psf_sampling_matches_the_exact_double_box_integral() {
+        let g = Grid::new(32, 0.1, 580.).unwrap();
+        let density = |x: f64, y: f64, contrast: f64| {
+            1. + 0.7 * contrast * (TAU * (5. * x - 3. * y) / g.span_mm() + 0.4).cos()
+        };
+        let samples: Vec<_> = (0..g.size())
+            .map(|i| {
+                let [x, y] = g.xy(i);
+                (density(x, y, 1.) / g.size() as f64) as f32
+            })
+            .collect();
+        for pitch in [g.span_mm() / 79., 0.025, 0.1, g.span_mm() / 17.] {
+            let kernel = Kernel::wave(g, &samples, pitch).unwrap();
+            let contrast =
+                crate::pupil::pixel_transfer(5. / g.span_mm(), -3. / g.span_mm(), pitch).powi(2);
+            let half = 0.5 * g.span_mm() / pitch;
+            let fraction = |x: f64| (half + 0.5 - (x / pitch).abs()).clamp(0., 1.);
+            let mut energy = 0.;
+            for tap in kernel.taps {
+                let [x, y] = tap.offset.map(|q| q as f64 * pitch);
+                let expected = density(x, y, contrast)
+                    * (pitch / g.span_mm()).powi(2)
+                    * fraction(x)
+                    * fraction(y);
+                assert!(
+                    (tap.weight - expected).abs() < 3e-9,
+                    "{pitch} {x} {y} {} ≠ {expected}",
+                    tap.weight
+                );
+                energy += tap.weight;
+            }
+            assert!((energy - 1.).abs() < 1e-11);
+        }
     }
 }

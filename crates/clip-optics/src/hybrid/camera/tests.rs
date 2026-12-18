@@ -114,6 +114,20 @@ fn rotation_and_distortion_conserve_the_integrated_source_flux() {
     assert!((out.flux.landed - out.flux.transmitted).abs() < 1e-8);
     close(out.flux.collected, out.flux.landed);
     assert!(out.samples.iter().all(|x| *x >= 0.));
+    for uv in [
+        [0.44, 0.87],
+        [0., 0.],
+        [1., 0.],
+        [0.5, 0.75],
+        [0.2, 0.001],
+        [0.8, 1.],
+    ] {
+        let recovered = a.object_at(a.position(uv).unwrap()).unwrap();
+        for k in 0..2 {
+            close(uv[k], recovered[k]);
+        }
+    }
+    assert!(a.object_at([-300., 0.]).is_none());
     let [x, y] = a.position([0.44, 0.87]).unwrap();
     close(x, 1.7 * (-0.06 * 21.) - 0.3 * 0.37 * 29. + 2. * 0.44 * 0.87);
     close(y, 0.7 * (-0.06 * 21.) + 1.4 * 0.37 * 29. - 4. * 0.44 * 0.87);

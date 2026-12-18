@@ -157,13 +157,14 @@ impl Source<'_> {
     }
     fn check(self) -> Result<(), String> {
         let [w, h] = self.size;
-        if w.checked_mul(h) != Some(self.irradiance.len())
+        if w.max(h) > 32768
+            || w.checked_mul(h) != Some(self.irradiance.len())
             || self.irradiance.is_empty()
             || self.irradiance.len() > 64 * 1024 * 1024
             || !self.span_mm.iter().all(|v| (1e-8..=1e6).contains(v))
         {
             return Err(
-                "Supply a nonempty source up to 64 megapixels with positive physical dimensions."
+                "Supply a nonempty source up to 32768 per axis and 64 megapixels with positive physical dimensions."
                     .into(),
             );
         }
@@ -224,6 +225,9 @@ impl Detector {
                 }
             }
         }
+        if !out.iter().all(|v| v.is_finite()) {
+            return Err("Exposure exceeds the finite detector range.".into());
+        }
         Ok(out)
     }
 }
@@ -280,6 +284,13 @@ impl Atlas {
     /// Project a point specified in normalized object coordinates [0,1]².
     pub fn position(&self, uv: [f64; 2]) -> Option<[f64; 2]> {
         self.mapping.position(uv)
+    }
+
+    /// Invert the interpolated distortion to locate a detector probe
+    /// on the object. This follows the central image of the source point.
+    /// A blurred pixel may also collect light from other positions.
+    pub fn object_at(&self, position_mm: [f64; 2]) -> Option<[f64; 2]> {
+        self.mapping.object_at(position_mm)
     }
 
     /// Linear convolution with cropped overlap-add. Scene content outside

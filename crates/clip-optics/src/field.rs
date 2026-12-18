@@ -6,6 +6,7 @@
 pub mod accelerator;
 pub mod jones;
 mod sampling;
+mod zoom;
 pub use sampling::PhaseCheck;
 pub(crate) use sampling::ThinLens;
 mod transform;
