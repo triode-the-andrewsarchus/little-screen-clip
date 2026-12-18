@@ -18,6 +18,32 @@ pub fn bilinear([width, height]: [usize; 2], x: f64, y: f64) -> impl Iterator<It
     })
 }
 
+/// Integrate a destination pixel over the corresponding rectangular
+/// source pixels. Each fraction is measured in destination pixel area.
+pub fn footprint(
+    [x, y]: [u32; 2],
+    [w, h]: [u32; 2],
+    [nw, nh]: [u32; 2],
+    mut add: impl FnMut(u32, u32, f64),
+) {
+    let edges = |i: u32, n: u32, m: u32| {
+        let scale = f64::from(n) / f64::from(m);
+        let a = i as f64 * scale;
+        let b = (i + 1) as f64 * scale;
+        ((a as u32)..(b.ceil() as u32).min(n), move |k: u32| {
+            (b.min((k + 1) as f64) - a.max(k as f64)) / scale
+        })
+    };
+    let (rows, vertical) = edges(y, h, nh);
+    let (cols, horizontal) = edges(x, w, nw);
+    for y in rows {
+        let wy = vertical(y);
+        for x in cols.clone() {
+            add(x, y, wy * horizontal(x));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -48,6 +48,26 @@ pub enum Origin {
     Generated,
 }
 
+impl Origin {
+    /// Check each color channel independently, including the assumption
+    /// made for the unobserved component of a linear measurement.
+    pub fn validate(self, values: [[f32; 3]; 4]) -> Result<(), String> {
+        let [i, q, u, v] = values;
+        if !values.iter().flatten().all(|x| x.is_finite())
+            || (0..3).any(|k| {
+                i[k] < 0.
+                    || q[k].hypot(u[k]).hypot(v[k]) > i[k] * (1. + 5e-6) + 1e-9
+                    || self == Origin::MeasuredLinear && v[k] != 0.
+            })
+        {
+            return Err(
+                "Invalid intensity, degree of polarization or circular provenance in map.".into(),
+            );
+        }
+        Ok(())
+    }
+}
+
 /// A computed detector is always generated. Retain what was actually
 /// supplied at the entrance separately from its simulated polarization.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -134,7 +154,7 @@ impl Header {
         Ok(count as usize * self.samples.stride())
     }
 
-    fn length(&self) -> Result<usize, String> {
+    pub(crate) fn length(&self) -> Result<usize, String> {
         let frame = self.frame_bytes()?;
         if self.samples == Samples::RadianceRgb32
             && (self.array.is_none() || self.origin != Origin::Generated)
@@ -222,18 +242,7 @@ impl Header {
         for (channel, data) in values.iter_mut().zip(words.as_chunks::<3>().0) {
             *channel = data.map(f32::from_le_bytes);
         }
-        let [i, q, u, v] = values;
-        if !values.iter().flatten().all(|x| x.is_finite())
-            || (0..3).any(|k| {
-                i[k] < 0.
-                    || q[k].hypot(u[k]).hypot(v[k]) > i[k] * (1. + 5e-6) + 1e-9
-                    || self.origin == Origin::MeasuredLinear && v[k] != 0.
-            })
-        {
-            return Err(
-                "Invalid intensity, degree of polarization or circular provenance in map.".into(),
-            );
-        }
+        self.origin.validate(values)?;
         Ok(values)
     }
 

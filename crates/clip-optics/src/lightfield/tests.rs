@@ -167,3 +167,133 @@ fn invalid_arrays_singular_depths_and_empty_stops_report_errors() {
         .is_err()
     );
 }
+
+use crate::archive::{Origin, Samples};
+use std::sync::Arc;
+
+fn depth_target() -> Stack {
+    // Two additive point emitters at different depths, one +Q and one +V.
+    // Project each onto the reference grid by intersecting the ray from
+    // its physical position to the aperture with z = 0.
+    let array = Array {
+        count: [5, 3],
+        plane: Plane::Pupil { distance_mm: 40. },
+        step: [2.; 2],
+        center: [0.; 2],
+    };
+    let frames = (0..array.views())
+        .map(|i| {
+            let [u, v] = array.position(i);
+            let xy = |x: f64, y: f64, z: f64| {
+                [
+                    (40. * x - z * u) / (40. - z) + 10.,
+                    (40. * y - z * v) / (40. - z) + 6.,
+                ]
+            };
+            let near = xy(-2., 0., 20.);
+            let far = xy(8., 0., -40.);
+            Arc::new(
+                Frame::stokes([21, 13], Origin::Generated, None, &false.into(), |k| {
+                    let pos = [(k % 21) as f64, (k / 21) as f64];
+                    let a = f32::from(pos == near);
+                    let b = f32::from(pos == far);
+                    [[a + b; 3], [a; 3], [0.; 3], [b; 3]]
+                })
+                .unwrap(),
+            )
+        })
+        .collect();
+    Stack::new(array, 1., frames).unwrap()
+}
+
+#[test]
+fn two_depths_refocus_at_predicted_positions_with_orthogonal_signal_channels() {
+    let s = depth_target();
+    let at = |z_mm| {
+        s.refocus(
+            Focus {
+                z_mm,
+                ..Default::default()
+            },
+            &false.into(),
+        )
+        .unwrap()
+    };
+    let a = at(20.);
+    let b = at(-40.);
+    assert_eq!(a[6 * 21 + 6], [[1.; 3], [1.; 3], [0.; 3], [0.; 3]]);
+    assert_eq!(b[6 * 21 + 14], [[1.; 3], [0.; 3], [0.; 3], [1.; 3]]);
+    for (focused, other) in [(&a, 3), (&b, 1)] {
+        let max = focused.iter().map(|v| v[other][0]).fold(0., f32::max);
+        assert!((max - 1. / 15.).abs() < 1e-6);
+        let flux: f32 = focused.iter().map(|v| v[0][0]).sum();
+        assert!((flux - 2.).abs() < 1e-6);
+    }
+    let horizontal = s.slice(false, 6, 1).unwrap();
+    let vertical = s.slice(true, 6, 2).unwrap();
+    for row in 0..5 {
+        assert_eq!(horizontal[row * 21 + 10 - 2 * row][1], [1.; 3]);
+        assert_eq!(horizontal[row * 21 + 12 + row][3], [1.; 3]);
+    }
+    for row in 0..3 {
+        assert_eq!(vertical[row * 13 + 8 - 2 * row][1], [1.; 3]);
+    }
+    assert!(s.slice(false, 13, 0).is_err());
+    assert!(s.refocus(Focus::default(), &true.into()).is_err());
+}
+
+#[test]
+fn archives_preserve_signed_radiance_and_cannot_mix_provenance() {
+    let field = depth_target();
+    let bytes = field.encode().unwrap();
+    let s = Stack::decode(&bytes, &false.into()).unwrap();
+    assert_eq!(s.encode().unwrap(), bytes);
+    assert_eq!(s.view(7, &false.into()).unwrap()[6 * 21 + 14][3], [1.; 3]);
+    assert!(Stack::decode(&bytes, &true.into()).is_err());
+    let mut frames = s.frames().to_vec();
+    frames[1] = Arc::new(
+        Frame::stokes(
+            [21, 13],
+            Origin::MeasuredLinear,
+            None,
+            &false.into(),
+            |_| [[1.; 3], [-1.; 3], [0.; 3], [0.; 3]],
+        )
+        .unwrap(),
+    );
+    assert!(Stack::new(s.array(), 1., frames).is_err());
+    let mut corrupt = bytes;
+    let end = corrupt.len();
+    corrupt[end - 4..].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert!(Stack::decode(&corrupt, &false.into()).is_err());
+}
+
+#[test]
+fn reduced_radiance_is_linear_and_angular_motion_is_subpixel() {
+    let a = Array {
+        count: [2, 1],
+        ..Default::default()
+    };
+    let data = [1., 5.].map(|level| {
+        Arc::new(
+            Frame::rgb([4, 4], &false.into(), |i| {
+                if i % 2 == 0 { [0.; 3] } else { [level; 3] }
+            })
+            .unwrap(),
+        )
+    });
+    let scene = Stack::new(a, 0.05, Vec::from(data)).unwrap();
+    let reduced = scene.resized([2, 2], &false.into()).unwrap();
+    assert_eq!(reduced.pitch_mm(), 0.1);
+    assert_eq!(reduced.channel(1, 2, [0.25, 0.]), [1., 0., 0., 0.]);
+    assert_eq!(reduced.channel(1, 0, [-0.25, 0.]), [0.; 4]);
+    assert_eq!(reduced.header().samples, Samples::RadianceRgb32);
+    let b = reduced.encode().unwrap();
+    let again = Stack::decode(&b, &false.into()).unwrap();
+    assert_eq!(
+        again.refocus(Focus::default(), &false.into()).unwrap()[0][0],
+        [1.5; 3]
+    );
+    assert!(scene.resized([1, 3], &false.into()).is_err());
+    assert!(Frame::rgb([4, 4], &false.into(), |_| [-1.; 3]).is_err());
+}

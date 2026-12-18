@@ -5,8 +5,13 @@
 //! The grid contains registered subaperture views or parallel-ray images.
 //! Each view retains the Stokes basis of its launch ray. Distinct rays are
 //! mutually incoherent. No phase or unmeasured parallax is inferred.
+mod frame;
+mod render;
+mod stack;
 use crate::sampling::bilinear;
+pub use frame::{Frame, Radiance};
 use serde::{Deserialize, Serialize};
+pub use stack::Stack;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Plane {
