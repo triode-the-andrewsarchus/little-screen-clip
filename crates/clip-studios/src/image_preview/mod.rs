@@ -302,6 +302,24 @@ pub struct DecodedImageData {
 }
 
 impl DecodedImageData {
+    /// Prepare a generated raster for the image studio without a file-backed
+    /// save target. Keep the supplied pixel buffer and encode the matching
+    /// PNG for byte-level tools on a worker before installing the session.
+    pub fn from_rendered(image: Arc<RgbaImage>) -> Result<Self, String> {
+        if image.width() == 0 || image.height() == 0 {
+            return Err("The rendered image is empty.".into());
+        }
+        let bytes = encode_png(&image).map_err(|e| e.to_string())?;
+        Ok(Self {
+            mime: "image/png".into(),
+            encoded_bytes: Arc::new(bytes),
+            original_rgba: image,
+            is_svg: false,
+            metadata: None,
+            layer_document: None,
+        })
+    }
+
     pub fn from_path(path: &Path) -> Result<Self, String> {
         Self::from_path_bounded(path, 128 * 1024 * 1024)
     }

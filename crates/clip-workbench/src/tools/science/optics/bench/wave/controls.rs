@@ -100,9 +100,12 @@ impl Lab {
             Pane::Light => self.light(ui, project, photo, item, assets),
             Pane::Optics => self.optics(ui, project),
             Pane::Measure => self.measure(ui, &project.wave, save),
-            Pane::Native => self.native.controls(ui, project, assets, save),
+            Pane::Native => self
+                .native
+                .controls(ui, project, assets, save, &mut self.studio),
         });
         ui.separator();
+        self.studio.resume(ui);
         self.sampling(ui, project);
     }
 
@@ -221,6 +224,22 @@ impl Lab {
         }
         if s.input.photo() {
             self.precision.controls(ui, s, photo, item);
+            if !s.precision.active()
+                && let Some(art) = &photo.art
+            {
+                self.studio.button(
+                    ui,
+                    "Edit input in image studio",
+                    &art.full,
+                    studio::Sampling {
+                        pitch_mm: Some(
+                            s.width_mm / f64::from(art.full.width().max(art.full.height())),
+                        ),
+                        nm: s.reference_nm(project.nm),
+                        title: "Optical input",
+                    },
+                );
+            }
         }
         if s.input.map() {
             self.map_controls(ui, project, assets.map.as_ref().map(|p| p.1.as_ref()));
@@ -504,6 +523,11 @@ impl Lab {
         ui.separator();
         self.display.cuts(ui, result, view, data, index);
         ui.add_enabled_ui(self.job.exportable(s), |ui| {
+            self.studio.button(ui,"Edit in image studio",&tile.pixels,studio::Sampling {
+                pitch_mm: (!matches!(view.plane(),Plane::Otf | Plane::Spatial)).then_some(g.pitch_mm()),
+                nm:g.nm(),
+                title:result.title(view)
+            });
             let pixels = tile.pixels.clone();
             save.png_export(ui, "optical-view.png", move |_| Ok((*pixels).clone()));
             if ui.button("Copy view").clicked() {

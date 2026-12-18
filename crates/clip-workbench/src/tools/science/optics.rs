@@ -91,6 +91,18 @@ const CHANNELS: [(Color32, f32); 3] = [
 ];
 
 impl Optics {
+    pub(super) fn studio(
+        &mut self,
+        ui: &mut Ui,
+        config: &crate::AppConfig,
+        palette: &crate::AppPalette,
+    ) -> bool {
+        self.diagram.index == 2
+            && self
+                .bench
+                .edit_image(ui, config, palette, &mut self.photo.input)
+    }
+
     pub(super) fn show(&mut self, ui: &mut Ui, item: Option<&crate::ClipItem>, height: f32) {
         let top = ui.cursor().top();
         if self.diagram.fixed && self.diagram.index == 2 {

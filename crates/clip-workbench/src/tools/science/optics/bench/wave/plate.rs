@@ -158,6 +158,20 @@ impl Lab {
             return;
         }
         self.mask_input.show(ui, item);
+        if let Some(a) = &self.mask_input.art {
+            self.studio.button(
+                ui,
+                "Edit mask in image studio",
+                &a.full,
+                studio::Sampling {
+                    pitch_mm: s
+                        .image_plate
+                        .map(|p| p.pitch_mm(a.full.dimensions().into())),
+                    nm,
+                    title: "Fourier mask",
+                },
+            );
+        }
         if s.image_mask == ImageMask::Delay {
             controls::number(
                 ui,

@@ -260,7 +260,7 @@ impl Tools {
         category: Category,
         ui: &mut Ui,
         palette: &AppPalette,
-        config: &little_clip_core::config::WorkbenchConfig,
+        config: &crate::AppConfig,
         slots: Option<&crate::SlotManager>,
     ) -> bool {
         if self.category != category {
@@ -273,10 +273,10 @@ impl Tools {
             Category::Data => self.data.show(ui, i, slots),
             Category::Hardware => self.hardware.show(ui, i),
             Category::Time => self.time.show(ui, i),
-            Category::Science => self.science.show(ui, i, slots),
-            Category::Audio => self.audio_page(ui, i, config),
+            Category::Science => self.science.show(ui, i, slots, config, palette),
+            Category::Audio => self.audio_page(ui, i, &config.workbench),
             Category::Art => self.art.show(ui, palette, slots, self.standalone),
-            Category::Networking => self.network.show(ui, palette, config),
+            Category::Networking => self.network.show(ui, palette, &config.workbench),
             Category::Calculator => match i {
                 0 => self.calculator.show(ui, palette),
                 1 => self.difference.show(ui, palette),

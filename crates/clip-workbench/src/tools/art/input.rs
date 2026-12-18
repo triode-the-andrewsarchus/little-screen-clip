@@ -12,6 +12,13 @@ pub(in crate::tools) struct Input {
     initial: bool,
 }
 impl Input {
+    /// Replace an outstanding input request only after the edited snapshot
+    /// is complete. Never let an older file or stock example replace it.
+    pub(in crate::tools) fn install(&mut self, art: Artwork) {
+        self.initial = true;
+        self.files = Files::default();
+        self.art = Some(art);
+    }
     pub(in crate::tools) fn open(&mut self, ctx: &egui::Context, path: std::path::PathBuf) {
         self.initial = true;
         self.files.open_path(ctx, path);
@@ -24,7 +31,7 @@ impl Input {
         self.poll_loaded(ui)
     }
     /// Polls an optional user-supplied image without installing a stock example.
-    pub(in crate::tools) fn poll_loaded(&mut self, ui:&Ui) -> bool {
+    pub(in crate::tools) fn poll_loaded(&mut self, ui: &Ui) -> bool {
         if let Some(a) = self.files.poll_image(ui.ctx()) {
             self.art = Some(a);
             return true;

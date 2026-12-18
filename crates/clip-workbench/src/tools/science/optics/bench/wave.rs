@@ -11,6 +11,7 @@ mod plate;
 mod precision;
 mod process;
 mod source;
+mod studio;
 mod train;
 mod vector;
 use super::{
@@ -239,6 +240,7 @@ pub(super) struct Lab {
     display: display::Display,
     job: job::Preview,
     native: native::Session,
+    studio: studio::Session,
     mask_input: ImageInput,
     import: super::data::Import<Jones>,
     complex: Option<Arc<Jones>>,
@@ -292,6 +294,10 @@ fn decode(bytes: &[u8]) -> Result<Jones, String> {
 
 const FIELD_LIMIT: usize = 160 * 1024 * 1024;
 impl Lab {
+    pub(super) fn poll_studio(&mut self, ctx: &egui::Context) {
+        self.studio.poll(ctx);
+    }
+
     fn poll_imports(&mut self, ui: &Ui, project: &mut Project) {
         self.precision.poll(ui, &mut project.wave);
         self.mask_input.poll_loaded(ui);

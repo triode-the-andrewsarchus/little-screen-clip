@@ -113,7 +113,13 @@ impl Session {
         }
     }
 
-    fn actions(&mut self, ui: &mut Ui, save: &mut ToolExport) {
+    fn actions(
+        &mut self,
+        ui: &mut Ui,
+        save: &mut ToolExport,
+        studio: &mut studio::Session,
+        sampling: studio::Sampling,
+    ) {
         let Some(result) = &self.result else {
             return;
         };
@@ -122,6 +128,7 @@ impl Session {
             ui.colored_label(ui.visuals().warn_fg_color, note);
         }
         let pixels = result.after.pixels.clone();
+        studio.button(ui, "Edit rendered photo", &pixels, sampling);
         if ui
             .add_enabled(
                 self.copy.is_none(),
@@ -157,7 +164,14 @@ impl Session {
         }
     }
 
-    pub fn controls(&mut self, ui: &mut Ui, p: &Project, assets: &Assets, save: &mut ToolExport) {
+    pub fn controls(
+        &mut self,
+        ui: &mut Ui,
+        p: &Project,
+        assets: &Assets,
+        save: &mut ToolExport,
+        studio: &mut studio::Session,
+    ) {
         ui.strong("Original photo size");
         ui.weak("Keep every source pixel. Crop the detector to the photo’s aspect ratio.");
         ui.horizontal_wrapped(|ui| {
@@ -215,7 +229,16 @@ impl Session {
         if let Some(e) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
-        self.actions(ui, save);
+        self.actions(
+            ui,
+            save,
+            studio,
+            studio::Sampling {
+                pitch_mm: Some(plan.pitch_mm),
+                nm: p.wave.reference_nm(p.nm),
+                title: "4f photograph",
+            },
+        );
         ui.separator();
         ui.weak("The sampling controls below set the interactive preview.");
     }

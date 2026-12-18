@@ -78,11 +78,9 @@ impl Tools {
     pub(crate) fn poll_files(&mut self, ctx: &egui::Context, visible: Option<Category>) {
         let owner = match visible.filter(|_| !self.finder.open && !self.art.capturing()) {
             Some(Category::Art) => self.art.destination(),
-            Some(Category::Science) => match self.selected.get(&Category::Science).copied() {
-                Some(super::science::OPTICS) => Some(Destination::Optics),
-                Some(super::science::SPEAKER_BOX) => Some(Destination::SpeakerProject),
-                _ => None,
-            },
+            Some(Category::Science) => self
+                .science
+                .destination(self.selected.get(&Category::Science).copied()),
             Some(Category::Audio)
                 if self.selected.get(&Category::Audio) == Some(&super::live_audio::DRUMS) =>
             {

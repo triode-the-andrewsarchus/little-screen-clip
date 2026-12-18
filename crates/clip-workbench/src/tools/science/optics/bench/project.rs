@@ -358,6 +358,7 @@ impl Bench {
         }
     }
     pub fn poll(&mut self, ctx: &egui::Context) {
+        self.wave.poll_studio(ctx);
         let Some(load) = &self.files.pending else {
             return;
         };

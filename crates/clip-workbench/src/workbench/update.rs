@@ -538,7 +538,7 @@ impl WorkbenchApp {
             category,
             ui,
             &self.ui_palette,
-            &self.config.workbench,
+            &self.config,
             self.state_loaded.then_some(self.state.as_ref()),
         ) {
             self.view = WorkbenchView::Tools(tools::Category::Calculator);
