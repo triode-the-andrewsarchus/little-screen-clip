@@ -5,6 +5,7 @@
 
 mod cable;
 mod catalog;
+mod checklist;
 mod model;
 mod render;
 
@@ -35,6 +36,7 @@ pub(super) struct Bench {
     show_labels: bool,
     swap_faces: bool,
     cable: cable::CableState,
+    checklist: checklist::ChecklistState,
 }
 
 impl Default for Bench {
@@ -53,6 +55,7 @@ impl Default for Bench {
             show_labels: true,
             swap_faces: false,
             cable: cable::CableState::default(),
+            checklist: checklist::ChecklistState::default(),
         }
     }
 }
@@ -94,7 +97,12 @@ impl Bench {
                 }
             }
             Mode::Checklist => {
-                ui.weak("Continuity Checklist workspace ready in next commit.");
+                let mut go_cable = false;
+                self.checklist
+                    .show(ui, &mut self.cable.project, &mut go_cable);
+                if go_cable {
+                    self.mode = Mode::Cable;
+                }
             }
         }
     }
@@ -433,23 +441,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn inspector_renders_dual_faces_without_panic_at_min_and_default_sizes() {
+    fn all_three_modes_render_without_panic_at_min_and_default_sizes() {
         let ctx = egui::Context::default();
         let mut bench = Bench::default();
-        for (w, h) in [(960.0, 540.0), (640.0, 400.0)] {
-            let mut raw = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(w, h),
-                )),
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(raw.take(), |ui| {
-                bench.show(ui);
-            });
-            assert!(!out.shapes.is_empty());
-            out.textures_delta.clear();
+        for mode in [Mode::Inspector, Mode::Cable, Mode::Checklist] {
+            bench.mode = mode;
+            for (w, h) in [(960.0, 540.0), (640.0, 400.0)] {
+                let mut raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(w, h),
+                    )),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(raw.take(), |ui| {
+                    bench.show(ui);
+                });
+                assert!(!out.shapes.is_empty());
+                out.textures_delta.clear();
+            }
         }
+    }
+
+    #[test]
+    fn checklist_steps_through_y_cable_shared_nets_and_advances() {
+        let mut bench = Bench::default();
+        bench.checklist.sync(&bench.cable.project.wires);
+        assert_eq!(bench.checklist.step, 0);
+        // TRS insert cable wire 2 (Sleeve -> Send Sleeve) shares net with End C Sleeve & TS links
+        let net = model::net_members(&bench.cable.project, bench.cable.project.wires[2].from);
+        assert!(net.len() >= 3);
+        bench.checklist.record_and_advance(model::CheckStatus::Pass);
+        assert_eq!(bench.checklist.entries[0].status, model::CheckStatus::Pass);
+        assert_eq!(bench.checklist.step, 1);
     }
 
     #[test]
