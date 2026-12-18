@@ -405,7 +405,7 @@ fn paint_spot(ui: &Ui, s: &Spot, r: Rect, radius: f64, psf: bool) {
         } else if r.contains(pos) {
             let grid = (pos - r.min) * (32. / r.width());
             bins[(grid.x as usize).min(31) + 32 * (grid.y as usize).min(31)] +=
-                sample.hit.flux as f32;
+                sample.hit.light.i as f32;
         }
     }
     if psf {

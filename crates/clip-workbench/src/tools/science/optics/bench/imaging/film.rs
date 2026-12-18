@@ -254,7 +254,7 @@ mod gradient_tests {
             );
         }
         for (u, v) in b.into_iter().zip(d) {
-            assert!((u.flux - v.flux).abs() < 1e-8 && (u.point - v.point).norm() < 1e-7);
+            assert!((u.light.i - v.light.i).abs() < 1e-8 && (u.point - v.point).norm() < 1e-7);
         }
     }
 }

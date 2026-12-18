@@ -3,6 +3,7 @@
 //! preserving relative throughput rather than normalizing away vignetting.
 use super::super::{
     Kind, Part, V,
+    detector::{Parameter, Request},
     light::Stokes,
     plate::{Exposure, Progress, Quality},
     sampling::Samples,
@@ -99,6 +100,7 @@ fn extend_edges(grid: &mut [Landing], side: usize) {
 
 #[derive(Clone, Copy)]
 struct Target<'a> {
+    meter: Parameter,
     camera: &'a Train<'a>,
     pairs: &'a [([usize; 2], f64)],
     progress: &'a Progress,
@@ -126,19 +128,20 @@ impl Target<'_> {
             src.light.gradient = 0.;
         }
         let hit = trace(Stokes::emit(&src, row, nm))?;
-        let mut weight = [hit.flux, 0., 0., 0.];
+        let base = self.meter.read(hit.light);
+        let mut weight = [base, 0., 0., 0.];
         if self.measured {
             src.light.degree = 1.;
             for (i, (axis, ellipticity)) in super::super::light::BASIS.into_iter().enumerate() {
                 src.light.axis = axis;
                 src.light.ellipticity = ellipticity;
-                weight[i + 1] = trace(Stokes::emit(&src, row, nm))?.flux - hit.flux;
+                weight[i + 1] = self.meter.read(trace(Stokes::emit(&src, row, nm))?.light) - base;
             }
         }
         if !self.measured && src.light.highlights {
             src.light.degree = 0.;
-            let diffuse = trace(Stokes::emit(&src, row, nm))?.flux;
-            weight = [diffuse, hit.flux - diffuse, 0., 0.];
+            let diffuse = self.meter.read(trace(Stokes::emit(&src, row, nm))?.light);
+            weight = [diffuse, base - diffuse, 0., 0.];
         }
         Some(self.landing(hit, weight, ray.direction.dot(&t.source.axis().push(0.))))
     }
@@ -243,7 +246,14 @@ impl Target<'_> {
             }
         }
         let mut image = sum?;
-        stray.diffuse(&mut image, self.width);
+        if self.meter == Parameter::I {
+            stray.diffuse(&mut image, self.width);
+        } else {
+            // The lumped barrel and diffuse veil are unpolarized.
+            for value in &mut image {
+                *value *= 1. - stray.scatter as f32;
+            }
+        }
         Some((image, fraction))
     }
 
@@ -611,13 +621,19 @@ impl<'a> Plan<'a> {
         })
     }
 
-    fn targets<'b>(&'b self, progress: &'b Progress, measured: bool) -> Vec<Target<'b>> {
+    fn targets<'b>(
+        &'b self,
+        progress: &'b Progress,
+        measured: bool,
+        meter: Parameter,
+    ) -> Vec<Target<'b>> {
         self.setup
             .cameras
             .iter()
             .map(|camera| {
                 let photo = camera.source.is_photo_source();
                 Target {
+                    meter,
                     progress,
                     pairs: &self.pairs,
                     camera,
@@ -654,12 +670,39 @@ pub(in super::super) fn expose(
     cancel: &AtomicBool,
     progress: &Progress,
 ) -> Option<Exposure> {
+    record(
+        Request {
+            scene,
+            input,
+            single,
+            quality,
+            cancel,
+            progress,
+            query: Parameter::I,
+        },
+        settings,
+    )
+}
+
+pub(in super::super) fn record(
+    request: Request<'_, Parameter>,
+    settings: &Settings,
+) -> Option<Exposure> {
+    let Request {
+        scene,
+        input,
+        single,
+        quality,
+        cancel,
+        progress,
+        query,
+    } = request;
     let plan = Plan::new(scene, settings, input, single, quality)?;
     let Input { map, .. } = input;
     let setup = &plan.setup;
     let (w, h) = (plan.w, plan.h);
     let (plate_width, reference, plate) = (plan.plate_width, setup.reference, setup.plate);
-    let targets = plan.targets(progress, map.is_some());
+    let targets = plan.targets(progress, map.is_some(), query);
     progress.begin(
         "Pupil samples",
         3 * targets.iter().map(Target::samples).sum::<usize>(),
@@ -668,15 +711,7 @@ pub(in super::super) fn expose(
     let mut channels = combine(&targets, &source, &plan.depth, single, cancel)?;
     drop(source);
     if !setup.slides {
-        super::super::plate::bleed_aux_sources(
-            scene,
-            single,
-            (w as usize, h as usize),
-            &mut channels,
-            quality,
-            cancel,
-            progress,
-        )?;
+        super::super::plate::bleed_aux_sources(request, (w as usize, h as usize), &mut channels)?;
     }
     if settings.camera.active {
         let mm = [plate_width, 2. * plate.half];

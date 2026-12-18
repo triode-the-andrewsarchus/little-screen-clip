@@ -170,7 +170,7 @@ fn assemblies_pass_axial_rays_in_three_dimensions() {
                 Stokes::emit(t.source, 0., 546.),
             )
             .unwrap();
-        assert!(hit.point.norm() < 1e-6 && hit.flux > 0.);
+        assert!(hit.point.norm() < 1e-6 && hit.light.i > 0.);
     }
 }
 
@@ -213,7 +213,7 @@ fn glass_slab_ghost_has_two_reflections_and_two_transmissions() {
         )
         .unwrap();
     assert_eq!(sequence, vec![20., 153., 167., 153., 167., 300.]);
-    assert!((hit.flux - r * r * (1. - r).powi(2)).abs() < 1e-10);
+    assert!((hit.light.i - r * r * (1. - r).powi(2)).abs() < 1e-10);
 }
 #[test]
 fn spectrum_preserves_neutrals_and_warm_lamp_favors_red() {
@@ -393,7 +393,7 @@ fn folded_arm_and_direct_arm_reach_separate_plate_locations() {
         assert_ne!(hits[0].route, hits[1].route);
         for (i, a) in hits.iter().enumerate() {
             assert!((a.hit.point - V::new(4., -10. * i as f64)).norm() < 1e-7);
-            assert!((a.hit.flux - flux[i]).abs() < 1e-7);
+            assert!((a.hit.light.i - flux[i]).abs() < 1e-7);
         }
     }
 }
@@ -443,7 +443,7 @@ fn crystal_images_have_distinct_routes_and_the_analyzer_extinguishes_each() {
         let one = collect(&p);
         assert_eq!(one.len(), 1);
         assert_eq!(one[0].route, both[k].route);
-        assert!((one[0].hit.flux - 2. * both[k].hit.flux).abs() < 1e-10);
+        assert!((one[0].hit.light.i - 2. * both[k].hit.light.i).abs() < 1e-10);
     }
     assert!(Train::build(&p.scene, &p.imaging).is_err());
 }
@@ -557,7 +557,7 @@ fn skew_detector_history_retains_both_ports_in_the_incidence_frame() {
         .transmission(nm)
         .powf((legs[1].end - legs[1].start).norm() / 10.);
     assert!((exit.incident.light.i - legs[1].light.i * absorption).abs() < 1e-12);
-    assert!((exit.event.transmitted.unwrap().light.i - direct.flux).abs() < 1e-12);
+    assert!((exit.event.transmitted.unwrap().light.i - direct.light.i).abs() < 1e-12);
 
     p.scene.push(Part::new(Kind::Slide, 60.));
     let t = Train::open(&p.scene, &p.scene[0], &p.scene[2], &p.imaging);
@@ -570,7 +570,7 @@ fn skew_detector_history_retains_both_ports_in_the_incidence_frame() {
     let after = replay.legs[2].interface.as_ref().unwrap();
     assert!((after.incident.light.i - 0.25 * exit.incident.light.i).abs() < 1e-12);
     assert!((after.event.reflected.light.v - 0.25 * exit.event.reflected.light.v).abs() < 1e-12);
-    assert!((after.event.transmitted.unwrap().light.i - 0.25 * direct.flux).abs() < 1e-12);
+    assert!((after.event.transmitted.unwrap().light.i - 0.25 * direct.light.i).abs() < 1e-12);
     let ghost = t.replay(ray, nm, light, routes[1]).unwrap();
     let itinerary: Vec<_> = ghost
         .legs

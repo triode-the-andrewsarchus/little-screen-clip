@@ -199,7 +199,7 @@ pub(in super::super::super) fn readout(r: Request<'_>, settings: &Settings) -> O
             .notes
             .push("Before diffuse stray light and barrel scatter.");
     }
-    let targets = plan.targets(r.progress, r.input.map.is_some());
+    let targets = plan.targets(r.progress, r.input.map.is_some(), Parameter::I);
     r.progress.begin(
         "Inspecting pupil",
         targets.iter().map(Target::samples).sum(),

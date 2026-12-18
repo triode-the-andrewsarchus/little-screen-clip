@@ -481,7 +481,7 @@ impl<'a> Train<'a> {
                     let hit = Hit {
                         point: V::new(hit.point.z, hit.point.y),
                         slope: V::new(d.z, d.y) / d.x,
-                        flux: b.light.i,
+                        light: b.light,
                     };
                     receive(Arrival {
                         hit,

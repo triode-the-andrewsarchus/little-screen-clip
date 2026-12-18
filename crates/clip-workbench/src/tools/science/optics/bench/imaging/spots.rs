@@ -27,9 +27,9 @@ impl Moments {
     pub fn fit(points: impl Iterator<Item = Sample> + Clone) -> Option<Self> {
         let mut m = Self::default();
         for Sample { hit: h, .. } in points.clone() {
-            m.weight += h.flux;
-            m.center += h.point * h.flux;
-            m.slope += h.slope * h.flux;
+            m.weight += h.light.i;
+            m.center += h.point * h.light.i;
+            m.slope += h.slope * h.light.i;
         }
         if m.weight < 1e-10 {
             return None;
@@ -39,7 +39,7 @@ impl Moments {
         for Sample { hit: h, .. } in points {
             let p = h.point - m.center;
             let d = h.slope - m.slope;
-            let w = h.flux / m.weight;
+            let w = h.light.i / m.weight;
             m.variance += p.component_mul(&p) * w;
             m.covariance += p.component_mul(&d) * w;
             m.angular += d.component_mul(&d) * w;
@@ -88,9 +88,11 @@ impl Spot {
                 let src = Stokes::emit(t.source, object.y / t.source.half, nm);
                 if let Some(mut hit) = t.trace(ray, nm, src) {
                     let cosine = ray.direction.dot(&t.source.axis().push(0.));
-                    hit.flux *= t.source.angular_radiance(cosine) * cosine.powi(3)
-                        / (1. + hit.slope.norm_squared()).sqrt();
-                    if hit.flux > 0. {
+                    hit.light.scale(
+                        t.source.angular_radiance(cosine) * cosine.powi(3)
+                            / (1. + hit.slope.norm_squared()).sqrt(),
+                    );
+                    if hit.light.i > 0. {
                         samples.push(Sample {
                             hit,
                             channel,
@@ -124,8 +126,8 @@ impl Spot {
         let mut im = V::zeros();
         for s in &self.samples {
             let phase = (s.hit.point - self.fit.center) * (TAU * f);
-            re += phase.map(f64::cos) * s.hit.flux;
-            im += phase.map(f64::sin) * s.hit.flux;
+            re += phase.map(f64::cos) * s.hit.light.i;
+            im += phase.map(f64::sin) * s.hit.light.i;
         }
         let envelope = circular_contrast(f * self.wavelength * 1e-6 * self.fit.fnumber());
         re.zip_map(&im, |r, i| r.hypot(i)) * (envelope / self.fit.weight)
@@ -133,7 +135,7 @@ impl Spot {
     pub fn asymmetry(&self) -> V {
         let mut third = V::zeros();
         for s in &self.samples {
-            third += (s.hit.point - self.fit.center).map(|v| v.powi(3)) * s.hit.flux;
+            third += (s.hit.point - self.fit.center).map(|v| v.powi(3)) * s.hit.light.i;
         }
         third / self.fit.weight / self.fit.variance.sum().max(1e-15)
     }

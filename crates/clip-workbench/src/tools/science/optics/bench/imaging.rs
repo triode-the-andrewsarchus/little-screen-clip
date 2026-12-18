@@ -29,7 +29,7 @@ use super::controls::{reset_field, reset_slider, reset_value_slider};
 use super::view;
 pub(super) use depth::Depth;
 use egui::Ui;
-pub(super) use render::{Input, expose, readout};
+pub(super) use render::{Input, expose, readout, record};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]

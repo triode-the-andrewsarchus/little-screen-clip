@@ -253,7 +253,7 @@ fn draw(ui: &mut Ui, t: &Train, path: [usize; 2], field_frac: f64, h: f32) {
             |pt| points.push(xy(pt.x, pt.y)),
         ) {
             if hit.point.y.abs() <= t.plate.half {
-                power += hit.flux / 96.;
+                power += hit.light.i / 96.;
             }
             if i % 4 == 0 {
                 painter.add(Shape::line(

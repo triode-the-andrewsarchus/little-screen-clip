@@ -145,7 +145,7 @@ pub(super) struct Train<'a> {
 pub(super) struct Hit {
     pub point: V,
     pub slope: V,
-    pub flux: f64,
+    pub light: Stokes,
 }
 
 pub(super) fn pupil_sample(i: usize, n: usize) -> V {
@@ -398,7 +398,7 @@ impl<'a> Train<'a> {
             };
             if p.kind == Plate {
                 visit(leg);
-                return surface.landing(ray.direction, point, light.i);
+                return surface.landing(ray.direction, point, light);
             }
             if !self.admits(i, point) {
                 visit(leg);
@@ -420,7 +420,7 @@ impl<'a> Train<'a> {
 }
 
 impl Surface<'_> {
-    fn landing(&self, direction: Vec3, point: Vec3, flux: f64) -> Option<Hit> {
+    fn landing(&self, direction: Vec3, point: Vec3, light: Stokes) -> Option<Hit> {
         let d = self.local(direction);
         if d.x <= 1e-8 {
             return None;
@@ -428,7 +428,7 @@ impl Surface<'_> {
         Some(Hit {
             point: V::new(point.z, point.y),
             slope: V::new(d.z / d.x, d.y / d.x),
-            flux,
+            light,
         })
     }
     fn interact(

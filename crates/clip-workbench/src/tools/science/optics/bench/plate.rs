@@ -1,7 +1,10 @@
 //! Trace one vertical section and reuse its energy transfer for every column.
 //! The bench models cylindrical optics, invariant along the horizontal axis.
-use super::sampling::{Input, Samples};
 use super::trace::{Emission, End, Kind, Part, Path, propagate};
+use super::{
+    detector::{Parameter, Request},
+    sampling::{Input, Samples},
+};
 use egui::ecolor::gamma_u8_from_linear_f32;
 #[cfg(test)]
 use egui::ecolor::linear_f32_from_gamma_u8;
@@ -95,6 +98,7 @@ type Energy = [f32; 3];
 type Masks = Vec<(usize, bool)>;
 
 struct Impulse {
+    meter: Parameter,
     weights: Vec<Energy>,
     touched_flag: Vec<bool>,
     touched: Vec<usize>,
@@ -118,7 +122,7 @@ impl Impulse {
         let End::Plate(y) = end else { return };
         let n = self.weights.len();
         let dest = bin(y, n);
-        let energy = weight.map(|v| v * path.light.i as f32);
+        let energy = weight.map(|v| v * self.meter.read(path.light) as f32);
         if !path.slides.is_empty() {
             let masks = path
                 .slides
@@ -221,6 +225,7 @@ enum Component {
     Measured(usize),
 }
 struct Film<'a> {
+    meter: Parameter,
     samples: Samples<'a>,
     width: usize,
     out: Vec<Energy>,
@@ -229,6 +234,7 @@ impl<'a> Film<'a> {
     fn new(input: Input<'a>, scene: &[Part], size: [u32; 2], cancel: &AtomicBool) -> Option<Self> {
         let [w, h] = size;
         Some(Self {
+            meter: Parameter::I,
             samples: input.prepare(scene, size, cancel)?,
             width: w as usize,
             out: vec![[0.; 3]; (w * h) as usize],
@@ -236,6 +242,7 @@ impl<'a> Film<'a> {
     }
     fn new_white(h: usize) -> Self {
         Self {
+            meter: Parameter::I,
             samples: Samples::default(),
             width: 1,
             out: vec![[0.; 3]; h],
@@ -356,11 +363,18 @@ impl<'a> Film<'a> {
     fn pass(&mut self, setup: Setup<'_>, component: Component, cancel: &AtomicBool) -> Option<f64> {
         let h = self.out.len() / self.width;
         let mut impulse = Impulse {
+            meter: self.meter,
             weights: vec![[0.; 3]; h],
             touched_flag: vec![false; h],
             touched: Vec::new(),
             masked: Default::default(),
             received: 0.,
+        };
+        // A signed RGB color matching function may produce out-of-gamut
+        // intensity. Preserve signed Q, U and V in spectrally resolved scans.
+        let meter = self.meter;
+        let finish = |v: f32| {
+            if meter == Parameter::I { v.max(0.) } else { v }
         };
         let mut line = vec![[1.; 3]; self.width];
         let mut filtered = line.clone();
@@ -380,7 +394,7 @@ impl<'a> Film<'a> {
             self.illuminate(&mut line, setup.source, y, component)?;
             for dest in impulse.touched.drain(..) {
                 impulse.touched_flag[dest] = false;
-                let weights = std::mem::take(&mut impulse.weights[dest]).map(|v| v.max(0.));
+                let weights = std::mem::take(&mut impulse.weights[dest]).map(finish);
                 if single_ray {
                     for (k, w) in [
                         (dest.saturating_sub(1), 0.25),
@@ -393,8 +407,8 @@ impl<'a> Film<'a> {
                     self.accumulate(dest, &line, weights.map(|w| w * setup.gain));
                 }
             }
-            for ((dest, masks), raw_weights) in impulse.masked.drain() {
-                let weights = raw_weights.map(|v| v.max(0.));
+            for ((dest, masks), raw) in impulse.masked.drain() {
+                let weights = raw.map(finish);
                 filtered.copy_from_slice(&line);
                 for (mask, neg) in masks {
                     for (pixel, m) in filtered.iter_mut().zip(self.row(mask, neg)?) {
@@ -420,6 +434,7 @@ impl<'a> Film<'a> {
     }
 }
 mod detector;
+pub(super) mod polarimeter;
 pub(super) use detector::{lamps, readout};
 
 struct Plan<'a> {
@@ -507,7 +522,29 @@ pub(super) fn expose(
     cancel: &AtomicBool,
     progress: &Progress,
 ) -> Option<Exposure> {
+    record(Request {
+        scene,
+        input,
+        single,
+        quality,
+        cancel,
+        progress,
+        query: Parameter::I,
+    })
+}
+
+pub(super) fn record(request: Request<'_, Parameter>) -> Option<Exposure> {
+    let Request {
+        scene,
+        input,
+        single,
+        quality,
+        cancel,
+        progress,
+        query,
+    } = request;
     let (plan, mut film) = Plan::prepare(scene, single, input, quality, cancel)?;
+    film.meter = query;
     let (w, h) = (film.width as u32, (film.out.len() / film.width) as u32);
     let plate = plan.plate;
     let count = plan.count;
@@ -580,14 +617,19 @@ fn aux_or_photo_params(
 }
 
 pub(super) fn bleed_aux_sources(
-    scene: &[Part],
-    single: Option<f64>,
+    request: Request<'_, Parameter>,
     (w, h): (usize, usize),
     channels: &mut [(Vec<f32>, f32); 3],
-    quality: Quality,
-    cancel: &AtomicBool,
-    progress: &Progress,
 ) -> Option<()> {
+    let Request {
+        scene,
+        single,
+        quality,
+        cancel,
+        progress,
+        query,
+        ..
+    } = request;
     let Some(plate) = scene.iter().find(|p| p.kind == Kind::Plate) else {
         return Some(());
     };
@@ -600,6 +642,7 @@ pub(super) fn bleed_aux_sources(
     }
     let spectral = super::spectrum::uses_spectral(scene);
     let mut film = Film::new_white(h);
+    film.meter = query;
     let steps = aux.iter().map(|s| film.rows(s)).sum();
     progress.begin("Lamp rows", steps);
     for source in aux {
@@ -624,7 +667,7 @@ pub(super) fn bleed_aux_sources(
         }
         for c in 0..3 {
             let add = bleed[c];
-            if add > 0. {
+            if add != 0. {
                 let row = &mut channels[c].0[y * w..(y + 1) * w];
                 for px in row {
                     *px += add;

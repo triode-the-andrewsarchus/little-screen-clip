@@ -45,7 +45,8 @@ impl Target<'_> {
                     } else {
                         coeff[k] = 1.;
                     }
-                    let point = self.landing(hit, coeff.map(|v| v * hit.flux), cos);
+                    let energy = self.meter.read(hit.light);
+                    let point = self.landing(hit, coeff.map(|v| v * energy), cos);
                     let nodes = paths.entry(route).or_default();
                     if let Some(last) = nodes.last_mut().filter(|n| n.index == index) {
                         for (weight, w) in last.point.weight.iter_mut().zip(point.weight) {

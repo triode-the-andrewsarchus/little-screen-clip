@@ -188,15 +188,36 @@ impl Report {
     }
 }
 
+/// Project each arriving ray in its transported camera basis. Selection
+/// happens after branching so a signed sample never enters energy pruning.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(super) enum Parameter {
+    #[default]
+    I,
+    Q,
+    U,
+    V,
+}
+impl Parameter {
+    pub fn read(self, light: Stokes) -> f64 {
+        match self {
+            Self::I => light.i,
+            Self::Q => light.q,
+            Self::U => light.u,
+            Self::V => light.v,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
-pub(super) struct Request<'a> {
+pub(super) struct Request<'a, T = Query> {
     pub scene: &'a [Part],
     pub input: super::imaging::Input<'a>,
     pub single: Option<f64>,
     pub quality: super::plate::Quality,
     pub cancel: &'a AtomicBool,
     pub progress: &'a super::plate::Progress,
-    pub query: Query,
+    pub query: T,
 }
 
 pub(super) fn pixel_uv(idx: usize, width: usize, height: usize) -> V {

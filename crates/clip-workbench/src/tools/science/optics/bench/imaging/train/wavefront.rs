@@ -137,7 +137,7 @@ impl<'a> Sampler<'a> {
             path += surface.segment(self.model, nm, delta, normal.dot(&ray.direction))?;
             let p = surface.part;
             if p.kind == Plate {
-                let hit = surface.landing(ray.direction, point, light.i)?;
+                let hit = surface.landing(ray.direction, point, light)?;
                 return Some(hit.pupil_ray(self.model, uv, path, cosine));
             }
             if p.kind == Thin {
@@ -174,7 +174,7 @@ impl Hit {
             point: self.point.into(),
             slope: self.slope.into(),
             path_mm,
-            power: self.flux * factor,
+            power: self.light.i * factor,
         }
     }
 }
