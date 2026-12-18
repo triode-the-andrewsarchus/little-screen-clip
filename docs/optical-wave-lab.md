@@ -436,10 +436,20 @@ The transmission threshold is the fraction of input power that must reach the de
 
 ## Save and exchange optical data
 
-**Save JSON…** stores the apparatus, wave settings, procedural masks, drawings and source design. External pictures, calibration stacks, imported fields and map pixels remain separate. Reopen those inputs when moving a project. A layout keeps image mask settings. Save a matching `.lscmask` as well to carry the actual pixels.
+Choose **Save JSON…** for a reusable apparatus. It keeps wave settings, procedural masks, drawings and source design. When you reopen a JSON layout, supply the pictures, fields or calibrated inputs separately. A layout remembers the image mask settings. A matching `.lscmask` carries the actual pixels.
+
+Choose **Portable…** to take the experiment and its input data to another machine.
+
+1. Check the inventory. It starts with just the images, maps or complex field used by the current view. A programmed resolution target, for example, leaves your previous photograph out of the file.
+2. To compare engines, check **Include both ray and wave inputs**. For further painting or estimation, check **Include source-editor photos and maps**. These choices can include private pictures. The menu shows the image sizes and total sample bytes.
+3. Choose **Save LSCBENCH…** or **Copy project**. The destination bench can use **Open…**, a file drop or **Portable… → Paste project**. Files shows a small input preview when available. Reopening computes the result again.
+4. **Swap back** exchanges this project with the previous setup, including its photo and layout history. Only one previous setup is retained. If you edit the layout or replace an input while opening a project, choose whether to keep your edits or install the incoming project.
+
+A portable project retains the active reconstructed Stokes values. Save a separate `.lsccapture` to refit the original exposures or inspect their residuals. A source editor that estimates neural depth still needs its local model. Cached previews, optimization runs and unrelated studio sessions stay on the original machine.
 
 | Transfer | Preserved data | How to use it |
 | --- | --- | --- |
+| `.lscbench` | Layout with selected source, detector, image mask and optional authoring data | **Portable…** lists the inputs and lets you copy the complete project. |
 | `.lscfield` | Complex scalar or two-component Jones amplitudes, wavelength, grid pitch and plane label | **Inspect** a coherent plane and save or **Copy field**. Choose **Complex field** to reopen or paste. |
 | `.lscstokes` | Floating-point RGB I/Q/U/V, source origin, optional pitch and simulation metadata | Save a measured or authored map, or export a simulated detector before its viewing analyzer. Open or paste in capture. |
 | `.lsccapture` | Native analyzer exposures with instrument settings, or settings only | **Capture file** saves, opens and copies a stack. Files shows the recorded exposures before alignment. |

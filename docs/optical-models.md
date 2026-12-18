@@ -247,11 +247,16 @@ The [optical archive](../crates/clip-optics/src/archive.rs) begins with ASCII `L
 
 | File | Sample order | Native clipboard limit |
 | --- | --- | --- |
+| `.lscbench` | Layout and selected optical, native RGB or RGBA8 inputs. Up to 1 GiB per file. | 128 MiB |
 | `.lscfield` | Real and imaginary f64, S then P for Jones. 16 or 32 bytes/pixel. | 64 MiB |
 | `.lscstokes` | RGB triplets of f32 for I, Q, U then V. 48 bytes/pixel. | 128 MiB |
 | `.lsccapture` | Instrument settings and optional exposure planes. Row-major interleaved RGB, u8, little-endian u16 or little-endian f32 per frame. 3, 6 or 12 bytes/pixel. | 128 MiB |
 | `.lsclight` | The optional `array` header records position type, counts, center and step. Whole views follow in row order, each containing row-major linear RGB or RGB Stokes triplets. 12 or 48 bytes/ray. | 128 MiB |
 | `.lscmask` | JSON v1 stores procedural settings and drawings. Version 2 also stores the polarization response. Version 3 adds the active image and physical placement. | 66 MiB |
+
+The [portable project](../crates/clip-optics/src/archive/bundle.rs) starts with `LSCBEN01`, a little-endian u32 length and up to 16 KiB of UTF-8 JSON describing the ordered sections. The mandatory layout is limited to 4 MiB. The optional preview comes first and fits within 448 × 448 pixels. Other entries carry straight-alpha RGBA8, native RGB using the capture sample order, or one complete optical array or field. Each role appears at most once. The file contains no input paths or nested projects. A final SHA-256 digest covers all preceding bytes. Files can show the inventory and preview before that check. Copy and project load check the entire digest. Only the workbench interprets the layout and verifies its source dependencies.
+
+The workbench stages incoming data on a worker, checks the source identity and swaps the complete project into view. Native RGB samples stream in blocks. Encoded optical maps can temporarily occupy a second buffer. Allow additional memory for previews, the previous project and any in-flight render. A project saves the optical input samples at their selected resolution, including any deliberate reduction during capture. Use the capture format to preserve the complete measurement set.
 
 The [image mask format](../crates/clip-optics/src/archive/mask_file.rs) uses `LSCMSK03`, a little-endian u32 header length, up to 1 MiB of JSON with the drawing and plate settings, the image and a 32-byte SHA-256 digest of the preceding bytes. The image contains row-major RGBA8 with straight alpha, up to 16,777,216 pixels with sides no longer than 16,384. Values are decoded from sRGB and weighted by coverage in linear light before luminance conversion. Saving with the image disabled uses the older JSON format, limited to 1 MiB. The receiving apparatus supplies the source and analyzer.
 
