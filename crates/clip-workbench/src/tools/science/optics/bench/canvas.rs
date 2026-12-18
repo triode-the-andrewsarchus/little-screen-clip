@@ -23,6 +23,67 @@ pub(super) enum DragMode {
     Pan,
 }
 
+impl DragMode {
+    fn edit(&mut self, part: &mut Part, s: &Surface, point: Pos2, free: bool) {
+        let d = s.unmap(point) - part.pos;
+        let local = V::new(d.dot(&part.axis()), d.dot(&part.tangent()));
+        match self {
+            Self::Rotate {
+                start_pointer_angle,
+                start_part_angle,
+            } => {
+                if point.distance(s.map(part.pos)) >= 8. {
+                    let angle = d.y.atan2(d.x).to_degrees();
+                    let base = *start_pointer_angle.get_or_insert(angle);
+                    part.angle = snap_angle(*start_part_angle + (angle - base), free).0;
+                }
+            }
+            Self::Aperture => {
+                let r = local.y.abs();
+                part.half = if free || r < 1. { r } else { r.round() }.clamp(part.min_half(), 500.);
+            }
+            Self::Focal if local.x.abs() >= 5. => {
+                part.negative = local.x < 0.;
+                let f = local.x.abs();
+                part.focal = if free { f } else { (f / 5.).round() * 5. }.clamp(5., 2000.);
+            }
+            Self::ContourVertex { .. } | Self::ContourBulge { .. } => {
+                self.reshape(part, local, free)
+            }
+            _ => {}
+        }
+    }
+
+    fn reshape(self, part: &mut Part, local: V, free: bool) {
+        let Some(custom_glass::CustomGlass::Contour { nodes }) = &mut part.custom_glass else {
+            return;
+        };
+        match self {
+            Self::ContourVertex { vertex } if vertex < nodes.len() => {
+                let pos = local.map(|v| if free { v } else { v.round() }.clamp(-500., 500.));
+                nodes[vertex].x = pos.x;
+                nodes[vertex].y = pos.y;
+            }
+            Self::ContourBulge { edge } if nodes.len() >= 2 && edge < nodes.len() => {
+                let (a, b) = contour_edge(nodes, edge);
+                let bulge = custom_glass::bulge_from_point(a, b, local);
+                nodes[edge].bulge = if !free && bulge.abs() < 0.03 {
+                    0.
+                } else {
+                    bulge
+                };
+            }
+            _ => {}
+        }
+    }
+}
+
+fn contour_edge(nodes: &[custom_glass::ContourNode], i: usize) -> (V, V) {
+    let a = &nodes[i];
+    let b = &nodes[(i + 1) % nodes.len()];
+    (V::new(a.x, a.y), V::new(b.x, b.y))
+}
+
 pub(super) fn normalize_angle(deg: f64) -> f64 {
     let mut a = (deg + 180.).rem_euclid(360.) - 180.;
     if a <= -180. {
@@ -558,6 +619,52 @@ impl Bench {
             }
         }
     }
+    fn begin_drag(&mut self, r: &egui::Response, s: &Surface) -> Option<DragMode> {
+        let p = r
+            .ctx
+            .input(|i| i.pointer.press_origin())
+            .or_else(|| r.interact_pointer_pos())?;
+        let at = s.unmap(p);
+        let modifiers = r.ctx.input(|i| i.modifiers);
+        if modifiers.alt && r.drag_started() {
+            return Some(DragMode::Measure {
+                start: at,
+                current: at,
+            });
+        }
+        if let Some(mode) = self.contour_handle_hit(s, p, r.double_clicked()) {
+            return mode;
+        }
+        let scene = &mut self.project.scene;
+        if r.double_clicked() {
+            if let Some(i) = s.select(scene, p) {
+                let part = &mut scene[i];
+                part.angle = Part::new(part.kind, 0.).angle;
+            } else {
+                self.camera.fit(scene);
+            }
+            return None;
+        }
+        if let Some(grab) = scene
+            .get(self.selected)
+            .and_then(|part| s.handle_drag(part, p))
+        {
+            return Some(grab);
+        }
+        let Some(i) = s.select(scene, p) else {
+            return r.drag_started().then_some(DragMode::Pan);
+        };
+        self.selected = i;
+        let part = &scene[i];
+        Some(if modifiers.shift {
+            s.start_rotation(part, p)
+        } else {
+            DragMode::Translate {
+                offset: part.pos - at,
+            }
+        })
+    }
+
     fn drag(
         &mut self,
         ui: &Ui,
@@ -566,209 +673,46 @@ impl Bench {
         sys_focus: Option<(V, bool)>,
         nm: f64,
     ) {
-        let shift = ui.input(|i| i.modifiers.shift);
-        let alt = ui.input(|i| i.modifiers.alt);
-        let bypass_snap = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
         self.snap_hud = None;
         if r.drag_started() || r.clicked() {
-            self.grab = None;
-            let Some(p) = r
-                .ctx
-                .input(|i| i.pointer.press_origin())
-                .or_else(|| r.interact_pointer_pos())
-            else {
-                return;
-            };
-            let at = s.unmap(p);
-            let rotate = |part: &Part| {
-                let delta = p - s.map(part.pos);
-                let start_pointer_angle = (delta.length() >= 6.)
-                    .then(|| (at.y - part.pos.y).atan2(at.x - part.pos.x).to_degrees());
-                DragMode::Rotate {
-                    start_pointer_angle,
-                    start_part_angle: part.angle,
-                }
-            };
-            if alt && r.drag_started() {
-                self.grab = Some(DragMode::Measure {
-                    start: at,
-                    current: at,
-                });
-            } else if let Some(hit_contour) = self.contour_handle_hit(s, p, r.double_clicked()) {
-                self.grab = hit_contour;
-            } else if r.double_clicked() {
-                if let Some(i) = s.select(&self.project.scene, p) {
-                    let part = &mut self.project.scene[i];
-                    part.angle = Part::new(part.kind, 0.).angle;
-                } else {
-                    self.camera.fit(&self.project.scene);
-                }
-            } else if let Some(knob) = self
-                .project
-                .scene
-                .get(self.selected)
-                .map(|part| s.rotation_handle(part))
-                && knob.distance(p) <= 10.
-            {
-                self.grab = Some(rotate(&self.project.scene[self.selected]));
-            } else if let Some(grip) = self
-                .project
-                .scene
-                .get(self.selected)
-                .and_then(|part| s.aperture_handle(part))
-                && grip.distance(p) <= 9.
-            {
-                self.grab = Some(DragMode::Aperture);
-            } else if let Some(grip) = self
-                .project
-                .scene
-                .get(self.selected)
-                .and_then(|part| s.focal_handle(part))
-                && grip.distance(p) <= 10.
-            {
-                self.grab = Some(DragMode::Focal);
-            } else if let Some(i) = s.select(&self.project.scene, p) {
-                self.selected = i;
-                let part = &self.project.scene[i];
-                self.grab = Some(if shift {
-                    rotate(part)
-                } else {
-                    DragMode::Translate {
-                        offset: part.pos - at,
-                    }
-                });
-            } else if r.drag_started() {
-                self.grab = Some(DragMode::Pan);
-            }
+            self.grab = self.begin_drag(r, s);
         }
-        if r.dragged()
-            && let Some(point) = r.interact_pointer_pos()
-        {
-            match self.grab {
-                Some(DragMode::Translate { offset }) => {
-                    let raw = bounded(s.unmap(point) + offset);
-                    let (snapped, guide, label) = snap::snap_translation(
-                        raw,
-                        self.selected,
-                        &self.project.scene,
-                        sys_focus,
-                        s.scale,
-                        nm,
-                        bypass_snap,
-                    );
-                    self.project.move_component(self.selected, bounded(snapped));
-                    if let (Some(guide), Some(label)) = (guide, label) {
-                        self.snap_hud = Some((guide, label));
-                    }
-                }
-                Some(DragMode::Rotate {
-                    mut start_pointer_angle,
-                    start_part_angle,
-                }) => {
-                    if let Some(part) = self.project.scene.get_mut(self.selected) {
-                        let center_px = s.map(part.pos);
-                        if (point - center_px).length() >= 8. {
-                            let at = s.unmap(point);
-                            let cur = (at.y - part.pos.y).atan2(at.x - part.pos.x).to_degrees();
-                            let base = match start_pointer_angle {
-                                Some(b) => b,
-                                None => {
-                                    start_pointer_angle = Some(cur);
-                                    self.grab = Some(DragMode::Rotate {
-                                        start_pointer_angle,
-                                        start_part_angle,
-                                    });
-                                    cur
-                                }
-                            };
-                            let (snapped, _) =
-                                snap_angle(start_part_angle + (cur - base), bypass_snap);
-                            part.angle = snapped;
-                        }
-                    }
-                }
-                Some(DragMode::Aperture) => {
-                    if let Some(part) = self.project.scene.get_mut(self.selected) {
-                        let at = s.unmap(point);
-                        let raw = (at - part.pos).dot(&part.tangent()).abs();
-                        part.half = if bypass_snap || raw < 1. {
-                            raw
-                        } else {
-                            raw.round()
-                        }
-                        .clamp(part.min_half(), 500.);
-                    }
-                }
-                Some(DragMode::Focal) => {
-                    if let Some(part) = self.project.scene.get_mut(self.selected) {
-                        let at = s.unmap(point);
-                        let f = (at - part.pos).dot(&part.axis());
-                        if f.abs() >= 5. {
-                            part.negative = f < 0.;
-                            part.focal = if bypass_snap {
-                                f.abs()
-                            } else {
-                                (f.abs() / 5.).round() * 5.
-                            }
-                            .clamp(5., 2000.);
-                        }
-                    }
-                }
-                Some(DragMode::ContourVertex { vertex }) => {
-                    if let Some(part) = self.project.scene.get_mut(self.selected) {
-                        let d = s.unmap(point) - part.pos;
-                        let mut lx = d.dot(&part.axis());
-                        let mut ly = d.dot(&part.tangent());
-                        if !bypass_snap {
-                            lx = lx.round();
-                            ly = ly.round();
-                        }
-                        if let Some(super::custom_glass::CustomGlass::Contour { nodes }) =
-                            &mut part.custom_glass
-                            && let Some(node) = nodes.get_mut(vertex)
-                        {
-                            node.x = lx.clamp(-500., 500.);
-                            node.y = ly.clamp(-500., 500.);
-                        }
-                    }
-                }
-                Some(DragMode::ContourBulge { edge }) => {
-                    if let Some(part) = self.project.scene.get_mut(self.selected) {
-                        let d = s.unmap(point) - part.pos;
-                        let local = V::new(d.dot(&part.axis()), d.dot(&part.tangent()));
-                        if let Some(super::custom_glass::CustomGlass::Contour { nodes }) =
-                            &mut part.custom_glass
-                            && nodes.len() >= 2
-                            && edge < nodes.len()
-                        {
-                            let a = V::new(nodes[edge].x, nodes[edge].y);
-                            let next = &nodes[(edge + 1) % nodes.len()];
-                            let b = V::new(next.x, next.y);
-                            let mut bulge = super::custom_glass::bulge_from_point(a, b, local);
-                            if !bypass_snap && bulge.abs() < 0.03 {
-                                bulge = 0.;
-                            }
-                            nodes[edge].bulge = bulge;
-                        }
-                    }
-                }
-                Some(DragMode::Measure { start, .. }) => {
-                    self.grab = Some(DragMode::Measure {
-                        start,
-                        current: s.unmap(point),
-                    });
-                }
-                Some(DragMode::Pan) | None => {
-                    let delta = r.drag_delta();
-                    self.camera.center = bounded(
-                        self.camera.center - V::new(delta.x as f64, delta.y as f64) / s.scale,
-                    );
+        if r.drag_stopped() {
+            self.grab = None;
+        }
+        let Some(point) = r.interact_pointer_pos().filter(|_| r.dragged()) else {
+            return;
+        };
+        let free = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
+        match &mut self.grab {
+            Some(DragMode::Translate { offset }) => {
+                let raw = bounded(s.unmap(point) + *offset);
+                let (snapped, guide, label) = snap::snap_translation(
+                    raw,
+                    self.selected,
+                    &self.project.scene,
+                    sys_focus,
+                    s.scale,
+                    nm,
+                    free,
+                );
+                self.project.move_component(self.selected, bounded(snapped));
+                self.snap_hud = guide.zip(label);
+            }
+            Some(DragMode::Measure { current, .. }) => *current = s.unmap(point),
+            Some(DragMode::Pan) | None => {
+                let d = r.drag_delta();
+                self.camera.center =
+                    bounded(self.camera.center - V::new(d.x as f64, d.y as f64) / s.scale);
+            }
+            Some(mode) => {
+                if let Some(part) = self.project.scene.get_mut(self.selected) {
+                    mode.edit(part, s, point, free);
                 }
             }
-        } else if r.drag_stopped() {
-            self.grab = None;
         }
     }
+
     fn draw_aperture_and_focal_handles(
         &self,
         ui: &Ui,
@@ -843,8 +787,7 @@ impl Bench {
         }
         let n = nodes.len();
         for i in 0..n {
-            let a = V::new(nodes[i].x, nodes[i].y);
-            let b = V::new(nodes[(i + 1) % n].x, nodes[(i + 1) % n].y);
+            let (a, b) = contour_edge(nodes, i);
             let mid = super::custom_glass::arc_midpoint(a, b, nodes[i].bulge);
             if s.map(to_world(mid.x, mid.y)).distance(p) <= 9. {
                 if double_clicked {
@@ -868,8 +811,7 @@ impl Bench {
         };
         let n = nodes.len();
         for i in 0..n {
-            let a = V::new(nodes[i].x, nodes[i].y);
-            let b = V::new(nodes[(i + 1) % n].x, nodes[(i + 1) % n].y);
+            let (a, b) = contour_edge(nodes, i);
             let mid = super::custom_glass::arc_midpoint(a, b, nodes[i].bulge);
             let gm = s.map(part.world(mid.x, mid.y));
             let mh = r.hover_pos().is_some_and(|p| p.distance(gm) <= 9.);
@@ -1439,6 +1381,34 @@ impl Surface {
             self.map(p.world(0., -p.half))
         }
     }
+    fn start_rotation(&self, part: &Part, p: Pos2) -> DragMode {
+        let d = self.unmap(p) - part.pos;
+        let start_pointer_angle =
+            (p.distance(self.map(part.pos)) >= 6.).then(|| d.y.atan2(d.x).to_degrees());
+        DragMode::Rotate {
+            start_pointer_angle,
+            start_part_angle: part.angle,
+        }
+    }
+
+    fn handle_drag(&self, part: &Part, p: Pos2) -> Option<DragMode> {
+        if self.rotation_handle(part).distance(p) <= 10. {
+            Some(self.start_rotation(part, p))
+        } else if self
+            .aperture_handle(part)
+            .is_some_and(|g| g.distance(p) <= 9.)
+        {
+            Some(DragMode::Aperture)
+        } else if self
+            .focal_handle(part)
+            .is_some_and(|g| g.distance(p) <= 10.)
+        {
+            Some(DragMode::Focal)
+        } else {
+            None
+        }
+    }
+
     fn rotation_handle(&self, p: &Part) -> Pos2 {
         let tip = self.rotation_tip(p);
         let up = self.map(p.world(0., -1.)) - self.map(p.pos);
@@ -1461,7 +1431,7 @@ impl Surface {
         if p.kind != Thin {
             return None;
         }
-        let f = if p.negative { -p.focal } else { p.focal };
+        let f = p.signed_focal();
         Some(self.map(p.world(f, 0.)))
     }
     fn unmap(&self, p: Pos2) -> V {
@@ -1854,6 +1824,68 @@ mod tests {
         let (free, snapped) = snap_angle(372.4, true);
         assert!(!snapped);
         assert!((free - 12.4).abs() < 1e-9);
+    }
+
+    #[test]
+    fn rotated_lens_grips_follow_the_local_axes_and_flip_the_focal_sign() {
+        let mut bench = Bench::default();
+        bench.selected = 1;
+        let lens = &mut bench.project.scene[1];
+        lens.angle = 30.;
+        let start = lens.pos;
+        let mut h = egui_kittest::Harness::builder()
+            .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+            .with_size(vec2(940., 600.))
+            .build_ui_state(
+                |ui, (bench, points): &mut (Bench, [Pos2; 6])| {
+                    let (r, response) =
+                        ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+                    let surface = Surface {
+                        paint: ui.painter_at(r),
+                        rect: r,
+                        scale: 3.,
+                        center: bench.project.scene[1].pos,
+                    };
+                    bench.drag(ui, &response, &surface, None, 550.);
+                    let p = &bench.project.scene[1];
+                    *points = [
+                        surface.aperture_handle(p).unwrap(),
+                        surface.map(p.world(1.4, 14.83)),
+                        surface.focal_handle(p).unwrap(),
+                        surface.map(p.world(-58.9, -3.)),
+                        surface.rotation_handle(p),
+                        surface.map(p.world(10., 0.)),
+                    ];
+                },
+                (bench, [Pos2::ZERO; 6]),
+            );
+        for grip in [0, 2, 4] {
+            let positions = h.state().1;
+            drag_between(&mut h, positions[grip], positions[grip + 1]);
+            assert!(h.state().0.grab.is_none());
+        }
+        let p = &h.state().0.project.scene[1];
+        assert_eq!(p.pos, start);
+        assert_eq!(p.half, 15.);
+        assert!(p.negative);
+        assert_eq!(p.focal, 60.);
+        assert_eq!(p.angle, 120.);
+    }
+
+    #[test]
+    fn contour_midpoint_drag_and_bulge_recovery_agree() {
+        let mut p = Part::new(GlassShape, 0.);
+        p.custom_glass = Some(custom_glass::CustomGlass::d_lens());
+        DragMode::ContourVertex { vertex: 0 }.reshape(&mut p, V::new(-14.6, -18.4), false);
+        let target = V::new(-21.5, 6.25);
+        DragMode::ContourBulge { edge: 0 }.reshape(&mut p, target, true);
+        let Some(custom_glass::CustomGlass::Contour { nodes }) = p.custom_glass else {
+            panic!("missing contour");
+        };
+        let (a, b) = contour_edge(&nodes, 0);
+        assert_eq!(a, V::new(-15., -18.));
+        assert!((nodes[0].bulge + 0.5).abs() < 1e-10);
+        assert!((custom_glass::arc_midpoint(a, b, nodes[0].bulge) - target).norm() < 1e-10);
     }
 
     #[test]

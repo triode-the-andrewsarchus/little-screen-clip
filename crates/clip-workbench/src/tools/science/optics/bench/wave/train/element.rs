@@ -261,7 +261,7 @@ pub(super) fn apply(
     let pitch = g.pitch_mm();
     match p.kind {
         Thin => {
-            let f = if p.negative { -p.focal } else { p.focal };
+            let f = p.signed_focal();
             if r.min(g.span_mm() / 2f64.sqrt() + dy.abs()) * pitch
                 > g.wavelength_mm() * f.abs() * 0.5
             {

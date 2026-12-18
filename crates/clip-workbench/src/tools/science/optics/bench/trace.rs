@@ -273,6 +273,14 @@ impl Part {
     pub fn active_photo(parts: &[Self]) -> Option<&Self> {
         parts.iter().find(|p| p.is_photo_source())
     }
+    /// Thin lenses store a positive distance and a separate diverging flag.
+    pub fn signed_focal(&self) -> f64 {
+        if self.negative {
+            -self.focal
+        } else {
+            self.focal
+        }
+    }
     pub fn axis(&self) -> V {
         if self.angle == 0. {
             return V::new(1., 0.);
@@ -772,8 +780,7 @@ impl Path {
         let axis = p.axis();
         let tangent = p.tangent();
         let facing = axis.dot(&self.ray.d);
-        let slope = tangent.dot(&self.ray.d) / facing.abs()
-            - h / if p.negative { -p.focal } else { p.focal };
+        let slope = tangent.dot(&self.ray.d) / facing.abs() - h / p.signed_focal();
         self.ray.d = (axis * facing.signum() + tangent * slope).normalize();
     }
     fn diffract(&mut self, p: &Part, nm: f64, branches: &mut Vec<Self>) -> bool {

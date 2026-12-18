@@ -117,20 +117,10 @@ impl<'a> Sampler<'a> {
             let p = surface.part;
             if p.kind == Plate {
                 let hit = surface.landing(ray.direction, point, light.i)?;
-                let factor = match self.model {
-                    Model::Paraxial => 1.,
-                    Model::Refracted => cosine.powi(3) / (1. + hit.slope.norm_squared()).sqrt(),
-                };
-                return Some(PupilRay {
-                    pupil: uv.into(),
-                    point: hit.point.into(),
-                    slope: hit.slope.into(),
-                    path_mm: path,
-                    power: hit.flux * factor,
-                });
+                return Some(hit.pupil_ray(self.model, uv, path, cosine));
             }
             if p.kind == Thin {
-                let f = if p.negative { -p.focal } else { p.focal };
+                let f = p.signed_focal();
                 path -= 0.5 * (point.y * point.y + point.z * point.z) / f;
                 if self.model == Model::Refracted {
                     surface.phase_plate(&mut ray, &mut light, point, f)?;
@@ -146,6 +136,24 @@ impl<'a> Sampler<'a> {
             )?;
         }
         None
+    }
+}
+
+impl Hit {
+    /// Angle weighting belongs to the refracted pupil. The paraxial
+    /// model uses the projected entrance area throughout.
+    fn pupil_ray(self, model: Model, uv: V, path_mm: f64, cosine: f64) -> PupilRay {
+        let factor = match model {
+            Model::Paraxial => 1.,
+            Model::Refracted => cosine.max(0.).powi(3) / (1. + self.slope.norm_squared()).sqrt(),
+        };
+        PupilRay {
+            pupil: uv.into(),
+            point: self.point.into(),
+            slope: self.slope.into(),
+            path_mm,
+            power: self.flux * factor,
+        }
     }
 }
 

@@ -422,7 +422,7 @@ impl Surface<'_> {
         match p.kind {
             Thin => {
                 let d = self.local(ray.direction);
-                let f = if p.negative { -p.focal } else { p.focal };
+                let f = p.signed_focal();
                 let incoming = ray.direction;
                 ray.direction = self
                     .vector(Vec3::new(
