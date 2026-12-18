@@ -76,7 +76,7 @@ impl Pixel {
 
     /// A photographic negative inverts the displayed sRGB value while
     /// preserving normalized Stokes components wherever the input has light.
-    fn negative(mut self) -> Self {
+    pub(in super::super::super) fn negative(mut self) -> Self {
         for c in 0..3 {
             let old = self.i[c];
             let new = linear_from_gamma(1. - gamma_from_linear(old.clamp(0., 1.)));

@@ -63,6 +63,7 @@ pub type Shots = Vec<Option<Arc<Shot>>>;
 #[derive(Clone)]
 pub struct ResultImage {
     pub map: Arc<Map>,
+    pub angular: Option<Arc<clip_optics::lightfield::Stack>>,
     pub preview: Arc<Map>,
     pub total: Arc<RgbaImage>,
     pub small: Arc<RgbaImage>,
@@ -88,6 +89,7 @@ impl ResultImage {
         };
         Self {
             texture: texture(ctx, &small),
+            angular: None,
             map,
             preview,
             total,

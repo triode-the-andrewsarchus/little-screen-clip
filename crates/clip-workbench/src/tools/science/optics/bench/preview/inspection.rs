@@ -421,6 +421,7 @@ mod tests {
                 full: image,
                 map: None,
                 small_map: None,
+                angular: None,
             };
             let top = ui.cursor().top();
             let left = ui.cursor().left();

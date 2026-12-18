@@ -162,6 +162,7 @@ impl Capture {
         let r = self.active.as_ref()?;
         Some(preview::Source {
             original: &r.texture,
+            angular: r.angular.as_ref(),
             full: &r.total,
             small: &r.small,
             small_map: Some(&r.preview),

@@ -138,10 +138,11 @@ impl Read<'_> {
                 return None;
             }
             let pupil = pupil_sample(i, n);
+            let src = src.incident(target, pupil, r.cancel)?;
             target.projections(
                 sample,
                 pupil,
-                src,
+                &src,
                 self.depth,
                 r.cancel,
                 |route, grid, pixels| {
@@ -165,7 +166,7 @@ impl Read<'_> {
                                     landing: p,
                                 },
                                 self.depth,
-                                src,
+                                &src,
                                 r.scene,
                             )
                         });
@@ -224,6 +225,9 @@ pub(in super::super::super) fn readout(r: Request<'_>, settings: &Settings) -> O
     }
     Some(read.report)
 }
+
+#[cfg(test)]
+mod angular;
 
 #[cfg(test)]
 mod tests {

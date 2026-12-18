@@ -749,6 +749,7 @@ impl Bench {
                     full: &art.full,
                     map: None,
                     small_map: None,
+                    angular: None,
                 })
             });
             let Some(source) = source else {

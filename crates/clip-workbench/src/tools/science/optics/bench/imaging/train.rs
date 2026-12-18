@@ -275,6 +275,27 @@ impl<'a> Train<'a> {
         let pupil = self.surfaces[self.pupil];
         (pupil.part.half, pupil.origin.x - self.source.pos.x)
     }
+    /// Describe the same ray family as launch/emit, expressed in the
+    /// emitter frame. In an open layout a free source can emit parallel
+    /// bundles without targeting a particular surface.
+    pub fn aim_at(&self, sample: V, open: bool) -> clip_optics::lightfield::Aim {
+        use clip_optics::lightfield::Aim;
+        let target = if open {
+            self.aim
+        } else {
+            Some(self.surfaces[self.pupil])
+        };
+        let p = self.source;
+        let Some(stop) = target else {
+            return Aim::Parallel((sample * p.photo_slope()).into());
+        };
+        let delta = stop.position(sample * stop.part.half) - p.pos.push(0.);
+        Aim::Point {
+            offset_mm: [delta.z, delta.dot(&p.tangent().push(0.))],
+            distance_mm: delta.dot(&p.axis().push(0.)),
+        }
+    }
+
     pub fn launch(&self, object: V, pupil: V, depth: f64) -> Option<Ray> {
         let p = self.source.world(depth, object.y);
         let point = Vec3::new(p.x, p.y, object.x);

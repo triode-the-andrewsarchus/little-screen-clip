@@ -5,6 +5,7 @@ use super::super::{
     Kind, Part,
     capture::solve::{Map, Pixel},
 };
+use clip_optics::lightfield::{Frame, Stack};
 use egui::ecolor::linear_f32_from_gamma_u8;
 use image::{GrayImage, RgbaImage};
 use std::borrow::Cow;
@@ -116,6 +117,7 @@ fn add(sum: &mut [f64; 3], color: Rgb, weight: f64) {
 /// photographic renders and large grids never enter this preview cache.
 pub(in super::super) struct Cache {
     pub photo: Arc<RgbaImage>,
+    pub angular: Option<Arc<Stack>>,
     entries: Mutex<Vec<(Request, Arc<Light>)>>,
 }
 
@@ -124,8 +126,18 @@ impl Cache {
         Self {
             photo,
             entries: Mutex::default(),
+            angular: None,
         }
     }
+    pub fn matches(&self, photo: &Arc<RgbaImage>, field: Option<&Arc<Stack>>) -> bool {
+        Arc::ptr_eq(&self.photo, photo)
+            && match (&self.angular, field) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
     pub fn input<'a>(&'a self, map: Option<&'a Map>, depth: Option<&'a GrayImage>) -> Input<'a> {
         Input {
             photo: &self.photo,
@@ -195,11 +207,44 @@ impl<'a> Input<'a> {
     }
 }
 
+/// Negate each native view before spatial or directional interpolation,
+/// preserving the normalized polarization where light was recorded.
+fn invert(field: &Stack, cancel: &AtomicBool) -> Option<Stack> {
+    use clip_optics::archive::{Origin, Samples as Format};
+    let mut views = Vec::with_capacity(field.frames().len());
+    let size = field.size();
+    for view in field.frames() {
+        let sample = |k| {
+            let [i, q, u, v] = view.at(k);
+            Pixel {
+                i,
+                q,
+                u,
+                v,
+                confidence: 0.,
+            }
+            .negative()
+        };
+        let frame = if view.samples() == Format::RadianceRgb32 {
+            Frame::rgb(size, cancel, |k| sample(k).i)
+        } else {
+            Frame::stokes(size, Origin::Generated, None, cancel, |k| {
+                let p = sample(k);
+                [p.i, p.q, p.u, p.v]
+            })
+        }
+        .ok()?;
+        views.push(Arc::new(frame));
+    }
+    Stack::new(field.array(), field.pitch_mm(), views).ok()
+}
+
 /// A source and a slide are independent users of the same photograph.
 /// Either may be negative. Slides modulate intensity and never inherit
 /// the polarization of an emitting source or its brightness weighting.
 #[derive(Default)]
 pub(in super::super) struct Samples<'a> {
+    pub angular: [Option<Stack>; 2],
     images: [Option<Arc<Light>>; 2],
     maps: [Option<Cow<'a, [Pixel]>>; 2],
 }
@@ -238,7 +283,16 @@ impl<'a> Input<'a> {
             let negative = k == 1;
             let measured = self.map.filter(|_| usage.emitter);
             if let Some(map) = measured {
-                result.maps[k] = Some(map.camera_samples(size, negative, cancel)?);
+                if let Some(field) = self.cache.and_then(|cache| cache.angular.as_deref()) {
+                    let field = if negative {
+                        invert(field, cancel)?
+                    } else {
+                        field.clone()
+                    };
+                    result.angular[k] = Some(field.resized(size, cancel).ok()?);
+                } else {
+                    result.maps[k] = Some(map.camera_samples(size, negative, cancel)?);
+                }
             }
             if usage.slide || (usage.emitter && measured.is_none()) {
                 result.images[k] = Some(self.light(

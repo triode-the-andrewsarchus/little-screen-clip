@@ -25,6 +25,7 @@ use std::{
 
 pub(super) struct Source<'a> {
     pub original: &'a TextureHandle,
+    pub angular: Option<&'a Arc<clip_optics::lightfield::Stack>>,
     pub small: &'a Arc<RgbaImage>,
     pub full: &'a Arc<RgbaImage>,
     pub map: Option<&'a Arc<Map>>,
@@ -306,11 +307,16 @@ impl Preview {
             self.error = None;
             let progress = Arc::new(Progress::default());
             let (source, map) = art.planes(quality, &key.scene);
+            let angular = art.angular.filter(|_| key.imaging.active);
             let cache = self
                 .cache
                 .take()
-                .filter(|c| Arc::ptr_eq(&c.photo, source))
-                .unwrap_or_else(|| Arc::new(Cache::new(source.clone())));
+                .filter(|c| c.matches(source, angular))
+                .unwrap_or_else(|| {
+                    let mut samples = Cache::new(source.clone());
+                    samples.angular = angular.cloned();
+                    Arc::new(samples)
+                });
             self.cache = Some(cache.clone());
             let task = key.render(ui.ctx(), cache, quality, map, depth, progress.clone());
             self.task = Some(AsyncSlot::new(Pass { quality, progress }, task));
@@ -326,18 +332,31 @@ impl Preview {
         height: f32,
         save: &mut super::super::ToolExport,
     ) -> bool {
+        let mut imaging = project.imaging;
+        let bottom = ui.cursor().top() + height;
+        if let Some(stack) = art.angular {
+            if imaging.active {
+                let [u, v] = stack.array().count;
+                ui.label(format!("{u} × {v} angular views · outside coverage is dark. Left shows the refocus preview."));
+                if imaging.depth {
+                    ui.weak("Parallax comes from the light field. Depth displacement is off for this source.");
+                    imaging.depth = false;
+                }
+            } else {
+                ui.weak("Section uses the refocused Stokes plane. Switch to Full field for directional rays.");
+            }
+        }
         self.update(
             ui,
             Key {
                 target: self.target,
                 scene: project.traced_scene().into_owned(),
-                imaging: project.imaging,
+                imaging,
                 source: art.original.id(),
                 single: (!project.rgb).then_some(project.nm),
             },
             &art,
         );
-        let bottom = ui.cursor().top() + height;
         let (blink, clear_ghost) = self.controls(ui, &art, save);
         let min_height = if ui.available_width() < 530. {
             155.

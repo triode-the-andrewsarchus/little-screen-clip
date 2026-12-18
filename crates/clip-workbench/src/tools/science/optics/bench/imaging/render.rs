@@ -268,10 +268,19 @@ impl Target<'_> {
     }
 
     fn components<'b>(&self, source: &'b Samples<'_>, band: usize) -> Channel<'b> {
+        let part = self.camera.source;
+        let angular = source.angular[usize::from(part.negative)]
+            .as_ref()
+            .filter(|_| part.is_photo_source());
         Channel {
-            data: (0..self.width * self.height)
-                .map(|i| source.channel(self.camera.source, i, band))
-                .collect(),
+            angular,
+            data: if angular.is_some() {
+                vec![]
+            } else {
+                (0..self.width * self.height)
+                    .map(|i| source.channel(part, i, band))
+                    .collect()
+            },
             slides: [false, true].map(|neg| source.image(neg).map(|light| light.rgb.as_slice())),
             band,
         }
@@ -283,11 +292,12 @@ impl Target<'_> {
         depth: &[u8],
         cancel: &AtomicBool,
     ) -> Option<(Vec<f32>, f32)> {
-        let mut out = vec![0.; pixels.data.len()];
+        let count = self.width * self.height;
+        let mut out = vec![0.; count];
         let mut accepted = 0.;
         let samples = self.bands(pixels.band, single);
         let mut received = if self.general {
-            vec![0_f32; pixels.data.len()]
+            vec![0_f32; count]
         } else {
             vec![]
         };
@@ -297,18 +307,26 @@ impl Target<'_> {
                 return None;
             }
             let pupil = pupil_sample(i, n);
-            self.projections((nm, power), pupil, pixels, depth, cancel, |_, grid, src| {
-                self.raster(grid, depth, |idx, p| {
-                    if self.on_plate(p) {
-                        if self.general {
-                            received[idx] = received[idx].max(p.valid);
-                        } else {
-                            accepted += f64::from(p.valid);
+            let pixels = pixels.incident(self, pupil, cancel)?;
+            self.projections(
+                (nm, power),
+                pupil,
+                &pixels,
+                depth,
+                cancel,
+                |_, grid, src| {
+                    self.raster(grid, depth, |idx, p| {
+                        if self.on_plate(p) {
+                            if self.general {
+                                received[idx] = received[idx].max(p.valid);
+                            } else {
+                                accepted += f64::from(p.valid);
+                            }
                         }
-                    }
-                    p.deposit(src[idx], &mut out, self.width);
-                });
-            })?;
+                        p.deposit(src[idx], &mut out, self.width);
+                    });
+                },
+            )?;
             if self.general {
                 accepted += received.iter().copied().map(f64::from).sum::<f64>();
                 received.fill(0.);
@@ -319,7 +337,7 @@ impl Target<'_> {
         for v in &mut out {
             *v *= gain;
         }
-        Some((out, (accepted / (n * pixels.data.len()) as f64) as f32))
+        Some((out, (accepted / (n * count) as f64) as f32))
     }
 
     fn on_plate(&self, p: Landing) -> bool {
@@ -374,10 +392,37 @@ impl Target<'_> {
 
 /// Stokes samples for one RGB channel and the independent transmissions
 /// on positive and negative slides traversed later in the apparatus.
+#[derive(Clone)]
 struct Channel<'a> {
+    angular: Option<&'a clip_optics::lightfield::Stack>,
     data: Vec<[f32; 4]>,
     slides: [Option<&'a [[f32; 3]]>; 2],
     band: usize,
+}
+
+impl Channel<'_> {
+    /// Both image formation and backtracking consume exactly the same
+    /// bundle of incident Stokes vectors. Slides modulate them later.
+    fn incident(
+        &self,
+        target: &Target<'_>,
+        pupil: V,
+        cancel: &AtomicBool,
+    ) -> Option<std::borrow::Cow<'_, Self>> {
+        let Some(field) = self.angular else {
+            return Some(std::borrow::Cow::Borrowed(self));
+        };
+        let aim = target.camera.aim_at(pupil, target.general);
+        let data = field
+            .illuminate(aim, 2. * target.camera.source.half, self.band, cancel)
+            .ok()?;
+        Some(std::borrow::Cow::Owned(Self {
+            data,
+            angular: None,
+            slides: self.slides,
+            band: self.band,
+        }))
+    }
 }
 
 type Channels = [(Vec<f32>, f32); 3];
