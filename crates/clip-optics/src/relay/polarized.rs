@@ -325,16 +325,12 @@ fn unpolarized_peak(a: &Field, b: &Field) -> f64 {
 }
 
 impl Relay {
-    /// Image mutually independent Stokes emitters with a common pupil
-    /// eigenbasis. An ideal, isoplanatic relay is required. The mask must
-    /// be fixed for all emitters. The output has the usual 4f inversion.
-    pub fn image(
+    fn emitter_planes(
         &self,
         source: &Emitter,
         mask: &Field,
         element: PolarMask,
-        cancel: &AtomicBool,
-    ) -> Result<Image, String> {
+    ) -> Result<(Grid, Stokes), String> {
         if !element.valid() || !self.lenses.iter().all(|l| l.valid()) {
             return Err("Invalid polarization or focal parameters.".into());
         }
@@ -349,6 +345,41 @@ impl Relay {
         if mask.grid() != pupil {
             return Err("The polarizing mask must coincide with the Fourier plane.".into());
         }
+        Ok((pupil.focal(f2)?, mean))
+    }
+
+    /// A spatial selector follows both axes of the Jones pupil. In
+    /// particular a reference axis bypasses the mask but not this selector.
+    pub(super) fn selected_image(
+        &self,
+        source: &Emitter,
+        mask: &Field,
+        element: PolarMask,
+        selector: impl Fn(usize) -> C,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<Stokes>, String> {
+        let (output, _) = self.emitter_planes(source, mask, element)?;
+        let mut a = mask.clone();
+        let mut b = element.pair(mask);
+        for (i, (za, zb)) in a.data.iter_mut().zip(&mut b.data).enumerate() {
+            let h = selector(i);
+            *za *= h;
+            *zb *= h;
+        }
+        Kernels::transform(a, b, output, cancel)?.detector(source, element.axis.basis())
+    }
+
+    /// Image mutually independent Stokes emitters with a common pupil
+    /// eigenbasis. An ideal, isoplanatic relay is required. The mask must
+    /// be fixed for all emitters. The output has the usual 4f inversion.
+    pub fn image(
+        &self,
+        source: &Emitter,
+        mask: &Field,
+        element: PolarMask,
+        cancel: &AtomicBool,
+    ) -> Result<Image, String> {
+        let (output, mean) = self.emitter_planes(source, mask, element)?;
         let basis = element.axis.basis();
         let [i, q, ..] = basis.resolve(mean);
         let a = mask.clone();
@@ -360,7 +391,7 @@ impl Relay {
             .map(|(a, b)| 0.5 * ((i + q) * a.norm_sqr() + (i - q) * b.norm_sqr()).max(0.))
             .collect();
         let ideal = unpolarized_peak(&a, &b);
-        let kernel = Kernels::transform(a, b, pupil.focal(f2)?, cancel)?;
+        let kernel = Kernels::transform(a, b, output, cancel)?;
         Ok(Image {
             detector: kernel.detector(source, basis)?,
             masked,
