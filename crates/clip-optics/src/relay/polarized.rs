@@ -9,11 +9,13 @@
 //! See W. S. T. Lam, *Anisotropic Ray Trace* (2015),
 //! [Fig. 1.11 and ch. 6](https://wp.optics.arizona.edu/alumni/wp-content/uploads/sites/113/2023/06/Wai-Sze-T-Lam-Dissertation.pdf).
 mod coherent;
+mod modes;
 mod mueller;
 mod pattern;
 use super::{C, Field, Model, Relay, Response, photograph::Exposure};
 use crate::field::{Grid, phasor};
 pub use coherent::{JonesFrame, PolarizedOutput};
+pub use modes::{Average, Launch, Modes};
 use mueller::Impulse;
 use pattern::Plate;
 pub use pattern::{Orientation, Pattern};

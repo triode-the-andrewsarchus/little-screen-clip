@@ -7,7 +7,7 @@
 //! For arbitrary mixtures recover the matrix with phase-stepped exposures.
 use super::{
     C, Field, Front, Relay,
-    polarized::{Axis, Emitter, PolarMask},
+    polarized::{Axis, Emitter, Modes, PolarMask, Stokes},
 };
 use crate::field::{
     Grid,
@@ -238,16 +238,48 @@ impl Selection<'_> {
         analyzer: Option<Axis>,
         total: &[f64],
     ) -> Result<Vec<Contribution>, String> {
-        let basis = analyzer.map(Axis::basis);
-        phase_steps(total, |step| {
-            self.check(mask.grid)?;
-            let readout = self.relay.selected_image(
+        self.polarized_steps(mask, analyzer, total, |step| {
+            self.relay.selected_image(
                 source,
                 mask,
                 element,
                 |i| step.at(self.gate.data[i].re),
                 self.cancel,
-            )?;
+            )
+        })
+    }
+
+    /// Step a common gate after the polarization mask, including the
+    /// reference axis, then combine independent directions at the detector.
+    pub fn modes(
+        &self,
+        source: Modes<'_>,
+        mask: &Field,
+        element: PolarMask,
+        analyzer: Option<Axis>,
+        total: &[f64],
+    ) -> Result<Vec<Contribution>, String> {
+        self.polarized_steps(mask, analyzer, total, |step| {
+            let mut g = self.gate.clone();
+            for v in &mut g.data {
+                *v = step.at(v.re);
+            }
+            self.relay
+                .selected_modes(source, mask, element, &g, self.cancel)
+        })
+    }
+
+    fn polarized_steps(
+        &self,
+        mask: &Field,
+        analyzer: Option<Axis>,
+        total: &[f64],
+        mut record: impl FnMut(Exposure) -> Result<Vec<Stokes>, String>,
+    ) -> Result<Vec<Contribution>, String> {
+        let basis = analyzer.map(Axis::basis);
+        phase_steps(total, |step| {
+            self.check(mask.grid)?;
+            let readout = record(step)?;
             Ok(readout
                 .into_iter()
                 .map(|v| basis.map_or(v[0], |b| b.analyze(v)))

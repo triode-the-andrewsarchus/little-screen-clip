@@ -51,7 +51,7 @@ impl Default for Source {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mode {
     pub direction: [f64; 2],
     pub weight: f64,

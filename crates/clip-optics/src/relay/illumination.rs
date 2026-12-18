@@ -19,6 +19,38 @@ impl Spectra {
     }
 }
 
+impl Front {
+    pub(super) fn directions(&self) -> &[Mode] {
+        self.angular.as_ref().map_or(&[], |a| &a.modes)
+    }
+
+    /// A single direction is already folded into the object. For an
+    /// extended source reuse the cached prefix, regenerating only misses.
+    pub(super) fn spectrum_at(
+        &self,
+        i: usize,
+        relay: &Relay,
+        cancel: &AtomicBool,
+        warnings: &mut Vec<String>,
+    ) -> Result<Field, String> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
+        if i == 0 {
+            return Ok(self.spectrum.clone());
+        }
+        let a = self.angular.as_ref().ok_or("No angular source.")?;
+        if let Some(f) = a.cached.get(i - 1) {
+            return Ok(f.clone());
+        }
+        let mode = a.modes.get(i).ok_or("Missing illumination direction.")?;
+        let mut f = self.object.clone();
+        mode.illuminate(&mut f);
+        relay.illuminate(&mut f, cancel, warnings)?;
+        Ok(f)
+    }
+}
+
 impl Relay {
     /// Integrate a thin transmission object under angular illumination.
     /// `extent_mm` is the illuminated width before zero padding. A zero
@@ -108,18 +140,8 @@ impl Relay {
         for v in &mut result.power {
             *v *= weight;
         }
-        for (i, mode) in source.modes[1..].iter().enumerate() {
-            if cancel.load(Ordering::Relaxed) {
-                return Err("Cancelled".into());
-            }
-            let spectrum = if let Some(f) = source.cached.get(i) {
-                f.clone()
-            } else {
-                let mut f = front.object.clone();
-                mode.illuminate(&mut f);
-                self.illuminate(&mut f, cancel, warnings)?;
-                f
-            };
+        for (i, mode) in source.modes.iter().enumerate().skip(1) {
+            let spectrum = front.spectrum_at(i, self, cancel, warnings)?;
             accumulate(&mut power, &spectrum, mode.weight);
             let detector = self.masked(spectrum, mask, cancel, warnings)?;
             accumulate(&mut result.power, &detector, mode.weight);

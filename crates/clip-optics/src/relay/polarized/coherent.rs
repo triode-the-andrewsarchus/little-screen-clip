@@ -55,7 +55,7 @@ impl PolarMask {
 }
 
 impl Relay {
-    fn project_pair(
+    pub(super) fn project_pair(
         &self,
         field: &mut Jones,
         cancel: &AtomicBool,
@@ -90,19 +90,7 @@ impl Relay {
         element.filter(&mut filtered, mask, cancel)?;
         let mut out = filtered.clone();
         self.project_pair(&mut out, cancel, &mut warnings)?;
-        let response = if self.model != Model::Ideal {
-            None
-        } else if element.pattern.varies() {
-            Some(
-                Impulse::new(mask.clone(), element, out.grid(), |_| C::from(1.), cancel)?
-                    .response(),
-            )
-        } else {
-            let partner = element.pair(mask);
-            let peak = unpolarized_peak(mask, &partner);
-            let kernels = Kernels::transform(mask.clone(), partner, out.grid(), cancel)?;
-            Some(kernels.response(peak))
-        };
+        let response = self.vector_response(mask, element, out.grid(), cancel)?;
         Ok(JonesFrame {
             filtered,
             out,
@@ -110,12 +98,30 @@ impl Relay {
             warnings,
         })
     }
+
+    pub(super) fn vector_response(
+        &self,
+        mask: &Field,
+        element: PolarMask,
+        output: Grid,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Response>, String> {
+        let response = if self.model != Model::Ideal {
+            None
+        } else if element.pattern.varies() {
+            Some(Impulse::new(mask.clone(), element, output, |_| C::from(1.), cancel)?.response())
+        } else {
+            let partner = element.pair(mask);
+            let peak = unpolarized_peak(mask, &partner);
+            let kernels = Kernels::transform(mask.clone(), partner, output, cancel)?;
+            Some(kernels.response(peak))
+        };
+        Ok(response)
+    }
 }
 
 impl Exposure<'_> {
-    /// Full-resolution recording of a coherent transparency illuminated
-    /// by a uniform polarization. Apply the tilt to the scalar object once.
-    /// Form Stokes vectors *before* spatial resampling at a common detector.
+    /// Full-resolution photography with a fully polarized source.
     pub fn jones(
         &self,
         source: Source,
@@ -124,31 +130,98 @@ impl Exposure<'_> {
         patch: Option<Region>,
         sample: impl Fn(usize) -> C + Send + Sync,
     ) -> Result<PolarizedOutput, String> {
-        self.check_source(source, 1., patch)?;
-        let modes = source.modes()?;
-        let [mode] = modes.as_slice() else {
-            return Err("The Jones relay needs one coherent illumination direction.".into());
-        };
-        if !input.valid() || !element.valid() {
-            return Err("Check the polarization of the source and pupil.".into());
+        self.jones_modes(
+            source,
+            Launch {
+                axis: input,
+                ..Default::default()
+            },
+            element,
+            patch,
+            sample,
+            || {},
+        )
+    }
+
+    /// Integrate each direction at the physical detector in double
+    /// precision. Orthogonal polarizations share the first lens and mask.
+    pub fn jones_modes(
+        &self,
+        source: Source,
+        launch: Launch,
+        element: PolarMask,
+        patch: Option<Region>,
+        sample: impl Fn(usize) -> C + Send + Sync,
+        mut advance: impl FnMut(),
+    ) -> Result<PolarizedOutput, String> {
+        launch.check()?;
+        self.check_source(source, launch.share, patch)?;
+        if !element.valid() {
+            return Err("Check the polarization of the pupil.".into());
         }
-        let mut warnings = source.warnings(self.grid, self.extent_mm(), &modes);
-        let mut first = self.layout.object(self.grid, self.cancel, sample)?;
-        mode.illuminate(&mut first);
-        let patch = self.propagate_object(&mut first, patch, &mut warnings)?;
-        let mask = self
-            .mask
-            .raster(&first, patch.as_ref(), self.image_mask, self.cancel)?;
-        drop(patch);
-        warnings.extend(element.pattern.warning(mask.grid()));
-        let mut field = Jones::polarized(first, input.angle_deg, input.ellipticity_deg);
-        element.filter(&mut field, &mask, self.cancel)?;
+        if launch.degree < 1. && self.mask.preset.adaptive() {
+            return Err("A partially polarized source needs a fixed mask.".into());
+        }
+        let plan = source.mixture(launch.share)?;
+        let mut warnings = source.warnings(self.grid, self.extent_mm(), &plan.directions);
+        warnings.extend(element.pattern.warning(self.pupil()?));
+        let mut mask = None;
+        let mut sum = vec![[0.; 4]; self.layout.pixels()];
+        for mode in plan.directions {
+            let mut first = self.layout.object(self.grid, self.cancel, &sample)?;
+            mode.illuminate(&mut first);
+            let reference = self.propagate_object(&mut first, patch, &mut warnings)?;
+            if mask.is_none() {
+                mask = Some(self.mask.raster(
+                    &first,
+                    reference.as_ref(),
+                    self.image_mask,
+                    self.cancel,
+                )?);
+            }
+            drop(reference);
+            let pupil = mask.as_ref().ok_or("Missing Fourier pupil.")?;
+            modes::illuminate(first, launch, mode.weight, |mut field, weight| {
+                element.filter(&mut field, pupil, self.cancel)?;
+                self.relay
+                    .project_pair(&mut field, self.cancel, &mut warnings)?;
+                self.integrate_pair(&mut sum, &field, weight)
+            })?;
+            advance();
+        }
         drop(mask);
-        self.relay
-            .project_pair(&mut field, self.cancel, &mut warnings)?;
-        let [s, p] = field.components();
-        let states = self.crop_states(field.grid(), |j| stokes([s.data[j], p.data[j]]))?;
+        if plan.independent > 0. {
+            let unit = launch.state();
+            let states = self.stokes(element, |i| {
+                let v = sample(i).norm_sqr();
+                unit.map(|x| x * v)
+            })?;
+            for (dst, v) in sum.iter_mut().zip(states) {
+                for (x, y) in dst.iter_mut().zip(v) {
+                    *x += plan.independent * f64::from(y);
+                }
+            }
+            advance();
+        }
+        warnings.sort();
+        warnings.dedup();
+        let states = sum.into_iter().map(compact).collect::<Result<_, _>>()?;
         Ok(PolarizedOutput { states, warnings })
+    }
+
+    fn integrate_pair(&self, sum: &mut [Stokes], field: &Jones, w: f64) -> Result<(), String> {
+        let [s, p] = field.components();
+        self.visit_crop(
+            sum,
+            field.grid(),
+            |j| stokes([s.data[j], p.data[j]]),
+            |dst, v| {
+                for (x, y) in dst.iter_mut().zip(v) {
+                    *x += w * y;
+                }
+                Ok(())
+            },
+        )
     }
 
     pub(super) fn crop_states(
@@ -156,8 +229,22 @@ impl Exposure<'_> {
         grid: Grid,
         sample: impl Fn(usize) -> Stokes + Sync,
     ) -> Result<Vec<[f32; 4]>, String> {
-        let ratio = self.ratio();
         let mut pixels = vec![[0f32; 4]; self.layout.pixels()];
+        self.visit_crop(&mut pixels, grid, sample, |v, light| {
+            *v = compact(light)?;
+            Ok(())
+        })?;
+        Ok(pixels)
+    }
+
+    fn visit_crop<T: Send>(
+        &self,
+        pixels: &mut [T],
+        grid: Grid,
+        sample: impl Fn(usize) -> Stokes + Sync,
+        record: impl Fn(&mut T, Stokes) -> Result<(), String> + Sync,
+    ) -> Result<(), String> {
+        let ratio = self.ratio();
         crate::try_tiles(pixels.chunks_mut(8192).enumerate(), |(block, row)| {
             if self.cancel.load(Ordering::Relaxed) {
                 return Err("Cancelled".to_owned());
@@ -169,15 +256,19 @@ impl Exposure<'_> {
                 } else {
                     std::array::from_fn(|c| grid.interpolate(i, ratio, |j| sample(j)[c]))
                 };
-                *v = light.map(|x| x as f32);
-                if !v.iter().all(|x| x.is_finite()) {
-                    return Err("Invalid detector polarization.".to_owned());
-                }
+                record(v, light)?;
             }
             Ok(())
-        })?;
-        Ok(pixels)
+        })
     }
+}
+
+fn compact(light: Stokes) -> Result<[f32; 4], String> {
+    let v = light.map(|x| x as f32);
+    if !v.iter().all(|x| x.is_finite()) {
+        return Err("Invalid detector polarization.".to_owned());
+    }
+    Ok(v)
 }
 
 #[cfg(test)]
