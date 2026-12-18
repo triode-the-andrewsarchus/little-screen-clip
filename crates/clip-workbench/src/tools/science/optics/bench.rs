@@ -115,14 +115,17 @@ fn drag_between<T>(h: &mut egui_kittest::Harness<'_, T>, a: Pos2, b: Pos2) {
 
 impl Bench {
     pub fn drop_photo(&mut self, ctx: &egui::Context, path: &std::path::Path) -> bool {
-        if path
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("lscfield"))
-        {
+        let extension = path.extension();
+        let mask = extension.is_some_and(|s| s.eq_ignore_ascii_case("lscmask"));
+        if mask || extension.is_some_and(|s| s.eq_ignore_ascii_case("lscfield")) {
             self.project.wave.active = true;
             self.author.editing = false;
             self.capture.editing = false;
-            self.wave.open_field(path.to_owned());
+            if mask {
+                self.wave.open_mask(path.to_owned());
+            } else {
+                self.wave.open_field(path.to_owned());
+            }
             return true;
         }
         if path
@@ -138,6 +141,9 @@ impl Bench {
         }
         if self.author.editing {
             return self.author.drop_file(ctx, path);
+        }
+        if self.project.wave.active {
+            return self.wave.drop_mask_image(ctx, path, &self.project.wave);
         }
         self.capture.single();
         if !self.project.photo() {

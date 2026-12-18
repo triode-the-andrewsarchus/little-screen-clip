@@ -1,6 +1,7 @@
 //! Controls for physical illumination, the two-lens relay and mask settings.
 mod experiment;
 mod link;
+mod scale;
 use super::{
     display::View,
     process::{Plane, ResultSet},
@@ -9,6 +10,7 @@ use super::{
 use clip_optics::pupil::{Aberration, LABELS};
 use egui::{ComboBox, DragValue, Slider};
 pub(super) use link::Link;
+pub(super) use scale::Units;
 
 pub(super) fn number(
     ui: &mut Ui,
@@ -81,7 +83,7 @@ impl Lab {
             Pane::Mask if project.wave.mode == Mode::Train => self.train_controls(ui, project),
             Pane::Mask if !relay => self.experiment_controls(ui, project),
             Pane::Optics if !relay => self.beam(ui, &mut project.wave),
-            Pane::Mask => self.mask(ui, &mut project.wave, item),
+            Pane::Mask => self.mask(ui, project, item, save),
             Pane::Light => self.light(ui, project, photo, item),
             Pane::Optics => self.optics(ui, project),
             Pane::Measure => self.measure(ui, &project.wave, save),
@@ -90,7 +92,15 @@ impl Lab {
         self.sampling(ui, project);
     }
 
-    fn mask(&mut self, ui: &mut Ui, s: &mut Settings, item: Option<&crate::ClipItem>) {
+    fn mask(
+        &mut self,
+        ui: &mut Ui,
+        p: &mut Project,
+        item: Option<&crate::ClipItem>,
+        save: &mut ToolExport,
+    ) {
+        let s = &mut p.wave;
+        let nm = s.reference_nm(p.nm);
         let picker_label = ui.strong("Fourier plane");
         let m = &mut s.mask;
         let before = m.preset;
@@ -113,7 +123,9 @@ impl Lab {
                 .map_or(0.02, |v| v.field().grid().pitch_mm());
             preset(m, pitch);
         }
-        mask_fields(ui, m);
+        ui.weak(lesson(m.preset));
+        let units = Units::picker(ui, &mut self.spatial, s.relay, nm);
+        mask_fields(ui, m, units);
         ui.horizontal_wrapped(|ui| {
             if ui
                 .small_button("Remember")
@@ -132,6 +144,12 @@ impl Lab {
                 s.image_mask = ImageMask::Off;
             }
         });
+        ui.collapsing("Mask files", |ui| {
+            self.mask_files(ui, m, save);
+            if s.image_mask != ImageMask::Off {
+                ui.weak("Image layers stay separate from the saved aperture and drawings.");
+            }
+        });
         ui.collapsing("Image mask", |ui| {
             ui.horizontal_wrapped(|ui| {
                 for (v,label) in [(ImageMask::Off,"Off"),(ImageMask::Amplitude,"Amplitude"),(ImageMask::Phase,"Phase")] {
@@ -144,7 +162,7 @@ impl Lab {
             }
         });
         ui.separator();
-        self.editor.controls(ui, m);
+        self.editor.controls(ui, m, units);
         if s.patch.is_some() {
             self.patch_controls(ui, s);
         }
@@ -541,7 +559,7 @@ fn preset(m: &mut Mask, pitch: f64) {
     m.feather_mm = pitch * 0.5;
 }
 
-fn mask_fields(ui: &mut Ui, m: &mut Mask) {
+fn mask_fields(ui: &mut Ui, m: &mut Mask, units: Units) {
     use Preset::*;
     match m.preset {
         Formula => {
@@ -551,29 +569,16 @@ fn mask_fields(ui: &mut Ui, m: &mut Mask) {
             ui.text_edit_singleline(&mut m.phase_expr);
             formula_hint(ui);
         }
-        Clear => {
-            ui.weak("Draw on the spectrum or choose a physical filter.");
-        }
-        Matched => {
-            ui.weak("Conjugate of a selected patch spectrum. With no selection this computes autocorrelation.");
-        }
-        PhaseOnly => {
-            ui.weak(
-                "Level spectral amplitudes down to one millionth of the peak while keeping phase.",
-            );
-        }
-        AmplitudeOnly => {
-            ui.weak("Cancel spectral phase while retaining amplitudes.");
-        }
+        Clear | Matched | PhaseOnly | AmplitudeOnly => {}
         Vortex => {
             ui.add(Slider::new(&mut m.charge, -12..=12).text("Charge"));
         }
         _ => {
             if m.preset != Knife {
-                number(ui, "Radius", &mut m.radius_mm, 1e-7..=1e4, " mm", 0.002);
+                units.length(ui, "Radius", &mut m.radius_mm, false);
             }
             if matches!(m.preset, BandPass | BandStop | Directional) {
-                number(ui, "Band width", &mut m.width_mm, 1e-7..=1e4, " mm", 0.002);
+                units.length(ui, "Band width", &mut m.width_mm, false);
             }
             if matches!(m.preset, Directional | Derivative | Knife) {
                 ui.add(Slider::new(&mut m.angle_deg, -180.0..=180.).text("Angle °"));
@@ -581,21 +586,13 @@ fn mask_fields(ui: &mut Ui, m: &mut Mask) {
             if m.preset == PhaseContrast {
                 ui.add(Slider::new(&mut m.phase_deg, -180.0..=180.).text("Phase °"));
             }
-            number(ui, "Feather", &mut m.feather_mm, 0.0..=1e4, " mm", 0.001);
+            if !matches!(m.preset, Derivative | Laplacian) {
+                units.length(ui, "Feather", &mut m.feather_mm, true);
+            }
         }
     }
     if m.preset != Clear && !m.preset.adaptive() {
-        ui.horizontal_wrapped(|ui| {
-            for (label, v) in ["X ", "Y "].into_iter().zip(&mut m.center_mm) {
-                ui.add(
-                    DragValue::new(v)
-                        .prefix(label)
-                        .suffix(" mm")
-                        .range(-1e4..=1e4)
-                        .speed(0.001),
-                );
-            }
-        });
+        units.coordinate(ui, &mut m.center_mm);
     }
     ui.add(Slider::new(&mut m.transmission, 0.0..=1.).text("Amplitude gain"));
 }
@@ -727,5 +724,50 @@ impl display::Display {
         if let Some(value) = moved {
             self.sample = Some((view, [value, y]));
         }
+    }
+}
+
+fn lesson(preset: Preset) -> &'static str {
+    use Preset::*;
+    match preset {
+        Clear => "Drag on the bright spectrum to block a pattern, or insert a filter above.",
+        LowPass => "Open the central hole to admit finer detail. Close it to soften the image.",
+        HighPass => {
+            "A central obstruction removes broad shading. Increase it to isolate fine detail."
+        }
+        BandPass => "An open ring keeps a range of texture sizes in every direction.",
+        BandStop => "An opaque ring removes a range of texture sizes.",
+        Directional => {
+            "The slit passes frequencies along its axis. Rotate it to reveal perpendicular edges."
+        }
+        Derivative => {
+            "A signed amplitude ramp and quarter-cycle phase differentiate the field along the chosen axis."
+        }
+        Laplacian => "A quadratic radial ramp differentiates twice and emphasizes narrow edges.",
+        Notch => {
+            "Block both peaks of a repeating pattern. Drag over the texture in Input to locate them."
+        }
+        Isolate => "Pass one pair of peaks to see the pattern they contribute to the image.",
+        Sharpen => "Attenuate the center to increase fine detail relative to the background.",
+        DarkField => {
+            "Stop the direct beam. Scattered light from fine structure reaches the detector."
+        }
+        PhaseContrast => {
+            "Rotate the phase of the direct beam to turn phase variations into brightness."
+        }
+        Vortex => {
+            "Phase winds around the center. Change the charge to explore phase singularities."
+        }
+        PhaseOnly => {
+            "Equalize bright spectral amplitudes at one millionth of the peak while keeping phase."
+        }
+        AmplitudeOnly => {
+            "Cancel spectral phase and keep amplitudes. Position information disappears."
+        }
+        Matched => {
+            "Use the conjugate spectrum of a patch. Without a patch the result is autocorrelation."
+        }
+        Knife => "Slide one edge past the direct beam to show gradients in transparent objects.",
+        Formula => "Write a passive transmission. Amplitude clamps to 0–1 and phase is in radians.",
     }
 }

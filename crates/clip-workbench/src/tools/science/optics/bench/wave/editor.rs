@@ -1,6 +1,6 @@
 //! Gestures operate on the same physical geometry as the numeric controls.
 //! The project undoer captures one continuous stroke as one edit.
-use super::{controls::number, *};
+use super::{controls::Units, *};
 use clip_optics::mask::paint::{Ink, Point, Shape};
 use egui::{ComboBox, Slider};
 
@@ -56,7 +56,7 @@ fn point([x, y]: Point) -> Point {
     [x.clamp(-1e5, 1e5), y.clamp(-1e5, 1e5)]
 }
 
-fn style(ui: &mut Ui, pen: &mut Stroke) {
+fn style(ui: &mut Ui, pen: &mut Stroke, units: Units) {
     ui.horizontal_wrapped(|ui| {
         for (v, label) in [
             (Ink::Amplitude, "Amplitude"),
@@ -78,26 +78,12 @@ fn style(ui: &mut Ui, pen: &mut Stroke) {
         }
     }
     if matches!(pen.shape, Shape::Brush | Shape::Ring | Shape::Line) {
-        number(
-            ui,
-            "Pen radius",
-            &mut pen.radius_mm,
-            1e-7..=1e4,
-            " mm",
-            0.001,
-        );
+        units.length(ui, "Pen radius", &mut pen.radius_mm, false);
     }
     if pen.shape == Shape::Wedge {
         ui.add(Slider::new(&mut pen.sector_deg, 1.0..=360.).text("Arc °"));
     }
-    number(
-        ui,
-        "Soft edge",
-        &mut pen.feather_mm,
-        0.0..=1e4,
-        " mm",
-        0.001,
-    );
+    units.length(ui, "Soft edge", &mut pen.feather_mm, true);
     ui.checkbox(&mut pen.conjugate, "Conjugate pair")
         .on_hover_text("Match amplitudes and reverse phase at the opposite frequency.");
 }
@@ -107,7 +93,7 @@ fn room(m: &Mask) -> usize {
 }
 
 impl Editor {
-    pub fn controls(&mut self, ui: &mut Ui, m: &mut Mask) {
+    pub fn controls(&mut self, ui: &mut Ui, m: &mut Mask, units: Units) {
         ui.strong("Edit the spectrum");
         let before = self.tool;
         ui.horizontal_wrapped(|ui| {
@@ -119,7 +105,7 @@ impl Editor {
             self.finish();
         }
         match self.tool {
-            Tool::Draw => self.pen_controls(ui),
+            Tool::Draw => self.pen_controls(ui, units),
             Tool::Select | Tool::Block => {
                 ui.weak("Drag from a peak to set the radius of a symmetric pair. Output shows the result.");
             }
@@ -180,7 +166,12 @@ impl Editor {
         if self.tool == Tool::Move
             && let Some(stroke) = self.selected.and_then(|i| m.strokes.get_mut(i))
         {
-            ui.push_id("layer-properties", |ui| style(ui, stroke));
+            ui.push_id("layer-properties", |ui| {
+                style(ui, stroke, units);
+                ui.collapsing("Coordinates of drawing", |ui| {
+                    stroke_geometry(ui, stroke, units)
+                });
+            });
         }
         if room(m) == 0 || m.strokes.len() >= 128 {
             ui.colored_label(
@@ -190,7 +181,7 @@ impl Editor {
         }
     }
 
-    fn pen_controls(&mut self, ui: &mut Ui) {
+    fn pen_controls(&mut self, ui: &mut Ui, units: Units) {
         ui.horizontal_wrapped(|ui| {
             for (shape, name) in SHAPES {
                 if ui
@@ -207,7 +198,7 @@ impl Editor {
                 self.finish();
             }
         }
-        style(ui, &mut self.pen);
+        style(ui, &mut self.pen, units);
     }
 
     pub fn finish(&mut self) {
@@ -320,6 +311,34 @@ impl Editor {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Long painted paths move as a unit. Short parametric drawings expose
+/// their defining points for exact keyboard placement.
+fn stroke_geometry(ui: &mut Ui, stroke: &mut Stroke, units: Units) {
+    if stroke.shape == Shape::Brush {
+        let Some(&start) = stroke.points.first() else {
+            return;
+        };
+        let mut to = start;
+        ui.label("Start");
+        units.coordinate(ui, &mut to);
+        let delta = [to[0] - start[0], to[1] - start[1]];
+        if stroke
+            .points
+            .iter()
+            .all(|v| (0..2).all(|k| (v[k] + delta[k]).abs() <= 1e5))
+        {
+            stroke.translate(delta);
+        }
+    } else {
+        for (i, point) in stroke.points.iter_mut().enumerate() {
+            ui.push_id(i, |ui| {
+                ui.weak(format!("Point {}", i + 1));
+                units.coordinate(ui, point);
+            });
         }
     }
 }

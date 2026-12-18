@@ -4,6 +4,7 @@ mod controls;
 mod display;
 mod editor;
 mod job;
+mod mask_file;
 mod process;
 mod source;
 mod train;
@@ -195,6 +196,8 @@ enum Pane {
 #[derive(Default)]
 pub(super) struct Lab {
     panel: Pane,
+    spatial: bool,
+    mask_import: super::data::Import<Mask>,
     editor: editor::Editor,
     display: display::Display,
     job: job::Preview,
@@ -249,6 +252,12 @@ impl Bench {
         photo.poll_input(ui);
         let lab = &mut self.wave;
         lab.mask_input.poll_loaded(ui);
+        if let Some(mask) = lab.mask_import.poll(ui.ctx()) {
+            self.project.wave.mask = mask;
+            self.project.wave.mode = Mode::Relay;
+            lab.panel = Pane::Mask;
+            lab.editor = Default::default();
+        }
         if let Some(field) = lab.import.poll(ui.ctx()) {
             let g = field.grid();
             if (64..=1024).contains(&g.side())
@@ -265,6 +274,7 @@ impl Bench {
                 s.coherent = 1.;
                 self.project.nm = g.nm();
                 lab.import.loaded = Some(Arc::new(field));
+                lab.panel = Pane::Light;
             } else {
                 lab.import.error =
                     Some("Use a 64–1024 square visible-light field spanning 0.001–1000 mm.".into());
@@ -287,6 +297,14 @@ impl Bench {
                 .map(|a| (a.original.id(), a.full.clone())),
             complex: lab.import.loaded.clone(),
         };
+        if let Some(msg) = &lab.mask_import.error {
+            ui.colored_label(ui.visuals().warn_fg_color, msg);
+        }
+        if lab.panel != Pane::Light
+            && let Some(msg) = &lab.import.error
+        {
+            ui.colored_label(ui.visuals().warn_fg_color, msg);
+        }
         layout::split(ui, height, 302., |tools, canvas| {
             tools.spacing_mut().slider_width = (tools.available_width() - 110.).clamp(70., 170.);
             lab.sidebar(tools, &mut self.project, &mut photo.input, item, save);
