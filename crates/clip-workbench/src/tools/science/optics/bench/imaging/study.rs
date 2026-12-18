@@ -1,4 +1,6 @@
 use super::super::controls::{reset_drag, reset_slider};
+mod merit;
+use merit::{Merit, Objective};
 mod search;
 mod variables;
 use super::{
@@ -22,6 +24,7 @@ use variables::{Param, Variable};
 #[derive(Clone, PartialEq)]
 struct Options {
     tolerance: bool,
+    merit: Merit,
     iterations: usize,
     edge: f64,
     color: f64,
@@ -37,6 +40,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             tolerance: false,
+            merit: Merit::default(),
             iterations: 24,
             edge: 0.6,
             color: 0.4,
@@ -109,23 +113,13 @@ impl Study {
         ui.separator();
         let old = self.options.clone();
         ui.add_enabled_ui(self.job.is_none(), |ui| {
+            self.options.merit.controls(ui, p, tolerance);
+            let kind = self.options.merit.kind;
+            if kind != old.merit.kind {
+                self.limit = kind.default_limit();
+            }
             if tolerance {
-                ui.strong("Independent uniform errors");
-                ui.horizontal(|ui| {
-                    let d = Options::default();
-                    reset_drag(ui, "Trials", &mut self.options.trials, d.trials, |v| {
-                        v.range(10..=5000)
-                    });
-                    reset_drag(ui, "Seed", &mut self.options.seed, d.seed, |v| v);
-                });
-                ui.horizontal(|ui| {
-                    reset_drag(ui, "Pass below", &mut self.limit, 100., |v| {
-                        v.range(0.01..=50000.).suffix(" µm")
-                    });
-                });
-                ui.weak(
-                    "Worst RMS radius across five field points. Invalid builds count as failures.",
-                );
+                self.tolerance_controls(ui, kind);
             } else {
                 self.options.targets(ui);
             }
@@ -181,6 +175,31 @@ impl Study {
                 self.error = None;
             }
         });
+    }
+    fn tolerance_controls(&mut self, ui: &mut Ui, kind: Objective) {
+        ui.strong("Independent uniform errors");
+        ui.horizontal(|ui| {
+            let d = Options::default();
+            reset_drag(ui, "Trials", &mut self.options.trials, d.trials, |v| {
+                v.range(10..=5000)
+            });
+            reset_drag(ui, "Seed", &mut self.options.seed, d.seed, |v| v);
+        });
+        ui.horizontal(|ui| {
+            let direction = if kind == Objective::Contrast {
+                "Pass at or above"
+            } else {
+                "Pass at or below"
+            };
+            reset_drag(ui, direction, &mut self.limit, kind.default_limit(), |v| {
+                v.range(0.0..=kind.max_limit())
+                    .suffix(format!(" {}", kind.unit()))
+                    .speed(0.1)
+            });
+        });
+        if kind == Objective::Spot {
+            ui.weak("Worst RMS radius across five field points. Invalid builds count as failures.");
+        }
     }
     fn run_controls(&mut self, ui: &mut Ui, p: &Project, tolerance: bool) {
         let active = self.vars.iter().filter(|v| v.enabled).count();
@@ -244,9 +263,9 @@ impl Study {
             .collect::<Vec<_>>();
         let options = self.options.clone();
         self.expected_evals = if options.tolerance {
-            1 + vars.len() * 2 + options.trials
+            vars.len() * 2 + options.trials
         } else {
-            1 + options.iterations * vars.len() * 2
+            options.iterations * vars.len() * 2
         };
         self.progress = Arc::default();
         self.best_bits = Arc::new(AtomicU64::new(f64::INFINITY.to_bits()));
@@ -259,7 +278,10 @@ impl Study {
     }
     pub fn review(&mut self, ui: &mut Ui, h: f32) -> Option<Project> {
         let Some(r) = &self.report else {
-            ui.weak("The study uses the nominal source plane at center, ±50% and ±100% vertical field. Review the result before applying changes.");
+            ui.weak("The geometric checks use the center, ±50% and ±100% vertical field. Review the result before applying changes.");
+            if self.options.merit.kind != Objective::Spot {
+                ui.weak("Wave probes use the same angular pupil as Hybrid quality. The plate preview remains geometric.");
+            }
             return None;
         };
         let tolerance = self.options.tolerance;
@@ -286,10 +308,11 @@ impl Study {
             }
         });
         ui.columns(3, |cols| {
-            compare(&mut cols[0], r);
+            let kind = self.options.merit.kind;
+            compare(&mut cols[0], r, kind, tolerance);
             if tolerance {
-                distribution(&mut cols[1], r, &mut self.limit, h);
-                cols[2].strong("Largest RMS change · one at a time");
+                distribution(&mut cols[1], r, &mut self.limit, h, kind);
+                cols[2].strong("Largest change · one at a time");
                 egui::ScrollArea::vertical()
                     .id_salt("rank")
                     .max_height(h - 36.)
@@ -299,7 +322,7 @@ impl Study {
                                 ui,
                                 label,
                                 if v.is_finite() {
-                                    format!("{v:.3} µm")
+                                    format!("{v:.3} {}", kind.unit())
                                 } else {
                                     "Invalid".into()
                                 },
@@ -346,9 +369,14 @@ impl Study {
 }
 impl Options {
     fn targets(&mut self, ui: &mut Ui) {
-        ui.strong("Minimize spot radius");
         let d = Self::default();
-        reset_slider(ui, &mut self.edge, d.edge, 0.0..=1., "Edge weight");
+        if self.merit.kind == Objective::Spot {
+            ui.strong("Minimize spot radius");
+            reset_slider(ui, &mut self.edge, d.edge, 0.0..=1., "Edge weight");
+        } else {
+            ui.strong("Geometric constraints");
+            ui.weak("Penalties add to RMS error in nm or contrast loss in percentage points.");
+        }
         reset_slider(ui, &mut self.color, d.color, 0.0..=5., "Color");
         reset_slider(
             ui,
@@ -387,10 +415,22 @@ fn metric(ui: &mut Ui, name: &str, value: String) {
         });
     });
 }
-fn compare(ui: &mut Ui, r: &Report) {
+fn compare(ui: &mut Ui, r: &Report, kind: Objective, tolerance: bool) {
     ui.strong("Current → trial");
     let a = r.before;
     let b = r.after;
+    if kind != Objective::Spot {
+        let (measure, x, y) = if tolerance {
+            ("Worst", a.probes.worst, b.probes.worst)
+        } else {
+            ("Mean", a.probes.mean, b.probes.mean)
+        };
+        metric(
+            ui,
+            &format!("{measure} {}", kind.label()),
+            format!("{x:.3} → {y:.3}"),
+        );
+    }
     for (name, x, y) in [
         ("Center RMS · µm", a.rms[0], b.rms[0]),
         ("Worst RMS · µm", a.worst(), b.worst()),
@@ -413,9 +453,9 @@ fn compare(ui: &mut Ui, r: &Report) {
         );
     }
 }
-fn distribution(ui: &mut Ui, r: &Report, limit: &mut f64, h: f32) {
+fn distribution(ui: &mut Ui, r: &Report, limit: &mut f64, h: f32, kind: Objective) {
     let s = &r.samples;
-    let pass = s.partition_point(|v| *v <= *limit);
+    let pass = kind.accepted(s, *limit);
     ui.strong(format!(
         "Yield {:.1}%  ·  {} invalid",
         100. * pass as f64 / (s.len() + r.invalid) as f64,
@@ -423,9 +463,16 @@ fn distribution(ui: &mut Ui, r: &Report, limit: &mut f64, h: f32) {
     ));
     let quantile = |q: f64| s[((s.len() - 1) as f64 * q).round() as usize];
     ui.weak(format!(
-        "Median {:.1} µm   ·   P95 {:.1} µm",
+        "Median {:.2} {} · P{} {:.2} {}",
         quantile(0.5),
-        quantile(0.95)
+        kind.unit(),
+        if kind == Objective::Contrast { 5 } else { 95 },
+        quantile(if kind == Objective::Contrast {
+            0.05
+        } else {
+            0.95
+        }),
+        kind.unit()
     ));
     let lo = s[0];
     let hi = quantile(1.).max(lo + 0.001);
@@ -435,14 +482,14 @@ fn distribution(ui: &mut Ui, r: &Report, limit: &mut f64, h: f32) {
     }
     if let Some(new_limit) = (Chart {
         title: "Trial count",
-        x: "Worst RMS · µm (click/drag limit)",
+        x: kind.label(),
         range: [lo, hi],
         cursor: (lo..=hi).contains(limit).then_some(*limit),
         lines: vec![(GOLD, "Trial count", bins)],
     })
     .draw_scrub(ui, (h - 65.).max(140.))
     {
-        *limit = new_limit.clamp(0.01, 50000.);
+        *limit = new_limit.clamp(0., kind.max_limit());
     }
 }
 
