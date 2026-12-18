@@ -35,7 +35,7 @@ pub(super) struct Profile {
     transfer: [Vec<C>; 2],
 }
 impl Profile {
-    fn new(p: &Pupil, z: f64, r: &Response) -> Self {
+    pub(super) fn new(p: &Pupil, z: f64, r: &Response) -> Self {
         let g = r.psf.grid();
         let center = g.side() / 2;
         let dc = center * g.side() + center;

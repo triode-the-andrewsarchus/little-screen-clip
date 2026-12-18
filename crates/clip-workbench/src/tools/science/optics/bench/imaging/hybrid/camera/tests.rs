@@ -2,7 +2,7 @@ use super::*;
 use image::{Rgba, RgbaImage};
 use render::{Film, Frame};
 
-fn fixture() -> (Project, Photo) {
+pub(super) fn fixture() -> (Project, Photo) {
     let mut p = Project::default();
     p.imaging.active = true;
     p.imaging.frame.edge = 240;
@@ -26,7 +26,7 @@ fn fixture() -> (Project, Photo) {
     )
 }
 
-fn render(p: &Project, photo: &Photo, cached: Option<Arc<Film>>) -> Frame {
+pub(super) fn render(p: &Project, photo: &Photo, cached: Option<Arc<Film>>) -> Frame {
     Frame::new(
         &Context::default(),
         Request::new(p, 0., Some(photo)),
@@ -175,4 +175,50 @@ fn a_calibrated_source_reaches_all_three_sensors_without_an_srgb_round_trip() {
             assert!((v / expected - 1.).abs() < 0.005, "{v} vs {expected}");
         }
     }
+}
+
+#[test]
+fn grid_tracks_the_same_object_when_switching_wavelength_and_opening_point_analysis() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    use std::time::{Duration, Instant};
+    let (project, photo) = fixture();
+    let mut h =
+        Harness::builder()
+            .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+            .with_size(egui::vec2(1180., 1010.))
+            .build_ui_state(
+                |ui,
+                 (session, p, save, action): &mut (
+                    Session,
+                    Project,
+                    ToolExport,
+                    Option<Action>,
+                )| {
+                    let event = session.show(ui, p, &mut 0., Some(photo.clone()), 960., save);
+                    if event.is_some() {
+                        *action = event;
+                    }
+                },
+                (Session::default(), project, ToolExport::default(), None),
+            );
+    for label in [
+        "PSF grid",
+        "Field pupil 3, 1",
+        "Blue",
+        "Inspect 486.1 nm PSF",
+    ] {
+        let start = Instant::now();
+        while h.query_by_label(label).is_none() {
+            assert!(start.elapsed() < Duration::from_secs(20), "missing {label}");
+            std::thread::sleep(Duration::from_millis(6));
+            h.step();
+        }
+        h.get_by_label(label).click();
+        h.run_steps(2);
+    }
+    let Some(Action::Inspect(q, nm)) = &h.state().3 else {
+        panic!("Expected a point measurement")
+    };
+    assert!((q - V::new(31.5, -21.)).norm() < 1e-8);
+    assert_eq!(*nm, RGB[2]);
 }

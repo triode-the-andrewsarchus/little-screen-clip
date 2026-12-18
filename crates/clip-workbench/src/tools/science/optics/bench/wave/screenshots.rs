@@ -565,6 +565,39 @@ fn render_hybrid_camera() {
     assert_eq!(s.wavelengths, super::super::plate::RGB);
     assert!((s.width_mm - 56.).abs() < 1e-8);
     assert!(bench.wave.precision.shot.as_ref().unwrap().is_float());
+
+    let mut w = Workshop::default();
+    w.bench.install(super::super::presets::make(5, 4));
+    let p = &mut w.bench.project;
+    p.scene[3].half = 3.5;
+    p.scene[0].half = 9.;
+    p.rgb = true;
+    p.imaging.active = true;
+    p.imaging.frame.grid = 5;
+    p.imaging.frame.pupil = 128;
+    p.imaging.frame.exposure = 3.;
+    w.bench.page = imaging::Page::Quality;
+    let mut h = workshop(w);
+    h.set_size(vec2(1340., 1060.));
+    h.run_steps(3);
+    h.get_by_label("Hybrid camera").click();
+    until(&mut h, "hybrid-grid", |h| {
+        h.query_by_label("PSF grid").is_some()
+    });
+    h.get_by_label("PSF grid").click();
+    until(&mut h, "hybrid-spots", |h| {
+        h.query_by_label("Field pupil 4, 2").is_some()
+    });
+    h.get_by_label("Field pupil 4, 2").click();
+    h.hover_at(egui::pos2(910., 64.));
+    capture(&mut h, "hybrid-spots");
+    h.get_by_value("Spot shapes").click();
+    h.run_steps(3);
+    h.get_by_label("MTF horizontal").click();
+    h.get_by_label("Blue").click();
+    h.hover_at(egui::pos2(910., 64.));
+    capture(&mut h, "hybrid-contrast");
+    h.get_by_label("Inspect 486.1 nm PSF");
 }
 
 #[test]

@@ -17,6 +17,7 @@ enum Layout {
     Compare,
     Split,
     Single,
+    Field,
 }
 
 pub(super) struct Viewer {
@@ -26,8 +27,8 @@ pub(super) struct Viewer {
     viewport: Viewport,
     scale: f32,
     nodes: bool,
-    uv: [f64; 2],
-    inside: bool,
+    pick: grid::Pick,
+    pub grid: grid::Grid,
 }
 impl Default for Viewer {
     fn default() -> Self {
@@ -38,8 +39,12 @@ impl Default for Viewer {
             viewport: Viewport::default(),
             scale: 1.,
             nodes: false,
-            uv: [0.5, 0.5],
-            inside: true,
+            pick: grid::Pick {
+                channel: 1,
+                uv: [0.5, 0.5],
+                inside: true,
+            },
+            grid: grid::Grid::default(),
         }
     }
 }
@@ -73,13 +78,14 @@ fn pixel(d: Detector, position: [f64; 2]) -> Option<[u32; 2]> {
 }
 
 impl Viewer {
-    fn toolbar(&mut self, ui: &mut Ui) {
+    fn toolbar(&mut self, ui: &mut Ui, film: &Film) {
         ui.horizontal_wrapped(|ui| {
             let compact = ui.available_width() < 530.;
             let choices = [
                 (Layout::Compare, "Compare"),
                 (Layout::Split, "Split"),
                 (Layout::Single, "Detail"),
+                (Layout::Field, "PSF grid"),
             ];
             let choose = |ui: &mut Ui, layout: &mut Layout| {
                 for (key, label) in choices {
@@ -92,26 +98,44 @@ impl Viewer {
                     .selected_text(choices[self.layout as usize].1)
                     .show_ui(ui, |ui| choose(ui, &mut self.layout));
                 ui.menu_button("View", |ui| {
-                    self.options(ui);
+                    self.options(ui, film);
                 });
             } else {
                 choose(ui, &mut self.layout);
-                self.options(ui);
+                self.options(ui, film);
             }
         });
         if self.layout == Layout::Split {
             self.plane = WAVE;
         }
-        if self.layout == Layout::Single {
+        if self.layout != Layout::Field {
+            self.grid.suspend();
+        }
+        if matches!(self.layout, Layout::Single | Layout::Field) {
             ui.horizontal_wrapped(|ui| {
                 for (i, label) in VIEWS.iter().enumerate() {
                     ui.selectable_value(&mut self.plane, i, *label);
+                }
+                if self.layout == Layout::Field {
+                    ui.separator();
+                    self.grid.controls(ui, film);
                 }
             });
         }
     }
 
-    fn options(&mut self, ui: &mut Ui) {
+    fn options(&mut self, ui: &mut Ui, film: &Film) {
+        if film.survey.bands.len() == 3 {
+            ui.label("Probe");
+            for (i, label) in ["Red", "Green", "Blue"].into_iter().enumerate() {
+                ui.selectable_value(&mut self.pick.channel, i, label)
+                    .on_hover_text(format!(
+                        "Measure at {:.1} nm. The photograph keeps all three channels.",
+                        film.survey.bands[i].nm
+                    ));
+            }
+            ui.separator();
+        }
         if self.layout == Layout::Split {
             ui.label("Left");
             ui.selectable_value(&mut self.left, 0, "Ray");
@@ -123,9 +147,16 @@ impl Viewer {
     }
 
     pub fn show(&mut self, ui: &mut Ui, frame: &mut Frame, height: f32, ready: bool) {
-        self.toolbar(ui);
+        self.toolbar(ui, &frame.film);
         let compare = self.layout == Layout::Compare;
-        let count = if compare { 3 } else { 1 };
+        let field = self.layout == Layout::Field;
+        let count = if compare {
+            3
+        } else if field {
+            2
+        } else {
+            1
+        };
         let columns = if ui.available_width() >= 520. {
             count
         } else {
@@ -134,9 +165,11 @@ impl Viewer {
         let gap = 5.;
         let [w, h] = frame.film.detector.size;
         let tw = ((ui.available_width() + gap) / columns as f32 - gap).max(1.);
-        let th = (tw * h as f32 / w as f32 + 24.)
+        let aspect = if field { 1.0 } else { h as f32 / w as f32 };
+        let th = (tw * aspect + if field { 44. } else { 24. })
             .min((height - 219.).max(165.))
             .max(112.);
+        let th = if field { th.max(tw.min(285.)) } else { th };
         let total = vec2(
             ui.available_width().max(1.),
             (th + gap) * (count / columns) as f32 - gap,
@@ -152,11 +185,19 @@ impl Viewer {
             let rect = Rect::from_min_size(origin, vec2(tw, th));
             if ui.is_rect_visible(rect) {
                 ui.push_id(("sensor-plane", i), |ui| {
-                    self.plane_view(ui, frame, rect, plane, ready)
+                    if field && i == 1 {
+                        if ready {
+                            self.grid.show(ui, &frame.film, rect, plane, &mut self.pick);
+                        }
+                    } else {
+                        self.plane_view(ui, frame, rect, plane, ready)
+                    }
                 });
             }
         }
-        let gesture = if self.layout == Layout::Split {
+        let gesture = if field {
+            "select a field pupil to locate it in the image"
+        } else if self.layout == Layout::Split {
             "drag divider or pan elsewhere"
         } else {
             "drag to pan"
@@ -214,10 +255,11 @@ impl Viewer {
                 .filter(|&p| area.contains(p))
         {
             self.plane = index;
-            let inverse = frame.film.survey.central().models[WAVE].object_at(map.physical(pos));
-            self.inside = inverse.is_some();
+            let inverse =
+                frame.film.survey.band(self.pick.channel).models[WAVE].object_at(map.physical(pos));
+            self.pick.inside = inverse.is_some();
             if let Some(uv) = inverse {
-                self.uv = uv;
+                self.pick.uv = uv;
             }
         }
         if ready {
@@ -234,7 +276,7 @@ impl Viewer {
     }
 
     fn overlay(&self, p: &egui::Painter, film: &Film, map: Map) {
-        let atlas = &film.survey.central().models[WAVE];
+        let atlas = &film.survey.band(self.pick.channel).models[WAVE];
         if self.nodes {
             for spot in atlas.spots().iter().flatten() {
                 let pos = map.point(spot.position());
@@ -242,8 +284,8 @@ impl Viewer {
                 p.circle_stroke(pos, 3.5, (1.6, AQUA));
             }
         }
-        if self.inside
-            && let Some(q) = atlas.position(self.uv)
+        if self.pick.inside
+            && let Some(q) = atlas.position(self.pick.uv)
         {
             let pos = map.point(q);
             for d in [Vec2::X, Vec2::Y] {
@@ -260,36 +302,36 @@ impl Viewer {
         s: &mut FrameSpec,
         z: &mut f64,
     ) -> Option<Action> {
-        if !self.inside {
+        if !self.pick.inside {
             ui.weak(
                 "Outside the projected source. Diffraction tails may still illuminate this pixel.",
             );
             return None;
         }
         let survey = &film.survey;
-        let band = survey.central();
+        let band = survey.band(self.pick.channel);
         let atlas = &band.models[WAVE];
-        let q = atlas.position(self.uv)?;
-        let [x, y] = std::array::from_fn(|k| (self.uv[k] - 0.5) * survey.object[k]);
+        let q = atlas.position(self.pick.uv)?;
+        let [x, y] = std::array::from_fn(|k| (self.pick.uv[k] - 0.5) * survey.object[k]);
         let mut action = None;
         ui.horizontal_wrapped(|ui|{
-            ui.label(format!("Object  {x:+.3}, {y:+.3} mm   →   Plate  {:+.3}, {:+.3} mm",q[0],q[1])).on_hover_text("Inverse of the central wavelength’s distortion map. Many source points can contribute light here.");
+            ui.label(format!("Object  {x:+.3}, {y:+.3} mm   →   Plate  {:+.3}, {:+.3} mm",q[0],q[1])).on_hover_text("Inverse of the selected wavelength’s distortion map. Many source points can contribute light here.");
             if ui.small_button(format!("Inspect {:.1} nm PSF",band.nm)).clicked(){
                 action=Some(Action::Inspect(V::new(x,y),band.nm));
             }
             if ui.small_button("Crop here").clicked(){s.crop=true;s.offset=q;}
         });
         let n = atlas.side();
-        let [u, v] = self.uv.map(|x| (x * (n - 1) as f64).round() as usize);
-        let knot = v * n + u;
+        let knot = self.pick.knot(n);
+        let (u, v) = (knot % n, knot / n);
         ui.horizontal_wrapped(|ui| {
             if let (Some(info), Some(spot)) = (&band.fields[knot], &atlas.spots()[knot]) {
                 ui.weak(format!(
-                    "Nearest pupil ({}, {})   ·   {:.1}% through   ·   RMS {:.3} µm",
+                    "Nearest pupil ({}, {})   ·   {:.1}% through   ·   RMS {:.3} µm   ·   sampled Strehl {:.3}",
                     u + 1,
                     v + 1,
                     spot.power() * 100.,
-                    info.rms_um
+                    info.profile.stats.rms_um, info.profile.strehl
                 ));
                 if let Some(best) = info.focus_mm.filter(|v| v.abs() <= 30.)
                     && ui

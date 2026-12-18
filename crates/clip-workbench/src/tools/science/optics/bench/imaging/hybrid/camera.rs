@@ -1,6 +1,7 @@
 //! Whole-sensor images from the same field-dependent scalar pupils used
 //! by point analysis. Reuse the survey when only the photo, sensor or
 //! display changes. All ray, Fourier and pixel operations run on workers.
+mod grid;
 mod render;
 mod survey;
 mod view;
@@ -162,6 +163,7 @@ pub(super) struct Session {
 impl Session {
     pub fn suspend(&mut self) {
         self.job.suspend();
+        self.viewer.grid.suspend();
     }
     fn refresh(&mut self, ui: &mut Ui, key: Request, photo: Option<Photo>) -> bool {
         if self.stopped {
@@ -247,6 +249,7 @@ impl Session {
             .clicked()
         {
             self.job = Delivery::default();
+            self.viewer.grid.release();
             self.stopped = true;
         }
         result
@@ -397,9 +400,9 @@ fn diagnostics(ui: &mut Ui, film: &render::Film) {
     let mut cutoff = 0f64;
     for sample in film.survey.bands.iter().flat_map(|b| &b.fields) {
         if let Some(sample) = sample {
-            aliased += usize::from(sample.aliased);
+            aliased += usize::from(sample.profile.stats.aliased());
             edge = edge.max(sample.rim);
-            cutoff = cutoff.max(sample.cutoff);
+            cutoff = cutoff.max(sample.profile.cutoff);
         } else {
             blocked += 1;
         }

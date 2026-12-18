@@ -1,11 +1,9 @@
-use super::*;
+use super::{super::measure::Profile, *};
 use clip_optics::hybrid::Pupil;
 
 pub(super) struct Measurement {
-    pub rms_um: f64,
+    pub profile: Profile,
     pub focus_mm: Option<f64>,
-    pub cutoff: f64,
-    pub aliased: bool,
     pub rim: f64,
 }
 
@@ -33,8 +31,8 @@ impl Optics {
         let count = self.grid * self.grid * self.lines.len();
         let nodes = count * self.side * self.side;
         // Two sampled f32 PSFs and one sparse array of weighted ray
-        // intercepts per knot. The latter occupies at most 6 bytes per
-        // pupil grid point for the inscribed entrance disk.
+        // intercepts per knot. The inscribed launch disk and two axial
+        // OTF cuts share the remaining six bytes per pupil grid point.
         if nodes > 16_777_216 {
             return Err("This field grid exceeds the 224 MiB pupil-table limit. Reduce field points, pupil size or wavelength count.".into());
         }
@@ -82,8 +80,8 @@ impl Survey {
         })
     }
 
-    pub fn central(&self) -> &Band {
-        &self.bands[self.bands.len() / 2]
+    pub fn band(&self, rgb_index: usize) -> &Band {
+        &self.bands[rgb_index.min(self.bands.len() - 1)]
     }
 }
 
@@ -110,13 +108,10 @@ impl Node {
     }
 
     fn new(p: Pupil, z: f64) -> Result<Self, String> {
-        let actual = Spot::diffraction(&p, z, false)?;
-        let stats = p.statistics(z);
+        let (actual, response) = Spot::with_response(&p, z, false)?;
         let metrics = Measurement {
-            rms_um: stats.rms_um,
+            profile: Profile::new(&p, z, &response),
             focus_mm: p.minimum_rms_shift_mm(),
-            cutoff: p.cutoff(),
-            aliased: stats.aliased(),
             rim: actual.edge_fraction(),
         };
         let spreads = [
