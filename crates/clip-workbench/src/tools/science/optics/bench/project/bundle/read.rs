@@ -91,20 +91,15 @@ impl Snapshot {
     ) -> Result<Self, String> {
         let mut project = None;
         let mut inputs = Inputs::default();
-        bundle::decode(input, length, cancel, |role, asset| {
-            match asset {
-                Asset::Layout(raw) => project = Some(Project::decode(&raw)?),
-                Asset::Rgba(size, raw) => inputs.image(ctx, role, size, raw.into_owned())?,
-                Asset::Native {
-                    size,
-                    linear,
-                    pixels,
-                } => {
-                    inputs.native(ctx, role, Native::unpack(size, pixels)?, linear, cancel)?;
-                }
-                Asset::Optical(raw) => inputs.optical(ctx, role, &raw, cancel)?,
-            }
-            Ok(())
+        bundle::decode(input, length, cancel, |role, asset| match asset {
+            Asset::Layout(raw) => Project::decode(&raw).map(|p| project = Some(p)),
+            Asset::Rgba(size, raw) => inputs.image(ctx, role, size, raw.into_owned()),
+            Asset::Native {
+                size,
+                linear,
+                pixels,
+            } => inputs.native(ctx, role, Native::unpack(size, pixels)?, linear, cancel),
+            Asset::Optical(raw) => inputs.optical(ctx, role, &raw, cancel),
         })?;
         let project = project.ok_or("Missing optical layout.")?;
         inputs.check(&project, false)?;
