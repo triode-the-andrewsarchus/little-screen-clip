@@ -39,7 +39,7 @@ An ideal 4f relay spaces the object, first lens, mask, second lens and detector 
 | Stokes map · emitter | Independent polarized pixels through a polarization-dependent pupil and optional viewing analyzer |
 | Stokes map · analyzer slide | The intensity viewed through the chosen analyzer creates a new transparency under coherent illumination. |
 | Field formula | Editable amplitude and phase in radians |
-| Complex field | A saved optical field. Keep its grid, physical width and wavelength. Opening a Jones file enables both components. Turn off **Coherent Jones relay** to project onto a single axis. |
+| Complex field | A saved optical field. Keep its grid, physical width and wavelength. Opening a Jones file enables both components. Turn off **Polarized Jones relay** to project onto a single axis. |
 
 A photograph records intensity from one camera. It cannot supply the mutual phase of scene points or a new view through a different pupil. A measured Stokes map adds local polarization information. It still lacks inter-pixel phase and angular views. The two emitter choices deliberately use intensity summation.
 
@@ -47,7 +47,9 @@ For an illuminated object, **Point** with **Source share** at 1 gives one cohere
 
 ### Carry both polarizations through a 4f system
 
-Choose **Input → Coherent Jones relay** with a point source at full share. A transparency gets a specified incident ellipse. An imported Jones field keeps its own spatial polarization. Both axes travel through either ideal or finite lenses. Switch **Phase of** between S and P. On an imported pair, the chosen component also defines the reference spectrum for adaptive filters and texture detection.
+Choose **Input → Polarized Jones relay**. Set the incident ellipse and **Degree** for a transparency. A value of 1 gives pure polarization. At zero, two independent orthogonal polarizations carry equal power. The illumination diagram controls where the light comes from. Try a pair of angles, then move the pair apart and watch the diffraction orders separate. Each direction can carry the full range of polarization. Both components travel through either ideal or finite lenses.
+
+An imported Jones field keeps its own spatial polarization. Each illumination angle adds the same tilt to both components. Choose **Use a single Jones field** to examine field phase and switch **Phase of** between S and P. The chosen component also defines the reference spectrum for adaptive filters and texture detection.
 
 Under **Fourier-plane polarization**, choose how the second eigenpolarization sees the drawing. Try **Clear reference axis** to let one component bypass the mask or **Phase on first axis only** for local retardance. Choose the first axis orientation and ellipticity. **Axis 2 delay** adds a wavelength-dependent path difference. These controls also work with independent emitters through an ideal relay.
 
@@ -61,7 +63,9 @@ With a Jones relay or independent emitter, open **Mask → Pupil axes**. The fir
 - **Grating** rotates the axis by 180° over one period. Drag the gold line on **Pupil axes** to define the origin, direction and period. The two circular components separate along this direction. A shorter line gives a larger separation. Orange indicates positive V and blue indicates negative V.
 - **Painted** interprets the mask phase as *twice* the local axis offset. A +90° phase brush adds 45° to the axis. At half-wave delay this turns incident S into P for an initially horizontal axis. Use the same shapes, expressions, image masks and eraser as for amplitude. The phase used to set orientation no longer adds a common optical delay.
 
-The orientation tile uses hue for the local axis and short lines for the major axis of its ellipse. Open **Inspect** and click to read the eigenpolarization. **View** brings back mask amplitude and phase in the upper row. **All planes** includes both the analyzer reading and polarization before the analyzer. The three pattern examples open with the Fourier plane enlarged eight times. **Fit** restores the whole pupil.
+The orientation tile uses hue for the local axis and short lines for the major axis of its ellipse. Open **Inspect** and click to read the eigenpolarization. **View** brings back mask amplitude and phase in the upper row. **All planes** includes both the analyzer reading and polarization before the analyzer. **Fit** restores the whole pupil.
+
+Try **Mask → Try a 4f experiment → Switch patterns with polarization**. Two independent directions illuminate a grid. Each of two openings passes three orders from one direction. The yellow opening in **Pupil axes** has its axis at 45° and a half-wave delay, which rotates the light by 90°. Choose **Parallel** to see vertical stripes and **Crossed** to see horizontal ones. Drag the analyzer between them. Under **Input**, lower **Degree** until the rejected pattern leaks through. At zero both patterns have equal weight at every analyzer angle. Set **Axis 2 delay** to zero and try again with fully polarized light.
 
 ## Draw on the object
 
