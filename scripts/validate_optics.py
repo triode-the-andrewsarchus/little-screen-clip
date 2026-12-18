@@ -14,7 +14,7 @@ from pathlib import Path
 import subprocess
 
 import numpy as np
-from scipy import fft, linalg
+from scipy import fft, linalg, optimize
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -289,6 +289,20 @@ def aberrated_pupil(data):
     psf = np.abs(mft.perform(pupil.conj(), N, N)) ** 2
     ideal = np.abs(mft.perform(amplitude, N, N)) ** 2
     check("POPPY peak Strehl, same apodization", data["strehl"], psf.max()/ideal.max())
+    # Optimize the continuous asymmetric field with a derivative-free
+    # simplex, independent of the Rust Fourier-moment Newton update.
+    def negative_peak(position):
+        phase = -TAU * (position[0]*x + position[1]*y) / (N*DX)
+        return -abs((pupil * np.exp(1j * phase)).sum()/amplitude.sum())**2
+
+    start = np.array(np.unravel_index(psf.argmax(), psf.shape))[::-1] - N//2
+    peak = optimize.minimize(negative_peak, start, method="Nelder-Mead",
+                             options={"xatol": 1e-10, "fatol": 1e-13})
+    if not peak.success:
+        raise AssertionError(peak.message)
+    pitch = WAVELENGTH * 81.3 / (N * DX)
+    check("SciPy local maximum · subpixel Strehl", data["refined_strehl"], -peak.fun)
+    check("SciPy spot displacement · mm", data["offset_mm"], peak.x*pitch, 2e-7)
     psf /= psf.sum()
     field(data, "psf", psf, WAVELENGTH * 81.3 / (N * DX))
     check("POPPY PSF · complex OTF", samples(data["otf"]), ft(psf))

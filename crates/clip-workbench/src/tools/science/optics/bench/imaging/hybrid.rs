@@ -384,7 +384,10 @@ fn metrics(ui: &mut Ui, r: &Report, cycles: f64) {
     let nyquist = 0.5 / s.pitch_mm;
     let [x, y] = r.bundle.pupil.position(r.focus.z_mm);
     ui.horizontal_wrapped(|ui| {
-        ui.strong(format!("Strehl {:.4}", p.strehl));
+        let peak = r.focus.peak;
+        let [dx, dy] = peak.offset_mm.map(|v| v * 1000.);
+        ui.strong(format!("Strehl {:.4} · sampled {:.4}", peak.strehl, p.strehl))
+            .on_hover_text(format!("Local peak ({dx:+.3}, {dy:+.3}) µm from image center. The first ratio searches between pixels near the brightest sample. Both ratios use a flat-phase reference with the same pupil amplitude. Field and focus plots use sampled values."));
         ui.label(format!(
             "RMS {:.4} µm · PV {:.4} µm · Cutoff {:.1} lp/mm",
             stats.rms_um, stats.peak_to_valley_um, p.cutoff

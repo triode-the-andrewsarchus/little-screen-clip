@@ -168,7 +168,7 @@ impl Samples<'_> {
             lines: vec![
                 (AQUA, "H", series(&|p| sampled(p, mtf(p, 0)))),
                 (GOLD, "V", series(&|p| sampled(p, mtf(p, 1)))),
-                (VIOLET, "Strehl", series(&|p| sampled(p, p.strehl))),
+                (VIOLET, "Sampled Strehl", series(&|p| sampled(p, p.strehl))),
             ],
         };
         let b = Chart {

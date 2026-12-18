@@ -101,3 +101,27 @@ fn energy_includes_exact_radii_independently_of_physical_pitch() {
         }
     }
 }
+
+#[test]
+fn subpixel_strehl_removes_pure_tilt_even_across_the_fft_boundary() {
+    let g = Grid::new(64, 0.015, 550.).unwrap();
+    for [dx, dy] in [[3.35, -2.42], [0.5, 0.5], [-31.6, 31.9], [0., 0.]] {
+        for f in [-40., 87.] {
+            let pupil = Field::generate(g, |x, y| phasor((dx * x + dy * y) / g.span_mm()));
+            let (r, peak) = Response::with_peak(&pupil, f).unwrap();
+            if dx != 0. {
+                assert!(r.strehl < 0.7, "{}", r.strehl);
+            }
+            assert!((peak.strehl - 1.).abs() < 1e-12, "{peak:?}");
+            for (v, s) in peak.offset_mm.into_iter().zip([dx, dy]) {
+                let delta = v / r.psf.grid().pitch_mm() - s * f.signum();
+                assert!(
+                    delta.abs() < 1e-7,
+                    "{dx} {dy} f={f}, {peak:?}, delta={delta}"
+                );
+            }
+        }
+    }
+    let dark = Field::generate(g, |_, _| C::default());
+    assert!(Response::with_peak(&dark, 100.).is_err());
+}

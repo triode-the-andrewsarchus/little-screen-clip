@@ -8,6 +8,9 @@ use nalgebra::{SMatrix, SVector};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
+mod peak;
+pub use peak::Peak;
+
 pub const TERMS: usize = 15;
 pub const LABELS: [&str; TERMS] = [
     "Piston",
@@ -97,6 +100,8 @@ pub struct Response {
     pub otf: Vec<C>,
     /// Throughput of an isolated unit object sample.
     pub gain: f64,
+    /// Highest sampled intensity relative to the flat-phase peak.
+    /// Use [Self::with_peak] to measure between samples.
     pub strehl: f64,
 }
 

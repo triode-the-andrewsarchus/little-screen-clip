@@ -29,6 +29,8 @@ fn sensor_edits_reuse_the_optical_report_and_virtual_focus_reuses_the_ray_family
     assert_eq!(b.focus.len(), measure::FOCUS);
     assert!(b.fields.iter().all(Option::is_some));
     assert!(b.focus[8].strehl > 0.999);
+    assert!(first.focus.peak.strehl > 0.999);
+    assert!(first.focus.peak.offset_mm.iter().all(|v| v.abs() < 1e-8));
     assert!(b.focus[0].stats.rms_um > 0.1);
     p.imaging.camera.pitch = 4.;
     panel.page = Page::Transfer;
@@ -43,6 +45,7 @@ fn sensor_edits_reuse_the_optical_report_and_virtual_focus_reuses_the_ray_family
     let third = resolve(&ctx, &mut panel, &p);
     assert!(Arc::ptr_eq(&first.bundle, &third.bundle));
     assert!(third.focus.wave.strehl < 0.99);
+    assert!(third.focus.peak.strehl + 1e-12 >= third.focus.wave.strehl);
     shift_plate(&mut p, panel.z_mm).unwrap();
     panel.z_mm = 0.;
     let fourth = resolve(&ctx, &mut panel, &p);

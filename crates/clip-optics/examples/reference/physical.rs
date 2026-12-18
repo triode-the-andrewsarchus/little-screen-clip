@@ -81,11 +81,12 @@ pub(super) fn aberrated(g: Grid) -> Result<Value, String> {
             std::f64::consts::TAU * opd * 1000. / g.nm(),
         )
     });
-    let response = Response::new(&pupil, 81.3)?;
+    let (response, peak) = Response::with_peak(&pupil, 81.3)?;
     Ok(json!({
         "coefficients_um": aberration.0, "pupil":sampled(&pupil),
         "psf":sampled(&response.psf), "strehl":response.strehl,
         "encircled":response.encircled(),
+        "offset_mm":peak.offset_mm, "refined_strehl":peak.strehl,
         "otf":response.otf.iter().map(|v|[v.re,v.im]).collect::<Vec<_>>()
     }))
 }

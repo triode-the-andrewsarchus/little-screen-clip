@@ -11,7 +11,7 @@ use clip_optics::{
     C,
     field::Field,
     hybrid::{Model, Pupil, Ray, Statistics, image::Geometric},
-    pupil::{Aberration, Response, pixel_transfer},
+    pupil::{Aberration, Peak, Response, pixel_transfer},
 };
 use std::sync::{
     Arc,
@@ -66,6 +66,7 @@ pub(super) struct Focus {
     pub z_mm: f64,
     pub profile: Profile,
     pub wave: Response,
+    pub peak: Peak,
     pub field: Field,
     pub geo: Geometric,
     pub energy: Vec<f64>,
@@ -76,7 +77,7 @@ pub(super) struct Focus {
 impl Focus {
     pub fn new(p: &Pupil, z_mm: f64) -> Result<Self, String> {
         let field = p.field(z_mm, false)?;
-        let wave = Response::new(&field, 1.)?;
+        let (wave, peak) = Response::with_peak(&field, 1.)?;
         let profile = Profile::new(p, z_mm, &wave);
         let geo = p.geometric(z_mm, wave.psf.grid());
         let energy = wave.encircled();
@@ -86,6 +87,7 @@ impl Focus {
             z_mm,
             profile,
             wave,
+            peak,
             field,
             geo,
             energy,
