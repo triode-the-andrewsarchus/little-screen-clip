@@ -299,6 +299,17 @@ Open **CPL capture…** or **Photo light… → Measured linear…**. Try **Car 
 
 A linear fit explicitly assumes V = 0. A full fit estimates V from calibrated observations. A downstream retarder can generate circular polarization from either source. A simulated detector map is labeled as generated and retains its input origin when available. The Stokes archive stores the map and its metadata.
 
+### Practice on a known input
+
+Open **Virtual capture** above the frame list. A trial replaces the open stack. Save any work you want to keep. Try these steps.
+
+1. Choose **Bracket 12** and **Shoot chart**. The wheel spans the Poincaré sphere. Its center has positive V, its middle ring is linear, and its rim has negative V. Turn the virtual analyzer. The lobes on the middle ring follow it. The center and rim remain equally bright.
+2. Examine the four columns to the right. From left to right their states are unpolarized, horizontal, +45° and positive circular. Each step down gets brighter. Compare **Input CPL** and **Virtual CPL** at the same angle. Click a bright patch and read the differences from the known input.
+3. Compare **Warnings**, **Recovered RGB** and **State error**. Each error channel shows the length of the difference in I, Q, U and V, multiplied by ten for display. Turn off **Refit without clipped readings**. See how the highlights change even though the twelve frames are identical.
+4. Reshoot with **Linear 4**. The circular column can agree with every linear analyzer and still show a large state error. Try **Full 6** at 0.25× to avoid saturation. V becomes observable with the two additional retarder measurements.
+
+**Shoot open map** uses the current capture result, including an imported Stokes file. **Shoot bench source** takes the applied Stokes image at the entrance. For the end of an apparatus, first send the simulated plate to the source or open its Stokes file. The trial averages to a maximum 960 × 640 grid before generating virtual sensor readings. **Current calibration** tests your own analyzer and noise settings on this common grid. Change the seed for an independent noise realization. A capture file retains the simulated readings and their origin. The incident comparison image stays with the live trial.
+
 ### Inspect uncertainty and recover highlights
 
 Set **Noise RMS** to the standard deviation of a registered linear reading after any gain matching. Estimate it from repeated exposures of a stable patch. **Calibrate frame → Noise RMS multiplier** adjusts it per color for that frame. Twice the standard deviation gives one quarter the fit weight. A reference RMS of zero disables uncertainty estimates while keeping relative weights.

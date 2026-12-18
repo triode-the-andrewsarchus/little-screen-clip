@@ -733,3 +733,38 @@ fn render_sampling_error() {
     h.state_mut().bench.wave.panel = Pane::Measure;
     capture(&mut h, "grain-error");
 }
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_virtual_capture() {
+    let mut w = Workshop::default();
+    w.bench.capture.acquire(false);
+    let mut h = workshop(w);
+    h.run_steps(2);
+    h.get_by_label("Virtual capture").click();
+    h.run_steps(3);
+    h.get_by_label("Shoot chart").click();
+    until(&mut h, "virtual-bracket", |h| {
+        h.query_by_label("Recovered RGB").is_some()
+    });
+    for (button, name) in [
+        ("Virtual CPL", "virtual-chart"),
+        ("Recovered RGB", "virtual-recovery"),
+        ("State error", "virtual-error"),
+    ] {
+        h.get_by_label(button).click();
+        h.hover_at(egui::pos2(1050., 22.));
+        until(&mut h, name, |h| h.state().bench.capture.preview_ready());
+        capture(&mut h, name);
+    }
+    let point = egui::pos2(840., 450.);
+    h.hover_at(point);
+    h.step();
+    h.drag_at(point);
+    h.step();
+    h.drop_at(point);
+    h.hover_at(egui::pos2(1050., 22.));
+    h.run_steps(4);
+    h.get_by_label("Virtual capture · known input");
+    capture(&mut h, "virtual-probe");
+}
