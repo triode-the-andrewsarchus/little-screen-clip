@@ -123,16 +123,9 @@ impl Bench {
     pub fn drop_photo(&mut self, ctx: &egui::Context, path: &std::path::Path) -> bool {
         self.preview.close_polarimeter();
         let extension = path.extension();
-        if extension.is_some_and(|s| s.eq_ignore_ascii_case("lsclight")) || self.light_field.editing
-        {
-            self.capture.editing = false;
-            self.author.editing = false;
-            self.light_field.editing = true;
-            self.light_field.drop_file(path.to_owned());
-            return true;
-        }
         let mask = extension.is_some_and(|s| s.eq_ignore_ascii_case("lscmask"));
         if mask || extension.is_some_and(|s| s.eq_ignore_ascii_case("lscfield")) {
+            self.light_field.close();
             self.project.wave.active = true;
             self.author.editing = false;
             self.capture.editing = false;
@@ -141,6 +134,14 @@ impl Bench {
             } else {
                 self.wave.open_field(path.to_owned());
             }
+            return true;
+        }
+        if extension.is_some_and(|s| s.eq_ignore_ascii_case("lsclight")) || self.light_field.editing
+        {
+            self.capture.editing = false;
+            self.author.editing = false;
+            self.light_field.editing = true;
+            self.light_field.drop_file(path.to_owned());
             return true;
         }
         if path

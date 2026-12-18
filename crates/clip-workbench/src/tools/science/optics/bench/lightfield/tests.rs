@@ -53,6 +53,15 @@ fn dragging_across_views_reorders_images_and_a_feature_slope_drives_focus() {
     let lab = &h.state().0.light_field;
     assert_eq!(lab.selected, 1);
     assert!(Arc::ptr_eq(&first, lab.views.slots[1].as_ref().unwrap()));
+    h.get_by_label("Undo views").click();
+    wait(&mut h);
+    let lab = &h.state().0.light_field;
+    assert!(Arc::ptr_eq(&first, lab.views.slots[0].as_ref().unwrap()));
+    assert_eq!(lab.focus.z_mm.round(), -10.);
+    h.get_by_label("Redo views").click();
+    wait(&mut h);
+    let lab = &h.state().0.light_field;
+    assert!(Arc::ptr_eq(&first, lab.views.slots[1].as_ref().unwrap()));
     h.get_by_label("Use angular rays").click();
     h.run_steps(2);
     let bench = &h.state().0;

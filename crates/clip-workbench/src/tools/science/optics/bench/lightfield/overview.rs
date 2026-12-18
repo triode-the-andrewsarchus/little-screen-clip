@@ -191,9 +191,10 @@ impl Lab {
             && a != b
             && a < self.views.slots.len()
         {
+            let previous = self.snapshot();
             self.views.slots.swap(a, b);
             self.selected = b;
-            self.changed();
+            self.changed(previous, None);
         }
     }
 }

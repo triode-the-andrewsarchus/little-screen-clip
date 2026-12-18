@@ -3,6 +3,7 @@
 mod canvas;
 mod controls;
 mod files;
+mod history;
 mod overview;
 mod render;
 
@@ -17,7 +18,7 @@ use super::{
 use crate::tools::{art::ToolExport, image_view::Viewport, layout};
 use clip_optics::lightfield::{self, Aperture, Array, Focus, Frame, Plane, Projection, Stack};
 use egui::{Context, Ui};
-use files::{Load, Views};
+use files::{Demo, Load, Views};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -39,6 +40,7 @@ enum Action {
 pub(super) struct Lab {
     pub editing: bool,
     views: Views,
+    history: history::History,
     loader: data::Import<Load>,
     selected: usize,
     sheet: bool,
@@ -70,7 +72,7 @@ impl Lab {
         }
     }
 
-    fn close(&mut self) {
+    pub fn close(&mut self) {
         self.editing = false;
         self.pipeline.cancel();
         self.pending = None;
@@ -79,17 +81,24 @@ impl Lab {
     }
 
     fn poll(&mut self, ctx: &Context) {
+        self.history.end_gesture(ctx);
         if let Some(input) = self.loader.poll(ctx) {
+            let previous = self.snapshot();
             let whole = matches!(input, Load::Stack(..));
             match self.views.install(input) {
                 Ok(index) => {
+                    self.remember(previous, None);
                     self.selected = index;
                     if whole || self.views.complete.is_ok() {
                         self.tab = Tab::Focus;
                         self.viewport.fit();
                         self.canvas = Default::default();
                         self.focus = Focus {
-                            z_mm: if self.views.target { 10. } else { 0. },
+                            z_mm: if self.views.demo == Demo::Calibrated {
+                                10.
+                            } else {
+                                0.
+                            },
                             ..Default::default()
                         };
                         self.view = View::Total;

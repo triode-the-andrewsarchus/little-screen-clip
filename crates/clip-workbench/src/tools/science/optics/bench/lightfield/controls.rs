@@ -28,7 +28,7 @@ impl Lab {
     }
 
     fn focus_controls(&mut self, ui: &mut Ui) {
-        if self.views.target {
+        if self.views.demo == Demo::Calibrated {
             ui.strong("Two resolution charts");
             ui.label("Focus the orange or blue spokes. Drag along a stripe in the parallax plot to measure its depth.");
             ui.horizontal_wrapped(|ui| {
@@ -66,7 +66,7 @@ impl Lab {
         self.pupil_status(ui);
         ui.checkbox(&mut self.focus.irradiance,"Integrate projected solid angle")
             .on_hover_text("Off gives mean radiance. On estimates irradiance using each view’s solid angle, including the cosine of incidence.");
-        if self.views.target {
+        if self.views.demo == Demo::Calibrated {
             ui.weak("Synthetic · orthogonal ellipses · 140 mm pupil distance");
             let ready = self.ready();
             if ui.add_enabled(ready,egui::Button::new("Build 1:1 camera"))
@@ -187,6 +187,10 @@ impl Lab {
         ui.label("Each image samples the same reference plane from a different position. The array runs left to right, then down.");
         self.imports(ui, map);
         ui.add_enabled_ui(!self.loader.busy(),|ui|{
+            self.history_controls(ui);
+            if self.views.demo != Demo::None {
+                ui.weak("Loading a single view replaces the target and starts a new array at the selected slot.");
+            }
             ui.checkbox(&mut self.sheet,"Split RGB contact sheet")
                 .on_hover_text("One photograph containing the complete array, with no borders or gaps.");
             ui.checkbox(&mut self.linear,"Integer pixels are already linear")
@@ -197,14 +201,16 @@ impl Lab {
             let i=self.selected;
             ui.label(format!("Next view · column {} · row {}",i%cols+1,i/cols+1));
             ui.horizontal_wrapped(|ui|{
-                if ui.small_button("Remove view").clicked() {
+                if ui.add_enabled(self.views.slots[i].is_some(),egui::Button::new("Remove view").small()).clicked() {
+                    let previous = self.snapshot();
                     self.views.slots[i]=None;
-                    self.changed();
+                    self.changed(previous,None);
                 }
                 if ui.small_button("New empty array").clicked() {
+                    let previous = self.snapshot();
                     self.views.slots.fill(None);
                     self.selected=0;
-                    self.changed();
+                    self.changed(previous,None);
                 }
                 if ui.small_button("Try target").clicked(){self.open_demo();}
             });
@@ -216,17 +222,23 @@ impl Lab {
         }
     }
 
-    pub(super) fn changed(&mut self) {
-        self.views.target = false;
+    pub(super) fn changed(&mut self, previous: history::Snapshot, gesture: Option<egui::Id>) {
+        if self.views.demo != Demo::None {
+            self.views.demo = if self.views.slots.iter().any(Option::is_some) {
+                Demo::Edited
+            } else {
+                Demo::None
+            };
+        }
         self.views.refresh();
+        self.remember(previous, gesture);
         self.focus = Focus::default();
         self.canvas = Default::default();
     }
 
     fn calibration(&mut self, ui: &mut Ui) {
-        let before = self.views.array;
-        let old = self.views.pitch;
-        let a = &mut self.views.array;
+        let mut a = self.views.array;
+        let mut pitch = self.views.pitch;
         ui.horizontal_wrapped(|ui| {
             ui.label("Columns × rows");
             for k in 0..2 {
@@ -295,17 +307,13 @@ impl Lab {
         ui.horizontal_wrapped(|ui| {
             ui.label("Reference pitch");
             ui.add(
-                DragValue::new(&mut self.views.pitch)
+                DragValue::new(&mut pitch)
                     .range(1e-8..=1e4)
                     .speed(0.0001)
                     .suffix(" mm/px"),
             );
         });
-        if *a != before || self.views.pitch != old {
-            self.views.slots.resize(a.views(), None);
-            self.selected = self.selected.min(a.views() - 1);
-            self.changed();
-        }
+        self.recalibrate(a, pitch, ui.ctx().dragged_id());
     }
 }
 

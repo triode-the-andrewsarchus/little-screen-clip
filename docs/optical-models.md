@@ -165,6 +165,8 @@ The display can average K views with weights 1/K or integrate irradiance. For pu
 
 The [geometric camera](../crates/clip-workbench/src/tools/science/optics/bench/imaging/render.rs) forms the angular coordinate from the actual launch slopes q. Use u = x + Dq or the slope q directly. Bilinear interpolation ends at the extrema of the sampled angular range. A singleton dimension is constant. The ordinary source gain, angular falloff and emission cone still apply. Additional depth-map displacement is disabled. The independent refocus preview and the geometric camera use different pupils and radiometric conventions. A source resized on the bench changes the spatial scale assigned to its samples. The measurement plane and any physical spacing should be checked when changing a layout.
 
+The view editor retains up to 32 earlier edits. Calibration and rearrangement share the original frame storage. Replacing views retains at most another 768 MiB of distinct sample buffers in the undo history. A source already sent to the camera continues using the accepted array.
+
 ## Data and computational costs
 
 | Operation | Limits and working data |

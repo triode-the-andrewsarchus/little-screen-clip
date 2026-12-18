@@ -103,14 +103,23 @@ fn budget([w, h]: [u32; 2], samples: Samples, n: usize) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Default)]
+pub(super) enum Demo {
+    #[default]
+    None,
+    Calibrated,
+    Edited,
+}
+
 /// Edits replace Arc handles. Any active camera keeps its exact original
 /// stack, even when the next array is only partly filled.
+#[derive(Clone)]
 pub(super) struct Views {
     pub array: Array,
     pub pitch: f64,
     pub slots: Vec<Option<Arc<Frame>>>,
     pub complete: Result<Arc<Stack>, String>,
-    pub target: bool,
+    pub demo: Demo,
     pub revision: u64,
 }
 impl Default for Views {
@@ -121,7 +130,7 @@ impl Default for Views {
             pitch: 0.075,
             slots: vec![None; array.views()],
             complete: Err("Add a registered view at each position.".into()),
-            target: false,
+            demo: Demo::None,
             revision: 0,
         }
     }
@@ -150,9 +159,9 @@ impl Views {
                 self.array = stack.array();
                 self.pitch = stack.pitch_mm();
                 self.slots = stack.frames().iter().cloned().map(Some).collect();
-                self.target = demo;
+                self.demo = if demo { Demo::Calibrated } else { Demo::None };
                 let [w, h] = self.array.count;
-                w * (h / 2) + w / 2
+                if demo { 0 } else { w * (h / 2) + w / 2 }
             }
             Load::One {
                 index,
@@ -170,7 +179,10 @@ impl Views {
     fn insert(&mut self, index: usize, view: Arc<Frame>, pitch: Option<f64>) -> Result<(), String> {
         self.array.validate()?;
         budget(view.size(), view.samples(), self.array.views())?;
-        if self.target {
+        if index >= self.slots.len() {
+            return Err("Choose a view in the current array.".into());
+        }
+        if self.demo != Demo::None {
             self.slots.fill(None);
         }
         let reference = self
@@ -191,11 +203,8 @@ impl Views {
         } else if let Some(v) = pitch {
             self.pitch = v;
         }
-        *self
-            .slots
-            .get_mut(index)
-            .ok_or("Choose a view in the current array.")? = Some(view);
-        self.target = false;
+        self.slots[index] = Some(view);
+        self.demo = Demo::None;
         Ok(())
     }
 
