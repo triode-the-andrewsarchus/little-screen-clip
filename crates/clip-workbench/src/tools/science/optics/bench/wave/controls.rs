@@ -6,6 +6,7 @@ mod link;
 mod polarized;
 mod scale;
 mod texture;
+mod tutorial;
 use super::{
     display::View,
     process::{Plane, ResultSet},
@@ -15,6 +16,7 @@ use clip_optics::pupil::{Aberration, LABELS};
 use egui::{ComboBox, DragValue, Slider};
 pub(super) use link::Link;
 pub(super) use scale::Units;
+pub(super) use tutorial::Guide;
 
 pub(super) fn number(
     ui: &mut Ui,
@@ -93,6 +95,7 @@ fn object_picker(ui: &mut Ui, s: &mut Settings) {
         .labelled_by(picker_label.id);
     if before != s.input {
         s.patch = None;
+        s.guide = None;
     }
 }
 
@@ -178,6 +181,7 @@ impl Lab {
         save: &mut ToolExport,
     ) {
         let s = &mut p.wave;
+        self.tutorial(ui, s, p.nm);
         let nm = s.reference_nm(p.nm);
         if s.patch.is_some() && !s.input.independent() {
             self.patch_controls(ui, s);

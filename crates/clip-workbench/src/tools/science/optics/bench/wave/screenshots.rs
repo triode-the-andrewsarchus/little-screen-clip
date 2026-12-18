@@ -68,6 +68,21 @@ fn render_workbench() {
     h.set_size(vec2(680., 490.));
     capture(&mut h, "narrow");
     h.set_size(vec2(1280., 850.));
+    h.run_steps(4);
+    let previous = h.state().bench.project.wave.clone();
+    for (example, name) in [
+        ("Separate two textures", "texture"),
+        ("Reveal transparent cells", "phase"),
+        ("Split detail by color", "color"),
+        ("Find a repeated motif", "matched"),
+    ] {
+        h.get_by_label("Try a 4f experiment").click();
+        h.run_steps(3);
+        h.get_by_label(example).click();
+        h.hover_at(egui::pos2(940., 52.));
+        capture(&mut h, name);
+    }
+    h.state_mut().bench.project.wave = previous;
     for (kind, name) in [
         (Demo::Young, "young"),
         (Demo::Stress, "stress"),

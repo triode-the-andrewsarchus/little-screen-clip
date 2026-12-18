@@ -327,7 +327,7 @@ impl Lab {
                 for order in s.orders(r.central_nm, peak) {
                     let pos = map.pos(order);
                     p.circle_stroke(pos, radius, stroke);
-                    if active || map.rect.width() > 350. {
+                    if active || scan.peaks.len() <= 3 || map.rect.width() > 350. {
                         p.text(
                             pos + vec2(radius, -radius),
                             Align2::LEFT_BOTTOM,

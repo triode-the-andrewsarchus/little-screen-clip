@@ -99,6 +99,7 @@ pub(super) enum Mode {
 pub(super) struct Settings {
     pub active: bool,
     pub mode: Mode,
+    guide: Option<controls::Guide>,
     train: train::Setup,
     pub experiment: Experiment,
     pub object_beam: bool,
@@ -133,6 +134,7 @@ impl Default for Settings {
         Self {
             active: false,
             mode: Mode::default(),
+            guide: None,
             train: Default::default(),
             experiment: Experiment::default(),
             object_beam: false,
