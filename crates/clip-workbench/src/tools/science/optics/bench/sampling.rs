@@ -2,8 +2,18 @@
 //! Stokes components, linear camera measurements and emissive photographs.
 mod photo;
 use image::{Rgb, Rgb32FImage};
-pub(super) use photo::{Cache, Input, Samples, linear};
+pub(super) use photo::{Cache, Input, Samples, linear, linear_source};
 use std::sync::atomic::{AtomicBool, Ordering};
+
+pub(super) fn fitted([w, h]: [u32; 2], side: usize) -> (u32, u32) {
+    let scale = side as f64 / w.max(h) as f64;
+    let scaled = |v: u32| (v as f64 * scale).round().clamp(1., side as f64) as u32;
+    (scaled(w), scaled(h))
+}
+
+pub(super) fn channel([r, g, b]: [f32; 3], band: Option<usize>) -> f64 {
+    f64::from(band.map_or(0.2126 * r + 0.7152 * g + 0.0722 * b, |k| [r, g, b][k]))
+}
 
 pub(super) fn footprint(
     [x, y]: [u32; 2],

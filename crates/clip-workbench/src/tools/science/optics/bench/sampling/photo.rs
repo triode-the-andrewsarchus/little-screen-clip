@@ -21,6 +21,14 @@ pub(in super::super) fn linear([r, g, b, a]: [u8; 4]) -> Rgb {
     [r, g, b].map(|v| lut[v as usize] * (a as f32 / 255.))
 }
 
+pub(in super::super) fn linear_source([r, g, b, a]: [u8; 4], negative: bool) -> Rgb {
+    linear(if negative {
+        [255 - r, 255 - g, 255 - b, a]
+    } else {
+        [r, g, b, a]
+    })
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct Request {
     size: [u32; 2],
@@ -49,12 +57,7 @@ fn highlight([r, g, b]: Rgb) -> Rgb {
 
 impl Request {
     fn sample(self, photo: &RgbaImage, x: u32, y: u32) -> Rgb {
-        let [r, g, b, a] = photo[(x, y)].0;
-        linear(if self.negative {
-            [255 - r, 255 - g, 255 - b, a]
-        } else {
-            [r, g, b, a]
-        })
+        linear_source(photo[(x, y)].0, self.negative)
     }
 
     fn reduce(self, photo: &RgbaImage, cancel: &AtomicBool) -> Option<Light> {

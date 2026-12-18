@@ -10,6 +10,14 @@ use std::{
     time::Duration,
 };
 
+pub(super) fn tiff(image: &image::Rgb32FImage) -> Result<Vec<u8>, String> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    image
+        .write_with_encoder(image::codecs::tiff::TiffEncoder::new(&mut cursor))
+        .map_err(|e| e.to_string())?;
+    Ok(cursor.into_inner())
+}
+
 pub(super) struct Import<T> {
     path: String,
     task: Option<Task<Result<Option<T>, String>>>,

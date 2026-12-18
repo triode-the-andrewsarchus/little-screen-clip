@@ -1,53 +1,9 @@
 //! Compare input and detector on one native grid. The original pixels are
 //! uploaded only where the viewport and comparison divider expose them.
-use super::super::super::{capture, preview, tiles::Tiles, view};
+use super::super::super::{preview, view};
 use super::{render::Print, *};
 use crate::tools::image_view::{Viewport, blink_requested, draw_divider};
-use egui::{Rect, Sense, TextureHandle, pos2, vec2};
-
-pub(super) struct Layer {
-    pub pixels: Arc<RgbaImage>,
-    overview: TextureHandle,
-    tiles: Tiles,
-}
-
-impl Layer {
-    pub fn new(ctx: &egui::Context, pixels: RgbaImage) -> Self {
-        let [w, h] = [pixels.width(), pixels.height()];
-        let small;
-        let image = if w.max(h) > 1280 {
-            let (x, y) = source::fitted([w, h], 1280);
-            small = image::imageops::thumbnail(&pixels, x, y);
-            &small
-        } else {
-            &pixels
-        };
-        Self {
-            overview: capture::texture(ctx, image),
-            pixels: Arc::new(pixels),
-            tiles: Default::default(),
-        }
-    }
-
-    fn draw(&mut self, p: &egui::Painter, area: Rect) {
-        p.image(
-            self.overview.id(),
-            area,
-            Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
-            egui::Color32::WHITE,
-        );
-        let [w, h] = [self.pixels.width(), self.pixels.height()];
-        let scale = area.width() * p.ctx().pixels_per_point() / w as f32;
-        if scale < 0.65 || w.max(h) <= 1280 {
-            self.tiles.hide();
-            return;
-        }
-        let image = self.pixels.clone();
-        self.tiles.draw(p, [w, h], area, move |[x, y], [dx, dy]| {
-            image::imageops::crop_imm(image.as_ref(), x, y, dx, dy).to_image()
-        });
-    }
-}
+use egui::{Sense, vec2};
 
 #[derive(Default)]
 pub(super) struct Viewer {

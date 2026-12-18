@@ -1,6 +1,6 @@
 //! Input is an explicit optical interpretation. Image values are linearized
 //! before low-pass resampling and are never taken as mutually coherent by default.
-pub(super) use super::super::sampling::linear;
+pub(super) use super::super::sampling::{channel, fitted, linear};
 use super::*;
 use clip_optics::{field::phasor, formula::parse_field};
 use image::{
@@ -19,16 +19,6 @@ pub(super) fn linear_image(image: &RgbaImage, side: usize, fit: bool) -> Rgb32FI
         (side as u32, side as u32)
     };
     imageops::resize(&linear, w, h, FilterType::Triangle)
-}
-
-pub(super) fn fitted([w, h]: [u32; 2], side: usize) -> (u32, u32) {
-    let scale = side as f64 / w.max(h) as f64;
-    let scaled = |v: u32| (v as f64 * scale).round().clamp(1., side as f64) as u32;
-    (scaled(w), scaled(h))
-}
-
-pub(super) fn channel([r, g, b]: [f32; 3], band: Option<usize>) -> f64 {
-    f64::from(band.map_or(0.2126 * r + 0.7152 * g + 0.0722 * b, |k| [r, g, b][k]))
 }
 
 pub(super) fn interpret(input: Input, t: f64) -> C {

@@ -1,7 +1,8 @@
 //! A settled relay snapshot renders spectral samples sequentially. The
 //! global transforms retain the native spatial frequencies of the input.
 use super::super::super::capture::{self, solve::Pixel};
-use super::{viewer::Layer, *};
+use super::super::super::tiles::Layer;
+use super::*;
 use clip_optics::{
     archive::Origin,
     field::accelerator,
@@ -10,7 +11,7 @@ use clip_optics::{
         polarized::Axis,
     },
 };
-use image::{Rgb32FImage, Rgba, codecs::tiff::TiffEncoder};
+use image::{Rgb32FImage, Rgba};
 use std::sync::atomic::AtomicBool;
 
 #[derive(Clone, Copy)]
@@ -183,14 +184,6 @@ pub(super) struct Print {
     pub warnings: Vec<String>,
     pub millis: u128,
     pub accelerator: Option<accelerator::Report>,
-}
-
-pub(super) fn tiff(image: &Rgb32FImage) -> Result<Vec<u8>, String> {
-    let mut cursor = std::io::Cursor::new(Vec::new());
-    image
-        .write_with_encoder(TiffEncoder::new(&mut cursor))
-        .map_err(|e| e.to_string())?;
-    Ok(cursor.into_inner())
 }
 
 fn store(dst: &mut [f32; 3], band: Option<usize>, value: f32) {

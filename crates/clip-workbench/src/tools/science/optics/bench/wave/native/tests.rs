@@ -49,7 +49,7 @@ fn native_crop_keeps_source_color_and_exports_unclipped_float_tiff() {
             },
         );
         assert!(out.rgb[(0, 0)][0] > 3.);
-        let tiff = render::tiff(&out.rgb).unwrap();
+        let tiff = tiff(&out.rgb).unwrap();
         let decoded = image::load_from_memory_with_format(&tiff, image::ImageFormat::Tiff).unwrap();
         assert_eq!(decoded.as_rgb32f().unwrap(), out.rgb.as_ref());
     }
@@ -111,7 +111,7 @@ fn direct_photographic_import_preserves_highlights_and_16_bit_calibration() {
     let photo = Rgb32FImage::from_fn(53, 38, |x, y| {
         Rgb([1.25 + x as f32 * 0.1, y as f32 * 0.02, 0.5])
     });
-    let bytes = render::tiff(&photo).unwrap();
+    let bytes = tiff(&photo).unwrap();
     assets.exposure =
         Some(decode_exposure(&ctx, "detector.tiff".into(), &bytes, false, &cancel).unwrap());
     p.wave.precision = precision::Encoding::Srgb;

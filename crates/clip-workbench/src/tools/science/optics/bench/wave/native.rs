@@ -2,6 +2,7 @@
 //! changed source, relay or exposure invalidates the whole result.
 mod render;
 mod viewer;
+use super::super::data::tiff;
 use super::{super::plate::Progress, *};
 use crate::BackgroundJobs;
 use little_clip_core::jobs::task::Task;
@@ -190,7 +191,7 @@ impl Session {
         }
         save.png_export(ui, "4f-photo.png", move |_| Ok((*pixels).clone()));
         let rgb = result.rgb.clone();
-        save.bytes_export(ui, "4f-linear.tiff", move |_| render::tiff(&rgb));
+        save.bytes_export(ui, "4f-linear.tiff", move |_| tiff(&rgb));
         ui.weak(
             "PNG and clipboard use display exposure. TIFF keeps linear 32-bit detector values.",
         );
