@@ -234,6 +234,17 @@ The other choices let you prepare a map.
 
 On a depth map, white is nearer. RGB normals encode XYZ from −1 to +1 with green pointing up and blue toward the camera. Imported maps stretch to the source extent. A material mask mixes A at black and B at white. The depth model supplies relative relief. The estimated mode uses Fresnel reflection and approximate body, specular and transmitted shares while retaining the input RGB intensity. A steep change in brightness can be a shadow or paint, so inferred geometry and polarization remain editable hypotheses. These models supply one view. Changing the emission cone cannot uncover hidden surfaces.
 
+### Measure the simulated Stokes plate
+
+Turn on a photograph and a receiving plate. Set the plate resolution and wait for the image to settle. Choose **Stokes plate…** next to **Save TIFF**. The workbench traces up to four passes in the background. **Back to bench** cancels a running calculation. Your camera capture stays in its own session.
+
+1. Try a fully linearly polarized input at 45°. Place a quarter-wave plate with fast axis 0° in front of the lens and choose 550 nm with 137.5 nm optical delay. At normal incidence expect positive circular light. Change the delay to 412.5 nm to reverse its handedness.
+2. Choose **Circular**. Red denotes positive V/I and blue negative. Click a pixel for the Stokes vector, ellipse, predicted intensity curve and sphere. Switch between luminance and individual detector channels. Drag along the plot to rotate the virtual CPL. The prediction uses the calculated state at that pixel.
+3. **Trace pixel** returns to the contributing geometric paths at the same plate coordinates. The green channel represents a luminance selection for tracing. Disable the electronic sensor for this link. The Stokes plate samples light before crop, low-pass filtering, mosaic and ADC.
+4. **Copy Stokes map** and **Save LSCSTOKES** preserve the simulated four-component image before the virtual analyzer. PNG uses the current view. **Use as source** replaces the active optical source. **Send to 4f** passes independent polarized emitters at the calibrated size. Both operations retain simulated provenance.
+
+The reference is the projection of bench Z transverse to each ray. Large-angle rays can interact differently with a physical polarizer. Flipping the plate reverses the display and exported row order while leaving the instrument axes unchanged. Rectangular pixels are displayed at their physical aspect ratio. Their native export omits the scalar pitch. Transfer to a new source averages the finer axis to the coarser pitch and rounds the new size.
+
 ## Refocus a light field
 
 Choose **Photo light… → Light field…**. The example has 25 cameras and two transparent resolution charts, each with a different polarization. Choose **Near +10** to sharpen the orange spokes, then **Far −10** for blue. Click a spoke and look at **Parallax**. Each horizontal strip follows one camera along the same row of the subject. Drag along a feature from one strip to another. Its slope sets the focus depth. Use **Y** for the other direction. A repeated pattern can suggest several slopes. Check the gold guide against a unique edge.

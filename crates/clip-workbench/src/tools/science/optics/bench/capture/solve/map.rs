@@ -181,6 +181,11 @@ impl Map {
             simulation: None,
         }
     }
+    pub fn span_mm(&self) -> Option<f64> {
+        let span = self.pitch_mm? * f64::from(self.size[0].max(self.size[1]));
+        (0.001..=1000.).contains(&span).then_some(span)
+    }
+
     pub fn source_name(&self) -> &'static str {
         match self.origin {
             Origin::MeasuredFull => "Measured I, Q, U, V",

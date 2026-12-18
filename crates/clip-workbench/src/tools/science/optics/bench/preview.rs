@@ -1,4 +1,5 @@
 mod inspection;
+mod polarimeter;
 use super::{
     Project,
     capture::solve::Map,
@@ -187,6 +188,7 @@ pub(super) struct Preview {
     pub row: Option<f64>,
     pinned_row: Option<f64>,
     inspection: Option<Inspection>,
+    polarimeter: Option<Box<polarimeter::Panel>>,
     hover_pixel: Option<(u32, u32, [u8; 3])>,
     key: Option<Key>,
     due: Option<Instant>,
@@ -210,6 +212,7 @@ impl Default for Preview {
             row: None,
             pinned_row: None,
             inspection: None,
+            polarimeter: None,
             hover_pixel: None,
             key: None,
             due: None,
@@ -413,6 +416,7 @@ impl Preview {
                 zoom_controls(ui, "Fit photos", &mut self.viewport, self.last_fit_scale);
                 self.output_size(ui, art.radiance().size());
                 self.export(ui, save);
+                self.polarimeter_button(ui, art);
                 ui.separator();
                 let blink = self.mode == Compare::Blink && blink_requested(ui);
                 let source = art.map.map_or("Source", |m| m.source_name());
@@ -447,19 +451,6 @@ impl Preview {
                         .clicked()
                 {
                     self.pinned_row = None;
-                }
-                if let Some((px, py, [r, g, b])) = self.hover_pixel {
-                    let sample = self
-                        .last
-                        .as_ref()
-                        .and_then(|f| f.linear.get_pixel_checked(px, py));
-                    if let Some(linear) = sample {
-                        let [red, green, blue] = linear.0;
-                        ui.monospace(format!("({px}, {py})  {red:.5}  {green:.5}  {blue:.5}"))
-                            .on_hover_text(format!(
-                                "Linear RGB at detector coordinates. Display bytes {r}, {g}, {b}."
-                            ));
-                    }
                 }
                 ui.separator();
                 if let Some(key) = &self.key

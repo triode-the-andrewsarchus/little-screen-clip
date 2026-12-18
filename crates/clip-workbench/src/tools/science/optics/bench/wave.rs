@@ -317,6 +317,22 @@ fn decode(bytes: &[u8]) -> Result<(archive::Header, Jones), String> {
 
 const FIELD_LIMIT: usize = 160 * 1024 * 1024;
 impl Lab {
+    fn independent_source(&mut self, s: &mut Settings, input: Input) {
+        s.active = true;
+        s.mode = Mode::Relay;
+        s.input = input;
+        s.relay.model = Model::Ideal;
+        s.patch = None;
+        s.guide = None;
+        s.linked = false;
+        self.link = None;
+        self.link_error = None;
+        self.display = Default::default();
+        self.display.focus = display::View::Output;
+        self.panel = Pane::Light;
+        self.job.paused = false;
+    }
+
     pub(super) fn receive_picture(
         &mut self,
         p: &mut Project,
@@ -325,19 +341,13 @@ impl Lab {
         lines: &[f64],
     ) {
         let s = &mut p.wave;
-        s.active = true;
-        s.mode = Mode::Relay;
-        s.input = Input::Emitter;
+        self.independent_source(s, Input::Emitter);
         s.width_mm = span_mm;
         s.precision = if exposure.linear {
             precision::Encoding::Linear
         } else {
             precision::Encoding::Srgb
         };
-        s.relay.model = Model::Ideal;
-        s.patch = None;
-        s.guide = None;
-        s.linked = false;
         s.rgb = lines.len() == 3;
         if let [r, g, b] = *lines {
             s.wavelengths = [r, g, b];
@@ -346,12 +356,6 @@ impl Lab {
         }
         self.precision = Default::default();
         self.precision.shot = Some(exposure.shot);
-        self.link = None;
-        self.link_error = None;
-        self.display = Default::default();
-        self.display.focus = display::View::Output;
-        self.panel = Pane::Light;
-        self.job.paused = false;
     }
 
     pub(super) fn poll_studio(&mut self, ctx: &egui::Context) {
@@ -405,12 +409,11 @@ impl Bench {
     /// shift-invariant intensity model explicitly for this handoff.
     pub(super) fn map_to_relay(&mut self, light: ResultImage) {
         let s = &mut self.project.wave;
-        s.active = true;
-        s.input = Input::StokesEmitter;
-        s.mode = Mode::Relay;
-        s.relay.model = Model::Ideal;
+        self.wave.independent_source(s, Input::StokesEmitter);
         s.rgb = true;
-        s.patch = None;
+        if let Some(span) = light.map.span_mm() {
+            s.width_mm = span;
+        }
         if let Some(sim) = light.map.simulation
             && sim
                 .wavelengths_nm
@@ -426,10 +429,6 @@ impl Bench {
         }
         self.adopt_source(light);
         self.capture.editing = false;
-        self.wave.panel = Pane::Light;
-        self.wave.display = Default::default();
-        self.wave.display.focus = display::View::Output;
-        self.wave.job.paused = false;
         self.detached = false;
         self.preview.clear();
     }

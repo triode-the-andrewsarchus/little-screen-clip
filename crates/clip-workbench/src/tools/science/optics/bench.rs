@@ -121,6 +121,7 @@ fn drag_between<T>(h: &mut egui_kittest::Harness<'_, T>, a: Pos2, b: Pos2) {
 
 impl Bench {
     pub fn drop_photo(&mut self, ctx: &egui::Context, path: &std::path::Path) -> bool {
+        self.preview.close_polarimeter();
         let extension = path.extension();
         if extension.is_some_and(|s| s.eq_ignore_ascii_case("lsclight")) || self.light_field.editing
         {
@@ -485,6 +486,9 @@ impl Bench {
         photo: &mut super::photo::Photo,
         item: Option<&crate::ClipItem>,
     ) {
+        if self.polarimeter(ui, h, save) {
+            return;
+        }
         self.poll_original(ui.ctx());
         self.capture.poll(ui.ctx());
         if self.light_field.editing {

@@ -432,7 +432,25 @@ impl Capture {
             }
         }
     }
-    fn viewer(&mut self, ui: &mut Ui, save: &mut ToolExport) {
+    pub(super) fn detector(image: ResultImage) -> Self {
+        Self {
+            result: Some(image),
+            view: View::Total,
+            ..Self::default()
+        }
+    }
+    pub(super) fn selection(&self, flipped: bool) -> Option<super::detector::Query> {
+        let [u, v] = self.sample?;
+        let [w, h] = self.result.as_ref()?.map.size;
+        let x = ((u * w as f32) as u32).min(w - 1);
+        let row = ((v * h as f32) as u32).min(h - 1);
+        Some(super::detector::Query {
+            x,
+            y: if flipped { h - 1 - row } else { row },
+            channel: self.channel.unwrap_or(1),
+        })
+    }
+    pub(super) fn viewer(&mut self, ui: &mut Ui, save: &mut ToolExport, pixel_aspect: f32) {
         if let Some(e) = &self.error {
             ui.colored_label(ui.visuals().warn_fg_color, e);
         }
@@ -459,6 +477,7 @@ impl Capture {
         };
         let (tex_id, _) = self.display.show(ui, r, self.view, self.angle);
         let size = vec2(r.map.size[0] as f32, r.map.size[1] as f32);
+        let display = vec2(size.x, size.y * pixel_aspect);
         let map = r.map.clone();
         let preview = &r.map;
         let angle = self.angle;
@@ -478,9 +497,9 @@ impl Capture {
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 5., view::plot_bg(ui));
         if size.x > 0. && size.y > 0. {
-            self.last_fit_scale = (rect.size() / size).min_elem();
+            self.last_fit_scale = (rect.size() / display).min_elem();
         }
-        let (area, _) = self.viewport.navigate(ui, rect, &response, size, false);
+        let (area, _) = self.viewport.navigate(ui, rect, &response, display, false);
         p.image(
             tex_id,
             area,
@@ -628,7 +647,7 @@ impl Bench {
                 .show(left, |ui| {
                     ui.add_enabled_ui(self.capture.job.is_none(), |ui| self.capture.controls(ui));
                 });
-            self.capture.viewer(right, save);
+            self.capture.viewer(right, save, 1.);
         });
         if hovering {
             crate::tools::file_input::drop_overlay(

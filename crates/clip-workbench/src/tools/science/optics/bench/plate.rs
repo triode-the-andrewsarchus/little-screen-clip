@@ -32,15 +32,20 @@ impl Quality {
 
     // Keep the sample counts divisible by eight for subpixel stratification.
     // Glass traces three separate paths and needs a smaller preview budget.
-    fn budget(self, glass: bool, photo: [u32; 2]) -> (f64, f64, usize) {
-        match self {
-            Self::Full | Self::Limit(_) => {
-                let (w, h) = self.dimensions(photo);
-                (f64::from(w), f64::from(h), 896)
-            }
-            Self::Live if glass => (320., 216., 56),
-            Self::Live => (384., 256., 112),
+    fn budget(self, glass: bool, photo: [u32; 2]) -> (u32, u32, usize) {
+        if self != Self::Live {
+            let (w, h) = self.dimensions(photo);
+            return (w, h, 896);
         }
+        let (width, height, rays) = if glass {
+            (320., 216., 56)
+        } else {
+            (384., 256., 112)
+        };
+        let [pw, ph] = photo.map(f64::from);
+        let scale = (width / pw).min(height / ph).min(1.);
+        let fit = |n: f64| (n * scale).round().max(1.) as u32;
+        (fit(pw), fit(ph), rays)
     }
 }
 
@@ -461,7 +466,7 @@ impl<'a> Plan<'a> {
         let use_spd = super::spectrum::uses_spectral(scene);
         let spectral = use_spd || scene.iter().any(Part::dispersive);
         let single = single.or((!spectral).then_some(RGB[1]));
-        let (width, height, base_samples) = quality.budget(single.is_none(), [pw, ph]);
+        let (w, h, base_samples) = quality.budget(single.is_none(), [pw, ph]);
         let samples = if single.is_none() && use_spd {
             match quality {
                 Quality::Live => ((base_samples / 2) / 8).max(1) * 8,
@@ -470,9 +475,6 @@ impl<'a> Plan<'a> {
         } else {
             base_samples
         };
-        let scale = (width / f64::from(pw)).min(height / f64::from(ph)).min(1.);
-        let w = (f64::from(pw) * scale).round().max(1.) as u32;
-        let h = (f64::from(ph) * scale).round().max(1.) as u32;
         let film = Film::new(input, scene, [w, h], cancel)?;
         let count = scene
             .iter()
@@ -703,6 +705,16 @@ mod tests {
         let image = capture(&Bench::default().project.scene, &source);
         assert_eq!(image.pixels, image::imageops::flip_vertical(&source));
         assert!((image.fraction - 464. / 896.).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_rounded_short_axis_does_not_crop_the_requested_long_axis_twice() {
+        let q = Quality::Limit(960);
+        for (size, expected) in [([4000, 510], (960, 122)), ([510, 4000], (122, 960))] {
+            assert_eq!(q.dimensions(size), expected);
+            let (w, h, _) = q.budget(true, size);
+            assert_eq!((w, h), expected);
+        }
     }
 
     #[test]

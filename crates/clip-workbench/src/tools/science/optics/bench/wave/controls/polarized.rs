@@ -10,15 +10,14 @@ impl Lab {
             ui.strong(map.source_name());
             let [w, h] = map.size;
             ui.label(format!("{w} × {h} · linear RGB"));
-            if let Some(pitch) = map.pitch_mm {
-                let span = pitch * f64::from(w.max(h));
-                if (0.001..=1000.).contains(&span)
-                    && ui
-                        .button(format!("Match source span · {span:.4} mm"))
-                        .clicked()
-                {
-                    s.width_mm = span;
-                }
+            if let Some(span) = map.span_mm()
+                && ui
+                    .button(format!("Match source span · {span:.4} mm"))
+                    .clicked()
+            {
+                s.width_mm = span;
+            } else if map.pitch_mm.is_some() && map.span_mm().is_none() {
+                ui.weak("The source span exceeds the relay range. Set the long edge manually.");
             }
             if let Some(sim) = map.simulation {
                 let [r, g, b] = sim.wavelengths_nm;

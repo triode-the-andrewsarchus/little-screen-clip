@@ -226,7 +226,13 @@ impl Capture {
                 .is_none_or(|p| p.working == p.original);
             ui.label(format!(
                 "{w} × {h} · {}",
-                if original { "Native" } else { "Preview" }
+                if map.simulation.is_some() {
+                    "Detector grid"
+                } else if original {
+                    "Native"
+                } else {
+                    "Preview"
+                }
             ));
             if let Some(pitch) = map.pitch_mm {
                 let height = pitch * f64::from(h);
@@ -239,7 +245,11 @@ impl Capture {
                 }
             }
             if self.sample.is_none() {
-                ui.weak("Click a pixel to inspect its fit.");
+                ui.weak(if map.quality.is_empty() {
+                    "Click a pixel for Stokes and analyzer response."
+                } else {
+                    "Click a pixel to inspect its fit."
+                });
             }
         });
         let Some([u, v]) = self.sample else {
@@ -253,10 +263,23 @@ impl Capture {
         let mut angle = self.angle;
         let mut channel = self.channel;
         let rows = readings(self, map, x, y);
+        let plot_top = ui.cursor().top() + 32.;
+        // Keep the studio header reachable even in short windows. The
+        // inspector scrolls independently of the image behind it.
+        let screen = ui.ctx().content_rect();
+        let top = ui
+            .cursor()
+            .top()
+            .min(screen.bottom() - 180.)
+            .max(screen.top());
+        let bounds = screen.with_min_y(top);
         egui::Window::new("Polarization sample")
+            .default_pos(egui::pos2(ui.max_rect().left() + 12., plot_top))
             .id(ui.scope_id().with("capture-sample"))
             .open(&mut open)
             .resizable(true)
+            .constrain_to(bounds)
+            .max_height((bounds.height() - 48.).max(80.))
             .default_width(352.)
             .default_height(555.)
             .vscroll(true)

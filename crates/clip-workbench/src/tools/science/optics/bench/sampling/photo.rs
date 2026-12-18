@@ -237,6 +237,19 @@ impl<'a> Input<'a> {
         )
     }
 
+    fn reduction_source(self, negative: bool, highlights: bool) -> Radiance<'a> {
+        // Negative and brightness-weighted sources must apply nonlinear
+        // operations to each original sample before area averaging.
+        match self.radiance() {
+            Radiance::Original(e)
+                if !negative && !highlights && self.cache.is_some_and(|c| c.fast) =>
+            {
+                Radiance::Preview(e.shot.light(e.linear))
+            }
+            source => source,
+        }
+    }
+
     pub fn light(
         self,
         size: [u32; 2],
@@ -247,16 +260,7 @@ impl<'a> Input<'a> {
         if cancel.load(Ordering::Relaxed) || size.contains(&0) {
             return None;
         }
-        // Negative and brightness-weighted sources must apply nonlinear
-        // operations to each original sample before area averaging.
-        let photo = match self.radiance() {
-            Radiance::Original(e)
-                if !negative && !highlights && self.cache.is_some_and(|c| c.fast) =>
-            {
-                Radiance::Preview(e.shot.light(e.linear))
-            }
-            source => source,
-        };
+        let photo = self.reduction_source(negative, highlights);
         let reduced = size != photo.size();
         let key = Request {
             size,

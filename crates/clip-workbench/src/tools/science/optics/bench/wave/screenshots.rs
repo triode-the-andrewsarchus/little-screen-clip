@@ -600,3 +600,52 @@ fn render_light_field() {
     capture(&mut h, "angular-relay");
     assert_eq!(h.state().bench.project.wave.input, Input::StokesEmitter);
 }
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_stokes_plate() {
+    use super::super::{Kind, Part, drag_between};
+    let mut work = Workshop::default();
+    work.bench.light_field.open();
+    let mut h = workshop(work);
+    until(&mut h, "initial-focus", |h| {
+        h.state().bench.light_field.ready()
+    });
+    h.get_by_label("Use focus plane").click();
+    until(&mut h, "laser-target", |h| {
+        !h.state().bench.light_field.editing
+    });
+    let bench = &mut h.state_mut().bench;
+    bench.project.imaging.active = true;
+    bench.project.imaging.rays = 8;
+    bench.project.scene[2].half = bench.project.scene[0].half;
+    let mut retarder = Part::new(Kind::Retarder, 70.);
+    retarder.light.delay = 137.5;
+    retarder.half = 36.;
+    bench.project.scene.insert(1, retarder);
+    until(&mut h, "stokes-ready", |h| {
+        h.query_by_label_contains("of rays received").is_some()
+    });
+    capture(&mut h, "stokes-bench");
+    h.get_by_label("Stokes plate…").click();
+    until(&mut h, "stokes-image", |h| {
+        h.query_by_label("Trace pixel").is_some()
+    });
+    capture(&mut h, "stokes-plate");
+    h.get_by_label("Circular").click();
+    until(&mut h, "signed-v", |h| {
+        h.query_by_label_contains("Updating preview").is_none()
+    });
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(10));
+        h.step();
+    }
+    capture(&mut h, "stokes-circular");
+    let point = egui::pos2(792., 527.);
+    drag_between(&mut h, point, point);
+    h.run_steps(4);
+    h.hover_at(egui::pos2(1042., 8.));
+    capture(&mut h, "stokes-probe");
+    h.set_size(vec2(680., 490.));
+    capture(&mut h, "stokes-compact");
+}

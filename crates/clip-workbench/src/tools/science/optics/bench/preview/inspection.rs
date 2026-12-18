@@ -344,15 +344,24 @@ impl Preview {
             response.ctx.request_repaint_of(egui::ViewportId::ROOT);
             return;
         }
-        let Some((x, y, _)) = self.hover_pixel else {
+        let Some((x, y, [r, g, b])) = self.hover_pixel else {
             return;
         };
-        if self.ready_frame().is_none() {
+        let Some(frame) = self.ready_frame() else {
             response
                 .clone()
                 .on_hover_text("Path inspection is available when rendering finishes.");
             return;
-        }
+        };
+        // New readout text in a wrapping toolbar would move the image
+        // between pointer-down and pointer-up at some window widths.
+        response.clone().on_hover_ui_at_pointer(|ui| {
+            let [red, green, blue] = frame.linear[(x, y)].0;
+            ui.strong(format!("Plate ({x}, {y})"));
+            ui.monospace(format!("Linear RGB   {red:.6}  {green:.6}  {blue:.6}"));
+            ui.monospace(format!("Display RGB  {r}  {g}  {b}"));
+            ui.weak("Click to trace this pixel");
+        });
         if response.clicked() && !response.double_clicked() {
             let channel = self.inspection.as_ref().map_or(1, |p| p.query.channel);
             self.inspection = Some(Inspection::new(Query { x, y, channel }));
