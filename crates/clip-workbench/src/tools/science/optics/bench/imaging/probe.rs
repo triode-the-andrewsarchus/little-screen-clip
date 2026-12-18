@@ -5,6 +5,8 @@ use super::{
     Page,
 };
 use egui::{Slider, Ui};
+mod illumination;
+pub(super) use illumination::Polarization;
 
 pub(super) const MAX_PROBES: usize = 5;
 
@@ -59,6 +61,7 @@ pub(super) struct Conditions {
     /// Axial offset relative to the trial's physical plate position.
     pub z_mm: f64,
     pub pixel: Pixel,
+    pub polarization: Option<Polarization>,
 }
 
 impl Default for Conditions {
@@ -67,6 +70,7 @@ impl Default for Conditions {
             nm: 550.,
             z_mm: 0.,
             pixel: Pixel::Optical,
+            polarization: None,
         }
     }
 }
@@ -83,8 +87,18 @@ impl Conditions {
                 v.speed(0.001).suffix(" mm").max_decimals(6).range(-30.0..=30.))
                 .on_hover_text("Axial shift from the physical plate in each trial. A nonzero offset lets you design for a range of focus positions.");
         });
+        let mut jones = self.polarization.is_some();
+        if ui.checkbox(&mut jones,"Jones pupil").on_hover_text("Trace both transverse polarizations through polarizers, wave plates and coated lenses.").changed() {
+            self.polarization=jones.then(Polarization::default);
+        }
         if !contrast {
+            if jones {
+                ui.weak("RMS uses geometric path error with unpolarized ray weights. Use MTF to include coating and wave plate phase.");
+            }
             return;
+        }
+        if let Some(s) = self.polarization.as_mut() {
+            s.controls(ui);
         }
         if let Pixel::Fixed { .. } = self.pixel {
             ui.horizontal_wrapped(|ui| {

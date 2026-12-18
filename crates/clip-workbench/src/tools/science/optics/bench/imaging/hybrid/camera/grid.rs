@@ -132,6 +132,7 @@ impl Grid {
         };
         let conditions = Conditions {
             nm: survey.band(pick.channel).nm,
+            polarization: survey.key.polarized.then(Default::default),
             z_mm: survey.key.z_mm,
             pixel,
         };

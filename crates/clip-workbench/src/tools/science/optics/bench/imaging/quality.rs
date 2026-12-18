@@ -128,6 +128,7 @@ impl QualityPanel {
         if self.analysis == Analysis::Hybrid {
             self.stop_spots();
             self.hybrid.show(ui, p, end, h, photo, save);
+            self.plan = self.hybrid.plan.take();
             return;
         }
         self.hybrid.suspend();

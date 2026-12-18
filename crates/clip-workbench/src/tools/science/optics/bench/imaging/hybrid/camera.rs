@@ -182,6 +182,7 @@ pub(in super::super) enum Action {
 pub(super) struct Session {
     job: Delivery<Request, render::Frame>,
     viewer: view::Viewer,
+    pub(super) targets: targets::Targets,
     stopped: bool,
     message: Option<String>,
 }
@@ -258,7 +259,9 @@ impl Session {
             return None;
         }
         let transfer = self.viewer.export(ui, frame, save);
-        let result = self.viewer.readout(ui, frame, &mut p.imaging.frame, z);
+        let result = self
+            .viewer
+            .readout(ui, frame, &mut p.imaging.frame, z, &mut self.targets);
         notes(ui, frame);
         view::power(ui, frame, self.viewer.plane);
         let result = transfer.or(result);

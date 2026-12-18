@@ -34,7 +34,6 @@ pub(super) struct Viewer {
     scale: f32,
     nodes: bool,
     pick: grid::Pick,
-    targets: targets::Targets,
     pub grid: grid::Grid,
 }
 impl Default for Viewer {
@@ -46,7 +45,6 @@ impl Default for Viewer {
             viewport: Viewport::default(),
             scale: 1.,
             nodes: false,
-            targets: targets::Targets::default(),
             pick: grid::Pick {
                 channel: 1,
                 uv: [0.5, 0.5],
@@ -307,6 +305,7 @@ impl Viewer {
         frame: &Frame,
         s: &mut FrameSpec,
         z: &mut f64,
+        targets: &mut targets::Targets,
     ) -> Option<Action> {
         let film = &frame.film;
         if let Some(at) = self.pick.outside {
@@ -331,12 +330,8 @@ impl Viewer {
                 s.crop=true;
                 s.offset=q;
             }
-            let plan = if survey.key.polarized {
-                None
-            } else {
-                let (point,mtf) = self.grid.target(film,&self.pick,self.layout==Layout::Field);
-                self.targets.controls(ui,point,mtf,survey.key.side)
-            };
+            let (point,mtf) = self.grid.target(film,&self.pick,self.layout==Layout::Field);
+            let plan = targets.controls(ui,point,mtf,survey.key.side);
             inspect.then(||Action::Inspect(V::new(x,y),band.nm)).or(plan)
         }).inner;
         let n = atlas.side();

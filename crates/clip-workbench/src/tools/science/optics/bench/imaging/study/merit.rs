@@ -4,11 +4,12 @@ use super::{
     super::{
         super::V,
         probe::{Conditions, MAX_PROBES, Plan, Probe},
-        train::{Train, wavefront::Sampler},
+        train::Train,
     },
     Project,
 };
 use egui::{Slider, Ui};
+mod evaluate;
 use std::sync::atomic::AtomicBool;
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -105,6 +106,7 @@ pub(super) struct Reading {
     pub mean: f64,
     pub worst: f64,
     pub values: [Option<f64>; MAX_PROBES],
+    pub transmission: [Option<f64>; MAX_PROBES],
 }
 
 impl Merit {
@@ -120,34 +122,20 @@ impl Merit {
         if self.kind == Objective::Spot {
             return Ok(Reading::default());
         }
-        let sampler = Sampler::new(t)?;
+        let mut transmission = [None; MAX_PROBES];
         let mut sum = 0.;
         let mut norm = 0.;
         let mut worst = 0.;
         let mut values = [None; MAX_PROBES];
         for (i, probe) in self.probes.iter().enumerate() {
-            let settings = self.conditions(probe);
-            let p = sampler
-                .sample(probe.field * t.source.half, settings.nm, side, cancel)
-                .map_err(|e| format!("Probe {} · {e}", i + 1))?;
-            let stats = p.statistics(settings.z_mm);
-            let v = if self.kind == Objective::Wavefront {
-                stats.rms_um * 1000.
-            } else {
-                if stats.aliased() {
-                    return Err(format!(
-                        "Probe {} · phase is undersampled at {side}². Refocus, increase the grid or minimize RMS wavefront error first.",
-                        i + 1
-                    ));
-                }
-                let (sin, cos) = probe.angle.to_radians().sin_cos();
-                let pixel = settings.pixel.width(t.settings.camera.pitch);
-                let response = p.response(settings.z_mm, false)?;
-                let z = response
-                    .transfer(probe.frequency * cos, probe.frequency * sin, pixel)
-                    .unwrap_or_default();
-                100. * z.norm().min(1.)
+            let target = Probe {
+                conditions: self.conditions(probe),
+                ..*probe
             };
+            let (v, gain) = target
+                .evaluate(self.kind, t, side, cancel)
+                .map_err(|e| format!("Probe {} · {e}", i + 1))?;
+            transmission[i] = gain;
             if i == 0 || self.kind.loss(v) > self.kind.loss(worst) {
                 worst = v;
             }
@@ -159,6 +147,7 @@ impl Merit {
             mean: sum / norm,
             worst,
             values,
+            transmission,
         })
     }
 }
@@ -179,8 +168,8 @@ impl Merit {
             return;
         }
         if self.probes.len() > 1 {
-            ui.checkbox(&mut self.linked, "Share wavelength, offset and pixel")
-                .on_hover_text("Use the first probe’s conditions for every field. Unlink to restore the other settings.");
+            ui.checkbox(&mut self.linked, "Share probe settings")
+                .on_hover_text("Use the first probe’s wavelength, focus offset, pixel and polarization for every field. Unlink to restore the other settings.");
         }
         ui.horizontal_wrapped(|ui| {
             ui.label("Grid");
@@ -209,7 +198,7 @@ impl Merit {
         ui.weak(if tolerance {
             "Worst probe in each trial. Invalid or undersampled MTF counts as failure."
         } else {
-            "Weighted mean of probes, checked at double the grid density. Direct scalar path only."
+            "Weighted mean of probes, checked at double the grid density. Direct paths only."
         });
     }
     fn probe_controls(&mut self, ui: &mut Ui, tolerance: bool, pitch: f64) {
@@ -309,14 +298,80 @@ mod tests {
             },
             ..Default::default()
         };
+        sweep(&p, var, &o)
+    }
+    fn sweep(p: &Project, var: Variable, o: &Options) -> Result<search::Report, String> {
         search::run(
-            &p,
+            p,
             &[var],
-            &o,
+            o,
             &false.into(),
             &AtomicUsize::new(0),
             &AtomicU64::new(f64::INFINITY.to_bits()),
         )
+    }
+
+    #[test]
+    fn polarized_search_resolves_the_split_spots_while_guarding_analyzed_power() {
+        use super::super::Param;
+        use crate::tools::science::optics::bench::{imaging::probe::Polarization, presets};
+        let (g, k) = presets::SPLIT_SPOT;
+        let p = presets::make(g, k);
+        let mut axis = Variable::list(&p, false)
+            .into_iter()
+            .find(|v| v.param == Param::Axis)
+            .unwrap();
+        axis.extent = 90.;
+        let test = Polarization {
+            analyzer: Some(Default::default()),
+            minimum: 0.49,
+            ..Default::default()
+        };
+        let probe = Probe {
+            frequency: 79.,
+            angle: 90.,
+            conditions: Conditions {
+                polarization: Some(test),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut o = Options {
+            iterations: 4,
+            merit: Merit {
+                kind: Objective::Contrast,
+                probes: vec![probe],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let result = sweep(&p, axis, &o).unwrap();
+        let (a, b) = (result.before.probes, result.after.probes);
+        assert!(a.mean < 8. && b.mean > 74., "{} → {}", a.mean, b.mean);
+        for reading in [a, b] {
+            assert!((reading.transmission[0].unwrap() - 0.5).abs() < 1e-6);
+        }
+        let polar = o.merit.probes[0].conditions.polarization.as_mut().unwrap();
+        polar.minimum = 0.6;
+        assert!(
+            sweep(&p, axis, &o)
+                .err()
+                .unwrap()
+                .contains("below the required")
+        );
+        let polar = o.merit.probes[0].conditions.polarization.as_mut().unwrap();
+        polar.minimum = 0.;
+        polar.degree = 1.;
+        polar.source.angle_deg = 90.;
+        let clear = Project::default();
+        let t = Train::build(&clear.scene, &clear.imaging).unwrap();
+        assert!(
+            o.merit
+                .measure(&t, 64, &false.into())
+                .err()
+                .unwrap()
+                .contains("extinction")
+        );
     }
 
     fn airy_mtf(f: f64, z: f64, nm: f64) -> f64 {
@@ -344,6 +399,7 @@ mod tests {
             field: V::new(0.3, -0.2),
             conditions: Conditions {
                 nm: 656.3,
+                polarization: None,
                 z_mm: 0.004,
                 pixel: Pixel::Fixed {
                     pitch_mm: 0.008,
@@ -358,6 +414,7 @@ mod tests {
             field: V::new(-0.6, 0.4),
             conditions: Conditions {
                 nm: 486.1,
+                polarization: None,
                 z_mm: 0.,
                 pixel: Pixel::Optical,
             },

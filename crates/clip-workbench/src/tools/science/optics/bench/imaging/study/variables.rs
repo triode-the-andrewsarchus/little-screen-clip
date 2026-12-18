@@ -12,6 +12,11 @@ pub(super) enum Param {
     Index,
     Face(usize),
     Conic(usize),
+    Axis,
+    AxisSlope,
+    Delay,
+    DelaySlope,
+    PlateThickness,
 }
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Variable {
@@ -36,6 +41,11 @@ impl Variable {
             Thickness => "Thickness · mm".into(),
             Radius => "Radius · mm".into(),
             Index => "Δn".into(),
+            Axis => "Axis · °".into(),
+            AxisSlope => "Axis at edge ± · °".into(),
+            Delay => "Delay · nm".into(),
+            DelaySlope => "Delay at edge ± · nm".into(),
+            PlateThickness => "Wave plate · µm".into(),
         }
     }
     fn entry(self, p: &mut Part) -> &mut f64 {
@@ -48,6 +58,10 @@ impl Variable {
             Thickness => &mut p.thick,
             Radius => &mut p.radius,
             Index => &mut p.index_offset,
+            Axis => &mut p.light.axis,
+            AxisSlope | DelaySlope => &mut p.light.gradient,
+            Delay => &mut p.light.delay,
+            PlateThickness => &mut p.light.thickness_um,
             Face(i) => &mut p.lens.as_mut().unwrap().faces[i].radius,
             Conic(i) => &mut p.lens.as_mut().unwrap().faces[i].conic,
         }
@@ -62,6 +76,10 @@ impl Variable {
         match self.param {
             Axial | Decenter => value.abs() <= 10000.,
             Tilt => value.abs() < 89.,
+            Axis => value.abs() <= 180.,
+            AxisSlope | DelaySlope => value.abs() <= 4000.,
+            Delay => (0.0..=10000.).contains(&value),
+            PlateThickness => value > 0. && value <= 5000.,
             Opening => (1.0..=500.).contains(&value),
             Focal => (5.0..=2000.).contains(&value),
             Thickness => (1.0..=200.).contains(&value),
@@ -87,7 +105,17 @@ impl Variable {
                     enabled: if tolerance {
                         matches!(
                             param,
-                            Axial | Thickness | Tilt | Decenter | Radius | Face(_) | Index | Focal
+                            Axial
+                                | Thickness
+                                | Tilt
+                                | Decenter
+                                | Radius
+                                | Face(_)
+                                | Index
+                                | Focal
+                                | Axis
+                                | Delay
+                                | PlateThickness
                         )
                     } else {
                         param == Axial && element.kind == Plate
@@ -98,6 +126,25 @@ impl Variable {
             add(Decenter, 3., 0.05);
             add(Tilt, 8., 0.1);
             match element.kind {
+                Rotator | Polarizer => {
+                    add(Axis, 45., 0.1);
+                    add(AxisSlope, 45., 0.1);
+                }
+                Retarder => {
+                    add(Axis, 45., 0.1);
+                    if element.light.stress.is_none() {
+                        if element.light.thickness_um > 0. {
+                            add(
+                                PlateThickness,
+                                element.light.thickness_um * 0.2,
+                                element.light.thickness_um * 0.001,
+                            );
+                        } else {
+                            add(Delay, 275., 1.);
+                        }
+                        add(DelaySlope, 550., 1.);
+                    }
+                }
                 Thin => add(Focal, 20., 0.3),
                 Stop => add(Opening, 5., 0.1),
                 Thick | Slab => {

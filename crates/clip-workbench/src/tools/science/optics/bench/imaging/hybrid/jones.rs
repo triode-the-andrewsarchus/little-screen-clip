@@ -119,6 +119,7 @@ pub(super) struct Session {
     selected: usize,
     anchor: Option<[f64; 2]>,
     pupil_zoom: Option<usize>,
+    vertical: bool,
 }
 impl Session {
     pub(super) fn select_probe(&mut self, p: &Project, at: V, photo: Option<&Photo>) {
@@ -165,6 +166,49 @@ impl Panel {
             },
             ..Self::default()
         }
+    }
+
+    fn pin_transfer(&mut self, ui: &mut Ui, r: &Report, sensor: Sensor) {
+        use super::super::probe::{Conditions, Pixel, Polarization, Probe};
+        let k = &r.request.optics;
+        let Some(source) = Part::active_photo(&k.scene) else {
+            return;
+        };
+        if r.focus.ideal {
+            ui.weak("Disable Flat path to pin the physical wavefront.");
+            return;
+        }
+        if k.side > 512 {
+            ui.weak("Study grids go to 512². Reduce Pupil grid to pin this probe.");
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.jones.vertical, false, "Horizontal MTF");
+            ui.selectable_value(&mut self.jones.vertical, true, "Vertical MTF");
+            let axis = usize::from(self.jones.vertical);
+            let mtf = r.profile.at(self.cycles, sensor.width_mm())[axis].norm();
+            ui.label(format!("MTF {:.2}%", 100. * mtf));
+            let conditions = Conditions {
+                nm: k.nm,
+                z_mm: r.focus.z_mm,
+                pixel: Pixel::Fixed {
+                    pitch_mm: sensor.pitch_mm,
+                    fill: sensor.fill,
+                },
+                polarization: Some(Polarization::detected(r.request.light, r.request.analyzer)),
+            };
+            let probe = Probe {
+                field: k.end * k.fraction / source.half,
+                frequency: self.cycles,
+                angle: 90. * axis as f64,
+                conditions,
+                weight: 1.,
+            };
+            if let Some(Action::Study(plan)) = self.camera.targets.controls(ui, probe, true, k.side)
+            {
+                self.plan = Some(plan);
+            }
+        });
     }
 
     pub(super) fn jones_view(
@@ -222,6 +266,9 @@ impl Panel {
                     pitch_mm: 0.001 * p.imaging.camera.pitch,
                     fill: self.fill,
                 };
+                if ready {
+                    self.pin_transfer(ui, &report, sensor);
+                }
                 plots::transfer(
                     ui,
                     &report.profile,

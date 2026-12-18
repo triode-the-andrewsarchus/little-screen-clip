@@ -9,7 +9,7 @@ use super::{
 };
 
 #[derive(Default)]
-pub(super) struct Targets {
+pub(in super::super) struct Targets {
     points: Vec<Probe>,
     contrast: bool,
 }
@@ -25,7 +25,17 @@ impl Targets {
         let mut action = None;
         let pinned = self.points.contains(&current);
         let enabled = !pinned && self.points.len() < MAX_PROBES;
-        let label = if pinned { "Pinned" } else { "Pin for study" };
+        let label = if pinned {
+            "Pinned"
+        } else if current
+            .conditions
+            .polarization
+            .is_some_and(|s| s.analyzer.is_none())
+        {
+            "Pin unpolarized PSF"
+        } else {
+            "Pin for study"
+        };
         let button = egui::Button::new(label).small();
         if ui.add_enabled(enabled, button)
             .on_hover_text("Save the selected object position, wavelength and virtual plate shift. An MTF map also supplies the axis, frequency and pixel settings.")
@@ -67,6 +77,13 @@ impl Targets {
                     }
                 });
                 ui.weak(format!("Plate offset {:+.5} mm", s.z_mm));
+                if let Some(pol) = s.polarization {
+                    ui.weak(if self.contrast {
+                        format!("Jones · {}", pol.describe())
+                    } else {
+                        "Jones · geometric OPD".into()
+                    });
+                }
                 if self.contrast {
                     ui.label(format!(
                         "{:.2} lp/mm · {:.1}° · {}",

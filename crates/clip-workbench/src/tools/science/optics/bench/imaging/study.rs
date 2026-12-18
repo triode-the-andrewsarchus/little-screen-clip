@@ -450,6 +450,13 @@ fn compare(ui: &mut Ui, r: &Report, kind: Objective, tolerance: bool) {
                     &format!("Probe {} · {}", i + 1, kind.unit()),
                     format!("{x:.3} → {y:.3}"),
                 );
+                if let (Some(x), Some(y)) = (a.probes.transmission[i], b.probes.transmission[i]) {
+                    metric(
+                        ui,
+                        "Probe power · %",
+                        format!("{:.3} → {:.3}", x * 100., y * 100.),
+                    );
+                }
             }
         }
     }
