@@ -143,6 +143,16 @@ Residual RMS is measured in recorded linear units before projection into the phy
 
 Motion analysis compares independent intensity estimates on disjoint exposure sets. It looks for nonnegative weights satisfying `Aᵀw = (1,0,0,0)` in full mode, or its three-column equivalent. Complementary analyzers are one example. A local [Lucas–Kanade fit](https://web.stanford.edu/class/cs231a/course_notes/09-optical-flow.pdf) distinguishes apparent shifts from local gain and offset changes. The comparison runs at preview density and reports shifts in original pixels. Missing redundant groups, saturation or insufficient texture limit the result. An unresolved difference does not establish motion. Preserve the original frames and instrument calibration for reproducible measurement.
 
+## Angular radiance and refocusing
+
+The [light-field solver](../crates/clip-optics/src/lightfield.rs) uses a pair of registered planes. A sample L(x, u) describes light leaving transverse position x at z = 0 toward position u at z = D. Coordinates are two-dimensional in mm. Pixel centers are symmetric about the axis. The paraxial Stokes convention associates each sample with the local source basis of its ray. Registration must include the polarization reference frame. No phase relationships, occlusion model or missing views are reconstructed.
+
+A feature at depth z toward the array lies at physical position (1 − z/D)X when its central view is X. Intersect each ray with the reference plane to find x = X − zu/(D − z). [Ng’s Fourier Slice Photography](https://graphics.stanford.edu/papers/fourierphoto/) describes the shear and projection interpretation. Here the calculation is a direct spatial sum with one bilinear interpolation, black exterior samples and identical weights for I, Q, U and V. If the input coordinates are slopes s, use x = X − zs. The parallax plot estimates k = −Δx/Δu for one track, giving z = Dk/(1 + k). For slope views z = −Δx/Δs. A nearly horizontal track in a plot of view against position can be ill-conditioned. Dense views help avoid ambiguous matches.
+
+The display can average K views with weights 1/K or integrate irradiance. For pupil spacings Δu and Δv, the projected solid angle per sample is Δu Δv cos⁴θ/(D − z)². The slopes toward the camera are u/(D − z) − X/D. For parallel views the weight is Δsₓ Δsᵧ cos⁴θ. The disk uses center-inclusion quadrature. A singleton axis still contributes one cell of the specified width to the irradiance integral. At wide angles this local-axis analyzer approximation omits vector projection onto a common detector plane.
+
+The [geometric camera](../crates/clip-workbench/src/tools/science/optics/bench/imaging/render.rs) forms the angular coordinate from the actual launch slopes q. Use u = x + Dq or the slope q directly. Bilinear interpolation ends at the extrema of the sampled angular range. A singleton dimension is constant. The ordinary source gain, angular falloff and emission cone still apply. Additional depth-map displacement is disabled. The independent refocus preview and the geometric camera use different pupils and radiometric conventions. A source resized on the bench changes the spatial scale assigned to its samples. The measurement plane and any physical spacing should be checked when changing a layout.
+
 ## Data and computational costs
 
 | Operation | Limits and working data |
@@ -150,6 +160,7 @@ Motion analysis compares independent intensity estimates on disjoint exposure se
 | Capture | 3–12 matched exposures. Each side 2–16,384 pixels, at most 48 MP per frame. Guarded reads up to 768 MiB per file. Preview fits inside 960 × 640. |
 | Decoding | 8- and 16-bit RGB and supported linear floating rasters including TIFF and EXR. Explicit RAW development uses FlashRaw linear RGB with orientation and cropping, up to 128 MiB per input, without embedded-preview substitution. Support depends on sensor and codec. |
 | Full fit | 32-row tiles on workers, with cancellation and progress. Input frames and output maps remain in memory. 24 MP needs about 1.07 GiB for the RGB Stokes values alone, plus diagnostics, previews and input buffers. |
+| Angular array | 2–225 registered views, at most 41 per axis and 768 MiB per archive. Refocusing costs one bilinear read per view and output pixel. Preview reduction targets three million rays and an 800-pixel long edge. Rendered planes and active cameras can keep separate buffers. |
 | Wave preview | 64–1024 power-of-two samples before padding, with 1×, 2× or 4× padding up to 1024² total. Visible controls use 380–780 nm. Library grids admit 8–2048 samples per side. |
 | Hybrid camera | 3² to 13² field knots per line, 64² to 512² pupil samples, up to 16,777,216 grid samples across all pupils. Long edge 240–2048, with 1, 2 or 4 subpixels per axis up to 16,777,216 integration cells. The source is area-averaged in linear light up to 4096 pixels on its long edge. Display changes reuse the detector images. Sensor changes reuse the pupils. |
 | Original-pixel 4f | Uses a square transform with an even, smooth side up to 8192 and the photo centered at its native pitch. The estimated working limit is 3072 MiB. A large file can exceed this even at 1× padding. No automatic reduction on refusal. |
@@ -161,6 +172,7 @@ The [optical archive](../crates/clip-optics/src/archive.rs) begins with ASCII `L
 | --- | --- | --- |
 | `.lscfield` | Real and imaginary f64, S then P for Jones. 16 or 32 bytes/pixel. | 64 MiB |
 | `.lscstokes` | RGB triplets of f32 for I, Q, U then V. 48 bytes/pixel. | 128 MiB |
+| `.lsclight` | The optional `array` header records position type, counts, center and step. Whole views follow in row order, each containing row-major linear RGB or RGB Stokes triplets. 12 or 48 bytes/ray. | 128 MiB |
 | `.lscmask` | JSON v1 stores procedural settings and drawings. Version 2 also stores the polarization response. External images, illumination and detector settings stay separate. | 1 MiB |
 
 The CPU path uses up to four workers. On supported Linux x86-64 builds, `clip-workbench` feature `optics-cuda` enables an optional [cuFFT](https://docs.nvidia.com/cuda/cufft/) path for original-pixel rendering. It uses double complex transforms, with a CPU fallback when the device path is unavailable. Mask evaluation, image conversion, host transfers and setup still cost time. Keep the default CPU path unless a local measurement supports changing it.
@@ -206,6 +218,8 @@ Representative results from the included cases follow. Errors are relative L2 un
 | SciPy zoom FFT, off-center window | 1.02 × 10⁻¹⁴ |
 | SciPy nine-PSF projection, float detector | 2.34 × 10⁻⁸ |
 | SciPy incident, transmitted and landed flux | 2.60 × 10⁻¹⁵ |
+| SciPy refocused angular views and projected solid angle, RGB I/Q/U/V | 2.73 × 10⁻⁸ |
+| SciPy four-dimensional radiance interpolation at a displaced pupil | 3.38 × 10⁻⁸ |
 | SciPy direct Fresnel integral | 1.03 × 10⁻¹¹ |
 | SciPy Fraunhofer field including output phase | 1.53 × 10⁻⁹ |
 | SciPy finite, shifted, aberrated two-lens relay at detector | 4.10 × 10⁻¹¹ |

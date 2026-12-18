@@ -12,6 +12,7 @@ The source contains two crossing patterns. The Fourier plane has a central spot 
 - [Share a layout across engines](#share-a-layout-across-engines)
 - [Trace polarization and reflections](#trace-polarization-and-reflections)
 - [Build a polarized photo source](#build-a-polarized-photo-source)
+- [Refocus a light field](#refocus-a-light-field)
 - [Measure polarization from a stack](#measure-polarization-from-a-stack)
 - [Evaluate a camera](#evaluate-a-camera)
 - [Save and exchange optical data](#save-and-exchange-optical-data)
@@ -221,8 +222,33 @@ Choose **Photo light…** on the bench. **Unpolarized** and **Artistic** use the
 | Rendered scene | Generate polarized light from an orthographic sphere scene with checkerboard and sky. The scene uses direct shading without cast shadows or visibility bounces. |
 | Measured linear | Fit I, Q and U from exposures. The source assumes V = 0. |
 | Measured full | Fit I, Q, U and V using a calibrated retarder sequence. |
+| Light field | Supply registered RGB images or Stokes maps at different camera positions or ray slopes. |
 
 On a depth map, white is nearer. RGB normals encode XYZ from −1 to +1 with green pointing up and blue toward the camera. Imported maps stretch to the source extent. A material mask mixes A at black and B at white. The depth model supplies relative relief. The estimated mode uses Fresnel reflection and approximate body, specular and transmitted shares while retaining the input RGB intensity. A steep change in brightness can be a shadow or paint, so inferred geometry and polarization remain editable hypotheses. These models supply one view. Changing the emission cone cannot uncover hidden surfaces.
+
+## Refocus a light field
+
+Choose **Photo light… → Light field…**. The example has 25 cameras and two transparent resolution charts, each with a different polarization. Choose **Near +10** to sharpen the orange spokes, then **Far −10** for blue. Click a spoke and look at **Parallax**. Each horizontal strip follows one camera along the same row of the subject. Drag along a feature from one strip to another. Its slope sets the focus depth. Use **Y** for the other direction. A repeated pattern can suggest several slopes. Check the gold guide against a unique edge.
+
+1. Switch between **All** and **One view**. Drag across the camera positions with **One view** to see which chart moves farther.
+2. Choose **Disk**. Move the circle and change its radius. Closing it normally gives greater depth of field. Sparse measurements can leave separated copies of a defocused feature.
+3. Choose **Analyzer** and sweep from 0° to 90°. The charts have opposite elliptical polarization. **Circular** shows the sign and relative strength of V.
+4. The default reading is mean radiance from the selected views. Enable **Integrate projected solid angle** to include the change in collected power as the pupil closes. The scale requires calibrated linear radiance and accurate view spacing.
+
+### Bring registered views
+
+Use **Views**. Open a complete `.lsclight` file or start a **New empty array**. Set the columns and rows. Cameras must be uniformly spaced and registered to a single reference plane. Rectify the photographs, match exposures and put their Stokes axes into a common source convention before import. An ordinary sequence shot while turning a handheld camera will generally need external calibration.
+
+- In **Pupil** mode, set the camera distance from the reference plane and the horizontal and vertical center-to-center spacings in mm. **Center** is the midpoint of the array relative to the optical axis. **Reference pitch** is mm per pixel on the reference plane.
+- In **Slopes** mode, supply parallel views. The spacing and center are dimensionless changes of lateral position per unit forward distance. Both modes use x right and y down. One row assumes that the radiance is constant over unobserved vertical directions. One column makes the analogous assumption for horizontal directions.
+- Select a slot. Drop individual images or RGB Stokes maps, or add the current Stokes plane. For a single RGB image containing a regular grid of views choose **Split RGB contact sheet** before opening it. Omit borders. The importer reads rows from top to bottom and columns from left to right. Drag between positions in the overview to exchange views.
+- RGB views assume unpolarized emission. A stack of measured linear maps assumes zero V. All views must have matching dimensions and polarization provenance. Use the linear input option for already linear integer data.
+
+### Send the result to an apparatus
+
+**Use angular rays** lets the geometric camera sample a different view for each source position and actual launch direction. All recorded views participate. The real entrance pupil selects the rays and the **Disk** in the refocus editor affects only the flat preview. Rays outside angular coverage have zero weight. Set the emission cone wide enough to cover the pupil and keep the source at the calibrated height. Other optical elements, including an analyzer, act on these rays. Use the detector inspector to follow the contributions back to the source.
+
+**Build 1:1 camera** replaces the apparatus with a 70 mm thin lens 140 mm from the sample. Move the plate to change focus. **Section**, the scalar hybrid camera and the source picture use a flat preview. **Use focus plane** sends the reprojected Stokes image to all photo sources. **Use in 4f** treats the refocused pixels as independent emitters. Neither operation infers mutual phase. Under **Export**, save the complete views for later refocusing or a single Stokes plane before the virtual analyzer. For an RGB picture use the PNG command.
 
 ## Measure polarization from a stack
 
@@ -279,6 +305,7 @@ The hybrid image uses one direct, scalar path for each field ray from a flat pho
 | --- | --- | --- |
 | `.lscfield` | Complex scalar or two-component Jones amplitudes, wavelength, grid pitch and plane label | **Inspect** a coherent plane and save or **Copy field**. Choose **Complex field** to reopen or paste. |
 | `.lscstokes` | Floating-point RGB I/Q/U/V, source origin, optional pitch and simulation metadata | Save a measured or authored map, or export a simulated detector before its viewing analyzer. Open or paste in capture. |
+| `.lsclight` | Registered angular views, array calibration and reference-plane pitch | **Photo light… → Light field… → Views** opens the array. Files previews one labeled central view and copies the whole stack. |
 | `.lscmask` | Physical procedural mask, expression, pair midpoint, strokes and optional polarization axes and delay | Use **Mask files** to open, copy or paste. Files shows a polarizing mask under +45° linear light at 550 nm. |
 | PNG, **Copy view**, image studio | Tone-mapped display pixels | Edit a visible result or turn it into an image mask. A display copy cannot recover field phase. |
 | Native linear TIFF | Three channels of 32-bit floating detector values | Reuse linear irradiance without the display curve. |
