@@ -1,6 +1,7 @@
 //! On-demand local devices. Leaving a tool retires its input immediately.
 mod camera;
 mod keys;
+mod pinout;
 mod radio;
 mod stream;
 
