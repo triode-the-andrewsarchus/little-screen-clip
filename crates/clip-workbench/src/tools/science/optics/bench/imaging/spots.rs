@@ -87,7 +87,9 @@ impl Spot {
             for (channel, &nm) in wavelengths.iter().enumerate() {
                 let src = Stokes::emit(t.source, object.y / t.source.half, nm);
                 if let Some(mut hit) = t.trace(ray, nm, src) {
-                    hit.flux *= ray.direction.x.powi(3) / (1. + hit.slope.norm_squared()).sqrt();
+                    let cosine = ray.direction.dot(&t.source.axis().push(0.));
+                    hit.flux *= t.source.angular_radiance(cosine) * cosine.powi(3)
+                        / (1. + hit.slope.norm_squared()).sqrt();
                     if hit.flux > 0. {
                         samples.push(Sample {
                             hit,

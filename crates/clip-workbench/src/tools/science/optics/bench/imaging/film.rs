@@ -33,6 +33,9 @@ impl Default for Stack {
     }
 }
 impl Stack {
+    pub(super) fn coated(&self) -> bool {
+        self.count > 0
+    }
     pub fn valid(&self) -> bool {
         self.count <= 6
             && self

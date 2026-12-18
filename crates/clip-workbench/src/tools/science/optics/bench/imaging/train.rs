@@ -9,6 +9,7 @@ use super::super::{
 };
 use super::Settings;
 mod open;
+pub(super) mod wavefront;
 pub(super) use open::Arrival;
 use std::f64::consts::{PI, TAU};
 
@@ -344,15 +345,7 @@ impl<'a> Train<'a> {
             visit(ray.point);
             let p = surface.part;
             if p.kind == Plate {
-                let d = surface.local(ray.direction);
-                if d.x <= 1e-8 {
-                    return None;
-                }
-                return Some(Hit {
-                    point: V::new(point.z, point.y),
-                    slope: V::new(d.z / d.x, d.y / d.x),
-                    flux: light.i,
-                });
+                return surface.landing(ray.direction, point, light.i);
             }
             if !self.admits(i, point) {
                 return None;
@@ -371,6 +364,17 @@ impl<'a> Train<'a> {
 }
 
 impl Surface<'_> {
+    fn landing(&self, direction: Vec3, point: Vec3, flux: f64) -> Option<Hit> {
+        let d = self.local(direction);
+        if d.x <= 1e-8 {
+            return None;
+        }
+        Some(Hit {
+            point: V::new(point.z, point.y),
+            slope: V::new(d.z / d.x, d.y / d.x),
+            flux,
+        })
+    }
     fn interact(
         &self,
         ray: &mut Ray,
