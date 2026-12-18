@@ -65,28 +65,55 @@ impl<'a> Sampler<'a> {
         side: usize,
         cancel: &AtomicBool,
     ) -> Result<Pupil, String> {
+        self.field_point(object, nm, side, cancel)?
+            .ok_or_else(|| "No light reached this point on the detector.".to_owned())
+    }
+
+    /// A dark field knot and a failed pupil reconstruction have different
+    /// meanings. Only a fully blocked knot can be treated as zero power.
+    pub fn field_point(
+        &self,
+        object: V,
+        nm: f64,
+        side: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Pupil>, String> {
         if !side.is_power_of_two() || !(32..=1024).contains(&side) {
             return Err("Use 32–1024 power-of-two pupil samples.".into());
         }
         let radius = (side / 4 - 1) as i32;
         let mut rows = vec![Vec::new(); (2 * radius + 1) as usize];
         let step = 1. / radius as f64;
+        // Equal-weight quadrature on the complete entrance disk. Count
+        // before clipping so a clear pupil transmits exactly unit power
+        // while masked and vignetted rays retain their physical losses.
+        let limit = |y: i32| ((radius * radius - y * y) as f64).sqrt() as i32;
+        let samples: i32 = (-radius..=radius).map(|y| 2 * limit(y) + 1).sum();
+        let weight = 1. / f64::from(samples);
         clip_optics::try_tiles(rows.iter_mut().enumerate(), |(j, row)| {
             if cancel.load(Ordering::Relaxed) {
                 return Err::<(), String>("Cancelled".into());
             }
             let y = j as i32 - radius;
-            let n = ((radius * radius - y * y) as f64).sqrt() as i32;
+            let n = limit(y);
             for x in -n..=n {
                 let uv = V::new(x as f64 * step, y as f64 * step);
                 if let Some(mut ray) = self.trace(object, uv, nm) {
-                    ray.power *= step * step / PI;
+                    ray.power *= weight;
                     row.push(ray);
                 }
             }
             Ok(())
         })?;
-        Pupil::new(side, nm, self.model, rows.into_iter().flatten().collect())
+        let rays: Vec<_> = rows
+            .into_iter()
+            .flatten()
+            .filter(|r| r.power > 0.)
+            .collect();
+        if rays.is_empty() {
+            return Ok(None);
+        }
+        Pupil::new(side, nm, self.model, rays).map(Some)
     }
 
     pub fn trace(&self, object: V, uv: V, nm: f64) -> Option<PupilRay> {

@@ -158,14 +158,17 @@ fn aperture(settings: &Settings, ray: Vec3, half: f64) -> bool {
     let (s, c) = settings.rotation.to_radians().sin_cos();
     let x = (ray.z * c + ray.y * s) / half;
     let y = (ray.y * c - ray.z * s) / (half * settings.squeeze);
+    // Rays aimed at a sampled aperture rim can land a few ulps beyond
+    // it after intersection. Include the boundary consistently over field.
+    let tolerance = 128. * f64::EPSILON;
     let n = settings.blades;
     if n < 3 {
-        return x * x + y * y <= 1.;
+        return x * x + y * y <= 1. + tolerance;
     }
     let half_sector = PI / f64::from(n);
     let a = (y.atan2(x) + half_sector).rem_euclid(TAU / f64::from(n)) - half_sector;
     let radius = half_sector.cos() / a.cos();
-    x.hypot(y) <= radius + (1. - radius) * settings.roundness
+    x.hypot(y) <= radius + (1. - radius) * settings.roundness + tolerance
 }
 
 impl<'a> Train<'a> {

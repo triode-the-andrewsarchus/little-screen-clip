@@ -83,3 +83,29 @@ fn blocker_changes_the_angular_pupil_and_scattering_is_explicitly_rejected() {
     let t = Train::build(&p.scene, &p.imaging).unwrap();
     assert!(Sampler::new(&t).is_err());
 }
+
+#[test]
+fn disk_quadrature_remains_normalized_off_axis_and_records_blocked_fields() {
+    let mut p = Project::default();
+    p.scene[0].half_angle = 60.;
+    let t = Train::build(&p.scene, &p.imaging).unwrap();
+    let s = Sampler::new(&t).unwrap();
+    let field = V::new(31.5, -21.);
+    for n in [32, 64, 128, 256] {
+        let pupil = s.sample(field, 550., n, &false.into()).unwrap();
+        assert!(
+            (pupil.power() - 1.).abs() < 1e-11,
+            "{} for {n}",
+            pupil.power()
+        );
+    }
+    p.scene[0].half_angle = 2.;
+    let t = Train::build(&p.scene, &p.imaging).unwrap();
+    let s = Sampler::new(&t).unwrap();
+    assert!(
+        s.field_point(field, 550., 64, &false.into())
+            .unwrap()
+            .is_none()
+    );
+    assert!(s.sample(field, 550., 64, &false.into()).is_err());
+}
