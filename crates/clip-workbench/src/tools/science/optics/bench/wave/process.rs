@@ -265,6 +265,7 @@ pub(super) struct ResultSet {
     pub output_light: Option<ResultImage>,
     pub experiment: Option<Demo>,
     pub arriving_arms: bool,
+    pub port_fraction: Option<f64>,
     pub vector: bool,
     pub jones_relay: bool,
     pub p_component: bool,

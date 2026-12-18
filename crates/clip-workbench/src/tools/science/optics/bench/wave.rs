@@ -247,6 +247,8 @@ enum Pane {
 }
 #[derive(Default)]
 pub(super) struct Lab {
+    layout_example: Option<train::Example>,
+    tuner: train::Tuner,
     transfer: bool,
     capture_requested: bool,
     panel: Pane,
@@ -458,6 +460,17 @@ impl Bench {
                 lab.show_result(canvas, &mut self.project, height);
             }
         });
+        if let Some(example) = lab.layout_example.take() {
+            let mut updated = self.project.clone();
+            example.install(&mut updated);
+            self.install(updated);
+            self.selected = 2;
+            self.presets.active_preset = None;
+            self.files.loaded_name = None;
+            self.wave.display.focus = display::View::Output;
+            ui.ctx().request_repaint();
+            return;
+        }
         if self.project.wave.mode == Mode::Relay {
             lab.write_scene(&mut self.project);
         }

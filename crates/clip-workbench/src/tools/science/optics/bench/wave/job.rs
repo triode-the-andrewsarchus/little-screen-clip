@@ -46,6 +46,23 @@ impl Key {
         update == *next
     }
 
+    // A slight motion can finish displaying while the latest geometry
+    // is queued. Changing the apparatus or selected port supersedes it.
+    fn same_layout(&self, next: &Self) -> bool {
+        if self.settings.mode != Mode::Train {
+            return true;
+        }
+        let a = &self.settings.train;
+        let b = &next.settings.train;
+        a.station == b.station
+            && a.folded.same_ports(&b.folded)
+            && self
+                .scene
+                .iter()
+                .map(|p| (p.kind, p.muted))
+                .eq(next.scene.iter().map(|p| (p.kind, p.muted)))
+    }
+
     fn live_frame_for(&self, next: &Self) -> bool {
         let a = &self.settings;
         let b = &next.settings;
@@ -60,7 +77,7 @@ impl Key {
             && self.photo == next.photo
             && self.mask == next.mask
             && self.complex == next.complex
-            && self.scene == next.scene
+            && self.same_layout(next)
     }
 }
 
@@ -115,6 +132,19 @@ impl Preview {
                 .completed
                 .as_ref()
                 .is_some_and(|k| k.settings == *settings)
+    }
+
+    /// The inspector runs before tick. Check the full current project in
+    /// case a layout, wavelength, or image changed in this very frame.
+    pub fn current(&self, project: &Project, assets: &Assets) -> bool {
+        if !self.exportable(&project.wave) {
+            return false;
+        }
+        let mut key = Key::new(project, assets);
+        if project.wave.mode == Mode::Train {
+            key.scene = project.traced_scene().into_owned().into();
+        }
+        self.completed.as_ref() == Some(&key)
     }
 
     fn on_detector(&self, key: &Key) -> bool {
@@ -192,6 +222,31 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moving_mirror_can_display_a_draft_but_cannot_export_a_stale_detector() {
+        let mut project = Project::default();
+        train::Example::Michelson.install(&mut project);
+        let assets = Assets {
+            scene: project.scene.clone().into(),
+            ..Default::default()
+        };
+        let first = Key::new(&project, &assets);
+        let mut job = Preview::default();
+        job.publish(first.clone(), &first, Ok(ResultSet::default()));
+        assert!(job.current(&project, &assets));
+        project.scene[2].pos.x += 0.000001;
+        assert!(!job.current(&project, &assets));
+        let mut next = Key::new(&project, &assets);
+        next.scene = project.scene.clone().into();
+        assert!(first.live_frame_for(&next));
+        project.scene[2].muted = true;
+        next.scene = project.scene.clone().into();
+        assert!(!first.live_frame_for(&next));
+        project.scene = assets.scene.to_vec();
+        project.nm += 1.;
+        assert!(!job.current(&project, &assets));
+    }
 
     #[test]
     fn a_drag_can_publish_small_frames_but_only_the_final_request_can_export() {

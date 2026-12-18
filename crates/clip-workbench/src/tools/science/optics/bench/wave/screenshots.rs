@@ -51,13 +51,8 @@ fn capture(h: &mut Harness<'_, Workshop>, name: &str) {
         .unwrap();
 }
 
-#[test]
-#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
-fn render_workbench() {
-    let mut w = Workshop::default();
-    w.bench.project.wave.active = true;
-    w.bench.project.wave.mask.preset = Preset::LowPass;
-    let mut h = Harness::builder()
+fn workshop(w: Workshop) -> Harness<'static, Workshop> {
+    Harness::builder()
         .with_size(vec2(1280., 850.))
         .with_render_cursor(false)
         .with_context_setup(|ctx| {
@@ -66,7 +61,89 @@ fn render_workbench() {
                 crate::ui_appearance::palette(little_clip_core::config::WorkbenchAppearance::Dark);
             crate::ui_appearance::apply_visuals(ctx, &palette);
         })
-        .build_ui_state(|ui, w: &mut Workshop| w.show(ui), w);
+        .build_ui_state(|ui, w: &mut Workshop| w.show(ui), w)
+}
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_folded_paths() {
+    let mut w = Workshop::default();
+    w.bench.project.wave.active = true;
+    w.bench.project.wave.mode = Mode::Train;
+    let mut h = workshop(w);
+    h.run_steps(3);
+    h.get_by_label("Folded paths").click();
+    h.run_steps(3);
+    h.get_by_label("Michelson").click();
+    h.hover_at(egui::pos2(850., 21.));
+    capture(&mut h, "folded");
+    assert!(
+        h.state()
+            .bench
+            .wave
+            .job
+            .result
+            .as_ref()
+            .unwrap()
+            .port_fraction
+            .unwrap()
+            > 0.96
+    );
+    h.get_by_label("+λ/4").click();
+    h.hover_at(egui::pos2(850., 21.));
+    capture(&mut h, "folded-dark");
+    assert!(
+        h.state()
+            .bench
+            .wave
+            .job
+            .result
+            .as_ref()
+            .unwrap()
+            .port_fraction
+            .unwrap()
+            < 1e-6
+    );
+    h.get_by_label("Restore").click();
+    h.run_steps(2);
+    let mirror = h.get_by_label("Select Plane mirror 3").rect().center();
+    super::super::drag_between(&mut h, mirror, mirror + vec2(0., 44.));
+    assert!((h.state().bench.project.scene[2].angle.to_radians() - 0.00044).abs() < 1e-9);
+    h.hover_at(egui::pos2(850., 21.));
+    capture(&mut h, "folded-fringes");
+    h.set_size(vec2(680., 490.));
+    capture(&mut h, "folded-small");
+    h.set_size(vec2(1280., 850.));
+    h.run_steps(3);
+    h.get_by_label("Mach–Zehnder").click();
+    h.hover_at(egui::pos2(850., 21.));
+    capture(&mut h, "folded-mz");
+    h.get_by_role_and_label(egui::Role::Button, "7 · Beam probe")
+        .click();
+    h.run_steps(2);
+    h.get_by_label("Before / after").click();
+    capture(&mut h, "folded-probe");
+    assert!(
+        h.state()
+            .bench
+            .wave
+            .job
+            .result
+            .as_ref()
+            .unwrap()
+            .port_fraction
+            .unwrap()
+            < 1e-10
+    );
+}
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_workbench() {
+    let mut w = Workshop::default();
+    w.bench.project.wave.active = true;
+    w.bench.project.wave.mask.preset = Preset::LowPass;
+    let mut h = workshop(w);
     capture(&mut h, "relay");
     h.set_size(vec2(680., 490.));
     capture(&mut h, "narrow");

@@ -109,6 +109,7 @@ impl Lab {
     }
     pub(in super::super) fn reset_view(&mut self) {
         self.job = Default::default();
+        self.tuner = Default::default();
         self.native = Default::default();
         self.link = None;
         self.link_error = None;
@@ -208,10 +209,10 @@ impl Lab {
             Pane::Optics if !relay => self.beam(ui, &mut project.wave),
             Pane::Mask => self.mask(ui, project, item, save),
             Pane::Object => self.object.controls(ui, &mut project.wave),
-            Pane::Explore => self.explore_controls(ui, project, save),
+            Pane::Explore => self.explore_controls(ui, project, save, assets),
             Pane::Light => self.light(ui, project, photo, item, assets),
             Pane::Optics => self.optics(ui, project),
-            Pane::Measure => self.measure(ui, &project.wave, save),
+            Pane::Measure => self.measure(ui, project, save, assets),
             Pane::Native => self
                 .native
                 .controls(ui, project, assets, save, &mut self.studio),
@@ -525,7 +526,8 @@ impl Lab {
         self.link_controls(ui, project);
     }
 
-    fn measure(&mut self, ui: &mut Ui, s: &Settings, save: &mut ToolExport) {
+    fn measure(&mut self, ui: &mut Ui, project: &Project, save: &mut ToolExport, assets: &Assets) {
+        let s = &project.wave;
         let Some(result) = self.job.result.as_ref() else {
             ui.label("Waiting for a field.");
             return;
@@ -561,7 +563,7 @@ impl Lab {
         if let Some(at) = self.display.profile.draw(ui, result, view, data, index) {
             self.display.sample = Some((view, at));
         }
-        ui.add_enabled_ui(self.job.exportable(s), |ui| {
+        ui.add_enabled_ui(self.job.current(project,assets), |ui| {
             self.studio.button(ui,"Edit in image studio",&tile.pixels,studio::Sampling {
                 pitch_mm: (!matches!(view.plane(),Plane::Otf | Plane::Spatial)).then_some(g.pitch_mm()),
                 nm:g.nm(),

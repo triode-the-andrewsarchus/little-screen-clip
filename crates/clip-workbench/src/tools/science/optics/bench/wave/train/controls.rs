@@ -4,6 +4,20 @@ use egui::{ComboBox, Slider};
 
 impl Lab {
     pub(in super::super) fn train_controls(&mut self, ui: &mut Ui, p: &mut Project) {
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut p.wave.train.folded.enabled, false, "Straight train");
+            ui.selectable_value(&mut p.wave.train.folded.enabled, true, "Folded paths");
+        });
+        let s = &mut p.wave;
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut s.train.model, Propagation::Fresnel, "Fresnel");
+            ui.selectable_value(&mut s.train.model, Propagation::Angular, "Angular");
+            ui.selectable_value(&mut s.train.model, Propagation::BandLimited, "Band-limited");
+        });
+        if s.train.folded.enabled {
+            self.folded_controls(ui, p);
+            return;
+        }
         let ordered = match order(&p.scene) {
             Ok(v) => v,
             Err(reason) => {
@@ -11,27 +25,7 @@ impl Lab {
                 return;
             }
         };
-        let s = &mut p.wave;
-        ui.strong("Forward wave train");
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut s.train.model, Propagation::Fresnel, "Fresnel");
-            ui.selectable_value(&mut s.train.model, Propagation::Angular, "Angular");
-            ui.selectable_value(&mut s.train.model, Propagation::BandLimited, "Band-limited");
-        });
-        let source = &p.scene[ordered[0]];
-        ui.weak("The bench supplies the distances, apertures, material and plate. Input or Beam sets the incident field.");
-        ui.checkbox(&mut s.train.use_polarization, "Use source polarization");
-        if s.train.use_polarization {
-            ui.weak(format!("Source DoP {:.3}. Detector sums orthogonal modes by intensity. Intermediate planes show the first mode.",source.light.degree));
-        }
-        if s.input != Input::Complex
-            && ui
-                .button(format!("Match source width · {:.3} mm", 2. * source.half))
-                .clicked()
-        {
-            s.width_mm = 2. * source.half;
-        }
-        ui.separator();
+        self.train_source(ui, s, &p.scene[ordered[0]]);
         let station = &mut s.train.station;
         *station = (*station).clamp(1, ordered.len() - 1);
         let label = ui.strong("Inspect before and after");
@@ -108,7 +102,27 @@ impl Lab {
         }
     }
 
+    pub(super) fn train_source(&self, ui: &mut Ui, s: &mut Settings, source: &Part) {
+        ui.weak("The bench supplies the distances, apertures, material and plate. Input or Beam sets the incident field.");
+        ui.checkbox(&mut s.train.use_polarization, "Use source polarization");
+        if s.train.use_polarization {
+            ui.weak(format!("Source DoP {:.3}. Detector sums orthogonal modes by intensity. Intermediate planes show the first mode.",source.light.degree));
+        }
+        if s.input != Input::Complex
+            && ui
+                .button(format!("Match source width · {:.3} mm", 2. * source.half))
+                .clicked()
+        {
+            s.width_mm = 2. * source.half;
+        }
+        ui.separator();
+    }
+
     pub(in super::super) fn train_strip(&mut self, ui: &mut Ui, p: &mut Project) {
+        if p.wave.train.folded.enabled {
+            self.folded_strip(ui, p);
+            return;
+        }
         let Ok(ordered) = order(&p.scene) else {
             return;
         };

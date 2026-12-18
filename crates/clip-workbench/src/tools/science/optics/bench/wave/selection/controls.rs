@@ -11,7 +11,9 @@ impl Lab {
         ui: &mut Ui,
         project: &mut Project,
         save: &mut ToolExport,
+        assets: &Assets,
     ) {
+        let current = self.job.current(project, assets);
         let s = &mut project.wave;
         let nm = s.reference_nm(project.nm);
         let freq = &mut self.frequency;
@@ -34,7 +36,7 @@ impl Lab {
         } else {
             View::Recombined
         };
-        let exact = self.job.exportable(s) && freq.exact(self.job.result.as_ref());
+        let exact = current && freq.exact(self.job.result.as_ref());
         if let Some(t) = freq.tile(view) {
             ui.add_enabled_ui(exact, |ui| {
                 ui.weak(format!("Display copy · {}", view.name()));

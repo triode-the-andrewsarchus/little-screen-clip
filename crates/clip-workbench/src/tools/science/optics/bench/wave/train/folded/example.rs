@@ -1,7 +1,7 @@
 use super::*;
 
 #[derive(Clone, Copy)]
-pub(super) enum Example {
+pub(in super::super::super::super) enum Example {
     MachZehnder,
     Michelson,
 }
@@ -40,10 +40,12 @@ impl Example {
         };
         p.nm = 550.;
         p.rgb = false;
+        p.imaging.active = false;
         let s = &mut p.wave;
         s.active = true;
         s.mode = Mode::Train;
         s.object_beam = false;
+        s.input = Input::Chart;
         s.train = Setup {
             folded: Options {
                 enabled: true,

@@ -1,7 +1,11 @@
 //! A beam follows the center ray from plane to plane. Plan all reachable
 //! output paths before allocating fields, so feedback and excessive fan-out
 //! fail as explicit model limits instead of incomplete interference sums.
+mod controls;
 mod example;
+mod view;
+pub(in super::super) use controls::Tuner;
+pub(in super::super) use example::Example;
 mod geometry;
 mod propagation;
 #[cfg(test)]
@@ -24,6 +28,13 @@ pub(in super::super) struct Options {
     coherence: Coherence,
 }
 impl Options {
+    pub fn same_ports(&self, other: &Self) -> bool {
+        self.enabled == other.enabled
+            && self.receiver == other.receiver
+            && self.arm == other.arm
+            && self.inspect == other.inspect
+    }
+
     pub(super) fn valid(&self) -> bool {
         self.receiver.is_none_or(|i| i < MAX_PARTS)
             && self.arm < MAX_ROUTES

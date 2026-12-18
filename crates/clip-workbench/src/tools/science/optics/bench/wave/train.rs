@@ -3,6 +3,7 @@
 mod controls;
 mod element;
 mod folded;
+pub(super) use folded::{Example, Tuner};
 mod screen;
 use super::super::{Emission, Kind::*, Part};
 use super::{process::cancelled, *};

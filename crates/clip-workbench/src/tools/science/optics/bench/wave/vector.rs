@@ -91,6 +91,7 @@ impl ResultSet {
     }
 
     pub fn title(&self, view: View) -> &'static str {
+        let arms = self.arriving_arms || self.experiment.is_some_and(Demo::arms);
         match (self.experiment, view) {
             (_, View::Spectrum) if !self.coherent => "Fourier · RMS amplitude",
             (_, View::Psf) if self.emitter.is_some() || self.jones_relay => {
@@ -99,18 +100,14 @@ impl ResultSet {
             (_, View::Mask) if self.emitter.is_some() || self.jones_relay => {
                 "First axis · amplitude"
             }
-            (None, View::Intermediate) if self.arriving_arms => "Arrival A",
-            (None, View::IntermediatePhase) if self.arriving_arms => "A · phase",
-            (None, View::Second) if self.arriving_arms => "Arrival B",
-            (None, View::SecondPhase) if self.arriving_arms => "B · phase",
+            (_, View::Intermediate) if arms => "Arm A",
+            (_, View::IntermediatePhase) if arms => "Arm A · phase",
+            (_, View::Second) if arms => "Arm B",
+            (_, View::SecondPhase) if arms => "Arm B · phase",
             (None, View::Intermediate) => "After part",
             (None, View::IntermediatePhase) => "After · phase",
             (None, View::Second) => "Before part",
             (None, View::SecondPhase) => "Before · phase",
-            (Some(kind), View::Intermediate) if kind.arms() => "Arm A",
-            (Some(kind), View::IntermediatePhase) if kind.arms() => "Arm A · phase",
-            (Some(kind), View::Second) if kind.arms() => "Arm B",
-            (Some(kind), View::SecondPhase) if kind.arms() => "Arm B · phase",
             (Some(Demo::Hologram), View::Second) => "Recorded plate · t²",
             (Some(Demo::Hologram), View::Intermediate) => "Recording field",
             (Some(Demo::Etalon), View::Intermediate) => "First pass",
@@ -235,6 +232,13 @@ impl process::Band<'_> {
         colors.detector(self.channel, &detected, g, ratio);
         colors.stokes.add(self.channel, states, g, ratio);
         if self.reference() {
+            if s.mode == Mode::Train && s.train.folded.enabled {
+                let incident = input.power();
+                if incident > 0. {
+                    r.port_fraction =
+                        Some(detected.iter().sum::<f64>() * g.pitch_mm().powi(2) / incident);
+                }
+            }
             r.detected = detected;
             r.store_vector(input, obs)?;
         }
