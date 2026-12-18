@@ -91,3 +91,81 @@ fn detector_replay_reads_the_pupil_view_even_when_the_flat_preview_is_black() {
         }
     }
 }
+
+#[test]
+fn moving_the_plate_refocuses_two_virtual_objects_at_the_thin_lens_conjugates() {
+    // A pinhole at u sees a point at depth z along a line intersecting
+    // the reference plane at x0 - u*z/(D-z). Use two different colors so
+    // we can measure the image size of each point independently.
+    let array = Array {
+        count: [7; 2],
+        step: [4.; 2],
+        ..Default::default()
+    };
+    let cancel = false.into();
+    let pitch = 0.25;
+    let size = [64, 48];
+    let object = [(-2.25, -1., 14.), (2.25, 1., -14.)];
+    let distance = 140.;
+    let frames = (0..array.views())
+        .map(|i| {
+            let [u, v] = array.position(i);
+            Arc::new(
+                Frame::rgb(size, &cancel, |k| {
+                    let [x, y] = [k % 64, k / 64].map(|j| j as f64 * pitch);
+                    let [r, b] = object.map(|(x0, y0, z)| {
+                        let dx = x - 31.5 * pitch - x0 + u * z / (distance - z);
+                        let dy = y - 23.5 * pitch - y0 + v * z / (distance - z);
+                        (-0.5 * (dx * dx + dy * dy) / 0.32f64.powi(2)).exp() as f32
+                    });
+                    [r, 0., b]
+                })
+                .unwrap(),
+            )
+        })
+        .collect();
+    let stack = Stack::new(array, pitch, frames).unwrap();
+    let blank = Map::new(size, vec![Default::default(); 64 * 48], Origin::Generated);
+    let mut cache = Cache::new(Arc::new(RgbaImage::new(64, 48)));
+    cache.angular = Some(Arc::new(stack));
+    let input = cache.input(Some(&blank), None);
+    let mut p = Project::default();
+    p.scene[0].half = 6.;
+    p.scene[1].half = 11.;
+    p.scene[2].half = 6.;
+    p.imaging.rays = 16;
+    let sizes = object.map(|(_, _, z)| {
+        let conjugate = (distance - z) * 70. / (distance - z - 70.);
+        p.scene[2].pos.x = p.scene[1].pos.x + conjugate;
+        let image = expose(
+            &p.scene,
+            &p.imaging,
+            input,
+            None,
+            Quality::Full,
+            &cancel,
+            &Progress::default(),
+        )
+        .unwrap()
+        .linear;
+        std::array::from_fn::<_, 2, _>(|j| {
+            let (x0, y0, _) = object[j];
+            let mut flux = 0.;
+            let mut radius = 0.;
+            for (x, y, pixel) in image.enumerate_pixels() {
+                let dx = (x as f64 - 31.5) * pitch - x0 * conjugate / distance;
+                let dy = (y as f64 - 23.5) * pitch + y0 * conjugate / distance;
+                let power = f64::from(pixel[2 * j]);
+                flux += power;
+                radius += power * (dx * dx + dy * dy);
+            }
+            (radius / flux).sqrt()
+        })
+    });
+    for j in 0..2 {
+        assert!(
+            sizes[j][j] < 0.65 && sizes[1 - j][j] > 1.15,
+            "RMS radii in mm {sizes:?}"
+        );
+    }
+}
