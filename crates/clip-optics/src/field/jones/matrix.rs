@@ -4,7 +4,33 @@ use super::C;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Matrix(pub [C; 4]);
 
+/// Choose the larger component to be real. This avoids dividing by
+/// the vanishing component near either Q pole on the Poincaré sphere.
+fn eigenvector(d: f64, q: f64, u: f64, v: f64) -> [C; 2] {
+    if d == 0. {
+        return [C::from(1.), C::default()];
+    }
+    let longer = ((d + q.abs()) / (2. * d)).sqrt();
+    let shorter = C::new(u, v) / (2. * d * longer);
+    if q >= 0. {
+        [C::from(longer), shorter]
+    } else {
+        [shorter.conj(), C::from(longer)]
+    }
+}
+
 impl Matrix {
+    /// Columns are orthogonal Jones modes scaled by the square roots of
+    /// their powers. Their incoherent sum reproduces the input coherency.
+    /// The caller validates the physical Stokes state before sampling.
+    pub(crate) fn modes([intensity, q, u, v]: super::Stokes) -> Self {
+        let d = (q * q + u * u + v * v).sqrt();
+        let [s, p] = eigenvector(d, q, u, v);
+        let main = ((intensity + d.min(intensity)) * 0.5).sqrt();
+        let other = ((intensity - d).max(0.) * 0.5).sqrt();
+        Self([s * main, -p.conj() * other, p * main, s.conj() * other])
+    }
+
     pub fn apply(self, [s, p]: [C; 2]) -> [C; 2] {
         let [a, b, c, d] = self.0;
         [a * s + b * p, c * s + d * p]

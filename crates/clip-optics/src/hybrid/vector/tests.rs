@@ -1,5 +1,6 @@
 use super::*;
 use crate::field::jones::{stokes, vector};
+use crate::field::phasor;
 
 const SIDE: usize = 64;
 
@@ -137,4 +138,70 @@ fn phase_steps_remain_visible_when_each_angular_bin_contains_only_one_ray() {
             assert!(p.sampling_risk(p.geometry().statistics(0.), true));
         }
     }
+}
+
+#[test]
+fn sparse_complex_transfer_matches_complete_focal_images_for_arbitrary_analysis() {
+    use crate::field::jones::Axis;
+    use std::sync::Arc;
+    let samples = rays(|x, y| {
+        let x = f64::from(x);
+        let y = f64::from(y);
+        Matrix::between(
+            x * 1.23,
+            -y * 2.34,
+            [0.7 * phasor(0.02 * y), 0.5 * phasor(-0.057 * x)],
+        )
+    });
+    let p = Arc::new(VectorPupil::new(SIDE, 510., Model::Paraxial, samples).unwrap());
+    let axis = Axis {
+        angle_deg: -35.,
+        ellipticity_deg: 13.,
+    };
+    let cancel = false.into();
+    let states = [[1., 0., 0., 0.], [0.9, -0.5, 0.21, 0.34], [1., 0., 0., -1.]];
+    for z in [0., 0.034] {
+        let f = Focus::new(p.clone(), z, false, &cancel).unwrap();
+        let reference = p.geometry().response(z, false).unwrap();
+        let scalar = p.geometry().correlation(z, &cancel).unwrap();
+        close(scalar.gain(), p.geometry().power());
+        let probes = [
+            [0., 0.],
+            [17.21, -13.],
+            [-53.8, 59.1],
+            [0., -99.],
+            [-180., 0.],
+            [51., 74.],
+            [-120., -41.],
+            [220., 0.],
+        ];
+        for [x, y] in probes {
+            let h = scalar.transfer(x, y, 0.003);
+            let expected = reference.transfer(x, y, 0.003);
+            assert_eq!(h.is_some(), expected.is_some());
+            close(
+                (h.unwrap_or_default() - expected.unwrap_or_default()).norm(),
+                0.,
+            );
+        }
+        for light in states {
+            for analyzer in [None, Some(axis)] {
+                let transfer = p.correlation(z, light, analyzer, &cancel).unwrap();
+                let r = f.measure(light, analyzer, &cancel).unwrap().response;
+                close(transfer.gain(), r.gain);
+                for [x, y] in probes {
+                    let h = transfer.transfer(x, y, 0.005);
+                    let expected = r.transfer(x, y, 0.005);
+                    assert_eq!(h.is_some(), expected.is_some());
+                    close(
+                        (h.unwrap_or_default() - expected.unwrap_or_default()).norm(),
+                        0.,
+                    );
+                }
+            }
+        }
+    }
+    let c = p.correlation(0., [0.; 4], None, &cancel).unwrap();
+    assert_eq!(c.transfer(0., 0., 0.), None);
+    assert!(p.correlation(0., states[0], None, &true.into()).is_err());
 }

@@ -113,6 +113,28 @@ pub fn pixel_transfer(fx: f64, fy: f64, width_mm: f64) -> f64 {
     sinc(PI * fx * width_mm) * sinc(PI * fy * width_mm)
 }
 
+/// Interpolate the *complex* OTF at the requested physical frequency.
+/// Full-frame and direct pupil correlation share the sampling convention.
+pub(crate) fn sample_transfer(
+    grid: Grid,
+    [fx, fy]: [f64; 2],
+    pixel_mm: f64,
+    tap: impl Fn(usize) -> C,
+) -> Option<C> {
+    let n = grid.side();
+    let [x, y] = [fx, fy].map(|f| f * grid.span_mm() + n as f64 * 0.5);
+    if ![x, y]
+        .into_iter()
+        .all(|t| (0.0..=n as f64 - 1.).contains(&t))
+    {
+        return None;
+    }
+    let h = crate::sampling::bilinear([n; 2], x, y)
+        .map(|(i, w)| tap(i) * w)
+        .sum::<C>();
+    Some(h * pixel_transfer(fx, fy, pixel_mm))
+}
+
 impl Response {
     /// Forms a point response by propagating an amplitude pupil through the
     /// final Fourier lens. The Strehl reference uses the same apodization.
@@ -155,22 +177,7 @@ impl Response {
     /// Evaluates the discrete complex OTF in cycles/mm, including a square
     /// photosite aperture. Frequencies beyond the calculation grid are absent.
     pub fn transfer(&self, fx: f64, fy: f64, pixel_mm: f64) -> Option<C> {
-        let g = self.psf.grid();
-        let n = g.side();
-        let [x, y] = [fx, fy].map(|f| f * g.span_mm() + n as f64 * 0.5);
-        if ![x, y]
-            .into_iter()
-            .all(|t| (0.0..=n as f64 - 1.).contains(&t))
-        {
-            return None;
-        }
-        let row = |k: usize| {
-            let y = k.min(n - 1) * n;
-            self.otf[y + x.floor() as usize] * (1. - x.fract())
-                + self.otf[y + x.ceil() as usize] * x.fract()
-        };
-        let h = row(y.floor() as usize) * (1. - y.fract()) + row(y.ceil() as usize) * y.fract();
-        Some(h * pixel_transfer(fx, fy, pixel_mm))
+        sample_transfer(self.psf.grid(), [fx, fy], pixel_mm, |i| self.otf[i])
     }
 
     /// Returns the cumulative energy inside concentric circles centered on

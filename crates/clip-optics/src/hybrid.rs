@@ -13,6 +13,8 @@ use crate::{
 };
 use nalgebra::{Matrix3, Vector2, Vector3};
 pub mod camera;
+mod correlation;
+pub use correlation::Correlation;
 pub mod image;
 mod project;
 pub mod vector;
@@ -232,23 +234,21 @@ impl Pupil {
             .collect()
     }
 
+    /// Absolute field, including vignetting, for each bin of the padded pupil.
+    fn amplitudes(&self, z_mm: f64, ideal: bool) -> impl ExactSizeIterator<Item = C> + '_ {
+        let wavelength = self.grid().wavelength_mm();
+        self.bins.iter().map(move |b| {
+            if b.weight == 0. || ideal {
+                C::from(b.weight.sqrt())
+            } else {
+                b.weight.sqrt() * phasor(b.mean(z_mm) / wavelength)
+            }
+        })
+    }
+
     pub fn field(&self, z_mm: f64, ideal: bool) -> Result<Field, String> {
-        let scale = self.grid().size() as f64 / self.power;
-        let data = self
-            .bins
-            .iter()
-            .map(|b| {
-                if b.weight == 0. {
-                    return C::default();
-                }
-                let cycles = if ideal {
-                    0.
-                } else {
-                    b.mean(z_mm) / self.grid().wavelength_mm()
-                };
-                phasor(cycles) * (b.weight * scale).sqrt()
-            })
-            .collect();
+        let scale = (self.grid().size() as f64 / self.power).sqrt();
+        let data = self.amplitudes(z_mm, ideal).map(|v| v * scale).collect();
         Field::from_samples(self.grid(), data)
     }
 

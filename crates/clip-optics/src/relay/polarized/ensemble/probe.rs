@@ -77,26 +77,7 @@ impl Pattern {
 
     pub fn pair(self, index: usize, state: Stokes) -> [C; 2] {
         let (hash, k) = self.site(index);
-        let [intensity, q, u, v] = state;
-        let d = (q * q + u * u + v * v).sqrt();
-        let [s, p] = eigenvector(d, q, u, v);
-        let main = self.phase(hash, k * 2) * ((intensity + d.min(intensity)) * 0.5).sqrt();
-        let other = self.phase(hash >> 2, k * 2 + 1) * ((intensity - d).max(0.) * 0.5).sqrt();
-        [s * main - p.conj() * other, p * main + s.conj() * other]
-    }
-}
-
-/// Choose the larger component to be real. This avoids dividing by
-/// the vanishing component near either Q pole on the Poincaré sphere.
-fn eigenvector(d: f64, q: f64, u: f64, v: f64) -> [C; 2] {
-    if d == 0. {
-        return [C::from(1.), C::default()];
-    }
-    let longer = ((d + q.abs()) / (2. * d)).sqrt();
-    let shorter = C::new(u, v) / (2. * d * longer);
-    if q >= 0. {
-        [C::from(longer), shorter]
-    } else {
-        [shorter.conj(), C::from(longer)]
+        crate::field::jones::Matrix::modes(state)
+            .apply([self.phase(hash, k * 2), self.phase(hash >> 2, k * 2 + 1)])
     }
 }

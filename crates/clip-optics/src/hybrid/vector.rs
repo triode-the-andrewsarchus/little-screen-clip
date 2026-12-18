@@ -6,7 +6,7 @@ use super::{Model, Pupil, Ray};
 mod point;
 use crate::{
     C,
-    field::{Grid, jones::Matrix, phasor},
+    field::{Grid, jones::Matrix},
     pupil::Amplitude,
 };
 pub use point::{Focus, Measurement};
@@ -142,19 +142,10 @@ impl VectorPupil {
     /// Flux per cell. An ideal wavefront removes geometric path errors
     /// while leaving spatially varying polarization phases intact.
     pub fn matrices(&self, z_mm: f64, ideal: bool) -> impl ExactSizeIterator<Item = Matrix> + '_ {
-        let wavelength = self.grid().wavelength_mm();
         self.geometry
-            .bins
-            .iter()
+            .amplitudes(z_mm, ideal)
             .zip(&self.operators)
-            .map(move |(bin, m)| {
-                let a = if bin.weight == 0. || ideal {
-                    C::from(bin.weight.sqrt())
-                } else {
-                    bin.weight.sqrt() * phasor(bin.mean(z_mm) / wavelength)
-                };
-                Matrix(m.0.map(|v| v * a))
-            })
+            .map(|(a, m)| Matrix(m.0.map(|v| v * a)))
     }
 
     pub fn focus(&self, z_mm: f64, ideal: bool, cancel: &AtomicBool) -> Result<Amplitude, String> {
