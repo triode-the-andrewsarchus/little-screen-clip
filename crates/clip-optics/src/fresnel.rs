@@ -1,6 +1,7 @@
 //! Flux-normalized Fresnel amplitudes for fields with exp(-iωt) time dependence.
 //! The transverse basis is (s, k × s). Reflected p therefore reverses its
 //! tangential component. Positive V means 2 Im(Ep conj(Es)) > 0.
+pub mod layers;
 use crate::C;
 
 #[derive(Clone, Copy, Debug)]
@@ -8,6 +9,21 @@ pub struct Coefficients {
     pub r: [C; 2],
     pub t: [C; 2],
     pub cos_t: Option<f64>,
+}
+
+/// Squared longitudinal wave number in units of the vacuum wave number.
+/// Near grazing incidence 1 − c² can round to one. Factor the index
+/// difference there so a matched exit retains its small normal component.
+fn longitudinal(a: f64, b: f64, c: f64) -> f64 {
+    if c < 0.5 {
+        (b - a) * (b + a) + (a * c).powi(2)
+    } else {
+        b * b - a * a * (1. - c * c)
+    }
+}
+
+fn normal_squared(a: f64, n: C, c: f64) -> C {
+    C::new(longitudinal(a, n.re, c) - n.im * n.im, 2. * n.re * n.im)
 }
 
 impl Coefficients {
@@ -23,7 +39,7 @@ impl Coefficients {
                 cos_t: Some(c),
             };
         }
-        let q = b * b - a * a * (1. - c * c);
+        let q = longitudinal(a, b, c);
         if q <= 0. {
             let k = C::new(0., (-q).sqrt());
             let rs = (a * c - k) / (a * c + k);
@@ -52,7 +68,7 @@ impl Coefficients {
     pub fn conductor(index: C, cos: f64) -> [C; 2] {
         let c = cos.abs().min(1.);
         let n2 = index * index;
-        let kz = (n2 - (1. - c * c)).sqrt();
+        let kz = normal_squared(1., index, c).sqrt();
         [(c - kz) / (c + kz), (n2 * c - kz) / (n2 * c + kz)]
     }
 }

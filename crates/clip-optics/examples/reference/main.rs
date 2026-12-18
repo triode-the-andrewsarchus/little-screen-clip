@@ -2,6 +2,7 @@
 //! All optical computations here go through the public library API.
 mod angular;
 mod camera;
+mod coatings;
 mod physical;
 mod rough;
 mod vector;
@@ -109,6 +110,7 @@ fn main() -> Result<(), String> {
     });
     let mut data = json!({"object":sampled(&input),"calibration":polarimeter()?});
     data["interfaces"] = json!(interfaces());
+    data["coatings"] = json!(coatings::cases());
     data["rough"] = json!(rough::cases());
     data["camera"] = camera::measure(&input, &cancel)?;
     data["lightfield"] = angular::measure(&cancel)?;

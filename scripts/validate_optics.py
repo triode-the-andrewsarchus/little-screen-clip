@@ -507,6 +507,33 @@ def aberrated_pupil(data):
     check("POPPY PSF · encircled energy", data["encircled"], energy)
 
 
+def coated_surfaces(cases):
+    import tmm
+
+    # The reference uses electric-field transmission. Convert that channel
+    # to unit normal flux, or deposit it in a semi-infinite absorbing load.
+    errors = {key: [] for key in ("r", "t", "film loss", "substrate heat")}
+    for case in cases:
+        a, b = case["a"], complex(*case["b"])
+        indices = [a] + [complex(*z) for z in case["indices"]] + [b]
+        thicknesses = [np.inf, *case["depths"], np.inf]
+        for j, pol in enumerate("sp"):
+            ref = tmm.coh_tmm(pol, indices, thicknesses, np.deg2rad(case["angle"]), case["nm"])
+            losses = tmm.absorp_in_each_layer(ref)
+            transmitted = 0j
+            if b.imag == 0 and abs(ref["th_list"][-1].imag) < 1e-12:
+                transmitted = ref["t"] * np.sqrt(ref["T"] / abs(ref["t"])**2)
+            errors["r"].append(abs(complex(*case["r"][j]) - ref["r"]))
+            errors["t"].append(abs(complex(*case["t"][j]) - transmitted))
+            errors["film loss"].extend(abs(np.asarray(case["heat"])[:, j] - losses[1:-1]))
+            errors["substrate heat"].append(abs(case["substrate"][j] - (ref["T"] if b.imag else 0)))
+    for quantity, values in errors.items():
+        maximum = np.max(values)
+        print(f"tmm · {quantity} · {len(values)} values, max error {maximum:.3e}")
+        if not np.isfinite(maximum) or maximum > 5e-11:
+            raise AssertionError(quantity)
+
+
 def interfaces(cases):
     import mitsuba as mi
     from drjit.scalar import Complex2f
@@ -796,6 +823,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lightpipes", action="store_true", help="also check LightPipes Forvard")
     parser.add_argument("--poppy", action="store_true", help="also check POPPY pupil optics")
+    parser.add_argument("--tmm", action="store_true", help="also check complex film stacks against tmm")
     parser.add_argument("--mitsuba", action="store_true", help="also check Mitsuba interfaces")
     parser.add_argument("--offline", action="store_true", help="pass --offline to Cargo")
     args = parser.parse_args()
@@ -821,6 +849,8 @@ def main():
     polarimeter(data["calibration"])
     if args.poppy:
         aberrated_pupil(data["aberrated"])
+    if args.tmm:
+        coated_surfaces(data["coatings"])
     if args.mitsuba:
         interfaces(data["interfaces"])
         rough_interfaces(data["rough"])
