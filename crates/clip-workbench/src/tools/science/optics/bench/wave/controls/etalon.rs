@@ -69,7 +69,8 @@ pub(super) fn gap(ui: &mut Ui, e: &mut Experiment, nm: f64) {
     });
     ui.horizontal_wrapped(|ui| {
         for (reflect, label, power, color) in [(false, "T", t, AQUA), (true, "R", 1. - t, GOLD)] {
-            ui.colored_label(color, "●");
+            let (marker, _) = ui.allocate_exact_size(vec2(9., 14.), Sense::hover());
+            ui.painter().circle_filled(marker.center(), 3.5, color);
             ui.selectable_value(
                 &mut e.bright_port,
                 reflect,
