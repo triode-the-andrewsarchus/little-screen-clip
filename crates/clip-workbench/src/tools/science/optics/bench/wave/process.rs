@@ -55,6 +55,13 @@ pub(super) struct Texture {
 }
 
 impl Cache {
+    pub(super) fn reference_front(&self) -> Option<&Front> {
+        self.bands
+            .iter()
+            .find(|(k, _)| k.band.is_none_or(|i| i == 1))
+            .map(|(_, beam)| &beam.front)
+    }
+
     // Keep the windowed transform independent of the second lens and all
     // mask edits. The weak identity cannot keep a discarded field alive.
     fn analyze(&mut self, beam: &Arc<Incident>, s: &Settings) {

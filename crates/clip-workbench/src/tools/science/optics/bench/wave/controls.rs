@@ -105,6 +105,7 @@ impl Lab {
     pub(in super::super) fn suspend(&mut self) {
         self.job.suspend();
         self.native.cancel();
+        self.frequency.suspend();
     }
     pub(in super::super) fn reset_view(&mut self) {
         self.job = Default::default();
@@ -113,10 +114,11 @@ impl Lab {
         self.link_error = None;
         self.editor = Default::default();
         self.object = Default::default();
+        self.frequency = Default::default();
         self.display = Default::default();
     }
 
-    fn navigation(&mut self, ui: &mut Ui, s: &mut Settings) {
+    fn mode_picker(&mut self, ui: &mut Ui, s: &mut Settings) {
         let mode = s.mode;
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut s.mode, Mode::Relay, "4f processor");
@@ -131,11 +133,15 @@ impl Lab {
                 self.display.focus = View::Output;
             }
         }
+    }
+
+    fn navigation(&mut self, ui: &mut Ui, s: &mut Settings) {
+        self.mode_picker(ui, s);
         let relay = s.mode == Mode::Relay;
         let native = relay && (s.input.photo() || s.input.map());
         let available = match self.panel {
             Pane::Native => native,
-            Pane::Object => relay,
+            Pane::Object | Pane::Explore => relay,
             _ => true,
         };
         if !available {
@@ -163,12 +169,25 @@ impl Lab {
                 {
                     self.display.focus = View::Input;
                 }
+                if ui
+                    .selectable_value(&mut self.panel, Pane::Explore, "Frequencies")
+                    .on_hover_text("Check the contribution of a region without changing the mask")
+                    .clicked()
+                {
+                    self.open_frequencies();
+                }
             }
             if native {
                 ui.selectable_value(&mut self.panel, Pane::Native, "Render")
                     .on_hover_text("Render at the original photograph size");
             }
         });
+        if self.panel != Pane::Explore {
+            self.frequency.suspend();
+            if self.display.focus.contribution() {
+                self.display.focus = View::Output;
+            }
+        }
     }
 
     pub(super) fn sidebar(
@@ -189,6 +208,7 @@ impl Lab {
             Pane::Optics if !relay => self.beam(ui, &mut project.wave),
             Pane::Mask => self.mask(ui, project, item, save),
             Pane::Object => self.object.controls(ui, &mut project.wave),
+            Pane::Explore => self.explore_controls(ui, project, save),
             Pane::Light => self.light(ui, project, photo, item, assets),
             Pane::Optics => self.optics(ui, project),
             Pane::Measure => self.measure(ui, &project.wave, save),

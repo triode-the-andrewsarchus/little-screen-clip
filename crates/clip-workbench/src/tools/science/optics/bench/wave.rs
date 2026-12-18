@@ -13,6 +13,7 @@ mod plate;
 mod precision;
 mod process;
 mod profile;
+mod selection;
 mod source;
 mod studio;
 mod train;
@@ -242,6 +243,7 @@ enum Pane {
     Measure,
     Native,
     Object,
+    Explore,
 }
 #[derive(Default)]
 pub(super) struct Lab {
@@ -254,6 +256,7 @@ pub(super) struct Lab {
     mask_import: super::data::Import<Mask>,
     editor: editor::Editor,
     object: controls::ObjectLayer,
+    frequency: selection::Session,
     plate_grab: Option<plate::Grab>,
     display: display::Display,
     job: job::Preview,

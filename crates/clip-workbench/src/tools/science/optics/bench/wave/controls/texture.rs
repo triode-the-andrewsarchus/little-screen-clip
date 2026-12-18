@@ -134,6 +134,11 @@ impl Lab {
             }
         });
         ui.horizontal_wrapped(|ui| {
+            if ui.small_button("Trace pair")
+                .on_hover_text("Show both peaks together, the remaining frequencies and their interference after the current filter")
+                .clicked() {
+                self.explore_pair([first,second],radius);
+            }
             let stops = s.stops(nm,peak,region,self.all_bands);
             if ui.add_enabled(self.editor.can_add(&s.mask,stops.len()),egui::Button::new("Add stops"))
                 .on_hover_text("Block this pair with movable drawings. Keeps the current mask. All bands pass through the same physical stops.")

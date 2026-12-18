@@ -1,6 +1,7 @@
 //! Synchronized image, pupil and detector views. The display transform is
 //! inverted at the centers of FFT samples, including the even grid's DC bin.
 mod diagram;
+mod frequency;
 use super::super::imaging::plots::{AQUA, GOLD};
 use super::{
     display::{Layout, Tile, View},
@@ -104,6 +105,13 @@ impl Lab {
         let Some(result) = self.job.result.clone() else {
             return;
         };
+        if self.panel == Pane::Explore {
+            if self.job.exportable(s) {
+                self.frequency.tick(ui.ctx(), &result, s);
+            } else {
+                self.frequency.suspend();
+            }
+        }
         let views = self.visible(&result);
         let remaining = height - (ui.cursor().top() - start);
         let width = ui.available_width().max(1.);
@@ -133,14 +141,31 @@ impl Lab {
                     (idx % cols) as f32 * (w + gap),
                     (idx / cols) as f32 * (h + gap),
                 );
-            if let Some(tile) = result.tile(view) {
-                self.draw_tile(ui, s, &result, tile, Rect::from_min_size(min, vec2(w, h)));
+            let rect = Rect::from_min_size(min, vec2(w, h));
+            if self.panel == Pane::Explore {
+                self.frequency_tile(ui, s, &result, view, rect);
+            } else if let Some(tile) = result.tile(view) {
+                self.draw_tile(ui, s, &result, tile, rect);
             }
         }
     }
 
     fn visible(&self, r: &ResultSet) -> Vec<View> {
         use View::*;
+        if self.panel == Pane::Explore {
+            return if self.display.layout == Layout::Detail {
+                vec![self.display.focus]
+            } else {
+                vec![
+                    Input,
+                    Filtered,
+                    Recombined,
+                    Selected,
+                    Remainder,
+                    Interference,
+                ]
+            };
+        }
         match self.display.layout {
             Layout::Detail => vec![if r.tile(self.display.focus).is_some() {
                 self.display.focus
@@ -184,6 +209,10 @@ impl Lab {
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
+        if self.panel == Pane::Explore {
+            self.frequency_toolbar(ui);
+            return;
+        }
         let d = &mut self.display;
         ui.horizontal_wrapped(|ui| {
             for (layout, title) in [

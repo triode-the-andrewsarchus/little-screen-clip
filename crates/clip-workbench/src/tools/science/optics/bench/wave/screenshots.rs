@@ -27,7 +27,10 @@ impl Workshop {
 fn capture(h: &mut Harness<'_, Workshop>, name: &str) {
     h.run_steps(3);
     let start = Instant::now();
-    while h.state().bench.wave.job.busy || h.state().bench.wave.job.draft {
+    while h.state().bench.wave.job.busy
+        || h.state().bench.wave.job.draft
+        || (h.state().bench.wave.panel == Pane::Explore && !h.state().bench.wave.frequency.current)
+    {
         assert!(
             start.elapsed() < Duration::from_secs(90),
             "wave preview timed out"
@@ -83,6 +86,9 @@ fn render_workbench() {
         h.get_by_label(example).click();
         h.hover_at(egui::pos2(940., 52.));
         capture(&mut h, name);
+        if name == "texture" {
+            trace_frequencies(&mut h);
+        }
         if name == "drawing" {
             phase_drawing(&mut h);
         }
@@ -211,6 +217,41 @@ fn render_workbench() {
     h.set_size(vec2(680., 490.));
     capture(&mut h, "native-small");
     geometric_views(&mut h);
+}
+
+fn trace_frequencies(h: &mut Harness<'_, Workshop>) {
+    let base = h.state().bench.project.wave.clone();
+    h.get_by_label("2").click();
+    h.run_steps(3);
+    h.get_by_label("Trace pair").click();
+    h.hover_at(egui::pos2(955., 51.));
+    capture(h, "frequencies");
+    let first = h
+        .state()
+        .bench
+        .wave
+        .frequency
+        .tile(display::View::Recombined)
+        .unwrap()
+        .pixels
+        .clone();
+    h.get_by_label("Invert").click();
+    h.hover_at(egui::pos2(955., 51.));
+    capture(h, "frequencies-inverted");
+    assert_ne!(
+        first.as_raw(),
+        h.state()
+            .bench
+            .wave
+            .frequency
+            .tile(display::View::Recombined)
+            .unwrap()
+            .pixels
+            .as_raw()
+    );
+    assert_eq!(h.state().bench.project.wave, base);
+    h.get_by_label("Mask").click();
+    h.run_steps(3);
 }
 
 fn phase_drawing(h: &mut Harness<'_, Workshop>) {

@@ -91,6 +91,15 @@ Drag a box on **Input** in the 4f editor. Include several periods and exclude un
 
 At normal incidence, `x_mask = λ f₁ νₓ` and `y_mask = λ f₁ νᵧ` in the ideal relay. Enter mask positions in **mm** or **lp/mm** (line pairs per millimetre). With 550 nm and 100 mm, 10 lp/mm lands 0.55 mm off axis. Stored dimensions stay in millimetres. On a displaced or aberrated relay the conversion is nominal. Check the actual spectrum.
 
+### Follow a group of frequencies into the image
+
+In **Separate two textures**, click **2 → Trace pair**. The selected orders alone have alternating bright and dark fringes. Each bright stripe in the recombined image lines up with every second bright stripe in the selected image. Click **Invert** and the other stripes win. The reason is visible in the signed interference view. Cyan light adds to the sum of the two isolated intensities. Orange marks where interference reduces it.
+
+- Choose **Frequencies** to start with your own apparatus. In **Filtered**, click to position a spot or drag outward for its radius. **Pair** adds the opposite region around the illumination center. Drag a **Ring** from its center to the middle of its band, or draw a **Box** from corner to corner.
+- The window acts after the actual Fourier mask. Frequencies already blocked contribute no light. All four contribution pictures use the same brightness scale. **Display EV** changes that scale. The input is a visual reference. With RGB, the probe measures the green reference wavelength.
+- Click a detector picture to move the probe. Drag the phase curve to recombine at that phase. **Remove** sets the amplitude of the selected part to zero. **Original** restores its amplitude and phase. The two isolated views retain the original components throughout.
+- You can copy or save the selected view. **Replace Fourier mask** installs the opening or stop alone as a new filter. This replaces existing mask layers. The phase sweep is a temporary measurement and does not alter the project.
+
 ### Paint, move and reuse a mask
 
 Use **Paint** on any Fourier or mask picture. Draw a brush stroke, circle, annulus, rectangle, line or wedge. Click polygon vertices and double-click to finish. **Amplitude** sets the field magnitude, **Phase** rotates the complex field and **Erase** restores the underlying mask. **Conjugate pair** mirrors amplitude and reverses phase at the opposite point, which helps preserve a real field for a real input. With **Move drawing**, drag either copy or edit the layer's coordinates. Undo and redo also apply to the bench. **Remember** and **Recall** hold one mask in this session. **Mask files** saves the procedural mask and drawings in a `.lscmask` file.

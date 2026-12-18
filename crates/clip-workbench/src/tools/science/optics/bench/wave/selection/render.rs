@@ -1,0 +1,117 @@
+use super::*;
+use egui::ecolor::gamma_u8_from_linear_f32;
+use image::Rgba;
+
+type Measurements = (Arc<[Contribution]>, Vec<String>);
+
+impl ResultSet {
+    fn plane_data(&self, plane: Plane) -> Result<&Data, String> {
+        self.plane(plane)
+            .map(Arc::as_ref)
+            .ok_or_else(|| format!("Missing {plane:?} for the frequency probe."))
+    }
+
+    pub(super) fn measure_window(
+        &self,
+        s: &Settings,
+        window: Window,
+        cancel: &AtomicBool,
+    ) -> Result<Measurements, String> {
+        let mask = self.plane_data(Plane::Mask)?.field();
+        let gate = window.mask(false).fixed(mask.grid(), None, cancel)?;
+        let mut probe = Selection::new(&s.relay, &gate, cancel)?;
+        let analyzer = s.polarized.analyze.then_some(s.polarized.detector);
+        let samples = if let Some(emitter) = &self.emitter {
+            probe.emitter(
+                &emitter.source,
+                mask,
+                emitter.pupil,
+                analyzer,
+                &self.detected,
+            )?
+        } else if !self.coherent {
+            let front = self
+                .cache
+                .reference_front()
+                .ok_or("No incident modes are available.")?;
+            probe.mixed(front, mask, s.coherence(), &self.detected)?
+        } else {
+            match (
+                self.plane_data(Plane::Filtered)?,
+                self.plane_data(Plane::Output)?,
+            ) {
+                (Data::Scalar(f), Data::Scalar(t)) => probe.coherent(f, t)?,
+                (Data::Jones(f), Data::Jones(t)) => probe.jones(f, t, analyzer)?,
+                _ => return Err("The pupil and detector must use the same field model.".into()),
+            }
+        };
+        Ok((samples.into(), probe.warnings))
+    }
+}
+
+impl Request {
+    pub(super) fn render(
+        self,
+        ctx: &egui::Context,
+        frame: &ResultSet,
+        s: &Settings,
+        cached: Option<Measurements>,
+        cancel: &AtomicBool,
+    ) -> Result<Reading, String> {
+        let (samples, warnings) = match cached {
+            Some(data) => data,
+            None => frame.measure_window(s, self.window, cancel)?,
+        };
+        let grid = frame.plane_data(Plane::Output)?.field().grid();
+        let mut tiles = Vec::new();
+        // One fixed display gain across images and the whole phase sweep.
+        // Normalizing each image independently would hide the energy balance.
+        let max = samples
+            .iter()
+            .map(|p| p.selected + p.remainder + 2. * p.mutual.norm())
+            .fold(1e-30, f64::max);
+        let scale = self.mix.exposure.exp2() as f64 / max;
+        let weight = self.mix.weight();
+        let n = grid.side();
+        for view in [
+            View::Selected,
+            View::Remainder,
+            View::Interference,
+            View::Recombined,
+        ] {
+            process::cancelled(cancel)?;
+            let mut image = RgbaImage::new(n as u32, n as u32);
+            for (row, source) in image.rows_mut().zip(samples.chunks_exact(n)) {
+                process::cancelled(cancel)?;
+                for (pixel, &p) in row.zip(source) {
+                    let v = match view {
+                        View::Selected => p.selected,
+                        View::Remainder => p.remainder,
+                        View::Interference => p.interference(weight),
+                        _ => p.intensity(weight),
+                    };
+                    *pixel = color(v * scale, view == View::Interference);
+                }
+            }
+            tiles.push(Tile::new(ctx, view, grid, image));
+        }
+        Ok(Reading {
+            request: self,
+            samples,
+            warnings,
+            tiles,
+        })
+    }
+}
+
+fn color(signal: f64, signed: bool) -> Rgba<u8> {
+    let x = gamma_u8_from_linear_f32(signal.abs().min(1.) as f32);
+    let [r, g, b] = if !signed {
+        [x; 3]
+    } else if signal < 0. {
+        [x, x / 2, x / 8]
+    } else {
+        [x / 8, x, x]
+    };
+    Rgba([r, g, b, 255])
+}

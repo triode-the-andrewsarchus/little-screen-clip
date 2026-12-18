@@ -14,6 +14,10 @@ pub(super) enum View {
     InputPhase,
     Transparency,
     SheetPhase,
+    Selected,
+    Remainder,
+    Interference,
+    Recombined,
     Spectrum,
     Intensity,
     #[default]
@@ -42,6 +46,9 @@ pub(super) enum View {
 impl View {
     pub fn short(self) -> Option<&'static str> {
         Some(match self {
+            Self::Selected => "Selected",
+            Self::Remainder => "Rest",
+            Self::Interference => "Interference",
             Self::Transparency => "Object |t|",
             Self::SheetPhase => "Object phase",
             Self::Spectrum => "Fourier |E|",
@@ -60,6 +67,10 @@ impl View {
     pub fn name(self) -> &'static str {
         match self {
             Self::Input => "Input",
+            Self::Selected => "Selected alone",
+            Self::Remainder => "Rest alone",
+            Self::Interference => "Interference · signed",
+            Self::Recombined => "Recombined",
             Self::InputPhase => "Input phase",
             Self::Transparency => "Object mask · amplitude",
             Self::SheetPhase => "Object mask · phase",
@@ -93,7 +104,13 @@ impl View {
             Self::Mask | Self::MaskPhase => Plane::Mask,
             Self::Transparency | Self::SheetPhase => Plane::Transparency,
             Self::Filtered => Plane::Filtered,
-            Self::Output | Self::OutputPhase | Self::Difference => Plane::Output,
+            Self::Output
+            | Self::OutputPhase
+            | Self::Difference
+            | Self::Selected
+            | Self::Remainder
+            | Self::Interference
+            | Self::Recombined => Plane::Output,
             Self::Psf => Plane::Psf,
             Self::Mtf | Self::Ptf => Plane::Otf,
             Self::Intermediate | Self::IntermediatePhase => Plane::Intermediate,
@@ -103,6 +120,13 @@ impl View {
             _ => Plane::Spectrum,
         }
     }
+    pub fn contribution(self) -> bool {
+        matches!(
+            self,
+            Self::Selected | Self::Remainder | Self::Interference | Self::Recombined
+        )
+    }
+
     pub fn object(self) -> bool {
         matches!(self.plane(), Plane::Object | Plane::Transparency)
     }
