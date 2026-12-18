@@ -9,6 +9,7 @@
 //! See W. S. T. Lam, *Anisotropic Ray Trace* (2015),
 //! [Fig. 1.11 and ch. 6](https://wp.optics.arizona.edu/alumni/wp-content/uploads/sites/113/2023/06/Wai-Sze-T-Lam-Dissertation.pdf).
 mod coherent;
+pub mod ensemble;
 mod modes;
 mod mueller;
 mod pattern;

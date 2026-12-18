@@ -12,11 +12,9 @@ fn coverage(x: f64, width: f64, pitch: f64) -> f64 {
 fn speckle(x: f64, y: f64, cell: f64, seed: u32) -> C {
     // SplitMix64 on a physical cell ID keeps a screen fixed as pitch changes.
     let index = |v: f64| (v / cell).floor() as i64 as u32 as u64;
-    let mut n =
+    let n =
         (index(x) << 32 | index(y)).wrapping_add(u64::from(seed).wrapping_mul(0x9e3779b97f4a7c15));
-    n = (n ^ (n >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-    n = (n ^ (n >> 27)).wrapping_mul(0x94d049bb133111eb);
-    phasor((n ^ (n >> 31)) as f64 / u64::MAX as f64)
+    phasor(crate::sampling::mix(n) as f64 / u64::MAX as f64)
 }
 
 fn edge_average(x: f64, y: f64, pitch: f64, inside: impl Fn(f64, f64) -> bool) -> f64 {

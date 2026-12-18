@@ -74,6 +74,14 @@ pub fn resize_linear(
     imageops::resize(&source, nx, ny, imageops::FilterType::Triangle)
 }
 
+/// SplitMix64 mixer for repeatable, position-indexed phase screens.
+/// Hashing a cell directly makes samples independent of thread order.
+pub(crate) fn mix(mut n: u64) -> u64 {
+    n = (n ^ (n >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    n = (n ^ (n >> 27)).wrapping_mul(0x94d049bb133111eb);
+    n ^ (n >> 31)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

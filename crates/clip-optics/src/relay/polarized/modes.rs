@@ -78,7 +78,7 @@ pub struct Average {
 }
 
 impl Modes<'_> {
-    fn check(self, mask: &Field) -> Result<(), String> {
+    pub(super) fn check(self, mask: &Field) -> Result<(), String> {
         self.launch.check()?;
         if self.primary.spectrum.grid != mask.grid {
             return Err("Pupil and incident spectra need the same sampling.".into());
@@ -119,7 +119,7 @@ impl Modes<'_> {
         Emitter::new(f.grid, states)
     }
 
-    fn visit(
+    pub(super) fn visit(
         self,
         relay: &Relay,
         cancel: &AtomicBool,
@@ -168,7 +168,7 @@ pub(super) fn illuminate(
     )
 }
 
-fn add(dst: &mut [Stokes], field: &Jones, weight: f64) {
+pub(super) fn add(dst: &mut [Stokes], field: &Jones, weight: f64) {
     for (out, v) in dst.iter_mut().zip(field.samples()) {
         for (x, t) in out.iter_mut().zip(stokes(v)) {
             *x += weight * t;

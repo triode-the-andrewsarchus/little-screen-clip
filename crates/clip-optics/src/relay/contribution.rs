@@ -236,6 +236,24 @@ impl Selection<'_> {
         Ok(data)
     }
 
+    /// Reconstruct a frequency contribution when the caller supplies
+    /// irradiances behind a post-pupil gate. The input modes and weights
+    /// must remain fixed throughout the phase steps.
+    pub fn measure(
+        &self,
+        total: &[f64],
+        mut read: impl FnMut(&Field) -> Result<Vec<f64>, String>,
+    ) -> Result<Vec<Contribution>, String> {
+        phase_steps(total, |step| {
+            self.check(self.gate.grid)?;
+            let mut gate = self.gate.clone();
+            for v in &mut gate.data {
+                *v = step.at(v.re);
+            }
+            read(&gate)
+        })
+    }
+
     /// Both axes pass through a common gate after the pupil. Add light
     /// from independent modes only after propagation through the relay.
     pub fn polarized(
@@ -247,23 +265,16 @@ impl Selection<'_> {
         total: &[f64],
     ) -> Result<Vec<Contribution>, String> {
         let basis = analyzer.map(Axis::basis);
-        phase_steps(total, |step| {
-            self.check(mask.grid)?;
+        self.check(mask.grid)?;
+        self.measure(total, |gate| {
             let readout = match source {
-                Ensemble::Points(object) => self.relay.selected_image(
-                    object,
-                    mask,
-                    element,
-                    |i| step.at(self.gate.data[i].re),
-                    self.cancel,
-                ),
-                Ensemble::Angular(modes) => {
-                    let mut g = self.gate.clone();
-                    for v in &mut g.data {
-                        *v = step.at(v.re);
-                    }
+                Ensemble::Points(object) => {
                     self.relay
-                        .selected_modes(modes, mask, element, &g, self.cancel)
+                        .selected_image(object, mask, element, |i| gate.data[i], self.cancel)
+                }
+                Ensemble::Angular(modes) => {
+                    self.relay
+                        .selected_modes(modes, mask, element, gate, self.cancel)
                 }
             }?;
             Ok(readout

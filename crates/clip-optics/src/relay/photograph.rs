@@ -17,6 +17,14 @@ pub struct Layout {
     side: usize,
 }
 
+pub(super) fn blank(grid: Grid) -> Result<Vec<C>, String> {
+    let mut data = Vec::new();
+    data.try_reserve_exact(grid.size())
+        .map_err(|_| "Cannot allocate the native optical field.")?;
+    data.resize(grid.size(), C::default());
+    Ok(data)
+}
+
 impl Layout {
     /// Keeps the original sample pitch and rounds the padded window up
     /// to an even 5-smooth side, without stretching the shorter edge.
@@ -99,10 +107,7 @@ impl Layout {
         if grid.side() != self.side {
             return Err("The photo and field have different FFT windows.".into());
         }
-        let mut data = Vec::new();
-        data.try_reserve_exact(grid.size())
-            .map_err(|_| "Cannot allocate the native optical field.")?;
-        data.resize(grid.size(), C::default());
+        let mut data = blank(grid)?;
         let [w, h] = self.size;
         let [left, top] = self.corner();
         let start = top * self.side;
