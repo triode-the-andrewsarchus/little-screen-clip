@@ -22,6 +22,15 @@ pub struct PolarizedOutput {
     pub warnings: Vec<String>,
 }
 
+impl PolarizedOutput {
+    fn from_sum(sum: Vec<Stokes>, mut warnings: Vec<String>) -> Result<Self, String> {
+        warnings.sort();
+        warnings.dedup();
+        let states = sum.into_iter().map(compact).collect::<Result<_, _>>()?;
+        Ok(PolarizedOutput { states, warnings })
+    }
+}
+
 impl PolarMask {
     /// With unit eigenvector u, the pupil is b·Id + (a−b) u u†.
     /// This also works for circular and elliptical eigenstates.
@@ -67,6 +76,28 @@ impl Relay {
         warnings.sort();
         warnings.dedup();
         Ok(())
+    }
+
+    /// Propagate one polarization mode for either a preview or a native
+    /// exposure. A frequency probe acts on both axes after the pupil.
+    pub(super) fn project_mode(
+        &self,
+        field: &mut Jones,
+        mask: &Field,
+        element: PolarMask,
+        gate: Option<&Field>,
+        cancel: &AtomicBool,
+        warnings: &mut Vec<String>,
+    ) -> Result<(), String> {
+        element.filter(field, mask, cancel)?;
+        if let Some(window) = gate {
+            for c in field.components_mut() {
+                for (z, &w) in c.data.iter_mut().zip(&window.data) {
+                    *z *= w;
+                }
+            }
+        }
+        self.project_pair(field, cancel, warnings)
     }
 
     /// Complete a relay from the two co-registered first-lens spectra.
@@ -164,9 +195,14 @@ impl Exposure<'_> {
             mode.illuminate(&mut first);
             let pupil = self.first_lens(&mut first, &mut mask, patch, &mut warnings)?;
             modes::illuminate(first, launch, mode.weight, |mut field, weight| {
-                element.filter(&mut field, pupil, self.cancel)?;
-                self.relay
-                    .project_pair(&mut field, self.cancel, &mut warnings)?;
+                self.relay.project_mode(
+                    &mut field,
+                    pupil,
+                    element,
+                    None,
+                    self.cancel,
+                    &mut warnings,
+                )?;
                 self.integrate_pair(&mut sum, &field, weight)
             })?;
             advance();
@@ -176,10 +212,7 @@ impl Exposure<'_> {
             self.include_independent(&mut sum, launch, element, sample)?;
             advance();
         }
-        warnings.sort();
-        warnings.dedup();
-        let states = sum.into_iter().map(compact).collect::<Result<_, _>>()?;
-        Ok(PolarizedOutput { states, warnings })
+        PolarizedOutput::from_sum(sum, warnings)
     }
 
     /// The entrance field varies with illumination. A fixed pupil is

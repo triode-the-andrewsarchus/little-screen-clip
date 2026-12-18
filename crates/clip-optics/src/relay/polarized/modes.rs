@@ -251,15 +251,14 @@ impl<'a> ExposureSum<'a> {
                 if let Some(plane) = spectrum.as_deref_mut() {
                     add(plane, &field, weight);
                 }
-                self.element.filter(&mut field, self.mask, self.cancel)?;
-                if let Some(window) = gate {
-                    for c in field.components_mut() {
-                        for (z, &w) in c.data.iter_mut().zip(&window.data) {
-                            *z *= w;
-                        }
-                    }
-                }
-                self.relay.project_pair(&mut field, self.cancel, warnings)?;
+                self.relay.project_mode(
+                    &mut field,
+                    self.mask,
+                    self.element,
+                    gate,
+                    self.cancel,
+                    warnings,
+                )?;
                 add(&mut self.detector, &field, weight);
                 Ok(())
             },
