@@ -191,6 +191,14 @@ impl<'a> Change<'a> {
                 || old.play.solo != next.play.solo,
         }
     }
+    fn field_changed(&self) -> bool {
+        let (a, b) = (&self.old.kit.space, &self.next.kit.space);
+        self.boundaries
+            || a.treatment.modes != b.treatment.modes
+            || a.treatment.physical != b.treatment.physical
+            || (!b.treatment.physical && (a.rt60, a.damping) != (b.rt60, b.damping))
+    }
+
     fn room_changed(&self) -> bool {
         let (a, b) = (&self.old.kit, &self.next.kit);
         let listen = |k: &Kit, i: usize| {
@@ -200,9 +208,7 @@ impl<'a> Change<'a> {
         self.common
             || self.master
             || self.moved | self.receivers != 0
-            || a.space.treatment.modes != b.space.treatment.modes
-            || a.space.treatment.physical != b.space.treatment.physical
-            || (a.space.rt60, a.space.damping) != (b.space.rt60, b.space.damping)
+            || self.field_changed()
             || a.room != b.room
             || a.ambience != b.ambience
             || (0..N).any(|i| listen(a, i) != listen(b, i))
@@ -270,6 +276,7 @@ struct Scene {
     last: Setup,
     geometry: Geometry,
     sources: [Source; N],
+    room: Option<room::Survey>,
     network: Network,
 }
 #[derive(Default)]
@@ -283,6 +290,7 @@ impl Cache {
         let sources = std::array::from_fn(|i| Source::new(i, &state.kit, &g));
         Self(Some(Box::new(Scene {
             last: *state,
+            room: room::Survey::new(&state.kit, &g),
             network: Network::new(&state.kit, &g, plates),
             geometry: g,
             sources,
@@ -299,7 +307,7 @@ impl Cache {
             }),
             transfer: Some(scene.network.render(state.kit.coupling)),
             compatible: false,
-            room: Some(room::Plan::prepare(state, &scene.geometry)),
+            room: Some(room::Plan::prepare(state, scene.room.as_ref())),
         })
     }
     #[cfg(test)]
@@ -332,9 +340,16 @@ impl Cache {
         let delta = Change::new(last, state, &scene.geometry, current);
         let pickups: [_; N] = std::array::from_fn(|i| scene.sources[i].refresh(i, &delta, current));
         let transfer = delta.reproject(&mut scene.network, current, &banks, after);
-        let room = delta
-            .room_changed()
-            .then(|| room::Plan::prepare(state, current));
+        let room = delta.room_changed().then(|| {
+            if delta.field_changed() {
+                scene.room = room::Survey::new(k, current);
+            } else if let Some(survey) = &mut scene.room
+                && (geometry.is_some() || delta.moved != 0)
+            {
+                survey.place(k, current, delta.moved);
+            }
+            room::Plan::prepare(state, scene.room.as_ref())
+        });
         if let Some(g) = geometry {
             scene.geometry = g;
         }

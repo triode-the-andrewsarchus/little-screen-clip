@@ -95,11 +95,12 @@ impl Projection {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Chamber {
     lag: usize,
     phase: usize,
-    poles: Vec<Pole>,
-    launch: [Vec<Projection>; N],
+    poles: Arc<[Pole]>,
+    launch: [Arc<[Projection]>; N],
     split: Split,
 }
 
@@ -110,31 +111,39 @@ fn onset(g: &Geometry) -> usize {
 }
 
 impl Chamber {
-    pub fn new(g: &Geometry, k: &Kit, spectrum: Spectrum) -> Self {
+    pub fn new(g: &Geometry, k: &Kit, spectrum: &Spectrum) -> Self {
         let lag = onset(g);
         let volume = g.bounds.size.product();
-        let poles: Vec<_> = spectrum
+        let poles: Arc<[_]> = spectrum
             .modes
             .iter()
             .map(|&m| Pole::new(m, volume, lag + STEP))
             .collect();
-        let launch = std::array::from_fn(|id| {
-            if !k.has(id) {
-                return Vec::new();
-            }
-            spectrum
-                .modes
-                .iter()
-                .zip(&poles)
-                .map(|(&m, p)| Projection::new(m, p, id, &g.instruments[id]))
-                .collect()
-        });
-        Self {
+        let mut chamber = Self {
             lag,
             phase: 0,
             poles,
-            launch,
+            launch: Default::default(),
             split: Split::new(spectrum.crossover),
+        };
+        chamber.place(g, k, spectrum, u32::MAX);
+        chamber
+    }
+
+    pub fn place(&mut self, g: &Geometry, k: &Kit, spectrum: &Spectrum, moved: u32) {
+        for (id, column) in self.launch.iter_mut().enumerate() {
+            if moved & (1 << id) != 0 {
+                *column = if k.has(id) {
+                    spectrum
+                        .modes
+                        .iter()
+                        .zip(self.poles.iter())
+                        .map(|(&m, p)| Projection::new(m, p, id, &g.instruments[id]))
+                        .collect()
+                } else {
+                    Arc::default()
+                };
+            }
         }
     }
 
@@ -145,7 +154,7 @@ impl Chamber {
             return;
         }
         for mix in mixes.iter_mut().filter(|m| !m.coords.is_empty()) {
-            for (v, pole) in mix.coords.iter_mut().zip(&self.poles) {
+            for (v, pole) in mix.coords.iter_mut().zip(self.poles.iter()) {
                 v.ring(pole);
             }
             for &(i, send) in &mix.injection {
@@ -160,7 +169,7 @@ impl Chamber {
                 } else {
                     0.
                 };
-                for (v, q) in mix.coords.iter_mut().zip(&self.launch[i]) {
+                for (v, q) in mix.coords.iter_mut().zip(self.launch[i].iter()) {
                     let x = q.front * front + q.axial * axial + q.back * back;
                     v.re += send * x.re;
                     v.im += send * x.im;
@@ -203,20 +212,27 @@ struct Readout {
     cross: Crossover,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Observer {
     weights: Vec<[f32; 2]>,
     read: Readout,
 }
 impl Observer {
-    pub fn new(modes: &[Mode], mic: Capsule, gain: f32) -> Self {
+    pub fn new(modes: &[Mode], mic: Capsule) -> Self {
         Self {
-            weights: modes
-                .iter()
-                .map(|m| m.pickup(mic).map(|w| w * gain))
-                .collect(),
+            weights: modes.iter().map(|m| m.pickup(mic)).collect(),
             read: Readout::default(),
         }
+    }
+
+    pub fn scaled(&self, gain: f32) -> Self {
+        let mut ear = self.clone();
+        if gain != 1. {
+            for point in &mut ear.weights {
+                *point = point.map(|w| w * gain);
+            }
+        }
+        ear
     }
 
     fn observe(&mut self, state: &[Coordinate], lane: usize) {

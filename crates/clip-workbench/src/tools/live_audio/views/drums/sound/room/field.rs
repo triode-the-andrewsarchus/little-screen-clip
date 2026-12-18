@@ -17,7 +17,7 @@ type Frame = [f32x4; LINES];
 mod bass;
 pub use bass::Resonances;
 mod layout;
-pub(in super::super) use layout::Layout;
+pub(in super::super) use layout::{Layout, Survey};
 use layout::{Mix, Network};
 
 #[derive(Default)]

@@ -4,6 +4,7 @@ use super::*;
 mod field;
 use crate::tools::live_audio::effects::Convolver;
 pub use field::Resonances;
+pub(super) use field::Survey;
 
 const CAPTURES: [&[u8]; 3] = [
     include_bytes!(concat!(
@@ -202,11 +203,13 @@ pub(super) struct Plan {
 }
 
 impl Plan {
-    pub(super) fn prepare(s: &Setup, g: &Geometry) -> Box<Self> {
+    pub(super) fn prepare(s: &Setup, survey: Option<&Survey>) -> Box<Self> {
         let k = &s.kit;
         Box::new(Self {
             pair: Capture::new(k, s.play.solo),
-            space: field::Layout::new(k, g, s.play.solo),
+            space: survey
+                .map(|room| room.listen(k, s.play.solo))
+                .unwrap_or_default(),
         })
     }
 }

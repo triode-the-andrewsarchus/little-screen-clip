@@ -12,6 +12,7 @@ struct Section {
     c: f32,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Split([Section; 2]);
 impl Split {
     pub(super) fn new(frequency: f32) -> Self {

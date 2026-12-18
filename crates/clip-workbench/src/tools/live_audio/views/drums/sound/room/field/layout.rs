@@ -1,8 +1,10 @@
 //! Geometry and send weights are built once on the producer. No source
 //! position, polar pattern or transcendental function is needed at playback.
 use super::*;
+mod survey;
+pub use survey::Survey;
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Network {
     pub lengths: [usize; LINES],
     pub losses: [Bands; LINES],
@@ -92,6 +94,7 @@ impl Network {
     }
 }
 
+#[derive(Clone)]
 struct Source {
     id: usize,
     front: [paths::Tap; LINES],
@@ -144,6 +147,7 @@ impl Source {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Return {
     pub delay: usize,
     pub fraction: f32,
@@ -180,17 +184,13 @@ impl Mix {
 }
 
 struct Array<'a> {
-    modes: &'a [acoustics::modes::Mode],
+    survey: &'a Survey,
     k: &'a Kit,
-    g: &'a Geometry,
-    ends: [Point; LINES],
-    decay: Decay,
     solo: usize,
 }
 
 impl Array<'_> {
     fn add(&self, mix: &mut Mix, lane: usize, dest: Destination) {
-        let mic = dest.mic(self.g);
         let (bus, side, gain, group) = match dest {
             Destination::Close(i, bottom) => {
                 let p = self.k.pieces[i];
@@ -211,25 +211,21 @@ impl Array<'_> {
             // Solo and pair gain are applied downstream of the IR switch.
             Destination::Room(side) => (ROOM, side, 1., 4),
         };
-        if gain == 0. || mic.internal || (self.solo != 0 && self.solo != group) {
+        let channel = match dest {
+            Destination::Close(_, bottom) => usize::from(bottom),
+            _ => side,
+        };
+        let probe = self.survey.probe(bus, channel);
+        if gain == 0. || probe.capsule.internal || (self.solo != 0 && self.solo != group) {
             return;
         }
-        let taps = self.ends.map(|origin| {
-            let ray = Ray::direct(origin, mic.position);
-            let samples = travel(ray.distance);
-            Return {
-                delay: samples as usize,
-                fraction: samples.fract(),
-                level: gain * ray.response(mic) * attenuation(ray.distance, self.decay.seconds[1]),
-            }
-        });
         mix.outputs.push(Listener {
             target: dest,
-            bass: bass::Observer::new(self.modes, mic, gain),
+            bass: probe.bass.scaled(gain),
             bus,
             side,
             lane,
-            taps,
+            taps: probe.taps(gain),
             frames: [0.; 4],
         });
     }
@@ -286,7 +282,7 @@ impl Array<'_> {
         for mix in &mut mixes {
             if !mix.injection.is_empty() {
                 mix.coords
-                    .resize(self.modes.len(), bass::Coordinate::default());
+                    .resize(self.survey.modes(), bass::Coordinate::default());
             }
         }
         mixes
@@ -297,45 +293,16 @@ impl Array<'_> {
 pub struct Layout {
     chamber: Option<bass::Chamber>,
     network: Network,
-    sources: Vec<Source>,
+    sources: Arc<Vec<Source>>,
     mixes: [Mix; PACKS],
 }
 
 impl Layout {
+    #[cfg(test)]
     pub fn new(k: &Kit, g: &Geometry, solo: usize) -> Self {
-        let decay = k.space.decay();
-        if decay.seconds == [0.; 3] {
-            return Self::default();
-        }
-        let ends = SCATTER.map(|p| Point::from(p).component_mul(&g.bounds.size));
-        let sources = (0..N)
-            .filter(|&i| k.has(i))
-            .map(|i| Source::new(i, k, g, &ends, &decay))
-            .collect();
-        let network = Network::new(g, &decay);
-        let mut spectrum = if k.space.treatment.modes {
-            k.space.spectrum()
-        } else {
-            acoustics::modes::Spectrum::default()
-        };
-        // Stable order lets ringing modes survive frequency crossings
-        // during a change of dimensions, without real-time sorting.
-        spectrum.modes.sort_by_key(|m| m.order);
-        let mixes = Array {
-            modes: &spectrum.modes,
-            k,
-            g,
-            ends,
-            decay,
-            solo,
-        }
-        .mixes();
-        Self {
-            chamber: (!spectrum.modes.is_empty()).then(|| bass::Chamber::new(g, k, spectrum)),
-            network,
-            sources,
-            mixes,
-        }
+        Survey::new(k, g)
+            .map(|s| s.listen(k, solo))
+            .unwrap_or_default()
     }
     pub fn inherit(&mut self, old: &Self) {
         if let (Some(now), Some(was)) = (&mut self.chamber, &old.chamber) {
@@ -348,7 +315,7 @@ impl Layout {
             chamber.step(mics, &mut self.mixes);
         }
         let mut input = [[0.; LINES]; N];
-        for s in &self.sources {
+        for s in self.sources.iter() {
             let h = &mics[s.id].history;
             if h.quiet < HISTORY {
                 input[s.id] = s.pressure(h);

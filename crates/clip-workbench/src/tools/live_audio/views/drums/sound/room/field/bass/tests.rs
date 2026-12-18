@@ -13,8 +13,8 @@ fn axial(source: f32, receiver: f32, pattern: Polar, offset: usize) -> (Mode, Ve
     let mut spectrum = k.space.spectrum();
     spectrum.modes.retain(|m| m.order == [1, 0, 0]);
     let mode = spectrum.modes[0];
-    let mut ear = Observer::new(&spectrum.modes, mic, 1.);
-    let mut chamber = Chamber::new(&g, &k, spectrum);
+    let mut ear = Observer::new(&spectrum.modes, mic);
+    let mut chamber = Chamber::new(&g, &k, &spectrum);
     let mut mics = [0; N].map(|_| Mics::new());
     let mut bus = [(); PACKS].map(|_| Mix::default());
     bus[0].coords.push(Coordinate::default());
@@ -115,8 +115,8 @@ fn frequency_inspector_predicts_the_actual_late_field_with_a_directional_mic() {
     bus[0]
         .coords
         .resize(bank.modes.len(), Coordinate::default());
-    let mut ear = Observer::new(&bank.modes, mic, 1.);
-    let mut chamber = Chamber::new(&g, &k, bank);
+    let mut ear = Observer::new(&bank.modes, mic);
+    let mut chamber = Chamber::new(&g, &k, &bank);
     let mut mics = [0; N].map(|_| Mics::new());
     for hz in [34., 52., 80., 100., 172.] {
         let mut power = 0.;

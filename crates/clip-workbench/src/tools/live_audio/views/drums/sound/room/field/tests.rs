@@ -278,7 +278,7 @@ fn changing_a_live_room_starts_on_the_old_sample_and_finishes_the_latest_edit() 
     let g = Geometry::new(&s.kit);
     let mut mics = [0; N].map(|_| Mics::new());
     for f in [&mut live, &mut fixed] {
-        f.offer(Plan::prepare(&s, &g));
+        f.offer(Plan::prepare(&s, Survey::new(&s.kit, &g).as_ref()));
     }
     let mut target = s;
     let mut changed = 0.;
@@ -297,7 +297,10 @@ fn changing_a_live_room_starts_on_the_old_sample_and_finishes_the_latest_edit() 
             } else {
                 Ambience::Modeled
             };
-            live.offer(Plan::prepare(&target, &Geometry::new(&target.kit)));
+            live.offer(Plan::prepare(
+                &target,
+                Survey::new(&target.kit, &Geometry::new(&target.kit)).as_ref(),
+            ));
         }
         let mut reference = Levels::default();
         let mut moving = Levels::default();
