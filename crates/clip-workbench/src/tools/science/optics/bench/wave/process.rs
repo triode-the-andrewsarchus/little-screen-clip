@@ -49,7 +49,7 @@ impl Cache {
             grid: s.grid(nm)?,
             band,
             samples: s.samples,
-            photo: assets.source_id(s.input),
+            photo: assets.source_id(s),
             complex: assets.complex.as_ref().map(|a| FieldId(Arc::downgrade(a))),
             amplitude: s.amplitude.clone(),
             phase: s.phase.clone(),
@@ -61,9 +61,9 @@ impl Cache {
             return Ok(front.clone());
         }
         let front = Arc::new(if s.input.independent() {
-            emitter::incident(s, assets, nm, band)?
+            emitter::incident(s, assets, nm, band, cancel)?
         } else {
-            let obj = source::object(s, assets, nm, band)?;
+            let obj = source::object(s, assets, nm, band, cancel)?;
             Incident {
                 front: s.relay.prepare(obj, cancel)?,
                 light: None,

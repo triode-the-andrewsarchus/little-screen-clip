@@ -19,11 +19,11 @@ fn illumination_is_explicit_and_slides_average_linear_light() {
         photo: Some((TextureId::Managed(42), Arc::new(image))),
         ..Default::default()
     };
-    let [a, b] =
-        [&photo, &Assets::default()].map(|assets| source::object(&s, assets, 550., None).unwrap());
+    let [a, b] = [&photo, &Assets::default()]
+        .map(|assets| source::object(&s, assets, 550., None, &false.into()).unwrap());
     assert_eq!(a.samples(), b.samples());
     s.input = Input::Slide;
-    let slide = source::object(&s, &photo, 550., None).unwrap();
+    let slide = source::object(&s, &photo, 550., None, &false.into()).unwrap();
     assert!((slide.samples()[32 * 64 + 32].norm_sqr() - 0.5).abs() < 1e-6);
     s.input = Input::Emitter;
     let ctx = egui::Context::default();
@@ -406,7 +406,7 @@ fn analyzer_slide_is_an_explicit_new_field_and_may_illuminate_the_experiments() 
     let light = measured_assets(77, [2., 2., 0., 0.]);
     for (angle, intensity) in [(0., 2.), (45., 1.), (90., 0.)] {
         s.analyzer = angle;
-        let f = source::object(&s, &light, 550., None).unwrap();
+        let f = source::object(&s, &light, 550., None, &false.into()).unwrap();
         assert!((f.samples()[32 * 64 + 32].norm_sqr() - intensity).abs() < 1e-12);
     }
     let ctx = egui::Context::default();

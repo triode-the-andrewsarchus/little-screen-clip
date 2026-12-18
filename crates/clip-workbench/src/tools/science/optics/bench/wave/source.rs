@@ -7,7 +7,7 @@ use image::{
     Rgb, Rgb32FImage,
     imageops::{self, FilterType},
 };
-use std::f64::consts::TAU;
+use std::{f64::consts::TAU, sync::atomic::AtomicBool};
 
 pub(super) fn linear([r, g, b, a]: [u8; 4]) -> [f32; 3] {
     static LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
@@ -70,13 +70,33 @@ pub(super) fn interpret(input: Input, t: f64) -> C {
     }
 }
 
-fn slide(s: &Settings, assets: &Assets, g: Grid, band: Option<usize>) -> Result<Field, String> {
-    let img = &assets
-        .photo
-        .as_ref()
-        .ok_or("Load an image for this source.")?
-        .1;
-    let img = linear_image(img, s.samples, true);
+fn slide(
+    s: &Settings,
+    assets: &Assets,
+    g: Grid,
+    band: Option<usize>,
+    cancel: &AtomicBool,
+) -> Result<Field, String> {
+    let img = if s.precision.active() {
+        let shot = assets
+            .exposure
+            .as_ref()
+            .ok_or("Open the original photo for this session.")?;
+        let (w, h) = fitted(shot.size, s.samples);
+        let frame = shot.light(s.precision.linear());
+        // The generic image resizer clamps floating-point samples to white.
+        // Integrate linear footprints to preserve calibrated HDR irradiance.
+        super::super::sampling::average([frame.width(), frame.height()], [w, h], cancel, |x, y| {
+            frame[(x, y)].0
+        })?
+    } else {
+        let img = &assets
+            .photo
+            .as_ref()
+            .ok_or("Load an image for this source.")?
+            .1;
+        linear_image(img, s.samples, true)
+    };
     let w = img.width() as usize;
     let h = img.height() as usize;
     let mut data = vec![C::default(); g.size()];
@@ -137,6 +157,7 @@ pub(super) fn object(
     assets: &Assets,
     nm: f64,
     band: Option<usize>,
+    cancel: &AtomicBool,
 ) -> Result<Field, String> {
     let g = s.grid(nm)?;
     if s.input == Input::AnalyzerSlide {
@@ -146,7 +167,7 @@ pub(super) fn object(
         return Err("A Stokes emitter has no single complex amplitude.".into());
     }
     if s.input.photo() {
-        return slide(s, assets, g, band);
+        return slide(s, assets, g, band, cancel);
     }
     if s.input == Input::Complex {
         let field = assets

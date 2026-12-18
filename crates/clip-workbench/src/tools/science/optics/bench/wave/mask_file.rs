@@ -31,12 +31,16 @@ impl Lab {
     pub fn open_mask(&mut self, path: PathBuf) {
         self.panel = Pane::Mask;
         self.mask_import
-            .start(Some(path), "Open mask…", LIMIT, Document::read);
+            .start(Some(path), "Open mask…", LIMIT, |_, bytes, _| {
+                Document::read(bytes)
+            });
     }
 
     pub(super) fn mask_files(&mut self, ui: &mut Ui, m: &Mask, save: &mut ToolExport) {
         self.mask_import
-            .button(ui, "Open mask…", LIMIT, Document::read);
+            .button(ui, "Open mask…", LIMIT, |_, bytes, _| {
+                Document::read(bytes)
+            });
         let doc = Document {
             version: 1,
             mask: m.clone(),

@@ -3,12 +3,15 @@
 use crate::{BackgroundJobs, tools::file_input::choose_file};
 use egui::{Context, Ui};
 use little_clip_core::{file_source::read_file_snapshot, jobs::task::Task};
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
+    time::Duration,
+};
 
 pub(super) struct Import<T> {
     path: String,
     task: Option<Task<Result<Option<T>, String>>>,
-    pub loaded: Option<Arc<T>>,
     pub error: Option<String>,
 }
 impl<T> Default for Import<T> {
@@ -16,7 +19,6 @@ impl<T> Default for Import<T> {
         Self {
             path: String::new(),
             task: None,
-            loaded: None,
             error: None,
         }
     }
@@ -28,7 +30,7 @@ impl<T: Send + 'static> Import<T> {
         ui: &mut Ui,
         title: &'static str,
         limit: usize,
-        decode: fn(&[u8]) -> Result<T, String>,
+        decode: impl FnOnce(&Path, &[u8], &AtomicBool) -> Result<T, String> + Send + 'static,
     ) {
         let chooser = clip_studios::ui_ext::is_zenity_available();
         if !chooser {
@@ -56,7 +58,7 @@ impl<T: Send + 'static> Import<T> {
         path: Option<PathBuf>,
         title: &'static str,
         limit: usize,
-        decode: fn(&[u8]) -> Result<T, String>,
+        decode: impl FnOnce(&Path, &[u8], &AtomicBool) -> Result<T, String> + Send + 'static,
     ) {
         self.error = None;
         self.task = Some(Task::start_unbounded(
@@ -69,7 +71,7 @@ impl<T: Send + 'static> Import<T> {
                 };
                 let Some(path) = path else { return Ok(None) };
                 let bytes = read_file_snapshot(&path, limit as _).map_err(|e| e.to_string())?;
-                decode(&bytes).map(Some)
+                decode(&path, &bytes, cancel).map(Some)
             },
         ));
     }

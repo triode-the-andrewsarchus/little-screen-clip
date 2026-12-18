@@ -146,7 +146,8 @@ impl Bench {
             return self.author.drop_file(ctx, path);
         }
         if self.project.wave.active {
-            return self.wave.drop_mask_image(ctx, path, &self.project.wave);
+            return self.wave.drop_mask_image(ctx, path, &self.project.wave)
+                || self.wave.drop_exposure(ctx, path, &self.project.wave);
         }
         self.capture.single();
         if !self.project.photo() {

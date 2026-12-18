@@ -15,6 +15,7 @@ use std::sync::atomic::AtomicBool;
 #[derive(Clone, Copy)]
 pub(super) enum Photo<'a> {
     Rgb(&'a RgbaImage),
+    Shot(&'a capture::Shot, bool),
     Map(&'a LightMap),
 }
 
@@ -26,6 +27,12 @@ impl<'a> Photo<'a> {
                 .as_ref()
                 .map(|v| Self::Map(&v.1))
                 .ok_or("Apply a Stokes photo first.".into())
+        } else if s.precision.active() {
+            assets
+                .exposure
+                .as_ref()
+                .map(|shot| Self::Shot(shot, s.precision.linear()))
+                .ok_or("Open the original photo for this session.".into())
         } else {
             assets
                 .photo
@@ -38,6 +45,7 @@ impl<'a> Photo<'a> {
         match self {
             Self::Rgb(img) => [img.width(), img.height()],
             Self::Map(map) => map.size,
+            Self::Shot(shot, _) => shot.size,
         }
     }
     fn rgb(self, i: usize) -> [f32; 3] {
@@ -47,6 +55,10 @@ impl<'a> Photo<'a> {
                 source::linear(img[((i % w) as u32, (i / w) as u32)].0)
             }
             Self::Map(map) => map.pixels[i].i,
+            Self::Shot(shot, linear) => {
+                let w = shot.size[0] as usize;
+                shot.native.pixel((i % w) as u32, (i / w) as u32, linear)
+            }
         }
     }
     fn state(self, i: usize, band: Option<usize>) -> [f64; 4] {

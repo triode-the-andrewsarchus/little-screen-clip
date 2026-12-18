@@ -222,7 +222,7 @@ impl Lab {
             }
         }
         if s.input.photo() {
-            photo.show(ui, item);
+            self.precision.controls(ui, s, photo, item);
         }
         if s.input.map() {
             self.map_controls(ui, project, assets.map.as_ref().map(|p| p.1.as_ref()));
@@ -277,8 +277,10 @@ impl Lab {
 
     fn complex_input(&mut self, ui: &mut Ui, nm: f64, s: &mut Settings) {
         self.import
-            .button(ui, "Open optical field…", FIELD_LIMIT, decode);
-        if let Some(field) = &self.import.loaded {
+            .button(ui, "Open optical field…", FIELD_LIMIT, |_, bytes, _| {
+                decode(bytes)
+            });
+        if let Some(field) = &self.complex {
             let g = field.grid();
             ui.label(format!(
                 "{}² · {:.3} µm · {:.1} nm",

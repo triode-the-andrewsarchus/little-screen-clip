@@ -12,7 +12,7 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
-pub(super) enum Native {
+pub(in super::super) enum Native {
     Byte(RgbImage),
     Word(ImageBuffer<Rgb<u16>, Vec<u16>>),
     Float(Rgb32FImage),

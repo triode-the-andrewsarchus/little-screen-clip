@@ -100,3 +100,42 @@ fn applying_a_new_mask_invalidates_native_output_and_stops_pending_work() {
     assert!(token.load(Ordering::Relaxed));
     assert!(session.request.is_none() && session.result.is_none());
 }
+
+#[test]
+fn direct_photographic_import_preserves_highlights_and_16_bit_calibration() {
+    use super::super::super::capture::decode_exposure;
+    use image::{Rgb, Rgb32FImage};
+    let (mut p, mut assets) = scene(Input::Slide);
+    let ctx = egui::Context::default();
+    let cancel = false.into();
+    let photo = Rgb32FImage::from_fn(53, 38, |x, y| {
+        Rgb([1.25 + x as f32 * 0.1, y as f32 * 0.02, 0.5])
+    });
+    let bytes = render::tiff(&photo).unwrap();
+    assets.exposure =
+        Some(decode_exposure(&ctx, "detector.tiff".into(), &bytes, false, &cancel).unwrap());
+    p.wave.precision = precision::Encoding::Srgb;
+    let print = run(&p, &assets, Options::default());
+    assert_eq!(print.rgb.dimensions(), (53, 38));
+    for (x, y) in [(1, 2), (27, 0), (42, 36)] {
+        assert!((print.rgb[(x, y)][0] - photo[(x, y)][0]).abs() < 1e-6);
+    }
+    let amplitude = source::object(&p.wave, &assets, p.nm, Some(0), &false.into()).unwrap();
+    assert!(amplitude.samples().iter().any(|z| z.norm_sqr() > 5.));
+    let photo = image::ImageBuffer::from_fn(45, 31, |x, _| Rgb([30000 + x as u16; 3]));
+    let mut bytes = std::io::Cursor::new(vec![]);
+    photo
+        .write_to(&mut bytes, image::ImageFormat::Tiff)
+        .unwrap();
+    assets.exposure = Some(
+        decode_exposure(&ctx, "linear16.tif".into(), bytes.get_ref(), false, &cancel).unwrap(),
+    );
+    let encoded = run(&p, &assets, Options::default());
+    let key = assets.source_id(&p.wave);
+    p.wave.precision = precision::Encoding::Linear;
+    assert_ne!(key, assets.source_id(&p.wave));
+    let linear = run(&p, &assets, Options::default());
+    assert!(encoded.rgb[(0, 0)][0] < 0.2);
+    assert!((linear.rgb[(0, 0)][0] - 30000. / 65535.).abs() < 1e-6);
+    assert!((linear.rgb[(1, 0)][0] - linear.rgb[(0, 0)][0] - 1. / 65535.).abs() < 1e-7);
+}

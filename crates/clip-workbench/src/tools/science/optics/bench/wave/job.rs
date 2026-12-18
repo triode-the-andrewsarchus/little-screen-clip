@@ -26,7 +26,7 @@ impl Key {
             settings: s.clone(),
             scene: assets.scene.clone(),
             nm: project.nm,
-            photo: assets.source_id(s.input),
+            photo: assets.source_id(s),
             mask: assets.mask.as_ref().map(|p| p.0),
             complex: assets.complex.as_ref().map(|a| FieldId(Arc::downgrade(a))),
         }

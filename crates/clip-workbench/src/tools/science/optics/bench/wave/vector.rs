@@ -10,7 +10,13 @@ use egui::{Color32, ecolor::Hsva};
 use image::Rgba;
 
 impl Settings {
-    fn illumination(&self, a: &Assets, nm: f64, band: Option<usize>) -> Result<Jones, String> {
+    fn illumination(
+        &self,
+        a: &Assets,
+        nm: f64,
+        band: Option<usize>,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Jones, String> {
         let e = &self.experiment;
         let g = self.grid(nm)?;
         if !self.object_beam && self.mode == Mode::Train {
@@ -37,7 +43,7 @@ impl Settings {
             }
             return Ok((**field).clone());
         }
-        let field = source::object(self, a, nm, band)?;
+        let field = source::object(self, a, nm, band, cancel)?;
         Ok(Jones::polarized(field, e.axis_deg, e.ellipticity_deg))
     }
 }
@@ -177,7 +183,7 @@ impl process::Band<'_> {
         colors: &mut display::ColorPlanes,
     ) -> Result<(), String> {
         let s = self.s;
-        let mut input = s.illumination(self.assets, self.nm, self.channel)?;
+        let mut input = s.illumination(self.assets, self.nm, self.channel, self.cancel)?;
         let obs = if s.mode == Mode::Train {
             r.cache
                 .1

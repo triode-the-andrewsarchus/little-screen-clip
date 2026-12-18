@@ -7,6 +7,7 @@ mod emitter;
 mod job;
 mod mask_file;
 mod native;
+mod precision;
 mod process;
 mod source;
 mod train;
@@ -100,6 +101,7 @@ pub(super) struct Settings {
     pub p_component: bool,
     pub linked: bool,
     pub input: Input,
+    precision: precision::Encoding,
     pub samples: usize,
     pub padding: usize,
     pub width_mm: f64,
@@ -130,6 +132,7 @@ impl Default for Settings {
             p_component: false,
             linked: false,
             input: Input::Chart,
+            precision: Default::default(),
             samples: 256,
             padding: 2,
             width_mm: 2.64,
@@ -225,6 +228,8 @@ pub(super) struct Lab {
     native: native::Session,
     mask_input: ImageInput,
     import: super::data::Import<Jones>,
+    complex: Option<Arc<Jones>>,
+    precision: precision::Source,
     bookmark: Option<Mask>,
     link: Option<controls::Link>,
     link_error: Option<String>,
@@ -246,16 +251,21 @@ impl PartialEq for FieldId {
 struct Assets {
     map: Option<(TextureId, Arc<LightMap>)>,
     photo: Option<(TextureId, Arc<RgbaImage>)>,
+    exposure: Option<Arc<super::capture::Shot>>,
     mask: Option<(TextureId, Arc<RgbaImage>)>,
     complex: Option<Arc<Jones>>,
     scene: Arc<[super::Part]>,
 }
 
 impl Assets {
-    fn source_id(&self, input: Input) -> Option<TextureId> {
-        if input.map() {
+    fn source_id(&self, s: &Settings) -> Option<TextureId> {
+        if s.input.map() {
             self.map.as_ref().map(|v| v.0)
-        } else if input.photo() {
+        } else if s.precision.active() && s.input.photo() {
+            self.exposure
+                .as_ref()
+                .map(|shot| shot.preview[usize::from(s.precision.linear())].id())
+        } else if s.input.photo() {
             self.photo.as_ref().map(|v| v.0)
         } else {
             None
@@ -270,6 +280,7 @@ fn decode(bytes: &[u8]) -> Result<Jones, String> {
 const FIELD_LIMIT: usize = 160 * 1024 * 1024;
 impl Lab {
     fn poll_imports(&mut self, ui: &Ui, project: &mut Project) {
+        self.precision.poll(ui, &mut project.wave);
         self.mask_input.poll_loaded(ui);
         if let Some(mask) = self.mask_import.poll(ui.ctx()) {
             project.wave.mask = mask;
@@ -292,7 +303,7 @@ impl Lab {
                 s.object_beam = true;
                 s.coherent = 1.;
                 project.nm = g.nm();
-                self.import.loaded = Some(Arc::new(field));
+                self.complex = Some(Arc::new(field));
                 self.panel = Pane::Light;
             } else {
                 self.import.error =
@@ -301,8 +312,12 @@ impl Lab {
         }
     }
     pub fn open_field(&mut self, path: std::path::PathBuf) {
-        self.import
-            .start(Some(path), "Open optical field…", FIELD_LIMIT, decode);
+        self.import.start(
+            Some(path),
+            "Open optical field…",
+            FIELD_LIMIT,
+            |_, bytes, _| decode(bytes),
+        );
     }
 }
 
@@ -370,7 +385,8 @@ impl Bench {
                 .art
                 .as_ref()
                 .map(|a| (a.original.id(), a.full.clone())),
-            complex: lab.import.loaded.clone(),
+            complex: lab.complex.clone(),
+            exposure: lab.precision.shot.clone(),
         };
         if let Some(msg) = &lab.mask_import.error {
             ui.colored_label(ui.visuals().warn_fg_color, msg);

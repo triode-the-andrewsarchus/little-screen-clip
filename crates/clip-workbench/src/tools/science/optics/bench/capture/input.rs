@@ -41,10 +41,13 @@ pub struct Shot {
     pub size: [u32; 2],
 }
 impl Shot {
+    pub fn is_float(&self) -> bool {
+        matches!(self.native, Native::Float(_))
+    }
     pub fn light(&self, linear: bool) -> &Rgb32FImage {
         if linear { &self.rgb } else { &self.srgb }
     }
-    pub fn frame(&self, linear: bool, full: bool) -> Frame<'_> {
+    pub(super) fn frame(&self, linear: bool, full: bool) -> Frame<'_> {
         if full {
             Frame::Original(&self.native, linear)
         } else {
@@ -124,7 +127,7 @@ fn thumb(ctx: &Context, img: &Rgb32FImage) -> TextureHandle {
     texture(ctx, &pixels)
 }
 
-pub(super) fn decode(
+pub(in super::super) fn decode(
     ctx: &Context,
     name: String,
     bytes: &[u8],

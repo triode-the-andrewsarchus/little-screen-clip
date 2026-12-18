@@ -77,12 +77,13 @@ pub(super) fn incident(
     assets: &Assets,
     nm: f64,
     band: Option<usize>,
+    cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<Incident, String> {
     let g = s.grid(nm)?;
     let states = if s.input == Input::StokesEmitter {
         mapped(s, assets, g, band)?
     } else {
-        let image = source::object(s, assets, nm, band)?;
+        let image = source::object(s, assets, nm, band, cancel)?;
         image
             .samples()
             .iter()
