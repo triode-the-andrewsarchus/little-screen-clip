@@ -109,7 +109,7 @@ impl ResultSet {
     fn store_vector(&mut self, input: Jones, obs: Observation) -> Result<(), String> {
         self.vector = true;
         self.central_nm = input.grid().nm();
-        self.ensemble = obs.ensemble;
+        self.ensemble = obs.ensemble.map(Arc::new);
         self.jones(Plane::Object, input);
         self.jones(Plane::Spatial, frequency(&obs.intermediate)?);
         self.jones(Plane::Intermediate, obs.intermediate);

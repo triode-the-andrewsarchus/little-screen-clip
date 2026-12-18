@@ -30,10 +30,26 @@ impl Key {
             complex: assets.complex.as_ref().map(|a| FieldId(Arc::downgrade(a))),
         }
     }
+    /// The detector is upstream of a purely virtual analyzer. All other
+    /// settings and source identities must still describe the same frame.
+    pub(super) fn same_arrival(&self, next: &Self) -> bool {
+        let a = &self.settings;
+        if a.mode != Mode::Relay || !(a.input.independent() || a.jones_relay()) {
+            return false;
+        }
+        let mut update = self.clone();
+        let b = &next.settings;
+        update.settings.polarized.detector = b.polarized.detector;
+        update.settings.polarized.analyze = b.polarized.analyze;
+        update.settings.normalize = b.normalize;
+        update.settings.exposure = b.exposure;
+        update == *next
+    }
+
     fn live_frame_for(&self, next: &Self) -> bool {
         let a = &self.settings;
         let b = &next.settings;
-        a.samples * a.padding <= 256
+        (a.samples * a.padding <= 256 || self.same_arrival(next))
             && a.mode == b.mode
             && a.input == b.input
             && a.jones_relay() == b.jones_relay()
@@ -101,6 +117,15 @@ impl Preview {
                 .is_some_and(|k| k.settings == *settings)
     }
 
+    fn on_detector(&self, key: &Key) -> bool {
+        self.error.is_none()
+            && self.result.is_some()
+            && self
+                .completed
+                .as_ref()
+                .is_some_and(|old| old.same_arrival(key))
+    }
+
     pub fn tick(&mut self, ctx: &egui::Context, project: &Project, assets: Assets) {
         let s = &project.wave;
         let mut key = Key::new(project, &assets);
@@ -119,8 +144,10 @@ impl Preview {
             256 / s.padding
         }
         .max(64);
-        self.draft =
-            s.samples > max && s.input != Input::Complex && self.settle.is_some_and(|t| now < t);
+        self.draft = s.samples > max
+            && s.input != Input::Complex
+            && self.settle.is_some_and(|t| now < t)
+            && !self.on_detector(&key);
         if self.draft {
             key.settings.samples = max;
             ctx.request_repaint_after(Duration::from_millis(50));
@@ -138,15 +165,24 @@ impl Preview {
             }
             self.pending = None;
         }
-        let cache = self
-            .result
-            .as_ref()
-            .map(|p| p.cache.clone())
-            .unwrap_or_default();
+        self.dispatch(ctx, key, assets);
+    }
+
+    fn dispatch(&mut self, ctx: &egui::Context, key: Key, assets: Assets) {
+        let replay = self.on_detector(&key);
+        let previous = self.result.clone();
         self.pending = Some(super::super::data::preview(
             ctx,
             key,
             move |ctx, key, cancel| {
+                if replay && let Some(result) = &previous {
+                    return result.reanalyze(ctx, &key.settings, cancel);
+                }
+                let cache = previous
+                    .as_ref()
+                    .map(|p| p.cache.clone())
+                    .unwrap_or_default();
+                drop(previous);
                 process::render(ctx, &key.settings, &assets, key.nm, cache, cancel)
             },
         ));

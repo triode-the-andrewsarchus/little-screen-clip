@@ -85,6 +85,7 @@ fn render_workbench() {
         if name == "jones" {
             h.get_by_label("Parallel").click();
             capture(&mut h, "jones-parallel");
+            assert!(h.state().bench.wave.job.result.as_ref().unwrap().reanalyzed);
             assert_eq!(
                 h.state().bench.project.wave.polarized.detector.angle_deg,
                 45.

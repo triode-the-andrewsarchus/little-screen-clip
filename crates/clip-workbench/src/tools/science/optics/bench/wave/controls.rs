@@ -542,14 +542,7 @@ impl Lab {
     }
 }
 
-pub(super) fn readout(ui: &mut Ui, r: &ResultSet, view: View, i: usize, s: &Settings) {
-    let Some(data) = r.plane(view.plane()) else {
-        return;
-    };
-    let g = data.field().grid();
-    let Some(&v) = data.component(r.p_component).samples().get(i) else {
-        return;
-    };
+fn coordinates(ui: &mut Ui, view: View, i: usize, g: Grid, s: &Settings) {
     let [x, y] = g.xy(i);
     let unit = if matches!(view.plane(), Plane::Otf | Plane::Spatial) {
         "lp/mm"
@@ -570,6 +563,17 @@ pub(super) fn readout(ui: &mut Ui, r: &ResultSet, view: View, i: usize, s: &Sett
             y / scale
         ));
     }
+}
+
+pub(super) fn readout(ui: &mut Ui, r: &ResultSet, view: View, i: usize, s: &Settings) {
+    let Some(data) = r.plane(view.plane()) else {
+        return;
+    };
+    let g = data.field().grid();
+    let Some(&v) = data.component(r.p_component).samples().get(i) else {
+        return;
+    };
+    coordinates(ui, view, i, g, s);
     if view == View::Difference {
         if let Some(delta) = r.difference.get(i) {
             ui.monospace(format!("|ΔI| {delta:.6}"));

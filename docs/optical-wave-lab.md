@@ -38,11 +38,19 @@ An ideal 4f relay spaces the object, first lens, mask, second lens and detector 
 | Stokes map · emitter | Independent polarized pixels through a polarization-dependent pupil and optional viewing analyzer |
 | Stokes map · analyzer slide | The intensity viewed through the chosen analyzer creates a new transparency under coherent illumination. |
 | Field formula | Editable amplitude and phase in radians |
-| Complex field | A saved optical field. Keep its grid, physical width and wavelength. The scalar processor projects a Jones field through the chosen analyzer. Use the vector bench for both components. |
+| Complex field | A saved optical field. Keep its grid, physical width and wavelength. Opening a Jones file enables both components. Turn off **Coherent Jones relay** to project onto a single axis. |
 
 A photograph records intensity from one camera. It cannot supply the mutual phase of scene points or a new view through a different pupil. A measured Stokes map adds local polarization information. It still lacks inter-pixel phase and angular views. The two emitter choices deliberately use intensity summation.
 
 For an illuminated object, **Point** with **Source share** at 1 gives one coherent direction. Move the point on the source diagram to tilt the beam. Try a pair, disk, annulus or Gaussian to add independent directions. Expand **Spatial coherence** for predicted equal-slit visibility. Reducing **Source share** mixes in light from fully independent pixels, which requires an ideal relay with a fixed mask. Recover phase only from a single coherent mode.
+
+### Carry both polarizations through a 4f system
+
+Choose **Input → Coherent Jones relay** with a point source at full share. A transparency gets a specified incident ellipse. An imported Jones field keeps its own spatial polarization. Both axes travel through either ideal or finite lenses. Switch **Phase of** between S and P. On an imported pair, the chosen component also defines the reference spectrum for adaptive filters and texture detection.
+
+Under **Fourier-plane polarization**, choose how the second eigenpolarization sees the drawing. Try **Clear reference axis** to let one component bypass the mask or **Phase on first axis only** for local retardance. Choose the first axis orientation and ellipticity. **Axis 2 delay** adds a wavelength-dependent path difference. These controls also work with independent emitters through an ideal relay.
+
+Enable **Viewing analyzer**. Drag its angle under the bench. For a uniform incident polarization, choose **Parallel** to match it or **Crossed** to reject it. These buttons set both orientation and ellipticity. The output and difference show the analyzer reading. The Stokes map and any coherent field export retain both components before the viewing analyzer. Inspect **Filtered** to sample the field just after the mask.
 
 ## Work with the Fourier plane
 
@@ -57,6 +65,7 @@ For an illuminated object, **Point** with **Source share** at 1 gives one cohere
 | Split detail by color | At 0.45 mm only blue resolves the bars. Try 0.515 mm, then 0.62 mm. |
 | Change the coherence | Increase **Input → Source share** from zero to one. These stripes lie between the incoherent and coherent cutoffs. |
 | Find a repeated motif | Drag a selection around one pair of spots. The bright matches appear at inverted offsets relative to the reference. |
+| Cancel the background | Cross the analyzer. The two components cancel where the low-pass pupil is open. Compare **Parallel** and vary the opening to find where the finer stripes vanish. |
 | Defocus a real aperture | Set **Optics → Lens 2 → After · Δz** from −12 to 0 mm. Vary the lens radius and look for diffraction. |
 
 ### Find and remove a texture

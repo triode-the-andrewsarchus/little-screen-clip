@@ -141,7 +141,7 @@ impl Band<'_> {
             r.magnification = m;
             r.central_nm = self.nm;
             r.emitter = Some(light.clone());
-            r.ensemble = Some(image.detector);
+            r.ensemble = Some(Arc::new(image.detector));
             r.detected = signal;
             r.scalar(Plane::Object, front.object.clone());
             r.scalar(Plane::Spectrum, front.spectrum.clone());

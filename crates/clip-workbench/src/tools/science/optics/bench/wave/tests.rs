@@ -483,3 +483,64 @@ fn extended_illumination_shows_mean_fourier_and_image_power_after_mask_edits() {
     assert!((filtered.power() - out.power()).abs() < 1e-10);
     assert!(out.power() > 0.4 && out.power() < 0.6);
 }
+
+#[test]
+fn cached_analyzer_rebuilds_only_output_and_difference_and_matches_full_rgb_propagation() {
+    let assets = measured_assets(108, [1., 0.33, -0.87, 0.]);
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let ctx = egui::Context::default();
+    for input in [Input::StokesEmitter, Input::Formula] {
+        let mut p = Project::default();
+        let s = &mut p.wave;
+        s.input = input;
+        s.rgb = true;
+        s.samples = 64;
+        s.padding = 1;
+        s.mask.preset = Preset::HighPass;
+        s.mask.radius_mm = 0.18;
+        s.relay.lenses[1].dispersion = 0.11;
+        s.polarized.jones = true;
+        s.polarized.launch.angle_deg = 45.;
+        s.polarized.pupil.action = clip_optics::relay::polarized::Action::Reference;
+        s.polarized.pupil.delay_nm = 93.;
+        let compute =
+            |s: &Settings| render(&ctx, s, &assets, 550., Default::default(), &cancel).unwrap();
+        let before = compute(s);
+        let base = job::Key::new(&p, &assets);
+        p.wave.polarized.analyze = true;
+        p.wave.polarized.detector.angle_deg = 33.;
+        p.wave.polarized.detector.ellipticity_deg = -21.;
+        p.wave.normalize = false;
+        p.wave.exposure = 1.;
+        assert!(base.same_arrival(&job::Key::new(&p, &assets)));
+        let updated = before.reanalyze(&ctx, &p.wave, &cancel).unwrap();
+        let rebuilt = compute(&p.wave);
+        assert!(updated.reanalyzed);
+        assert_eq!(updated.detected, rebuilt.detected);
+        assert_eq!(updated.difference, rebuilt.difference);
+        assert_ne!(updated.detected, before.detected);
+        for tile in &updated.tiles {
+            let prev = before.tile(tile.view).unwrap();
+            assert_eq!(
+                Arc::ptr_eq(&tile.pixels, &prev.pixels),
+                !matches!(tile.view, View::Output | View::Difference)
+            );
+            assert_eq!(tile.pixels, rebuilt.tile(tile.view).unwrap().pixels);
+        }
+        let output = updated.plane(Plane::Output).unwrap().field();
+        assert_eq!(
+            output.samples(),
+            rebuilt.plane(Plane::Output).unwrap().field().samples()
+        );
+        assert!(Arc::ptr_eq(
+            &updated.output_light.unwrap().map,
+            &before.output_light.as_ref().unwrap().map
+        ));
+        assert!(before.reanalyze(&ctx, &p.wave, &true.into()).is_err());
+        p.wave.mask.radius_mm = 0.19;
+        assert!(!base.same_arrival(&job::Key::new(&p, &assets)));
+        p.wave.mask.radius_mm = 0.18;
+        p.wave.polarized.pupil.delay_nm = 94.;
+        assert!(!base.same_arrival(&job::Key::new(&p, &assets)));
+    }
+}

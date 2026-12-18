@@ -1,4 +1,5 @@
 //! Shared bench workspace for diffraction and optical image processing.
+mod analysis;
 mod canvas;
 mod coherent;
 mod controls;

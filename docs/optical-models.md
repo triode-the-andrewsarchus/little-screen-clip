@@ -70,6 +70,8 @@ A field mask multiplies the **complex amplitude**. For a passive amplitude t, th
 
 For a fixed isoplanatic pupil h, coherent imaging sums fields and incoherent imaging convolves **intensities** with the squared impulse amplitude. The normalized PSF sums to one for a nonzero pupil. A separate gain carries throughput. The complex optical transfer function is the FFT of the normalized intensity PSF with unit DC. MTF is its magnitude and phase transfer is its argument. For a circular pupil of diameter D in air, the coherent amplitude cutoff is `D/(2 λ f)`. Incoherent intensity transfer extends to `D/(λ f)`, with normalized contrast `2(acos u − u √(1−u²))/π` at relative frequency u between 0 and 1. OTF circular wrap can corrupt a wide pupil. Leave enough empty pupil support for its autocorrelation.
 
+**Coherent polarization** uses a Jones pupil with two orthogonal eigenstates. For a unit vector u and amplitude masks a and b, each Fourier sample sees the matrix `b Id + (a−b) u u†`. Apply the second lens to both components and evaluate a viewing analyzer by squared Hermitian projection. The two components are mutually coherent even with an unfiltered reference axis. This rapid editing path supports one direction per wavelength. Arbitrary Jones input preserves both phases. The selected component supplies the reference for a field-dependent mask. The viewer reuses the pre-analyzer detector when only the analyzer or display exposure changes.
+
 **Independent polarized emitters** retain the mutual coherence of S and P *at one object pixel*. The axis selector defines two orthogonal eigenpolarizations. In this basis the diagonal coherency powers see `|h₁|²` and `|h₂|²`, and `U+iV` sees `h₂ conj(h₁)`, where h₁ and h₂ are the two complex impulse responses. Three convolutions suffice. The PSF shown for a matrix pupil averages over equal unpolarized input components before a viewing analyzer. An arbitrary spatially varying input polarization generally cannot be modeled by this one averaged PSF.
 
 **Partial spatial coherence** uses independent tilted plane waves with quadrature weights. The sum of their detected intensities is mixed with independent-pixel imaging according to source share. This is a specific mixture of mutual intensities. Increase the direction count until visibility converges. An ensemble has no unique pointwise phase. A Fourier RMS amplitude is `√⟨|E|²⟩`. A photograph represents a transparency or independent emitters only after the user chooses an interpretation. A 2D Stokes photograph supplies neither a coherent field nor an angular light field.
@@ -167,6 +169,7 @@ Representative results from the included cases follow. Errors are relative L2 un
 | SciPy direct Fresnel integral | 1.03 × 10⁻¹¹ |
 | SciPy Fraunhofer field including output phase | 1.53 × 10⁻⁹ |
 | SciPy finite, shifted, aberrated two-lens relay at detector | 4.10 × 10⁻¹¹ |
+| NumPy spatially varying complex Jones matrix, both coherent detector components | ≤ 5.53 × 10⁻¹⁰ |
 | NumPy partially coherent intensity by direct sum | 4.40 × 10⁻¹⁶ |
 | SciPy direct spectral integral of the etalon | 2.63 × 10⁻¹⁴ |
 | SciPy calibrated analyzer fit | 3.04 × 10⁻¹⁵ |

@@ -117,6 +117,7 @@ impl View {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Tile {
     pub view: View,
     pub texture: TextureHandle,
@@ -127,7 +128,8 @@ pub(super) struct Tile {
 #[derive(Default)]
 pub(super) struct ColorPlanes {
     input: Vec<[f32; 3]>,
-    output: Vec<[f32; 3]>,
+    pub output: Vec<[f32; 3]>,
+    pub reference: Vec<[f32; 3]>,
     pub difference: Vec<[f32; 3]>,
     pub stokes: emitter::Detector,
 }
@@ -164,7 +166,7 @@ impl ColorPlanes {
         let n = g.side();
         self.input.resize(g.size(), [0.; 3]);
         self.detector(channel, detected, output.grid(), ratio);
-        self.difference.resize(g.size(), [0.; 3]);
+        self.reference.resize(g.size(), [0.; 3]);
         let gain = 1. / magnification.powi(2);
         let step = output.grid().pitch_mm() * ratio / (g.pitch_mm() * magnification);
         for i in 0..g.size() {
@@ -179,7 +181,7 @@ impl ColorPlanes {
             };
             let mut set = |j: usize| {
                 self.input[i][j] = input.samples()[i].norm_sqr() as f32;
-                self.difference[i][j] = (self.output[i][j] - reference as f32).abs();
+                self.reference[i][j] = reference as f32;
             };
             if let Some(j) = channel {
                 set(j);

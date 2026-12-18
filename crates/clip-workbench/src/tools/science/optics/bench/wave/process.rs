@@ -196,20 +196,22 @@ impl Data {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct ResultSet {
     pub planes: Vec<(Plane, Arc<Data>)>,
     pub tiles: Vec<Tile>,
     pub warnings: Vec<String>,
     pub detected: Vec<f64>,
     pub difference: Vec<f32>,
+    pub reference: Arc<Vec<[f32; 3]>>,
+    pub reanalyzed: bool,
     pub coherent: bool,
     pub strehl: Option<f64>,
     pub millis: u128,
     pub cache: Cache,
     pub magnification: f64,
     pub central_nm: f64,
-    pub ensemble: Option<Vec<[f64; 4]>>,
+    pub ensemble: Option<Arc<Vec<[f64; 4]>>>,
     pub emitter: Option<Arc<Emitter>>,
     pub output_light: Option<ResultImage>,
     pub experiment: Option<Demo>,
@@ -277,17 +279,16 @@ pub(super) fn validate(s: &Settings) -> Result<(), String> {
     if !s.valid() {
         return Err("Check grid size, wave settings and mask drawing limits.".into());
     }
-    if s.jones_relay() && (s.coherence() < 1. || s.illumination.extended()) {
-        return Err("Jones relay needs a coherent point source at full share. Choose Point or return to scalar imaging.".into());
-    }
-    if s.mode == Mode::Relay
-        && (s.coherence() < 1. || s.illumination.extended())
-        && s.mask.preset.adaptive()
-    {
-        return Err("Spectrum-dependent masks need a single coherent field. Choose a point source at 100% share or a fixed mask.".into());
-    }
-    if s.mode == Mode::Relay && s.coherence() < 1. && s.relay.model != Model::Ideal {
-        return Err("Independent pixels require the ideal relay. Use a 100% angular source share with a transparency for finite lenses.".into());
+    if s.mode == Mode::Relay && (s.coherence() < 1. || s.illumination.extended()) {
+        if s.jones_relay() {
+            return Err("Jones relay needs a coherent point source at full share. Choose Point or return to scalar imaging.".into());
+        }
+        if s.mask.preset.adaptive() {
+            return Err("Spectrum-dependent masks need a single coherent field. Choose a point source at 100% share or a fixed mask.".into());
+        }
+        if s.coherence() < 1. && s.relay.model != Model::Ideal {
+            return Err("Independent pixels require the ideal relay. Use a 100% angular source share with a transparency for finite lenses.".into());
+        }
     }
     if s.input == Input::Complex && s.rgb && (s.mode == Mode::Relay || s.object_beam) {
         return Err("A complex field carries one measured wavelength.".into());
@@ -420,6 +421,10 @@ pub(super) fn render(
     } else {
         s.coherence() == 1. && !s.illumination.extended()
     };
+    if s.mode == Mode::Relay {
+        result.reference = Arc::new(std::mem::take(&mut colors.reference));
+        colors.compare(&result, s, cancel)?;
+    }
     result.tiles = display::textures(ctx, &result, &colors, s, cancel)?;
     result.difference = colors.difference.into_iter().map(|d| d[1]).collect();
     result.millis = start.elapsed().as_millis();
