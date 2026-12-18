@@ -14,6 +14,7 @@ pub(super) enum Tool {
     Center,
     Radius,
     Inspect,
+    Plate,
 }
 
 impl Tool {
@@ -111,6 +112,9 @@ impl Editor {
             }
             Tool::Center | Tool::Radius => {
                 ui.weak("Drag on a spectrum or mask. A clear plane becomes a circular aperture.");
+            }
+            Tool::Plate => {
+                ui.weak("Drag the image to move it. Drag a corner to rotate and scale around its center.");
             }
             Tool::Inspect => {
                 ui.weak("Click a sample and choose Inspect to measure or export its field.");
@@ -270,7 +274,7 @@ impl Editor {
                 }
                 self.update(m, p, pitch);
             }
-            Tool::Inspect => {}
+            Tool::Inspect | Tool::Plate => {}
         }
     }
     pub fn update(&mut self, m: &mut Mask, p: Point, pitch: f64) {
@@ -280,7 +284,7 @@ impl Editor {
         };
         let last = self.last.replace(p).unwrap_or(origin);
         match self.tool {
-            Tool::Inspect => {}
+            Tool::Inspect | Tool::Plate => {}
             Tool::Select | Tool::Block => m.radius_mm = length(origin, p).clamp(1e-7, 1e4),
             Tool::Center => m.center_mm = p,
             Tool::Radius => m.radius_mm = length(m.center_mm, p).clamp(1e-7, 1e4),

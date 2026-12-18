@@ -15,7 +15,7 @@ pub(super) fn linear([r, g, b, a]: [u8; 4]) -> [f32; 3] {
     [r, g, b].map(|v| lut[v as usize] * (a as f32 / 255.))
 }
 
-fn linear_image(image: &RgbaImage, side: usize, fit: bool) -> Rgb32FImage {
+pub(super) fn linear_image(image: &RgbaImage, side: usize, fit: bool) -> Rgb32FImage {
     let linear = Rgb32FImage::from_fn(image.width(), image.height(), |x, y| {
         Rgb(linear(image[(x, y)].0))
     });
@@ -35,31 +35,6 @@ pub(super) fn fitted([w, h]: [u32; 2], side: usize) -> (u32, u32) {
 
 pub(super) fn channel([r, g, b]: [f32; 3], band: Option<usize>) -> f64 {
     f64::from(band.map_or(0.2126 * r + 0.7152 * g + 0.0722 * b, |k| [r, g, b][k]))
-}
-
-pub(super) fn image_mask(s: &Settings, assets: &Assets, g: Grid) -> Result<Option<Vec<C>>, String> {
-    if s.image_mask == ImageMask::Off {
-        return Ok(None);
-    }
-    let image = &assets
-        .mask
-        .as_ref()
-        .ok_or("Choose a mask image or turn off Image mask.")?
-        .1;
-    let image = linear_image(image, g.side(), false);
-    Ok(Some(
-        image
-            .pixels()
-            .map(|v| {
-                let t = channel(v.0, None);
-                if s.image_mask == ImageMask::Amplitude {
-                    C::from(t)
-                } else {
-                    phasor(t)
-                }
-            })
-            .collect(),
-    ))
 }
 
 pub(super) fn interpret(input: Input, t: f64) -> C {

@@ -255,7 +255,7 @@ impl Band<'_> {
             ),
             _ => None,
         };
-        let image = source::image_mask(s, self.assets, front.spectrum.grid())?;
+        let image = plate::image_mask(s, self.assets, front.spectrum.grid(), self.cancel)?;
         s.mask.raster(
             &front.spectrum,
             reference.as_ref(),

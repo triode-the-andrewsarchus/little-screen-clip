@@ -274,6 +274,10 @@ impl Lab {
         origin: [f64; 2],
         pos: [f64; 2],
     ) {
+        if self.editor.tool == Tool::Plate {
+            self.move_image(resp, s, origin, pos, 9. / f64::from(map.scale()));
+            return;
+        }
         let pitch = map.grid.pitch_mm();
         let button = PointerButton::Primary;
         if resp.drag_started_by(button) {
@@ -299,6 +303,14 @@ impl Lab {
     }
 
     fn fourier_guides(&self, p: &egui::Painter, map: Map, s: &Settings, r: &ResultSet) {
+        if let Some((plate, size)) = self.active_plate(s) {
+            let corners = plate.corners(size).map(|q| map.pos(q));
+            p.add(egui::Shape::closed_line(corners.to_vec(), (1.4, AQUA)));
+            for corner in corners {
+                p.circle_filled(corner, 3.5, GOLD);
+            }
+            p.circle_stroke(map.pos(plate.center_mm), 5., (1.5, GOLD));
+        }
         if let Some(freq) = r.peak
             && s.patch.is_some()
             && s.relay.model == Model::Ideal

@@ -7,6 +7,7 @@ mod emitter;
 mod job;
 mod mask_file;
 mod native;
+mod plate;
 mod precision;
 mod process;
 mod source;
@@ -80,6 +81,7 @@ pub(super) enum ImageMask {
     Off,
     Amplitude,
     Phase,
+    Delay,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Debug, Serialize, Deserialize)]
@@ -114,6 +116,8 @@ pub(super) struct Settings {
     pub relay: Relay,
     pub mask: Mask,
     pub image_mask: ImageMask,
+    pub image_plate: Option<clip_optics::mask::plate::Plate>,
+    pub image_delay_nm: f64,
     pub patch: Option<Region>,
     pub analyzer: f64,
     polarized: emitter::Setup,
@@ -146,6 +150,8 @@ impl Default for Settings {
             relay: Relay::default(),
             mask: Mask::default(),
             image_mask: ImageMask::Off,
+            image_plate: None,
+            image_delay_nm: 550.,
             patch: None,
             analyzer: 0.,
             polarized: Default::default(),
@@ -188,6 +194,8 @@ impl Settings {
             && (1.0..=14.).contains(&self.log_span)
             && self.relay.lenses.iter().all(|l| l.valid())
             && self.mask.valid()
+            && self.image_plate.is_none_or(|p| p.valid())
+            && self.image_delay_nm.abs() <= 1e6
             && self.experiment.valid()
             && self.train.valid()
             && self.patch.is_none_or(|r| r.valid())
@@ -227,6 +235,7 @@ pub(super) struct Lab {
     spatial: bool,
     mask_import: super::data::Import<Mask>,
     editor: editor::Editor,
+    plate_grab: Option<plate::Grab>,
     display: display::Display,
     job: job::Preview,
     native: native::Session,

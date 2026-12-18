@@ -193,7 +193,7 @@ impl Session {
         if self.options.padding == 1. {
             ui.weak("Light can wrap at the edges. Add padding to check the border.");
         }
-        if p.wave.image_mask != ImageMask::Off {
+        if p.wave.image_mask != ImageMask::Off && p.wave.image_plate.is_none() {
             ui.weak("The imported mask fills this FFT window. Its physical scale can change with resolution.");
         }
         if let Some(task) = &self.pending {

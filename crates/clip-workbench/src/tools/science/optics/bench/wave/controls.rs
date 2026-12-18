@@ -165,18 +165,15 @@ impl Lab {
             }
         });
         ui.collapsing("Image mask", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (v,label) in [(ImageMask::Off,"Off"),(ImageMask::Amplitude,"Amplitude"),(ImageMask::Phase,"Phase")] {
-                    ui.selectable_value(&mut s.image_mask,v,label);
-                }
-            });
-            if s.image_mask!=ImageMask::Off {
-                self.mask_input.show(ui,item);
-                ui.weak("Fit to the entire Fourier grid. Linear luminance maps to amplitude or 0–2π phase.");
-            }
+            self.image_controls(ui, s, item, nm, units)
         });
         ui.separator();
-        self.editor.controls(ui, m, units);
+        if self.editor.tool == editor::Tool::Plate
+            && (s.image_plate.is_none() || s.image_mask == ImageMask::Off)
+        {
+            self.editor.tool = editor::Tool::Inspect;
+        }
+        self.editor.controls(ui, &mut s.mask, units);
         if s.patch.is_some() && !s.input.independent() {
             self.patch_controls(ui, s);
         }

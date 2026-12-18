@@ -2,6 +2,7 @@
 //! independent of array resolution. Optional strokes replace amplitude or
 //! phase locally and can be erased back to the procedural base.
 pub mod paint;
+pub mod plate;
 use crate::{
     C,
     field::{Field, Grid},

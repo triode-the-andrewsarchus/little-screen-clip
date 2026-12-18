@@ -104,10 +104,10 @@ fn working_memory(
     };
     // Include image-mask conversion scratch, result crop, paint strips,
     // source comparison, and the small-grid out-of-place FFT scratch.
-    let extra = if s.image_mask != ImageMask::Off {
-        32
-    } else {
-        0
+    let extra = match (s.image_mask, s.image_plate) {
+        (ImageMask::Off, _) => 0,
+        (_, Some(_)) => 16,
+        (_, None) => 32,
     };
     let per_pixel = if polarized { 96 } else { 40 };
     let bytes =
@@ -117,7 +117,7 @@ fn working_memory(
     let mask_source = assets
         .mask
         .as_ref()
-        .filter(|_| extra > 0)
+        .filter(|_| extra == 32)
         .map_or(0, |(_, m)| m.len() * 3);
     let mib = (bytes + mask_source).div_ceil(1 << 20) + 64;
     if mib > 3072 {
@@ -294,7 +294,7 @@ impl Plan {
                 upright: self.upright,
                 cancel,
             };
-            let image = source::image_mask(s, assets, beam.pupil()?)?;
+            let image = plate::image_mask(s, assets, beam.pupil()?, cancel)?;
             beam.image_mask = image.as_deref();
             detector.band(&beam, source, s, channel, progress)?;
         }
