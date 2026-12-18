@@ -664,11 +664,12 @@ def camera_pupil():
     active = b > 0
     factor = np.exp(1j * TAU * opd[active] / b[active]) / np.sqrt(b[active])
     pupil[active] *= factor[:, None, None]
-    return pupil, power.sum()
+    # Tilt supplies an off-center detector intercept in units of λ/(N Δq).
+    return pupil, power.sum(), -fit[:2] * (N * 0.004)
 
 
 def camera_vector(data):
-    pupil, power = camera_pupil()
+    pupil, power, offset = camera_pupil()
     loss = 1 - (abs(pupil)**2).sum() / (2 * power)
     check("Camera · Jones binning loss", data["averaging_loss"], loss, 3e-10)
     points = np.arange(N) - N / 2
@@ -693,6 +694,64 @@ def camera_vector(data):
     check("Camera · analyzed gain", data["gain"], value.sum())
     check("Camera · analyzed peak", data["peak"], value.max() / peak)
     field(data, "psf", value / value.sum(), 550e-6 / (N * 0.004))
+    vector_photo(data["photo"], h, offset)
+
+
+def projected_hats(length, shift):
+    # Independently intersect the source intervals with a one-pixel-padded
+    # detector. The central source pixel straddles the middle field knot.
+    assert abs(shift) < 1
+    edges = np.arange(length)
+    detector = (np.arange(length + 2) - 1)[:, None]
+    result = np.zeros((3, length+2, length))
+    for begin in (0, length/2):
+        a = np.maximum(edges, begin)
+        b = np.minimum(edges+1, begin+length/2)
+        mid = (a+b) / length - 1
+        hat = np.maximum(0, 1-abs(np.arange(-1, 2)[:, None] - mid))
+        lo = length - b + shift
+        hi = length - a + shift
+        width = np.maximum(0, np.minimum(detector+1, hi) - np.maximum(detector, lo))
+        result += hat[:, None, :] * width
+    return result
+
+
+def vector_photo(data, h, offset):
+    # Build the full spatial Mueller function for each field point.
+    # Convolve each real entry over the entire image with no tile packing.
+    height, width = 71, 533
+    k = np.arange(width * height).reshape(height, width)
+    i = ((71*k + 139) % 617) / 617
+    a = 0.031 * k
+    source = np.stack((i, 0.51*i*np.cos(a), 0.51*i*np.sin(a),
+                       0.73*i*np.cos(1.4*a)), axis=-1).astype(np.float32)
+    result = np.zeros(source.shape)
+    transmitted = 0.0
+    wx = projected_hats(width, offset[0])
+    wy = projected_hats(height, offset[1])
+    box = np.sinc(fft.fftfreq(N))**2
+    integration = np.outer(box, box)
+    for row, col in np.ndindex((3, 3)):
+        local = rotation(34*(col-1) + 19*(row-1)) @ h
+        object_light = np.einsum("ip,pqc,jq->ijc", wy[row], source, wx[col], optimize=True)
+        for j in range(4):
+            kernel = local @ (SIGMA[j] / 2) @ local.conj().swapaxes(-1, -2)
+            stokes = np.einsum("xyab,kba->kxy", kernel, SIGMA).real
+            transmitted += stokes[0].sum() * object_light[:, :, j].sum()
+            for c in range(4):
+                psf = fft.ifft2(fft.fft2(stokes[c]) * integration).real
+                # Split the sample at the periodic boundary into two halves.
+                extended = np.pad(psf, ((0, 1), (0, 1)), mode="wrap")
+                extended[[0, -1], :] /= 2
+                extended[:, [0, -1]] /= 2
+                blurred = signal.fftconvolve(object_light[..., j], extended, mode="same")
+                result[..., c] += blurred[1:-1, 1:-1]
+    measured = np.asarray(data["states"]).reshape(result.shape)
+    for j, label in enumerate("IQUV"):
+        check(f"SciPy · Mueller photo {label}", measured[..., j], result[..., j], 2e-7)
+    flux = [source[..., 0].sum(dtype=np.float64), transmitted, result[..., 0].sum()]
+    check("SciPy · Mueller camera flux", data["flux"],
+          np.array(flux) * (550e-6 / (N * 0.004))**2, 5e-8)
 
 
 def cavity_ports(rows):
