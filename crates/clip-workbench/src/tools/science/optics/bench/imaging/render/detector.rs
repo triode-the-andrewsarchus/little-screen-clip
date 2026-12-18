@@ -56,7 +56,7 @@ struct Contribution {
 }
 
 impl Target<'_> {
-    fn replay(&self, c: Contribution, depth: &[u8], pixels: &[[f32; 4]], scene: &[Part]) -> Path {
+    fn replay(&self, c: Contribution, depth: &[u8], pixels: &Channel<'_>, scene: &[Part]) -> Path {
         let camera = self.camera;
         let src = camera.source;
         let uv = probe::pixel_uv(c.index, self.width, self.height);
@@ -71,7 +71,7 @@ impl Target<'_> {
         };
         let mut light = Stokes::emit(src, obj.y / src.half, c.nm);
         if src.is_photo_source() {
-            probe::illuminate(&mut light, src, pixels[c.index], self.measured);
+            probe::illuminate(&mut light, src, pixels.data[c.index], self.measured);
         }
         let mut legs = Vec::new();
         let hit = if let Some(route) = c.route {
@@ -127,7 +127,7 @@ impl Read<'_> {
         target: &Target<'_>,
         id: usize,
         boost: f32,
-        src: &[[f32; 4]],
+        src: &Channel<'_>,
     ) -> Option<()> {
         let r = self.query;
         let samples = target.bands(r.query.channel, r.single);
@@ -210,18 +210,11 @@ pub(in super::super::super) fn readout(r: Request<'_>, settings: &Settings) -> O
         footprint,
         report,
     };
+    let samples = r.input.prepare(r.scene, [plan.w, plan.h], r.cancel)?;
     for target in targets {
         let source = target.camera.source;
         let id = r.scene.iter().position(|p| std::ptr::eq(p, source))?;
-        let light = pixels(
-            r.input.photo,
-            r.input.map.filter(|_| target.measured),
-            source,
-            plan.w,
-            plan.h,
-        );
-        let src = Target::components(&light, r.query.channel);
-        drop(light);
+        let src = target.components(&samples, r.query.channel);
         for (exposure, boost) in target.exposures().1 {
             read.collect(&exposure, id, boost, &src)?;
         }
@@ -236,7 +229,7 @@ pub(in super::super::super) fn readout(r: Request<'_>, settings: &Settings) -> O
 mod tests {
     use super::super::super::super::{Kind, Part, presets};
     use super::*;
-    use image::Rgba;
+    use image::{GrayImage, Rgba};
     use probe::Query;
 
     #[test]
@@ -256,6 +249,7 @@ mod tests {
                 p.imaging.stray.boost = 10.;
             }
             let input = Input {
+                cache: None,
                 photo: &photo,
                 map: None,
                 depth,
@@ -323,11 +317,7 @@ mod tests {
         let report = readout(
             Request {
                 scene: &p.scene,
-                input: Input {
-                    photo: &photo,
-                    map: None,
-                    depth: None,
-                },
+                input: (&photo).into(),
                 single: Some(550.),
                 quality: Quality::Live,
                 cancel: &false.into(),

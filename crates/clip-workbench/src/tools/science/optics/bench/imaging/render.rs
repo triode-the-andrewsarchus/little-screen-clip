@@ -3,19 +3,20 @@
 //! preserving relative throughput rather than normalizing away vignetting.
 use super::super::{
     Kind, Part, V,
-    capture::solve::{Map, Pixel},
     light::Stokes,
     plate::{Exposure, Progress, Quality},
+    sampling::Samples,
 };
 use super::{
     Settings,
     train::{Train, pupil_sample},
 };
-use egui::ecolor::{gamma_u8_from_linear_f32, linear_f32_from_gamma_u8};
+use egui::ecolor::gamma_u8_from_linear_f32;
 mod detector;
 mod paths;
+pub(in super::super) use super::super::sampling::Input;
 pub(in super::super) use detector::readout;
-use image::{GrayImage, RgbaImage};
+use image::RgbaImage;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Default)]
@@ -214,17 +215,18 @@ impl Target<'_> {
 
     fn composite(
         &self,
-        source: &[Pixel],
+        source: &Samples<'_>,
         c: usize,
         single: Option<f64>,
         depth: &[u8],
         cancel: &AtomicBool,
     ) -> Option<(Vec<f32>, f32)> {
         let (stray, exposures) = self.exposures();
+        let pixels = self.components(source, c);
         let mut sum: Option<Vec<f32>> = None;
         let mut fraction = 0.;
         for (target, weight) in exposures {
-            let (mut image, coverage) = target.channel(source, c, single, depth, cancel)?;
+            let (mut image, coverage) = target.channel(&pixels, single, depth, cancel)?;
             if sum.is_none() {
                 fraction = coverage;
             }
@@ -265,26 +267,27 @@ impl Target<'_> {
         spec.samples(channel, single, self.rays)
     }
 
-    fn components(source: &[Pixel], c: usize) -> Vec<[f32; 4]> {
-        source
-            .iter()
-            .map(|p| [p.i[c], p.q[c], p.u[c], p.v[c]])
-            .collect()
+    fn components<'b>(&self, source: &'b Samples<'_>, band: usize) -> Channel<'b> {
+        Channel {
+            data: (0..self.width * self.height)
+                .map(|i| source.channel(self.camera.source, i, band))
+                .collect(),
+            slides: [false, true].map(|neg| source.image(neg).map(|light| light.rgb.as_slice())),
+            band,
+        }
     }
     fn channel(
         &self,
-        source: &[Pixel],
-        channel: usize,
+        pixels: &Channel<'_>,
         single: Option<f64>,
         depth: &[u8],
         cancel: &AtomicBool,
     ) -> Option<(Vec<f32>, f32)> {
-        let mut out = vec![0.; source.len()];
-        let pixels = Self::components(source, channel);
+        let mut out = vec![0.; pixels.data.len()];
         let mut accepted = 0.;
-        let samples = self.bands(channel, single);
+        let samples = self.bands(pixels.band, single);
         let mut received = if self.general {
-            vec![0_f32; pixels.len()]
+            vec![0_f32; pixels.data.len()]
         } else {
             vec![]
         };
@@ -294,25 +297,18 @@ impl Target<'_> {
                 return None;
             }
             let pupil = pupil_sample(i, n);
-            self.projections(
-                (nm, power),
-                pupil,
-                &pixels,
-                depth,
-                cancel,
-                |_, grid, src| {
-                    self.raster(grid, depth, |idx, p| {
-                        if self.on_plate(p) {
-                            if self.general {
-                                received[idx] = received[idx].max(p.valid);
-                            } else {
-                                accepted += f64::from(p.valid);
-                            }
+            self.projections((nm, power), pupil, pixels, depth, cancel, |_, grid, src| {
+                self.raster(grid, depth, |idx, p| {
+                    if self.on_plate(p) {
+                        if self.general {
+                            received[idx] = received[idx].max(p.valid);
+                        } else {
+                            accepted += f64::from(p.valid);
                         }
-                        p.deposit(src[idx], &mut out, self.width);
-                    });
-                },
-            )?;
+                    }
+                    p.deposit(src[idx], &mut out, self.width);
+                });
+            })?;
             if self.general {
                 accepted += received.iter().copied().map(f64::from).sum::<f64>();
                 received.fill(0.);
@@ -323,7 +319,7 @@ impl Target<'_> {
         for v in &mut out {
             *v *= gain;
         }
-        Some((out, (accepted / (n * source.len()) as f64) as f32))
+        Some((out, (accepted / (n * pixels.data.len()) as f64) as f32))
     }
 
     fn on_plate(&self, p: Landing) -> bool {
@@ -376,54 +372,12 @@ impl Target<'_> {
     }
 }
 
-fn pixels(photo: &RgbaImage, map: Option<&Map>, source: &Part, w: u32, h: u32) -> Vec<Pixel> {
-    if let Some(map) = map {
-        let mut data = map.reduced(w, h);
-        if source.negative {
-            for p in &mut data {
-                for k in 0..3 {
-                    let new = linear_f32_from_gamma_u8(255 - gamma_u8_from_linear_f32(p.i[k]));
-                    let scale = new / p.i[k].max(1e-8);
-                    p.q[k] *= scale;
-                    p.u[k] *= scale;
-                    p.v[k] *= scale;
-                    p.i[k] = new;
-                }
-            }
-        }
-        return data;
-    }
-    let small;
-    let image = if photo.dimensions() == (w, h) {
-        photo
-    } else {
-        small = image::imageops::thumbnail(photo, w, h);
-        &small
-    };
-    image
-        .pixels()
-        .map(|pixel| {
-            let [r, g, b, a] = pixel.0;
-            let i = [r, g, b].map(|c| {
-                linear_f32_from_gamma_u8(if source.negative { 255 - c } else { c }) * a as f32
-                    / 255.
-            });
-            let [r, g, b] = i;
-            let luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b).sqrt();
-            Pixel {
-                i,
-                q: i.map(|v| v * luminance),
-                ..Default::default()
-            }
-        })
-        .collect()
-}
-
-#[derive(Clone, Copy)]
-pub(in super::super) struct Input<'a> {
-    pub photo: &'a RgbaImage,
-    pub map: Option<&'a Map>,
-    pub depth: Option<&'a GrayImage>,
+/// Stokes samples for one RGB channel and the independent transmissions
+/// on positive and negative slides traversed later in the apparatus.
+struct Channel<'a> {
+    data: Vec<[f32; 4]>,
+    slides: [Option<&'a [[f32; 3]]>; 2],
+    band: usize,
 }
 
 type Channels = [(Vec<f32>, f32); 3];
@@ -483,7 +437,7 @@ impl Target<'_> {
     }
     fn channels(
         &self,
-        source: &[Pixel],
+        source: &Samples<'_>,
         single: Option<f64>,
         depth: &[u8],
         cancel: &AtomicBool,
@@ -503,8 +457,7 @@ impl Target<'_> {
 
 fn combine(
     targets: &[Target<'_>],
-    photo: &RgbaImage,
-    map: Option<&Map>,
+    source: &Samples<'_>,
     depth: &[u8],
     single: Option<f64>,
     cancel: &AtomicBool,
@@ -514,14 +467,7 @@ fn combine(
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        let src = pixels(
-            photo,
-            map.filter(|_| target.measured),
-            target.camera.source,
-            target.width as u32,
-            target.height as u32,
-        );
-        let channels = target.channels(&src, single, depth, cancel)?;
+        let channels = target.channels(source, single, depth, cancel)?;
         if let Some(total) = &mut sum {
             for ((dst, fraction), (add, f)) in total.iter_mut().zip(channels) {
                 for (a, b) in dst.iter_mut().zip(add) {
@@ -664,7 +610,7 @@ pub(in super::super) fn expose(
     progress: &Progress,
 ) -> Option<Exposure> {
     let plan = Plan::new(scene, settings, input, single, quality)?;
-    let Input { photo, map, .. } = input;
+    let Input { map, .. } = input;
     let setup = &plan.setup;
     let (w, h) = (plan.w, plan.h);
     let (plate_width, reference, plate) = (plan.plate_width, setup.reference, setup.plate);
@@ -673,7 +619,9 @@ pub(in super::super) fn expose(
         "Pupil samples",
         3 * targets.iter().map(Target::samples).sum::<usize>(),
     );
-    let mut channels = combine(&targets, photo, map, &plan.depth, single, cancel)?;
+    let source = input.prepare(scene, [w, h], cancel)?;
+    let mut channels = combine(&targets, &source, &plan.depth, single, cancel)?;
+    drop(source);
     if !setup.slides {
         super::super::plate::bleed_aux_sources(
             scene,

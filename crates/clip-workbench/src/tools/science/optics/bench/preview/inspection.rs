@@ -34,7 +34,7 @@ impl Inspection {
     }
 
     fn start(&mut self, ctx: &egui::Context, key: &Key, art: &Source<'_>, frame: &Frame) {
-        let photo = art.full.clone();
+        let cache = frame.cache.clone();
         let map = art.map.cloned();
         let depth = frame.depth.clone();
         let ctx = ctx.clone();
@@ -43,11 +43,7 @@ impl Inspection {
         let progress = Arc::new(Progress::default());
         let status = progress.clone();
         let task = Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
-            let input = imaging::Input {
-                photo: &photo,
-                map: map.as_deref(),
-                depth: depth.as_deref(),
-            };
+            let input = cache.input(map.as_deref(), depth.as_deref());
             let request = detector::Request {
                 scene: &scene,
                 input,

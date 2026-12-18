@@ -105,19 +105,15 @@ impl Target<'_> {
         }
     }
 
-    pub(super) fn slide_value(&self, pixels: &[[f32; 4]], p: Landing, negative: bool) -> f32 {
+    pub(super) fn slide_value(&self, pixels: &Channel<'_>, p: Landing, negative: bool) -> f32 {
         if !self.on_plate(p) {
             return 0.;
         }
         let (w, h) = (self.width, self.height);
-        let at = |x: usize, y: usize| {
-            let value = pixels[y.min(h - 1) * w + x.min(w - 1)][0];
-            if negative {
-                linear_f32_from_gamma_u8(255 - gamma_u8_from_linear_f32(value))
-            } else {
-                value
-            }
+        let Some(image) = pixels.slides[usize::from(negative)] else {
+            return 0.;
         };
+        let at = |x: usize, y: usize| image[y.min(h - 1) * w + x.min(w - 1)][pixels.band];
         let x = p.x.max(0.) as usize;
         let y = p.y.max(0.) as usize;
         let t = p.x.max(0.).fract();
@@ -126,12 +122,8 @@ impl Target<'_> {
         row(y) * (1. - u) + row(y + 1) * u
     }
 
-    fn through_slides(&self, nodes: &[Node], pixels: &[[f32; 4]], depth: &[u8]) -> Vec<[f32; 4]> {
-        let mut src = if self.camera.source.is_photo_source() {
-            pixels.to_vec()
-        } else {
-            vec![[1., 0., 0., 0.]; pixels.len()]
-        };
+    fn through_slides(&self, nodes: &[Node], pixels: &Channel<'_>, depth: &[u8]) -> Vec<[f32; 4]> {
+        let mut src = pixels.data.clone();
         for (k, &(_, negative)) in nodes[0].slides.iter().enumerate() {
             let uv = self.route_grid(nodes, |node| self.slide_position(node.slides[k].0));
             self.raster(&uv, depth, |i, p| {
@@ -168,7 +160,7 @@ impl Target<'_> {
         &self,
         sample: (f64, f64),
         pupil: V,
-        pixels: &[[f32; 4]],
+        pixels: &Channel<'_>,
         depth: &[u8],
         cancel: &AtomicBool,
         mut visit: impl FnMut(Option<u64>, &[Vec<Landing>], &[[f32; 4]]),
@@ -181,7 +173,7 @@ impl Target<'_> {
             for v in grid.iter_mut().flatten() {
                 v.weight = v.weight.map(|x| x * power as f32);
             }
-            visit(None, &grid, pixels);
+            visit(None, &grid, &pixels.data);
             return Some(());
         }
         let routes = self.routes(nm, pupil, cancel)?;
@@ -194,7 +186,7 @@ impl Target<'_> {
                 ..n.point
             });
             if self.camera.source.is_photo_source() && nodes[0].slides.is_empty() {
-                visit(Some(route), &grid, pixels);
+                visit(Some(route), &grid, &pixels.data);
             } else {
                 let masked = self.through_slides(&nodes, pixels, depth);
                 visit(Some(route), &grid, &masked);

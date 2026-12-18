@@ -1,19 +1,13 @@
 //! Input is an explicit optical interpretation. Image values are linearized
 //! before low-pass resampling and are never taken as mutually coherent by default.
+pub(super) use super::super::sampling::linear;
 use super::*;
 use clip_optics::{field::phasor, formula::parse_field};
-use egui::ecolor::linear_f32_from_gamma_u8;
 use image::{
     Rgb, Rgb32FImage,
     imageops::{self, FilterType},
 };
 use std::{f64::consts::TAU, sync::atomic::AtomicBool};
-
-pub(super) fn linear([r, g, b, a]: [u8; 4]) -> [f32; 3] {
-    static LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
-    let lut = LUT.get_or_init(|| std::array::from_fn(|i| linear_f32_from_gamma_u8(i as u8)));
-    [r, g, b].map(|v| lut[v as usize] * (a as f32 / 255.))
-}
 
 pub(super) fn linear_image(image: &RgbaImage, side: usize, fit: bool) -> Rgb32FImage {
     let linear = Rgb32FImage::from_fn(image.width(), image.height(), |x, y| {

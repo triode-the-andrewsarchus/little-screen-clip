@@ -4,6 +4,7 @@ use super::{
     capture::solve::Map,
     imaging,
     plate::{Progress, Quality, expose},
+    sampling::Cache,
     trace::Part,
 };
 use crate::{
@@ -29,6 +30,22 @@ pub(super) struct Source<'a> {
     pub map: Option<&'a Arc<Map>>,
     pub small_map: Option<&'a Arc<Map>>,
 }
+
+impl Source<'_> {
+    // A live calibrated preview is already linear. Negation is
+    // nonlinear and must start from the original intensities.
+    fn planes(&self, quality: Quality, scene: &[Part]) -> (&Arc<RgbaImage>, Option<Arc<Map>>) {
+        if quality == Quality::Live
+            && let Some(map) = self.small_map
+            && !scene.iter().any(|p| !p.muted && p.negative)
+        {
+            (self.small, Some(map.clone()))
+        } else {
+            (self.full, self.map.cloned())
+        }
+    }
+}
+
 const SETTLE: Duration = Duration::from_millis(120);
 
 #[derive(PartialEq)]
@@ -70,42 +87,22 @@ impl Key {
     fn render(
         &self,
         ctx: &egui::Context,
-        image: &Arc<RgbaImage>,
+        cache: Arc<Cache>,
         quality: Quality,
         map: Option<Arc<Map>>,
         depth: Option<Arc<image::GrayImage>>,
         progress: Arc<Progress>,
     ) -> Task<Option<Frame>> {
         let ctx = ctx.clone();
-        let photo = image.clone();
         let scene = self.scene.clone();
         let nm = self.single;
         let settings = self.imaging;
         Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
+            let input = cache.input(map.as_deref(), depth.as_deref());
             let exposure = if settings.active {
-                imaging::expose(
-                    &scene,
-                    &settings,
-                    imaging::Input {
-                        photo: &photo,
-                        map: map.as_deref(),
-                        depth: depth.as_deref(),
-                    },
-                    nm,
-                    quality,
-                    cancel,
-                    &progress,
-                )?
+                imaging::expose(&scene, &settings, input, nm, quality, cancel, &progress)?
             } else {
-                expose(
-                    &scene,
-                    nm,
-                    &photo,
-                    map.as_deref(),
-                    quality,
-                    cancel,
-                    &progress,
-                )?
+                expose(&scene, nm, input, quality, cancel, &progress)?
             };
             if cancel.load(std::sync::atomic::Ordering::Relaxed) {
                 return None;
@@ -115,6 +112,7 @@ impl Key {
             let texture = ctx.load_texture("Optical bench plate", image, TextureOptions::LINEAR);
             ctx.request_repaint();
             Some(Frame {
+                cache,
                 texture,
                 pixels: Arc::new(exposure.pixels),
                 height_ratio: exposure.height_ratio,
@@ -141,6 +139,7 @@ fn display_image(ctx: &egui::Context, pixels: &RgbaImage) -> ColorImage {
 }
 
 struct Frame {
+    cache: Arc<Cache>,
     depth: Option<Arc<image::GrayImage>>,
     texture: TextureHandle,
     pixels: Arc<RgbaImage>,
@@ -178,6 +177,7 @@ pub(super) struct Preview {
     live_needed: bool,
     task: Option<AsyncSlot<Pass, Option<Frame>>>,
     last: Option<Frame>,
+    cache: Option<Arc<Cache>>,
     error: Option<String>,
 }
 
@@ -200,6 +200,7 @@ impl Default for Preview {
             live_needed: false,
             task: None,
             last: None,
+            cache: None,
             error: None,
         }
     }
@@ -239,6 +240,7 @@ impl Preview {
         if new_photo {
             self.viewport.fit();
             self.last = None;
+            self.cache = None;
         }
         if new_photo
             || self
@@ -290,12 +292,12 @@ impl Preview {
             None
         };
         self.estimating = false;
-        let (quality, source) = if self.live_needed {
+        let quality = if self.live_needed {
             self.live_needed = false;
-            (Quality::Live, art.small)
+            Quality::Live
         } else if now >= deadline {
             self.due = None;
-            (self.target, art.full)
+            self.target
         } else {
             ui.ctx().request_repaint_after(deadline - now);
             return;
@@ -303,18 +305,14 @@ impl Preview {
         if let Some(key) = &self.key {
             self.error = None;
             let progress = Arc::new(Progress::default());
-            let task = key.render(
-                ui.ctx(),
-                source,
-                quality,
-                if quality == Quality::Live {
-                    art.small_map.or(art.map).cloned()
-                } else {
-                    art.map.cloned()
-                },
-                depth,
-                progress.clone(),
-            );
+            let (source, map) = art.planes(quality, &key.scene);
+            let cache = self
+                .cache
+                .take()
+                .filter(|c| Arc::ptr_eq(&c.photo, source))
+                .unwrap_or_else(|| Arc::new(Cache::new(source.clone())));
+            self.cache = Some(cache.clone());
+            let task = key.render(ui.ctx(), cache, quality, map, depth, progress.clone());
             self.task = Some(AsyncSlot::new(Pass { quality, progress }, task));
             ui.ctx().request_repaint_after(Duration::from_millis(10));
         }

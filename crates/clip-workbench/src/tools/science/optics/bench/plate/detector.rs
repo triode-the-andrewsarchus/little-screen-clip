@@ -20,25 +20,8 @@ fn chain(scene: &[Part], initial: Path, nm: f64, last: Option<usize>) -> Vec<Leg
     history.chain(last)
 }
 
-impl Film {
-    fn channel(&self, source: &Part, x: usize, y: usize, c: usize) -> [f32; 4] {
-        let rgb = self.row(y, source.negative)[x];
-        let i = rgb[c];
-        if let Some(m) = &self.measured {
-            let p = &m[y * self.width + x];
-            if source.negative && p.i[c] < 1e-7 {
-                return [i, 0., 0., 0.];
-            }
-            let gain = if source.negative { i / p.i[c] } else { 1. };
-            return [p.i[c], p.q[c], p.u[c], p.v[c]].map(|v| v * gain);
-        }
-        let [r, g, b] = rgb;
-        [i, i * (0.2126 * r + 0.7152 * g + 0.0722 * b).sqrt(), 0., 0.]
-    }
-}
-
 struct Column<'a> {
-    film: &'a Film,
+    film: &'a Film<'a>,
     footprint: &'a Footprint,
     height: usize,
     channel: usize,
@@ -47,7 +30,9 @@ struct Column<'a> {
 
 impl Column<'_> {
     fn slide(&self, &(h, negative): &(f64, bool)) -> f64 {
-        self.film.row(bin(h, self.height), negative)[self.x][self.channel] as f64
+        self.film
+            .row(bin(h, self.height), negative)
+            .map_or(0., |row| f64::from(row[self.x][self.channel]))
     }
     fn weight(&self, source: &Part, path: &Path, at: f64) -> f64 {
         let dest = bin(at, self.height);
@@ -88,14 +73,23 @@ impl Column<'_> {
                 (y as f64 + 0.5) * 2. / self.height as f64 - 1.
             };
             let photo = src.is_photo_source();
-            let pixel = photo.then(|| self.film.channel(src, self.x, y, self.channel));
+            let pixel = photo.then(|| {
+                self.film
+                    .samples
+                    .channel(src, y * self.film.width + self.x, self.channel)
+            });
             setup.launches(row, self.height, |mut path, nm, weight, _| {
                 let gain = f64::from(weight[self.channel] * setup.gain);
                 if gain == 0. {
                     return;
                 }
                 if let Some(pixel) = pixel {
-                    probe::illuminate(&mut path.light, src, pixel, self.film.measured.is_some());
+                    probe::illuminate(
+                        &mut path.light,
+                        src,
+                        pixel,
+                        self.film.samples.map(src.negative).is_some(),
+                    );
                 }
                 if path.light.i <= 0. {
                     return;
@@ -143,7 +137,7 @@ impl Column<'_> {
 }
 
 pub(in super::super) fn readout(r: Request<'_>) -> Option<Report> {
-    let (plan, film) = Plan::prepare(r.scene, r.single, r.input.photo, r.input.map, r.quality)?;
+    let (plan, film) = Plan::prepare(r.scene, r.single, r.input, r.quality, r.cancel)?;
     let height = film.out.len() / film.width;
     let x = r.query.x as usize;
     if x >= film.width || r.query.y as usize >= height {
@@ -211,7 +205,7 @@ pub(in super::super) fn lamps(
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::{imaging, presets};
+    use super::super::super::presets;
     use super::*;
     #[test]
     fn section_readout_accounts_for_pixel_energy_and_tracks_source_through_masks() {
@@ -225,8 +219,7 @@ mod tests {
             let frame = expose(
                 &scene,
                 Some(550.),
-                &photo,
-                None,
+                (&photo).into(),
                 Quality::Live,
                 &cancel,
                 &progress,
@@ -242,11 +235,7 @@ mod tests {
             };
             let report = readout(Request {
                 scene: &scene,
-                input: imaging::Input {
-                    photo: &photo,
-                    map: None,
-                    depth: None,
-                },
+                input: (&photo).into(),
                 single: Some(550.),
                 quality: Quality::Live,
                 cancel: &cancel,

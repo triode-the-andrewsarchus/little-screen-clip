@@ -1,6 +1,7 @@
 use super::super::{
     Bench, Kind, Part,
     plate::{Quality, expose},
+    sampling::Input,
 };
 use super::{
     align,
@@ -41,8 +42,12 @@ fn measured_light_reproduces_four_exposures_through_the_bench() {
         let plate = expose(
             &scene,
             None,
-            &source,
-            Some(&field),
+            Input {
+                photo: &source,
+                map: Some(&field),
+                depth: None,
+                cache: None,
+            },
             Quality::Full,
             &false.into(),
             &Default::default(),
@@ -59,8 +64,12 @@ fn measured_light_reproduces_four_exposures_through_the_bench() {
     let output = expose(
         &scene,
         Some(550.),
-        &source,
-        Some(&field),
+        Input {
+            photo: &source,
+            map: Some(&field),
+            depth: None,
+            cache: None,
+        },
         Quality::Full,
         &false.into(),
         &Default::default(),
@@ -377,8 +386,12 @@ fn captured_circular_component_passes_through_both_geometric_engines() {
     let section = expose(
         &project.scene,
         Some(550.),
-        &source,
-        Some(&field),
+        Input {
+            photo: &source,
+            map: Some(&field),
+            depth: None,
+            cache: None,
+        },
         Quality::Full,
         &cancel,
         &Default::default(),
@@ -397,6 +410,7 @@ fn captured_circular_component_passes_through_both_geometric_engines() {
             &project.scene,
             &project.imaging,
             imaging::Input {
+                cache: None,
                 photo: &source,
                 map: Some(&field),
                 depth: None,

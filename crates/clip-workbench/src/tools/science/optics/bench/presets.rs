@@ -707,8 +707,7 @@ mod tests {
             let frame = expose(
                 &p.scene,
                 None,
-                &photo,
-                None,
+                (&photo).into(),
                 Quality::Live,
                 &false.into(),
                 &Default::default(),
@@ -750,8 +749,7 @@ mod tests {
                     let frame = expose(
                         &p.scene,
                         None,
-                        &photo,
-                        None,
+                        (&photo).into(),
                         Quality::Live,
                         &false.into(),
                         &Default::default(),

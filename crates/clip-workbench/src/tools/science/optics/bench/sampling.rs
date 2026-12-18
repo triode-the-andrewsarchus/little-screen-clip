@@ -1,6 +1,8 @@
 //! Box integration over true pixel edges. The same weights resample all
 //! Stokes components, linear camera measurements and emissive photographs.
+mod photo;
 use image::{Rgb, Rgb32FImage};
+pub(super) use photo::{Cache, Input, Samples, linear};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) fn footprint(

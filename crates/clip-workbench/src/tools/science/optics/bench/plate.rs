@@ -1,8 +1,10 @@
 //! Trace one vertical section and reuse its energy transfer for every column.
 //! The bench models cylindrical optics, invariant along the horizontal axis.
-use super::capture::solve::{Map, Pixel};
+use super::sampling::{Input, Samples};
 use super::trace::{Emission, End, Kind, Part, Path, propagate};
-use egui::ecolor::{gamma_u8_from_linear_f32, linear_f32_from_gamma_u8};
+use egui::ecolor::gamma_u8_from_linear_f32;
+#[cfg(test)]
+use egui::ecolor::linear_f32_from_gamma_u8;
 use image::RgbaImage;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -195,43 +197,30 @@ enum Component {
     Highlights(bool),
     Measured(usize),
 }
-struct Film {
-    measured: Option<Vec<Pixel>>,
+struct Film<'a> {
+    samples: Samples<'a>,
     width: usize,
-    image: Vec<Energy>,
-    negative: Vec<Energy>,
     out: Vec<Energy>,
 }
-impl Film {
-    fn new(photo: &RgbaImage, map: Option<&Map>) -> Self {
-        let mut image = Vec::new();
-        let mut negative = Vec::new();
-        for p in photo.pixels() {
-            let [r, g, b, a] = p.0;
-            let linear = |c| linear_f32_from_gamma_u8(c) * (a as f32 / 255.);
-            image.push([r, g, b].map(linear));
-            negative.push([r, g, b].map(|v| linear(255 - v)));
-        }
-        Self {
-            measured: map.map(|m| m.reduced(photo.width(), photo.height())),
-            width: photo.width() as usize,
-            out: vec![[0.; 3]; image.len()],
-            image,
-            negative,
-        }
+impl<'a> Film<'a> {
+    fn new(input: Input<'a>, scene: &[Part], size: [u32; 2], cancel: &AtomicBool) -> Option<Self> {
+        let [w, h] = size;
+        Some(Self {
+            samples: input.prepare(scene, size, cancel)?,
+            width: w as usize,
+            out: vec![[0.; 3]; (w * h) as usize],
+        })
     }
     fn new_white(h: usize) -> Self {
         Self {
-            measured: None,
+            samples: Samples::default(),
             width: 1,
-            image: vec![[1.; 3]; h],
-            negative: vec![[1.; 3]; h],
             out: vec![[0.; 3]; h],
         }
     }
-    fn row(&self, y: usize, neg: bool) -> &[Energy] {
-        let data = if neg { &self.negative } else { &self.image };
-        &data[y * self.width..][..self.width]
+    fn row(&self, y: usize, neg: bool) -> Option<&[Energy]> {
+        let data = &self.samples.image(neg)?.rgb;
+        data.get(y * self.width..(y + 1) * self.width)
     }
     fn accumulate(&mut self, dest: usize, line: &[Energy], weights: Energy) {
         for (pixel, src) in self.out[dest * self.width..].iter_mut().zip(line) {
@@ -242,7 +231,7 @@ impl Film {
     }
     fn passes(&self, source: &Part) -> usize {
         match source.emission {
-            Emission::Photo if self.measured.is_some() => 4,
+            Emission::Photo if self.samples.map(source.negative).is_some() => 4,
             Emission::Photo if source.light.highlights && source.light.degree != 0. => 2,
             _ => 1,
         }
@@ -305,38 +294,41 @@ impl Film {
         Some(received)
     }
     // Reuse the white line for a point or parallel backlight.
-    fn illuminate(&self, line: &mut [Energy], source: &Part, y: usize, component: Component) {
+    fn illuminate(
+        &self,
+        line: &mut [Energy],
+        source: &Part,
+        y: usize,
+        component: Component,
+    ) -> Option<()> {
         if source.emission != Emission::Photo {
-            return;
+            return Some(());
         }
-        line.copy_from_slice(self.row(y, source.negative));
-        if let (Component::Measured(k), Some(map)) = (component, &self.measured) {
+        if let Component::Measured(k) = component {
+            let map = self.samples.map(source.negative)?;
             for (color, p) in line.iter_mut().zip(&map[y * self.width..]) {
-                *color = std::array::from_fn(|c| {
-                    if source.negative && p.i[c] < 1e-7 {
-                        // An originally black pixel inverts to unpolarized white.
-                        return if k == 0 { color[c] } else { 0. };
-                    }
-                    let gain = if source.negative {
-                        color[c] / p.i[c]
-                    } else {
-                        1.
-                    };
-                    gain * match k {
-                        0 => p.i[c] - p.q[c] - p.u[c] - p.v[c],
-                        1 => p.q[c],
-                        2 => p.u[c],
-                        _ => p.v[c],
-                    }
-                });
+                *color = match k {
+                    0 => std::array::from_fn(|c| p.i[c] - p.q[c] - p.u[c] - p.v[c]),
+                    1 => p.q,
+                    2 => p.u,
+                    _ => p.v,
+                };
             }
-        } else if let Component::Highlights(pol) = component {
-            for rgb in line {
-                let [r, g, b] = *rgb;
-                let luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b).sqrt();
-                *rgb = rgb.map(|c| c * if pol { luminance } else { 1. - luminance });
+        } else {
+            line.copy_from_slice(self.row(y, source.negative)?);
+            if let Component::Highlights(pol) = component {
+                let light = self.samples.image(source.negative)?;
+                for (x, rgb) in line.iter_mut().enumerate() {
+                    let weighted = light.polarized(y * self.width + x);
+                    *rgb = if pol {
+                        weighted
+                    } else {
+                        std::array::from_fn(|c| rgb[c] - weighted[c])
+                    };
+                }
             }
         }
+        Some(())
     }
     fn pass(&mut self, setup: Setup<'_>, component: Component, cancel: &AtomicBool) -> Option<f64> {
         let h = self.out.len() / self.width;
@@ -362,7 +354,7 @@ impl Film {
             };
             impulse.sample(&setup, row);
             setup.progress.advance();
-            self.illuminate(&mut line, setup.source, y, component);
+            self.illuminate(&mut line, setup.source, y, component)?;
             for dest in impulse.touched.drain(..) {
                 impulse.touched_flag[dest] = false;
                 let weights = std::mem::take(&mut impulse.weights[dest]).map(|v| v.max(0.));
@@ -382,7 +374,7 @@ impl Film {
                 let weights = raw_weights.map(|v| v.max(0.));
                 filtered.copy_from_slice(&line);
                 for (mask, neg) in masks {
-                    for (pixel, m) in filtered.iter_mut().zip(self.row(mask, neg)) {
+                    for (pixel, m) in filtered.iter_mut().zip(self.row(mask, neg)?) {
                         for c in 0..3 {
                             pixel[c] *= m[c];
                         }
@@ -419,13 +411,14 @@ struct Plan<'a> {
 }
 
 impl<'a> Plan<'a> {
-    fn prepare(
+    fn prepare<'b>(
         scene: &'a [Part],
         single: Option<f64>,
-        photo: &RgbaImage,
-        map: Option<&Map>,
+        input: Input<'b>,
         quality: Quality,
-    ) -> Option<(Self, Film)> {
+        cancel: &AtomicBool,
+    ) -> Option<(Self, Film<'b>)> {
+        let photo = input.photo;
         let plate = scene.iter().find(|p| p.kind == Kind::Plate)?;
         let use_spd = super::spectrum::uses_spectral(scene);
         let spectral = use_spd || scene.iter().any(Part::dispersive);
@@ -444,14 +437,7 @@ impl<'a> Plan<'a> {
             .min(1.);
         let w = (photo.width() as f64 * scale).round().max(1.) as u32;
         let h = (photo.height() as f64 * scale).round().max(1.) as u32;
-        let small;
-        let photo = if scale < 1. {
-            small = image::imageops::thumbnail(photo, w, h);
-            &small
-        } else {
-            photo
-        };
-        let film = Film::new(photo, map);
+        let film = Film::new(input, scene, [w, h], cancel)?;
         let count = scene
             .iter()
             .filter(|p| p.kind == Kind::Source && !p.muted)
@@ -464,7 +450,7 @@ impl<'a> Plan<'a> {
                 quality,
                 spectral: use_spd,
                 samples,
-                measured: map.is_some(),
+                measured: input.map.is_some(),
                 count,
             },
             film,
@@ -495,13 +481,12 @@ impl<'a> Plan<'a> {
 pub(super) fn expose(
     scene: &[Part],
     single: Option<f64>,
-    photo: &RgbaImage,
-    map: Option<&Map>,
+    input: Input<'_>,
     quality: Quality,
     cancel: &AtomicBool,
     progress: &Progress,
 ) -> Option<Exposure> {
-    let (plan, mut film) = Plan::prepare(scene, single, photo, map, quality)?;
+    let (plan, mut film) = Plan::prepare(scene, single, input, quality, cancel)?;
     let (w, h) = (film.width as u32, (film.out.len() / film.width) as u32);
     let plate = plan.plate;
     let count = plan.count;
@@ -640,8 +625,7 @@ mod tests {
         expose(
             scene,
             None,
-            source,
-            None,
+            source.into(),
             Quality::Full,
             &AtomicBool::new(false),
             &Default::default(),
@@ -667,8 +651,7 @@ mod tests {
         let live = expose(
             &Bench::default().project.scene,
             None,
-            &source,
-            None,
+            (&source).into(),
             Quality::Live,
             &AtomicBool::new(false),
             &Default::default(),
@@ -716,8 +699,7 @@ mod tests {
         let mono = expose(
             &scene,
             Some(546.1),
-            &stripe,
-            None,
+            (&stripe).into(),
             Quality::Full,
             &AtomicBool::new(false),
             &Default::default(),
@@ -739,8 +721,12 @@ mod tests {
             expose(
                 &scene,
                 None,
-                &source,
-                None,
+                Input {
+                    photo: &source,
+                    map: None,
+                    depth: None,
+                    cache: None
+                },
                 Quality::Full,
                 &AtomicBool::new(true),
                 &Default::default()
@@ -752,8 +738,12 @@ mod tests {
             expose(
                 &scene,
                 None,
-                &source,
-                None,
+                Input {
+                    photo: &source,
+                    map: None,
+                    depth: None,
+                    cache: None
+                },
                 Quality::Full,
                 &AtomicBool::new(false),
                 &Default::default()

@@ -1,7 +1,11 @@
 use super::{Color, Quality, Registration, luma};
 use clip_optics::archive::{self, CONVENTION, Header, Origin, Samples};
-use egui::ecolor::gamma_u8_from_linear_f32;
+use egui::ecolor::{gamma_from_linear, gamma_u8_from_linear_f32, linear_from_gamma};
 use image::RgbaImage;
+use std::{
+    borrow::Cow,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
 pub struct Pixel {
@@ -68,6 +72,21 @@ impl Pixel {
             }
         };
         rgb.map(gamma_u8_from_linear_f32)
+    }
+
+    /// A photographic negative inverts the displayed sRGB value while
+    /// preserving normalized Stokes components wherever the input has light.
+    fn negative(mut self) -> Self {
+        for c in 0..3 {
+            let old = self.i[c];
+            let new = linear_from_gamma(1. - gamma_from_linear(old.clamp(0., 1.)));
+            let scale = if old > 1e-8 { new / old } else { 0. };
+            self.i[c] = new;
+            self.q[c] *= scale;
+            self.u[c] *= scale;
+            self.v[c] *= scale;
+        }
+        self
     }
 
     fn add(&mut self, v: &Self, weight: f32) {
@@ -187,28 +206,56 @@ impl Map {
         })
     }
 
-    /// Area average I, Q, U and V, never the wrapped orientation. Upscaling a
-    /// small map uses the same nonempty footprints without dividing by zero.
-    pub fn reduced(&self, w: u32, h: u32) -> Vec<Pixel> {
+    /// Area average the signed components. Apply nonlinear transformations
+    /// to individual samples, never to a pixel's spatial average.
+    fn sample(&self, [w, h]: [u32; 2], k: usize, negative: bool) -> Pixel {
+        let at = |i: usize| {
+            let pixel = self.pixels[i];
+            if negative { pixel.negative() } else { pixel }
+        };
         if [w, h] == self.size {
-            return self.pixels.clone();
+            return at(k);
         }
-        let mut out = Vec::with_capacity((w * h) as usize);
-        for y in 0..h {
-            for x in 0..w {
-                let mut p = Pixel::default();
-                super::super::super::sampling::footprint(
-                    [x, y],
-                    self.size,
-                    [w, h],
-                    |u, v, weight| {
-                        p.add(&self.pixels[(v * self.size[0] + u) as usize], weight as f32);
-                    },
-                );
-                out.push(p);
+        let mut p = Pixel::default();
+        super::super::super::sampling::footprint(
+            [k as u32 % w, k as u32 / w],
+            self.size,
+            [w, h],
+            |u, v, weight| p.add(&at((v * self.size[0] + u) as usize), weight as f32),
+        );
+        p
+    }
+
+    pub fn reduced(&self, w: u32, h: u32) -> Vec<Pixel> {
+        (0..(w * h) as usize)
+            .map(|k| self.sample([w, h], k, false))
+            .collect()
+    }
+
+    /// Borrow calibrated native planes directly for large photo renders.
+    pub fn camera_samples(
+        &self,
+        size: [u32; 2],
+        negative: bool,
+        cancel: &AtomicBool,
+    ) -> Option<Cow<'_, [Pixel]>> {
+        if size == self.size && !negative {
+            return Some(Cow::Borrowed(&self.pixels));
+        }
+        let [w, h] = size;
+        let mut result = vec![Pixel::default(); (w * h) as usize];
+        let stride = w as usize * 8;
+        clip_optics::try_tiles(result.chunks_mut(stride).enumerate(), |(j, strip)| {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(());
             }
-        }
-        out
+            for (k, pixel) in strip.iter_mut().enumerate() {
+                *pixel = self.sample(size, j * stride + k, negative);
+            }
+            Ok(())
+        })
+        .ok()?;
+        Some(Cow::Owned(result))
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, String> {

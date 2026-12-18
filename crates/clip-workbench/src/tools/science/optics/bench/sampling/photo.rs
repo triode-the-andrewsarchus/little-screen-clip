@@ -1,0 +1,351 @@
+//! Shared photographic samples for both geometric engines. Integrate
+//! radiance and the optional brightness-weighted component before tracing.
+//! A preview owns its cache. A changed source cannot reuse a previous field.
+use super::super::{
+    Kind, Part,
+    capture::solve::{Map, Pixel},
+};
+use egui::ecolor::linear_f32_from_gamma_u8;
+use image::{GrayImage, RgbaImage};
+use std::borrow::Cow;
+use std::sync::{
+    Arc, Mutex, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
+
+type Rgb = [f32; 3];
+
+pub(in super::super) fn linear([r, g, b, a]: [u8; 4]) -> Rgb {
+    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
+    let lut = LUT.get_or_init(|| std::array::from_fn(|i| linear_f32_from_gamma_u8(i as u8)));
+    [r, g, b].map(|v| lut[v as usize] * (a as f32 / 255.))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Request {
+    size: [u32; 2],
+    negative: bool,
+    highlights: bool,
+}
+
+pub(in super::super) struct Light {
+    pub rgb: Vec<Rgb>,
+    highlights: Vec<Rgb>,
+}
+
+impl Light {
+    pub fn polarized(&self, i: usize) -> Rgb {
+        self.highlights
+            .get(i)
+            .copied()
+            .unwrap_or_else(|| highlight(self.rgb[i]))
+    }
+}
+
+fn highlight([r, g, b]: Rgb) -> Rgb {
+    let weight = (0.2126 * r + 0.7152 * g + 0.0722 * b).sqrt();
+    [r, g, b].map(|v| v * weight)
+}
+
+impl Request {
+    fn sample(self, photo: &RgbaImage, x: u32, y: u32) -> Rgb {
+        let [r, g, b, a] = photo[(x, y)].0;
+        linear(if self.negative {
+            [255 - r, 255 - g, 255 - b, a]
+        } else {
+            [r, g, b, a]
+        })
+    }
+
+    fn reduce(self, photo: &RgbaImage, cancel: &AtomicBool) -> Option<Light> {
+        let source = [photo.width(), photo.height()];
+        let [w, h] = self.size.map(|v| v as usize);
+        let mut rgb = vec![[0.; 3]; w * h];
+        let mut highlights = if self.highlights {
+            vec![[0.; 3]; w * h]
+        } else {
+            Vec::new()
+        };
+        let mut chunks = highlights.chunks_mut(8 * w);
+        let strips = rgb
+            .chunks_mut(8 * w)
+            .enumerate()
+            .map(|(k, row)| (k, row, chunks.next()));
+        clip_optics::try_tiles(strips, |(k, strip, mut bright)| {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(());
+            }
+            for (j, p) in strip.iter_mut().enumerate() {
+                let x = (j % w) as u32;
+                let y = (8 * k + j / w) as u32;
+                if source == self.size {
+                    *p = self.sample(photo, x, y);
+                    continue;
+                }
+                let mut power = [0.; 3];
+                let mut pol = [0.; 3];
+                super::footprint([x, y], source, self.size, |u, v, weight| {
+                    let color = self.sample(photo, u, v);
+                    add(&mut power, color, weight);
+                    if self.highlights {
+                        add(&mut pol, highlight(color), weight);
+                    }
+                });
+                *p = power.map(|v| v as f32);
+                if let Some(row) = &mut bright {
+                    row[j] = pol.map(|v| v as f32);
+                }
+            }
+            Ok(())
+        })
+        .ok()?;
+        Some(Light { rgb, highlights })
+    }
+}
+
+fn add(sum: &mut [f64; 3], color: Rgb, weight: f64) {
+    for (v, r) in sum.iter_mut().zip(color) {
+        *v += weight * f64::from(r);
+    }
+}
+
+/// Retain at most four reduced images for the current source. Full-size
+/// photographic renders and large grids never enter this preview cache.
+pub(in super::super) struct Cache {
+    pub photo: Arc<RgbaImage>,
+    entries: Mutex<Vec<(Request, Arc<Light>)>>,
+}
+
+impl Cache {
+    pub fn new(photo: Arc<RgbaImage>) -> Self {
+        Self {
+            photo,
+            entries: Mutex::default(),
+        }
+    }
+    pub fn input<'a>(&'a self, map: Option<&'a Map>, depth: Option<&'a GrayImage>) -> Input<'a> {
+        Input {
+            photo: &self.photo,
+            map,
+            depth,
+            cache: Some(self),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(in super::super) struct Input<'a> {
+    pub photo: &'a RgbaImage,
+    pub map: Option<&'a Map>,
+    pub depth: Option<&'a GrayImage>,
+    pub cache: Option<&'a Cache>,
+}
+
+#[cfg(test)]
+impl<'a> From<&'a RgbaImage> for Input<'a> {
+    fn from(photo: &'a RgbaImage) -> Self {
+        Self {
+            photo,
+            cache: None,
+            map: None,
+            depth: None,
+        }
+    }
+}
+
+impl<'a> Input<'a> {
+    pub fn light(
+        self,
+        size: [u32; 2],
+        negative: bool,
+        highlights: bool,
+        cancel: &AtomicBool,
+    ) -> Option<Arc<Light>> {
+        if cancel.load(Ordering::Relaxed) || size.contains(&0) {
+            return None;
+        }
+        let reduced = size != [self.photo.width(), self.photo.height()];
+        let key = Request {
+            size,
+            negative,
+            highlights: reduced && highlights,
+        };
+        let cache = self.cache.filter(|c| {
+            reduced
+                && u64::from(size[0]) * u64::from(size[1]) <= 1_048_576
+                && std::ptr::eq(c.photo.as_ref(), self.photo)
+        });
+        if let Some(cache) = cache
+            && let Some((_, hit)) = cache.entries.lock().ok()?.iter().find(|(r, _)| *r == key)
+        {
+            return Some(hit.clone());
+        }
+        let result = Arc::new(key.reduce(self.photo, cancel)?);
+        if let Some(cache) = cache {
+            let mut entries = cache.entries.lock().ok()?;
+            if entries.len() >= 4 {
+                entries.remove(0);
+            }
+            entries.push((key, result.clone()));
+        }
+        Some(result)
+    }
+}
+
+/// A source and a slide are independent users of the same photograph.
+/// Either may be negative. Slides modulate intensity and never inherit
+/// the polarization of an emitting source or its brightness weighting.
+#[derive(Default)]
+pub(in super::super) struct Samples<'a> {
+    images: [Option<Arc<Light>>; 2],
+    maps: [Option<Cow<'a, [Pixel]>>; 2],
+}
+
+impl<'a> Input<'a> {
+    pub fn prepare(
+        self,
+        scene: &[Part],
+        size: [u32; 2],
+        cancel: &AtomicBool,
+    ) -> Option<Samples<'a>> {
+        let mut result = Samples::default();
+        for negative in [false, true] {
+            let k = usize::from(negative);
+            let mut sources = scene
+                .iter()
+                .filter(|p| p.is_photo_source() && p.negative == negative)
+                .peekable();
+            let emitter = sources.peek().is_some();
+            let slide = scene
+                .iter()
+                .any(|p| !p.muted && p.kind == Kind::Slide && p.negative == negative);
+            if emitter && let Some(map) = self.map {
+                result.maps[k] = Some(map.camera_samples(size, negative, cancel)?);
+            }
+            if slide || (emitter && self.map.is_none()) {
+                let highlights = self.map.is_none()
+                    && sources.any(|p| p.light.highlights && p.light.degree != 0.);
+                result.images[k] = Some(self.light(size, negative, highlights, cancel)?);
+            }
+        }
+        Some(result)
+    }
+}
+
+impl Samples<'_> {
+    pub fn image(&self, negative: bool) -> Option<&Light> {
+        self.images[usize::from(negative)].as_deref()
+    }
+
+    pub fn map(&self, negative: bool) -> Option<&[Pixel]> {
+        self.maps[usize::from(negative)].as_deref()
+    }
+
+    pub fn channel(&self, source: &Part, i: usize, c: usize) -> [f32; 4] {
+        if !source.is_photo_source() {
+            return [1., 0., 0., 0.];
+        }
+        if let Some(map) = self.map(source.negative) {
+            let p = map[i];
+            return [p.i[c], p.q[c], p.u[c], p.v[c]];
+        }
+        let Some(light) = self.image(source.negative) else {
+            return [0.; 4];
+        };
+        let q = if source.light.highlights {
+            light.polarized(i)[c]
+        } else {
+            0.
+        };
+        [light.rgb[i][c], q, 0., 0.]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgba;
+
+    #[test]
+    fn bright_opaque_and_hidden_colors_contribute_in_linear_light() {
+        let image = RgbaImage::from_fn(4, 2, |x, _| {
+            Rgba(match x {
+                0 => [255; 4],
+                1 => [0, 0, 0, 255],
+                2 => [255, 0, 0, 0],
+                _ => [0, 255, 0, 128],
+            })
+        });
+        let input = Input::from(&image);
+        let pos = input.light([2, 1], false, true, &false.into()).unwrap();
+        let neg = input.light([2, 1], true, true, &false.into()).unwrap();
+        assert_eq!(pos.rgb[0], [0.5; 3]);
+        assert_eq!(neg.rgb[0], [0.5; 3]);
+        assert_eq!(pos.polarized(0), [0.5; 3]);
+        assert_eq!(neg.polarized(0), [0.5; 3]);
+        assert_eq!(pos.rgb[1], [0., 64. / 255., 0.]);
+        assert_eq!(neg.rgb[1], [64. / 255., 0., 64. / 255.]);
+    }
+
+    #[test]
+    fn reduced_cache_tracks_source_polarity_and_weighting_and_obeys_cancellation() {
+        let cache = Cache::new(Arc::new(RgbaImage::from_pixel(50, 6, Rgba([255; 4]))));
+        let input = cache.input(None, None);
+        let read = |size, negative, highlights| {
+            input
+                .light(size, negative, highlights, &false.into())
+                .unwrap()
+        };
+        let one = read([4, 1], false, true);
+        assert!(Arc::ptr_eq(&one, &read([4, 1], false, true)));
+        assert!(!Arc::ptr_eq(&one, &read([4, 1], false, false)));
+        assert_eq!(read([4, 1], true, true).rgb[0], [0.; 3]);
+        assert!(input.light([4, 1], false, true, &true.into()).is_none());
+        let native = read([50, 6], false, false);
+        assert!(!Arc::ptr_eq(&native, &read([50, 6], false, false)));
+        let other = RgbaImage::new(50, 6);
+        let different = Input {
+            photo: &other,
+            ..input
+        }
+        .light([4, 1], false, true, &false.into())
+        .unwrap();
+        assert_eq!(different.rgb[0], [0.; 3]);
+        for i in 1..12 {
+            read([i, 1], false, false);
+        }
+        assert_eq!(cache.entries.lock().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn negative_stokes_images_preserve_polarization_before_reduction() {
+        let a = Pixel {
+            i: [1.; 3],
+            v: [-1.; 3],
+            ..Default::default()
+        };
+        let b = Pixel {
+            i: [0.25; 3],
+            u: [0.125; 3],
+            ..Default::default()
+        };
+        let m = Map::new(
+            [3, 1],
+            vec![a, b, Pixel::default()],
+            clip_optics::archive::Origin::MeasuredFull,
+        );
+        assert!(matches!(
+            m.camera_samples([3, 1], false, &false.into()),
+            Some(Cow::Borrowed(_))
+        ));
+        let neg = m.camera_samples([3, 1], true, &false.into()).unwrap();
+        assert!(neg[0].v[1].abs() < 1e-7);
+        assert!((neg[1].u[2] / neg[1].i[2] - 0.5).abs() < 1e-7);
+        assert_eq!(neg[2].i, [1.; 3]);
+        assert_eq!(neg[2].degree(), 0.);
+        let reduced = m.camera_samples([1, 1], true, &false.into()).unwrap();
+        assert!((reduced[0].i[0] - (1. + neg[1].i[0]) / 3.).abs() < 1e-7);
+        assert!((reduced[0].u[0] - neg[1].u[0] / 3.).abs() < 1e-7);
+        assert!(m.camera_samples([1, 1], true, &true.into()).is_none());
+    }
+}

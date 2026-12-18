@@ -27,8 +27,7 @@ fn compare_plates(
     let section = super::super::plate::expose(
         &p.scene,
         None,
-        photo,
-        None,
+        photo.into(),
         quality,
         &false.into(),
         &progress,
@@ -40,11 +39,7 @@ fn compare_plates(
     let full = expose(
         &p.scene,
         &p.imaging,
-        Input {
-            photo,
-            map: None,
-            depth: None,
-        },
+        photo.into(),
         None,
         quality,
         &false.into(),
@@ -142,6 +137,7 @@ fn plate_inverts_only_vertical_axis_and_depth_defocuses_point() {
             &p.scene,
             &p.imaging,
             Input {
+                cache: None,
                 photo: &photo,
                 map: None,
                 depth,
@@ -260,11 +256,7 @@ fn live_camera(p: &Project, photo: &RgbaImage) -> super::super::plate::Exposure 
     expose(
         &p.scene,
         &p.imaging,
-        Input {
-            photo,
-            map: None,
-            depth: None,
-        },
+        photo.into(),
         None,
         Quality::Live,
         &AtomicBool::new(false),
@@ -480,4 +472,44 @@ fn analyzer_moves_the_photographed_stripe_by_the_predicted_calcite_walkoff() {
         ((positions[0] - positions[1]).abs() - 3.52).abs() < 0.25,
         "{positions:?}"
     );
+}
+
+#[test]
+fn subpixel_black_and_white_stripes_deliver_half_power_through_both_cameras_and_slides() {
+    use super::super::plate::{self, Progress};
+    let image = RgbaImage::from_fn(64, 48, |x, _| {
+        let value = if x % 2 == 0 { 0 } else { 255 };
+        Rgba([value, value, value, 255])
+    });
+    let quality = Quality::Limit(32);
+    for mut p in [Project::default(), presets::make(3, 0), presets::make(3, 1)] {
+        let cancel = false.into();
+        let progress = Progress::default();
+        let expose_center = |p: &Project, image: &RgbaImage| {
+            let input = Input::from(image);
+            let section =
+                plate::expose(&p.scene, None, input, quality, &cancel, &progress).unwrap();
+            let full = expose(
+                &p.scene, &p.imaging, input, None, quality, &cancel, &progress,
+            )
+            .unwrap();
+            [section, full].map(|frame| {
+                assert_eq!(frame.pixels.dimensions(), (32, 24));
+                frame.pixels[(16, 12)][0]
+            })
+        };
+        let stripes = expose_center(&p, &image);
+        // Compare to independent half-power illumination, including finite
+        // pupil throughput and any field-dependent loss in each camera.
+        let value = if p.scene[1].negative { 0 } else { 255 };
+        let open = RgbaImage::from_pixel(64, 48, Rgba([value, value, value, 255]));
+        p.scene[0].light.power *= 0.5;
+        let expected = expose_center(&p, &open);
+        for (measured, reference) in stripes.into_iter().zip(expected) {
+            assert!(
+                reference > 175 && measured.abs_diff(reference) <= 1,
+                "{stripes:?} vs {expected:?}"
+            );
+        }
+    }
 }
