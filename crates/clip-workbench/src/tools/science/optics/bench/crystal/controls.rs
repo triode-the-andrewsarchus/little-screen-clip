@@ -52,7 +52,7 @@ impl Part {
         );
         let crystal = *p;
         if let Some([no, ne]) = crystal.material.indices(nm) {
-            ui.monospace(format!("{nm:.1} nm · nₒ {no:.5} · nₑ {ne:.5}"));
+            ui.monospace(format!("{nm:.1} nm · n_o {no:.5} · n_e {ne:.5}"));
         }
         if let Some(hit) = Contact::new(self, nm, self.axis().push(0.), None)
             && let Some([_, _, e]) = hit.arms(Stokes {

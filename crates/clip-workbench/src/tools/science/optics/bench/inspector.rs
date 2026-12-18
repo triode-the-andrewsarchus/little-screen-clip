@@ -1177,7 +1177,7 @@ fn emitter(
             "",
             0.1,
         );
-        ui.weak("Relative radiance cos(θ)ᵐ inside the cone. Zero keeps uniform radiance. A photo supplies one view.");
+        ui.weak("Relative radiance cos(θ)^m inside the cone. Zero keeps uniform radiance. A photo supplies one view.");
     }
     if let Some(name) = measured
         && p.emission == Emission::Photo

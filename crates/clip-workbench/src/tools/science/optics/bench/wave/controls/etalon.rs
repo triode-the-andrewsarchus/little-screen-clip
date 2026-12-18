@@ -1,7 +1,7 @@
 //! A local scan of one free spectral range at the center of the wedge.
 use super::super::super::imaging::plots::{AQUA, GOLD};
 use super::*;
-use egui::{Color32, RichText, Sense, pos2, vec2};
+use egui::{Color32, Sense, pos2, vec2};
 
 pub(super) fn gap(ui: &mut Ui, e: &mut Experiment, nm: f64) {
     let period = 0.0005 * nm;
@@ -68,16 +68,14 @@ pub(super) fn gap(ui: &mut Ui, e: &mut Experiment, nm: f64) {
         }
     });
     ui.horizontal_wrapped(|ui| {
-        ui.selectable_value(
-            &mut e.bright_port,
-            false,
-            RichText::new(format!("T {:.2}%", 100. * t)).color(AQUA),
-        );
-        ui.selectable_value(
-            &mut e.bright_port,
-            true,
-            RichText::new(format!("R {:.2}%", 100. * (1. - t))).color(GOLD),
-        );
+        for (reflect, label, power, color) in [(false, "T", t, AQUA), (true, "R", 1. - t, GOLD)] {
+            ui.colored_label(color, "●");
+            ui.selectable_value(
+                &mut e.bright_port,
+                reflect,
+                format!("{label} {:.2}%", 100. * power),
+            );
+        }
     });
     ui.horizontal_wrapped(|ui| {
         if ui.small_button("Snap to resonance").clicked() {

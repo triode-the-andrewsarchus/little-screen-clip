@@ -4,7 +4,7 @@ use egui::{DragValue, Label, Sense, Slider, Ui, emath::Numeric};
 use std::ops::RangeInclusive;
 
 /// Numeric drag field matching `science::field`, adding double-click on the
-/// label, middle/Alt-click on the box, and a subtle inline `↺` reset button
+/// label, middle/Alt-click on the box, and a subtle inline reset button
 /// while leaving double-click on the number free for keyboard entry.
 pub(super) fn reset_field(
     ui: &mut Ui,
@@ -64,7 +64,18 @@ pub(super) fn reset_field(
         }
         if changed
             && ui
-                .add_sized(reset_size, egui::Button::new("↺").frame(false))
+                .add_sized(
+                    reset_size,
+                    egui::Button::image(
+                        clip_ui::icons::Icon::RotateCcw
+                            .image_tinted(
+                                clip_ui::ui_ext::CONTROL_ICON_SIZE,
+                                ui.visuals().text_color(),
+                            )
+                            .alt_text("Reset"),
+                    )
+                    .frame(false),
+                )
                 .on_hover_text(format!(
                     "Reset to {default:.4}{}{}",
                     if unit.is_empty() { "" } else { " " },

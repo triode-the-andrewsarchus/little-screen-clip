@@ -268,7 +268,7 @@ impl Inspector {
         state(ui, light);
         graphics(ui, light, None);
         if self.pruned > 0 {
-            ui.weak(format!("{} paths pruned across the drawing.", self.pruned));
+            ui.weak(format!("Paths pruned in this diagram · {}", self.pruned));
         }
         s.interface(ui);
         ui.separator();
