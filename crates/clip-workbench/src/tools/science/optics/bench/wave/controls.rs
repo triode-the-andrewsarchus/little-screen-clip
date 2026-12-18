@@ -3,6 +3,7 @@ mod etalon;
 mod experiment;
 mod illumination;
 mod link;
+mod object;
 mod polarized;
 mod scale;
 mod texture;
@@ -15,6 +16,7 @@ use super::{
 use clip_optics::pupil::{Aberration, LABELS};
 use egui::{ComboBox, DragValue, Slider};
 pub(super) use link::Link;
+pub(super) use object::ObjectLayer;
 pub(super) use scale::Units;
 pub(super) use tutorial::Guide;
 
@@ -110,35 +112,33 @@ impl Lab {
         self.link = None;
         self.link_error = None;
         self.editor = Default::default();
+        self.object = Default::default();
         self.display = Default::default();
     }
 
-    pub(super) fn sidebar(
-        &mut self,
-        ui: &mut Ui,
-        project: &mut Project,
-        photo: &mut ImageInput,
-        item: Option<&crate::ClipItem>,
-        save: &mut ToolExport,
-        assets: &Assets,
-    ) {
-        let mode = project.wave.mode;
+    fn navigation(&mut self, ui: &mut Ui, s: &mut Settings) {
+        let mode = s.mode;
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut project.wave.mode, Mode::Relay, "4f processor");
-            ui.selectable_value(&mut project.wave.mode, Mode::Experiment, "Experiments");
-            ui.selectable_value(&mut project.wave.mode, Mode::Train, "Bench");
+            ui.selectable_value(&mut s.mode, Mode::Relay, "4f processor");
+            ui.selectable_value(&mut s.mode, Mode::Experiment, "Experiments");
+            ui.selectable_value(&mut s.mode, Mode::Train, "Bench");
         });
-        if mode != project.wave.mode {
+        if mode != s.mode {
             self.panel = Pane::Mask;
             self.animate = false;
             self.display = Default::default();
-            if project.wave.mode != Mode::Relay {
+            if s.mode != Mode::Relay {
                 self.display.focus = View::Output;
             }
         }
-        let relay = project.wave.mode == Mode::Relay;
-        let native = relay && (project.wave.input.photo() || project.wave.input.map());
-        if !native && self.panel == Pane::Native {
+        let relay = s.mode == Mode::Relay;
+        let native = relay && (s.input.photo() || s.input.map());
+        let available = match self.panel {
+            Pane::Native => native,
+            Pane::Object => relay,
+            _ => true,
+        };
+        if !available {
             self.panel = Pane::Light;
         }
         ui.horizontal_wrapped(|ui| {
@@ -150,17 +150,45 @@ impl Lab {
             ] {
                 ui.selectable_value(&mut self.panel, p, title);
             }
+            if relay {
+                let title = if s.object_mask.is_clear() {
+                    "Draw input"
+                } else {
+                    "Draw input · on"
+                };
+                if ui
+                    .selectable_value(&mut self.panel, Pane::Object, title)
+                    .on_hover_text("Paint an amplitude or phase transparency directly on the input")
+                    .clicked()
+                {
+                    self.display.focus = View::Input;
+                }
+            }
             if native {
                 ui.selectable_value(&mut self.panel, Pane::Native, "Render")
                     .on_hover_text("Render at the original photograph size");
             }
         });
+    }
+
+    pub(super) fn sidebar(
+        &mut self,
+        ui: &mut Ui,
+        project: &mut Project,
+        photo: &mut ImageInput,
+        item: Option<&crate::ClipItem>,
+        save: &mut ToolExport,
+        assets: &Assets,
+    ) {
+        self.navigation(ui, &mut project.wave);
+        let relay = project.wave.mode == Mode::Relay;
         ui.separator();
         ui.push_id(self.panel as u8, |ui| match self.panel {
             Pane::Mask if project.wave.mode == Mode::Train => self.train_controls(ui, project),
             Pane::Mask if !relay => self.experiment_controls(ui, project),
             Pane::Optics if !relay => self.beam(ui, &mut project.wave),
             Pane::Mask => self.mask(ui, project, item, save),
+            Pane::Object => self.object.controls(ui, &mut project.wave),
             Pane::Light => self.light(ui, project, photo, item, assets),
             Pane::Optics => self.optics(ui, project),
             Pane::Measure => self.measure(ui, &project.wave, save),
@@ -248,7 +276,7 @@ impl Lab {
         {
             self.editor.tool = editor::Tool::Inspect;
         }
-        self.editor.controls(ui, &mut s.mask, units);
+        self.editor.controls(ui, &mut s.mask, units, false);
     }
 
     fn light(
@@ -739,7 +767,9 @@ fn wavelengths(ui: &mut Ui, s: &mut Settings) {
 
 impl ResultSet {
     pub(super) fn has_phase(&self, view: View) -> bool {
-        (self.vector || self.coherent || matches!(view.plane(), Plane::Mask | Plane::Otf))
+        (self.vector
+            || self.coherent
+            || matches!(view.plane(), Plane::Mask | Plane::Transparency | Plane::Otf))
             && view.plane() != Plane::Psf
             && view != View::Difference
             && (view.plane() != Plane::Output || self.coherent)
@@ -747,7 +777,9 @@ impl ResultSet {
     pub(super) fn exportable_plane(&self, view: View) -> bool {
         self.has_phase(view)
             && !matches!(view.plane(), Plane::Otf | Plane::Spatial)
-            && (self.vector || self.coherent || view.plane() == Plane::Mask)
+            && (self.vector
+                || self.coherent
+                || matches!(view.plane(), Plane::Mask | Plane::Transparency))
     }
 }
 

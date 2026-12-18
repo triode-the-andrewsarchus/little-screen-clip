@@ -76,12 +76,16 @@ fn render_workbench() {
         ("Split detail by color", "color"),
         ("Find a repeated motif", "matched"),
         ("Cancel the background", "jones"),
+        ("Write in phase", "drawing"),
     ] {
         h.get_by_label("Try a 4f experiment").click();
         h.run_steps(3);
         h.get_by_label(example).click();
         h.hover_at(egui::pos2(940., 52.));
         capture(&mut h, name);
+        if name == "drawing" {
+            phase_drawing(&mut h);
+        }
         if name == "jones" {
             h.get_by_label("Parallel").click();
             capture(&mut h, "jones-parallel");
@@ -207,6 +211,38 @@ fn render_workbench() {
     h.set_size(vec2(680., 490.));
     capture(&mut h, "native-small");
     geometric_views(&mut h);
+}
+
+fn phase_drawing(h: &mut Harness<'_, Workshop>) {
+    use super::process::Plane;
+    let before = h.state().bench.project.wave.clone();
+    assert_eq!(before.object_mask.strokes.len(), 1);
+    let a = egui::pos2(517., 334.);
+    let b = egui::pos2(568., 455.);
+    super::super::drag_between(h, a, b);
+    h.hover_at(egui::pos2(964., 61.));
+    capture(h, "drawing-stroke");
+    let after = h.state().bench.project.wave.clone();
+    assert!(after.patch.is_none());
+    assert_eq!(after.mask, before.mask);
+    assert_eq!(after.object_mask.strokes.len(), 2);
+    let frame = h.state().bench.wave.job.result.as_ref().unwrap();
+    let field = frame.plane(Plane::Object).unwrap().field();
+    let point = after.object_mask.strokes[1].points[0];
+    let object = display::nearest(field.grid(), point);
+    let detector = display::nearest(field.grid(), point.map(|x| -x));
+    let z = field.samples()[object];
+    assert!((z.norm_sqr() - 1.).abs() < 1e-12);
+    assert!((z.arg().to_degrees() - 25.).abs() < 1e-9);
+    assert!(frame.detected[detector] > 1.6);
+    h.get_by_label("Undo").click();
+    h.run_steps(3);
+    assert_eq!(h.state().bench.project.wave, before);
+    h.get_by_label("Redo").click();
+    h.run_steps(3);
+    assert_eq!(h.state().bench.project.wave, after);
+    h.get_by_label("Mask").click();
+    h.run_steps(3);
 }
 
 fn until(

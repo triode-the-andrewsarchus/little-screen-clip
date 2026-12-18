@@ -7,6 +7,7 @@ pub(in super::super) enum Guide {
     Iris,
     Crossed,
     Phase,
+    Draw,
     Knife,
     Color,
     Transfer,
@@ -15,10 +16,11 @@ pub(in super::super) enum Guide {
     Focus,
 }
 
-const EXAMPLES: [(Guide, &str); 9] = [
+const EXAMPLES: [(Guide, &str); 10] = [
     (Guide::Iris, "Open the iris"),
     (Guide::Crossed, "Separate two textures"),
     (Guide::Phase, "Reveal transparent cells"),
+    (Guide::Draw, "Write in phase"),
     (Guide::Knife, "See a phase gradient"),
     (Guide::Color, "Split detail by color"),
     (Guide::Transfer, "Change the coherence"),
@@ -70,9 +72,19 @@ impl Guide {
                 });
                 mask.select_peak([10. * scale, 3. * scale], scale, true);
             }
-            Self::Phase => {
+            Self::Phase | Self::Draw => {
                 s.amplitude = "1".into();
-                s.phase = "0.42*exp(-185*(sqrt((x+0.32)^2+(y+0.23)^2)-0.21)^2) + 0.34*exp(-162*(sqrt((x-0.29)^2+(y-0.28)^2)-0.27)^2) - 0.29*exp(-36*((x-0.29)^2+(y+0.39)^2))".into();
+                if self == Self::Draw {
+                    s.object_mask.strokes.push(Stroke {
+                        points: vec![[-0.58, -0.46], [-0.41, -0.19], [-0.56, 0.12]],
+                        ink: clip_optics::mask::paint::Ink::Phase,
+                        phase_deg: 25.,
+                        conjugate: false,
+                        ..Default::default()
+                    });
+                } else {
+                    s.phase = "0.42*exp(-185*(sqrt((x+0.32)^2+(y+0.23)^2)-0.21)^2) + 0.34*exp(-162*(sqrt((x-0.29)^2+(y-0.28)^2)-0.27)^2) - 0.29*exp(-36*((x-0.29)^2+(y+0.39)^2))".into();
+                }
                 mask.preset = Preset::PhaseContrast;
                 mask.radius_mm = 0.5 * scale / s.width_mm;
                 mask.feather_mm = 2. * mask.radius_mm;
@@ -127,7 +139,7 @@ impl Guide {
         s
     }
 
-    fn hint(self) -> &'static str {
+    pub(super) fn hint(self) -> &'static str {
         match self {
             Self::Iris => {
                 "Drag a gold tip at the mask. The coarse vertical bars get through first. Keep opening until the horizontal stripes resolve."
@@ -137,6 +149,9 @@ impl Guide {
             }
             Self::Phase => {
                 "These cells transmit equal power. Change the central phase from +90° through zero to −90° and watch the contrast reverse."
+            }
+            Self::Draw => {
+                "Paint on the white Input. Your marks change phase while the light stays equally bright. The central Fourier phase disk reveals them upside down."
             }
             Self::Knife => {
                 "A smooth phase bump bends light to opposite sides. Rotate Angle through 180° to reverse the bright and dark sides."
@@ -177,6 +192,12 @@ impl Lab {
                         self.link_error = None;
                         self.display = Default::default();
                         self.editor = Default::default();
+                        self.object = Default::default();
+                        if guide == Guide::Draw {
+                            self.panel = Pane::Object;
+                            self.display.focus = View::Input;
+                            self.object.editor.pen.ink = clip_optics::mask::paint::Ink::Phase;
+                        }
                         self.peak = 0;
                         self.spatial = false;
                         self.job.paused = false;

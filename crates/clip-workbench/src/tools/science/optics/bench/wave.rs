@@ -241,6 +241,7 @@ enum Pane {
     Optics,
     Measure,
     Native,
+    Object,
 }
 #[derive(Default)]
 pub(super) struct Lab {
@@ -252,6 +253,7 @@ pub(super) struct Lab {
     all_bands: bool,
     mask_import: super::data::Import<Mask>,
     editor: editor::Editor,
+    object: controls::ObjectLayer,
     plate_grab: Option<plate::Grab>,
     display: display::Display,
     job: job::Preview,

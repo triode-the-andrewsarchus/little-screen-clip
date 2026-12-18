@@ -9,6 +9,11 @@ pub(in super::super) struct Units {
 }
 
 impl Units {
+    pub const MM: Self = Self {
+        mm_per_unit: 1.,
+        suffix: " mm",
+    };
+
     pub fn picker(ui: &mut Ui, spatial: &mut bool, relay: Relay, nm: f64) -> Self {
         ui.horizontal_wrapped(|ui| {
             ui.label("Coordinates");
@@ -31,10 +36,7 @@ impl Units {
                 suffix: " lp/mm",
             }
         } else {
-            Self {
-                mm_per_unit: 1.,
-                suffix: " mm",
-            }
+            Self::MM
         }
     }
 

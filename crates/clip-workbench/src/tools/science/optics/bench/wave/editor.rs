@@ -86,7 +86,9 @@ fn style(ui: &mut Ui, pen: &mut Stroke, units: Units) {
     }
     units.length(ui, "Soft edge", &mut pen.feather_mm, true);
     ui.checkbox(&mut pen.conjugate, "Conjugate pair")
-        .on_hover_text("Match amplitudes and reverse phase at the opposite frequency.");
+        .on_hover_text(
+            "Match amplitudes and reverse phase at the point opposite the optical axis.",
+        );
 }
 
 fn room(m: &Mask) -> usize {
@@ -108,12 +110,18 @@ impl Editor {
         m.strokes.extend(stops);
     }
 
-    pub fn controls(&mut self, ui: &mut Ui, m: &mut Mask, units: Units) {
-        ui.strong("Edit the spectrum");
+    pub fn controls(&mut self, ui: &mut Ui, m: &mut Mask, units: Units, object: bool) {
+        ui.strong(if object {
+            "Edit the object"
+        } else {
+            "Edit the spectrum"
+        });
         let before = self.tool;
         ui.horizontal_wrapped(|ui| {
             for (v, title) in Tool::ALL {
-                ui.selectable_value(&mut self.tool, v, title);
+                if !object || matches!(v, Tool::Draw | Tool::Move | Tool::Inspect) {
+                    ui.selectable_value(&mut self.tool, v, title);
+                }
             }
         });
         if self.tool != before {
@@ -137,6 +145,10 @@ impl Editor {
                 ui.weak("Drag a drawing or its reflected copy. Choose a layer below to adjust its settings.");
             }
         }
+        self.layers(ui, m, units);
+    }
+
+    fn layers(&mut self, ui: &mut Ui, m: &mut Mask, units: Units) {
         if self.selected.is_some_and(|i| i >= m.strokes.len()) {
             self.selected = None;
         }

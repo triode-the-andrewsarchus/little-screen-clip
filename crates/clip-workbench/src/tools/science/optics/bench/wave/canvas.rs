@@ -162,18 +162,23 @@ impl Lab {
                 };
                 vec![Input, Intermediate, Output, IntermediatePhase, second, last]
             }
-            Layout::Compare => vec![
-                Input,
-                if r.tile(self.display.spectrum).is_some() {
-                    self.display.spectrum
+            Layout::Compare => {
+                let spectrum = self.display.spectrum;
+                let plane = if r.tile(spectrum).is_some() {
+                    spectrum
                 } else {
                     Log
-                },
-                Output,
-                Mask,
-                MaskPhase,
-                Difference,
-            ],
+                };
+                let drawing = self.panel == Pane::Object
+                    || (self.panel == Pane::Measure
+                        && self.display.focus.plane() == Plane::Transparency);
+                let [amplitude, phase] = if drawing && r.tile(Transparency).is_some() {
+                    [Transparency, SheetPhase]
+                } else {
+                    [Mask, MaskPhase]
+                };
+                vec![Input, plane, Output, amplitude, phase, Difference]
+            }
             Layout::All => r.tiles.iter().map(|t| t.view).collect(),
         }
     }
@@ -289,10 +294,10 @@ impl Lab {
             if primary {
                 self.drag_plane(s, r, view, map.grid, origin, pos);
             }
-            if view.fourier() && self.panel != Pane::Measure {
+            let tool = self.drawing_tool(view);
+            if tool != Tool::Inspect {
                 self.edit_mask(&response, s, map, origin, pos);
-            }
-            if response.double_clicked() && (!view.fourier() || self.editor.tool == Tool::Inspect) {
+            } else if response.double_clicked() {
                 self.display.layout = Layout::Detail;
                 self.panel = Pane::Measure;
             }
@@ -301,6 +306,16 @@ impl Lab {
             }
         }
         self.overlays(&p, view, map, s, r);
+    }
+
+    fn drawing_tool(&self, view: View) -> Tool {
+        match self.panel {
+            Pane::Measure => Tool::Inspect,
+            Pane::Object if view.object() => self.object.editor.tool,
+            Pane::Object => Tool::Inspect,
+            _ if view.fourier() => self.editor.tool,
+            _ => Tool::Inspect,
+        }
     }
 
     fn drag_plane(
@@ -314,7 +329,11 @@ impl Lab {
     ) {
         if self.panel == Pane::Measure {
             self.display.profile.drag(view, g, origin, pos);
-        } else if view == View::Input && !r.vector && r.emitter.is_none() {
+        } else if self.panel != Pane::Object
+            && view == View::Input
+            && !r.vector
+            && r.emitter.is_none()
+        {
             // The padding is computational space outside the illuminated object.
             let half = 0.5 * s.width_mm;
             let [a, b] = [origin, pos].map(|q| q.map(|v| v.clamp(-half, half)));
@@ -338,30 +357,35 @@ impl Lab {
         origin: [f64; 2],
         pos: [f64; 2],
     ) {
-        if self.editor.tool == Tool::Plate {
+        if self.panel != Pane::Object && self.editor.tool == Tool::Plate {
             self.move_image(resp, s, origin, pos, 9. / f64::from(map.scale()));
             return;
         }
+        let (editor, mask) = if self.panel == Pane::Object {
+            (&mut self.object.editor, &mut s.object_mask)
+        } else {
+            (&mut self.editor, &mut s.mask)
+        };
         let pitch = map.grid.pitch_mm();
         let button = PointerButton::Primary;
         if resp.drag_started_by(button) {
-            self.editor.begin(&mut s.mask, origin, pitch);
+            editor.begin(mask, origin, pitch);
         }
         if resp.dragged_by(button) || resp.drag_stopped_by(button) {
-            self.editor.update(&mut s.mask, pos, pitch);
+            editor.update(mask, pos, pitch);
         }
         if resp.clicked() {
-            self.editor.begin(&mut s.mask, pos, pitch);
+            editor.begin(mask, pos, pitch);
         }
         if resp.double_clicked() {
-            self.editor.finish();
+            editor.finish();
         }
-        if resp.hovered() && self.editor.tool == Tool::Draw {
+        if resp.hovered() && editor.tool == Tool::Draw {
             let p = resp
                 .ctx
                 .layer_painter(resp.layer_id)
                 .with_clip_rect(resp.rect);
-            let radius = (self.editor.pen.radius_mm as f32 * map.scale()).clamp(2., 2000.);
+            let radius = (editor.pen.radius_mm as f32 * map.scale()).clamp(2., 2000.);
             p.circle_stroke(map.pos(pos), radius, (1., AQUA));
         }
     }
@@ -412,8 +436,12 @@ impl Lab {
                 p.circle_stroke(map.pos(s.mask.center_mm), radius, (1., AQUA));
             }
         }
-        if let Some(stroke) = self.editor.selected.and_then(|i| s.mask.strokes.get(i))
-            && matches!(self.editor.tool, Tool::Move | Tool::Draw)
+        Self::drawing_guides(p, map, &self.editor, &s.mask);
+    }
+
+    fn drawing_guides(p: &egui::Painter, map: Map, editor: &editor::Editor, mask: &Mask) {
+        if let Some(stroke) = editor.selected.and_then(|i| mask.strokes.get(i))
+            && matches!(editor.tool, Tool::Move | Tool::Draw)
         {
             let points = &stroke.points;
             if stroke.shape == clip_optics::mask::paint::Shape::Polygon {
@@ -427,7 +455,8 @@ impl Lab {
         }
     }
     fn overlays(&self, p: &egui::Painter, view: View, map: Map, s: &Settings, r: &ResultSet) {
-        if !r.vector
+        if self.panel != Pane::Object
+            && !r.vector
             && r.emitter.is_none()
             && view.plane() == Plane::Object
             && let Some(patch) = s.patch
@@ -439,7 +468,9 @@ impl Lab {
             );
             p.rect_stroke(rect, 0., (1.5, GOLD), StrokeKind::Inside);
         }
-        if view.fourier() {
+        if self.panel == Pane::Object && view.object() {
+            Self::drawing_guides(p, map, &self.object.editor, &s.object_mask);
+        } else if view.fourier() && self.panel != Pane::Object {
             self.fourier_guides(p, map, s, r);
         }
         if self.panel == Pane::Measure
@@ -475,6 +506,10 @@ impl ResultSet {
             controls::readout(ui, self, view, idx, s);
             if panel == Pane::Measure {
                 ui.weak("Click to probe · select Ruler and drag to measure");
+            } else if panel == Pane::Object {
+                if view.object() {
+                    ui.weak("Edit the sheet here · scroll to zoom · middle drag to pan");
+                }
             } else if view.fourier() {
                 ui.weak("Edit here · scroll to zoom · middle drag to pan");
             } else if view == View::Input && !self.vector && self.emitter.is_none() {
@@ -563,7 +598,7 @@ impl display::Display {
         title.on_hover_text(format!("{} · Toggle large view", r.title(view)));
         let p = ui.painter_at(outer);
         p.rect_filled(outer, 0., Color32::from_rgb(13, 15, 21));
-        let image = matches!(view.plane(), Plane::Object | Plane::Output);
+        let image = view.object() || view.plane() == Plane::Output;
         let viewport = if view.fourier() {
             &mut self.frequency
         } else if image {

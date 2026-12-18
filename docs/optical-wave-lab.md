@@ -5,6 +5,7 @@ Open **Science → Optics → Optical bench** or run `clip-workbench --tool opti
 The source contains two crossing patterns. The Fourier plane has a central spot and two pairs of smaller spots. An opaque pair of stops blocks one pattern. Try **Pair 2 → Suppress** to change which stripes survive. **Isolate** passes only the selected pair. The brightness pattern can repeat twice as often as the electric field because the detector measures its squared magnitude.
 
 - [Process a photograph](#process-a-photograph)
+- [Draw on the object](#draw-on-the-object)
 - [Work with the Fourier plane](#work-with-the-fourier-plane)
 - [Inspect fields and measure fringes](#inspect-fields-and-measure-fringes)
 - [Run wave experiments](#run-wave-experiments)
@@ -24,7 +25,7 @@ The source contains two crossing patterns. The Fourier plane has a central spot 
 4. Set **Three wavelengths · RGB** under **Input** to see each color pass through the same physical mask. Green sets the reference grid and phase readouts. A red pattern of a given spatial frequency lands farther from the axis than a blue one for equal focal lengths.
 5. Select a plane and open **Inspect** for measurements or a display copy. **Render → Render original pixels** computes at the source sampling for compatible photographs. Enable **Rotate output upright** if desired. Inspect the split or blink view at 1:1 before saving. Use PNG for the displayed result, float TIFF for linear intensity and a Stokes file for polarized detector data.
 
-An ideal 4f relay spaces the object, first lens, mask, second lens and detector by `f₁, f₁, f₂, f₂`. Two forward transforms invert **both** axes. Signed magnification is `−f₂/f₁`. The difference view compares against the inverted, scaled original. The geometric camera uses its own back-of-plate viewing convention. Display normalization can make a weak signal look bright. Turn off **Normalize output peak** under **Display exposure** or compare the numbers under **Inspect** to judge loss.
+An ideal 4f relay spaces the object, first lens, mask, second lens and detector by `f₁, f₁, f₂, f₂`. Two forward transforms invert **both** axes. Signed magnification is `−f₂/f₁`. The difference view compares against the inverted, scaled light leaving the object, including any sheet you draw. The split view in Render retains the original photograph. The geometric camera uses its own back-of-plate viewing convention. Display normalization can make a weak signal look bright. Turn off **Normalize output peak** under **Display exposure** or compare the numbers under **Inspect** to judge loss.
 
 ### Choose an object
 
@@ -52,6 +53,16 @@ Under **Fourier-plane polarization**, choose how the second eigenpolarization se
 
 Enable **Viewing analyzer**. Drag its angle under the bench. For a uniform incident polarization, choose **Parallel** to match it or **Crossed** to reject it. These buttons set both orientation and ellipticity. The output and difference show the analyzer reading. The Stokes map and any coherent field export retain both components before the viewing analyzer. Open **Inspect** and click in the spectrum. Switch between **Before mask** and **After mask** at the same physical point. Compare total incident and transmitted intensity and the polarization ellipse. The local transmission includes both polarization components, even when the mask display shows only the first eigenaxis. For a Stokes emitter the unfiltered spectrum is uniform. An anisotropic mask can change its polarization from point to point without creating a single coherent field.
 
+## Draw on the object
+
+Try **Mask → Try a 4f experiment → Write in phase**. Draw on the white input. The phase view shows your brush marks while the input intensity stays constant. The detector sees a bright, inverted drawing because the Fourier mask delays the central order. Choose **Mask** and change the phase disk from +90° to zero to make the drawing disappear. Continue to −90° for dark marks.
+
+**Draw input** inserts a thin sheet immediately in front of the object’s light on its way to lens 1. Paint directly on the input, sheet amplitude or sheet phase. Use **Cut openings** for a fresh opaque base with a fully transmitting pen. Try drawing two openings, then inspect their fringe spacing in the Fourier plane. **Clear sheet** removes the sheet while retaining the source and Fourier filter.
+
+- **Base transmission** can supply a disk, annulus, edge, vortex or formula. Each drawing sets the sheet's amplitude or phase. **Erase** restores the base. Undo and redo apply to complete strokes.
+- A painted amplitude of 0.5 transmits one quarter of the incident power. Painting an opening cannot create light where the underlying source is black. A phase stroke alone preserves intensity. Independent emitters ignore common local phase.
+- Both editors keep their own pen and selected drawing. **Draw input · on** means the sheet still acts on the 4f input, including after you swap photographs. The project retains both sheets. **Render original pixels** resamples their physical coordinates at the native pitch.
+
 ## Work with the Fourier plane
 
 **Try a 4f experiment** loads a complete editable configuration. Undo restores the previous project. The wavelength is shared with the bench. Examples with a physical stop set its initial radius for the current wavelength.
@@ -61,6 +72,7 @@ Enable **Viewing analyzer**. Drag its angle under the bench. For a uniform incid
 | Open the iris | Open the stop until the coarse bars resolve, then look for the finer pattern. |
 | Separate two textures | Switch between the two pairs. Compare suppression with isolation. |
 | Reveal transparent cells | Sweep the central phase from +90° through zero to −90°. A transparent phase object disappears at zero and reverses contrast. |
+| Write in phase | Draw a transparent shape directly on the input and reveal it with a Fourier phase disk. |
 | See a phase gradient | Rotate the knife edge by 180°. The bright side of a smooth phase bump changes sides. |
 | Split detail by color | At 0.45 mm only blue resolves the bars. Try 0.515 mm, then 0.62 mm. |
 | Change the coherence | Increase **Input → Source share** from zero to one. These stripes lie between the incoherent and coherent cutoffs. |

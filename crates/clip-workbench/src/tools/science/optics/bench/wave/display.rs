@@ -12,6 +12,8 @@ use std::sync::atomic::AtomicBool;
 pub(super) enum View {
     Input,
     InputPhase,
+    Transparency,
+    SheetPhase,
     Spectrum,
     Intensity,
     #[default]
@@ -40,6 +42,8 @@ pub(super) enum View {
 impl View {
     pub fn short(self) -> Option<&'static str> {
         Some(match self {
+            Self::Transparency => "Object |t|",
+            Self::SheetPhase => "Object phase",
             Self::Spectrum => "Fourier |E|",
             Self::Intensity => "Fourier I",
             Self::Mask => "Mask |t|",
@@ -57,6 +61,8 @@ impl View {
         match self {
             Self::Input => "Input",
             Self::InputPhase => "Input phase",
+            Self::Transparency => "Object mask · amplitude",
+            Self::SheetPhase => "Object mask · phase",
             Self::Spectrum => "Fourier amplitude",
             Self::Intensity => "Fourier intensity",
             Self::Log => "Fourier · log I",
@@ -85,6 +91,7 @@ impl View {
         match self {
             Self::Input | Self::InputPhase => Plane::Object,
             Self::Mask | Self::MaskPhase => Plane::Mask,
+            Self::Transparency | Self::SheetPhase => Plane::Transparency,
             Self::Filtered => Plane::Filtered,
             Self::Output | Self::OutputPhase | Self::Difference => Plane::Output,
             Self::Psf => Plane::Psf,
@@ -96,6 +103,10 @@ impl View {
             _ => Plane::Spectrum,
         }
     }
+    pub fn object(self) -> bool {
+        matches!(self.plane(), Plane::Object | Plane::Transparency)
+    }
+
     pub fn fourier(self) -> bool {
         matches!(
             self.plane(),
@@ -106,6 +117,7 @@ impl View {
         matches!(
             self,
             Self::InputPhase
+                | Self::SheetPhase
                 | Self::Phase
                 | Self::MaskPhase
                 | Self::OutputPhase
@@ -233,7 +245,7 @@ pub(super) fn mono(field: &Field, view: View, log_span: f64) -> RgbaImage {
             return Rgba(phase_color(z, max * 1e-16));
         }
         let v = match view {
-            View::Mask | View::Mtf => z.norm(),
+            View::Mask | View::Transparency | View::Mtf => z.norm(),
             View::Spectrum => (z.norm_sqr() / max).sqrt(),
             View::Intensity => z.norm_sqr() / max,
             View::Psf => super::super::visual::log_intensity(z.re / max.sqrt(), log_scale),
@@ -303,6 +315,8 @@ pub(super) fn textures(
             Psf,
             Mtf,
             Ptf,
+            Transparency,
+            SheetPhase,
             Polarization,
             Circular,
         ]
@@ -362,7 +376,10 @@ impl Display {
     /// have different pitches, different spans or both in a Fourier plane.
     pub fn probe(&self, view: View, grid: Grid) -> Option<usize> {
         let (anchor, at) = self.sample?;
-        if anchor.plane() != view.plane() && !(anchor.fourier() && view.fourier()) {
+        if anchor.plane() != view.plane()
+            && !(anchor.fourier() && view.fourier())
+            && !(anchor.object() && view.object())
+        {
             return None;
         }
         if at.iter().any(|v| v.abs() > grid.span_mm() * 0.5) {

@@ -587,6 +587,8 @@ fn object_phase_and_amplitude_change_the_cached_incident_field_and_erase_cleanly
             });
         }
         let frame = render(&ctx, &s, &assets, 550., cache, &cancel).unwrap();
+        assert_eq!(frame.tile(View::Transparency).is_some(), ink.is_some());
+        assert_eq!(frame.tile(View::SheetPhase).is_some(), ink.is_some());
         let field = frame.plane(Plane::Object).unwrap().field();
         assert!((field.samples()[dc] - z).norm() < 1e-12);
         assert!((frame.detected[dc] - z.norm_sqr()).abs() < 1e-11);
@@ -621,6 +623,10 @@ fn independent_emission_is_sensitive_to_object_attenuation_but_blind_to_its_phas
         &false.into(),
     )
     .unwrap();
+    assert!(r.exportable_plane(View::SheetPhase));
+    assert!(!r.exportable_plane(View::Input));
+    assert!(r.tile(View::SheetPhase).is_some());
+    assert!(r.tile(View::InputPhase).is_none());
     for plane in [Plane::Object, Plane::Output] {
         let light = r.observed(plane, 32 * 64 + 32);
         for (actual, expected) in light.into_iter().zip([0.25, 0.15, 0.2, 0.]) {
