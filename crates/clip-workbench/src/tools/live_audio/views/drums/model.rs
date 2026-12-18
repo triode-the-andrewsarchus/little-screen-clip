@@ -1272,6 +1272,21 @@ impl Polar {
 }
 
 impl Piece {
+    pub fn with_mics(mut self, other: &Self) -> Self {
+        self.level = other.level;
+        self.bottom = other.bottom;
+        self.invert = other.invert;
+        self.close = other.close;
+        self.inside = other.inside;
+        self.radial = other.radial;
+        self.azimuth = other.azimuth;
+        self.angle = other.angle;
+        self.polar = other.polar;
+        self.under = other.under;
+        self.proximity = other.proximity;
+        self
+    }
+
     pub fn move_top(&mut self, degrees: f32) {
         // Old kits stored one azimuth for both mics. Preserve the
         // previous underside location when the top mic first moves.

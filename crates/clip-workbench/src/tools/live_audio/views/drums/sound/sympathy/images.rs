@@ -3,15 +3,6 @@
 use super::*;
 use acoustics::Quality;
 
-fn enabled(t: &acoustics::Treatment) -> bool {
-    t.reflected_coupling && t.quality != Quality::Direct
-}
-
-pub(in super::super) fn boundary_change(a: &Room, b: &Room) -> bool {
-    let settings = |s: &Room| enabled(&s.treatment).then(|| (s.size(), s.treatment.surfaces()));
-    settings(a) != settings(b)
-}
-
 // A separate quota for low overheads and nearby walls keeps them from
 // disappearing behind a hard floor. Take the union of both endpoints'
 // best paths, never an independent choice in each direction.
@@ -61,7 +52,7 @@ impl Image {
 }
 
 fn selected(k: &Kit, g: &Geometry) -> Vec<Image> {
-    if !enabled(&k.space.treatment) {
+    if !k.space.reflected_coupling() {
         return Vec::new();
     }
     let quota = match k.space.treatment.quality {

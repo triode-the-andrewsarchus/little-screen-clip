@@ -239,6 +239,18 @@ pub struct Decay {
 }
 
 impl Room {
+    pub fn reflected_coupling(&self) -> bool {
+        self.treatment.reflected_coupling && self.treatment.quality != Quality::Direct
+    }
+
+    pub fn coupling_changed(&self, other: &Room) -> bool {
+        let settings = |s: &Room| {
+            s.reflected_coupling()
+                .then(|| (s.size(), s.treatment.surfaces()))
+        };
+        settings(self) != settings(other)
+    }
+
     pub fn size(&self) -> Point {
         Point::new(self.width, self.depth, self.ceiling)
     }

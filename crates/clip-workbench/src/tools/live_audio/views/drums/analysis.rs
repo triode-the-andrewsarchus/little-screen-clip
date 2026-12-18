@@ -11,6 +11,47 @@ mod reference;
 mod resonance;
 use voice::RATE;
 
+// A strike from rest depends on the contact and pickup, not the running
+// pattern, output protection, or any controls downstream of the close pair.
+#[derive(PartialEq)]
+struct Trial {
+    id: usize,
+    action: Action,
+    angle: f32,
+    grip: u8,
+    direct: Option<ClosePath>,
+}
+
+#[derive(PartialEq)]
+struct ClosePath {
+    bounds: placement::Bounds,
+    position: [f32; 2],
+    stand: placement::Stand,
+    surfaces: (
+        acoustics::Quality,
+        [acoustics::Material; 6],
+        Option<acoustics::Rug>,
+    ),
+}
+
+impl Trial {
+    fn new(k: &Kit, play: &Play) -> Self {
+        let id = play.selected;
+        Self {
+            id,
+            action: play.repeat(),
+            angle: play.angle[id],
+            grip: play.grips[id],
+            direct: (!play.bypass_mics).then(|| ClosePath {
+                bounds: placement::Bounds::new(k),
+                position: k.positions.0[id],
+                stand: k.placement.stands[id],
+                surfaces: k.space.treatment.surfaces(),
+            }),
+        }
+    }
+}
+
 #[derive(Default, Clone)]
 struct Hit {
     raw: bool,

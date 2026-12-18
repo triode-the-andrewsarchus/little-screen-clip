@@ -6,8 +6,6 @@ use fearless_simd::{Level, Simd, dispatch};
 use wide::f32x4;
 mod images;
 
-pub(super) use images::boundary_change;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Link {
     pub(super) delay: usize,

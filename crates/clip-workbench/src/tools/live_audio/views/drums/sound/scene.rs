@@ -92,18 +92,7 @@ pub(super) fn mechanical_change(next: &Piece, previous: &Piece) -> bool {
         return false;
     }
     // Stage, pick and continuous playing controls do not change construction.
-    let mut prior = *previous;
-    prior.level = next.level;
-    prior.bottom = next.bottom;
-    prior.invert = next.invert;
-    prior.close = next.close;
-    prior.inside = next.inside;
-    prior.radial = next.radial;
-    prior.azimuth = next.azimuth;
-    prior.angle = next.angle;
-    prior.polar = next.polar;
-    prior.under = next.under;
-    prior.proximity = next.proximity;
+    let mut prior = previous.with_mics(next);
     prior.open = next.open;
     prior.stick = next.stick;
     prior.tip = next.tip;
@@ -238,7 +227,7 @@ impl<'a> Change<'a> {
                 }
             }
         }
-        if tuned | moved != 0 || sympathy::boundary_change(&a.space, &b.space) {
+        if tuned | moved != 0 || a.space.coupling_changed(&b.space) {
             network.update(b, g, after, Some(banks), moved, tuned);
         } else if a.coupling == b.coupling {
             return None;

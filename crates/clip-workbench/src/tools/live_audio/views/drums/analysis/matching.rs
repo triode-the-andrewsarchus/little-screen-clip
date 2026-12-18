@@ -70,7 +70,7 @@ use std::sync::atomic::AtomicBool;
 
 pub(super) struct Fit {
     piece: Piece,
-    play: Play,
+    trial: Trial,
     hz: f32,
     job: Task<Piece>,
 }
@@ -156,8 +156,10 @@ fn refine(
 }
 
 impl Fit {
-    fn active(&self, play: Play, piece: Piece, hz: f32) -> bool {
-        self.piece == piece && self.play == play && self.hz == hz
+    fn active(&self, play: Play, kit: &Kit, hz: f32) -> bool {
+        self.hz == hz
+            && self.piece == kit.pieces[play.selected]
+            && self.trial == Trial::new(kit, &play)
     }
 }
 
@@ -214,7 +216,7 @@ impl Tuner {
         {
             self.fit = None;
         }
-        if let Some(fit) = self.fit.take().filter(|fit| fit.active(play, piece, hz)) {
+        if let Some(fit) = self.fit.take().filter(|fit| fit.active(play, kit, hz)) {
             match fit.job.poll() {
                 Some(Ok(tuned)) => {
                     kit.pieces[id] = tuned;
@@ -245,7 +247,7 @@ impl Tuner {
                     });
                     self.fit = Some(Fit {
                         piece,
-                        play,
+                        trial: Trial::new(kit, &play),
                         hz,
                         job,
                     });

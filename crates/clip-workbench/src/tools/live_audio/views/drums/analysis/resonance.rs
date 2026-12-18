@@ -89,6 +89,33 @@ pub(super) struct Check {
     error: Option<String>,
 }
 
+// Ring check hears the close pair and its early arrivals, or raw voices.
+// Keep all mechanical receivers, including reflected pressure, in the key.
+fn same_probe(
+    (old, prior, plates): &(Kit, Play, Plates),
+    k: &Kit,
+    play: &Play,
+    next: &Plates,
+) -> bool {
+    Trial::new(old, prior) == Trial::new(k, play)
+        && play.percussion == prior.percussion
+        && old.present == k.present
+        && old.coupling == k.coupling
+        && placement::Bounds::new(old) == placement::Bounds::new(k)
+        && !old.space.coupling_changed(&k.space)
+        && k.bank(play.percussion).all(|i| {
+            let mut p = old.pieces[i];
+            if play.bypass_mics {
+                p = p.with_mics(&k.pieces[i]);
+            }
+            p == k.pieces[i]
+                && old.positions.0[i] == k.positions.0[i]
+                && old.placement.stands[i] == k.placement.stands[i]
+                && prior.grips[i] == play.grips[i]
+                && plates.serial(i) == next.serial(i)
+        })
+}
+
 impl Check {
     pub(super) fn cancel(&mut self) {
         self.input = None;
@@ -100,7 +127,11 @@ impl Check {
 
     fn update(&mut self, ui: &Ui, kit: Kit, play: Play, plates: Plates) {
         let now = ui.input(|i| i.time);
-        if self.input.as_deref() != Some(&(kit, play, plates.clone())) {
+        if !self
+            .input
+            .as_deref()
+            .is_some_and(|old| same_probe(old, &kit, &play, &plates))
+        {
             if self
                 .held
                 .is_some_and(|(source, raw, _)| source != play.selected || raw != play.bypass_mics)
@@ -333,6 +364,55 @@ impl Ring {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn monitoring_changes_do_not_restart_a_controlled_strike_or_change_its_result() {
+        let plates = Plates::default();
+        let k = Kit::default();
+        let p = Play::default();
+        let original = (k, p, plates.clone());
+        let mut next = k;
+        let mut play = p;
+        play.bpm += 20.;
+        play.groove = sound::Pattern::Shuffle;
+        play.looping = true;
+        play.protect_output = false;
+        play.solo = 4;
+        next.bleed = 0.88;
+        next.space.spacing += 0.3;
+        next.space.treatment.modes = false;
+        next.channels[KICK].trim += 2.;
+        next.pieces[TIMP].move_top(74.);
+        let same = |kit: &Kit, play: &Play| same_probe(&original, kit, play, &plates);
+        assert!(same(&next, &play));
+        let a = measure(k, p, plates.clone(), &AtomicBool::new(false)).unwrap();
+        let b = measure(next, play, plates.clone(), &AtomicBool::new(false)).unwrap();
+        for (a, b) in a.iter().zip(&b) {
+            assert_eq!(a.envelope, b.envelope);
+        }
+        assert!(Trial::new(&k, &p) == Trial::new(&next, &play));
+        assert!(!same(
+            &next,
+            &Play {
+                strength: 0.2,
+                ..play
+            }
+        ));
+        next.placement.stands[SNARE].height = Some(0.8);
+        assert!(Trial::new(&k, &p) != Trial::new(&next, &play));
+        assert!(!same(&next, &play));
+        next = k;
+        next.pieces[KICK].move_top(57.);
+        assert!(!same(&next, &play));
+        play.bypass_mics = true;
+        let raw = (k, play, plates.clone());
+        assert!(same_probe(&raw, &next, &play, &plates));
+        next.space.treatment.reflected_coupling = true;
+        assert!(!same_probe(&raw, &next, &play, &plates));
+        next = k;
+        next.pieces[SNARE].offsets[0][1] = 32;
+        assert!(!same_probe(&raw, &next, &play, &plates));
+    }
 
     #[test]
     fn raw_receivers_and_tuning_trials_work_with_silent_capsules() {

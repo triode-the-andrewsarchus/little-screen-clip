@@ -79,7 +79,7 @@ impl Default for Play {
         }
     }
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Action {
     Hit(usize, f32, f32),
     SecondPedal(f32, f32),
