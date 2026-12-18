@@ -140,4 +140,86 @@ fn render_workbench() {
     capture(&mut h, "native");
     h.set_size(vec2(680., 490.));
     capture(&mut h, "native-small");
+    geometric_views(&mut h);
+}
+
+fn until(
+    h: &mut Harness<'_, Workshop>,
+    name: &str,
+    ready: impl Fn(&Harness<'_, Workshop>) -> bool,
+) {
+    h.run_steps(3);
+    let start = Instant::now();
+    while !ready(h) {
+        if start.elapsed() > Duration::from_secs(120) {
+            capture(h, &format!("timeout-{name}"));
+            panic!("Timed out at {name}");
+        }
+        std::thread::sleep(Duration::from_millis(16));
+        h.step();
+    }
+}
+
+fn geometric_views(h: &mut Harness<'_, Workshop>) {
+    use super::super::{drag_between, imaging, presets};
+    let bench = &mut h.state_mut().bench;
+    bench.install(presets::make(2, 11));
+    h.set_size(vec2(1280., 850.));
+    h.run_steps(3);
+    let point = egui::pos2(842., 551.);
+    drag_between(h, point, point);
+    h.hover_at(egui::pos2(720., 94.));
+    capture(h, "brewster");
+    assert!(h.state().bench.ray_inspector.selected().is_some());
+    h.set_size(vec2(680., 490.));
+    capture(h, "brewster-small");
+    let bench = &mut h.state_mut().bench;
+    bench.install(presets::make(5, 4));
+    bench.project.scene[3].half = 4.8;
+    bench.project.imaging.active = true;
+    bench.project.imaging.rays = 16;
+    bench.project.rgb = false;
+    bench.page = imaging::Page::Quality;
+    h.set_size(vec2(1280., 850.));
+    h.run_steps(3);
+    h.get_by_label("Hybrid · wave PSF").click();
+    until(h, "refocus", |h| {
+        h.query_by_label("Min RMS focus").is_some()
+    });
+    h.get_by_label("Min RMS focus").click();
+    for (page, name) in [
+        ("Point spread", "hybrid"),
+        ("Pupil & OPD", "pupil"),
+        ("Transfer", "mtf"),
+        ("Field & focus", "survey"),
+        ("Ray fans", "fans"),
+        ("Image comparison", "comparison"),
+    ] {
+        h.run_steps(2);
+        h.get_by_label(page).click();
+        until(h, name, |h| {
+            h.query_by_label_contains("Strehl ").is_some()
+                && h.query_by_label_contains("Calculating pupil").is_none()
+        });
+        capture(h, name);
+    }
+    assert!(h.query_by_label("With aberrations").is_some());
+    h.set_size(vec2(680., 490.));
+    capture(h, "comparison-small");
+    h.set_size(vec2(1280., 850.));
+    h.run_steps(2);
+    h.get_by_label("Bench").click();
+    until(h, "plate", |h| {
+        h.query_by_label_contains("of rays received").is_some()
+    });
+    capture(h, "plate");
+    let point = egui::pos2(1046., 710.);
+    drag_between(h, point, point);
+    h.hover_at(egui::pos2(956., 77.));
+    until(h, "trace", |h| {
+        h.state().bench.preview.detector_path().is_some()
+    });
+    capture(h, "trace");
+    h.set_size(vec2(680., 490.));
+    capture(h, "trace-small");
 }
