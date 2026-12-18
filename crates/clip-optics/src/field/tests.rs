@@ -216,3 +216,40 @@ fn band_limited_angular_spectrum_uses_the_gradient_along_both_axes() {
     );
     assert!(g.sampling_warning(0., Propagation::FarField).is_none());
 }
+
+#[test]
+fn gaussian_diffraction_converges_in_complex_amplitude_with_pitch_and_padding() {
+    // Infinite Gaussian Fresnel solution including Gouy and carrier phase.
+    let error = |g: Grid, side: usize, waist: f64, z: f64| {
+        let lambda = g.wavelength_mm();
+        let q = C::new(1., lambda * z / (0.5 * TAU * waist * waist));
+        let exact = Field::generate(g, |x, y| {
+            phasor(z / lambda) * (-C::from((x * x + y * y) / waist.powi(2)) / q).exp() / q
+        });
+        let mut field =
+            Field::generate(g, |x, y| C::from((-(x * x + y * y) / waist.powi(2)).exp()))
+                .resize_window(side)
+                .unwrap();
+        field.propagate(z, Propagation::Fresnel).unwrap();
+        relative(&exact, &field.resize_window(g.side()).unwrap())
+    };
+    let sampled =
+        [32, 64, 128].map(|n| error(Grid::new(n, 1.28 / n as f64, 500.).unwrap(), n, 0.042, 8.));
+    assert!(
+        sampled[0] > 1e-3 && sampled[1] < sampled[0] * 0.01 && sampled[2] < 2e-12,
+        "pitch {sampled:?}"
+    );
+    let g = Grid::new(64, 0.00625, 500.).unwrap();
+    let padded = [64, 128, 256, 512].map(|n| error(g, n, 0.036, 36.));
+    assert!(
+        padded[0] > 0.05 && padded[1] < padded[0] * 0.01 && padded[2] < 1e-10 && padded[3] < 1e-10,
+        "padding {padded:?}"
+    );
+    assert!(g.sampling_warning(36., Propagation::Fresnel).is_some());
+    assert!(
+        Grid::new(512, g.pitch_mm(), 500.)
+            .unwrap()
+            .sampling_warning(36., Propagation::Fresnel)
+            .is_none()
+    );
+}

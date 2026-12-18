@@ -237,3 +237,37 @@ fn wedge_ports_conserve_each_stokes_component_and_recover_incoherent_limit() {
         }
     }
 }
+
+#[test]
+fn babinet_complements_converge_to_the_complex_poisson_spot() {
+    let mut errors = Vec::new();
+    let z = 90.;
+    let radius = 0.25;
+    let lambda = 0.0005;
+    let expected = phasor(z / lambda) * phasor(radius * radius / (2. * lambda * z));
+    for n in [64, 128, 256, 512] {
+        // Increase the mesh size and window together to keep the sampled
+        // Fresnel kernel at its balanced transfer distance.
+        let g = Grid::new(n, (lambda * z / n as f64).sqrt(), 500.).unwrap();
+        let field = Jones::polarized(Field::generate(g, |_, _| C::from(1.)), 0., 0.);
+        let sample = |kind| {
+            let e = Experiment {
+                kind,
+                radius_mm: radius,
+                model: Propagation::Fresnel,
+                distance_mm: z,
+                ..Default::default()
+            };
+            e.run(&field, &false.into()).unwrap().detector.components()[0].samples()
+                [n * (n + 1) / 2]
+        };
+        let disk = sample(Kind::Poisson);
+        let hole = sample(Kind::Airy);
+        assert!((disk + hole - phasor(z / lambda)).norm() < 1e-10);
+        errors.push((disk - expected).norm());
+    }
+    assert!(
+        errors[3] < 0.025 && errors[3] < 0.25 * errors[0],
+        "{errors:?}"
+    );
+}

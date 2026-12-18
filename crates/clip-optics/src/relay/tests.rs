@@ -297,3 +297,41 @@ fn incoherent_floor_mixes_powers_in_the_pupil_and_at_the_detector() {
         assert!((frame.out.power() - front.object.power()).abs() < 1e-10);
     }
 }
+
+#[test]
+fn unequal_decentered_finite_pupils_reproduce_the_analytic_gaussian_image_and_phase_ramp() {
+    let g = Grid::new(512, 0.01, 550.).unwrap();
+    let mut relay = Relay {
+        model: Model::Fresnel,
+        ..Default::default()
+    };
+    let (f1, f2) = (50., 75.);
+    let (a, b) = ([0.03, 0.045], [-0.06, -0.03]);
+    for (lens, (f, center)) in relay.lenses.iter_mut().zip([(f1, a), (f2, b)]) {
+        lens.focal_mm = f;
+        lens.radius_mm = 1.15;
+        lens.center_mm = center;
+    }
+    let sample = |x: f64, y: f64| {
+        C::from((-((x - 0.085).powi(2) + (y + 0.077).powi(2)) / 0.118_f64.powi(2)).exp())
+    };
+    let object = Field::generate(g, sample);
+    let frame = run(relay, object.clone(), &Mask::default(), 1.);
+    assert!(frame.warnings.is_empty(), "{:?}", frame.warnings);
+    let scale = f1 / f2;
+    let exact = Field::generate(g, |x, y| {
+        let (u, v) = (x - b[0], y - b[1]);
+        let path = 2. * (f1 + f2) + (u * (b[0] - a[0]) + v * (b[1] - a[1])) / f2;
+        -scale * sample(a[0] - scale * u, a[1] - scale * v) * phasor(path / g.wavelength_mm())
+    });
+    let energy = object.power();
+    let difference: f64 = exact
+        .samples()
+        .iter()
+        .zip(frame.out.samples())
+        .map(|(a, b)| (a - b).norm_sqr())
+        .sum();
+    let relative = (difference * g.pitch_mm().powi(2) / energy).sqrt();
+    assert!(relative < 2e-8, "field residual {relative:e}");
+    assert!((frame.out.power() / energy - 1.).abs() < 1e-10);
+}
