@@ -105,9 +105,13 @@ impl Light {
     }
 }
 
-fn highlight([r, g, b]: Rgb) -> Rgb {
-    let weight = (0.2126 * r + 0.7152 * g + 0.0722 * b).sqrt().min(1.);
-    [r, g, b].map(|v| v * weight)
+pub(in super::super) fn highlight_weight([r, g, b]: Rgb) -> f32 {
+    (0.2126 * r + 0.7152 * g + 0.0722 * b).sqrt().min(1.)
+}
+
+pub(in super::super) fn highlight(rgb: Rgb) -> Rgb {
+    let weight = highlight_weight(rgb);
+    rgb.map(|v| v * weight)
 }
 
 impl Request {

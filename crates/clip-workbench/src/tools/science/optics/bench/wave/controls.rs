@@ -113,6 +113,7 @@ impl Lab {
         self.frequency.suspend();
     }
     pub(in super::super) fn reset_view(&mut self) {
+        self.camera_plate = None;
         self.mask_import = Default::default();
         self.mask_input = Default::default();
         self.job = Default::default();

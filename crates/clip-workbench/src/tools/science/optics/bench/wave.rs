@@ -275,6 +275,7 @@ pub(super) struct Lab {
     import: super::data::Import<(archive::Header, Jones)>,
     complex: Option<Arc<Jones>>,
     precision: precision::Source,
+    camera_plate: Option<ResultImage>,
     bookmark: Option<mask_file::Filter>,
     plate_history: mask_file::History,
     link: Option<controls::Link>,
@@ -326,6 +327,7 @@ fn decode(bytes: &[u8]) -> Result<(archive::Header, Jones), String> {
 const FIELD_LIMIT: usize = 160 * 1024 * 1024;
 impl Lab {
     fn independent_source(&mut self, s: &mut Settings, input: Input) {
+        self.camera_plate = None;
         s.active = true;
         s.mode = Mode::Relay;
         s.input = input;
@@ -436,17 +438,15 @@ impl Lab {
     }
 }
 
-impl Bench {
-    /// A measured map carries no inter-pixel phase. Enter the ideal,
-    /// shift-invariant intensity model explicitly for this handoff.
-    pub(super) fn map_to_relay(&mut self, light: ResultImage) {
-        let s = &mut self.project.wave;
-        self.wave.independent_source(s, Input::StokesEmitter);
+impl Lab {
+    fn relay_map(&mut self, p: &mut Project, map: &LightMap) {
+        let s = &mut p.wave;
+        self.independent_source(s, Input::StokesEmitter);
         s.rgb = true;
-        if let Some(span) = light.map.span_mm() {
+        if let Some(span) = map.span_mm() {
             s.width_mm = span;
         }
-        if let Some(sim) = light.map.simulation
+        if let Some(sim) = map.simulation
             && sim
                 .wavelengths_nm
                 .iter()
@@ -456,9 +456,24 @@ impl Bench {
             if s.rgb {
                 s.wavelengths = sim.wavelengths_nm;
             } else {
-                self.project.nm = sim.wavelengths_nm[0];
+                p.nm = sim.wavelengths_nm[0];
             }
         }
+    }
+
+    /// Keep the detector independent of the photographed object. Returning
+    /// to the camera must not feed the plate back into its own source.
+    pub(super) fn receive_plate(&mut self, p: &mut Project, plate: ResultImage) {
+        self.relay_map(p, &plate.map);
+        self.camera_plate = Some(plate);
+    }
+}
+
+impl Bench {
+    /// A measured map carries no inter-pixel phase. Enter the ideal,
+    /// shift-invariant intensity model explicitly for this handoff.
+    pub(super) fn map_to_relay(&mut self, light: ResultImage) {
+        self.wave.relay_map(&mut self.project, &light.map);
         self.adopt_source(light);
         self.capture.editing = false;
         self.detached = false;
@@ -479,11 +494,16 @@ impl Bench {
         if self.project.wave.mode == Mode::Relay {
             lab.sync_scene(&mut self.project);
         }
-        let assets = Assets {
-            map: self
-                .capture
-                .source()
-                .and_then(|s| Some((s.original.id(), s.map?.clone()))),
+        let bench_map = self
+            .capture
+            .source()
+            .and_then(|s| Some((s.original.id(), s.map?.clone())));
+        let mut assets = Assets {
+            map: lab
+                .camera_plate
+                .as_ref()
+                .map(|p| (p.texture.id(), p.map.clone()))
+                .or_else(|| bench_map.clone()),
             scene: Default::default(),
             photo: photo
                 .input
@@ -513,6 +533,9 @@ impl Bench {
                 save,
                 &assets,
             );
+            if lab.camera_plate.is_none() {
+                assets.map = bench_map;
+            }
             lab.render_view(canvas, height, &mut self.project, assets);
         });
         if let Some(example) = lab.layout_example.take() {

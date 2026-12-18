@@ -121,6 +121,23 @@ pub(super) struct Session {
     pupil_zoom: Option<usize>,
 }
 impl Session {
+    pub(super) fn select_probe(&mut self, p: &Project, at: V, photo: Option<&Photo>) {
+        let s = p.imaging.frame;
+        let photo = photo.filter(|_| !s.chart);
+        self.use_pixel = photo.is_some_and(|p| p.map.is_some());
+        self.channel = super::super::super::plate::RGB
+            .iter()
+            .position(|&nm| p.rgb && nm == p.nm);
+        if let Some(source) = Part::active_photo(&p.scene) {
+            self.incident = camera::probe_light(source, at, photo);
+        }
+        self.analyzer = s.analyzer;
+        self.flat = false;
+        self.drawing = Drawing::default();
+        self.anchor = None;
+        self.selected = 0;
+    }
+
     pub(super) fn zoom<'a>(&'a mut self, detector: &'a mut usize) -> &'a mut usize {
         if self.drawing.plane == Plane::Pupil {
             self.pupil_zoom.get_or_insert(1)

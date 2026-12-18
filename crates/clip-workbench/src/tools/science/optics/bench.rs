@@ -703,15 +703,17 @@ impl Bench {
                 self.page = self.study.load(&self.project, plan);
             }
             if let Some(picture) = self.quality.picture.take() {
-                self.wave.receive_picture(
-                    &mut self.project,
-                    sampling::Exposure {
-                        shot: picture.shot,
-                        linear: true,
-                    },
-                    picture.span_mm,
-                    &picture.lines,
-                );
+                match picture.signal {
+                    imaging::Signal::Intensity(shot) => self.wave.receive_picture(
+                        &mut self.project,
+                        sampling::Exposure { shot, linear: true },
+                        picture.span_mm,
+                        &picture.lines,
+                    ),
+                    imaging::Signal::Stokes(plate) => {
+                        self.wave.receive_plate(&mut self.project, plate)
+                    }
+                }
                 self.detached = false;
                 self.preview.clear();
             }

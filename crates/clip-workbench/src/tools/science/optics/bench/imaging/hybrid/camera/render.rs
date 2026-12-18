@@ -7,7 +7,7 @@ use std::time::Instant;
 
 pub(super) struct PicturePlane {
     pub rgb: Arc<Rgb32FImage>,
-    pub shot: Arc<Shot>,
+    pub signal: Signal,
     pub flux: Vec<Flux>,
 }
 
@@ -22,11 +22,32 @@ pub(super) struct Film {
 pub(super) struct Frame {
     pub film: Arc<Film>,
     pub layers: Vec<Layer>,
+    pub visible: Vec<Arc<Rgb32FImage>>,
+    pub analyzer: Option<Axis>,
     pub millis: u128,
     pub reused: bool,
 }
 
 impl SensorKey {
+    pub(super) fn source_edge(&self) -> u32 {
+        if self.crop_pitch.is_some() {
+            4096
+        } else {
+            (self.edge * self.sub).clamp(720, 4096) as u32
+        }
+    }
+
+    pub(super) fn radiance<'a>(
+        &self,
+        photo: Option<&'a Photo>,
+    ) -> Result<sampling::Radiance<'a>, String> {
+        let photo = photo.ok_or("Load a photograph or choose the field target.")?;
+        if self.photo != Some(photo.id) {
+            return Err("The source photograph changed.".into());
+        }
+        Ok(photo.radiance())
+    }
+
     fn detector(&self, plate: [f64; 2]) -> Result<Detector, String> {
         let pitch = self
             .crop_pitch
@@ -46,6 +67,12 @@ impl SensorKey {
         if size[0] * size[1] * self.sub * self.sub > 16_777_216 {
             return Err("Choose a smaller output or fewer subpixels. The integration grid is limited to 16 megapixels.".into());
         }
+        if self.optics.polarized {
+            let samples = size[0] * size[1];
+            if samples > 1_048_576 || samples * self.sub * self.sub > 4_194_304 {
+                return Err("Jones camera limit of 1 megapixel per view and 4 megapixels of integration cells. Reduce Long edge or Subpixels.".into());
+            }
+        }
         let center_mm = std::array::from_fn(|k| {
             let range = ((plate[k] - size[k] as f64 * pitch) * 0.5).max(0.);
             self.center[k].clamp(-range, range)
@@ -62,27 +89,36 @@ impl SensorKey {
 
 /// A repeated spoke target and two cross-axis chirps expose field
 /// differences without requiring a captured photograph.
-fn chart(edge: u32, negative: bool, cancel: &AtomicBool) -> Result<Rgb32FImage, String> {
+pub(super) fn chart(edge: u32, negative: bool, cancel: &AtomicBool) -> Result<Rgb32FImage, String> {
     let w = edge.max(720);
     let h = (f64::from(w) / 1.5).round() as u32;
     let mut img = Rgb32FImage::new(w, h);
     for (y, row) in img.rows_mut().enumerate() {
         check(cancel)?;
-        let v = ((y as f64 + 0.5) / f64::from(h) * 3.).fract() - 0.5;
+        let v = (y as f64 + 0.5) / f64::from(h);
         for (x, pixel) in row.enumerate() {
-            let u = (((x as f64 + 0.5) / f64::from(w) * 3.).fract() - 0.5) * 1.5;
-            let r = u.hypot(v);
-            let value = if r < 0.39 {
-                0.52 + 0.45 * (36. * v.atan2(u)).cos()
-            } else if u.abs() < 0.45 {
-                0.5 + 0.46 * (350. * u * u).cos()
-            } else {
-                0.5 + 0.46 * (350. * v * v).cos()
-            };
-            *pixel = Rgb([if negative { 1. - value } else { value } as f32; 3]);
+            let u = (x as f64 + 0.5) / f64::from(w);
+            *pixel = Rgb([chart_value(u, v, negative); 3]);
         }
     }
     Ok(img)
+}
+
+pub(super) fn chart_value(u: f64, v: f64, negative: bool) -> f32 {
+    let u = ((u * 3.).fract() - 0.5) * 1.5;
+    let v = (v * 3.).fract() - 0.5;
+    let value = if u.hypot(v) < 0.39 {
+        0.52 + 0.45 * (36. * v.atan2(u)).cos()
+    } else if u.abs() < 0.45 {
+        0.5 + 0.46 * (350. * u * u).cos()
+    } else {
+        0.5 + 0.46 * (350. * v * v).cos()
+    };
+    if negative {
+        1. - value as f32
+    } else {
+        value as f32
+    }
 }
 
 fn prepare(
@@ -91,19 +127,11 @@ fn prepare(
     negative: bool,
     cancel: &AtomicBool,
 ) -> Result<Rgb32FImage, String> {
-    let edge = if key.crop_pitch.is_some() {
-        4096
-    } else {
-        (key.edge * key.sub).clamp(720, 4096) as u32
-    };
+    let edge = key.source_edge();
     if key.photo.is_none() {
         return chart(edge.min(2048), negative, cancel);
     }
-    let photo = photo.ok_or("Load a photograph or choose the field target.")?;
-    if key.photo != Some(photo.id) {
-        return Err("The source photograph changed.".into());
-    }
-    let source = photo.radiance();
+    let source = key.radiance(photo.as_ref())?;
     let size = Quality::Limit(edge).dimensions(source.size());
     sampling::average(source.size(), size.into(), cancel, |x, y| {
         source.rgb(x, y, negative)
@@ -177,6 +205,17 @@ impl Film {
     ) -> Result<Self, String> {
         let detector = key.detector(survey.plate)?;
         progress.begin("Integrating linear source pixels", 1);
+        if key.optics.polarized {
+            let object = polarized::Object::new(&key, photo.as_ref(), &survey, cancel)?;
+            let views = object.expose(ctx, &survey, detector, progress, cancel)?;
+            return Ok(Self {
+                key,
+                survey,
+                detector,
+                input: object.size,
+                views,
+            });
+        }
         let image = prepare(&key, photo, survey.negative, cancel)?;
         let input = image.dimensions().into();
         let source = Illumination::new(image, &survey);
@@ -187,7 +226,11 @@ impl Film {
             let rgb = Arc::new(rgb);
             let shot =
                 Shot::from_detector(ctx, format!("Hybrid camera · {name}"), rgb.clone(), cancel)?;
-            views.push(PicturePlane { rgb, shot, flux });
+            views.push(PicturePlane {
+                rgb,
+                signal: Signal::Intensity(shot),
+                flux,
+            });
         }
         Ok(Self {
             key,
@@ -201,7 +244,7 @@ impl Film {
     pub fn picture(&self, i: usize) -> Picture {
         let d = self.detector;
         Picture {
-            shot: self.views[i].shot.clone(),
+            signal: self.views[i].signal.clone(),
             span_mm: d.pitch_mm * d.size[0].max(d.size[1]) as f64,
             lines: self.survey.key.lines.clone(),
         }
@@ -249,13 +292,23 @@ impl Frame {
         };
         progress.begin("Preparing comparison", 3);
         let mut layers = Vec::new();
+        let mut visible = Vec::new();
         for plane in &film.views {
-            layers.push(display(ctx, &plane.rgb, request.exposure, cancel)?);
+            let rgb = match (&plane.signal, request.analyzer) {
+                (Signal::Stokes(result), Some(axis)) => {
+                    polarized::read(&result.map, Some(axis), cancel)?
+                }
+                _ => plane.rgb.clone(),
+            };
+            layers.push(display(ctx, &rgb, request.exposure, cancel)?);
+            visible.push(rgb);
             progress.advance();
         }
         Ok(Self {
             film,
             layers,
+            visible,
+            analyzer: request.analyzer,
             millis: start.elapsed().as_millis(),
             reused,
         })

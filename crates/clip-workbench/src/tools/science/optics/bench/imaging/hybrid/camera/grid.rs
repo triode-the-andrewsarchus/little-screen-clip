@@ -93,7 +93,8 @@ impl Default for Grid {
 pub(super) struct Pick {
     pub channel: usize,
     pub uv: [f64; 2],
-    pub inside: bool,
+    /// A plate point with no geometric inverse can still receive light.
+    pub outside: Option<[f64; 2]>,
 }
 
 impl Pick {
@@ -104,7 +105,7 @@ impl Pick {
 
     fn select(&mut self, n: usize, k: usize) {
         self.uv = [k % n, k / n].map(|v| v as f64 / (n - 1) as f64);
-        self.inside = true;
+        self.outside = None;
     }
 }
 
@@ -275,7 +276,7 @@ impl Grid {
                 pick.select(n, k);
             }
             tile.paint(&p, k, rect, value);
-            let selected = pick.inside && k == pick.knot(n);
+            let selected = pick.outside.is_none() && k == pick.knot(n);
             if selected || response.hovered() {
                 let color = if selected { GOLD } else { Color32::WHITE };
                 p.rect_stroke(rect, 2., (2., color), StrokeKind::Inside);

@@ -12,6 +12,7 @@ mod ghosts;
 pub(super) use ghosts::paths;
 mod depth;
 mod hybrid;
+pub(super) use hybrid::Signal;
 pub(super) mod plots;
 mod quality;
 mod spots;

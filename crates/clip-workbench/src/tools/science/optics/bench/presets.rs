@@ -131,6 +131,7 @@ pub(super) fn make(group: usize, i: usize) -> Project {
         1 => glass(s, i),
         2 if (group, i) == SPLIT_SPOT => {
             project.imaging.active = true;
+            project.imaging.frame.polarized = true;
             s[0].light.degree = 1.;
             s[0].light.ellipticity = 45.;
             let mut plate = Part::new(Retarder, s[1].pos.x + 1.);

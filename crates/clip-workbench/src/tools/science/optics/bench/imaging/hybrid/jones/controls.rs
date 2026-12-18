@@ -111,9 +111,7 @@ impl Session {
     fn options(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui|{
             ui.strong("Analyzer");
-            ui.add(Slider::new(&mut self.analyzer.angle_deg,-90.0..=90.).text("Axis").suffix("°"));
-            ui.add(Slider::new(&mut self.analyzer.ellipticity_deg,-45.0..=45.).text("Ellipticity").suffix("°"));
-            if ui.button("Linear S").clicked(){self.analyzer=Axis::default();}
+            super::super::analyzer(ui, &mut self.analyzer);
             ui.checkbox(&mut self.flat,"Flat path")
                 .on_hover_text("Remove geometric optical path errors while retaining the phases of coatings and retarders.");
         });

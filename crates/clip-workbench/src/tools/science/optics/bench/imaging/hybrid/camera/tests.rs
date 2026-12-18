@@ -49,7 +49,10 @@ fn one_to_one_lens_preserves_channels_and_linear_power_on_the_rear_plate() {
     let picture = film.picture(WAVE);
     assert_eq!(picture.lines, RGB);
     assert!((picture.span_mm - 63.).abs() < 1e-10);
-    assert!(picture.shot.is_float());
+    let Signal::Intensity(shot) = &picture.signal else {
+        panic!("Expected a scalar camera frame")
+    };
+    assert!(shot.is_float());
     for (k, band) in film.survey.bands.iter().enumerate() {
         let spots = &band.models[WAVE];
         let power = spots.spots()[4].as_ref().unwrap().power();
@@ -80,10 +83,10 @@ fn one_to_one_lens_preserves_channels_and_linear_power_on_the_rear_plate() {
                 "{geo} vs {expected}"
             );
             assert!((flat - actual).abs() < 1e-6);
-            assert_eq!(actual, picture.shot.native.pixel(x, y, true)[k]);
+            assert_eq!(actual, shot.native.pixel(x, y, true)[k]);
         }
     }
-    assert!(picture.shot.native.pixel(195, 45, true)[2] > 1.);
+    assert!(shot.native.pixel(195, 45, true)[2] > 1.);
 }
 
 #[test]
@@ -170,7 +173,10 @@ fn a_calibrated_source_reaches_all_three_sensors_without_an_srgb_round_trip() {
     assert_eq!(photo.radiance().rgb(12, 8, true)[0], 0.);
     let frame = render(&p, &photo, None);
     for view in &frame.film.views {
-        let measured = view.shot.native.pixel(120, 80, true);
+        let Signal::Intensity(shot) = &view.signal else {
+            panic!("Expected a scalar camera frame")
+        };
+        let measured = shot.native.pixel(120, 80, true);
         for (v, expected) in measured.into_iter().zip(i) {
             assert!((v / expected - 1.).abs() < 0.005, "{v} vs {expected}");
         }
@@ -263,6 +269,8 @@ fn vector_survey_recovers_split_focus_and_rejects_undersized_budgets() {
         let key = Request::new(p, 0., None).sensor.optics;
         survey::Survey::new(key, &Progress::default(), &false.into())
     };
+    assert!(p.imaging.frame.polarized);
+    p.imaging.frame.polarized = false;
     assert!(run(&p).err().unwrap().contains("Jones"));
     p.imaging.frame.polarized = true;
     p.imaging.frame.pupil = 128;
@@ -278,4 +286,63 @@ fn vector_survey_recovers_split_focus_and_rejects_undersized_budgets() {
     p.imaging.frame.grid = 5;
     p.imaging.frame.pupil = 256;
     assert!(run(&p).err().unwrap().contains("224 MiB"));
+}
+
+#[test]
+fn jones_camera_retains_measured_provenance_and_the_unanalyzed_detector() {
+    use crate::tools::science::optics::bench::{
+        Kind,
+        capture::solve::{Map, Pixel},
+    };
+    use clip_optics::archive::Origin;
+    let (mut p, mut photo) = fixture();
+    let s = Pixel {
+        i: [2.; 3],
+        u: [2.; 3],
+        ..Default::default()
+    };
+    photo.map = Some(Arc::new(Map::new(
+        [24, 16],
+        vec![s; 24 * 16],
+        Origin::MeasuredLinear,
+    )));
+    p.rgb = false;
+    p.imaging.frame.polarized = true;
+    let mut retarder = Part::new(Kind::Retarder, 161.);
+    retarder.half = 30.;
+    retarder.light.axis = 0.;
+    retarder.light.delay = p.nm / 4.;
+    p.scene.push(retarder);
+    let frame = render(&p, &photo, None);
+    let picture = frame.film.picture(WAVE);
+    let Signal::Stokes(plate) = &picture.signal else {
+        panic!("Missing vector detector")
+    };
+    let map = Map::decode(&plate.map.encode().unwrap()).unwrap();
+    assert_eq!(map.origin, Origin::Generated);
+    let meta = map.simulation.unwrap();
+    assert_eq!(meta.source, Some(Origin::MeasuredLinear));
+    assert!(!meta.rgb);
+    assert_eq!(meta.wavelengths_nm, [550.; 3]);
+    assert!((map.pitch_mm.unwrap() - 0.2625).abs() < 1e-12);
+    assert_eq!(map.size, [240, 160]);
+    let [i, q, u, v] = map.pixels[80 * 240 + 120].state(None);
+    assert!(
+        (i - 2.).abs() < 0.01 && q.hypot(u) < 0.01 && v > 0.995 * i,
+        "{i} {q} {u} {v}"
+    );
+    let f = frame.film.views[WAVE].flux[0];
+    assert!((f.transmitted / f.incident - 1.).abs() < 1e-5, "{f:?}");
+    assert!(f.polarization_adjustment < 1e-4 * f.incident);
+    p.imaging.frame.analyze = true;
+    let mut sum = 0.;
+    for sign in [-1., 1.] {
+        p.imaging.frame.analyzer.ellipticity_deg = sign * 45.;
+        let projected = render(&p, &photo, Some(frame.film.clone()));
+        assert!(Arc::ptr_eq(&projected.film, &frame.film));
+        let value = f64::from(projected.visible[WAVE][(120, 80)].0[1]);
+        assert!((value - (i + sign * v) / 2.).abs() < 1e-6);
+        sum += value;
+    }
+    assert!((sum - i).abs() < 1e-6);
 }

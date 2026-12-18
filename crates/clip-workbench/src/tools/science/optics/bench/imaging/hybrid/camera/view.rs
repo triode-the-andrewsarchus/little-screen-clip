@@ -9,6 +9,12 @@ use super::{
     *,
 };
 use crate::tools::image_view::{Viewport, blink_requested, draw_divider};
+use crate::tools::science::optics::bench::{
+    data::media::{Exchange, Media},
+    light::Stokes,
+    polarization,
+};
+use clip_optics::archive;
 use egui::{Color32, Pos2, Rect, Sense, StrokeKind, Vec2, vec2};
 
 #[derive(Default, PartialEq, Clone, Copy)]
@@ -44,7 +50,7 @@ impl Default for Viewer {
             pick: grid::Pick {
                 channel: 1,
                 uv: [0.5, 0.5],
-                inside: true,
+                outside: None,
             },
             grid: grid::Grid::default(),
         }
@@ -257,9 +263,9 @@ impl Viewer {
                 .filter(|&p| area.contains(p))
         {
             self.plane = index;
-            let inverse =
-                frame.film.survey.band(self.pick.channel).models[WAVE].object_at(map.physical(pos));
-            self.pick.inside = inverse.is_some();
+            let at = map.physical(pos);
+            let inverse = frame.film.survey.band(self.pick.channel).models[WAVE].object_at(at);
+            self.pick.outside = inverse.is_none().then_some(at);
             if let Some(uv) = inverse {
                 self.pick.uv = uv;
             }
@@ -286,9 +292,7 @@ impl Viewer {
                 p.circle_stroke(pos, 3.5, (1.6, AQUA));
             }
         }
-        if self.pick.inside
-            && let Some(q) = atlas.position(self.pick.uv)
-        {
+        if let Some(q) = self.pick.outside.or_else(|| atlas.position(self.pick.uv)) {
             let pos = map.point(q);
             for d in [Vec2::X, Vec2::Y] {
                 let points = [pos - d * 7., pos + d * 7.];
@@ -300,11 +304,13 @@ impl Viewer {
     pub fn readout(
         &mut self,
         ui: &mut Ui,
-        film: &Film,
+        frame: &Frame,
         s: &mut FrameSpec,
         z: &mut f64,
     ) -> Option<Action> {
-        if !self.pick.inside {
+        let film = &frame.film;
+        if let Some(at) = self.pick.outside {
+            self.sample(ui, frame, at);
             ui.weak(
                 "Outside the projected source. Diffraction tails may still illuminate this pixel.",
             );
@@ -325,8 +331,12 @@ impl Viewer {
                 s.crop=true;
                 s.offset=q;
             }
-            let (point,mtf) = self.grid.target(film,&self.pick,self.layout==Layout::Field);
-            let plan = self.targets.controls(ui,point,mtf,survey.key.side);
+            let plan = if survey.key.polarized {
+                None
+            } else {
+                let (point,mtf) = self.grid.target(film,&self.pick,self.layout==Layout::Field);
+                self.targets.controls(ui,point,mtf,survey.key.side)
+            };
             inspect.then(||Action::Inspect(V::new(x,y),band.nm)).or(plan)
         }).inner;
         let n = atlas.side();
@@ -353,36 +363,69 @@ impl Viewer {
                 ui.weak("The nearest measured pupil is blocked.");
             }
         });
-        if let Some([u, v]) = pixel(film.detector, q) {
-            let [r, g, b] = film.views[self.plane].rgb[(u, v)].0;
-            ui.monospace(format!(
-                "{} ({u}, {v}) · linear RGB  {r:.5}  {g:.5}  {b:.5}",
-                VIEWS[self.plane]
-            ));
-        } else {
-            ui.weak("Projected point falls outside this detector window.");
-        }
+        self.sample(ui, frame, q);
         action
+    }
+
+    fn sample(&self, ui: &mut Ui, frame: &Frame, q: [f64; 2]) {
+        let film = &frame.film;
+        let Some([u, v]) = pixel(film.detector, q) else {
+            ui.weak("Projected point falls outside this detector window.");
+            return;
+        };
+        let [r, g, b] = frame.visible[self.plane][(u, v)].0;
+        ui.monospace(format!(
+            "{} ({u}, {v}) · linear RGB  {r:.5}  {g:.5}  {b:.5}",
+            VIEWS[self.plane]
+        ));
+        let Signal::Stokes(plate) = &film.views[self.plane].signal else {
+            return;
+        };
+        let channel = self.pick.channel;
+        let nm = film.survey.band(channel).nm;
+        let p = plate.map.pixels[(v * plate.map.size[0] + u) as usize];
+        let state = p.state((film.survey.bands.len() == 3).then_some(channel));
+        let [i, q, u, v] = state;
+        let light = Stokes { i, q, u, v };
+        ui.collapsing("Detector polarization", |ui| {
+            ui.label(format!("{nm:.1} nm · before analyzer · plate S/P frame"));
+            polarization::state(ui, light);
+            if let Some(a) = frame.analyzer {
+                ui.label(format!("Through analyzer {:.6}", a.basis().analyze(state)));
+            }
+            if i > 0. {
+                polarization::graphics(ui, light, None);
+            }
+        });
     }
 
     pub fn export(&mut self, ui: &mut Ui, frame: &Frame, save: &mut ToolExport) -> Option<Action> {
         let index = self.plane;
-        let view = &frame.film.views[index];
         let mut action = None;
         ui.horizontal_wrapped(|ui|{
-            ui.strong(VIEWS[index]).on_hover_text("PNG follows display exposure. TIFF and the 4f editor receive unclipped linear intensities.");
+            ui.strong(VIEWS[index]).on_hover_text("PNG follows display exposure. TIFF preserves unclipped linear intensities. Both include the chosen analyzer.");
             let pixels=frame.layers[index].pixels.clone();
             save.png_export(ui,"hybrid.png",move |_|Ok((*pixels).clone()));
-            let rgb=view.rgb.clone();
+            let rgb=frame.visible[index].clone();
             save.bytes_export(ui,"hybrid-linear.tiff",move |_|data::tiff(&rgb));
             let picture=frame.film.picture(index);
-            if ui.add_enabled((0.001..=1000.).contains(&picture.span_mm),egui::Button::new("Send to 4f"))
+            let label=if let Signal::Stokes(plate) = &picture.signal {
+                let map=plate.map.clone();
+                let bytes=map.pixels.len()*archive::Samples::StokesRgb32.stride()+archive::MAX_PREFIX;
+                Media::Stokes.offer(ui, save, "hybrid.lscstokes", bytes, move ||map.encode());
+                ui.weak("Before analyzer");
+                "Send Stokes to 4f"
+            } else { "Send to 4f" };
+            if ui.add_enabled((0.001..=1000.).contains(&picture.span_mm),egui::Button::new(label))
                 .on_disabled_hover_text("The wave editor accepts detector widths of 0.001–1000 mm.")
                 .on_hover_text("Replace the 4f input with these linear samples as independent emitters. Keep the physical pitch, wavelengths and current mask. Adaptive masks require a coherent source.").clicked(){
                 action=Some(Action::Transfer(picture));
             }
         });
-        save.export_status(ui, &["hybrid-linear.tiff"]);
+        save.export_status(
+            ui,
+            &["hybrid.png", "hybrid-linear.tiff", "hybrid.lscstokes"],
+        );
         action
     }
 }
@@ -392,6 +435,13 @@ pub(super) fn power(ui: &mut Ui, frame: &Frame, index: usize) {
     ui.collapsing("Power by wavelength",|ui|{
             for (flux,b) in view.flux.iter().zip(&frame.film.survey.bands){
                 ui.label(format!("{:.1} nm · incident {:.5} · through {:.5} · clipped by kernel {:.5} · on sensor {:.5} · collected {:.5}",b.nm,flux.incident,flux.transmitted,flux.truncated,flux.landed,flux.collected));
+                if flux.transmitted>0. && frame.film.key.optics.polarized {
+                    let residual=100.*flux.integration_error/flux.transmitted;
+                    let correction=100.*flux.polarization_adjustment/flux.transmitted;
+                    let text=format!("Integration residual {residual:+.5}% · polarization correction {correction:.5}%");
+                    let color=if residual.abs().max(correction)>0.01 {ui.visuals().warn_fg_color} else {ui.visuals().weak_text_color()};
+                    ui.colored_label(color,text).on_hover_text("Relative to transmitted power before the analyzer. The correction removes polarized power above I. Refine the pupil or sensor integration grid if either number is large.");
+                }
             }
             ui.weak("Relative source units × mm² before the common entrance-area and plate exposure. A finite detector and inactive pixel area reduce the collected power.");
         });

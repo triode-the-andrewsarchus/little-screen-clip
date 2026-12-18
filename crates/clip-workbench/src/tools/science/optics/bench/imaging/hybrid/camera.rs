@@ -2,6 +2,8 @@
 //! by point analysis. Reuse the survey when only the photo, sensor or
 //! display changes. All ray, Fourier and pixel operations run on workers.
 mod grid;
+mod polarized;
+pub(super) use polarized::probe_light;
 mod render;
 mod survey;
 mod targets;
@@ -10,7 +12,7 @@ use super::{
     super::{
         super::{
             Part,
-            capture::Shot,
+            capture::{ResultImage, Shot},
             data,
             plate::{Progress, Quality, RGB},
             sampling,
@@ -158,8 +160,14 @@ impl Request {
     }
 }
 
+#[derive(Clone)]
+pub(in super::super::super) enum Signal {
+    Intensity(Arc<Shot>),
+    Stokes(ResultImage),
+}
+
 pub(in super::super::super) struct Picture {
-    pub shot: Arc<Shot>,
+    pub signal: Signal,
     pub span_mm: f64,
     pub lines: Vec<f64>,
 }
@@ -231,17 +239,13 @@ impl Session {
         save: &mut ToolExport,
     ) -> Option<Action> {
         let start = ui.cursor().top();
+        model(ui, &mut p.imaging.frame, photo.as_ref());
         if height < 450. || ui.available_width() < 490. {
             ui.collapsing("Optics & sensor", |ui| {
                 self.controls(ui, p, z, photo.is_some())
             });
         } else {
             self.controls(ui, p, z, photo.is_some());
-        }
-        if !p.imaging.frame.chart && photo.as_ref().is_some_and(|p| p.map.is_some()) {
-            ui.weak(
-                "Linear source intensity I · scalar pupils omit polarization and view dependence.",
-            );
         }
         let key = Request::new(p, *z, photo.as_ref());
         let ready = self.refresh(ui, key, photo);
@@ -254,9 +258,7 @@ impl Session {
             return None;
         }
         let transfer = self.viewer.export(ui, frame, save);
-        let result = self
-            .viewer
-            .readout(ui, &frame.film, &mut p.imaging.frame, z);
+        let result = self.viewer.readout(ui, frame, &mut p.imaging.frame, z);
         notes(ui, frame);
         view::power(ui, frame, self.viewer.plane);
         let result = transfer.or(result);
@@ -318,6 +320,28 @@ impl Session {
         }
         sensor(ui, &mut p.imaging);
     }
+}
+
+fn model(ui: &mut Ui, s: &mut FrameSpec, photo: Option<&Photo>) {
+    ui.horizontal_wrapped(|ui|{
+        ui.selectable_value(&mut s.polarized, false, "Scalar")
+            .on_hover_text("Propagate intensity from an unpolarized object through scalar pupils.");
+        ui.selectable_value(&mut s.polarized,true,"Jones · Stokes")
+            .on_hover_text("Each independent source pixel illuminates a coherent, two-component pupil. Combine Stokes images across the object.");
+        if s.polarized {
+            ui.checkbox(&mut s.analyze,"Analyzer").on_hover_text("Analyze the finished plate without retracing the camera.");
+            if s.analyze {
+                super::analyzer(ui,&mut s.analyzer);
+            }
+        }
+        let map=photo.filter(|_| !s.chart).and_then(|p|p.map.as_ref());
+        if s.polarized {
+            ui.weak(map.map_or("Bench source polarization",|m|m.source_name()))
+                .on_hover_text("Flat source · one view. The input map, when present, replaces the source axis, gradient and highlight weighting.");
+        } else if map.is_some() {
+            ui.weak("Intensity I only · one view");
+        }
+    });
 }
 
 fn select(ui: &mut Ui, label: &'static str, n: &mut usize, options: &[usize]) {
@@ -399,12 +423,17 @@ fn notes(ui: &mut Ui, frame: &render::Frame) {
         Model::Paraxial => "Paraxial",
         Model::Refracted => "Refracted",
     };
-    ui.weak(format!("{kind} · Direct scalar image of a flat unpolarized source · Rear of plate · Same throughput and distortion in all three panels."))
-      .on_hover_text("The source uses the shared RGB photograph in linear light. Depth, measured polarization, ghost paths, automatic exposure and camera noise stay out of this comparison. Flat phase keeps the sampled pupil shape and removes its wavefront error.");
+    if b.key.polarized {
+        ui.weak(format!("{kind} · Transverse Jones pupils · Rear of plate · PSF grid and nearest-pupil metrics use unpolarized light before the analyzer."))
+            .on_hover_text("Direct path from a flat source. Flat phase removes geometric wavefront error while retaining coating and retarder phase. Longitudinal fields, depth, ghost paths and camera noise are omitted.");
+    } else {
+        ui.weak(format!("{kind} · Direct scalar image of a flat unpolarized source · Rear of plate · Same throughput and distortion in all three panels."))
+          .on_hover_text("The source uses the shared RGB photograph in linear light. Depth, measured polarization, ghost paths, automatic exposure and camera noise stay out of this comparison. Flat phase keeps the sampled pupil shape and removes its wavefront error.");
+    }
     if b.mixed {
         ui.weak("Thin lenses in this train act as quadratic phase screens.");
     }
-    if b.coating {
+    if b.coating && !b.key.polarized {
         ui.weak("Coatings use the mean transmitted S/P phase.");
     }
     diagnostics(ui, film);
@@ -413,11 +442,15 @@ fn notes(ui: &mut Ui, frame: &render::Frame) {
 fn diagnostics(ui: &mut Ui, film: &render::Film) {
     let mut blocked = 0;
     let mut aliased = 0;
+    let mut step = 0f64;
+    let mut loss = 0f64;
     let mut edge = 0f64;
     let mut cutoff = 0f64;
     for sample in film.survey.bands.iter().flat_map(|b| &b.fields) {
         if let Some(sample) = sample {
-            aliased += usize::from(sample.profile.stats.aliased());
+            aliased += usize::from(sample.aliased);
+            step = step.max(sample.operator_step);
+            loss = loss.max(sample.averaging_loss);
             edge = edge.max(sample.rim);
             cutoff = cutoff.max(sample.profile.cutoff);
         } else {
@@ -430,6 +463,10 @@ fn diagnostics(ui: &mut Ui, film: &render::Film) {
     }
     if aliased > 0 {
         ui.colored_label(warn,format!("{aliased} undersampled pupils · Increase Pupil or refocus. Diffracted results here may alias."));
+    }
+    if film.key.optics.polarized {
+        ui.weak(format!("Largest Jones step {step:.4} turns · maximum pupil averaging loss {:.4}%",loss*100.))
+            .on_hover_text("Adjacent angular cells can have different phases and polarization. Multiple rays in one cell can average destructively. Refine the pupil to check convergence.");
     }
     if edge > 0.01 {
         ui.colored_label(

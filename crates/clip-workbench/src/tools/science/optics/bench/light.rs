@@ -191,8 +191,9 @@ pub(super) struct Stokes {
 }
 impl Stokes {
     pub fn emit(p: &Part, row: f64, nm: f64) -> Self {
-        let l = p.light;
-        let i = l.power * p.transmission(nm);
+        Self::emission(p.light, row, p.light.power * p.transmission(nm))
+    }
+    pub fn emission(l: Settings, row: f64, i: f64) -> Self {
         if l.degree == 0. {
             return Self {
                 i,

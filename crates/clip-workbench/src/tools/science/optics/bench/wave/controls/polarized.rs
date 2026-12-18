@@ -6,6 +6,14 @@ use clip_optics::relay::polarized::{Action, Axis, Orientation, PolarMask};
 impl Lab {
     pub(super) fn map_controls(&mut self, ui: &mut Ui, p: &mut Project, map: Option<&LightMap>) {
         let s = &mut p.wave;
+        if self.camera_plate.is_some() {
+            ui.label("Hybrid plate · before analyzer");
+            if ui.button("Use bench source").clicked() {
+                self.camera_plate = None;
+                ui.ctx().request_repaint();
+                return;
+            }
+        }
         if let Some(map) = map {
             ui.strong(map.source_name());
             let [w, h] = map.size;
@@ -42,6 +50,7 @@ impl Lab {
             }
         }
         if ui.button("Open capture or Stokes map…").clicked() {
+            self.camera_plate = None;
             self.capture_requested = true;
         }
         if s.input == Input::AnalyzerSlide {

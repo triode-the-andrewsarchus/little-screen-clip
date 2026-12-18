@@ -1,7 +1,7 @@
 //! Scalar and Jones diffraction analysis of the existing 3D camera.
 mod camera;
 pub(super) use camera::Action;
-pub(in super::super) use camera::{FrameSpec, Picture};
+pub(in super::super) use camera::{FrameSpec, Picture, Signal};
 mod job;
 mod jones;
 mod maps;
@@ -14,12 +14,28 @@ use super::{
     Settings,
 };
 use crate::tools::art::ToolExport;
-use clip_optics::{archive, hybrid::Model};
+use clip_optics::{archive, field::jones::Axis, hybrid::Model};
 use egui::{DragValue, Slider, TextureId, Ui};
 use image::RgbaImage;
 use job::{Job, Key, Report};
 use measure::OpticalKey;
 use std::sync::Arc;
+
+fn analyzer(ui: &mut Ui, axis: &mut Axis) {
+    ui.add(
+        Slider::new(&mut axis.angle_deg, -90.0..=90.)
+            .text("Axis")
+            .suffix("°"),
+    );
+    ui.add(
+        Slider::new(&mut axis.ellipticity_deg, -45.0..=45.)
+            .text("Ellipticity")
+            .suffix("°"),
+    );
+    if ui.button("Linear S").clicked() {
+        *axis = Axis::default();
+    }
+}
 
 /// Keep the worker input alive independently of its display thumbnail.
 #[derive(Clone)]
@@ -159,13 +175,20 @@ impl Panel {
     ) -> Option<Action> {
         self.job.suspend();
         self.jones.suspend();
-        let action = self.camera.show(ui, p, &mut self.z_mm, photo, height, save);
-        if let Some(Action::Inspect(_, nm)) = &action {
+        let action = self
+            .camera
+            .show(ui, p, &mut self.z_mm, photo.clone(), height, save);
+        if let Some(Action::Inspect(at, nm)) = &action {
             p.nm = *nm;
             self.side = p.imaging.frame.pupil;
             self.fill = p.imaging.frame.fill;
             self.fraction = 1.;
-            self.page = Page::Psf;
+            self.page = if p.imaging.frame.polarized {
+                self.jones.select_probe(p, *at, photo.as_ref());
+                Page::Jones
+            } else {
+                Page::Psf
+            };
             self.selected = 2;
         }
         action
