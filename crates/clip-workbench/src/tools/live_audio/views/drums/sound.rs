@@ -7,6 +7,7 @@ mod exchange;
 use exchange::{Banks, Release};
 mod room;
 mod scene;
+mod sympathy;
 use super::{
     model::*,
     surface::{Buzz, bed_pickup, construction::Plates},
@@ -159,7 +160,7 @@ struct Engine {
     overhead: room::OverheadField,
     voices: [Box<Voice>; N],
     mics: [Mics; N],
-    transfer: Box<scene::Transfer>,
+    transfer: Box<sympathy::Transfer>,
     next: f64,
     step: usize,
     lights: Arc<AtomicU32>,
@@ -309,26 +310,7 @@ impl Engine {
             self.next -= 1.;
         }
         let mut buses = Levels::default();
-        // Read all histories before advancing any. This keeps the same
-        // time of flight in either direction whatever the voice order.
-        let drives = self.transfer.each_ref().map(|paths| {
-            paths
-                .iter()
-                .zip(&self.mics)
-                .filter(|((_, gain), _)| *gain > 0.)
-                .map(|(&(delay, gain), source)| gain * source.history.pressure(delay))
-                .sum::<f32>()
-        });
-        for i in TOMS.into_iter().filter(|&i| self.state.kit.has(i)) {
-            let pulse: f32 = self.transfer[i]
-                .iter()
-                .zip(&self.mics)
-                .map(|(&(delay, gain), source)| gain * source.history.wave(delay)[1])
-                .sum();
-            if pulse != 0. {
-                self.voices[i].tom_pulse(pulse);
-            }
-        }
+        let drives = self.receive();
         let mut source = 0.;
         let mut kick = [0.; 2];
         // Both kicks feed the same reflection field, each from its own position.
@@ -891,9 +873,10 @@ impl Audio {
         let tap = self.input.connect();
         let replay = self.replay.take();
         let lights = self.lights.clone();
+        self.scene = scene::Cache::new(&setup);
         let _ = tx.push(Update {
             message: Message { setup, action },
-            banks: Some(Banks::prepare(&setup.kit, &Plates::default(), &self.plates)),
+            banks: self.scene.update(&setup, &Plates::default(), &self.plates),
         });
         std::thread::Builder::new()
             .name("drum-kit".into())
@@ -921,7 +904,6 @@ impl Audio {
         self.trace = Some(samples);
         self.scope = Some(peaks);
 
-        self.scene = scene::Cache::new(&setup);
         self.last = Some(setup);
         self.activity = Some(std::time::Instant::now());
         Ok(())

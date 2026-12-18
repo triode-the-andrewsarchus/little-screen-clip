@@ -2136,6 +2136,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols-wlr",
  "webpx",
+ "wide 1.7.1",
  "x11rb",
  "zbus 5.19.0",
  "zip 9.8.0",

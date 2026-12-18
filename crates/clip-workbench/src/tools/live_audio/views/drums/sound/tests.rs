@@ -165,13 +165,22 @@ fn partial_pedal_controls_a_ringing_hat_and_fast_release_splashes() {
     assert!(fast > slow);
 }
 
+fn link(e: &Engine, to: usize, from: usize) -> sympathy::Path {
+    e.transfer[to]
+        .iter()
+        .flat_map(|g| &g.paths)
+        .find(|p| p.from == from)
+        .copied()
+        .unwrap()
+}
+
 #[test]
 fn cached_pressure_matches_raw_radiation_across_the_stage_and_buffer_wraps() {
     let mut k = Kit::default();
     k.positions.0[SNARE] = [0., 0.];
     k.positions.0[RIDE] = [1., 0.72];
     let mut e = engine(k);
-    let (delay, _) = e.transfer[SNARE][RIDE];
+    let delay = link(&e, SNARE, RIDE).delay;
     assert!((300..=PRESSURE_HISTORY).contains(&delay));
     e.strike(RIDE, 0.4, 0.9);
     for _ in 0..8192 {
@@ -199,7 +208,7 @@ fn a_tom_rings_most_when_a_neighbour_matches_its_pitch() {
         kit.pieces[from].transpose(from, pitch);
         let mut e = engine(kit);
         e.strike(from, if from == KICK { 0.1 } else { 0.23 }, 0.73);
-        let delay = e.transfer[to][from].0;
+        let delay = link(&e, to, from).delay;
         let mut source = 0.;
         let mut receiver = 0.;
         for n in 0..18720 {
@@ -299,9 +308,9 @@ fn repositioning_moves_the_acoustic_source_and_keeps_the_same_instrument() {
     assert!((a - r).abs() < 0.001 && (b - l).abs() < 0.001);
     assert!(source[0] < Geometry::new(&k).instruments[HAT].anchor[0]);
     assert!(k.pieces[HAT] == old && k.channels[HAT].pan > 0.);
-    let (dt0, g0) = before.transfer[SNARE][HAT];
-    let (dt1, g1) = after.transfer[SNARE][HAT];
-    assert!(dt1 > dt0 && g1 < g0);
+    let left = link(&before, SNARE, HAT);
+    let right = link(&after, SNARE, HAT);
+    assert!(right.delay > left.delay && right.gain.abs() < left.gain.abs());
     k.channels[HAT].pan = 0.2;
     k.move_piece(HAT, [x, y]);
     assert_eq!(k.channels[HAT].pan, 0.2);
@@ -1494,12 +1503,14 @@ fn under_mic_hears_local_wire_texture_without_moving_the_head() {
 #[test]
 fn neighbouring_heads_wait_for_the_acoustic_wavefront() {
     let mut e = engine(Kit::default());
-    let (delay, gain) = e.transfer[SNARE][KICK];
-    assert_eq!(e.transfer[KICK][SNARE], (delay, gain));
+    let path = link(&e, SNARE, KICK);
+    let delay = path.delay;
+    let reverse = link(&e, KICK, SNARE);
+    assert_eq!((reverse.delay, reverse.gain), (path.delay, path.gain));
     let g = Geometry::new(&e.state.kit);
-    let expected = (g.instruments[SNARE].anchor - g.instruments[KICK].anchor).norm();
-    assert_eq!(delay, travel(expected).round() as usize);
-    assert!(delay > 109); // Different stand heights add to the 2D path.
+    let expected = (g.instruments[SNARE].center - g.instruments[KICK].center).norm();
+    assert_eq!(delay, travel(expected) as usize);
+    assert!(delay > 98); // Different stand heights add to the 2D path.
     e.strike(KICK, 0.14, 0.8);
     for _ in 0..delay {
         e.frame();
@@ -2459,8 +2470,14 @@ fn independent_kicks_and_missing_mics_follow_the_kit() {
     assert_eq!(e.voices[LEFT_KICK].serial, 1);
     assert_eq!(e.mics[LEFT_KICK].raw, 0.);
     assert_eq!(e.mics[LEFT_KICK].direct, 0.);
-    assert!(e.transfer.iter().all(|paths| paths[LEFT_KICK].1 == 0.));
-    assert!(e.transfer[LEFT_KICK].iter().all(|p| p.1 == 0.));
+    assert!(
+        e.transfer
+            .iter()
+            .flatten()
+            .flat_map(|g| &g.paths)
+            .all(|p| p.from != LEFT_KICK)
+    );
+    assert!(e.transfer[LEFT_KICK].is_empty());
 }
 
 #[test]
@@ -2532,15 +2549,16 @@ fn concert_tom_air_loading_lowers_the_note_with_depth_and_lighter_film() {
 fn pedal_alone_leaves_routing_untouched_but_simultaneous_kit_edits_take_effect() {
     let mut e = engine(Kit::default());
     let mut next = e.state;
-    let before = e.transfer[KICK][SNARE];
-    e.transfer[KICK][SNARE] = (7, 0.123);
+    let before = link(&e, HAT, SNARE);
+    let original = e.transfer.as_ptr();
     next.kit.pieces[HAT].open = 0.237;
     e.apply(next, true);
-    assert_eq!(e.transfer[KICK][SNARE], (7, 0.123));
+    assert_eq!(e.transfer.as_ptr(), original);
     next.kit.pieces[HAT].open = 0.;
     next.kit.pieces[HAT].size = 16.;
     e.edit(next, true);
-    assert_eq!(e.transfer[KICK][SNARE], before);
+    assert_ne!(e.transfer.as_ptr(), original);
+    assert_ne!(link(&e, HAT, SNARE), before);
     let reference = Voice::new(HAT, next.kit.pieces[HAT]);
     assert!(e.voices[HAT].modes().eq(reference.modes()));
 }

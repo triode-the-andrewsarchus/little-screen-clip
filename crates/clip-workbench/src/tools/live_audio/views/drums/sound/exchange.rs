@@ -146,7 +146,12 @@ impl Engine {
                 before.set(id, Some(s.clone()));
             }
         }
+        if before == plates {
+            return;
+        }
         let mut banks = Banks::prepare(&kit, &before, &plates);
+        let g = Geometry::new(&kit);
+        self.transfer = sympathy::Network::new(&kit, &g, &plates).render(kit.coupling);
         self.mount(&mut banks, &kit);
         self.mounted = 0;
     }

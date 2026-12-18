@@ -7,6 +7,7 @@ mod gel;
 mod hands;
 mod pickup;
 mod plate;
+pub(super) mod pressure;
 pub(super) use pickup::Projection;
 mod wires;
 use super::surface::construction::Solution;
@@ -1224,6 +1225,7 @@ impl Voice {
     }
 
     fn settle(&mut self) {
+        self.force = 0.;
         // An idle voice sends no more samples. Invalidate its capture
         // clock so a stale last frame can never be queued repeatedly.
         if self.moving != 0 {
@@ -1305,19 +1307,6 @@ impl Voice {
         1. - (self.age as f32 / (0.12 * RATE)).min(1.)
     }
 
-    pub(super) fn tom_pulse(&mut self, wave: f32) {
-        // Fade the extra response back in after a direct strike so
-        // stacked rolls do not repeatedly amplify the same motion.
-        let pulse = wave * (1. - self.onset());
-        // A pressure zero crossing can still have a large slope.
-        // Keep the receiving head awake without resetting its strike age.
-        self.ring = self.ring.max(pulse.abs().min(1.));
-        // Fit the fundamental and first diametric mode separately.
-        // Limit sensitivity on very small or unusually light heads.
-        self.bank.y.first[0] += pulse * self.bank.inverse_mass[0].min(200.) * 0.00067;
-        self.bank.y.first[1] += pulse * self.bank.inverse_mass[1].min(600.) * 0.00305;
-    }
-
     pub fn frame(&mut self, p: Piece, drive: f32) -> [f32; 2] {
         if self.ring < 0.00001 && self.contact < 0.001 && drive.abs() < 1e-6 {
             self.settle();
@@ -1334,16 +1323,6 @@ impl Voice {
         }
         self.control_clock = self.control_clock.wrapping_add(1);
         self.age = self.age.saturating_add(1);
-        let incoming = drive * ((1. - self.modes[0].loss) * 0.32).min(0.00023);
-        if self.id == SNARE {
-            // External pressure acts on opposite outward normals. Project
-            // their difference onto the cavity-compressing mode, which can
-            // drive the wire bed without a direct stick or synthetic rattle.
-            let pair = &mut self.modes[14];
-            self.bank.y.first[14] += drive * 0.0025 * (pair.participation - pair.underside);
-        }
-        self.bank.y.first[0] += incoming;
-        self.bank.y.first[1] += incoming * 1.3;
         self.ring = (self.ring * 0.999973).max(drive.abs().min(1.));
         // About 385 ms for the excess kick loss to fall by a factor of e.
         self.kick_load *= 0.999946;
@@ -1504,8 +1483,8 @@ impl Voice {
         self.bow_onset *= pressure;
         [body * plate, detail * pressure]
     }
-    // Most surfaces receive pressure in two modes. An untouched surface
-    // stays in that subspace until another contact can transfer momentum.
+    // A pressure projection marks its last excited mode. Local devices
+    // can transfer motion further even when the stick is absent.
     // Never drop a moving partial when a pad or beater is removed.
     fn driven_modes(&self, p: Piece) -> usize {
         if self.id == HAT
@@ -2146,11 +2125,25 @@ mod tests {
         assert_eq!(voice.kick_load, 0.);
     }
 
+    fn incident(v: &Voice, p: Piece) -> pressure::Coupling {
+        let g = placement::Geometry::new(&Kit::default());
+        let receiver = g.instruments[v.id];
+        let mut source = g.instruments[KICK];
+        source.center = receiver.center + placement::Point::new(0.11, 0.22, 0.38);
+        pressure::Receiver::new(v, p).project(
+            &source,
+            &receiver,
+            placement::Ray::direct(source.center, receiver.center),
+            false,
+        )
+    }
+
     #[test]
     fn airborne_excitation_matches_the_full_bank_through_a_direct_strike() {
         for (id, p) in Kit::default().pieces.into_iter().enumerate() {
             let mut receiver = Voice::new(id, p);
             let mut reference = receiver.clone();
+            let pressure = incident(&receiver, p);
             reference.moving = reference.count;
             for tick in 0..1800 {
                 if tick == 1000 {
@@ -2160,6 +2153,8 @@ mod tests {
                     }
                 }
                 let drive = (tick as f32 * 0.02).cos() * 0.02;
+                pressure.excite(&mut receiver, [drive, 0.], [0.; 2]);
+                pressure.excite(&mut reference, [drive, 0.], [0.; 2]);
                 assert_eq!(
                     receiver.frame(p, drive),
                     reference.frame(p, drive),
@@ -2176,8 +2171,11 @@ mod tests {
             let p = Kit::default().pieces[id];
             let mut v = Voice::new(id, p);
             let rate = TAU * v.modes[0].hz / RATE;
+            let pressure = incident(&v, p);
             for t in 0..4099 {
-                v.frame(p, (t as f32 * rate).cos());
+                let drive = (t as f32 * rate).cos();
+                pressure.excite(&mut v, [drive, 0.], [0.; 2]);
+                v.frame(p, drive);
                 assert_eq!(v.onset(), 0.);
             }
             assert_eq!(v.control_clock, 3);
@@ -2201,6 +2199,7 @@ mod tests {
     fn unstruck_surface_settles_without_leaving_frozen_motion() {
         let p = Kit::default().pieces[CRASH];
         let mut receiver = Voice::new(CRASH, p);
+        incident(&receiver, p).excite(&mut receiver, [0.002, 0.], [0.; 2]);
         receiver.frame(p, 0.002);
         assert_ne!(receiver.field(), [[0.; 2]; PARTS]);
         receiver.ring = 0.;

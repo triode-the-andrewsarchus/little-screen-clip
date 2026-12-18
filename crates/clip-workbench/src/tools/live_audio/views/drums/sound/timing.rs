@@ -273,7 +273,7 @@ fn measure<const FRAMES: usize>(load: Load, plates: &Plates) -> u64 {
         mut snapshots,
         mut samples,
     } = Rig::new(load, plates);
-    let mut cache = scene::Cache::new(&stream.engine.state);
+    let mut cache = scene::Cache::with_plates(&stream.engine.state, plates);
     let send = matches!(load, Load::Pedal | Load::Spill).then(|| stream.midi.inject());
     let mut cc = 0;
     let mut times = Vec::with_capacity(blocks);

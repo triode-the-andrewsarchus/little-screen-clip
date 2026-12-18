@@ -4,23 +4,7 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
-pub(super) type Transfer = [[(usize, f32); N]; N];
-
-fn coupling(k: &Kit, g: &Geometry) -> Box<Transfer> {
-    let mut out = Box::new([[(1, 0.); N]; N]);
-    for i in (0..N).filter(|&i| k.has(i)) {
-        for j in (0..i).filter(|&j| k.has(j) && percussion(i) == percussion(j)) {
-            let metres = (g.instruments[i].anchor - g.instruments[j].anchor).norm();
-            let path = (
-                travel(metres).round().max(1.) as usize,
-                k.coupling / (1. + metres / 0.45),
-            );
-            out[i][j] = path;
-            out[j][i] = path;
-        }
-    }
-    out
-}
+use sympathy::{Network, Transfer};
 
 pub(super) struct Edit {
     pickups: [Option<Box<Pickup>>; N],
@@ -205,6 +189,32 @@ impl<'a> Change<'a> {
                 || old.play.solo != next.play.solo,
         }
     }
+    fn reproject(
+        &self,
+        network: &mut Network,
+        g: &Geometry,
+        before: &Plates,
+        after: &Plates,
+    ) -> Option<Box<Transfer>> {
+        let (a, b) = (&self.old.kit, &self.next.kit);
+        let mut tuned = a.present ^ b.present;
+        let mut moved = self.moved;
+        for i in 0..N {
+            if before.serial(i) != after.serial(i) || mechanical_change(&b.pieces[i], &a.pieces[i])
+            {
+                tuned |= 1 << i;
+                if a.pieces[i].two_heads(i) != b.pieces[i].two_heads(i) {
+                    moved |= 1 << i;
+                }
+            }
+        }
+        if tuned | moved != 0 {
+            network.update(b, g, after, moved, tuned);
+        } else if a.coupling == b.coupling {
+            return None;
+        }
+        Some(network.render(b.coupling))
+    }
     fn outgoing(&self, i: usize) -> bool {
         self.moved & (1 << i) != 0 || self.old.kit.space.damping != self.next.kit.space.damping
     }
@@ -242,15 +252,20 @@ struct Scene {
     last: Setup,
     geometry: Geometry,
     sources: [Source; N],
+    network: Network,
 }
 #[derive(Default)]
 pub(super) struct Cache(Option<Box<Scene>>);
 impl Cache {
     pub(super) fn new(state: &Setup) -> Self {
+        Self::with_plates(state, &Plates::default())
+    }
+    pub(super) fn with_plates(state: &Setup, plates: &Plates) -> Self {
         let g = Geometry::new(&state.kit);
         let sources = std::array::from_fn(|i| Source::new(i, &state.kit, &g));
         Self(Some(Box::new(Scene {
             last: *state,
+            network: Network::new(&state.kit, &g, plates),
             geometry: g,
             sources,
         })))
@@ -261,25 +276,28 @@ impl Cache {
             pickups: std::array::from_fn(|i| {
                 Some(scene.sources[i].listen(i, &state.kit, state.play.solo))
             }),
-            transfer: Some(coupling(&state.kit, &scene.geometry)),
+            transfer: Some(scene.network.render(state.kit.coupling)),
         })
     }
+    #[cfg(test)]
     fn edit(&mut self, state: &Setup) -> Option<Box<Edit>> {
+        self.prepare(state, &Plates::default(), &Plates::default())
+    }
+    fn prepare(&mut self, state: &Setup, before: &Plates, after: &Plates) -> Option<Box<Edit>> {
         let Some(scene) = &mut self.0 else {
-            *self = Self::new(state);
+            *self = Self::with_plates(state, after);
             return Some(self.initial(state));
         };
         let last = &scene.last;
         let k = &state.kit;
-        if *k == last.kit && state.play.solo == last.play.solo {
+        if *k == last.kit && state.play.solo == last.play.solo && before == after {
             return None;
         }
         let geometry = geometry_changed(&last.kit, k).then(|| Geometry::new(k));
         let current = geometry.as_ref().unwrap_or(&scene.geometry);
         let delta = Change::new(last, state, &scene.geometry, current);
         let pickups: [_; N] = std::array::from_fn(|i| scene.sources[i].refresh(i, &delta, current));
-        let transfer =
-            (delta.moved != 0 || k.coupling != last.kit.coupling).then(|| coupling(k, current));
+        let transfer = delta.reproject(&mut scene.network, current, before, after);
         if let Some(g) = geometry {
             scene.geometry = g;
         }
@@ -296,7 +314,7 @@ impl Cache {
         after: &Plates,
     ) -> Option<Banks> {
         let previous = self.0.as_ref().map(|s| s.last);
-        let edit = self.edit(state);
+        let edit = self.prepare(state, before, after);
         if edit.is_none() && before == after {
             return None;
         }

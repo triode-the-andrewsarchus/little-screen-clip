@@ -109,6 +109,14 @@ impl Ray {
             bounces,
         })
     }
+    /// Transform a vector attached to the radiator into the unfolded
+    /// image seen at the receiver, including arbitrary off-axis tilt.
+    pub fn image_vector(&self, mut axis: Point) -> Point {
+        for bounce in self.bounces.iter().flatten() {
+            axis[bounce.wall.axis()] *= -1.;
+        }
+        axis
+    }
     pub fn incidence(&self, mic: Capsule) -> f32 {
         self.arrival.dot(&mic.axis).clamp(-1., 1.)
     }

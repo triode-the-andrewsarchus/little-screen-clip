@@ -37,7 +37,7 @@ impl Scatter {
 pub(super) struct History {
     lower_head: f32,
     pub(super) quiet: usize,
-    pressure: Box<[[f32; 2]]>,
+    pressure: Box<[[f32; 4]]>,
     pub(super) line: Vec<[f32; 6]>,
     pub(super) pos: usize,
     low: f32,
@@ -45,7 +45,7 @@ pub(super) struct History {
 impl History {
     fn new() -> Self {
         Self {
-            pressure: vec![[0.; 2]; PRESSURE_HISTORY].into_boxed_slice(),
+            pressure: vec![[0.; 4]; PRESSURE_HISTORY].into_boxed_slice(),
             line: vec![[0.; 6]; HISTORY],
             quiet: HISTORY,
             pos: 0,
@@ -53,10 +53,11 @@ impl History {
             low: 0.,
         }
     }
+    #[cfg(test)]
     pub(super) fn pressure(&self, delay: usize) -> f32 {
         self.wave(delay)[0]
     }
-    pub(super) fn wave(&self, delay: usize) -> [f32; 2] {
+    pub(super) fn wave(&self, delay: usize) -> [f32; 4] {
         debug_assert!((1..=PRESSURE_HISTORY).contains(&delay));
         self.pressure[self.pos.wrapping_sub(delay) % PRESSURE_HISTORY]
     }
@@ -423,7 +424,7 @@ impl Mics {
             self.queued = false;
         }
         self.current.clear();
-        self.history.pressure.fill([0.; 2]);
+        self.history.pressure.fill([0.; 4]);
         self.history.line.fill([0.; 6]);
         self.history.quiet = HISTORY;
         self.history.low = 0.;
@@ -500,20 +501,30 @@ impl Mics {
         let pressure = (body + 0.22 * detail).clamp(-1., 1.);
         // The early wave at a neighbouring tom depends on acceleration.
         // Its scale and the 120 ms taper are estimates from close captures.
+        let rear = source.rear_pressure(body);
         let front = if kind(id) < HAT {
             // The kick's low-band energy arrives earlier than the toms'.
             // A shorter pulse limits coherent buildup close to unison.
             let attack = source.onset().powi(2);
             let weight = match kind(id) {
-                KICK => 6. * attack.powi(4),
-                SNARE => 0.30 * attack,
-                _ => attack,
+                KICK => 8. * attack.powi(4),
+                SNARE => 0.08 * attack.powi(8),
+                _ => source.onset(),
             };
-            weight * (pressure - self.history.pressure(1))
+            let previous = self.history.wave(1);
+            // The local inward impulse launches a short rarefaction
+            // before the fitted, spatially averaged modes dominate.
+            // Include actual stick/skin contact only on the struck face.
+            let impulse = 4. * source.force / RATE;
+            [
+                weight * (pressure - previous[0]) - impulse,
+                weight * (rear - previous[1]),
+            ]
         } else {
-            0.
+            [0.; 2]
         };
-        self.history.pressure[self.history.pos % PRESSURE_HISTORY] = [pressure, front];
+        self.history.pressure[self.history.pos % PRESSURE_HISTORY] =
+            [pressure, rear, front[0], front[1]];
         self.history.line[self.history.pos] = radiation;
         // Store the low component once at emission. Use the same history
         // slot as the ride's bow onset. Its delay tracks each overhead.

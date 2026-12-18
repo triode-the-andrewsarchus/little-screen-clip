@@ -50,6 +50,7 @@ num-traits = "0.2"
 num-complex = "0.4"
 rustfft = "6.4"
 nalgebra = {version="0.34", default-features=false, features=["std"]}
+wide = "1.7"
 difference_equation_calc = { path = "../../vendor/difference_equation_calc" }
 friendly-compiler = { path = "../../vendor/casette-compiler" }
 egui_plot = "0.38"
