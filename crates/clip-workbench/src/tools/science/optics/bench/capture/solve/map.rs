@@ -232,25 +232,7 @@ impl Map {
             .try_reserve_exact(header.width as usize * header.height as usize)
             .map_err(|e| e.to_string())?;
         for raw in payload.chunks_exact(48) {
-            let values: [Color; 4] = std::array::from_fn(|k| {
-                std::array::from_fn(|c| {
-                    let j = 4 * (3 * k + c);
-                    f32::from_le_bytes([raw[j], raw[j + 1], raw[j + 2], raw[j + 3]])
-                })
-            });
-            let [i, q, u, v] = values;
-            if !values.iter().flatten().all(|x| x.is_finite())
-                || (0..3).any(|k| {
-                    i[k] < 0.
-                        || q[k].hypot(u[k]).hypot(v[k]) > i[k] * (1. + 5e-6) + 1e-9
-                        || header.origin == Origin::MeasuredLinear && v[k] != 0.
-                })
-            {
-                return Err(
-                    "Invalid intensity, degree of polarization or circular provenance in map."
-                        .into(),
-                );
-            }
+            let [i, q, u, v] = header.stokes_at(raw)?;
             pixels.push(Pixel {
                 i,
                 q,

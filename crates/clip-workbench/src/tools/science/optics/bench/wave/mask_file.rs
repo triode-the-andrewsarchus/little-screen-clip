@@ -3,29 +3,9 @@
 use super::*;
 use std::path::PathBuf;
 
-const LIMIT: usize = 1024 * 1024;
+use clip_optics::archive::Drawing as Document;
 
-#[derive(Serialize, Deserialize)]
-struct Document {
-    version: u8,
-    mask: Mask,
-}
-impl Document {
-    fn read(bytes: &[u8]) -> Result<Mask, String> {
-        let doc: Self = serde_json::from_slice(bytes).map_err(|e| format!("Invalid mask · {e}"))?;
-        if doc.version != 1 || !doc.mask.valid() {
-            return Err("Unsupported mask version, dimensions or drawing count.".into());
-        }
-        Ok(doc.mask)
-    }
-    fn encode(&self) -> Result<Vec<u8>, String> {
-        let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
-        if bytes.len() > LIMIT || !self.mask.valid() {
-            return Err("Check mask dimensions and drawing limits before saving.".into());
-        }
-        Ok(bytes)
-    }
-}
+const LIMIT: usize = Document::LIMIT;
 
 impl Lab {
     pub fn open_mask(&mut self, path: PathBuf) {

@@ -5,29 +5,28 @@ use crate::tools::art::ToolExport;
 use little_clip_core::clipboard::{ClipboardSelection, read_system_clipboard_bytes};
 use std::sync::Arc;
 
-#[derive(Clone, Copy)]
-pub(in super::super) enum Media {
-    Field,
-    Mask,
-    Stokes,
+pub(in super::super) use clip_optics::archive::Media;
+
+pub(in super::super) trait Exchange {
+    fn read(self) -> Result<Vec<u8>, String>;
+    fn offer(
+        self,
+        ui: &mut Ui,
+        save: &mut ToolExport,
+        name: &'static str,
+        bytes: usize,
+        encode: impl Fn() -> Result<Vec<u8>, String> + Send + Sync + 'static,
+    );
 }
 
-impl Media {
-    fn details(self) -> (&'static str, &'static str, usize) {
-        match self {
-            Self::Field => ("field", "application/x-lsc-optical-field", 64 << 20),
-            Self::Mask => ("mask", "application/x-lsc-fourier-mask", 1 << 20),
-            Self::Stokes => ("Stokes map", "application/x-lsc-stokes-rgb", 128 << 20),
-        }
-    }
-
-    pub(in super::super) fn read(self) -> Result<Vec<u8>, String> {
+impl Exchange for Media {
+    fn read(self) -> Result<Vec<u8>, String> {
         let (label, mime, cap) = self.details();
         read_system_clipboard_bytes(ClipboardSelection::Clipboard,Some(mime),cap)
             .map_err(|e|format!("Could not paste {label} · {e}. Use the corresponding Copy command in an optical bench."))
     }
 
-    pub(in super::super) fn offer(
+    fn offer(
         self,
         ui: &mut Ui,
         save: &mut ToolExport,
@@ -83,8 +82,8 @@ impl super::super::capture::solve::Map {
         name: &'static str,
     ) {
         let map = self.clone();
-        let maximum =
-            map.pixels.len() * clip_optics::archive::Samples::StokesRgb32.stride() + 16396;
+        let maximum = map.pixels.len() * clip_optics::archive::Samples::StokesRgb32.stride()
+            + clip_optics::archive::MAX_PREFIX;
         Media::Stokes.offer(ui, save, name, maximum, move || map.encode());
     }
 }

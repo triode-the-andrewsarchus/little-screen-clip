@@ -266,7 +266,8 @@ pub fn run(
                 };
                 read_file_snapshot(&path, 48_000_000 * 48 + 16396).map_err(|e| e.to_string())?
             } else {
-                super::super::data::media::Media::Stokes.read()?
+                use super::super::data::media::{Exchange, Media};
+                Media::Stokes.read()?
             };
             let map = Map::decode(&bytes)?;
             drop(bytes);

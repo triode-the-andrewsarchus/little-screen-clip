@@ -17,7 +17,7 @@ mod vector;
 use super::{
     Bench, Project,
     capture::{ResultImage, solve::Map as LightMap},
-    data::media::Media,
+    data::media::{Exchange, Media},
 };
 use crate::tools::{
     art::{ImageInput, ToolExport},

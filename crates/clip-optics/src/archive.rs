@@ -1,10 +1,12 @@
 //! Lossless, self-describing binary exchange for complex fields and RGB
 //! Stokes maps. The UTF-8 JSON header is followed by little-endian samples.
 //! No paths, executable expressions, or tone mapping are stored.
+mod media;
 use crate::{
     C,
     field::{Field, Grid, jones::Jones},
 };
+pub use media::{Drawing, Media};
 use serde::{Deserialize, Serialize};
 
 const MAGIC: &[u8; 8] = b"LSCOPT01";
@@ -138,7 +140,9 @@ impl Header {
     }
 }
 
-pub fn unpack(bytes: &[u8]) -> Result<(Header, &[u8]), String> {
+/// Validate the header and declared size before processing a large file
+/// one strip at a time. Returns the byte offset of the first complete sample.
+pub fn prefix(bytes: &[u8], length: u64) -> Result<(Header, usize), String> {
     if !bytes.starts_with(MAGIC) || bytes.len() < 12 {
         return Err("Expected a Little Screen Clip optical field or Stokes map.".into());
     }
@@ -151,11 +155,57 @@ pub fn unpack(bytes: &[u8]) -> Result<(Header, &[u8]), String> {
         return Err("Truncated optical header.".into());
     }
     let header: Header = serde_json::from_slice(&bytes[12..12 + n]).map_err(|e| e.to_string())?;
-    let payload = &bytes[12 + n..];
-    if header.length()? != payload.len() {
+    if header.length()? as u64 + (12 + n) as u64 != length {
         return Err("Optical payload length does not match its grid.".into());
     }
-    Ok((header, payload))
+    Ok((header, 12 + n))
+}
+
+pub const MAX_PREFIX: usize = MAX_HEADER + 12;
+
+pub fn unpack(bytes: &[u8]) -> Result<(Header, &[u8]), String> {
+    let (header, offset) = prefix(bytes, bytes.len() as u64)?;
+    Ok((header, &bytes[offset..]))
+}
+
+impl Header {
+    /// Read one native RGB Stokes sample without allocating a complete map.
+    pub fn stokes_at(&self, raw: &[u8]) -> Result<[[f32; 3]; 4], String> {
+        if self.samples != Samples::StokesRgb32 || raw.len() != self.samples.stride() {
+            return Err("Expected a complete RGB Stokes sample.".into());
+        }
+        let (words, _) = raw.as_chunks::<4>();
+        let values: [[f32; 3]; 4] =
+            std::array::from_fn(|k| std::array::from_fn(|c| f32::from_le_bytes(words[3 * k + c])));
+        let [i, q, u, v] = values;
+        if !values.iter().flatten().all(|x| x.is_finite())
+            || (0..3).any(|k| {
+                i[k] < 0.
+                    || q[k].hypot(u[k]).hypot(v[k]) > i[k] * (1. + 5e-6) + 1e-9
+                    || self.origin == Origin::MeasuredLinear && v[k] != 0.
+            })
+        {
+            return Err(
+                "Invalid intensity, degree of polarization or circular provenance in map.".into(),
+            );
+        }
+        Ok(values)
+    }
+
+    pub fn field_at(&self, raw: &[u8]) -> Result<[C; 2], String> {
+        if self.samples == Samples::StokesRgb32 || raw.len() != self.samples.stride() {
+            return Err("Expected a complete field sample.".into());
+        }
+        let (words, _) = raw.as_chunks::<8>();
+        let mut axes = [C::default(); 2];
+        for (z, pair) in axes.iter_mut().zip(words.chunks_exact(2)) {
+            *z = C::new(f64::from_le_bytes(pair[0]), f64::from_le_bytes(pair[1]));
+            if !z.is_finite() {
+                return Err("The field contains a non-finite amplitude.".into());
+            }
+        }
+        Ok(axes)
+    }
 }
 
 pub fn encode_field(s: &Field, p: Option<&Field>, plane: &str) -> Result<Vec<u8>, String> {
@@ -200,31 +250,15 @@ pub fn decode_field(bytes: &[u8]) -> Result<(Header, Jones), String> {
         return Err("A Stokes map cannot supply mutual phase. Load it as a capture.".into());
     }
     let g = h.grid()?;
-    // unpack validated the exact length. Each pixel holds either one
-    // complex sample (implicit zero P) or S followed by P.
-    let stride = h.samples.stride() / 8;
-    let words = raw.as_chunks::<8>().0;
-    let component = |offset: usize| {
-        let samples = words
-            .chunks_exact(stride)
-            .map(|v| {
-                C::new(
-                    f64::from_le_bytes(v[offset]),
-                    f64::from_le_bytes(v[offset + 1]),
-                )
-            })
-            .collect();
-        Field::from_samples(g, samples)
-    };
-    let s = component(0)?;
-    let p = if h.samples == Samples::Jones64 {
-        component(2)?
-    } else {
-        Field {
-            grid: g,
-            data: vec![C::default(); g.size()],
-        }
-    };
+    let mut s = Vec::with_capacity(g.size());
+    let mut p = Vec::with_capacity(g.size());
+    for sample in raw.chunks_exact(h.samples.stride()) {
+        let [a, b] = h.field_at(sample)?;
+        s.push(a);
+        p.push(b);
+    }
+    let s = Field::from_samples(g, s)?;
+    let p = Field::from_samples(g, p)?;
     Ok((h, Jones::new(s, p)?))
 }
 

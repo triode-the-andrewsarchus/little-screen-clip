@@ -547,7 +547,7 @@ impl Lab {
             }
             if result.exportable_plane(view) {
                 let data = data.clone();
-                Media::Field.offer(ui,save,"plane.lscfield", g.size()*32+16396,move || data.encode(view.plane()));
+                Media::Field.offer(ui,save,"plane.lscfield", g.size()*32+archive::MAX_PREFIX,move || data.encode(view.plane()));
                 save.export_status(ui, &["plane.lscfield"]);
                 ui.weak("Export retains complex amplitude, phase, pitch and wavelength.");
             }
