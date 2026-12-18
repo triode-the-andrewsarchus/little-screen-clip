@@ -228,7 +228,7 @@ impl<'a> Change<'a> {
             }
         }
         if tuned | moved != 0 || a.space.coupling_changed(&b.space) {
-            network.update(b, g, after, Some(banks), moved, tuned);
+            network.update(b, g, after, |i| banks.voices[i].as_deref(), moved, tuned);
         } else if a.coupling == b.coupling {
             return None;
         }
@@ -274,19 +274,51 @@ struct Scene {
     room: Option<room::Survey>,
     network: Network,
 }
+// The UI keeps the unscaled paths for future edits. The worker takes the
+// very voices used to project the pressure network, plus its initial mix.
+pub(super) struct Start {
+    pub voices: [Box<Voice>; N],
+    pub routes: Box<Edit>,
+}
+
 #[derive(Default)]
 pub(super) struct Cache(Option<Box<Scene>>);
 impl Cache {
+    pub(super) fn start(&mut self, state: &Setup, plates: &Plates) -> Start {
+        let g = Geometry::new(&state.kit);
+        let voices = std::array::from_fn(|i| {
+            let mut voice = Voice::placed(
+                i,
+                state.kit.pieces[i],
+                plates.get(i).cloned(),
+                g.footprints[i],
+            );
+            voice.grip.set(state.play.grips[i]);
+            Box::new(voice)
+        });
+        let network = Network::new(&state.kit, &g, plates, Some(&voices));
+        *self = Self::build(state, g, network);
+        Start {
+            voices,
+            routes: self.initial(state),
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn new(state: &Setup) -> Self {
         Self::with_plates(state, &Plates::default())
     }
     pub(super) fn with_plates(state: &Setup, plates: &Plates) -> Self {
         let g = Geometry::new(&state.kit);
+        let network = Network::new(&state.kit, &g, plates, None);
+        Self::build(state, g, network)
+    }
+    fn build(state: &Setup, g: Geometry, network: Network) -> Self {
         let sources = std::array::from_fn(|i| Source::new(i, &state.kit, &g));
         Self(Some(Box::new(Scene {
             last: *state,
             room: room::Survey::new(&state.kit, &g),
-            network: Network::new(&state.kit, &g, plates),
+            network,
             geometry: g,
             sources,
         })))

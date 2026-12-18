@@ -139,6 +139,7 @@ impl Release {
 }
 
 impl Engine {
+    #[cfg(test)]
     // Offline callers may construct their replacements immediately.
     // Live controls prepare them before publishing the command instead.
     pub(super) fn install(&mut self, plates: Plates) {
@@ -155,7 +156,7 @@ impl Engine {
         let g = Geometry::new(&kit);
         let mut banks = Banks::prepare(&kit, &before, &plates, &g);
         self.transfer_fade.retire(&mut self.transfer);
-        self.transfer = sympathy::Network::new(&kit, &g, &plates).render(kit.coupling);
+        self.transfer = sympathy::Network::new(&kit, &g, &plates, None).render(kit.coupling);
         self.mount(&mut banks, &kit);
         self.mounted = 0;
     }

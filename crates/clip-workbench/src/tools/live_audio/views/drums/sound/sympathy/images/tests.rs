@@ -18,7 +18,7 @@ fn pair() -> Kit {
 fn floor_image_is_reciprocal_and_a_rug_only_changes_a_path_it_intercepts() {
     let mut k = pair();
     let g = Geometry::new(&k);
-    let mut net = Network::new(&k, &g, &Plates::default());
+    let mut net = Network::new(&k, &g, &Plates::default(), None);
     assert_eq!(net.returns.len(), 1);
     let image = net.returns[0].image;
     let [there, back] = net.returns[0].links;
@@ -42,15 +42,15 @@ fn floor_image_is_reciprocal_and_a_rug_only_changes_a_path_it_intercepts() {
         material: Material::Padded,
         enabled: true,
     };
-    net.update(&k, &g, &Plates::default(), None, 0, 0);
+    net.update(&k, &g, &Plates::default(), |_| None, 0, 0);
     assert_eq!(net.returns[0].links, [there, back]);
     k.space.treatment.rug.centre = [hit.point.x, hit.point.y];
-    net.update(&k, &g, &Plates::default(), None, 0, 0);
+    net.update(&k, &g, &Plates::default(), |_| None, 0, 0);
     assert!(net.returns[0].links[0].gain < there.gain);
     assert_ne!(net.returns[0].links[0].projection, there.projection);
     k.space.treatment.rug.enabled = false;
     k.space.treatment.walls[Wall::Floor as usize] = Material::Open;
-    net.update(&k, &g, &Plates::default(), None, 0, 0);
+    net.update(&k, &g, &Plates::default(), |_| None, 0, 0);
     assert!(net.returns.is_empty());
 }
 
@@ -82,7 +82,7 @@ fn reflected_kick_reaches_the_snare_after_flight_even_with_every_mic_bypassed() 
     let mut b = make(dry);
     b.state.play.bypass_mics = true;
     b.state.play.solo = 3;
-    b.route(&scene::Cache::new(&b.state));
+    b.route(&mut scene::Cache::new(&b.state).initial(&b.state));
     dry.space.treatment.reflected_coupling = false;
     let mut direct = make(dry);
     for e in [&mut a, &mut b, &mut direct] {

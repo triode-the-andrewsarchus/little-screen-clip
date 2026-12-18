@@ -770,7 +770,7 @@ fn changing_mic_gain_does_not_change_sympathetic_motion() {
     let mut b = engine(kit);
     b.state.kit.pieces[SNARE].level = 0.;
     b.state.kit.pieces[SNARE].bottom = 0.;
-    b.route(&scene::Cache::new(&b.state));
+    b.route(&mut scene::Cache::new(&b.state).initial(&b.state));
     for e in [&mut a, &mut b] {
         e.strike(SNARE, 0.38, 0.9);
     }

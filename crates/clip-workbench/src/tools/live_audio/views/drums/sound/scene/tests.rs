@@ -264,3 +264,48 @@ fn different_requests_at_the_same_physical_stop_have_identical_close_audio() {
         assert_eq!(trial, trial_strike(&other, play, None), "slot {id}");
     }
 }
+
+#[test]
+fn starting_with_a_solved_hat_and_a_pedal_motion_matches_a_mounted_kit() {
+    use super::super::super::surface::construction::Request;
+    let mut s = Setup::default();
+    let mut plates = Plates::default();
+    let hat = &mut s.kit.pieces[HAT];
+    hat.open = 0.8;
+    let mut design = metalwork::Design::from_piece(*hat);
+    design.bottom = Some(metalwork::Template::Vent.face());
+    let solution = Request::new(HAT, *hat, design).solve(&|| false).unwrap();
+    plates.set(HAT, Some(Arc::new(solution)));
+    s.kit = plates.voiced(s.kit);
+    s.kit.space.treatment.reflected_coupling = true;
+    s.play.grips[HAT] = 23;
+    let mut cache = Cache::default();
+    let start = cache.start(&s, &plates);
+    let mut cold = Engine::prepared(s, Default::default(), start);
+    let mut warm = Engine::new(s, Default::default());
+    warm.install(plates.clone());
+    let from = s.kit.pieces[HAT].open;
+    s.kit.pieces[HAT].open = 0.;
+    assert!(cache.update(&s, &plates, &plates).is_none());
+    for e in [&mut cold, &mut warm] {
+        e.change(Message {
+            setup: s,
+            action: Some(Action::Pedal { from }),
+        });
+    }
+    let mut peak = 0f32;
+    for i in 0..6500 {
+        if i == 1200 {
+            for e in [&mut cold, &mut warm] {
+                e.strike(HAT, 0.58, 0.76);
+                e.strike(SNARE, 0.36, 0.6);
+            }
+        }
+        let out = cold.frame();
+        assert_eq!(out, warm.frame(), "frame {i}");
+        if i < 1200 {
+            peak = peak.max(out[0].abs());
+        }
+    }
+    assert!(peak > 1e-5);
+}

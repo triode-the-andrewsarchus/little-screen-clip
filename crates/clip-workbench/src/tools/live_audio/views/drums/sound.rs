@@ -172,18 +172,18 @@ struct Engine {
     pedal_age: u32,
 }
 impl Engine {
+    #[cfg(test)]
     fn new(state: Setup, lights: Arc<AtomicU32>) -> Self {
-        let scene = scene::Cache::new(&state);
+        let start = scene::Cache::default().start(&state, &Plates::default());
+        Self::prepared(state, lights, start)
+    }
+
+    fn prepared(state: Setup, lights: Arc<AtomicU32>, mut start: scene::Start) -> Self {
         let mut s = Self {
             mounted: 0,
             release: std::array::from_fn(|_| Release::default()),
             contacts: Contacts::new(&state),
-            voices: std::array::from_fn(|i| {
-                let mut voice =
-                    Voice::placed(i, state.kit.pieces[i], None, scene.geometry().footprints[i]);
-                voice.grip.set(state.play.grips[i]);
-                Box::new(voice)
-            }),
+            voices: start.voices,
             mics: std::array::from_fn(|_| Mics::new()),
             state,
             console: Console::default(),
@@ -195,15 +195,13 @@ impl Engine {
             lights,
             pedal_age: u32::MAX,
         };
-        s.route(&scene);
+        s.route(&mut start.routes);
         s.console.settle(&state.play);
         s
     }
-    fn route(&mut self, scene: &scene::Cache) {
-        let k = &self.state.kit;
-        self.console.set(k, self.state.play.solos);
-        let mut update = scene.initial(&self.state);
-        update.install(self);
+    fn route(&mut self, routes: &mut scene::Edit) {
+        self.console.set(&self.state.kit, self.state.play.solos);
+        routes.install(self);
     }
     fn change(&mut self, msg: Message) {
         let old_gap = self.state.kit.pieces[HAT].open;
@@ -311,6 +309,14 @@ impl Engine {
             self.next -= 1.;
         }
         let mut buses = Levels::default();
+        let source = self.capture(&mut buses);
+        self.room.process(&self.mics, &mut buses);
+        self.console.mix(buses, source, &self.state.play)
+    }
+
+    // Ring check reads this stage before the mix. It needs the shared
+    // pressure histories, but no output dynamics or late room return.
+    fn capture(&mut self, buses: &mut Levels) -> f32 {
         let drives = self.receive();
         let mut source = 0.;
         for i in (0..N).filter(|&i| self.state.kit.has(i)) {
@@ -322,12 +328,11 @@ impl Engine {
             if fade.active() {
                 fade.render(v, &mut audio);
             }
-            self.mics[i].capture(i, audio, v, &mut buses);
+            self.mics[i].capture(i, audio, v, buses);
             fade.finish(v, p, self.state.play.grips[i]);
             source += self.mics[i].raw;
         }
-        self.room.process(&self.mics, &mut buses);
-        self.console.mix(buses, source, &self.state.play)
+        source
     }
 }
 // One controlled hit from rest. Collect each instrument upstream of
@@ -340,15 +345,19 @@ pub(super) fn coupled_strike(
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Option<[Vec<f32>; N]> {
     play.looping = false;
-    let mut engine = Engine::new(Setup { kit, play }, Arc::new(AtomicU32::new(0)));
-    engine.install(plates);
+    if cancel.load(Relaxed) {
+        return None;
+    }
+    let setup = Setup { kit, play };
+    let start = scene::Cache::default().start(&setup, &plates);
+    let mut engine = Engine::prepared(setup, Default::default(), start);
     engine.articulate(play.repeat(), 0., false);
     let mut tracks = std::array::from_fn(|_| Vec::with_capacity(samples));
     for i in 0..samples {
         if i % 256 == 0 && cancel.load(Relaxed) {
             return None;
         }
-        engine.frame();
+        engine.capture(&mut Levels::default());
         for (track, mic) in tracks.iter_mut().zip(&engine.mics) {
             track.push(mic.monitor(play.bypass_mics));
         }
@@ -370,7 +379,8 @@ pub(super) fn trial_strike(
     voice.grip.set(play.grips[id]);
     Contact::resolve(&play, play.repeat(), 0., false).excite(&mut voice, piece);
     let mut mics = Mics::new();
-    mics.current = scene::Source::new(id, kit, &geometry).listen(id, kit, play.solo);
+    mics.current = Pickup::prepare(id, kit, &geometry);
+    mics.current.listen(id, kit, play.solo, &[]);
     (0..HIT_SAMPLES)
         .map(|_| {
             let audio = voice.frame(piece, 0.);
@@ -864,10 +874,10 @@ impl Audio {
         let tap = self.input.connect();
         let replay = self.replay.take();
         let lights = self.lights.clone();
-        self.scene = scene::Cache::new(&setup);
+        let start = self.scene.start(&initial, &self.plates);
         let _ = tx.push(Update {
             message: Message { setup, action },
-            banks: self.scene.update(&setup, &Plates::default(), &self.plates),
+            banks: None,
         });
         std::thread::Builder::new()
             .name("drum-kit".into())
@@ -883,7 +893,7 @@ impl Audio {
                     last_motion: None,
                     scope,
                     frames: 0,
-                    engine: Engine::new(initial, lights),
+                    engine: Engine::prepared(initial, lights, start),
                     rx,
                     recycle,
                 }

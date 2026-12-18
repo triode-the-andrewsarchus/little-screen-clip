@@ -671,7 +671,7 @@ fn dragging_one_capsule_reuses_other_listeners_without_changing_the_mix() {
     let mut reference = Engine::new(state, Default::default());
     let mut cache = scene::Cache::new(&state);
     for engine in [&mut fast, &mut reference] {
-        engine.route(&cache);
+        engine.route(&mut cache.initial(&state));
         engine.strike(SNARE, 0.65, 0.78);
         engine.strike(KICK, 0.37, 0.9);
     }

@@ -186,24 +186,36 @@ pub(super) struct Network {
     returns: Vec<images::Return>,
 }
 impl Network {
-    pub(super) fn new(k: &Kit, g: &Geometry, plates: &Plates) -> Self {
+    pub(super) fn new(
+        k: &Kit,
+        g: &Geometry,
+        plates: &Plates,
+        voices: Option<&[Box<Voice>; N]>,
+    ) -> Self {
         let mut net = Self {
             receivers: std::array::from_fn(|_| None),
             paths: Box::default(),
             returns: Vec::new(),
         };
-        net.update(k, g, plates, None, u32::MAX, u32::MAX);
+        net.update(
+            k,
+            g,
+            plates,
+            |i| voices.map(|v| v[i].as_ref()),
+            u32::MAX,
+            u32::MAX,
+        );
         net
     }
 
     // A retuned drum has different receiving modes. A moved drum also
     // changes every outgoing path. No mixer operation ever gets here.
-    pub(super) fn update(
+    pub(super) fn update<'a>(
         &mut self,
         k: &Kit,
         g: &Geometry,
         plates: &Plates,
-        prepared: Option<&Banks>,
+        prepared: impl Fn(usize) -> Option<&'a Voice>,
         moved: u32,
         tuned: u32,
     ) {
@@ -212,7 +224,7 @@ impl Network {
             if rebuild {
                 *listener = k.has(to).then(|| {
                     let p = k.pieces[to];
-                    if let Some(voice) = prepared.and_then(|b| b.voices[to].as_deref()) {
+                    if let Some(voice) = prepared(to) {
                         return Receiver::new(voice, p);
                     }
                     let voice = Voice::built(to, p, plates.get(to).cloned());
@@ -441,7 +453,7 @@ mod tests {
             s.height = Some(0.9);
         }
         let g = Geometry::new(&kit);
-        let net = Network::new(&kit, &g, &Plates::default());
+        let net = Network::new(&kit, &g, &Plates::default(), None);
         let full = net.render(1.);
         let mut outgoing = [0.; N];
         for (i, row) in full.rows.iter().enumerate() {
