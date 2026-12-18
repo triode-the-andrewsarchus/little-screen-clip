@@ -149,7 +149,13 @@ impl Band<'_> {
             }
         }
         let light = Emitter::new(g, states)?;
-        let (fg, power) = light.spectrum(s.relay.lenses[0].focal(nm))?;
+        // A finite relay has no uniform pupil state. Only the grid is
+        // needed to rasterize a fixed mask before the sampled propagation.
+        let (fg, power) = if s.phase_sampling() {
+            (g, [0.; 4])
+        } else {
+            light.spectrum(s.relay.lenses[0].focal(nm))?
+        };
         // These are RMS display magnitudes. Neither gets a phase view or a
         // complex export. The optical calculation works on the Stokes samples.
         let object = magnitude(g, light.states().iter().map(|p| p[0]))?;
@@ -206,6 +212,34 @@ struct Measurement {
 }
 
 impl Band<'_> {
+    fn sampled(
+        &self,
+        r: &mut ResultSet,
+        beam: &Incident,
+        mask: &Field,
+    ) -> Result<Measurement, String> {
+        let s = self.s;
+        let source = beam.independent_pixels(s)?;
+        let image = s
+            .ensemble(mask, None, self.cancel)
+            .mixed(&source, beam.modes(s))?;
+        if self.reference() {
+            r.uncertainty = Some(ensemble::Uncertainty::new(&image, s.probes));
+        }
+        r.warnings.extend(image.warnings);
+        Ok(Measurement {
+            light: Incoherent {
+                source,
+                fourier: Spectrum::Sampled(Arc::new(image.spectrum)),
+                pupil: s.ensemble_pupil().unwrap_or_default(),
+            },
+            output: mask.grid(),
+            detector: image.detector,
+            masked: None,
+            response: None,
+        })
+    }
+
     fn average(
         &self,
         r: &mut ResultSet,
@@ -214,6 +248,9 @@ impl Band<'_> {
     ) -> Result<Measurement, String> {
         let relay = self.s.relay;
         let pupil = self.s.polarized.pupil;
+        if self.s.phase_sampling() {
+            return self.sampled(r, beam, mask);
+        }
         if let Some(source) = &beam.light {
             r.warnings.extend(pupil.pattern.warning(mask.grid()));
             let image = relay.image(source, mask, pupil, self.cancel)?;
@@ -254,7 +291,7 @@ impl Band<'_> {
         mask: Field,
     ) -> Result<(), String> {
         let image = self.average(r, beam, &mask)?;
-        let signal = self.s.polarized.readings(&image.detector);
+        let signal = self.s.relay_readings(&image.detector);
         let out = magnitude(image.output, signal.iter().copied())?;
         let object = magnitude(
             image.light.source.grid(),
@@ -262,9 +299,11 @@ impl Band<'_> {
         )?;
         let (m, ratio) = self.scales();
         colors.add(self.channel, &object, &out, &signal, m, ratio);
-        colors
-            .stokes
-            .add(self.channel, &image.detector, image.output, ratio);
+        if self.s.input.independent() || self.s.jones_relay() {
+            colors
+                .stokes
+                .add(self.channel, &image.detector, image.output, ratio);
+        }
         if self.reference() {
             r.jones_relay = self.s.jones_relay();
             r.magnification = m;

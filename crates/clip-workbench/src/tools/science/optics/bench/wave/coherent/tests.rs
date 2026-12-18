@@ -103,8 +103,21 @@ fn extended_jones_sources_retain_stokes_and_hide_complex_phase() {
         assert!((b[3] - a[2]).abs() < 1e-9 * a[0].max(1.));
     }
     s.relay.model = Model::Angular;
-    assert!(process::validate(&s).is_err());
+    let finite = process::render(
+        &egui::Context::default(),
+        &s,
+        &Assets::default(),
+        550.,
+        r.cache,
+        &false.into(),
+    )
+    .unwrap();
+    assert!(finite.tile(View::SamplingError).is_some());
+    assert!(finite.tile(View::Phase).is_none());
+    assert!(finite.emitter.is_some() && finite.uncertainty.is_some());
+    assert!(finite.output_light.is_some() && !finite.coherent);
     s.coherent = 1.;
+    assert!(!s.phase_sampling());
     assert!(process::validate(&s).is_ok());
     s.mask.preset = Preset::Matched;
     assert!(process::validate(&s).is_err());

@@ -186,6 +186,6 @@ pub(super) fn controls(ui: &mut Ui, s: &mut Settings, nm: f64) {
     }
     ui.add(Slider::new(&mut s.coherent, 0.0..=1.).text("Source share"));
     if s.coherent < 1. {
-        ui.weak("The remaining power comes from independent pixels. Use an ideal relay with a fixed mask.");
+        ui.weak("The remaining power comes from independent pixels. A fixed mask is required.");
     }
 }

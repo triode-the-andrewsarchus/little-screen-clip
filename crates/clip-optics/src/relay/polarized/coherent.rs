@@ -23,7 +23,7 @@ pub struct PolarizedOutput {
 }
 
 impl PolarizedOutput {
-    fn from_sum(sum: Vec<Stokes>, mut warnings: Vec<String>) -> Result<Self, String> {
+    pub(super) fn from_sum(sum: Vec<Stokes>, mut warnings: Vec<String>) -> Result<Self, String> {
         warnings.sort();
         warnings.dedup();
         let states = sum.into_iter().map(compact).collect::<Result<_, _>>()?;

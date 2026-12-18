@@ -6,6 +6,7 @@ mod controls;
 mod display;
 mod editor;
 mod emitter;
+mod ensemble;
 mod job;
 mod mask_file;
 mod native;
@@ -108,6 +109,7 @@ pub(super) struct Settings {
     pub padding: usize,
     pub width_mm: f64,
     pub coherent: f64,
+    pub probes: clip_optics::relay::polarized::ensemble::Sampling,
     pub illumination: clip_optics::illumination::Source,
     pub rgb: bool,
     pub wavelengths: [f64; 3],
@@ -148,6 +150,7 @@ impl Default for Settings {
             padding: 2,
             width_mm: 2.64,
             coherent: 1.,
+            probes: Default::default(),
             illumination: Default::default(),
             rgb: false,
             wavelengths: [650., 550., 450.],
@@ -189,6 +192,7 @@ impl Settings {
     fn illumination_valid(&self) -> bool {
         (0.0..=1.).contains(&self.coherent)
             && self.illumination.valid()
+            && self.probes.valid()
             && self.amplitude.len() <= 4096
             && self.phase.len() <= 4096
             && self.analyzer.abs() <= 180.

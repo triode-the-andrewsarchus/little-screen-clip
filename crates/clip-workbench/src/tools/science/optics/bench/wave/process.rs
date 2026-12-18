@@ -262,6 +262,7 @@ pub(super) struct ResultSet {
     pub tiles: Vec<Tile>,
     pub warnings: Vec<String>,
     pub detected: Vec<f64>,
+    pub uncertainty: Option<ensemble::Uncertainty>,
     pub difference: Vec<f32>,
     pub reference: Arc<Vec<[f32; 3]>>,
     pub reanalyzed: bool,
@@ -342,13 +343,8 @@ pub(super) fn validate(s: &Settings) -> Result<(), String> {
     if !s.valid() {
         return Err("Check grid size, wave settings and mask drawing limits.".into());
     }
-    if s.mode == Mode::Relay && s.averaged() {
-        if s.mask.preset.adaptive() {
-            return Err("Spectrum-dependent masks need a single coherent field. Choose a fixed mask or a fully polarized point at 100% source share.".into());
-        }
-        if s.coherence() < 1. && s.relay.model != Model::Ideal {
-            return Err("Independent pixels require the ideal relay. Use a 100% angular source share with a transparency for finite lenses.".into());
-        }
+    if s.mode == Mode::Relay && s.averaged() && s.mask.preset.adaptive() {
+        return Err("Spectrum-dependent masks need a single coherent field. Choose a fixed mask or a fully polarized point at 100% source share.".into());
     }
     if s.input == Input::Complex && s.rgb && (s.mode == Mode::Relay || s.object_beam) {
         return Err("A complex field carries one measured wavelength.".into());
@@ -405,7 +401,7 @@ impl Band<'_> {
                 result.planes.push((Plane::Transparency, plate.clone()));
             }
         }
-        if beam.light.is_some() || s.jones_relay() && s.averaged() {
+        if beam.light.is_some() || s.jones_relay() && s.averaged() || s.phase_sampling() {
             return self.incoherent(result, colors, &beam, mask);
         }
         if s.jones_relay() {

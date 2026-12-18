@@ -30,6 +30,7 @@ pub(super) enum View {
     Output,
     OutputPhase,
     Difference,
+    SamplingError,
     Psf,
     Mtf,
     Ptf,
@@ -86,6 +87,7 @@ impl View {
             Self::Output => "Output",
             Self::OutputPhase => "Output phase",
             Self::Difference => "Absolute difference",
+            Self::SamplingError => "Sampling error · I",
             Self::Psf => "PSF · log I",
             Self::Mtf => "MTF",
             Self::Ptf => "Transfer phase",
@@ -109,6 +111,7 @@ impl View {
             Self::Output
             | Self::OutputPhase
             | Self::Difference
+            | Self::SamplingError
             | Self::Selected
             | Self::Remainder
             | Self::Interference
@@ -333,6 +336,7 @@ pub(super) fn textures(
             PupilAxes,
             MaskPhase,
             Difference,
+            SamplingError,
             Spectrum,
             Intensity,
             Phase,
@@ -371,6 +375,12 @@ pub(super) fn textures(
                 RgbaImage::from_fn(g.side() as u32, g.side() as u32, |x, y| {
                     vector::polarization(axis(y as usize * g.side() + x as usize), false, 1.)
                 })
+            }
+            SamplingError => {
+                let Some(error) = &result.uncertainty else {
+                    continue;
+                };
+                error.image(g)
             }
             Output => rgb(&colors.output, g, s.normalize, s.exposure),
             _ if result.vector || stokes => vector::pixels(result, data, view, s),

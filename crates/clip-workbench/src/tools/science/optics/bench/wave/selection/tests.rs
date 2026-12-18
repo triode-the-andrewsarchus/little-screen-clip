@@ -160,3 +160,32 @@ fn phase_edits_reuse_the_reading_and_source_changes_cannot_deliver_stale_data() 
     ui.suspend();
     assert!(ui.reading.is_none() && !ui.current);
 }
+
+#[test]
+fn finite_ensemble_replays_the_same_phases_during_frequency_isolation() {
+    for polarized in [true, false] {
+        let mut s = target();
+        s.polarized.jones = polarized;
+        s.polarized.degree = 0.7;
+        s.polarized.pupil.delay_nm = 120.;
+        s.polarized.analyze = polarized;
+        s.coherent = 0.26;
+        s.probes.cycle = 4;
+        s.relay.model = Model::Fresnel;
+        let frame = evaluate(&s);
+        let win = Window::default();
+        let (points, _) = frame.measure_window(&s, win, &false.into()).unwrap();
+        let mut selected = s.clone();
+        selected.mask = win.mask(false);
+        // A scalar gate commutes with a uniform delay on the second axis.
+        let actual = evaluate(&selected);
+        for ((c, total), isolate) in points
+            .iter()
+            .zip(&frame.detected)
+            .zip(actual.detected.iter())
+        {
+            assert!((c.intensity(C::from(1.)) - total).abs() < 1e-9);
+            assert!((c.selected - isolate).abs() < 1e-9);
+        }
+    }
+}

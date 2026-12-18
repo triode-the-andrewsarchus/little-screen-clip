@@ -126,9 +126,7 @@ pub(super) fn controls(ui: &mut Ui, s: &mut Settings, nm: f64) {
     let nm = s.reference_nm(nm);
     if s.input.independent()
         && s.relay.model != Model::Ideal
-        && ui
-            .button("Set ideal 4f relay for independent emitters")
-            .clicked()
+        && ui.button("Use exact ideal 4f convolution").clicked()
     {
         s.relay.model = Model::Ideal;
     }

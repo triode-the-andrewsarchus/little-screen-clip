@@ -30,7 +30,7 @@ impl Default for Options {
 impl Settings {
     /// Equal masks with a uniform retardance leave independent
     /// unpolarized points unpolarized, so their intensity PSF suffices.
-    fn scalar_emitter(&self) -> bool {
+    pub(super) fn scalar_emitter(&self) -> bool {
         self.input == Input::Emitter
             && self.polarized.pupil.action == clip_optics::relay::polarized::Action::Both
             && !self.polarized.pupil.pattern.varies()
@@ -169,6 +169,16 @@ impl Session {
                 );
             }
         }
+        if let Some(error) = &result.error {
+            ui.collapsing("Phase sampling error", |ui|{
+                for &(nm,relative) in &result.noise{
+                    ui.label(format!("{nm:.1} nm · {:.2}% RMS",relative*100.));
+                }
+                ui.weak("Save the estimated standard error of linear intensity before the analyzer, per color. Independent repeats measure sampling noise.");
+                let error=error.clone();
+                save.bytes_export(ui,"4f-standard-error.tiff",move |_| tiff(&error));
+            });
+        }
         for note in &result.warnings {
             ui.colored_label(ui.visuals().warn_fg_color, note);
         }
@@ -202,7 +212,14 @@ impl Session {
                 "I, Q, U, V before the viewing analyzer. Detector pitch and wavelengths included.",
             );
         }
-        save.export_status(ui, &["4f-linear.tiff", "4f-photo.lscstokes"]);
+        save.export_status(
+            ui,
+            &[
+                "4f-linear.tiff",
+                "4f-photo.lscstokes",
+                "4f-standard-error.tiff",
+            ],
+        );
         if ui.small_button("Release native result").clicked() {
             self.result = None;
             self.request = None;
@@ -234,7 +251,15 @@ impl Session {
             plan.mib
         ));
         if plan.exposures > 1 {
-            ui.weak(format!("{} sequential exposures per wavelength. Lower angular order to reduce render time.", plan.exposures));
+            ui.weak(format!(
+                "{} sequential exposures per wavelength.",
+                plan.exposures
+            ));
+            ui.weak(if p.wave.phase_sampling() {
+                "Adjust phase sampling in Optics to change render time and noise."
+            } else {
+                "Lower angular order to reduce render time."
+            });
         }
         if self.options.padding == 1. {
             ui.weak("Light can wrap at the edges. Add padding to check the border.");

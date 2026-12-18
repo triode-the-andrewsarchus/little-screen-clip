@@ -44,6 +44,15 @@ impl ResultSet {
         };
         let samples = if self.coherent {
             self.project_window(&mut probe, analyzer)?
+        } else if s.phase_sampling() {
+            let beam = incident()?;
+            let source = self.emitter.as_ref().ok_or("No sampled emitter.")?;
+            probe.measure(&self.detected, |gate| {
+                let image = s
+                    .ensemble(mask, Some(gate), cancel)
+                    .mixed(&source.source, beam.modes(s))?;
+                Ok(s.relay_readings(&image.detector))
+            })?
         } else if self.jones_relay {
             probe.polarized(
                 Ensemble::Angular(incident()?.modes(s)),

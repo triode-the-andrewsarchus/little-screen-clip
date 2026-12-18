@@ -56,6 +56,12 @@ pub struct Estimate {
 }
 
 impl Estimate {
+    /// Convert the settled detector to the same bounded pixel representation
+    /// as a coherent native Jones render.
+    pub fn into_output(self) -> Result<super::PolarizedOutput, String> {
+        super::PolarizedOutput::from_sum(self.detector, self.warnings)
+    }
+
     /// Scale only the light from independent pixels before adding a
     /// known angular contribution. Standard errors scale as intensity.
     pub fn scale(&mut self, weight: f64) {

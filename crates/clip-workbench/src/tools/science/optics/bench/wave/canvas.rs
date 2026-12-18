@@ -603,6 +603,9 @@ impl ResultSet {
         };
         ui.weak(format!("{side}² · {:.0} nm · {ratio} · {} ms",self.central_nm,self.millis))
                     .on_hover_text("A negative ratio inverts both axes. The difference view uses the inverted, scaled input. Scroll to zoom and drag the middle button to pan.");
+        if let Some(uncertainty) = &self.uncertainty {
+            uncertainty.summary(ui);
+        }
         if self.reanalyzed {
             ui.weak("Reused detector").on_hover_text("Only the analyzer and display were recomputed. Complex amplitudes and Stokes data are unchanged.");
         }

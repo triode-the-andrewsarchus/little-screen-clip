@@ -1,5 +1,6 @@
 //! A settled relay snapshot renders spectral samples sequentially. The
 //! global transforms retain the native spatial frequencies of the input.
+mod cycles;
 use super::super::super::capture::{self, solve::Pixel};
 use super::super::super::tiles::Layer;
 use super::*;
@@ -102,7 +103,11 @@ fn working_memory(
     polarized: bool,
     cuda: bool,
 ) -> Result<usize, String> {
-    let planes = if polarized && s.coherence() < 1. && s.polarized.pupil.pattern.varies() {
+    let planes = if polarized
+        && !s.phase_sampling()
+        && s.coherence() < 1.
+        && s.polarized.pupil.pattern.varies()
+    {
         8
     } else if polarized {
         4
@@ -127,6 +132,9 @@ fn working_memory(
     } else {
         40
     };
+    // During phase cycling retain the Stokes sum, current and second
+    // moments and RGB error plane. Angular modes can coexist with the sum.
+    let per_pixel = per_pixel + if s.phase_sampling() { 64 } else { 0 };
     let bytes =
         (layout.side() * layout.side()) * (planes * 16 + extra) + layout.pixels() * per_pixel;
     // Resizing the imported mask also holds a linear copy of its
@@ -168,7 +176,12 @@ impl Plan {
         };
         let cuda = options.cuda && accelerator::COMPILED;
         let mib = working_memory(s, assets, layout, polarized, cuda)?;
-        let exposures = s.illumination.mixture(s.coherence())?.exposures();
+        let mixture = s.illumination.mixture(s.coherence())?;
+        let exposures = if s.phase_sampling() {
+            mixture.directions.len() + s.probes.exposures()
+        } else {
+            mixture.exposures()
+        };
         Ok(Self {
             size,
             layout,
@@ -188,6 +201,8 @@ pub(super) struct Print {
     pub after: Layer,
     pub map: Option<Arc<LightMap>>,
     pub warnings: Vec<String>,
+    pub error: Option<Arc<Rgb32FImage>>,
+    pub noise: Vec<(f64, f64)>,
     pub millis: u128,
     pub accelerator: Option<accelerator::Report>,
 }
@@ -203,6 +218,8 @@ fn store(dst: &mut [f32; 3], band: Option<usize>, value: f32) {
 struct Detector {
     rgb: Vec<[f32; 3]>,
     pixels: Vec<Pixel>,
+    sigma: Vec<[f32; 3]>,
+    noise: Vec<(f64, f64)>,
     warnings: Vec<String>,
 }
 
@@ -251,6 +268,29 @@ impl Detector {
             };
             source::interpret(s.input, t.max(0.)) * transmission(i)
         };
+        if s.phase_sampling() {
+            let launch = s.launch().state();
+            let independent = |i| {
+                if s.input == Input::StokesEmitter {
+                    let power = transmission(i).norm_sqr();
+                    source.state(i, band).map(|v| v * power)
+                } else {
+                    let intensity = field(i).norm_sqr();
+                    if s.jones_relay() {
+                        launch.map(|v| v * intensity)
+                    } else {
+                        [intensity, 0., 0., 0.]
+                    }
+                }
+            };
+            let planes = cycles::ExposurePlan {
+                beam,
+                s,
+                progress,
+                band,
+            };
+            return planes.render(self, independent, field);
+        }
         if s.jones_relay() {
             let setup = s.polarized;
             let output = beam.jones_modes(
@@ -308,6 +348,12 @@ impl Plan {
             } else {
                 vec![]
             },
+            sigma: if s.phase_sampling() {
+                vec![[0.; 3]; length]
+            } else {
+                vec![]
+            },
+            noise: Vec::new(),
             warnings: vec![],
         };
         let channels: &[Option<usize>] = if s.rgb {
@@ -383,6 +429,8 @@ pub(super) fn render(
         before,
         after,
         warnings: detector.warnings,
+        noise: detector.noise,
+        error: Rgb32FImage::from_raw(w, h, detector.sigma.into_flattened()).map(Arc::new),
         millis: start.elapsed().as_millis(),
     })
 }

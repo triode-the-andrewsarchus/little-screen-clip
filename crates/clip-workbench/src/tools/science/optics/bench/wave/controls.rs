@@ -347,6 +347,7 @@ impl Lab {
                 polarized::illumination(ui, s);
                 illumination::controls(ui, s, project.nm);
             }
+            ensemble::controls(ui, s);
             if s.input.independent() || s.jones_relay() {
                 polarized::controls(ui, s, project.nm);
             }
@@ -449,6 +450,7 @@ impl Lab {
             }
         });
         let general = s.relay.model != Model::Ideal;
+        ensemble::controls(ui, s);
         ui.weak(if general {"Explicit free-space steps through finite paraxial lenses. The mask is at its actual axial position."}
             else {"Infinite thin lenses at the exact focal distances. The image inverts in both axes."});
         let nm = s.reference_nm(project.nm);
@@ -652,6 +654,19 @@ pub(super) fn readout(ui: &mut Ui, r: &ResultSet, view: View, i: usize, s: &Sett
         polarized::local_axis(ui, pupil.axes(data.field())(i));
         return;
     }
+    if view.plane() == Plane::Output
+        && let Some(error) = &r.uncertainty
+    {
+        error.readout(
+            ui,
+            i,
+            r.observed(Plane::Output, i)[0],
+            view == View::SamplingError,
+        );
+        if view == View::SamplingError {
+            return;
+        }
+    }
     if view == View::Difference {
         if let Some(delta) = r.difference.get(i) {
             ui.monospace(format!("|ΔI| {delta:.6}"));
@@ -779,7 +794,7 @@ impl ResultSet {
             || matches!(view.plane(), Plane::Mask | Plane::Transparency | Plane::Otf))
             && view.plane() != Plane::Psf
             && view != View::PupilAxes
-            && view != View::Difference
+            && !matches!(view, View::Difference | View::SamplingError)
             && (view.plane() != Plane::Output || self.coherent)
     }
     pub(super) fn exportable_plane(&self, view: View) -> bool {

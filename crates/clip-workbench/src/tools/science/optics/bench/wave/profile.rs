@@ -166,6 +166,7 @@ impl Controls {
         };
         let title = match view {
             View::Difference => "Absolute difference",
+            View::SamplingError => "Std. error of intensity",
             View::Mtf | View::Ptf => "Modulation",
             _ => "Intensity",
         };
@@ -176,7 +177,10 @@ impl Controls {
                 &cut,
                 unit,
                 &values,
-                !matches!(view, View::Difference | View::Mtf | View::Ptf),
+                !matches!(
+                    view,
+                    View::Difference | View::SamplingError | View::Mtf | View::Ptf
+                ),
             );
         }
         let plot = |ui: &mut Ui, title, color, values| {
@@ -260,6 +264,10 @@ impl Cut {
             .iter()
             .map(|&i| match view.plane() {
                 _ if view == View::Difference => f64::from(result.difference[i]),
+                Plane::Output if view == View::SamplingError => result
+                    .uncertainty
+                    .as_ref()
+                    .map_or(0., |e| f64::from(e.sigma[i])),
                 Plane::Output => result.detected[i],
                 Plane::Psf => data.field().samples()[i].re,
                 Plane::Otf => data.field().samples()[i].norm(),

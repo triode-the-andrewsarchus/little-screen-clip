@@ -308,3 +308,102 @@ fn partial_polarization_and_source_share_reach_the_original_pixel_detector() {
         }
     }
 }
+
+#[test]
+fn sampling_errors_and_finite_jones_images_match_at_native_and_preview_pitch() {
+    use super::super::display::View;
+    let (mut p, mut a) = scene(Input::StokesEmitter);
+    p.nm = 540.;
+    let s = &mut p.wave;
+    s.rgb = false;
+    s.width_mm = 0.768;
+    s.samples = 64;
+    s.padding = 1;
+    s.relay.model = Model::Fresnel;
+    for l in &mut s.relay.lenses {
+        l.focal_mm = 16.;
+        l.radius_mm = 0.31;
+    }
+    s.relay.lenses[1].offsets_mm[1] = 0.6;
+    s.probes.cycle = 4;
+    s.polarized.pupil.delay_nm = 135.;
+    s.polarized.analyze = true;
+    s.polarized.detector.ellipticity_deg = 35.;
+    let pixels = (0..4096)
+        .map(|i| Pixel {
+            i: [0.5 + 0.2 * (i as f32).cos(); 3],
+            q: [0.13; 3],
+            u: [0.1; 3],
+            v: [-0.09; 3],
+            confidence: 1.,
+        })
+        .collect();
+    a.map = Some((
+        TextureId::Managed(41),
+        Arc::new(LightMap::new([64; 2], pixels, Origin::MeasuredFull)),
+    ));
+    let small = process::render(
+        &egui::Context::default(),
+        s,
+        &a,
+        p.nm,
+        Default::default(),
+        &false.into(),
+    )
+    .unwrap();
+    assert!(small.tile(View::SamplingError).is_some() && small.tile(View::Psf).is_none());
+    let error = small.uncertainty.as_ref().unwrap();
+    let before = small.ensemble.as_ref().unwrap();
+    let options = Options::default();
+    let plan = Plan::new(&p, &a, options).unwrap();
+    assert_eq!(plan.exposures, 8);
+    let print = run(&p, &a, options);
+    assert_eq!(print.noise.len(), 1);
+    assert!(print.noise[0].1 > 0.);
+    let native = print.map.unwrap();
+    let sigma = print.error.unwrap();
+    let decoded =
+        image::load_from_memory_with_format(&tiff(&sigma).unwrap(), image::ImageFormat::Tiff)
+            .unwrap();
+    assert_eq!(decoded.as_rgb32f().unwrap(), sigma.as_ref());
+    for (i, pixel) in native.pixels.iter().enumerate() {
+        let j = plan.layout.detector(i, true);
+        for (x, y) in pixel.state(Some(0)).into_iter().zip(before[j]) {
+            assert!((x - y).abs() < 2e-6, "pixel {i}: {x} {y}");
+        }
+        let [x, y] = [(i % 64) as u32, (i / 64) as u32];
+        assert!((f64::from(print.rgb[(x, y)][0]) - small.detected[j]).abs() < 2e-6);
+        assert!((sigma[(x, y)][0] - error.sigma[j]).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn native_phase_average_blends_directional_energy_and_scales_its_uncertainty() {
+    for polarized in [false, true] {
+        let (mut p, a) = scene(Input::Slide);
+        p.wave.polarized.jones = polarized;
+        p.wave.polarized.degree = 0.37;
+        p.wave.relay.model = Model::Angular;
+        p.wave.probes.cycle = 4;
+        p.wave.illumination.profile = clip_optics::illumination::Profile::Pair;
+        let options = Options::default();
+        let full = run(&p, &a, options);
+        assert!(full.error.is_none());
+        p.wave.coherent = 0.;
+        let points = run(&p, &a, options);
+        p.wave.coherent = 0.3;
+        assert_eq!(Plan::new(&p, &a, options).unwrap().exposures, 10);
+        let blend = run(&p, &a, options);
+        for ((x, u), v) in blend.rgb.iter().zip(full.rgb.iter()).zip(points.rgb.iter()) {
+            assert!((x - (0.3 * u + 0.7 * v)).abs() < 1e-6);
+        }
+        for (x, y) in blend
+            .error
+            .unwrap()
+            .iter()
+            .zip(points.error.unwrap().iter())
+        {
+            assert!((x - 0.7 * y).abs() < 1e-6);
+        }
+    }
+}
