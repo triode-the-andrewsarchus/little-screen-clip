@@ -13,6 +13,7 @@ pub mod fresnel;
 pub mod gradient;
 pub mod hybrid;
 pub mod illumination;
+pub mod lightfield;
 pub mod mask;
 pub mod microfacet;
 pub mod photoelastic;
