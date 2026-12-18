@@ -209,7 +209,7 @@ The interferometers use explicit optical paths, splitter phases and polarization
 | **Full field** | Camera photos, skew rays, shaped stops, scatter, ghosts and depth | Geometric paths add as independent intensities. |
 | Polarized geometric | Both ray modes transport Stokes vectors through polarizing surfaces and elements. | A Stokes vector does not record an absolute field phase. |
 | **Bench → Straight train** | Jones propagation through smooth glass, lenses, crystals and thin screens | One left-to-right, untilted path |
-| **Bench → Folded paths** | Interference in an editable planar assembly of mirrors, splitters and thin elements | Paraxial envelopes around traced center rays, with open paths and small residual alignment errors |
+| **Bench → Folded paths** | Interference in an editable planar assembly of mirrors, splitters and thin elements | Paraxial envelopes around traced center rays, with small alignment errors and an optional limit on repeated passes |
 | **4f processor** | Coherent or partially coherent transparency and incoherent, polarized emitters | Independent pixels use exact convolution for ideal lenses and sampled intensity averages for finite lenses. |
 | Hybrid image quality | Diffraction from a sampled geometric pupil, aberrations and design studies | Point analysis or interpolated scalar imaging over a flat photograph |
 
@@ -221,7 +221,7 @@ Choose **Wave optics · 4f → Bench** to propagate through an existing straight
 
 ### Align a real interferometer
 
-Choose **Wave optics · 4f → Bench → Folded paths**. Switch an existing compatible apparatus into wave mode or choose **Michelson** or **Mach–Zehnder**. The two example buttons replace the Section layout. **Undo** restores it. The top diagram and the Section editor now control the same parts.
+Choose **Wave optics · 4f → Bench → Folded paths**. Switch an existing compatible apparatus into wave mode or choose **Michelson** or **Mach–Zehnder**. Each example replaces the Section layout. **Undo** restores it. The top diagram and the Section editor now control the same parts.
 
 1. Start with **Michelson**. Read the percentage of launch power entering the plate at 550 nm. Switch between **Plate** and **Source return**. One port starts bright, the other dark.
 2. With a plane mirror selected, press **+λ/4** to move it by 137.5 nm. Its two passes change the path by 275 nm. The bright and dark ports exchange. Horizontal dragging in the diagram also moves a mirror along its normal. **Set zero** anchors the fine controls at the current setting. **Restore** moves back to that anchor.
@@ -231,7 +231,19 @@ Choose **Wave optics · 4f → Bench → Folded paths**. Switch an existing comp
 
 For a picture, explicitly choose a coherent object interpretation in **Input**, then enable **Use input as illumination**. Interlace a pair of tilted copies with the mirror controls. Keep **Normalize output peak** off for absolute bright/dark comparisons. In a partially polarized source the intermediate fields represent the first source mode. The detector sums both polarization modes.
 
-Aim the center ray through every participating part. Keep thin lenses, plates, probes, filters, stops, retarders, rotators and polarizers within 10 mrad of perpendicular. Plane mirrors, ordinary splitters, dichroics and polarizing splitters can fold the beam. Unsupported parts must be muted or changed. The folded calculation omits multiple cavity round trips. Use the **Fabry–Pérot** experiment for a cavity. See [the path and sampling model](optical-models.md#folded-propagation).
+Aim the center ray through every participating part. Keep thin lenses, plates, probes, filters, stops, retarders, rotators and polarizers within 10 mrad of perpendicular. Plane mirrors, ordinary splitters, dichroics and polarizing splitters can fold the beam. Unsupported parts must be muted or changed. See [the path and sampling model](optical-models.md#folded-propagation).
+
+### Tune an editable resonator
+
+In **Bench → Folded paths**, choose **Fabry–Pérot**. Watch the power percentage above the image while changing the spacing between the two beam splitters. A finite square of the source is illuminated. Diffraction at its edge can change the observed power even at perfect alignment.
+
+1. Drag the **Transmission %** curve. It moves the rear mirror in the Section layout. The aqua curve predicts the plane-wave result for the selected visit limit. Gold gives the steady response including all later passes. Both use the reference wavelength and current path coherence. **Resonate** and **Antiresonate** jump to adjacent extremes.
+2. Choose **Source return** to see reflection. The first arrival reflects immediately at the front mirror. Select the second arrival to see light that has traveled to the back mirror and returned. Switch to **Before / after** and choose an encounter inside that path.
+3. Change **Visit limit** from 2 to 12. At a transmission peak you should see the gap between the two curves shrink. Raise both reflectances and try again. Appreciable error can remain after 32 visits. For a high-finesse ideal air gap, **Experiments → Fabry–Pérot etalon** sums the infinite series directly. Its mirror phase convention places peaks at a different gap.
+4. Tilt one mirror slightly. The comparison curve disappears when the mirrors cease to be parallel at normal incidence. The wave bench still follows the new path, including the movement of successive spots across the mirrors. Select **Restore** to undo a fine adjustment.
+5. Try **Ring**. The beam probe samples circulating power without diverting it. At resonance the same field returns to the probe on successive passes, so the reading can exceed 100% of the injected power. Switch to **Plate** for the external beam. Shorten **Length** below the 220,000 µm path around the ring to reduce the buildup.
+
+For your own geometry, enable **Repeated passes** before closing a loop. Each traversal counts at every part it reaches in the same direction. The visit limit includes the first hit. Check convergence by increasing the limit. The remaining-power estimate counts isolated beams before interference. Even a small omitted amplitude can affect a dark fringe.
 
 ## Trace polarization and reflections
 
