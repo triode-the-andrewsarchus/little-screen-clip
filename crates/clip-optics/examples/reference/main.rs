@@ -186,6 +186,9 @@ fn polarized_images(
             },
             ..element
         };
+        if orientation == Orientation::Azimuth {
+            data["polarized_mixture"] = extended(&front.object, relay, mask, pupil, cancel)?;
+        }
         data[format!("{prefix}stokes")] =
             json!(relay.image(&emitter, mask, pupil, cancel)?.detector);
         let fields = relay.finish_jones(&pair, mask, pupil, cancel)?;
@@ -197,4 +200,43 @@ fn polarized_images(
         }
     }
     Ok(())
+}
+
+/// Combine oblique illumination with independent emission at every pixel.
+/// The independent reference propagates the source coherency matrix.
+fn extended(
+    input: &Field,
+    relay: Relay,
+    mask: &Field,
+    pupil: PolarMask,
+    cancel: &AtomicBool,
+) -> Result<Value, String> {
+    use clip_optics::{
+        illumination::{Profile, Source},
+        relay::polarized::{Launch, Modes},
+    };
+    let source = Source {
+        profile: Profile::Pair,
+        center: [-0.08, 0.13],
+        radius: 0.93,
+        azimuth_deg: 27.,
+        ..Default::default()
+    };
+    let launch = Launch {
+        axis: Axis {
+            angle_deg: 32.,
+            ellipticity_deg: -17.,
+        },
+        degree: 0.58,
+        share: 0.67,
+    };
+    let primary = relay.prepare_lit(input.clone(), source, input.grid().span_mm(), 0, cancel)?;
+    let modes = Modes {
+        primary: &primary,
+        partner: None,
+        launch,
+    };
+    Ok(json!(
+        relay.average_jones(modes, mask, pupil, cancel)?.detector
+    ))
 }

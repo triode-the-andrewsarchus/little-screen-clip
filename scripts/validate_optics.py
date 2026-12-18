@@ -298,6 +298,8 @@ def polarized_relay(data, mask, a, projector, prefix):
         response[:, :, i, j] = ft(h[:, :, i, j]) * (F1 / F2) / N**2
     psf = (abs(response) ** 2).sum(axis=(2, 3)) / 2
     field(data, prefix + "polar_psf", psf / psf.sum(), DX * F2 / F1)
+    if prefix == "spiral_":
+        partial_polarization(data["polarized_mixture"], h, a, response)
     predicted = np.zeros_like(response)
     for row, col, state in [(31, 34, [1, 0.2, 0.35, -0.4]), (13, 17, [2, -1.2, 0, 1.6])]:
         arm = np.roll(response, (N // 2 - row, N // 2 - col), axis=(0, 1))
@@ -306,6 +308,31 @@ def polarized_relay(data, mask, a, projector, prefix):
     expected = np.einsum("xyij,kji->xyk", predicted, SIGMA).real.reshape(-1, 4)
     for i, symbol in enumerate("IQUV"):
         check(f"{prefix}Jones matrix pupil · {symbol}", np.asarray(data[prefix + "stokes"])[:, i], expected[:, i])
+
+
+def partial_polarization(measured, mask, a, response):
+    """Propagate the coherency matrix directly without splitting its eigenvectors."""
+    x, y = coordinates(DX)
+    chi = np.deg2rad(-17)
+    u = rotation(32) @ np.array([np.cos(chi), 1j * np.sin(chi)])
+    covariance = 0.58 * np.outer(u, u.conj()) + 0.42 * np.eye(2) / 2
+    output = np.zeros_like(response)
+    for sign in [-1, 1]:
+        tilt = (np.array([-0.08, 0.13]) + sign * 0.93 * rotation(27)[:, 0]) * 1e-3
+        beam = a * np.exp(1j * TAU * (tilt[0] * x + tilt[1] * y) / WAVELENGTH)
+        spectrum = lens(beam, F1, DX)
+        transfer = np.empty_like(mask)
+        for i, j in np.ndindex((2, 2)):
+            transfer[:, :, i, j] = lens(mask[:, :, i, j] * spectrum, F2, WAVELENGTH * F1 / (N * DX))
+        output += 0.335 * (transfer @ covariance @ transfer.conj().swapaxes(-1, -2))
+    # Incoherent remainder convolves the inverted intensity with H W H†.
+    psf = response @ covariance @ response.conj().swapaxes(-1, -2)
+    image = np.roll(abs(a[::-1, ::-1])**2, (1, 1), axis=(0, 1))
+    for i, j in np.ndindex((2, 2)):
+        output[:, :, i, j] += 0.33 * ift(ft(image) * ft(psf[:, :, i, j]))
+    expected = np.einsum("xyij,kji->xyk", output, SIGMA).real.reshape(-1, 4)
+    for i, symbol in enumerate("IQUV"):
+        check(f"Angular coherency matrix · {symbol}", np.asarray(measured)[:, i], expected[:, i])
 
 
 def polarimeter(calibration):
