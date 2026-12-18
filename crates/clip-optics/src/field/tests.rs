@@ -280,3 +280,19 @@ fn partial_column_strips_keep_the_sign_and_phase_of_a_translated_impulse() {
         }
     }
 }
+
+#[test]
+fn arbitrary_phase_profile_reports_signed_path_difference_and_breaks_at_gaps() {
+    let g = Grid::new(32, 0.001, 550.).unwrap();
+    let f = Field::generate(g, |x, y| phasor(150. * x - 70. * y));
+    let diagonal = (0..32).map(|i| i * 32 + 31 - i);
+    let cut = f.phase_profile(diagonal.clone(), true);
+    let opd = (cut[31] - cut[0]) * g.nm() / TAU;
+    assert!((opd + 0.22 * 31. * 550.).abs() < 1e-10);
+    let reverse = f.phase_profile(diagonal.rev(), true);
+    assert!((reverse[31] - reverse[0] + opd * TAU / g.nm()).abs() < 1e-11);
+    let missing = f.phase_profile([0, usize::MAX, 1023], true);
+    assert!(missing[1].is_nan());
+    assert_eq!(missing[2], f.samples()[1023].arg());
+    assert!(f.phase_cut(usize::MAX, true).is_empty());
+}

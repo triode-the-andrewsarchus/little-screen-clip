@@ -350,16 +350,28 @@ impl Field {
     /// Unwraps a one-dimensional phase cut. Zeros reset the phase reference.
     pub fn phase_cut(&self, row: usize, unwrap: bool) -> Vec<f64> {
         let n = self.grid.side;
-        let Some(line) = self.data.chunks_exact(n).nth(row) else {
+        if row >= n {
             return Vec::new();
-        };
+        }
+        self.phase_profile(row * n..(row + 1) * n, unwrap)
+    }
+
+    /// Samples phase along a path of pixel indices. A dark or missing
+    /// sample breaks the path. Unwrapping assumes less than half a wave
+    /// of change between adjacent samples and never bridges these gaps.
+    pub fn phase_profile(
+        &self,
+        indices: impl IntoIterator<Item = usize>,
+        unwrap: bool,
+    ) -> Vec<f64> {
         let mut last: Option<f64> = None;
-        line.iter()
-            .map(|v| {
-                if v.norm_sqr() < 1e-24 {
+        indices
+            .into_iter()
+            .map(|i| {
+                let Some(v) = self.data.get(i).filter(|v| v.norm_sqr() >= 1e-24) else {
                     last = None;
                     return f64::NAN;
-                }
+                };
                 let mut phase = v.arg();
                 if unwrap && let Some(previous) = last {
                     phase = previous + (phase - previous + PI).rem_euclid(TAU) - PI;
