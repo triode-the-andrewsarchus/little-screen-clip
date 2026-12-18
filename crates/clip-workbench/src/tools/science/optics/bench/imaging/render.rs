@@ -138,14 +138,16 @@ impl Target<'_> {
     }
     fn landing(&self, hit: super::train::Hit, weight: [f64; 4], cos: f64) -> Landing {
         let pitch = self.plate_width / self.width as f64;
+        let emission = self.camera.source.angular_radiance(cos);
         Landing {
             // Looking from the back of the plate reverses its horizontal axis.
             x: ((self.width - 1) as f64 * 0.5 - hit.point.x / pitch) as f32,
             y: ((self.height - 1) as f64 * 0.5
                 + hit.point.y * self.height as f64 / (2. * self.camera.plate.half))
                 as f32,
-            weight: weight
-                .map(|a| (a * cos.powi(3) / (1. + hit.slope.norm_squared()).sqrt()) as f32),
+            weight: weight.map(|a| {
+                (a * emission * cos.powi(3) / (1. + hit.slope.norm_squared()).sqrt()) as f32
+            }),
             valid: 1.,
         }
     }

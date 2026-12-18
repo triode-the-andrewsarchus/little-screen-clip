@@ -23,7 +23,9 @@ mod presets;
 mod preview;
 mod probe;
 mod project;
+mod sampling;
 mod snap;
+mod source;
 mod spectrum;
 mod trace;
 mod wave;
@@ -37,6 +39,7 @@ use trace::{Emission, Kind, Part, V, crossing, trace};
 pub(in crate::tools::science) struct Bench {
     capture: capture::Capture,
     wave: wave::Lab,
+    author: source::Editor,
     ray_inspector: polarization::Inspector,
     project: Project,
     files: project::Files,
@@ -59,6 +62,7 @@ impl Default for Bench {
         Self {
             capture: Default::default(),
             wave: Default::default(),
+            author: Default::default(),
             ray_inspector: Default::default(),
             project: Project::default(),
             files: Default::default(),
@@ -90,11 +94,49 @@ fn picker_menu(ui: &mut Ui, label: &str, width: f32, body: impl FnOnce(&mut Ui))
         });
 }
 
+fn back_to_bench(ui: &mut Ui) -> bool {
+    ui.button("Back to bench").on_hover_text("Esc").clicked()
+        || !ui.ctx().text_edit_focused()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+}
+
+#[cfg(test)]
+fn drag_between<T>(h: &mut egui_kittest::Harness<'_, T>, a: Pos2, b: Pos2) {
+    h.hover_at(a);
+    h.step();
+    h.drag_at(a);
+    h.step();
+    h.hover_at(b);
+    h.step();
+    h.drop_at(b);
+    h.step();
+}
+
 impl Bench {
     pub fn drop_photo(&mut self, ctx: &egui::Context, path: &std::path::Path) -> bool {
+        if path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("lscfield"))
+        {
+            self.project.wave.active = true;
+            self.author.editing = false;
+            self.capture.editing = false;
+            self.wave.open_field(path.to_owned());
+            return true;
+        }
+        if path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("lscstokes"))
+        {
+            self.author.editing = false;
+            self.capture.editing = true;
+        }
         if self.capture.editing {
             self.capture.drop_file(ctx, path.to_owned());
             return true;
+        }
+        if self.author.editing {
+            return self.author.drop_file(ctx, path);
         }
         self.capture.single();
         if !self.project.photo() {
@@ -289,6 +331,7 @@ impl Bench {
             {
                 self.camera = Default::default();
             }
+            self.source_menu(ui);
             self.capture.toolbar(ui);
             if self.project.photo() || self.detached {
                 ui.toggle_value(&mut self.detached, "Preview window")
@@ -418,6 +461,10 @@ impl Bench {
         item: Option<&crate::ClipItem>,
     ) {
         self.capture.poll(ui.ctx());
+        if self.author.editing {
+            self.source_editor(ui, h, photo, item, save);
+            return;
+        }
         if self.capture.editing {
             self.capture_editor(ui, h, photo.hovering, save);
             return;

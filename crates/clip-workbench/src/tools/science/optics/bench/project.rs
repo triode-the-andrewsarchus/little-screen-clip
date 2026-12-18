@@ -30,6 +30,8 @@ pub(super) struct Project {
     pub imaging: super::imaging::Settings,
     #[serde(default)]
     pub wave: super::wave::Settings,
+    #[serde(default)]
+    pub source_design: super::source::Design,
     pub scene: Vec<Part>,
     pub rgb: bool,
     pub count: usize,
@@ -52,6 +54,7 @@ impl Default for Project {
             version: 1,
             imaging: Default::default(),
             wave: Default::default(),
+            source_design: Default::default(),
             scene: vec![source, lens, Part::new(Plate, 300.)],
             rgb: true,
             count: 3,
@@ -112,6 +115,7 @@ impl Project {
         if result.version != 1
             || !result.imaging.valid()
             || !result.wave.valid()
+            || !result.source_design.valid()
             || scene.len() > MAX_PARTS
             || !(2..=20).contains(&result.count)
             || !(380.0..=780.).contains(&result.nm)
@@ -183,6 +187,7 @@ impl Part {
 impl super::light::Settings {
     fn valid(&self) -> bool {
         (0.0..=16.).contains(&self.power)
+            && (0.0..=256.).contains(&self.cosine_power)
             && self.axis.abs() <= 180.
             && self.gradient.abs() <= 4000.
             && (0.0..=1.).contains(&self.degree)

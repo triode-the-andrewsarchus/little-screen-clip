@@ -206,6 +206,17 @@ impl Capture {
         ui.checkbox(&mut o.reverse, "Reverse analyzer and retarder angles");
         component(ui, "Clip level", &mut o.white, 0.0001..=1e6, 0.005, "");
         component(ui, "Noise RMS", &mut o.noise, 0.0..=1., 0.0001, "");
+        component(
+            ui,
+            "Source pitch",
+            &mut o.pitch_um,
+            0.0..=10000.,
+            0.1,
+            " µm",
+        );
+        ui.weak(
+            "Pitch is per original pixel at the virtual source. Zero keeps the current bench size.",
+        );
         ui.weak("Confidence uses these recorded linear levels. Adjust them to the actual sensor and development.");
     }
 

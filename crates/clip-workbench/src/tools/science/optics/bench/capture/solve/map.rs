@@ -160,30 +160,18 @@ impl Map {
         if [w, h] == self.size {
             return self.pixels.clone();
         }
-        let [width, height] = self.size;
         let mut out = Vec::with_capacity((w * h) as usize);
-        let span = |i: u32, n: u32, m: u32| {
-            let a = f64::from(i) * f64::from(n) / f64::from(m);
-            let b = f64::from(i + 1) * f64::from(n) / f64::from(m);
-            (a, b)
-        };
-        let range = |(a, b): (f64, f64), n: u32| (a.floor() as u32)..(b.ceil() as u32).min(n);
-        let cover =
-            |(a, b): (f64, f64), i: u32| (b.min(f64::from(i + 1)) - a.max(f64::from(i))) / (b - a);
         for y in 0..h {
-            let ys = span(y, height, h);
             for x in 0..w {
-                let xs = span(x, width, w);
                 let mut p = Pixel::default();
-                for row in range(ys, height) {
-                    let wy = cover(ys, row);
-                    for col in range(xs, width) {
-                        p.add(
-                            &self.pixels[(row * width + col) as usize],
-                            (wy * cover(xs, col)) as f32,
-                        );
-                    }
-                }
+                super::super::super::sampling::footprint(
+                    [x, y],
+                    self.size,
+                    [w, h],
+                    |u, v, weight| {
+                        p.add(&self.pixels[(v * self.size[0] + u) as usize], weight as f32);
+                    },
+                );
                 out.push(p);
             }
         }

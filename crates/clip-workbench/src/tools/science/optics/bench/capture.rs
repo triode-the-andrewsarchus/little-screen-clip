@@ -10,15 +10,18 @@ pub(super) mod solve;
 use super::{Bench, Emission, Kind, MAX_PARTS, Part, preview, view};
 use crate::BackgroundJobs;
 use crate::tools::{art::ToolExport, image_view::Viewport, science::accent};
+pub(super) use display::Preview as AnalyzerPreview;
 use egui::{Context, Sense, Ui, pos2, vec2};
-use input::{ANGLES, Batch, Request, ResultImage, Shots};
+use input::{ANGLES, Batch, Request, Shots};
+pub(super) use input::{ResultImage, texture};
 use little_clip_core::jobs::task::Task;
+pub(super) use raster::check_dimensions;
 use solve::{Options, View};
 use std::{path::PathBuf, time::Duration};
 
 pub(super) struct Capture {
     pub editing: bool,
-    active: bool,
+    active: Option<ResultImage>,
     dirty: bool,
     auto_fit: bool,
     target: usize,
@@ -41,7 +44,7 @@ impl Default for Capture {
     fn default() -> Self {
         Self {
             editing: false,
-            active: false,
+            active: None,
             dirty: false,
             auto_fit: false,
             target: 0,
@@ -141,11 +144,24 @@ impl Capture {
             self.start(ctx, request);
         }
     }
+    pub fn acquire(&mut self, full: bool) {
+        self.editing = true;
+        if self.options.full_stokes != full {
+            self.options.full_stokes = full;
+            self.options.count = if full { 6 } else { 4 };
+            self.auto_fit = true;
+            self.dirty = self
+                .result
+                .as_ref()
+                .is_some_and(|r| r.map.registration.is_some());
+        }
+    }
+
     pub fn single(&mut self) {
-        self.active = false;
+        self.active = None;
     }
     pub fn source(&self) -> Option<preview::Source<'_>> {
-        let r = self.result.as_ref().filter(|_| self.active)?;
+        let r = self.active.as_ref()?;
         Some(preview::Source {
             original: &r.texture,
             full: &r.total,
@@ -156,7 +172,7 @@ impl Capture {
     }
     pub fn toolbar(&mut self, ui: &mut Ui) {
         if ui
-            .button(if self.source().is_some() {
+            .button(if self.result.is_some() {
                 "Edit CPL capture…"
             } else {
                 "CPL capture…"
@@ -174,9 +190,9 @@ impl Capture {
     // deriving the axis, so opposite polarizations cancel in the diagram too.
     pub fn diagram_source(&self, mut source: Part, row: f64, channel: Option<usize>) -> Part {
         let Some(result) = self
-            .result
+            .active
             .as_ref()
-            .filter(|_| self.active && source.emission == Emission::Photo)
+            .filter(|_| source.emission == Emission::Photo)
         else {
             return source;
         };
@@ -476,9 +492,12 @@ impl Capture {
     }
 }
 impl Bench {
-    fn apply_capture(&mut self, add_analyzer: bool) {
-        self.capture.active = true;
-        self.capture.editing = false;
+    pub(super) fn adopt_source(&mut self, result: ResultImage) {
+        let height = result
+            .map
+            .pitch_mm
+            .map(|pitch| pitch * f64::from(result.map.size[1]));
+        self.capture.active = Some(result);
         if !self
             .project
             .scene
@@ -487,6 +506,23 @@ impl Bench {
         {
             self.set_source(Emission::Photo);
         }
+        if let Some(h) = height.filter(|v| (0.001..=1000.).contains(v))
+            && let Some(p) = self
+                .project
+                .scene
+                .iter_mut()
+                .find(|p| p.kind == Kind::Source && p.emission == Emission::Photo)
+        {
+            p.half = 0.5 * h;
+        }
+    }
+
+    fn apply_capture(&mut self, add_analyzer: bool) {
+        let Some(result) = self.capture.result.clone() else {
+            return;
+        };
+        self.adopt_source(result);
+        self.capture.editing = false;
         if add_analyzer && self.project.scene.len() < MAX_PARTS {
             let mut analyzer = Part::new(Kind::Polarizer, 0.);
             analyzer.light.axis = self.capture.angle as f64;
@@ -501,15 +537,9 @@ impl Bench {
         hovering: bool,
         save: &mut ToolExport,
     ) {
-        if !ui.ctx().text_edit_focused()
-            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
-            self.capture.editing = false;
-            return;
-        }
         let top = ui.cursor().top();
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Back to bench").on_hover_text("Esc").clicked() {
+            if super::back_to_bench(ui) {
                 self.capture.editing = false;
             }
             let slots = MAX_PARTS.saturating_sub(self.project.scene.len());
@@ -557,6 +587,7 @@ impl Bench {
             }
             if ui.button("Clear set").clicked() {
                 self.capture = Capture {
+                    active:self.capture.active.take(),
                     editing: true,
                     ..Default::default()
                 };

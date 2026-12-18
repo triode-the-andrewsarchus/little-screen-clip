@@ -1,0 +1,70 @@
+//! Box integration over true pixel edges. The same weights resample all
+//! Stokes components, linear camera measurements and emissive photographs.
+use image::{Rgb, Rgb32FImage};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub(super) fn footprint(
+    [x, y]: [u32; 2],
+    [w, h]: [u32; 2],
+    [nw, nh]: [u32; 2],
+    mut add: impl FnMut(u32, u32, f64),
+) {
+    let edges = |i: u32, n: u32, m: u32| {
+        let scale = f64::from(n) / f64::from(m);
+        let a = i as f64 * scale;
+        let b = (i + 1) as f64 * scale;
+        ((a as u32)..(b.ceil() as u32).min(n), move |k: u32| {
+            (b.min((k + 1) as f64) - a.max(k as f64)) / scale
+        })
+    };
+    let (rows, vertical) = edges(y, h, nh);
+    let (cols, horizontal) = edges(x, w, nw);
+    for y in rows {
+        let wy = vertical(y);
+        for x in cols.clone() {
+            add(x, y, wy * horizontal(x));
+        }
+    }
+}
+
+pub(super) fn average(
+    size: [u32; 2],
+    dest: [u32; 2],
+    cancel: &AtomicBool,
+    pixel: impl Fn(u32, u32) -> [f32; 3],
+) -> Result<Rgb32FImage, String> {
+    let [width, height] = dest;
+    let mut image = Rgb32FImage::new(width, height);
+    for y in 0..height {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
+        for x in 0..width {
+            let mut sum = [0f64; 3];
+            footprint([x, y], size, dest, |u, v, weight| {
+                for (c, value) in sum.iter_mut().zip(pixel(u, v)) {
+                    *c += weight * f64::from(value);
+                }
+            });
+            let color = sum.map(|v| v as f32);
+            if !color.iter().all(|v| v.is_finite()) {
+                return Err("The exposure contains NaN or infinite samples.".into());
+            }
+            image[(x, y)] = Rgb(color);
+        }
+    }
+    Ok(image)
+}
+
+#[test]
+fn non_integral_width_preserves_the_mean_and_center_of_light() {
+    let out = average([3, 1], [2, 1], &false.into(), |x, _| {
+        [if x == 1 { 1. } else { 0. }; 3]
+    })
+    .unwrap();
+    for p in out.pixels() {
+        assert_eq!(p.0, [1. / 3.; 3]);
+    }
+    let up = average([1, 1], [3, 5], &false.into(), |_, _| [0.7; 3]).unwrap();
+    assert!(up.pixels().all(|p| p.0 == [0.7; 3]));
+}

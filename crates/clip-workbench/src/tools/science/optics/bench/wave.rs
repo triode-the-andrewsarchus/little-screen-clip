@@ -211,6 +211,18 @@ struct Assets {
     scene: Arc<[super::Part]>,
 }
 
+fn decode(bytes: &[u8]) -> Result<Jones, String> {
+    archive::decode_field(bytes).map(|(_, field)| field)
+}
+
+const FIELD_LIMIT: usize = 160 * 1024 * 1024;
+impl Lab {
+    pub fn open_field(&mut self, path: std::path::PathBuf) {
+        self.import
+            .start(Some(path), "Open optical field…", FIELD_LIMIT, decode);
+    }
+}
+
 impl Bench {
     pub(super) fn wave_lab(
         &mut self,

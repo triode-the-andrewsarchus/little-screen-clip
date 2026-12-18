@@ -12,3 +12,31 @@ pub mod mask;
 pub mod polarimetry;
 pub mod pupil;
 pub mod relay;
+
+use std::sync::OnceLock;
+fn workers() -> Option<&'static rayon::ThreadPool> {
+    static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(std::thread::available_parallelism().map_or(1, |n| n.get().min(4)))
+            .thread_name(|i| format!("optics-cpu-{i}"))
+            .build()
+            .ok()
+    })
+    .as_ref()
+}
+
+/// Distribute disjoint strips of a photographic field over the same
+/// bounded CPU pool as the FFTs. Fall back to serial work if threads
+/// are unavailable. An error stops further admission as soon as possible.
+pub fn try_tiles<T: Send, E: Send>(
+    mut tiles: impl Iterator<Item = T> + Send,
+    work: impl Fn(T) -> Result<(), E> + Sync + Send,
+) -> Result<(), E> {
+    use rayon::prelude::*;
+    if let Some(pool) = workers() {
+        pool.install(|| tiles.par_bridge().try_for_each(work))
+    } else {
+        tiles.try_for_each(work)
+    }
+}

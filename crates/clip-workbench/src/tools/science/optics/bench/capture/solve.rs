@@ -32,6 +32,7 @@ pub struct Options {
     pub manual: [Pose; MAX_EXPOSURES],
     pub white: f64,
     pub noise: f64,
+    pub pitch_um: f64,
 }
 
 impl Default for Options {
@@ -55,6 +56,7 @@ impl Default for Options {
             manual: [Pose::default(); MAX_EXPOSURES],
             white: 0.999,
             noise: 0.002,
+            pitch_um: 0.,
         }
     }
 }
@@ -98,6 +100,8 @@ pub struct Registration {
     pub gain: Vec<f32>,
     pub original: [u32; 2],
     pub working: [u32; 2],
+    pub instrument: Vec<Analyzer>,
+    pub fit: [Fit; 3],
 }
 
 impl Registration {
@@ -114,6 +118,9 @@ impl Registration {
         if previews.len() != o.count || previews.iter().any(|v| v.dimensions() != (w, h)) {
             return Err("All active analyzer exposures need matching dimensions.".into());
         }
+        let instrument = o.instrument();
+        let [r, g, b] = [0, 1, 2].map(|c| Fit::prepare(&instrument, c, o.full_stokes));
+        let fit = [r?, g?, b?];
         let auto = if o.align {
             align::register(previews, o.rotate, cancel)
         } else {
@@ -130,6 +137,8 @@ impl Registration {
         }
         let mut reg = Self {
             poses,
+            instrument,
+            fit,
             maps: Vec::new(),
             start: [0; 2],
             size: [w, h],
@@ -183,7 +192,6 @@ impl Registration {
 struct Solver<'a> {
     options: &'a Options,
     registration: &'a Registration,
-    fit: [Fit; 3],
 }
 
 impl Solver<'_> {
@@ -208,8 +216,11 @@ impl Solver<'_> {
             ..Default::default()
         };
         for (c, values) in samples.iter().enumerate() {
-            let mut estimate =
-                self.fit[c].solve(&values[..images.len()], f64::MAX, self.options.noise)?;
+            let mut estimate = self.registration.fit[c].solve(
+                &values[..images.len()],
+                f64::MAX,
+                self.options.noise,
+            )?;
             if clipped & (1 << c) != 0 {
                 estimate.clipped = true;
                 estimate.confidence = 0.;
@@ -248,15 +259,15 @@ pub(super) fn solve(
     {
         return Err("Use matching exposure dimensions and calibration.".into());
     }
-    let m = o.instrument();
-    let [r, g, b] = [0, 1, 2].map(|c| Fit::prepare(&m, c, o.full_stokes));
-    let fit = [r?, g?, b?];
-    let condition = fit.iter().map(|f| f.condition).fold(0., f64::max);
-    let redundancy = fit[0].redundancy();
+    let condition = registration
+        .fit
+        .iter()
+        .map(|f| f.condition)
+        .fold(0., f64::max);
+    let redundancy = registration.fit[0].redundancy();
     let solver = Solver {
         options: o,
         registration: &registration,
-        fit,
     };
     let [w, h] = registration.size;
     let count = w as usize * h as usize;
@@ -274,19 +285,28 @@ pub(super) fn solve(
         },
         h as usize,
     );
-    for tile in (0..h).step_by(32) {
-        for y in tile..(tile + 32).min(h) {
+    pixels.resize(count, Pixel::default());
+    quality.resize(count, Quality::default());
+    let tile = 32 * w as usize;
+    let tasks = pixels
+        .chunks_mut(tile)
+        .zip(quality.chunks_mut(tile))
+        .enumerate();
+    clip_optics::try_tiles(tasks, |(i, (states, diagnostics))| {
+        let rows = states
+            .chunks_exact_mut(w as usize)
+            .zip(diagnostics.chunks_exact_mut(w as usize));
+        for (j, (row, flags)) in rows.enumerate() {
             if cancel.load(Ordering::Relaxed) {
-                return Err("Cancelled".into());
+                return Err::<(), String>("Cancelled".into());
             }
-            for x in 0..w {
-                let (p, flags) = solver.pixel(x, y, images)?;
-                pixels.push(p);
-                quality.push(flags);
+            for (x, (p, q)) in row.iter_mut().zip(flags).enumerate() {
+                (*p, *q) = solver.pixel(x as u32, (32 * i + j) as u32, images)?;
             }
             progress.advance();
         }
-    }
+        Ok(())
+    })?;
     let origin = if o.full_stokes {
         Origin::MeasuredFull
     } else {
@@ -299,8 +319,10 @@ pub(super) fn solve(
         origin,
         condition,
         redundancy,
+        pitch_mm: (o.pitch_um > 0.).then(|| {
+            0.001 * o.pitch_um * registration.original[1] as f64 / registration.working[1] as f64
+        }),
         registration: Some(registration),
-        pitch_mm: None,
     })
 }
 

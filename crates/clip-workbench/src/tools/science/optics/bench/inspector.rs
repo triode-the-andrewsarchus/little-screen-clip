@@ -1157,6 +1157,18 @@ fn emitter(
         0.02,
     );
     ui.separator();
+    if p.emission == Emission::Photo {
+        reset_field(
+            ui,
+            "Angular exponent",
+            &mut p.light.cosine_power,
+            0.,
+            0.0..=256.,
+            "",
+            0.1,
+        );
+        ui.weak("Relative radiance cos(θ)ᵐ inside the cone. Zero keeps uniform radiance. A photo supplies one view.");
+    }
     if let Some(name) = measured
         && p.emission == Emission::Photo
     {

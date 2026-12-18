@@ -6,7 +6,7 @@ use little_clip_core::jobs::task::AsyncSlot;
 
 type Key = (View, f32);
 #[derive(Default)]
-pub(super) struct Preview {
+pub(in super::super) struct Preview {
     visible: Option<(Key, TextureHandle)>,
     pending: Option<AsyncSlot<Key, TextureHandle>>,
 }

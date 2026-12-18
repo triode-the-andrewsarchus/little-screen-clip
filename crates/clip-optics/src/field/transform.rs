@@ -17,18 +17,6 @@ fn plan(n: usize, inverse: bool) -> Arc<dyn Fft<f64>> {
     }
 }
 
-fn workers() -> Option<&'static rayon::ThreadPool> {
-    static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
-    POOL.get_or_init(|| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(std::thread::available_parallelism().map_or(1, |n| n.get().min(4)))
-            .thread_name(|i| format!("optics-fft-{i}"))
-            .build()
-            .ok()
-    })
-    .as_ref()
-}
-
 fn rows(data: &mut [C], fft: &dyn Fft<f64>, parallel: bool) {
     let scratch = || vec![C::default(); fft.get_inplace_scratch_len()];
     if parallel {
@@ -86,7 +74,7 @@ pub(super) fn centered(data: &mut [C], n: usize, inverse: bool) {
         }
     };
     if n >= 256
-        && let Some(pool) = workers()
+        && let Some(pool) = crate::workers()
     {
         pool.install(|| execute(true));
     } else {

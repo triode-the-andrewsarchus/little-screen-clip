@@ -688,9 +688,11 @@ pub(super) struct Path {
 }
 impl Path {
     pub fn launch(source: &Part, ray: Ray, row: f64, nm: f64) -> Self {
+        let mut light = Stokes::emit(source, row, nm);
+        light.scale(source.angular_radiance(source.axis().dot(&ray.d)));
         Self {
             ray,
-            light: Stokes::emit(source, row, nm),
+            light,
             slides: Vec::new(),
             scatter_phase: None,
             glass: None,

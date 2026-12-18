@@ -54,6 +54,7 @@ impl Shot {
 }
 pub type Shots = Vec<Option<Arc<Shot>>>;
 
+#[derive(Clone)]
 pub struct ResultImage {
     pub map: Arc<Map>,
     pub preview: Arc<Map>,

@@ -239,9 +239,7 @@ impl Lab {
 
     fn complex_input(&mut self, ui: &mut Ui, nm: f64, s: &mut Settings) {
         self.import
-            .button(ui, "Open optical field…", 160 * 1024 * 1024, |bytes| {
-                archive::decode_field(bytes).map(|(_, field)| field)
-            });
+            .button(ui, "Open optical field…", FIELD_LIMIT, decode);
         if let Some(field) = &self.import.loaded {
             let g = field.grid();
             ui.label(format!(

@@ -105,14 +105,7 @@ fn drawing_on_the_spectrum_is_physical_reversible_and_updates_the_detector() {
         );
     let a = Pos2::new(190., 241.);
     let b = Pos2::new(248., 241.);
-    h.hover_at(a);
-    h.step();
-    h.drag_at(a);
-    h.step();
-    h.hover_at(b);
-    h.step();
-    h.drop_at(b);
-    h.step();
+    super::super::drag_between(&mut h, a, b);
     let (lab, s) = h.state();
     assert_eq!(s.mask.strokes.len(), 1);
     let points = &s.mask.strokes[0].points;

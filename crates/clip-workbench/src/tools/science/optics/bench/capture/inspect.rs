@@ -4,7 +4,6 @@ use super::super::{
     polarization,
 };
 use super::*;
-use clip_optics::polarimetry::Fit;
 
 struct Observation {
     angle: f64,
@@ -19,25 +18,30 @@ struct Measurement {
     rows: Vec<Observation>,
 }
 
+fn recorded(c: &Capture, reg: &solve::Registration, x: u32, y: u32) -> Option<Vec<solve::Color>> {
+    let mut values = Vec::new();
+    for (k, _) in reg.instrument.iter().enumerate() {
+        let frame = c.shots[k]
+            .as_ref()?
+            .frame(c.options.linear, reg.working == reg.original);
+        values.push(reg.sample(k, &frame, x, y).map(|v| v * reg.gain[k]));
+    }
+    Some(values)
+}
+
 fn readings(c: &Capture, map: &solve::Map, x: u32, y: u32) -> Option<Measurement> {
     let reg = map.registration.as_ref()?;
     if c.dirty || c.job.is_some() || !c.ready() || reg.poses.len() != c.options.count {
         return None;
     }
     let o = c.options;
-    let instrument = o.instrument();
-    let mut values = Vec::new();
-    for (k, _) in instrument.iter().enumerate() {
-        let frame = c.shots[k]
-            .as_ref()?
-            .frame(o.linear, reg.working == reg.original);
-        values.push(reg.sample(k, &frame, x, y).map(|v| v * reg.gain[k]));
-    }
+    let instrument = &reg.instrument;
+    let values = recorded(c, reg, x, y)?;
     let mut predictions = vec![[0f32; 3]; instrument.len()];
     let mut corrected = predictions.clone();
     let mut raw = [[0f32; 3]; 4];
     for channel in 0..3 {
-        let fit = Fit::prepare(&instrument, channel, o.full_stokes).ok()?;
+        let fit = &reg.fit[channel];
         let sensor = values.iter().map(|v| v[channel] as f64).collect::<Vec<_>>();
         let state = fit.solve(&sensor, o.white, o.noise).ok()?.raw;
         for (i, value) in state.into_iter().enumerate() {
@@ -93,6 +97,86 @@ fn instrument_table(ui: &mut Ui, rows: &[Observation]) {
         });
 }
 
+fn analyzer_plot(ui: &mut Ui, mut angle: f32, stokes: Stokes, rows: Option<&Measurement>) -> f32 {
+    let Stokes { i, q, u, .. } = stokes;
+    let predict = |deg: f64| {
+        let (s, c) = (2. * deg).to_radians().sin_cos();
+        0.5 * (i + q * c + u * s)
+    };
+    let mut lines = vec![(
+        AQUA,
+        "Source",
+        (0..=360).map(|k| predict(k as f64 * 0.5)).collect(),
+    )];
+    if let Some(m) = rows {
+        let [a, b, c, _] = m.raw;
+        if (i - a).abs() + (q - b).abs() + (u - c).abs() > 1e-6 {
+            lines.push((
+                egui::Color32::from_rgb(170, 142, 255),
+                "Raw fit",
+                (0..=360)
+                    .map(|k| {
+                        let (s, t) = (k as f64).to_radians().sin_cos();
+                        0.5 * (a + b * t + c * s)
+                    })
+                    .collect(),
+            ));
+        }
+        let mut dots = vec![f64::NAN; 361];
+        for row in &m.rows {
+            if let Some(value) = row.plain {
+                dots[(row.angle * 2.).round() as usize] = value;
+            }
+        }
+        lines.push((GOLD, "Linear samples", dots));
+    }
+    if let Some(a) = (Chart {
+        title: "Ideal analyzer",
+        x: "degrees",
+        range: [0., 180.],
+        cursor: Some(angle as f64),
+        lines,
+    })
+    .draw_scrub(ui, 175.)
+    {
+        angle = a.clamp(0., 180.) as f32;
+    }
+    ui.label(format!(
+        "Predicted at {:.2}° · {:.6}",
+        angle,
+        predict(angle as f64)
+    ));
+    angle
+}
+
+fn diagnostics(ui: &mut Ui, map: &solve::Map, index: usize) {
+    if let Some(q) = map.quality.get(index) {
+        ui.monospace(format!(
+            "RGB RMS  {:.5}  {:.5}  {:.5}",
+            q.residual[0], q.residual[1], q.residual[2]
+        ));
+        let percent = |a: [u8; 3]| a.map(|v| (100. * v as f64 / 255.).round() as u8);
+        ui.label(format!("Confidence {:?} %", percent(q.confidence)));
+        if map.redundancy > 0 {
+            ui.label(format!("Consistency {:?} %", percent(q.consistency)));
+            if q.consistency.iter().any(|v| *v < 155) {
+                ui.weak("Possible motion, exposure drift or registration error.");
+            }
+        } else {
+            ui.weak("No redundant exposure to check the fit.");
+        }
+        if q.clipped != 0 {
+            ui.weak("Clipped channel");
+        }
+        if q.dark != 0 {
+            ui.weak("Low signal relative to the noise setting");
+        }
+        if q.nonphysical != 0 {
+            ui.weak("Unconstrained fit exceeded physical polarization");
+        }
+    }
+}
+
 impl Capture {
     pub(super) fn pixel_inspector(&mut self, ui: &mut Ui) {
         let Some(result) = &self.result else {
@@ -110,6 +194,16 @@ impl Capture {
                 "{w} × {h} · {}",
                 if original { "Native" } else { "Preview" }
             ));
+            if let Some(pitch) = map.pitch_mm {
+                let height = pitch * f64::from(h);
+                ui.weak(format!("{:.3} µm/px · {height:.3} mm tall", pitch * 1000.));
+                if !(0.001..=1000.).contains(&height) {
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        "Height outside bench range. Applying keeps the existing source height.",
+                    );
+                }
+            }
             if self.sample.is_none() {
                 ui.weak("Click a pixel to inspect its fit.");
             }
@@ -146,78 +240,8 @@ impl Capture {
                 let [i, q, u, v] = pixel.state(self.channel);
                 let stokes = Stokes { i, q, u, v };
                 polarization::state(ui, stokes);
-                let predict = |deg: f64| {
-                    let (s, c) = (2. * deg).to_radians().sin_cos();
-                    0.5 * (i + q * c + u * s)
-                };
-                let mut lines = vec![(
-                    AQUA,
-                    "Source",
-                    (0..=360).map(|k| predict(k as f64 * 0.5)).collect(),
-                )];
-                if let Some(m) = &rows {
-                    let [a, b, c, _] = m.raw;
-                    if (i - a).abs() + (q - b).abs() + (u - c).abs() > 1e-6 {
-                        lines.push((
-                            egui::Color32::from_rgb(170, 142, 255),
-                            "Raw fit",
-                            (0..=360)
-                                .map(|k| {
-                                    let (s, t) = (k as f64).to_radians().sin_cos();
-                                    0.5 * (a + b * t + c * s)
-                                })
-                                .collect(),
-                        ));
-                    }
-                    let mut dots = vec![f64::NAN; 361];
-                    for row in &m.rows {
-                        if let Some(value) = row.plain {
-                            dots[(row.angle * 2.).round() as usize] = value;
-                        }
-                    }
-                    lines.push((GOLD, "Linear samples", dots));
-                }
-                if let Some(a) = (Chart {
-                    title: "Ideal analyzer",
-                    x: "degrees",
-                    range: [0., 180.],
-                    cursor: Some(angle as f64),
-                    lines,
-                })
-                .draw_scrub(ui, 175.)
-                {
-                    angle = a.clamp(0., 180.) as f32;
-                }
-                ui.label(format!(
-                    "Predicted at {:.2}° · {:.6}",
-                    angle,
-                    predict(angle as f64)
-                ));
-                if let Some(q) = map.quality.get(index) {
-                    ui.monospace(format!(
-                        "RGB RMS  {:.5}  {:.5}  {:.5}",
-                        q.residual[0], q.residual[1], q.residual[2]
-                    ));
-                    let percent = |a: [u8; 3]| a.map(|v| (100. * v as f64 / 255.).round() as u8);
-                    ui.label(format!("Confidence {:?} %", percent(q.confidence)));
-                    if map.redundancy > 0 {
-                        ui.label(format!("Consistency {:?} %", percent(q.consistency)));
-                        if q.consistency.iter().any(|v| *v < 155) {
-                            ui.weak("Possible motion, exposure drift or registration error.");
-                        }
-                    } else {
-                        ui.weak("No redundant exposure to check the fit.");
-                    }
-                    if q.clipped != 0 {
-                        ui.weak("Clipped channel");
-                    }
-                    if q.dark != 0 {
-                        ui.weak("Low signal relative to the noise setting");
-                    }
-                    if q.nonphysical != 0 {
-                        ui.weak("Unconstrained fit exceeded physical polarization");
-                    }
-                }
+                angle = analyzer_plot(ui, angle, stokes, rows.as_ref());
+                diagnostics(ui, map, index);
                 if let Some(rows) = &rows {
                     instrument_table(ui, &rows.rows);
                 }

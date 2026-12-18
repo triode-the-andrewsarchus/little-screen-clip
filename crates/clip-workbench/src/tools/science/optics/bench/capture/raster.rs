@@ -9,10 +9,7 @@ use little_clip_core::{
 };
 use std::{
     path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, atomic::AtomicBool},
 };
 
 pub(super) enum Native {
@@ -76,36 +73,15 @@ impl Native {
 
     pub fn preview(&self, linear: bool, cancel: &AtomicBool) -> Result<Arc<Rgb32FImage>, String> {
         let (w, h) = self.dimensions();
-        let [width, height] = preview_size([w, h]);
-        let mut image = Rgb32FImage::new(width, height);
-        for y in 0..height {
-            if cancel.load(Ordering::Relaxed) {
-                return Err("Cancelled".into());
-            }
-            for x in 0..width {
-                let mut sum = [0f64; 3];
-                let mut count = 0;
-                for v in y * h / height..(y + 1) * h / height {
-                    for u in x * w / width..(x + 1) * w / width {
-                        let values = self.pixel(u, v, linear);
-                        for (c, value) in sum.iter_mut().zip(values) {
-                            *c += f64::from(value);
-                        }
-                        count += 1;
-                    }
-                }
-                let color = sum.map(|v| (v / count as f64) as f32);
-                if !color.iter().all(|v| v.is_finite()) {
-                    return Err("The exposure contains NaN or infinite samples.".into());
-                }
-                image[(x, y)] = Rgb(color);
-            }
-        }
+        let size = [w, h];
+        let image = super::super::sampling::average(size, preview_size(size), cancel, |u, v| {
+            self.pixel(u, v, linear)
+        })?;
         Ok(Arc::new(image))
     }
 }
 
-pub(super) fn check_dimensions((w, h): (u32, u32)) -> Result<(), String> {
+pub(in super::super) fn check_dimensions((w, h): (u32, u32)) -> Result<(), String> {
     if w < 2 || h < 2 || u64::from(w) * u64::from(h) > 48_000_000 || w.max(h) > 16384 {
         return Err("Choose a photo up to 48 megapixels, with sides of 2–16384 pixels.".into());
     }

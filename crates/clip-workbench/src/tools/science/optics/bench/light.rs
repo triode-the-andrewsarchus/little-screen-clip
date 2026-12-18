@@ -18,6 +18,9 @@ pub(super) struct Settings {
     pub gradient: f64,
     pub degree: f64,
     pub highlights: bool,
+    /// Relative angular radiance L(θ)/L(0) = cos(θ)^m within the emission cone.
+    #[serde(default)]
+    pub cosine_power: f64,
     pub ellipticity: f64,
     pub delay: f64,
     pub split: f64,
@@ -48,6 +51,7 @@ impl Default for Settings {
             gradient: 0.,
             degree: 0.,
             highlights: false,
+            cosine_power: 0.,
             ellipticity: 0.,
             delay: 137.5,
             split: 0.5,
@@ -77,6 +81,14 @@ impl Settings {
 }
 
 impl Part {
+    pub fn angular_radiance(&self, cos: f64) -> f64 {
+        if self.emission == super::Emission::Photo && self.light.cosine_power > 0. {
+            cos.clamp(0., 1.).powf(self.light.cosine_power)
+        } else {
+            1.
+        }
+    }
+
     pub fn refractive(&self) -> bool {
         matches!(
             self.kind,
