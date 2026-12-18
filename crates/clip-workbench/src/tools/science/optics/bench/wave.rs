@@ -3,6 +3,7 @@ mod analysis;
 mod canvas;
 mod coherent;
 mod controls;
+mod design;
 mod display;
 mod editor;
 mod emitter;
@@ -44,6 +45,7 @@ use std::sync::Arc;
 pub(super) enum Input {
     #[default]
     Chart,
+    Point,
     Slide,
     Amplitude,
     Phase,
@@ -70,6 +72,7 @@ impl Input {
     fn title(self) -> &'static str {
         match self {
             Self::Chart => "Resolution target",
+            Self::Point => "Coherent point",
             Self::Slide => "Illuminated transparency",
             Self::Amplitude => "Amplitude image",
             Self::Phase => "Phase image",
@@ -246,6 +249,7 @@ enum Pane {
     Native,
     Object,
     Explore,
+    Design,
 }
 #[derive(Default)]
 pub(super) struct Lab {
@@ -261,6 +265,7 @@ pub(super) struct Lab {
     editor: editor::Editor,
     object: controls::ObjectLayer,
     frequency: selection::Session,
+    design: design::Session,
     plate_grab: Option<plate::Grab>,
     display: display::Display,
     job: job::Preview,
@@ -490,7 +495,9 @@ impl Bench {
             // The sidebar can recall an entire plate during this frame.
             assets.mask = lab.plate_pixels(&self.project.wave);
             lab.job.tick(canvas.ctx(), &self.project, assets);
-            if lab.panel != Pane::Native || !lab.native.view(canvas, height) {
+            if lab.panel == Pane::Design {
+                lab.design.canvas(canvas, height);
+            } else if lab.panel != Pane::Native || !lab.native.view(canvas, height) {
                 lab.show_result(canvas, &mut self.project, height);
             }
         });

@@ -768,3 +768,50 @@ fn render_virtual_capture() {
     h.get_by_label("Virtual capture · known input");
     capture(&mut h, "virtual-probe");
 }
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_phase_design() {
+    let mut w = Workshop::default();
+    w.bench.project.wave.active = true;
+    w.bench.project.wave.samples = 128;
+    let mut h = workshop(w);
+    capture(&mut h, "design-before");
+    h.get_by_label("Design phase").click();
+    h.run_steps(3);
+    h.get_by_label("Set up point source").click();
+    capture(&mut h, "design-point");
+    h.get_by_label("Calculate plate").click();
+    until(&mut h, "design-solved", |h| {
+        h.query_by_label("Apply phase plate").is_some()
+    });
+    h.hover_at(egui::pos2(1182., 28.));
+    capture(&mut h, "design-ring");
+    h.get_by_label("Paint").click();
+    h.run_steps(3);
+    let p = h.get_by_label("Target").rect().center() + vec2(0., 176.);
+    for (a, b) in [
+        ([-54., 48.], [0., -46.]),
+        ([0., -46.], [54., 48.]),
+        ([54., 48.], [-54., 48.]),
+        ([-24., 20.], [25., 20.]),
+    ] {
+        super::super::drag_between(&mut h, p + vec2(a[0], a[1]), p + vec2(b[0], b[1]));
+    }
+    h.get_by_label("Calculate plate").click();
+    until(&mut h, "design-drawn", |h| {
+        h.query_by_label("Apply phase plate").is_some()
+    });
+    h.hover_at(egui::pos2(1190., 21.));
+    capture(&mut h, "design-painted");
+    h.set_size(vec2(680., 490.));
+    capture(&mut h, "design-small");
+    h.set_size(vec2(1280., 850.));
+    h.run_steps(3);
+    h.get_by_label("Apply phase plate").click();
+    capture(&mut h, "design-applied");
+    assert_eq!(
+        h.state().bench.project.wave.image_mask,
+        ImageMask::PhaseCode
+    );
+}

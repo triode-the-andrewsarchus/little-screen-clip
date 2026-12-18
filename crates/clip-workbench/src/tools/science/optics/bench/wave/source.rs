@@ -6,7 +6,7 @@ use clip_optics::{field::phasor, formula::parse_field};
 use image::Rgb32FImage;
 use std::{f64::consts::TAU, sync::atomic::AtomicBool};
 
-fn linear_image(image: &RgbaImage, side: usize) -> Rgb32FImage {
+pub(super) fn linear_image(image: &RgbaImage, side: usize) -> Rgb32FImage {
     let size = image.dimensions().into();
     clip_optics::sampling::resize_linear(size, fitted(size, side).into(), |x, y| {
         linear(image[(x, y)].0)
@@ -126,7 +126,15 @@ pub(super) fn object(
         return Field::from_samples(g, field.samples().map(|[a, b]| a * cos + b * sin).collect());
     }
     let grid = Grid::new(s.samples, g.pitch_mm(), nm)?;
-    let obj = if s.input == Input::Formula {
+    let obj = if s.input == Input::Point {
+        Field::generate(grid, |x, y| {
+            if x == 0. && y == 0. {
+                C::from(1. / grid.pitch_mm())
+            } else {
+                C::default()
+            }
+        })
+    } else if s.input == Input::Formula {
         formula(s, grid)?
     } else {
         Field::generate(grid, |x, y| chart(x / s.width_mm, y / s.width_mm))

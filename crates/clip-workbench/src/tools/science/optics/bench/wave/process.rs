@@ -134,6 +134,25 @@ impl Cache {
 }
 
 impl Settings {
+    pub(super) fn pupil_mask(
+        &self,
+        object: &Field,
+        spectrum: &Field,
+        image: Option<&[C]>,
+        cancel: &AtomicBool,
+    ) -> Result<Field, String> {
+        let reference = match (self.mask.preset, self.patch) {
+            (Preset::Matched, Some(region)) => Some(
+                self.relay
+                    .prepare(region.window(object, false), cancel)?
+                    .spectrum,
+            ),
+            _ => None,
+        };
+        self.mask
+            .raster(spectrum, reference.as_ref(), image, cancel)
+    }
+
     pub(super) fn transparency(
         &self,
         g: Grid,
@@ -403,19 +422,10 @@ impl Band<'_> {
     }
 
     fn mask(&self, front: &Front) -> Result<Field, String> {
-        let s = self.s;
-        let reference = match (s.mask.preset, s.patch) {
-            (Preset::Matched, Some(region)) => Some(
-                s.relay
-                    .prepare(region.window(&front.object, false), self.cancel)?
-                    .spectrum,
-            ),
-            _ => None,
-        };
-        let image = plate::image_mask(s, self.assets, front.spectrum.grid(), self.cancel)?;
-        s.mask.raster(
+        let image = plate::image_mask(self.s, self.assets, front.spectrum.grid(), self.cancel)?;
+        self.s.pupil_mask(
+            &front.object,
             &front.spectrum,
-            reference.as_ref(),
             image.as_deref(),
             self.cancel,
         )

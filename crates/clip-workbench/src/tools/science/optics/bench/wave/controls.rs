@@ -44,6 +44,9 @@ pub(super) fn number(
 impl Input {
     fn help(self) -> &'static str {
         match self {
+            Self::Point => {
+                "One coherent on-axis sample with unit integrated power. The ideal first lens illuminates every Fourier pixel equally."
+            }
             Self::Chart => "A coherent target with periodic textures and a transparent phase disk.",
             Self::Slide => {
                 "A plane wave illuminates the slide. Linear intensity sets power transmission."
@@ -80,6 +83,7 @@ fn object_picker(ui: &mut Ui, s: &mut Settings) {
         .show_ui(ui, |ui| {
             for v in [
                 Input::Chart,
+                Input::Point,
                 Input::Slide,
                 Input::Amplitude,
                 Input::Phase,
@@ -105,6 +109,7 @@ impl Lab {
     pub(in super::super) fn suspend(&mut self) {
         self.job.suspend();
         self.native.cancel();
+        self.design.cancel();
         self.frequency.suspend();
     }
     pub(in super::super) fn reset_view(&mut self) {
@@ -118,6 +123,7 @@ impl Lab {
         self.editor = Default::default();
         self.object = Default::default();
         self.frequency = Default::default();
+        self.design = Default::default();
         self.display = Default::default();
     }
 
@@ -144,7 +150,7 @@ impl Lab {
         let native = relay && (s.input.photo() || s.input.map());
         let available = match self.panel {
             Pane::Native => native,
-            Pane::Object | Pane::Explore => relay,
+            Pane::Object | Pane::Explore | Pane::Design => relay,
             _ => true,
         };
         if !available {
@@ -179,12 +185,19 @@ impl Lab {
                 {
                     self.open_frequencies();
                 }
+                ui.selectable_value(&mut self.panel, Pane::Design, "Design phase")
+                    .on_hover_text(
+                        "Draw a detector image and find a phase-only plate that produces it.",
+                    );
             }
             if native {
                 ui.selectable_value(&mut self.panel, Pane::Native, "Render")
                     .on_hover_text("Render at the original photograph size");
             }
         });
+        if self.panel != Pane::Design {
+            self.design.cancel();
+        }
         if self.panel != Pane::Explore {
             self.frequency.suspend();
             if self.display.focus.contribution() {
@@ -212,6 +225,7 @@ impl Lab {
             Pane::Mask => self.mask(ui, project, item, save),
             Pane::Object => self.object.controls(ui, &mut project.wave),
             Pane::Explore => self.explore_controls(ui, project, save, assets),
+            Pane::Design => self.design_controls(ui, project, photo, item, assets, save),
             Pane::Light => self.light(ui, project, photo, item, assets),
             Pane::Optics => self.optics(ui, project),
             Pane::Measure => self.measure(ui, project, save, assets),
