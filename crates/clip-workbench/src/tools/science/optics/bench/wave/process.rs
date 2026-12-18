@@ -86,18 +86,27 @@ impl Cache {
         });
     }
 
-    fn prepare(
-        &mut self,
-        s: &Settings,
-        assets: &Assets,
-        nm: f64,
-        band: Option<usize>,
-        cancel: &AtomicBool,
-    ) -> Result<Arc<Incident>, String> {
-        let key = FirstKey {
+    fn prepare(&mut self, line: &Band<'_>) -> Result<Arc<Incident>, String> {
+        let key = line.first_key()?;
+        if let Some((_, front)) = self.bands.iter().find(|(k, _)| *k == key) {
+            return Ok(front.clone());
+        }
+        let front = Arc::new(line.launch(&key)?);
+        let band = line.channel;
+        self.bands
+            .retain(|(k, _)| k.band != band && k.band.is_some() == band.is_some());
+        self.bands.push((key, front.clone()));
+        Ok(front)
+    }
+}
+
+impl Band<'_> {
+    fn first_key(&self) -> Result<FirstKey, String> {
+        let (s, assets) = (self.s, self.assets);
+        Ok(FirstKey {
             input: s.input,
-            grid: s.grid(nm)?,
-            band,
+            grid: s.grid(self.nm)?,
+            band: self.channel,
             samples: s.samples,
             photo: assets.source_id(s),
             complex: assets.complex.as_ref().map(|a| FieldId(Arc::downgrade(a))),
@@ -112,38 +121,37 @@ impl Cache {
             },
             model: s.relay.model,
             lens: s.relay.lenses[0],
-        };
-        if let Some((_, front)) = self.bands.iter().find(|(k, _)| *k == key) {
-            return Ok(front.clone());
+        })
+    }
+
+    fn launch(&self, key: &FirstKey) -> Result<Incident, String> {
+        let (s, assets, cancel) = (self.s, self.assets, self.cancel);
+        if s.input.independent() {
+            return emitter::incident(s, assets, self.nm, self.channel, cancel);
         }
-        let front = Arc::new(if s.input.independent() {
-            emitter::incident(s, assets, nm, band, cancel)?
+        let prepare = |obj| {
+            s.relay.prepare_lit(
+                obj,
+                key.illumination,
+                s.width_mm,
+                (if s.rgb { 32 } else { 96 }) * 1024 * 1024,
+                cancel,
+            )
+        };
+        let (front, partner) = if key.dual {
+            let [a, b] = assets.imported(key.grid)?.components();
+            (prepare(a.clone())?, Some(prepare(b.clone())?))
         } else {
-            let prepare = |obj| {
-                s.relay.prepare_lit(
-                    obj,
-                    key.illumination,
-                    s.width_mm,
-                    (if s.rgb { 32 } else { 96 }) * 1024 * 1024,
-                    cancel,
-                )
-            };
-            let (front, partner) = if key.dual {
-                let [a, b] = assets.imported(key.grid)?.components();
-                (prepare(a.clone())?, Some(prepare(b.clone())?))
-            } else {
-                (prepare(source::object(s, assets, nm, band, cancel)?)?, None)
-            };
-            Incident {
-                front,
-                partner,
-                light: None,
-            }
-        });
-        self.bands
-            .retain(|(k, _)| k.band != band && k.band.is_some() == band.is_some());
-        self.bands.push((key, front.clone()));
-        Ok(front)
+            (
+                prepare(source::object(s, assets, self.nm, self.channel, cancel)?)?,
+                None,
+            )
+        };
+        Ok(Incident {
+            front,
+            partner,
+            light: None,
+        })
     }
 }
 
@@ -336,9 +344,7 @@ impl Band<'_> {
         colors: &mut display::ColorPlanes,
     ) -> Result<(), String> {
         let s = self.s;
-        let beam = result
-            .cache
-            .prepare(s, self.assets, self.nm, self.channel, self.cancel)?;
+        let beam = result.cache.prepare(self)?;
         let front = beam.reference(s);
         let mask = self.mask(front)?;
         if self.reference() {
@@ -374,6 +380,43 @@ impl Band<'_> {
     }
 }
 
+impl ResultSet {
+    /// Accumulate independent detector readings, retaining the reference
+    /// wavelength last for the inspectable intermediate planes.
+    fn propagate(
+        &mut self,
+        s: &Settings,
+        assets: &Assets,
+        nm: f64,
+        cancel: &AtomicBool,
+    ) -> Result<display::ColorPlanes, String> {
+        let mut colors = display::ColorPlanes::default();
+        let channels: &[Option<usize>] = if s.rgb {
+            &[Some(0), Some(2), Some(1)]
+        } else {
+            &[None]
+        };
+        for &channel in channels {
+            cancelled(cancel)?;
+            let band = Band {
+                s,
+                assets,
+                channel,
+                nm: channel.map_or(nm, |k| s.wavelengths[k]),
+                reference_nm: s.reference_nm(nm),
+                cancel,
+            };
+            if s.mode == Mode::Relay {
+                band.relay(self, &mut colors)?;
+            } else {
+                band.vector(self, &mut colors)?;
+            }
+        }
+        cancelled(cancel)?;
+        Ok(colors)
+    }
+}
+
 pub(super) fn render(
     ctx: &egui::Context,
     s: &Settings,
@@ -390,29 +433,7 @@ pub(super) fn render(
         p_component: s.p_component,
         ..Default::default()
     };
-    let mut colors = display::ColorPlanes::default();
-    let channels: &[Option<usize>] = if s.rgb {
-        &[Some(0), Some(2), Some(1)]
-    } else {
-        &[None]
-    };
-    for &channel in channels {
-        cancelled(cancel)?;
-        let band = Band {
-            s,
-            assets,
-            channel,
-            nm: channel.map_or(nm, |k| s.wavelengths[k]),
-            reference_nm: s.reference_nm(nm),
-            cancel,
-        };
-        if s.mode == Mode::Relay {
-            band.relay(&mut result, &mut colors)?;
-        } else {
-            band.vector(&mut result, &mut colors)?;
-        }
-    }
-    cancelled(cancel)?;
+    let mut colors = result.propagate(s, assets, nm, cancel)?;
     result.output_light = colors.stokes.finish(ctx, s, assets, nm);
     result.warnings.sort();
     result.warnings.dedup();

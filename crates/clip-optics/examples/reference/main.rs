@@ -138,6 +138,19 @@ fn main() -> Result<(), String> {
             .collect::<Vec<_>>()
     );
 
+    polarized_images(&mut data, relay, front, &mask, &cancel)?;
+    serde_json::to_writer(io::stdout().lock(), &data).map_err(|e| e.to_string())
+}
+
+/// The incoherent and the Jones cases see exactly the same pupil.
+fn polarized_images(
+    data: &mut Value,
+    relay: Relay,
+    front: clip_optics::relay::Front,
+    mask: &Field,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let g = front.object.grid();
     let mut points = vec![[0.; 4]; g.size()];
     points[31 * 64 + 34] = [1., 0.2, 0.35, -0.4];
     points[13 * 64 + 17] = [2., -1.2, 0., 1.6];
@@ -150,15 +163,15 @@ fn main() -> Result<(), String> {
         },
         delay_nm: 130.,
     };
-    data["stokes"] = json!(relay.image(&emitter, &mask, element, &cancel)?.detector);
+    data["stokes"] = json!(relay.image(&emitter, mask, element, cancel)?.detector);
     let mut partner = front.object.clone();
     partner.multiply(|x, y| C::new(0.5 + 2. * x, 0.35 - 1.7 * y));
-    let pair = Jones::new(front.spectrum, relay.prepare(partner, &cancel)?.spectrum)?;
-    let fields = relay.finish_jones(&pair, &mask, element, &cancel)?;
+    let pair = Jones::new(front.spectrum, relay.prepare(partner, cancel)?.spectrum)?;
+    let fields = relay.finish_jones(&pair, mask, element, cancel)?;
     for (key, plane) in [("filtered", fields.filtered), ("jones", fields.out)] {
         let [s, p] = plane.components();
         data[format!("{key}_s")] = sampled(s);
         data[format!("{key}_p")] = sampled(p);
     }
-    serde_json::to_writer(io::stdout().lock(), &data).map_err(|e| e.to_string())
+    Ok(())
 }
