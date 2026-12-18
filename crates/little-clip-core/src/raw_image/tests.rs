@@ -37,6 +37,7 @@ fn gallery_uses_embedded_rgb_even_when_sensor_data_cannot_decode() {
     bytes[index + 8] = 8;
     std::fs::write(&path, &bytes).unwrap();
     assert!(develop(&bytes).is_err());
+    assert!(develop_linear(&bytes).is_err());
 
     let (clipboard, width, height) = extract_raw_image_preview(&path).unwrap();
     assert_eq!((width, height), (6, 12));
@@ -105,4 +106,18 @@ fn clipboard_skips_a_corrupt_large_preview_for_a_decodable_smaller_one() {
     let (bytes, width, height) = extract_raw_image_preview(&path).unwrap();
     assert_eq!((width, height), (4, 8));
     assert!(decode_preview(&bytes, Some("image/jpeg"), None).is_some());
+}
+
+#[test]
+fn explicit_linear_development_preserves_sensor_detail_and_orientation() {
+    let display = develop(FIXTURE).unwrap().pixels;
+    let linear = develop_linear(FIXTURE).unwrap();
+    assert_eq!(linear.dimensions(), display.dimensions());
+    assert!(linear.as_raw().iter().all(|v| v.is_finite()));
+    assert!(
+        linear
+            .as_raw()
+            .iter()
+            .any(|v| (v * 255. - (v * 255.).round()).abs() > 0.01)
+    );
 }

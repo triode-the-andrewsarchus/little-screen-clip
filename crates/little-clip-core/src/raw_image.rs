@@ -85,6 +85,40 @@ pub struct DevelopedImage {
 /// # Errors
 /// Returns an error for unsupported, oversized, or corrupt input.
 pub fn develop(bytes: &[u8]) -> Result<DevelopedImage, String> {
+    let frame = decode_sensor(bytes, OutputFormat::Rgba8)?;
+    let flashraw::RawPixelData::U8(pixels) = frame.data else {
+        return Err("RAW decoder did not return an 8-bit RGBA frame".into());
+    };
+    let pixels = RgbaImage::from_raw(frame.width, frame.height, pixels)
+        .ok_or("RAW decoder returned an invalid RGBA buffer")?;
+    Ok(DevelopedImage {
+        pixels,
+        metadata: frame.metadata,
+    })
+}
+
+/// Develops an explicitly selected RAW exposure to oriented, unclipped linear
+/// sRGB. This applies demosaicing, white balance and a color transform. The
+/// returned samples are not unprocessed sensor counts.
+///
+/// # Errors
+/// Returns an error for unsupported, corrupt or oversized sensor data.
+/// Embedded display previews are never substituted.
+pub fn develop_linear(bytes: &[u8]) -> Result<image::Rgb32FImage, String> {
+    let frame = decode_sensor(bytes, OutputFormat::LinearRgbF32)?;
+    let flashraw::RawPixelData::F32(samples) = frame.data else {
+        return Err("RAW decoder did not return a linear RGB frame".into());
+    };
+    let pixels = image::Rgb32FImage::from_raw(frame.width, frame.height, samples)
+        .ok_or("RAW decoder returned an invalid linear buffer")?;
+    let mut image = DynamicImage::ImageRgb32F(pixels);
+    if let Some(orientation) = Orientation::from_exif(frame.orientation.exif() as u8) {
+        image.apply_orientation(orientation);
+    }
+    Ok(image.into_rgb32f())
+}
+
+fn decode_sensor(bytes: &[u8], output: OutputFormat) -> Result<flashraw::RawFrame, String> {
     if bytes.len() > DEVELOP_MAX_BYTES {
         return Err("RAW file exceeds the 128 MiB opening limit".into());
     }
@@ -95,26 +129,16 @@ pub fn develop(bytes: &[u8]) -> Result<DevelopedImage, String> {
     limits
         .check_dims(sensor.width, sensor.height, 4)
         .map_err(|error| format!("RAW image exceeds the development limit: {error}"))?;
-    let frame = raw
-        .decode(DecodeOptions {
-            output: OutputFormat::Rgba8,
-            limits,
-            crop: true,
-            preview_fallback: false,
-            corruption_policy: CorruptionPolicy::Strict,
-            threads: Some(2),
-            ..Default::default()
-        })
-        .map_err(|error| format!("Failed to develop RAW image: {error}"))?;
-    let flashraw::RawPixelData::U8(pixels) = frame.data else {
-        return Err("RAW decoder did not return an 8-bit RGBA frame".into());
-    };
-    let pixels = RgbaImage::from_raw(frame.width, frame.height, pixels)
-        .ok_or("RAW decoder returned an invalid RGBA buffer")?;
-    Ok(DevelopedImage {
-        pixels,
-        metadata: frame.metadata,
+    raw.decode(DecodeOptions {
+        output,
+        limits,
+        crop: true,
+        preview_fallback: false,
+        corruption_policy: CorruptionPolicy::Strict,
+        threads: Some(2),
+        ..Default::default()
     })
+    .map_err(|error| format!("Failed to develop RAW image: {error}"))
 }
 
 enum EmbeddedPixels {
