@@ -34,6 +34,14 @@ pub(in super::super) struct QualityPanel {
 }
 const STEPS: usize = 8;
 impl QualityPanel {
+    pub fn polarized(incident: super::super::light::Settings) -> Self {
+        Self {
+            analysis: Analysis::Hybrid,
+            hybrid: super::hybrid::Panel::polarized(incident),
+            ..Self::default()
+        }
+    }
+
     fn stop_spots(&mut self) {
         if self.job.take().is_some() {
             self.key = None;

@@ -211,7 +211,7 @@ The interferometers use explicit optical paths, splitter phases and polarization
 | **Bench → Straight train** | Jones propagation through smooth glass, lenses, crystals and thin screens | One left-to-right, untilted path |
 | **Bench → Folded paths** | Interference in an editable planar assembly of mirrors, splitters and thin elements | Paraxial envelopes around traced center rays, with small alignment errors and an optional limit on repeated passes |
 | **4f processor** | Coherent or partially coherent transparency and incoherent, polarized emitters | Independent pixels use exact convolution for ideal lenses and sampled intensity averages for finite lenses. |
-| Hybrid image quality | Diffraction from a sampled geometric pupil, aberrations and design studies | Point analysis or interpolated scalar imaging over a flat photograph |
+| Hybrid image quality | Diffraction from a sampled geometric pupil, aberrations and design studies | Scalar or Jones point analysis and interpolated scalar imaging over a flat photograph |
 
 In **4f processor → Optics**, the **Ideal FFT** model has infinite, perfectly placed lenses. Drag a lens horizontally to change its focal length. **Fresnel**, **Angular** and **Band-limited** use four free-space gaps, finite clear radii, lens shifts, axial offsets, chromatic focal shifts and wavefront coefficients. Drag a real lens along the bench to change adjacent gaps or vertically to shift its axis. **Balance sampling for lens 1** changes the physical object width. Recheck your sampling and any fixed-size features.
 
@@ -362,6 +362,7 @@ Choose **Full field → Image quality** on a straight photo layout such as a cem
 | --- | --- |
 | Point spread | How broad is the diffraction pattern, and how much energy falls inside a chosen radius? |
 | Pupil & OPD | Where is the pupil vignetted and how much residual wavefront error remains? Which Zernike modes describe it? |
+| Jones pupil | Where do the two input polarizations focus, and what can a rotated analyzer recover? |
 | Transfer | How does modulation and phase transfer vary by frequency and direction? How does the active pixel area change it? |
 | Field & focus | How do the PSF and modulation change across the field and through focus? |
 | Ray fans | Where do transverse and longitudinal ray errors change across the pupil? |
@@ -372,6 +373,18 @@ The first **Strehl** value estimates the peak between detector samples. Hover it
 **Virtual shift** explores focus without editing the assembly. **Min RMS focus** fits a shift that reduces pupil-weighted wavefront error, with piston and tilt removed. This optimum may differ from the sharpest geometric spot or maximum contrast at a particular frequency. **Move plate here** applies it to the bench. **At plate** restores the physical observation plane.
 
 In **Optimize** or **Tolerances**, choose **Spot radius**, **RMS WFE** or **MTF**. For wave objectives set the wavelength and pupil density and add up to five field probes. Object coordinates are in source half-heights. The frequency axis at 0° is horizontal. Choose MTF in line pairs per mm and optionally include square pixels. A frequency above the sensor Nyquist limit can still have optical contrast before sampling. It cannot be uniquely recorded by that sensor. Inspect the higher-density verification before applying an optimization. The main bench preview stays geometric. To try the new prescription with diffraction, return to **Image quality → Hybrid camera**.
+
+### Split and inspect a polarized focus
+
+Choose **Layouts → Polarization → Polarization split focus**. The bench opens **Jones pupil** with circular input and an editable wave plate just behind a thin lens. The plate leaves one axis nearly unchanged and adds a phase ramp to the other. Look for two bright spots in **Total · I**.
+
+1. Set the analyzer axis to **+45°**, then **−45°**, with zero ellipticity. Each setting passes a different spot. Drag the selected wave plate’s **Delay at edge ±** toward zero and watch the spots approach one another. **Bypass** gives a useful reference.
+2. Choose **Pupil matrix → Phase**. Each tile names the input axis followed by the output axis. The phase ramp is easiest to see when the wave plate’s fast axis is at 0°. Switch to **Spot matrix** to see where each component arrives. **Scale each** helps find faint leakage in the intensity view.
+3. Click either lobe to pin a coordinate. Expand **Local Jones and Mueller matrices** to inspect the complex response, ellipse, sphere and Stokes transformation there. **Spot & Stokes** colors the linear axis by hue and degree by saturation. Orange-red and blue show opposite signs of V. **Transfer after analyzer** measures the analyzed spot.
+4. Change the point state using the presets or **Edit source on the sphere**. If the active photo has a Stokes map, **Photo pixel** borrows the local polarization at the chosen field position. It normalizes intensity to one. The map’s R, G, B and luma choices are independent of the wavelength used for this probe.
+5. Export **point.lscstokes** for the total monochromatic response before the analyzer. From a matrix tile, **response.lscfield** preserves both output components for the selected input axis. Use the displayed pitch and plane when reusing fields.
+
+**Flat path** removes the residual geometric wavefront error. It leaves phase from the wave plate and coatings in place. Check the sampling indicators below the maps and increase **Pupil grid** when interpreting sharp phase gradients.
 
 ### Compare a whole photograph
 

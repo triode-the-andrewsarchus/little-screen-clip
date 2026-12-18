@@ -8,6 +8,7 @@ use super::{
 };
 
 pub(super) const IMAGE_FX: usize = 6;
+pub(super) const SPLIT_SPOT: (usize, usize) = (2, 18);
 
 pub(super) const GROUPS: &[(&str, &[&str])] = &[
     (
@@ -64,6 +65,7 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Calcite walk-off",
             "Double image",
             "Photoelastic hole",
+            "Polarization split focus",
         ],
     ),
     (
@@ -127,6 +129,16 @@ pub(super) fn make(group: usize, i: usize) -> Project {
     match group {
         0 => image(s, i),
         1 => glass(s, i),
+        2 if (group, i) == SPLIT_SPOT => {
+            project.imaging.active = true;
+            s[0].light.degree = 1.;
+            s[0].light.ellipticity = 45.;
+            let mut plate = Part::new(Retarder, s[1].pos.x + 1.);
+            plate.half = s[1].half * 1.02;
+            plate.light.axis = 45.;
+            plate.light.gradient = 1340.;
+            s.push(plate);
+        }
         2 if i == 17 => {
             polarization(s, 6);
             if let Some(plate) = s.iter_mut().find(|p| p.kind == Retarder) {
@@ -160,7 +172,7 @@ pub(super) fn initial_selection(group: usize, index: usize, scene: &[Part]) -> u
             .iter()
             .rposition(|p| p.kind == effects::RECIPES[index].focus)
             .unwrap_or(1),
-        2 if index == 17 => scene.iter().position(|p| p.kind == Retarder).unwrap_or(1),
+        2 if matches!(index, 17 | 18) => scene.iter().position(|p| p.kind == Retarder).unwrap_or(1),
         2 if index >= 15 => scene.iter().position(|p| p.crystal.is_some()).unwrap_or(1),
         2 => scene.len() - 1,
         1 if index >= 5 => 3,
@@ -218,6 +230,9 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
         }
         (2, 17) => {
             "Stress concentration around a hole. Drag the plate preview to rotate the applied tension between crossed polarizers"
+        }
+        SPLIT_SPOT => {
+            "Open the Jones pupil. A gradient retarder splits the focal spot. Rotate the analyzer to +45° or −45° to isolate each image."
         }
         (3, 0) => "Collimated beam projecting a positive transparency slide",
         (3, 1) => "Collimated beam projecting an inverted negative slide",

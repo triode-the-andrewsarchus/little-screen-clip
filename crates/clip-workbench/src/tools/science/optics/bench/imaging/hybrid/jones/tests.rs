@@ -104,3 +104,43 @@ fn normalized_photo_probe_reads_the_selected_color_at_the_chosen_field_point() {
     assert_eq!(sample, [1., 0., 0., -1.]);
     assert!(controls::photo_pixel(&map, &k, Some(2)).is_err());
 }
+
+#[test]
+fn split_focus_layout_separates_two_axes_at_a_common_detector() {
+    use crate::tools::science::optics::bench::presets;
+    let (group, index) = presets::SPLIT_SPOT;
+    let p = presets::make(group, index);
+    let mut panel = Panel::polarized(p.scene[0].light);
+    panel.side = 128;
+    let mut key = request();
+    key.optics = panel.key(&p, V::zeros(), None).optics;
+    key.light = controls::launch(panel.jones.incident);
+    let cancel = AtomicBool::new(false);
+    let f = key.propagate(None, &cancel).unwrap();
+    let read = |angle_deg| {
+        let a = Axis {
+            angle_deg,
+            ellipticity_deg: 0.,
+        };
+        let r = f.measure(key.light, Some(a), &cancel).unwrap();
+        let peak = r
+            .response
+            .psf
+            .samples()
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| a.re.total_cmp(&b.re))
+            .unwrap()
+            .0;
+        assert!((r.response.gain - 0.5).abs() < 0.002);
+        (peak, r.response.psf)
+    };
+    let (a, first) = read(45.);
+    let (b, second) = read(-45.);
+    let n = panel.side;
+    assert_eq!(a, (n + 1) * (n / 2));
+    assert_eq!(b % n, n / 2);
+    assert!((8..=12).contains(&(b / n).abs_diff(n / 2)));
+    assert!(first.samples()[b].re < first.samples()[a].re * 0.005);
+    assert!(second.samples()[a].re < second.samples()[b].re * 0.005);
+}

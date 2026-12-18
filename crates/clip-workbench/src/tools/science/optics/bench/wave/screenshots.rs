@@ -831,22 +831,21 @@ fn render_cavity_benches() {
 #[test]
 #[ignore = "requires a headless wgpu adapter and a screenshot destination"]
 fn render_jones_camera_pupil() {
-    use super::super::{Kind, Part, imaging};
-    let mut w = Workshop::default();
-    w.bench.project.imaging.active = true;
-    w.bench.page = imaging::Page::Quality;
-    let mut retarder = Part::new(Kind::Retarder, 161.);
-    retarder.half = w.bench.project.scene[1].half * 1.02;
-    retarder.light.axis = 45.;
-    retarder.light.gradient = 1340.;
-    w.bench.project.scene.push(retarder);
-    let mut h = workshop(w);
+    let mut h = workshop(Workshop::default());
     h.run_steps(3);
-    h.get_by_label("Hybrid · wave PSF").click();
+    h.get_by_label("Layouts").click();
     h.run_steps(3);
-    h.get_by_label("Jones pupil").click();
+    h.get_by_role(egui::Role::TextInput)
+        .type_text("split focus");
     h.run_steps(3);
-    h.get_by_label("+V").click();
+    h.get_by_label("Polarization split focus").click();
+    h.run_steps(3);
+    assert!(h.state().bench.project.imaging.active);
+    let bench = &h.state().bench;
+    assert_eq!(
+        bench.project.scene[bench.selected].kind,
+        super::super::Kind::Retarder
+    );
     h.hover_at(egui::pos2(825., 21.));
     for (control, name) in [
         ("Spot & Stokes", "vector-stokes"),
@@ -866,7 +865,8 @@ fn render_jones_camera_pupil() {
     h.get_by_label("P → P").scroll_to_me();
     h.run_steps(12);
     capture(&mut h, "vector-grid-small");
-    h.get_by_label("Local Jones and Mueller matrices").scroll_to_me();
+    h.get_by_label("Local Jones and Mueller matrices")
+        .scroll_to_me();
     h.run_steps(12);
     h.get_by_label("Local Jones and Mueller matrices").click();
     h.run_steps(8);

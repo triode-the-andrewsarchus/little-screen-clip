@@ -139,6 +139,17 @@ impl Session {
 }
 
 impl Panel {
+    pub(in super::super) fn polarized(incident: light::Settings) -> Self {
+        Self {
+            page: Page::Jones,
+            jones: Session {
+                incident,
+                ..Session::default()
+            },
+            ..Self::default()
+        }
+    }
+
     pub(super) fn jones_view(
         &mut self,
         ui: &mut Ui,

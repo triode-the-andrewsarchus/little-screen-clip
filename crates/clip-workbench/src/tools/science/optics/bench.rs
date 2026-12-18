@@ -281,7 +281,11 @@ impl Bench {
                         name,
                         mut project,
                     } => {
-                        project.imaging.active = self.project.imaging.active;
+                        project.imaging.active |= self.project.imaging.active;
+                        if (group, index) == presets::SPLIT_SPOT {
+                            self.page = imaging::Page::Quality;
+                            self.quality = imaging::QualityPanel::polarized(project.scene[0].light);
+                        }
                         self.install(*project);
                         self.presets.active_preset = Some(name.to_owned());
                         self.files.loaded_name = Some(name.to_owned());

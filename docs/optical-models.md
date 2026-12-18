@@ -141,12 +141,25 @@ Regression checks cover both ports of a Michelson through a half-wavelength mirr
 
 A small family of directly transmitted rays at one object position supplies power, optical path L, detector intercept h and transverse direction q. The local phase approximation at detector point x is proportional to `L + q·(x−h) + k_z Δz`. Remove a common piston and fit angular tilt using power weights. For an ideal paraxial train use slopes and `k_z−1 ≈ −|q|²/2`. For refracting surfaces use direction cosines. Bin residual path and power in q to form a coherent pupil at a reference distance of 1 mm. Detector pitch is `λ/(N Δq)`. Use this local tangent-plane approximation with a well sampled, single-valued exit pupil. See [reference sphere and exit pupil](https://ansyshelp.ansys.com/public/Views/Secured/Zemax/v26101/en/OpticStudio_User_Guide/OpticStudio_Help/topics/Exit_Pupil.html).
 
-- This is scalar direct-path diffraction. Coatings use a mean S/P transmission phase. It excludes scattering, ghost interference and overlapping caustic sheets. More than half a wave between adjacent cells or a quarter wave of within-bin spread triggers a warning.
+- The scalar pages use direct-path diffraction. Coatings use a mean S/P transmission phase. It excludes scattering, ghost interference and overlapping caustic sheets. More than half a wave between adjacent cells or a quarter wave of within-bin spread triggers a warning.
 - RMS and peak-to-valley use unwrapped ray paths. Fit 15 real, unit-RMS [Noll modes](https://poppy-optics.readthedocs.io/en/latest/wfe.html) through radial order four on the entrance disk. The fit is weighted on the available samples. Vignetting breaks exact orthogonality. A rank-deficient system has no reported decomposition.
 - After piston and tilt removal each ray residual is `a + b Δz`, so the minimum RMS shift is `−Σwab / Σwb²` when this is defined. The spot, MTF and wavefront objectives can favor different focus positions.
 - Strehl uses the same pupil amplitude with zero aberration as its peak reference. Hybrid focus also evaluates Fourier moments and searches around the brightest pixel for a local subpixel maximum. It can miss a distant unresolved peak. Discrete encircled energy includes samples on the boundary and is centered on the reference axis. A lateral shift can affect this curve even at unchanged Strehl.
 - A centered square sensitive area of width w multiplies transfer by `sinc(π w fₓ) sinc(π w fᵧ)` with `sinc(t) = sin(t)/t`. Pixel pitch p sets Nyquist to `1/(2p)`. A nonzero MTF above Nyquist warns of aliasing. It is a presampling measurement.
 - The through-focus scan uses 17 detector positions on at most a 256² grid. The field survey uses seven object positions and at most 128². A design study allows five probes and 32² through 512² pupil grids. Optimization verifies at twice the linear sample count. Each probe can have its own wavelength, signed focus offset from the trial plate and detector aperture. A fixed sampled aperture has width equal to pitch times the square root of fill. Probe positions scale with the source half-height. The weighted objective combines scalar probe values, so it does not model polychromatic phase cancellation in a single OTF. Review dense verification and compare the selected fields before applying a result. Search is local and tolerance distributions depend on the chosen bounds and seed.
+
+### Polarized point response
+
+**Jones pupil** follows the same directly transmitted rays. Each launch carries the absolute power T for unit unpolarized input and a two-by-two Jones operator J. It includes complex coating amplitudes, polarizers, gradient and stress retarders, rotators and the coordinate changes at skew interfaces. At launch and landing the shortest rotation maps the ray and the corresponding plane normal onto one another. This gives all rays common input and detector axes. The [ray calculation](../crates/clip-workbench/src/tools/science/optics/bench/imaging/train/wavefront/polarization.rs) omits longitudinal fields, multiple passes and depolarizing surfaces. Large numerical apertures require a vector diffraction treatment.
+
+The [projection](../crates/clip-optics/src/hybrid/vector.rs) divides each operator by `√(tr(J†J)/2)` since T already includes the polarization-averaged transmission. For each direction bin, average the normalized operators with the same power and tent weights as the scalar path. Multiply by the square root of the total bin power and the phase of the mean residual optical path. **Flat path** drops that last phase only. The complex phase of a retarder or coating remains.
+
+Apply the unitary two-dimensional transform to each of the four entries of this matrix pupil. At each focal sample the result A gives the output coherency `A W A†` for the incident unit-trace coherency W. This [matrix point response](https://doi.org/10.1364/JOSAA.7.001614) also supplies the columns of the local Mueller matrix by applying it to the four signed Hermitian basis matrices. See the [TDEM polarization propagation study](https://exoplanets.nasa.gov/system/internal_resources/details/original/591_Breckinridge_TDEM15_milestone_Whitepaper_signature.pdf#page=57) for a three-dimensional approach.
+
+- The sum of detector intensities is the transmitted point power. An analyzer with unit Jones vector e reads `e† A W A† e`. For analyzed pupil intensities B, the local peak is bounded above by `(Σ √B)²/N²`. **Relative peak** compares the largest sampled intensity with this bound. Different polarization states across the pupil can make the bound unattainable.
+- **Pupil averaging loss** measures the fraction of unpolarized power lost by averaging different normalized operators inside one bin. **Jones step** is the angular distance in turns between neighboring unit operators, including common phase. Warnings use a 0.1% loss, a quarter turn between cells, the geometric path test and a conservative half-turn sum of the two maximum steps. A whole rotation between samples is invisible. Change grid density to test a result.
+- A Stokes image export stores the unprojected simulated detector irradiance per mm² with the original point-state provenance. A field export contains the selected input column for both output axes, divided by the sample pitch. Integrating the squared amplitudes over area recovers the point power. A pupil export uses a 1 mm reference distance.
+- The camera retains a pupil and four complex fields for one focus. Changing the test polarization or analyzer reuses them. Changing detector shift rebuilds the four transforms while retaining the rays. Measuring a new field position or wavelength traces a new family.
 
 ### Space-varying camera
 
@@ -274,6 +287,10 @@ Representative results from the included cases follow. Errors are relative L2 un
 | SciPy zoom FFT, off-center window | 1.02 × 10⁻¹⁴ |
 | SciPy nine-PSF projection, float detector | 2.34 × 10⁻⁸ |
 | SciPy incident, transmitted and landed flux | 2.60 × 10⁻¹⁵ |
+| Direct matrix transform of a distorted Jones pupil, complex response | 3.60 × 10⁻¹⁵ |
+| Independent coherency product, worst focal I/Q/U/V error | 8.65 × 10⁻¹⁶ |
+| Elliptical analyzer, sampled peak relative to the aligned bound | 2.71 × 10⁻¹⁵ |
+| Spectral integration of unequal-mirror cavities, finite ports and steady transmission | 1.21 × 10⁻¹³ |
 | SciPy refocused angular views and projected solid angle, RGB I/Q/U/V | 2.73 × 10⁻⁸ |
 | SciPy four-dimensional radiance interpolation at a displaced pupil | 3.38 × 10⁻⁸ |
 | SciPy direct Fresnel integral | 1.03 × 10⁻¹¹ |
