@@ -301,7 +301,6 @@ pub(super) enum WireColor {
     Shield,
 }
 
-#[allow(dead_code)]
 pub(super) const ALL_WIRE_COLORS: &[WireColor] = &[
     WireColor::Black,
     WireColor::Red,
@@ -317,7 +316,6 @@ pub(super) const ALL_WIRE_COLORS: &[WireColor] = &[
     WireColor::Shield,
 ];
 
-#[allow(dead_code)]
 impl WireColor {
     pub const fn label(self) -> &'static str {
         match self {
