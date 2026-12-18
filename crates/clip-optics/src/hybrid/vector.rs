@@ -15,6 +15,9 @@ use std::sync::atomic::AtomicBool;
 pub struct VectorPupil {
     geometry: Pupil,
     operators: Vec<Matrix>,
+    // Keep the unbinned operators for geometric comparisons. Their
+    // intercepts can be distinct even when the exit directions coincide.
+    rays: Vec<[C; 4]>,
     averaging_loss: f64,
     step: f64,
 }
@@ -69,7 +72,7 @@ impl VectorPupil {
         }
         let geometry = Pupil::new(side, nm, model, rays)?;
         let mut operators = vec![Matrix::default(); geometry.grid().size()];
-        for (t, m) in geometry.terms.iter().zip(transfer) {
+        for (t, &m) in geometry.terms.iter().zip(&transfer) {
             for (i, w) in geometry.projection.weights(t) {
                 for (sum, factor) in operators[i].0.iter_mut().zip(m) {
                     *sum += w * factor;
@@ -90,12 +93,22 @@ impl VectorPupil {
             step: operator_step(&geometry, &operators),
             geometry,
             operators,
+            rays: transfer,
             averaging_loss,
         })
     }
 
     pub fn geometry(&self) -> &Pupil {
         &self.geometry
+    }
+
+    /// Absolute geometric transfer per ray. Ray contributions add in
+    /// Stokes space at the detector, without interference between them.
+    pub(super) fn ray_matrices(&self) -> impl Iterator<Item = Matrix> + '_ {
+        self.geometry.terms.iter().zip(&self.rays).map(|(term, m)| {
+            let amp = term.ray.power.sqrt();
+            Matrix(m.map(|z| amp * z))
+        })
     }
 
     /// Fraction of the unpolarized ray flux lost when different normalized

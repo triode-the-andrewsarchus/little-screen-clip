@@ -9,6 +9,7 @@
 //! All coordinates here use the same transverse axes as [Pupil]. A
 //! rear-view display can mirror the collected samples horizontally.
 mod convolution;
+mod polarization;
 mod projection;
 mod raster;
 use super::{Grid, Pupil, Response};
@@ -34,6 +35,7 @@ pub struct Spot {
     center_mm: [f64; 2],
     power: f64,
     blur: Blur,
+    transfer: Option<polarization::Operators>,
 }
 
 impl Spot {
@@ -47,14 +49,18 @@ impl Spot {
     /// same pupil, without a second propagation or an f32 round trip.
     pub fn with_response(p: &Pupil, z_mm: f64, ideal: bool) -> Result<(Self, Response), String> {
         let response = p.response(z_mm, ideal)?;
+        let spot = Self::regular(p.position(z_mm), p.power(), &response);
+        Ok((spot, response))
+    }
+    fn regular(center_mm: [f64; 2], power: f64, response: &Response) -> Self {
         let psf = &response.psf;
         let values = psf.samples().iter().map(|z| z.re as f32).collect();
-        let spot = Self {
-            center_mm: p.position(z_mm),
-            power: p.power(),
+        Self {
+            center_mm,
+            power,
             blur: Blur::Regular(psf.grid(), values),
-        };
-        Ok((spot, response))
+            transfer: None,
+        }
     }
 
     pub fn geometric(p: &Pupil, z_mm: f64) -> Self {
@@ -63,6 +69,7 @@ impl Spot {
             center_mm: p.position(z_mm),
             power: p.power(),
             blur: Blur::Points(rays),
+            transfer: None,
         }
     }
 
@@ -92,6 +99,7 @@ impl Spot {
             center_mm,
             power,
             blur: Blur::Points(samples),
+            transfer: None,
         };
         spot.validate()?;
         Ok(spot)
@@ -162,7 +170,7 @@ impl Spot {
     fn deposit(&self, side: usize, pitch: f64) -> (Vec<f64>, f64) {
         let mut bins = vec![0.; side * side];
         let mut total = 0.;
-        self.visit(|q, w| {
+        self.visit(|_, q, w| {
             total += w;
             let [x, y] = q.map(|v| v / pitch + (side / 2) as f64);
             for (i, a) in crate::sampling::bilinear([side; 2], x, y) {
@@ -172,16 +180,16 @@ impl Spot {
         (bins, total)
     }
 
-    fn visit(&self, mut add: impl FnMut([f64; 2], f64)) {
+    fn visit(&self, mut add: impl FnMut(usize, [f64; 2], f64)) {
         match &self.blur {
             Blur::Regular(g, samples) => {
                 for (i, &w) in samples.iter().enumerate() {
-                    add(g.xy(i), f64::from(w));
+                    add(i, g.xy(i), f64::from(w));
                 }
             }
             Blur::Points(v) => {
-                for &[x, y, w] in v {
-                    add([x, y], w);
+                for (i, &[x, y, w]) in v.iter().enumerate() {
+                    add(i, [x, y], w);
                 }
             }
         }
@@ -263,7 +271,12 @@ impl Detector {
         self.pitch_mm / self.subsamples as f64
     }
 
-    fn integrate(self, image: &[f64], cancel: &AtomicBool) -> Result<Vec<f32>, String> {
+    fn integrate(
+        self,
+        image: &[f64],
+        signed: bool,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<f32>, String> {
         let n = self.subsamples;
         let [w, h] = self.size;
         let margin = (1. - self.fill.sqrt()) * 0.5 * n as f64;
@@ -276,7 +289,7 @@ impl Detector {
                 let start = (y * n + j) * w * n;
                 for (dst, src) in row.iter_mut().zip(image[start..].chunks_exact(n)) {
                     let value: f64 = src.iter().zip(&overlap).map(|(a, b)| a * b).sum();
-                    *dst += (dy * value.max(0.)) as f32;
+                    *dst += (dy * if signed { value } else { value.max(0.) }) as f32;
                 }
             }
         }
@@ -295,13 +308,19 @@ pub struct Flux {
     pub transmitted: f64,
     /// Loss from the bounded convolution support, without renormalization.
     pub truncated: f64,
+    /// Residual of finite-period integration and roundoff before cropping.
+    /// Positive when the sampled PSF contains more flux than its integral.
+    pub integration_error: f64,
+    /// Integrated excess polarized power projected onto the physical
+    /// Stokes ball after sampling. Normally negligible.
+    pub polarization_adjustment: f64,
     /// Physical light inside the plate before applying the fill factor.
     pub landed: f64,
     pub collected: f64,
 }
 
-pub struct Exposure {
-    pub samples: Vec<f32>,
+pub struct Exposure<T = f32> {
+    pub samples: Vec<T>,
     pub flux: Flux,
 }
 
@@ -371,6 +390,9 @@ impl Atlas {
             let Some(spot) = spot else {
                 continue;
             };
+            if spot.power == 0. {
+                continue;
+            }
             let blur = Kernel::new(spot, pitch)?;
             let patch = mesh.project(i, mono, [w, h], blur.radius, cancel)?;
             let passed = patch.total[0] * spot.power * source.area();
@@ -386,7 +408,7 @@ impl Atlas {
             blur.convolve(patch.plane(0), target, cancel)?;
         }
         flux.landed = screen.iter().sum::<f64>() * pitch.powi(2);
-        let samples = detector.integrate(&screen, cancel)?;
+        let samples = detector.integrate(&screen, false, cancel)?;
         flux.collected =
             samples.iter().map(|&v| f64::from(v)).sum::<f64>() * detector.pitch_mm.powi(2);
         Ok(Exposure { samples, flux })

@@ -281,6 +281,7 @@ fn magnified_wave_preview_has_the_same_center_and_physical_spacing_as_native_sam
         center_mm: [0.; 2],
         power: 1.,
         blur: Blur::Regular(grid, data),
+        transfer: None,
     };
     let preview = spot.thumbnail(21, 0.0005).unwrap();
     let native = spot.thumbnail(11, 0.001).unwrap();

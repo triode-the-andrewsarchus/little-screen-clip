@@ -18,19 +18,51 @@ pub(super) struct Kernel {
     taps: Vec<Tap>,
 }
 
+/// All Mueller entries must use an identical sampling window. In
+/// particular a zero-mean entry still needs the full convolution halo.
+pub(super) struct Support {
+    pub radius: usize,
+    pub fine: Option<Grid>,
+    pub truncated: bool,
+}
+
+impl Support {
+    pub fn new(spot: &Spot, pitch: f64) -> Self {
+        if let Blur::Regular(g, _) = &spot.blur
+            && pitch < g.pitch_mm() * 3.
+        {
+            return Self::wave(*g, pitch);
+        }
+        let mut extent = 0f64;
+        spot.visit(|_, [x, y], _| extent = extent.max(x.abs().max(y.abs())));
+        let need = (extent / pitch).ceil() as usize;
+        Self {
+            radius: need.min(MAX_RADIUS),
+            fine: None,
+            truncated: need > MAX_RADIUS,
+        }
+    }
+
+    fn wave(grid: Grid, pitch: f64) -> Self {
+        let half = 0.5 * grid.span_mm() / pitch;
+        let radius = ((half + 0.5).floor() as usize).min(MAX_RADIUS);
+        Self {
+            radius,
+            fine: Some(grid),
+            truncated: half > radius as f64 + 0.5,
+        }
+    }
+}
+
 impl Kernel {
     /// A shifted, uniformly bright subpixel overlaps up to four detector
     /// subpixels. The triangular weights preserve both mass and first moment.
     pub fn new(spot: &Spot, pitch: f64) -> Result<Self, String> {
-        if let Blur::Regular(grid, data) = &spot.blur
-            && pitch < grid.pitch_mm() * 3.
-        {
-            return Self::wave(*grid, data, pitch);
+        let support = Support::new(spot, pitch);
+        if let (Some(grid), Blur::Regular(_, data)) = (support.fine, &spot.blur) {
+            return Self::wave(grid, data, pitch);
         }
-        let mut extent = 0f64;
-        spot.visit(|[x, y], _| extent = extent.max(x.abs().max(y.abs())));
-        let radius = ((extent / pitch).ceil() as usize).min(MAX_RADIUS);
-        let side = 2 * radius + 1;
+        let side = 2 * support.radius + 1;
         let (bins, total) = spot.deposit(side, pitch);
         Self::from_bins(bins, side, total)
     }
@@ -105,7 +137,8 @@ pub(super) fn wave_bins(
         *h *= crate::pupil::pixel_transfer(fx, fy, pitch).powi(2);
     }
     let half = 0.5 * grid.span_mm() / pitch;
-    let radius = ((half + 0.5).floor() as usize).min(MAX_RADIUS);
+    let support = Support::wave(grid, pitch);
+    let radius = support.radius;
     let side = 2 * radius + 1;
     let step = pitch / grid.pitch_mm();
     let response = spectrum.fourier_window(side, step, [0.; 2], true)?;
@@ -118,7 +151,7 @@ pub(super) fn wave_bins(
         .enumerate()
         .map(|(i, z)| z * (step * step * fraction(i % side) * fraction(i / side)))
         .collect();
-    Ok((side, bins, half > radius as f64 + 0.5))
+    Ok((side, bins, support.truncated))
 }
 
 pub(super) struct Target<'a> {
