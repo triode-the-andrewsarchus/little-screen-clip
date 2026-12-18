@@ -524,33 +524,7 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: Option<&str>, enable
             0.5,
         ),
         GlassShape => custom_glass_controls(ui, p),
-        Grin => {
-            use super::grin::GrinProfile;
-            ui.horizontal_wrapped(|ui| {
-                for (profile, label) in [
-                    (GrinProfile::ParabolicY, "Parabolic"),
-                    (GrinProfile::LinearY, "Linear mirage"),
-                    (GrinProfile::Radial, "Radial"),
-                ] {
-                    if ui
-                        .selectable_label(p.grin_profile == profile, label)
-                        .clicked()
-                    {
-                        p.grin_profile = profile;
-                    }
-                }
-            });
-            reset_field(
-                ui,
-                "Index gradient Δn",
-                &mut p.grin_delta,
-                defaults.grin_delta,
-                -0.5..=0.5,
-                "",
-                0.01,
-            );
-            ui.weak("Rays curve continuously toward higher refractive index inside the block.");
-        }
+        Grin => p.gradient_controls(ui, nm),
         Thin | Fresnel => {
             reset_field(
                 ui,

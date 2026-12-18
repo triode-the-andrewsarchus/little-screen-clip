@@ -249,7 +249,7 @@ impl Bench {
                 ),
                 Diffuser => format!(" · ±{:.0}°", p.diffuser_spread),
                 SlitMask => format!(" · {} slits", p.slit_count),
-                Grin => format!(" · {} · Δn {:+.2}", p.grin_profile.label(), p.grin_delta),
+                Grin => format!(" · {} · Δn {:+.2}", p.profile_label(), p.grin_delta),
                 _ => String::new(),
             };
             response.clone().on_hover_text(format!(

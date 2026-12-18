@@ -80,3 +80,12 @@ fn refining_the_step_converges_for_an_oscillatory_index_profile() {
     let expected = trace(512);
     assert!((trace(64) - expected).abs() < (trace(16) - expected).abs() * 0.1);
 }
+
+#[test]
+fn axial_chord_matches_the_exact_integral_of_a_radial_parabola() {
+    let m = Medium::new(&Profile::Radial, [12., 5.], 1.5, 0.15, 550.).unwrap();
+    let expected = 24. * (0.5 - 0.15 * (1. / 3. + 0.25));
+    for estimate in m.chord(2.5, 17).unwrap() {
+        assert!((estimate - expected).abs() < 1e-12);
+    }
+}

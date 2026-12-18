@@ -184,3 +184,75 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod gradient_tests {
+    use super::super::super::{
+        Kind::*,
+        Part, V,
+        branch::Mode,
+        light::Stokes,
+        trace::{self, End},
+    };
+    use super::super::{Settings, train::Train};
+    use crate::tools::science::optics::bench::lens::Vec3;
+
+    #[test]
+    fn uniform_grin_matches_coated_slab_with_repeated_reflections_in_both_engines() {
+        let mut scene = [
+            Part::new(Source, 0.),
+            Part::new(Slab, 35.),
+            Part::new(Plate, 70.),
+        ];
+        let s = &mut scene[0];
+        s.limits.threshold = 1e-10;
+        s.limits.image = Mode::Enumerate;
+        s.light.degree = 0.8;
+        s.light.axis = 35.;
+        s.light.ellipticity = 20.;
+        let pane = &mut scene[1];
+        pane.film.count = 2;
+        pane.grin_delta = 0.;
+        pane.thick = 8.;
+        pane.angle = -8.;
+        pane.light.tint = [224; 3];
+        let run = |parts: &[Part]| {
+            let nm = 540.;
+            let (mut section, mut skew) = (Vec::new(), Vec::new());
+            let source = &parts[0];
+            let path = trace::Path::launch(source, source.launch(0.), 0., nm);
+            trace::propagate(
+                parts,
+                path,
+                nm,
+                |_, _, _| {},
+                |end, p| {
+                    if matches!(end, End::Plate(_)) {
+                        section.push((p.ray.p.y, p.light));
+                    }
+                },
+            );
+            let settings = Settings::default();
+            let t = Train::open(parts, source, &parts[2], &settings);
+            let mut ray = t.emit(V::zeros(), V::zeros(), 0.).unwrap();
+            ray.direction = Vec3::new(1., 0.02, 0.05).normalize();
+            t.arrivals(ray, nm, Stokes::emit(source, 0., nm), |a| skew.push(a.hit));
+            (section, skew)
+        };
+        let (a, b) = run(&scene);
+        scene[1].kind = Grin;
+        let (c, d) = run(&scene);
+        assert!(a.len() >= 2 && b.len() >= 2);
+        assert_eq!((a.len(), b.len()), (c.len(), d.len()));
+        for ((y, s), (z, t)) in a.into_iter().zip(c) {
+            assert!((y - z).abs() < 1e-7);
+            assert!(
+                (s.i - t.i).abs() + (s.q - t.q).abs() + (s.u - t.u).abs() + (s.v - t.v).abs()
+                    < 1e-8
+            );
+        }
+        for (u, v) in b.into_iter().zip(d) {
+            assert!((u.flux - v.flux).abs() < 1e-8 && (u.point - v.point).norm() < 1e-7);
+        }
+    }
+}

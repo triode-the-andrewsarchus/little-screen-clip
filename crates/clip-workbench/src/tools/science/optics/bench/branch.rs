@@ -87,6 +87,7 @@ pub(super) struct Budget {
     remaining: usize,
     available: usize,
     pub pruned: usize,
+    pub gradient_steps: usize,
 }
 
 impl Budget {
@@ -96,6 +97,7 @@ impl Budget {
             remaining: limits.interactions,
             available: limits.branches.saturating_sub(1),
             pruned: 0,
+            gradient_steps: 8192,
         }
     }
 

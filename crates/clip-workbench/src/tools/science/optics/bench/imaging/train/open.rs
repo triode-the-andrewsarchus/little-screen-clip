@@ -3,7 +3,7 @@
 use super::super::super::{
     Emission,
     branch::{Budget, Mode},
-    crystal, grin, trace,
+    crystal, trace,
 };
 use super::*;
 
@@ -119,7 +119,7 @@ impl Beam {
         hit: &Contact,
         nm: f64,
         pending: &mut Vec<Self>,
-    ) -> bool {
+    ) -> Option<bool> {
         let p = s.part;
         let d = self.ray.direction;
         let media = if matches!(p.kind, Thick | Slab) {
@@ -129,10 +129,8 @@ impl Beam {
             } else {
                 [a, b]
             }
-        } else if self.glass.is_some() {
-            [p.ior(nm), 1.]
         } else {
-            [1., p.ior(nm)]
+            p.interface_media(self.ray.point.xy(), self.glass.is_some(), nm)?
         };
         if self.glass.is_some() {
             self.light
@@ -161,28 +159,7 @@ impl Beam {
         if !reflected {
             self.glass = (media[1] != 1.).then_some(s.number);
         }
-        reflected
-    }
-    fn gradient(&mut self, p: &Part, nm: f64) -> Option<()> {
-        // The GRIN editor specifies an XY index distribution. Keep the
-        // out-of-plane direction cosine and integrate its drift along the path.
-        let scale = self.ray.direction.xy().norm();
-        if scale < 1e-9 {
-            return None;
-        }
-        let mut section = trace::Ray {
-            p: self.ray.point.xy(),
-            d: self.ray.direction.xy() / scale,
-        };
-        let mut length = 0.;
-        grin::trace_grin(p, nm, &mut section, &mut self.light, &mut |a, b, _, _| {
-            length += (b - a).norm()
-        })
-        .then_some(())?;
-        let dz = self.ray.direction.z;
-        self.ray.point = section.p.push(self.ray.point.z + length * dz / scale);
-        self.ray.direction = (section.d * scale).push(dz);
-        Some(())
+        Some(reflected)
     }
     fn cross(
         &mut self,
@@ -228,10 +205,9 @@ impl Beam {
                 .push((V::new(hit.point.z, hit.point.y) / p.half, p.negative)),
             Grating | Diffuser => s.scatter(&mut self.ray, &mut self.light, nm)?,
             Slab if p.crystal.is_some() => return self.refract_crystal(s, nm, pending),
-            Thick | Slab | Prism | GlassShape | Fresnel => {
-                returned = self.glass_edge(s, &hit, nm, pending);
+            Thick | Slab | Prism | GlassShape | Fresnel | Grin => {
+                returned = self.glass_edge(s, &hit, nm, pending)?;
             }
-            Grin => self.gradient(p, nm)?,
             _ => {
                 s.interact(
                     &mut self.ray,
@@ -357,6 +333,37 @@ impl<'a> Train<'a> {
             .filter_map(|(i, s)| s.contact(ray).map(|hit| (i, hit)))
             .min_by(|a, b| a.1.distance.total_cmp(&b.1.distance))
     }
+    // Between two gradient boundaries there is no straight ray to query.
+    // Integrate to the next face, then use the shared coating/Fresnel event.
+    fn advance(&self, b: &mut Beam, nm: f64, budget: &mut Budget) -> Option<(usize, Contact)> {
+        if let Some(owner) = b.glass
+            && let Some((i, s)) = self
+                .surfaces
+                .iter()
+                .enumerate()
+                .find(|(_, s)| s.number == owner && s.part.kind == Grin)
+        {
+            let exit = s.part.gradient(nm).ok()?.traverse(
+                s.local(b.ray.point - s.origin),
+                s.local(b.ray.direction),
+                s.part.grin_steps,
+                &mut budget.gradient_steps,
+                |_| {},
+            )?;
+            b.light.rotate(exit.rotation_deg);
+            b.ray.point = s.origin + s.vector(exit.last.end);
+            b.ray.direction = s.vector(exit.direction);
+            let hit = Contact {
+                distance: exit.length_mm,
+                point: exit.last.end,
+                normal: s.vector(exit.normal),
+            };
+            return Some((i, hit));
+        }
+        let (i, hit) = self.nearest(b.ray)?;
+        b.ray.point += b.ray.direction * hit.distance;
+        Some((i, hit))
+    }
     pub(in super::super) fn arrivals(
         &self,
         ray: Ray,
@@ -381,14 +388,13 @@ impl<'a> Train<'a> {
                     return;
                 }
                 b.depth += 1;
-                let Some((i, hit)) = self.nearest(b.ray) else {
+                let Some((i, hit)) = self.advance(&mut b, nm, &mut budget) else {
                     break;
                 };
                 let s = self.surfaces[i];
                 if b.glass.is_some_and(|owner| owner != s.number) || !self.admits(i, hit.point) {
                     break;
                 }
-                b.ray.point += b.ray.direction * hit.distance;
                 if s.part.kind == Plate {
                     let d = s.local(b.ray.direction);
                     let hit = Hit {

@@ -1,215 +1,97 @@
-//! Gradient-index (GRIN) glass and atmospheric mirage RK4 eikonal raytracer.
-use super::{Part, V, light::Stokes, trace::Ray};
-use serde::{Deserialize, Serialize};
+//! Gradient-index materials share the ordinary surface scattering code.
+//! Only propagation between contacts needs the eikonal integrator.
+use super::{Kind, Part, V, controls::reset_field};
+use clip_optics::gradient::Medium;
+pub(super) use clip_optics::gradient::Profile as GrinProfile;
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
-pub(super) enum GrinProfile {
-    #[default]
-    ParabolicY,
-    LinearY,
-    Radial,
+pub(super) fn resolution() -> usize {
+    64
 }
 
-impl GrinProfile {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::ParabolicY => "Parabolic GRIN lens",
-            Self::LinearY => "Linear gradient / mirage",
-            Self::Radial => "Radial GRIN (Luneburg-like)",
-        }
-    }
-}
-
-pub(super) fn index_and_grad(
-    profile: GrinProfile,
-    n0: f64,
-    delta: f64,
-    half_x: f64,
-    half_y: f64,
-    local: V,
-) -> (f64, V) {
-    let hx = half_x.max(1e-3);
-    let hy = half_y.max(1e-3);
-    let raw = match profile {
-        GrinProfile::ParabolicY => {
-            let uy = local.y / hy;
-            let n = n0 - delta * uy * uy;
-            let gy = -2. * delta * local.y / (hy * hy);
-            (n, V::new(0., gy))
-        }
-        GrinProfile::LinearY => {
-            let uy = local.y / hy;
-            let n = n0 + delta * uy;
-            let gy = delta / hy;
-            (n, V::new(0., gy))
-        }
-        GrinProfile::Radial => {
-            let ux = local.x / hx;
-            let uy = local.y / hy;
-            let n = n0 - delta * (ux * ux + uy * uy);
-            let gx = -2. * delta * local.x / (hx * hx);
-            let gy = -2. * delta * local.y / (hy * hy);
-            (n, V::new(gx, gy))
-        }
-    };
-    if raw.0 <= 1.001 {
-        (1.001, V::zeros())
-    } else {
-        raw
-    }
-}
-
-fn refract_dir(d: &mut V, n: V, ratio: f64) -> bool {
-    let cos = d.dot(&n);
-    let v = (*d - n * cos) * ratio;
-    let k = 1. - v.norm_squared();
-    if k < 0. {
-        *d -= 2. * cos * n;
-        *d = d.normalize();
-        false
-    } else {
-        *d = (v + n * k.sqrt().copysign(cos)).normalize();
-        true
-    }
-}
-
-fn box_normal(p: V, hx: f64, hy: f64) -> V {
-    let dx = (p.x.abs() - hx).abs();
-    let dy = (p.y.abs() - hy).abs();
-    if dx <= dy {
-        V::new(if p.x >= 0. { 1. } else { -1. }, 0.)
-    } else {
-        V::new(0., if p.y >= 0. { 1. } else { -1. })
-    }
-}
-
-fn clip_exit(a: V, b: V, hx: f64, hy: f64) -> Option<(f64, V)> {
-    let delta = b - a;
-    let mut best_t = f64::INFINITY;
-    let mut best_n = V::new(1., 0.);
-    if delta.x > 1e-12 && b.x > hx {
-        let t = ((hx - a.x) / delta.x).clamp(0., 1.);
-        if t < best_t {
-            best_t = t;
-            best_n = V::new(1., 0.);
-        }
-    } else if delta.x < -1e-12 && b.x < -hx {
-        let t = ((-hx - a.x) / delta.x).clamp(0., 1.);
-        if t < best_t {
-            best_t = t;
-            best_n = V::new(-1., 0.);
-        }
-    }
-    if delta.y > 1e-12 && b.y > hy {
-        let t = ((hy - a.y) / delta.y).clamp(0., 1.);
-        if t < best_t {
-            best_t = t;
-            best_n = V::new(0., 1.);
-        }
-    } else if delta.y < -1e-12 && b.y < -hy {
-        let t = ((-hy - a.y) / delta.y).clamp(0., 1.);
-        if t < best_t {
-            best_t = t;
-            best_n = V::new(0., -1.);
-        }
-    }
-    best_t.is_finite().then_some((best_t, best_n))
-}
-
-pub(super) fn trace_grin(
-    p: &Part,
-    nm: f64,
-    ray: &mut Ray,
-    light: &mut Stokes,
-    draw: &mut impl FnMut(V, V, Stokes, f64),
-) -> bool {
-    let axis = p.axis();
-    let tangent = p.tangent();
-    let hx = 0.5 * p.thick;
-    let hy = p.half;
-    let n0 = p.ior(nm).max(1.001);
-    let profile = p.grin_profile;
-    let delta = p.grin_delta;
-
-    let to_local_p = |w: V| V::new((w - p.pos).dot(&axis), (w - p.pos).dot(&tangent));
-    let to_local_d = |d: V| V::new(d.dot(&axis), d.dot(&tangent));
-    let to_world_p = |l: V| p.pos + axis * l.x + tangent * l.y;
-    let to_world_d = |d: V| (axis * d.x + tangent * d.y).normalize();
-
-    let mut cur_r = to_local_p(ray.p);
-    let mut dir = to_local_d(ray.d).normalize();
-    let entry_n = box_normal(cur_r, hx, hy);
-    let (n_in, _) = index_and_grad(profile, n0, delta, hx, hy, cur_r);
-    let cos_in = dir.dot(&entry_n).abs();
-    let entered = refract_dir(&mut dir, entry_n, 1. / n_in);
-    light.glass(1. / n_in, cos_in, entered.then(|| dir.dot(&entry_n).abs()));
-    if !entered {
-        ray.p = to_world_p(cur_r);
-        ray.d = to_world_d(dir);
-        return true;
+impl Part {
+    pub fn gradient(&self, nm: f64) -> Result<Medium, String> {
+        Medium::new(
+            &self.grin_profile,
+            [self.thick * 0.5, self.half],
+            self.ior(nm).max(1.001),
+            self.grin_delta,
+            nm,
+        )
     }
 
-    let step_mm = (p.thick.min(p.half * 2.) / 32.).clamp(0.35, 2.0);
-    let trans_per_10 = p.transmission(nm);
-    let mut cur_p = dir * n_in;
-
-    let deriv = |r: V, mom: V| -> (V, V) {
-        let (n, g) = index_and_grad(profile, n0, delta, hx, hy, r);
-        (mom, g * n)
-    };
-
-    // Allow several diagonal traversals, including internal reflections.
-    // Exhaustion means the path is trapped, never an exit into air.
-    let steps = (8. * hx.hypot(hy) / step_mm).ceil().clamp(180., 8192.) as usize;
-    for _ in 0..steps {
-        if light.i <= 1e-10 {
-            return false;
-        }
-        let (n_cur, _) = index_and_grad(profile, n0, delta, hx, hy, cur_r);
-        let h_tau = step_mm / n_cur.max(1.001);
-
-        let (k1_r, k1_p) = deriv(cur_r, cur_p);
-        let (k2_r, k2_p) = deriv(cur_r + k1_r * (0.5 * h_tau), cur_p + k1_p * (0.5 * h_tau));
-        let (k3_r, k3_p) = deriv(cur_r + k2_r * (0.5 * h_tau), cur_p + k2_p * (0.5 * h_tau));
-        let (k4_r, k4_p) = deriv(cur_r + k3_r * h_tau, cur_p + k3_p * h_tau);
-
-        let next_r = cur_r + (k1_r + k2_r * 2. + k3_r * 2. + k4_r) * (h_tau / 6.);
-        let next_p = cur_p + (k1_p + k2_p * 2. + k3_p * 2. + k4_p) * (h_tau / 6.);
-
-        if let Some((frac, out_n)) = clip_exit(cur_r, next_r, hx, hy) {
-            let exit_r = cur_r + (next_r - cur_r) * frac;
-            let ds = (exit_r - cur_r).norm();
-            if trans_per_10 < 1. {
-                light.scale(trans_per_10.powf(ds / 10.));
-            }
-            draw(to_world_p(cur_r), to_world_p(exit_r), *light, n_cur);
-
-            let (n_exit, _) = index_and_grad(profile, n0, delta, hx, hy, exit_r);
-            let mut exit_dir = (cur_p + (next_p - cur_p) * frac).normalize();
-            let cos_e = exit_dir.dot(&out_n).abs();
-            let exited = refract_dir(&mut exit_dir, out_n, n_exit);
-            light.glass(n_exit, cos_e, exited.then(|| exit_dir.dot(&out_n).abs()));
-            if exited {
-                ray.p = to_world_p(exit_r + out_n * 1e-4);
-                ray.d = to_world_d(exit_dir);
-                return true;
-            }
-            // Total internal reflection inside GRIN slab: continue stepping from boundary.
-            cur_r = exit_r - out_n * 1e-4;
-            cur_p = exit_dir * n_exit;
+    pub fn interface_media(&self, point: V, inside: bool, nm: f64) -> Option<[f64; 2]> {
+        let n = if self.kind == Kind::Grin {
+            let r = point - self.pos;
+            self.gradient(nm)
+                .ok()?
+                .at(r.dot(&self.axis()), r.dot(&self.tangent()))?
         } else {
-            let ds = (next_r - cur_r).norm();
-            if trans_per_10 < 1. {
-                light.scale(trans_per_10.powf(ds / 10.));
-            }
-            draw(to_world_p(cur_r), to_world_p(next_r), *light, n_cur);
-            let (n_next, _) = index_and_grad(profile, n0, delta, hx, hy, next_r);
-            cur_r = next_r;
-            cur_p = next_p.normalize() * n_next;
+            self.ior(nm)
+        };
+        Some(if inside { [n, 1.] } else { [1., n] })
+    }
+
+    pub fn profile_label(&self) -> &'static str {
+        match self.grin_profile {
+            GrinProfile::ParabolicY => "Parabolic GRIN lens",
+            GrinProfile::LinearY => "Linear gradient / mirage",
+            GrinProfile::Radial => "Radial GRIN (Luneburg-like)",
+            GrinProfile::Formula(_) => "Custom index distribution",
         }
     }
 
-    false
+    pub fn gradient_controls(&mut self, ui: &mut egui::Ui, nm: f64) {
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.grin_profile, GrinProfile::ParabolicY, "Parabolic");
+            ui.selectable_value(
+                &mut self.grin_profile,
+                GrinProfile::LinearY,
+                "Linear mirage",
+            );
+            ui.selectable_value(&mut self.grin_profile, GrinProfile::Radial, "Radial");
+            let custom = matches!(self.grin_profile, GrinProfile::Formula(_));
+            if ui.selectable_label(custom, "Formula").clicked() && !custom {
+                self.grin_profile = GrinProfile::Formula(format!("-((y/{})^2)", self.half));
+            }
+        });
+        if let GrinProfile::Formula(s) = &mut self.grin_profile {
+            let name = ui.label("n = base glass + Δn ×");
+            ui.text_edit_singleline(s).labelled_by(name.id);
+            ui.weak("Local x (axial) and y in mm, nm for wavelength. Use a smooth index from 1.001 to 5. Invalid ray samples stop.");
+            if let Err(err) = self.check_gradient(nm) {
+                ui.colored_label(ui.visuals().warn_fg_color, err);
+            }
+        }
+        reset_field(
+            ui,
+            "Index gradient Δn",
+            &mut self.grin_delta,
+            super::trace::default_grin_delta(),
+            -0.5..=0.5,
+            "",
+            0.001,
+        );
+        ui.add(
+            egui::Slider::new(&mut self.grin_steps, 16..=512)
+                .logarithmic(true)
+                .text("Steps / short side"),
+        );
+        ui.weak("Rays bend toward higher index. Check convergence by doubling the step count. Each launch shares 8192 integration steps.");
+    }
+
+    pub fn check_gradient(&self, nm: f64) -> Result<(), String> {
+        let m = self.gradient(nm)?;
+        for j in -8..=8 {
+            for i in -8..=8 {
+                let x = self.thick * i as f64 / 16.;
+                let y = self.half * j as f64 / 8.;
+                if m.at(x, y).is_none() {
+                    return Err(format!("Invalid n at x={x:.3}, y={y:.3} mm."));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -224,17 +106,22 @@ mod tests {
         p.half = 10.;
         p.grin_delta = 0.;
         let src = Part::new(Kind::Source, 0.);
-        let mut ray = src.launch(0.);
-        ray.p = p.world(-100., 0.);
-        let mut light = Stokes::emit(&src, 0., 550.);
-        assert!(trace_grin(
-            &p,
+        let mut escaped = None;
+        let mut path = trace::Path::launch(&src, src.launch(0.), 0., 550.);
+        path.mode = super::super::branch::Mode::Direct;
+        trace::propagate(
+            &[p],
+            path,
             550.,
-            &mut ray,
-            &mut light,
-            &mut |_, _, _, _| {}
-        ));
-        assert!(ray.p.x > 220. && ray.d.x > 0.999);
+            |_, _, _| {},
+            |end, p| {
+                if matches!(end, trace::End::Escaped) {
+                    escaped = Some(p.ray);
+                }
+            },
+        );
+        let ray = escaped.unwrap();
+        assert!((ray.p.x - 220.).abs() < 1e-8 && ray.d.x > 0.999);
     }
     #[test]
     fn parabolic_grin_focuses_and_linear_mirage_bends_toward_high_index() {

@@ -142,3 +142,22 @@ fn stress_plate_matches_the_ray_ellipse_and_crossed_polariscope_at_each_point() 
     }
     assert!(warnings.iter().any(|n| n.contains("half a cycle")));
 }
+
+#[test]
+fn gradient_screen_uses_index_formula_at_both_faces_and_integrated_phase() {
+    use clip_optics::gradient::Profile;
+    let mut p = Part::new(Grin, 0.);
+    p.thick = 8.;
+    p.grin_profile = Profile::Formula("x / 4 + y / 2".into());
+    p.grin_delta = 0.1;
+    let mut wave = beam();
+    let g = wave.grid();
+    element::apply(&mut wave, &p, 0., &mut vec![], &false.into()).unwrap();
+    let t = |n: f64| 2. * n.sqrt() / (1. + n);
+    for (i, v) in wave.samples().enumerate() {
+        let n = p.ior(g.nm()) + 0.05 * g.xy(i)[1];
+        let expected =
+            clip_optics::field::phasor(8. * (n - 1.) / g.wavelength_mm()) * t(n - 0.1) * t(n + 0.1);
+        assert!((v[0] - expected).norm() < 2e-10);
+    }
+}

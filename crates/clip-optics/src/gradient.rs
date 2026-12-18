@@ -94,6 +94,32 @@ impl Medium {
         }
     }
 
+    /// Axial chord OPD relative to air for a thin phase screen. Simpson
+    /// estimates on nested grids expose a phase convergence diagnostic.
+    pub fn chord(&self, y: f64, steps: usize) -> Option<[f64; 2]> {
+        let count = steps.clamp(16, 512).next_multiple_of(4);
+        let dx = 2. * self.half[0] / count as f64;
+        let weight = |i: usize, m| {
+            if i == 0 || i == m {
+                1.
+            } else if i.is_multiple_of(2) {
+                2.
+            } else {
+                4.
+            }
+        };
+        let (mut fine, mut coarse) = (0., 0.);
+        for i in 0..=count {
+            let x = i as f64 * dx - self.half[0];
+            let excess = self.at(x, y)? - 1.;
+            fine += weight(i, count) * excess;
+            if i.is_multiple_of(2) {
+                coarse += weight(i / 2, count / 2) * excess;
+            }
+        }
+        Some([fine * dx / 3., coarse * 2. * dx / 3.])
+    }
+
     fn sample(&self, r: V) -> Option<(f64, V)> {
         let [a, b] = self.half;
         let (x, y) = (r.x.clamp(-a, a), r.y.clamp(-b, b));

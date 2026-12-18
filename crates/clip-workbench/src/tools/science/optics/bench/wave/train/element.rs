@@ -1,9 +1,7 @@
 //! Unfolded, paraxial screens. Refractive elements impose the optical path
 //! along an axial chord and normal-incidence complex transmission once.
 use super::super::super::{
-    V,
     fresnel::Boundary,
-    grin,
     lens::{Form, Prescription},
 };
 use super::sampling::PhaseCheck;
@@ -19,10 +17,11 @@ struct Glass<'a> {
     index: [f64; 3],
     amplitude: C,
     attenuation: f64,
+    gradient: Option<clip_optics::gradient::Medium>,
 }
 
 impl<'a> Glass<'a> {
-    fn new(part: &'a Part, nm: f64) -> Self {
+    fn new(part: &'a Part, nm: f64) -> Result<Self, String> {
         let prescription = part
             .lens
             .clone()
@@ -36,13 +35,14 @@ impl<'a> Glass<'a> {
                 *n = b;
             }
         }
-        Self {
+        Ok(Self {
             part,
             prescription,
             index,
             amplitude,
             attenuation: part.transmission(nm).clamp(0., 1.),
-        }
+            gradient: (part.kind == Grin).then(|| part.gradient(nm)).transpose()?,
+        })
     }
     fn depth(&self, i: usize, x: f64, y: f64) -> Option<f64> {
         let lens = &self.prescription;
@@ -61,24 +61,6 @@ impl<'a> Glass<'a> {
         let p = self.part;
         match p.kind {
             Slab => Some((p.thick, p.thick * (self.index[0] - 1.))),
-            Grin => {
-                let mut n = 0.;
-                // Integrate the same index profile used by eikonal rays on
-                // an undeflected path through the meridional slice.
-                for i in 0..16 {
-                    let z = ((i as f64 + 0.5) / 16. - 0.5) * p.thick;
-                    n += grin::index_and_grad(
-                        p.grin_profile,
-                        self.index[0],
-                        p.grin_delta,
-                        p.thick * 0.5,
-                        p.half,
-                        V::new(z, y),
-                    )
-                    .0;
-                }
-                Some((p.thick, p.thick * (n / 16. - 1.)))
-            }
             _ => {
                 let mut prev = self.depth(0, x, y)?;
                 let mut length = 0.;
@@ -98,9 +80,62 @@ impl<'a> Glass<'a> {
         }
     }
 
+    fn apply_gradient(
+        &self,
+        profile: &clip_optics::gradient::Medium,
+        field: &mut Jones,
+        dy: f64,
+        notes: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let g = field.grid();
+        let p = self.part;
+        let mut check = PhaseCheck::new(g.side());
+        let mut row = None;
+        let mut unresolved = false;
+        let mut transmission = C::default();
+        let mut phase = 0.;
+        field.try_map(|x, y, v| {
+            let y = y - dy;
+            if x * x + y * y > p.half * p.half {
+                check.track(None);
+                return Ok::<_, String>([C::default(); 2]);
+            }
+            if row != Some(y) {
+                let error = "Undefined gradient index. Check the formula and block dimensions.";
+                let [opd, coarse] = profile.chord(y, p.grin_steps).ok_or(error)?;
+                unresolved |= (opd - coarse).abs() > g.wavelength_mm() * 0.125;
+                let a = profile.at(-p.thick * 0.5, y).ok_or(error)?;
+                let b = profile.at(p.thick * 0.5, y).ok_or(error)?;
+                phase = opd / g.wavelength_mm();
+                let interface = |media| Boundary::new(media, 1., p.film, g.nm()).amplitudes().t[0];
+                transmission = interface([1., a])
+                    * interface([b, 1.])
+                    * self.attenuation.powf(p.thick / 20.)
+                    * phasor(phase);
+                row = Some(y);
+            }
+            check.track(Some([phase; 2]));
+            Ok(v.map(|z| z * transmission))
+        })?;
+        if unresolved {
+            notes.push("GRIN path changes by over ⅛ wave when refining. Increase the block's integration steps.".into());
+        }
+        if check.alias {
+            notes.push("GRIN phase changes by more than half a cycle per sample. Reduce Δn or refine the grid.".into());
+        }
+        Ok(())
+    }
+
     fn apply(&self, field: &mut Jones, dy: f64, warnings: &mut Vec<String>) -> Result<(), String> {
         let g = field.grid();
         let r = self.part.half;
+        if let Some(profile) = &self.gradient {
+            warnings.push(
+                "GRIN is an axial phase screen. Use the ray views to see bending inside the block."
+                    .into(),
+            );
+            return self.apply_gradient(profile, field, dy, warnings);
+        }
         let mut invalid = false;
         let mut sampling = PhaseCheck::new(g.side());
         field.map(|x, y, beam| {
@@ -237,7 +272,7 @@ pub(super) fn apply(
         Slab if p.crystal.is_some() => {
             crystal(field, p, dy, warnings, cancel)?;
         }
-        Thick | Slab | Grin => Glass::new(p, g.nm()).apply(field, dy, warnings)?,
+        Thick | Slab | Grin => Glass::new(p, g.nm())?.apply(field, dy, warnings)?,
         Stop | Blocker => field.map(|x, y, v| {
             let a = disk(x, y - dy, r, pitch);
             attenuate(v, if p.kind == Stop { a } else { 1. - a })

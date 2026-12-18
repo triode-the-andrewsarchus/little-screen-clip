@@ -1,5 +1,6 @@
 //! Geometric optics in a meridional section. Dimensions are millimeters.
 //! Angles increase clockwise in the local, y-down canvas coordinates.
+mod gradient;
 use super::branch::{Budget, Limits, Mode};
 #[cfg(test)]
 use super::catalog::index;
@@ -120,10 +121,12 @@ pub(super) struct Part {
     pub grin_profile: super::grin::GrinProfile,
     #[serde(default = "default_grin_delta")]
     pub grin_delta: f64,
+    #[serde(default = "super::grin::resolution")]
+    pub grin_steps: usize,
     #[serde(default = "default_fresnel_zones")]
     pub fresnel_zones: u8,
 }
-fn default_grin_delta() -> f64 {
+pub(super) fn default_grin_delta() -> f64 {
     0.15
 }
 fn default_fresnel_zones() -> u8 {
@@ -227,6 +230,7 @@ impl Part {
             slit_invert: false,
             grin_profile: Default::default(),
             grin_delta: default_grin_delta(),
+            grin_steps: super::grin::resolution(),
             fresnel_zones: default_fresnel_zones(),
         }
     }
@@ -824,7 +828,7 @@ impl Path {
         self.ray.d = out.direction.xy();
     }
 
-    fn glass_scatter(&self, p: &Part, i: usize, hit: &Hit, nm: f64) -> Scatter {
+    fn glass_scatter(&self, p: &Part, i: usize, hit: &Hit, nm: f64) -> Option<Scatter> {
         let media = if let (Some(face), Some(lens)) = (hit.face, &p.lens) {
             let (a, b) = lens.media(p, face, nm);
             if self.ray.d.dot(&hit.normal) > 0. {
@@ -832,20 +836,20 @@ impl Path {
             } else {
                 [b, a]
             }
-        } else if self.glass == Some(i) {
-            [p.ior(nm), 1.]
         } else {
-            [1., p.ior(nm)]
+            p.interface_media(self.ray.p, self.glass == Some(i), nm)?
         };
-        p.incidence(
-            self.ray.d.push(0.),
-            self.light,
-            hit.normal.push(0.),
-            self.sample,
-            self.depth,
-            true,
+        Some(
+            p.incidence(
+                self.ray.d.push(0.),
+                self.light,
+                hit.normal.push(0.),
+                self.sample,
+                self.depth,
+                true,
+            )
+            .glass(media, p.film, nm),
         )
-        .glass(media, p.film, nm)
     }
 
     fn refract(&mut self, i: usize, glass: Scatter, branches: &mut Vec<Self>) {
@@ -885,15 +889,7 @@ impl Path {
         None
     }
 
-    fn interact(
-        &mut self,
-        p: &Part,
-        hit: Hit,
-        nm: f64,
-        branches: &mut Vec<Self>,
-        draw: &mut impl FnMut(Segment),
-        index: &mut usize,
-    ) -> Option<End> {
+    fn interact(&mut self, p: &Part, hit: Hit, nm: f64, branches: &mut Vec<Self>) -> Option<End> {
         let h = (self.ray.p - p.pos).dot(&p.tangent());
         match p.kind {
             Stop | Source | Blocker | SlitMask => return Some(End::Blocked),
@@ -909,27 +905,6 @@ impl Path {
                     true,
                 );
                 self.set(event.mirror(nm));
-            }
-            Grin => {
-                let mut step = |a: V, b: V, light: Stokes, medium: f64| {
-                    draw(Segment {
-                        a,
-                        b,
-                        light,
-                        medium,
-                        opl: self.opl,
-                        parent: self.parent,
-                        hit: None,
-                        interface: None,
-                        attenuation: 1.,
-                    });
-                    self.parent = Some(*index);
-                    *index += 1;
-                    self.opl += (b - a).norm() * medium;
-                };
-                if !super::grin::trace_grin(p, nm, &mut self.ray, &mut self.light, &mut step) {
-                    return Some(End::Blocked);
-                }
             }
             Grating => {
                 if !self.diffract(p, nm, branches) {
@@ -1068,8 +1043,11 @@ impl Path {
             segment.attenuation = p.transmission(nm).clamp(0., 1.).powf(hit.distance / 10.);
             self.light.scale(segment.attenuation);
         }
-        if p.refractive() && p.kind != Grin {
-            segment.interface = Some(Interface::Glass(self.glass_scatter(p, i, &hit, nm)));
+        if p.refractive() {
+            let Some(scatter) = self.glass_scatter(p, i, &hit, nm) else {
+                return (segment, None);
+            };
+            segment.interface = Some(Interface::Glass(scatter));
         }
         (segment, Some(hit))
     }
@@ -1086,19 +1064,37 @@ pub(super) fn walk(
     let mut pending = Vec::new();
     let mut next = Some(initial);
     let mut index = 0;
+    let mut record = |s| {
+        draw(s);
+        index += 1;
+        index - 1
+    };
     while let Some(mut path) = next.take() {
         while path.light.i > budget.cutoff {
             if !budget.step() {
                 return budget.pruned + pending.len();
             }
             path.depth += 1;
-            let (segment, hit) = path.advance(scene, nm);
+            let (segment, hit) = if let Some(i) = path.glass.filter(|&i| scene[i].kind == Grin) {
+                let Some(event) = path.through_gradient(
+                    &scene[i],
+                    i,
+                    nm,
+                    &mut budget.gradient_steps,
+                    &mut record,
+                ) else {
+                    budget.pruned += 1;
+                    end(End::Blocked, &path);
+                    break;
+                };
+                event
+            } else {
+                path.advance(scene, nm)
+            };
             if segment.hit.is_none() && path.glass.is_some() {
                 break;
             }
-            draw(segment);
-            path.parent = Some(index);
-            index += 1;
+            path.parent = Some(record(segment));
             let Some(i) = segment.hit else {
                 end(End::Escaped, &path);
                 break;
@@ -1114,7 +1110,7 @@ pub(super) fn walk(
                     None
                 }
                 Some(Interface::Crystal(contact)) => path.crystal(i, contact, &mut pending),
-                None => path.interact(&scene[i], hit, nm, &mut pending, &mut draw, &mut index),
+                None => path.interact(&scene[i], hit, nm, &mut pending),
             };
             if let Some(result) = result {
                 end(result, &path);

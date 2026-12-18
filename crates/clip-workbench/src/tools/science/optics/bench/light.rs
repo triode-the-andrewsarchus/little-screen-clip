@@ -111,7 +111,7 @@ impl Part {
         )
     }
     pub fn coatable(&self) -> bool {
-        self.refractive() && self.kind != Kind::Grin && self.crystal.is_none()
+        self.refractive() && self.crystal.is_none()
     }
     pub fn dispersive(&self) -> bool {
         self.refractive()
@@ -251,6 +251,7 @@ impl Stokes {
             self.phase(phase);
         }
     }
+    #[cfg(test)]
     pub fn glass(&mut self, ratio: f64, cos: f64, out_cos: Option<f64>) {
         let c = super::fresnel::Coefficients::bare([ratio, 1.], cos);
         self.apply(if out_cos.is_some() { c.t } else { c.r });
