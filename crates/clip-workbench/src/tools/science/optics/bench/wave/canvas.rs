@@ -243,7 +243,9 @@ impl Lab {
                 self.display.sample = Some((view, map.grid.xy(idx)));
                 ui.ctx().request_repaint();
             }
-            if view == View::Input && !r.vector && r.emitter.is_none() && primary {
+            if self.panel == Pane::Measure && primary {
+                self.display.profile.drag(view, map.grid, origin, pos);
+            } else if view == View::Input && !r.vector && r.emitter.is_none() && primary {
                 let size =
                     std::array::from_fn(|i| (origin[i] - pos[i]).abs().max(map.grid.pitch_mm()));
                 let center = std::array::from_fn(|i| 0.5 * (origin[i] + pos[i]));
@@ -375,6 +377,22 @@ impl Lab {
         }
         if view.fourier() {
             self.fourier_guides(p, map, s, r);
+        }
+        if self.panel == Pane::Measure
+            && let Some(ends) = self.display.profile.ends(view, map.grid)
+        {
+            let points = ends.map(|at| map.pos(at));
+            p.line_segment(points, (1.3, AQUA));
+            for (point, label) in points.into_iter().zip(["A", "B"]) {
+                p.circle_stroke(point, 4., (1.4, AQUA));
+                p.text(
+                    point + vec2(5., -6.),
+                    Align2::LEFT_BOTTOM,
+                    label,
+                    FontId::monospace(12.),
+                    AQUA,
+                );
+            }
         }
         if self.panel == Pane::Measure
             && let Some(i) = self.display.probe(view, map.grid)

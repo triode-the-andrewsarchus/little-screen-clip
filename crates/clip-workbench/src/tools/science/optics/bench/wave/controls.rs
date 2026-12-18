@@ -501,7 +501,9 @@ impl Lab {
             .unwrap_or(g.size() / 2 + g.side() / 2);
         readout(ui, result, view, index, s);
         ui.separator();
-        self.display.cuts(ui, result, view, data, index);
+        if let Some(at) = self.display.profile.draw(ui, result, view, data, index) {
+            self.display.sample = Some((view, at));
+        }
         ui.add_enabled_ui(self.job.exportable(s), |ui| {
             self.studio.button(ui,"Edit in image studio",&tile.pixels,studio::Sampling {
                 pitch_mm: (!matches!(view.plane(),Plane::Otf | Plane::Spatial)).then_some(g.pitch_mm()),
@@ -723,63 +725,6 @@ fn describe_sample(ui: &mut Ui, r: &ResultSet, view: View, v: C, g: Grid) {
                     v.arg() / std::f64::consts::TAU * g.nm()
                 ));
             }
-        }
-    }
-}
-
-impl display::Display {
-    fn cuts(
-        &mut self,
-        ui: &mut Ui,
-        result: &ResultSet,
-        view: View,
-        data: &process::Data,
-        index: usize,
-    ) {
-        use super::super::imaging::plots::{AQUA, Chart, GOLD};
-        let g = data.field().grid();
-        let row = index / g.side() * g.side();
-        let intensity = (row..row + g.side())
-            .map(|i| match view.plane() {
-                _ if view == View::Difference => f64::from(result.difference[i]),
-                Plane::Output => result.detected[i],
-                Plane::Psf => data.field().samples()[i].re,
-                Plane::Otf => data.field().samples()[i].norm(),
-                _ => data.stokes(i)[0],
-            })
-            .collect();
-        let span = g.span_mm() * 0.5;
-        let range = [-span, span - g.pitch_mm()];
-        let [x, y] = g.xy(index);
-        let unit = if matches!(view.plane(), Plane::Otf | Plane::Spatial) {
-            "lp/mm"
-        } else {
-            "mm"
-        };
-        let title = match view {
-            View::Difference => "Absolute difference",
-            View::Mtf | View::Ptf => "Modulation",
-            _ => "Intensity",
-        };
-        let chart = |title, color, values| Chart {
-            title,
-            x: unit,
-            range,
-            cursor: Some(x),
-            lines: vec![(color, "", values)],
-        };
-        let mut moved = chart(title, GOLD, intensity).draw_scrub(ui, 144.);
-        if result.has_phase(view) {
-            ui.checkbox(&mut self.unwrap, "Unwrap phase across this row");
-            let cut = data
-                .component(result.p_component)
-                .phase_cut(index / g.side(), self.unwrap);
-            moved = chart("Phase · radians", AQUA, cut)
-                .draw_scrub(ui, 158.)
-                .or(moved);
-        }
-        if let Some(value) = moved {
-            self.sample = Some((view, [value, y]));
         }
     }
 }

@@ -349,7 +349,7 @@ pub(super) struct Display {
     pub other: crate::tools::image_view::Viewport,
     pub show_padding: bool,
     pub sample: Option<(View, [f64; 2])>,
-    pub unwrap: bool,
+    pub profile: profile::Controls,
 }
 
 impl Display {

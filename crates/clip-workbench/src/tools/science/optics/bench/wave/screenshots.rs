@@ -81,6 +81,25 @@ fn render_workbench() {
         h.get_by_label(example).click();
         h.hover_at(egui::pos2(940., 52.));
         capture(&mut h, name);
+        if name == "phase" {
+            let lab = &mut h.state_mut().bench.wave;
+            lab.panel = Pane::Measure;
+            lab.display.focus = display::View::InputPhase;
+            lab.display.layout = display::Layout::Detail;
+            h.run_steps(3);
+            h.get_by_label("Ruler").click();
+            h.run_steps(3);
+            super::super::drag_between(&mut h, egui::pos2(588., 365.), egui::pos2(990., 593.));
+            h.run_steps(3);
+            assert!(h.state().bench.project.wave.patch.is_none());
+            h.get_by_label("OPD · nm").click();
+            h.run_steps(2);
+            h.get_by_label("Unwrap phase").click();
+            h.hover_at(egui::pos2(944., 52.));
+            capture(&mut h, "ruler");
+            h.state_mut().bench.wave.panel = Pane::Mask;
+            h.run_steps(3);
+        }
     }
     h.state_mut().bench.project.wave = previous;
     for (kind, name) in [

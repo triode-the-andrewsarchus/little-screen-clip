@@ -10,6 +10,7 @@ mod native;
 mod plate;
 mod precision;
 mod process;
+mod profile;
 mod source;
 mod studio;
 mod train;
