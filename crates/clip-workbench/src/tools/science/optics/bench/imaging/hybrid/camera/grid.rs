@@ -5,6 +5,7 @@ use super::{
     super::super::{
         super::visual::log_intensity,
         plots::{AQUA, GOLD},
+        probe::{Conditions, Pixel, Probe},
     },
     render::Film,
     survey::{Band, Survey},
@@ -116,6 +117,37 @@ impl Grid {
         self.job = Delivery::default();
     }
 
+    pub fn target(&self, film: &Film, pick: &Pick, visible: bool) -> (Probe, bool) {
+        let survey = &film.survey;
+        let mtf = visible && self.metric.is_mtf();
+        let detector = film.detector;
+        let pixel = if mtf && self.sensor {
+            Pixel::Fixed {
+                pitch_mm: detector.pitch_mm,
+                fill: detector.fill,
+            }
+        } else {
+            Pixel::Optical
+        };
+        let conditions = Conditions {
+            nm: survey.band(pick.channel).nm,
+            z_mm: survey.key.z_mm,
+            pixel,
+        };
+        let [u, v] = pick.uv;
+        let point = Probe {
+            field: V::new((2. * u - 1.) * survey.key.aspect, 2. * v - 1.),
+            conditions,
+            frequency: self.cycles,
+            angle: if mtf && self.metric == Metric::Vertical {
+                90.
+            } else {
+                0.
+            },
+            weight: 1.,
+        };
+        (point, mtf)
+    }
     fn width(&self, survey: &Survey) -> f64 {
         self.span_um.unwrap_or_else(|| {
             // About five central Airy diameters across. Fix this reference

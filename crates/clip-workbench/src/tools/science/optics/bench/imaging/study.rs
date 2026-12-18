@@ -71,6 +71,22 @@ pub(in super::super) struct Study {
     limit: f64,
 }
 impl Study {
+    pub fn load(&mut self, project: &Project, plan: super::probe::Plan) -> super::Page {
+        let page = plan.page;
+        self.sync(project, page == super::Page::Tolerances);
+        self.clear_results();
+        self.options.merit = Merit::from(plan);
+        self.limit = self.options.merit.kind.default_limit();
+        page
+    }
+
+    fn clear_results(&mut self) {
+        self.job = None;
+        self.report = None;
+        self.error = None;
+        self.candidate = false;
+    }
+
     pub fn sync(&mut self, p: &Project, tolerance: bool) {
         if self.original.as_ref() == Some(p) && self.options.tolerance == tolerance {
             return;
@@ -102,10 +118,7 @@ impl Study {
         self.original = Some(p.clone());
         self.options.tolerance = tolerance;
         self.vars = next;
-        self.job = None;
-        self.report = None;
-        self.error = None;
-        self.candidate = false;
+        self.clear_results();
     }
     pub fn config(&mut self, ui: &mut Ui, p: &Project, tolerance: bool) {
         self.sync(p, tolerance);
@@ -430,6 +443,15 @@ fn compare(ui: &mut Ui, r: &Report, kind: Objective, tolerance: bool) {
             &format!("{measure} {}", kind.label()),
             format!("{x:.3} → {y:.3}"),
         );
+        for (i, (x, y)) in a.probes.values.iter().zip(b.probes.values).enumerate() {
+            if let (Some(x), Some(y)) = (x, y) {
+                metric(
+                    ui,
+                    &format!("Probe {} · {}", i + 1, kind.unit()),
+                    format!("{x:.3} → {y:.3}"),
+                );
+            }
+        }
     }
     for (name, x, y) in [
         ("Center RMS · µm", a.rms[0], b.rms[0]),

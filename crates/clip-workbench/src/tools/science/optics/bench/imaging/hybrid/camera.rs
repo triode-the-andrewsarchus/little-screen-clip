@@ -4,6 +4,7 @@
 mod grid;
 mod render;
 mod survey;
+mod targets;
 mod view;
 use super::{
     super::{
@@ -151,6 +152,7 @@ pub(in super::super::super) struct Picture {
 pub(in super::super) enum Action {
     Inspect(V, f64),
     Transfer(Picture),
+    Study(super::super::probe::Plan),
 }
 
 #[derive(Default)]

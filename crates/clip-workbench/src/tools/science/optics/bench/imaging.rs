@@ -1,4 +1,5 @@
 //! Full-field camera simulation alongside the non-sequential bench section.
+mod probe;
 mod study;
 pub(super) use study::Study;
 mod sensor;

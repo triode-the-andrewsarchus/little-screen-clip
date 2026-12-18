@@ -28,6 +28,7 @@ pub(super) struct Viewer {
     scale: f32,
     nodes: bool,
     pick: grid::Pick,
+    targets: targets::Targets,
     pub grid: grid::Grid,
 }
 impl Default for Viewer {
@@ -39,6 +40,7 @@ impl Default for Viewer {
             viewport: Viewport::default(),
             scale: 1.,
             nodes: false,
+            targets: targets::Targets::default(),
             pick: grid::Pick {
                 channel: 1,
                 uv: [0.5, 0.5],
@@ -313,14 +315,20 @@ impl Viewer {
         let atlas = &band.models[WAVE];
         let q = atlas.position(self.pick.uv)?;
         let [x, y] = std::array::from_fn(|k| (self.pick.uv[k] - 0.5) * survey.object[k]);
-        let mut action = None;
-        ui.horizontal_wrapped(|ui|{
-            ui.label(format!("Object  {x:+.3}, {y:+.3} mm   →   Plate  {:+.3}, {:+.3} mm",q[0],q[1])).on_hover_text("Inverse of the selected wavelength’s distortion map. Many source points can contribute light here.");
-            if ui.small_button(format!("Inspect {:.1} nm PSF",band.nm)).clicked(){
-                action=Some(Action::Inspect(V::new(x,y),band.nm));
+        let action = ui.horizontal_wrapped(|ui| {
+            ui.label(format!(
+                "Object  {x:+.3}, {y:+.3} mm   →   Plate  {:+.3}, {:+.3} mm",
+                q[0], q[1]
+            )).on_hover_text("Inverse of the selected wavelength’s distortion map. Many source points can contribute light here.");
+            let inspect = ui.small_button(format!("Inspect {:.1} nm PSF",band.nm)).clicked();
+            if ui.small_button("Crop here").clicked() {
+                s.crop=true;
+                s.offset=q;
             }
-            if ui.small_button("Crop here").clicked(){s.crop=true;s.offset=q;}
-        });
+            let (point,mtf) = self.grid.target(film,&self.pick,self.layout==Layout::Field);
+            let plan = self.targets.controls(ui,point,mtf,survey.key.side);
+            inspect.then(||Action::Inspect(V::new(x,y),band.nm)).or(plan)
+        }).inner;
         let n = atlas.side();
         let knot = self.pick.knot(n);
         let (u, v) = (knot % n, knot / n);

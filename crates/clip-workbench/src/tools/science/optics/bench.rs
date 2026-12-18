@@ -692,6 +692,9 @@ impl Bench {
                 .show(ui, |ui| {
                     self.quality.show(ui, &mut self.project, source, h, save)
                 });
+            if let Some(plan) = self.quality.plan.take() {
+                self.page = self.study.load(&self.project, plan);
+            }
             if let Some(picture) = self.quality.picture.take() {
                 self.wave.receive_picture(
                     &mut self.project,

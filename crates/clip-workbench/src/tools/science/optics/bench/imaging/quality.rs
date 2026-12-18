@@ -25,6 +25,7 @@ pub(in super::super) struct QualityPanel {
     analysis: Analysis,
     custom: Option<V>,
     pub picture: Option<super::hybrid::Picture>,
+    pub plan: Option<super::probe::Plan>,
     hybrid: super::hybrid::Panel,
     index: usize,
     enlarged: Option<usize>,
@@ -103,6 +104,7 @@ impl QualityPanel {
                     self.direction = 3;
                     self.analysis = Analysis::Hybrid;
                 }
+                Some(super::hybrid::Action::Study(plan)) => self.plan = Some(plan),
                 Some(super::hybrid::Action::Transfer(image)) => self.picture = Some(image),
                 None => {}
             }
@@ -128,7 +130,7 @@ impl QualityPanel {
             if self.job.is_some() {
                 ui.separator();
                 ui.spinner();
-                ui.weak("Updating…");
+                ui.weak("Updating · previous measurements paused");
             } else {
                 ui.weak("Click a field cell to inspect & enlarge");
             }
@@ -136,6 +138,10 @@ impl QualityPanel {
         if !ready {
             return;
         }
+        ui.add_enabled_ui(self.job.is_none(), |ui| self.geometric(ui, p, h));
+    }
+
+    fn geometric(&mut self, ui: &mut Ui, p: &mut Project, h: f32) {
         self.index = self.index.min(self.spots.len().saturating_sub(1));
         let top = ui.cursor().top();
         let radius = self.spot_grid(ui, h);
@@ -153,64 +159,7 @@ impl QualityPanel {
             ui.colored_label(view::trace_color(ui, AQUA), "Horizontal");
             ui.colored_label(view::trace_color(ui, GOLD), "Vertical");
         });
-        if let Some(enlarged_idx) = self.enlarged {
-            if let Some(Some(s)) = self.spots.get(enlarged_idx) {
-                let mut close = false;
-                egui::Frame::new()
-                    .inner_margin(vec2(10., 8.))
-                    .corner_radius(6.)
-                    .fill(view::plot_bg(ui))
-                    .stroke((1., super::super::accent(ui).gamma_multiply(0.5)))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.strong(format!(
-                                "Enlarged spot · {:.1}% field",
-                                100. * enlarged_idx as f64 / STEPS as f64
-                            ));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.button("Close").clicked() {
-                                        close = true;
-                                    }
-                                },
-                            );
-                        });
-                        ui.horizontal(|ui| {
-                            let spot_radius = (s.geo_radius_mm() * 1.15)
-                                .max(s.airy_radius_mm() * 1.35)
-                                .max(0.005);
-                            let (big_r, _) =
-                                ui.allocate_exact_size(vec2(190., 190.), Sense::hover());
-                            ui.painter()
-                                .rect_filled(big_r, 4., ui.visuals().extreme_bg_color);
-                            paint_spot(ui, s, big_r.shrink(8.), spot_radius, self.psf);
-                            ui.vertical(|ui| {
-                                ui.monospace(format!("Box ±{:.2} µm", spot_radius * 1000.));
-                                ui.monospace(format!(
-                                    "RMS radius  {:.2} µm",
-                                    s.fit.rms(0.) * 1000.
-                                ));
-                                ui.monospace(format!(
-                                    "GEO radius  {:.2} µm",
-                                    s.geo_radius_mm() * 1000.
-                                ));
-                                ui.monospace(format!(
-                                    "Airy radius {:.2} µm",
-                                    s.airy_radius_mm() * 1000.
-                                ));
-                                ui.monospace(format!("Throughput  {:.1}%", s.throughput * 100.));
-                                ui.monospace(format!("Best focus  {:+.3} mm", s.fit.focus()));
-                            });
-                        });
-                    });
-                if close {
-                    self.enlarged = None;
-                }
-            } else {
-                self.enlarged = None;
-            }
-        }
+        self.enlargement(ui);
         let dh = (h - (ui.cursor().top() - top) - 140.).max(300.) / 2.;
         if let Some(s) = &self.spots[self.index] {
             let max = (1.5 / (s.fit.rms(0.) + 1e-6)).clamp(0.1, 200.);
@@ -233,6 +182,54 @@ impl QualityPanel {
             ui.weak("This field is blocked. Check the source cone, alignment and apertures.");
         }
         self.field_charts(ui, dh);
+    }
+    fn enlargement(&mut self, ui: &mut Ui) {
+        let Some(enlarged_idx) = self.enlarged else {
+            return;
+        };
+        let Some(Some(s)) = self.spots.get(enlarged_idx) else {
+            self.enlarged = None;
+            return;
+        };
+        let mut close = false;
+        egui::Frame::new()
+            .inner_margin(vec2(10., 8.))
+            .corner_radius(6.)
+            .fill(view::plot_bg(ui))
+            .stroke((1., super::super::accent(ui).gamma_multiply(0.5)))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong(format!(
+                        "Enlarged spot · {:.1}% field",
+                        100. * enlarged_idx as f64 / STEPS as f64
+                    ));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Close").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                ui.horizontal(|ui| {
+                    let spot_radius = (s.geo_radius_mm() * 1.15)
+                        .max(s.airy_radius_mm() * 1.35)
+                        .max(0.005);
+                    let (big_r, _) = ui.allocate_exact_size(vec2(190., 190.), Sense::hover());
+                    ui.painter()
+                        .rect_filled(big_r, 4., ui.visuals().extreme_bg_color);
+                    paint_spot(ui, s, big_r.shrink(8.), spot_radius, self.psf);
+                    ui.vertical(|ui| {
+                        ui.monospace(format!("Box ±{:.2} µm", spot_radius * 1000.));
+                        ui.monospace(format!("RMS radius  {:.2} µm", s.fit.rms(0.) * 1000.));
+                        ui.monospace(format!("GEO radius  {:.2} µm", s.geo_radius_mm() * 1000.));
+                        ui.monospace(format!("Airy radius {:.2} µm", s.airy_radius_mm() * 1000.));
+                        ui.monospace(format!("Throughput  {:.1}%", s.throughput * 100.));
+                        ui.monospace(format!("Best focus  {:+.3} mm", s.fit.focus()));
+                    });
+                });
+            });
+        if close {
+            self.enlarged = None;
+        }
     }
     fn spot_grid(&mut self, ui: &mut Ui, h: f32) -> f64 {
         let row_h = (h * 0.21).clamp(100., 220.);

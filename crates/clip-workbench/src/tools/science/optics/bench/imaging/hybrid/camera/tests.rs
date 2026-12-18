@@ -221,4 +221,35 @@ fn grid_tracks_the_same_object_when_switching_wavelength_and_opening_point_analy
     };
     assert!((q - V::new(31.5, -21.)).norm() < 1e-8);
     assert_eq!(*nm, RGB[2]);
+
+    h.get_by_value("Spot shapes").click();
+    h.run_steps(3);
+    for label in [
+        "MTF vertical",
+        "Pixel area",
+        "Pin for study",
+        "Red",
+        "Field pupil 2, 2",
+        "Pin for study",
+        "Study points · 2",
+        "Use in Tolerances",
+    ] {
+        h.get_by_label(label).click();
+        h.run_steps(3);
+    }
+    let Some(Action::Study(plan)) = &h.state().3 else {
+        panic!("Expected study probes")
+    };
+    assert!(plan.page == super::super::super::Page::Tolerances);
+    assert!(plan.contrast && plan.grid == 64);
+    assert_eq!(plan.probes.len(), 2);
+    for (q, field, nm) in [
+        (plan.probes[0], V::new(1.5, -1.), RGB[2]),
+        (plan.probes[1], V::zeros(), RGB[0]),
+    ] {
+        assert_eq!(q.field, field);
+        assert_eq!(q.conditions.nm, nm);
+        assert!((q.conditions.pixel.width(1.) - 63. / 240.).abs() < 1e-10);
+        assert_eq!((q.angle, q.frequency), (90., 40.));
+    }
 }
