@@ -51,12 +51,51 @@ impl Map {
     }
 }
 
+fn analyzer(ui: &mut Ui, s: &mut Settings) {
+    if !(s.jones_relay() || s.input.independent()) || !s.polarized.analyze {
+        return;
+    }
+    let uniform = s.jones_relay() && s.input != Input::Complex;
+    let input = s.polarized.launch;
+    let viewing = &mut s.polarized.detector;
+    ui.horizontal_wrapped(|ui| {
+        ui.add(
+            egui::Slider::new(&mut viewing.angle_deg, -180.0..=180.)
+                .suffix("°")
+                .text("Analyzer"),
+        );
+        if uniform {
+            if ui
+                .small_button("Parallel")
+                .on_hover_text("Match the incident polarization")
+                .clicked()
+            {
+                *viewing = input;
+            }
+            if ui
+                .small_button("Crossed")
+                .on_hover_text("Reject the incident polarization")
+                .clicked()
+            {
+                viewing.angle_deg = input.angle_deg.rem_euclid(180.) - 90.;
+                viewing.ellipticity_deg = -input.ellipticity_deg;
+            }
+        }
+        if viewing.ellipticity_deg != 0. {
+            ui.weak(format!("Ellipticity {:+.1}°", viewing.ellipticity_deg));
+        }
+    });
+}
+
 impl Lab {
     pub(super) fn show_result(&mut self, ui: &mut Ui, project: &mut Project, height: f32) {
         let start = ui.cursor().top();
         self.toolbar(ui);
         match project.wave.mode {
-            Mode::Relay => diagram::draw(ui, &mut project.wave, project.nm),
+            Mode::Relay => {
+                diagram::draw(ui, &mut project.wave, project.nm);
+                analyzer(ui, &mut project.wave);
+            }
             Mode::Experiment => self.experiment_strip(ui, &mut project.wave, project.nm),
             Mode::Train => self.train_strip(ui, project),
         }
@@ -444,8 +483,11 @@ impl ResultSet {
         let side = self
             .plane(Plane::Output)
             .map_or(0, |v| v.field().grid().side());
+        let component = if self.p_component { "P" } else { "S" };
         let ratio = if self.vector {
-            format!("{} phase", if self.p_component { "P" } else { "S" })
+            format!("{component} phase")
+        } else if self.jones_relay {
+            format!("{:+.3}× · Jones · {component} phase", self.magnification)
         } else {
             format!("{:+.3}×", self.magnification)
         };

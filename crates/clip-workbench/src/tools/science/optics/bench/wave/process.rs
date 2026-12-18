@@ -23,6 +23,7 @@ struct FirstKey {
     amplitude: String,
     phase: String,
     analyzer: f64,
+    dual: bool,
     illumination: clip_optics::illumination::Source,
     model: Model,
     lens: Lens,
@@ -30,6 +31,9 @@ struct FirstKey {
 
 pub(super) struct Incident {
     pub front: Front,
+    /// P component only when importing an arbitrary complex Jones pair.
+    /// Uniform incident polarization reuses the one scalar first lens.
+    pub partner: Option<Front>,
     pub light: Option<Arc<Emitter>>,
 }
 
@@ -43,6 +47,7 @@ pub(super) struct Cache {
 #[derive(Clone)]
 pub(super) struct Texture {
     source: std::sync::Weak<Incident>,
+    use_partner: bool,
     pub region: Region,
     pub peaks: Vec<Peak>,
 }
@@ -56,17 +61,16 @@ impl Cache {
             return;
         };
         let source = Arc::downgrade(beam);
-        if self
-            .texture
-            .as_ref()
-            .is_some_and(|scan| scan.region == region && scan.source.ptr_eq(&source))
-        {
+        let use_partner = s.p_component && beam.partner.is_some();
+        if self.texture.as_ref().is_some_and(|scan| {
+            scan.region == region && scan.use_partner == use_partner && scan.source.ptr_eq(&source)
+        }) {
             return;
         }
         // prepare_lit folds a single illumination ramp into the object,
         // while multi-mode fronts retain the unilluminated object.
         let light = s.illumination;
-        let mut object = std::borrow::Cow::Borrowed(&beam.front.object);
+        let mut object = std::borrow::Cow::Borrowed(&beam.reference(s).object);
         if !light.extended() && light.center != [0.; 2] {
             clip_optics::illumination::Mode {
                 direction: light.center.map(|v| -v * 1e-3),
@@ -76,6 +80,7 @@ impl Cache {
         }
         self.texture = Some(Texture {
             source,
+            use_partner,
             region,
             peaks: region.peaks(&object),
         });
@@ -99,6 +104,7 @@ impl Cache {
             amplitude: s.amplitude.clone(),
             phase: s.phase.clone(),
             analyzer: s.analyzer,
+            dual: s.jones_relay() && s.input == Input::Complex,
             illumination: if s.coherence() == 0. {
                 Default::default()
             } else {
@@ -113,15 +119,24 @@ impl Cache {
         let front = Arc::new(if s.input.independent() {
             emitter::incident(s, assets, nm, band, cancel)?
         } else {
-            let obj = source::object(s, assets, nm, band, cancel)?;
-            Incident {
-                front: s.relay.prepare_lit(
+            let prepare = |obj| {
+                s.relay.prepare_lit(
                     obj,
                     key.illumination,
                     s.width_mm,
                     (if s.rgb { 32 } else { 96 }) * 1024 * 1024,
                     cancel,
-                )?,
+                )
+            };
+            let (front, partner) = if key.dual {
+                let [a, b] = assets.imported(key.grid)?.components();
+                (prepare(a.clone())?, Some(prepare(b.clone())?))
+            } else {
+                (prepare(source::object(s, assets, nm, band, cancel)?)?, None)
+            };
+            Incident {
+                front,
+                partner,
                 light: None,
             }
         });
@@ -199,6 +214,7 @@ pub(super) struct ResultSet {
     pub output_light: Option<ResultImage>,
     pub experiment: Option<Demo>,
     pub vector: bool,
+    pub jones_relay: bool,
     pub p_component: bool,
 }
 
@@ -261,6 +277,9 @@ pub(super) fn validate(s: &Settings) -> Result<(), String> {
     if !s.valid() {
         return Err("Check grid size, wave settings and mask drawing limits.".into());
     }
+    if s.jones_relay() && (s.coherence() < 1. || s.illumination.extended()) {
+        return Err("Jones relay needs a coherent point source at full share. Choose Point or return to scalar imaging.".into());
+    }
     if s.mode == Mode::Relay
         && (s.coherence() < 1. || s.illumination.extended())
         && s.mask.preset.adaptive()
@@ -319,8 +338,14 @@ impl Band<'_> {
         let beam = result
             .cache
             .prepare(s, self.assets, self.nm, self.channel, self.cancel)?;
-        let front = &beam.front;
+        let front = beam.reference(s);
         let mask = self.mask(front)?;
+        if self.reference() {
+            result.cache.analyze(&beam, s);
+        }
+        if s.jones_relay() {
+            return self.coherent_pair(result, colors, &beam, mask);
+        }
         if let Some(light) = &beam.light {
             return self.incoherent(result, colors, front, light, mask);
         }
@@ -342,7 +367,6 @@ impl Band<'_> {
         result.warnings.extend(frame.warnings.iter().cloned());
         if self.reference() {
             result.magnification = m;
-            result.cache.analyze(&beam, s);
             result.store(front, frame)?;
         }
         Ok(())

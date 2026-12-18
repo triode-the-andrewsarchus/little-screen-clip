@@ -186,3 +186,30 @@ fn cuda_native_rgb_render_matches_the_cpu_detector_and_plan() {
     );
     assert_eq!(cpu.after.pixels, gpu.after.pixels);
 }
+
+#[test]
+fn native_jones_quarter_wave_plate_generates_circular_light_before_the_viewing_analyzer() {
+    let (mut p, assets) = scene(Input::Slide);
+    let wave = &mut p.wave;
+    wave.polarized.jones = true;
+    wave.polarized.launch.angle_deg = 45.;
+    wave.polarized.pupil.delay_nm = 137.5;
+    wave.polarized.analyze = true;
+    wave.polarized.detector.ellipticity_deg = -45.;
+    let out = run(&p, &assets, Options::default());
+    let map = out.map.unwrap();
+    let simulation = map.simulation.unwrap();
+    assert_eq!(simulation.source, None);
+    assert_eq!(simulation.wavelengths_nm, [650., 550., 450.]);
+    for (i, px) in map.pixels.iter().enumerate() {
+        let rgb = out.rgb[((i % 35) as u32, (i / 35) as u32)].0;
+        for (band, nm) in simulation.wavelengths_nm.into_iter().enumerate() {
+            let sine = (std::f64::consts::TAU * 137.5 / nm).sin() as f32;
+            let v = px.i[band] * sine;
+            assert!((px.v[band] - v).abs() < 2e-6);
+            assert!((rgb[band] - 0.5 * (px.i[band] - v)).abs() < 2e-6);
+        }
+        assert!(rgb[1] < 1e-6);
+    }
+    assert!(map.pixels.iter().any(|p| p.v[1] > 0.5));
+}

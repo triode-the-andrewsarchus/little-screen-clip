@@ -1,5 +1,5 @@
 //! Input interpretation and detection stay separate. A slide uses the
-//! projected transmission. Only an emitter transports all four components.
+//! projected transmission. An emitter retains its input Stokes map.
 use super::*;
 use clip_optics::relay::polarized::{Action, Axis};
 
@@ -87,8 +87,35 @@ fn axis(ui: &mut Ui, a: &mut Axis) {
     });
 }
 
+pub(super) fn illumination(ui: &mut Ui, s: &mut Settings) {
+    ui.separator();
+    ui.checkbox(&mut s.polarized.jones, "Coherent Jones relay")
+        .on_hover_text("Carry both transverse electric field components through both lenses and the mask. Requires one coherent direction.");
+    if !s.jones_relay() {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Phase of");
+        ui.selectable_value(&mut s.p_component, false, "S");
+        ui.selectable_value(&mut s.p_component, true, "P");
+    });
+    if s.input == Input::Complex {
+        ui.weak("Both input components propagate. Texture peaks and adaptive masks use the selected component as reference.");
+    } else {
+        ui.label("Incident polarization");
+        ui.push_id("launch-axis", |ui| axis(ui, &mut s.polarized.launch));
+    }
+    if (s.coherence() < 1. || s.illumination.extended())
+        && ui.button("Use one coherent direction").clicked()
+    {
+        s.coherent = 1.;
+        s.illumination.profile = clip_optics::illumination::Profile::Point;
+    }
+}
+
 pub(super) fn controls(ui: &mut Ui, s: &mut Settings) {
-    if s.relay.model != Model::Ideal
+    if s.input.independent()
+        && s.relay.model != Model::Ideal
         && ui
             .button("Set ideal 4f relay for independent emitters")
             .clicked()
@@ -132,6 +159,6 @@ pub(super) fn controls(ui: &mut Ui, s: &mut Settings) {
     ui.checkbox(&mut setup.analyze, "Viewing analyzer");
     if setup.analyze {
         ui.push_id("view-axis", |ui| axis(ui, &mut setup.detector));
-        ui.weak("Output and difference include the analyzer. PSF and MTF use unpolarized light before analysis.");
+        ui.weak("Output and difference include the analyzer. Fields and Stokes maps stay before it. Ideal PSF and MTF use unpolarized light.");
     }
 }

@@ -11,10 +11,11 @@ pub(in super::super) enum Guide {
     Color,
     Transfer,
     Matched,
+    Polarization,
     Focus,
 }
 
-const EXAMPLES: [(Guide, &str); 8] = [
+const EXAMPLES: [(Guide, &str); 9] = [
     (Guide::Iris, "Open the iris"),
     (Guide::Crossed, "Separate two textures"),
     (Guide::Phase, "Reveal transparent cells"),
@@ -22,6 +23,7 @@ const EXAMPLES: [(Guide, &str); 8] = [
     (Guide::Color, "Split detail by color"),
     (Guide::Transfer, "Change the coherence"),
     (Guide::Matched, "Find a repeated motif"),
+    (Guide::Polarization, "Cancel the background"),
     (Guide::Focus, "Defocus a real aperture"),
 ];
 
@@ -101,6 +103,16 @@ impl Guide {
                 });
                 mask.preset = Preset::Matched;
             }
+            Self::Polarization => {
+                s.amplitude = "0.55 + 0.22*cos(tau*(2*x-y)) + 0.21*cos(tau*(12*x+7*y))".into();
+                mask.preset = Preset::LowPass;
+                mask.radius_mm = scale * 6.;
+                s.polarized.jones = true;
+                s.polarized.launch.angle_deg = 45.;
+                s.polarized.pupil.action = clip_optics::relay::polarized::Action::Reference;
+                s.polarized.analyze = true;
+                s.polarized.detector.angle_deg = -45.;
+            }
             Self::Focus => {
                 s.input = Input::Chart;
                 s.padding = 2;
@@ -137,6 +149,9 @@ impl Guide {
             }
             Self::Matched => {
                 "The middle spot pair supplies the reference. The three bright peaks mark matches at inverted relative offsets. Drag a new box in Input."
+            }
+            Self::Polarization => {
+                "One polarization passes a low-pass filter. The other sees a clear plane. Cross the analyzer to subtract the two fields and leave fine detail. Compare with Parallel."
             }
             Self::Focus => {
                 "The detector is 12 mm too close. In Optics, set Lens 2 → After · Δz to zero and compare. Shrink the clear radius to try a smaller lens."
@@ -236,6 +251,24 @@ mod tests {
         assert!(contrast(&bars) > 0.1);
         bars.coherent = 1.;
         assert!(contrast(&bars) < 1e-10);
+    }
+
+    #[test]
+    fn crossed_reference_cancels_the_coarse_pattern_only_after_projection() {
+        let mut s = Guide::Polarization.setup(550.);
+        let crossed = run(&s);
+        s.polarized.detector.angle_deg = 45.;
+        let parallel = run(&s);
+        let g = s.grid(550.).unwrap();
+        for i in (0..g.size()).step_by(71) {
+            let [x, y] = g.xy(i);
+            let detail = 0.105 * (std::f64::consts::TAU * (12. * x + 7. * y)).cos();
+            let coarse = 0.55 + 0.22 * (std::f64::consts::TAU * (2. * x - y)).cos();
+            assert!((crossed.detected[i] - detail * detail).abs() < 1e-11);
+            assert!((parallel.detected[i] - (coarse + detail).powi(2)).abs() < 1e-11);
+            let total = crossed.observed(process::Plane::Output, i)[0];
+            assert!((total - crossed.detected[i] - parallel.detected[i]).abs() < 1e-11);
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Shared bench workspace for diffraction and optical image processing.
 mod canvas;
+mod coherent;
 mod controls;
 mod display;
 mod editor;
@@ -206,6 +207,10 @@ impl Settings {
             && self.patch.is_none_or(|r| r.valid())
     }
 
+    fn jones_relay(&self) -> bool {
+        self.mode == Mode::Relay && !self.input.independent() && self.polarized.jones
+    }
+
     fn coherence(&self) -> f64 {
         if self.input.independent() {
             0.
@@ -248,7 +253,7 @@ pub(super) struct Lab {
     native: native::Session,
     studio: studio::Session,
     mask_input: ImageInput,
-    import: super::data::Import<Jones>,
+    import: super::data::Import<(archive::Header, Jones)>,
     complex: Option<Arc<Jones>>,
     precision: precision::Source,
     bookmark: Option<Mask>,
@@ -294,8 +299,8 @@ impl Assets {
     }
 }
 
-fn decode(bytes: &[u8]) -> Result<Jones, String> {
-    archive::decode_field(bytes).map(|(_, field)| field)
+fn decode(bytes: &[u8]) -> Result<(archive::Header, Jones), String> {
+    archive::decode_field(bytes)
 }
 
 const FIELD_LIMIT: usize = 160 * 1024 * 1024;
@@ -313,7 +318,7 @@ impl Lab {
             self.panel = Pane::Mask;
             self.editor = Default::default();
         }
-        if let Some(field) = self.import.poll(ui.ctx()) {
+        if let Some((header, field)) = self.import.poll(ui.ctx()) {
             let g = field.grid();
             if (64..=1024).contains(&g.side())
                 && (380.0..=780.).contains(&g.nm())
@@ -325,6 +330,8 @@ impl Lab {
                 s.width_mm = g.span_mm();
                 s.rgb = false;
                 s.input = Input::Complex;
+                s.polarized.jones = header.samples == archive::Samples::Jones64;
+                s.analyzer = 0.;
                 s.object_beam = true;
                 s.coherent = 1.;
                 s.illumination = Default::default();

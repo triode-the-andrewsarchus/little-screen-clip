@@ -16,14 +16,24 @@ use clip_optics::{
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Setup {
+    pub jones: bool,
+    pub launch: Axis,
     pub pupil: PolarMask,
     pub analyze: bool,
     pub detector: Axis,
 }
 
 impl Setup {
+    pub fn readings(self, states: &[Stokes]) -> Vec<f64> {
+        let axis = self.detector.basis();
+        states
+            .iter()
+            .map(|&v| if self.analyze { axis.analyze(v) } else { v[0] })
+            .collect()
+    }
+
     pub fn valid(self) -> bool {
-        self.pupil.valid() && self.detector.valid()
+        self.pupil.valid() && self.detector.valid() && self.launch.valid()
     }
 }
 
@@ -47,7 +57,7 @@ fn mapped(
     Ok(states)
 }
 
-fn magnitude(g: Grid, light: impl Iterator<Item = f64>) -> Result<Field, String> {
+pub(super) fn magnitude(g: Grid, light: impl Iterator<Item = f64>) -> Result<Field, String> {
     Field::from_samples(g, light.map(|v| C::from(v.max(0.).sqrt())).collect())
 }
 
@@ -104,6 +114,7 @@ pub(super) fn incident(
             warnings: vec![],
         },
         light: Some(Arc::new(light)),
+        partner: None,
     })
 }
 
@@ -122,12 +133,7 @@ impl Band<'_> {
         let g = image.response.psf.grid();
         let m = relay.magnification(self.nm);
         let ratio = relay.magnification(self.reference_nm) / m;
-        let axis = setup.detector.basis();
-        let signal: Vec<_> = image
-            .detector
-            .iter()
-            .map(|&v| if setup.analyze { axis.analyze(v) } else { v[0] })
-            .collect();
+        let signal = setup.readings(&image.detector);
         let out = magnitude(g, signal.iter().copied())?;
         colors.add(self.channel, &front.object, &out, &signal, m, ratio);
         colors.stokes.add(self.channel, &image.detector, g, ratio);

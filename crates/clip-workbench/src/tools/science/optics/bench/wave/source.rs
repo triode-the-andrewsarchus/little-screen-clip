@@ -139,15 +139,7 @@ pub(super) fn object(
         return slide(s, assets, g, band, cancel);
     }
     if s.input == Input::Complex {
-        let field = assets
-            .complex
-            .as_deref()
-            .ok_or("Open a complex field first.")?;
-        if field.grid() != g {
-            return Err(
-                "Imported sampling has changed. Restore the field grid to continue.".into(),
-            );
-        }
+        let field = assets.imported(g)?;
         let (sin, cos) = s.analyzer.to_radians().sin_cos();
         return Field::from_samples(g, field.samples().map(|[a, b]| a * cos + b * sin).collect());
     }

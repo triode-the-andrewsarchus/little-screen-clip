@@ -148,7 +148,8 @@ impl Plan {
         let size = Photo::get(s, assets)?.size();
         capture::check_dimensions(size.into())?;
         let layout = Layout::new(size, options.padding)?;
-        let polarized = s.input == Input::StokesEmitter
+        let polarized = s.jones_relay()
+            || s.input == Input::StokesEmitter
             || s.input == Input::Emitter
                 && (s.polarized.pupil.action != Action::Both || options.retain);
         let nm = s.reference_nm(p.nm);
@@ -207,6 +208,23 @@ struct Detector {
 }
 
 impl Detector {
+    fn record(&mut self, setup: emitter::Setup, band: Option<usize>, states: Vec<[f32; 4]>) {
+        let analyzer = setup.detector.basis();
+        for ((p, rgb), state) in self.pixels.iter_mut().zip(&mut self.rgb).zip(states) {
+            let value = if setup.analyze {
+                analyzer.analyze(state.map(f64::from)) as f32
+            } else {
+                state[0]
+            };
+            store(rgb, band, value);
+            for (dst, value) in [&mut p.i, &mut p.q, &mut p.u, &mut p.v]
+                .into_iter()
+                .zip(state)
+            {
+                store(dst, band, value);
+            }
+        }
+    }
     fn band(
         &mut self,
         beam: &Exposure<'_>,
@@ -215,38 +233,30 @@ impl Detector {
         band: Option<usize>,
         progress: &Progress,
     ) -> Result<(), String> {
-        if !self.pixels.is_empty() {
+        let analyzer = Axis {
+            angle_deg: s.analyzer,
+            ellipticity_deg: 0.,
+        }
+        .basis();
+        let field = |i| {
+            let t = if s.input == Input::AnalyzerSlide {
+                analyzer.analyze(source.state(i, band))
+            } else {
+                source::channel(source.rgb(i), band)
+            };
+            source::interpret(s.input, t.max(0.))
+        };
+        if s.jones_relay() {
+            let setup = s.polarized;
+            let output = beam.jones(s.illumination, setup.launch, setup.pupil, s.patch, field)?;
+            self.warnings.extend(output.warnings);
+            self.record(setup, band, output.states);
+            progress.advance();
+        } else if !self.pixels.is_empty() {
             let states = beam.stokes(s.polarized.pupil, |i| source.state(i, band))?;
-            let analyzer = s.polarized.detector.basis();
-            for ((p, rgb), state) in self.pixels.iter_mut().zip(&mut self.rgb).zip(states) {
-                let value = if s.polarized.analyze {
-                    analyzer.analyze(state.map(f64::from)) as f32
-                } else {
-                    state[0]
-                };
-                store(rgb, band, value);
-                for (dst, value) in [&mut p.i, &mut p.q, &mut p.u, &mut p.v]
-                    .into_iter()
-                    .zip(state)
-                {
-                    store(dst, band, value);
-                }
-            }
+            self.record(s.polarized, band, states);
             progress.advance();
         } else {
-            let analyzer = Axis {
-                angle_deg: s.analyzer,
-                ellipticity_deg: 0.,
-            }
-            .basis();
-            let field = |i| {
-                let t = if s.input == Input::AnalyzerSlide {
-                    analyzer.analyze(source.state(i, band))
-                } else {
-                    source::channel(source.rgb(i), band)
-                };
-                source::interpret(s.input, t.max(0.))
-            };
             let signal = beam.illuminated(s.illumination, s.coherence(), s.patch, field, || {
                 progress.advance()
             })?;

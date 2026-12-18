@@ -37,11 +37,7 @@ impl Settings {
             return Err("Select a coherent input interpretation for a Jones experiment, or turn off Use input as illumination.".into());
         }
         if self.input == Input::Complex {
-            let field = a.complex.as_ref().ok_or("Open a complex field first.")?;
-            if field.grid() != g {
-                return Err("Restore the imported field sampling to continue.".into());
-            }
-            return Ok((**field).clone());
+            return Ok(a.imported(g)?.clone());
         }
         let field = source::object(self, a, nm, band, cancel)?;
         Ok(Jones::polarized(field, e.axis_deg, e.ellipticity_deg))
@@ -61,7 +57,7 @@ fn frequency(plane: &Jones) -> Result<Jones, String> {
 }
 
 impl ResultSet {
-    fn jones(&mut self, plane: Plane, field: Jones) {
+    pub fn jones(&mut self, plane: Plane, field: Jones) {
         self.planes.push((plane, Arc::new(Data::Jones(field))));
     }
 
@@ -84,8 +80,12 @@ impl ResultSet {
     pub fn title(&self, view: View) -> &'static str {
         match (self.experiment, view) {
             (_, View::Spectrum) if !self.coherent => "Fourier · RMS amplitude",
-            (_, View::Psf) if self.emitter.is_some() => "Unpolarized PSF · log I",
-            (_, View::Mask) if self.emitter.is_some() => "First axis · amplitude",
+            (_, View::Psf) if self.emitter.is_some() || self.jones_relay => {
+                "Unpolarized PSF · log I"
+            }
+            (_, View::Mask) if self.emitter.is_some() || self.jones_relay => {
+                "First axis · amplitude"
+            }
             (None, View::Intermediate) => "After part",
             (None, View::IntermediatePhase) => "After · phase",
             (None, View::Second) => "Before part",
@@ -169,8 +169,13 @@ pub(super) fn pixels(r: &ResultSet, data: &Data, view: View, s: &Settings) -> Rg
             return polarization(stokes, view == View::Circular, scale);
         }
         let v = (stokes[0] / scale).clamp(0., 1.);
-        let v = if matches!(view, View::DetectorLog | View::Spatial) {
+        let v = if matches!(
+            view,
+            View::DetectorLog | View::Spatial | View::Log | View::Filtered
+        ) {
             (v * log).ln_1p() / log.ln_1p()
+        } else if view == View::Intensity {
+            v
         } else {
             v.sqrt()
         };

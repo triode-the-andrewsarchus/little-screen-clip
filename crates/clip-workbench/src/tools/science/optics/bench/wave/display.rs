@@ -311,7 +311,7 @@ pub(super) fn textures(
             continue;
         }
         let stokes = matches!(view, Polarization | Circular);
-        if stokes && !result.vector && result.emitter.is_none() {
+        if stokes && !result.vector && !result.jones_relay && result.emitter.is_none() {
             continue;
         }
         let Some(data) = result.plane(view.plane()) else {
@@ -324,6 +324,9 @@ pub(super) fn textures(
             _ if result.vector || stokes => vector::pixels(result, data, view, s),
             Input => rgb(&colors.input, g, false, 0.),
             Difference => rgb(&colors.difference, g, false, s.exposure),
+            _ if matches!(data.as_ref(), process::Data::Jones(_)) => {
+                vector::pixels(result, data, view, s)
+            }
             _ => mono(field, view, s.log_span),
         };
         tiles.push(Tile::new(ctx, view, g, pixels));

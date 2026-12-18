@@ -75,12 +75,27 @@ fn render_workbench() {
         ("Reveal transparent cells", "phase"),
         ("Split detail by color", "color"),
         ("Find a repeated motif", "matched"),
+        ("Cancel the background", "jones"),
     ] {
         h.get_by_label("Try a 4f experiment").click();
         h.run_steps(3);
         h.get_by_label(example).click();
         h.hover_at(egui::pos2(940., 52.));
         capture(&mut h, name);
+        if name == "jones" {
+            h.get_by_label("Parallel").click();
+            capture(&mut h, "jones-parallel");
+            assert_eq!(
+                h.state().bench.project.wave.polarized.detector.angle_deg,
+                45.
+            );
+            h.get_by_label("Crossed").click();
+            h.run_steps(3);
+            assert_eq!(
+                h.state().bench.project.wave.polarized.detector.angle_deg,
+                -45.
+            );
+        }
         if name == "phase" {
             let lab = &mut h.state_mut().bench.wave;
             lab.panel = Pane::Measure;

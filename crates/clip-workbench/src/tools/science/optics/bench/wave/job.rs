@@ -36,6 +36,7 @@ impl Key {
         a.samples * a.padding <= 256
             && a.mode == b.mode
             && a.input == b.input
+            && a.jones_relay() == b.jones_relay()
             && a.object_beam == b.object_beam
             && a.experiment.kind == b.experiment.kind
             && a.rgb == b.rgb

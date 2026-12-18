@@ -304,10 +304,14 @@ impl Lab {
                 ui.weak(v.help());
             }
         }
-        if s.mode == Mode::Relay && s.input.independent() {
-            polarized::controls(ui, s);
-        } else if s.mode == Mode::Relay {
-            illumination::controls(ui, s, project.nm);
+        if s.mode == Mode::Relay {
+            if !s.input.independent() {
+                polarized::illumination(ui, s);
+                illumination::controls(ui, s, project.nm);
+            }
+            if s.input.independent() || s.jones_relay() {
+                polarized::controls(ui, s);
+            }
         }
         if s.input != Input::Complex {
             wavelengths(ui, s);
@@ -335,8 +339,10 @@ impl Lab {
             if s.grid(nm).ok() != Some(g) {
                 ui.weak("Reload the field to restore its sampling.");
             }
-            ui.add(Slider::new(&mut s.analyzer, -90.0..=90.).text("Project Jones °"));
-            ui.weak("The scalar relay takes the field projected onto this axis.");
+            if s.mode == Mode::Relay && !s.jones_relay() {
+                ui.add(Slider::new(&mut s.analyzer, -90.0..=90.).text("Project Jones °"));
+                ui.weak("The scalar relay takes the field projected onto this axis.");
+            }
         }
     }
 
@@ -575,11 +581,18 @@ pub(super) fn readout(ui: &mut Ui, r: &ResultSet, view: View, i: usize, s: &Sett
     {
         ui.label(format!("Detected I {intensity:.6}"));
     }
+    if matches!(data.as_ref(), process::Data::Jones(_)) && r.has_phase(view) {
+        ui.weak(if r.p_component {
+            "P component"
+        } else {
+            "S component"
+        });
+    }
     describe_sample(ui, r, view, v, g);
     if matches!(data.as_ref(), process::Data::Jones(_))
         || (r.emitter.is_some() && matches!(view.plane(), Plane::Object | Plane::Output))
     {
-        if r.emitter.is_some() && view.plane() == Plane::Output {
+        if (r.emitter.is_some() || r.jones_relay) && view.plane() == Plane::Output {
             ui.weak("Simulated Stokes before viewing analyzer");
         }
         let [i, q, u, v] = r.observed(view.plane(), i);
