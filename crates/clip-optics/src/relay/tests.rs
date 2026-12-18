@@ -183,3 +183,25 @@ fn phase_brush_enforces_conjugate_symmetry_for_real_reconstructions() {
         assert_eq!(*z, plane.data[obj.grid.opposite(i)].conj());
     }
 }
+
+#[test]
+fn feathered_phase_is_lossless_and_conjugate_even_across_the_origin() {
+    let field = object(64);
+    let mask = Mask {
+        strokes: vec![Stroke {
+            shape: Shape::Disk,
+            ink: Ink::Phase,
+            radius_mm: 0.2,
+            points: vec![[0., 0.]],
+            feather_mm: 0.1,
+            phase_deg: 116.,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let h = mask.raster(&field, None, None, &false.into()).unwrap();
+    for (i, v) in h.samples().iter().enumerate() {
+        assert!((v.norm() - 1.).abs() < 1e-12);
+        assert!((v.conj() - h.samples()[h.grid.opposite(i)]).norm() < 1e-12);
+    }
+}

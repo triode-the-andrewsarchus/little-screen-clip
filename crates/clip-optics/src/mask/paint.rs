@@ -209,14 +209,29 @@ impl Stroke {
         let phase = self.phase_deg.to_radians();
         for (i, z) in dest.iter_mut().enumerate() {
             let other = g.opposite(i);
-            let symmetric = self.conjugate && coverage[other] > coverage[i];
+            let symmetric = self.conjugate
+                && (coverage[other] > coverage[i] || (coverage[other] == coverage[i] && other < i));
             let w = coverage[if symmetric { other } else { i }] as f64;
             if w == 0. {
                 continue;
             }
             let target = match self.ink {
                 Ink::Amplitude => C::from_polar(self.amplitude, z.arg()),
-                Ink::Phase => C::from_polar(z.norm(), if symmetric { -phase } else { phase }),
+                Ink::Phase => {
+                    // Interpolate on the unit circle. A linear complex blend
+                    // would turn a π phase edge into an absorbing strip.
+                    let target = if symmetric { -phase } else { phase };
+                    let delta = target - z.arg();
+                    let step = delta.sin().atan2(delta.cos());
+                    let angle = z.arg() + w * step;
+                    *z = if self.conjugate && other == i {
+                        // DC and the self-paired Nyquist bins must be real.
+                        C::from(z.norm().copysign(angle.cos()))
+                    } else {
+                        C::from_polar(z.norm(), angle)
+                    };
+                    continue;
+                }
                 Ink::Restore => base[i],
             };
             *z += w * (target - *z);

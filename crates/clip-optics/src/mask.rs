@@ -148,7 +148,7 @@ impl Mask {
             Preset::Isolate
         };
         self.center_mm = xy;
-        self.radius_mm = radius_mm.max(1e-7);
+        self.radius_mm = radius_mm.clamp(1e-7, 1e4);
     }
 
     fn passive(&self, [x, y]: [f64; 2], pitch: f64) -> C {
