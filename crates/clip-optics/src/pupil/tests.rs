@@ -59,3 +59,29 @@ fn increasing_padding_refines_airy_zero_without_changing_the_pupil() {
     }
     assert!(error[2] < 1e-3 && error[2] <= error[0] + 1e-9, "{error:?}");
 }
+
+#[test]
+fn circle_cell_integrals_preserve_area_across_subpixel_sizes_and_offsets() {
+    for r in [1e-5, 0.037, 0.5, 0.71, 1.8, 13.723, 63.997] {
+        for (cx, cy) in [(0., 0.), (0.5, 0.5), (-0.123, 0.457)] {
+            let limit = (r as f64).ceil() as i32 + 2;
+            let mut area = 0.;
+            for j in -limit..=limit {
+                for i in -limit..=limit {
+                    let (x, y) = (f64::from(i) - cx, f64::from(j) - cy);
+                    let a = disk(x, y, r, 1.);
+                    assert!((0.0..=1.).contains(&a));
+                    assert_eq!(a, disk(-y, x, r, 1.));
+                    area += a;
+                }
+            }
+            let ratio = area / (PI * r * r);
+            assert!(
+                (ratio - 1.).abs() < 2e-12,
+                "r {r} center {cx} {cy} area ratio {ratio}"
+            );
+        }
+    }
+    assert!((disk(0., 0., 0.5, 1.) - PI / 4.).abs() < 1e-14);
+    assert!((disk(1., 0., 1., 1e-7) - 0.5).abs() < 1e-7);
+}

@@ -187,25 +187,59 @@ impl Response {
     }
 }
 
-/// Subcell amplitude coverage of a circular aperture. Samples away from the
-/// edge are exact and only boundary pixels require numerical quadrature.
+/// Area of a circular segment bounded by a chord subtending `angle`.
+/// Avoid subtracting nearly equal angles for large pupils.
+fn segment(radius: f64, angle: f64) -> f64 {
+    let difference = if angle < 0.1 {
+        let t = angle * angle;
+        angle * t / 6. * (1. - t / 20. * (1. - t / 42. * (1. - t / 72.)))
+    } else {
+        angle - angle.sin()
+    };
+    0.5 * radius * radius * difference
+}
+
+/// Integrate a decreasing quarter-circle above the bottom of a rectangle.
+/// The cut portion is a trapezoid plus the segment above its chord.
+fn quadrant([a, b]: [f64; 2], [c, d]: [f64; 2], r: f64) -> f64 {
+    let chord = |t: f64| ((r - t).max(0.) * (r + t)).sqrt();
+    let left = chord(d).clamp(a, b);
+    let right = chord(c).clamp(left, b);
+    let full = (left - a) * (d - c);
+    if right <= left {
+        return full;
+    }
+    let (top, bottom) = (chord(left), chord(right));
+    let dx = right - left;
+    let angle = 2. * ((0.5 / r) * dx.hypot(top - bottom)).asin();
+    full + 0.5 * dx * ((top - c) + (bottom - c)) + segment(r, angle)
+}
+
+/// Mean field transmission through a hard circular pupil over a square
+/// pixel. Integration is geometric, with no subpixel sampling threshold.
+/// The field and any additional lens phase are constant within that pixel.
 pub fn disk(x: f64, y: f64, radius: f64, pitch: f64) -> f64 {
     let r2 = x * x + y * y;
-    if r2 >= (radius + pitch).powi(2) {
+    if radius <= 0. || pitch <= 0. || r2 >= (radius + pitch).powi(2) {
         return 0.;
     }
     if radius > pitch && r2 <= (radius - pitch).powi(2) {
         return 1.;
     }
-    let mut count = 0;
-    for iy in 0..8 {
-        for ix in 0..8 {
-            let dx = x + (ix as f64 - 3.5) * pitch / 8.;
-            let dy = y + (iy as f64 - 3.5) * pitch / 8.;
-            count += usize::from(dx * dx + dy * dy <= radius * radius);
+    // Use pixel units and integrate along the axis where the circle has
+    // the smaller slope. Split any piece crossing an axis by reflection.
+    let axis = |center: f64| {
+        let z = center / pitch;
+        let first = [(z - 0.5).max(0.), z + 0.5];
+        std::iter::once(first).chain((z < 0.5).then_some([0., 0.5 - z]))
+    };
+    let mut area = 0.;
+    for u in axis(x.abs().min(y.abs())) {
+        for v in axis(x.abs().max(y.abs())) {
+            area += quadrant(u, v, radius / pitch);
         }
     }
-    count as f64 / 64.
+    area.clamp(0., 1.)
 }
 
 pub fn circular(grid: Grid, radius_mm: f64, aberration: Aberration) -> Field {

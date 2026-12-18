@@ -102,19 +102,28 @@ def free_space(data, a, lightpipes):
         check("LightPipes Forvard · irradiance", abs(actual) ** 2, abs(out) ** 2, 2e-9)
 
 
-def cover_disk(x, y, radius, sampled):
-    if sampled:
-        # Same physical coverage rule as the rendered mask, evaluated
-        # independently on a supersampled coordinate grid.
-        sub = (np.arange(8) - 3.5) * DX / 8
-        return sum(np.hypot(x + dx, y + dy) <= radius for dx in sub for dy in sub) / 64
-    # Integrate the vertical chord clipped to each cell using high-order
-    # 1D quadrature. This also measures the 8 × 8 edge sampling error.
-    nodes, weights = np.polynomial.legendre.leggauss(128)
-    chord = np.sqrt(np.maximum(0, radius**2 - (x[..., None] + DX * nodes / 2)**2))
-    top = np.minimum(y[..., None] + DX / 2, chord)
-    bottom = np.maximum(y[..., None] - DX / 2, -chord)
-    return np.maximum(top - bottom, 0) @ weights / (2 * DX)
+def cover_disk(x, y, radius):
+    # Independently integrate each boundary cell as vertical slices.
+    # Split at all intersections with a horizontal pixel edge.
+    from scipy.integrate import quad
+
+    half = DX / 2
+    distance = np.hypot(x, y)
+    area = (distance < radius).astype(float)
+    for row, col in np.argwhere(abs(distance - radius) <= DX):
+        x0, y0 = x[row, col], y[row, col]
+        a, b = x0 - half, x0 + half
+        c, d = y0 - half, y0 + half
+        roots = [np.sqrt(max(0, radius**2 - t**2)) for t in (c, d)]
+        limits = [v for t in [*roots, radius] for v in (-t, t) if a < v < b]
+
+        def height(u):
+            chord = np.sqrt(max(0, radius**2 - u**2))
+            return max(0, min(d, chord) - max(c, -chord))
+
+        value, _ = quad(height, a, b, points=limits, epsabs=DX**2 * 1e-12, epsrel=1e-12)
+        area[row, col] = value / DX**2
+    return area
 
 
 def finite_relay(data, a):
@@ -124,23 +133,19 @@ def finite_relay(data, a):
     x, y = coordinates(DX)
     mask = np.exp(-(np.hypot(x, y) / 0.19)**4 + 1j * (15 * x - 26 * x * y))
 
-    def half(obj, focal, radius, dx, dy, defocus, coma, sampled):
+    def half(obj, focal, radius, dx, dy, defocus, coma):
         u, v = x - dx, y - dy
         rho2 = (u**2 + v**2) / radius**2
         opd = np.sqrt(3) * defocus * (2 * rho2 - 1)
         opd += np.sqrt(8) * coma * (3 * rho2 - 2) * u / radius
         path = opd / 1000 - (u**2 + v**2) / (2 * focal)
-        pupil = cover_disk(u, v, radius, sampled) * np.exp(1j * TAU * path / WAVELENGTH)
+        pupil = cover_disk(u, v, radius) * np.exp(1j * TAU * path / WAVELENGTH)
         return integral(integral(obj, z, DX) * pupil, z, DX)
 
-    for sampled in (True, False):
-        front = half(a, 0.94 * z, 0.2753, 0.02, -0.027, 0.016, -0.011, sampled)
-        image = half(front * mask, 1.09 * z, 0.2594, -0.038, 0.015, -0.009, 0.021, sampled)
-        if sampled:
-            field(data, "plane", front, DX, 2e-9)
-            field(data, "detector", image, DX, 2e-9)
-        else:
-            check("Finite 4f · integrated circular edges", samples(data["detector"]["z"]), image, 3e-3)
+    front = half(a, 0.94 * z, 0.2753, 0.02, -0.027, 0.016, -0.011)
+    image = half(front * mask, 1.09 * z, 0.2594, -0.038, 0.015, -0.009, 0.021)
+    field(data, "plane", front, DX, 2e-9)
+    field(data, "detector", image, DX, 2e-9)
 
 
 def etalon(cases):

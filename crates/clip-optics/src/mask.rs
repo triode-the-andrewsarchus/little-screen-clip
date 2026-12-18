@@ -158,32 +158,46 @@ impl Mask {
         let (x0, y0) = (x - cx, y - cy);
         let r = x0.hypot(y0);
         let width = self.feather_mm.max(pitch);
-        let disk = falloff(r - self.radius_mm, width);
-        let stop = falloff((r - self.radius_mm).abs() - 0.5 * self.width_mm, width);
+        let circle = |a: f64, b: f64, radius: f64| {
+            if self.feather_mm == 0. {
+                crate::pupil::disk(a, b, radius, pitch)
+            } else {
+                falloff(a.hypot(b) - radius, width)
+            }
+        };
+        let disk = || circle(x0, y0, self.radius_mm);
+        let stop = || {
+            let half = 0.5 * self.width_mm;
+            if self.feather_mm == 0. {
+                circle(x0, y0, self.radius_mm + half) - circle(x0, y0, self.radius_mm - half)
+            } else {
+                falloff((r - self.radius_mm).abs() - half, width)
+            }
+        };
         let (sin, cos) = self.angle_deg.to_radians().sin_cos();
         let projection = x0 * cos + y0 * sin;
 
         match self.preset {
-            LowPass => C::from(disk),
-            HighPass | DarkField => C::from(1. - disk),
-            BandPass => C::from(stop),
-            BandStop => C::from(1. - stop),
+            LowPass => C::from(disk()),
+            HighPass | DarkField => C::from(1. - disk()),
+            BandPass => C::from(stop()),
+            BandStop => C::from(1. - stop()),
             Directional => C::from(
-                (1. - disk) * falloff((y0 * cos - x0 * sin).abs() - 0.5 * self.width_mm, width),
+                (1. - disk()) * falloff((y0 * cos - x0 * sin).abs() - 0.5 * self.width_mm, width),
             ),
             Derivative => C::i() * (projection / self.radius_mm).clamp(-1., 1.),
             Laplacian => C::from(-(r / self.radius_mm).powi(2).min(1.)),
             Notch | Isolate => {
-                let other = falloff((x + cx).hypot(y + cy) - self.radius_mm, width);
-                let pair = disk.max(other);
+                let other = circle(x + cx, y + cy, self.radius_mm);
+                let pair = disk().max(other);
                 C::from(if self.preset == Notch {
                     1. - pair
                 } else {
                     pair
                 })
             }
-            Sharpen => C::from(1. - 0.72 * disk),
-            PhaseContrast => C::from_polar(1., self.phase_deg.to_radians() * disk),
+            Sharpen => C::from(1. - 0.72 * disk()),
+            PhaseContrast => C::from_polar(1., self.phase_deg.to_radians() * disk()),
             Vortex if r <= 1e-14 && self.charge != 0 => C::default(),
             Vortex => C::from_polar(1., self.charge as f64 * y0.atan2(x0)),
             Knife => C::from(falloff(-projection, width)),
