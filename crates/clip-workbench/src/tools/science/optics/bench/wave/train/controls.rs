@@ -132,7 +132,7 @@ impl Lab {
         let before = p.scene[ordered[last - 1]].pos.x;
         let mut target = p.scene[plate].pos;
         let mut z = target.x - before;
-        let end = (10000. - before).min(1000.).max(0.001);
+        let end = (10000. - before).clamp(0.001, 1000.);
         if ui
             .add(
                 Slider::new(&mut z, 0.001..=end)

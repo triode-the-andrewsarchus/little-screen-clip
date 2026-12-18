@@ -21,10 +21,7 @@ struct Glass<'a> {
 
 impl<'a> Glass<'a> {
     fn new(part: &'a Part, nm: f64) -> Result<Self, String> {
-        let prescription = part
-            .lens
-            .clone()
-            .unwrap_or_else(|| Prescription::from_part(part));
+        let prescription = part.lens.unwrap_or_else(|| Prescription::from_part(part));
         let mut amplitude = C::from(1.);
         let mut index = [1.; 3];
         for i in 0..=prescription.layers {

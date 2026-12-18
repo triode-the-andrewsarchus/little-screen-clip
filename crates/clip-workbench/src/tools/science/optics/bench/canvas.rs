@@ -1841,8 +1841,10 @@ mod tests {
 
     #[test]
     fn rotated_lens_grips_follow_the_local_axes_and_flip_the_focal_sign() {
-        let mut bench = Bench::default();
-        bench.selected = 1;
+        let mut bench = Bench {
+            selected: 1,
+            ..Default::default()
+        };
         let lens = &mut bench.project.scene[1];
         lens.angle = 30.;
         let start = lens.pos;

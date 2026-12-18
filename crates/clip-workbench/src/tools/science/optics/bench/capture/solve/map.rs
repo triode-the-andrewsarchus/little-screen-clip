@@ -304,7 +304,7 @@ impl Map {
         pixels
             .try_reserve_exact(header.width as usize * header.height as usize)
             .map_err(|e| e.to_string())?;
-        for raw in payload.chunks_exact(48) {
+        for raw in payload.as_chunks::<48>().0 {
             let [i, q, u, v] = header.stokes_at(raw)?;
             pixels.push(Pixel {
                 i,

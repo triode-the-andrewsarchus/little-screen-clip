@@ -210,8 +210,8 @@ impl Solver<'_> {
         let mut clipped = 0;
         for (k, frame) in images.iter().enumerate() {
             let reading = self.registration.sample(k, frame, x, y);
-            for c in 0..3 {
-                samples[c][k] = f64::from(reading.value[c]) * f64::from(self.registration.gain[k]);
+            for (c, channel) in samples.iter_mut().enumerate() {
+                channel[k] = f64::from(reading.value[c]) * f64::from(self.registration.gain[k]);
                 if f64::from(reading.peak[c]) >= self.options.white {
                     clipped |= 1 << c;
                 }

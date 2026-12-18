@@ -206,7 +206,7 @@ fn raster_bytes(image: image::DynamicImage, format: image::ImageFormat) -> Vec<u
 #[test]
 fn linearizes_before_averaging_and_keeps_sub_byte_precision_in_tiff() {
     let image = image::ImageBuffer::from_fn(1920, 8, |x, _| {
-        Rgb([if x % 2 == 0 { 0 } else { 65535u16 }, 16384, 16385])
+        Rgb([if x.is_multiple_of(2) { 0 } else { 65535u16 }, 16384, 16385])
     });
     let bytes = raster_bytes(
         image::DynamicImage::ImageRgb16(image),
@@ -253,7 +253,7 @@ fn linear_full_stokes_capture_fits_native_float_exr_and_preserves_origin() {
     options.analyzer[4].delay = [84., 90., 101.];
     options.analyzer[5].transmission = 0.83;
     let state = |x: u32, k: usize| {
-        let i = if x % 2 == 0 { 2.4 } else { 0.71 };
+        let i = if x.is_multiple_of(2) { 2.4 } else { 0.71 };
         [i, -0.12, 0.25, [-0.1, 0.4, 0.05][k]]
     };
     let shots = options

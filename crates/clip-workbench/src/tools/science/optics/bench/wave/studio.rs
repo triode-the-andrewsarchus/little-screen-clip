@@ -104,7 +104,7 @@ impl Open {
 }
 
 enum Delivered {
-    Loaded(DecodedImageData, Sampling),
+    Loaded(Box<DecodedImageData>, Sampling),
     Edited(ImageArtwork, Target),
 }
 
@@ -146,7 +146,7 @@ impl Session {
         self.error = None;
         self.pending = Some(Task::start_unbounded(BackgroundJobs::global(), move |_| {
             Ok(Delivered::Loaded(
-                DecodedImageData::from_rendered(image)?,
+                Box::new(DecodedImageData::from_rendered(image)?),
                 sampling,
             ))
         }));
@@ -182,7 +182,7 @@ impl Session {
         self.pending = None;
         match done.map_err(|e| e.to_string()).and_then(|v| v) {
             Ok(Delivered::Loaded(data, sampling)) => {
-                self.open = Some(Open::new(data, sampling, config))
+                self.open = Some(Open::new(*data, sampling, config))
             }
             Ok(Delivered::Edited(pixels, target)) => return Some((pixels, target)),
             Err(e) => self.error = Some(e),

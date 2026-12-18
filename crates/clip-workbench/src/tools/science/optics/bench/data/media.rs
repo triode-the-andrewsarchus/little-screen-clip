@@ -107,7 +107,7 @@ mod tests {
         let ctx = Context::default();
         let mut export = ToolExport::default();
         let g = Grid::new(256, 0.008, 510.).unwrap();
-        let s = Field::generate(g, |x, y| C::new(x, y));
+        let s = Field::generate(g, C::new);
         let p = Field::generate(g, |x, y| C::from_polar(0.125, x + y));
         let field = archive::encode_field(&s, Some(&p), "intermediate").unwrap();
         for (kind, bytes) in [
