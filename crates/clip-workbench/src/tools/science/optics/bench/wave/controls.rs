@@ -344,23 +344,24 @@ impl Lab {
             }
         }
         if s.mode == Mode::Relay {
-            if !s.input.independent() {
-                polarized::illumination(ui, s);
-                illumination::controls(ui, s, project.nm);
-            }
-            ensemble::controls(ui, s);
-            if s.input.independent() || s.jones_relay() {
-                polarized::controls(ui, s, project.nm);
-            }
+            self.relay_light(ui, s, project.nm);
         }
         if s.input != Input::Complex {
             wavelengths(ui, s);
         }
         ui.weak("A photo supplies no measured optical phase or new viewpoint.");
-        if s.mode == Mode::Relay
-            && !s.input.independent()
-            && (s.coherence() > 0. || s.patch.is_some())
-        {
+    }
+
+    fn relay_light(&mut self, ui: &mut Ui, s: &mut Settings, nm: f64) {
+        if !s.input.independent() {
+            polarized::illumination(ui, s);
+            illumination::controls(ui, s, nm);
+        }
+        ensemble::controls(ui, s);
+        if s.input.independent() || s.jones_relay() {
+            polarized::controls(ui, s, nm);
+        }
+        if !s.input.independent() && (s.coherence() > 0. || s.patch.is_some()) {
             self.patch_controls(ui, s);
         }
     }
@@ -640,6 +641,26 @@ fn coordinates(ui: &mut Ui, view: View, i: usize, g: Grid, s: &Settings) {
     }
 }
 
+fn detector_sample(ui: &mut Ui, r: &ResultSet, view: View, i: usize) {
+    if view == View::Difference {
+        if let Some(delta) = r.difference.get(i) {
+            ui.monospace(format!("|ΔI| {delta:.6}"));
+        }
+        return;
+    }
+    if let Some(error) = &r.uncertainty {
+        error.readout(
+            ui,
+            i,
+            r.observed(Plane::Output, i)[0],
+            view == View::SamplingError,
+        );
+    }
+    if let Some(intensity) = r.detected.get(i) {
+        ui.label(format!("Detected I {intensity:.6}"));
+    }
+}
+
 pub(super) fn readout(ui: &mut Ui, r: &ResultSet, view: View, i: usize, s: &Settings) {
     let Some(data) = r.plane(view.plane()) else {
         return;
@@ -658,29 +679,11 @@ pub(super) fn readout(ui: &mut Ui, r: &ResultSet, view: View, i: usize, s: &Sett
         polarized::local_axis(ui, pupil.axes(data.field())(i));
         return;
     }
-    if view.plane() == Plane::Output
-        && let Some(error) = &r.uncertainty
-    {
-        error.readout(
-            ui,
-            i,
-            r.observed(Plane::Output, i)[0],
-            view == View::SamplingError,
-        );
-        if view == View::SamplingError {
+    if view.plane() == Plane::Output {
+        detector_sample(ui, r, view, i);
+        if matches!(view, View::SamplingError | View::Difference) {
             return;
         }
-    }
-    if view == View::Difference {
-        if let Some(delta) = r.difference.get(i) {
-            ui.monospace(format!("|ΔI| {delta:.6}"));
-        }
-        return;
-    }
-    if view.plane() == Plane::Output
-        && let Some(intensity) = r.detected.get(i)
-    {
-        ui.label(format!("Detected I {intensity:.6}"));
     }
     if matches!(data.as_ref(), process::Data::Jones(_)) && r.has_phase(view) {
         ui.weak(if r.p_component {

@@ -199,14 +199,21 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// Serialized frame order skips empty slots while retaining each
+    /// populated frame's original instrument and registration index.
+    fn frames(&self) -> impl Iterator<Item = (usize, &Exposure)> {
+        self.exposures
+            .iter()
+            .enumerate()
+            .filter_map(|(i, slot)| slot.as_ref().map(|frame| (i, frame)))
+    }
+
     fn payload_len(&self) -> Result<u64, String> {
         if !self.options.valid() || self.exposures.len() != self.options.count {
             return Err("Invalid capture calibration or number of analyzer slots.".into());
         }
-        self.exposures
-            .iter()
-            .flatten()
-            .try_fold(0u64, |total, frame| Ok(total + frame.bytes()? as u64))
+        self.frames()
+            .try_fold(0u64, |total, (_, frame)| Ok(total + frame.bytes()? as u64))
     }
 
     fn prefix(&self) -> Result<Vec<u8>, String> {

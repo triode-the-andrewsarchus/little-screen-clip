@@ -74,11 +74,21 @@ impl Key {
     // A slight motion can finish displaying while the latest geometry
     // is queued. Changing the apparatus or selected port supersedes it.
     fn same_layout(&self, next: &Self) -> bool {
-        if self.settings.mode != Mode::Train {
-            return true;
+        let (from, to) = (&self.settings, &next.settings);
+        if from.mode != to.mode || from.input != to.input || from.object_beam != to.object_beam {
+            return false;
         }
-        let a = &self.settings.train;
-        let b = &next.settings.train;
+        match from.mode {
+            Mode::Relay => {
+                return from.jones_relay() == to.jones_relay()
+                    && from.relay.model == to.relay.model
+                    && from.phase_sampling() == to.phase_sampling();
+            }
+            Mode::Experiment => return from.experiment.kind == to.experiment.kind,
+            Mode::Train => {}
+        }
+        let a = &from.train;
+        let b = &to.train;
         a.station == b.station
             && a.folded.same_ports(&b.folded)
             && self
@@ -94,11 +104,6 @@ impl Key {
         let quick = a.samples * a.padding <= 256
             && (!a.phase_sampling() || a.probes.exposures() <= INTERACTIVE_PROBES);
         (quick || self.same_arrival(next))
-            && a.mode == b.mode
-            && a.input == b.input
-            && a.jones_relay() == b.jones_relay()
-            && a.object_beam == b.object_beam
-            && a.experiment.kind == b.experiment.kind
             && a.rgb == b.rgb
             && a.padding == b.padding
             && self.photo == next.photo

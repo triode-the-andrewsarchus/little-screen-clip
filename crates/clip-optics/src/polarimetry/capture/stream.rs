@@ -80,8 +80,7 @@ pub fn encode<'a>(
         output.write_all(block).map_err(|e| e.to_string())
     };
     put(&manifest.prefix()?)?;
-    for (i, slot) in manifest.exposures.iter().enumerate() {
-        let Some(frame) = slot else { continue };
+    for (i, frame) in manifest.frames() {
         let samples = source(i).ok_or("Missing exposure in capture.")?;
         if samples.layout() != (frame.encoding, frame.bytes()?) {
             return Err(format!("Exposure {} has changed size or encoding.", i + 1));
@@ -154,16 +153,15 @@ pub fn decode(
     let (manifest, prefix) = Manifest::parse(input, length)?;
     let mut hash = Sha256::new();
     hash.update(&prefix);
-    for (i, slot) in manifest.exposures.iter().enumerate() {
-        let Some(frame) = slot else { continue };
+    let mut fill = |buf: &mut [u8]| {
         check(cancel)?;
-        let data = read_frame(frame, |buf| {
-            check(cancel)?;
-            input.read_exact(buf).map_err(|e| e.to_string())?;
-            hash.update(buf);
-            Ok(())
-        })?;
-        receive(i, frame, data)?;
+        input.read_exact(buf).map_err(|e| e.to_string())?;
+        hash.update(buf);
+        Ok(())
+    };
+    for (i, frame) in manifest.frames() {
+        check(cancel)?;
+        receive(i, frame, read_frame(frame, &mut fill)?)?;
     }
     crate::archive::checked::verify(hash, input)?;
     check(cancel)?;
