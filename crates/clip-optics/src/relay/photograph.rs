@@ -18,11 +18,11 @@ pub struct Layout {
 }
 
 fn efficient(mut n: usize) -> bool {
-    if n % 2 != 0 {
+    if !n.is_multiple_of(2) {
         return false;
     }
     for radix in [2, 3, 5] {
-        while n % radix == 0 {
+        while n.is_multiple_of(radix) {
             n /= radix;
         }
     }

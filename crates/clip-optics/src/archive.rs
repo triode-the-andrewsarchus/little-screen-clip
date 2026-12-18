@@ -198,7 +198,7 @@ impl Header {
         }
         let (words, _) = raw.as_chunks::<8>();
         let mut axes = [C::default(); 2];
-        for (z, pair) in axes.iter_mut().zip(words.chunks_exact(2)) {
+        for (z, pair) in axes.iter_mut().zip(words.as_chunks::<2>().0) {
             *z = C::new(f64::from_le_bytes(pair[0]), f64::from_le_bytes(pair[1]));
             if !z.is_finite() {
                 return Err("The field contains a non-finite amplitude.".into());
@@ -285,7 +285,7 @@ mod tests {
 
     #[test]
     fn scalar_archive_fills_the_missing_axis_and_rejects_nan() {
-        let field = Field::generate(Grid::new(8, 0.1, 510.).unwrap(), |x, y| C::new(x, y));
+        let field = Field::generate(Grid::new(8, 0.1, 510.).unwrap(), C::new);
         let mut bytes = encode_field(&field, None, "object").unwrap();
         let (_, out) = decode_field(&bytes).unwrap();
         assert_eq!(out.components()[0].samples(), field.samples());
