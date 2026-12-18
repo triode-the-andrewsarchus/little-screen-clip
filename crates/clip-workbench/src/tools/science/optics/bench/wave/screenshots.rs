@@ -64,9 +64,7 @@ fn workshop(w: Workshop) -> Harness<'static, Workshop> {
         .build_ui_state(|ui, w: &mut Workshop| w.show(ui), w)
 }
 
-#[test]
-#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
-fn render_folded_paths() {
+fn folded_example(label: &str) -> Harness<'static, Workshop> {
     let mut w = Workshop::default();
     w.bench.project.wave.active = true;
     w.bench.project.wave.mode = Mode::Train;
@@ -74,36 +72,33 @@ fn render_folded_paths() {
     h.run_steps(3);
     h.get_by_label("Folded paths").click();
     h.run_steps(3);
-    h.get_by_label("Michelson").click();
+    h.get_by_label(label).click();
     h.hover_at(egui::pos2(850., 21.));
+    h
+}
+
+fn port_fraction(h: &Harness<'_, Workshop>) -> f64 {
+    h.state()
+        .bench
+        .wave
+        .job
+        .result
+        .as_ref()
+        .unwrap()
+        .port_fraction
+        .unwrap()
+}
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_folded_paths() {
+    let mut h = folded_example("Michelson");
     capture(&mut h, "folded");
-    assert!(
-        h.state()
-            .bench
-            .wave
-            .job
-            .result
-            .as_ref()
-            .unwrap()
-            .port_fraction
-            .unwrap()
-            > 0.96
-    );
+    assert!(port_fraction(&h) > 0.96);
     h.get_by_label("+λ/4").click();
     h.hover_at(egui::pos2(850., 21.));
     capture(&mut h, "folded-dark");
-    assert!(
-        h.state()
-            .bench
-            .wave
-            .job
-            .result
-            .as_ref()
-            .unwrap()
-            .port_fraction
-            .unwrap()
-            < 1e-6
-    );
+    assert!(port_fraction(&h) < 1e-6);
     h.get_by_label("Restore").click();
     h.run_steps(2);
     let mirror = h.get_by_label("Select Plane mirror 3").rect().center();
@@ -123,18 +118,7 @@ fn render_folded_paths() {
     h.run_steps(2);
     h.get_by_label("Before / after").click();
     capture(&mut h, "folded-probe");
-    assert!(
-        h.state()
-            .bench
-            .wave
-            .job
-            .result
-            .as_ref()
-            .unwrap()
-            .port_fraction
-            .unwrap()
-            < 1e-10
-    );
+    assert!(port_fraction(&h) < 1e-10);
 }
 
 #[test]
@@ -814,4 +798,32 @@ fn render_phase_design() {
         h.state().bench.project.wave.image_mask,
         ImageMask::PhaseCode
     );
+}
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_cavity_benches() {
+    let mut h = folded_example("Fabry–Pérot");
+    capture(&mut h, "cavity");
+    let bright = port_fraction(&h);
+    h.get_by_label("Antiresonate").click();
+    capture(&mut h, "cavity-dark");
+    let dark = port_fraction(&h);
+    assert!(bright > 0.8 && dark < 0.2, "{bright} vs {dark}");
+    h.get_by_label("1 · Source return").click();
+    capture(&mut h, "cavity-return");
+    assert!(port_fraction(&h) > 0.8);
+    h.get_by_label("Resonate").click();
+    h.run_steps(3);
+    h.set_size(vec2(680., 490.));
+    capture(&mut h, "cavity-small");
+    h.set_size(vec2(1280., 850.));
+    h.run_steps(3);
+    h.get_by_label("Ring").click();
+    h.hover_at(egui::pos2(850., 21.));
+    capture(&mut h, "ring");
+    assert!(port_fraction(&h) > 2.);
+    h.get_by_label("8 · Plate").click();
+    capture(&mut h, "ring-through");
+    assert!(port_fraction(&h) < 1.01);
 }

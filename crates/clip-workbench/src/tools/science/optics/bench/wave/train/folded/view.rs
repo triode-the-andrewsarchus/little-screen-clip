@@ -203,6 +203,33 @@ fn lengths(ui: &mut Ui, p: &Project, routes: &[&Route], wide: bool) {
     }
 }
 
+impl Layout {
+    pub(super) fn budget(&self, ui: &mut Ui, p: &Project, count: usize, width: f32) {
+        if !self.stopped.is_empty() {
+            let nm = p.wave.reference_nm(p.nm);
+            let percent = 100. * self.remaining_power(&p.scene, nm);
+            let text = if width >= 470. {
+                format!("{count} paths · at limit ≤ {percent:.2e}%")
+            } else {
+                format!("{count} · ≤ {percent:.1e}% left")
+            };
+            let color = if percent >= 0.01 {
+                ui.visuals().warn_fg_color
+            } else {
+                ui.visuals().weak_text_color()
+            };
+            ui.colored_label(color,text).on_hover_text(format!(
+                "{count} paths reach the selected port. {} reached the visit limit at {nm:.1} nm. This bounds the sum of their individual powers relative to the input. Interference can amplify the error. Try more visits.",
+                self.stopped.len()
+            ));
+        } else if count > 2 {
+            ui.weak(format!("All {count} arrivals contribute."));
+        } else if width > 655. {
+            ui.weak("Drag a mirror horizontally for travel or vertically for tilt.");
+        }
+    }
+}
+
 impl Lab {
     pub(in super::super) fn folded_strip(&mut self, ui: &mut Ui, p: &mut Project) {
         let Ok(layout) = Layout::new(&p.scene, p.wave.train.folded.visits) else {
@@ -233,14 +260,12 @@ impl Lab {
                     let port=if output==layout.source{"Return"}else{p.scene[output].name()};
                     ui.strong(format!("{} · {port}",output+1));
                     if let Some(r)=&self.job.result && let Some(f)=r.port_fraction{
-                        let label=if wide{format!("{:.3}% at {:.1} nm",100.*f,r.central_nm)}else{format!("{:.2}%",100.*f)};
+                        let label=if wide{format!("Wave {:.3}% at {:.1} nm",100.*f,r.central_nm)}else{format!("{:.2}%",100.*f)};
                         ui.label(label).on_hover_text("Fraction of incident field power reaching this port, integrated over the sampled window.");
                     }
                 });
                 lengths(ui,p,&routes,wide);
-                if width>655.{
-                    ui.weak("Drag a mirror horizontally for travel or vertically for tilt.");
-                }
+                layout.budget(ui,p,n,width);
             });
         });
     }

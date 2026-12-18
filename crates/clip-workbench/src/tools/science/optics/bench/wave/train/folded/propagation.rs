@@ -154,26 +154,22 @@ impl Pass<'_> {
     }
 }
 
-impl Plan {
-    fn notes(&self, scene: &[Part], nm: f64) -> Vec<String> {
-        let mut notes = self.warnings.clone();
-        if !self.stopped.is_empty() {
-            let fraction: f64 = self
-                .stopped
-                .iter()
-                .map(|route| {
-                    route
-                        .0
-                        .iter()
-                        .map(|step| step.port_power(&scene[step.id], nm))
-                        .product::<f64>()
-                })
-                .sum();
-            notes.push(format!("Visit limit reached on {} path(s) at {nm:.1} nm. Remaining isolated power ≤ {:.2e}% of input. Interference can amplify the error. Compare more passes.",self.stopped.len(),100.*fraction));
-        }
-        notes
+impl Layout {
+    pub(super) fn remaining_power(&self, scene: &[Part], nm: f64) -> f64 {
+        self.stopped
+            .iter()
+            .map(|route| {
+                route
+                    .0
+                    .iter()
+                    .map(|step| step.port_power(&scene[step.id], nm))
+                    .product::<f64>()
+            })
+            .sum()
     }
+}
 
+impl Plan {
     pub fn pass(
         &self,
         s: &Setup,
@@ -192,7 +188,7 @@ impl Plan {
             setup: s,
             cache: cache.band(scene, input, s.model, &self.routes),
             scene,
-            notes: self.notes(scene, input.grid().nm()),
+            notes: self.warnings.clone(),
             selection: None,
             cancel,
         };

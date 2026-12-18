@@ -209,6 +209,10 @@ fn repeated_normal_incidence_matches_both_cavity_ports_with_partial_coherence() 
         let layout = Layout::new(&p.scene, visits).unwrap();
         assert_eq!(layout.routes.len(), 2 * visits + 1);
         assert_eq!(layout.stopped.len(), 1);
+        close(
+            layout.remaining_power(&p.scene, p.nm),
+            0.54 * (0.46f64 * 0.72).powi(visits as i32),
+        );
         let theory = Cavity {
             mirrors: [0.46, 0.72],
             gap_mm: p.scene[2].pos.x - p.scene[1].pos.x,

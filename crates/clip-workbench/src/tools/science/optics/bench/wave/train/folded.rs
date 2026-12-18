@@ -2,6 +2,7 @@
 //! output paths before allocating fields. Feedback requires an explicit
 //! visit limit. Other budget overruns always abort the entire calculation.
 mod cache;
+mod cavity;
 mod controls;
 pub(super) use cache::Cache;
 mod example;
@@ -53,7 +54,6 @@ impl Options {
 pub(super) struct Plan {
     pub source: usize,
     routes: Vec<Route>,
-    stopped: Vec<Route>,
     warnings: Vec<String>,
 }
 
@@ -77,18 +77,10 @@ impl Plan {
                 "Separate the two sides of the receiving plane before combining waves.".into(),
             );
         }
-        let len = routes.len();
-        let mut warnings = layout.warnings;
-        if len > 2 {
-            warnings.push(format!(
-                "All {len} paths contribute. The two shown start with the selected arm."
-            ));
-        }
         Ok(Self {
             source: layout.source,
-            stopped: layout.stopped,
             routes,
-            warnings,
+            warnings: layout.warnings,
         })
     }
 }

@@ -246,6 +246,7 @@ impl Lab {
         let Some(route) = layout.path(ui, &p.scene, &mut p.wave.train) else {
             return;
         };
+        layout.comparison(ui, p);
         let id = route.0[p.wave.train.station - 1].id;
         if movable(&p.scene[id], &p.wave.train.folded) {
             self.tuner.mirror(ui, p, id);
