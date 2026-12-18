@@ -9,6 +9,7 @@ pub mod crystal;
 pub mod experiment;
 pub mod field;
 pub mod formula;
+pub mod gradient;
 pub mod hybrid;
 pub mod mask;
 pub mod photoelastic;

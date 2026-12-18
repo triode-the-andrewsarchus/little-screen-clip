@@ -17,6 +17,18 @@ pub fn reference(dir: nalgebra::Vector3<f64>) -> nalgebra::Vector3<f64> {
     (anchor - dir * dir.dot(&anchor)).normalize()
 }
 
+/// Parallel-transport a transverse axis on the shortest great-circle arc
+/// from one unit ray direction to the next. Exactly antipodal directions
+/// require an explicit incidence frame (e.g. a mirror).
+pub fn transport(
+    axis: nalgebra::Vector3<f64>,
+    from: nalgebra::Vector3<f64>,
+    to: nalgebra::Vector3<f64>,
+) -> Option<nalgebra::Vector3<f64>> {
+    let denom = 1. + from.dot(&to);
+    (denom > 1e-12).then(|| axis - (from + to) * (axis.dot(&to) / denom))
+}
+
 #[derive(Debug, Clone)]
 pub struct Jones {
     s: Field,
