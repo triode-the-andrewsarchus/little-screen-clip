@@ -64,6 +64,7 @@ enum Loaded {
     PacketCapture(Box<super::packets_view::Viewer>),
     CanCapture(Box<super::can_view::Viewer>),
     PulseSignals(Box<super::pulse_view::Viewer>),
+    Optical(Box<super::optical_view::Viewer>),
     Tags(Box<super::tags_view::Viewer>),
     RadioProgramming(Box<super::radio_view::Viewer>),
     Flowgraph(Box<super::flowgraph_view::Viewer>),
@@ -97,6 +98,7 @@ enum ViewerSession {
     PacketCapture(Box<super::packets_view::Viewer>),
     CanCapture(Box<super::can_view::Viewer>),
     PulseSignals(Box<super::pulse_view::Viewer>),
+    Optical(Box<super::optical_view::Viewer>),
     Tags(Box<super::tags_view::Viewer>),
     RadioProgramming(Box<super::radio_view::Viewer>),
     Flowgraph(Box<super::flowgraph_view::Viewer>),
@@ -612,6 +614,7 @@ impl Viewers {
                 | ViewerSession::RfComparison(_)
                 | ViewerSession::PacketCapture(_)
                 | ViewerSession::CanCapture(_)
+                | ViewerSession::Optical(_)
                 | ViewerSession::PulseSignals(_)
                 | ViewerSession::Tags(_)
                 | ViewerSession::RadioProgramming(_)
@@ -1041,6 +1044,7 @@ impl Viewers {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
+    Optical(clip_optics::archive::Media),
     Archive,
     Document(Format),
     Image { max_bytes: usize },
@@ -1066,7 +1070,9 @@ fn image_kind(path: &Path) -> Option<Kind> {
 }
 
 fn kind(path: &Path) -> Kind {
-    if super::container_preview::inventory::archive(path) {
+    if let Some(media) = super::optical_view::media(path) {
+        Kind::Optical(media)
+    } else if super::container_preview::inventory::archive(path) {
         Kind::Archive
     } else if path
         .extension()
@@ -1275,6 +1281,9 @@ fn load_scoped(
         return Ok(preview);
     }
     match checked_file_kind(path, metadata.len(), cancelled)? {
+        Kind::Optical(media) => super::optical_view::Viewer::load(path, media, cancelled)
+            .map(Box::new)
+            .map(Loaded::Optical),
         Kind::Archive => super::container_preview::archive::Viewer::load(path, cancelled)
             .map(Box::new)
             .map(Loaded::Archive),
@@ -1477,6 +1486,7 @@ fn session(
             viewer.set_check(check);
             ViewerSession::CanCapture(viewer)
         }
+        Loaded::Optical(viewer) => ViewerSession::Optical(viewer),
         Loaded::PulseSignals(viewer) => ViewerSession::PulseSignals(viewer),
         Loaded::Tags(mut viewer) => {
             viewer.set_check(check);
@@ -1598,6 +1608,7 @@ fn render(
         ViewerSession::RfComparison(state) => state.ui(ui, close, palette),
         ViewerSession::PacketCapture(state) => state.ui(ui, close, palette, copies),
         ViewerSession::CanCapture(state) => state.ui(ui, close, palette, copies),
+        ViewerSession::Optical(state) => state.ui(ui, close, palette, copies),
         ViewerSession::PulseSignals(state) => state.ui(ui, close, palette),
         ViewerSession::Tags(state) => state.ui(ui, close, palette, copies),
         ViewerSession::RadioProgramming(state) => state.ui(ui, close, palette),
@@ -1618,6 +1629,29 @@ mod tests {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn optical_field_opens_through_the_guarded_files_session() {
+        use clip_optics::{
+            archive,
+            field::{Field, Grid},
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("beam.lscfield");
+        let g = Grid::new(8, 0.025, 550.).unwrap();
+        let wave = Field::generate(g, |_, _| 1.0.into());
+        std::fs::write(&file, archive::encode_field(&wave, None, "Beam").unwrap()).unwrap();
+        let (loaded, source) = load_file_session(
+            &file,
+            &AppConfig::default(),
+            None,
+            little_clip_core::eda::CompanionScope::Local,
+            &false.into(),
+        )
+        .unwrap();
+        assert!(matches!(loaded, Loaded::Optical(_)));
+        assert_eq!(source, Some(FileSource::capture(&file).unwrap()));
     }
 
     #[test]

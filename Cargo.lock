@@ -1783,6 +1783,7 @@ dependencies = [
  "clip-constellation",
  "clip-file-formats",
  "clip-geography",
+ "clip-optics",
  "clip-search",
  "clip-similarity",
  "clip-studios",

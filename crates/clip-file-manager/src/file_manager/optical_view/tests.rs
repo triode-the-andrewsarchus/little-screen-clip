@@ -1,0 +1,140 @@
+use super::*;
+use clip_optics::{
+    C,
+    archive::{self, Header, Origin, Simulation},
+    field::{Field, Grid},
+    mask::{Mask, Preset},
+};
+use egui_kittest::{Harness, kittest::Queryable};
+use std::io::Write;
+
+fn sample(name: &str, bytes: &[u8]) -> Result<Viewer, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    std::fs::write(&path, bytes).unwrap();
+    Viewer::load(&path, media(&path).unwrap(), &false.into())
+}
+
+#[test]
+fn file_inspector_keeps_binary_field_phase_and_switches_axes() {
+    let g = Grid::new(32, 0.012, 610.).unwrap();
+    let x = Field::generate(g, |u, v| C::new(u + 0.7, v));
+    let y = Field::generate(g, |_, _| C::i());
+    let bytes = archive::encode_field(&x, Some(&y), "After plate").unwrap();
+    let v = sample("exit.LSCFIELD", &bytes).unwrap();
+    assert_eq!(v.raw.as_deref(), Some(&bytes));
+    let map = v.image.as_ref().unwrap();
+    let mid = 16 * 32 + 16;
+    assert_eq!(map.position(mid), [16, 16]);
+    let [i, q, u, c] = map.samples[mid].state(None);
+    assert!(
+        (i - 1.49).abs() < 1e-10 && (q + 0.51).abs() < 1e-10 && u == 0. && (c - 1.4).abs() < 1e-12
+    );
+    let palette = crate::ui_appearance::palette(Default::default());
+    let mut h = Harness::builder()
+        .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+        .with_size(egui::vec2(1120., 780.))
+        .build_ui_state(
+            |ui, v: &mut Viewer| v.ui(ui, &mut false, &palette, &mut Copies::default()),
+            v,
+        );
+    h.get_by_label("P phase").click();
+    h.run_steps(3);
+    assert_eq!(h.state().page, 3);
+    assert!(h.query_by_label("Copy field").is_some());
+    assert!(h.query_by_label("Orientation").is_some());
+}
+
+#[test]
+fn physical_mask_needs_an_incident_spectrum_only_for_adaptive_filters() {
+    for preset in [Preset::LowPass, Preset::Matched] {
+        let bytes = Drawing {
+            version: 1,
+            mask: Mask {
+                preset,
+                ..Default::default()
+            },
+        }
+        .encode()
+        .unwrap();
+        let v = sample("aperture.lscmask", &bytes).unwrap();
+        assert_eq!(v.image.is_none(), preset.adaptive());
+        assert_eq!(v.raw.as_deref(), Some(&bytes));
+    }
+    assert!(
+        sample(
+            "aperture.lscmask",
+            br#"{"version":1,"mask":{"width_mm":-1}}"#
+        )
+        .is_err()
+    );
+}
+
+fn detector(width: u32, height: u32) -> Header {
+    Header {
+        width,
+        height,
+        pitch_mm: Some(0.0125),
+        wavelength_nm: None,
+        samples: Samples::StokesRgb32,
+        simulation: Some(Simulation {
+            source: Some(Origin::MeasuredLinear),
+            wavelengths_nm: [645., 520., 431.],
+            rgb: true,
+        }),
+        origin: Origin::Generated,
+        plane: "Measured plus retarder".into(),
+        convention: archive::CONVENTION.into(),
+    }
+}
+
+#[test]
+fn maps_keep_detector_provenance_and_reject_wrong_extensions_and_unphysical_light() {
+    let mut bytes = detector(1, 1).begin().unwrap();
+    for c in [[3f32, 4., 5.], [0.; 3], [0.; 3], [-3., 0., 5.]]
+        .into_iter()
+        .flatten()
+    {
+        bytes.extend_from_slice(&c.to_le_bytes());
+    }
+    let v = sample("camera.lscstokes", &bytes).unwrap();
+    assert!(v.description.contains("MeasuredLinear"));
+    let r = v.image.unwrap();
+    assert_eq!(r.samples[0].state(Some(2)), [5., 0., 0., 5.]);
+    assert!(sample("fake.lscfield", &bytes).is_err());
+    let last = bytes.len() - 4;
+    bytes[last..].copy_from_slice(&6f32.to_le_bytes());
+    assert!(sample("camera.lscstokes", &bytes).is_err());
+    assert!(sample("camera.lscstokes", &bytes[..last]).is_err());
+}
+
+#[test]
+fn large_stokes_map_reads_only_a_bounded_grid_and_never_copies_a_partial_map() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scan.lscstokes");
+    let h = detector(512, 6000);
+    let mut f = std::fs::File::create(&path).unwrap();
+    let bytes = h.begin().unwrap();
+    f.write_all(&bytes).unwrap();
+    f.set_len((bytes.len() + 512 * 6000 * 48) as u64).unwrap();
+    drop(f);
+    let v = Viewer::load(&path, Media::Stokes, &false.into()).unwrap();
+    assert!(v.raw.is_none());
+    let r = v.image.unwrap();
+    assert_eq!(r.size, [66, 768]);
+    assert_eq!(r.position(0), [3, 3]);
+    assert_eq!(r.position(r.samples.len() - 1), [508, 5996]);
+    assert!(Viewer::load(&path, Media::Stokes, &true.into()).is_err());
+}
+
+#[test]
+fn optical_copy_checks_even_pixels_skipped_by_the_viewer() {
+    let mut data = detector(2048, 1).begin().unwrap();
+    let first = data.len();
+    data.resize(first + 2048 * 48, 0);
+    assert!(Raster::validate_copy(&data, &false.into()).is_ok());
+    data[first..first + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+    let v = sample("skip.lscstokes", &data).unwrap();
+    assert_eq!(v.image.unwrap().position(0), [1, 0]);
+    assert!(Raster::validate_copy(&data, &false.into()).is_err());
+}

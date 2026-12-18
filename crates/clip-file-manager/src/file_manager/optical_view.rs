@@ -1,0 +1,272 @@
+//! Read-only inspection of portable optical data. Loading, nearest-sample
+//! decoding and rasterization run on the regular Files viewer worker.
+//! Copying preserves the validated archive, including phase and provenance.
+mod raster;
+use super::preview_copy::Copies;
+use crate::{file_source::ReadCheck, shell::StudioShell};
+use clip_optics::archive::{Drawing, Media, Samples};
+use egui::{Color32, Rect, Sense, TextureHandle, TextureOptions, Ui, vec2};
+use little_clip_core::{clipboard::copy_bytes_to_system_clipboard, palette::AppPalette};
+use raster::{Pixel, Raster};
+use std::{
+    io::{Cursor, Read},
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+pub(super) fn media(path: &Path) -> Option<Media> {
+    Media::for_extension(path.extension()?.to_str()?)
+}
+
+pub(super) struct Viewer {
+    kind: Media,
+    raw: Option<Arc<Vec<u8>>>,
+    pub(super) title: String,
+    description: String,
+    image: Option<Raster>,
+    texture: Option<TextureHandle>,
+    page: usize,
+    sample: Option<usize>,
+    band: Option<usize>,
+}
+
+impl Viewer {
+    pub fn load(path: &Path, kind: Media, cancel: &AtomicBool) -> Result<Self, String> {
+        let (mut file, identity) = ReadCheck::default().open(path, None, cancel)?;
+        let length = file.metadata().map_err(|e| e.to_string())?.len();
+        let raw = if length <= kind.details().2 as u64 {
+            let mut data = Vec::new();
+            data.try_reserve_exact(length as usize)
+                .map_err(|e| e.to_string())?;
+            data.resize(length as usize, 0);
+            for strip in data.chunks_mut(1 << 20) {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("Cancelled optical preview.".into());
+                }
+                file.read_exact(strip).map_err(|e| e.to_string())?;
+            }
+            Some(Arc::new(data))
+        } else {
+            None
+        };
+        let (description, image) = match kind {
+            Media::Mask => {
+                let bytes = raw.as_deref().ok_or("Optical mask exceeds 1 MiB.")?;
+                Self::drawing(bytes, cancel)?
+            }
+            _ => {
+                let raster = if let Some(ref bytes) = raw {
+                    Raster::read(&mut Cursor::new(bytes.as_slice()), length, kind, cancel)?
+                } else {
+                    Raster::read(&mut file, length, kind, cancel)?
+                };
+                (Self::describe(&raster), Some(raster))
+            }
+        };
+        identity.check_file(&file)?;
+        let title = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        Ok(Self {
+            kind,
+            raw,
+            title,
+            description,
+            image,
+            texture: None,
+            page: 0,
+            sample: None,
+            band: None,
+        })
+    }
+
+    fn drawing(bytes: &[u8], cancel: &AtomicBool) -> Result<(String, Option<Raster>), String> {
+        let mask = Drawing::read(bytes)?;
+        let mut description = format!(
+            "{} · center ({:+.4}, {:+.4}) mm · radius {:.4} mm · {} drawings",
+            mask.preset.name(),
+            mask.center_mm[0],
+            mask.center_mm[1],
+            mask.radius_mm,
+            mask.strokes.len()
+        );
+        if mask.preset.adaptive() {
+            description.push_str(
+                " · Needs an input spectrum. Open with a coherent object in the 4f processor.",
+            );
+            return Ok((description, None));
+        }
+        description.push_str(" · Reference illumination at 550 nm");
+        Ok((description, Some(Raster::mask(&mask, cancel)?)))
+    }
+
+    fn describe(r: &Raster) -> String {
+        let h = &r.header;
+        let mut description = format!("{} · {:?} · {} × {}", h.plane, h.origin, h.width, h.height);
+        if let Some(dx) = h.pitch_mm {
+            description.push_str(&format!(" · {:.5} µm/px", dx * 1e3));
+        }
+        if let Some(sim) = h.simulation {
+            let [r, g, b] = sim.wavelengths_nm;
+            if sim.rgb {
+                description.push_str(&format!(" · {r:.1}, {g:.1}, {b:.1} nm"));
+            }
+            if let Some(origin) = sim.source {
+                description.push_str(&format!(" · source {origin:?}"));
+            }
+        }
+        if let Some(nm) = h.wavelength_nm {
+            description.push_str(&format!(" · {nm:.2} nm"));
+        }
+        description
+    }
+
+    fn copy(&self, ui: &mut Ui, copies: &mut Copies) {
+        let (name, mime, _) = self.kind.details();
+        if let Some(raw) = &self.raw {
+            let copy = egui::Button::new(format!("Copy {name}"));
+            if ui.add_enabled(!copies.busy(), copy)
+                .on_hover_text("Paste the original data into another optical bench with the matching Paste button.")
+                .clicked()
+            {
+                let bytes = raw.clone();
+                let kind = self.kind;
+                copies.start(ui.ctx(), move |cancel| {
+                    if kind != Media::Mask {
+                        // A decimated preview has not visited every sample.
+                        Raster::validate_copy(&bytes, cancel)?;
+                    }
+                    copy_bytes_to_system_clipboard(&bytes, mime).map_err(|e| e.to_string())?;
+                    Ok(format!("Copied optical {name} · {} bytes", bytes.len()))
+                });
+            }
+        } else {
+            ui.weak("Above the clipboard limit. Drag the file to the optical bench.");
+        }
+    }
+
+    pub fn ui(&mut self, ui: &mut Ui, close: &mut bool, palette: &AppPalette, copies: &mut Copies) {
+        let mut header = StudioShell::new(&self.title, crate::icons::Icon::Camera, palette, close)
+            .with_badge(format!("Optical {}", self.kind.details().0), None);
+        header.render_header(ui, |_| {});
+        ui.label(&self.description);
+        ui.horizontal_wrapped(|ui| {
+            self.copy(ui, copies);
+            if let Some(r) = &self.image {
+                for (i, p) in r.pages.iter().enumerate() {
+                    if ui.selectable_value(&mut self.page, i, p.name).changed() {
+                        self.texture = None;
+                    }
+                }
+                if ui
+                    .button("Copy image")
+                    .on_hover_text("Copy this RGB preview only")
+                    .clicked()
+                {
+                    ui.ctx().copy_image(r.pages[self.page].image.clone());
+                }
+            }
+        });
+        let Some(r) = &self.image else {
+            return;
+        };
+        let page = &r.pages[self.page];
+        ui.weak(page.hint);
+        if r.size != [r.header.width as usize, r.header.height as usize] {
+            ui.weak(format!(
+                "{} × {} decimated preview · probes report the original sampled pixels.",
+                r.size[0], r.size[1]
+            ));
+        }
+        let texture = self.texture.get_or_insert_with(|| {
+            ui.ctx().load_texture(
+                "Optical preview",
+                page.image.clone(),
+                TextureOptions::NEAREST,
+            )
+        });
+        let height = (ui.available_height() - 84.).max(24.);
+        let size = vec2(r.size[0] as f32, r.size[1] as f32);
+        let scale = (vec2(ui.available_width(), height) / size).min_elem();
+        let (canvas, hit) =
+            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
+        let image = Rect::from_center_size(canvas.center(), size * scale);
+        ui.painter_at(canvas).image(
+            texture.id(),
+            image,
+            Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+            Color32::WHITE,
+        );
+        if let Some(pos) = hit
+            .interact_pointer_pos()
+            .or_else(|| hit.hover_pos())
+            .filter(|p| image.contains(*p))
+        {
+            let point = (pos - image.min) / scale;
+            let [x, y] = [point.x, point.y].map(|v| v as usize);
+            self.sample = Some(y.min(r.size[1] - 1) * r.size[0] + x.min(r.size[0] - 1));
+        }
+        let index = self
+            .sample
+            .unwrap_or((r.size[1] / 2) * r.size[0] + r.size[0] / 2);
+        let p = vec2(
+            (index % r.size[0]) as f32 + 0.5,
+            (index / r.size[0]) as f32 + 0.5,
+        );
+        ui.painter_at(canvas)
+            .circle_stroke(image.min + p * scale, 4., (1., Color32::YELLOW));
+        readout(ui, r, index, &mut self.band);
+    }
+}
+
+fn readout(ui: &mut Ui, r: &Raster, index: usize, band: &mut Option<usize>) {
+    let pixel = r.samples[index];
+    let [x, y] = r.position(index);
+    let h = &r.header;
+    ui.horizontal_wrapped(|ui| {
+        ui.monospace(format!("Pixel ({x}, {y})"));
+        if let Some(dx) = h.pitch_mm {
+            let [u, v] = [
+                (x as f64 - f64::from(h.width / 2)) * dx,
+                (y as f64 - f64::from(h.height / 2)) * dx,
+            ];
+            ui.monospace(format!("({u:+.5}, {v:+.5}) mm"));
+        }
+        if let Pixel::Photo(_) = pixel {
+            for (key, title) in [
+                (None, "Luma"),
+                (Some(0), "R"),
+                (Some(1), "G"),
+                (Some(2), "B"),
+            ] {
+                ui.selectable_value(band, key, title);
+            }
+        }
+    });
+    let [i, q, u, v] = pixel.state(*band);
+    if h.samples != Samples::Scalar64 {
+        ui.monospace(format!("I {i:.6}    Q {q:+.6}    U {u:+.6}    V {v:+.6}"));
+    }
+    if let Pixel::Wave([s, p]) = pixel {
+        let amplitude = |a: clip_optics::C| {
+            if a.norm_sqr() > 0. {
+                format!("|E| {:.5}  φ {:+.4} rad", a.norm(), a.arg())
+            } else {
+                "|E| 0  φ undefined".into()
+            }
+        };
+        if h.samples == Samples::Jones64 {
+            ui.monospace(format!("S {}    P {}", amplitude(s), amplitude(p)));
+        } else {
+            ui.monospace(format!("I {i:.6}   {}", amplitude(s)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
