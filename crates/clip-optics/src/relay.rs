@@ -2,6 +2,7 @@
 //!
 //! The input-to-mask field is independent of edits to the mask or second
 //! lens. Keep it in a preview cache and call [Relay::finish] on each edit.
+pub mod polarized;
 use crate::{
     C,
     field::{Field, Propagation, phasor},

@@ -115,30 +115,34 @@ impl Response {
         let mut h = pupil.clone();
         let ideal_peak = (pupil.samples().iter().map(|v| v.norm()).sum::<f64>() / n as f64).powi(2);
         h.fft(f_mm < 0.);
-        let mut peak = 0f64;
-        let mut power = 0.;
+        h.grid = output;
         for z in &mut h.data {
-            let intensity = z.norm_sqr();
-            peak = peak.max(intensity);
-            power += intensity;
-            *z = C::from(intensity);
+            *z = C::from(z.norm_sqr());
         }
+        Ok(Self::from_intensity(h, ideal_peak))
+    }
+
+    /// Unnormalized intensity from a unitary pupil transform. The sum is
+    /// the pupil throughput times the number of samples on the grid.
+    pub(crate) fn from_intensity(mut h: Field, ideal_peak: f64) -> Self {
+        let n = h.grid.side();
+        let peak = h.data.iter().map(|z| z.re).fold(0., f64::max);
+        let power: f64 = h.data.iter().map(|z| z.re).sum();
         let norm = power.max(f64::MIN_POSITIVE);
         for z in &mut h.data {
             *z /= norm;
         }
-        h.grid = output;
         let mut otf = h.clone();
         otf.fft(false);
         for v in &mut otf.data {
             *v *= n as f64;
         }
-        Ok(Self {
+        Self {
             psf: h,
             otf: otf.data,
             gain: power / (n * n) as f64,
             strehl: peak / ideal_peak.max(f64::MIN_POSITIVE),
-        })
+        }
     }
 
     /// Evaluates the discrete complex OTF in cycles/mm, including a square
