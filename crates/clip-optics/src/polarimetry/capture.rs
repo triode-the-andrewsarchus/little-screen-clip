@@ -2,6 +2,7 @@
 //! in their original integer or floating representation. Empty slots and
 //! rank-deficient measurement sets remain editable after reopening.
 use super::{Analyzer, MAX_EXPOSURES};
+use crate::archive::checked::{DIGEST, Format};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 
@@ -122,10 +123,10 @@ impl Options {
 mod stream;
 pub use stream::{Pixels, decode, encode};
 
-const MAGIC: &[u8; 8] = b"LSCCAP01";
-const PREFIX: usize = 12;
-const DIGEST: u64 = 32;
-const MAX_HEADER: usize = 128 * 1024;
+const FORMAT: Format = Format {
+    signature: b"LSCCAP01",
+    max_header: 128 * 1024,
+};
 
 impl Options {
     /// Check values before using a file-supplied count or applying a
@@ -210,15 +211,7 @@ impl Manifest {
 
     fn prefix(&self) -> Result<Vec<u8>, String> {
         self.payload_len()?;
-        let json = serde_json::to_vec(self).map_err(|e| e.to_string())?;
-        if json.len() > MAX_HEADER {
-            return Err("Capture metadata is too large.".into());
-        }
-        let mut bytes = Vec::with_capacity(PREFIX + json.len());
-        bytes.extend_from_slice(MAGIC);
-        bytes.extend_from_slice(&(json.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(&json);
-        Ok(bytes)
+        FORMAT.prefix(self)
     }
 
     pub fn length(&self) -> Result<u64, String> {
@@ -226,19 +219,7 @@ impl Manifest {
     }
 
     fn parse(input: &mut impl Read, length: u64) -> Result<(Self, Vec<u8>), String> {
-        let mut fixed = [0; PREFIX];
-        input.read_exact(&mut fixed).map_err(|e| e.to_string())?;
-        let len = u32::from_le_bytes([fixed[8], fixed[9], fixed[10], fixed[11]]) as usize;
-        if &fixed[..8] != MAGIC || len > MAX_HEADER || (len + PREFIX) as u64 + DIGEST > length {
-            return Err("Unrecognized or incomplete capture header.".into());
-        }
-        let mut bytes = Vec::from(fixed);
-        bytes.resize(PREFIX + len, 0);
-        input
-            .read_exact(&mut bytes[PREFIX..])
-            .map_err(|e| e.to_string())?;
-        let manifest: Self = serde_json::from_slice(&bytes[PREFIX..])
-            .map_err(|e| format!("Invalid capture settings · {e}"))?;
+        let (manifest, bytes) = FORMAT.parse::<Self>(input, length)?;
         if manifest.payload_len()? + bytes.len() as u64 + DIGEST != length {
             return Err("Exposure sizes do not match the capture length.".into());
         }

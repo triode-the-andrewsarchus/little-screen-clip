@@ -165,11 +165,7 @@ pub fn decode(
         })?;
         receive(i, frame, data)?;
     }
-    let mut digest = [0; 32];
-    input.read_exact(&mut digest).map_err(|e| e.to_string())?;
-    if digest != hash.finalize()[..] {
-        return Err("The capture checksum failed. The settings or exposures have changed.".into());
-    }
+    crate::archive::checked::verify(hash, input)?;
     check(cancel)?;
     Ok(manifest)
 }
