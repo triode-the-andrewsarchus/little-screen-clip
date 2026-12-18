@@ -23,12 +23,30 @@ impl<'a> Polarized<'a> {
         side: usize,
         cancel: &AtomicBool,
     ) -> Result<VectorPupil, String> {
+        self.field_point(object, nm, side, cancel)?
+            .ok_or_else(|| "No light reached this point on the detector.".to_owned())
+    }
+
+    pub fn geometry(&self) -> &Sampler<'a> {
+        &self.0
+    }
+
+    pub fn field_point(
+        &self,
+        object: V,
+        nm: f64,
+        side: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Option<VectorPupil>, String> {
         let samples = disk(side, cancel, |uv, w| {
             let (mut ray, m) = self.trace(object, uv, nm)?;
             ray.power *= w;
             (ray.power > 0.).then_some((ray, m))
         })?;
-        VectorPupil::new(side, nm, self.0.model, samples)
+        if samples.is_empty() {
+            return Ok(None);
+        }
+        VectorPupil::new(side, nm, self.0.model, samples).map(Some)
     }
 
     pub(super) fn trace(&self, object: V, uv: V, nm: f64) -> Option<(PupilRay, Matrix)> {

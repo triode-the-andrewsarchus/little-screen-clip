@@ -1,4 +1,4 @@
-//! Whole-sensor images from the same field-dependent scalar pupils used
+//! Whole-sensor images from the same field-dependent scalar or Jones pupils used
 //! by point analysis. Reuse the survey when only the photo, sensor or
 //! display changes. All ray, Fourier and pixel operations run on workers.
 mod grid;
@@ -16,12 +16,16 @@ use super::{
             sampling,
             tiles::Layer,
         },
-        train::{Train, wavefront::Sampler},
+        train::{
+            Train,
+            wavefront::{Polarized, Sampler},
+        },
     },
     Photo, Project, Settings, V,
     job::Delivery,
 };
 use crate::tools::art::ToolExport;
+use clip_optics::field::jones::Axis;
 use clip_optics::hybrid::{
     Model,
     camera::{Atlas, Detector, Flux, Source, Spot},
@@ -46,6 +50,9 @@ pub(in super::super::super) struct FrameSpec {
     pub crop: bool,
     pub exposure: f32,
     pub offset: [f64; 2],
+    pub polarized: bool,
+    pub analyze: bool,
+    pub analyzer: Axis,
 }
 
 impl Default for FrameSpec {
@@ -60,6 +67,9 @@ impl Default for FrameSpec {
             crop: false,
             exposure: 0.,
             offset: [0.; 2],
+            polarized: false,
+            analyze: false,
+            analyzer: Axis::default(),
         }
     }
 }
@@ -72,6 +82,7 @@ impl FrameSpec {
             && matches!(self.subsamples, 1 | 2 | 4)
             && (0.01..=1.).contains(&self.fill)
             && self.exposure.abs() <= 16.
+            && self.analyzer.valid()
             && self.offset.iter().all(|q| q.abs() <= 1e6)
     }
 }
@@ -95,6 +106,7 @@ struct Optics {
     side: usize,
     aspect: f64,
     z_mm: f64,
+    polarized: bool,
     lines: Vec<f64>,
 }
 
@@ -112,6 +124,7 @@ struct SensorKey {
 #[derive(Clone, PartialEq)]
 struct Request {
     sensor: SensorKey,
+    analyzer: Option<Axis>,
     exposure: f32,
 }
 
@@ -126,6 +139,7 @@ impl Request {
             side: spec.pupil,
             aspect: source.map_or(1.5, Photo::aspect),
             z_mm,
+            polarized: spec.polarized,
             lines: if p.rgb { RGB.into() } else { vec![p.nm] },
         };
         Self {
@@ -139,6 +153,7 @@ impl Request {
                 fill: spec.fill,
             },
             exposure: spec.exposure,
+            analyzer: (spec.polarized && spec.analyze).then_some(spec.analyzer),
         }
     }
 }

@@ -253,3 +253,29 @@ fn grid_tracks_the_same_object_when_switching_wavelength_and_opening_point_analy
         assert_eq!((q.angle, q.frequency), (90., 40.));
     }
 }
+
+#[test]
+fn vector_survey_recovers_split_focus_and_rejects_undersized_budgets() {
+    use crate::tools::science::optics::bench::presets;
+    let (g, k) = presets::SPLIT_SPOT;
+    let mut p = presets::make(g, k);
+    let run = |p: &Project| {
+        let key = Request::new(p, 0., None).sensor.optics;
+        survey::Survey::new(key, &Progress::default(), &false.into())
+    };
+    assert!(run(&p).err().unwrap().contains("Jones"));
+    p.imaging.frame.polarized = true;
+    p.imaging.frame.pupil = 128;
+    p.rgb = false;
+    let s = run(&p).unwrap();
+    let node = s.bands[0].fields[4].as_ref().unwrap();
+    assert!(node.operator_step > 0.01);
+    assert!(!node.aliased);
+    assert!(node.averaging_loss < 1e-9);
+    let models = &s.bands[0].models;
+    assert!((models[WAVE].spots()[4].as_ref().unwrap().power() - 1.).abs() < 1e-10);
+    p.rgb = true;
+    p.imaging.frame.grid = 5;
+    p.imaging.frame.pupil = 256;
+    assert!(run(&p).err().unwrap().contains("224 MiB"));
+}

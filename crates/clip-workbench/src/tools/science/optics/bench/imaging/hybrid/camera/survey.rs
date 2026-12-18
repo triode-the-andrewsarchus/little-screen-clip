@@ -1,10 +1,13 @@
 use super::{super::measure::Profile, *};
-use clip_optics::hybrid::Pupil;
+use clip_optics::hybrid::{Pupil, vector::VectorPupil};
 
 pub(super) struct Measurement {
     pub profile: Profile,
     pub focus_mm: Option<f64>,
     pub rim: f64,
+    pub operator_step: f64,
+    pub averaging_loss: f64,
+    pub aliased: bool,
 }
 
 pub(super) struct Band {
@@ -33,7 +36,14 @@ impl Optics {
         // Two sampled f32 PSFs and one sparse array of weighted ray
         // intercepts per knot. The inscribed launch disk and two axial
         // OTF cuts share the remaining six bytes per pupil grid point.
-        if nodes > 16_777_216 {
+        // A vector knot also retains four compact complex amplitudes per
+        // sample on both grids and on each ray in the entrance disk.
+        let limit = if self.polarized {
+            2_621_440
+        } else {
+            16_777_216
+        };
+        if nodes > limit {
             return Err("This field grid exceeds the 224 MiB pupil-table limit. Reduce field points, pupil size or wavelength count.".into());
         }
         Ok(count)
@@ -44,10 +54,14 @@ impl Survey {
     pub fn new(key: Optics, progress: &Progress, cancel: &AtomicBool) -> Result<Self, String> {
         let count = key.budget()?;
         let train = Train::build(&key.scene, &key.settings).map_err(|e| e.1)?;
-        let sampler = Sampler::new(&train)?;
+        let sampler = if key.polarized {
+            Method::Jones(Polarized::new(&train)?)
+        } else {
+            Method::Scalar(Sampler::new(&train)?)
+        };
         let object = [2. * train.source.half * key.aspect, 2. * train.source.half];
         // Same plate geometry and relative entrance-area exposure as
-        // the geometric camera. The source is an unpolarized plane.
+        // the geometric camera. The object remains a flat plane.
         let plate = [object[0], 2. * train.plate.half];
         let negative = train.source.negative;
         let (radius, distance) = train.entrance();
@@ -66,6 +80,10 @@ impl Survey {
                 source_gain,
             )?);
         }
+        let sampler = match &sampler {
+            Method::Scalar(s) => s,
+            Method::Jones(s) => s.geometry(),
+        };
         let (model, mixed, coating) = (sampler.model, sampler.mixed, sampler.coating);
         Ok(Self {
             key,
@@ -85,35 +103,42 @@ impl Survey {
     }
 }
 
+enum Method<'a> {
+    Scalar(Sampler<'a>),
+    Jones(Polarized<'a>),
+}
+
 struct Node {
     metrics: Measurement,
     spreads: [Spot; 3],
 }
 impl Node {
     fn at(
-        s: &Sampler<'_>,
+        s: &Method<'_>,
         point: V,
         nm: f64,
         key: &Optics,
         cancel: &AtomicBool,
     ) -> Result<Option<Self>, String> {
-        s.field_point(point, nm, key.side, cancel)
-            .and_then(|p| p.map(|p| Self::new(p, key.z_mm)).transpose())
-            .map_err(|e| {
-                format!(
-                    "{nm:.1} nm, field ({:.2}, {:.2}) mm · {e}",
-                    point.x, point.y
-                )
-            })
+        let result = match s {
+            Method::Scalar(s) => s
+                .field_point(point, nm, key.side, cancel)
+                .and_then(|p| p.map(|p| Self::scalar(p, key.z_mm)).transpose()),
+            Method::Jones(s) => s
+                .field_point(point, nm, key.side, cancel)
+                .and_then(|p| p.map(|p| Self::vector(p, key.z_mm, cancel)).transpose()),
+        };
+        result.map_err(|e| {
+            format!(
+                "{nm:.1} nm, field ({:.2}, {:.2}) mm · {e}",
+                point.x, point.y
+            )
+        })
     }
 
-    fn new(p: Pupil, z: f64) -> Result<Self, String> {
+    fn scalar(p: Pupil, z: f64) -> Result<Self, String> {
         let (actual, response) = Spot::with_response(&p, z, false)?;
-        let metrics = Measurement {
-            profile: Profile::new(&p, z, &response),
-            focus_mm: p.minimum_rms_shift_mm(),
-            rim: actual.edge_fraction(),
-        };
+        let metrics = Measurement::at(&p, None, z, &response, &actual);
         let spreads = [
             Spot::geometric(&p, z),
             Spot::diffraction(&p, z, true)?,
@@ -121,11 +146,46 @@ impl Node {
         ];
         Ok(Self { metrics, spreads })
     }
+
+    fn vector(p: VectorPupil, z: f64, cancel: &AtomicBool) -> Result<Self, String> {
+        let (actual, response) = Spot::polarized_wave(&p, z, false, cancel)?;
+        let metrics = Measurement::at(p.geometry(), Some(&p), z, &response, &actual);
+        let spreads = [
+            Spot::polarized_geometric(&p, z),
+            Spot::polarized_wave(&p, z, true, cancel)?.0,
+            actual,
+        ];
+        Ok(Self { metrics, spreads })
+    }
+}
+
+impl Measurement {
+    fn at(
+        p: &Pupil,
+        vector: Option<&VectorPupil>,
+        z: f64,
+        response: &clip_optics::pupil::Response,
+        actual: &Spot,
+    ) -> Self {
+        let profile = Profile::new(p, z, response);
+        let aliased = vector.map_or_else(
+            || profile.stats.aliased(),
+            |v| v.sampling_risk(profile.stats, false),
+        );
+        Self {
+            profile,
+            focus_mm: p.minimum_rms_shift_mm(),
+            rim: actual.edge_fraction(),
+            operator_step: vector.map_or(0., VectorPupil::step_turns),
+            averaging_loss: vector.map_or(0., VectorPupil::averaging_loss),
+            aliased,
+        }
+    }
 }
 
 impl Band {
     fn sample(
-        s: &Sampler<'_>,
+        s: &Method<'_>,
         key: &Optics,
         object: [f64; 2],
         nm: f64,
