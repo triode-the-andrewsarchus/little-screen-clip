@@ -256,6 +256,14 @@ fn native_mueller_terms_reassemble_before_analyzing_a_rectangular_crop() {
                 ellipticity_deg: 14.,
             },
             delay_nm: 97.,
+            pattern: if action == Action::Both {
+                crate::relay::polarized::Pattern {
+                    orientation: crate::relay::polarized::Orientation::Azimuth,
+                    ..Default::default()
+                }
+            } else {
+                Default::default()
+            },
         };
         let expected = relay.image(&emitter, &plane, element, &cancel).unwrap();
         let cropped = exposure.stokes(element, source).unwrap();

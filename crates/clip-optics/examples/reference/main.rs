@@ -162,6 +162,7 @@ fn polarized_images(
             ellipticity_deg: 14.,
         },
         delay_nm: 130.,
+        ..Default::default()
     };
     data["stokes"] = json!(relay.image(&emitter, mask, element, cancel)?.detector);
     let mut partner = front.object.clone();

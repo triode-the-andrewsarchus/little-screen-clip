@@ -1,3 +1,4 @@
+mod pattern;
 use super::*;
 use crate::field::jones::{stokes, vector};
 
@@ -158,6 +159,7 @@ fn anisotropic_pupil_matches_separate_coherent_propagation_of_each_point() {
         action: Action::Reference,
         axis: AXIS,
         delay_nm: 100.,
+        ..Default::default()
     };
     let image = relay
         .image(&source, &mask, mask_settings, &false.into())
@@ -217,13 +219,17 @@ fn stokes_at_an_anisotropic_pupil_matches_two_incoherent_input_states() {
             action,
             axis: AXIS,
             delay_nm: 248.7,
+            ..Default::default()
         };
         let mut filtered = beams.clone();
         for beam in &mut filtered {
             pupil.filter(beam, &mask, &false.into()).unwrap();
         }
         for (i, &value) in mask.samples().iter().enumerate() {
-            near(pupil.transmit(input, value, grid.nm()), mix(&filtered, i));
+            near(
+                pupil.transmit(input, value, grid.nm(), grid.xy(i)),
+                mix(&filtered, i),
+            );
         }
     }
 }

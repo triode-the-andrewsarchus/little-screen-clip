@@ -101,7 +101,9 @@ fn working_memory(
     polarized: bool,
     cuda: bool,
 ) -> Result<usize, String> {
-    let planes = if polarized {
+    let planes = if polarized && s.input.independent() && s.polarized.pupil.pattern.varies() {
+        8
+    } else if polarized {
         4
     } else if s.coherence() < 1. || s.mask.preset == Preset::Matched && s.patch.is_some() {
         2
@@ -151,7 +153,9 @@ impl Plan {
         let polarized = s.jones_relay()
             || s.input == Input::StokesEmitter
             || s.input == Input::Emitter
-                && (s.polarized.pupil.action != Action::Both || options.retain);
+                && (s.polarized.pupil.action != Action::Both
+                    || s.polarized.pupil.pattern.varies()
+                    || options.retain);
         let nm = s.reference_nm(p.nm);
         let grid = layout.grid(s.width_mm, nm)?;
         let pitch_mm = if s.relay.model == Model::Ideal {
@@ -259,6 +263,8 @@ impl Detector {
             self.record(setup, band, output.states);
             progress.advance();
         } else if !self.pixels.is_empty() {
+            self.warnings
+                .extend(s.polarized.pupil.pattern.warning(beam.pupil()?));
             let states = beam.stokes(s.polarized.pupil, |i| {
                 let power = transmission(i).norm_sqr();
                 source.state(i, band).map(|v| v * power)

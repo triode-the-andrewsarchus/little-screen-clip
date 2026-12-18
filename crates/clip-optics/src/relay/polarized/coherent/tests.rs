@@ -29,6 +29,7 @@ fn elliptical_projectors_are_orthogonal_and_reduce_to_linear_waveplates() {
             action: Action::Polarizer,
             axis,
             delay_nm: 0.,
+            ..Default::default()
         };
         for (angle, chi, intensity) in [
             (axis.angle_deg, axis.ellipticity_deg, 1.),
@@ -48,6 +49,7 @@ fn elliptical_projectors_are_orthogonal_and_reduce_to_linear_waveplates() {
             ellipticity_deg: 0.,
         },
         delay_nm: 137.5,
+        ..Default::default()
     };
     retard.filter(&mut beam, &mask, &false.into()).unwrap();
     for (a, b) in initial.samples().zip(beam.samples()) {
@@ -165,6 +167,7 @@ fn native_photo_retains_complex_polarization_before_chromatic_resampling() {
         axis: tilted(),
         action: Action::Reference,
         delay_nm: -32.,
+        ..Default::default()
     };
     let beam = Exposure {
         layout,

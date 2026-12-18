@@ -142,6 +142,7 @@ impl Band<'_> {
     ) -> Result<(), String> {
         let relay = self.s.relay;
         let setup = self.s.polarized;
+        r.warnings.extend(setup.pupil.pattern.warning(mask.grid()));
         let image = relay.image(light, &mask, setup.pupil, self.cancel)?;
         let g = image.response.psf.grid();
         let m = relay.magnification(self.nm);

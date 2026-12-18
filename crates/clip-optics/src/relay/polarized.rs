@@ -9,9 +9,14 @@
 //! See W. S. T. Lam, *Anisotropic Ray Trace* (2015),
 //! [Fig. 1.11 and ch. 6](https://wp.optics.arizona.edu/alumni/wp-content/uploads/sites/113/2023/06/Wai-Sze-T-Lam-Dissertation.pdf).
 mod coherent;
+mod mueller;
+mod pattern;
 use super::{C, Field, Model, Relay, Response, photograph::Exposure};
 use crate::field::{Grid, phasor};
 pub use coherent::{JonesFrame, PolarizedOutput};
+use mueller::Impulse;
+use pattern::Plate;
+pub use pattern::{Orientation, Pattern};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -94,13 +99,14 @@ pub enum Action {
 pub struct PolarMask {
     pub action: Action,
     pub axis: Axis,
+    pub pattern: Pattern,
     /// Added optical path of the second eigenpolarization in nanometers.
     pub delay_nm: f64,
 }
 
 impl PolarMask {
     pub fn valid(self) -> bool {
-        self.axis.valid() && self.delay_nm.abs() <= 1e6
+        self.axis.valid() && self.pattern.valid() && self.delay_nm.abs() <= 1e6
     }
 
     fn partner(self, first: C, delay: C) -> C {
@@ -112,18 +118,6 @@ impl PolarMask {
                 Action::Retarder => C::from(first.norm()),
                 Action::Complement => C::from((1. - first.norm_sqr()).max(0.).sqrt()),
             }
-    }
-
-    /// Local Stokes transfer for one Fourier sample before the second lens.
-    /// The common intensity factors of the first lens are already in
-    /// `incident`. No interference with other positions is evaluated here.
-    pub fn transmit(self, incident: Stokes, first: C, nm: f64) -> Stokes {
-        let basis = self.axis.basis();
-        let amplitudes = [first, self.partner(first, phasor(self.delay_nm / nm))];
-        basis.restore(crate::fresnel::transform(
-            basis.resolve(incident),
-            amplitudes,
-        ))
     }
 
     fn pair(self, mask: &Field) -> Field {
@@ -359,6 +353,10 @@ impl Relay {
         cancel: &AtomicBool,
     ) -> Result<Vec<Stokes>, String> {
         let (output, _) = self.emitter_planes(source, mask, element)?;
+        if element.pattern.varies() {
+            let h = Impulse::new(mask.clone(), element, output, selector, cancel)?;
+            return Ok(h.integrate(source.grid, |i| source.states[i])?.states());
+        }
         let mut a = mask.clone();
         let mut b = element.pair(mask);
         for (i, (za, zb)) in a.data.iter_mut().zip(&mut b.data).enumerate() {
@@ -369,8 +367,8 @@ impl Relay {
         Kernels::transform(a, b, output, cancel)?.detector(source, element.axis.basis())
     }
 
-    /// Image mutually independent Stokes emitters with a common pupil
-    /// eigenbasis. An ideal, isoplanatic relay is required. The mask must
+    /// Image mutually independent Stokes emitters with a Jones pupil.
+    /// An ideal, isoplanatic relay is required. The mask must
     /// be fixed for all emitters. The output has the usual 4f inversion.
     pub fn image(
         &self,
@@ -380,6 +378,9 @@ impl Relay {
         cancel: &AtomicBool,
     ) -> Result<Image, String> {
         let (output, mean) = self.emitter_planes(source, mask, element)?;
+        if element.pattern.varies() {
+            return mueller::image(source, mask, element, output, mean, cancel);
+        }
         let basis = element.axis.basis();
         let [i, q, ..] = basis.resolve(mean);
         let a = mask.clone();
@@ -419,6 +420,13 @@ impl Exposure<'_> {
             validate(sample(i))?;
         }
         let (a, output) = self.fixed()?;
+        if element.pattern.varies() {
+            let h = Impulse::new(a, element, output, |_| C::from(1.), self.cancel)?;
+            let signal = h.integrate(self.grid, |i| {
+                self.layout.source(i).map_or([0.; 4], &sample)
+            })?;
+            return self.crop_states(output, |i| signal.at(i));
+        }
         let b = element.pair(&a);
         let basis = element.axis.basis();
         let kernel = Kernels::transform(a, b, output, self.cancel)?;

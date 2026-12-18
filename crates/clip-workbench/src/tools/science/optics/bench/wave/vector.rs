@@ -75,6 +75,7 @@ impl ResultSet {
                         light.fourier,
                         mask.samples()[i],
                         mask.grid().nm(),
+                        mask.grid().xy(i),
                     );
                 }
                 _ => {}
