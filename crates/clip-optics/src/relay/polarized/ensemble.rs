@@ -296,10 +296,10 @@ impl Ensemble<'_> {
                 let pattern = Pattern::new(cfg, grid.side(), vector, group, row);
                 let mut wave = Wave::launch(pattern, grid, vector, &source, self.cancel)?;
                 self.propagate(&mut wave, &mut spectrum, &mut warnings)?;
-                target.add(&wave, 1. / cfg.exposures() as f64);
+                target.add(&wave, cfg);
                 advance();
             }
-            target.complete();
+            target.complete(group + 1);
         }
         warnings.sort();
         warnings.dedup();

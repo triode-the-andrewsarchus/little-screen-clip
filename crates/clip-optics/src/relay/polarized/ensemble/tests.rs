@@ -109,7 +109,7 @@ fn dense_walsh_cycle_matches_full_mueller_convolution_with_magnification_and_a_v
     for &v in &result.spectrum {
         close(v, before);
     }
-    assert!(result.relative_error() < 5e-8);
+    assert!(result.relative_error() < 1e-13);
 }
 
 #[test]

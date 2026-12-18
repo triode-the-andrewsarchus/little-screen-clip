@@ -1,6 +1,6 @@
 //! The unit of statistical independence is a whole cycle. Members of
 //! one Walsh cycle are deliberately correlated and do not count as repeats.
-use super::{Stokes, Wave};
+use super::{Sampling, Stokes, Wave};
 use crate::relay::photograph::Layout;
 
 #[derive(Clone, Copy)]
@@ -27,26 +27,37 @@ impl Detector {
         }
     }
 
-    pub fn add(&mut self, wave: &Wave, weight: f64) {
+    pub fn add(&mut self, wave: &Wave, sampling: Sampling) {
+        let weight = 1. / sampling.exposures() as f64;
+        let row_weight = 1. / sampling.cycle as f64;
         for (i, (target, group)) in self.states.iter_mut().zip(&mut self.cycle).enumerate() {
             let index = self.crop.map_or(i, |v| v.layout.detector(i, v.upright));
             let state = wave.state(index);
-            *group += state[0] * weight;
-            for (total, v) in target.iter_mut().zip(state) {
+            *group += state[0] * row_weight;
+            for (total, v) in target[1..].iter_mut().zip(&state[1..]) {
                 *total += v * weight;
             }
         }
     }
 
-    pub fn complete(&mut self) {
-        for (sum, value) in self.moments.iter_mut().zip(&mut self.cycle) {
-            *sum += *value * *value;
+    /// Welford update with one independent cycle mean. Orthogonal codes
+    /// can make consecutive cycles identical to machine precision.
+    pub fn complete(&mut self, groups: usize) {
+        let scale = 1. / groups as f64;
+        for ((state, m2), value) in self
+            .states
+            .iter_mut()
+            .zip(&mut self.moments)
+            .zip(&mut self.cycle)
+        {
+            let delta = *value - state[0];
+            state[0] += delta * scale;
+            *m2 += delta * (*value - state[0]);
             *value = 0.;
         }
     }
 
-    /// Members were weighted by 1/(cycle length × repeats). Reuse the
-    /// second moment plane for the standard error of the intensity mean.
+    /// Reuse the central moment plane for the standard error of the mean.
     pub fn finish(mut self, groups: usize) -> Result<(Vec<Stokes>, Vec<f64>), String> {
         let n = groups as f64;
         for (m, s) in self.moments.iter_mut().zip(&self.states) {
@@ -55,7 +66,7 @@ impl Detector {
                     "Non-finite detector sample. Check the input brightness and grid.".into(),
                 );
             }
-            *m = ((n * *m - s[0] * s[0]).max(0.) / (n - 1.)).sqrt();
+            *m = (m.max(0.) / (n * (n - 1.))).sqrt();
         }
         Ok((self.states, self.moments))
     }
