@@ -166,7 +166,7 @@ fn partial_pedal_controls_a_ringing_hat_and_fast_release_splashes() {
 }
 
 fn link(e: &Engine, to: usize, from: usize) -> sympathy::Path {
-    e.transfer[to]
+    e.transfer.rows[to]
         .iter()
         .flat_map(|g| &g.paths)
         .find(|p| p.from == from)
@@ -2486,12 +2486,13 @@ fn independent_kicks_and_missing_mics_follow_the_kit() {
     assert_eq!(e.mics[LEFT_KICK].direct, 0.);
     assert!(
         e.transfer
+            .rows
             .iter()
             .flatten()
             .flat_map(|g| &g.paths)
             .all(|p| p.from != LEFT_KICK)
     );
-    assert!(e.transfer[LEFT_KICK].is_empty());
+    assert!(e.transfer.rows[LEFT_KICK].is_empty());
 }
 
 #[test]
@@ -2564,14 +2565,14 @@ fn pedal_alone_leaves_routing_untouched_but_simultaneous_kit_edits_take_effect()
     let mut e = engine(Kit::default());
     let mut next = e.state;
     let before = link(&e, HAT, SNARE);
-    let original = e.transfer.as_ptr();
+    let original = e.transfer.rows.as_ptr();
     next.kit.pieces[HAT].open = 0.237;
     e.apply(next, true);
-    assert_eq!(e.transfer.as_ptr(), original);
+    assert_eq!(e.transfer.rows.as_ptr(), original);
     next.kit.pieces[HAT].open = 0.;
     next.kit.pieces[HAT].size = 16.;
     e.edit(next, true);
-    assert_ne!(e.transfer.as_ptr(), original);
+    assert_ne!(e.transfer.rows.as_ptr(), original);
     assert_ne!(link(&e, HAT, SNARE), before);
     let reference = Voice::new(HAT, next.kit.pieces[HAT]);
     assert!(e.voices[HAT].modes().eq(reference.modes()));

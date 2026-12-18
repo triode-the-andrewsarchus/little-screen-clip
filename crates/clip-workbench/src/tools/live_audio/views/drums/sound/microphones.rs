@@ -464,7 +464,7 @@ impl Pickup {
     }
 }
 
-const MOTION: u16 = 240; // 5 ms at 48 kHz, two fixed read positions
+pub(super) const MOTION: u16 = 240; // 5 ms at 48 kHz, two fixed read positions
 
 pub(super) struct Mics {
     pub(super) history: History,

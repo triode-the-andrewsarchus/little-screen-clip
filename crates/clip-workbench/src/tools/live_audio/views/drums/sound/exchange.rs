@@ -153,6 +153,7 @@ impl Engine {
         }
         let mut banks = Banks::prepare(&kit, &before, &plates);
         let g = Geometry::new(&kit);
+        self.transfer_fade.retire(&mut self.transfer);
         self.transfer = sympathy::Network::new(&kit, &g, &plates).render(kit.coupling);
         self.mount(&mut banks, &kit);
         self.mounted = 0;

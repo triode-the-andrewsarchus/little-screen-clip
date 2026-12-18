@@ -9,12 +9,13 @@ use sympathy::{Network, Transfer};
 pub(super) struct Edit {
     pickups: [Option<Box<Pickup>>; N],
     transfer: Option<Box<Transfer>>,
+    compatible: bool,
     room: Option<Box<room::Plan>>,
 }
 impl Edit {
     pub(super) fn install(&mut self, engine: &mut Engine) {
-        if let Some(transfer) = &mut self.transfer {
-            std::mem::swap(&mut engine.transfer, transfer);
+        if let Some(transfer) = self.transfer.take() {
+            self.transfer = engine.propagation(transfer, self.compatible);
         }
         if let Some(plan) = self.room.take() {
             self.room = engine.room.offer(plan);
@@ -294,6 +295,7 @@ impl Cache {
                 Some(scene.sources[i].listen(i, &state.kit, state.play.solo))
             }),
             transfer: Some(scene.network.render(state.kit.coupling)),
+            compatible: false,
             room: Some(room::Plan::prepare(state, &scene.geometry)),
         })
     }
@@ -333,6 +335,9 @@ impl Cache {
         if let Some(g) = geometry {
             scene.geometry = g;
         }
+        // A differently solved plate has a new modal basis. Pressure loads
+        // from the old one must never be projected onto the replacement.
+        let compatible = before == after && last.kit.present == k.present;
         scene.last = *state;
         if room.is_none() && transfer.is_none() && pickups.iter().all(Option::is_none) {
             return None;
@@ -340,6 +345,7 @@ impl Cache {
         banks.scene = Some(Box::new(Edit {
             pickups,
             transfer,
+            compatible,
             room,
         }));
         Some(banks)

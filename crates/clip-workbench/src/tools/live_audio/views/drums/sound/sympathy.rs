@@ -91,16 +91,19 @@ impl Path {
         (a + (b - a) * self.fraction) * self.gain
     }
 }
+#[derive(PartialEq)]
 pub(super) struct Group {
     modes: Modes,
     pub(super) paths: Vec<Path>,
 }
 impl Group {
-    fn receive<const ATTACK: bool>(
+    #[inline]
+    fn receive<const ATTACK: bool, const FADE: bool>(
         &self,
         v: &mut Voice,
         sources: &[Mics; N],
         unstruck: f32,
+        weight: f32,
     ) -> f32x4 {
         let mut activity = f32x4::ZERO;
         let mut input = Incident::default();
@@ -110,6 +113,7 @@ impl Group {
                 continue;
             }
             let wave = path.wave(history);
+            let wave = if FADE { wave * weight } else { wave };
             activity += wave.abs();
             let [x, y, a, b] = wave.to_array();
             input.add::<ATTACK>(
@@ -126,7 +130,52 @@ impl Group {
     }
 }
 
-pub(super) type Transfer = [Vec<Group>; N];
+#[derive(Default)]
+pub(super) struct Transfer {
+    pub(super) rows: [Vec<Group>; N],
+    changed: u32,
+}
+
+impl Transfer {
+    // Two fixed propagation times rather than a swept delay. The same
+    // smooth, complementary weights apply to every receiving instrument,
+    // retaining the gain bound of both passive feedback networks. Identical
+    // rows take the ordinary single-pass path, even during a fade.
+    fn start(previous: &Self, next: &mut Self) -> u16 {
+        next.changed = 0;
+        for (i, row) in next.rows.iter().enumerate() {
+            if previous.rows[i] != *row {
+                next.changed |= 1 << i;
+            }
+        }
+        if next.changed == 0 {
+            0
+        } else {
+            microphones::MOTION
+        }
+    }
+
+    #[inline]
+    fn pressure<const FADE: bool>(
+        &self,
+        i: usize,
+        voice: &mut Voice,
+        sources: &[Mics; N],
+        unstruck: f32,
+        weight: f32,
+    ) -> f32x4 {
+        let mut total = f32x4::ZERO;
+        for group in &self.rows[i] {
+            total += if tom(i) {
+                group.receive::<true, FADE>(voice, sources, unstruck, weight)
+            } else {
+                group.receive::<false, FADE>(voice, sources, 0., weight)
+            };
+        }
+        total
+    }
+}
+
 type Matrix = [[Link; N]; N];
 
 pub(super) struct Network {
@@ -206,40 +255,61 @@ impl Network {
             strength[i] += link.gain;
         }
         let cap = strength.map(|s| coupling.min(2. / s.max(1.)));
-        for (i, row) in paths.iter_mut().enumerate() {
+        for (i, row) in paths.rows.iter_mut().enumerate() {
             for (j, link) in self.paths[i].iter().enumerate() {
                 link.append(row, j, cap[i].min(cap[j]));
             }
         }
         for (i, j, link) in self.returns.iter().flat_map(images::Return::edges) {
-            link.append(&mut paths[i], j, cap[i].min(cap[j]));
+            link.append(&mut paths.rows[i], j, cap[i].min(cap[j]));
         }
         paths
     }
 }
 
 impl Engine {
+    pub(super) fn propagation(
+        &mut self,
+        next: Box<Transfer>,
+        compatible: bool,
+    ) -> Option<Box<Transfer>> {
+        if !compatible || self.mics.iter().all(|m| m.history.quiet >= HISTORY) {
+            self.transfer_fade.retire(&mut self.transfer);
+            return Some(std::mem::replace(&mut self.transfer, next));
+        }
+        self.transfer_fade
+            .offer(&mut self.transfer, next, Transfer::start)
+    }
+
     // Read all delayed samples before writing any new emission. This
     // keeps propagation and the one-frame minimum delay independent of
     // kit iteration order. Never reset the age of a passive receiver.
     pub(super) fn receive(&mut self) -> [f32; N] {
         let mut drives = [0.; N];
-        if self.state.kit.coupling == 0. {
+        let blend = self.transfer_fade.previous();
+        if self.state.kit.coupling == 0. && blend.is_none() {
             return drives;
         }
-        for (i, row) in self.transfer.iter().enumerate() {
+        for (i, drive) in drives.iter_mut().enumerate() {
             let v = &mut self.voices[i];
             let unstruck = if tom(i) { 1. - v.onset() } else { 0. };
-            let mut activity = f32x4::ZERO;
-            for group in row {
-                activity += if tom(i) {
-                    group.receive::<true>(v, &self.mics, unstruck)
-                } else {
-                    group.receive::<false>(v, &self.mics, 0.)
-                };
-            }
+            let activity = if let Some((old, w)) = &blend
+                && self.transfer.changed & (1 << i) != 0
+            {
+                old.pressure::<true>(i, v, &self.mics, unstruck, *w)
+                    + self
+                        .transfer
+                        .pressure::<true>(i, v, &self.mics, unstruck, 1. - w)
+            } else {
+                self.transfer
+                    .pressure::<false>(i, v, &self.mics, unstruck, 1.)
+            };
             let [x, y, a, b] = activity.to_array();
-            drives[i] = x.max(y).max(a.max(b) * unstruck);
+            *drive = x.max(y).max(a.max(b) * unstruck);
+        }
+        if blend.is_some() {
+            self.transfer_fade
+                .advance(&mut self.transfer, Transfer::start);
         }
         drives
     }
@@ -269,6 +339,85 @@ mod tests {
         }
     }
 
+    fn charged(state: Setup) -> Engine {
+        let mut e = Engine::new(state, Default::default());
+        for n in 0..2000 {
+            let signal = (n as f32 * 0.087).sin() * 0.6;
+            e.mics[KICK].capture(KICK, [signal, 0.], &e.voices[KICK], &mut Default::default());
+        }
+        e
+    }
+
+    #[test]
+    fn moving_a_drum_mixes_two_fixed_flights_without_sweeping_or_boosting_the_return() {
+        let mut s = Setup::default();
+        s.kit.space.treatment.reflected_coupling = true;
+        let mut e = charged(s);
+        let before = e.receive()[SNARE];
+        let initial = e.voices[SNARE].field();
+        s.kit.positions.0[SNARE] = [0.2, 0.67];
+        let mut target = charged(s);
+        let after = target.receive()[SNARE];
+        let final_field = target.voices[SNARE].field();
+        assert!(before > 0. && after > 0. && (before - after).abs() > 1e-5);
+        e.edit(s, false);
+        let frames = microphones::MOTION;
+        for n in 0..=frames {
+            // Probe the same pressure history throughout the transition.
+            e.voices[SNARE].retire();
+            let level = e.receive()[SNARE];
+            let w = f32::from(frames - n) / f32::from(frames);
+            let old = w * w * (3. - 2. * w);
+            assert!(level <= old * before + (1. - old) * after + 1e-6);
+            let actual = e.voices[SNARE].field();
+            for (i, &v) in actual.as_flattened().iter().enumerate() {
+                let expected =
+                    old * initial.as_flattened()[i] + (1. - old) * final_field.as_flattened()[i];
+                assert!(
+                    (v - expected).abs() < 1e-8,
+                    "frame {n} axis {i}: {v} vs {expected}"
+                );
+            }
+        }
+        assert!(!e.transfer_fade.moving());
+        assert_eq!(e.voices[SNARE].field(), final_field);
+    }
+
+    #[test]
+    fn rapid_pressure_edits_converge_and_stale_drums_cannot_be_excited_after_removal() {
+        let mut s = Setup::default();
+        let mut e = charged(s);
+        let frames = usize::from(microphones::MOTION);
+        for n in 0..8 {
+            s.kit.positions.0[SNARE][0] = 0.11 + n as f32 * 0.08;
+            e.edit(s, false);
+            for _ in 0..17 {
+                e.receive();
+            }
+        }
+        let mut clean = charged(s);
+        for _ in 0..2 * frames {
+            e.receive();
+        }
+        assert!(!e.transfer_fade.moving());
+        assert_eq!(e.receive(), clean.receive());
+
+        s.kit.coupling = 0.;
+        e.edit(s, false);
+        assert_eq!(e.receive(), clean.receive());
+        for _ in 0..frames {
+            e.receive();
+        }
+        assert_eq!(e.receive(), [0.; N]);
+        s.kit.coupling = 0.65;
+        e.edit(s, false);
+        assert!(e.transfer_fade.moving());
+        s.kit.present &= !(1 << SNARE);
+        e.edit(s, false);
+        assert!(!e.transfer_fade.moving());
+        assert_eq!(e.receive()[SNARE], 0.);
+    }
+
     #[test]
     fn crowded_kit_caps_the_sum_of_incoming_and_outgoing_pressure() {
         let mut kit = Kit {
@@ -286,7 +435,7 @@ mod tests {
         let net = Network::new(&kit, &g, &Plates::default());
         let full = net.render(1.);
         let mut outgoing = [0.; N];
-        for (i, row) in full.iter().enumerate() {
+        for (i, row) in full.rows.iter().enumerate() {
             let mut incoming = 0.;
             for path in row.iter().flat_map(|q| &q.paths) {
                 assert!(path.delay >= 1 && path.delay < PRESSURE_HISTORY);
