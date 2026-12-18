@@ -1,12 +1,14 @@
 //! Broadband pressure transfer, before channel EQ, polarity, alignment and
 //! faders. Keep narrow notches visible even when several peaks land in a pixel.
 use super::*;
+mod low;
 use egui::{Align2, FontId, Sense, Shape};
 use rustfft::num_complex::Complex32;
 
 #[derive(Default)]
 pub(super) struct Plot {
     arrivals: bool,
+    bass: low::Graph,
     basis: Vec<(f32, acoustics::Bands)>,
     samples: Vec<[f32; 2]>,
 }
@@ -43,7 +45,52 @@ impl Plot {
     }
 }
 
+fn canvas(ui: &mut Ui) -> (Rect, egui::Response) {
+    let (area, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), (ui.available_height() - 2.).max(98.)),
+        Sense::click(),
+    );
+    ui.painter().rect_filled(area, 6., plot_bg(ui));
+    (
+        area.shrink2(vec2(35., 22.)).translate(vec2(7., -3.)),
+        response,
+    )
+}
+
+fn db_axis(ui: &Ui, r: Rect, top: f32, step: f32) -> impl Fn(f32) -> f32 + use<> {
+    let p = ui.painter();
+    let ink = ui.visuals().weak_text_color();
+    let y = move |db: f32| r.top() + r.height() * ((top - db) / (4. * step)).clamp(0., 1.);
+    for tick in 0..=4 {
+        let level = top - step * tick as f32;
+        p.hline(r.x_range(), y(level), (1., plot_grid(ui)));
+        p.text(
+            pos2(r.left() - 5., y(level)),
+            Align2::RIGHT_CENTER,
+            format!("{level:.0}"),
+            FontId::monospace(11.),
+            ink,
+        );
+    }
+    p.text(
+        r.left_top() - vec2(35., 16.),
+        Align2::LEFT_TOP,
+        "dB",
+        FontId::proportional(11.),
+        ink,
+    );
+    y
+}
+
 pub(super) fn show(ui: &mut Ui, editor: &mut Editor, s: &Study) {
+    if editor.tab == Tab::Modes
+        && let Some(mode) = s.mode(editor)
+    {
+        if let Some(order) = editor.chart.bass.show(ui, s, mode) {
+            editor.order = order;
+        }
+        return;
+    }
     let plot = &mut editor.chart;
     ui.horizontal_wrapped(|ui|{
         ui.selectable_value(&mut plot.arrivals,false,"Response");
@@ -57,16 +104,7 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, s: &Study) {
         }
         ui.weak("Air only").on_hover_text("Unit pressure at the selected source. Includes polarity of the mic pattern, air, surfaces and fractional delays. Excludes drum-specific vibration, the near-field mic model, room modes, late reverb and channel processing.");
     });
-    let (box_rect, res) = ui.allocate_exact_size(
-        vec2(ui.available_width(), (ui.available_height() - 2.).max(98.)),
-        Sense::click(),
-    );
-    let p = ui.painter_at(box_rect);
-    p.rect_filled(box_rect, 6., plot_bg(ui));
-    let r = box_rect
-        .shrink2(vec2(0., 17.))
-        .shrink2(vec2(32., 4.))
-        .translate(vec2(11., -4.));
+    let (r, res) = canvas(ui);
     let cursor = res.hover_pos().filter(|pt| r.contains(*pt));
     if plot.arrivals {
         if let Some(i) = arrivals(ui, r, s, editor, cursor)
@@ -85,18 +123,7 @@ fn response(ui: &Ui, r: Rect, paths: &[Arrival], samples: &[[f32; 2]], cursor: O
     let p = ui.painter();
     let text = ui.visuals().weak_text_color();
     let top = (samples.iter().flatten().copied().fold(-72., f32::max) / 6.).ceil() * 6. + 6.;
-    let y = |db: f32| r.top() + r.height() * ((top - db) / 48.).clamp(0., 1.);
-    for tick in 0..=4 {
-        let level = top - 12. * tick as f32;
-        p.hline(r.x_range(), y(level), (1., plot_grid(ui)));
-        p.text(
-            pos2(r.left() - 5., y(level)),
-            Align2::RIGHT_CENTER,
-            format!("{level:.0}"),
-            FontId::monospace(11.),
-            text,
-        );
-    }
+    let y = db_axis(ui, r, top, 12.);
     for (hz, label) in [
         (30., "30"),
         (60., "60"),
@@ -145,14 +172,6 @@ fn response(ui: &Ui, r: Rect, paths: &[Arrival], samples: &[[f32; 2]], cursor: O
             r,
             pt.x,
             format!("{hz:.1} Hz   {all:+.1} dB   Δ {:+.1} dB", all - dry),
-        );
-    } else {
-        p.text(
-            r.left_top() - vec2(36., 13.),
-            Align2::LEFT_TOP,
-            "dB",
-            FontId::proportional(10.),
-            text,
         );
     }
 }

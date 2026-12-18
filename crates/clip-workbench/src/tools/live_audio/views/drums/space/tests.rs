@@ -9,7 +9,7 @@ fn lab(size: [f32; 2]) -> Harness<'static, Drums> {
             |ui, d: &mut Drums| {
                 ui.horizontal_wrapped(|ui| d.views(ui));
                 if d.desk == Desk::Room {
-                    d.room_view(ui);
+                    d.room_view(ui, 440.);
                 }
             },
             Drums::default(),
@@ -72,4 +72,34 @@ fn room_microphones_can_be_unlinked_aimed_and_returned_to_the_bar() {
     ui.get_by_label("Cymbals").click();
     ui.run_steps(3);
     assert!(ui.state().desk == Desk::Cymbals);
+}
+
+#[test]
+fn exploring_a_kick_mode_and_tuning_are_distinct_edits() {
+    let mut ui = lab([1870., 1000.]);
+    ui.state_mut().select(KICK);
+    let saved = ui.state().kit;
+    for label in ["Room", "Modes"] {
+        ui.get_by_role_and_label(egui::Role::Button, label).click();
+        ui.run_steps(3);
+    }
+    let pitch = saved.pieces[KICK].pitch(KICK);
+    let bank = Arc::new(saved.space.spectrum());
+    let s = Study::new(&saved, KICK, Destination::Room(0), false, bank);
+    let m = s.nearest(pitch).unwrap();
+    let nearest = format!(
+        "Nearest mode  {:.1} Hz   ·   {:+.1} Hz",
+        m.frequency,
+        pitch - m.frequency
+    );
+    ui.get_by_label(&nearest).click();
+    ui.run_steps(3);
+    assert_eq!(ui.state().room.order, m.order);
+    assert!(saved == ui.state().kit);
+    ui.get_by_role_and_label(egui::Role::Button, "+").click();
+    ui.run_steps(3);
+    let changed = ui.state().kit;
+    assert!(changed.pieces[KICK].pitch(KICK) > pitch);
+    assert!(changed.space == saved.space && changed.placement == saved.placement);
+    assert!(changed.valid());
 }

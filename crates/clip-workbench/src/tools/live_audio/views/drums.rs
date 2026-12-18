@@ -694,7 +694,7 @@ impl Drums {
                 }
                 Desk::Mixer => self.mixer(ui, height),
                 Desk::Cymbals => self.cymbal_design(ui),
-                Desk::Room => self.room_view(ui),
+                Desk::Room => self.room_view(ui, reference),
             }
         }
         if self.page != 1 || !matches!(self.desk, Desk::Kit | Desk::Focus) {

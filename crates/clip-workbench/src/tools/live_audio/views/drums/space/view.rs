@@ -196,6 +196,22 @@ impl Camera {
 }
 
 impl Lens {
+    fn cursor(&mut self, ui: &Ui, res: &Response, over_handle: bool) {
+        if res.hovered()
+            && let Some(pt) = res.hover_pos()
+        {
+            let wheel = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y));
+            if wheel != 0. {
+                self.zoom_by(pt - res.rect.center(), (wheel * 0.003).exp());
+            }
+            ui.ctx().set_cursor_icon(if over_handle {
+                CursorIcon::Grab
+            } else {
+                CursorIcon::Move
+            });
+        }
+    }
+
     fn reset(&mut self, kit: bool) {
         self.zoom = 1.;
         self.pan = Vec2::ZERO;
@@ -404,19 +420,7 @@ fn gesture(
     if res.drag_stopped() {
         e.camera.dragging = None;
     }
-    if res.hovered()
-        && let Some(pt) = pointer
-    {
-        let wheel = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y));
-        if wheel != 0. {
-            e.camera.lenses[slot].zoom_by(pt - res.rect.center(), (wheel * 0.003).exp());
-        }
-        ui.ctx().set_cursor_icon(if hot.is_some() {
-            CursorIcon::Grab
-        } else {
-            CursorIcon::Move
-        });
-    }
+    e.camera.lenses[slot].cursor(ui, res, hot.is_some());
     hot
 }
 

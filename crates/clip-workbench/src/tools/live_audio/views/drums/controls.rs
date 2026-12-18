@@ -1048,7 +1048,7 @@ fn target(ui: &mut Ui, p: &mut Piece, id: usize, reference: f32) {
     });
 }
 
-fn pitch_control(ui: &mut Ui, p: &mut Piece, id: usize, reference: f32) {
+pub(super) fn pitch_control(ui: &mut Ui, p: &mut Piece, id: usize, reference: f32) {
     ui.horizontal_wrapped(|ui| {
         let mut hz = p.pitch(id);
         let lower = ui.button("−").clicked();

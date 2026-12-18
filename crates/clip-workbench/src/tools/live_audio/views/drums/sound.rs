@@ -6,6 +6,7 @@ mod console;
 mod exchange;
 use exchange::{Banks, Release};
 mod room;
+pub(super) use room::Resonances;
 mod scene;
 mod sympathy;
 mod transition;

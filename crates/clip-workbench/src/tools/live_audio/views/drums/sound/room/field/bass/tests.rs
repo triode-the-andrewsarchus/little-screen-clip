@@ -94,3 +94,52 @@ fn rendered_axial_frequency_and_decay_match_the_room_over_the_full_sample_grid()
         );
     }
 }
+
+#[test]
+fn frequency_inspector_predicts_the_actual_late_field_with_a_directional_mic() {
+    // Deliberately keep both signs of the pickup pattern and several
+    // overlapping resonances. This is a steady-state sine measurement
+    // through both sample rate changes, the oscillator and the crossover.
+    let mut k = Kit::default();
+    k.space.treatment.quality = acoustics::Quality::Live;
+    k.placement.room_pattern = Polar::Hyper;
+    k.placement.room_yaw = 36.;
+    k.space.treatment.physical = false;
+    k.space.rt60 = 0.38;
+    let g = Geometry::new(&k);
+    let mic = g.room[1];
+    let bank = k.space.spectrum();
+    let model = Resonances::new(&bank, &g, SNARE, mic, false);
+    let mut bus = [(); PACKS].map(|_| Mix::default());
+    bus[0].injection.push((SNARE, f32x4::ONE));
+    bus[0]
+        .coords
+        .resize(bank.modes.len(), Coordinate::default());
+    let mut ear = Observer::new(&bank.modes, mic, 1.);
+    let mut chamber = Chamber::new(&g, &k, bank);
+    let mut mics = [0; N].map(|_| Mics::new());
+    for hz in [34., 52., 80., 100., 172.] {
+        let mut power = 0.;
+        for n in 0..RATE as usize * 2 {
+            let h = &mut mics[SNARE].history;
+            h.quiet = 0;
+            h.air.emit(h.pos, (TAU * hz / RATE * n as f32).sin(), 0.);
+            h.pos = (h.pos + 1) % (HISTORY);
+            chamber.step(&mics, &mut bus);
+            if chamber.phase == 1 {
+                ear.observe(&bus[0].coords, 0);
+            }
+            let output = ear.mix(&chamber, 0.);
+            if n >= RATE as usize {
+                power += output * output;
+            }
+        }
+        let observed = (2. * power / RATE).sqrt();
+        let predicted = model.magnitude(hz);
+        let ratio = observed / predicted;
+        assert!(
+            (0.993..=1.007).contains(&ratio),
+            "{hz} predicted {predicted} got {observed}"
+        );
+    }
+}

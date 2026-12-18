@@ -3,7 +3,7 @@
 use super::*;
 use egui::{RichText, ScrollArea};
 
-pub(super) fn show(ui: &mut Ui, k: &mut Kit, e: &mut Editor, s: &Study) {
+pub(super) fn show(ui: &mut Ui, k: &mut Kit, e: &mut Editor, s: &Study, reference: f32) {
     ui.horizontal(|ui| {
         ui.selectable_value(&mut e.tab, Tab::Place, "Placement");
         ui.selectable_value(&mut e.tab, Tab::Paths, "Paths");
@@ -15,7 +15,7 @@ pub(super) fn show(ui: &mut Ui, k: &mut Kit, e: &mut Editor, s: &Study) {
         .show(ui, |ui| match e.tab {
             Tab::Place => place(ui, k, e, s),
             Tab::Paths => paths(ui, k, e, s),
-            Tab::Modes => modes(ui, k, e, s),
+            Tab::Modes => modes(ui, k, e, s, reference),
         });
 }
 
@@ -332,11 +332,23 @@ fn paths(ui: &mut Ui, k: &Kit, e: &mut Editor, s: &Study) {
     });
 }
 
-fn modes(ui: &mut Ui, k: &mut Kit, e: &mut Editor, s: &Study) {
+fn modes(ui: &mut Ui, k: &mut Kit, e: &mut Editor, s: &Study, reference: f32) {
     let Some(m) = s.mode(e) else {
         ui.weak("Choose a reflective room and Live, Studio or Detailed quality.");
         return;
     };
+    e.order = m.order;
+    if let Some(pitch) = s.pitch {
+        panel(ui, &format!("{} tuning", NAMES[s.id]), GOLD, |ui| {
+            controls::pitch_control(ui, &mut k.pieces[s.id], s.id, reference);
+            let nearest = s.nearest(pitch).unwrap_or(m);
+            let diff = pitch - nearest.frequency;
+            if ui.button(format!("Nearest mode  {:.1} Hz   ·   {diff:+.1} Hz",nearest.frequency))
+                .on_hover_text("Show the resonance closest to the estimated drum pitch. This leaves the tuning unchanged.").clicked(){
+                e.order=nearest.order;
+            }
+        });
+    }
     panel(ui, "Standing wave", AQUA, |ui| {
         let [x, y, z] = m.order;
         ui.label(RichText::new(format!("{:.1} Hz   ·   {x} {y} {z}", m.frequency)).size(20.));

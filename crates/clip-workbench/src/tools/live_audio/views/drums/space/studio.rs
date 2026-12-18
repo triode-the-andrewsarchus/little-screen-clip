@@ -51,6 +51,9 @@ pub(super) fn key(path: &Arrival) -> [Option<Wall>; 2] {
 pub(super) struct Study {
     pub g: Geometry,
     pub id: usize,
+    pub rear: bool,
+    pub pitch: Option<f32>,
+    pub room: Room,
     pub target: Destination,
     pub mic: Capsule,
     pub origin: Point,
@@ -74,6 +77,9 @@ impl Study {
         Self {
             g,
             id,
+            rear,
+            pitch: (!metal(id)).then(|| k.pieces[id].pitch(id)),
+            room: k.space,
             target,
             mic,
             origin,
@@ -86,6 +92,17 @@ impl Study {
             .iter()
             .position(|p| key(p) == editor.path)
             .unwrap_or(0)
+    }
+    pub fn nearest(&self, hz: f32) -> Option<Mode> {
+        self.bank
+            .modes
+            .iter()
+            .min_by(|a, b| {
+                (a.frequency - hz)
+                    .abs()
+                    .total_cmp(&(b.frequency - hz).abs())
+            })
+            .copied()
     }
     pub fn mode(&self, editor: &Editor) -> Option<Mode> {
         self.bank
@@ -222,7 +239,7 @@ impl Drums {
         });
     }
 
-    fn lab(&mut self, ui: &mut Ui) {
+    fn lab(&mut self, ui: &mut Ui, reference: f32) {
         self.transport(ui);
         self.path_bar(ui);
         let id = self.play.selected;
@@ -247,7 +264,7 @@ impl Drums {
                 vec2(right, height),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
-                    inspect::show(ui, k, e, &study);
+                    inspect::show(ui, k, e, &study, reference);
                 },
             );
         });
@@ -258,7 +275,7 @@ impl Drums {
         }
     }
 
-    pub(in super::super) fn room_view(&mut self, ui: &mut Ui) {
+    pub(in super::super) fn room_view(&mut self, ui: &mut Ui, reference: f32) {
         let size = ui.available_size();
         let rail = (size.x * 0.184).clamp(305., 395.);
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -273,9 +290,12 @@ impl Drums {
             .show(&mut pane("room-controls", left), |ui| {
                 environments(ui, &mut self.kit)
             });
-        self.lab(&mut pane(
-            "room-main",
-            Rect::from_min_max(main.min + vec2(10., 0.), main.max),
-        ));
+        self.lab(
+            &mut pane(
+                "room-main",
+                Rect::from_min_max(main.min + vec2(10., 0.), main.max),
+            ),
+            reference,
+        );
     }
 }

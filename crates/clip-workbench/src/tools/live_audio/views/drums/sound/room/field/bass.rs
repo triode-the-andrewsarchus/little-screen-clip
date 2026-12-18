@@ -8,6 +8,8 @@ use rustfft::num_complex::Complex32 as Complex;
 use std::f32::consts::{LN_10, PI, TAU};
 
 mod crossover;
+mod scan;
+pub use scan::Resonances;
 #[cfg(test)]
 mod tests;
 use crossover::{Crossover, Split};
@@ -101,11 +103,15 @@ pub(super) struct Chamber {
     split: Split,
 }
 
+// Leave one step for decimation, one for interpolation. The late
+// pressure starts beyond the longest possible direct path in the room.
+fn onset(g: &Geometry) -> usize {
+    travel(g.bounds.size.norm()).ceil() as usize + STEP
+}
+
 impl Chamber {
     pub fn new(g: &Geometry, k: &Kit, spectrum: Spectrum) -> Self {
-        // A common time gate preserves reciprocity. Leave one block
-        // for the triangular decimator and one for linear interpolation.
-        let lag = travel(g.bounds.size.norm()).ceil() as usize + STEP;
+        let lag = onset(g);
         let volume = g.bounds.size.product();
         let poles: Vec<_> = spectrum
             .modes

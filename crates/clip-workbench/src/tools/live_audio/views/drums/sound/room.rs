@@ -3,6 +3,7 @@
 use super::*;
 mod field;
 use crate::tools::live_audio::effects::Convolver;
+pub use field::Resonances;
 
 const CAPTURES: [&[u8]; 3] = [
     include_bytes!(concat!(

@@ -15,6 +15,7 @@ const CAPACITY: usize = 4096;
 type Frame = [f32x4; LINES];
 
 mod bass;
+pub use bass::Resonances;
 mod layout;
 pub(in super::super) use layout::Layout;
 use layout::{Mix, Network};

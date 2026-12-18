@@ -482,32 +482,7 @@ impl Drums {
             let x = area.center().x + scale * (capsule.position.x - g.bounds.origin.x);
             let y = y_at(capsule.position.z);
             let pt = pos2(x + sign * 13., y);
-            if angled {
-                let foot = pos2(
-                    area.center().x + sign * (area.width() * 0.5 - 18.),
-                    area.center().y,
-                );
-                let joint = pos2(foot.x, y);
-                p.line_segment([joint, foot], (3., Color32::from_gray(108)));
-                p.line_segment([joint, pt], (2., Color32::from_gray(148)));
-                for x in [-12., 0., 12.] {
-                    p.line_segment(
-                        [foot, foot + vec2(x, 15. - x.abs() * 0.55)],
-                        (2., Color32::from_gray(130)),
-                    );
-                }
-            }
-            let dir = vec2(-capsule.axis.x, capsule.axis.z);
-            motion::capsule(
-                p,
-                pt,
-                if dir.length_sq() > 0.01 {
-                    dir.normalized()
-                } else {
-                    vec2(sign, 0.)
-                },
-                GOLD,
-            );
+            Self::overhead_stand(p, area, pt, sign, angled, capsule);
             let response = ui
                 .interact(
                     Rect::from_center_size(pt, vec2(25., 25.)),
@@ -550,6 +525,41 @@ impl Drums {
             format!("Overheads   {separation:.0} cm apart   ·   {height}"),
             FontId::proportional(12.),
             ui.visuals().text_color(),
+        );
+    }
+    fn overhead_stand(
+        p: &Painter,
+        area: Rect,
+        pt: Pos2,
+        sign: f32,
+        angled: bool,
+        capsule: &placement::Capsule,
+    ) {
+        if angled {
+            let foot = pos2(
+                area.center().x + sign * (area.width() * 0.5 - 18.),
+                area.center().y,
+            );
+            let joint = pos2(foot.x, pt.y);
+            p.line_segment([joint, foot], (3., Color32::from_gray(108)));
+            p.line_segment([joint, pt], (2., Color32::from_gray(148)));
+            for x in [-12., 0., 12.] {
+                p.line_segment(
+                    [foot, foot + vec2(x, 15. - x.abs() * 0.55)],
+                    (2., Color32::from_gray(130)),
+                );
+            }
+        }
+        let dir = vec2(-capsule.axis.x, capsule.axis.z);
+        motion::capsule(
+            p,
+            pt,
+            if dir.length_sq() > 0.01 {
+                dir.normalized()
+            } else {
+                vec2(sign, 0.)
+            },
+            GOLD,
         );
     }
     // Swapping a small splash and a large ride may put the ride outside
