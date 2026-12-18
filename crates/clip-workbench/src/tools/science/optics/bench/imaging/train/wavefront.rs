@@ -107,13 +107,7 @@ impl<'a> Sampler<'a> {
                 return None;
             }
             let delta = ray.point - start;
-            let distance = delta.norm();
-            path += match self.model {
-                Model::Paraxial => {
-                    delta.x + 0.5 * (delta.y * delta.y + delta.z * delta.z) / delta.x
-                }
-                Model::Refracted => surface.segment(nm, distance, normal.dot(&ray.direction))?,
-            };
+            path += surface.segment(self.model, nm, delta, normal.dot(&ray.direction))?;
             let p = surface.part;
             if p.kind == Plate {
                 let hit = surface.landing(ray.direction, point, light.i)?;
@@ -132,7 +126,7 @@ impl<'a> Sampler<'a> {
                 &mut light,
                 nm,
                 (false, false),
-                (point, normal, distance),
+                (point, normal, delta.norm()),
             )?;
         }
         None
@@ -158,7 +152,14 @@ impl Hit {
 }
 
 impl Surface<'_> {
-    fn segment(&self, nm: f64, distance: f64, cos: f64) -> Option<f64> {
+    /// Optical path to the incoming face. Use the same approximation
+    /// for every free-space segment as for the power of the thin lenses.
+    fn segment(&self, model: Model, nm: f64, delta: Vec3, cos: f64) -> Option<f64> {
+        if model == Model::Paraxial {
+            return (delta.x > 0.)
+                .then(|| delta.x + 0.5 * (delta.y * delta.y + delta.z * delta.z) / delta.x);
+        }
+        let distance = delta.norm();
         if !matches!(self.part.kind, Thick | Slab) {
             return Some(distance);
         }

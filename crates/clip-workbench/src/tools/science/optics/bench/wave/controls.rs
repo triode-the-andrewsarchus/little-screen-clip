@@ -35,6 +35,65 @@ pub(super) fn number(
     });
 }
 
+impl Input {
+    fn help(self) -> &'static str {
+        match self {
+            Self::Chart => "A coherent target with periodic textures and a transparent phase disk.",
+            Self::Slide => {
+                "A plane wave illuminates the slide. Linear intensity sets power transmission."
+            }
+            Self::Amplitude => {
+                "Linear pixel values set field amplitude. The illumination has a common phase."
+            }
+            Self::Phase => "Unit amplitude inside the image. Linear intensity maps to 0–2π phase.",
+            Self::Emitter => {
+                "Independent emitting pixels. The ideal relay convolves intensities with its PSF."
+            }
+            Self::StokesEmitter => {
+                "Emit polarized light from each pixel independently. Use a polarization-dependent pupil or analyzer."
+            }
+            Self::AnalyzerSlide => {
+                "Expose a new coherent slide using the intensity seen through the analyzer."
+            }
+            Self::Formula => {
+                "Define amplitude and phase as functions of physical position and wavelength."
+            }
+            Self::Complex => {
+                "Preserve complex amplitudes, pitch and wavelength from an optical field file."
+            }
+        }
+    }
+}
+
+fn object_picker(ui: &mut Ui, s: &mut Settings) {
+    let picker_label = ui.strong("Object interpretation");
+    let before = s.input;
+    ComboBox::from_id_salt("object-type")
+        .width(ui.available_width().min(260.))
+        .selected_text(s.input.title())
+        .show_ui(ui, |ui| {
+            for v in [
+                Input::Chart,
+                Input::Slide,
+                Input::Amplitude,
+                Input::Phase,
+                Input::Emitter,
+                Input::StokesEmitter,
+                Input::AnalyzerSlide,
+                Input::Formula,
+                Input::Complex,
+            ] {
+                ui.selectable_value(&mut s.input, v, v.title())
+                    .on_hover_text(v.help());
+            }
+        })
+        .response
+        .labelled_by(picker_label.id);
+    if before != s.input {
+        s.patch = None;
+    }
+}
+
 impl Lab {
     pub(in super::super) fn suspend(&mut self) {
         self.job.suspend();
@@ -191,31 +250,7 @@ impl Lab {
         assets: &Assets,
     ) {
         let s = &mut project.wave;
-        let picker_label = ui.strong("Object interpretation");
-        let before = s.input;
-        ComboBox::from_id_salt("object-type")
-            .width(ui.available_width().min(260.))
-            .selected_text(s.input.title())
-            .show_ui(ui, |ui| {
-                for v in [
-                    Input::Chart,
-                    Input::Slide,
-                    Input::Amplitude,
-                    Input::Phase,
-                    Input::Emitter,
-                    Input::StokesEmitter,
-                    Input::AnalyzerSlide,
-                    Input::Formula,
-                    Input::Complex,
-                ] {
-                    ui.selectable_value(&mut s.input, v, v.title());
-                }
-            })
-            .response
-            .labelled_by(picker_label.id);
-        if before != s.input {
-            s.patch = None;
-        }
+        object_picker(ui, s);
         if s.mode != Mode::Relay {
             ui.checkbox(&mut s.object_beam, "Use input as illumination");
             if !s.object_beam {
@@ -247,25 +282,6 @@ impl Lab {
         let s = &mut project.wave;
         match s.input {
             Input::StokesEmitter | Input::AnalyzerSlide => {}
-            Input::Chart => {
-                ui.weak(
-                    "A coherent test target with periodic textures and a transparent phase disk.",
-                );
-            }
-            Input::Emitter => {
-                ui.weak("Independent emitting pixels. The ideal relay convolves intensities with its PSF.");
-            }
-            Input::Amplitude => {
-                ui.weak(
-                    "Linear pixel values set field amplitude. The illumination has a common phase.",
-                );
-            }
-            Input::Slide => {
-                ui.weak("A plane wave illuminates a slide. Linear photo intensity sets power transmission.");
-            }
-            Input::Phase => {
-                ui.weak("Unit amplitude inside the image. Linear intensity maps to 0–2π phase.");
-            }
             Input::Formula => {
                 ui.label("Amplitude");
                 ui.text_edit_singleline(&mut s.amplitude);
@@ -274,6 +290,9 @@ impl Lab {
                 formula_hint(ui);
             }
             Input::Complex => self.complex_input(ui, project.nm, s),
+            v => {
+                ui.weak(v.help());
+            }
         }
         if s.mode == Mode::Relay && s.input.independent() {
             polarized::controls(ui, s);

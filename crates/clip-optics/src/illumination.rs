@@ -104,7 +104,42 @@ fn nodes(n: usize, normal: bool) -> Vec<(f64, f64)> {
         .collect()
 }
 
+/// Independent contributions to one detector band. Directional weights
+/// already include the fraction of power supplied by the angular source.
+pub struct Mixture {
+    pub directions: Vec<Mode>,
+    pub independent: f64,
+}
+
+impl Mixture {
+    /// Each directional field propagates once. All independent object
+    /// pixels share a single intensity convolution.
+    pub fn exposures(&self) -> usize {
+        self.directions.len() + usize::from(self.independent > 0.)
+    }
+}
+
 impl Source {
+    /// Allocate power between angular illumination and independently
+    /// emitting pixels. A zero share skips all directional calculations.
+    pub fn mixture(self, share: f64) -> Result<Mixture, String> {
+        if !(0.0..=1.).contains(&share) {
+            return Err("Invalid illumination fraction.".into());
+        }
+        let mut directions = if share > 0. {
+            self.modes()?
+        } else {
+            Vec::new()
+        };
+        for mode in &mut directions {
+            mode.weight *= share;
+        }
+        Ok(Mixture {
+            directions,
+            independent: 1. - share,
+        })
+    }
+
     pub fn valid(self) -> bool {
         (1..=7).contains(&self.order)
             && self.center.into_iter().all(|v| v.abs() <= 500.)

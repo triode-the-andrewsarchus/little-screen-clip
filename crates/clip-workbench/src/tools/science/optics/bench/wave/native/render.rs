@@ -21,6 +21,9 @@ pub(super) enum Photo<'a> {
 
 impl<'a> Photo<'a> {
     pub fn get(s: &Settings, assets: &'a Assets) -> Result<Self, String> {
+        if s.mode != Mode::Relay || !(s.input.map() || s.input.photo()) {
+            return Err("Choose a photograph in the 4f processor.".into());
+        }
         if s.input.map() {
             assets
                 .map
@@ -132,9 +135,6 @@ impl Plan {
     pub fn new(p: &Project, assets: &Assets, options: Options) -> Result<Self, String> {
         let s = &p.wave;
         process::validate(s)?;
-        if s.mode != Mode::Relay || !(s.input.map() || s.input.photo()) {
-            return Err("Choose a photograph in the 4f processor.".into());
-        }
         let size = Photo::get(s, assets)?.size();
         capture::check_dimensions(size.into())?;
         let layout = Layout::new(size, options.padding)?;
@@ -149,11 +149,7 @@ impl Plan {
             grid.pitch_mm()
         };
         let mib = working_memory(s, assets, layout, polarized)?;
-        let exposures = if s.coherence() == 0. {
-            1
-        } else {
-            s.illumination.modes()?.len() + usize::from(s.coherence() < 1.)
-        };
+        let exposures = s.illumination.mixture(s.coherence())?.exposures();
         Ok(Self {
             size,
             layout,

@@ -190,9 +190,16 @@ impl Exposure<'_> {
         }
     }
 
-    fn crop(&self, field: Field, coherent: bool) -> Result<Vec<f32>, String> {
+    // Integrate in f64 even when an individual mode falls below the
+    // precision of the exported detector. Avoid a second crop per mode.
+    fn accumulate(
+        &self,
+        pixels: &mut [f64],
+        field: Field,
+        coherent: bool,
+        weight: f64,
+    ) -> Result<(), String> {
         let ratio = self.ratio();
-        let mut pixels = vec![0.; self.layout.pixels()];
         crate::try_tiles(pixels.chunks_mut(16384).enumerate(), |(chunk, line)| {
             if self.cancel.load(Ordering::Relaxed) {
                 return Err("Cancelled".to_owned());
@@ -203,14 +210,13 @@ impl Exposure<'_> {
                     let z = field.data[k];
                     if coherent { z.norm_sqr() } else { z.re.max(0.) }
                 });
-                *p = value as f32;
-                if !p.is_finite() {
+                *p += weight * value;
+                if !(*p as f32).is_finite() {
                     return Err("Invalid detector intensity.".to_owned());
                 }
             }
             Ok(())
-        })?;
-        Ok(pixels)
+        })
     }
 
     fn coherent(
@@ -218,7 +224,7 @@ impl Exposure<'_> {
         mut object: Field,
         patch: Option<Region>,
         warnings: &mut Vec<String>,
-    ) -> Result<Vec<f32>, String> {
+    ) -> Result<Field, String> {
         let mut reference = patch
             .filter(|_| self.mask.preset == Preset::Matched)
             .map(|r| r.window(&object, false));
@@ -234,10 +240,10 @@ impl Exposure<'_> {
         )?;
         drop(reference);
         self.relay.project(&mut object, self.cancel, warnings)?;
-        self.crop(object, true)
+        Ok(object)
     }
 
-    fn independent(&self, sample: impl Fn(usize) -> C + Send + Sync) -> Result<Vec<f32>, String> {
+    fn independent(&self, sample: impl Fn(usize) -> C + Send + Sync) -> Result<Field, String> {
         let (mut kernel, output) = self.fixed()?;
         kernel.fft(false);
         for v in kernel.samples_mut() {
@@ -246,10 +252,7 @@ impl Exposure<'_> {
         let image = self
             .layout
             .object(self.grid, self.cancel, |i| C::from(sample(i).norm_sqr()))?;
-        self.crop(
-            integrate_impulse(kernel, image, output, self.cancel)?,
-            false,
-        )
+        integrate_impulse(kernel, image, output, self.cancel)
     }
 
     /// Mix the image of one mutually coherent field with that of independent
@@ -274,9 +277,6 @@ impl Exposure<'_> {
         if patch.is_some_and(|p| !p.valid()) {
             return Err("Invalid template region.".into());
         }
-        if !(0.0..=1.).contains(&share) {
-            return Err("Invalid illumination fraction.".into());
-        }
         if (share < 1. || source.extended()) && self.mask.preset.adaptive() {
             return Err("An ensemble of sources needs a fixed pupil mask.".into());
         }
@@ -299,44 +299,29 @@ impl Exposure<'_> {
         mut advance: impl FnMut(),
     ) -> Result<Signal, String> {
         self.check_source(source, share, patch)?;
-        let mut warnings = vec![];
-        if share == 0. {
-            let values = self.independent(sample)?;
-            advance();
-            return Ok(Signal { values, warnings });
-        }
-        let modes = source.modes()?;
+        let plan = source.mixture(share)?;
         let [w, h] = self.layout.size;
         let span = w.max(h) as f64 * self.grid.pitch_mm();
-        warnings.extend(source.warnings(self.grid, span, &modes));
-        let single = modes.len() == 1 && share == 1.;
-        let mut integrated = if single {
-            vec![]
-        } else {
-            vec![0.; self.layout.pixels()]
-        };
-        for mode in modes {
+        let mut warnings = source.warnings(self.grid, span, &plan.directions);
+        let mut integrated = vec![0.; self.layout.pixels()];
+        for mode in plan.directions {
             let mut field = self.layout.object(self.grid, self.cancel, &sample)?;
             mode.illuminate(&mut field);
-            let values = self.coherent(field, patch, &mut warnings)?;
-            advance();
-            warnings.sort();
-            warnings.dedup();
-            if single {
-                return Ok(Signal { values, warnings });
-            }
-            let fraction = mode.weight * share;
-            for (v, p) in integrated.iter_mut().zip(values) {
-                *v += f64::from(p) * fraction;
-            }
-        }
-        if share < 1. {
-            let independent = self.independent(sample)?;
-            for (v, b) in integrated.iter_mut().zip(independent) {
-                *v += f64::from(b) * (1. - share);
-            }
+            let image = self.coherent(field, patch, &mut warnings)?;
+            self.accumulate(&mut integrated, image, true, mode.weight)?;
             advance();
         }
+        if plan.independent > 0. {
+            self.accumulate(
+                &mut integrated,
+                self.independent(sample)?,
+                false,
+                plan.independent,
+            )?;
+            advance();
+        }
+        warnings.sort();
+        warnings.dedup();
         let values = integrated.into_iter().map(|v| v as f32).collect();
         Ok(Signal { values, warnings })
     }

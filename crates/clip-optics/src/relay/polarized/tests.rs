@@ -95,6 +95,35 @@ fn retardance_generates_circular_light_and_analyzer_obeys_malus() {
 
 // Independent slow reference. Send a separate two-component coherent delta
 // through both lenses for each emitter and sum the detected Stokes vectors.
+// Independent Jones construction for a single, fully polarized point.
+// No Mueller, impulse-response or incoherent detector code is shared.
+fn reference_point(g: Grid, mask: &Field, idx: usize, v: [C; 2]) -> Vec<Stokes> {
+    let e = vector(AXIS.angle_deg, AXIS.ellipticity_deg);
+    let f = [-e[1].conj(), e[0].conj()];
+    let retard = phasor(100. / g.nm());
+    let mut fields = [e, f].map(|axis| {
+        let mut h = Field::generate(g, |_, _| C::default());
+        h.samples_mut()[idx] = v[0] * axis[0].conj() + v[1] * axis[1].conj();
+        h.focal_transform(100.).unwrap();
+        h
+    });
+    for (z, m) in fields[0].samples_mut().iter_mut().zip(mask.samples()) {
+        *z *= m;
+    }
+    for z in fields[1].samples_mut() {
+        *z *= retard;
+    }
+    for h in &mut fields {
+        h.focal_transform(75.).unwrap();
+    }
+    (0..g.size())
+        .map(|i| {
+            let [a, b] = fields.each_ref().map(|h| h.samples()[i]);
+            stokes([e[0] * a + f[0] * b, e[1] * a + f[1] * b])
+        })
+        .collect()
+}
+
 #[test]
 fn anisotropic_pupil_matches_separate_coherent_propagation_of_each_point() {
     let g = Grid::new(8, 0.007, 635.).unwrap();
@@ -104,8 +133,6 @@ fn anisotropic_pupil_matches_separate_coherent_propagation_of_each_point() {
     for (i, z) in mask.samples_mut().iter_mut().enumerate() {
         *z = C::from_polar((i % 7) as f64 / 7., 0.23 * i as f64);
     }
-    let e = vector(AXIS.angle_deg, AXIS.ellipticity_deg);
-    let f = [-e[1].conj(), e[0].conj()];
     let points = [
         (17, vector(42., -41.)),
         (48, vector(-18., 32.)),
@@ -114,29 +141,13 @@ fn anisotropic_pupil_matches_separate_coherent_propagation_of_each_point() {
     ];
     let mut object = vec![[0.; 4]; g.size()];
     let mut expected = object.clone();
-    let retard = phasor(100. / g.nm());
     for (idx, v) in points {
         for (sum, value) in object[idx].iter_mut().zip(stokes(v)) {
             *sum += value;
         }
-        let mut fields = [e, f].map(|axis| {
-            let mut h = Field::generate(g, |_, _| C::default());
-            h.samples_mut()[idx] = v[0] * axis[0].conj() + v[1] * axis[1].conj();
-            h.focal_transform(100.).unwrap();
-            h
-        });
-        for (z, m) in fields[0].samples_mut().iter_mut().zip(mask.samples()) {
-            *z *= m;
-        }
-        for z in fields[1].samples_mut() {
-            *z *= retard;
-        }
-        for h in &mut fields {
-            h.focal_transform(75.).unwrap();
-        }
+        let pair = reference_point(g, &mask, idx, v);
         for (i, p) in expected.iter_mut().enumerate() {
-            let [a, b] = fields.each_ref().map(|h| h.samples()[i]);
-            let state = stokes([e[0] * a + f[0] * b, e[1] * a + f[1] * b]);
+            let state = pair[i];
             for (sum, v) in p.iter_mut().zip(state) {
                 *sum += v;
             }

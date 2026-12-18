@@ -224,6 +224,9 @@ pub(super) fn validate(s: &Settings) -> Result<(), String> {
     {
         return Err("Spectrum-dependent masks need a single coherent field. Choose a point source at 100% share or a fixed mask.".into());
     }
+    if s.mode == Mode::Relay && s.coherence() < 1. && s.relay.model != Model::Ideal {
+        return Err("Independent pixels require the ideal relay. Use a 100% angular source share with a transparency for finite lenses.".into());
+    }
     if s.input == Input::Complex && s.rgb && (s.mode == Mode::Relay || s.object_beam) {
         return Err("A complex field carries one measured wavelength.".into());
     }

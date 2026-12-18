@@ -90,3 +90,22 @@ fn tilt_maps_to_the_physical_frequency_in_a_focal_plane() {
             .any(|m| m.contains("Nyquist"))
     );
 }
+
+#[test]
+fn radiometric_mixture_accounts_for_every_exposure_and_skips_inactive_directions() {
+    let mut source = Source {
+        profile: Profile::Pair,
+        ..Source::default()
+    };
+    for (share, count) in [(0., 1), (0.25, 3), (1., 2)] {
+        let plan = source.mixture(share).unwrap();
+        assert_eq!(plan.exposures(), count);
+        let total = plan.directions.iter().map(|m| m.weight).sum::<f64>() + plan.independent;
+        assert_eq!(total, 1.);
+    }
+    assert!(source.mixture(f64::NAN).is_err());
+    source.profile = Profile::Gaussian;
+    source.radius = 500.;
+    assert!(source.mixture(1.).is_err());
+    assert_eq!(source.mixture(0.).unwrap().exposures(), 1);
+}
