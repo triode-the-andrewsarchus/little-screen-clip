@@ -15,15 +15,16 @@ pub(super) struct Banks {
 }
 
 impl Banks {
-    pub(super) fn prepare(kit: &Kit, before: &Plates, after: &Plates) -> Self {
+    pub(super) fn prepare(kit: &Kit, before: &Plates, after: &Plates, g: &Geometry) -> Self {
         let voices = std::array::from_fn(|id| {
             if !metal(id) || before.serial(id) == after.serial(id) {
                 return None;
             }
-            Some(Box::new(Voice::built(
+            Some(Box::new(Voice::placed(
                 id,
                 kit.pieces[id],
                 after.get(id).cloned(),
+                g.footprints[id],
             )))
         });
         Self {
@@ -151,8 +152,8 @@ impl Engine {
         if before == plates {
             return;
         }
-        let mut banks = Banks::prepare(&kit, &before, &plates);
         let g = Geometry::new(&kit);
+        let mut banks = Banks::prepare(&kit, &before, &plates, &g);
         self.transfer_fade.retire(&mut self.transfer);
         self.transfer = sympathy::Network::new(&kit, &g, &plates).render(kit.coupling);
         self.mount(&mut banks, &kit);
@@ -270,7 +271,12 @@ mod tests {
             e.frame();
         }
         for _ in 0..5 {
-            let mut banks = Banks::prepare(&state.kit, &solution, &Plates::default());
+            let mut banks = Banks::prepare(
+                &state.kit,
+                &solution,
+                &Plates::default(),
+                &Geometry::new(&state.kit),
+            );
             e.mount(&mut banks, &state.kit);
             e.apply(state, true);
             e.frame();

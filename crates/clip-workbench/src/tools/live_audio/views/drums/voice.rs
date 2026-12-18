@@ -228,6 +228,7 @@ pub struct Voice {
     modes: [Mode; PARTS],
     bank: Motion,
     emission: [pickup::Emission; PARTS],
+    listener: placement::Footprint,
     hands: Box<hands::Pool>,
     hoop: [Resonator; 5],
     pub(super) cross_stick: bool,
@@ -274,16 +275,27 @@ pub struct Voice {
     pub force: f32,
 }
 impl Voice {
+    #[cfg(test)]
     pub fn new(slot: usize, p: Piece) -> Self {
         Self::built(slot, p, None)
     }
 
     pub fn built(slot: usize, p: Piece, construction: Option<Arc<Solution>>) -> Self {
+        Self::placed(slot, p, construction, placement::Footprint::pair(p))
+    }
+
+    pub(super) fn placed(
+        slot: usize,
+        p: Piece,
+        construction: Option<Arc<Solution>>,
+        spots: [placement::Footprint; 2],
+    ) -> Self {
         let id = kind(slot);
         let mut v = Self {
             modes: [Mode::default(); PARTS],
             bank: Motion::default(),
             emission: [pickup::Emission::default(); PARTS],
+            listener: spots[0],
             hands: Box::default(),
             hoop: [Resonator::default(); 5],
             cross_stick: false,
@@ -328,7 +340,7 @@ impl Voice {
             shoulder: false,
             force: 0.,
         };
-        v.configure(p);
+        v.configure_at(p, spots);
         v
     }
     fn reset_mode(&mut self, k: usize) {
@@ -354,7 +366,12 @@ impl Voice {
         }
     }
 
+    #[cfg(test)]
     pub fn configure(&mut self, p: Piece) {
+        self.configure_at(p, placement::Footprint::pair(p));
+    }
+
+    fn configure_at(&mut self, p: Piece, spots: [placement::Footprint; 2]) {
         if metal(self.id) {
             self.cymbal(p);
         } else {
@@ -389,7 +406,7 @@ impl Voice {
         self.configure_radiation(p);
         self.aim(
             p,
-            &Projection::prepare(self.id, p, self.construction.as_deref()),
+            &Projection::prepare(self.id, spots, self.construction.as_deref()),
         );
         for (pad, gel) in self.pads.iter_mut().zip(p.gels) {
             pad.configure(
@@ -887,7 +904,7 @@ impl Voice {
             body.place(self.id, self.strike);
             if self.id == KICK {
                 body.beater(p.variant, v);
-                body.beater_focus = surface::beater_pickup(p.close_mic(), self.strike);
+                body.beater_focus = surface::beater_pickup(p, self.listener, self.strike);
             } else if (2..=4).contains(&self.id) {
                 body.tom_tip(p.hardness(), v);
             }
@@ -1650,7 +1667,7 @@ mod tests {
         p.radial = 2.40483 / 5.52008;
         p.angle = 0.;
         let v = Voice::new(KICK, p);
-        let pickup = surface::pickup(KICK, 0, p)[0];
+        let pickup = surface::pickup(KICK, 0, p.into())[0];
         let area = PI * (p.size * 0.0127).powi(2);
         let mean =
             surface::ring_mean(KICK, 3) * area * p.head_mass(KICK, 0) / (0.016 + 0.06 * area);
@@ -2008,7 +2025,7 @@ mod tests {
             ..Kit::default().pieces[KICK]
         };
         let mut voice = Voice::new(KICK, p);
-        let pickup = surface::pickup(KICK, 3, p.close_mic())[0];
+        let pickup = surface::pickup(KICK, 3, p.close_mic().into())[0];
         assert!(pickup.abs() < 0.01);
         assert!(voice.bank.mic.first[3] < -0.05);
         assert!(voice.bank.mic.first[8] > 0.);

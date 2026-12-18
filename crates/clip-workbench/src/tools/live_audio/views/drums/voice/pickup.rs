@@ -4,14 +4,19 @@
 use super::*;
 
 pub(in super::super) struct Projection {
+    listener: placement::Footprint,
     front: Field,
     back: Field,
 }
 
 impl Projection {
-    pub(in super::super) fn prepare(slot: usize, p: Piece, solved: Option<&Solution>) -> Self {
+    pub(in super::super) fn prepare(
+        slot: usize,
+        spots: [placement::Footprint; 2],
+        solved: Option<&Solution>,
+    ) -> Self {
         let id = kind(slot);
-        let field = |mic: Piece| {
+        let field = |mic| {
             if let Some(s) = solved {
                 return s.pickup(mic);
             }
@@ -27,8 +32,9 @@ impl Projection {
             field
         };
         Self {
-            front: field(p.close_mic()),
-            back: field(p.underside()),
+            listener: spots[0],
+            front: field(spots[0]),
+            back: field(spots[1]),
         }
     }
 }
@@ -62,6 +68,7 @@ impl Voice {
                 }
             }
         }
+        self.listener = projection.listener;
         self.focus(p);
     }
 
@@ -69,10 +76,10 @@ impl Voice {
         if self.id == KICK
             && let Some(body) = &mut self.body
         {
-            body.beater_focus = surface::beater_pickup(p.close_mic(), self.strike);
+            body.beater_focus = surface::beater_pickup(p, self.listener, self.strike);
         }
         if self.id == RIDE {
-            self.wash.bow_focus = surface::bow_pickup(p, self.strike);
+            self.wash.bow_focus = surface::bow_pickup(self.listener, self.strike);
         }
     }
 }

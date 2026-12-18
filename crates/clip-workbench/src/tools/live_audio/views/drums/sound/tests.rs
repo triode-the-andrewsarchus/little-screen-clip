@@ -708,8 +708,8 @@ fn radial_position_balances_fundamental_and_overtones() {
         p.radial = radial;
         p.angle = 0.;
         p.azimuth = 0.;
-        let root = super::super::surface::pickup(2, 0, p)[0];
-        let overtone = super::super::surface::pickup(2, 1, p)[0];
+        let root = super::super::surface::pickup(2, 0, p.into())[0];
+        let overtone = super::super::surface::pickup(2, 1, p.into())[0];
         root / (overtone.abs() + 1e-6)
     });
     assert!(levels[0] > 1. && levels[1] < 1.);
@@ -770,7 +770,7 @@ fn changing_mic_gain_does_not_change_sympathetic_motion() {
     let mut b = engine(kit);
     b.state.kit.pieces[SNARE].level = 0.;
     b.state.kit.pieces[SNARE].bottom = 0.;
-    b.route();
+    b.route(&scene::Cache::new(&b.state));
     for e in [&mut a, &mut b] {
         e.strike(SNARE, 0.38, 0.9);
     }
@@ -1813,12 +1813,12 @@ fn pressure_gradient_changes_proximity_and_rear_polarity() {
     p.proximity = true;
     p.angle = 0.;
     p.radial = 0.;
-    let close = p.bass_lift();
+    let close = placement::Footprint::from(p).lift;
     assert!(close > 0.);
     p.close = 80.;
-    assert!(p.bass_lift() < close);
+    assert!(placement::Footprint::from(p).lift < close);
     p.polar = Polar::Omni;
-    assert_eq!(p.bass_lift(), 0.);
+    assert_eq!(placement::Footprint::from(p).lift, 0.);
     assert_eq!(p.polar.response(-1.), 1.);
     assert_eq!(Polar::Cardioid.response(-1.), 0.);
     assert!(Polar::Hyper.response(-1.) < 0.);

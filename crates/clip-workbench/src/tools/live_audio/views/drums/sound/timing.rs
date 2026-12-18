@@ -223,7 +223,12 @@ fn recalls_recycle_retired_banks_without_losing_the_pending_play_command() {
         setup.play.looping = false;
         let update = Update {
             message: Message { setup, action },
-            banks: Some(Banks::prepare(&setup.kit, before, after)),
+            banks: Some(Banks::prepare(
+                &setup.kit,
+                before,
+                after,
+                &Geometry::new(&setup.kit),
+            )),
         };
         assert!(rig.tx.push(update).is_ok());
         rig.stream.next().unwrap();

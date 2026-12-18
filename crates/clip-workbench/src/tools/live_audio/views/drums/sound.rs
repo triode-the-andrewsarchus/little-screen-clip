@@ -173,12 +173,14 @@ struct Engine {
 }
 impl Engine {
     fn new(state: Setup, lights: Arc<AtomicU32>) -> Self {
+        let scene = scene::Cache::new(&state);
         let mut s = Self {
             mounted: 0,
             release: std::array::from_fn(|_| Release::default()),
             contacts: Contacts::new(&state),
             voices: std::array::from_fn(|i| {
-                let mut voice = Voice::new(i, state.kit.pieces[i]);
+                let mut voice =
+                    Voice::placed(i, state.kit.pieces[i], None, scene.geometry().footprints[i]);
                 voice.grip.set(state.play.grips[i]);
                 Box::new(voice)
             }),
@@ -193,14 +195,13 @@ impl Engine {
             lights,
             pedal_age: u32::MAX,
         };
-        s.route();
+        s.route(&scene);
         s.console.settle(&state.play);
         s
     }
-    fn route(&mut self) {
+    fn route(&mut self, scene: &scene::Cache) {
         let k = &self.state.kit;
         self.console.set(k, self.state.play.solos);
-        let scene = scene::Cache::new(&self.state);
         let mut update = scene.initial(&self.state);
         update.install(self);
     }
@@ -364,11 +365,12 @@ pub(super) fn trial_strike(
 ) -> Vec<f32> {
     let id = play.selected;
     let piece = kit.pieces[id];
-    let mut voice = Voice::built(id, piece, plate.cloned());
+    let geometry = Geometry::new(kit);
+    let mut voice = Voice::placed(id, piece, plate.cloned(), geometry.footprints[id]);
     voice.grip.set(play.grips[id]);
     Contact::resolve(&play, play.repeat(), 0., false).excite(&mut voice, piece);
     let mut mics = Mics::new();
-    mics.set(id, kit, play.solo);
+    mics.current = scene::Source::new(id, kit, &geometry).listen(id, kit, play.solo);
     (0..HIT_SAMPLES)
         .map(|_| {
             let audio = voice.frame(piece, 0.);

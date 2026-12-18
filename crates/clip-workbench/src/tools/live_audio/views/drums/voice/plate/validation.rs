@@ -42,7 +42,7 @@ fn contact_motion_and_microphone_share_the_solved_axes_even_after_a_second_hit()
     v.configure(p);
     assert_eq!(before, v.field());
     assert_ne!(mic, v.bank.mic.first);
-    for (k, shape) in s.pickup(p.close_mic()).into_iter().enumerate() {
+    for (k, shape) in s.pickup(p.close_mic().into()).into_iter().enumerate() {
         assert_eq!(shape.map(|x| x * v.bank.radiation[k]), v.bank.mic.pair(k));
     }
     v.hit(p, 0.95, 0.8, 0.32);

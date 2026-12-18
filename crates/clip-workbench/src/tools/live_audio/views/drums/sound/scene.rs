@@ -288,6 +288,9 @@ impl Cache {
             sources,
         })))
     }
+    pub(super) fn geometry(&self) -> &Geometry {
+        &self.0.as_ref().unwrap().geometry
+    }
     pub(super) fn initial(&self, state: &Setup) -> Box<Edit> {
         let scene = self.0.as_ref().unwrap();
         Box::new(Edit {
@@ -314,7 +317,7 @@ impl Cache {
         let k = &state.kit;
         let Some(scene) = &mut self.0 else {
             *self = Self::with_plates(state, after);
-            let mut banks = Banks::prepare(k, before, after);
+            let mut banks = Banks::prepare(k, before, after, self.geometry());
             banks.scene = Some(self.initial(state));
             return Some(banks);
         };
@@ -322,10 +325,10 @@ impl Cache {
         if *k == last.kit && state.play.solo == last.play.solo && before == after {
             return None;
         }
-        let mut banks = Banks::prepare(k, before, after);
-        banks.retune(&last.kit, k, after);
         let geometry = geometry_changed(&last.kit, k).then(|| Geometry::new(k));
         let current = geometry.as_ref().unwrap_or(&scene.geometry);
+        let mut banks = Banks::prepare(k, before, after, current);
+        banks.retune(&last.kit, k, after, &scene.geometry, current);
         let delta = Change::new(last, state, &scene.geometry, current);
         let pickups: [_; N] = std::array::from_fn(|i| scene.sources[i].refresh(i, &delta, current));
         let transfer = delta.reproject(&mut scene.network, current, &banks, after);
@@ -353,19 +356,31 @@ impl Cache {
 }
 
 impl Banks {
-    fn retune(&mut self, old: &Kit, kit: &Kit, plates: &Plates) {
+    fn retune(
+        &mut self,
+        old: &Kit,
+        kit: &Kit,
+        plates: &Plates,
+        previous: &Geometry,
+        current: &Geometry,
+    ) {
         for (i, &q) in kit.pieces.iter().enumerate() {
             if self.voices[i].is_some() {
                 continue;
             }
             let p = &old.pieces[i];
             if mechanical_change(&q, p) {
-                self.voices[i] = Some(Box::new(Voice::built(i, q, plates.get(i).cloned())));
-                self.retunes |= 1 << i;
-            } else if microphones(p) != microphones(&q) {
-                self.projections[i] = Some(Box::new(Projection::prepare(
+                self.voices[i] = Some(Box::new(Voice::placed(
                     i,
                     q,
+                    plates.get(i).cloned(),
+                    current.footprints[i],
+                )));
+                self.retunes |= 1 << i;
+            } else if previous.footprints[i] != current.footprints[i] {
+                self.projections[i] = Some(Box::new(Projection::prepare(
+                    i,
+                    current.footprints[i],
                     plates.get(i).map(AsRef::as_ref),
                 )));
             }

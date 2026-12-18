@@ -337,7 +337,7 @@ impl Voice {
             // bow also drives a slower wash that can survive the next hit.
             let rim = ((r - 0.70) / 0.26).clamp(0., 1.);
             let rim = rim * rim * (3. - 2. * rim);
-            self.wash.bow_focus = surface::bow_pickup(p, self.strike);
+            self.wash.bow_focus = surface::bow_pickup(self.listener, self.strike);
             self.wash.edge = rim;
             self.wash.bow = ((r - p.plate.bell) / 0.18).clamp(0., 1.) * (1. - rim * rim);
             // Perforated cups spread the impulse into the wash instead

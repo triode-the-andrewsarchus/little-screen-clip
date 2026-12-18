@@ -158,7 +158,8 @@ fn rejection(
         if capsule.limit.is_some() {ui.colored_label(ui.visuals().warn_fg_color,"Mic at room or shell limit");}
         let text = if gain < 0.001 {"< −60".to_string()} else { format!("{:.1}",20.*gain.log10()) };
         ui.label(format!("{}  {text} dB",NAMES[source])).on_hover_text("Off-axis response relative to the same sound directly in front. Excludes distance loss and mixer settings.");
-        if mic.bass_lift()>0. { ui.weak(format!("Bass +{:.1} dB",20.*(1.+mic.bass_lift()).log10())); }
+        let lift = geometry.instruments[id].footprint(*mic,bottom,capsule).lift;
+        if lift > 0. { ui.weak(format!("Bass +{:.1} dB",20.*(1.+lift).log10())); }
     });
 }
 

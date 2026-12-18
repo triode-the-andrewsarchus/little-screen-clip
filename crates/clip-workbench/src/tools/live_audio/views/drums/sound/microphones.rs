@@ -172,14 +172,14 @@ impl Pickup {
                 .dot(&(close[n].position - body.faces[n]))
                 .abs()
         });
-        let p = k.pieces[i].close_mic();
-        let under = p.underside();
+        let p = k.pieces[i];
+        let [front, under] = geometry.footprints[i];
         self.wire_focus = if i == SNARE {
-            bed_pickup(under) - 1.
+            bed_pickup(p, under) - 1.
         } else {
             0.
         };
-        self.lift = [p.bass_lift(), under.bass_lift()];
+        self.lift = [front.lift, under.lift];
         let paths = geometry.overhead_paths(i);
         let distances = paths.map(|path| path.distance);
 
@@ -211,7 +211,7 @@ impl Pickup {
             0,
             direct[0].distance,
             self.capsule_gain[0],
-            0.28 + 0.68 * p.radial + 0.45 * p.angle.to_radians().cos(),
+            0.28 + 0.68 * front.radial + 0.45 * p.angle.to_radians().cos(),
             pan,
         );
         // The resonant head and port already have their own coupled modal
@@ -485,6 +485,7 @@ impl Mics {
             pair: [0.; 2],
         }
     }
+    #[cfg(test)]
     pub(super) fn set(&mut self, i: usize, k: &Kit, solo: usize) {
         self.current = scene::Source::new(i, k, &Geometry::new(k)).listen(i, k, solo);
     }

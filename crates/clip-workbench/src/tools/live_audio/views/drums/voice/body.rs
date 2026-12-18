@@ -624,12 +624,12 @@ mod tests {
         p.angle = 0.;
         p.azimuth = 90.;
         let strike = [p.radial, PI * 0.5, 0.76];
-        let near = surface::beater_pickup(p, strike);
+        let near = surface::beater_pickup(p, p.into(), strike);
         p.azimuth = -90.;
-        assert!(near > 3. * surface::beater_pickup(p, strike));
+        assert!(near > 3. * surface::beater_pickup(p, p.into(), strike));
         p.azimuth = 90.;
         p.inside = Some(0.55);
-        assert!(near > 6. * surface::beater_pickup(p.close_mic(), strike));
+        assert!(near > 6. * surface::beater_pickup(p, p.close_mic().into(), strike));
 
         let mut body = Body {
             beater_focus: near,

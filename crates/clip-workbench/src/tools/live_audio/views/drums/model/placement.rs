@@ -364,11 +364,78 @@ impl Bar {
     }
 }
 
+// The pressure sampled by a close capsule is a patch of the playing
+// surface, offset toward the microphone's axis. Radii below refer to the
+// head (or plate), not to a second instrument coordinate system.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Footprint {
+    pub height: f32,
+    pub radius: f32,
+    pub azimuth: f32,
+    pub close_cm: f32,
+    pub radial: f32,
+    pub lift: f32,
+}
+
+impl Footprint {
+    pub fn pair(p: Piece) -> [Self; 2] {
+        [p.close_mic(), p.underside()].map(Self::from)
+    }
+}
+
+impl From<Piece> for Footprint {
+    // Free-standing measurements, and exact local coordinates for an
+    // unconstrained mic. Rigid translation or rotation must not turn into
+    // a stream of tiny changes to the pickup coefficients.
+    fn from(mic: Piece) -> Self {
+        let height = mic.close / (mic.size * 1.27);
+        let offset = 0.90 * mic.polar.gradient() * height * mic.angle.to_radians().sin();
+        Self {
+            height,
+            radius: (mic.radial - offset).max(0.),
+            azimuth: mic.azimuth.to_radians(),
+            close_cm: mic.close,
+            radial: mic.radial,
+            lift: mic.bass_lift(mic.close, mic.axis_cosine()),
+        }
+    }
+}
+
+impl Instrument {
+    pub fn footprint(&self, mic: Piece, bottom: bool, capsule: Capsule) -> Footprint {
+        if capsule.limit.is_none() {
+            return Footprint::from(mic);
+        }
+        // A wall clamp can change both azimuth and radius while the
+        // capsule still points in its original direction. Do the offset
+        // in the tangent plane before converting back to polar form.
+        let face = self.faces[usize::from(bottom)];
+        let p = self.axes.local(capsule.position - face) / self.radius;
+        let height = p.z.abs();
+        let axis = self.axes.local(capsule.axis);
+        let patch = p.xy() + axis.xy() * (0.90 * mic.polar.gradient() * height);
+        let close_cm = height * self.radius * 100.;
+        Footprint {
+            height,
+            radius: if patch.dot(&p.xy()) > 0. {
+                patch.norm()
+            } else {
+                0.
+            },
+            azimuth: patch.y.atan2(patch.x),
+            close_cm,
+            radial: p.xy().norm(),
+            lift: mic.bass_lift(close_cm, capsule.cosine(face)),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Geometry {
     pub bounds: Bounds,
     pub instruments: [Instrument; N],
     pub close: [[Capsule; 2]; N],
+    pub footprints: [[Footprint; 2]; N],
     pub overhead: [Capsule; 2],
     pub room: [Capsule; 2],
 }
@@ -434,6 +501,15 @@ impl Geometry {
             bounds,
             instruments,
             close,
+            footprints: std::array::from_fn(|i| {
+                [false, true].map(|bottom| {
+                    instruments[i].footprint(
+                        k.pieces[i].mic(bottom),
+                        bottom,
+                        close[i][usize::from(bottom)],
+                    )
+                })
+            }),
             overhead,
             room,
         }

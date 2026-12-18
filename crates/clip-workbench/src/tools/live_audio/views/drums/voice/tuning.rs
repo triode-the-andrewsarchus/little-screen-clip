@@ -44,6 +44,7 @@ impl Voice {
         self.dipole = prepared.dipole;
         self.dipole_load = prepared.dipole_load;
         self.emission = prepared.emission;
+        self.listener = prepared.listener;
         let b = &prepared.bank;
         self.bank.mic.clone_from(&b.mic);
         self.bank.under.clone_from(&b.under);

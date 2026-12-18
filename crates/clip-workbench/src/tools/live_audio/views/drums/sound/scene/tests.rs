@@ -157,3 +157,78 @@ fn mechanical_returns_and_modal_listening_invalidate_only_their_own_stage() {
     s.kit.space.treatment.rug.enabled = false;
     assert!(cache.edit(&s).unwrap().transfer.is_none());
 }
+
+#[test]
+fn floor_and_ceiling_stops_change_the_voice_projection_without_retuning() {
+    let mut start = Setup::default();
+    start.kit.coupling = 0.;
+    start.kit.space.ceiling = 2.5;
+    for id in [SNARE, RIDE] {
+        start.kit.placement.stands[id].tilt = 0.;
+        start.kit.placement.stands[id].height = Some(1.25);
+    }
+    start.kit.pieces[SNARE].bottom = 0.9;
+    start.kit.pieces[SNARE].under.distance = 70.;
+    start.kit.pieces[RIDE].close = 70.;
+    let mut constrained = start;
+    constrained.kit.placement.stands[SNARE].height = Some(0.34);
+    constrained.kit.placement.stands[RIDE].height = Some(2.38);
+    let plates = Plates::default();
+    let mut cache = Cache::new(&start);
+    let mut live = Engine::new(start, Default::default());
+    for state in [constrained, start] {
+        let mut edit = cache.update(&state, &plates, &plates).unwrap();
+        assert_eq!(edit.retunes, 0);
+        for id in 0..N {
+            assert_eq!(
+                edit.projections[id].is_some(),
+                matches!(id, SNARE | RIDE),
+                "{id}"
+            );
+        }
+        live.mount(&mut edit, &state.kit);
+        live.apply(state, false);
+    }
+    let mut control = Engine::new(start, Default::default());
+    for engine in [&mut live, &mut control] {
+        engine.strike(RIDE, 0.67, 0.74);
+        engine.strike(SNARE, 0.28, 0.51);
+    }
+    for _ in 0..2400 {
+        assert_eq!(live.frame(), control.frame());
+    }
+}
+
+#[test]
+fn different_requests_at_the_same_physical_stop_have_identical_close_audio() {
+    let mut k = Kit::default();
+    k.space.ceiling = 2.5;
+    k.pieces[KICK].inside = Some(0.24);
+    k.pieces[KICK].radial = 1.;
+    k.placement.stands[RIDE].tilt = 0.;
+    k.placement.stands[RIDE].height = Some(2.35);
+    k.pieces[RIDE].close = 70.;
+    k.placement.stands[SNARE].tilt = 0.;
+    k.placement.stands[SNARE].height = Some(0.31);
+    k.pieces[SNARE].under.distance = 70.;
+    k.pieces[SNARE].bottom = 0.82;
+    let mut other = k;
+    other.pieces[KICK].radial = 0.98;
+    other.pieces[SNARE].under.distance = 100.;
+    other.pieces[RIDE].close = 100.;
+    let a = Geometry::new(&k);
+    let b = Geometry::new(&other);
+    for (id, side) in [(KICK, 0), (RIDE, 0), (SNARE, 1)] {
+        assert!(a.close[id][side].limit.is_some());
+        assert_eq!(a.close[id], b.close[id]);
+        assert_eq!(a.footprints[id], b.footprints[id]);
+        let play = Play {
+            selected: id,
+            solo: side + 1,
+            ..Play::default()
+        };
+        let trial = trial_strike(&k, play, None);
+        assert!(trial.iter().any(|v| v.abs() > 1e-6));
+        assert_eq!(trial, trial_strike(&other, play, None), "slot {id}");
+    }
+}

@@ -1368,12 +1368,12 @@ impl Piece {
 
     // First-order low shelf. A drum is an extended radiator, so the
     // effective near-field distance never collapses to a point singularity.
-    pub fn bass_lift(self) -> f32 {
+    fn bass_lift(self, standoff_cm: f32, cosine: f32) -> f32 {
         if !self.proximity {
             return 0.;
         }
-        let distance = self.close.hypot(self.size * 0.45);
-        let gradient = self.polar.gradient() * self.axis_cosine();
+        let distance = standoff_cm.hypot(self.size * 0.45);
+        let gradient = self.polar.gradient() * cosine;
         let ratio =
             gradient * placement::SOUND_SPEED / (std::f32::consts::TAU * 160. * distance * 0.01);
         (ratio.hypot(1.) - 1.).min(3.)

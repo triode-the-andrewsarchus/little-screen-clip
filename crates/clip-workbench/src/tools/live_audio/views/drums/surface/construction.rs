@@ -240,9 +240,9 @@ impl Solution {
         p
     }
 
-    pub fn pickup(&self, p: Piece) -> Field {
-        let height = p.close / (p.size * 1.27);
-        let mut weights = self.sample(capsule_radius(p, height), p.azimuth.to_radians());
+    pub fn pickup(&self, mic: Footprint) -> Field {
+        let height = mic.height;
+        let mut weights = self.sample(mic.radius, mic.azimuth);
         for (w, f) in weights.iter_mut().zip(self.families) {
             let scale = (1. + f.hz / 500. + 0.3 * f.order as f32).sqrt();
             let focus = 1. / (1. + height * scale * 0.62);

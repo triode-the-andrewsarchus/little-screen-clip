@@ -82,7 +82,7 @@ fn reflected_kick_reaches_the_snare_after_flight_even_with_every_mic_bypassed() 
     let mut b = make(dry);
     b.state.play.bypass_mics = true;
     b.state.play.solo = 3;
-    b.route();
+    b.route(&scene::Cache::new(&b.state));
     dry.space.treatment.reflected_coupling = false;
     let mut direct = make(dry);
     for e in [&mut a, &mut b, &mut direct] {

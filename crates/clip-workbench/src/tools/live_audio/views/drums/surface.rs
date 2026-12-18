@@ -1,6 +1,7 @@
 //! Galerkin basis on the unit disc. Both angular components are needed:
 //! rotating a previous hit when a second one arrives destroys interference.
 use super::model::*;
+use placement::Footprint;
 use std::f32::consts::PI;
 
 pub mod construction;
@@ -187,44 +188,40 @@ pub fn ring_mean(id: usize, k: usize) -> f32 {
     }
 }
 
-fn capsule_radius(p: Piece, height: f32) -> f32 {
-    (p.radial - 0.90 * p.polar.gradient() * height * p.angle.to_radians().sin()).max(0.)
-}
-
 // Squared offset of a strike from the projected capsule, in radii.
-fn strike_offset(p: Piece, [r, angle, _]: [f32; 3]) -> f32 {
-    let mic = capsule_radius(p, p.close / (p.size * 1.27));
-    let cos = (angle - p.azimuth.to_radians()).cos();
+fn strike_offset(p: Footprint, [r, angle, _]: [f32; 3]) -> f32 {
+    let mic = p.radius;
+    let cos = (angle - p.azimuth).cos();
     (mic * mic + r * r - 2. * mic * r * cos).max(0.)
 }
 
 // Local bow radiation spreads over a larger patch as the mic recedes.
 // The mixer applies the remaining height loss to all local motion.
-pub fn bow_pickup(p: Piece, strike: [f32; 3]) -> f32 {
-    let height = p.close / (p.size * 1.27);
+pub fn bow_pickup(p: Footprint, strike: [f32; 3]) -> f32 {
+    let height = p.height;
     1.24 / (1. + strike_offset(p, strike) / (0.16 + height * height)).sqrt()
 }
 
 // Additional near-field pressure at the beater. Smooth the distance
 // over a few cm of moving film around the contact patch. The exponent
 // and bound are empirical, over and above the ordinary mic attenuation.
-pub fn beater_pickup(p: Piece, strike: [f32; 3]) -> f32 {
-    let lateral_sq = (p.size * 1.27).powi(2) * strike_offset(p, strike);
+pub fn beater_pickup(p: Piece, mic: Footprint, strike: [f32; 3]) -> f32 {
+    let lateral_sq = (p.size * 1.27).powi(2) * strike_offset(mic, strike);
     let spread_sq = 5_f32.powi(2) + (p.beater.patch_mm * 0.05).powi(2);
-    let distance_sq = p.close.powi(2) + lateral_sq + spread_sq;
+    let distance_sq = mic.close_cm.powi(2) + lateral_sq + spread_sq;
     // A capsule further down the shell averages over the patch.
     // Fit this extra loss to the damped, ported kick comparisons.
-    let axial = 1. / (1. + (p.close / 15.).powi(4));
+    let axial = 1. / (1. + (mic.close_cm / 15.).powi(4));
     axial * (16_f32.powi(2) / distance_sq).powf(0.75).min(4.)
 }
 
 // The strand lanes run along the y diameter. A close mic just under
 // the wires picks up more local detail than one facing the open film.
 // Smooth the distance over the finite patch of moving coils.
-pub fn bed_pickup(p: Piece) -> f32 {
+pub fn bed_pickup(p: Piece, mic: Footprint) -> f32 {
     let radius = p.size * 1.27;
-    let height = p.close / radius;
-    let across = capsule_radius(p, height) * p.azimuth.to_radians().cos();
+    let height = mic.height;
+    let across = mic.radius * mic.azimuth.cos();
     let half_width = p.wire_width_mm() / (20. * radius);
     let spread = 0.20_f32.hypot(half_width);
     // Move the two halves apart without changing the close-mic
@@ -237,14 +234,12 @@ pub fn bed_pickup(p: Piece) -> f32 {
 
 // Approximate a cardioid observing a patch of the head. Project the inclined
 // axis part way toward the centre; distance averages out shorter wavelengths.
-pub fn pickup(id: usize, k: usize, p: Piece) -> Pair {
+pub fn pickup(id: usize, k: usize, mic: Footprint) -> Pair {
     if !metal(id) && root(id, k).is_none() {
         return [1., 0.];
     }
-    let radius = p.size * 1.27;
-    let height = p.close / radius;
-    let local = capsule_radius(p, height);
-    let mut weight = basis(id, k, local, p.azimuth.to_radians());
+    let height = mic.height;
+    let mut weight = basis(id, k, mic.radius, mic.azimuth);
     let order = if metal(id) {
         (k as f32 + 1.).sqrt()
     } else {
