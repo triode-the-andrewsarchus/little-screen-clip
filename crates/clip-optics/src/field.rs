@@ -198,7 +198,13 @@ impl Field {
         &mut self.data
     }
     pub fn power(&self) -> f64 {
-        self.data.iter().map(|z| z.norm_sqr()).sum::<f64>() * self.grid.pitch_mm.powi(2)
+        // Accumulate rows separately so faint diffraction tails do not
+        // disappear into the running sum after a strong central peak.
+        self.data
+            .chunks_exact(self.grid.side)
+            .map(|row| row.iter().map(C::norm_sqr).sum::<f64>())
+            .sum::<f64>()
+            * self.grid.pitch_mm.powi(2)
     }
 
     /// Returns the power fraction in the outermost 5% of the array.

@@ -253,3 +253,12 @@ fn gaussian_diffraction_converges_in_complex_amplitude_with_pitch_and_padding() 
             .is_none()
     );
 }
+
+#[test]
+fn power_retains_faint_rows_after_a_dominant_peak() {
+    let grid = Grid::new(512, 1., 550.).unwrap();
+    let mut f = Field::generate(grid, |_, _| C::from(1e-8));
+    f.samples_mut()[0] = C::from(1.);
+    let expected = 1. + (grid.size() - 1) as f64 * 1e-16;
+    assert!((f.power() - expected).abs() < 2e-13);
+}
