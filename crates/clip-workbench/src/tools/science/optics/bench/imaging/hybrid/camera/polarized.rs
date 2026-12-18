@@ -128,6 +128,26 @@ impl<'a> Object<'a> {
         })
     }
 
+    /// The camera traces each spectral line independently. Preserve signed
+    /// components and source gain even above the preview white point.
+    fn band(
+        &self,
+        channel: Option<usize>,
+        gain: f64,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<[f32; 4]>, String> {
+        let mut values = Vec::with_capacity(self.pixels.len());
+        for chunk in self.pixels.chunks(16384) {
+            check(cancel)?;
+            values.extend(
+                chunk
+                    .iter()
+                    .map(|p| p.state(channel).map(|a| (a * gain) as f32)),
+            );
+        }
+        Ok(values)
+    }
+
     pub fn expose(
         &self,
         ctx: &Context,
@@ -150,14 +170,8 @@ impl<'a> Object<'a> {
             planes.len() * survey.bands.len(),
         );
         for (k, b) in survey.bands.iter().enumerate() {
-            let mut values = Vec::with_capacity(self.pixels.len());
-            for chunk in self.pixels.chunks(16384) {
-                check(cancel)?;
-                values.extend(chunk.iter().map(|p| {
-                    p.state(rgb.then_some(k))
-                        .map(|a| (a * b.source_gain) as f32)
-                }));
-            }
+            let band = rgb.then_some(k);
+            let values = self.band(band, b.source_gain, cancel)?;
             let input = Source {
                 size: self.size.map(|n| n as usize),
                 span_mm: survey.object,
@@ -167,7 +181,6 @@ impl<'a> Object<'a> {
                 check(cancel)?;
                 let image = atlas.expose_stokes(input, d, cancel)?;
                 record.push(image.flux);
-                let band = rgb.then_some(k);
                 record_band(dest, w, &image.samples, band, survey.plate_gain as f32);
                 progress.advance();
             }

@@ -46,19 +46,31 @@ impl Column {
                 }
             }
         });
-        let [lower, upper] = bins.map(|v| {
-            check(cancel)?;
-            let values = match support.fine {
-                Some(g) => wave_bins(g, v, pitch)?.1,
-                None => v,
-            };
-            Ok::<_, String>(Kernel::packed(side, values.into_iter()))
-        });
         Ok(Self {
-            response: [lower?, upper?],
+            response: integrate(support, bins, pitch, cancel)?,
             integral,
         })
     }
+}
+
+/// Apply detector integration to all entries of the column on exactly
+/// the same grid. Cancellation is checked between the paired transforms.
+fn integrate(
+    support: &Support,
+    bins: [Vec<C>; 2],
+    pitch: f64,
+    cancel: &AtomicBool,
+) -> Result<[Kernel; 2], String> {
+    let side = 2 * support.radius + 1;
+    let [lower, upper] = bins.map(|v| {
+        check(cancel)?;
+        let values = match support.fine {
+            Some(g) => wave_bins(g, v, pitch)?.1,
+            None => v,
+        };
+        Ok::<_, String>(Kernel::packed(side, values.into_iter()))
+    });
+    Ok([lower?, upper?])
 }
 
 pub(super) struct Screen {

@@ -675,6 +675,39 @@ impl Bench {
             });
     }
 
+    fn quality_view(
+        &mut self,
+        ui: &mut Ui,
+        h: f32,
+        photo: &super::photo::Photo,
+        save: &mut super::ToolExport,
+    ) {
+        let source = self.capture.photo(photo);
+        egui::ScrollArea::vertical()
+            .id_salt("quality")
+            .min_scrolled_height(0.)
+            .max_height(h.max(0.))
+            .show(ui, |ui| {
+                self.quality.show(ui, &mut self.project, source, h, save)
+            });
+        if let Some(plan) = self.quality.plan.take() {
+            self.page = self.study.load(&self.project, plan);
+        }
+        if let Some(picture) = self.quality.picture.take() {
+            match picture.signal {
+                imaging::Signal::Intensity(shot) => self.wave.receive_picture(
+                    &mut self.project,
+                    sampling::Exposure { shot, linear: true },
+                    picture.span_mm,
+                    &picture.lines,
+                ),
+                imaging::Signal::Stokes(plate) => self.wave.receive_plate(&mut self.project, plate),
+            }
+            self.detached = false;
+            self.preview.clear();
+        }
+    }
+
     fn photo_workspace(
         &mut self,
         ui: &mut Ui,
@@ -690,33 +723,7 @@ impl Bench {
             photo.input.show(ui, item);
         }
         if self.project.imaging.active && self.page == imaging::Page::Quality {
-            let source = self.capture.photo(photo);
-            let h = bottom - ui.cursor().top();
-            egui::ScrollArea::vertical()
-                .id_salt("quality")
-                .min_scrolled_height(0.)
-                .max_height(h.max(0.))
-                .show(ui, |ui| {
-                    self.quality.show(ui, &mut self.project, source, h, save)
-                });
-            if let Some(plan) = self.quality.plan.take() {
-                self.page = self.study.load(&self.project, plan);
-            }
-            if let Some(picture) = self.quality.picture.take() {
-                match picture.signal {
-                    imaging::Signal::Intensity(shot) => self.wave.receive_picture(
-                        &mut self.project,
-                        sampling::Exposure { shot, linear: true },
-                        picture.span_mm,
-                        &picture.lines,
-                    ),
-                    imaging::Signal::Stokes(plate) => {
-                        self.wave.receive_plate(&mut self.project, plate)
-                    }
-                }
-                self.detached = false;
-                self.preview.clear();
-            }
+            self.quality_view(ui, bottom - ui.cursor().top(), photo, save);
             return;
         }
         let available = (bottom - ui.cursor().top() - 132.).max(160.);

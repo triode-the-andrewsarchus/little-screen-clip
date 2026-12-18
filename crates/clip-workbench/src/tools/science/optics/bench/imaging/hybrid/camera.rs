@@ -323,6 +323,7 @@ impl Session {
 }
 
 fn model(ui: &mut Ui, s: &mut FrameSpec, photo: Option<&Photo>) {
+    let compact = ui.available_width() < 680.;
     ui.horizontal_wrapped(|ui|{
         ui.selectable_value(&mut s.polarized, false, "Scalar")
             .on_hover_text("Propagate intensity from an unpolarized object through scalar pupils.");
@@ -331,7 +332,14 @@ fn model(ui: &mut Ui, s: &mut FrameSpec, photo: Option<&Photo>) {
         if s.polarized {
             ui.checkbox(&mut s.analyze,"Analyzer").on_hover_text("Analyze the finished plate without retracing the camera.");
             if s.analyze {
-                super::analyzer(ui,&mut s.analyzer);
+                if compact {
+                    ui.menu_button("Axis…",|ui|{
+                        ui.set_width(232.);
+                        super::analyzer(ui,&mut s.analyzer);
+                    });
+                } else {
+                    super::analyzer(ui,&mut s.analyzer);
+                }
             }
         }
         let map=photo.filter(|_| !s.chart).and_then(|p|p.map.as_ref());

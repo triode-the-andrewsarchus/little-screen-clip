@@ -279,6 +279,7 @@ fn vector_survey_recovers_split_focus_and_rejects_undersized_budgets() {
     let node = s.bands[0].fields[4].as_ref().unwrap();
     assert!(node.operator_step > 0.01);
     assert!(!node.aliased);
+    assert!(s.bands[0].fields.iter().flatten().all(|m| !m.aliased));
     assert!(node.averaging_loss < 1e-9);
     let models = &s.bands[0].models;
     assert!((models[WAVE].spots()[4].as_ref().unwrap().power() - 1.).abs() < 1e-10);

@@ -828,9 +828,7 @@ fn render_cavity_benches() {
     assert!(port_fraction(&h) < 1.01);
 }
 
-#[test]
-#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
-fn render_jones_camera_pupil() {
+fn split_focus() -> Harness<'static, Workshop> {
     let mut h = workshop(Workshop::default());
     h.run_steps(3);
     h.get_by_label("Layouts").click();
@@ -847,6 +845,13 @@ fn render_jones_camera_pupil() {
         super::super::Kind::Retarder
     );
     h.hover_at(egui::pos2(825., 21.));
+    h
+}
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_jones_camera_pupil() {
+    let mut h = split_focus();
     for (control, name) in [
         ("Spot & Stokes", "vector-stokes"),
         ("Pupil matrix", "vector-pupil"),
@@ -873,4 +878,54 @@ fn render_jones_camera_pupil() {
     h.get_by_label("Mueller · I Q U V").scroll_to_me();
     h.run_steps(12);
     capture(&mut h, "vector-matrices-small");
+}
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_jones_camera_photo() {
+    let mut h = split_focus();
+    let scene = h.state().bench.project.scene.clone();
+    h.set_size(vec2(1340., 1080.));
+    h.run_steps(3);
+    h.get_by_label("Hybrid camera").click();
+    let ready = |h: &Harness<'_, Workshop>| h.query_by_label("Send Stokes to 4f").is_some();
+    until(&mut h, "jones-camera", ready);
+    h.get_by_label("Analyzer").click();
+    until(&mut h, "jones-analyzer", ready);
+    h.hover_at(egui::pos2(810., 21.));
+    capture(&mut h, "jones-camera");
+    h.get_by_label("Detector polarization").click();
+    h.run_steps(8);
+    h.get_by_label_contains("Through analyzer ").scroll_to_me();
+    h.run_steps(12);
+    capture(&mut h, "jones-camera-pixel");
+    h.get_by_label("Inspect 546.1 nm PSF").click();
+    until(&mut h, "probe-from-camera", |h| {
+        h.query_by_label_contains("Point flux").is_some()
+    });
+    assert!(h.query_by_label("Picked point").is_some());
+    h.get_by_label("Hybrid camera").click();
+    until(&mut h, "jones-return", ready);
+    h.set_size(vec2(680., 490.));
+    h.run_steps(6);
+    h.get_by_label("Jones · Stokes").scroll_to_me();
+    h.run_steps(12);
+    capture(&mut h, "jones-camera-small");
+    h.set_size(vec2(1280., 850.));
+    h.run_steps(6);
+    h.get_by_label("Send Stokes to 4f").scroll_to_me();
+    h.run_steps(12);
+    h.get_by_label("Send Stokes to 4f").click();
+    capture(&mut h, "jones-camera-relay");
+    let b = &h.state().bench;
+    let s = &b.project.wave;
+    assert!(s.active && s.valid() && s.input == Input::StokesEmitter && s.rgb);
+    let map = &b.wave.camera_plate.as_ref().unwrap().map;
+    assert_eq!(Some(s.width_mm), map.span_mm());
+    assert_eq!(s.wavelengths, super::super::plate::RGB);
+    assert!(b.capture.source().is_none());
+    assert!(b.project.scene == scene);
+    h.get_by_label("Use bench source").click();
+    h.run_steps(4);
+    assert!(h.state().bench.wave.camera_plate.is_none());
 }

@@ -109,9 +109,19 @@ impl Session {
     }
 
     fn options(&mut self, ui: &mut Ui) {
+        let compact = ui.available_width() < 520.;
         ui.horizontal_wrapped(|ui|{
-            ui.strong("Analyzer");
-            super::super::analyzer(ui, &mut self.analyzer);
+            if compact {
+                ui.menu_button("Analyzer…",|ui|{
+                    ui.set_width(232.);
+                    super::super::analyzer(ui,&mut self.analyzer);
+                });
+                let a=self.analyzer;
+                ui.weak(format!("{:+.1}° · {:+.1}°",a.angle_deg,a.ellipticity_deg));
+            } else {
+                ui.strong("Analyzer");
+                super::super::analyzer(ui, &mut self.analyzer);
+            }
             ui.checkbox(&mut self.flat,"Flat path")
                 .on_hover_text("Remove geometric optical path errors while retaining the phases of coatings and retarders.");
         });

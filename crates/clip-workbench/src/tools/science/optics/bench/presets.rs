@@ -132,6 +132,10 @@ pub(super) fn make(group: usize, i: usize) -> Project {
         2 if (group, i) == SPLIT_SPOT => {
             project.imaging.active = true;
             project.imaging.frame.polarized = true;
+            project.imaging.frame.pupil = 128;
+            // Keep the full entrance disk illuminated from the corners so
+            // the two spots are easy to compare across the picture.
+            s[0].half_angle = 45.;
             s[0].light.degree = 1.;
             s[0].light.ellipticity = 45.;
             let mut plate = Part::new(Retarder, s[1].pos.x + 1.);
