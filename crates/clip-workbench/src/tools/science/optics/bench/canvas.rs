@@ -382,6 +382,10 @@ impl Bench {
                     .paint
                     .line_segment([surface.map(a), surface.map(b)], (2.5, color));
             }
+            if let Some((at, dir)) = self.ray_inspector.exit_arrow() {
+                let arrow = vec2(dir.x as f32, dir.y as f32) * 36.;
+                surface.paint.arrow(surface.map(at), arrow, (2.5, color));
+            }
             if let Some(&(_, at)) = s.path.first() {
                 surface
                     .paint
@@ -1123,6 +1127,10 @@ impl Bench {
             .collect();
         if optics.first().is_none_or(|p| p.kind != Source) {
             ui.weak("Choose a source to start tracing.");
+            return;
+        }
+        if optics[0].emission == Emission::SingleRay {
+            ui.weak("Single ray · Select a surface to compare outgoing light.");
             return;
         }
         let out = |t, lambda| {

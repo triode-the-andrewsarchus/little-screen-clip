@@ -169,6 +169,10 @@ fn geometric_views(h: &mut Harness<'_, Workshop>) {
     let point = egui::pos2(842., 551.);
     drag_between(h, point, point);
     h.hover_at(egui::pos2(720., 94.));
+    h.run_steps(3);
+    h.get_by_label("Reflected").click();
+    h.run_steps(3);
+    assert!(h.state().bench.ray_inspector.exit_arrow().is_some());
     capture(h, "brewster");
     assert!(h.state().bench.ray_inspector.selected().is_some());
     h.set_size(vec2(680., 490.));

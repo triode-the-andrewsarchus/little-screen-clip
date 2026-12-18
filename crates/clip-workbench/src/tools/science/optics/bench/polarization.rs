@@ -1,14 +1,16 @@
 //! Section ray inspection. Recompute contributions from the same launches
 //! used for drawing, so edits cannot leave an old path over a new apparatus.
+mod surface;
 use super::{
-    V,
-    imaging::plots::{AQUA, Chart, GOLD},
+    Part, V,
+    imaging::plots::{AQUA, GOLD},
     light::{Settings, Stokes},
     trace::{self, Segment},
     view,
 };
-use egui::{Align2, Color32, FontId, Pos2, Sense, Shape, Ui, vec2};
+use egui::{Align2, FontId, Pos2, Sense, Shape, Ui, vec2};
 use std::f64::consts::TAU;
+use surface::Port;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Target {
@@ -33,78 +35,6 @@ impl Sample {
         ui.label(self.caption());
         state(ui, self.segment.at(self.fraction).0);
         ui.weak("Click to pin this path and inspect its interfaces.");
-    }
-
-    fn interface(&self, ui: &mut Ui) {
-        let event = match self.segment.interface {
-            None => return,
-            Some(trace::Interface::Crystal(c)) => return c.inspect(ui, self.segment.at(1.).0),
-            Some(trace::Interface::Glass(event)) => event,
-        };
-        let b = event.boundary;
-        let [n1, n2] = b.media;
-        let angle = b.cosine.acos().to_degrees();
-        let transmitted = event.coefficients.cos_t.map_or_else(
-            || "TIR".into(),
-            |c| format!("{:.2}°", c.min(1.).acos().to_degrees()),
-        );
-        ui.separator();
-        ui.strong(format!("Interface · {n1:.4} → {n2:.4}"));
-        ui.label(format!("Incidence {angle:.2}° · Exit {transmitted}"));
-        let critical = if n1 > n2 {
-            format!("{:.2}°", (n2 / n1).asin().to_degrees())
-        } else {
-            "none".into()
-        };
-        ui.label(format!(
-            "Bare Brewster {:.2}° · Critical {critical}",
-            (n2 / n1).atan().to_degrees()
-        ));
-        let curves: Vec<_> = (0..=180)
-            .map(|i| {
-                let c = (i as f64 * 0.5).to_radians().cos();
-                b.film.amplitudes(b.media, c, b.nm)
-            })
-            .collect();
-        let series = |k: usize, reflect: bool| {
-            curves
-                .iter()
-                .map(|c| {
-                    let coeff = if reflect { c.r } else { c.t };
-                    coeff[k].norm_sqr() * 100.
-                })
-                .collect()
-        };
-        Chart {
-            title: "Fresnel power %",
-            x: "incidence °",
-            range: [0., 90.],
-            cursor: Some(angle),
-            lines: vec![
-                (AQUA, "Rs", series(0, true)),
-                (GOLD, "Rp", series(1, true)),
-                (Color32::from_rgb(110, 160, 245), "Ts", series(0, false)),
-                (Color32::from_rgb(221, 126, 180), "Tp", series(1, false)),
-            ],
-        }
-        .draw(ui, 172.);
-        for (name, coeff) in [("r", event.coefficients.r), ("t", event.coefficients.t)] {
-            ui.monospace(format!(
-                "{name}s {:+.3}{:+.3}i  {name}p {:+.3}{:+.3}i",
-                coeff[0].re, coeff[0].im, coeff[1].re, coeff[1].im
-            ));
-        }
-        ui.weak("Flux-normalized complex amplitudes");
-        for (name, light) in [
-            ("Incident", Some(self.segment.at(1.).0)),
-            ("Reflected", Some(event.reflected.light)),
-            ("Transmitted", event.transmitted.map(|o| o.light)),
-        ] {
-            if let Some(s) = light {
-                ui.label(format!("{name} · I {:.5}", s.i));
-                ui.monospace(format!("Q {:+.4} U {:+.4} V {:+.4}", s.q, s.u, s.v));
-            }
-        }
     }
 }
 
@@ -198,6 +128,7 @@ impl Scan {
 
 #[derive(Default)]
 pub(super) struct Inspector {
+    port: Port,
     pub target: Option<Target>,
     choice: usize,
     samples: Vec<Sample>,
@@ -209,6 +140,7 @@ impl Inspector {
         if clicked {
             self.target = target.filter(|_| !scan.samples.is_empty());
             self.choice = 0;
+            self.port = Port::Incident;
         }
         self.pruned = scan.pruned;
         if self.target.is_some() {
@@ -221,7 +153,13 @@ impl Inspector {
         self.target.and_then(|_| self.samples.get(self.choice))
     }
 
-    pub fn show(&mut self, ui: &mut Ui) {
+    pub fn exit_arrow(&self) -> Option<(V, V)> {
+        let s = self.selected()?;
+        let outcome = s.port(self.port)?;
+        (outcome.light.i > 0.).then_some((s.segment.b, outcome.direction.xy()))
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, scene: &mut [Part]) {
         if self.target.is_none() {
             return;
         }
@@ -253,24 +191,26 @@ impl Inspector {
                     );
             }
         });
-        let Some(s) = self.selected() else {
+        let Some(s) = self.samples.get(self.choice) else {
             ui.weak("No ray reaches this selection.");
             return;
         };
-        ui.label(s.caption());
-        let (light, opl) = s.segment.at(s.fraction);
+        let (light, opl, dir) = s.state(ui, &mut self.port);
+        ui.label(format!(
+            "{:.1} nm · I {:.5} · OPL {:.4} mm",
+            s.nm, light.i, opl
+        ));
         let phase = (opl * 1e6 / s.nm).rem_euclid(1.) * TAU;
         ui.weak(format!(
             "Propagation phase {phase:.3} rad mod 2π · no absolute source phase"
         ));
-        let dir = (s.segment.b - s.segment.a).normalize();
         ui.monospace(format!("S +Z   P ({:+.3}, {:+.3}, 0)", dir.y, -dir.x));
         state(ui, light);
         graphics(ui, light, None);
         if self.pruned > 0 {
             ui.weak(format!("Paths pruned in this diagram · {}", self.pruned));
         }
-        s.interface(ui);
+        s.interface(ui, scene, &mut self.target);
         ui.separator();
     }
 }
@@ -433,7 +373,14 @@ pub(super) fn graphics(ui: &mut Ui, light: Stokes, source: Option<&mut Settings>
     ellipse(ui, left, r, light);
     sphere(ui, right, r, light);
     let p = ui.painter();
-    for (center, label) in [(left, "Polarized field"), (right, "Poincaré · Q,U")] {
+    let caption = if light.i <= 0. {
+        "Dark"
+    } else if light.polarized_fraction() < 1e-10 {
+        "Unpolarized"
+    } else {
+        "Polarized field"
+    };
+    for (center, label) in [(left, caption), (right, "Poincaré · Q,U")] {
         p.text(
             center + vec2(0., r + 8.),
             Align2::CENTER_TOP,
@@ -458,3 +405,6 @@ pub(super) fn graphics(ui: &mut Ui, light: Stokes, source: Option<&mut Settings>
         response.on_hover_text("Drag Q,U to set the source axis and ellipticity. Shift selects −V. Set the degree with the slider.");
     }
 }
+
+#[cfg(test)]
+mod tests;
