@@ -207,8 +207,8 @@ fn batched_paths_are_causal_and_match_scalar_samples_at_wrap_and_reset() {
             ..Default::default()
         };
         paths.reset();
-        h.air.clear();
-        h.back.clear();
+        h.air = Wave::default();
+        h.back = Wave::default();
         for frame in 0..HISTORY * 2 {
             if frame == HISTORY + 7 {
                 paths.reset();

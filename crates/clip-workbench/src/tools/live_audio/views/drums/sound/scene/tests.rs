@@ -134,6 +134,38 @@ fn incremental_scene_matches_a_new_engine_after_swaps_removals_and_moves() {
 }
 
 #[test]
+fn removing_a_ringing_drum_returns_its_history_and_readding_it_starts_silent() {
+    let mut state = Setup::default();
+    state.kit.coupling = 0.;
+    let mut cache = Cache::new(&state);
+    let mut engine = Engine::new(state, Default::default());
+    engine.strike(RIDE, 0.74, 0.82);
+    for _ in 0..1400 {
+        engine.frame();
+    }
+    let line = engine.mics[RIDE].history.line.as_ptr();
+    let mut without = state;
+    without.kit.present &= !(1 << RIDE);
+    let mut remove = cache.edit(&without).unwrap();
+    assert_eq!(remove.cleared.len(), 1);
+    remove.install(&mut engine);
+    engine.apply(without, false);
+    assert_eq!(remove.cleared[0].1.line.as_ptr(), line);
+    assert_eq!(remove.cleared[0].1.quiet, 0);
+    let mut add = cache.edit(&state).unwrap();
+    assert!(add.cleared.is_empty());
+    add.install(&mut engine);
+    engine.apply(state, false);
+    let mic = &engine.mics[RIDE];
+    assert!(mic.history.line.iter().all(|s| *s == [0.; 6]));
+    assert!((1..=HISTORY).all(|d| mic.history.wave(d) == [0.; 4]));
+    for _ in 0..512 {
+        engine.frame();
+        assert_eq!(engine.mics[RIDE].pair, [0.; 2]);
+    }
+}
+
+#[test]
 fn mechanical_returns_and_modal_listening_invalidate_only_their_own_stage() {
     let mut s = Setup::default();
     let mut cache = Cache::new(&s);

@@ -239,11 +239,6 @@ impl Wave {
         (y * (1. / (STEP * STEP) as f32)).to_array()
     }
 
-    pub(super) fn clear(&mut self) {
-        self.line.fill(f32x4::ZERO);
-        self.low = 0.;
-        self.mid = 0.;
-    }
     pub(super) fn emit(&mut self, cursor: usize, pressure: f32, axial: f32) {
         // Separate the long-wave head component before filtering. Its
         // directional null must survive a frequency-dependent reflection.

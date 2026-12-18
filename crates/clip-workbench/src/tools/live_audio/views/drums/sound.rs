@@ -290,7 +290,7 @@ impl Engine {
             if last.has(i) && !kit.has(i) {
                 self.voices[i].retire();
                 self.release[i].cancel(&mut self.voices[i], *p);
-                self.mics[i].retire();
+                debug_assert!(self.mics[i].history.quiet >= HISTORY);
             }
             debug_assert!(
                 mounted & (1 << i) != 0 || !scene::mechanical_change(p, &last.pieces[i]),

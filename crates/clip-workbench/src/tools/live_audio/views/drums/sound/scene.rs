@@ -8,6 +8,7 @@ use sympathy::{Network, Transfer};
 
 pub(super) struct Edit {
     pickups: [Option<Box<Pickup>>; N],
+    cleared: Vec<(usize, History)>,
     transfer: Option<Box<Transfer>>,
     compatible: bool,
     room: Option<Box<room::Plan>>,
@@ -24,6 +25,11 @@ impl Edit {
             if let Some(next) = slot.take() {
                 *slot = mic.offer(next);
             }
+        }
+        // Only removed instruments need silent delay lines. Return the
+        // used storage in this same edit for disposal by the producer.
+        for (id, blank) in &mut self.cleared {
+            engine.mics[*id].retire(blank);
         }
     }
 }
@@ -302,6 +308,7 @@ impl Cache {
     pub(super) fn initial(&self, state: &Setup) -> Box<Edit> {
         let scene = self.0.as_ref().unwrap();
         Box::new(Edit {
+            cleared: Vec::new(),
             pickups: std::array::from_fn(|i| {
                 Some(scene.sources[i].listen(i, &state.kit, state.play.solo))
             }),
@@ -356,12 +363,17 @@ impl Cache {
         // A differently solved plate has a new modal basis. Pressure loads
         // from the old one must never be projected onto the replacement.
         let compatible = before == after && last.kit.present == k.present;
+        let removed = last.kit.present & !k.present;
         scene.last = *state;
         if room.is_none() && transfer.is_none() && pickups.iter().all(Option::is_none) {
             return None;
         }
         banks.scene = Some(Box::new(Edit {
             pickups,
+            cleared: (0..N)
+                .filter(|i| removed & (1 << i) != 0)
+                .map(|id| (id, History::new()))
+                .collect(),
             transfer,
             compatible,
             room,

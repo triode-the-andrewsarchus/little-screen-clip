@@ -45,7 +45,7 @@ pub(super) struct History {
     low: f32,
 }
 impl History {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             air: paths::Wave::default(),
             back: paths::Wave::default(),
@@ -540,16 +540,10 @@ impl Mics {
             .offer(&mut self.current, next, Self::start(self.history.quiet))
     }
 
-    pub(super) fn retire(&mut self) {
+    pub(super) fn retire(&mut self, blank: &mut History) {
         self.motion.retire(&mut self.current);
         self.current.clear();
-        self.history.pressure.fill([0.; 4]);
-        self.history.line.fill([0.; 6]);
-        self.history.air.clear();
-        self.history.back.clear();
-        self.history.quiet = HISTORY;
-        self.history.low = 0.;
-        self.history.lower_head = 0.;
+        std::mem::swap(&mut self.history, blank);
         self.raw = 0.;
         self.direct = 0.;
         self.pair = [0.; 2];
