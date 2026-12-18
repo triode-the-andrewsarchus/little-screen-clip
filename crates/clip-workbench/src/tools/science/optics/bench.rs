@@ -14,6 +14,7 @@ mod imaging;
 mod inspector;
 mod lens;
 mod light;
+mod lightfield;
 mod material;
 mod paraxial;
 mod picker;
@@ -42,6 +43,7 @@ use trace::{Emission, Kind, Part, V, crossing, trace};
 
 pub(in crate::tools::science) struct Bench {
     capture: capture::Capture,
+    light_field: lightfield::Lab,
     wave: wave::Lab,
     author: source::Editor,
     ray_inspector: polarization::Inspector,
@@ -65,6 +67,7 @@ impl Default for Bench {
     fn default() -> Self {
         Self {
             capture: Default::default(),
+            light_field: Default::default(),
             wave: Default::default(),
             author: Default::default(),
             ray_inspector: Default::default(),
@@ -119,6 +122,14 @@ fn drag_between<T>(h: &mut egui_kittest::Harness<'_, T>, a: Pos2, b: Pos2) {
 impl Bench {
     pub fn drop_photo(&mut self, ctx: &egui::Context, path: &std::path::Path) -> bool {
         let extension = path.extension();
+        if extension.is_some_and(|s| s.eq_ignore_ascii_case("lsclight")) || self.light_field.editing
+        {
+            self.capture.editing = false;
+            self.author.editing = false;
+            self.light_field.editing = true;
+            self.light_field.drop_file(path.to_owned());
+            return true;
+        }
         let mask = extension.is_some_and(|s| s.eq_ignore_ascii_case("lscmask"));
         if mask || extension.is_some_and(|s| s.eq_ignore_ascii_case("lscfield")) {
             self.project.wave.active = true;
@@ -472,6 +483,12 @@ impl Bench {
         item: Option<&crate::ClipItem>,
     ) {
         self.capture.poll(ui.ctx());
+        if self.light_field.editing {
+            self.quality.suspend();
+            self.wave.suspend();
+            self.light_field_editor(ui, h, save);
+            return;
+        }
         if self.author.editing
             || self.capture.editing
             || self.project.wave.active

@@ -15,7 +15,7 @@ use egui::{Context, Sense, Ui, pos2, vec2};
 use input::{ANGLES, Batch, Request, Shots};
 pub(super) use input::{ResultImage, Shot, decode as decode_exposure, texture};
 use little_clip_core::jobs::task::Task;
-pub(super) use raster::check_dimensions;
+pub(super) use raster::{Native, check_dimensions};
 use solve::{Options, View};
 use std::{path::PathBuf, time::Duration};
 

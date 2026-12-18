@@ -218,6 +218,16 @@ impl Bench {
             }
             ui.separator();
             ui.strong("Calibrated exposures");
+            if ui
+                .button("Light field…")
+                .on_hover_text(
+                    "Refocus a camera array or emit a different Stokes image along each direction.",
+                )
+                .clicked()
+            {
+                self.light_field.open();
+                ui.close();
+            }
             for (full, title) in [(false, "Measured linear…"), (true, "Measured full…")] {
                 if ui.button(title).clicked() {
                     self.capture.acquire(full);

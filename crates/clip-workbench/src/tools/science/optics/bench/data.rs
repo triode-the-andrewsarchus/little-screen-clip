@@ -34,6 +34,20 @@ impl<T> Default for Import<T> {
 }
 
 impl<T: Send + 'static> Import<T> {
+    pub fn busy(&self) -> bool {
+        self.task.is_some()
+    }
+    pub fn generate(
+        &mut self,
+        make: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
+    ) {
+        self.error = None;
+        self.task = Some(Task::start_unbounded(
+            BackgroundJobs::global(),
+            move |cancel| make(cancel).map(Some),
+        ));
+    }
+
     pub fn button(
         &mut self,
         ui: &mut Ui,

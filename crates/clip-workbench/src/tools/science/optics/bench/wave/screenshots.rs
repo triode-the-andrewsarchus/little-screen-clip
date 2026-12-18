@@ -566,3 +566,37 @@ fn render_hybrid_camera() {
     assert!((s.width_mm - 56.).abs() < 1e-8);
     assert!(bench.wave.precision.shot.as_ref().unwrap().is_float());
 }
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_light_field() {
+    let mut work = Workshop::default();
+    work.bench.light_field.open();
+    let mut h = workshop(work);
+    let show = |h: &mut Harness<'_, Workshop>, name: &str| {
+        h.hover_at(egui::pos2(740., 17.));
+        until(h, name, |h| h.state().bench.light_field.ready());
+        capture(h, name);
+    };
+    show(&mut h, "angular-near");
+    h.get_by_label("Far −10").click();
+    show(&mut h, "angular-far");
+    h.get_by_label("Disk").click();
+    show(&mut h, "angular-disk");
+    h.get_by_label("Views").click();
+    show(&mut h, "angular-views");
+    h.get_by_label("Refocus").click();
+    h.run_steps(3);
+    h.get_by_label("Analyzer").click();
+    show(&mut h, "angular-analyzer");
+    h.set_size(vec2(720., 510.));
+    show(&mut h, "angular-small");
+    h.set_size(vec2(1280., 850.));
+    h.run_steps(3);
+    h.get_by_label("Use in 4f").click();
+    until(&mut h, "angular-relay", |h| {
+        h.state().bench.project.wave.active
+    });
+    capture(&mut h, "angular-relay");
+    assert_eq!(h.state().bench.project.wave.input, Input::StokesEmitter);
+}
