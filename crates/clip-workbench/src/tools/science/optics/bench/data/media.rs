@@ -97,7 +97,7 @@ mod tests {
     };
 
     #[test]
-    #[ignore = "writes three custom types to a disposable desktop selection"]
+    #[ignore = "writes four custom types to a disposable desktop selection"]
     fn isolated_desktop_clipboard_preserves_binary_samples_and_mime_types() {
         assert_eq!(
             std::env::var("LSC_ISOLATED_CLIPBOARD").as_deref(),
@@ -110,13 +110,61 @@ mod tests {
         let s = Field::generate(g, C::new);
         let p = Field::generate(g, |x, y| C::from_polar(0.125, x + y));
         let field = archive::encode_field(&s, Some(&p), "intermediate").unwrap();
+        use super::super::super::capture::solve::{Map, Pixel};
+        use clip_optics::{
+            lightfield::{Array, Frame, Stack},
+            relay::polarized::{Action, Orientation, Pattern, PolarMask},
+        };
+        let pupil = PolarMask {
+            action: Action::Retarder,
+            delay_nm: 275.,
+            pattern: Pattern {
+                orientation: Orientation::Azimuth,
+                order: -3,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let drawing = archive::Drawing::new(Default::default(), Some(pupil));
+        let measurement = Pixel {
+            i: [3., 1., 0.25],
+            q: [0.01; 3],
+            u: [-0.15; 3],
+            v: [0.1; 3],
+            ..Default::default()
+        };
+        let mut map = Map::new(
+            [192, 128],
+            vec![measurement; 192 * 128],
+            archive::Origin::MeasuredFull,
+        );
+        map.pitch_mm = Some(0.008);
+        let array = Array {
+            count: [3, 2],
+            center: [1., -2.],
+            ..Default::default()
+        };
+        let views = (0..array.views())
+            .map(|view| {
+                Arc::new(
+                    Frame::stokes(map.size, map.origin, None, &false.into(), |_| {
+                        [
+                            measurement.i,
+                            measurement.q,
+                            measurement.u,
+                            [0.03 * view as f32; 3],
+                        ]
+                    })
+                    .unwrap(),
+                )
+            })
+            .collect();
+        let stack = Stack::new(array, 0.008, views).unwrap();
         for (kind, bytes) in [
             (Media::Field, field),
-            (
-                Media::Stokes,
-                (0..0x10_0000).map(|k| (k % 256) as u8).collect(),
-            ),
-            (Media::Mask, br#"{"version":1,"mask":{}}"#.to_vec()),
+            (Media::Stokes, map.encode().unwrap()),
+            (Media::Mask, drawing.encode().unwrap()),
+            (Media::LightField, stack.encode().unwrap()),
         ] {
             let requested = bytes.clone();
             export.copy_bytes("sample", kind.details().1, move || Ok(requested));
@@ -130,11 +178,26 @@ mod tests {
             let data = kind.read().unwrap();
             assert_eq!(data.len(), bytes.len());
             assert!(data == bytes);
-            if matches!(kind, Media::Field) {
-                let (header, decoded) = archive::decode_field(&data).unwrap();
-                assert_eq!(header.plane, "intermediate");
-                assert_eq!(decoded.grid(), g);
-                assert_eq!(decoded.components()[1].samples(), p.samples());
+            match kind {
+                Media::Field => {
+                    let (header, decoded) = archive::decode_field(&data).unwrap();
+                    assert_eq!(header.plane, "intermediate");
+                    assert_eq!(decoded.grid(), g);
+                    assert_eq!(decoded.components()[1].samples(), p.samples());
+                }
+                Media::Stokes => {
+                    let decoded = Map::decode(&data).unwrap();
+                    assert_eq!(decoded.origin, map.origin);
+                    assert_eq!(decoded.pitch_mm, map.pitch_mm);
+                    assert_eq!(decoded.pixels[192].v, measurement.v);
+                }
+                Media::Mask => assert_eq!(archive::Drawing::read(&data).unwrap(), drawing),
+                Media::LightField => {
+                    let decoded = Stack::decode(&data, &false.into()).unwrap();
+                    assert_eq!(decoded.array(), array);
+                    assert_eq!(decoded.pitch_mm(), stack.pitch_mm());
+                    assert_eq!(decoded.frames()[5].at(80), stack.frames()[5].at(80));
+                }
             }
         }
     }
