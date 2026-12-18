@@ -1,0 +1,109 @@
+//! Emit small deterministic arrays for scripts/validate_optics.py.
+//! All optical computations here go through the public library API.
+use clip_optics::{
+    C,
+    field::{Field, Grid, Propagation},
+    polarimetry::{Analyzer, Fit},
+    relay::{
+        Relay,
+        polarized::{Action, Axis, Emitter, PolarMask},
+    },
+};
+use serde_json::{Value, json};
+use std::{io, sync::atomic::AtomicBool};
+
+fn sampled(f: &Field) -> Value {
+    json!({
+        "pitch_mm": f.grid().pitch_mm(),
+        "z": f.samples().iter().map(|v|[v.re,v.im]).collect::<Vec<_>>(),
+    })
+}
+
+fn polarimeter() -> Result<Value, String> {
+    let instrument: Vec<_> = [7., 29., 51., 101., 134., 158., 17.]
+        .into_iter()
+        .enumerate()
+        .map(|(i, angle)| {
+            let k = i as f64;
+            Analyzer {
+                angle,
+                axis: 17. * k - 4.,
+                delay: [21. * k; 3],
+                exposure: 0.8 + 0.1 * k,
+                transmission: 0.81 - 0.01 * k,
+                leakage: 0.002 * k,
+                black: [0.003 * (k + 1.); 3],
+            }
+        })
+        .collect();
+    let values = [0.18, 0.19, 0.16, 0.17, 0.24, 0.25, 0.255];
+    let fit = Fit::prepare(&instrument, 1, true)?;
+    let estimate = fit.solve(&values, 1., 0.001)?;
+    Ok(json!({
+        "instrument":instrument, "readings":values, "fit":estimate.raw,
+        "condition":fit.condition, "rms":estimate.rms,
+    }))
+}
+
+fn main() -> Result<(), String> {
+    let cancel = AtomicBool::new(false);
+    let g = Grid::new(64, 0.0125, 532.)?;
+    let input = Field::generate(g, |x, y| {
+        let r = ((x - 0.067) / 0.082).powi(2) + ((y + 0.051) / 0.128).powi(2);
+        C::from_polar(
+            (-r).exp(),
+            std::f64::consts::TAU * (4. * x - 2.25 * y + 17. * x * y) + 0.2,
+        )
+    });
+    let mut data = json!({"object":sampled(&input),"calibration":polarimeter()?});
+    for (name, model, z) in [
+        ("fresnel", Propagation::Fresnel, 8.7),
+        ("integral", Propagation::Fresnel, g.sampling_distance()),
+        ("angular", Propagation::Angular, 8.7),
+        ("bounded", Propagation::BandLimited, 100.),
+        ("fraunhofer", Propagation::FarField, 800.),
+    ] {
+        let mut field = input.clone();
+        field.propagate(z, model)?;
+        data[name] = sampled(&field);
+    }
+    let mut relay = Relay::default();
+    relay.lenses[0].focal_mm = 80.;
+    relay.lenses[1].focal_mm = 120.;
+    let front = relay.prepare(input, &cancel)?;
+    data["fourier"] = sampled(&front.spectrum);
+    let mask = Field::generate(front.spectrum.grid(), |x, y| {
+        let inside = (x - 0.08).hypot(y + 0.035) < 0.64;
+        C::from_polar(
+            if inside { 0.8 + 0.18 * x } else { 0. },
+            3. * x + 1.25 * y * y,
+        )
+    });
+    let frame = relay.finish(&front, mask.clone(), 0.37, &cancel)?;
+    data["image"] = sampled(&frame.out);
+    data["detected"] = json!(frame.detected);
+    let response = frame.response.ok_or("Expected an isoplanatic response")?;
+    data["psf"] = sampled(&response.psf);
+    data["otf"] = json!(
+        response
+            .otf
+            .iter()
+            .map(|v| [v.re, v.im])
+            .collect::<Vec<_>>()
+    );
+
+    let mut points = vec![[0.; 4]; g.size()];
+    points[31 * 64 + 34] = [1., 0.2, 0.35, -0.4];
+    points[13 * 64 + 17] = [2., -1.2, 0., 1.6];
+    let emitter = Emitter::new(g, points)?;
+    let element = PolarMask {
+        action: Action::Reference,
+        axis: Axis {
+            angle_deg: 21.,
+            ellipticity_deg: 14.,
+        },
+        delay_nm: 130.,
+    };
+    data["stokes"] = json!(relay.image(&emitter, &mask, element, &cancel)?.detector);
+    serde_json::to_writer(io::stdout().lock(), &data).map_err(|e| e.to_string())
+}

@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Compare the public Rust optics API with independent numerical references.
+
+Run from any directory with NumPy and SciPy. Pass --lightpipes to require a
+second Fresnel solver. Calculations use mm, centered samples and exp(-i wt).
+The example writes arrays to stdout and does not open a desktop application.
+"""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+
+import numpy as np
+from scipy import fft, linalg
+
+
+ROOT = Path(__file__).resolve().parents[1]
+N = 64
+DX = 0.0125
+WAVELENGTH = 532e-6
+TAU = 2 * np.pi
+F1, F2 = 80.0, 120.0
+
+
+def check(name, measured, reference, limit=2e-10):
+    error = linalg.norm(np.asarray(measured) - reference)
+    relative = error / max(linalg.norm(np.asarray(reference)), 1e-30)
+    print(f"{name:43s} relative error {relative:.3e}    limit {limit:.1e}")
+    if not np.isfinite(relative) or relative > limit:
+        raise AssertionError(name)
+
+
+def samples(table):
+    z = np.asarray(table)
+    return (z[:, 0] + 1j * z[:, 1]).reshape(N, N)
+
+
+def field(data, name, reference, spacing=DX, limit=2e-10):
+    record = data[name]
+    np.testing.assert_allclose(record["pitch_mm"], spacing, rtol=2e-13, atol=0)
+    check(name, samples(record["z"]), reference, limit)
+
+
+def coordinates(pitch):
+    return np.meshgrid((np.arange(N) - N // 2) * pitch, (np.arange(N) - N // 2) * pitch)
+
+
+def ft(a):
+    return fft.fftshift(fft.fft2(fft.ifftshift(a)))
+
+
+def ift(a):
+    return fft.fftshift(fft.ifft2(fft.ifftshift(a)))
+
+
+def integral(a, z, d):
+    # Direct separable Fresnel integral with the distance chosen so that
+    # input and detector sample pitches agree. No FFT is used here.
+    x = (np.arange(N) - N // 2) * d
+    w = np.exp(1j * np.pi * (x[:, None] - x) ** 2 / (WAVELENGTH * z))
+    scale = np.exp(1j * TAU * z / WAVELENGTH) * d**2 / (1j * WAVELENGTH * z)
+    return (w @ a @ w.T) * scale
+
+
+def free_space(data, a, lightpipes):
+    z = 8.7
+    u, v = coordinates(1 / (N * DX))
+    rho2 = u**2 + v**2
+    spectrum = ft(a)
+    fresnel = np.exp(1j * TAU * z * (1 / WAVELENGTH - WAVELENGTH * rho2 / 2))
+    field(data, "fresnel", ift(spectrum * fresnel))
+    field(data, "integral", integral(a, DX**2 * N / WAVELENGTH, DX))
+    kz = np.sqrt(1 / WAVELENGTH**2 - rho2)
+    field(data, "angular", ift(spectrum * np.exp(1j * TAU * z * kz)))
+    # Adjacent samples must not differ in phase by more than pi along
+    # either Fourier axis, using the local phase gradient.
+    valid = np.maximum(np.abs(u), np.abs(v)) * 100 / kz <= N * DX / 2
+    field(data, "bounded", ift(spectrum * np.exp(1j * TAU * 100 * kz) * valid), limit=1e-9)
+    d = 800
+    pitch = WAVELENGTH * d / (N * DX)
+    x, y = coordinates(pitch)
+    far = spectrum * DX**2 / (1j * WAVELENGTH * d)
+    far *= np.exp(1j * TAU * (d + (x * x + y * y) / (2 * d)) / WAVELENGTH)
+    field(data, "fraunhofer", far, pitch, limit=5e-9)
+
+    if lightpipes:
+        import LightPipes as lp
+
+        beam = lp.Begin(N * DX * lp.mm, 532 * lp.nm, N)
+        beam.field = a.copy()
+        out = lp.Forvard(beam, z * lp.mm).field
+        actual = samples(data["fresnel"]["z"])
+        # LightPipes 2.1.5 Forvard rounds pi to 3.141592654 for the
+        # legacy propagation phase. Report the absolute piston separately.
+        piston = np.angle(np.vdot(out, actual))
+        print(f"LightPipes {lp.__version__} carrier difference {piston:+.3e} rad")
+        if abs(piston) > 2e-5:
+            raise AssertionError("LightPipes propagation piston")
+        check("LightPipes Forvard · complex envelope", actual, out * np.exp(1j * piston), 2e-9)
+        check("LightPipes Forvard · irradiance", abs(actual) ** 2, abs(out) ** 2, 2e-9)
+
+
+def lens(a, f, d):
+    return ft(a) * d**2 * np.exp(1j * TAU * 2 * f / WAVELENGTH) / (1j * WAVELENGTH * f)
+
+
+def relay(data, a):
+    step = WAVELENGTH * F1 / (N * DX)
+    x, y = coordinates(step)
+    pupil = np.hypot(x - 0.08, y + 0.035) < 0.64
+    h = pupil * (0.8 + 0.18 * x) * np.exp(1j * (3 * x + 1.25 * y**2))
+    first = lens(a, F1, DX)
+    field(data, "fourier", first, step, 1e-9)
+    image = lens(first * h, F2, step)
+    magnification = F2 / F1
+    field(data, "image", image, DX * magnification, 2e-9)
+    psf = abs(ft(h)) ** 2
+    psf /= psf.sum()
+    field(data, "psf", psf, DX * magnification)
+    # Pupil autocorrelation directly in real space. Compare complex OTF,
+    # including asymmetric phase, at positive and negative displacements.
+    otf = samples(data["otf"])
+    norm = np.vdot(h, h)
+    for i, j in [(0, 0), (1, 0), (-5, 2), (3, 13), (-2, -16)]:
+        correlation = np.vdot(np.roll(h, (-i, -j), axis=(0, 1)), h) / norm
+        check(f"OTF autocorrelation ({i}, {j})", otf[i + N // 2, j + N // 2], correlation)
+    # Direct weighted sum of translated point responses avoids any FFT
+    # sign, normalization or indexing assumptions in the convolution.
+    incoherent = np.zeros_like(psf)
+    for row, column in np.ndindex(a.shape):
+        shift = (N // 2 - row, N // 2 - column)
+        incoherent += abs(a[row, column]) ** 2 * np.roll(psf, shift, axis=(0, 1))
+    incoherent *= (abs(h) ** 2).mean() / magnification**2
+    detected = 0.37 * abs(image) ** 2 + 0.63 * incoherent
+    check("Partially coherent intensity · direct sum", data["detected"], detected.ravel())
+    return h
+
+
+
+# Hermitian coherency matrix basis, V = 2 Im(P conj(S)).
+SIGMA = np.array(
+    [[[1, 0], [0, 1]], [[1, 0], [0, -1]], [[0, 1], [1, 0]], [[0, -1j], [1j, 0]]]
+)
+
+
+def rotation(degrees):
+    a = np.deg2rad(degrees)
+    return np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+
+
+def polarized(data, mask):
+    # Construct the full 2x2 space-dependent Jones matrix directly.
+    chi = np.deg2rad(14)
+    axis = rotation(21) @ np.array([np.cos(chi), 1j * np.sin(chi)])
+    projector = np.outer(axis, axis.conj())
+    h = mask[:, :, None, None] * projector
+    h += np.exp(1j * TAU * 130 / 532) * (np.eye(2) - projector)
+    response = np.empty_like(h)
+    for i, j in np.ndindex((2, 2)):
+        response[:, :, i, j] = ft(h[:, :, i, j]) * (F1 / F2) / N**2
+    predicted = np.zeros_like(response)
+    for row, col, state in [(31, 34, [1, 0.2, 0.35, -0.4]), (13, 17, [2, -1.2, 0, 1.6])]:
+        arm = np.roll(response, (N // 2 - row, N // 2 - col), axis=(0, 1))
+        source = np.einsum("k,kij->ij", state, SIGMA) / 2
+        predicted += arm @ source @ arm.conj().swapaxes(-1, -2)
+    expected = np.einsum("xyij,kji->xyk", predicted, SIGMA).real.reshape(-1, 4)
+    for i, symbol in enumerate("IQUV"):
+        check(f"Jones matrix pupil · {symbol}", np.asarray(data["stokes"])[:, i], expected[:, i])
+
+
+def polarimeter(calibration):
+    design = []
+    black = []
+    for analyzer in calibration["instrument"]:
+        rotation_plate = rotation(analyzer["axis"])
+        delay = np.deg2rad(analyzer["delay"][1])
+        plate = rotation_plate @ np.diag([1, np.exp(1j * delay)]) @ rotation_plate.T
+        analyze = rotation(analyzer["angle"])
+        polar = analyze @ np.diag([1, np.sqrt(analyzer["leakage"])]) @ analyze.T
+        system = polar @ plate
+        gain = analyzer["exposure"] * analyzer["transmission"]
+        response = np.trace(system @ SIGMA @ system.conj().T, axis1=-2, axis2=-1)
+        design.append(response.real * gain / 2)
+        black.append(analyzer["black"][1])
+    a = np.asarray(design)
+    observed = np.subtract(calibration["readings"], black)
+    estimate, _, rank, singular = linalg.lstsq(a, observed)
+    if rank != 4:
+        raise AssertionError("Expected independent full-Stokes measurements")
+    check("Calibrated analyzer least squares", calibration["fit"], estimate)
+    check("Instrument condition", calibration["condition"], singular[0] / singular[-1])
+    rms = np.sqrt(np.mean((a @ estimate - observed) ** 2))
+    check("Analyzer residual", calibration["rms"], rms)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lightpipes", action="store_true", help="also check LightPipes Forvard")
+    parser.add_argument("--offline", action="store_true", help="pass --offline to Cargo")
+    args = parser.parse_args()
+    command = ["cargo", "run", "--quiet", "--locked", "-p", "clip-optics", "--example", "reference"]
+    if args.offline:
+        command.append("--offline")
+    data = json.loads(subprocess.check_output(command, cwd=ROOT))
+    x, y = coordinates(DX)
+    r = ((x - 0.067) / 0.082) ** 2 + ((y + 0.051) / 0.128) ** 2
+    a = np.exp(-r + 1j * (TAU * (4 * x - 2.25 * y + 17 * x * y) + 0.2))
+    field(data, "object", a)
+    free_space(data, a, args.lightpipes)
+    mask = relay(data, a)
+    polarized(data, mask)
+    polarimeter(data["calibration"])
+    print("All numerical comparisons passed.")
+
+
+if __name__ == "__main__":
+    main()
