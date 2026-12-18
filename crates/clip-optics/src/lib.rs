@@ -9,5 +9,6 @@ pub mod experiment;
 pub mod field;
 pub mod formula;
 pub mod mask;
+pub mod polarimetry;
 pub mod pupil;
 pub mod relay;
