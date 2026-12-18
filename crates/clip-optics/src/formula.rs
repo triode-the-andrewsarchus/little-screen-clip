@@ -224,10 +224,7 @@ impl Parser {
         self.toks.get(self.pos)
     }
     fn parse_add(&mut self, depth: usize) -> Result<Expr, String> {
-        if depth > MAX_DEPTH {
-            return Err("Expression nesting too deep".into());
-        }
-        let mut lhs = self.parse_mul(depth + 1)?;
+        let mut lhs = self.parse_mul(depth)?;
         while let Some(op) = match self.peek() {
             Some(Tok::Plus) => Some(BinOp::Add),
             Some(Tok::Minus) => Some(BinOp::Sub),
@@ -235,16 +232,13 @@ impl Parser {
         } {
             self.pos += 1;
             self.bump_node()?;
-            let rhs = self.parse_mul(depth + 1)?;
+            let rhs = self.parse_mul(depth)?;
             lhs = Expr::Bin(op, Box::new(lhs), Box::new(rhs));
         }
         Ok(lhs)
     }
     fn parse_mul(&mut self, depth: usize) -> Result<Expr, String> {
-        if depth > MAX_DEPTH {
-            return Err("Expression nesting too deep".into());
-        }
-        let mut lhs = self.parse_unary(depth + 1)?;
+        let mut lhs = self.parse_unary(depth)?;
         loop {
             let implicit = matches!(self.peek(), Some(Tok::Ident(_) | Tok::LParen));
             let op = match self.peek() {
@@ -260,11 +254,14 @@ impl Parser {
                 _ => break,
             };
             self.bump_node()?;
-            let rhs = self.parse_unary(depth + 1)?;
+            let rhs = self.parse_unary(depth)?;
             lhs = Expr::Bin(op, Box::new(lhs), Box::new(rhs));
         }
         Ok(lhs)
     }
+    // Every descent reaches this point. Only parentheses, function
+    // arguments, signs and exponents add nesting. Passing through an
+    // operator precedence level consumes no part of the depth budget.
     fn parse_unary(&mut self, depth: usize) -> Result<Expr, String> {
         if depth > MAX_DEPTH {
             return Err("Expression nesting too deep".into());
@@ -279,14 +276,11 @@ impl Parser {
                 self.bump_node()?;
                 Ok(Expr::Neg(Box::new(self.parse_unary(depth + 1)?)))
             }
-            _ => self.parse_pow(depth + 1),
+            _ => self.parse_pow(depth),
         }
     }
     fn parse_pow(&mut self, depth: usize) -> Result<Expr, String> {
-        if depth > MAX_DEPTH {
-            return Err("Expression nesting too deep".into());
-        }
-        let base = self.parse_primary(depth + 1)?;
+        let base = self.parse_primary(depth)?;
         if matches!(self.peek(), Some(Tok::Caret)) {
             self.pos += 1;
             self.bump_node()?;
@@ -323,12 +317,9 @@ impl Parser {
         Ok(args)
     }
     fn parse_primary(&mut self, depth: usize) -> Result<Expr, String> {
-        if depth > MAX_DEPTH {
-            return Err("Expression nesting too deep".into());
-        }
-        self.bump_node()?;
         match self.toks.get(self.pos).cloned() {
             Some(Tok::Num(v)) => {
+                self.bump_node()?;
                 self.pos += 1;
                 Ok(Expr::Num(v))
             }
@@ -342,6 +333,7 @@ impl Parser {
                 Ok(inner)
             }
             Some(Tok::Ident(name)) => {
+                self.bump_node()?;
                 self.pos += 1;
                 self.identifier(&name, depth)
             }
@@ -493,6 +485,25 @@ mod tests {
         ));
         assert!(parse_field("3e+").is_err());
     }
+    #[test]
+    fn depth_counts_nested_expressions_independently_of_operator_precedence() {
+        let f = parse_field("exp(-185*(sqrt((x+0.32)^2+(y+0.23)^2)-0.21)^2)").unwrap();
+        assert_eq!(f.at(-0.32, -0.02, 550.), 1.);
+        assert_eq!(parse_expr("-2^2+2^3^2").unwrap().eval(0.), 508.);
+        for (prefix, suffix) in [("(", ")"), ("sin(", ")"), ("+", ""), ("2^", "")] {
+            let input = |n| format!("{}x{}", prefix.repeat(n), suffix.repeat(n));
+            assert!(parse_field(&input(MAX_DEPTH)).is_ok());
+            assert_eq!(
+                parse_field(&input(MAX_DEPTH + 1)).unwrap_err(),
+                "Expression nesting too deep"
+            );
+        }
+        assert_eq!(
+            parse_expr(&format!("{}1", "x+".repeat(64))).unwrap_err(),
+            "Formula exceeds complexity budget"
+        );
+    }
+
     #[test]
     fn field_variables_are_scoped_and_resolve_in_physical_units() {
         let e = parse_field("sin(theta)+r+nm/500+atan2(y,x)").unwrap();
