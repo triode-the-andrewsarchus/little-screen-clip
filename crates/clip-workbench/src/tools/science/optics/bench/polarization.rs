@@ -10,7 +10,11 @@ use super::{
 };
 use egui::{Align2, FontId, Pos2, Sense, Shape, Ui, vec2};
 use std::f64::consts::TAU;
-use surface::Port;
+pub(super) use surface::Port;
+
+pub(super) fn xyz(v: super::lens::Vec3) -> String {
+    format!("({:+.3}, {:+.3}, {:+.3})", v.x, v.y, v.z)
+}
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Target {

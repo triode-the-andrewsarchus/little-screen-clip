@@ -513,3 +513,75 @@ fn subpixel_black_and_white_stripes_deliver_half_power_through_both_cameras_and_
         }
     }
 }
+
+#[test]
+fn skew_detector_history_retains_both_ports_in_the_incidence_frame() {
+    use super::super::{Kind, Part, branch::Mode, detector};
+    let mut p = Project::default();
+    let nm = 558.;
+    p.scene[1] = Part::new(Kind::Slab, 160.);
+    p.scene[1].light.tint = [190; 3];
+    p.scene[0].limits.image = Mode::Enumerate;
+    p.scene[0].light.degree = 0.84;
+    p.scene[0].light.ellipticity = 14.;
+    let t = Train::build(&p.scene, &p.imaging).unwrap();
+    let ray = t.launch(V::zeros(), V::new(0.33, -0.22), 0.).unwrap();
+    let light = Stokes::emit(t.source, 0., nm);
+    let mut legs = vec![];
+    let direct = t
+        .travel::<true>(ray, nm, light, None, |leg| legs.push(leg))
+        .unwrap();
+    assert_eq!(legs.len(), 3);
+    for step in &legs[..2] {
+        let surface = step.interface.as_ref().unwrap();
+        assert!(surface.s.z.abs() < 0.9);
+        let inc = surface.incident;
+        let r = surface.event.reflected;
+        let t = surface.event.transmitted.unwrap();
+        assert!((r.light.i + t.light.i - inc.light.i).abs() < 1e-12);
+        assert!(inc.direction.dot(&surface.s).abs() < 1e-12);
+        for (port, c) in [
+            (r, surface.event.coefficients.r),
+            (t, surface.event.coefficients.t),
+        ] {
+            assert!((port.direction.cross(&surface.s).norm() - 1.).abs() < 1e-12);
+            let mut expected = inc.light;
+            expected.apply(c);
+            assert!((expected.q - port.light.q).abs() < 1e-12);
+            assert!((expected.u - port.light.u).abs() < 1e-12);
+            assert!((expected.v - port.light.v).abs() < 1e-12);
+        }
+    }
+    let exit = legs[1].interface.as_ref().unwrap();
+    let absorption = p.scene[1]
+        .transmission(nm)
+        .powf((legs[1].end - legs[1].start).norm() / 10.);
+    assert!((exit.incident.light.i - legs[1].light.i * absorption).abs() < 1e-12);
+    assert!((exit.event.transmitted.unwrap().light.i - direct.flux).abs() < 1e-12);
+
+    p.scene.push(Part::new(Kind::Slide, 60.));
+    let t = Train::open(&p.scene, &p.scene[0], &p.scene[2], &p.imaging);
+    let mut routes = Vec::new();
+    t.arrivals(ray, nm, light, |a| routes.push(a.route));
+    assert!(routes.len() > 1);
+    let mut replay = t.replay(ray, nm, light, routes[0]).unwrap();
+    assert_eq!(replay.legs.len(), 4);
+    detector::apply_slides(&mut replay.legs, &p.scene, [0.25].into_iter());
+    let after = replay.legs[2].interface.as_ref().unwrap();
+    assert!((after.incident.light.i - 0.25 * exit.incident.light.i).abs() < 1e-12);
+    assert!((after.event.reflected.light.v - 0.25 * exit.event.reflected.light.v).abs() < 1e-12);
+    assert!((after.event.transmitted.unwrap().light.i - 0.25 * direct.flux).abs() < 1e-12);
+    let ghost = t.replay(ray, nm, light, routes[1]).unwrap();
+    let itinerary: Vec<_> = ghost
+        .legs
+        .windows(2)
+        .filter_map(|pair| {
+            let event = pair[0].interface.as_ref()?;
+            Some((
+                event.face.unwrap(),
+                event.recorded_reflection(&pair[1]).unwrap(),
+            ))
+        })
+        .collect();
+    assert_eq!(itinerary, [(0, false), (1, true), (0, true), (1, false)]);
+}

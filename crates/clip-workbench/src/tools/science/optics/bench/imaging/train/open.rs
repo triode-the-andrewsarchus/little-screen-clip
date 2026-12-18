@@ -122,6 +122,7 @@ impl Beam {
         hit: &Contact,
         nm: f64,
         pending: &mut Vec<Self>,
+        leg: Option<&mut Leg>,
     ) -> Option<bool> {
         let p = s.part;
         let d = self.ray.direction;
@@ -139,16 +140,22 @@ impl Beam {
             self.light
                 .scale(p.transmission(nm).clamp(0., 1.).powf(hit.distance / 10.));
         }
-        let event = p
-            .incidence(
-                d,
-                self.light,
-                hit.normal,
-                self.ray.sample,
-                self.depth,
-                false,
-            )
-            .glass(media, p.film, nm);
+        let incidence = p.incidence(
+            d,
+            self.light,
+            hit.normal,
+            self.ray.sample,
+            self.depth,
+            false,
+        );
+        let event = incidence.glass(media, p.film, nm);
+        if let Some(leg) = leg {
+            leg.inspect(
+                incidence,
+                event,
+                matches!(p.kind, Thick | Slab).then_some(s.face),
+            );
+        }
         let (out, reflected, side) = event.choose(self.mode, self.ray.sample, self.depth);
         if let Some(arm) = side {
             let mut b = self.clone();
@@ -171,6 +178,7 @@ impl Beam {
         hit: Contact,
         nm: f64,
         pending: &mut Vec<Self>,
+        leg: Option<&mut Leg>,
     ) -> Option<()> {
         let p = s.part;
         let backward = self.ray.direction.dot(&hit.normal) < 0.;
@@ -207,7 +215,7 @@ impl Beam {
             Grating | Diffuser => s.scatter(&mut self.ray, &mut self.light, nm)?,
             Slab if p.crystal.is_some() => return self.refract_crystal(s, nm, pending),
             Thick | Slab | Prism | GlassShape | Fresnel | Grin => {
-                returned = self.glass_edge(s, &hit, nm, pending)?;
+                returned = self.glass_edge(s, &hit, nm, pending, leg)?;
             }
             _ => {
                 s.interact(
@@ -216,6 +224,7 @@ impl Beam {
                     nm,
                     (backward, false),
                     (hit.point, hit.normal, hit.distance),
+                    None,
                 )?;
             }
         }
@@ -366,6 +375,7 @@ impl<'a> Train<'a> {
                             part,
                             light,
                             opl_mm: step.opl_mm,
+                            interface: None,
                         },
                     ));
                 }
@@ -401,6 +411,7 @@ impl<'a> Train<'a> {
                     part: Some(self.surfaces[i].number),
                     light: b.light,
                     opl_mm: hit.distance * b.index,
+                    interface: None,
                 },
             ));
         }
@@ -487,7 +498,8 @@ impl<'a> Train<'a> {
                     break;
                 }
                 let start = stack.len();
-                if b.cross(s, hit, nm, &mut stack).is_none() {
+                let leg = history.as_mut().zip(b.prior).map(|(h, i)| h.leg(i));
+                if b.cross(s, hit, nm, &mut stack, leg).is_none() {
                     break;
                 }
                 budget.admit(&mut stack, start, |p| p.light.i);

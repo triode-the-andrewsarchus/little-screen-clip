@@ -127,6 +127,7 @@ impl<'a> Sampler<'a> {
                 nm,
                 (false, false),
                 (point, normal, delta.norm()),
+                None,
             )?;
         }
         None

@@ -1,6 +1,12 @@
 //! Backtracking is a replay of forward light transport. It does not assume
 //! that a lossy, polarizing or splitting apparatus has a unique inverse.
-use super::{Part, V, lens::Vec3, light::Stokes, trace};
+use super::{
+    Part, V,
+    fresnel::{self, Frame, Incidence, Outcome, Scatter},
+    lens::Vec3,
+    light::Stokes,
+    trace,
+};
 use std::sync::atomic::AtomicBool;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,7 +16,56 @@ pub(super) struct Query {
     pub channel: usize,
 }
 
-#[derive(Clone, Copy, Debug)]
+/// Both physical ports before any stochastic weight or branch cut.
+/// Stored only during a selected path replay. Stokes values use the
+/// shared local s axis, with p recomputed along each propagation direction.
+#[derive(Clone, Debug)]
+pub(super) struct Interface {
+    pub face: Option<usize>,
+    pub incident: Outcome,
+    pub s: Vec3,
+    pub event: Scatter,
+}
+
+impl Interface {
+    fn new(incidence: Incidence, mut event: Scatter, face: Option<usize>) -> Self {
+        let frame = Frame::incident(incidence.dir, incidence.facet, incidence.light);
+        let local = |mut port: Outcome| {
+            port.light.rotate(-fresnel::angle(port.direction, frame.s));
+            port
+        };
+        event.reflected = local(event.reflected);
+        event.transmitted = event.transmitted.map(local);
+        Self {
+            face,
+            incident: Outcome {
+                direction: incidence.dir,
+                light: frame.local,
+            },
+            s: frame.s,
+            event,
+        }
+    }
+
+    // The history before a split is shared. Identify the selected exit
+    // from its successor only when the directions distinguish the ports.
+    pub fn recorded_reflection(&self, next: &Leg) -> Option<bool> {
+        let follows = |port: Outcome| (next.direction - port.direction).norm_squared() < 1e-14;
+        let reflected = follows(self.event.reflected);
+        let transmitted = self.event.transmitted.is_some_and(follows);
+        (reflected != transmitted).then_some(reflected)
+    }
+
+    fn attenuate(&mut self, gain: f64) {
+        self.incident.light.scale(gain);
+        self.event.reflected.light.scale(gain);
+        if let Some(out) = self.event.transmitted.as_mut() {
+            out.light.scale(gain);
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub(super) struct Leg {
     pub start: Vec3,
     pub end: Vec3,
@@ -19,17 +74,38 @@ pub(super) struct Leg {
     pub part: Option<usize>,
     pub light: Stokes,
     pub opl_mm: f64,
+    pub interface: Option<Box<Interface>>,
+}
+
+impl Leg {
+    pub fn inspect(&mut self, incidence: Incidence, event: Scatter, face: Option<usize>) {
+        self.interface = Some(Box::new(Interface::new(incidence, event, face)));
+    }
 }
 
 impl From<trace::Segment> for Leg {
     fn from(s: trace::Segment) -> Self {
+        let direction = (s.b - s.a)
+            .push(0.)
+            .try_normalize(1e-12)
+            .unwrap_or_else(Vec3::x);
+        let interface = match s.interface {
+            Some(trace::Interface::Glass(event)) => Some(Box::new(Interface {
+                face: None,
+                incident: Outcome {
+                    direction,
+                    light: s.at(1.).0,
+                },
+                s: Vec3::z(),
+                event,
+            })),
+            _ => None,
+        };
         Self {
             start: s.a.push(0.),
             end: s.b.push(0.),
-            direction: (s.b - s.a)
-                .push(0.)
-                .try_normalize(1e-12)
-                .unwrap_or_else(Vec3::x),
+            direction,
+            interface,
             part: s.hit,
             light: s.light,
             opl_mm: (s.b - s.a).norm() * s.medium,
@@ -48,12 +124,16 @@ impl History {
         self.0.len() - 1
     }
 
+    pub fn leg(&mut self, index: usize) -> &mut Leg {
+        &mut self.0[index].1
+    }
+
     pub fn chain(&self, mut end: Option<usize>) -> Vec<Leg> {
         let mut legs = vec![];
         while let Some(i) = end {
-            let (prior, leg) = self.0[i];
-            legs.push(leg);
-            end = prior;
+            let (prior, leg) = &self.0[i];
+            legs.push(leg.clone());
+            end = *prior;
         }
         legs.reverse();
         legs
@@ -70,6 +150,9 @@ pub(super) fn apply_slides(
     let mut transmission = 1.;
     for step in legs {
         step.light.scale(transmission);
+        if let Some(event) = &mut step.interface {
+            event.attenuate(transmission);
+        }
         if let Some(i) = step.part
             && scene[i].kind == super::Kind::Slide
         {

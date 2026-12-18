@@ -90,9 +90,9 @@ impl Target<'_> {
                     a.hit
                 })
         } else {
-            camera
-                .launch(obj, c.pupil, z)
-                .and_then(|ray| camera.travel(ray, c.nm, light, self.path, |leg| legs.push(leg)))
+            camera.launch(obj, c.pupil, z).and_then(|ray| {
+                camera.travel::<true>(ray, c.nm, light, self.path, |leg| legs.push(leg))
+            })
         };
         let residual_px = hit.map(|hit| {
             let exact = self.landing(hit, [0.; 4], 1.);

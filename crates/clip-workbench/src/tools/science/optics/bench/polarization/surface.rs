@@ -5,15 +5,62 @@ use super::super::{
     fresnel::{Boundary, Outcome, Scatter},
     imaging::plots::{AQUA, Chart, GOLD},
 };
-use super::{Sample, Segment, Stokes, Ui, V, trace};
+use super::{Sample, Segment, Stokes, Ui, V, trace, xyz};
 use egui::Color32;
 
 #[derive(Default, Clone, Copy, PartialEq)]
-pub(super) enum Port {
+pub(in super::super) enum Port {
     #[default]
     Incident,
     Reflected,
     Transmitted,
+}
+
+impl Port {
+    fn outcome(self, event: Scatter) -> Option<Outcome> {
+        match self {
+            Self::Incident => None,
+            Self::Reflected => Some(event.reflected),
+            Self::Transmitted => event.transmitted,
+        }
+    }
+    pub fn choose(&mut self, ui: &mut Ui, event: Scatter) {
+        if self.outcome(event).is_none() {
+            *self = Port::Incident;
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(self, Self::Incident, "Incident");
+            ui.selectable_value(self, Self::Reflected, "Reflected");
+            ui.add_enabled_ui(event.transmitted.is_some(), |ui| {
+                ui.selectable_value(self, Self::Transmitted, "Transmitted");
+            });
+        })
+        .response
+        .on_hover_text("At the selected interface, before branch limits and sampling weights.");
+    }
+}
+
+impl super::super::detector::Interface {
+    pub fn readout(&self, ui: &mut Ui, port: &mut Port, reflected: Option<bool>) {
+        ui.strong("Endpoint · incidence frame");
+        if let Some(reflected) = reflected {
+            ui.weak(if reflected {
+                "Recorded path · reflected"
+            } else {
+                "Recorded path · transmitted"
+            });
+        }
+        port.choose(ui, self.event);
+        let out = port.outcome(self.event).unwrap_or(self.incident);
+        ui.monospace(format!(
+            "S {}\nP {}",
+            xyz(self.s),
+            xyz(out.direction.cross(&self.s))
+        ));
+        super::state(ui, out.light);
+        super::graphics(ui, out.light, None);
+        glass(ui, self.event, self.incident.light, None);
+    }
 }
 
 impl Sample {
@@ -24,27 +71,16 @@ impl Sample {
         if self.fraction != 1. {
             return None;
         }
-        match port {
-            Port::Incident => None,
-            Port::Reflected => Some(event.reflected),
-            Port::Transmitted => event.transmitted,
-        }
+        port.outcome(event)
     }
 
     pub(super) fn state(&self, ui: &mut Ui, port: &mut Port) -> (Stokes, f64, V) {
-        if self.port(*port).is_none() {
+        if self.fraction == 1.
+            && let Some(trace::Interface::Glass(event)) = self.segment.interface
+        {
+            port.choose(ui, event);
+        } else {
             *port = Port::Incident;
-        }
-        if self.port(Port::Reflected).is_some() {
-            ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(port, Port::Incident, "Incident");
-                ui.selectable_value(port, Port::Reflected, "Reflected");
-                ui.add_enabled_ui(self.port(Port::Transmitted).is_some(), |ui| {
-                    ui.selectable_value(port, Port::Transmitted, "Transmitted");
-                });
-            })
-            .response
-            .on_hover_text("At the selected interface, before branch limits and sampling weights.");
         }
         let (light, opl) = self.segment.at(self.fraction);
         let dir = (self.segment.b - self.segment.a).normalize();

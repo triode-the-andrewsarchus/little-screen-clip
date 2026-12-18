@@ -313,10 +313,12 @@ impl<'a> Train<'a> {
         mut visit: impl FnMut(Vec3),
     ) -> Option<Hit> {
         visit(ray.point);
-        self.travel(ray, nm, light, path, |leg| visit(leg.end))
+        self.travel::<false>(ray, nm, light, path, |leg| visit(leg.end))
     }
 
-    pub fn travel(
+    // A regular trace needs only the vertices. The detector replay also
+    // records local interface states, including the unchosen port.
+    pub fn travel<const KEEP_PORTS: bool>(
         &self,
         mut ray: Ray,
         nm: f64,
@@ -346,6 +348,7 @@ impl<'a> Train<'a> {
                         part: Some(surface.number),
                         light,
                         opl_mm: (ray.point - start).norm(),
+                        interface: None,
                     });
                     surface.scatter(&mut ray, &mut light, nm)?;
                 }
@@ -360,27 +363,33 @@ impl<'a> Train<'a> {
             } else {
                 1.
             };
-            visit(Leg {
+            let mut leg = Leg {
                 start,
                 end: ray.point,
                 direction: ray.direction,
                 part: Some(surface.number),
                 light,
                 opl_mm: index * distance,
-            });
+                interface: None,
+            };
             if p.kind == Plate {
+                visit(leg);
                 return surface.landing(ray.direction, point, light.i);
             }
             if !self.admits(i, point) {
+                visit(leg);
                 return None;
             }
-            surface.interact(
+            let propagated = surface.interact(
                 &mut ray,
                 &mut light,
                 nm,
                 (backward, reflect),
                 (point, normal, distance),
-            )?;
+                KEEP_PORTS.then_some(&mut leg),
+            );
+            visit(leg);
+            propagated?;
         }
         None
     }
@@ -405,6 +414,7 @@ impl Surface<'_> {
         nm: f64,
         (backward, reflect): (bool, bool),
         (point, normal, distance): (Vec3, Vec3, f64),
+        leg: Option<&mut Leg>,
     ) -> Option<()> {
         let p = self.part;
         match p.kind {
@@ -434,16 +444,18 @@ impl Surface<'_> {
                 if ray.direction.dot(&n) <= 1e-9 {
                     return None;
                 }
-                let event = p
-                    .incidence(
-                        ray.direction,
-                        *light,
-                        n,
-                        ray.sample,
-                        self.number * 4 + self.face,
-                        false,
-                    )
-                    .glass([a, b], p.film, nm);
+                let incidence = p.incidence(
+                    ray.direction,
+                    *light,
+                    n,
+                    ray.sample,
+                    self.number * 4 + self.face,
+                    false,
+                );
+                let event = incidence.glass([a, b], p.film, nm);
+                if let Some(leg) = leg {
+                    leg.inspect(incidence, event, Some(self.face));
+                }
                 let out = if reflect {
                     event.reflected
                 } else {

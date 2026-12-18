@@ -6,6 +6,7 @@ use super::super::{
     fresnel,
     lens::Vec3,
     plate, polarization,
+    polarization::xyz,
 };
 use super::*;
 use egui::{Painter, Pos2};
@@ -17,6 +18,7 @@ pub(super) struct Inspection {
     error: Option<String>,
     choice: usize,
     step: usize,
+    port: polarization::Port,
     reveal: bool,
 }
 
@@ -29,6 +31,7 @@ impl Inspection {
             error: None,
             choice: 0,
             step: 0,
+            port: Default::default(),
             reveal: true,
         }
     }
@@ -108,7 +111,7 @@ impl Inspection {
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         } else if let Some(report) = &self.report {
-            report.controls(ui, scene, &mut self.choice, &mut self.step);
+            report.controls(ui, scene, &mut self.choice, &mut self.step, &mut self.port);
         } else if let Some(task) = &self.task {
             let (stage, done, total) = task.key.read();
             if total > 0 {
@@ -126,7 +129,14 @@ impl Inspection {
 }
 
 impl Report {
-    fn controls(&self, ui: &mut Ui, scene: &[Part], choice: &mut usize, step: &mut usize) {
+    fn controls(
+        &self,
+        ui: &mut Ui,
+        scene: &[Part],
+        choice: &mut usize,
+        step: &mut usize,
+        port: &mut polarization::Port,
+    ) {
         for note in &self.notes {
             ui.weak(*note);
         }
@@ -166,7 +176,7 @@ impl Report {
         }
         let (power, path) = &self.paths[*choice];
         ui.label(format!("{:.1} nm · {power:.4e} · Source {}",path.nm,path.source+1))
-            .on_hover_text("The contribution includes source sampling, filters, plate gain and interpolation. Stokes values below are for the light at the start of each leg.");
+            .on_hover_text("The contribution includes source sampling, filters, plate gain and interpolation. Endpoint values at glass include propagation loss along the leg.");
         if let Some(v) = path.pupil {
             ui.weak(format!("Pupil sample ({:+.3}, {:+.3})", v.x, v.y))
                 .on_hover_text("Unit-disk pupil sample before aperture shaping");
@@ -182,17 +192,19 @@ impl Report {
             }
         }
         if !path.legs.is_empty() {
-            path.controls(ui, scene, step);
+            path.controls(ui, scene, step, port);
         }
     }
 }
 
-fn xyz(v: Vec3) -> String {
-    format!("({:+.3}, {:+.3}, {:+.3})", v.x, v.y, v.z)
-}
-
 impl Path {
-    fn controls(&self, ui: &mut Ui, scene: &[Part], step: &mut usize) {
+    fn controls(
+        &self,
+        ui: &mut Ui,
+        scene: &[Part],
+        step: &mut usize,
+        port: &mut polarization::Port,
+    ) {
         let last = self.legs.len() - 1;
         ui.horizontal_wrapped(|ui| {
             if ui
@@ -213,16 +225,21 @@ impl Path {
         }
         let i = last - *step;
         let leg = &self.legs[i];
-        let name = |part: Option<usize>| match part {
-            Some(index) => format!("{} {}", index + 1, scene[index].name()),
-            None => "GRIN step".to_owned(),
+        let name = |n: usize| format!("{} {}", n + 1, scene[n].name());
+        let endpoint = |l: &detector::Leg| {
+            let Some(n) = l.part else {
+                return "GRIN step".to_owned();
+            };
+            match l.interface.as_ref().and_then(|event| event.face) {
+                Some(face) => format!("{} · face {}", name(n), face + 1),
+                None => name(n),
+            }
         };
-        let start = if i == 0 {
-            Some(self.source)
-        } else {
-            self.legs[i - 1].part
+        let start = match self.legs[..i].last() {
+            Some(l) => endpoint(l),
+            None => name(self.source),
         };
-        ui.strong(format!("{} ← {}", name(start), name(leg.part)));
+        ui.strong(format!("{start} ← {}", endpoint(leg)));
         if self.pupil.is_some() {
             self.top_view(ui, i);
         }
@@ -233,12 +250,25 @@ impl Path {
         ui.label(format!("OPL {opl:.5} → {end:.5} mm"));
         ui.weak(format!("Propagation to endpoint · {phase:.3} rad mod 2π"))
             .on_hover_text("Path integral only. Global source, coating and thin-lens phases are not part of a geometric Stokes ray.");
-        ui.strong("Light at start · forward frame");
-        let s = fresnel::reference(leg.direction);
-        let p = leg.direction.cross(&s);
-        ui.monospace(format!("S {}\nP {}", xyz(s), xyz(p)));
-        polarization::state(ui, leg.light);
-        polarization::graphics(ui, leg.light, None);
+        let start_state = |ui: &mut Ui| {
+            let s = fresnel::reference(leg.direction);
+            let p = leg.direction.cross(&s);
+            ui.monospace(format!("S {}\nP {}", xyz(s), xyz(p)));
+            polarization::state(ui, leg.light);
+            polarization::graphics(ui, leg.light, None);
+        };
+        let title = "Light at start · forward frame";
+        if let Some(event) = &leg.interface {
+            ui.collapsing(title, start_state);
+            let reflected = self
+                .legs
+                .get(i + 1)
+                .and_then(|next| event.recorded_reflection(next));
+            event.readout(ui, port, reflected);
+        } else {
+            ui.strong(title);
+            start_state(ui);
+        }
     }
 
     fn top_view(&self, ui: &mut Ui, i: usize) {
