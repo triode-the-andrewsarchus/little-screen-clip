@@ -162,17 +162,7 @@ impl Exposure<'_> {
         for mode in plan.directions {
             let mut first = self.layout.object(self.grid, self.cancel, &sample)?;
             mode.illuminate(&mut first);
-            let reference = self.propagate_object(&mut first, patch, &mut warnings)?;
-            if mask.is_none() {
-                mask = Some(self.mask.raster(
-                    &first,
-                    reference.as_ref(),
-                    self.image_mask,
-                    self.cancel,
-                )?);
-            }
-            drop(reference);
-            let pupil = mask.as_ref().ok_or("Missing Fourier pupil.")?;
+            let pupil = self.first_lens(&mut first, &mut mask, patch, &mut warnings)?;
             modes::illuminate(first, launch, mode.weight, |mut field, weight| {
                 element.filter(&mut field, pupil, self.cancel)?;
                 self.relay
@@ -190,6 +180,28 @@ impl Exposure<'_> {
         warnings.dedup();
         let states = sum.into_iter().map(compact).collect::<Result<_, _>>()?;
         Ok(PolarizedOutput { states, warnings })
+    }
+
+    /// The entrance field varies with illumination. A fixed pupil is
+    /// common to every direction and both eigenstates. Adaptive masks
+    /// reach this point only for a single incident field.
+    fn first_lens<'m>(
+        &self,
+        object: &mut Field,
+        mask: &'m mut Option<Field>,
+        patch: Option<Region>,
+        warnings: &mut Vec<String>,
+    ) -> Result<&'m Field, String> {
+        let reference = self.propagate_object(object, patch, warnings)?;
+        match mask {
+            Some(pupil) => Ok(pupil),
+            None => Ok(mask.insert(self.mask.raster(
+                object,
+                reference.as_ref(),
+                self.image_mask,
+                self.cancel,
+            )?)),
+        }
     }
 
     fn plan(

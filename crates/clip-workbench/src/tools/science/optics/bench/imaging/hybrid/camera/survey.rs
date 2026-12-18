@@ -145,20 +145,13 @@ impl Band {
             check(cancel)?;
             let [x, y] = [i % n, i / n].map(|v| v as f64 / (n - 1) as f64 - 0.5);
             let point = V::new(object[0] * x, object[1] * y);
-            let node = Node::at(s, point, nm, key, cancel)?;
-            match node {
-                Some(node) => {
-                    fields.push(Some(node.metrics));
-                    for (bank, spot) in banks.iter_mut().zip(node.spreads) {
-                        bank.push(Some(spot));
-                    }
-                }
-                None => {
-                    fields.push(None);
-                    for bank in &mut banks {
-                        bank.push(None);
-                    }
-                }
+            // Keep the same holes in each bank for vignetted fields.
+            let (metrics, spreads) = Node::at(s, point, nm, key, cancel)?
+                .map(|node| (Some(node.metrics), node.spreads.map(Some)))
+                .unwrap_or_default();
+            fields.push(metrics);
+            for (bank, spot) in banks.iter_mut().zip(spreads) {
+                bank.push(spot);
             }
             progress.advance();
         }
