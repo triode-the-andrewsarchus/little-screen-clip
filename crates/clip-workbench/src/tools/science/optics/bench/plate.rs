@@ -16,8 +16,7 @@ pub(super) enum Quality {
 }
 
 impl Quality {
-    pub fn dimensions(self, photo: &RgbaImage) -> (u32, u32) {
-        let (w, h) = photo.dimensions();
+    pub fn dimensions(self, [w, h]: [u32; 2]) -> (u32, u32) {
         let edge = match self {
             Self::Full => return (w, h),
             Self::Limit(px) => px,
@@ -30,7 +29,7 @@ impl Quality {
 
     // Keep the sample counts divisible by eight for subpixel stratification.
     // Glass traces three separate paths and needs a smaller preview budget.
-    fn budget(self, glass: bool, photo: &RgbaImage) -> (f64, f64, usize) {
+    fn budget(self, glass: bool, photo: [u32; 2]) -> (f64, f64, usize) {
         match self {
             Self::Full | Self::Limit(_) => {
                 let (w, h) = self.dimensions(photo);
@@ -418,12 +417,12 @@ impl<'a> Plan<'a> {
         quality: Quality,
         cancel: &AtomicBool,
     ) -> Option<(Self, Film<'b>)> {
-        let photo = input.photo;
+        let [pw, ph] = input.radiance().size();
         let plate = scene.iter().find(|p| p.kind == Kind::Plate)?;
         let use_spd = super::spectrum::uses_spectral(scene);
         let spectral = use_spd || scene.iter().any(Part::dispersive);
         let single = single.or((!spectral).then_some(RGB[1]));
-        let (width, height, base_samples) = quality.budget(single.is_none(), photo);
+        let (width, height, base_samples) = quality.budget(single.is_none(), [pw, ph]);
         let samples = if single.is_none() && use_spd {
             match quality {
                 Quality::Live => ((base_samples / 2) / 8).max(1) * 8,
@@ -432,11 +431,9 @@ impl<'a> Plan<'a> {
         } else {
             base_samples
         };
-        let scale = (width / photo.width() as f64)
-            .min(height / photo.height() as f64)
-            .min(1.);
-        let w = (photo.width() as f64 * scale).round().max(1.) as u32;
-        let h = (photo.height() as f64 * scale).round().max(1.) as u32;
+        let scale = (width / f64::from(pw)).min(height / f64::from(ph)).min(1.);
+        let w = (f64::from(pw) * scale).round().max(1.) as u32;
+        let h = (f64::from(ph) * scale).round().max(1.) as u32;
         let film = Film::new(input, scene, [w, h], cancel)?;
         let count = scene
             .iter()

@@ -3,11 +3,14 @@
 //! A preview owns its cache. A changed source cannot reuse a previous field.
 use super::super::{
     Kind, Part,
-    capture::solve::{Map, Pixel},
+    capture::{
+        Shot,
+        solve::{Map, Pixel},
+    },
 };
 use clip_optics::lightfield::{Frame, Stack};
 use egui::ecolor::linear_f32_from_gamma_u8;
-use image::{GrayImage, RgbaImage};
+use image::{GrayImage, Rgb32FImage, RgbaImage};
 use std::borrow::Cow;
 use std::sync::{
     Arc, Mutex, OnceLock,
@@ -28,6 +31,62 @@ pub(in super::super) fn linear_source([r, g, b, a]: [u8; 4], negative: bool) -> 
     } else {
         [r, g, b, a]
     })
+}
+
+/// An exposed photograph can also feed the wave editor. Keep the decoded
+/// samples shared, including the transfer function chosen for integer data.
+#[derive(Clone)]
+pub(in super::super) struct Exposure {
+    pub shot: Arc<Shot>,
+    pub linear: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(in super::super) enum Radiance<'a> {
+    Encoded(&'a RgbaImage),
+    Measured(&'a Map),
+    Original(&'a Exposure),
+    Preview(&'a Rgb32FImage),
+}
+
+impl<'a> Radiance<'a> {
+    pub fn new(
+        display: &'a RgbaImage,
+        map: Option<&'a Map>,
+        exposure: Option<&'a Exposure>,
+    ) -> Self {
+        match (map, exposure) {
+            (Some(m), _) => Self::Measured(m),
+            (_, Some(e)) => Self::Original(e),
+            _ => Self::Encoded(display),
+        }
+    }
+    pub fn size(self) -> [u32; 2] {
+        match self {
+            Self::Encoded(img) => img.dimensions().into(),
+            Self::Measured(map) => map.size,
+            Self::Original(e) => e.shot.size,
+            Self::Preview(img) => img.dimensions().into(),
+        }
+    }
+    pub fn rgb(self, x: u32, y: u32, negative: bool) -> Rgb {
+        let i = match self {
+            Self::Encoded(img) => return linear_source(img[(x, y)].0, negative),
+            Self::Measured(map) => map.pixels[(y * map.size[0] + x) as usize].i,
+            Self::Original(e) => e.shot.native.pixel(x, y, e.linear),
+            Self::Preview(img) => img[(x, y)].0,
+        };
+        if negative {
+            Pixel {
+                i,
+                ..Pixel::default()
+            }
+            .negative()
+            .i
+        } else {
+            i
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -52,17 +111,13 @@ impl Light {
 }
 
 fn highlight([r, g, b]: Rgb) -> Rgb {
-    let weight = (0.2126 * r + 0.7152 * g + 0.0722 * b).sqrt();
+    let weight = (0.2126 * r + 0.7152 * g + 0.0722 * b).sqrt().min(1.);
     [r, g, b].map(|v| v * weight)
 }
 
 impl Request {
-    fn sample(self, photo: &RgbaImage, x: u32, y: u32) -> Rgb {
-        linear_source(photo[(x, y)].0, self.negative)
-    }
-
-    fn reduce(self, photo: &RgbaImage, cancel: &AtomicBool) -> Option<Light> {
-        let source = [photo.width(), photo.height()];
+    fn reduce(self, photo: Radiance<'_>, cancel: &AtomicBool) -> Option<Light> {
+        let source = photo.size();
         let [w, h] = self.size.map(|v| v as usize);
         let mut rgb = vec![[0.; 3]; w * h];
         let mut highlights = if self.highlights {
@@ -83,13 +138,13 @@ impl Request {
                 let x = (j % w) as u32;
                 let y = (8 * k + j / w) as u32;
                 if source == self.size {
-                    *p = self.sample(photo, x, y);
+                    *p = photo.rgb(x, y, self.negative);
                     continue;
                 }
                 let mut power = [0.; 3];
                 let mut pol = [0.; 3];
                 super::footprint([x, y], source, self.size, |u, v, weight| {
-                    let color = self.sample(photo, u, v);
+                    let color = photo.rgb(u, v, self.negative);
                     add(&mut power, color, weight);
                     if self.highlights {
                         add(&mut pol, highlight(color), weight);
@@ -118,6 +173,8 @@ fn add(sum: &mut [f64; 3], color: Rgb, weight: f64) {
 pub(in super::super) struct Cache {
     pub photo: Arc<RgbaImage>,
     pub angular: Option<Arc<Stack>>,
+    pub exposure: Option<Exposure>,
+    pub fast: bool,
     entries: Mutex<Vec<(Request, Arc<Light>)>>,
 }
 
@@ -127,10 +184,13 @@ impl Cache {
             photo,
             entries: Mutex::default(),
             angular: None,
+            exposure: None,
+            fast: false,
         }
     }
-    pub fn matches(&self, photo: &Arc<RgbaImage>, field: Option<&Arc<Stack>>) -> bool {
-        Arc::ptr_eq(&self.photo, photo)
+    pub fn matches(&self, photo: &Arc<RgbaImage>, field: Option<&Arc<Stack>>, fast: bool) -> bool {
+        self.fast == fast
+            && Arc::ptr_eq(&self.photo, photo)
             && match (&self.angular, field) {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                 (None, None) => true,
@@ -169,6 +229,14 @@ impl<'a> From<&'a RgbaImage> for Input<'a> {
 }
 
 impl<'a> Input<'a> {
+    pub fn radiance(self) -> Radiance<'a> {
+        Radiance::new(
+            self.photo,
+            self.map,
+            self.cache.and_then(|c| c.exposure.as_ref()),
+        )
+    }
+
     pub fn light(
         self,
         size: [u32; 2],
@@ -179,7 +247,17 @@ impl<'a> Input<'a> {
         if cancel.load(Ordering::Relaxed) || size.contains(&0) {
             return None;
         }
-        let reduced = size != [self.photo.width(), self.photo.height()];
+        // Negative and brightness-weighted sources must apply nonlinear
+        // operations to each original sample before area averaging.
+        let photo = match self.radiance() {
+            Radiance::Original(e)
+                if !negative && !highlights && self.cache.is_some_and(|c| c.fast) =>
+            {
+                Radiance::Preview(e.shot.light(e.linear))
+            }
+            source => source,
+        };
+        let reduced = size != photo.size();
         let key = Request {
             size,
             negative,
@@ -195,7 +273,7 @@ impl<'a> Input<'a> {
         {
             return Some(hit.clone());
         }
-        let result = Arc::new(key.reduce(self.photo, cancel)?);
+        let result = Arc::new(key.reduce(photo, cancel)?);
         if let Some(cache) = cache {
             let mut entries = cache.entries.lock().ok()?;
             if entries.len() >= 4 {
@@ -384,6 +462,37 @@ mod tests {
         assert_eq!(neg.polarized(0), [0.5; 3]);
         assert_eq!(pos.rgb[1], [0., 64. / 255., 0.]);
         assert_eq!(neg.rgb[1], [64. / 255., 0., 64. / 255.]);
+    }
+
+    #[test]
+    fn linear_hdr_and_artist_weight_survive_box_integration_without_unphysical_stokes() {
+        let values = Arc::new(Rgb32FImage::from_fn(4, 2, |x, _| {
+            image::Rgb([[0., 0.25, 1.25, 8.][x as usize]; 3])
+        }));
+        let shot = Shot::from_detector(
+            &egui::Context::default(),
+            "HDR".into(),
+            values,
+            &false.into(),
+        )
+        .unwrap();
+        let mut cache = Cache::new(Arc::new(RgbaImage::new(1, 1)));
+        cache.exposure = Some(Exposure { shot, linear: true });
+        let input = cache.input(None, None);
+        assert_eq!(input.radiance().size(), [4, 2]);
+        for fast in [false, true] {
+            cache.fast = fast;
+            let input = cache.input(None, None);
+            let integrated = input.light([2, 1], false, true, &false.into()).unwrap();
+            assert_eq!(integrated.rgb, [[0.125; 3], [4.625; 3]]);
+            assert_eq!(integrated.polarized(0), [0.0625; 3]);
+            assert_eq!(integrated.polarized(1), [4.625; 3]);
+            let full = input.light([4, 2], false, false, &false.into()).unwrap();
+            assert_eq!(full.rgb[3], [8.; 3]);
+            assert_eq!(full.polarized(3), [8.; 3]);
+            let inverse = input.light([2, 1], true, false, &false.into()).unwrap();
+            assert_eq!(inverse.rgb[1], [0.; 3]);
+        }
     }
 
     #[test]

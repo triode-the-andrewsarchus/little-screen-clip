@@ -103,13 +103,11 @@ fn prepare(
     if key.photo != Some(photo.id) {
         return Err("The source photograph changed.".into());
     }
-    let size = Quality::Limit(edge).dimensions(&photo.raster);
-    sampling::average(
-        photo.raster.dimensions().into(),
-        size.into(),
-        cancel,
-        |x, y| photo.rgb(x, y, negative),
-    )
+    let source = photo.radiance();
+    let size = Quality::Limit(edge).dimensions(source.size());
+    sampling::average(source.size(), size.into(), cancel, |x, y| {
+        source.rgb(x, y, negative)
+    })
 }
 
 struct Illumination {

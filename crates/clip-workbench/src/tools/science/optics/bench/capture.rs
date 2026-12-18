@@ -166,6 +166,7 @@ impl Capture {
             full: &r.total,
             small: &r.small,
             small_map: Some(&r.preview),
+            exposure: None,
             map: Some(&r.map),
         })
     }
@@ -180,6 +181,7 @@ impl Capture {
                 full: &art.full,
                 map: None,
                 small_map: None,
+                exposure: None,
                 angular: None,
             })
         })

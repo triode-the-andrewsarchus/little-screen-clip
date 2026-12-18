@@ -39,8 +39,9 @@ fn target(x: f64, y: f64) -> f64 {
 fn scene(img: &Photo, x: f64, y: f64) -> f64 {
     let coord =
         |offset: f64, n: u32| (n as f64 * 0.5 + 2. * offset).clamp(0., (n - 1) as f64) as u32;
-    let (w, h) = img.raster.dimensions();
-    sampling::channel(img.rgb(coord(x, w), coord(y, h), false), None)
+    let source = img.radiance();
+    let [w, h] = source.size();
+    sampling::channel(source.rgb(coord(x, w), coord(y, h), false), None)
 }
 
 fn capture(object: &Field, kernel: Kernel, cancel: &AtomicBool) -> Result<RgbaImage, String> {

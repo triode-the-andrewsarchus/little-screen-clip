@@ -418,6 +418,7 @@ mod tests {
             let art = Source {
                 original,
                 small: image,
+                exposure: None,
                 full: image,
                 map: None,
                 small_map: None,

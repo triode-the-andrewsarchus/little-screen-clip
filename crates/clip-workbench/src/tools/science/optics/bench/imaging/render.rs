@@ -584,13 +584,14 @@ impl<'a> Plan<'a> {
         single: Option<f64>,
         quality: Quality,
     ) -> Option<Self> {
-        let Input { photo, depth, .. } = input;
+        let [pw, ph] = input.radiance().size();
         let setup = Projectors::new(scene, settings)?;
         let reference = setup.reference;
-        let plate_width = 2. * reference.half * photo.width() as f64 / photo.height() as f64;
+        let plate_width = 2. * reference.half * f64::from(pw) / f64::from(ph);
         let sampling = Sampling::new(scene, settings, quality, single);
-        let (w, h) = quality.dimensions(photo);
-        let depth = depth
+        let (w, h) = quality.dimensions([pw, ph]);
+        let depth = input
+            .depth
             .map(|d| {
                 image::imageops::resize(d, w, h, image::imageops::FilterType::Triangle).into_raw()
             })

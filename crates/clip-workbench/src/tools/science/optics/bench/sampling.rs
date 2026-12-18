@@ -2,7 +2,7 @@
 //! Stokes components, linear camera measurements and emissive photographs.
 mod photo;
 use image::{Rgb, Rgb32FImage};
-pub(super) use photo::{Cache, Input, Samples, linear, linear_source};
+pub(super) use photo::{Cache, Exposure, Input, Radiance, Samples, linear};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) fn fitted([w, h]: [u32; 2], side: usize) -> (u32, u32) {

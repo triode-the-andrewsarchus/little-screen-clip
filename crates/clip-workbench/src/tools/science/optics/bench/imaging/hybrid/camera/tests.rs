@@ -21,6 +21,7 @@ fn fixture() -> (Project, Photo) {
             id: TextureId::Managed(41),
             raster: Arc::new(image),
             map: None,
+            exposure: None,
         },
     )
 }
@@ -165,8 +166,8 @@ fn a_calibrated_source_reaches_all_three_sensors_without_an_srgb_round_trip() {
     photo.map = Some(src.map);
     photo.raster = src.total;
     assert_eq!(photo.raster[(12, 8)].0, [255, 255, 0, 255]);
-    assert_eq!(photo.rgb(12, 8, false), i);
-    assert_eq!(photo.rgb(12, 8, true)[0], 0.);
+    assert_eq!(photo.radiance().rgb(12, 8, false), i);
+    assert_eq!(photo.radiance().rgb(12, 8, true)[0], 0.);
     let frame = render(&p, &photo, None);
     for view in &frame.film.views {
         let measured = view.shot.native.pixel(120, 80, true);

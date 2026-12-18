@@ -4,7 +4,7 @@ use super::{
     capture::solve::Map,
     imaging,
     plate::{Progress, Quality, expose},
-    sampling::Cache,
+    sampling::{Cache, Exposure, Radiance},
     trace::Part,
 };
 use crate::{
@@ -28,11 +28,16 @@ pub(super) struct Source<'a> {
     pub angular: Option<&'a Arc<clip_optics::lightfield::Stack>>,
     pub small: &'a Arc<RgbaImage>,
     pub full: &'a Arc<RgbaImage>,
+    pub exposure: Option<&'a Exposure>,
     pub map: Option<&'a Arc<Map>>,
     pub small_map: Option<&'a Arc<Map>>,
 }
 
 impl Source<'_> {
+    pub fn radiance(&self) -> Radiance<'_> {
+        Radiance::new(self.full, self.map.map(Arc::as_ref), self.exposure)
+    }
+
     // A live calibrated preview is already linear. Negation is
     // nonlinear and must start from the original intensities.
     fn planes(&self, quality: Quality, scene: &[Part]) -> (&Arc<RgbaImage>, Option<Arc<Map>>) {
@@ -130,7 +135,7 @@ fn display_image(ctx: &egui::Context, pixels: &RgbaImage) -> ColorImage {
     let edge = pixels.width().max(pixels.height());
     let small;
     let shown = if edge > max {
-        let (w, h) = Quality::Limit(max).dimensions(pixels);
+        let (w, h) = Quality::Limit(max).dimensions(pixels.dimensions().into());
         small = image::imageops::thumbnail(pixels, w, h);
         &small
     } else {
@@ -308,13 +313,16 @@ impl Preview {
             let progress = Arc::new(Progress::default());
             let (source, map) = art.planes(quality, &key.scene);
             let angular = art.angular.filter(|_| key.imaging.active);
+            let fast = art.exposure.is_some() && quality == Quality::Live;
             let cache = self
                 .cache
                 .take()
-                .filter(|c| c.matches(source, angular))
+                .filter(|c| c.matches(source, angular, fast))
                 .unwrap_or_else(|| {
                     let mut samples = Cache::new(source.clone());
                     samples.angular = angular.cloned();
+                    samples.exposure = art.exposure.cloned();
+                    samples.fast = fast;
                     Arc::new(samples)
                 });
             self.cache = Some(cache.clone());
@@ -393,7 +401,7 @@ impl Preview {
                     "Invert only the receiving plate vertically (real images invert across focus)",
                 );
                 zoom_controls(ui, "Fit photos", &mut self.viewport, self.last_fit_scale);
-                self.output_size(ui, art.full);
+                self.output_size(ui, art.radiance().size());
                 if let Some(frame) = self.ready_frame() {
                     let pixels = frame.pixels.clone();
                     let flip = self.flip;
@@ -483,8 +491,8 @@ impl Preview {
         self.last.as_ref()
     }
 
-    fn output_size(&mut self, ui: &mut Ui, photo: &RgbaImage) {
-        let (w, h) = photo.dimensions();
+    fn output_size(&mut self, ui: &mut Ui, photo: [u32; 2]) {
+        let [w, h] = photo;
         let label = |target: Quality| {
             let (width, height) = target.dimensions(photo);
             let size = format!("{width} × {height}");
@@ -593,8 +601,8 @@ impl Preview {
         // the same scale and pan even when the output is taller or shorter.
         let ratio = self.last.as_ref().map_or(1., |f| f.height_ratio);
         let size = vec2(
-            art.full.width() as f32,
-            art.full.height() as f32 * ratio.max(1.),
+            art.radiance().size()[0] as f32,
+            art.radiance().size()[1] as f32 * ratio.max(1.),
         );
         let (mut left, mut right) = if pair {
             let panes = pair_rects(outer, size, ui.spacing().item_spacing.x);

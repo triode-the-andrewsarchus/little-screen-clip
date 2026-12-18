@@ -20,13 +20,13 @@ use job::{Job, Key, Report};
 use measure::OpticalKey;
 use std::sync::Arc;
 
-/// The display raster determines the source dimensions. For reconstructed
-/// photographs use linear I throughout, including values outside display gamut.
+/// Keep the worker input alive independently of its display thumbnail.
 #[derive(Clone)]
 pub(super) struct Photo {
     id: TextureId,
     raster: Arc<RgbaImage>,
     map: Option<Arc<Map>>,
+    exposure: Option<sampling::Exposure>,
 }
 
 impl From<preview::Source<'_>> for Photo {
@@ -35,27 +35,19 @@ impl From<preview::Source<'_>> for Photo {
             id: source.original.id(),
             raster: source.full.clone(),
             map: source.map.cloned(),
+            exposure: source.exposure.cloned(),
         }
     }
 }
 
 impl Photo {
     pub(super) fn aspect(&self) -> f64 {
-        f64::from(self.raster.width()) / f64::from(self.raster.height())
+        let [w, h] = self.radiance().size();
+        f64::from(w) / f64::from(h)
     }
 
-    fn rgb(&self, x: u32, y: u32, negative: bool) -> [f32; 3] {
-        match &self.map {
-            Some(map) => {
-                let pixel = map.pixels[(y * map.size[0] + x) as usize];
-                if negative {
-                    pixel.negative().i
-                } else {
-                    pixel.i
-                }
-            }
-            None => sampling::linear_source(self.raster[(x, y)].0, negative),
-        }
+    fn radiance(&self) -> sampling::Radiance<'_> {
+        sampling::Radiance::new(&self.raster, self.map.as_deref(), self.exposure.as_ref())
     }
 }
 
