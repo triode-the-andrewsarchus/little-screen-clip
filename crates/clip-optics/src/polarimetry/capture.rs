@@ -67,6 +67,10 @@ pub struct Options {
     pub protect: bool,
     pub reverse: bool,
     pub full_stokes: bool,
+    /// Refit a clipped channel only when the other readings span the
+    /// entire requested state. Older captures keep their original fit.
+    #[serde(default)]
+    pub recover_clipped: bool,
     pub count: usize,
     pub analyzer: [Analyzer; MAX_EXPOSURES],
     pub manual: [Pose; MAX_EXPOSURES],
@@ -91,6 +95,7 @@ impl Default for Options {
             protect: true,
             reverse: false,
             full_stokes: false,
+            recover_clipped: false,
             count: 4,
             analyzer,
             manual: [Pose::default(); MAX_EXPOSURES],
@@ -120,6 +125,8 @@ impl Options {
     }
 }
 
+mod calibration;
+pub use calibration::{Calibration, ChannelFit};
 mod stream;
 pub use stream::{Pixels, decode, encode};
 

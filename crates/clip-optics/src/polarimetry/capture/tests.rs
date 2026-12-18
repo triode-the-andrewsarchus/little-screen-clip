@@ -164,3 +164,72 @@ fn cancellation_stops_at_the_next_block_and_calibration_alone_has_no_pixels() {
     .unwrap();
     assert_eq!(same, m);
 }
+
+#[test]
+fn clipped_fit_requires_independent_retained_rows_and_keeps_the_right_noise_gain() {
+    let mut o = Options {
+        noise: 0.001,
+        ..Default::default()
+    };
+    let observed = [1., 0.8, 0.3, 0.6];
+    let default = Calibration::new(&o).unwrap();
+    let untrusted = default.solve(0, &observed, 1, o.noise).unwrap();
+    assert!(untrusted.estimate.clipped && untrusted.estimate.confidence == 0.);
+    o.recover_clipped = true;
+    let calibration = Calibration::new(&o).unwrap();
+    let recovered = calibration.solve(0, &observed, 1, o.noise).unwrap();
+    assert_eq!(recovered.omitted, 1);
+    for (value, expected) in recovered.estimate.raw.into_iter().zip([1.4, 0.8, 0.2, 0.]) {
+        assert!((value - expected).abs() < 1e-12);
+    }
+    assert!(recovered.estimate.confidence > 0.99 && !recovered.estimate.clipped);
+    assert!(recovered.estimate.consistency.is_none());
+    assert!(recovered.estimate.reduced_chi2.is_none());
+    let sigma = recovered
+        .fit
+        .covariance(o.noise)
+        .unwrap()
+        .analyzer(0.)
+        .unwrap();
+    // The missing horizontal intensity is I45 + I135 - I90.
+    assert!((sigma - 3f64.sqrt() * o.noise).abs() < 1e-14);
+    let next = calibration
+        .solve(0, &[0.99, 0.7, 0.4, 0.66], 1, o.noise)
+        .unwrap();
+    assert!(std::ptr::eq(recovered.fit, next.fit));
+    let too_few = calibration.solve(0, &observed, 3, o.noise).unwrap();
+    assert_eq!(too_few.omitted, 0);
+    assert!(too_few.estimate.clipped && too_few.estimate.confidence == 0.);
+    assert!(calibration.solve(3, &observed, 0, o.noise).is_err());
+    assert!(calibration.solve(0, &observed, 16, o.noise).is_err());
+}
+
+#[test]
+fn four_uncensored_linear_frames_cannot_recover_a_full_stokes_fit() {
+    let o = Options {
+        count: 6,
+        full_stokes: true,
+        recover_clipped: true,
+        ..Default::default()
+    };
+    let instrument = Calibration::new(&o).unwrap();
+    let s = [0.92, -0.24, 0.14, 0.65];
+    let mut readings: Vec<_> = o.instrument().iter().map(|a| a.predict(1, s)).collect();
+    readings[4] = 1.;
+    let five = instrument.solve(1, &readings, 1 << 4, o.noise).unwrap();
+    assert_eq!(five.fit.redundancy(), 1);
+    assert!(five.estimate.consistency.unwrap() > 0.99);
+    assert!((five.estimate.raw[3] - s[3]).abs() < 1e-12);
+    readings[5] = 1.;
+    let four = instrument.solve(1, &readings, 3 << 4, o.noise).unwrap();
+    assert!(four.estimate.clipped && four.estimate.confidence == 0.);
+    assert_eq!(four.omitted, 0);
+    let mut old = serde_json::to_value(o).unwrap();
+    old.as_object_mut().unwrap().remove("recover_clipped");
+    for a in old["analyzer"].as_array_mut().unwrap() {
+        a.as_object_mut().unwrap().remove("noise_scale");
+    }
+    let options: Options = serde_json::from_value(old).unwrap();
+    assert!(!options.recover_clipped);
+    assert!(options.analyzer.iter().all(|a| a.noise_scale == [1.; 3]));
+}
