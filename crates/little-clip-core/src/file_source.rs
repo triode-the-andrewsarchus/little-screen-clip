@@ -307,7 +307,7 @@ impl FileSource {
         }
         let parent = directory.anchor();
         let target = parent.join(destination.file_name().ok_or("Missing filename")?);
-        let temporary = stage_file_in(directory, bytes, Some(self.mode))?;
+        let temporary = stage_file_in(directory, Some(self.mode), None, write_bytes(bytes))?;
         let current = Self::capture(&target)?;
         if current != *self
             || std::fs::symlink_metadata(&target)
@@ -337,7 +337,24 @@ pub fn create_file_in(
     bytes: &[u8],
     directory: &PinnedContentDir,
 ) -> Result<File, String> {
-    install_new_file_in(destination, bytes, directory, None)
+    write_new_file_in(destination, directory, write_bytes(bytes))
+}
+
+/// Stream a new private file through a pinned destination directory.
+///
+/// The encoder writes only to the staging descriptor. The complete file
+/// is synced before installation. The returned handle identifies the
+/// installed file even if the directory is subsequently renamed.
+///
+/// # Errors
+/// An encoder or I/O failure discards staging. Installation rejects an
+/// existing destination and never replaces it.
+pub fn write_new_file_in(
+    destination: &Path,
+    directory: &PinnedContentDir,
+    encode: impl FnOnce(&mut File) -> Result<(), String>,
+) -> Result<File, String> {
+    install_new_file_in(destination, directory, None, encode)
 }
 
 /// Atomically creates a file with ordinary permissions subject to the umask.
@@ -349,18 +366,22 @@ pub fn create_ordinary_file_in(
     bytes: &[u8],
     directory: &PinnedContentDir,
 ) -> Result<File, String> {
-    install_new_file_in(destination, bytes, directory, Some(0o666))
+    install_new_file_in(destination, directory, Some(0o666), write_bytes(bytes))
+}
+
+fn write_bytes(bytes: &[u8]) -> impl FnOnce(&mut File) -> Result<(), String> {
+    move |file| file.write_all(bytes).map_err(|e| e.to_string())
 }
 
 fn install_new_file_in(
     destination: &Path,
-    bytes: &[u8],
     directory: &PinnedContentDir,
     initial_mode: Option<u32>,
+    encode: impl FnOnce(&mut File) -> Result<(), String>,
 ) -> Result<File, String> {
     let parent = directory.anchor();
     let target = parent.join(destination.file_name().ok_or("Missing filename")?);
-    let temporary = stage_file_in_with_modes(directory, bytes, None, initial_mode)?;
+    let temporary = stage_file_in(directory, None, initial_mode, encode)?;
     crate::kernel_interface::pin_content_directory(&parent).map_err(|e| e.to_string())?;
     let installed = temporary
         .persist_noclobber(&target)
@@ -370,17 +391,9 @@ fn install_new_file_in(
 
 fn stage_file_in(
     directory: &PinnedContentDir,
-    bytes: &[u8],
-    mode: Option<u32>,
-) -> Result<tempfile::NamedTempFile, String> {
-    stage_file_in_with_modes(directory, bytes, mode, None)
-}
-
-fn stage_file_in_with_modes(
-    directory: &PinnedContentDir,
-    bytes: &[u8],
     final_mode: Option<u32>,
     initial_mode: Option<u32>,
+    encode: impl FnOnce(&mut File) -> Result<(), String>,
 ) -> Result<tempfile::NamedTempFile, String> {
     let parent = directory.anchor();
     crate::kernel_interface::pin_content_directory(&parent).map_err(|error| error.to_string())?;
@@ -391,9 +404,7 @@ fn stage_file_in_with_modes(
     let mut temporary = builder
         .tempfile_in(&parent)
         .map_err(|error| error.to_string())?;
-    temporary
-        .write_all(bytes)
-        .map_err(|error| error.to_string())?;
+    encode(temporary.as_file_mut())?;
     if let Some(mode) = final_mode {
         temporary
             .as_file()
@@ -482,6 +493,51 @@ pub(crate) fn read_held_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streamed_exports_discard_partial_bytes_and_never_overwrite_a_racing_destination() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("session");
+        let held = crate::kernel_interface::pin_content_directory(scratch.path()).unwrap();
+        let failed = write_new_file_in(&path, &held, |file| {
+            file.write_all(b"unfinished").unwrap();
+            Err("failed encoder".into())
+        });
+        assert_eq!(failed.unwrap_err(), "failed encoder");
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0);
+        let raced = write_new_file_in(&path, &held, |file| {
+            file.write_all(b"first").unwrap();
+            std::fs::write(&path, b"another export").unwrap();
+            file.write_all(b"second").map_err(|e| e.to_string())
+        });
+        assert!(raced.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"another export");
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn streamed_exports_keep_the_admitted_directory_during_encoding() {
+        let scratch = tempfile::tempdir().unwrap();
+        let parent = scratch.path().join("album");
+        let moved = scratch.path().join("moved");
+        std::fs::create_dir(&parent).unwrap();
+        let path = parent.join("photo");
+        let held = crate::kernel_interface::pin_content_directory(&parent).unwrap();
+        let saved = write_new_file_in(&path, &held, |file| {
+            file.write_all(b"one").unwrap();
+            std::fs::rename(&parent, &moved).unwrap();
+            std::fs::create_dir(&parent).unwrap();
+            file.write_all(b"two").map_err(|e| e.to_string())
+        })
+        .unwrap();
+        let installed = moved.join("photo");
+        assert!(!path.exists());
+        assert_eq!(std::fs::read(&installed).unwrap(), b"onetwo");
+        assert_eq!(
+            FileSource::capture_file(&saved).unwrap(),
+            FileSource::capture(&installed).unwrap()
+        );
+    }
 
     #[test]
     fn save_as_accepts_a_bare_relative_destination() {
