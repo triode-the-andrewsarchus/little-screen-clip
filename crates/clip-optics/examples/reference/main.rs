@@ -4,6 +4,7 @@ mod angular;
 mod camera;
 mod physical;
 mod rough;
+mod vector;
 use clip_optics::{
     C,
     field::{Field, Grid, Propagation, jones::Jones},
@@ -114,6 +115,8 @@ fn main() -> Result<(), String> {
     data["phase_design"] = phase_design(&input, &cancel)?;
     data["finite"] = physical::finite(&input, &cancel)?;
     data["etalon"] = physical::etalon();
+    data["cavities"] = physical::cavities()?;
+    data["vector"] = vector::measure(&cancel)?;
     data["aberrated"] = physical::aberrated(g)?;
     for (name, model, z) in [
         ("fresnel", Propagation::Fresnel, 8.7),

@@ -114,3 +114,36 @@ pub(super) fn aberrated(g: Grid) -> Result<Value, String> {
         "otf":response.otf.iter().map(|v|[v.re,v.im]).collect::<Vec<_>>()
     }))
 }
+
+pub(super) fn cavities() -> Result<Value, String> {
+    use clip_optics::experiment::{etalon::Cavity, paths::Coherence};
+    let mut rows = vec![];
+    for (front, back, visits, detuning, overlap, length_um) in [
+        (0.81, 0.72, 1, 0.07, 0.91, 50.),
+        (0.95, 0.9, 13, 0., 1., 0.),
+        (0.87, 0.63, 24, -0.043, 0.83, 919.),
+        (0.32, 0.77, 8, 0.29, 0.45, 161.),
+        (0.52, 0.22, 27, -0.15, 0., 0.),
+    ] {
+        // A pair of +i reflection coefficients contributes half a turn.
+        let gap_mm = 0.5 * (121.5 + detuning) * 532e-6;
+        let c = Cavity {
+            mirrors: [front, back],
+            gap_mm,
+            coherence: Coherence { overlap, length_um },
+        };
+        let r = c.response(532., visits)?;
+        rows.push(json!([
+            front,
+            back,
+            visits,
+            detuning,
+            overlap,
+            length_um,
+            r.transmitted,
+            r.reflected,
+            r.steady_transmission
+        ]));
+    }
+    Ok(json!(rows))
+}

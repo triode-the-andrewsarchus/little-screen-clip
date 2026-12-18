@@ -628,6 +628,102 @@ def phase_design(result, a):
     check("Phase design · discrete mask replay", result["power"], chosen[4].ravel())
 
 
+def camera_pupil():
+    # An independent weighted plane fit and tent projection. Work in waves
+    # throughout, with arrays of 2x2 matrices in the global transverse axes.
+    u, v = np.meshgrid(np.arange(-15, 16), np.arange(-15, 16))
+    disk = u**2 + v**2 <= 225
+    x, y = u[disk] / 15, v[disk] / 15
+    qx = -0.06 * x * (1 + 0.035 * (1 - x*x) * (y - 0.3))
+    qy = -0.06 * y
+    phase = 0.24 * (x - 0.2) * (y + 0.7)
+    diagonal = np.zeros((x.size, 2, 2), complex)
+    diagonal[:, 0, 0] = 0.91
+    diagonal[:, 1, 1] = 0.66 * np.exp(1j * TAU * phase)
+    j = (rotation(22*y - 13).transpose(2, 0, 1) @ diagonal
+         @ rotation(-37*x).transpose(2, 0, 1))
+    rms = np.sqrt((abs(j)**2).sum(axis=(1, 2)) / 2)
+    power = (0.8 + 0.2*x) * rms**2 / x.size
+    turns = (0.22 * (x*x + y*y) + 0.07 * x*x*y
+             - 0.5 * 0.037 * (qx*qx + qy*qy) / 550e-6)
+    a = np.stack([qx, qy, np.ones_like(x)], axis=1)
+    root = np.sqrt(power)
+    fit = linalg.lstsq(a * root[:, None], turns * root)[0]
+    residual = turns - a @ fit
+    b = np.zeros((N, N))
+    opd = np.zeros_like(b)
+    pupil = np.zeros((N, N, 2, 2), complex)
+    px, py = N / 2 - qx / 0.004, N / 2 - qy / 0.004
+    for dx, dy in np.ndindex((2, 2)):
+        ix = px.astype(int) + dx
+        iy = py.astype(int) + dy
+        w = power * (1 - abs(px - ix)) * (1 - abs(py - iy))
+        np.add.at(b, (iy, ix), w)
+        np.add.at(opd, (iy, ix), w * residual)
+        np.add.at(pupil, (iy, ix), (w / rms)[:, None, None] * j)
+    active = b > 0
+    factor = np.exp(1j * TAU * opd[active] / b[active]) / np.sqrt(b[active])
+    pupil[active] *= factor[:, None, None]
+    return pupil, power.sum()
+
+
+def camera_vector(data):
+    pupil, power = camera_pupil()
+    loss = 1 - (abs(pupil)**2).sum() / (2 * power)
+    check("Camera · Jones binning loss", data["averaging_loss"], loss, 3e-10)
+    points = np.arange(N) - N / 2
+    d = np.exp(-1j * TAU * np.outer(points, points) / N) / np.sqrt(N)
+    h = np.empty_like(pupil)
+    for i, j in np.ndindex((2, 2)):
+        h[:, :, i, j] = d @ pupil[:, :, i, j] @ d.T
+    op = np.asarray(data["operator"])
+    check("Camera · complex amplitude PSF", op[..., 0] + 1j * op[..., 1], h.reshape(-1, 4))
+    source = np.einsum("k,kij->ij", [1, -0.41, 0.33, 0.58], SIGMA) / 2
+    light = h @ source @ h.conj().swapaxes(-1, -2)
+    states = np.einsum("xyij,kji->xyk", light, SIGMA).real.reshape(-1, 4)
+    for i, symbol in enumerate("IQUV"):
+        check(f"Camera · Stokes {symbol} at focus", np.asarray(data["states"])[:, i], states[:, i])
+    chi = np.deg2rad(14)
+    axis = rotation(-27) @ np.array([np.cos(chi), 1j * np.sin(chi)])
+    value = (axis.conj() @ light @ axis).real
+    incident = pupil @ source @ pupil.conj().swapaxes(-1, -2)
+    upper = (axis.conj() @ incident @ axis).real
+    assert upper.shape == value.shape == (N, N)
+    peak = (np.sqrt(np.maximum(0, upper)).sum() / N)**2
+    check("Camera · analyzed gain", data["gain"], value.sum())
+    check("Camera · analyzed peak", data["peak"], value.max() / peak)
+    field(data, "psf", value / value.sum(), 550e-6 / (N * 0.004))
+
+
+def cavity_ports(rows):
+    # Explicit monochromatic sums integrated over the source spectrum.
+    # The incoherent fraction includes self terms only.
+    from scipy.integrate import quad_vec
+
+    expected = []
+    for r, s, visits, detuning, overlap, length, *_ in rows:
+        a = np.sqrt(r*s)
+        sigma = (121.5 + detuning) * 0.532 / length if length else 0
+        prompt = 1j * np.sqrt(r)
+        t, u = 1-r, 1-s
+        orders = np.arange(visits)
+        diagonal = (a**(2*orders)).sum()
+        independent = np.array([t*u*diagonal, r + t*t*s*diagonal, t*u / (1-r*s)])
+
+        def integrand(x):
+            # The reflection from either side of a splitter has phase +π/2.
+            trip = np.exp(1j * (TAU * (0.5 + detuning) + sigma * x))
+            series = ((-a * trip)**orders).sum()
+            forward = t*u * abs(series)**2
+            backward = abs(prompt + 1j * t * np.sqrt(s) * trip * series)**2
+            steady = t*u / abs(1 + a * trip)**2
+            return np.array([forward, backward, steady]) * np.exp(-x*x/2) / np.sqrt(TAU)
+
+        shared = quad_vec(integrand, -10, 10, epsabs=1e-13, epsrel=1e-12)[0]
+        expected.append(overlap*shared + (1-overlap)*independent)
+    check("Cavity · both ports and steady state", np.asarray(rows)[:, -3:], expected)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lightpipes", action="store_true", help="also check LightPipes Forvard")
@@ -650,6 +746,8 @@ def main():
     free_space(data, a, args.lightpipes)
     finite_relay(data["finite"], a)
     etalon(data["etalon"])
+    cavity_ports(data["cavities"])
+    camera_vector(data["vector"])
     mask = relay(data, a)
     polarized(data, mask, a)
     polarimeter(data["calibration"])
