@@ -1,6 +1,14 @@
 use super::super::super::super::Project;
 use super::*;
 
+fn on_axis(p: &Project) -> Pupil {
+    let train = Train::build(&p.scene, &p.imaging).unwrap();
+    Sampler::new(&train)
+        .unwrap()
+        .sample(V::zeros(), 550., 128, &false.into())
+        .unwrap()
+}
+
 #[test]
 fn off_axis_one_to_one_camera_is_stigmatic_in_paraxial_phase_and_ray_space() {
     let p = Project::default();
@@ -22,11 +30,7 @@ fn shifting_the_physical_plate_matches_virtual_scan_in_wavefront_and_contrast() 
     let p = Project::default();
     let dz = 0.009;
     let measure = |p: &Project, z: f64| {
-        let t = Train::build(&p.scene, &p.imaging).unwrap();
-        let pupil = Sampler::new(&t)
-            .unwrap()
-            .sample(V::zeros(), 550., 128, &false.into())
-            .unwrap();
+        let pupil = on_axis(p);
         let mtf = pupil
             .response(z, false)
             .unwrap()
@@ -73,11 +77,7 @@ fn blocker_changes_the_angular_pupil_and_scattering_is_explicitly_rejected() {
     let mut block = Part::new(Blocker, 159.);
     block.half = p.scene[1].half / 2.;
     p.scene.push(block);
-    let t = Train::build(&p.scene, &p.imaging).unwrap();
-    let pupil = Sampler::new(&t)
-        .unwrap()
-        .sample(V::zeros(), 550., 128, &false.into())
-        .unwrap();
+    let pupil = on_axis(&p);
     assert!((pupil.power() - 0.75).abs() < 0.02);
     p.scene[3] = Part::new(Diffuser, 159.);
     let t = Train::build(&p.scene, &p.imaging).unwrap();

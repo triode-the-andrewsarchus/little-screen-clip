@@ -166,79 +166,91 @@ impl Bench {
     }
 
     fn selected_controls(&mut self, ui: &mut Ui) {
-        let scene = &self.project.scene;
-        if let Some(p) = scene.get(self.selected).cloned() {
-            ui.strong(format!("{}  {}", self.selected + 1, p.name()))
-                .on_hover_text("Click a component on the bench or cycle with Tab and Shift+Tab.");
-            ui.horizontal_wrapped(|ui| {
-                if ui
+        let count = self.project.scene.len();
+        let Some(p) = self.project.scene.get_mut(self.selected) else {
+            return;
+        };
+        ui.strong(format!("{}  {}", self.selected + 1, p.name()))
+            .on_hover_text("Click a component on the bench or cycle with Tab and Shift+Tab.");
+        let (duplicate, remove) = ui
+            .horizontal_wrapped(|ui| {
+                let duplicate = ui
                     .add_enabled(
-                        p.kind != Plate && self.project.scene.len() < MAX_PARTS,
+                        p.kind != Plate && count < MAX_PARTS,
                         egui::Button::new("Duplicate"),
                     )
                     .on_hover_text("Duplicate along +X (Ctrl+D)")
-                    .clicked()
-                {
-                    self.insert(p, true);
-                }
-                if let Some(part) = self.project.scene.get_mut(self.selected) {
-                    let mut muted = part.muted;
-                    if ui
-                        .toggle_value(&mut muted, "Bypass")
-                        .on_hover_text("Temporarily bypass this component (M)")
-                        .changed()
-                    {
-                        part.muted = muted;
-                    }
-                }
-                if ui
+                    .clicked();
+                ui.toggle_value(&mut p.muted, "Bypass")
+                    .on_hover_text("Temporarily bypass this component (M)");
+                let remove = ui
                     .button("Remove")
                     .on_hover_text("Delete / Backspace")
-                    .clicked()
-                {
-                    self.remove();
-                }
-            });
-            ui.separator();
-            let nm = if self.project.rgb {
-                546.1
-            } else {
-                self.project.nm
-            };
-            self.coating_controls(ui, nm);
-            let mut enable_rgb = false;
-            if let Some(p) = self.project.scene.get_mut(self.selected) {
-                let start = p.pos;
-                ui.push_id((self.selected, p.name()), |ui| {
-                    if p.kind == Source {
-                        ui.collapsing("Fresnel paths & limits", |ui| p.limits.controls(ui));
-                    }
-                    let mirror = matches!(p.kind, Mirror | Flat | Retroreflector);
-                    if mirror || p.kind == Diffuser || p.coatable() {
-                        ui.collapsing("Surface finish", |ui| p.finish.controls(ui,mirror,p.kind==Diffuser));
-                    }
-                    properties(ui, p, nm, self.capture.source().and_then(|s|s.map).map(|m|m.source_name()), &mut enable_rgb);
-                    ui.horizontal(|ui|{
-                        super::controls::reset_drag(ui,"Move group",&mut p.group,0,|v| v.range(0..=32).custom_formatter(|v,_|if v==0.{"None".to_owned()}else{format!("{}",v as u8)}))
-                            .on_hover_text("Components with the same nonzero number move together. Double-click to type.");
-                    });
+                    .clicked();
+                (duplicate, remove)
+            })
+            .inner;
+        if duplicate {
+            let copy = p.clone();
+            self.insert(copy, true);
+        } else if remove {
+            self.remove();
+        }
+        let nm = if self.project.rgb {
+            546.1
+        } else {
+            self.project.nm
+        };
+        ui.separator();
+        self.coating_controls(ui, nm);
+        self.edit_selection(ui, nm);
+    }
+
+    fn edit_selection(&mut self, ui: &mut Ui, nm: f64) {
+        let source = self
+            .capture
+            .source()
+            .and_then(|s| s.map)
+            .map(|m| m.source_name());
+        let Some(p) = self.project.scene.get_mut(self.selected) else {
+            return;
+        };
+        let start = p.pos;
+        let mut enable_rgb = false;
+        let probe = p.kind == Probe;
+        ui.push_id((self.selected, p.name()), |ui| {
+            if p.kind == Source {
+                ui.collapsing("Fresnel paths & limits", |ui| p.limits.controls(ui));
+            }
+            let mirror = matches!(p.kind, Mirror | Flat | Retroreflector);
+            if mirror || p.kind == Diffuser || p.coatable() {
+                ui.collapsing("Surface finish", |ui| {
+                    p.finish.controls(ui, mirror, p.kind == Diffuser)
                 });
-                if p.pos != start {
-                    let target = std::mem::replace(&mut p.pos, start);
-                    self.project.move_component(self.selected, target);
-                }
             }
-            if enable_rgb {
-                self.project.rgb = true;
-            }
-            if self
-                .project
-                .scene
-                .get(self.selected)
-                .is_some_and(|p| p.kind == Probe)
-            {
-                self.probe_readout(ui, nm);
-            }
+            properties(ui, p, nm, source, &mut enable_rgb);
+            ui.horizontal(|ui| {
+                super::controls::reset_drag(ui, "Move group", &mut p.group, 0, |v| {
+                    v.range(0..=32).custom_formatter(|v, _| {
+                        if v == 0. {
+                            "None".to_owned()
+                        } else {
+                            format!("{}", v as u8)
+                        }
+                    })
+                })
+                .on_hover_text(
+                    "Components with the same nonzero number move together. Double-click to type.",
+                );
+            });
+        });
+        if p.pos != start {
+            let target = std::mem::replace(&mut p.pos, start);
+            self.project.move_component(self.selected, target);
+        }
+        self.project.rgb |= enable_rgb;
+        if probe {
+            self.probe_readout(ui, nm);
         }
     }
 

@@ -11,7 +11,7 @@ use super::{
 };
 use egui::{Context, TextureHandle, TextureId};
 use image::{Rgb32FImage, RgbaImage};
-use little_clip_core::jobs::task::{AsyncSlot, Task};
+use little_clip_core::jobs::task::AsyncSlot;
 use std::{
     sync::{
         Arc,
@@ -167,16 +167,13 @@ impl Pipeline {
         }
         self.progress = Arc::default();
         let progress = self.progress.clone();
-        let ctx = ctx.clone();
-        let design = key.design.clone();
         self.error = None;
-        self.pending = Some(AsyncSlot::new(
+        self.pending = Some(super::super::data::preview(
+            ctx,
             (key, native),
-            Task::start_unbounded(crate::BackgroundJobs::global(), move |cancel| {
-                let result = compute(&ctx, &design, inputs, native, &progress, cancel);
-                ctx.request_repaint();
-                result
-            }),
+            move |ctx, (key, native), cancel| {
+                compute(ctx, &key.design, inputs, native, &progress, cancel)
+            },
         ));
     }
 }

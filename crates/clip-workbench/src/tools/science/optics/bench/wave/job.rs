@@ -5,8 +5,7 @@ use super::{
     process::{self, ResultSet},
     *,
 };
-use crate::BackgroundJobs;
-use little_clip_core::jobs::task::{AsyncSlot, Task};
+use little_clip_core::jobs::task::AsyncSlot;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, PartialEq)]
@@ -132,20 +131,18 @@ impl Preview {
             }
             self.pending = None;
         }
-        let context = ctx.clone();
         let cache = self
             .result
             .as_ref()
             .map(|p| p.cache.clone())
             .unwrap_or_default();
-        let settings = key.settings.clone();
-        let nm = key.nm;
-        let task = Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
-            let image = process::render(&context, &settings, &assets, nm, cache, cancel);
-            context.request_repaint();
-            image
-        });
-        self.pending = Some(AsyncSlot::new(key, task));
+        self.pending = Some(super::super::data::preview(
+            ctx,
+            key,
+            move |ctx, key, cancel| {
+                process::render(ctx, &key.settings, &assets, key.nm, cache, cancel)
+            },
+        ));
     }
 }
 

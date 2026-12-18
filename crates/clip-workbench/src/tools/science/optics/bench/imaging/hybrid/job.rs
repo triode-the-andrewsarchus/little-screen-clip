@@ -5,9 +5,8 @@ use super::{
     maps::Gallery,
     measure::{Bundle, Focus, OpticalKey},
 };
-use crate::BackgroundJobs;
 use egui::{Context, TextureId};
-use little_clip_core::jobs::task::{AsyncSlot, Task};
+use little_clip_core::jobs::task::AsyncSlot;
 use std::{
     sync::{
         Arc,
@@ -103,18 +102,15 @@ impl Job {
             return false;
         }
         self.pending = None;
-        let next = key.clone();
         let cache = self
             .result
             .as_ref()
             .map(|r| (r.bundle.clone(), r.focus.clone()));
-        let ctx = ctx.clone();
-        let task = Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
-            let report = Report::prepare(&ctx, next, photo, cache, cancel);
-            ctx.request_repaint();
-            report
-        });
-        self.pending = Some(AsyncSlot::new(key, task));
+        self.pending = Some(super::super::super::data::preview(
+            ctx,
+            key,
+            move |ctx, next, cancel| Report::prepare(ctx, next, photo, cache, cancel),
+        ));
         false
     }
 }

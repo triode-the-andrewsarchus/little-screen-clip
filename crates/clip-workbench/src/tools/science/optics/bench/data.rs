@@ -90,3 +90,25 @@ impl<T: Send + 'static> Import<T> {
         }
     }
 }
+
+/// Keep the key used by the worker and the delivery slot identical. Each
+/// owner still decides when it may display a preview for an older gesture.
+pub(super) fn preview<K, T>(
+    ctx: &Context,
+    key: K,
+    render: impl FnOnce(&Context, K, &AtomicBool) -> Result<T, String> + Send + 'static,
+) -> little_clip_core::jobs::task::AsyncSlot<K, Result<T, String>>
+where
+    K: Clone + Send + 'static,
+    T: Send + 'static,
+{
+    use little_clip_core::jobs::task::AsyncSlot;
+    let next = key.clone();
+    let context = ctx.clone();
+    let task = Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
+        let result = render(&context, next, cancel);
+        context.request_repaint();
+        result
+    });
+    AsyncSlot::new(key, task)
+}
