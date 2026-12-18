@@ -64,7 +64,7 @@ fn tilted_paths_set_fringe_spacing_and_report_nyquist_for_the_difference() {
     b.register(&mut field).unwrap();
     let source = wave(C::from(0.5), 0., 0.);
     let obs = Coherence::default()
-        .detect(vec![(a, source), (b, field)], &GO)
+        .detect(vec![(a, source), (b, field)], 0, &GO)
         .unwrap();
     assert!(obs.ensemble.is_none() && obs.warnings.is_empty());
     for row in 2..64 {
@@ -77,7 +77,7 @@ fn tilted_paths_set_fringe_spacing_and_report_nyquist_for_the_difference() {
         let beam = Jones::polarized(Field::generate(g, |_, _| C::from(1.)), 0., 0.);
         (Projection { slope, ..a }, beam)
     });
-    let result = Coherence::default().detect(beams.into(), &GO).unwrap();
+    let result = Coherence::default().detect(beams.into(), 0, &GO).unwrap();
     assert!(result.warnings.iter().any(|s| s.contains("Nyquist")));
 }
 
@@ -113,7 +113,12 @@ fn three_elliptical_arms_match_pairwise_stokes_and_orthogonal_paths_lose_contras
             }
         }
     }
-    let obs = coherence.detect(paths.into(), &GO).unwrap();
+    let shifted = coherence.detect(paths.clone().into(), 2, &GO).unwrap();
+    assert!(shifted.intermediate.samples().eq(paths[2].1.samples()));
+    assert!(shifted.second.unwrap().samples().eq(paths[0].1.samples()));
+    let obs = coherence.detect(paths.into(), 0, &GO).unwrap();
+    assert!(obs.detector.samples().eq(shifted.detector.samples()));
+    assert_eq!(obs.ensemble, shifted.ensemble);
     for (a, b) in obs.ensemble.unwrap()[0].into_iter().zip(expected) {
         assert!((a - b).abs() < 1e-12);
     }
@@ -122,7 +127,7 @@ fn three_elliptical_arms_match_pairwise_stokes_and_orthogonal_paths_lose_contras
             (Projection::default(), wave(C::from(1.), 0., 0.)),
             (Projection::default(), wave(phasor(phase), 90., 0.)),
         ];
-        let obs = coherence.detect(arms, &GO).unwrap();
+        let obs = coherence.detect(arms, 0, &GO).unwrap();
         assert!((obs.stokes()[0][0] - 2.).abs() < 1e-12);
     }
 }

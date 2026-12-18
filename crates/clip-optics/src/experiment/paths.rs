@@ -95,11 +95,13 @@ impl Coherence {
         Ok(out)
     }
 
-    /// All fields must be registered on the same grid. The first two
-    /// arrivals remain inspectable independently of the interference sum.
+    /// All fields must be registered on the same grid. Choose the arrival
+    /// and its cyclic successor to inspect after summing the fields. The
+    /// selection never changes the floating-point accumulation order.
     pub fn detect(
         self,
-        arrivals: Vec<(Projection, Jones)>,
+        mut arrivals: Vec<(Projection, Jones)>,
+        inspect: usize,
         cancel: &AtomicBool,
     ) -> Result<Observation, String> {
         let Some((_, first)) = arrivals.first() else {
@@ -131,6 +133,8 @@ impl Coherence {
         } else {
             None
         };
+        let selected = inspect % arrivals.len();
+        arrivals.rotate_left(selected);
         let mut paths = arrivals.into_iter().map(|(_, v)| v);
         Ok(Observation {
             intermediate: paths.next().unwrap(),

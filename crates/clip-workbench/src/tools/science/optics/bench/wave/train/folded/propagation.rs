@@ -197,14 +197,13 @@ impl Plan {
             cancel,
         };
         let selected = s.folded.arm.min(self.routes.len() - 1);
-        let mut arrivals = self
+        let arrivals = self
             .routes
             .iter()
             .enumerate()
             .map(|(i, r)| pass.follow(r, i == selected, input))
             .collect::<Result<Vec<_>, _>>()?;
-        arrivals.rotate_left(selected);
-        let mut obs = s.folded.coherence.detect(arrivals, cancel)?;
+        let mut obs = s.folded.coherence.detect(arrivals, selected, cancel)?;
         if let Some((before, after)) = pass.selection {
             obs.intermediate = after;
             obs.second = Some(before);
