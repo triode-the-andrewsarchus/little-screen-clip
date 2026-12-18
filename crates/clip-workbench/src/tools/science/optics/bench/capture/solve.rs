@@ -20,66 +20,7 @@ pub fn luma([r, g, b]: Color) -> f32 {
     0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Options {
-    pub linear: bool,
-    pub align: bool,
-    pub rotate: bool,
-    pub calibrate: bool,
-    pub protect: bool,
-    pub reverse: bool,
-    pub full_stokes: bool,
-    pub count: usize,
-    pub analyzer: [Analyzer; MAX_EXPOSURES],
-    pub manual: [Pose; MAX_EXPOSURES],
-    pub white: f64,
-    pub noise: f64,
-    pub pitch_um: f64,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        let mut analyzer = std::array::from_fn(|i| Analyzer::linear((i % 4) as f64 * 45.));
-        for (i, a) in analyzer.iter_mut().enumerate().skip(4) {
-            a.angle = if i.is_multiple_of(2) { 0. } else { 90. };
-            a.axis = 45. + ((i - 4) / 2) as f64 * 22.5;
-            a.delay = [90.; 3];
-        }
-        Self {
-            linear: false,
-            align: true,
-            rotate: true,
-            calibrate: false,
-            protect: true,
-            reverse: false,
-            full_stokes: false,
-            count: 4,
-            analyzer,
-            manual: [Pose::default(); MAX_EXPOSURES],
-            white: 0.999,
-            noise: 0.002,
-            pitch_um: 0.,
-        }
-    }
-}
-impl Options {
-    pub fn pair_calibration(&self) -> bool {
-        self.count == 4 && !self.full_stokes && self.analyzer[..4] == Self::default().analyzer[..4]
-    }
-    pub fn instrument(&self) -> Vec<Analyzer> {
-        self.analyzer[..self.count]
-            .iter()
-            .copied()
-            .map(|mut a| {
-                if self.reverse {
-                    a.angle = -a.angle;
-                    a.axis = -a.axis;
-                }
-                a
-            })
-            .collect()
-    }
-}
+pub use clip_optics::polarimetry::capture::Options;
 
 /// Clipped and dark flags use individual R, G, B bits. Residual is the
 /// unprojected sensor RMS. Consistency is meaningful only with redundancy.

@@ -6,50 +6,7 @@ use image::Rgb32FImage;
 use nalgebra::{Matrix4, Vector4};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Pose {
-    pub offset: [f64; 2],
-    pub angle: f64,
-    pub scale: f64,
-}
-impl Default for Pose {
-    fn default() -> Self {
-        Self {
-            offset: [0.; 2],
-            angle: 0.,
-            scale: 1.,
-        }
-    }
-}
-
-/// Affine map in pixel center coordinates. Rotation is about the image center.
-#[derive(Clone, Copy, Debug)]
-pub struct Transform {
-    origin: [f64; 2],
-    a: f64,
-    b: f64,
-}
-impl Pose {
-    pub fn transform(self, [w, h]: [u32; 2]) -> Transform {
-        let [dx, dy] = self.offset;
-        let (y, x) = self.angle.to_radians().sin_cos();
-        let (a, b) = (x * self.scale, y * self.scale);
-        let [cx, cy] = [w, h].map(|v| 0.5 * (v - 1) as f64);
-        Transform {
-            origin: [cx * (1. - a) + cy * b + dx, cy * (1. - a) - cx * b + dy],
-            a,
-            b,
-        }
-    }
-}
-impl Transform {
-    pub fn at(self, x: f64, y: f64) -> [f64; 2] {
-        [
-            self.origin[0] + self.a * x - self.b * y,
-            self.origin[1] + self.b * x + self.a * y,
-        ]
-    }
-}
+pub use clip_optics::polarimetry::capture::{Pose, Transform};
 
 fn gradients(frame: &Rgb32FImage) -> Vec<[f32; 2]> {
     let mut result = vec![[0.; 2]; frame.len() / 3];
@@ -228,8 +185,7 @@ pub fn overlap(size: [u32; 2], maps: &[Transform]) -> Result<([u32; 2], [u32; 2]
     let mut factor = 1f64;
     for m in maps {
         let mid = m.at(center[0], center[1]);
-        for k in 0..2 {
-            let extent = m.a.abs() * radius[k] + m.b.abs() * radius[1 - k];
+        for (k, extent) in m.extent(radius).into_iter().enumerate() {
             let limit = mid[k].min(last[k] - mid[k]);
             factor = factor.min(limit / extent.max(1e-10));
         }

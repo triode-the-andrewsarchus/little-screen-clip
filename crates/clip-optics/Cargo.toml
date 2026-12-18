@@ -16,7 +16,8 @@ num-complex = "0.4"
 rustfft = "6.4"
 rayon.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2 = "0.11"
 nalgebra = { version = "0.34", default-features = false, features = ["std"] }
 
 [lints]

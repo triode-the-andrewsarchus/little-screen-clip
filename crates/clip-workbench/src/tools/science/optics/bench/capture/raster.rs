@@ -94,10 +94,7 @@ impl Native {
 }
 
 pub(in super::super) fn check_dimensions((w, h): (u32, u32)) -> Result<(), String> {
-    if w < 2 || h < 2 || u64::from(w) * u64::from(h) > 48_000_000 || w.max(h) > 16384 {
-        return Err("Choose a photo up to 48 megapixels, with sides of 2–16384 pixels.".into());
-    }
-    Ok(())
+    clip_optics::polarimetry::capture::check_size([w, h])
 }
 
 pub(super) fn preview_size([w, h]: [u32; 2]) -> [u32; 2] {
