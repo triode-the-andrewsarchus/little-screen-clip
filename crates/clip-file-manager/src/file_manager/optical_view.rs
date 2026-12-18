@@ -128,6 +128,20 @@ impl Viewer {
     fn describe(r: &Raster) -> String {
         let h = &r.header;
         let mut description = format!("{} · {:?} · {} × {}", h.plane, h.origin, h.width, h.height);
+        if let Some(a) = h.array {
+            let [cols, rows] = a.count;
+            let [x, y] = a.position(rows / 2 * cols + cols / 2);
+            let coords = match a.plane {
+                clip_optics::lightfield::Plane::Pupil { distance_mm } => {
+                    format!("({x:.3}, {y:.3}) mm at z = {distance_mm:.3} mm")
+                }
+                clip_optics::lightfield::Plane::Slopes => format!("slopes ({x:.4}, {y:.4})"),
+            };
+            description.push_str(&format!(" · {cols} × {rows} views · showing {coords}"));
+            if h.samples == Samples::RadianceRgb32 {
+                description.push_str(" · RGB, assumed unpolarized");
+            }
+        }
         if let Some(dx) = h.pitch_mm {
             description.push_str(&format!(" · {:.5} µm/px", dx * 1e3));
         }
@@ -251,9 +265,16 @@ fn readout(ui: &mut Ui, r: &Raster, index: usize, band: &mut Option<usize>) {
     ui.horizontal_wrapped(|ui| {
         ui.monospace(format!("Pixel ({x}, {y})"));
         if let Some(dx) = h.pitch_mm {
+            let origin = |n: u32| {
+                if h.array.is_some() {
+                    (f64::from(n) - 1.) * 0.5
+                } else {
+                    f64::from(n / 2)
+                }
+            };
             let [u, v] = [
-                (x as f64 - f64::from(h.width / 2)) * dx,
-                (y as f64 - f64::from(h.height / 2)) * dx,
+                (x as f64 - origin(h.width)) * dx,
+                (y as f64 - origin(h.height)) * dx,
             ];
             ui.monospace(format!("({u:+.5}, {v:+.5}) mm"));
         }

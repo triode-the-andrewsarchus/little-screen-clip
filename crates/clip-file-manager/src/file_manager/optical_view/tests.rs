@@ -96,6 +96,7 @@ fn detector(width: u32, height: u32) -> Header {
         height,
         pitch_mm: Some(0.0125),
         wavelength_nm: None,
+        array: None,
         samples: Samples::StokesRgb32,
         simulation: Some(Simulation {
             source: Some(Origin::MeasuredLinear),
@@ -157,4 +158,31 @@ fn optical_copy_checks_even_pixels_skipped_by_the_viewer() {
     let v = sample("skip.lscstokes", &data).unwrap();
     assert_eq!(v.image.unwrap().position(0), [1, 0]);
     assert!(Raster::validate_copy(&data, &false.into()).is_err());
+}
+
+#[test]
+fn light_field_shows_the_middle_view_and_checks_the_whole_stack_for_copy() {
+    let mut h = detector(2, 1);
+    h.simulation = None;
+    h.samples = Samples::RadianceRgb32;
+    h.array = Some(clip_optics::lightfield::Array {
+        count: [3, 3],
+        ..Default::default()
+    });
+    let mut bytes = h.begin().unwrap();
+    let offset = bytes.len();
+    for v in 0..9 {
+        for x in 0..6 {
+            bytes.extend_from_slice(&((v * 10 + x) as f32).to_le_bytes());
+        }
+    }
+    let v = sample("rays.lsclight", &bytes).unwrap();
+    assert!(v.description.contains("3 × 3 views"));
+    let r = v.image.unwrap();
+    assert_eq!(r.samples[1].state(Some(1)), [44., 0., 0., 0.]);
+    assert_eq!(r.pages.len(), 2);
+    assert!(sample("rays.lscstokes", &bytes).is_err());
+    assert!(Raster::validate_copy(&bytes, &false.into()).is_ok());
+    bytes[offset..offset + 4].copy_from_slice(&(-1f32).to_le_bytes());
+    assert!(Raster::validate_copy(&bytes, &false.into()).is_err());
 }

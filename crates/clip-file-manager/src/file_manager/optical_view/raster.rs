@@ -25,7 +25,7 @@ pub(super) enum Pixel {
 
 impl Pixel {
     fn read(h: &Header, raw: &[u8]) -> Result<Self, String> {
-        if h.samples == Samples::StokesRgb32 {
+        if !h.samples.is_field() {
             Ok(Self::Photo(h.stokes_at(raw)?))
         } else {
             let e = h.field_at(raw)?;
@@ -164,9 +164,15 @@ impl Raster {
         let mut prefix = vec![0; length.min(archive::MAX_PREFIX as u64) as usize];
         input.read_exact(&mut prefix).map_err(|e| e.to_string())?;
         let (header, offset) = archive::prefix(&prefix, length)?;
-        if (media == Media::Stokes) != (header.samples == Samples::StokesRgb32) {
+        if media != header.media() {
             return Err("Optical file extension and pixel type disagree.".into());
         }
+        let offset = if let Some(a) = header.array {
+            let [cols, rows] = a.count;
+            offset + header.frame_bytes()? * ((rows / 2) * cols + cols / 2)
+        } else {
+            offset
+        };
         let stride = header.samples.stride();
         let [w, h] = dimensions(&header);
         let mut samples = Vec::with_capacity(w * h);
@@ -232,6 +238,7 @@ impl Raster {
             height: 256,
             pitch_mm: Some(pitch),
             wavelength_nm: Some(grid.nm()),
+            array: None,
             samples: kind,
             origin: Origin::Generated,
             plane: "Reference mask".into(),
@@ -261,7 +268,7 @@ impl Raster {
             "Linear power shown with sRGB display transfer, scaled to the preview peak.",
         )?;
         push(View::Log, "Log intensity", "Six decades of relative power.")?;
-        if header.samples != Samples::StokesRgb32 {
+        if header.samples.is_field() {
             let hint = "Phase hue runs from 0 to 2π. Zero amplitude is black.";
             push(
                 View::Phase(0),
@@ -276,7 +283,7 @@ impl Raster {
                 push(View::Phase(1), "P phase", hint)?;
             }
         }
-        if header.samples != Samples::Scalar64 {
+        if matches!(header.samples, Samples::StokesRgb32 | Samples::Jones64) {
             push(
                 View::Linear,
                 "Orientation",
