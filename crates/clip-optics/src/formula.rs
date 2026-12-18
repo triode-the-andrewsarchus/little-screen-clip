@@ -1,5 +1,10 @@
 //! Bounded numeric expressions shared by lens profiles and optical fields.
-use std::f64::consts::{E, PI, TAU};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    f64::consts::{E, PI, TAU},
+    sync::Arc,
+};
 
 const MAX_NODES: usize = 128;
 const MAX_DEPTH: usize = 16;
@@ -133,79 +138,68 @@ enum Tok {
     Comma,
 }
 
+fn number(src: &str, i: &mut usize) -> Result<Tok, String> {
+    let bytes = src.as_bytes();
+    let start = *i;
+    while bytes
+        .get(*i)
+        .is_some_and(|b| b.is_ascii_digit() || *b == b'.')
+    {
+        *i += 1;
+    }
+    if matches!(bytes.get(*i), Some(b'e' | b'E')) {
+        *i += 1;
+        if matches!(bytes.get(*i), Some(b'+' | b'-')) {
+            *i += 1;
+        }
+        while bytes.get(*i).is_some_and(u8::is_ascii_digit) {
+            *i += 1;
+        }
+    }
+    let s = &src[start..*i];
+    let n: f64 = s.parse().map_err(|_| format!("Bad number '{s}'"))?;
+    n.is_finite()
+        .then_some(Tok::Num(n))
+        .ok_or_else(|| format!("Non-finite number '{s}'"))
+}
+
 fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
     let bytes = src.as_bytes();
     let mut i = 0;
     let mut out = Vec::new();
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b.is_ascii_whitespace() {
-            i += 1;
-            continue;
-        }
-        match b {
-            b'+' => {
-                out.push(Tok::Plus);
-                i += 1;
-            }
-            b'-' => {
-                out.push(Tok::Minus);
-                i += 1;
-            }
-            b'*' => {
-                out.push(Tok::Star);
-                i += 1;
-            }
-            b'/' => {
-                out.push(Tok::Slash);
-                i += 1;
-            }
-            b'^' => {
-                out.push(Tok::Caret);
-                i += 1;
-            }
-            b'(' => {
-                out.push(Tok::LParen);
-                i += 1;
-            }
-            b')' => {
-                out.push(Tok::RParen);
-                i += 1;
-            }
-            b',' => {
-                out.push(Tok::Comma);
-                i += 1;
-            }
+    while let Some(&b) = bytes.get(i) {
+        let token = match b {
+            b'+' => Tok::Plus,
+            b'-' => Tok::Minus,
+            b'*' => Tok::Star,
+            b'/' => Tok::Slash,
+            b'^' => Tok::Caret,
+            b'(' => Tok::LParen,
+            b')' => Tok::RParen,
+            b',' => Tok::Comma,
             b'0'..=b'9' | b'.' => {
-                let start = i;
-                while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
-                    i += 1;
-                }
-                if i < bytes.len() && matches!(bytes[i], b'e' | b'E') {
-                    i += 1;
-                    if i < bytes.len() && matches!(bytes[i], b'+' | b'-') {
-                        i += 1;
-                    }
-                    while i < bytes.len() && bytes[i].is_ascii_digit() {
-                        i += 1;
-                    }
-                }
-                let s = &src[start..i];
-                let val: f64 = s.parse().map_err(|_| format!("Bad number '{s}'"))?;
-                if !val.is_finite() {
-                    return Err(format!("Non-finite number '{s}'"));
-                }
-                out.push(Tok::Num(val));
+                out.push(number(src, &mut i)?);
+                continue;
             }
             b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
                 let start = i;
-                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                while bytes
+                    .get(i)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                {
                     i += 1;
                 }
                 out.push(Tok::Ident(src[start..i].to_ascii_lowercase()));
+                continue;
+            }
+            b if b.is_ascii_whitespace() => {
+                i += 1;
+                continue;
             }
             _ => return Err(format!("Unexpected character '{}'", b as char)),
-        }
+        };
+        out.push(token);
+        i += 1;
     }
     Ok(out)
 }
@@ -425,6 +419,35 @@ impl Parser {
     }
 }
 
+/// A one-dimensional profile must never accept a cached expression that
+/// requires field coordinates. Keep the names in separate bounded caches.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    Profile,
+    Field,
+}
+
+impl Scope {
+    pub fn cached(self, src: &str) -> Result<Arc<Expr>, String> {
+        type Programs = HashMap<String, Arc<Expr>>;
+        thread_local! {
+            static CACHE: RefCell<[Programs;2]> = RefCell::new(Default::default());
+        }
+        CACHE.with(|cache| {
+            let cache = &mut cache.borrow_mut()[self as usize];
+            if let Some(expr) = cache.get(src) {
+                return Ok(expr.clone());
+            }
+            let expr = Arc::new(parse(src, self == Self::Field)?);
+            if cache.len() >= 64 {
+                cache.clear();
+            }
+            cache.insert(src.to_owned(), expr.clone());
+            Ok(expr)
+        })
+    }
+}
+
 /// Parses a bounded one-dimensional lens profile.
 pub fn parse_expr(src: &str) -> Result<Expr, String> {
     parse(src, false)
@@ -459,6 +482,17 @@ fn parse(src: &str, field: bool) -> Result<Expr, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn caches_cannot_leak_coordinates_and_numbers_accept_scientific_notation() {
+        let f = Scope::Field.cached("2.5e-4*y+1E+2").unwrap();
+        assert_eq!(f.at(0., 4000., 0.), 101.);
+        assert!(Scope::Profile.cached("2.5e-4*y+1E+2").is_err());
+        assert!(Arc::ptr_eq(
+            &f,
+            &Scope::Field.cached("2.5e-4*y+1E+2").unwrap()
+        ));
+        assert!(parse_field("3e+").is_err());
+    }
     #[test]
     fn field_variables_are_scoped_and_resolve_in_physical_units() {
         let e = parse_field("sin(theta)+r+nm/500+atan2(y,x)").unwrap();

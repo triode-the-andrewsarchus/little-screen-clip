@@ -1,8 +1,7 @@
 //! Custom 2D glass optics: closed arc/segment contours and bounded `f(x) < y < g(x)` shapes.
 use super::V;
 use serde::{Deserialize, Serialize};
-use std::cell::RefCell;
-use std::collections::HashMap;
+use clip_optics::formula::Scope;
 use std::f64::consts::{PI, TAU};
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -287,10 +286,10 @@ impl CustomGlass {
                 x_min,
                 x_max,
             } => {
-                let Ok(f) = parse_cached(lower) else {
+                let Ok(f) = Scope::Profile.cached(lower) else {
                     return Vec::new();
                 };
-                let Ok(g) = parse_cached(upper) else {
+                let Ok(g) = Scope::Profile.cached(upper) else {
                     return Vec::new();
                 };
                 if *x_min >= *x_max {
@@ -536,8 +535,8 @@ fn intersect_inequality(
     if x_min >= x_max {
         return None;
     }
-    let f = parse_cached(lower_src).ok()?;
-    let g = parse_cached(upper_src).ok()?;
+    let f = Scope::Profile.cached(lower_src).ok()?;
+    let g = Scope::Profile.cached(upper_src).ok()?;
     let mut best: Option<(f64, V)> = None;
     let mut consider = |t: f64, normal: V| {
         if t > 1e-6 && best.is_none_or(|(bt, _)| t < bt) {
@@ -593,25 +592,6 @@ fn intersect_inequality(
 
 use clip_optics::formula::Expr;
 pub(super) use clip_optics::formula::parse_expr;
-
-thread_local! {
-    static EXPR_CACHE: RefCell<HashMap<String, Expr>> = RefCell::new(HashMap::new());
-}
-
-fn parse_cached(src: &str) -> Result<Expr, String> {
-    if let Some(expr) = EXPR_CACHE.with(|c| c.borrow().get(src).cloned()) {
-        return Ok(expr);
-    }
-    let expr = parse_expr(src)?;
-    EXPR_CACHE.with(|c| {
-        let mut cache = c.borrow_mut();
-        if cache.len() >= 64 {
-            cache.clear();
-        }
-        cache.insert(src.to_owned(), expr.clone());
-    });
-    Ok(expr)
-}
 
 #[cfg(test)]
 mod tests {
