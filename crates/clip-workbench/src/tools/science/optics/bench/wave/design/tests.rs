@@ -157,3 +157,31 @@ fn painting_a_goal_in_both_workbench_sizes_uses_the_shared_stroke_editor() {
         assert!(h.state().dirty);
     }
 }
+
+#[test]
+fn phase_code_png_reopens_without_intensity_conversion_or_pixel_shift() {
+    use clip_optics::mask::plate::{Bitmap, Plate};
+    use std::io::Cursor;
+    let size = 16;
+    let codes = RgbaImage::from_fn(size, size, |x, y| {
+        let k = (x + y * size) as u8;
+        Rgba([k, k, k, 255])
+    });
+    let mut bytes = Cursor::new(Vec::new());
+    codes.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    let decoded = image::load_from_memory(bytes.get_ref()).unwrap().to_rgba8();
+    let g = Grid::new(size as usize, 0.02347, 532.).unwrap();
+    for plate in [None, Some(Plate::aligned(g))] {
+        let mask = Bitmap {
+            size: [size; 2],
+            mode: ImageMask::PhaseCode,
+            plate,
+            delay_nm: 0.,
+        };
+        let samples = mask.sample(&decoded, g, &false.into()).unwrap();
+        for (j, z) in samples.into_iter().enumerate() {
+            let expected = C::from_polar(1., std::f64::consts::TAU * j as f64 / 256.);
+            assert!((z - expected).norm() < 1e-12);
+        }
+    }
+}

@@ -116,6 +116,12 @@ pub(super) struct Session {
 }
 
 impl Session {
+    pub(super) fn open_photo(&mut self, ctx: &Context, path: &std::path::Path) {
+        self.target.open(ctx, path.to_owned());
+        self.goal.pattern = Pattern::Photo;
+        self.changed();
+    }
+
     pub fn cancel(&mut self) {
         if self.job.busy() {
             self.job = Default::default();

@@ -30,6 +30,17 @@ impl Default for Plate {
 }
 
 impl Plate {
+    /// Center one square device cell on each FFT sample. An even grid
+    /// contains its negative Nyquist bin and omits its positive partner.
+    pub fn aligned(g: Grid) -> Self {
+        Self {
+            center_mm: [-0.5 * g.pitch_mm(); 2],
+            span_mm: g.span_mm(),
+            clear_outside: false,
+            ..Default::default()
+        }
+    }
+
     pub fn valid(self) -> bool {
         self.center_mm.iter().all(|v| v.abs() <= 1e5)
             && (1e-7..=1e4).contains(&self.span_mm)

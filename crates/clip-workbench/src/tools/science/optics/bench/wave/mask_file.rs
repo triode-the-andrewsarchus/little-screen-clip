@@ -185,6 +185,10 @@ impl Lab {
     }
 
     pub fn drop_mask_image(&mut self, ctx: &Context, path: &std::path::Path, s: &Settings) -> bool {
+        if self.panel == Pane::Design && s.mode == Mode::Relay {
+            self.design.open_photo(ctx, path);
+            return true;
+        }
         if self.panel != Pane::Mask || s.mode != Mode::Relay || s.image_mask == ImageMask::Off {
             return false;
         }

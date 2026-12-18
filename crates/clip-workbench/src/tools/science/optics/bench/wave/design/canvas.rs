@@ -128,14 +128,23 @@ impl Session {
 
     fn cell(&mut self, ui: &mut Ui, i: usize, area: Rect) {
         let title = Rect::from_min_size(area.min - vec2(0., 25.), vec2(area.width(), 24.));
-        let title_text = if self.focus.is_some() {
-            format!("‹  {}", TITLES[i])
+        let label = if i == 3 && area.width() < 224. {
+            "Signed error"
         } else {
-            TITLES[i].to_string()
+            TITLES[i]
+        };
+        let title_text = if self.focus.is_some() {
+            format!("‹  {label}")
+        } else {
+            label.to_string()
         };
         if ui
             .put(title, egui::Button::new(title_text).frame(false))
-            .on_hover_text("Toggle detail view")
+            .on_hover_text(if i == 3 {
+                "Red excess, blue deficit. Click for detail."
+            } else {
+                "Toggle detail view"
+            })
             .clicked()
         {
             self.focus = if self.focus.is_some() { None } else { Some(i) };

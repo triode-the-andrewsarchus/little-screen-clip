@@ -89,16 +89,44 @@ impl Lab {
             ui.weak("Waiting for the relay…");
         }
         self.design.settings(ui, photo, item);
-        self.design.controls(ui, &p.wave, frame);
+        if let Some(output) = self.design.job.poll(ui.ctx()) {
+            self.design.result = Some(output);
+        }
+        if p.wave.image_mask != ImageMask::Off {
+            ui.weak("Applying replaces the image layer. The aperture and drawings stay in place.");
+        }
         if let Some(out) = &self.design.result {
+            out.summary(ui);
             let bytes = out.codes.full.clone();
-            let apply=ui.button("Apply phase plate").on_hover_text("Replace the image layer after the existing drawing. Return to the 4f processor to inspect, move or save the mask.").clicked();
             save.png_export(ui, "phase-codes.png", move |_| Ok((*bytes).clone()));
             save.export_status(ui, &["phase-codes.png"]);
-            out.summary(ui);
-            if apply {
-                self.apply_design(&mut p.wave);
+        }
+    }
+
+    pub(in super::super) fn design_bar(&mut self, ui: &mut Ui, s: &mut Settings) {
+        let compact = ui.available_width() < 640.;
+        let frame = self.design.frame.upgrade();
+        let mut apply = false;
+        ui.horizontal_wrapped(|ui|{
+            if self.design.requested(ui,s,frame.is_some()) && let Some(frame)=frame {
+                self.design.compute(ui.ctx(),s,&frame);
+                ui.ctx().request_repaint();
             }
+            if let Some(out)=&self.design.result{
+                apply=ui.button("Apply phase plate")
+                    .on_hover_text("Place the plate after the existing drawing. Return to the 4f processor to inspect, move or save it.").clicked();
+                let score=out.history[out.best];
+                let [power,error]=[score.efficiency,score.amplitude_error].map(|x|100.*x);
+                ui.weak(if compact{
+                    format!("{power:.0}% in box · {error:.1}% error")
+                }else{
+                    format!("{power:.1}% power in box · {error:.1}% amplitude error")
+                }).on_hover_text("Power inside the target region and relative amplitude error within it.");
+            }
+        });
+        self.design.status(ui);
+        if apply {
+            self.apply_design(s);
         }
     }
 }
@@ -172,32 +200,19 @@ impl Session {
         let can_run = available && settled;
         let waiting = self.job.busy();
         let start = ui
-            .horizontal_wrapped(|ui| {
-                let compute = ui
-                    .add_enabled(can_run && !waiting, egui::Button::new("Calculate plate"))
-                    .clicked();
-                ui.add_enabled(
-                    automatic,
-                    egui::Checkbox::new(&mut self.live, "Live after edits"),
-                )
-                .on_disabled_hover_text("Use up to 512 × 512 samples for automatic recalculation.");
-                compute
-            })
-            .inner;
+            .add_enabled(can_run && !waiting, egui::Button::new("Calculate plate"))
+            .clicked();
+        ui.add_enabled(
+            automatic,
+            egui::Checkbox::new(&mut self.live, "Live after edits"),
+        )
+        .on_disabled_hover_text("Use up to 512 × 512 samples for automatic recalculation.");
         let ready =
             self.live && automatic && self.dirty && !waiting && !ui.input(|i| i.pointer.any_down());
         can_run && (start || ready)
     }
 
-    fn controls(&mut self, ui: &mut Ui, s: &Settings, frame: Option<&Arc<ResultSet>>) {
-        if let Some(output) = self.job.poll(ui.ctx()) {
-            self.result = Some(output);
-        }
-        if self.requested(ui, s, frame.is_some())
-            && let Some(frame) = frame
-        {
-            self.compute(ui.ctx(), s, frame);
-        }
+    fn status(&mut self, ui: &mut Ui) {
         if self.job.busy() {
             let (stage, step, count) = self.progress.read();
             ui.horizontal(|ui| {
@@ -212,9 +227,6 @@ impl Session {
         }
         if let Some(e) = &self.job.error {
             ui.colored_label(ui.visuals().warn_fg_color, e);
-        }
-        if s.image_mask != ImageMask::Off {
-            ui.weak("A new plate replaces the current image layer. The aperture and drawings stay in place.");
         }
     }
 }

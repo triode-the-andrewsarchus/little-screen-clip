@@ -54,11 +54,7 @@ impl Bitmap {
             let code = |x: u32, y: u32| phasor(f64::from(pixels[(y * w + x) as usize][0]) / 256.);
             // Even when stretched, combine phasors instead of averaging
             // device codes across a phase wrap.
-            let plate = self.plate.unwrap_or(Plate {
-                center_mm: [-0.5 * g.pitch_mm(); 2],
-                span_mm: g.span_mm(),
-                ..Default::default()
-            });
+            let plate = self.plate.unwrap_or_else(|| Plate::aligned(g));
             return plate.sample(g, self.size, code, cancel);
         }
         let transmit = |[r, gc, b]: [f32; 3]| {

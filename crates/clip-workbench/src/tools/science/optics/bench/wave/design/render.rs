@@ -76,7 +76,7 @@ impl Request {
         let mut field = self
             .settings
             .pupil_mask(self.object.field(), spectrum, None, cancel)?;
-        if !(1e-7..=1e4).contains(&field.grid().span_mm()) {
+        if !clip_optics::mask::plate::Plate::aligned(field.grid()).valid() {
             return Err(
                 "The Fourier plane is outside the image plate's physical size range.".into(),
             );

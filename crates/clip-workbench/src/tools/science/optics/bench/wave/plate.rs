@@ -33,23 +33,14 @@ impl Settings {
     }
 }
 
-struct Geometry {
-    span_mm: f64,
-    pitch_mm: f64,
-}
-
-impl Geometry {
-    fn new(s: &Settings, nm: f64) -> Result<Self, String> {
-        let object = s.grid(nm)?;
-        let g = if s.relay.model == Model::Ideal {
-            object.focal(s.relay.lenses[0].focal(nm))?
+impl Settings {
+    fn plate_grid(&self, nm: f64) -> Result<Grid, String> {
+        let object = self.grid(nm)?;
+        if self.relay.model == Model::Ideal {
+            object.focal(self.relay.lenses[0].focal(nm))
         } else {
-            object
-        };
-        Ok(Self {
-            span_mm: g.span_mm().clamp(1e-7, 1e4),
-            pitch_mm: g.pitch_mm(),
-        })
+            Ok(object)
+        }
     }
 }
 
@@ -183,13 +174,24 @@ impl Lab {
         } else {
             ui.weak("Linear luminance maps to amplitude or 0–2π phase.");
         }
-        let Ok(grid) = Geometry::new(s, nm) else {
+        let Ok(grid) = s.plate_grid(nm) else {
             return;
         };
-        let fit = Plate {
-            span_mm: grid.span_mm,
-            ..Default::default()
+        let fit = if s.image_mask == ImageMask::PhaseCode {
+            Plate::aligned(grid)
+        } else {
+            Plate {
+                span_mm: grid.span_mm().clamp(1e-7, 1e4),
+                ..Default::default()
+            }
         };
+        if !fit.valid() {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "Change the sampling or lens power to fit an image plate on this grid.",
+            );
+            return;
+        }
         if before == ImageMask::Off && s.image_plate.is_none() {
             s.image_plate = Some(fit);
         }
@@ -201,7 +203,9 @@ impl Lab {
             s.image_plate = calibrated.then_some(fit);
         }
         if let Some(plate) = &mut s.image_plate {
-            self.plate_controls(ui, plate, units, fit, grid.pitch_mm);
+            self.plate_controls(ui, plate, units, fit, grid.pitch_mm());
+        } else if s.image_mask == ImageMask::PhaseCode {
+            ui.weak("Fit the long side to the sampled grid and block the exterior. Changing resolution or wavelength resizes the device.");
         } else {
             ui.weak("Stretch to fill each Fourier grid. Physical size changes across wavelengths, resolutions and padding.");
         }

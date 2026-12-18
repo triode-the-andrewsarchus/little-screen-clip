@@ -492,6 +492,9 @@ impl Bench {
             if self.project.wave.mode == Mode::Train {
                 assets.scene = self.project.traced_scene().into_owned().into();
             }
+            if lab.panel == Pane::Design {
+                lab.design_bar(canvas, &mut self.project.wave);
+            }
             // The sidebar can recall an entire plate during this frame.
             assets.mask = lab.plate_pixels(&self.project.wave);
             lab.job.tick(canvas.ctx(), &self.project, assets);

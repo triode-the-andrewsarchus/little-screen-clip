@@ -77,12 +77,7 @@ impl Solution {
     /// The even FFT grid samples zero at N/2. Center the plate's texels
     /// on these nodes, including the negative Nyquist sample.
     pub fn plate(&self) -> Plate {
-        Plate {
-            center_mm: [-0.5 * self.grid.pitch_mm(); 2],
-            span_mm: self.grid.span_mm(),
-            clear_outside: false,
-            ..Default::default()
-        }
+        Plate::aligned(self.grid)
     }
 }
 
