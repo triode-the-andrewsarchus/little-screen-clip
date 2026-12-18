@@ -5,7 +5,7 @@ mod capture;
 mod raster;
 use super::preview_copy::Copies;
 use crate::{file_source::ReadCheck, shell::StudioShell};
-use clip_optics::archive::{Drawing, Media, Samples};
+use clip_optics::archive::{MaskFile, Media, Samples};
 use egui::{Color32, Rect, Sense, TextureHandle, TextureOptions, Ui, vec2};
 use little_clip_core::{clipboard::copy_bytes_to_system_clipboard, palette::AppPalette};
 use raster::{Pixel, Raster};
@@ -71,7 +71,7 @@ impl Viewer {
         let raw = snapshot(&mut file, length, kind, cancel)?;
         let (description, preview) = match (kind, &raw) {
             (Media::Mask, bytes) => Self::drawing(
-                bytes.as_deref().ok_or("Optical mask exceeds 1 MiB.")?,
+                bytes.as_deref().ok_or("Optical mask exceeds 66 MiB.")?,
                 cancel,
             )?,
             (_, Some(bytes)) => {
@@ -114,7 +114,8 @@ impl Viewer {
     }
 
     fn drawing(bytes: &[u8], cancel: &AtomicBool) -> Result<(String, Preview), String> {
-        let doc = Drawing::read(bytes)?;
+        let (file, rgba) = MaskFile::read(bytes, cancel)?;
+        let doc = &file.drawing;
         let mask = &doc.mask;
         let mut description = format!(
             "{} · center ({:+.4}, {:+.4}) mm · radius {:.4} mm · {} drawings",
@@ -130,6 +131,21 @@ impl Viewer {
                 pupil.pattern.orientation, pupil.action, pupil.delay_nm
             ));
         }
+        if let Some(image) = file.image {
+            let [w, h] = image.size;
+            description.push_str(&format!(" · {w} × {h} {:?}", image.mode));
+            if let Some(plate) = image.plate {
+                description.push_str(&format!(
+                    " · {:.4} mm at {:.1}°",
+                    plate.span_mm, plate.angle_deg
+                ));
+            } else {
+                description.push_str(" · stretched to fit");
+            }
+            if image.mode == clip_optics::mask::plate::ImageMask::Delay {
+                description.push_str(&format!(" · white OPD {:.1} nm", image.delay_nm));
+            }
+        }
         if mask.preset.adaptive() {
             description.push_str(
                 " · Needs an input spectrum. Open with a coherent object in the 4f processor.",
@@ -142,7 +158,7 @@ impl Viewer {
         }
         Ok((
             description,
-            Preview::Field(Box::new(Raster::mask(&doc, cancel)?)),
+            Preview::Field(Box::new(Raster::mask(&file, rgba, cancel)?)),
         ))
     }
 

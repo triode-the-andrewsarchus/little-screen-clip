@@ -2,7 +2,7 @@
 //! use nearest-center decimation, so averaging cannot create a false phase.
 use clip_optics::{
     C,
-    archive::{self, Drawing, Header, Media, Origin, Samples},
+    archive::{self, Header, MaskFile, Media, Origin, Samples},
     field::{
         Field, Grid,
         jones::{Jones, stokes},
@@ -219,7 +219,8 @@ impl Raster {
 
     /// Aperture drawings have physical coordinates but no prescribed
     /// illumination or field of view. Use a labeled reference for fixed masks.
-    pub fn mask(doc: &Drawing, cancel: &AtomicBool) -> Result<Self, String> {
+    fn reference_grid(file: &MaskFile) -> Result<Grid, String> {
+        let doc = &file.drawing;
         let mask = &doc.mask;
         let extent = |[x, y]: [f64; 2]| x.abs().max(y.abs());
         let radius = mask.strokes.iter().fold(
@@ -237,9 +238,34 @@ impl Raster {
                 _ => 0.,
             }
         });
+        let radius = if let Some(image) = file.image
+            && let Some(plate) = image.plate
+        {
+            let outer = plate
+                .corners(image.size)
+                .into_iter()
+                .map(extent)
+                .fold(0., f64::max);
+            if mask.is_clear() {
+                outer
+            } else {
+                radius.max(outer)
+            }
+        } else {
+            radius
+        };
         let pitch = (2.25 * radius.max(axis_extent) / 256.).clamp(1e-9, 1e5);
-        let grid = Grid::new(256, pitch, 550.)?;
-        let field = mask.fixed(grid, None, cancel)?;
+        Grid::new(256, pitch, 550.)
+    }
+
+    pub fn mask(file: &MaskFile, rgba: &[u8], cancel: &AtomicBool) -> Result<Self, String> {
+        let grid = Self::reference_grid(file)?;
+        let doc = &file.drawing;
+        let plate = file
+            .image
+            .map(|p| p.sample(rgba, grid, cancel))
+            .transpose()?;
+        let field = doc.mask.fixed(grid, plate.as_deref(), cancel)?;
         let (kind, samples) = if let Some(pupil) = doc.pupil {
             let mut reference =
                 Jones::polarized(Field::generate(grid, |_, _| C::from(1.)), 45., 0.);
@@ -261,7 +287,7 @@ impl Raster {
         let header = Header {
             width: 256,
             height: 256,
-            pitch_mm: Some(pitch),
+            pitch_mm: Some(grid.pitch_mm()),
             wavelength_nm: Some(grid.nm()),
             array: None,
             samples: kind,

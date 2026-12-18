@@ -11,7 +11,7 @@ ui-inspection = ["eframe/inspection"]
 [dependencies]
 clip-system = { path = "../clip-system", features = ["ui"] }
 clip-geography = { path = "../clip-geography" }
-clip-optics = { path = "../clip-optics" }
+clip-optics = { path = "../clip-optics", features = ["image-plates"] }
 clip-constellation = { path = "../clip-constellation" }
 clip-transfers = { path = "../clip-transfers" }
 clip-similarity = { path = "../clip-similarity" }

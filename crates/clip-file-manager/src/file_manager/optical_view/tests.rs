@@ -1,7 +1,7 @@
 use super::*;
 use clip_optics::{
     C,
-    archive::{self, Header, Origin, Simulation},
+    archive::{self, Drawing, Header, Origin, Simulation},
     field::{Field, Grid},
     mask::{Mask, Preset},
 };
@@ -225,4 +225,35 @@ fn a_calibration_file_shows_empty_slots_and_the_selected_instrument() {
     h.get_by_label("Analyzer 89.70° · exposure 1.000× · transmission 100.00% · leakage 2.250%");
     assert!(h.query_by_label("Copy capture").is_some());
     assert!(h.query_by_label("Copy image").is_none());
+}
+
+#[test]
+fn image_mask_preserves_calibrated_opd_and_edges_in_the_reference_preview() {
+    use clip_optics::mask::plate::{Bitmap, ImageMask, Plate};
+    let doc = MaskFile {
+        drawing: Drawing::new(Mask::default(), None),
+        image: Some(Bitmap {
+            mode: ImageMask::Delay,
+            delay_nm: 137.5,
+            size: [8, 5],
+            plate: Some(Plate {
+                angle_deg: 23.,
+                span_mm: 0.1,
+                clear_outside: false,
+                ..Default::default()
+            }),
+        }),
+    };
+    let mut bytes = doc.encode(&[255; 8 * 5 * 4], &false.into()).unwrap();
+    let v = sample("quarter.lscmask", &bytes).unwrap();
+    assert_eq!(v.raw.as_deref(), Some(&bytes));
+    assert!(v.description.contains("white OPD 137.5 nm"));
+    let r = v.raster();
+    let Pixel::Wave([s, _]) = r.samples[128 + 256 * 128] else {
+        panic!()
+    };
+    assert!((s - C::i()).norm() < 1e-9);
+    assert_eq!(r.samples[0].state(None)[0], 0.);
+    *bytes.last_mut().unwrap() ^= 4;
+    assert!(sample("corrupt.lscmask", &bytes).is_err());
 }
