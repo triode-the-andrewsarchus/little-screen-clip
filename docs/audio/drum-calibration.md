@@ -1064,3 +1064,24 @@ The isolated diffuse impulse test uses three cascaded octave bandpasses, backwar
 | Hall | 1.378 / 1.388 | 1.352 / 1.350 | 1.145 / 1.152 |
 
 For the Studio impulse, moving the second identical capsule sideways by 0, 1, 10, 100 and 1000 mm produces broadband correlations of 1.00, 0.99, 0.63, 0.22 and 0.05 over 250 ms. This is a test of local coherence, not a prediction of correlation for a band-limited drum hit. A 20 ms approximation to [normalized echo density](https://aes.org/publications/elibrary/elibrary-page/?id=13819) counts samples above one RMS magnitude, divided by the Gaussian expectation 0.3173. From the first diffuse arrival, the Studio reaches 0.93 in the 30–50 ms window and Hall reaches 0.93 in the 100–120 ms window. A low-density arrival is expected in a larger volume. Eight directions remain a coarse approximation for moving a directional mic in the near field.
+
+### Standing waves and the late-field crossover
+
+The standing-wave switch replaces the low end of the **late** field. Direct signals and discrete early images keep their own delays. Live, Studio and Detailed retain up to 24, 64 and 128 rectangular modes respectively. Modes are ordered by frequency and a degenerate group at the cutoff is either retained whole or left out. The crossover is near 2,000√(T₆₀/V) Hz, limited to 240 Hz and reduced when necessary to keep modes through 1.5 times the crossover. Legacy manually damped rooms keep their previous selection until the switch is enabled.
+
+Each product of three cosines has unit mean-square pressure over the room. Expanding it into eight signed waves lets the source radiate differently towards each wall. Each capsule takes the local pressure and a directional pressure gradient in quadrature, so an omni and a figure-eight can behave very differently at the same pressure node. The low-frequency radiation model keeps the opposite faces of the kick and snare and the front/back cancellation of the metal plates. It treats a face as a compact source.
+
+The room Green function uses a residue of 4πc²/V for a monopole referenced at one metre. The modal continuation starts one room diagonal plus 32 samples after emission, retaining phase and attenuation accrued in this interval. Triangular decimation and linear interpolation fit inside that extra delay. The bank advances at 3 kHz. Signed coordinates are shared by microphones, with independent vector lanes for different mixer sends. Moving a microphone preserves the ringing modes. Changing dimensions matches old and new states by the three mode indices during the crossfade. The change represents editing a room at rest, so motion creates no continuous Doppler shift.
+
+In surface mode, decay follows [Rindel's wall encounter rates, equation 8](https://odeon.dk/pdf/A26-ActaAcustica_102_2016_Rindel.pdf#page=2), plus air loss. The floor uses the integral of squared pressure over the clipped rug footprint. The model assumes real, angle-independent reflection coefficients, rigid mode shapes and a rectangular enclosure. Phase shifts in the wall impedance, low-frequency scattering and damping by equipment inside the room are unresolved. An axial mode can consequently ring for much longer than the average field. For example the Studio depth fundamental at 26.38 Hz has a predicted 5.02 s decay between brick and drapes. The width and height fundamentals are 34.30 and 53.59 Hz with 0.60 and 0.25 s decays. Manual mode gives all resonances the specified T60.
+
+Fourth-order Butterworth low and high branches give complementary **power** for the modal and diffuse tails. A sine sweep test checks the sum of squared gains. A second test compares the resulting tail with a separate long image-source sum. For 16 source positions and two omni receivers each, enumerate mirrored cells reachable in 500 ms, multiply the corresponding 125 Hz wall pressure gains once per bounce, divide by distance and interpolate the delay between adjacent samples. Exclude paths shorter than the common modal gate. Average squared DFT magnitudes over placements and bins within 0.75–1.25 times the crossover. All three columns use the same 48 kHz, 24,000-sample window and unit impulse at one metre. Values in dB are transfer levels.
+
+| Room | Crossover | Long image sum | Standing waves on | Diffuse only |
+| --- | ---: | ---: | ---: | ---: |
+| Booth | 101.7 Hz | 4.50 | 3.42 | −2.51 |
+| Studio | 104.3 Hz | 0.91 | 0.70 | −2.70 |
+| Garage | 115.5 Hz | 7.23 | 6.25 | 4.24 |
+| Hall | 57.2 Hz | −1.29 | −2.29 | −3.07 |
+
+These are model comparisons. The largest crossover discrepancy is 1.08 dB. Individual peaks farther down can differ more, especially the Studio depth mode. Neither calculation establishes the response of a real room. The isolated rendered width-mode test also checks the measured pitch and decay, source and receiver nodes, reciprocity, earliest arrival and all sixteen offsets of the decimation grid.

@@ -56,7 +56,9 @@ fn schroeder(data: &[[[f32; 2]; 3]], hz: f32) -> f32 {
 
 #[test]
 fn measured_octave_decays_track_boundary_losses() {
-    for (name, space) in Room::PRESETS.into_iter().take(4) {
+    for (name, mut space) in Room::PRESETS.into_iter().take(4) {
+        // The diffuse-field decay law applies above the modal crossover.
+        space.treatment.modes = false;
         let k = Kit {
             space,
             ..Default::default()
@@ -73,6 +75,59 @@ fn measured_octave_decays_track_boundary_losses() {
                 "{name}: {t} vs {y}"
             );
         }
+    }
+}
+
+// Compare the crossover band against a separate long-image calculation.
+// Same 32 placements, a 500 ms response without a taper, low-band wall
+// losses and a late gate one room diagonal from emission. See calibration.
+#[test]
+fn crossover_energy_agrees_with_long_reflections_over_a_volume() {
+    use rustfft::{FftPlanner, num_complex::Complex32};
+    let count = RATE as usize / 2;
+    let fft = FftPlanner::new().plan_fft_forward(count);
+    let mut wave = vec![Complex32::default(); count];
+    for (index, reference_db) in [(0, 4.50), (1, 0.91), (2, 7.23), (3, -1.29)] {
+        let (name, space) = Room::PRESETS[index];
+        let mut k = Kit {
+            space,
+            overhead: 0.,
+            bleed: 0.,
+            ..Kit::default()
+        };
+        k.channels[SNARE].room = 1.;
+        let mut g = Geometry::new(&k);
+        let fc = space.spectrum().crossover;
+        let lo = (fc * 0.75 / 2.).ceil() as usize;
+        let hi = (fc * 1.25 / 2.).floor() as usize;
+        let size = g.bounds.size;
+        let mut power = 0.;
+        for i in 1..=16 {
+            let point = |offset: f32| {
+                let q = i as f32 + offset;
+                Point::new(q * 0.754_877_7, q * 0.569_840_3, q * 0.413_793_1)
+                    .map(|v| 0.04 + 0.92 * v.fract())
+                    .component_mul(&size)
+            };
+            g.instruments[SNARE].anchor = point(0.);
+            for (j, mic) in g.room.iter_mut().enumerate() {
+                mic.position = point(32.386 + j as f32 * 7.81);
+                mic.pattern = Polar::Omni;
+            }
+            let response = impulse(&k, &g, count);
+            for side in 0..2 {
+                for (x, taps) in wave.iter_mut().zip(&response) {
+                    *x = Complex32::from(taps[0][side]);
+                }
+                fft.process(&mut wave);
+                power += wave[lo..=hi].iter().map(Complex32::norm_sqr).sum::<f32>();
+            }
+        }
+        let db = 10. * (power / (32 * (hi + 1 - lo)) as f32).log10();
+        assert!(
+            (db - reference_db).abs() < 1.75,
+            "{name} {db} vs {reference_db} dB"
+        );
     }
 }
 
@@ -184,11 +239,14 @@ fn unmuting_a_spot_during_a_tail_reveals_the_current_scene() {
     let mut silent = Layout::new(&Kit { overhead: 0., ..k }, &g, 3);
     let (mut a, mut b) = (Field::new(), Field::new());
     let mut tail = 0.;
-    for n in 0..6400 {
+    for n in 0..11000 {
+        if n == 4200 {
+            restored.inherit(&silent);
+        }
         let h = &mut m[SNARE].history;
         h.quiet = n;
-        h.air.emit(n, f32::from(n == 0), 0.);
-        h.pos = n + 1;
+        h.air.emit(n % HISTORY, f32::from(n == 0), 0.);
+        h.pos = (n + 1) % HISTORY;
         let mut x = Levels::default();
         let mut y = Levels::default();
         a.process(&m, &mut x, &mut full, None);
@@ -200,8 +258,10 @@ fn unmuting_a_spot_during_a_tail_reveals_the_current_scene() {
         );
         if n < 4200 {
             assert_eq!(y, Levels::default());
-        } else {
-            assert_eq!(x, y);
+        } else if n >= 8000 {
+            // The newly audible capsule has a cold crossover. Once it
+            // has settled, both hear the same ringing room coordinates.
+            assert!((x[KICK][0] - y[KICK][0]).abs() < 1e-7);
             tail += y[KICK][0].abs();
         }
     }

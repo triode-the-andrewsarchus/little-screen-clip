@@ -1,9 +1,26 @@
 //! Room controls share the same named planes and pressure coefficients as
 //! the path inspector. Surface edits stay independent of the mixer sends.
 use super::*;
+use acoustics::modes::Spectrum;
 use acoustics::{Material, Quality};
 use controls::slider;
 use placement::Wall;
+use std::sync::Arc;
+
+fn spectrum(ui: &Ui, s: &Room) -> Arc<Spectrum> {
+    let id = egui::Id::unique("drums-room-spectrum");
+    ui.data_mut(|data| {
+        let cached = data.get_temp_mut_or_default::<Option<(Room, Arc<Spectrum>)>>(id);
+        if let Some((prior, bank)) = cached
+            && prior == s
+        {
+            return bank.clone();
+        }
+        let bank = Arc::new(s.spectrum());
+        *cached = Some((*s, bank.clone()));
+        bank
+    })
+}
 
 fn assembly(ui: &mut Ui, label: &str, material: &mut Material) {
     ui.horizontal(|ui| {
@@ -38,6 +55,21 @@ pub(super) fn quality(ui: &mut Ui, s: &mut Room) {
             ui.selectable_value(&mut s.treatment.quality,q,name).on_hover_text(help);
         }
     });
+    if s.treatment.quality != Quality::Direct {
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut s.treatment.modes, "Standing waves")
+                .on_hover_text("Low notes build up or cancel as you move drums and microphones.");
+            if s.treatment.modes {
+                let bank = spectrum(ui,s);
+                if bank.modes.is_empty() {
+                    ui.weak("No resonances in range");
+                } else {
+                    ui.weak(format!("{} modes · {:.0} Hz crossover", bank.modes.len(), bank.crossover))
+                        .on_hover_text(format!("Schroeder frequency ≈ {:.0} Hz. Higher quality makes room for more modes before the diffuse field takes over.", bank.schroeder));
+                }
+            }
+        });
+    }
 }
 pub(super) fn surfaces(ui: &mut Ui, s: &mut Room) {
     panel(ui, "Surfaces", BLUE, |ui| {

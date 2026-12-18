@@ -230,6 +230,7 @@ impl RoomSound {
     }
     pub(super) fn offer(&mut self, next: Box<Plan>) -> Option<Box<Plan>> {
         self.motion.offer(&mut self.plan, next, |old, new| {
+            new.space.inherit(&old.space);
             self.captured.start(&old.pair, &new.pair, self.running)
         })
     }
@@ -250,6 +251,7 @@ impl RoomSound {
         );
         if prior.is_some() {
             self.motion.advance(&mut self.plan, |old, new| {
+                new.space.inherit(&old.space);
                 self.captured.start(&old.pair, &new.pair, true)
             });
         }

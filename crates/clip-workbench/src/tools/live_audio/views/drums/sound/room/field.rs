@@ -14,6 +14,7 @@ const PACKS: usize = 1 + N.div_ceil(4);
 const CAPACITY: usize = 4096;
 type Frame = [f32x4; LINES];
 
+mod bass;
 mod layout;
 pub(in super::super) use layout::Layout;
 use layout::{Mix, Network};
@@ -118,6 +119,7 @@ impl Bank {
 
 struct Endpoint<'a> {
     mix: &'a mut Mix,
+    bass: Option<&'a bass::Chamber>,
     room: &'a Network,
     inlet: &'a [[f32; LINES]; N],
 }
@@ -146,8 +148,12 @@ impl Endpoint<'_> {
             }
         }
         self.mix.next = (index + 1) & 3;
-        for mic in &self.mix.outputs {
-            let signal = mic.frames[index] * gain;
+        for mic in &mut self.mix.outputs {
+            let diffuse = mic.frames[index];
+            let signal = match self.bass {
+                Some(room) => mic.bass.mix(room, diffuse),
+                None => diffuse,
+            } * gain;
             let pair = &mut buses[mic.bus];
             if mic.bus < N {
                 pair[0] += signal;

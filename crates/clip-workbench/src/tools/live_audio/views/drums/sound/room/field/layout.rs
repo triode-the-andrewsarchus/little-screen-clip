@@ -151,6 +151,8 @@ pub(super) struct Return {
 }
 
 pub(super) struct Listener {
+    pub target: Destination,
+    pub bass: bass::Observer,
     pub bus: usize,
     pub side: usize,
     pub lane: usize,
@@ -162,6 +164,7 @@ pub(super) struct Listener {
 pub(super) struct Mix {
     pub injection: Vec<(usize, f32x4)>,
     pub outputs: Vec<Listener>,
+    pub coords: Vec<bass::Coordinate>,
     pub next: usize,
 }
 
@@ -177,6 +180,7 @@ impl Mix {
 }
 
 struct Array<'a> {
+    modes: &'a [acoustics::modes::Mode],
     k: &'a Kit,
     g: &'a Geometry,
     ends: [Point; LINES],
@@ -220,6 +224,8 @@ impl Array<'_> {
             }
         });
         mix.outputs.push(Listener {
+            target: dest,
+            bass: bass::Observer::new(self.modes, mic, gain),
             bus,
             side,
             lane,
@@ -277,12 +283,19 @@ impl Array<'_> {
                 })
             });
         }
+        for mix in &mut mixes {
+            if !mix.injection.is_empty() {
+                mix.coords
+                    .resize(self.modes.len(), bass::Coordinate::default());
+            }
+        }
         mixes
     }
 }
 
 #[derive(Default)]
 pub struct Layout {
+    chamber: Option<bass::Chamber>,
     network: Network,
     sources: Vec<Source>,
     mixes: [Mix; PACKS],
@@ -300,7 +313,16 @@ impl Layout {
             .map(|i| Source::new(i, k, g, &ends, &decay))
             .collect();
         let network = Network::new(g, &decay);
+        let mut spectrum = if k.space.treatment.modes {
+            k.space.spectrum()
+        } else {
+            acoustics::modes::Spectrum::default()
+        };
+        // Stable order lets ringing modes survive frequency crossings
+        // during a change of dimensions, without real-time sorting.
+        spectrum.modes.sort_by_key(|m| m.order);
         let mixes = Array {
+            modes: &spectrum.modes,
             k,
             g,
             ends,
@@ -309,12 +331,22 @@ impl Layout {
         }
         .mixes();
         Self {
+            chamber: (!spectrum.modes.is_empty()).then(|| bass::Chamber::new(g, k, spectrum)),
             network,
             sources,
             mixes,
         }
     }
-    pub(super) fn pressure(&self, mics: &[Mics; N]) -> [[f32; LINES]; N] {
+    pub fn inherit(&mut self, old: &Self) {
+        if let (Some(now), Some(was)) = (&mut self.chamber, &old.chamber) {
+            now.inherit(was, &mut self.mixes, &old.mixes);
+        }
+    }
+
+    pub(super) fn pressure(&mut self, mics: &[Mics; N]) -> [[f32; LINES]; N] {
+        if let Some(chamber) = &mut self.chamber {
+            chamber.step(mics, &mut self.mixes);
+        }
         let mut input = [[0.; LINES]; N];
         for s in &self.sources {
             let h = &mics[s.id].history;
@@ -333,6 +365,7 @@ impl Layout {
         (!mix.injection.is_empty()).then_some(Endpoint {
             mix,
             room: &self.network,
+            bass: self.chamber.as_ref(),
             inlet,
         })
     }

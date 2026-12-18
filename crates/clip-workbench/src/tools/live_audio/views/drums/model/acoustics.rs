@@ -7,6 +7,8 @@ use super::{Deserialize, Room, Serialize};
 #[cfg(test)]
 mod tests;
 
+pub mod modes;
+
 pub type Bands = [f32; 3];
 
 // Approximate atmospheric loss at 125 Hz, 1 kHz and 4 kHz in dB per

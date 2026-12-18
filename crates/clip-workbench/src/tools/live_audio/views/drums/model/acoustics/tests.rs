@@ -99,3 +99,84 @@ fn decay_uses_only_the_rug_area_inside_the_room_and_keeps_explicit_overrides() {
     assert!(!old.treatment.physical);
     assert_eq!(old.decay().seconds[1], s.rt60);
 }
+
+#[test]
+fn studio_modes_have_the_expected_axial_frequencies_and_orthogonal_pickup() {
+    use super::super::{Polar, placement::Geometry};
+    let k = Kit::default();
+    let g = Geometry::new(&k);
+    let spectrum = k.space.spectrum();
+    assert!((spectrum.schroeder - 112.83).abs() < 0.1);
+    for (axis, expected) in [34.3, 26.3846, 53.59375].into_iter().enumerate() {
+        let mut order = [0; 3];
+        order[axis] = 1;
+        let mode = spectrum.modes.iter().find(|m| m.order == order).unwrap();
+        assert!((mode.frequency - expected).abs() < 0.001);
+        let mut mic = g.room[0];
+        mic.position = g.bounds.size * 0.5;
+        mic.axis = Point::zeros();
+        mic.axis[axis] = 1.;
+        mic.pattern = Polar::Omni;
+        assert!(mode.pickup(mic)[0].abs() < 1e-6);
+        mic.pattern = Polar::Eight;
+        assert!((mode.pickup(mic)[1] - 2_f32.sqrt()).abs() < 1e-5);
+        mic.position[axis] = 0.;
+        assert!(mode.pickup(mic)[1].abs() < 1e-6);
+        assert!((mode.pressure(mic.position) - 2_f32.sqrt()).abs() < 1e-6);
+        mic.position[axis] = g.bounds.size[axis];
+        assert!((mode.pressure(mic.position) + 2_f32.sqrt()).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn modal_lifetime_uses_the_walls_on_each_axis_and_local_rug_pressure() {
+    let mut r = Room::default();
+    let seconds = |room: &Room, order| {
+        room.spectrum()
+            .modes
+            .iter()
+            .find(|m| m.order == order)
+            .unwrap()
+            .seconds
+    };
+    let original = [seconds(&r, [1, 0, 0]), seconds(&r, [0, 0, 1])];
+    r.treatment.walls[Wall::Floor as usize] = Material::Tile;
+    assert_eq!(seconds(&r, [1, 0, 0]), original[0]);
+    assert!(seconds(&r, [0, 0, 1]) > original[1]);
+    r.treatment.rug.enabled = true;
+    r.treatment.rug.size = [1., 3.];
+    r.treatment.rug.centre = [2.5, 2.];
+    let node = seconds(&r, [1, 0, 1]);
+    let axial = seconds(&r, [0, 0, 1]);
+    r.treatment.rug.centre[0] = 0.5;
+    assert!(seconds(&r, [1, 0, 1]) < node);
+    assert_eq!(seconds(&r, [0, 0, 1]), axial);
+    r.treatment.physical = false;
+    assert!(r.spectrum().modes.iter().all(|m| m.seconds == r.rt60));
+}
+
+#[test]
+fn modal_budget_preserves_degenerate_families_and_excludes_dc() {
+    let mut room = Room {
+        width: 6.,
+        depth: 6.,
+        ceiling: 6.,
+        ..Default::default()
+    };
+    room.treatment.walls = [Material::Tile; 6];
+    for (quality, limit) in [
+        (Quality::Live, 24),
+        (Quality::Studio, 64),
+        (Quality::Detailed, 128),
+    ] {
+        room.treatment.quality = quality;
+        let s = room.spectrum();
+        assert!(!s.modes.is_empty() && s.modes.len() <= limit);
+        assert!(s.crossover > 0. && s.crossover <= s.schroeder);
+        for m in &s.modes {
+            let [x, y, z] = m.order;
+            assert!(m.frequency > 0. && m.seconds.is_finite());
+            assert!(s.modes.iter().any(|p| p.order == [z, x, y]));
+        }
+    }
+}

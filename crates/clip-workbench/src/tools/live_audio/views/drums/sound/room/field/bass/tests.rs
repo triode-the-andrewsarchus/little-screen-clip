@@ -1,0 +1,96 @@
+use super::*;
+
+// Listen to one mode through the actual decimator, modal integration,
+// interpolation and crossover. The early and diffuse branches are silent.
+fn axial(source: f32, receiver: f32, pattern: Polar, offset: usize) -> (Mode, Vec<f32>) {
+    let k = Kit::default();
+    let mut g = Geometry::new(&k);
+    g.instruments[SNARE].anchor.x = source;
+    let mut mic = g.room[0];
+    mic.position.x = receiver;
+    mic.pattern = pattern;
+    mic.axis = Point::x();
+    let mut spectrum = k.space.spectrum();
+    spectrum.modes.retain(|m| m.order == [1, 0, 0]);
+    let mode = spectrum.modes[0];
+    let mut ear = Observer::new(&spectrum.modes, mic, 1.);
+    let mut chamber = Chamber::new(&g, &k, spectrum);
+    let mut mics = [0; N].map(|_| Mics::new());
+    let mut bus = [(); PACKS].map(|_| Mix::default());
+    bus[0].coords.push(Coordinate::default());
+    bus[0].injection.push((SNARE, f32x4::ONE));
+    let samples = (0..RATE as usize / 2 + offset)
+        .map(|n| {
+            let h = &mut mics[SNARE].history;
+            h.quiet = n.saturating_sub(offset);
+            h.air.emit(n % HISTORY, f32::from(n == offset), 0.);
+            h.pos = (n + 1) % HISTORY;
+            chamber.step(&mics, &mut bus);
+            if chamber.phase == 1 {
+                ear.observe(&bus[0].coords, 0);
+            }
+            ear.mix(&chamber, 0.)
+        })
+        .skip(offset)
+        .collect::<Vec<_>>();
+    let earliest = travel(g.bounds.size.norm()) as usize;
+    assert!(samples[..earliest].iter().all(|&v| v == 0.));
+    (mode, samples)
+}
+
+fn power(x: &[f32]) -> f32 {
+    x.iter().map(|s| s * s).sum()
+}
+
+#[test]
+fn source_and_omni_nodes_cancel_and_pressure_gradient_peaks_at_the_node() {
+    let w = Room::default().width;
+    let render = |a, b, p| axial(a * w, b * w, p, 0).1;
+    let wall = power(&render(0., 0., Polar::Omni));
+    assert!(wall > 1e-6);
+    for x in [
+        render(0.5, 0., Polar::Omni),
+        render(0., 0.5, Polar::Omni),
+        render(0., 0., Polar::Eight),
+    ] {
+        assert!(power(&x) < wall * 1e-10);
+    }
+    assert!(power(&render(0., 0.5, Polar::Eight)) > 0.5 * wall);
+    let a = render(0.13, 0.69, Polar::Omni);
+    let b = render(0.69, 0.13, Polar::Omni);
+    assert!(a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-7));
+}
+
+#[test]
+fn rendered_axial_frequency_and_decay_match_the_room_over_the_full_sample_grid() {
+    let (mode, x) = axial(0., 0., Polar::Omni, 0);
+    let crossings: Vec<_> = x
+        .windows(2)
+        .enumerate()
+        .skip(3200)
+        .filter_map(|(n, s)| (s[0] < 0. && s[1] >= 0.).then_some(n))
+        .take(5)
+        .collect();
+    assert_eq!(crossings.len(), 5);
+    let period = (crossings[4] - crossings[0]) as f32 / 4.;
+    let peaks: Vec<_> = crossings
+        .windows(2)
+        .map(|p| x[p[0]..p[1]].iter().copied().fold(0f32, f32::max))
+        .collect();
+    let t60 = 3. * 3. * period / (RATE * (peaks[0] / peaks[3]).log10());
+    assert!((RATE / period - 34.3).abs() < 0.1);
+    assert!(
+        (t60 / mode.seconds - 1.).abs() < 0.03,
+        "T60 {t60} vs {}",
+        mode.seconds
+    );
+    for lag in 1..STEP {
+        let (_, shifted) = axial(0., 0., Polar::Omni, lag);
+        let diff: f32 = shifted.iter().zip(&x).map(|(u, v)| (u - v).powi(2)).sum();
+        assert!(
+            diff / power(&x) < 1e-4,
+            "offset {lag} samples, error {}",
+            diff / power(&x)
+        );
+    }
+}

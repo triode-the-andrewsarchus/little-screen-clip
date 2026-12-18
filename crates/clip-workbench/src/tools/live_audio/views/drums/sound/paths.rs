@@ -71,6 +71,31 @@ impl Arrival {
     }
 }
 
+pub(super) fn radiation(id: usize, axial: f32, rear: bool) -> (Bands, f32) {
+    if rear {
+        let rear = if id == SNARE {
+            2.10 - 1.11 * axial
+        } else {
+            0.84
+        };
+        return ([rear; 3], 0.);
+    }
+    match kind(id) {
+        KICK => ([1.; 3], 1. - 0.65 * axial.abs()),
+        SNARE => ([1.; 3], 0.39 - 0.27 * axial),
+        2..HAT => ([1.; 3], 1. - 0.25 * axial.abs()),
+        HAT..=CHINA => {
+            // The long-wave dipole reverses polarity below the plate.
+            // Many shorter bending waves radiate off-axis as well.
+            (
+                [axial, 0.78 + 0.22 * axial.abs(), 0.48 + 0.52 * axial.abs()],
+                0.,
+            )
+        }
+        _ => ([1.; 3], 0.),
+    }
+}
+
 pub struct Projector<'a> {
     pub id: usize,
     pub target: Destination,
@@ -93,28 +118,7 @@ impl Projector<'_> {
             .normal
             .dot(&ray.departure)
             .clamp(-1., 1.);
-        if rear {
-            let rear = if self.id == SNARE {
-                2.10 - 1.11 * axial
-            } else {
-                0.84
-            };
-            return ([rear; 3], 0.);
-        }
-        match kind(self.id) {
-            KICK => ([1.; 3], 1. - 0.65 * axial.abs()),
-            SNARE => ([1.; 3], 0.39 - 0.27 * axial),
-            2..HAT => ([1.; 3], 1. - 0.25 * axial.abs()),
-            HAT..=CHINA => {
-                // The long-wave dipole reverses polarity below the plate.
-                // Many shorter bending waves radiate off-axis as well.
-                (
-                    [axial, 0.78 + 0.22 * axial.abs(), 0.48 + 0.52 * axial.abs()],
-                    0.,
-                )
-            }
-            _ => ([1.; 3], 0.),
-        }
+        radiation(self.id, axial, rear)
     }
 
     pub fn arrival(&self, ray: Ray, rear: bool) -> Arrival {
@@ -224,6 +228,18 @@ impl Default for Wave {
     }
 }
 impl Wave {
+    /// Two boxcar averages at the decimated rate give a triangular,
+    /// unity-DC anti-alias filter with a zero at each fold frequency.
+    pub(super) fn average<const STEP: usize>(&self, center: usize) -> [f32; 4] {
+        let mut y = self.line[center & (HISTORY - 1)] * STEP as f32;
+        for j in 1..STEP {
+            let a = self.line[center.wrapping_sub(j) & (HISTORY - 1)];
+            let b = self.line[center.wrapping_add(j) & (HISTORY - 1)];
+            y += (a + b) * (STEP - j) as f32;
+        }
+        (y * (1. / (STEP * STEP) as f32)).to_array()
+    }
+
     pub(super) fn clear(&mut self) {
         self.line.fill(f32x4::ZERO);
         self.low = 0.;
