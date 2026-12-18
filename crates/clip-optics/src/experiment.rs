@@ -2,7 +2,7 @@
 //! wavelength. The detector of a partially coherent experiment also carries
 //! the ensemble Stokes average, separate from the coherent reference field.
 mod aperture;
-mod etalon;
+pub mod etalon;
 mod hologram;
 mod interference;
 pub mod paths;

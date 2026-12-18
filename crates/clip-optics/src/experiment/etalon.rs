@@ -60,25 +60,38 @@ fn broadened(r: f64, phase: f64, sigma: f64) -> f64 {
     (mean * sum).clamp(0., 1.)
 }
 
+fn airy(r: f64, phase: f64, opd_mm: f64, coherence: paths::Coherence) -> f64 {
+    let mean = (1. - r) / (1. + r);
+    if coherence.overlap == 0. {
+        return mean;
+    }
+    let common = if coherence.length_um == 0. {
+        let loss = (1. - r).powi(2);
+        loss / (loss + 4. * r * (0.5 * phase).sin().powi(2))
+    } else {
+        broadened(r, phase, 1000. * opd_mm.abs() / coherence.length_um)
+    };
+    mean + coherence.overlap * (common - mean)
+}
+
+fn phase(turns: f64) -> f64 {
+    TAU * (turns - turns.round())
+}
+
 impl Experiment {
     /// Local intensity transmittance before the viewing analyzer. The
     /// overlap parameter describes a common mode fraction across all
     /// passes. The remaining passes add incoherently in intensity.
     pub fn etalon_transmission(&self, opd_mm: f64, nm: f64) -> f64 {
-        let r = self.reflectivity;
-        let mean = (1. - r) / (1. + r);
-        if self.overlap == 0. {
-            return mean;
-        }
-        let turns = opd_mm / (nm * 1e-6);
-        let phase = TAU * (turns - turns.round());
-        let common = if self.coherence_um == 0. {
-            let loss = (1. - r).powi(2);
-            loss / (loss + 4. * r * (0.5 * phase).sin().powi(2))
-        } else {
-            broadened(r, phase, 1000. * opd_mm.abs() / self.coherence_um)
-        };
-        mean + self.overlap * (common - mean)
+        airy(
+            self.reflectivity,
+            phase(opd_mm / (nm * 1e-6)),
+            opd_mm,
+            paths::Coherence {
+                overlap: self.overlap,
+                length_um: self.coherence_um,
+            },
+        )
     }
 
     fn port(&self, turns: f64) -> C {
@@ -173,3 +186,72 @@ impl Experiment {
         })
     }
 }
+
+/// Plane-wave benchmark for the folded bench. Each mirror transmits
+/// √(1−R) and reflects i√R, so two reflections add half a cycle.
+#[derive(Clone, Copy, Debug)]
+pub struct Cavity {
+    /// Front and back power reflectances.
+    pub mirrors: [f64; 2],
+    pub gap_mm: f64,
+    pub coherence: paths::Coherence,
+}
+
+/// Fractions of incident power at the two ports. A finite field sum
+/// need not be lossless before it converges.
+#[derive(Clone, Copy, Debug)]
+pub struct Response {
+    pub transmitted: f64,
+    pub reflected: f64,
+    pub steady_transmission: f64,
+}
+
+impl Cavity {
+    /// Include `visits` forward encounters with the rear mirror, their
+    /// returning leaks through the front mirror, and the prompt reflection.
+    /// The steady value sums infinitely many paths at the same coherence.
+    pub fn response(self, nm: f64, visits: usize) -> Result<Response, String> {
+        if !self.mirrors.iter().all(|r| (0.0..=1.).contains(r))
+            || !self.coherence.valid()
+            || !(1..=4096).contains(&visits)
+            || !(1e-9..=1e6).contains(&self.gap_mm)
+            || !(1.0..=1e6).contains(&nm)
+        {
+            return Err("Check cavity reflectances, spacing, light and visit limit.".into());
+        }
+        let [front, back] = self.mirrors;
+        let a = (front * back).sqrt();
+        let opd = 2. * self.gap_mm;
+        let delta = phase(opd / (nm * 1e-6) + 0.5);
+        let t = 1. - front;
+        let u = 1. - back;
+        // Scale the normalized Airy curve to the peak of an asymmetric
+        // cavity. Rationalize 1−a for very reflective couplers.
+        let steady_transmission = if t * u == 0. {
+            0.
+        } else {
+            let loss = (t + front * u) / (1. + a);
+            (t * u / loss.powi(2) * airy(a, delta, opd, self.coherence)).clamp(0., 1.)
+        };
+        // Combine fields by order difference k. Before updating diagonal
+        // it holds Σ a^(2j), 0 ≤ j < visits−k. This avoids subtracting two
+        // nearly equal geometric sums or evaluating every pair.
+        let (mut diagonal, mut pairs, mut prompt) = (0., 0., 0.);
+        for k in (1..=visits).rev() {
+            let gamma = self.coherence.degree(k as f64 * opd);
+            let factor = a.powi(k as i32) * gamma * (k as f64 * delta).cos();
+            prompt += factor;
+            pairs += 2. * factor * diagonal;
+            diagonal = 1. + a * a * diagonal;
+        }
+        let sum = (diagonal + pairs).max(0.);
+        Ok(Response {
+            transmitted: t * u * sum,
+            reflected: (front + t * (t * back * sum - 2. * prompt)).max(0.),
+            steady_transmission,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;
