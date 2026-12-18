@@ -84,6 +84,16 @@ For independent points with spatially varying axes in the ideal relay, transform
 
 Source share controls a further mixture with independent-pixel imaging. That part preserves the local input Stokes state. The pupil must be fixed across the mixture. This is a specific mixture of mutual intensities. Increase the direction count until visibility converges. An ensemble has no unique pointwise phase. A Fourier RMS amplitude is `√⟨|E|²⟩`. A photograph represents a transparency or independent emitters only after the user chooses an interpretation. A 2D Stokes photograph supplies neither a coherent field nor an angular light field.
 
+### Phase-only plate design
+
+The [inverse design module](../crates/clip-optics/src/relay/design.rs) alternates projections between the sampled pupil and the detector with a unitary centered Fourier transform. The source is a single coherent scalar field, the second lens is ideal and the target specifies intensity. Constant propagation phase and the ratio of sample pitches cancel between the two transforms. The deployed plate is replayed with the ordinary lens normalization. The design uses the existing spectrum times the base filter, including the drawing and excluding the replaceable image plate.
+
+For a whole-image target use Gerchberg–Saxton iteration. Keep the detector phase and set amplitude to the square root of the desired intensity normalized to unit total power. The optional free border uses the [mixed-region algorithm of Pasienski and DeMarco, section 2.1](https://arxiv.org/abs/0712.0794). In the target box multiply the prescribed amplitude by m. Outside, multiply the current complex field by 1 − m. Inverse transform, subtract the incident phase and round to the nearest device step. Every trial uses discrete levels. The number of levels is a power of two from 2 through 256. Zero illumination leaves no control over that cell.
+
+For the target region let η be its predicted share of transmitted power, p the predicted intensity divided by that region's total and t the desired intensity normalized the same way. Report `‖√p − √t‖₂` and `‖p − t‖₂ / ‖t‖₂`. Retain the iterate with the smallest amplitude error and display its efficiency separately. The optimum may depend on initialization and discrete iterations can stagnate. Each step costs two FFTs and a linear pass through the grid. The design omits device fill factor, polarization response, nonlinear voltage calibration, stray orders between sample locations and any intensity outside the periodic window.
+
+The hardware codes represent a phase-only multiplier with one turn per 256 counts. For even N the sample centers lie at `(j − N/2) Δx`. The physical center of the N-cell plate is shifted by `−Δx/2` along each axis. Moving or rescaling it integrates complex transmission over each sampling cell. The optional downstream ordering multiplies the finished drawing by the plate. In the original ordering strokes can replace the local phase or amplitude of the underlying image.
+
 ### Independent pixels through finite lenses
 
 With finite lens radii, misalignment or aberrations, the impulse response may vary across the object. At detector pixel j the expected coherency matrix is `Σₖ Hⱼₖ Wₖ Hⱼₖ†`, where Wₖ is the coherency of source pixel k. Direct propagation of every point is expensive. The [finite relay estimator](../crates/clip-optics/src/relay/polarized/ensemble.rs) uses [random-phase intensity averaging](https://www.nature.com/articles/s41377-023-01135-0) with a local cancellation scheme related to [randomized Hadamard probing](https://arxiv.org/abs/1302.4018).
@@ -268,6 +278,8 @@ Representative results from the included cases follow. Errors are relative L2 un
 | NumPy helical elliptical pupil, unpolarized PSF | 3.22 × 10⁻¹⁵ |
 | NumPy partially coherent intensity by direct sum | 4.40 × 10⁻¹⁶ |
 | SciPy direct spectral integral of the etalon | 2.63 × 10⁻¹⁴ |
+| Dense matrix phase design, convergence and efficiency | 1.74 × 10⁻¹⁵ |
+| Discrete phase replay, 32 levels, selected codes identical | 4.27 × 10⁻¹⁵ |
 | SciPy calibrated analyzer fit | 3.04 × 10⁻¹⁵ |
 | Independent weighted QR reconstruction and reduced χ² | ≤ 5.62 × 10⁻¹⁵ |
 | Covariance by perturbing individual readings | 1.22 × 10⁻¹⁰ |

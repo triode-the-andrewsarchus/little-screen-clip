@@ -32,6 +32,7 @@ An ideal 4f relay spaces the object, first lens, mask, second lens and detector 
 
 | Input | Light supplied to the calculation |
 | --- | --- |
+| Coherent point | One on-axis sample with unit integrated power. Lens 1 lights the Fourier plane evenly. |
 | Resolution target | A coherent test chart with bars, radial spokes and a transparent phase feature |
 | Illuminated transparency | Linear pixel intensity sets power transmission. Field amplitude is its square root. |
 | Amplitude image | Linear pixel value directly sets amplitude. A value of 0.5 gives 0.25 intensity at unit incident power. |
@@ -78,6 +79,21 @@ With a Jones relay or independent emitter, open **Mask → Pupil axes**. The fir
 The orientation tile uses hue for the local axis and short lines for the major axis of its ellipse. Open **Inspect** and click to read the eigenpolarization. **View** brings back mask amplitude and phase in the upper row. **All planes** includes both the analyzer reading and polarization before the analyzer. **Fit** restores the whole pupil.
 
 Try **Mask → Try a 4f experiment → Switch patterns with polarization**. Two independent directions illuminate a grid. Each of two openings passes three orders from one direction. The yellow opening in **Pupil axes** has its axis at 45° and a half-wave delay, which rotates the light by 90°. Choose **Parallel** to see vertical stripes and **Crossed** to see horizontal ones. Drag the analyzer between them. Under **Input**, lower **Degree** until the rejected pattern leaks through. At zero both patterns have equal weight at every analyzer angle. Set **Axis 2 delay** to zero and try again with fully polarized light.
+
+## Design a phase plate for a picture
+
+Try working backwards. Start with the picture you want at the detector. A programmable phase plate can redirect the light arriving from lens 1. The amount of light at each point on that plate is fixed by the source and aperture.
+
+1. Choose **4f processor → Design phase → Set up point source**. This replaces the wave input and filters with an ideal coherent point relay. Undo restores the old setup. Keep this source for the first trial.
+2. Start with **Ring** and select **Calculate plate**. Compare the predicted image to the target. The plate is color coded by phase. Hover to read the phase in degrees and its raw device value. Red in the error view means excess intensity. Blue means too little. Click a title to enlarge a view.
+3. Turn on **Live after edits** for grids through 512 × 512. Drag the ring on the target or change the radius. Select **Paint** and draw your initials. The calculation runs after you release the pointer. **Undo stroke** and **Redo** edit this draft.
+4. Try **Photo**. Drop a picture, paste from the clipboard or choose **Use shared photograph**. This sets the desired image from linear luminance. The point source still illuminates the plate. The target uses detector orientation, so you can read lettering directly.
+5. Compare the same pattern with **Allow light outside the box** on and off. With the box, the solver can direct stray light to the border. Check the power in the box as well as amplitude error. The error compares shapes at equal power within the box. Under **Phase levels and start**, try a two-level device or a new random seed.
+6. Choose **Apply phase plate**. The regular 4f renderer now uses those codes as an image plate after any drawn mask. Move it slightly or rotate it under **Mask → Image mask**. Switching to finite lenses tests the same physical plate with different optics. Return to the original setup with Undo.
+
+You can also keep your current scalar, single-color, coherent illumination. The design includes the pupil aperture, formulas and drawn mask. Applying it replaces the previous image layer. If most energy falls into one Fourier cell the plate has little freedom to shape the output. Try the point source or change the input before increasing the iteration count.
+
+**Save PNG** in the design panel writes raw device codes. For a direct replay, keep the same optical sampling, load the PNG under **Image mask → SLM code**, choose **Fit and center** and enable **Place after drawing**. The red byte divided by 256 gives phase in turns. A value of 128 adds half a turn. **Mask files** on the 4f bench preserve the plate and drawing together with the physical placement. The design target stays in the current session.
 
 ## Draw on the object
 
