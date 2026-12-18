@@ -133,3 +133,47 @@ fn formed_asymmetric_metal_keeps_signed_mesh_overlap_and_two_distinct_axes() {
     );
     assert_ne!(align(0.), align(0.7));
 }
+
+#[test]
+fn paired_pressure_matches_ordered_scalar_for_toms_and_plates() {
+    use fearless_simd::{Level, dispatch};
+    let terms = std::array::from_fn(|j| Force {
+        k: (j + 1) as u8,
+        attack: 0.012 * j as f32,
+        load: [1., -0.7]
+            .map(|gain| std::array::from_fn(|i| gain * ((i + 4 * j) as f32 - 6.75) / 17.)),
+    });
+    let (modes, path) = Coupling { terms }.pack();
+    for attack in [true, false] {
+        let mut expected = [[0f32; 4]; RETAIN];
+        let mut native = Incident::default();
+        let mut baseline = Incident::default();
+        for n in 0..37 {
+            let p = (1.32 * n as f32).sin_cos().into();
+            let t = (0.79 * n as f32).sin_cos().into();
+            for (field, level) in [
+                (&mut native, Level::new()),
+                (&mut baseline, Level::baseline()),
+            ] {
+                if attack {
+                    dispatch!(level, s => field.add::<true>(s, &modes, &path, p, t));
+                } else {
+                    dispatch!(level, s => field.add::<false>(s, &modes, &path, p, t));
+                }
+            }
+            for (term, out) in terms.iter().zip(&mut expected) {
+                let [a, b] = if attack {
+                    [0, 1].map(|i| p[i] + t[i] * term.attack)
+                } else {
+                    p
+                };
+                for (lane, value) in out.iter_mut().enumerate() {
+                    *value += term.load[0][lane] * a + term.load[1][lane] * b;
+                }
+            }
+            for field in [&native, &baseline] {
+                assert_eq!(field.0.as_flattened(), expected.as_flattened());
+            }
+        }
+    }
+}

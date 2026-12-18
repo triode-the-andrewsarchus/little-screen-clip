@@ -2,6 +2,7 @@
 //! dynamics. Store the overlap only once per distinct ordered pair.
 use super::super::voice::pressure::{Coupling, Incident, Loads, Modes, Receiver};
 use super::*;
+use fearless_simd::{Level, Simd, dispatch};
 use wide::f32x4;
 mod images;
 
@@ -97,9 +98,10 @@ pub(super) struct Group {
     pub(super) paths: Vec<Path>,
 }
 impl Group {
-    #[inline]
+    #[inline(always)]
     fn receive<const ATTACK: bool, const FADE: bool>(
         &self,
+        simd: impl Simd,
         v: &mut Voice,
         sources: &[Mics; N],
         unstruck: f32,
@@ -117,6 +119,7 @@ impl Group {
             activity += wave.abs();
             let [x, y, a, b] = wave.to_array();
             input.add::<ATTACK>(
+                simd,
                 &self.modes,
                 &path.loads,
                 [x, y],
@@ -155,9 +158,10 @@ impl Transfer {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn pressure<const FADE: bool>(
         &self,
+        simd: impl Simd,
         i: usize,
         voice: &mut Voice,
         sources: &[Mics; N],
@@ -167,9 +171,9 @@ impl Transfer {
         let mut total = f32x4::ZERO;
         for group in &self.rows[i] {
             total += if tom(i) {
-                group.receive::<true, FADE>(voice, sources, unstruck, weight)
+                group.receive::<true, FADE>(simd, voice, sources, unstruck, weight)
             } else {
-                group.receive::<false, FADE>(voice, sources, 0., weight)
+                group.receive::<false, FADE>(simd, voice, sources, 0., weight)
             };
         }
         total
@@ -285,6 +289,13 @@ impl Engine {
     // keeps propagation and the one-frame minimum delay independent of
     // kit iteration order. Never reset the age of a passive receiver.
     pub(super) fn receive(&mut self) -> [f32; N] {
+        // Dispatch once for the entire feedback graph. Keep the path
+        // sums ordered so a different SIMD level cannot alter the next bounce.
+        dispatch!(Level::new(), simd => self.receive_native(simd))
+    }
+
+    #[inline(always)]
+    fn receive_native(&mut self, simd: impl Simd) -> [f32; N] {
         let mut drives = [0.; N];
         let blend = self.transfer_fade.previous();
         if self.state.kit.coupling == 0. && blend.is_none() {
@@ -296,13 +307,13 @@ impl Engine {
             let activity = if let Some((old, w)) = &blend
                 && self.transfer.changed & (1 << i) != 0
             {
-                old.pressure::<true>(i, v, &self.mics, unstruck, *w)
+                old.pressure::<true>(simd, i, v, &self.mics, unstruck, *w)
                     + self
                         .transfer
-                        .pressure::<true>(i, v, &self.mics, unstruck, 1. - w)
+                        .pressure::<true>(simd, i, v, &self.mics, unstruck, 1. - w)
             } else {
                 self.transfer
-                    .pressure::<false>(i, v, &self.mics, unstruck, 1.)
+                    .pressure::<false>(simd, i, v, &self.mics, unstruck, 1.)
             };
             let [x, y, a, b] = activity.to_array();
             *drive = x.max(y).max(a.max(b) * unstruck);

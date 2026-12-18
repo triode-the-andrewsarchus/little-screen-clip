@@ -2069,6 +2069,7 @@ dependencies = [
  "egui_extras",
  "egui_kittest",
  "egui_plot",
+ "fearless_simd 1.2.0",
  "friendly-compiler",
  "futures-util",
  "hex",

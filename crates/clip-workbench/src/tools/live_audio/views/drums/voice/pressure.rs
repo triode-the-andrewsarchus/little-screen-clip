@@ -2,9 +2,9 @@
 //! displacement, not its RMS. Two opposite lobes under the same pressure
 //! then cancel even when both happen to be loud at a nearby microphone.
 use super::*;
+use fearless_simd::{Simd, SimdBase, SimdFrom, f32x8};
 use placement::{Instrument, Point, Ray, SOUND_SPEED};
 use surface::construction::{RINGS, SPOKES};
-use wide::f32x4;
 #[cfg(test)]
 mod tests;
 
@@ -17,6 +17,7 @@ const _: () = assert!(SPOKES.is_multiple_of(ANGLES) && RINGS.is_multiple_of(RING
 // the strongest on *each* path, including oblique and perforated plates.
 // A path is a compact list of generalized impulses, not a second modal bank.
 const RETAIN: usize = 4;
+const PAIRS: usize = RETAIN / 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Force {
@@ -42,9 +43,9 @@ pub(in super::super) struct Modes {
     attacks: [f32; RETAIN],
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(in super::super) struct Loads([[f32x4; 2]; RETAIN]);
+pub(in super::super) struct Loads([[[f32; 8]; 2]; PAIRS]);
 #[derive(Default)]
-pub(in super::super) struct Incident([f32x4; RETAIN]);
+pub(in super::super) struct Incident([[f32; 8]; PAIRS]);
 
 impl Coupling {
     pub(in super::super) fn pack(mut self) -> (Modes, Loads) {
@@ -54,14 +55,20 @@ impl Coupling {
                 indices: self.terms.map(|f| f.k),
                 attacks: self.terms.map(|f| f.attack),
             },
-            Loads(self.terms.map(|f| f.load.map(f32x4::from))),
+            // Two families per eight-lane load. Within a family keep
+            // both angular partners of displacement, then both velocities.
+            Loads(std::array::from_fn(|j| {
+                [0, 1].map(|side| {
+                    std::array::from_fn(|lane| self.terms[2 * j + lane / 4].load[side][lane % 4])
+                })
+            })),
         )
     }
     #[cfg(test)]
     pub(in super::super) fn excite(&self, v: &mut Voice, pressure: Pair, transient: Pair) {
         let (modes, path) = self.pack();
         let mut field = Incident::default();
-        field.add::<true>(&modes, &path, pressure, transient);
+        fearless_simd::dispatch!(fearless_simd::Level::new(), simd => field.add::<true>(simd, &modes, &path, pressure, transient));
         field.apply(v, &modes);
     }
 }
@@ -70,27 +77,35 @@ impl Incident {
     #[inline(always)]
     pub(in super::super) fn add<const ATTACK: bool>(
         &mut self,
+        simd: impl Simd,
         modes: &Modes,
         path: &Loads,
         pressure: Pair,
         transient: Pair,
     ) {
-        for j in 0..RETAIN {
-            let [a, b] = if ATTACK {
-                [0, 1].map(|i| pressure[i] + transient[i] * modes.attacks[j])
+        // Keep the two sides in the dispatched kernel. Mapping a closure
+        // over the pair can generate a target-feature call per multiply.
+        let primary = f32x8::splat(simd, pressure[0]);
+        let secondary = f32x8::splat(simd, pressure[1]);
+        for j in 0..PAIRS {
+            let (a, b) = if ATTACK {
+                let w = f32x8::from_fn(simd, |k| modes.attacks[j * 2 + k / 4]);
+                (primary + w * transient[0], secondary + w * transient[1])
             } else {
-                pressure
+                (primary, secondary)
             };
-            let [front, rear] = path.0[j];
-            self.0[j] += front * a + rear * b;
+            let front = f32x8::simd_from(simd, path.0[j][0]);
+            let rear = f32x8::simd_from(simd, path.0[j][1]);
+            let prev = f32x8::simd_from(simd, self.0[j]);
+            self.0[j] = (prev + (front * a + rear * b)).into();
         }
     }
     #[inline]
     pub(in super::super) fn apply(&self, v: &mut Voice, modes: &Modes) {
         v.moving = v.moving.max(modes.indices[RETAIN - 1] as usize + 1);
-        for (i, phase) in self.0.iter().enumerate() {
-            let k = modes.indices[i] as usize;
-            let [x, xx, y, yy] = phase.to_array();
+        let (phases, _) = self.0.as_flattened().as_chunks::<4>();
+        for (index, &[x, xx, y, yy]) in modes.indices.into_iter().zip(phases) {
+            let k = index as usize;
             v.bank.x.first[k] += x;
             v.bank.x.second[k] += xx;
             v.bank.y.first[k] += y;
