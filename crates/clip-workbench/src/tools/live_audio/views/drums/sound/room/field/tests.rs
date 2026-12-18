@@ -4,7 +4,7 @@ use acoustics::Material;
 fn impulse(k: &Kit, g: &Geometry, frames: usize) -> Vec<[[f32; 2]; 3]> {
     let mut mics: [Mics; N] = std::array::from_fn(|_| Mics::new());
     let mut f = Field::new();
-    let p = Layout::new(k, g, 0);
+    let mut p = Layout::new(k, g, 0);
     (0..frames)
         .map(|n| {
             let h = &mut mics[SNARE].history;
@@ -14,7 +14,7 @@ fn impulse(k: &Kit, g: &Geometry, frames: usize) -> Vec<[[f32; 2]; 3]> {
             }
             h.quiet = n;
             let mut buses = Levels::default();
-            f.process(&mics, &mut buses, &p, None);
+            f.process(&mics, &mut buses, &mut p, None);
             [buses[ROOM], buses[OVERHEAD], buses[KICK]]
         })
         .collect()
@@ -179,8 +179,9 @@ fn unmuting_a_spot_during_a_tail_reveals_the_current_scene() {
     };
     let g = Geometry::new(&k);
     let mut m = [0; N].map(|_| Mics::new());
-    let full = Layout::new(&k, &g, 0);
-    let silent = Layout::new(&Kit { overhead: 0., ..k }, &g, 3);
+    let mut full = Layout::new(&k, &g, 0);
+    let mut restored = Layout::new(&k, &g, 0);
+    let mut silent = Layout::new(&Kit { overhead: 0., ..k }, &g, 3);
     let (mut a, mut b) = (Field::new(), Field::new());
     let mut tail = 0.;
     for n in 0..6400 {
@@ -190,8 +191,13 @@ fn unmuting_a_spot_during_a_tail_reveals_the_current_scene() {
         h.pos = n + 1;
         let mut x = Levels::default();
         let mut y = Levels::default();
-        a.process(&m, &mut x, &full, None);
-        b.process(&m, &mut y, if n < 4200 { &silent } else { &full }, None);
+        a.process(&m, &mut x, &mut full, None);
+        b.process(
+            &m,
+            &mut y,
+            if n < 4200 { &mut silent } else { &mut restored },
+            None,
+        );
         if n < 4200 {
             assert_eq!(y, Levels::default());
         } else {
@@ -249,4 +255,31 @@ fn changing_a_live_room_starts_on_the_old_sample_and_finishes_the_latest_edit() 
     assert!(changed > 0.01);
     assert_eq!(live.plan.pair.level, target.kit.room);
     assert!(!live.motion.moving());
+}
+
+#[test]
+fn batched_receiver_reads_match_scalar_feedback_across_wrap_and_retirement() {
+    let mut b = Bank::new();
+    let losses = [[1.; 3]; LINES];
+    for n in 0..CAPACITY * 3 {
+        if n == CAPACITY + 69 {
+            b.reset();
+        }
+        let frame = std::array::from_fn(|i| {
+            f32x4::new(std::array::from_fn(|x| (n + i * 11 + x * 23) as f32))
+        });
+        b.scatter(frame, [f32x4::ZERO; LINES], losses);
+        if n % 7 == 0 || b.cursor < 6 {
+            for age in [4, 17, 583, 2300, CAPACITY - 1] {
+                for lane in 0..4 {
+                    let burst = b.listen(3, lane, age, 0.35).to_array();
+                    for (j, &sample) in burst.iter().enumerate() {
+                        let a = b.read(3, age - j).to_array()[lane];
+                        let p = b.read(3, age + 1 - j).to_array()[lane];
+                        assert_eq!(sample, a + (p - a) * 0.35);
+                    }
+                }
+            }
+        }
+    }
 }

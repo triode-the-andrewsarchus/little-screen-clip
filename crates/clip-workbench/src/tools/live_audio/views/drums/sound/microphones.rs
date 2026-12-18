@@ -39,8 +39,8 @@ pub(super) struct History {
     pub(super) back: paths::Wave,
     lower_head: f32,
     pub(super) quiet: usize,
-    pressure: Box<[[f32; 4]]>,
-    pub(super) line: Vec<[f32; 6]>,
+    pressure: Box<[[f32; 4]; PRESSURE_HISTORY]>,
+    pub(super) line: Box<[[f32; 6]; HISTORY]>,
     pub(super) pos: usize,
     low: f32,
 }
@@ -49,8 +49,8 @@ impl History {
         Self {
             air: paths::Wave::default(),
             back: paths::Wave::default(),
-            pressure: vec![[0.; 4]; PRESSURE_HISTORY].into_boxed_slice(),
-            line: vec![[0.; 6]; HISTORY],
+            pressure: vec![[0.; 4]; PRESSURE_HISTORY].try_into().unwrap(),
+            line: vec![[0.; 6]; HISTORY].try_into().unwrap(),
             quiet: HISTORY,
             pos: 0,
             lower_head: 0.,

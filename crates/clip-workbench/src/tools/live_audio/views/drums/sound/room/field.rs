@@ -43,7 +43,7 @@ impl Absorber {
 }
 
 struct Bank {
-    lines: [Box<[f32x4]>; LINES],
+    lines: [[Box<[f32; CAPACITY + 4]>; 4]; LINES],
     damping: [Absorber; LINES],
     cursor: usize,
     valid: usize,
@@ -52,7 +52,9 @@ struct Bank {
 impl Bank {
     fn new() -> Self {
         Self {
-            lines: std::array::from_fn(|_| vec![f32x4::ZERO; CAPACITY].into_boxed_slice()),
+            lines: std::array::from_fn(|_| {
+                std::array::from_fn(|_| vec![0.; CAPACITY + 4].try_into().unwrap())
+            }),
             damping: std::array::from_fn(|_| Absorber::default()),
             cursor: 0,
             valid: 0,
@@ -71,7 +73,23 @@ impl Bank {
         if age > self.valid {
             return f32x4::ZERO;
         }
-        self.lines[i][self.cursor.wrapping_sub(age) & (CAPACITY - 1)]
+        let j = self.cursor.wrapping_sub(age) & (CAPACITY - 1);
+        f32x4::new(std::array::from_fn(|lane| self.lines[i][lane][j]))
+    }
+
+    // All eight feedback delays exceed the four-sample batch.
+    // Repeating four samples at the wrap point keeps both interpolation
+    // reads contiguous. Unwritten slots after deactivation count as zero.
+    fn listen(&self, i: usize, lane: usize, age: usize, fraction: f32) -> f32x4 {
+        let j = self.cursor.wrapping_sub(age + 1) & (CAPACITY - 1);
+        let line = &self.lines[i][lane];
+        let mut xs: [f32; 5] = line[j..j + 5].try_into().unwrap();
+        if age + 1 > self.valid {
+            xs[..(age + 1 - self.valid).min(5)].fill(0.);
+        }
+        let a = f32x4::new([xs[1], xs[2], xs[3], xs[4]]);
+        let b = f32x4::new([xs[0], xs[1], xs[2], xs[3]]);
+        a + (b - a) * fraction
     }
 
     fn feedback(&self, network: &Network) -> Frame {
@@ -85,7 +103,13 @@ impl Bank {
             // orthogonal. The sole loop loss is in the absorber.
             let pressure = incoming[i] + (twice_mean - delayed[(i + 3) % LINES]);
             let sample = self.damping[i].apply(pressure, losses[i]);
-            self.lines[i][self.cursor] = sample & sample.abs().simd_gt(f32x4::splat(1e-20));
+            let out = sample & sample.abs().simd_gt(f32x4::splat(1e-20));
+            for (line, value) in self.lines[i].iter_mut().zip(out.to_array()) {
+                line[self.cursor] = value;
+                if self.cursor < 4 {
+                    line[CAPACITY + self.cursor] = value;
+                }
+            }
         }
         self.cursor = (self.cursor + 1) & (CAPACITY - 1);
         self.valid = (self.valid + 1).min(CAPACITY);
@@ -93,7 +117,7 @@ impl Bank {
 }
 
 struct Endpoint<'a> {
-    mix: &'a Mix,
+    mix: &'a mut Mix,
     room: &'a Network,
     inlet: &'a [[f32; LINES]; N],
 }
@@ -109,17 +133,21 @@ impl Endpoint<'_> {
         sums
     }
 
-    fn receive(&self, bank: &Bank, buses: &mut Levels, gain: f32) {
-        let g = self.room.lengths;
-        for mic in &self.mix.outputs {
-            let mut total = 0.;
-            for (i, tap) in mic.taps.iter().enumerate() {
-                let delay = g[i] + tap.delay;
-                let a = bank.read(i, delay).to_array()[mic.lane];
-                let b = bank.read(i, delay + 1).to_array()[mic.lane];
-                total += tap.level * (a + tap.fraction * (b - a));
+    fn receive(&mut self, bank: &Bank, buses: &mut Levels, gain: f32) {
+        let index = self.mix.next;
+        if index == 0 {
+            for mic in &mut self.mix.outputs {
+                let mut sum = f32x4::ZERO;
+                for (i, tap) in mic.taps.iter().enumerate() {
+                    let delay = self.room.lengths[i] + tap.delay;
+                    sum += bank.listen(i, mic.lane, delay, tap.fraction) * tap.level;
+                }
+                mic.frames = sum.to_array();
             }
-            let signal = gain * total;
+        }
+        self.mix.next = (index + 1) & 3;
+        for mic in &self.mix.outputs {
+            let signal = mic.frames[index] * gain;
             let pair = &mut buses[mic.bus];
             if mic.bus < N {
                 pair[0] += signal;
@@ -134,13 +162,13 @@ impl Endpoint<'_> {
 impl Bank {
     fn process(
         &mut self,
-        new: Option<Endpoint<'_>>,
-        old: Option<Endpoint<'_>>,
+        mut new: Option<Endpoint<'_>>,
+        mut old: Option<Endpoint<'_>>,
         t: f32,
         buses: &mut Levels,
     ) {
-        let (Some(now), Some(prev)) = (&new, &old) else {
-            let (endpoint, gain) = match (new, old) {
+        let (Some(now), Some(prev)) = (&mut new, &mut old) else {
+            let (mut endpoint, gain) = match (new, old) {
                 (Some(now), _) => (now, 1. - t),
                 (_, Some(prev)) => (prev, t),
                 _ => return self.reset(),
@@ -180,17 +208,16 @@ impl Field {
         &mut self,
         mics: &[Mics; N],
         buses: &mut Levels,
-        plan: &Layout,
-        old: Option<(&Layout, f32)>,
+        plan: &mut Layout,
+        old: Option<(&mut Layout, f32)>,
     ) {
         let next = plan.pressure(mics);
-        let prior = old.map(|(p, fade)| (p, p.pressure(mics), fade));
+        let t = old.as_ref().map_or(0., |(_, t)| *t);
+        let mut prior = old.map(|(p, _)| (p.pressure(mics), p));
         for (i, bank) in self.banks.iter_mut().enumerate() {
             let now = plan.endpoint(i, &next);
-            let prev = prior
-                .as_ref()
-                .and_then(|(p, input, _)| p.endpoint(i, input));
-            bank.process(now, prev, old.map_or(0., |(_, t)| t), buses);
+            let prev = prior.as_mut().and_then(|(input, p)| p.endpoint(i, input));
+            bank.process(now, prev, t, buses);
         }
     }
 }

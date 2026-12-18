@@ -155,12 +155,14 @@ pub(super) struct Listener {
     pub side: usize,
     pub lane: usize,
     pub taps: [Return; LINES],
+    pub frames: [f32; 4],
 }
 
 #[derive(Default)]
 pub(super) struct Mix {
     pub injection: Vec<(usize, f32x4)>,
     pub outputs: Vec<Listener>,
+    pub next: usize,
 }
 
 impl Mix {
@@ -222,6 +224,7 @@ impl Array<'_> {
             side,
             lane,
             taps,
+            frames: [0.; 4],
         });
     }
 
@@ -322,11 +325,11 @@ impl Layout {
         input
     }
     pub(super) fn endpoint<'a>(
-        &'a self,
+        &'a mut self,
         i: usize,
         inlet: &'a [[f32; LINES]; N],
     ) -> Option<Endpoint<'a>> {
-        let mix = &self.mixes[i];
+        let mix = &mut self.mixes[i];
         (!mix.injection.is_empty()).then_some(Endpoint {
             mix,
             room: &self.network,

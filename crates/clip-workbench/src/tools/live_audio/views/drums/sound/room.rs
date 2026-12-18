@@ -235,18 +235,18 @@ impl RoomSound {
     }
     pub(super) fn process(&mut self, mics: &[Mics; N], buses: &mut Levels) {
         self.running = true;
-        let prior = self.motion.previous().map(|(p, t)| (&*p, t));
+        let mut prior = self.motion.previous();
         self.field.process(
             mics,
             buses,
-            &self.plan.space,
-            prior.map(|(p, t)| (&p.space, t)),
+            &mut self.plan.space,
+            prior.as_mut().map(|(p, t)| (&mut p.space, *t)),
         );
         buses[ROOM] = self.captured.mix(
             mics,
             buses[ROOM],
             &self.plan.pair,
-            prior.map(|(p, t)| (&p.pair, t)),
+            prior.as_ref().map(|(p, t)| (&p.pair, *t)),
         );
         if prior.is_some() {
             self.motion.advance(&mut self.plan, |old, new| {

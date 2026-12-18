@@ -210,14 +210,14 @@ impl Tap {
 // Compute each band once per radiator, even when thirty different
 // microphones receive its sound from a hundred different directions.
 pub(super) struct Wave {
-    line: Box<[f32x4]>,
+    line: Box<[f32x4; HISTORY]>,
     low: f32,
     mid: f32,
 }
 impl Default for Wave {
     fn default() -> Self {
         Self {
-            line: vec![f32x4::ZERO; HISTORY].into_boxed_slice(),
+            line: vec![f32x4::ZERO; HISTORY].try_into().unwrap(),
             low: 0.,
             mid: 0.,
         }
