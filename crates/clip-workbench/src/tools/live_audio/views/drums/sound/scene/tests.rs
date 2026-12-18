@@ -20,13 +20,10 @@ fn pedal_mixer_lugs_and_gain_have_distinct_invalidation_scopes() {
     for (i, p) in edit.pickups.iter().enumerate() {
         assert_eq!(p.is_some(), i == SNARE);
     }
-    assert!(!mechanical_change(
-        &s.kit.pieces[SNARE],
-        &next.kit.pieces[SNARE]
-    ));
+    assert!(s.kit.pieces[SNARE].same_construction(&next.kit.pieces[SNARE]));
     s = next;
     next.kit.pieces[2].offsets[0][2] = 36;
-    assert!(mechanical_change(&s.kit.pieces[2], &next.kit.pieces[2]));
+    assert!(!s.kit.pieces[2].same_construction(&next.kit.pieces[2]));
     let update = cache.update(&next, &plates, &plates).unwrap();
     assert_eq!(update.retunes, 1 << 2);
     assert!(update.projections.iter().all(Option::is_none));

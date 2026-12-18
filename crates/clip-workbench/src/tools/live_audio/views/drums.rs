@@ -45,6 +45,7 @@ pub(in crate::tools::live_audio) struct Drums {
     play: Play,
     motion: motion::Motion,
     analysis: analysis::Comparison,
+    resonances: [analysis::Resonances; 2],
     flash: [f64; N],
     page: usize,
     reject: Option<usize>,
@@ -540,20 +541,16 @@ impl Drums {
             painter.add(egui::Shape::line(points, (1.5, trace_color(ui, color))));
         }
     }
-    fn response(&self, ui: &mut Ui, h: f32) {
+    fn response(&mut self, ui: &mut Ui, h: f32) {
         let i = self.play.selected;
-        let projected = |piece, plate: Option<&std::sync::Arc<surface::construction::Solution>>| {
-            let voiced = plate.map_or(piece, |s| s.voicing(piece));
-            voice::Voice::built(i, voiced, plate.cloned())
-        };
-        let comparison = self.other.as_ref().and_then(|k| {
+        let comparison = self.other.as_ref().filter(|k| k.kit.has(i)).and_then(|k| {
             let p = k.kit.pieces[i];
             let plate = if let Some(d) = k.designs.get(&i).filter(|d| d.enabled) {
                 Some(self.builder.lookup(i, p, d)?)
             } else {
                 None
             };
-            Some(projected(p, plate))
+            Some((p, plate))
         });
         ui.horizontal_wrapped(|ui| {
             ui.strong("Resonances");
@@ -566,6 +563,9 @@ impl Drums {
             }
         });
         let (rect, r) = graph(ui, h);
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
         let p = ui.painter_at(rect);
         let at = |hz: f32| {
             rect.left() + 20. + (hz / 30.).log2() / (20000_f32 / 30.).log2() * (rect.width() - 40.)
@@ -581,8 +581,8 @@ impl Drums {
                 ui.visuals().weak_text_color(),
             );
         }
-        let bars = |voice: &voice::Voice, col, offset| {
-            for (hz, amp) in voice.modes() {
+        let bars = |modes: &[(f32, f32)], col, offset| {
+            for &(hz, amp) in modes {
                 let x = at(hz) + offset;
                 let h = amp.sqrt() * (rect.height() - 31.);
                 let y = rect.bottom() - 23.;
@@ -592,11 +592,19 @@ impl Drums {
                 }
             }
         };
-        if let Some(other) = comparison {
-            bars(&other, GOLD, -3.);
+        if let Some((piece, plate)) = comparison {
+            bars(
+                self.resonances[usize::from(!self.b)].bars(i, piece, plate),
+                GOLD,
+                -3.,
+            );
         }
         bars(
-            &projected(self.kit.pieces[i], self.builder.plates.get(i)),
+            self.resonances[usize::from(self.b)].bars(
+                i,
+                self.kit.pieces[i],
+                self.builder.plates.get(i),
+            ),
             AQUA,
             0.,
         );

@@ -1272,6 +1272,21 @@ impl Polar {
 }
 
 impl Piece {
+    // Performance and pickup controls leave the modal basis intact.
+    pub fn same_construction(&self, previous: &Self) -> bool {
+        if self == previous {
+            return true;
+        }
+        let mut prior = previous.with_mics(self);
+        prior.open = self.open;
+        prior.stick = self.stick;
+        prior.tip = self.tip;
+        prior.rim_tip = self.rim_tip;
+        prior.buried = self.buried;
+        prior.mallet = self.mallet;
+        *self == prior
+    }
+
     pub fn with_mics(mut self, other: &Self) -> Self {
         self.level = other.level;
         self.bottom = other.bottom;

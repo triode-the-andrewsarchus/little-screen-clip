@@ -291,7 +291,7 @@ impl Engine {
                 debug_assert!(self.mics[i].history.quiet >= HISTORY);
             }
             debug_assert!(
-                mounted & (1 << i) != 0 || !scene::mechanical_change(p, &last.pieces[i]),
+                mounted & (1 << i) != 0 || p.same_construction(&last.pieces[i]),
                 "unprepared drum construction for instrument {i}"
             );
         }

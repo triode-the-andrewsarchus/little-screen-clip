@@ -11,6 +11,37 @@ mod reference;
 mod resonance;
 use voice::RATE;
 
+// Keep only the plotted frequencies and strengths. Holding a full Voice
+// here would also pin the cymbal mesh, contacts and microphone projections.
+#[derive(Default)]
+pub(super) struct Resonances {
+    input: Option<(usize, Piece, u64)>,
+    bars: Vec<(f32, f32)>,
+}
+
+impl Resonances {
+    pub fn bars(
+        &mut self,
+        id: usize,
+        piece: Piece,
+        plate: Option<&std::sync::Arc<surface::construction::Solution>>,
+    ) -> &[(f32, f32)] {
+        let serial = plate.map_or(0, |s| s.serial);
+        let piece = plate.map_or(piece, |s| s.voicing(piece));
+        if !self
+            .input
+            .as_ref()
+            .is_some_and(|(i, p, old)| *i == id && *old == serial && piece.same_construction(p))
+        {
+            let voice = voice::Voice::built(id, piece, plate.cloned());
+            self.bars.clear();
+            self.bars.extend(voice.modes());
+            self.input = Some((id, piece, serial));
+        }
+        &self.bars
+    }
+}
+
 // A strike from rest depends on the contact and pickup, not the running
 // pattern, output protection, or any controls downstream of the close pair.
 #[derive(PartialEq)]
@@ -630,6 +661,50 @@ pub(super) fn peak_force(newtons: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resonance_chart_keeps_the_basis_for_mic_edits_and_updates_on_construction_changes() {
+        let mut graph = Resonances::default();
+        let mut p = Kit::default().pieces[SNARE];
+        let bars = graph.bars(SNARE, p, None).to_vec();
+        let angle = p.azimuth;
+        p.move_top(62.);
+        assert_eq!(graph.bars(SNARE, p, None), bars);
+        assert_eq!(graph.input.unwrap().1.azimuth, angle);
+        p.offsets[0][0] = 120;
+        assert_ne!(graph.bars(SNARE, p, None), bars);
+        let p = Kit::default().pieces[CRASH];
+        let plain = graph.bars(CRASH, p, None).to_vec();
+        let mut design = metalwork::Design::from_piece(p);
+        design.top = metalwork::Template::Swiss.face();
+        let plate = std::sync::Arc::new(
+            surface::construction::Request::new(CRASH, p, design)
+                .solve(&|| false)
+                .unwrap(),
+        );
+        let actual = graph.bars(CRASH, p, Some(&plate));
+        let v = voice::Voice::built(CRASH, plate.voicing(p), Some(plate.clone()));
+        assert!(v.modes().eq(actual.iter().copied()));
+        assert_ne!(actual, plain);
+        assert_eq!(graph.bars(CRASH, p, None), plain);
+    }
+
+    #[test]
+    fn the_reference_chart_only_shows_pieces_present_in_the_other_kit() {
+        let mut drums = Drums::default();
+        drums.copy_setup();
+        drums.other.as_mut().unwrap().kit.present &= !(1 << RIDE);
+        let ctx = egui::Context::default();
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            drums.select(RIDE);
+            drums.response(ui, 120.);
+            assert!(drums.resonances[0].input.is_some());
+            assert!(drums.resonances[1].input.is_none());
+            drums.select(KICK);
+            drums.response(ui, 120.);
+            assert!(drums.resonances[1].input.is_some());
+        });
+    }
 
     fn sine(serial: u32, tick: u32, hz: f32) -> Reading {
         Reading {

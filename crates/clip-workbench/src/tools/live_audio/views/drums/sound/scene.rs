@@ -87,21 +87,6 @@ impl Source {
     }
 }
 
-pub(super) fn mechanical_change(next: &Piece, previous: &Piece) -> bool {
-    if next == previous {
-        return false;
-    }
-    // Stage, pick and continuous playing controls do not change construction.
-    let mut prior = previous.with_mics(next);
-    prior.open = next.open;
-    prior.stick = next.stick;
-    prior.tip = next.tip;
-    prior.rim_tip = next.rim_tip;
-    prior.buried = next.buried;
-    prior.mallet = next.mallet;
-    *next != prior
-}
-
 // Keep signatures local to the stage that consumes them. In particular
 // opening the hats, changing a stick or EQ and tuning a lug cannot move
 // a source or any of the receivers.
@@ -417,7 +402,7 @@ impl Banks {
                 continue;
             }
             let p = &old.pieces[i];
-            if mechanical_change(&q, p) {
+            if !q.same_construction(p) {
                 self.voices[i] = Some(Box::new(Voice::placed(
                     i,
                     q,
