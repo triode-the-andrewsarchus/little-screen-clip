@@ -36,7 +36,7 @@ An ideal 4f relay spaces the object, first lens, mask, second lens and detector 
 | Illuminated transparency | Linear pixel intensity sets power transmission. Field amplitude is its square root. |
 | Amplitude image | Linear pixel value directly sets amplitude. A value of 0.5 gives 0.25 intensity at unit incident power. |
 | Phase image | Unit amplitude within the picture. Linear values from zero to one span a full phase turn. |
-| Unpolarized RGB emitter | Independent source pixels. Image intensity follows the intensity point spread function (PSF). |
+| Unpolarized RGB emitter | Independent source pixels. Each emits unpolarized light at its own linear RGB intensity. |
 | Stokes map · emitter | Independent polarized pixels through a polarization-dependent pupil and optional viewing analyzer |
 | Stokes map · analyzer slide | The intensity viewed through the chosen analyzer creates a new transparency under coherent illumination. |
 | Field formula | Editable amplitude and phase in radians |
@@ -44,7 +44,18 @@ An ideal 4f relay spaces the object, first lens, mask, second lens and detector 
 
 A photograph records intensity from one camera. It cannot supply the mutual phase of scene points or a new view through a different pupil. A measured Stokes map adds local polarization information. It still lacks inter-pixel phase and angular views. The two emitter choices deliberately use intensity summation.
 
-For an illuminated object, **Point** with **Source share** at 1 gives one coherent direction. Move the point on the source diagram to tilt the beam. Try a pair, disk, annulus or Gaussian to add independent directions. Expand **Spatial coherence** for predicted equal-slit visibility. Reducing **Source share** mixes in light from fully independent pixels, which requires an ideal relay with a fixed mask. Recover phase only from a single coherent mode.
+For an illuminated object, **Point** with **Source share** at 1 gives one coherent direction. Move the point on the source diagram to tilt the beam. Try a pair, disk, annulus or Gaussian to add independent directions. Expand **Spatial coherence** for predicted equal-slit visibility. Reducing **Source share** mixes in light from independent pixels. Use a fixed mask for mixtures. Recover phase only from a single coherent mode.
+
+### Separate numerical grain from real detail
+
+Choose **Mask → Try a 4f experiment → Separate grain from detail**. Look at the sloping bars in **Output**. The example uses independent emitters, two finite lenses and a clear mask. Each calculation assigns different phases to the emitters. The detector averages intensities. With few calculations, chance interference between distant pixels leaves grain.
+
+1. Open **Optics**. Compare **Fast** (16 probes per color) with **Balanced** (64). Watch the estimated standard error (SE) next to the elapsed time. **Fine** uses 256 probes per color.
+2. Expand **Phase sampling** and click **New phases**. The grain moves and the bars persist. Change the seed back to reproduce the earlier calculation. Longer cycles separate more neighboring pixels exactly. More repeats give a more reliable estimate of the remaining noise.
+3. Toggle **Error map** in **Compare**. In the lower right, black means zero estimated error and gold marks the map maximum. Each view scales to its own maximum. Compare numbers across settings. Click the title for **Detail**, then use **Inspect** to measure a pixel or a line.
+4. Under **Input**, raise **Source share** to one to illuminate the same object coherently. Compare the image and the spectrum. Switch back to independent pixels and try **Ideal FFT** for exact convolution through ideal lenses. This also removes defocus, finite lens radii and decentering.
+
+The map estimates uncertainty in linear intensity at the reference wavelength **before** the viewing analyzer. The percentage in the status line divides the RMS error by RMS intensity. Two repeats give a noisy estimate. Check resolution, padding and measurement quality separately. **Render → Phase sampling error** saves the original-pixel estimate per color as a floating-point TIFF. A gray calculation repeats one band in all channels.
 
 ### Carry both polarizations through a 4f system
 
@@ -95,7 +106,9 @@ Try **Mask → Try a 4f experiment → Write in phase**. Draw on the white input
 | Cancel the background | Cross the analyzer. The two components cancel where the low-pass pupil is open. Compare **Parallel** and vary the opening to find where the finer stripes vanish. |
 | Turn spin into a vortex | Match the dark center to one turn of the phase. Drag the gold center away from the bright part of the spectrum. |
 | Separate circular states | Choose +V, −V and S under **Input**. Compare the spots on the detector and their handedness. |
+| Switch patterns with polarization | Switch between parallel and crossed analyzers to select the stripe direction. Try **Degree** at zero. |
 | Paint a wave plate | Paint across the center of **Pupil axes**. Alternate between **Parallel** and **Crossed**. |
+| Separate grain from detail | Compare the [phase sampling error](#separate-numerical-grain-from-real-detail) as you increase the number of probes. |
 | Defocus a real aperture | Set **Optics → Lens 2 → After · Δz** from −12 to 0 mm. Vary the lens radius and look for diffraction. |
 
 ### Find and remove a texture
@@ -181,7 +194,7 @@ The interferometers use explicit optical paths, splitter phases and polarization
 | Polarized geometric | Both ray modes transport Stokes vectors through polarizing surfaces and elements. | A Stokes vector does not record an absolute field phase. |
 | **Bench → Straight train** | Jones propagation through smooth glass, lenses, crystals and thin screens | One left-to-right, untilted path |
 | **Bench → Folded paths** | Interference in an editable planar assembly of mirrors, splitters and thin elements | Paraxial envelopes around traced center rays, with open paths and small residual alignment errors |
-| **4f processor** | Coherent or partially coherent transparency and incoherent, polarized emitters | Independent pixels require a shift-invariant ideal relay. |
+| **4f processor** | Coherent or partially coherent transparency and incoherent, polarized emitters | Independent pixels use exact convolution for ideal lenses and sampled intensity averages for finite lenses. |
 | Hybrid image quality | Diffraction from a sampled geometric pupil, aberrations and design studies | Point analysis or interpolated scalar imaging over a flat photograph |
 
 In **4f processor → Optics**, the **Ideal FFT** model has infinite, perfectly placed lenses. Drag a lens horizontally to change its focal length. **Fresnel**, **Angular** and **Band-limited** use four free-space gaps, finite clear radii, lens shifts, axial offsets, chromatic focal shifts and wavefront coefficients. Drag a real lens along the bench to change adjacent gaps or vertically to shift its axis. **Balance sampling for lens 1** changes the physical object width. Recheck your sampling and any fixed-size features.
