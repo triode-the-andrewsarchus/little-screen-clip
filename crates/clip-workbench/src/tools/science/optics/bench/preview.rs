@@ -1,3 +1,4 @@
+mod inspection;
 use super::{
     Project,
     capture::solve::Map,
@@ -14,6 +15,7 @@ use crate::{
 };
 use egui::{Color32, ColorImage, Rect, Sense, TextureHandle, TextureOptions, Ui, vec2};
 use image::RgbaImage;
+use inspection::Inspection;
 use little_clip_core::jobs::task::{AsyncSlot, Task};
 use std::{
     sync::Arc,
@@ -117,6 +119,7 @@ impl Key {
                 pixels: Arc::new(exposure.pixels),
                 height_ratio: exposure.height_ratio,
                 fraction: exposure.fraction,
+                depth,
             })
         })
     }
@@ -138,6 +141,7 @@ fn display_image(ctx: &egui::Context, pixels: &RgbaImage) -> ColorImage {
 }
 
 struct Frame {
+    depth: Option<Arc<image::GrayImage>>,
     texture: TextureHandle,
     pixels: Arc<RgbaImage>,
     height_ratio: f32,
@@ -167,6 +171,7 @@ pub(super) struct Preview {
     last_fit_scale: f32,
     pub row: Option<f64>,
     pinned_row: Option<f64>,
+    inspection: Option<Inspection>,
     hover_pixel: Option<(u32, u32, [u8; 3])>,
     key: Option<Key>,
     due: Option<Instant>,
@@ -188,6 +193,7 @@ impl Default for Preview {
             last_fit_scale: 1.,
             row: None,
             pinned_row: None,
+            inspection: None,
             hover_pixel: None,
             key: None,
             due: None,
@@ -216,6 +222,7 @@ impl Preview {
             previous.target = key.target;
             if *previous == key {
                 if resized {
+                    self.inspection = None;
                     // The existing frame is already a valid preview of this scene.
                     self.task = None;
                     self.error = None;
@@ -225,6 +232,7 @@ impl Preview {
                 return;
             }
         }
+        self.inspection = None;
         // Let a short live pass finish even when input is faster than rendering.
         // Only the newest position is kept for the next pass.
         let new_photo = self.key.as_ref().is_none_or(|k| k.source != key.source);
@@ -334,6 +342,10 @@ impl Preview {
         let bottom = ui.cursor().top() + height;
         let (blink, clear_ghost) = self.controls(ui, &art, save);
         self.canvas(ui, &art, (bottom - ui.cursor().top()).max(45.), blink);
+        if let (Some(probe), Some(key), Some(frame)) = (&mut self.inspection, &self.key, &self.last)
+        {
+            probe.poll(ui.ctx(), key, &art, frame);
+        }
         clear_ghost
     }
 
@@ -371,22 +383,22 @@ impl Preview {
                     Compare::Pair => ui.add(
                         egui::Label::new(
                             egui::RichText::new(format!(
-                                "{source} first · Hover to trace · Click to pin"
+                                "{source} first · Click a row to pin or a plate pixel to trace"
                             ))
                             .weak(),
                         )
                         .extend(),
                     ),
-                    Compare::Slider => {
-                        ui.weak(format!("{source} on left · Drag wipe · Click to pin"))
-                    }
+                    Compare::Slider => ui.weak(format!(
+                        "{source} on left · Drag wipe · Click plate to trace"
+                    )),
                     Compare::Blink => ui.colored_label(
                         if blink {
                             ui.visuals().hyperlink_color
                         } else {
                             ui.visuals().weak_text_color()
                         },
-                        "Hold Space for source · Click to pin",
+                        "Hold Space for source · Click plate to trace",
                     ),
                 };
                 if self.pinned_row.is_some()
@@ -471,6 +483,7 @@ impl Preview {
                 "Resolution after editing stops. The simulated sensor can crop or bin the plate.",
             );
         if self.target != previous {
+            self.inspection = None;
             ui.ctx().request_repaint();
         }
     }
@@ -632,6 +645,12 @@ impl Preview {
         } else {
             None
         };
+        self.inspect_pixel(&response);
+        self.markers(
+            &p,
+            (pair || slider || blink).then_some((source, left)),
+            (!blink).then_some((plate, right)),
+        );
     }
 }
 

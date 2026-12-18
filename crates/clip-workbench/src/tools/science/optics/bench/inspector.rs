@@ -154,7 +154,7 @@ impl Bench {
         }
     }
     pub fn inspector(&mut self, ui: &mut Ui) {
-        if self.page == imaging::Page::Diagram {
+        if !self.preview.detector_panel(ui) && self.page == imaging::Page::Diagram {
             self.ray_inspector.show(ui);
         }
         if self.project.imaging.active {

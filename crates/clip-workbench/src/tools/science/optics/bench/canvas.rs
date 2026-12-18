@@ -309,8 +309,13 @@ impl Bench {
                 surface.paint.circle_filled(surface.map(at), 3., color);
             }
         }
+        if clicked {
+            self.preview.unpin_detector();
+        }
         self.ray_inspector.update(target, scan, clicked);
-        if let Some(s) = self.ray_inspector.selected() {
+        if let Some((path, i)) = self.preview.detector_path() {
+            path.paint(&surface.paint, |v| surface.map(v.xy()), i, color);
+        } else if let Some(s) = self.ray_inspector.selected() {
             for &(a, b) in &s.path {
                 surface
                     .paint
