@@ -114,6 +114,18 @@ impl PolarMask {
             }
     }
 
+    /// Local Stokes transfer for one Fourier sample before the second lens.
+    /// The common intensity factors of the first lens are already in
+    /// `incident`. No interference with other positions is evaluated here.
+    pub fn transmit(self, incident: Stokes, first: C, nm: f64) -> Stokes {
+        let basis = self.axis.basis();
+        let amplitudes = [first, self.partner(first, phasor(self.delay_nm / nm))];
+        basis.restore(crate::fresnel::transform(
+            basis.resolve(incident),
+            amplitudes,
+        ))
+    }
+
     fn pair(self, mask: &Field) -> Field {
         let delay = phasor(self.delay_nm / mask.grid().nm());
         let mut b = mask.clone();

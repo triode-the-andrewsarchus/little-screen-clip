@@ -212,7 +212,7 @@ pub(super) struct ResultSet {
     pub magnification: f64,
     pub central_nm: f64,
     pub ensemble: Option<Arc<Vec<[f64; 4]>>>,
-    pub emitter: Option<Arc<Emitter>>,
+    pub emitter: Option<emitter::Incoherent>,
     pub output_light: Option<ResultImage>,
     pub experiment: Option<Demo>,
     pub vector: bool,

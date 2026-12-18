@@ -118,6 +118,15 @@ pub(super) fn incident(
     })
 }
 
+/// Retain the four uniform mean Stokes components and reconstruct a
+/// requested pupil sample without allocating a full extra Stokes plane.
+#[derive(Clone)]
+pub(super) struct Incoherent {
+    pub source: Arc<Emitter>,
+    pub fourier: Stokes,
+    pub pupil: PolarMask,
+}
+
 impl Band<'_> {
     pub fn incoherent(
         &self,
@@ -140,7 +149,12 @@ impl Band<'_> {
         if self.reference() {
             r.magnification = m;
             r.central_nm = self.nm;
-            r.emitter = Some(light.clone());
+            let (_, fourier) = light.spectrum(relay.lenses[0].focal(self.nm))?;
+            r.emitter = Some(Incoherent {
+                source: light.clone(),
+                fourier,
+                pupil: setup.pupil,
+            });
             r.ensemble = Some(Arc::new(image.detector));
             r.detected = signal;
             r.scalar(Plane::Object, front.object.clone());

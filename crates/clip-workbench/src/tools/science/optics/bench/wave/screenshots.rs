@@ -166,6 +166,22 @@ fn render_workbench() {
     bench.project.wave.polarized.pupil.delay_nm = 137.5;
     bench.project.wave.polarized.detector.angle_deg = 45.;
     capture(&mut h, "polarized");
+    let lab = &mut h.state_mut().bench.wave;
+    lab.panel = Pane::Measure;
+    lab.display.focus = display::View::Log;
+    lab.display.sample = Some((display::View::Log, [0.02, 0.]));
+    h.run_steps(3);
+    h.get_by_label("After mask").click();
+    capture(&mut h, "after-mask");
+    assert_eq!(
+        h.state().bench.wave.display.spectrum,
+        display::View::Filtered
+    );
+    h.get_by_label("Before mask").click();
+    h.run_steps(3);
+    let probe = &h.state().bench.wave.display;
+    assert_eq!(probe.focus, display::View::Log);
+    assert_eq!(probe.sample.unwrap().1, [0.02, 0.]);
     let bench = &mut h.state_mut().bench;
     bench.project.wave.input = Input::AnalyzerSlide;
     bench.project.wave.mask.preset = Preset::HighPass;

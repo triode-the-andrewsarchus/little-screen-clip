@@ -482,6 +482,9 @@ impl Lab {
             ui.label("Waiting for a field.");
             return;
         };
+        if self.display.focus.fourier() && result.tile(View::Filtered).is_some() {
+            self.display.mask_side(ui);
+        }
         let view = self.display.focus;
         let Some(tile) = result.tile(view) else {
             ui.label("Choose a visible plane.");
@@ -542,6 +545,31 @@ impl Lab {
     }
 }
 
+impl display::Display {
+    fn mask_side(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            for (view, label) in [(View::Log, "Before mask"), (View::Filtered, "After mask")] {
+                let selected = self.focus.plane() == view.plane();
+                if ui.selectable_label(selected, label).clicked() {
+                    self.focus = view;
+                    self.spectrum = view;
+                }
+            }
+        });
+    }
+}
+
+fn throughput(ui: &mut Ui, r: &ResultSet, i: usize) {
+    let before = r.observed(Plane::Spectrum, i)[0];
+    if before > 0. {
+        let after = r.observed(Plane::Filtered, i)[0];
+        ui.monospace(format!("Local I  {before:.4e} → {after:.4e}"));
+        ui.label(format!("Mask transmits {:.3}% here", 100. * after / before));
+    } else {
+        ui.weak("No incident light here");
+    }
+}
+
 fn coordinates(ui: &mut Ui, view: View, i: usize, g: Grid, s: &Settings) {
     let [x, y] = g.xy(i);
     let unit = if matches!(view.plane(), Plane::Otf | Plane::Spatial) {
@@ -574,6 +602,9 @@ pub(super) fn readout(ui: &mut Ui, r: &ResultSet, view: View, i: usize, s: &Sett
         return;
     };
     coordinates(ui, view, i, g, s);
+    if view.fourier() {
+        throughput(ui, r, i);
+    }
     if view == View::Difference {
         if let Some(delta) = r.difference.get(i) {
             ui.monospace(format!("|ΔI| {delta:.6}"));
@@ -594,7 +625,11 @@ pub(super) fn readout(ui: &mut Ui, r: &ResultSet, view: View, i: usize, s: &Sett
     }
     describe_sample(ui, r, view, v, g);
     if matches!(data.as_ref(), process::Data::Jones(_))
-        || (r.emitter.is_some() && matches!(view.plane(), Plane::Object | Plane::Output))
+        || (r.emitter.is_some()
+            && matches!(
+                view.plane(),
+                Plane::Object | Plane::Output | Plane::Spectrum | Plane::Filtered
+            ))
     {
         if (r.emitter.is_some() || r.jones_relay) && view.plane() == Plane::Output {
             ui.weak("Simulated Stokes before viewing analyzer");

@@ -62,10 +62,23 @@ impl ResultSet {
     }
 
     pub fn observed(&self, plane: Plane, i: usize) -> [f64; 4] {
-        if plane == Plane::Object
-            && let Some(light) = &self.emitter
-        {
-            return light.states().get(i).copied().unwrap_or([0.; 4]);
+        if let Some(light) = &self.emitter {
+            if i >= light.source.grid().size() {
+                return [0.; 4];
+            }
+            match plane {
+                Plane::Object => return light.source.states()[i],
+                Plane::Spectrum => return light.fourier,
+                Plane::Filtered => {
+                    let mask = self.plane(Plane::Mask).unwrap().field();
+                    return light.pupil.transmit(
+                        light.fourier,
+                        mask.samples()[i],
+                        mask.grid().nm(),
+                    );
+                }
+                _ => {}
+            }
         }
         if plane == Plane::Output
             && let Some(sample) = self.ensemble.as_ref().and_then(|v| v.get(i))

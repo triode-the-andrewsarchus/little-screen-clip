@@ -197,6 +197,7 @@ impl Lab {
                 } else {
                     &mut d.focus
                 };
+                let prior = *pick;
                 let picker_label = ui.label("View");
                 egui::ComboBox::from_id_salt("view")
                     .selected_text(pick.name())
@@ -211,6 +212,9 @@ impl Lab {
                     })
                     .response
                     .labelled_by(picker_label.id);
+                if prior != *pick {
+                    d.focus = *pick;
+                }
             }
             ui.checkbox(&mut d.show_padding, "Padding");
             if ui.small_button("Fit").clicked() {

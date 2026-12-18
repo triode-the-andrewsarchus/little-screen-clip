@@ -367,6 +367,13 @@ fn an_emitter_has_uniform_fourier_irradiance_and_no_spurious_complex_export() {
     assert!(frame.detected[index] < 1e-12);
     let spectrum = frame.plane(Plane::Spectrum).unwrap().field();
     assert!(spectrum.samples().windows(2).all(|a| a[0] == a[1]));
+    let before = frame.observed(Plane::Spectrum, index);
+    let after = frame.observed(Plane::Filtered, index);
+    assert!(before[0] > 0.);
+    assert!((before[2] / before[0] - 1.).abs() < 1e-12);
+    assert!((after[3] / before[0] - 1.).abs() < 1e-12);
+    let masked = frame.plane(Plane::Filtered).unwrap().field();
+    assert!((after[0] / masked.samples()[index].norm_sqr() - 1.).abs() < 1e-12);
     for v in [View::Input, View::Log, View::Filtered, View::Output] {
         assert!(!frame.exportable_plane(v));
     }

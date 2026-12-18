@@ -190,3 +190,40 @@ fn emitter_rejects_invalid_measurements_and_unsupported_relays() {
     assert!(run(Model::Angular, false).is_err());
     assert!(run(Model::Ideal, true).is_err());
 }
+
+#[test]
+fn stokes_at_an_anisotropic_pupil_matches_two_incoherent_input_states() {
+    use crate::field::jones::Jones;
+    let grid = Grid::new(8, 0.03, 632.8).unwrap();
+    let mask = Field::generate(grid, |x, y| C::new(0.41 + x, -0.6 + y));
+    let source = Field::generate(grid, |_, _| C::from(1.));
+    let beams = [
+        Jones::polarized(source.clone(), 13., 22.),
+        Jones::polarized(source, -58., -37.),
+    ];
+    let mix = |v: &[Jones; 2], i: usize| {
+        let [a, b] = v.each_ref().map(|v| stokes(v.samples().nth(i).unwrap()));
+        std::array::from_fn(|k| 0.31 * a[k] + 0.69 * b[k])
+    };
+    let input = mix(&beams, 0);
+    for action in [
+        Action::Both,
+        Action::Polarizer,
+        Action::Reference,
+        Action::Retarder,
+        Action::Complement,
+    ] {
+        let pupil = PolarMask {
+            action,
+            axis: AXIS,
+            delay_nm: 248.7,
+        };
+        let mut filtered = beams.clone();
+        for beam in &mut filtered {
+            pupil.filter(beam, &mask, &false.into()).unwrap();
+        }
+        for (i, &value) in mask.samples().iter().enumerate() {
+            near(pupil.transmit(input, value, grid.nm()), mix(&filtered, i));
+        }
+    }
+}
