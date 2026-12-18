@@ -282,7 +282,15 @@ Open **CPL capture…** or **Photo light… → Measured linear…**. Try **Car 
 7. Compare **Consistency**, **RMS residual**, **RGB confidence**, **Warnings** and **Apparent motion**. An exactly determined system can fit noisy data perfectly. Redundant readings help detect inconsistency. Clipping, darkness, motion, conditioning and other problems can all limit a measurement. Confidence is a diagnostic estimate, never a calibrated probability. **Suppress unreliable polarization** scales the polarized components by confidence.
 8. **Use as source** sends light before the virtual analyzer. **Use and add polarizer** also inserts the selected analyzer. **Use in 4f** starts with independent Stokes emitters and ideal lenses. **Single photo** returns to the ordinary image.
 
-A linear fit explicitly assumes V = 0. A full fit estimates V from calibrated observations. A downstream retarder can generate circular polarization from either source. A simulated detector map is labeled as generated and retains its input origin when available. The Stokes archive stores the map and its metadata. Keep the raw stack and calibration separately if you want to revisit registration, residuals or the confidence model.
+A linear fit explicitly assumes V = 0. A full fit estimates V from calibrated observations. A downstream retarder can generate circular polarization from either source. A simulated detector map is labeled as generated and retains its input origin when available. The Stokes archive stores the map and its metadata.
+
+### Save a measurement or reuse an instrument
+
+Under **Capture file**, save a `.lsccapture` to keep the original pixels in each active slot, along with their angle, exposure, retardance, alignment and reconstruction settings. Saving also works with gaps in the sequence. Check which slots are active first. The file contains the exposure labels and image data. For RAW inputs it contains developed linear RGB. Keep the original camera files to change development.
+
+Drop a capture onto the bench or use **Open capture…** or **Paste capture**. A stack with pictures replaces the current stack. The workbench recalculates registration and the fit, so you can inspect individual readings, change the calibration or try a different crop. Choose **Fit original pixels** for a full-resolution result.
+
+Select **Save settings only** to make a small instrument file without any pictures or their labels. Opening this file keeps your current photos and changes the active slot count. It also loads manual alignment corrections. Reset these if you changed the camera setup. In Files, click a slot on the contact sheet to check its angles and RGB calibration before importing.
 
 ## Evaluate a camera
 
@@ -339,6 +347,7 @@ Switch to **PSF grid**. The tiles follow the **object** from left to right and t
 | --- | --- | --- |
 | `.lscfield` | Complex scalar or two-component Jones amplitudes, wavelength, grid pitch and plane label | **Inspect** a coherent plane and save or **Copy field**. Choose **Complex field** to reopen or paste. |
 | `.lscstokes` | Floating-point RGB I/Q/U/V, source origin, optional pitch and simulation metadata | Save a measured or authored map, or export a simulated detector before its viewing analyzer. Open or paste in capture. |
+| `.lsccapture` | Native analyzer exposures with instrument settings, or settings only | **Capture file** saves, opens and copies a stack. Files shows the recorded exposures before alignment. |
 | `.lsclight` | Registered angular views, array calibration and reference-plane pitch | **Photo light… → Light field… → Views** opens the array. Files previews one labeled central view and copies the whole stack. |
 | `.lscmask` | Physical procedural mask, expression, pair midpoint, strokes and optional polarization axes and delay | Use **Mask files** to open, copy or paste. Files shows a polarizing mask under +45° linear light at 550 nm. |
 | PNG, **Copy view**, image studio | Tone-mapped display pixels | Edit a visible result or turn it into an image mask. A display copy cannot recover field phase. |

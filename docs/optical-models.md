@@ -186,8 +186,11 @@ The [optical archive](../crates/clip-optics/src/archive.rs) begins with ASCII `L
 | --- | --- | --- |
 | `.lscfield` | Real and imaginary f64, S then P for Jones. 16 or 32 bytes/pixel. | 64 MiB |
 | `.lscstokes` | RGB triplets of f32 for I, Q, U then V. 48 bytes/pixel. | 128 MiB |
+| `.lsccapture` | Instrument settings and optional exposure planes. Row-major interleaved RGB, u8, little-endian u16 or little-endian f32 per frame. 3, 6 or 12 bytes/pixel. | 128 MiB |
 | `.lsclight` | The optional `array` header records position type, counts, center and step. Whole views follow in row order, each containing row-major linear RGB or RGB Stokes triplets. 12 or 48 bytes/ray. | 128 MiB |
 | `.lscmask` | JSON v1 stores procedural settings and drawings. Version 2 also stores the polarization response. External images, illumination and detector settings stay separate. | 1 MiB |
+
+The separate [capture format](../crates/clip-optics/src/polarimetry/capture.rs) starts with `LSCCAP01`, a little-endian u32 length and UTF-8 JSON up to 128 KiB. The header records the instrument, fit options, manual transforms and one entry per active slot. A null entry has no pixels. Stored frames follow in slot order, followed by the raw 32-byte SHA-256 digest of all preceding bytes. This checksum detects damage, with no claim of authorship. Each frame is limited to 48 megapixels and 16,384 pixels on either side. File exports stream to a temporary sibling and publish only a completed file at an unused name. A 24-megapixel set of six 16-bit RGB frames takes about 824 MiB. Reopening retains the native images in memory, with additional space for previews and fitted maps. Files reads sampled rows for the contact sheet and checks the full digest before copying. The workbench checks it before accepting any changes.
 
 The CPU path uses up to four workers. On supported Linux x86-64 builds, `clip-workbench` feature `optics-cuda` enables an optional [cuFFT](https://docs.nvidia.com/cuda/cufft/) path for original-pixel rendering. It uses double complex transforms, with a CPU fallback when the device path is unavailable. Mask evaluation, image conversion, host transfers and setup still cost time. Keep the default CPU path unless a local measurement supports changing it.
 
