@@ -208,7 +208,11 @@ impl Experiment {
             && self.amplitude.len() <= 4096
             && self.phase.len() <= 4096
             && self.aberration.valid()
-            && (0.0..=0.9999).contains(&self.reflectivity)
+            && self.valid_illumination()
+    }
+
+    fn valid_illumination(&self) -> bool {
+        (0.0..=0.9999).contains(&self.reflectivity)
             && (0.0..=1.).contains(&self.overlap)
             && (0.0..=1e8).contains(&self.coherence_um)
             && self.delay_um.abs() <= 1e6

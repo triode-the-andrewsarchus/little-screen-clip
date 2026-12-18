@@ -76,29 +76,38 @@ pub struct Header {
 pub const CONVENTION: &str = "x right, y down, S/P, exp(-i omega t), V=2 Im(P conj(S))";
 
 impl Header {
-    fn length(&self) -> Result<usize, String> {
-        let count = u64::from(self.width) * u64::from(self.height);
-        if count == 0
-            || count > 48_000_000
-            || self.width > 65536
-            || self.height > 65536
-            || self.plane.len() > 1024
-            || self.simulation.is_some_and(|s| {
-                !s.valid()
-                    || self.origin != Origin::Generated
-                    || self.samples != Samples::StokesRgb32
-            })
-            || self.convention != CONVENTION
-            || self.pitch_mm.is_some_and(|v| !(1e-10..=1e6).contains(&v))
+    fn validate_metadata(&self) -> Result<(), String> {
+        if self.plane.len() > 1024 || self.convention != CONVENTION {
+            return Err("Unsupported optical plane name or polarization convention.".into());
+        }
+        if let Some(sim) = self.simulation {
+            let nm = (!sim.rgb).then_some(sim.wavelengths_nm[0]);
+            if self.samples != Samples::StokesRgb32
+                || self.origin != Origin::Generated
+                || !sim.valid()
+                || self.wavelength_nm.is_some() && self.wavelength_nm != nm
+            {
+                return Err("Inconsistent simulated-detector provenance or wavelengths.".into());
+            }
+        }
+        if self.samples != Samples::StokesRgb32 {
+            self.grid()?;
+        } else if self.pitch_mm.is_some_and(|v| !(1e-10..=1e6).contains(&v))
             || self
                 .wavelength_nm
                 .is_some_and(|v| !(1.0..=1e7).contains(&v))
         {
-            return Err("Unsupported optical grid, convention or metadata.".into());
+            return Err("Invalid Stokes map pitch or wavelength.".into());
         }
-        if self.samples != Samples::StokesRgb32 {
-            self.grid()?;
+        Ok(())
+    }
+
+    fn length(&self) -> Result<usize, String> {
+        let count = u64::from(self.width) * u64::from(self.height);
+        if !(1..=48_000_000).contains(&count) || self.width > 65536 || self.height > 65536 {
+            return Err("Unsupported optical grid dimensions.".into());
         }
+        self.validate_metadata()?;
         Ok(count as usize * self.samples.stride())
     }
 
@@ -191,24 +200,32 @@ pub fn decode_field(bytes: &[u8]) -> Result<(Header, Jones), String> {
         return Err("A Stokes map cannot supply mutual phase. Load it as a capture.".into());
     }
     let g = h.grid()?;
-    let mut s = Vec::with_capacity(g.size());
-    let mut p = Vec::with_capacity(g.size());
-    let real = |bytes: &[u8]| -> Result<f64, String> {
-        let bytes = bytes.try_into().map_err(|_| "Truncated complex sample.")?;
-        Ok(f64::from_le_bytes(bytes))
+    // unpack validated the exact length. Each pixel holds either one
+    // complex sample (implicit zero P) or S followed by P.
+    let stride = h.samples.stride() / 8;
+    let words = raw.as_chunks::<8>().0;
+    let component = |offset: usize| {
+        let samples = words
+            .chunks_exact(stride)
+            .map(|v| {
+                C::new(
+                    f64::from_le_bytes(v[offset]),
+                    f64::from_le_bytes(v[offset + 1]),
+                )
+            })
+            .collect();
+        Field::from_samples(g, samples)
     };
-    for pixel in raw.chunks_exact(h.samples.stride()) {
-        s.push(C::new(real(&pixel[..8])?, real(&pixel[8..16])?));
-        p.push(if h.samples == Samples::Jones64 {
-            C::new(real(&pixel[16..24])?, real(&pixel[24..32])?)
-        } else {
-            C::default()
-        });
-    }
-    Ok((
-        h,
-        Jones::new(Field::from_samples(g, s)?, Field::from_samples(g, p)?)?,
-    ))
+    let s = component(0)?;
+    let p = if h.samples == Samples::Jones64 {
+        component(2)?
+    } else {
+        Field {
+            grid: g,
+            data: vec![C::default(); g.size()],
+        }
+    };
+    Ok((h, Jones::new(s, p)?))
 }
 
 #[cfg(test)]
@@ -230,5 +247,47 @@ mod tests {
         assert!(decode_field(&bytes).is_err());
         bytes.extend_from_slice(&[0, 1]);
         assert!(unpack(&bytes).is_err());
+    }
+
+    #[test]
+    fn scalar_archive_fills_the_missing_axis_and_rejects_nan() {
+        let field = Field::generate(Grid::new(8, 0.1, 510.).unwrap(), |x, y| C::new(x, y));
+        let mut bytes = encode_field(&field, None, "object").unwrap();
+        let (_, out) = decode_field(&bytes).unwrap();
+        assert_eq!(out.components()[0].samples(), field.samples());
+        assert!(
+            out.components()[1]
+                .samples()
+                .iter()
+                .all(|z| *z == C::default())
+        );
+        let last = bytes.len() - 8;
+        bytes[last..].copy_from_slice(&f64::NAN.to_le_bytes());
+        assert!(decode_field(&bytes).is_err());
+    }
+
+    #[test]
+    fn simulation_headers_cannot_claim_measurements_or_different_wavelengths() {
+        let mut header = Header {
+            width: 8,
+            height: 6,
+            pitch_mm: Some(0.015),
+            wavelength_nm: Some(560.),
+            origin: Origin::Generated,
+            plane: "detector".into(),
+            samples: Samples::StokesRgb32,
+            convention: CONVENTION.into(),
+            simulation: Some(Simulation {
+                source: Some(Origin::MeasuredLinear),
+                wavelengths_nm: [560.; 3],
+                rgb: false,
+            }),
+        };
+        assert!(header.begin().is_ok());
+        header.wavelength_nm = Some(580.);
+        assert!(header.begin().is_err());
+        header.wavelength_nm = None;
+        header.origin = Origin::MeasuredFull;
+        assert!(header.begin().is_err());
     }
 }

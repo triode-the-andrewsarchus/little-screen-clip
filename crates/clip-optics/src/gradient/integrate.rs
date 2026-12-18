@@ -122,6 +122,14 @@ impl Medium {
         None
     }
 
+    /// Bound the local rotation of optical momentum as well as arc length.
+    /// The zero-gradient case is governed solely by the spatial step.
+    fn advance(&self, state: State, step: f64) -> Option<(Step, Option<V>)> {
+        let (n, g) = self.sample(state.r)?;
+        let dt = (step / n).min(0.04 / g.norm());
+        self.at_face(state, dt, self.step(state, dt)?)
+    }
+
     /// Integrates one uninterrupted traverse, stopping *before* the surface
     /// interaction. The caller owns the Fresnel split and launch budget.
     /// Intermediate steps are sent to `visit`, and the final step is returned
@@ -145,9 +153,7 @@ impl Medium {
         let (mut length_mm, mut opl_mm) = (0., 0.);
         while *budget > 0 {
             *budget -= 1;
-            let (n, g) = self.sample(state.r)?;
-            let dt = (step / n).min(0.04 / g.norm());
-            let (leg, face) = self.at_face(state, dt, self.step(state, dt)?)?;
+            let (leg, face) = self.advance(state, step)?;
             let segment = Segment {
                 start: state.r,
                 end: leg.state.r,
