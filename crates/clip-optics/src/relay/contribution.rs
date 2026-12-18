@@ -7,13 +7,21 @@
 //! For arbitrary mixtures recover the matrix with phase-stepped exposures.
 use super::{
     C, Field, Front, Relay,
-    polarized::{Axis, Emitter, Modes, PolarMask, Stokes},
+    polarized::{Axis, Emitter, Modes, PolarMask},
 };
 use crate::field::{
     Grid,
     jones::{Jones, vector},
 };
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Independent Stokes points and extended Jones illumination use the
+/// same analyzer and phase steps, with distinct image formation models.
+#[derive(Clone, Copy)]
+pub enum Ensemble<'a> {
+    Points(&'a Emitter),
+    Angular(Modes<'a>),
+}
 
 /// One detector position after any viewing analyzer.
 #[derive(Clone, Copy, Debug, Default)]
@@ -228,58 +236,36 @@ impl Selection<'_> {
         Ok(data)
     }
 
-    /// One point's two pupil regions can interfere even though distinct
-    /// points of the Stokes photograph are mutually independent.
-    pub fn emitter(
+    /// Both axes pass through a common gate after the pupil. Add light
+    /// from independent modes only after propagation through the relay.
+    pub fn polarized(
         &self,
-        source: &Emitter,
+        source: Ensemble<'_>,
         mask: &Field,
         element: PolarMask,
         analyzer: Option<Axis>,
         total: &[f64],
-    ) -> Result<Vec<Contribution>, String> {
-        self.polarized_steps(mask, analyzer, total, |step| {
-            self.relay.selected_image(
-                source,
-                mask,
-                element,
-                |i| step.at(self.gate.data[i].re),
-                self.cancel,
-            )
-        })
-    }
-
-    /// Step a common gate after the polarization mask, including the
-    /// reference axis, then combine independent directions at the detector.
-    pub fn modes(
-        &self,
-        source: Modes<'_>,
-        mask: &Field,
-        element: PolarMask,
-        analyzer: Option<Axis>,
-        total: &[f64],
-    ) -> Result<Vec<Contribution>, String> {
-        self.polarized_steps(mask, analyzer, total, |step| {
-            let mut g = self.gate.clone();
-            for v in &mut g.data {
-                *v = step.at(v.re);
-            }
-            self.relay
-                .selected_modes(source, mask, element, &g, self.cancel)
-        })
-    }
-
-    fn polarized_steps(
-        &self,
-        mask: &Field,
-        analyzer: Option<Axis>,
-        total: &[f64],
-        mut record: impl FnMut(Exposure) -> Result<Vec<Stokes>, String>,
     ) -> Result<Vec<Contribution>, String> {
         let basis = analyzer.map(Axis::basis);
         phase_steps(total, |step| {
             self.check(mask.grid)?;
-            let readout = record(step)?;
+            let readout = match source {
+                Ensemble::Points(object) => self.relay.selected_image(
+                    object,
+                    mask,
+                    element,
+                    |i| step.at(self.gate.data[i].re),
+                    self.cancel,
+                ),
+                Ensemble::Angular(modes) => {
+                    let mut g = self.gate.clone();
+                    for v in &mut g.data {
+                        *v = step.at(v.re);
+                    }
+                    self.relay
+                        .selected_modes(modes, mask, element, &g, self.cancel)
+                }
+            }?;
             Ok(readout
                 .into_iter()
                 .map(|v| basis.map_or(v[0], |b| b.analyze(v)))

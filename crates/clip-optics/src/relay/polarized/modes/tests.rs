@@ -2,7 +2,10 @@ use super::*;
 use crate::{
     illumination::{Profile, Source},
     mask::{Mask, Preset},
-    relay::{contribution::Selection, photograph::Layout},
+    relay::{
+        contribution::{Ensemble, Selection},
+        photograph::Layout,
+    },
 };
 
 fn pair() -> Source {
@@ -56,7 +59,13 @@ fn polarized_angular_stop_averages_independent_directions_without_false_fringes(
         assert!((sum - 0.64).abs() < 1e-12);
         let selection = Selection::new(&relay, &mask, &cancel).unwrap();
         let values = selection
-            .modes(modes, &mask, plate, None, &vec![0.75; g.size()])
+            .polarized(
+                Ensemble::Angular(modes),
+                &mask,
+                plate,
+                None,
+                &vec![0.75; g.size()],
+            )
             .unwrap();
         for value in values {
             assert!((value.selected - 0.5).abs() < 1e-11);

@@ -180,7 +180,7 @@ fn selection_is_downstream_of_both_pupil_axes_for_independent_stokes_points() {
     );
     let parts = Selection::new(&relay, &gate, &cancel)
         .unwrap()
-        .emitter(&source, &mask, pupil, Some(axis), &full)
+        .polarized(Ensemble::Points(&source), &mask, pupil, Some(axis), &full)
         .unwrap();
     for w in CYCLE {
         let truth = relay

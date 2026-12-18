@@ -1,4 +1,5 @@
 use super::*;
+use clip_optics::relay::contribution::Ensemble;
 use egui::ecolor::gamma_u8_from_linear_f32;
 use image::Rgba;
 
@@ -44,16 +45,16 @@ impl ResultSet {
         let samples = if self.coherent {
             self.project_window(&mut probe, analyzer)?
         } else if self.jones_relay {
-            probe.modes(
-                incident()?.modes(s),
+            probe.polarized(
+                Ensemble::Angular(incident()?.modes(s)),
                 mask,
                 s.polarized.pupil,
                 analyzer,
                 &self.detected,
             )?
         } else if let Some(emitter) = &self.emitter {
-            probe.emitter(
-                &emitter.source,
+            probe.polarized(
+                Ensemble::Points(&emitter.source),
                 mask,
                 emitter.pupil,
                 analyzer,
