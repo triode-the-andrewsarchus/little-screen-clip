@@ -19,17 +19,40 @@ use controls::slider;
 use placement::{Destination, Geometry, Pair, Wall};
 use std::sync::Arc;
 
+// The mode inspector also previews disabled resonances. Mic placement,
+// high-band damping and sympathetic returns do not change the bass modes.
+#[derive(Clone, Copy, PartialEq)]
+enum SpectrumKey {
+    Direct,
+    Manual(Point, Quality, f32),
+    Physical(Point, Quality, [Material; 6], Option<acoustics::Rug>),
+}
+
+impl SpectrumKey {
+    fn new(room: &Room) -> Self {
+        let (quality, walls, rug) = room.treatment.surfaces();
+        if quality == Quality::Direct {
+            Self::Direct
+        } else if room.treatment.physical {
+            Self::Physical(room.size(), quality, walls, rug)
+        } else {
+            Self::Manual(room.size(), quality, room.rt60)
+        }
+    }
+}
+
 fn spectrum(ui: &Ui, s: &Room) -> Arc<Spectrum> {
+    let key = SpectrumKey::new(s);
     let id = egui::Id::unique("drums-room-spectrum");
     ui.data_mut(|data| {
-        let cached = data.get_temp_mut_or_default::<Option<(Room, Arc<Spectrum>)>>(id);
+        let cached = data.get_temp_mut_or_default::<Option<(SpectrumKey, Arc<Spectrum>)>>(id);
         if let Some((prior, bank)) = cached
-            && prior == s
+            && *prior == key
         {
             return bank.clone();
         }
         let bank = Arc::new(s.spectrum());
-        *cached = Some((*s, bank.clone()));
+        *cached = Some((key, bank.clone()));
         bank
     })
 }

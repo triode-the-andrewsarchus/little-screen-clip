@@ -4,7 +4,7 @@ use super::*;
 struct Input {
     body: placement::Instrument,
     mic: Capsule,
-    room: Room,
+    room: SpectrumKey,
     id: usize,
     rear: bool,
     max: f32,
@@ -21,7 +21,7 @@ impl Graph {
         let input = Input {
             body: s.g.instruments[s.id],
             mic: s.mic,
-            room: s.room,
+            room: SpectrumKey::new(&s.room),
             id: s.id,
             rear: s.rear,
             max,
@@ -124,4 +124,58 @@ fn axes(ui: &Ui, r: Rect, max: f32) {
             ink,
         );
     }
+}
+
+#[test]
+fn room_modes_follow_the_measured_path_and_active_boundaries_only() {
+    let ctx = egui::Context::default();
+    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut kit = Kit::default();
+        let mut plot = Graph::default();
+        let study = |k: &Kit| {
+            Study::new(
+                k,
+                SNARE,
+                Destination::Close(SNARE, false),
+                false,
+                spectrum(ui, &k.space),
+            )
+        };
+        let original = study(&kit);
+        plot.update(&original, 201, 200.);
+        let curve = plot.samples.clone();
+
+        kit.space.spacing += 0.25;
+        kit.space.distance += 0.1;
+        kit.space.treatment.reflected_coupling = !kit.space.treatment.reflected_coupling;
+        kit.space.treatment.modes = !kit.space.treatment.modes;
+        kit.space.rt60 += 0.1;
+        let other = study(&kit);
+        assert!(Arc::ptr_eq(&original.bank, &other.bank));
+        plot.samples[0] = f32::NAN;
+        plot.update(&other, 201, 200.);
+        assert!(
+            plot.samples[0].is_nan(),
+            "unrelated edit rebuilt the close mic trace"
+        );
+
+        kit.pieces[SNARE].move_top(87.);
+        let moved = study(&kit);
+        assert!(Arc::ptr_eq(&original.bank, &moved.bank));
+        plot.update(&moved, 201, 200.);
+        assert!(plot.samples[0].is_finite());
+        assert_ne!(plot.samples, curve);
+
+        kit.space.width += 0.2;
+        let resized = study(&kit);
+        assert!(!Arc::ptr_eq(&original.bank, &resized.bank));
+        kit.space.treatment.physical = false;
+        let manual = study(&kit);
+        assert!(!Arc::ptr_eq(&resized.bank, &manual.bank));
+        kit.space.treatment.walls[1] = Material::Glass;
+        kit.space.damping *= 0.5;
+        assert!(Arc::ptr_eq(&manual.bank, &study(&kit).bank));
+        kit.space.rt60 += 0.1;
+        assert!(!Arc::ptr_eq(&manual.bank, &study(&kit).bank));
+    });
 }

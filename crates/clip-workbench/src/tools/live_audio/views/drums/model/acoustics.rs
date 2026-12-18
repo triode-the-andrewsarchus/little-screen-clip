@@ -203,8 +203,12 @@ impl Treatment {
         }
     }
 
-    pub fn surfaces(&self) -> (Quality, [Material; 6], Rug) {
-        (self.quality, self.walls, self.rug)
+    pub fn surfaces(&self) -> (Quality, [Material; 6], Option<Rug>) {
+        (
+            self.quality,
+            self.walls,
+            self.rug.enabled.then_some(self.rug),
+        )
     }
 
     pub fn material(&self, bounce: Bounce) -> Material {
