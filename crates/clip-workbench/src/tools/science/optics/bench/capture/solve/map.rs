@@ -147,8 +147,12 @@ impl Map {
         }
     }
     pub fn image(&self, view: View, angle: f32) -> RgbaImage {
-        RgbaImage::from_fn(self.size[0], self.size[1], |x, y| {
-            let k = (x + y * self.size[0]) as usize;
+        self.tile(view, angle, [0, 0], self.size)
+    }
+
+    pub fn tile(&self, view: View, angle: f32, [x0, y0]: [u32; 2], [w, h]: [u32; 2]) -> RgbaImage {
+        RgbaImage::from_fn(w, h, |x, y| {
+            let k = (x + x0 + (y + y0) * self.size[0]) as usize;
             let [r, g, b] = self.pixels[k].display(view, angle, self.quality.get(k));
             image::Rgba([r, g, b, 255])
         })

@@ -45,6 +45,25 @@ pub(super) fn export_plate_rgba(pixels: &RgbaImage, flip: bool) -> RgbaImage {
     image::imageops::flip_vertical(pixels)
 }
 
+pub(super) fn zoom_controls(ui: &mut Ui, label: &str, viewport: &mut Viewport, fit_scale: f32) {
+    if ui
+        .button(label)
+        .on_hover_text("Scroll to zoom · Drag to pan · Double-click to fit")
+        .clicked()
+    {
+        viewport.fit();
+    }
+    if ui
+        .button("1:1")
+        .on_hover_text("Zoom to native source pixel size")
+        .clicked()
+    {
+        viewport.zoom = (1. / (fit_scale * ui.ctx().pixels_per_point()).max(1e-3)).clamp(1., 64.);
+    }
+    let zoom_pct = (fit_scale * viewport.zoom * ui.ctx().pixels_per_point() * 100.).round();
+    ui.weak(format!("{zoom_pct:.0}%"));
+}
+
 impl Key {
     fn render(
         &self,
@@ -334,22 +353,7 @@ impl Preview {
                 ui.checkbox(&mut self.flip, "Flip plate").on_hover_text(
                     "Invert only the receiving plate vertically (real images invert across focus)",
                 );
-                if ui
-                    .button("Fit photos")
-                    .on_hover_text("Scroll to zoom · Drag to pan · Double-click to fit")
-                    .clicked()
-                {
-                    self.viewport.fit();
-                }
-                if ui
-                    .button("1:1")
-                    .on_hover_text("Zoom to native source pixel size")
-                    .clicked()
-                {
-                    self.viewport.zoom = (1. / self.last_fit_scale.max(1e-3)).clamp(1., 64.);
-                }
-                let zoom_pct = (self.last_fit_scale * self.viewport.zoom * 100.).round();
-                ui.weak(format!("{zoom_pct:.0}%"));
+                zoom_controls(ui, "Fit photos", &mut self.viewport, self.last_fit_scale);
                 self.output_size(ui, art.full);
                 if let Some(frame) = self.ready_frame() {
                     let pixels = frame.pixels.clone();

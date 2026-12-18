@@ -386,6 +386,27 @@ impl Capture {
             }
         }
     }
+    fn processing_status(&mut self, ui: &mut Ui) {
+        if self.job.is_some() {
+            ui.spinner();
+            let (stage, done, count) = self.progress.read();
+            if count > 0 {
+                ui.add(
+                    egui::ProgressBar::new(done as f32 / count as f32)
+                        .desired_width(172.)
+                        .text(format!(
+                            "{stage} · {:.0}%",
+                            100. * done as f64 / count as f64
+                        )),
+                );
+            } else {
+                ui.weak(format!("{stage}…"));
+            }
+            if ui.small_button("Cancel").clicked() {
+                self.job = None;
+            }
+        }
+    }
     fn viewer(&mut self, ui: &mut Ui, save: &mut ToolExport) {
         if let Some(e) = &self.error {
             ui.colored_label(ui.visuals().warn_fg_color, e);
@@ -411,29 +432,14 @@ impl Capture {
         let Some(r) = &self.result else {
             return;
         };
-        let (tex_id, size) = self.display.show(ui, r, self.view, self.angle);
+        let (tex_id, _) = self.display.show(ui, r, self.view, self.angle);
+        let size = vec2(r.map.size[0] as f32, r.map.size[1] as f32);
         let map = r.map.clone();
-        let preview = &r.preview;
+        let preview = &r.map;
         let angle = self.angle;
         let view = self.view;
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .button("Fit")
-                .on_hover_text("Scroll to zoom · Drag to pan · Double-click to fit")
-                .clicked()
-            {
-                self.viewport.fit();
-            }
-            if ui
-                .button("1:1")
-                .on_hover_text("Actual pixel size")
-                .clicked()
-            {
-                self.viewport.zoom = (1. / self.last_fit_scale.max(1e-3)).clamp(1., 64.);
-            }
-            let zoom_pct = (self.last_fit_scale * self.viewport.zoom * 100.).round();
-            ui.weak(format!("{zoom_pct:.0}%"));
-
+            preview::zoom_controls(ui, "Fit", &mut self.viewport, self.last_fit_scale);
             ui.separator();
             let png = map.clone();
             save.png_export(ui, "cpl-capture.png", move |_| Ok(png.image(view, angle)));
@@ -456,6 +462,7 @@ impl Capture {
             egui::Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
             egui::Color32::WHITE,
         );
+        self.display.detail(&p, r, (view, angle), area);
         if let Some(msg) = self.display.status() {
             let badge = egui::Rect::from_min_size(rect.min + vec2(6., 6.), vec2(147., 24.));
             p.rect_filled(badge, 4., egui::Color32::from_black_alpha(180));
@@ -572,19 +579,7 @@ impl Bench {
                 && ui.button("Fit original pixels").on_hover_text("Solve the overlap on the original sensor grid for native maps and exports.").clicked() {
                 self.capture.start(ui.ctx(),Request::Original);
             }
-            if self.capture.job.is_some() {
-                ui.spinner();
-                let (stage, done, count) = self.capture.progress.read();
-                if count>0 {
-                    ui.add(egui::ProgressBar::new(done as f32/count as f32).desired_width(172.)
-                        .text(format!("{stage} · {:.0}%",100.*done as f64/count as f64)));
-                } else {
-                    ui.weak(format!("{stage}…"));
-                }
-                if ui.small_button("Cancel").clicked() {
-                    self.capture.job = None;
-                }
-            }
+            self.capture.processing_status(ui);
             if ui.button("Clear set").clicked() {
                 self.capture = Capture {
                     active:self.capture.active.take(),
