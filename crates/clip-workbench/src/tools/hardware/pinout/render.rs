@@ -254,12 +254,14 @@ pub(super) fn draw_connector(
             &p,
             pos,
             pin_r,
-            pin_geom.shape,
-            opts.gender,
-            role_col,
-            x_sign,
-            th,
-            active,
+            PinPaint {
+                shape: pin_geom.shape,
+                fill: role_col,
+                gender: opts.gender,
+                x_sign,
+                active,
+                th,
+            },
         );
 
         if opts.show_pin_labels {
@@ -322,17 +324,24 @@ pub(super) fn draw_connector(
     hits
 }
 
-fn draw_pin_shape(
-    p: &egui::Painter,
-    pos: Pos2,
-    r: f32,
+struct PinPaint {
     shape: PinShape,
-    gender: Gender,
     fill: Color32,
+    gender: Gender,
     x_sign: f32,
-    th: CardTheme,
     active: bool,
-) {
+    th: CardTheme,
+}
+
+fn draw_pin_shape(p: &egui::Painter, pos: Pos2, r: f32, style: PinPaint) {
+    let PinPaint {
+        shape,
+        fill,
+        gender,
+        x_sign,
+        active,
+        th,
+    } = style;
     let border = Stroke::new(
         if active { 1.6 } else { 1.0 },
         if active { th.text } else { th.shell_stroke },
