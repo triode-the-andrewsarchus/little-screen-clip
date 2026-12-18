@@ -117,6 +117,16 @@ A small family of directly transmitted rays at one object position supplies powe
 - A centered square sensitive area of width w multiplies transfer by `sinc(π w fₓ) sinc(π w fᵧ)` with `sinc(t) = sin(t)/t`. Pixel pitch p sets Nyquist to `1/(2p)`. A nonzero MTF above Nyquist warns of aliasing. It is a presampling measurement.
 - The through-focus scan uses 17 detector positions on at most a 256² grid. The field survey uses seven object positions and at most 128². A design study allows five probes and 32² through 256² pupil grids. Review dense verification and compare the selected fields before applying a result. Search is local and tolerance distributions depend on the chosen bounds and seed.
 
+### Space-varying camera
+
+A regular [grid of PSFs](https://ansyshelp.ansys.com/public/views/secured/zemax/v26103/en/opticstudio_user_guide/OpticStudio_Help/topics/Image_Simulation.html) spans the source in each spectral band. Count samples over the complete entrance disk before applying vignetting. Each knot records throughput, best-fit image position, ray intercepts and centered wave PSFs with actual and flat phase. A completely blocked pupil has zero weight. Too few surviving rays to recover a pupil produce a diagnostic. The model needs a smooth, single-valued mapping without folds.
+
+For neighboring knots j with bilinear weights bⱼ, throughput Tⱼ, normalized blur hⱼ and distortion map D, the detector receives a sum of convolutions of hⱼ with the projection of **bⱼ Tⱼ I** through D. Weighting at the object preserves each point’s integrated contribution even where neighboring PSFs differ. Split source pixels at interpolation cell boundaries. Integrate the product of the linear weights and distribute the energy over each projected quadrilateral by area overlap. This is a piecewise-uniform approximation inside the footprint. Fine source sampling helps with large magnification or strong distortion. A blocked knot can borrow a neighboring affine mapping for coordinates only.
+
+- Convolution is linear with zero extension. Small kernels scatter directly. Larger kernels use padded overlap-add with 512² input tiles. Cropping retains contributing sources beyond the detector. A finite kernel keeps up to 256 integration samples on either side. Power outside this support is reported separately.
+- For a detector subcell smaller than three wave samples, multiply the OTF by two square aperture factors, one for the uniformly emitting subcell and one for collection. A [Bluestein transform](https://www.nature.com/articles/s41377-020-00362-z) evaluates the resulting intensity on the required grid. Use one period with fractional boundary weights. At coarser pitches, spread each PSF sample by subcell overlap as for geometric rays. Pixel fill integrates the center of a pixel by overlap with subcells.
+- The input is flat, unpolarized and spatially incoherent. RGB uses 656.3, 546.1 and 486.1 nm, with separate vignetting, distortion and focus. Radiometry follows relative bench source, entrance and plate gains, without a calibrated detector noise model. Unresolved pupil phase, truncated PSF wings, a sparse field grid and rapid changes at a stop can all bias a result. Compare multiple resolutions.
+
 ## Capture, calibration and uncertainty
 
 The [capture pipeline](../crates/clip-workbench/src/tools/science/optics/bench/capture) keeps the original sample precision. Use sRGB decoding for ordinary encoded photos and linear data for radiometric exports. Conversion precedes spatial averaging. A preview keeps the maximum of each contributing channel for clipping tests. A saturated highlight can be invisible in the mean. Whole-frame registration works on linear previews. Manual adjustments use original pixels, rotation and scale. Native fitting uses those transforms with a common overlap and bilinear sampling. The method assumes one coordinate transform per exposure. It cannot correct all parallax, changes of lighting, rolling shutter or independently moving objects.
@@ -139,6 +149,7 @@ Motion analysis compares independent intensity estimates on disjoint exposure se
 | Decoding | 8- and 16-bit RGB and supported linear floating rasters including TIFF and EXR. Explicit RAW development uses FlashRaw linear RGB with orientation and cropping, up to 128 MiB per input, without embedded-preview substitution. Support depends on sensor and codec. |
 | Full fit | 32-row tiles on workers, with cancellation and progress. Input frames and output maps remain in memory. 24 MP needs about 1.07 GiB for the RGB Stokes values alone, plus diagnostics, previews and input buffers. |
 | Wave preview | 64–1024 power-of-two samples before padding, with 1×, 2× or 4× padding up to 1024² total. Visible controls use 380–780 nm. Library grids admit 8–2048 samples per side. |
+| Hybrid camera | 3² to 13² field knots per line, 64² to 512² pupil samples, up to 16,777,216 grid samples across all pupils. Long edge 240–2048, with 1, 2 or 4 subpixels per axis up to 16,777,216 integration cells. The source is area-averaged in linear light up to 4096 pixels on its long edge. Display changes reuse the detector images. Sensor changes reuse the pupils. |
 | Original-pixel 4f | Uses a square transform with an even, smooth side up to 8192 and the photo centered at its native pitch. The estimated working limit is 3072 MiB. A large file can exceed this even at 1× padding. No automatic reduction on refusal. |
 | FFT | Time grows as `N² log N` and storage as `N²`. One 1024² double complex component costs 16 MiB. Each direction, spectral line and polarization component adds work. Coalesced previews reuse first-lens or train results where possible. |
 
@@ -190,6 +201,9 @@ Representative results from the included cases follow. Errors are relative L2 un
 
 | Reference and case | Observed error |
 | --- | ---: |
+| SciPy zoom FFT, off-center window | 1.02 × 10⁻¹⁴ |
+| SciPy nine-PSF projection, float detector | 2.34 × 10⁻⁸ |
+| SciPy incident, transmitted and landed flux | 2.60 × 10⁻¹⁵ |
 | SciPy direct Fresnel integral | 1.03 × 10⁻¹¹ |
 | SciPy Fraunhofer field including output phase | 1.53 × 10⁻⁹ |
 | SciPy finite, shifted, aberrated two-lens relay at detector | 4.10 × 10⁻¹¹ |

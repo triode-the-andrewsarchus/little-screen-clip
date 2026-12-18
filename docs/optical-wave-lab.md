@@ -175,7 +175,7 @@ The interferometers use explicit optical paths, splitter phases and polarization
 | **Bench → Straight train** | Jones propagation through smooth glass, lenses, crystals and thin screens | One left-to-right, untilted path |
 | **Bench → Folded paths** | Interference in an editable planar assembly of mirrors, splitters and thin elements | Paraxial envelopes around traced center rays, with open paths and small residual alignment errors |
 | **4f processor** | Coherent or partially coherent transparency and incoherent, polarized emitters | Independent pixels require a shift-invariant ideal relay. |
-| Hybrid image quality | Diffraction from a sampled geometric pupil, aberrations and design studies | Local evaluation at the selected field and wavelength |
+| Hybrid image quality | Diffraction from a sampled geometric pupil, aberrations and design studies | Point analysis or interpolated scalar imaging over a flat photograph |
 
 In **4f processor → Optics**, the **Ideal FFT** model has infinite, perfectly placed lenses. Drag a lens horizontally to change its focal length. **Fresnel**, **Angular** and **Band-limited** use four free-space gaps, finite clear radii, lens shifts, axial offsets, chromatic focal shifts and wavefront coefficients. Drag a real lens along the bench to change adjacent gaps or vertically to shift its axis. **Balance sampling for lens 1** changes the physical object width. Recheck your sampling and any fixed-size features.
 
@@ -252,7 +252,20 @@ The first **Strehl** value estimates the peak between detector samples. Hover it
 
 **Virtual shift** explores focus without editing the assembly. **Min RMS focus** fits a shift that reduces pupil-weighted wavefront error, with piston and tilt removed. This optimum may differ from the sharpest geometric spot or maximum contrast at a particular frequency. **Move plate here** applies it to the bench. **At plate** restores the physical observation plane.
 
-In **Optimize** or **Tolerances**, choose **Spot radius**, **RMS WFE** or **MTF**. For wave objectives set the wavelength and pupil density and add up to five field probes. Object coordinates are in source half-heights. The frequency axis at 0° is horizontal. Choose MTF in line pairs per mm and optionally include square pixels. A frequency above the sensor Nyquist limit can still have optical contrast before sampling. It cannot be uniquely recorded by that sensor. Inspect the higher-density verification before applying an optimization. The large camera preview remains geometric.
+In **Optimize** or **Tolerances**, choose **Spot radius**, **RMS WFE** or **MTF**. For wave objectives set the wavelength and pupil density and add up to five field probes. Object coordinates are in source half-heights. The frequency axis at 0° is horizontal. Choose MTF in line pairs per mm and optionally include square pixels. A frequency above the sensor Nyquist limit can still have optical contrast before sampling. It cannot be uniquely recorded by that sensor. Inspect the higher-density verification before applying an optimization. The main bench preview stays geometric. To try the new prescription with diffraction, return to **Image quality → Hybrid camera**.
+
+### Compare a whole photograph
+
+Choose **Hybrid camera** and try **Spoke chart** or the shared **Photo**. A grid of pupils samples different positions across the object. Wide fields can have very different center and corner detail even when the on-axis focus looks good.
+
+1. Start with the default 1:1 thin lens. The rear view reverses the photograph vertically. The geometric view projects rays. Flat phase keeps the pupil aperture, vignetting and image mapping while removing local wavefront error. Diffracted includes the measured optical path differences. At best focus the two wave views should agree for this lens.
+2. Switch to **Split**, pick **Flat phase**, then change **Shift** by a few micrometers. Drag the divider, pan away from the handle or hold Space to see the rays. Changing **Display** alters the brightness of all three previews without changing the linear measurements.
+3. Click a detail on the plate. The crosshair follows the corresponding object position in all views. **Field points** marks the measured pupil centers. The coordinates use the central wavelength’s distortion map. Blur and color can mix several source points at one pixel.
+4. Choose **Inspect … nm PSF** to measure that object point, including the current virtual focus. **Picked point** sets the field endpoint. Return to **Hybrid camera** and try **Focus here** for the nearest grid sample or **Crop here** to see the chosen area at the physical camera pitch. The crop stays on the sensor. **Whole plate** uses the chosen long edge to cover the frame.
+5. Increase the grid density for rapid changes across the picture, the pupil size for aliased wavefronts or clipped diffraction tails, and the subpixel count for detector integration. **Fill** is the sensitive area fraction of each square pixel. Compare successive settings before trusting a fine feature. **Power by wavelength** separates throughput, truncated blur, sensor boundaries and inactive area.
+6. Click the desired image and export a display PNG or linear floating-point TIFF. **Send to 4f** carries the linear detector image, physical width and wavelengths into the ideal relay as independent unpolarized emitters. It replaces the active high-precision source and retains the 4f mask. For frequency-dependent effects that need a single coherent field, explicitly choose an illuminated transparency.
+
+The hybrid image uses one direct, scalar path for each field ray from a flat photograph. It omits depth, polarization maps, ghosts and camera noise. A monochrome calculation uses linear luminance. RGB uses three independently imaged spectral samples. In compact windows expand **Optics & sensor** for sampling and focus, and **View** for comparison tools.
 
 ## Save and exchange optical data
 
