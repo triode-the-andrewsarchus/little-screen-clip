@@ -68,11 +68,11 @@ impl ResultSet {
             }
             match plane {
                 Plane::Object => return light.source.states()[i],
-                Plane::Spectrum => return light.fourier,
+                Plane::Spectrum => return light.before(i),
                 Plane::Filtered => {
                     let mask = self.plane(Plane::Mask).unwrap().field();
                     return light.pupil.transmit(
-                        light.fourier,
+                        light.before(i),
                         mask.samples()[i],
                         mask.grid().nm(),
                         mask.grid().xy(i),

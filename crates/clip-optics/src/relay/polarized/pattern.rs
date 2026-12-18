@@ -149,11 +149,16 @@ impl Plate {
 impl PolarMask {
     /// Stokes coordinates of the first pupil axis at the given mask
     /// sample. Its linear part vanishes at an unresolved q-plate core.
+    /// A completely opaque region has no transmitted axis and returns zero.
     pub fn axes(self, mask: &Field) -> impl Fn(usize) -> Stokes + '_ {
         let grid = mask.grid();
         let plate = Plate::new(self, grid.nm());
         move |index| {
-            let linear = plate.linear(grid.xy(index), mask.samples()[index]);
+            let sample = mask.samples()[index];
+            if sample == C::default() && self.partner(sample, C::from(1.)) == C::default() {
+                return [0.; 4];
+            }
+            let linear = plate.linear(grid.xy(index), sample);
             [1., linear.re, linear.im, plate.circular]
         }
     }

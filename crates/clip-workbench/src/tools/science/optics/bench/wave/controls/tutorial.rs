@@ -15,11 +15,12 @@ pub(in super::super) enum Guide {
     Polarization,
     Vortex,
     SortSpin,
+    TwoAngles,
     DrawAxes,
     Focus,
 }
 
-const EXAMPLES: [(Guide, &str); 13] = [
+const EXAMPLES: [(Guide, &str); 14] = [
     (Guide::Iris, "Open the iris"),
     (Guide::Crossed, "Separate two textures"),
     (Guide::Phase, "Reveal transparent cells"),
@@ -31,6 +32,7 @@ const EXAMPLES: [(Guide, &str); 13] = [
     (Guide::Polarization, "Cancel the background"),
     (Guide::Vortex, "Turn spin into a vortex"),
     (Guide::SortSpin, "Separate circular states"),
+    (Guide::TwoAngles, "Switch patterns with polarization"),
     (Guide::DrawAxes, "Paint a wave plate"),
     (Guide::Focus, "Defocus a real aperture"),
 ];
@@ -47,6 +49,43 @@ fn motifs() -> String {
     [(-0.5, 0.), (0., 0.), (0.5, 0.25)]
         .map(|(x, y)| pair(x, y))
         .join("+")
+}
+
+/// Left opening passes the horizontal diffraction orders of one
+/// copy. The vertical opening passes the other copy and swaps S and P.
+fn two_angles(s: &mut Settings, scale: f64, nm: f64) {
+    use clip_optics::{
+        illumination::Profile,
+        mask::paint::{Ink, Shape},
+        relay::polarized::Orientation,
+    };
+    s.amplitude = "0.5+0.24*cos(tau*4*x)+0.24*cos(tau*4*y)".into();
+    s.illumination.profile = Profile::Pair;
+    s.illumination.radius = 9. * nm * 1e-3;
+    s.polarized.jones = true;
+    s.polarized.analyze = true;
+    s.polarized.pupil.pattern.orientation = Orientation::Drawing;
+    s.polarized.pupil.delay_nm = nm * 0.5;
+    s.mask.preset = Preset::Formula;
+    s.mask.amplitude_expr = "0".into();
+    s.mask.phase_expr = "0".into();
+    let rectangle = |x: f64, dx: f64, dy: f64, ink| Stroke {
+        points: vec![
+            [(x - dx) * scale, -dy * scale],
+            [(x + dx) * scale, dy * scale],
+        ],
+        shape: Shape::Rectangle,
+        ink,
+        amplitude: 1.,
+        phase_deg: 90.,
+        conjugate: false,
+        ..Default::default()
+    };
+    s.mask.strokes = vec![
+        rectangle(-9., 5., 1.5, Ink::Amplitude),
+        rectangle(9., 1.5, 5., Ink::Amplitude),
+        rectangle(9., 1.5, 5., Ink::Phase),
+    ];
 }
 
 impl Guide {
@@ -166,6 +205,7 @@ impl Guide {
                 s.polarized.analyze = true;
                 s.polarized.detector.angle_deg = -45.;
             }
+            Self::TwoAngles => two_angles(&mut s, scale, nm),
             Self::Vortex | Self::SortSpin | Self::DrawAxes => self.plate(&mut s, nm, scale),
             Self::Focus => {
                 s.input = Input::Chart;
@@ -216,6 +256,9 @@ impl Guide {
             Self::SortSpin => {
                 "Each circular component goes its own way. Drag a shorter line on Pupil axes to push the spots apart. In Input, launch +V to leave one spot."
             }
+            Self::TwoAngles => {
+                "Choose Crossed to swap vertical for horizontal stripes. Two source angles light the same grid. The right opening rotates one pattern by 90°. Lower Degree under Input and watch the other pattern leak through."
+            }
             Self::DrawAxes => {
                 "A crossed analyzer reveals the frequencies that you turn by 90°. Paint near the center of Pupil axes or compare with Parallel."
             }
@@ -243,7 +286,8 @@ impl Lab {
                         self.link_error = None;
                         self.display = Default::default();
                         if s.polarized.pupil.pattern.varies() {
-                            self.display.frequency.zoom = 8.;
+                            self.display.frequency.zoom =
+                                if guide == Guide::TwoAngles { 4. } else { 8. };
                         }
                         self.editor = Default::default();
                         self.object = Default::default();
@@ -286,6 +330,27 @@ mod tests {
             &false.into(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn orthogonal_orders_switch_patterns_and_unpolarized_light_erases_separation() {
+        let mut s = Guide::TwoAngles.setup(550.);
+        s.samples = 64;
+        for (degree, analyzer) in [(1., 0.), (1., 90.), (0.25, 0.), (0., 90.)] {
+            s.polarized.degree = degree;
+            s.polarized.detector.angle_deg = analyzer;
+            let r = run(&s);
+            let sign = if analyzer == 0. { 1. } else { -1. };
+            let g = s.grid(550.).unwrap();
+            for (i, &actual) in r.detected.iter().enumerate() {
+                let [x, y] = g.xy(i);
+                let pattern =
+                    |x: f64| (0.5 + 0.24 * (std::f64::consts::TAU * 4. * x).cos()).powi(2);
+                let expected =
+                    0.25 * ((1. + sign * degree) * pattern(x) + (1. - sign * degree) * pattern(y));
+                assert!((actual - expected).abs() < 1e-10, "{actual} vs {expected}");
+            }
+        }
     }
 
     #[test]

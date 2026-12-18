@@ -302,8 +302,8 @@ impl Lab {
         });
         if s.mode == Mode::Relay && s.input.independent() {
             ui.weak("Independent emitters · uniform mean Fourier intensity before the mask · Stokes before the viewing analyzer.");
-        } else if s.mode == Mode::Relay && (s.coherence() < 1. || s.illumination.extended()) {
-            ui.weak("Fourier and detector views show mean intensity across source directions. Only the mask and transfer function have a single phase.");
+        } else if s.mode == Mode::Relay && s.averaged() {
+            ui.weak("Independent modes · mean power in each plane · phase belongs to the optical elements and transfer function.");
         }
         if self.link_error.is_some() && self.panel != Pane::Optics {
             ui.colored_label(
@@ -594,6 +594,8 @@ impl ResultSet {
         let component = if self.p_component { "P" } else { "S" };
         let ratio = if self.vector {
             format!("{component} phase")
+        } else if self.jones_relay && !self.coherent {
+            format!("{:+.3}× · Jones modes", self.magnification)
         } else if self.jones_relay {
             format!("{:+.3}× · Jones · {component} phase", self.magnification)
         } else {

@@ -70,8 +70,8 @@ fn monochromatic_readout_uses_the_reference_channel_for_all_source_models() {
     s.mask.phase_deg = -40.;
     s.mask.radius_mm = 0.1;
     let cancel = false.into();
-    for mode in 0..4 {
-        s.polarized.jones = mode == 1;
+    for mode in 0..5 {
+        s.polarized.jones = mode == 1 || mode == 4;
         s.polarized.analyze = s.polarized.jones;
         s.polarized.detector.angle_deg = 26.;
         if mode == 2 {
@@ -79,6 +79,11 @@ fn monochromatic_readout_uses_the_reference_channel_for_all_source_models() {
         }
         if mode == 3 {
             s.coherent = 0.6;
+        }
+        if mode == 4 {
+            s.polarized.degree = 0.58;
+            s.polarized.pupil.action = clip_optics::relay::polarized::Action::Reference;
+            s.polarized.launch.angle_deg = 43.;
         }
         let frame = evaluate(&s);
         let (terms, _) = frame

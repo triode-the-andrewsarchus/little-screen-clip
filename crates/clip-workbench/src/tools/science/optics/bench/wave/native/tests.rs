@@ -284,3 +284,27 @@ fn unpolarized_native_point_splits_into_opposite_circular_orders_without_request
         assert!((v[1] - expected).abs() < 1e-6, "({x}, {y}) {:?}", v);
     }
 }
+
+#[test]
+fn partial_polarization_and_source_share_reach_the_original_pixel_detector() {
+    let (mut p, assets) = scene(Input::Slide);
+    let s = &mut p.wave;
+    s.coherent = 0.38;
+    s.illumination.profile = clip_optics::illumination::Profile::Pair;
+    s.polarized.jones = true;
+    s.polarized.degree = 0.28;
+    s.polarized.analyze = true;
+    s.polarized.detector.angle_deg = 90.;
+    let options = Options::default();
+    assert_eq!(Plan::new(&p, &assets, options).unwrap().exposures, 3);
+    let result = run(&p, &assets, options);
+    let states = result.map.unwrap();
+    let pixels = &assets.photo.unwrap().1;
+    for ((p, rgb), state) in pixels.pixels().zip(result.rgb.pixels()).zip(&states.pixels) {
+        for (k, incident) in source::linear(p.0).into_iter().enumerate() {
+            assert!((state.i[k] - incident).abs() < 1e-6);
+            assert!((state.q[k] - 0.28 * incident).abs() < 1e-6);
+            assert!((rgb[k] - 0.36 * incident).abs() < 1e-6);
+        }
+    }
+}

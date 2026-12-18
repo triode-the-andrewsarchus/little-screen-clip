@@ -69,14 +69,47 @@ fn vector_import_preserves_both_components_through_the_ideal_relay_and_exports()
 }
 
 #[test]
-fn reject_angular_ensembles_before_attempting_a_coherent_projection() {
+fn extended_jones_sources_retain_stokes_and_hide_complex_phase() {
     let mut s = settings();
-    s.coherent = 0.5;
-    assert!(process::validate(&s).is_err());
-    s.coherent = 1.;
     s.illumination.profile = Profile::Pair;
     s.illumination.radius = 1.;
+    s.polarized.launch.angle_deg = 45.;
+    s.polarized.degree = 0.36;
+    s.coherent = 0.43;
+    s.polarized.pupil.delay_nm = 137.5;
+    let r = process::render(
+        &egui::Context::default(),
+        &s,
+        &Assets::default(),
+        550.,
+        Default::default(),
+        &false.into(),
+    )
+    .unwrap();
+    assert!(r.jones_relay && !r.coherent && r.output_light.is_some());
+    assert!(r.tile(View::Phase).is_none() && r.tile(View::OutputPhase).is_none());
+    assert!(r.tile(View::Polarization).is_some() && r.tile(View::Circular).is_some());
+    assert!(!r.exportable_plane(View::Output));
+    assert!(r.exportable_plane(View::Mask));
+    let g = s.grid(550.).unwrap();
+    for i in 0..g.size() {
+        let v = r.observed(Plane::Output, i);
+        let u = r.observed(Plane::Object, g.opposite(i));
+        assert!((v[0] - u[0]).abs() < 1e-9);
+        assert!((v[3] - 0.36 * u[0]).abs() < 1e-9);
+        let a = r.observed(Plane::Spectrum, i);
+        let b = r.observed(Plane::Filtered, i);
+        assert!((a[2] - 0.36 * a[0]).abs() < 1e-9 * a[0].max(1.));
+        assert!((b[3] - a[2]).abs() < 1e-9 * a[0].max(1.));
+    }
+    s.relay.model = Model::Angular;
+    assert!(process::validate(&s).is_err());
+    s.coherent = 1.;
+    assert!(process::validate(&s).is_ok());
+    s.mask.preset = Preset::Matched;
     assert!(process::validate(&s).is_err());
     s.illumination.profile = Profile::Point;
+    assert!(process::validate(&s).is_err());
+    s.polarized.degree = 1.;
     assert!(process::validate(&s).is_ok());
 }

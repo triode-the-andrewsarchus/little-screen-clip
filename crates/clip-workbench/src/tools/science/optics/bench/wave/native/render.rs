@@ -102,7 +102,7 @@ fn working_memory(
     polarized: bool,
     cuda: bool,
 ) -> Result<usize, String> {
-    let planes = if polarized && s.input.independent() && s.polarized.pupil.pattern.varies() {
+    let planes = if polarized && s.coherence() < 1. && s.polarized.pupil.pattern.varies() {
         8
     } else if polarized {
         4
@@ -120,7 +120,13 @@ fn working_memory(
         (_, None) => 32,
     };
     let planes = planes + usize::from(cuda) + usize::from(!s.object_mask.is_clear());
-    let per_pixel = if polarized { 96 } else { 40 };
+    let per_pixel = if s.jones_relay() {
+        128
+    } else if polarized {
+        96
+    } else {
+        40
+    };
     let bytes =
         (layout.side() * layout.side()) * (planes * 16 + extra) + layout.pixels() * per_pixel;
     // Resizing the imported mask also holds a linear copy of its
@@ -247,10 +253,16 @@ impl Detector {
         };
         if s.jones_relay() {
             let setup = s.polarized;
-            let output = beam.jones(s.illumination, setup.launch, setup.pupil, s.patch, field)?;
+            let output = beam.jones_modes(
+                s.illumination,
+                s.launch(),
+                setup.pupil,
+                s.patch,
+                field,
+                || progress.advance(),
+            )?;
             self.warnings.extend(output.warnings);
             self.record(setup, band, output.states);
-            progress.advance();
         } else if !self.pixels.is_empty() {
             self.warnings
                 .extend(s.polarized.pupil.pattern.warning(beam.pupil()?));

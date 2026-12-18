@@ -497,6 +497,18 @@ fn render_patterned_pupil() {
             );
         }
     }
+    h.get_by_label("Try a 4f experiment").click();
+    h.run_steps(3);
+    h.get_by_label("Switch patterns with polarization").click();
+    h.hover_at(egui::pos2(860., 22.));
+    capture(&mut h, "two-angles");
+    h.get_by_label("Crossed").click();
+    capture(&mut h, "two-angles-crossed");
+    assert!(h.state().bench.wave.job.result.as_ref().unwrap().reanalyzed);
+    h.get_by_label("Input").click();
+    h.state_mut().bench.project.wave.polarized.degree = 0.27;
+    h.hover_at(egui::pos2(860., 22.));
+    capture(&mut h, "two-angles-mixed");
 }
 
 #[test]

@@ -36,7 +36,22 @@ impl ResultSet {
         let gate = window.mask(false).fixed(mask.grid(), None, cancel)?;
         let mut probe = Selection::new(&s.relay, &gate, cancel)?;
         let analyzer = s.polarized.analyze.then_some(s.polarized.detector);
-        let samples = if let Some(emitter) = &self.emitter {
+        let incident = || {
+            self.cache
+                .reference_beam()
+                .ok_or("No incident modes are available.")
+        };
+        let samples = if self.coherent {
+            self.project_window(&mut probe, analyzer)?
+        } else if self.jones_relay {
+            probe.modes(
+                incident()?.modes(s),
+                mask,
+                s.polarized.pupil,
+                analyzer,
+                &self.detected,
+            )?
+        } else if let Some(emitter) = &self.emitter {
             probe.emitter(
                 &emitter.source,
                 mask,
@@ -44,14 +59,8 @@ impl ResultSet {
                 analyzer,
                 &self.detected,
             )?
-        } else if !self.coherent {
-            let front = self
-                .cache
-                .reference_front()
-                .ok_or("No incident modes are available.")?;
-            probe.mixed(front, mask, s.coherence(), &self.detected)?
         } else {
-            self.project_window(&mut probe, analyzer)?
+            probe.mixed(&incident()?.front, mask, s.coherence(), &self.detected)?
         };
         Ok((samples.into(), probe.warnings))
     }

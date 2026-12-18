@@ -78,12 +78,7 @@ impl Band<'_> {
         cancelled(self.cancel)?;
         let states: Vec<_> = frame.out.samples().map(stokes).collect();
         let signal = s.polarized.readings(&states);
-        let m = relay.magnification(self.nm);
-        let ratio = if relay.model == Model::Ideal {
-            relay.magnification(self.reference_nm) / m
-        } else {
-            1.
-        };
+        let (m, ratio) = self.scales();
         colors.add(
             self.channel,
             beam.amplitude()?.as_ref(),

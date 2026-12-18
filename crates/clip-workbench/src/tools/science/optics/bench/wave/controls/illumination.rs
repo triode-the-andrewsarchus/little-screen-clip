@@ -155,12 +155,9 @@ fn visibility(ui: &mut Ui, modes: &[Direction], width_mm: f64, nm: f64) {
 pub(super) fn controls(ui: &mut Ui, s: &mut Settings, nm: f64) {
     ui.separator();
     let reference = s.reference_nm(nm);
-    let pair = s.jones_relay();
     let source = &mut s.illumination;
-    if !pair {
-        profile(ui, source);
-    }
-    if !pair && source.profile != Profile::Point {
+    profile(ui, source);
+    if source.profile != Profile::Point {
         ui.weak(
             "Each direction illuminates the same object. The detector sums weighted intensities.",
         );
@@ -173,9 +170,6 @@ pub(super) fn controls(ui: &mut Ui, s: &mut Settings, nm: f64) {
             number(ui, label, v, -500.0..=500., "", 0.01);
         }
     });
-    if pair {
-        return;
-    }
     extent(ui, source);
     if source.extended() {
         match source.modes() {

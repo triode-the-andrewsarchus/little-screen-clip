@@ -55,11 +55,11 @@ pub(super) struct Texture {
 }
 
 impl Cache {
-    pub(super) fn reference_front(&self) -> Option<&Front> {
+    pub(super) fn reference_beam(&self) -> Option<&Incident> {
         self.bands
             .iter()
             .find(|(k, _)| k.band.is_none_or(|i| i == 1))
-            .map(|(_, beam)| &beam.front)
+            .map(|(_, beam)| beam.as_ref())
     }
 
     // Keep the windowed transform independent of the second lens and all
@@ -123,6 +123,17 @@ impl Settings {
 }
 
 impl Band<'_> {
+    pub fn scales(&self) -> (f64, f64) {
+        let relay = self.s.relay;
+        let m = relay.magnification(self.nm);
+        let ratio = if relay.model == Model::Ideal {
+            relay.magnification(self.reference_nm) / m
+        } else {
+            1.
+        };
+        (m, ratio)
+    }
+
     fn first_key(&self) -> Result<FirstKey, String> {
         let (s, assets) = (self.s, self.assets);
         Ok(FirstKey {
@@ -331,12 +342,9 @@ pub(super) fn validate(s: &Settings) -> Result<(), String> {
     if !s.valid() {
         return Err("Check grid size, wave settings and mask drawing limits.".into());
     }
-    if s.mode == Mode::Relay && (s.coherence() < 1. || s.illumination.extended()) {
-        if s.jones_relay() {
-            return Err("Jones relay needs a coherent point source at full share. Choose Point or return to scalar imaging.".into());
-        }
+    if s.mode == Mode::Relay && s.averaged() {
         if s.mask.preset.adaptive() {
-            return Err("Spectrum-dependent masks need a single coherent field. Choose a point source at 100% share or a fixed mask.".into());
+            return Err("Spectrum-dependent masks need a single coherent field. Choose a fixed mask or a fully polarized point at 100% source share.".into());
         }
         if s.coherence() < 1. && s.relay.model != Model::Ideal {
             return Err("Independent pixels require the ideal relay. Use a 100% angular source share with a transparency for finite lenses.".into());
@@ -397,19 +405,14 @@ impl Band<'_> {
                 result.planes.push((Plane::Transparency, plate.clone()));
             }
         }
+        if beam.light.is_some() || s.jones_relay() && s.averaged() {
+            return self.incoherent(result, colors, &beam, mask);
+        }
         if s.jones_relay() {
             return self.coherent_pair(result, colors, &beam, mask);
         }
-        if let Some(light) = &beam.light {
-            return self.incoherent(result, colors, front, light, mask);
-        }
         let frame = s.relay.finish(front, mask, s.coherence(), self.cancel)?;
-        let m = s.relay.magnification(self.nm);
-        let ratio = if s.relay.model == Model::Ideal {
-            s.relay.magnification(self.reference_nm) / m
-        } else {
-            1.
-        };
+        let (m, ratio) = self.scales();
         colors.add(
             self.channel,
             &front.object,
@@ -492,7 +495,7 @@ pub(super) fn render(
     result.coherent = if result.vector {
         result.ensemble.is_none()
     } else {
-        s.coherence() == 1. && !s.illumination.extended()
+        !s.averaged()
     };
     if s.mode == Mode::Relay {
         result.reference = Arc::new(std::mem::take(&mut colors.reference));

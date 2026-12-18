@@ -496,7 +496,11 @@ fn cached_analyzer_rebuilds_only_output_and_difference_and_matches_full_rgb_prop
     let assets = measured_assets(108, [1., 0.33, -0.87, 0.]);
     let cancel = std::sync::atomic::AtomicBool::new(false);
     let ctx = egui::Context::default();
-    for input in [Input::StokesEmitter, Input::Formula] {
+    for (input, extended) in [
+        (Input::StokesEmitter, false),
+        (Input::Formula, false),
+        (Input::Formula, true),
+    ] {
         let mut p = Project::default();
         let s = &mut p.wave;
         s.input = input;
@@ -510,6 +514,11 @@ fn cached_analyzer_rebuilds_only_output_and_difference_and_matches_full_rgb_prop
         s.polarized.launch.angle_deg = 45.;
         s.polarized.pupil.action = clip_optics::relay::polarized::Action::Reference;
         s.polarized.pupil.delay_nm = 93.;
+        if extended {
+            s.illumination.profile = clip_optics::illumination::Profile::Pair;
+            s.polarized.degree = 0.64;
+            s.coherent = 0.7;
+        }
         let compute =
             |s: &Settings| render(&ctx, s, &assets, 550., Default::default(), &cancel).unwrap();
         let before = compute(s);

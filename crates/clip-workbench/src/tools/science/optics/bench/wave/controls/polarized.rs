@@ -89,27 +89,37 @@ fn axis(ui: &mut Ui, a: &mut Axis) {
 
 pub(super) fn illumination(ui: &mut Ui, s: &mut Settings) {
     ui.separator();
-    ui.checkbox(&mut s.polarized.jones, "Coherent Jones relay")
-        .on_hover_text("Carry both transverse electric field components through both lenses and the mask. Requires one coherent direction.");
+    ui.checkbox(&mut s.polarized.jones, "Polarized Jones relay")
+        .on_hover_text("Propagate both field components through both lenses. Sum the Stokes vectors of independent directions and polarizations.");
     if !s.jones_relay() {
         return;
     }
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Phase of");
-        ui.selectable_value(&mut s.p_component, false, "S");
-        ui.selectable_value(&mut s.p_component, true, "P");
-    });
+    if !s.averaged() || s.input == Input::Complex {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(if s.averaged() {
+                "Texture from"
+            } else {
+                "Phase of"
+            });
+            ui.selectable_value(&mut s.p_component, false, "S");
+            ui.selectable_value(&mut s.p_component, true, "P");
+        });
+    }
     if s.input == Input::Complex {
         ui.weak("Both input components propagate. Texture peaks and adaptive masks use the selected component as reference.");
     } else {
         ui.label("Incident polarization");
+        ui.add(Slider::new(&mut s.polarized.degree,0.0..=1.).text("Degree"))
+            .on_hover_text("0 is unpolarized. 1 is fully polarized. Independent orthogonal modes carry (1 ± degree)/2 of each direction’s power.");
         ui.push_id("launch-axis", |ui| axis(ui, &mut s.polarized.launch));
     }
-    if (s.coherence() < 1. || s.illumination.extended())
-        && ui.button("Use one coherent direction").clicked()
-    {
-        s.coherent = 1.;
-        s.illumination.profile = clip_optics::illumination::Profile::Point;
+    if s.averaged() {
+        ui.weak("The detector averages Stokes vectors. Choose a fixed mask to compare independent modes.");
+        if ui.button("Use a single Jones field").clicked() {
+            s.coherent = 1.;
+            s.polarized.degree = 1.;
+            s.illumination.profile = clip_optics::illumination::Profile::Point;
+        }
     }
 }
 
@@ -287,7 +297,9 @@ impl Lab {
 
 pub(super) fn local_axis(ui: &mut Ui, [i, q, u, v]: [f64; 4]) {
     ui.strong("First eigenpolarization");
-    if q.hypot(u).hypot(v) < 0.99999 {
+    if i == 0. {
+        ui.weak("Opaque · neither polarization is transmitted.");
+    } else if q.hypot(u).hypot(v) < 0.99999 {
         ui.weak("Unresolved axis · averaged Jones matrix at the defect.");
     } else {
         show_state(ui, [i, q, u, v]);

@@ -154,15 +154,7 @@ impl Exposure<'_> {
         sample: impl Fn(usize) -> C + Send + Sync,
         mut advance: impl FnMut(),
     ) -> Result<PolarizedOutput, String> {
-        launch.check()?;
-        self.check_source(source, launch.share, patch)?;
-        if !element.valid() {
-            return Err("Check the polarization of the pupil.".into());
-        }
-        if launch.degree < 1. && self.mask.preset.adaptive() {
-            return Err("A partially polarized source needs a fixed mask.".into());
-        }
-        let plan = source.mixture(launch.share)?;
+        let plan = self.plan(source, launch, element, patch)?;
         let mut warnings = source.warnings(self.grid, self.extent_mm(), &plan.directions);
         warnings.extend(element.pattern.warning(self.pupil()?));
         let mut mask = None;
@@ -191,22 +183,51 @@ impl Exposure<'_> {
         }
         drop(mask);
         if plan.independent > 0. {
-            let unit = launch.state();
-            let states = self.stokes(element, |i| {
-                let v = sample(i).norm_sqr();
-                unit.map(|x| x * v)
-            })?;
-            for (dst, v) in sum.iter_mut().zip(states) {
-                for (x, y) in dst.iter_mut().zip(v) {
-                    *x += plan.independent * f64::from(y);
-                }
-            }
+            self.include_independent(&mut sum, launch, element, sample)?;
             advance();
         }
         warnings.sort();
         warnings.dedup();
         let states = sum.into_iter().map(compact).collect::<Result<_, _>>()?;
         Ok(PolarizedOutput { states, warnings })
+    }
+
+    fn plan(
+        &self,
+        source: Source,
+        launch: Launch,
+        element: PolarMask,
+        patch: Option<Region>,
+    ) -> Result<crate::illumination::Mixture, String> {
+        launch.check()?;
+        self.check_source(source, launch.share, patch)?;
+        if !element.valid() {
+            return Err("Check the polarization of the pupil.".into());
+        }
+        if launch.degree < 1. && self.mask.preset.adaptive() {
+            return Err("A partially polarized source needs a fixed mask.".into());
+        }
+        source.mixture(launch.share)
+    }
+
+    fn include_independent(
+        &self,
+        sum: &mut [Stokes],
+        launch: Launch,
+        element: PolarMask,
+        sample: impl Fn(usize) -> C + Send + Sync,
+    ) -> Result<(), String> {
+        let unit = launch.state();
+        let states = self.stokes(element, |i| {
+            let v = sample(i).norm_sqr();
+            unit.map(|x| x * v)
+        })?;
+        for (dst, v) in sum.iter_mut().zip(states) {
+            for (x, y) in dst.iter_mut().zip(v) {
+                *x += (1. - launch.share) * f64::from(y);
+            }
+        }
+        Ok(())
     }
 
     fn integrate_pair(&self, sum: &mut [Stokes], field: &Jones, w: f64) -> Result<(), String> {
