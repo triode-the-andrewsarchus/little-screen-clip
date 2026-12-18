@@ -244,9 +244,13 @@ fn invert(field: &Stack, cancel: &AtomicBool) -> Option<Stack> {
 /// the polarization of an emitting source or its brightness weighting.
 #[derive(Default)]
 pub(in super::super) struct Samples<'a> {
-    pub angular: [Option<Stack>; 2],
     images: [Option<Arc<Light>>; 2],
-    maps: [Option<Cow<'a, [Pixel]>>; 2],
+    emission: [Option<Measurement<'a>>; 2],
+}
+
+enum Measurement<'a> {
+    Plane(Cow<'a, [Pixel]>),
+    Angular(Stack),
 }
 
 #[derive(Clone, Copy, Default)]
@@ -272,6 +276,26 @@ impl Usage {
 }
 
 impl<'a> Input<'a> {
+    fn calibrated(
+        self,
+        map: &'a Map,
+        size: [u32; 2],
+        negative: bool,
+        cancel: &AtomicBool,
+    ) -> Option<Measurement<'a>> {
+        let Some(field) = self.cache.and_then(|cache| cache.angular.as_deref()) else {
+            return map
+                .camera_samples(size, negative, cancel)
+                .map(Measurement::Plane);
+        };
+        let field = if negative {
+            invert(field, cancel)?
+        } else {
+            field.clone()
+        };
+        field.resized(size, cancel).ok().map(Measurement::Angular)
+    }
+
     pub fn prepare(
         self,
         scene: &[Part],
@@ -283,16 +307,7 @@ impl<'a> Input<'a> {
             let negative = k == 1;
             let measured = self.map.filter(|_| usage.emitter);
             if let Some(map) = measured {
-                if let Some(field) = self.cache.and_then(|cache| cache.angular.as_deref()) {
-                    let field = if negative {
-                        invert(field, cancel)?
-                    } else {
-                        field.clone()
-                    };
-                    result.angular[k] = Some(field.resized(size, cancel).ok()?);
-                } else {
-                    result.maps[k] = Some(map.camera_samples(size, negative, cancel)?);
-                }
+                result.emission[k] = Some(self.calibrated(map, size, negative, cancel)?);
             }
             if usage.slide || (usage.emitter && measured.is_none()) {
                 result.images[k] = Some(self.light(
@@ -312,7 +327,17 @@ impl Samples<'_> {
     }
 
     pub fn map(&self, negative: bool) -> Option<&[Pixel]> {
-        self.maps[usize::from(negative)].as_deref()
+        match self.emission[usize::from(negative)].as_ref()? {
+            Measurement::Plane(samples) => Some(samples),
+            Measurement::Angular(_) => None,
+        }
+    }
+
+    pub fn angular(&self, negative: bool) -> Option<&Stack> {
+        match self.emission[usize::from(negative)].as_ref()? {
+            Measurement::Angular(field) => Some(field),
+            Measurement::Plane(_) => None,
+        }
     }
 
     pub fn channel(&self, source: &Part, i: usize, c: usize) -> [f32; 4] {

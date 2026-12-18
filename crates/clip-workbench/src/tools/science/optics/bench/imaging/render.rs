@@ -269,8 +269,8 @@ impl Target<'_> {
 
     fn components<'b>(&self, source: &'b Samples<'_>, band: usize) -> Channel<'b> {
         let part = self.camera.source;
-        let angular = source.angular[usize::from(part.negative)]
-            .as_ref()
+        let angular = source
+            .angular(part.negative)
             .filter(|_| part.is_photo_source());
         Channel {
             angular,

@@ -37,17 +37,18 @@ fn measured_light_reproduces_four_exposures_through_the_bench() {
     let source = field.image(View::Total, 0.);
     scene.push(Part::new(Kind::Polarizer, 110.));
     scene[3].half = 80.;
+    let input = Input {
+        photo: &source,
+        map: Some(&field),
+        depth: None,
+        cache: None,
+    };
     for (i, expected) in values.into_iter().enumerate() {
         scene[3].light.axis = 45. * i as f64;
         let plate = expose(
             &scene,
             None,
-            Input {
-                photo: &source,
-                map: Some(&field),
-                depth: None,
-                cache: None,
-            },
+            input,
             Quality::Full,
             &false.into(),
             &Default::default(),
@@ -64,12 +65,7 @@ fn measured_light_reproduces_four_exposures_through_the_bench() {
     let output = expose(
         &scene,
         Some(550.),
-        Input {
-            photo: &source,
-            map: Some(&field),
-            depth: None,
-            cache: None,
-        },
+        input,
         Quality::Full,
         &false.into(),
         &Default::default(),
