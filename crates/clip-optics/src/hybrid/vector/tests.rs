@@ -95,3 +95,28 @@ fn unresolved_opposite_phases_report_the_lost_flux_without_inventing_a_bright_sp
     );
     assert!(p.focus(0., false, &true.into()).is_err());
 }
+
+#[test]
+fn crossed_and_elliptical_analyzers_follow_the_same_cached_response() {
+    use crate::field::jones::Axis;
+    use std::sync::Arc;
+    let qwp = Matrix::between(0., 0., [C::from(1.), C::i()]);
+    let p = VectorPupil::new(SIDE, 550., Model::Paraxial, rays(|_, _| qwp)).unwrap();
+    let f = Focus::new(Arc::new(p), 0., false, &false.into()).unwrap();
+    let input = [1., 0., 1., 0.];
+    for (chi, t) in [(-45., 0.), (45., 1.), (0., 0.5)] {
+        let analyzer = Some(Axis {
+            angle_deg: 0.,
+            ellipticity_deg: chi,
+        });
+        let measurement = f.measure(input, analyzer, &false.into()).unwrap();
+        close(measurement.response.gain, t);
+        close(measurement.states.iter().map(|v| v[3]).sum::<f64>(), 1.);
+        if t > 0. {
+            close(measurement.response.strehl, 1.);
+            close(measurement.response.transfer(0., 0., 0.).unwrap().re, 1.);
+        }
+    }
+    assert!(f.measure([1., 1., 1., 0.], None, &false.into()).is_err());
+    assert!(f.at(true, SIDE * SIDE).is_none());
+}

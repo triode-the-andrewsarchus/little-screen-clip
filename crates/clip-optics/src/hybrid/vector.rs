@@ -3,11 +3,13 @@
 //! operator retains the ratio, leakage, handedness and phase of its channels.
 //! Project the operator with the same flux weights as the scalar wavefront.
 use super::{Model, Pupil, Ray};
+mod point;
 use crate::{
     C,
     field::{Grid, jones::Matrix, phasor},
     pupil::Amplitude,
 };
+pub use point::{Focus, Measurement};
 use std::sync::atomic::AtomicBool;
 
 pub struct VectorPupil {

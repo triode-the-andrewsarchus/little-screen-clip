@@ -1,6 +1,9 @@
 //! Transverse Jones fields, expressed in the same S/P basis as the ray engine.
 //! A polarized coherent mode always has unit polarization where its power is
 //! nonzero. Incoherent mixtures are summed in Stokes space at the detector.
+mod basis;
+pub(crate) use basis::validate;
+pub use basis::{Axis, Basis, Stokes};
 mod matrix;
 use super::{Field, Grid, Propagation, phasor};
 use crate::C;
