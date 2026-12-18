@@ -1,5 +1,6 @@
-//! Coalesce fast pointer edits. Only the latest key may publish. Keep the
-//! previous result visible and labeled while the replacement is computed.
+//! Coalesce edits behind a single live preview. During a gesture finish
+//! small frames between pointer events. Only the exact, settled request
+//! enables exports. Switching the input or model supersedes any preview.
 use super::{
     process::{self, ResultSet},
     *,
@@ -16,6 +17,24 @@ struct Key {
     mask: Option<TextureId>,
     complex: Option<FieldId>,
     scene: Arc<[super::super::Part]>,
+}
+
+impl Key {
+    fn live_frame_for(&self, next: &Self) -> bool {
+        let a = &self.settings;
+        let b = &next.settings;
+        a.samples * a.padding <= 256
+            && a.mode == b.mode
+            && a.input == b.input
+            && a.object_beam == b.object_beam
+            && a.experiment.kind == b.experiment.kind
+            && a.rgb == b.rgb
+            && a.padding == b.padding
+            && self.photo == next.photo
+            && self.mask == next.mask
+            && self.complex == next.complex
+            && self.scene == next.scene
+    }
 }
 
 #[derive(Default)]
@@ -41,18 +60,34 @@ impl Preview {
         let Some((done, out)) = AsyncSlot::take_ready(&mut self.pending) else {
             return;
         };
-        if done != *key {
+        self.publish(done, key, out.map_err(|e| e.to_string()).and_then(|x| x));
+        ctx.request_repaint();
+    }
+
+    fn publish(&mut self, done: Key, key: &Key, out: Result<ResultSet, String>) {
+        if done != *key
+            && (!done.live_frame_for(key) || out.is_err() || self.completed.as_ref() == Some(key))
+        {
             return;
         }
         self.completed = Some(done);
-        match out.map_err(|e| e.to_string()).and_then(|x| x) {
+        match out {
             Ok(result) => {
                 self.result = Some(Arc::new(result));
                 self.error = None;
             }
             Err(msg) => self.error = Some(msg),
         }
-        ctx.request_repaint();
+    }
+
+    pub fn exportable(&self, settings: &Settings) -> bool {
+        !self.busy
+            && !self.draft
+            && self.error.is_none()
+            && self
+                .completed
+                .as_ref()
+                .is_some_and(|k| k.settings == *settings)
     }
 
     pub fn tick(&mut self, ctx: &egui::Context, project: &Project, assets: Assets) {
@@ -88,7 +123,7 @@ impl Preview {
         }
         ctx.request_repaint_after(Duration::from_millis(18));
         if let Some(job) = &self.pending {
-            if job.key == key || job.task.started_at.elapsed() < Duration::from_millis(28) {
+            if job.key == key || job.key.live_frame_for(&key) {
                 return;
             }
             self.pending = None;
@@ -107,5 +142,50 @@ impl Preview {
             image
         });
         self.pending = Some(AsyncSlot::new(key, task));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_drag_can_publish_small_frames_but_only_the_final_request_can_export() {
+        let first = Key {
+            settings: Settings {
+                samples: 128,
+                padding: 2,
+                ..Default::default()
+            },
+            nm: 550.,
+            photo: Some(TextureId::Managed(1)),
+            mask: None,
+            complex: None,
+            scene: Arc::default(),
+        };
+        let mut next = first.clone();
+        next.settings.mask.radius_mm = 0.1;
+        let mut job = Preview::default();
+        assert!(first.live_frame_for(&next));
+        job.publish(first.clone(), &next, Ok(ResultSet::default()));
+        assert!(job.result.is_some());
+        assert!(!job.exportable(&next.settings));
+        let mut other = first.clone();
+        other.photo = Some(TextureId::Managed(2));
+        assert!(!other.live_frame_for(&next));
+        let report = job.result.clone().unwrap();
+        job.publish(other, &next, Ok(ResultSet::default()));
+        job.publish(first.clone(), &next, Err("Old error".into()));
+        assert!(job.error.is_none() && Arc::ptr_eq(&report, job.result.as_ref().unwrap()));
+        job.publish(next.clone(), &next, Ok(ResultSet::default()));
+        job.draft = true;
+        assert!(!job.exportable(&next.settings));
+        job.draft = false;
+        assert!(job.exportable(&next.settings));
+        job.publish(first, &next, Ok(ResultSet::default()));
+        assert!(job.exportable(&next.settings));
+        let mut high = next.clone();
+        high.settings.samples = 512;
+        assert!(!high.live_frame_for(&next));
     }
 }

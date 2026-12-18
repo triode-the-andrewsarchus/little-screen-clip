@@ -240,19 +240,19 @@ impl Stroke {
         g: Grid,
         dest: &mut [C],
         base: &[C],
+        coverage: &mut [f32],
         cancel: &AtomicBool,
     ) -> Result<(), String> {
         if self.points.is_empty() {
             return Ok(());
         }
-        let mut coverage = vec![0f32; g.size()];
         self.coverage(
             Raster {
                 size: [g.side(); 2],
                 origin_px: [(g.side() / 2) as f64; 2],
                 pitch_mm: g.pitch_mm(),
             },
-            &mut coverage,
+            coverage,
             cancel,
         )?;
         let phase = self.phase_deg.to_radians();

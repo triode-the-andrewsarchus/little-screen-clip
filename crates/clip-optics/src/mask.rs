@@ -223,28 +223,44 @@ impl Mask {
         } else {
             1.
         };
-        let mut plane = Vec::with_capacity(g.size());
-        for (i, z) in data.iter().enumerate() {
-            if i % g.side() == 0 && cancel.load(Ordering::Relaxed) {
-                return Err("Cancelled".into());
+        let mut plane = vec![C::default(); g.size()];
+        crate::try_tiles(plane.chunks_mut(g.side()).enumerate(), |(row, line)| {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Cancelled".to_owned());
             }
-            let [x, y] = g.xy(i);
-            let h = if let Some(eq) = &formula {
-                eq.sample(x - self.center_mm[0], y - self.center_mm[1], g.nm())?
-            } else if self.preset.adaptive() {
-                self.adapt(*z, peak)
-            } else {
-                self.passive([x, y], g.pitch_mm())
-            };
-            plane.push(h * image.map_or(C::from(1.), |v| v[i]) * self.transmission);
-        }
-        if !self.strokes.is_empty() {
-            let base = plane.clone();
-            for stroke in &self.strokes {
-                stroke.apply(g, &mut plane, &base, cancel)?;
+            for (x, pixel) in line.iter_mut().enumerate() {
+                let i = row * g.side() + x;
+                let [x, y] = g.xy(i);
+                let h = if let Some(eq) = &formula {
+                    eq.sample(x - self.center_mm[0], y - self.center_mm[1], g.nm())?
+                } else if self.preset.adaptive() {
+                    self.adapt(data[i], peak)
+                } else {
+                    self.passive([x, y], g.pitch_mm())
+                };
+                *pixel = h * image.map_or(C::from(1.), |v| v[i]) * self.transmission;
             }
-        }
+            Ok(())
+        })?;
+        self.paint(g, &mut plane, cancel)?;
         Field::from_samples(g, plane)
+    }
+
+    fn paint(
+        &self,
+        g: crate::field::Grid,
+        plane: &mut [C],
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        if self.strokes.is_empty() {
+            return Ok(());
+        }
+        let mut coverage = vec![0f32; g.size()];
+        let base = plane.to_vec();
+        for stroke in &self.strokes {
+            stroke.apply(g, plane, &base, &mut coverage, cancel)?;
+        }
+        Ok(())
     }
 
     fn adapt(&self, z: C, peak: f64) -> C {

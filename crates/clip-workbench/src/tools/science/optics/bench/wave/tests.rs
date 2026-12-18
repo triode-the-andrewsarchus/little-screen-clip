@@ -300,3 +300,22 @@ fn adjustable_independent_lines_keep_the_green_diagnostics_even_with_duplicate_w
     s.wavelengths[1] = f64::NAN;
     assert!(!s.valid());
 }
+
+#[test]
+fn physical_probes_follow_resolution_changes_and_related_planes() {
+    let draft = Grid::new(128, 0.01, 532.).unwrap();
+    let high = Grid::new(512, 0.0025, 532.).unwrap();
+    let mut d = display::Display {
+        sample: Some((View::Input, [0.11, -0.13])),
+        ..Default::default()
+    };
+    for grid in [draft, high] {
+        let [x, y] = grid.xy(d.probe(View::InputPhase, grid).unwrap());
+        assert!((x - 0.11).abs().max((y + 0.13).abs()) < 1e-12);
+    }
+    assert!(d.probe(View::Log, draft).is_none());
+    d.sample = Some((View::Log, [0.08, 0.04]));
+    assert_eq!(d.probe(View::Mask, high), d.probe(View::Phase, high));
+    d.sample = Some((View::Mask, [3., 2.]));
+    assert!(d.probe(View::Mask, high).is_none());
+}

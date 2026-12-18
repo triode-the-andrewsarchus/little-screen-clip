@@ -113,7 +113,7 @@ pub(super) struct Tile {
 pub(super) struct ColorPlanes {
     input: Vec<[f32; 3]>,
     output: Vec<[f32; 3]>,
-    difference: Vec<[f32; 3]>,
+    pub difference: Vec<[f32; 3]>,
 }
 
 /// Resample independent intensity bands at the same physical detector
@@ -339,6 +339,31 @@ pub(super) struct Display {
     pub object: crate::tools::image_view::Viewport,
     pub other: crate::tools::image_view::Viewport,
     pub show_padding: bool,
-    pub sample: Option<(View, usize)>,
+    pub sample: Option<(View, [f64; 2])>,
     pub unwrap: bool,
+}
+
+impl Display {
+    /// Pin the probe to physical coordinates. A draft and a final render can
+    /// have different pitches, different spans or both in a Fourier plane.
+    pub fn probe(&self, view: View, grid: Grid) -> Option<usize> {
+        let (anchor, at) = self.sample?;
+        if anchor.plane() != view.plane() && !(anchor.fourier() && view.fourier()) {
+            return None;
+        }
+        if at.iter().any(|v| v.abs() > grid.span_mm() * 0.5) {
+            return None;
+        }
+        Some(nearest(grid, at))
+    }
+}
+
+pub(super) fn nearest(g: Grid, xy: [f64; 2]) -> usize {
+    let n = g.side();
+    let [x, y] = xy.map(|v| {
+        (v / g.pitch_mm() + n as f64 * 0.5)
+            .round()
+            .clamp(0., n as f64 - 1.) as usize
+    });
+    x + n * y
 }

@@ -449,61 +449,12 @@ impl Lab {
         });
         let index = self
             .display
-            .sample
-            .filter(|(v, i)| *v == view && *i < g.size())
-            .map_or(g.size() / 2 + g.side() / 2, |(_, i)| i);
+            .probe(view, g)
+            .unwrap_or(g.size() / 2 + g.side() / 2);
         readout(ui, result, view, index, s);
         ui.separator();
-        let row = (index / g.side()) * g.side();
-        let intensity = (row..row + g.side())
-            .map(|i| match view.plane() {
-                Plane::Output => result.detected.get(i).copied().unwrap_or(0.),
-                Plane::Psf => data.field().samples()[i].re,
-                Plane::Otf => data.field().samples()[i].norm(),
-                _ => data.stokes(i)[0],
-            })
-            .collect();
-        let scale = g.pitch_mm();
-        let f = matches!(view.plane(), Plane::Otf | Plane::Spatial);
-        let span = 0.5 * g.span_mm();
-        let x = g.xy(index)[0];
-        if let Some(value) = (super::super::imaging::plots::Chart {
-            title: if view.plane() == Plane::Otf {
-                "Modulation"
-            } else {
-                "Intensity"
-            },
-            x: if f { "lp/mm" } else { "mm" },
-            range: [-span, span - scale],
-            cursor: Some(x),
-            lines: vec![(super::super::imaging::plots::GOLD, "", intensity)],
-        })
-        .draw_scrub(ui, 144.)
-        {
-            self.display.sample = Some((
-                view,
-                row + ((value + span) / scale)
-                    .round()
-                    .clamp(0., (g.side() - 1) as f64) as usize,
-            ));
-        }
-        let coherent =
-            result.vector && result.ensemble.is_none() || !result.vector && s.coherence() == 1.;
-        if view.plane() != Plane::Psf && (view.plane() != Plane::Output || coherent) {
-            ui.checkbox(&mut self.display.unwrap, "Unwrap phase across this row");
-            let cut = data
-                .component(result.p_component)
-                .phase_cut(index / g.side(), self.display.unwrap);
-            super::super::imaging::plots::Chart {
-                title: "Phase · radians",
-                x: "sample",
-                range: [0., (g.side() - 1) as f64],
-                cursor: Some((index % g.side()) as f64),
-                lines: vec![(super::super::imaging::plots::AQUA, "", cut)],
-            }
-            .draw(ui, 158.);
-        }
-        ui.add_enabled_ui(!self.job.busy && self.job.error.is_none(), |ui| {
+        self.display.cuts(ui, result, view, data, index);
+        ui.add_enabled_ui(self.job.exportable(s), |ui| {
             let pixels = tile.pixels.clone();
             save.png_export(ui, "optical-view.png", move |_| Ok((*pixels).clone()));
             if ui.button("Copy view").clicked() {
@@ -513,10 +464,7 @@ impl Lab {
                         &tile.pixels,
                     ));
             }
-            if !matches!(view.plane(), Plane::Otf | Plane::Psf | Plane::Spatial)
-                && (view.plane() != Plane::Output || result.ensemble.is_none())
-                && (result.vector || s.coherence() == 1. || view.plane() == Plane::Mask)
-            {
+            if result.exportable_plane(view) {
                 let data = data.clone();
                 save.bytes_export(ui, "plane.lscfield", move |_| data.encode(view.plane()));
                 save.export_status(ui, &["plane.lscfield"]);
@@ -554,30 +502,18 @@ pub(super) fn readout(ui: &mut Ui, r: &ResultSet, view: View, i: usize, s: &Sett
             y / scale
         ));
     }
-    if view == View::Output
+    if view == View::Difference {
+        if let Some(delta) = r.difference.get(i) {
+            ui.monospace(format!("|ΔI| {delta:.6}"));
+        }
+        return;
+    }
+    if view.plane() == Plane::Output
         && let Some(intensity) = r.detected.get(i)
     {
         ui.label(format!("Detected I {intensity:.6}"));
     }
-    if view.plane() == Plane::Psf {
-        ui.monospace(format!("PSF {:.6}", v.re));
-    } else if view.plane() != Plane::Output
-        || if r.vector {
-            r.ensemble.is_none()
-        } else {
-            s.coherence() == 1.
-        }
-    {
-        ui.monospace(format!("|E| {:.5} · φ {:+.3} rad", v.norm(), v.arg()));
-        if view.phase() {
-            ui.weak(format!(
-                "Wrapped OPD {:+.1} nm",
-                v.arg() / std::f64::consts::TAU * g.nm()
-            ));
-        }
-    } else {
-        ui.weak("Incoherent sum · no single field phase");
-    }
+    describe_sample(ui, r, view, v, g);
     if matches!(data.as_ref(), process::Data::Jones(_)) {
         let [i, q, u, v] = r.observed(view.plane(), i);
         let light = super::super::light::Stokes { i, q, u, v };
@@ -695,4 +631,101 @@ fn wavelengths(ui: &mut Ui, s: &mut Settings) {
             }
         });
     });
+}
+
+impl ResultSet {
+    fn has_phase(&self, view: View) -> bool {
+        view.plane() != Plane::Psf
+            && view != View::Difference
+            && (view.plane() != Plane::Output || self.coherent)
+    }
+    fn exportable_plane(&self, view: View) -> bool {
+        self.has_phase(view)
+            && !matches!(view.plane(), Plane::Otf | Plane::Spatial)
+            && (self.vector || self.coherent || view.plane() == Plane::Mask)
+    }
+}
+
+fn describe_sample(ui: &mut Ui, r: &ResultSet, view: View, v: C, g: Grid) {
+    match view.plane() {
+        Plane::Psf => {
+            ui.monospace(format!("PSF {:.6}", v.re));
+        }
+        Plane::Otf => {
+            ui.monospace(format!("OTF {:.5} {:+.5}i", v.re, v.im));
+            ui.monospace(format!("MTF {:.5} · φ {:+.3} rad", v.norm(), v.arg()));
+        }
+        _ if !r.has_phase(view) => {
+            ui.weak("Incoherent sum · no single field phase");
+        }
+        _ if v.norm_sqr() < 1e-24 => {
+            ui.weak("Zero amplitude · undefined phase");
+        }
+        _ => {
+            ui.monospace(format!("|E| {:.5} · φ {:+.3} rad", v.norm(), v.arg()));
+            if view.phase() {
+                ui.weak(format!(
+                    "Wrapped OPD {:+.1} nm",
+                    v.arg() / std::f64::consts::TAU * g.nm()
+                ));
+            }
+        }
+    }
+}
+
+impl display::Display {
+    fn cuts(
+        &mut self,
+        ui: &mut Ui,
+        result: &ResultSet,
+        view: View,
+        data: &process::Data,
+        index: usize,
+    ) {
+        use super::super::imaging::plots::{AQUA, Chart, GOLD};
+        let g = data.field().grid();
+        let row = index / g.side() * g.side();
+        let intensity = (row..row + g.side())
+            .map(|i| match view.plane() {
+                _ if view == View::Difference => f64::from(result.difference[i]),
+                Plane::Output => result.detected[i],
+                Plane::Psf => data.field().samples()[i].re,
+                Plane::Otf => data.field().samples()[i].norm(),
+                _ => data.stokes(i)[0],
+            })
+            .collect();
+        let span = g.span_mm() * 0.5;
+        let range = [-span, span - g.pitch_mm()];
+        let [x, y] = g.xy(index);
+        let unit = if matches!(view.plane(), Plane::Otf | Plane::Spatial) {
+            "lp/mm"
+        } else {
+            "mm"
+        };
+        let title = match view {
+            View::Difference => "Absolute difference",
+            View::Mtf | View::Ptf => "Modulation",
+            _ => "Intensity",
+        };
+        let chart = |title, color, values| Chart {
+            title,
+            x: unit,
+            range,
+            cursor: Some(x),
+            lines: vec![(color, "", values)],
+        };
+        let mut moved = chart(title, GOLD, intensity).draw_scrub(ui, 144.);
+        if result.has_phase(view) {
+            ui.checkbox(&mut self.unwrap, "Unwrap phase across this row");
+            let cut = data
+                .component(result.p_component)
+                .phase_cut(index / g.side(), self.unwrap);
+            moved = chart("Phase · radians", AQUA, cut)
+                .draw_scrub(ui, 158.)
+                .or(moved);
+        }
+        if let Some(value) = moved {
+            self.sample = Some((view, [value, y]));
+        }
+    }
 }

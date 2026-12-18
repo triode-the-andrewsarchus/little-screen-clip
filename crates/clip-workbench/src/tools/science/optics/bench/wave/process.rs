@@ -119,6 +119,8 @@ pub(super) struct ResultSet {
     pub warnings: Vec<String>,
     pub peak: Option<[f64; 2]>,
     pub detected: Vec<f64>,
+    pub difference: Vec<f32>,
+    pub coherent: bool,
     pub strehl: Option<f64>,
     pub millis: u128,
     pub cache: Cache,
@@ -301,6 +303,12 @@ pub(super) fn render(
     result.warnings.sort();
     result.warnings.dedup();
     result.tiles = display::textures(ctx, &result, &colors, s, cancel)?;
+    result.coherent = if result.vector {
+        result.ensemble.is_none()
+    } else {
+        s.coherence() == 1.
+    };
+    result.difference = colors.difference.into_iter().map(|d| d[1]).collect();
     result.millis = start.elapsed().as_millis();
     Ok(result)
 }
