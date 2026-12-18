@@ -134,6 +134,14 @@ impl Part {
                     _ => index(self.glass, nm),
                 })
     }
+    /// Flux fraction of the transmitted port of an ordinary or dichroic splitter.
+    pub fn split_transmission(&self, nm: f64) -> f64 {
+        if self.kind == Kind::Dichroic {
+            self.transmission(nm)
+        } else {
+            1. - self.light.split
+        }
+    }
     pub fn transmission(&self, nm: f64) -> f64 {
         if self.light.spectral {
             self.light.spd.at(nm)
@@ -301,11 +309,7 @@ impl Stokes {
             }
             Kind::CopyBeam => {}
             _ => {
-                let pass = if p.kind == Kind::Dichroic {
-                    p.transmission(nm)
-                } else {
-                    1. - p.light.split
-                };
+                let pass = p.split_transmission(nm);
                 self.scale(pass);
                 reflected.scale(1. - pass);
             }

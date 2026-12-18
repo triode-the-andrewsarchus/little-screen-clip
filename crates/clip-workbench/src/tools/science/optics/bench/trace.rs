@@ -514,6 +514,21 @@ impl Part {
             .chain(edges)
             .min_by(|a, b| a.distance.total_cmp(&b.distance))
     }
+    /// Forward crossing of the component plane before aperture clipping.
+    /// Wave envelopes may intersect a part even when their center is dark.
+    pub(super) fn plane_crossing(&self, ray: Ray) -> Option<(f64, f64)> {
+        let normal = self.axis();
+        let denom = ray.d.dot(&normal);
+        if denom.abs() < 1e-10 {
+            return None;
+        }
+        let distance = (self.pos - ray.p).dot(&normal) / denom;
+        if distance <= 1e-6 {
+            return None;
+        }
+        let height = (ray.p + ray.d * distance - self.pos).dot(&self.tangent());
+        Some((distance, height))
+    }
     pub(super) fn hit(&self, ray: Ray) -> Option<Hit> {
         if self.muted {
             return None;
@@ -546,18 +561,13 @@ impl Part {
             Thin | Stop | Blocker | SlitMask | Grating | Diffuser | Plate | Flat | Filter
             | Slide | Polarizer | Retarder | Rotator | Depolarizer | Splitter | PolarSplit
             | Dichroic | CopyBeam => {
-                let denom = ray.d.dot(&self.axis());
-                if denom.abs() < 1e-10 {
-                    return None;
-                }
-                let distance = (self.pos - ray.p).dot(&self.axis()) / denom;
-                let h_signed = (ray.p + ray.d * distance - self.pos).dot(&self.tangent());
+                let (distance, h_signed) = self.plane_crossing(ray)?;
                 let hits = match self.kind {
                     Stop => h_signed.abs() >= self.half,
                     SlitMask => self.slit_mask_blocks(h_signed),
                     _ => h_signed.abs() <= self.half,
                 };
-                (distance > 1e-6 && hits).then_some(Hit {
+                hits.then_some(Hit {
                     distance,
                     normal: self.axis(),
                     rim: false,

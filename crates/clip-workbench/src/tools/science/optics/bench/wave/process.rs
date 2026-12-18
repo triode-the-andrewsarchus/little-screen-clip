@@ -264,6 +264,7 @@ pub(super) struct ResultSet {
     pub emitter: Option<emitter::Incoherent>,
     pub output_light: Option<ResultImage>,
     pub experiment: Option<Demo>,
+    pub arriving_arms: bool,
     pub vector: bool,
     pub jones_relay: bool,
     pub p_component: bool,
@@ -474,6 +475,7 @@ pub(super) fn render(
     let mut result = ResultSet {
         cache,
         experiment: (s.mode == Mode::Experiment).then_some(s.experiment.kind),
+        arriving_arms: s.mode == Mode::Train && s.train.folded.enabled && !s.train.folded.inspect,
         p_component: s.p_component,
         ..Default::default()
     };

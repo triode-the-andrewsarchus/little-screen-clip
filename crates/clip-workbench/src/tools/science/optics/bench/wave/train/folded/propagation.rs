@@ -1,0 +1,162 @@
+use super::*;
+
+/// Project the round clear aperture of a tilted reflector onto a plane
+/// normal to the beam. Only boundary pixels need area quadrature.
+fn projected_stop(wave: &mut Jones, y0: f64, r: f64, cos: f64) {
+    let pitch = wave.grid().pitch_mm();
+    let edge = pitch * 0.5 * (1. + cos.recip().powi(2)).sqrt();
+    wave.map(|x, y, v| {
+        let y = y - y0;
+        let d = x.hypot(y / cos) - r;
+        if d <= -edge {
+            return v;
+        }
+        if d >= edge {
+            return [C::default(); 2];
+        }
+        let mut hits = 0;
+        for j in 0..8 {
+            let b = (y + (j as f64 - 3.5) * pitch / 8.) / cos;
+            for i in 0..8 {
+                let a = x + (i as f64 - 3.5) * pitch / 8.;
+                hits += usize::from(a * a + b * b <= r * r);
+            }
+        }
+        v.map(|z| z * (hits as f64 / 64.))
+    })
+}
+
+impl Step {
+    fn splitter(self, p: &Part, wave: &mut Jones) {
+        let mut power = 1.;
+        if p.kind == PolarSplit {
+            let axis = if p.finish.project_splitter {
+                p.projected_axis(self.ray.d.push(0.), p.light.axis)
+            } else {
+                p.light.axis
+            };
+            wave.analyzer(axis + if self.reflect { 90. } else { 0. }, 0.);
+        } else {
+            let t = p.split_transmission(wave.grid().nm());
+            power = if self.reflect { 1. - t } else { t };
+        }
+        let gain = power.sqrt();
+        if self.reflect {
+            // Symmetric lossless two-port, r/t in quadrature. The sign
+            // on P accounts for the outgoing incidence frame.
+            let r = C::i() * gain;
+            wave.fold([r, -r]);
+        } else if gain != 1. {
+            wave.map(|_, _, v| v.map(|z| z * gain));
+        }
+    }
+
+    pub(super) fn cross(
+        self,
+        p: &Part,
+        wave: &mut Jones,
+        notes: &mut Vec<String>,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        let dy = (p.pos - self.ray.p).dot(&self.across());
+        let cos = self.ray.d.dot(&p.axis());
+        if matches!(p.kind, Flat | Splitter | Dichroic | PolarSplit) {
+            projected_stop(wave, dy, p.half, cos.abs());
+            if p.kind == Flat {
+                wave.fold(p.finish.mirror(wave.grid().nm(), cos.abs()));
+            } else {
+                self.splitter(p, wave);
+            }
+        } else {
+            element::apply_at(wave, p, dy, cos, notes, cancel)?;
+        }
+        Ok(())
+    }
+}
+
+struct Pass<'a> {
+    setup: &'a Setup,
+    scene: &'a [Part],
+    notes: Vec<String>,
+    selection: Option<(Jones, Jones)>,
+    cancel: &'a AtomicBool,
+}
+
+impl Pass<'_> {
+    fn follow(
+        &mut self,
+        route: &Route,
+        first: bool,
+        input: &Jones,
+    ) -> Result<(Projection, Jones), String> {
+        let mut wave = input.clone();
+        let projection = route.projection(self.scene);
+        let last = route.0.len() - 1;
+        let selected = self.setup.station.clamp(1, route.0.len()) - 1;
+        for (i, &step) in route.0.iter().enumerate() {
+            cancelled(self.cancel)?;
+            travel(&mut wave, step.distance, self.setup.model, &mut self.notes)?;
+            let p = &self.scene[step.id];
+            let before =
+                (first && self.setup.folded.inspect && i == selected).then(|| wave.clone());
+            if i == last {
+                projection.register(&mut wave)?;
+                wave.map(|_, y, v| {
+                    if y.abs() <= p.half {
+                        v
+                    } else {
+                        [C::default(); 2]
+                    }
+                });
+            } else {
+                step.cross(p, &mut wave, &mut self.notes, self.cancel)?;
+            }
+            if let Some(before) = before {
+                self.selection = Some((before, wave.clone()));
+            }
+        }
+        if !wave.power().is_finite() {
+            return Err(
+                "An invalid wave reached the plate. Check material and phase settings.".into(),
+            );
+        }
+        Ok((projection, wave))
+    }
+}
+
+impl Plan {
+    pub fn pass(
+        &self,
+        s: &Setup,
+        scene: &[Part],
+        input: &Jones,
+        cancel: &AtomicBool,
+    ) -> Result<Observation, String> {
+        let bytes = self.routes.len() * input.grid().size() * 2 * size_of::<C>();
+        if bytes > 256 * 1024 * 1024 {
+            return Err(
+                "Folded arms exceed 256 MiB. Reduce grid size, padding or branching.".into(),
+            );
+        }
+        let mut pass = Pass {
+            setup: s,
+            scene,
+            notes: self.warnings.clone(),
+            selection: None,
+            cancel,
+        };
+        let arrivals = self
+            .routes
+            .iter()
+            .enumerate()
+            .map(|(i, r)| pass.follow(r, i == 0, input))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut obs = s.folded.coherence.detect(arrivals, cancel)?;
+        if let Some((before, after)) = pass.selection {
+            obs.intermediate = after;
+            obs.second = Some(before);
+        }
+        obs.warnings.extend(pass.notes);
+        Ok(obs)
+    }
+}

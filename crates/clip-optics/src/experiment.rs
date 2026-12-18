@@ -245,10 +245,17 @@ pub struct Observation {
 }
 
 impl Observation {
+    /// Actual detector measurements, including path decoherence if present.
+    pub fn measurements(&self) -> impl Iterator<Item = [f64; 4]> + '_ {
+        self.detector.samples().enumerate().map(|(i, v)| {
+            self.ensemble
+                .as_ref()
+                .map_or_else(|| jones::stokes(v), |e| e[i])
+        })
+    }
+
     pub fn stokes(&self) -> Vec<[f64; 4]> {
-        self.ensemble
-            .clone()
-            .unwrap_or_else(|| self.detector.samples().map(jones::stokes).collect())
+        self.measurements().collect()
     }
 }
 

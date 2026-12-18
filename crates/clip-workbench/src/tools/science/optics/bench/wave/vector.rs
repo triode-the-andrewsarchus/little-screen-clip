@@ -99,6 +99,10 @@ impl ResultSet {
             (_, View::Mask) if self.emitter.is_some() || self.jones_relay => {
                 "First axis · amplitude"
             }
+            (None, View::Intermediate) if self.arriving_arms => "Arrival A",
+            (None, View::IntermediatePhase) if self.arriving_arms => "A · phase",
+            (None, View::Second) if self.arriving_arms => "Arrival B",
+            (None, View::SecondPhase) if self.arriving_arms => "B · phase",
             (None, View::Intermediate) => "After part",
             (None, View::IntermediatePhase) => "After · phase",
             (None, View::Second) => "Before part",

@@ -171,36 +171,47 @@ fn attenuate(beam: [C; 2], gain: f64) -> [C; 2] {
     beam.map(|v| v * gain)
 }
 
-fn transmit(part: &Part, beam: [C; 2], h: f64, nm: f64) -> [C; 2] {
+// The physical positive plate axis projects with the signed cosine
+// onto P. A return pass reverses both the plate height and apparent roll.
+fn apparent_axis(axis: f64, cos: f64) -> f64 {
+    if cos == 1. {
+        return axis;
+    }
+    let (s, c) = axis.to_radians().sin_cos();
+    (s * cos).atan2(c).to_degrees()
+}
+fn transmit(part: &Part, beam: [C; 2], h: f64, nm: f64, cos: f64) -> [C; 2] {
     let l = part.light;
     match part.kind {
         Filter => attenuate(beam, part.filter_transmission(h, nm).sqrt()),
         Polarizer => jones::element(
             beam,
-            l.axis + l.gradient * h,
+            apparent_axis(l.axis + l.gradient * h, cos),
             [C::from(1.), C::from(l.leakage.sqrt())],
         ),
         Rotator => {
-            let (s, c) = (l.axis + l.gradient * h).to_radians().sin_cos();
+            let (s, c) = ((l.axis + l.gradient * h) * cos.signum())
+                .to_radians()
+                .sin_cos();
             [beam[0] * c - beam[1] * s, beam[0] * s + beam[1] * c]
         }
         _ => beam,
     }
 }
 
-fn retarder(field: &mut Jones, p: &Part, dy: f64, notes: &mut Vec<String>) {
+fn retarder(field: &mut Jones, p: &Part, dy: f64, cos: f64, notes: &mut Vec<String>) {
     let g = field.grid();
     let mut sampling = PhaseCheck::new(g.side());
     field.map(|x, y, v| {
-        let y = y - dy;
+        let y = (y - dy) / cos;
         if x * x + y * y > p.half * p.half {
             sampling.track(None);
             return v;
         }
-        let (axis, paths) = p.light.retarder([x / p.half, y / p.half], 1.);
+        let (axis, paths) = p.light.retarder([x / p.half, y / p.half], cos);
         let cycles = paths.map(|d| d / g.nm());
         sampling.track(Some(cycles));
-        jones::element(v, axis, cycles.map(phasor))
+        jones::element(v, apparent_axis(axis, cos), cycles.map(phasor))
     });
     if sampling.alias {
         notes.push("Retarder phase changes by over half a cycle per sample. Check discontinuities and increase sampling.".into());
@@ -251,8 +262,18 @@ pub(super) fn apply(
     warnings: &mut Vec<String>,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
+    apply_at(field, p, p.pos.y - origin, 1., warnings, cancel)
+}
+
+pub(super) fn apply_at(
+    field: &mut Jones,
+    p: &Part,
+    dy: f64,
+    cos: f64,
+    warnings: &mut Vec<String>,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
     let g = field.grid();
-    let dy = p.pos.y - origin;
     let r = p.half;
     let pitch = g.pitch_mm();
     match p.kind {
@@ -282,11 +303,11 @@ pub(super) fn apply(
                 .count();
             attenuate(v, open as f64 / 8.)
         }),
-        Retarder => retarder(field, p, dy, warnings),
+        Retarder => retarder(field, p, dy, cos, warnings),
         Filter | Polarizer | Rotator => field.map(|x, y, v| {
-            let y = y - dy;
+            let y = (y - dy) / cos;
             if x * x + y * y <= r * r {
-                transmit(p, v, y / r, g.nm())
+                transmit(p, v, y / r, g.nm(), cos)
             } else {
                 v
             }

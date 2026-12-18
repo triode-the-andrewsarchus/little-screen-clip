@@ -2,6 +2,7 @@
 //! Unsupported parts are reported before allocating a detector field.
 mod controls;
 mod element;
+mod folded;
 mod screen;
 use super::super::{Emission, Kind::*, Part};
 use super::{process::cancelled, *};
@@ -18,6 +19,7 @@ pub(super) struct Setup {
     pub station: usize,
     pub use_polarization: bool,
     pub screen: screen::Setup,
+    pub folded: folded::Options,
 }
 impl Default for Setup {
     fn default() -> Self {
@@ -26,6 +28,7 @@ impl Default for Setup {
             station: 1,
             use_polarization: false,
             screen: Default::default(),
+            folded: Default::default(),
         }
     }
 }
@@ -35,6 +38,7 @@ impl Setup {
         self.station <= super::super::MAX_PARTS
             && self.model != Propagation::FarField
             && self.screen.valid()
+            && self.folded.valid()
     }
 }
 
@@ -237,14 +241,34 @@ impl PrefixCache {
         input: &mut Jones,
         cancel: &AtomicBool,
     ) -> Result<Observation, String> {
-        let ordered = order(scene)?;
-        let parts = ordered.iter().map(|&i| &scene[i]).collect::<Vec<_>>();
-        let src = parts[0];
+        let (src, parts, plan) = if s.train.folded.enabled {
+            let plan = folded::Plan::prepare(scene, &s.train)?;
+            let source = &scene[plan.source];
+            input.map(|_, y, v| {
+                if y.abs() <= source.half {
+                    v
+                } else {
+                    [C::default(); 2]
+                }
+            });
+            (source, Vec::new(), Some(plan))
+        } else {
+            let indices = order(scene)?;
+            (
+                &scene[indices[0]],
+                indices.into_iter().map(|i| &scene[i]).collect(),
+                None,
+            )
+        };
+        let pass = |cache: &mut Self, beam: &Jones| match &plan {
+            Some(folded) => folded.pass(&s.train, scene, beam, cancel),
+            None => cache.pass(&s.train, &parts, beam, cancel),
+        };
         let g = input.grid();
         let power = (src.light.power * src.transmission(g.nm())).sqrt();
         if !s.train.use_polarization {
             input.map(|_, _, v| v.map(|z| z * power));
-            return self.pass(&s.train, &parts, input, cancel);
+            return pass(self, input);
         }
         if s.input == Input::Complex && s.object_beam {
             return Err("An imported Jones field already specifies both polarization components. Disable source polarization.".into());
@@ -259,22 +283,18 @@ impl PrefixCache {
         };
         let mut other = (light.degree < 1.).then(|| input.clone());
         input.map(|_, y, v| mode(y, v, 1.));
-        let mut a = self.pass(&s.train, &parts, input, cancel)?;
+        let mut a = pass(self, input)?;
         if let Some(ref mut ortho) = other {
             ortho.map(|_, y, v| mode(y, v, -1.));
-            let b = Self::default().pass(&s.train, &parts, ortho, cancel)?;
+            let b = pass(&mut Self::default(), ortho)?;
             let weight = (1. + light.degree) * 0.5;
+            let mixture = a
+                .measurements()
+                .zip(b.measurements())
+                .map(|(a, b)| std::array::from_fn(|i| weight * a[i] + (1. - weight) * b[i]))
+                .collect();
+            a.ensemble = Some(mixture);
             a.warnings.extend(b.warnings);
-            a.ensemble = Some(
-                a.detector
-                    .samples()
-                    .zip(b.detector.samples())
-                    .map(|(a, b)| {
-                        let [a, b] = [a, b].map(jones::stokes);
-                        std::array::from_fn(|i| weight * a[i] + (1. - weight) * b[i])
-                    })
-                    .collect(),
-            );
         }
         Ok(a)
     }
