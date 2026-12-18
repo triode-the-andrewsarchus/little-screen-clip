@@ -9,6 +9,7 @@ const DESCRIPTIONS: &[(&str, &str, &str)] = &[
     ("Keyboard tester", "Check physical keys and simultaneous presses", "keyboard rollover numpad switch"),
     ("Webcam", "Preview a camera and take a picture", "webcam capture photo v4l2"),
     ("HackRF", "Tune a receive-only radio and inspect the waterfall", "sdr spectrum radio am fm sideband"),
+    ("Pinout bench", "Inspect connector faces, wire custom cables and check continuity", "connector cable pinout continuity solder mating din trs insert xlr de9 db9 db25 eurorack usb ide sata atx dvi hdmi vga displayport dp ps2 firewire ethernet rj45 sd microsd cf cfexpress lvds edp rs232 rs422 rs485 jtag swd"),
     ("Standard", "Evaluate expressions, plot functions and convert units", "algebra integral derivative sage woxi giac conversion"),
     ("Difference equations", "Model signals and design filters", "recurrence dsp z plane sweep response pole zero biquad q15 q31 fixed point fir iir coefficients"),
     ("Bit math", "Edit bits, swap bytes and inspect IEEE floats", "endian endianness binary crc parity flags"),
