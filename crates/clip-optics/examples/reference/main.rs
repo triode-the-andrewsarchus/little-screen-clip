@@ -1,5 +1,6 @@
 //! Emit small deterministic arrays for scripts/validate_optics.py.
 //! All optical computations here go through the public library API.
+mod physical;
 mod rough;
 use clip_optics::{
     C,
@@ -90,6 +91,8 @@ fn main() -> Result<(), String> {
     let mut data = json!({"object":sampled(&input),"calibration":polarimeter()?});
     data["interfaces"] = json!(interfaces());
     data["rough"] = json!(rough::cases());
+    data["finite"] = physical::finite(&input, &cancel)?;
+    data["etalon"] = physical::etalon();
     for (name, model, z) in [
         ("fresnel", Propagation::Fresnel, 8.7),
         ("integral", Propagation::Fresnel, g.sampling_distance()),
