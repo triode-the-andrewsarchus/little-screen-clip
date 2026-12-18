@@ -297,10 +297,15 @@ impl Bench {
             }
         });
     }
-    fn toolbar(&mut self, ui: &mut Ui, save: &mut super::ToolExport) {
+    fn toolbar(
+        &mut self,
+        ui: &mut Ui,
+        save: &mut super::ToolExport,
+        photo: &mut super::photo::Photo,
+    ) {
         ui.horizontal_wrapped(|ui| {
             self.layout_menu(ui);
-            self.project_controls(ui, save);
+            self.project_controls(ui, save,photo);
             ui.separator();
             if crate::tools::history(ui, &mut self.undo, &mut self.project) {
                 self.grab = None;
@@ -371,10 +376,10 @@ impl Bench {
                     .on_hover_text("Show the source and plate in a separate window. Close it to dock them here.");
             }
             ui.separator();
-            save.export_status(ui, &["optics.json"]);
+            save.export_status(ui, &["optics.json","optics.lscbench"]);
         });
         if self.project.wave.active {
-            save.export_status(ui, &["optics.json"]);
+            save.export_status(ui, &["optics.json", "optics.lscbench"]);
             return;
         }
         self.wave.suspend();
@@ -521,7 +526,7 @@ impl Bench {
             return;
         }
         let top = ui.cursor().top();
-        self.toolbar(ui, save);
+        self.toolbar(ui, save, photo);
         let height = (h - ui.cursor().top() + top).max(250.);
         if self.project.wave.active {
             self.wave_lab(ui, height, save, photo, item);

@@ -1,14 +1,14 @@
 //! Layouts deliberately contain no external file references. Reuse the current
 //! photograph when loading a layout, including for all emitters and slides.
+mod bundle;
+mod transfer;
+use super::super::photo::Photo;
 use super::{Bench, Emission, Kind::*, Part};
-use crate::{
-    BackgroundJobs,
-    tools::{art::ToolExport, file_input::choose_file},
-};
+use crate::tools::art::ToolExport;
 use egui::Ui;
-use little_clip_core::{file_source::read_file_snapshot, jobs::task::Task};
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
+use transfer::{Load, LoadedProject};
 
 pub(super) const MAX_PARTS: usize = 96;
 fn default_temp_c() -> f64 {
@@ -215,19 +215,15 @@ impl super::light::Settings {
     }
 }
 
-type LoadedProject = (Project, Option<String>);
-
 #[derive(Default)]
 pub(super) struct Files {
     path: String,
     pub loaded_name: Option<String>,
     pending: Option<Load>,
-    pending_replace: Option<LoadedProject>,
+    previous: Option<Box<bundle::Workspace>>,
+    scope: bundle::Scope,
+    pending_replace: Option<Box<LoadedProject>>,
     error: Option<String>,
-}
-struct Load {
-    original: Project,
-    job: Task<Result<Option<LoadedProject>, String>>,
 }
 impl Files {
     pub fn export_filename(&self) -> String {
@@ -267,40 +263,18 @@ impl Bench {
         self.grab = None;
         self.snap_hud = None;
     }
-    pub fn open(&mut self, path: Option<PathBuf>) {
-        self.files.error = None;
-        self.files.pending_replace = None;
-        let job = Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
-            let path = match path {
-                Some(p) => Some(p),
-                None => choose_file(
-                    &[
-                        "--title=Open optical layout",
-                        "--file-filter=Optical layout | *.json",
-                    ],
-                    cancel,
-                )?,
-            };
-            let Some(path) = path else { return Ok(None) };
-            let name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .map(ToOwned::to_owned);
-            let bytes = read_file_snapshot(&path, 4 * 1024 * 1024).map_err(|e| e.to_string())?;
-            Project::decode(&bytes).map(|p| Some((p, name)))
-        });
-        self.files.pending = Some(Load {
-            original: self.project.clone(),
-            job,
-        });
-    }
-    pub fn project_controls(&mut self, ui: &mut Ui, save: &mut ToolExport) {
+    pub(super) fn project_controls(
+        &mut self,
+        ui: &mut Ui,
+        save: &mut ToolExport,
+        photo: &mut Photo,
+    ) {
         let chooser = clip_studios::ui_ext::is_zenity_available();
         if !chooser {
             ui.add(
                 egui::TextEdit::singleline(&mut self.files.path)
                     .desired_width(165.)
-                    .hint_text("Layout path"),
+                    .hint_text("Layout or project path"),
             );
         }
         if ui
@@ -308,14 +282,20 @@ impl Bench {
                 self.files.pending.is_none() && (chooser || !self.files.path.is_empty()),
                 egui::Button::new("Open…"),
             )
-            .on_hover_text("Open layout with the current photo")
+            .on_hover_text("Open a portable project or reuse the current photo with a JSON layout.")
             .clicked()
         {
-            self.open((!chooser).then(|| PathBuf::from(self.files.path.trim())));
+            self.open(
+                ui.ctx(),
+                photo,
+                (!chooser).then(|| PathBuf::from(self.files.path.trim())),
+            );
         }
         if self.files.pending.is_some() {
             ui.spinner();
-            ui.weak("Opening…");
+            if ui.button("Cancel open").clicked() {
+                self.files.pending = None;
+            }
         }
         let project = self.project.clone();
         let filename = self.files.export_filename();
@@ -323,10 +303,14 @@ impl Bench {
             serde_json::to_vec_pretty(&project).map_err(|e| e.to_string())
         });
 
-        if let Some((candidate, name)) = self.files.pending_replace.take() {
+        self.portable_menu(ui, save, photo);
+        if let Some(candidate) = self.files.pending_replace.take() {
             let mut decision = None;
             ui.horizontal(|ui| {
-                ui.colored_label(ui.visuals().warn_fg_color, "Layout changed while opening:");
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    "The bench changed while opening.",
+                );
                 if ui.button("Replace anyway").clicked() {
                     decision = Some(true);
                 }
@@ -336,12 +320,10 @@ impl Bench {
             });
             match decision {
                 Some(true) => {
-                    self.install(candidate);
-                    self.files.loaded_name = name;
-                    self.presets.active_preset = None;
+                    candidate.apply(self, photo);
                 }
                 Some(false) => {}
-                None => self.files.pending_replace = Some((candidate, name)),
+                None => self.files.pending_replace = Some(candidate),
             }
         }
         if let Some(e) = self.files.error.take() {
@@ -356,29 +338,6 @@ impl Bench {
                 self.files.error = Some(e);
             }
         }
-    }
-    pub fn poll(&mut self, ctx: &egui::Context) {
-        self.wave.poll_studio(ctx);
-        let Some(load) = &self.files.pending else {
-            return;
-        };
-        let Some(result) = load.job.poll() else {
-            ctx.request_repaint_after(Duration::from_millis(35));
-            return;
-        };
-        match result.map_err(|e| e.to_string()).and_then(|r| r) {
-            Ok(Some((p, name))) if self.project == load.original => {
-                self.install(p);
-                self.files.loaded_name = name;
-                self.presets.active_preset = None;
-            }
-            Ok(Some((p, name))) => {
-                self.files.pending_replace = Some((p, name));
-            }
-            Ok(None) => {}
-            Err(e) => self.files.error = Some(e),
-        }
-        self.files.pending = None;
     }
 }
 
@@ -445,11 +404,19 @@ mod tests {
         let mut bench = Bench::default();
         let mut candidate = Project::default();
         candidate.scene[0].half = 42.;
-        bench.files.pending_replace = Some((candidate.clone(), Some("cooke triplet".into())));
+        bench.files.pending_replace = Some(Box::new(LoadedProject {
+            project: candidate,
+            inputs: None,
+            name: Some("cooke triplet".into()),
+        }));
         bench.files.loaded_name = Some("cooke triplet".into());
         assert_eq!(bench.files.export_filename(), "cooke_triplet.json");
 
-        let (stored, name) = bench.files.pending_replace.take().unwrap();
+        let LoadedProject {
+            project: stored,
+            name,
+            ..
+        } = *bench.files.pending_replace.take().unwrap();
         assert_eq!(stored.scene[0].half, 42.);
         assert_eq!(name.as_deref(), Some("cooke triplet"));
         bench.install(stored);

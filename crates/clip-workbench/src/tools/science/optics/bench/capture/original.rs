@@ -36,7 +36,14 @@ pub(in super::super) fn decoder(
             .to_string_lossy()
             .into_owned();
         let shot = decode_exposure(&ctx, name, bytes, false, cancel)?;
-        if let Native::Float(pixels) = &shot.native {
+        shot.check_light(cancel)?;
+        Ok(shot)
+    }
+}
+
+impl Shot {
+    fn check_light(&self, cancel: &AtomicBool) -> Result<(), String> {
+        if let Native::Float(pixels) = &self.native {
             for row in pixels.rows() {
                 if cancel.load(Ordering::Relaxed) {
                     return Err("Cancelled".into());
@@ -49,27 +56,46 @@ pub(in super::super) fn decoder(
                 }
             }
         }
+        Ok(())
+    }
+
+    pub(in super::super) fn from_project(
+        ctx: &Context,
+        native: Native,
+        cancel: &AtomicBool,
+    ) -> Result<Arc<Self>, String> {
+        let shot = Self::prepare(
+            ctx,
+            "Embedded photograph".into(),
+            native,
+            super::input::Recording::Camera,
+            cancel,
+        )?;
+        shot.check_light(cancel)?;
         Ok(shot)
     }
 }
 
-pub(super) enum Active {
+#[derive(Clone)]
+pub(in super::super) enum Active {
     Map(ResultImage),
     Original(Original),
 }
 
+#[derive(Clone)]
 struct Display {
     image: Arc<RgbaImage>,
     texture: TextureHandle,
 }
 
-pub(super) struct Original {
-    exposure: Exposure,
+#[derive(Clone)]
+pub(in super::super) struct Original {
+    pub exposure: Exposure,
     display: Vec<Display>,
 }
 
 impl Original {
-    fn prepare(ctx: &Context, shot: Arc<Shot>) -> Self {
+    pub(in super::super) fn prepare(ctx: &Context, shot: Arc<Shot>) -> Self {
         let linear = shot.is_float();
         let display = [false, true]
             .into_iter()
@@ -99,7 +125,7 @@ impl Original {
         }
     }
 
-    pub(super) fn source(&self) -> preview::Source<'_> {
+    pub(in super::super) fn source(&self) -> preview::Source<'_> {
         let selected = self.exposure.linear && !self.exposure.shot.is_float();
         let view = &self.display[usize::from(selected)];
         preview::Source {

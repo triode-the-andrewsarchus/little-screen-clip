@@ -19,14 +19,24 @@ use std::{
 const FILE: &str = "polarization.lsccapture";
 
 impl Native {
-    fn samples(&self) -> Pixels<'_> {
+    pub(in super::super) fn storage(&self) -> Encoding {
+        match self {
+            Native::Byte(_) => Encoding::Rgb8,
+            Native::Word(_) => Encoding::Rgb16,
+            Native::Float(_) => Encoding::Rgb32F,
+        }
+    }
+    pub(in super::super) fn samples(&self) -> Pixels<'_> {
         match self {
             Self::Byte(img) => Pixels::Byte(Cow::Borrowed(img.as_raw())),
             Self::Word(img) => Pixels::Word(Cow::Borrowed(img.as_raw())),
             Self::Float(img) => Pixels::Float(Cow::Borrowed(img.as_raw())),
         }
     }
-    fn unpack([w, h]: [u32; 2], pixels: Pixels<'static>) -> Result<Self, String> {
+    pub(in super::super) fn unpack(
+        [w, h]: [u32; 2],
+        pixels: Pixels<'static>,
+    ) -> Result<Self, String> {
         match pixels {
             Pixels::Byte(v) => image::ImageBuffer::from_raw(w, h, v.into_owned()).map(Self::Byte),
             Pixels::Word(v) => image::ImageBuffer::from_raw(w, h, v.into_owned()).map(Self::Word),
@@ -66,11 +76,7 @@ impl Session {
                 s.as_ref().map(|shot| Exposure {
                     name: shot.name.clone(),
                     size: shot.size,
-                    encoding: match &shot.native {
-                        Native::Byte(_) => Encoding::Rgb8,
-                        Native::Word(_) => Encoding::Rgb16,
-                        Native::Float(_) => Encoding::Rgb32F,
-                    },
+                    encoding: shot.native.storage(),
                     demo: matches!(shot.recording, Recording::Sample),
                     simulated: matches!(shot.recording, Recording::Virtual(_)),
                 })

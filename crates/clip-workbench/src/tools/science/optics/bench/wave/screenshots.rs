@@ -997,3 +997,27 @@ fn render_jones_camera_study() {
     h.run_steps(3);
     h.get_by_label("Changed values");
 }
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_portable_project() {
+    let mut w = Workshop::default();
+    w.bench.project.wave.active = true;
+    w.bench.project.wave.input = Input::Slide;
+    w.bench.project.wave.mask.preset = Preset::LowPass;
+    let mut h = workshop(w);
+    until(&mut h, "shared-input", |h| {
+        h.state().photo.input.art.is_some()
+    });
+    h.get_by_label("Portable…").click();
+    h.run_steps(4);
+    h.get_by_label("Include both ray and wave inputs").click();
+    h.hover_at(egui::pos2(920., 48.));
+    capture(&mut h, "portable");
+    assert!(h.query_by_label_contains("shared photograph").is_some());
+    assert!(h.query_by_label("Paste project").is_some());
+    h.set_size(vec2(680., 490.));
+    h.run_steps(4);
+    capture(&mut h, "portable-small");
+    assert!(h.query_by_label("Copy project").is_some());
+}

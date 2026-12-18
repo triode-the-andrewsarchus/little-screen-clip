@@ -1,5 +1,7 @@
 //! Shared bench workspace for diffraction and optical image processing.
 mod analysis;
+mod attachments;
+pub(super) use attachments::{Attachments, Binding};
 mod canvas;
 mod coherent;
 mod controls;
@@ -286,7 +288,7 @@ pub(super) struct Lab {
 // A weak reference keeps the allocation identity unique while cached,
 // without retaining the imported sample buffer.
 #[derive(Clone)]
-struct FieldId(std::sync::Weak<Jones>);
+pub(super) struct FieldId(pub std::sync::Weak<Jones>);
 
 impl PartialEq for FieldId {
     fn eq(&self, other: &Self) -> bool {

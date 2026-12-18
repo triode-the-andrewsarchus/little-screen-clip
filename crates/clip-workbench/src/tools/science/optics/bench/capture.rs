@@ -25,7 +25,7 @@ use std::{path::PathBuf, time::Duration};
 
 pub(super) struct Capture {
     pub editing: bool,
-    active: Option<Active>,
+    pub active: Option<Active>,
     original: super::data::Import<Original>,
     dirty: bool,
     auto_fit: bool,

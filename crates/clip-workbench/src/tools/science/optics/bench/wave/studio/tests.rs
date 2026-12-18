@@ -47,7 +47,7 @@ fn editing_a_display_copy_returns_the_drawn_pixels_to_a_physical_image_plate() {
         .with_size(egui::vec2(1290., 900.))
         .build_ui_state(
             |ui, (b, photo): &mut (Bench, ImageInput)| {
-                b.poll(ui.ctx());
+                b.wave.poll_studio(ui.ctx());
                 b.edit_image(ui, &config, &palette, photo);
             },
             (b, ImageInput::default()),
@@ -94,7 +94,7 @@ fn a_pending_image_copy_keeps_its_studio_owner_and_error_until_delivery() {
     let deadline = Instant::now() + Duration::from_secs(5);
     let ctx = egui::Context::default();
     while b.image_write_pending() {
-        b.poll(&ctx);
+        b.wave.poll_studio(&ctx);
         std::thread::sleep(Duration::from_millis(3));
         assert!(Instant::now() < deadline);
     }
