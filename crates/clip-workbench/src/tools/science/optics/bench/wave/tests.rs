@@ -186,24 +186,33 @@ fn ensemble_keeps_the_arms_inspectable_and_has_no_detector_phase() {
         experiment: Experiment::preset(Demo::Michelson),
         ..Default::default()
     };
-    s.experiment.overlap = 0.;
-    let r = render(
-        &ctx,
-        &s,
-        &Assets::default(),
-        550.,
-        Default::default(),
-        &false.into(),
-    )
-    .unwrap();
-    assert!(r.tile(View::SecondPhase).is_some());
-    assert!(r.tile(View::OutputPhase).is_none());
-    assert!(r.detected.iter().all(|v| (*v - 0.5).abs() < 1e-12));
-    assert!((r.observed(Plane::Output, 17)[0] - 0.5).abs() < 1e-12);
-    for p in [Plane::Intermediate, Plane::Second] {
-        let data = r.plane(p).unwrap();
-        let (_, j) = archive::decode_field(&data.encode(p).unwrap()).unwrap();
-        assert_eq!(j.components()[0].samples(), data.field().samples());
+    for kind in [Demo::Michelson, Demo::Etalon] {
+        s.experiment = Experiment::preset(kind);
+        let expected = if kind == Demo::Etalon {
+            let r = s.experiment.reflectivity;
+            (1. - r) / (1. + r)
+        } else {
+            0.5
+        };
+        s.experiment.overlap = 0.;
+        let r = render(
+            &ctx,
+            &s,
+            &Assets::default(),
+            550.,
+            Default::default(),
+            &false.into(),
+        )
+        .unwrap();
+        assert!(r.tile(View::SecondPhase).is_some());
+        assert!(r.tile(View::OutputPhase).is_none());
+        assert!(r.detected.iter().all(|v| (*v - expected).abs() < 1e-12));
+        assert!((r.observed(Plane::Output, 17)[0] - expected).abs() < 1e-12);
+        for p in [Plane::Intermediate, Plane::Second] {
+            let data = r.plane(p).unwrap();
+            let (_, j) = archive::decode_field(&data.encode(p).unwrap()).unwrap();
+            assert_eq!(j.components()[0].samples(), data.field().samples());
+        }
     }
 }
 

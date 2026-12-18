@@ -2,6 +2,7 @@
 //! wavelength. The detector of a partially coherent experiment also carries
 //! the ensemble Stokes average, separate from the coherent reference field.
 mod aperture;
+mod etalon;
 mod hologram;
 mod interference;
 use crate::{
@@ -101,6 +102,7 @@ pub struct Experiment {
     pub delay_um: f64,
     pub tilt_mrad: f64,
     pub reflectivity: f64,
+    /// Complementary two-arm output, or the reflected etalon port.
     pub bright_port: bool,
     /// The absolute degree of mutual coherence at equal path lengths.
     pub overlap: f64,
@@ -233,7 +235,7 @@ impl Experiment {
 pub struct Observation {
     /// Field just after a screen, or the first recombining arm.
     pub intermediate: Jones,
-    /// Recorded transmission or the second recombining arm, where relevant.
+    /// Recorded transmission, the second arm or the prompt etalon reflection.
     pub second: Option<Jones>,
     /// Coherent detector field. In a mixture this is a reference mode only.
     pub detector: Jones,

@@ -1,4 +1,5 @@
 //! Controls for physical illumination, the two-lens relay and mask settings.
+mod etalon;
 mod experiment;
 mod illumination;
 mod link;

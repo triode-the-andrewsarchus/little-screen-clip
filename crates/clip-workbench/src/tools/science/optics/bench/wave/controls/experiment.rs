@@ -54,7 +54,7 @@ impl Lab {
             ui.weak("Both Jones components of the imported field set the illumination.");
         }
         ui.separator();
-        if e.kind.arms() && s.mode == Mode::Experiment {
+        if e.kind.interferometer() && s.mode == Mode::Experiment {
             ui.strong("Mutual coherence");
             ui.add(Slider::new(&mut e.overlap, 0.0..=1.).text("Spatial overlap"));
             number(
@@ -65,7 +65,12 @@ impl Lab {
                 " µm",
                 0.05,
             );
-            ui.weak("Gaussian envelope with the specified RMS length. Zero gives infinite temporal coherence. Arm fields remain available separately.");
+            ui.weak("Gaussian envelope with the specified RMS length. Zero gives infinite temporal coherence.");
+            if e.kind == Demo::Etalon {
+                ui.weak("Overlap sets the common fraction of all passes. The rest add in intensity. Coherence drops with each additional round trip.");
+            } else {
+                ui.weak("Arm fields remain available separately.");
+            }
         }
         if !s.object_beam || s.input != Input::Complex {
             wavelengths(ui, s);
@@ -164,7 +169,7 @@ fn lesson(kind: Demo) -> &'static str {
             "Reflections above and below a spherical air film have opposite signs. At contact the center is dark."
         }
         Etalon => {
-            "The Airy sum retains infinitely many round trips in a lossless, locally plane air wedge. Increase reflectivity to narrow the resonances."
+            "A lossless air wedge sums infinitely many round trips. Each point acts as parallel mirrors, neglecting lateral walk-off. Increase reflectivity to narrow the resonances."
         }
         Stress => {
             "This synthetic retarder has radial axes and quadratic retardance. Cross the analyzer to reveal an isochromatic pattern."
@@ -210,7 +215,11 @@ fn arms(ui: &mut Ui, e: &mut Experiment, nm: f64) {
     if e.kind == Rings {
         number(ui, "Surface radius", &mut e.focal_mm, 1.0..=1e6, " mm", 1.);
     } else {
-        ui.add(Slider::new(&mut e.reflectivity, 0.0..=0.9999).text("Reflectivity"));
+        ui.add(
+            Slider::new(&mut e.reflectivity, 0.0..=0.9999)
+                .max_decimals(4)
+                .text("Reflectivity"),
+        );
     }
     number(ui, "Tilt", &mut e.tilt_mrad, -500.0..=500., " mrad", 0.01);
     ui.add(Slider::new(&mut e.angle_deg, -180.0..=180.).text("Direction °"));
@@ -220,7 +229,9 @@ fn arms(ui: &mut Ui, e: &mut Experiment, nm: f64) {
         opd * 1e3,
         opd * 1e6 / nm
     ));
-    if e.kind.arms() {
+    if e.kind == Etalon {
+        etalon::gap(ui, e, nm);
+    } else if e.kind.arms() {
         ui.label(format!("Coherence |γ| {:.3}", e.coherence(opd)));
         ui.weak("Beam controls spatial and temporal coherence. Each reflected splitter amplitude carries a quarter-cycle phase.");
     }

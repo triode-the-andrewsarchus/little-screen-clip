@@ -152,3 +152,88 @@ fn stress_plate_is_unitary_and_crossed_analyzers_reveal_isochromatics() {
     let b = run(&s, g);
     assert!((power(&b, c + 20 * g.side() + 20) - 1.).abs() < 1e-12);
 }
+
+#[test]
+fn gaussian_etalon_agrees_with_round_trip_correlations_up_to_high_finesse() {
+    // Independent sum with a normalized tail ≤ R^(n+1). Do not use the
+    // production kernel or its quadrature to evaluate the reference.
+    let mut e = Experiment::preset(Kind::Etalon);
+    for r in [0.08_f64, 0.72, 0.98, 0.9999] {
+        e.reflectivity = r;
+        let n = (1e-13_f64.ln() / r.ln()).ceil() as usize;
+        for (detuning, sigma) in [
+            (0., 1e-7),
+            (0.00003, 0.0001),
+            (0.007, 0.02),
+            (0.13, 0.27),
+            (0.07, 1.8),
+            (0.42, 11.),
+        ] {
+            let opd = (20. + detuning) * 0.0005;
+            e.coherence_um = 1000. * opd / sigma;
+            let phase = 2. * PI * (opd / 0.0005 - 20.);
+            let mut reference = 1.;
+            let mut amplitude = 1.;
+            for k in 1..=n {
+                amplitude *= r;
+                let t = k as f64 * sigma;
+                if t > 9. {
+                    break;
+                }
+                reference += 2. * amplitude * (-0.5 * t * t).exp() * (phase * k as f64).cos();
+            }
+            reference *= (1. - r) / (1. + r);
+            let actual = e.etalon_transmission(opd, 500.);
+            assert!(
+                (actual - reference).abs() < 2e-10,
+                "{r} {sigma} {detuning}: {actual} vs {reference}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wedge_ports_conserve_each_stokes_component_and_recover_incoherent_limit() {
+    let g = Grid::new(32, 0.01, 500.).unwrap();
+    let mut e = Experiment {
+        axis_deg: 21.,
+        ellipticity_deg: -16.,
+        reflectivity: 0.8,
+        analyzer: Some(15.),
+        ..Experiment::preset(Kind::Etalon)
+    };
+    let mut input = e.illumination(g, g.span_mm());
+    input.analyzer(15., 0.);
+    let incident = jones::stokes(input.samples().next().unwrap());
+    for (angle, overlap, length) in [
+        (0., 1., 0.),
+        (90., 0.4, 90.),
+        (37., 0.85, 52.),
+        (-90., 0., 0.),
+        (20., 1., 0.05),
+    ] {
+        e.angle_deg = angle;
+        e.overlap = overlap;
+        e.coherence_um = length;
+        e.bright_port = false;
+        let t = run(&e, g);
+        assert_eq!(t.ensemble.is_some(), overlap < 1. || length > 0.);
+        e.bright_port = true;
+        let r = run(&e, g);
+        let ts = t.stokes();
+        for (i, (a, b)) in ts.iter().zip(r.stokes()).enumerate() {
+            let [x, y] = g.xy(i);
+            let fraction = e.etalon_transmission(e.opd_mm(x, y), g.nm());
+            for c in 0..4 {
+                assert!((a[c] + b[c] - incident[c]).abs() < 1e-11);
+                assert!((a[c] - fraction * incident[c]).abs() < 1e-11);
+            }
+            if overlap == 0. || length == 0.05 {
+                assert!((a[0] - incident[0] / 9.).abs() < 1e-12);
+            }
+        }
+        for (a, b) in t.detector.samples().zip(r.detector.samples()) {
+            assert!((a[0] * b[0].conj()).re.abs() < 1e-12);
+        }
+    }
+}

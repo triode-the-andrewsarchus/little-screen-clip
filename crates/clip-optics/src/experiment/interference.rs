@@ -85,8 +85,6 @@ impl Experiment {
     ) -> Result<Observation, String> {
         let g = input.grid();
         let lambda = g.wavelength_mm();
-        let mut a = input.clone();
-        let mut b = input.clone();
         let mut warnings = vec![];
         let angular = self.tilt_mrad.abs() * 0.001;
         let slope = match self.kind {
@@ -98,9 +96,11 @@ impl Experiment {
             warnings.push("The fringe carrier exceeds Nyquist. Reduce tilt, narrow the field of view or increase samples.".into());
         }
         if self.kind == Kind::Etalon {
-            return self.etalon(input, warnings);
+            return self.etalon(input, warnings, cancel);
         }
         let [t, u] = self.amplitudes(lambda);
+        let mut a = input.clone();
+        let mut b = input.clone();
         a.map(|_, _, v| v.map(|z| z * t));
         check(cancel)?;
         b.map(|x, y, v| {
@@ -118,42 +118,6 @@ impl Experiment {
             second: Some(b),
             detector,
             ensemble,
-            warnings,
-        })
-    }
-
-    fn etalon(&self, input: &Jones, mut warnings: Vec<String>) -> Result<Observation, String> {
-        let g = input.grid();
-        let lambda = g.wavelength_mm();
-        let r = self.reflectivity;
-        let slope = (self.tilt_mrad * 0.001).tan().abs();
-        if self.delay_um * 0.001 <= slope * g.span_mm() / 2f64.sqrt() {
-            return Err(
-                "Increase the etalon gap. The wedge crosses zero thickness on the current grid."
-                    .into(),
-            );
-        }
-        let width = (1. - r) / (2. * std::f64::consts::PI * r.sqrt().max(1e-12));
-        if 2. * slope * g.pitch_mm() / lambda > width * 0.5 {
-            warnings.push("Narrow etalon resonances may be undersampled. Increase resolution or reduce reflectivity.".into());
-        }
-        let mut detector = input.clone();
-        detector.map(|x, y, v| {
-            let d = self.opd_mm(x, y) / lambda;
-            let h = (1. - r) * phasor(0.5 * d) / (C::from(1.) - phasor(d) * r);
-            v.map(|z| z * h)
-        });
-        let mut first = input.clone();
-        first.map(|x, y, v| v.map(|z| z * (1. - r) * phasor(0.5 * self.opd_mm(x, y) / lambda)));
-        if let Some(axis) = self.analyzer {
-            detector.analyzer(axis, 0.);
-            first.analyzer(axis, 0.);
-        }
-        Ok(Observation {
-            intermediate: first,
-            second: None,
-            detector,
-            ensemble: None,
             warnings,
         })
     }

@@ -72,6 +72,7 @@ fn render_workbench() {
         (Demo::Young, "young"),
         (Demo::Stress, "stress"),
         (Demo::Michelson, "michelson"),
+        (Demo::Etalon, "etalon"),
     ] {
         let s = &mut h.state_mut().bench.project.wave;
         s.mode = Mode::Experiment;
