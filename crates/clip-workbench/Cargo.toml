@@ -8,6 +8,7 @@ default-run = "clip-workbench"
 
 [features]
 ui-inspection = ["eframe/inspection"]
+optics-screenshots = ["egui_kittest/wgpu"]
 
 [dependencies]
 rtrb = "0.3.6"

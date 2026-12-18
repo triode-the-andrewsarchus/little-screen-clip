@@ -56,7 +56,7 @@ impl Lab {
         let start = ui.cursor().top();
         self.toolbar(ui);
         match project.wave.mode {
-            Mode::Relay => diagram::draw(ui, &mut project.wave),
+            Mode::Relay => diagram::draw(ui, &mut project.wave, project.nm),
             Mode::Experiment => self.experiment_strip(ui, &mut project.wave, project.nm),
             Mode::Train => self.train_strip(ui, project),
         }
@@ -69,13 +69,7 @@ impl Lab {
         let remaining = height - (ui.cursor().top() - start);
         let width = ui.available_width().max(1.);
         let cols = match self.display.layout {
-            Layout::Compare => {
-                if width < 420. {
-                    2
-                } else {
-                    3
-                }
-            }
+            Layout::Compare => (width / 98.).floor().clamp(1., 3.) as usize,
             Layout::All => (width / 165.).floor().clamp(2., 5.) as usize,
             Layout::Detail => 1,
         };
@@ -86,7 +80,11 @@ impl Lab {
         let gap = 6.;
         let w = (width + gap) / cols as f32 - gap;
         let h = ((remaining + gap) / rows as f32 - gap)
-            .max(135.)
+            .max(if self.display.layout == Layout::Compare {
+                92.
+            } else {
+                135.
+            })
             .min(w + 22.);
         let (area, _) =
             ui.allocate_exact_size(vec2(width, (h + gap) * rows as f32 - gap), Sense::hover());
@@ -419,14 +417,23 @@ impl display::Display {
             ui.visuals().text_color()
         };
         ui.painter().rect_filled(rect, 4., bg);
+        if self.focus == view {
+            ui.painter()
+                .rect_filled(label, 4., ui.visuals().selection.bg_fill);
+        }
+        let caption = if label.width() < 128. {
+            view.short().unwrap_or_else(|| r.title(view))
+        } else {
+            r.title(view)
+        };
         ui.painter_at(label).text(
             label.left_center() + vec2(5., 0.),
             Align2::LEFT_CENTER,
-            r.title(view),
+            caption,
             FontId::proportional(12.),
             fg,
         );
-        title.on_hover_text("Toggle large view");
+        title.on_hover_text(format!("{} · Toggle large view", r.title(view)));
         let p = ui.painter_at(outer);
         p.rect_filled(outer, 0., Color32::from_rgb(13, 15, 21));
         let image = matches!(view.plane(), Plane::Object | Plane::Output);
@@ -454,8 +461,12 @@ impl display::Display {
             Color32::WHITE,
         );
         if self.focus == view {
-            ui.painter()
-                .rect_stroke(rect, 4., (1., fg), StrokeKind::Inside);
+            ui.painter().rect_stroke(
+                rect,
+                4.,
+                (1., ui.visuals().selection.bg_fill),
+                StrokeKind::Inside,
+            );
         }
         (map, clip, response)
     }

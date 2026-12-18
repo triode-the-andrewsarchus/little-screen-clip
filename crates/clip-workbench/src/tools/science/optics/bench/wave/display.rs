@@ -38,6 +38,21 @@ pub(super) enum View {
 }
 
 impl View {
+    pub fn short(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Spectrum => "Fourier |E|",
+            Self::Intensity => "Fourier I",
+            Self::Mask => "Mask |t|",
+            Self::MaskPhase => "Mask phase",
+            Self::Difference => "Difference",
+            Self::Spatial => "Spectrum",
+            Self::Polarization => "Orientation",
+            Self::Circular => "V/I",
+            Self::IntermediatePhase => "Phase",
+            Self::SecondPhase => "Phase 2",
+            _ => return None,
+        })
+    }
     pub fn name(self) -> &'static str {
         match self {
             Self::Input => "Input",

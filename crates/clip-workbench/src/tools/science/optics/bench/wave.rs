@@ -306,7 +306,7 @@ impl Bench {
             ui.colored_label(ui.visuals().warn_fg_color, msg);
         }
         layout::split(ui, height, 302., |tools, canvas| {
-            tools.spacing_mut().slider_width = (tools.available_width() - 110.).clamp(70., 170.);
+            tools.spacing_mut().slider_width = (tools.available_width() - 181.).clamp(54., 150.);
             lab.sidebar(tools, &mut self.project, &mut photo.input, item, save);
             if self.project.wave.mode == Mode::Train {
                 assets.scene = self.project.traced_scene().into_owned().into();
@@ -321,3 +321,6 @@ impl Bench {
 }
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, feature = "optics-screenshots"))]
+mod screenshots;
