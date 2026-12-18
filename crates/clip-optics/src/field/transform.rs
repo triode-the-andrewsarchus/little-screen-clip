@@ -19,55 +19,75 @@ fn plan(n: usize, inverse: bool) -> Arc<dyn Fft<f64>> {
 
 fn rows(data: &mut [C], fft: &dyn Fft<f64>, parallel: bool) {
     let scratch = || vec![C::default(); fft.get_inplace_scratch_len()];
+    let process = |s: &mut Vec<C>, block: &mut [C]| {
+        // The blocks start on even rows. Do the initial centering
+        // alongside the row FFT while the same lines are in cache.
+        for (y, row) in block.chunks_exact_mut(fft.len()).enumerate() {
+            for z in row.iter_mut().skip(1 - y % 2).step_by(2) {
+                *z = -*z;
+            }
+        }
+        fft.process_with_scratch(block, s);
+    };
     if parallel {
         data.par_chunks_mut(fft.len() * 16)
-            .for_each_init(scratch, |s, block| fft.process_with_scratch(block, s));
+            .for_each_init(scratch, process);
     } else {
-        fft.process_with_scratch(data, &mut scratch());
+        process(&mut scratch(), data);
     }
 }
 
-// Each block reads and writes short contiguous runs. Writing to an
-// independent destination lets workers own complete output rows.
-fn transpose(src: &[C], dest: &mut [C], n: usize, parallel: bool) {
-    let block = |y: usize, chunk: &mut [C]| {
-        for (x, row) in src.chunks_exact(n).enumerate() {
-            for (k, value) in row[y..y + chunk.len() / n].iter().enumerate() {
-                chunk[k * n + x] = *value;
+// For a native photograph, split each row into non-overlapping runs.
+// A worker owns the same run across all rows. Gather complete columns
+// into contiguous scratch, transform, and return them to their original
+// positions. Storage scales with the strip width, plus one slice per run.
+fn columns(data: &mut [C], fft: &dyn Fft<f64>, parallel: bool) {
+    const WIDTH: usize = 32;
+    let n = fft.len();
+    let mut strips: Vec<Vec<&mut [C]>> = (0..n.div_ceil(WIDTH))
+        .map(|_| Vec::with_capacity(n))
+        .collect();
+    for row in data.chunks_exact_mut(n) {
+        for (strip, run) in strips.iter_mut().zip(row.chunks_mut(WIDTH)) {
+            strip.push(run);
+        }
+    }
+    let scratch = || {
+        (
+            vec![C::default(); WIDTH * n],
+            vec![C::default(); fft.get_inplace_scratch_len()],
+        )
+    };
+    let apply = |(columns, work): &mut (Vec<C>, Vec<C>), mut strip: Vec<&mut [C]>| {
+        let width = strip[0].len();
+        let tmp = &mut columns[..n * width];
+        // Short groups avoid hammering a single cache set when the
+        // matrix row stride is also a large power of two.
+        for (group, cols) in tmp.chunks_mut(8 * n).enumerate() {
+            for (j, run) in strip.iter().enumerate() {
+                for (x, z) in run[group * 8..].iter().take(8).enumerate() {
+                    cols[x * n + j] = *z;
+                }
+            }
+        }
+        fft.process_with_scratch(tmp, work);
+        let gain = 1. / n as f64;
+        for (group, cols) in tmp.chunks(8 * n).enumerate() {
+            for (j, run) in strip.iter_mut().enumerate() {
+                let mut sign = if j % 2 == 0 { gain } else { -gain };
+                for (x, z) in run[group * 8..].iter_mut().take(8).enumerate() {
+                    *z = cols[x * n + j] * sign;
+                    sign = -sign;
+                }
             }
         }
     };
     if parallel {
-        dest.par_chunks_mut(n * 16)
-            .enumerate()
-            .for_each(|(i, d)| block(i * 16, d));
+        strips.into_par_iter().for_each_init(scratch, apply);
     } else {
-        for (i, d) in dest.chunks_mut(n * 16).enumerate() {
-            block(i * 16, d);
-        }
-    }
-}
-
-// Native photographs can take over a GiB per complex plane. Visit
-// triangular pairs of tiles so both sides of a swap stay in cache, and
-// reuse the field for the column transforms. Edge tiles may be partial.
-fn transpose_in_place(data: &mut [C], n: usize) {
-    const TILE: usize = 32;
-    for y in (0..n).step_by(TILE) {
-        for x in (y..n).step_by(TILE) {
-            for j in y..(y + TILE).min(n) {
-                for k in x.max(j + 1)..(x + TILE).min(n) {
-                    data.swap(j * n + k, k * n + j);
-                }
-            }
-        }
-    }
-}
-
-fn checkerboard(data: &mut [C], n: usize) {
-    for (y, row) in data.chunks_exact_mut(n).enumerate() {
-        for z in row.iter_mut().skip(1 - y % 2).step_by(2) {
-            *z = -*z;
+        let mut tmp = scratch();
+        for strip in strips {
+            apply(&mut tmp, strip);
         }
     }
 }
@@ -81,23 +101,8 @@ pub(super) fn centered(data: &mut [C], n: usize, inverse: bool) {
     let mut execute = |parallel: bool| {
         // On an even square, the two centering phase factors have no
         // residual global phase. This is fftshift(FFT(ifftshift(u))).
-        checkerboard(data, n);
         rows(data, &*fft, parallel);
-        if n > 1024 {
-            transpose_in_place(data, n);
-            rows(data, &*fft, parallel);
-            transpose_in_place(data, n);
-        } else {
-            let mut tmp = vec![C::default(); data.len()];
-            transpose(data, &mut tmp, n, parallel);
-            rows(&mut tmp, &*fft, parallel);
-            transpose(&tmp, data, n, parallel);
-        }
-        checkerboard(data, n);
-        let gain = 1. / n as f64;
-        for z in data.iter_mut() {
-            *z *= gain;
-        }
+        columns(data, &*fft, parallel);
     };
     if n >= 256
         && let Some(pool) = crate::workers()

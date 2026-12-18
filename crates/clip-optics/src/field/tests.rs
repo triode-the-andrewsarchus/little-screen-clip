@@ -262,3 +262,21 @@ fn power_retains_faint_rows_after_a_dominant_peak() {
     let expected = 1. + (grid.size() - 1) as f64 * 1e-16;
     assert!((f.power() - expected).abs() < 2e-13);
 }
+
+#[test]
+fn partial_column_strips_keep_the_sign_and_phase_of_a_translated_impulse() {
+    for n in [10, 36, 50, 270, 324, 1080] {
+        let grid = Grid::sampled(n, 0.005, 488.).unwrap();
+        let mut field = Field::generate(grid, |_, _| C::default());
+        let (dx, dy) = (n / 2 - 1, n / 2 - 2);
+        field.data[(n / 2 - dy) * n + (n / 2 + dx)] = C::new(0.1, 1.);
+        field.fft(false);
+        for (k, &value) in field.samples().iter().enumerate() {
+            let x = (k % n) as f64 - n as f64 / 2.;
+            let y = (k / n) as f64 - n as f64 / 2.;
+            let expected =
+                C::new(0.1, 1.) * phasor((y * dy as f64 - x * dx as f64) / n as f64) / n as f64;
+            assert!((value - expected).norm() < 2e-14, "{n}² index {k}");
+        }
+    }
+}
