@@ -58,6 +58,7 @@ impl View {
             Self::Mask => "Mask |t|",
             Self::MaskPhase => "Mask phase",
             Self::Difference => "Difference",
+            Self::SamplingError => "Sampling error",
             Self::Spatial => "Spectrum",
             Self::Polarization => "Orientation",
             Self::Circular => "V/I",
@@ -358,7 +359,7 @@ pub(super) fn textures(
             continue;
         }
         let stokes = matches!(view, Polarization | Circular);
-        if stokes && !result.vector && !result.jones_relay && result.emitter.is_none() {
+        if stokes && !result.vector && result.output_light.is_none() {
             continue;
         }
         let Some(data) = result.plane(view.plane()) else {
@@ -413,6 +414,7 @@ pub(super) struct Display {
     pub object: crate::tools::image_view::Viewport,
     pub other: crate::tools::image_view::Viewport,
     pub show_padding: bool,
+    pub compare_error: bool,
     pub sample: Option<(View, [f64; 2])>,
     pub profile: profile::Controls,
 }

@@ -18,9 +18,10 @@ pub(in super::super) enum Guide {
     TwoAngles,
     DrawAxes,
     Focus,
+    Grain,
 }
 
-const EXAMPLES: [(Guide, &str); 14] = [
+const EXAMPLES: [(Guide, &str); 15] = [
     (Guide::Iris, "Open the iris"),
     (Guide::Crossed, "Separate two textures"),
     (Guide::Phase, "Reveal transparent cells"),
@@ -35,6 +36,7 @@ const EXAMPLES: [(Guide, &str); 14] = [
     (Guide::TwoAngles, "Switch patterns with polarization"),
     (Guide::DrawAxes, "Paint a wave plate"),
     (Guide::Focus, "Defocus a real aperture"),
+    (Guide::Grain, "Separate grain from detail"),
 ];
 
 // A large lobe and a smaller satellite give the reference spot a direction.
@@ -207,6 +209,17 @@ impl Guide {
             }
             Self::TwoAngles => two_angles(&mut s, scale, nm),
             Self::Vortex | Self::SortSpin | Self::DrawAxes => self.plate(&mut s, nm, scale),
+            Self::Grain => {
+                s.coherent = 0.;
+                s.samples = 64;
+                s.padding = 4;
+                s.width_mm = (scale * 32.).sqrt();
+                s.amplitude = "(0.65+0.3*cos(tau*(6*x+2*y)))*exp(-14*r^4)".into();
+                s.relay.model = Model::Fresnel;
+                for lens in &mut s.relay.lenses {
+                    lens.radius_mm = 0.42 * s.width_mm;
+                }
+            }
             Self::Focus => {
                 s.input = Input::Chart;
                 s.padding = 2;
@@ -262,6 +275,9 @@ impl Guide {
             Self::DrawAxes => {
                 "A crossed analyzer reveals the frequencies that you turn by 90°. Paint near the center of Pupil axes or compare with Parallel."
             }
+            Self::Grain => {
+                "Independent pixels illuminate two finite lenses. Compare Output with Sampling error · I. Under Optics, try Balanced and then change the seed in Phase sampling. The stripes persist as the grain moves."
+            }
             Self::Focus => {
                 "The detector is 12 mm too close. In Optics, set Lens 2 → After · Δz to zero and compare. Shrink the clear radius to try a smaller lens."
             }
@@ -285,6 +301,7 @@ impl Lab {
                         self.link = None;
                         self.link_error = None;
                         self.display = Default::default();
+                        self.display.compare_error = guide == Guide::Grain;
                         if s.polarized.pupil.pattern.varies() {
                             self.display.frequency.zoom =
                                 if guide == Guide::TwoAngles { 4. } else { 8. };

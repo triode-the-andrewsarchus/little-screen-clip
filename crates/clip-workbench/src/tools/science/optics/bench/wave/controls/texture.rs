@@ -97,11 +97,8 @@ impl Lab {
         }
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(
-                    s.coherence() == 1. && !s.illumination.extended(),
-                    egui::Button::new("Match patch"),
-                )
-                .on_disabled_hover_text("Matching requires a single coherent direction")
+                .add_enabled(!s.averaged(), egui::Button::new("Match patch"))
+                .on_disabled_hover_text("Matching requires a single coherent field")
                 .clicked()
             {
                 s.mask.preset = Preset::Matched;

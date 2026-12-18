@@ -266,9 +266,10 @@ impl Lab {
             self.patch_controls(ui, s);
             ui.separator();
         }
+        let offer_patch = s.patch.is_none() && s.coherence() > 0.;
         let m = &mut s.mask;
         self.mask_preset(ui, m);
-        if s.patch.is_none() && !s.input.independent() {
+        if offer_patch {
             ui.weak("Drag a box in Input to find repeated textures.");
         }
         let units = Units::picker(ui, &mut self.spatial, s.relay, nm);
@@ -356,7 +357,10 @@ impl Lab {
             wavelengths(ui, s);
         }
         ui.weak("A photo supplies no measured optical phase or new viewpoint.");
-        if s.mode == Mode::Relay && !s.input.independent() {
+        if s.mode == Mode::Relay
+            && !s.input.independent()
+            && (s.coherence() > 0. || s.patch.is_some())
+        {
             self.patch_controls(ui, s);
         }
     }
@@ -686,7 +690,7 @@ pub(super) fn readout(ui: &mut Ui, r: &ResultSet, view: View, i: usize, s: &Sett
         });
     }
     describe_sample(ui, r, view, v, g);
-    if matches!(data.as_ref(), process::Data::Jones(_)) || r.emitter.is_some() {
+    if matches!(data.as_ref(), process::Data::Jones(_)) || r.output_light.is_some() {
         polarized::beam_state(ui, r, view.plane(), i);
     }
 }

@@ -94,12 +94,19 @@ impl Uncertainty {
             ui.monospace(format!("SE(I) {error:.6} · dark"));
         }
         if legend {
-            ui.weak(format!("Estimated intensity error before the analyzer at the reference wavelength. Black is zero. Gold is the peak of {:.6}.",self.peak));
+            ui.weak(format!(
+                "Estimated intensity error before the analyzer at the reference wavelength. Black is zero. Gold is the peak of {:.6}.",
+                self.peak
+            ));
             ui.weak("This estimates phase sampling noise. Grid errors and calibration errors are separate.");
         }
     }
     pub fn summary(&self, ui: &mut Ui) {
-        ui.weak(format!("{} probes · {:.1}% est. error",self.probes.exposures(),100.*self.relative))
+        ui.weak(format!(
+            "{} probes · {:.1}% SE",
+            self.probes.exposures(),
+            100. * self.relative
+        ))
             .on_hover_text("RMS standard error divided by RMS intensity at the reference wavelength before the viewing analyzer. Independent repeats measure phase sampling noise. Check grid convergence separately.");
     }
 }
@@ -122,21 +129,26 @@ pub(super) fn controls(ui: &mut Ui, s: &mut Settings) {
             }
         }
     });
-    ui.collapsing("Phase sampling",|ui|{
-        let mut bits=p.cycle.ilog2();
-        if ui.add(egui::Slider::new(&mut bits,1..=8).text("Cycle").custom_formatter(|x,_|format!("{}",1usize<<x as u32))).changed(){
-            p.cycle=1<<bits;
-        }
-        let cap=(1024/p.cycle).min(32);
-        p.repeats=p.repeats.min(cap);
-        ui.add(egui::Slider::new(&mut p.repeats,2..=cap).text("Repeats"));
-        ui.horizontal_wrapped(|ui|{
+    ui.collapsing("Phase sampling", |ui| {
+        egui::ComboBox::from_label("Cycle length")
+            .selected_text(p.cycle.to_string())
+            .show_ui(ui, |ui| {
+                for n in [2, 4, 8, 16, 32, 64, 128, 256] {
+                    ui.selectable_value(&mut p.cycle, n, n.to_string());
+                }
+            });
+        let cap = (1024 / p.cycle).min(32);
+        p.repeats = p.repeats.min(cap);
+        ui.add(egui::Slider::new(&mut p.repeats, 2..=cap).text("Repeats"));
+        ui.horizontal_wrapped(|ui| {
             ui.label("Seed");
             ui.add(egui::DragValue::new(&mut p.seed));
-            if ui.small_button("New phases").clicked(){p.seed=p.seed.wrapping_add(1);}
+            if ui.small_button("New phases").clicked() {
+                p.seed = p.seed.wrapping_add(1);
+            }
         });
         ui.weak("Longer cycles separate more neighbors. More independent repeats reduce uncertainty. Change the seed to check which features persist.");
     });
-    ui.label(format!("{} wave calculations per color", p.exposures()));
-    ui.weak("Averages fields with different source phases by intensity. Some grain is sampling noise. Ideal FFT uses exact convolution.");
+    ui.label(format!("{} probes per color", p.exposures()));
+    ui.weak("The detector averages intensity over different source phases. Some grain is sampling noise. Ideal FFT uses exact convolution.");
 }

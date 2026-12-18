@@ -222,7 +222,12 @@ impl Lab {
         } else {
             [Mask, MaskPhase, Difference]
         };
-        vec![Input, plane, Output, a, b, c]
+        let diagnostic = if self.display.compare_error && r.uncertainty.is_some() {
+            SamplingError
+        } else {
+            c
+        };
+        vec![Input, plane, Output, a, b, diagnostic]
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
@@ -230,42 +235,19 @@ impl Lab {
             self.frequency_toolbar(ui);
             return;
         }
+        let compact = ui.available_width() < 540.;
         let d = &mut self.display;
         ui.horizontal_wrapped(|ui| {
             for (layout, title) in [
                 (Layout::Compare, "Compare"),
-                (Layout::All, "All planes"),
+                (Layout::All, if compact { "All" } else { "All planes" }),
                 (Layout::Detail, "Detail"),
             ] {
                 ui.selectable_value(&mut d.layout, layout, title);
             }
-            if let Some(r) = &self.job.result
-                && d.layout != Layout::All
-                && (!r.vector || d.layout == Layout::Detail)
-            {
-                let pick = if d.layout == Layout::Compare {
-                    &mut d.spectrum
-                } else {
-                    &mut d.focus
-                };
-                let prior = *pick;
-                let picker_label = ui.label("View");
-                egui::ComboBox::from_id_salt("view")
-                    .selected_text(r.title(*pick))
-                    .show_ui(ui, |ui| {
-                        for tile in &r.tiles {
-                            if d.layout == Layout::Detail || r.spectrum_choice(tile.view) {
-                                ui.selectable_value(pick, tile.view, r.title(tile.view));
-                            }
-                        }
-                    })
-                    .response
-                    .labelled_by(picker_label.id);
-                if prior != *pick {
-                    d.focus = *pick;
-                }
+            if !compact {
+                d.plane_picker(ui, self.job.result.as_deref());
             }
-            ui.checkbox(&mut d.show_padding, "Padding");
             if ui.small_button("Fit").clicked() {
                 d.object.fit();
                 d.frequency.fit();
@@ -273,6 +255,9 @@ impl Lab {
             }
             ui.toggle_value(&mut self.job.paused, "Pause");
         });
+        if compact {
+            ui.horizontal_wrapped(|ui| d.plane_picker(ui, self.job.result.as_deref()));
+        }
     }
 
     fn status(&self, ui: &mut Ui, s: &Settings) {
@@ -300,10 +285,15 @@ impl Lab {
                 r.summary(ui);
             }
         });
-        if s.mode == Mode::Relay && s.input.independent() {
-            ui.weak("Independent emitters · uniform mean Fourier intensity before the mask · Stokes before the viewing analyzer.");
-        } else if s.mode == Mode::Relay && s.averaged() {
-            ui.weak("Independent modes · mean power in each plane · phase belongs to the optical elements and transfer function.");
+        if ui.available_width() >= 540. && s.mode == Mode::Relay && s.averaged() {
+            let legend = if s.phase_sampling() {
+                "Phase sampling · mean power in each plane · error estimated before the analyzer."
+            } else if s.input.independent() {
+                "Independent emitters · uniform mean Fourier intensity before the mask · Stokes before the viewing analyzer."
+            } else {
+                "Independent modes · mean power in each plane · phase belongs to the optical elements and transfer function."
+            };
+            ui.weak(legend);
         }
         if self.link_error.is_some() && self.panel != Pane::Optics {
             ui.colored_label(
@@ -382,7 +372,7 @@ impl Lab {
         } else if self.panel != Pane::Object
             && view == View::Input
             && !r.vector
-            && r.emitter.is_none()
+            && s.coherence() > 0.
         {
             // The padding is computational space outside the illuminated object.
             let half = 0.5 * s.width_mm;
@@ -507,7 +497,7 @@ impl Lab {
     fn overlays(&self, p: &egui::Painter, view: View, map: Map, s: &Settings, r: &ResultSet) {
         if self.panel != Pane::Object
             && !r.vector
-            && r.emitter.is_none()
+            && s.coherence() > 0.
             && view.plane() == Plane::Object
             && let Some(patch) = s.patch
         {
@@ -581,7 +571,7 @@ impl ResultSet {
                 }
             } else if view.fourier() {
                 ui.weak("Edit here · scroll to zoom · middle drag to pan");
-            } else if view == View::Input && !self.vector && self.emitter.is_none() {
+            } else if view == View::Input && !self.vector && s.coherence() > 0. {
                 ui.weak("Drag to identify a texture.");
             }
         });
@@ -628,6 +618,40 @@ impl ResultSet {
 }
 
 impl display::Display {
+    fn plane_picker(&mut self, ui: &mut Ui, result: Option<&ResultSet>) {
+        if let Some(r) = result
+            && self.layout != Layout::All
+            && (!r.vector || self.layout == Layout::Detail)
+        {
+            let pick = if self.layout == Layout::Compare {
+                &mut self.spectrum
+            } else {
+                &mut self.focus
+            };
+            let prior = *pick;
+            let picker_label = ui.label("View");
+            egui::ComboBox::from_id_salt("view")
+                .selected_text(r.title(*pick))
+                .show_ui(ui, |ui| {
+                    for tile in &r.tiles {
+                        if self.layout == Layout::Detail || r.spectrum_choice(tile.view) {
+                            ui.selectable_value(pick, tile.view, r.title(tile.view));
+                        }
+                    }
+                })
+                .response
+                .labelled_by(picker_label.id);
+            if prior != *pick {
+                self.focus = *pick;
+            }
+            if self.layout == Layout::Compare && r.uncertainty.is_some() {
+                ui.toggle_value(&mut self.compare_error, "Error map")
+                    .on_hover_text("Show the estimated error in the lower right. Turn off to restore the previous comparison.");
+            }
+        }
+        ui.checkbox(&mut self.show_padding, "Padding");
+    }
+
     fn frame(
         &mut self,
         ui: &mut Ui,

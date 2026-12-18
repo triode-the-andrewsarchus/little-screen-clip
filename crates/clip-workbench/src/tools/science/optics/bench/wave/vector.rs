@@ -101,13 +101,9 @@ impl ResultSet {
         let arms = self.arriving_arms || self.experiment.is_some_and(Demo::arms);
         match (self.experiment, view) {
             (_, View::Spectrum) if !self.coherent => "Fourier · RMS amplitude",
-            (_, View::Psf) if self.emitter.is_some() || self.jones_relay => {
-                "Unpolarized PSF · log I"
-            }
+            (_, View::Psf) if self.output_light.is_some() => "Unpolarized PSF · log I",
             (_, View::MaskPhase) if self.axis_drawing() => "Axis offset × 2",
-            (_, View::Mask) if self.emitter.is_some() || self.jones_relay => {
-                "First axis · amplitude"
-            }
+            (_, View::Mask) if self.output_light.is_some() => "First axis · amplitude",
             (_, View::Intermediate) if arms => "Arm A",
             (_, View::IntermediatePhase) if arms => "Arm A · phase",
             (_, View::Second) if arms => "Arm B",

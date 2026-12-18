@@ -682,3 +682,50 @@ fn render_stokes_plate() {
     h.set_size(vec2(680., 490.));
     capture(&mut h, "stokes-compact");
 }
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_sampling_error() {
+    let mut w = Workshop::default();
+    w.bench.project.wave.active = true;
+    let mut h = workshop(w);
+    h.run_steps(3);
+    h.get_by_label("Try a 4f experiment").click();
+    h.run_steps(3);
+    h.get_by_label("Separate grain from detail").click();
+    h.hover_at(egui::pos2(925., 46.));
+    capture(&mut h, "grain");
+    let error = |w: &Workshop| {
+        let lab = &w.bench.wave;
+        let result = lab.job.result.as_ref().unwrap();
+        assert!(result.tile(display::View::SamplingError).is_some());
+        result.uncertainty.as_ref().unwrap().relative
+    };
+    let fast = error(h.state());
+    h.get_by_label("Optics").click();
+    h.run_steps(3);
+    h.get_by_label("Balanced").click();
+    h.run_steps(2);
+    h.get_by_label("Phase sampling").click();
+    h.hover_at(egui::pos2(925., 46.));
+    capture(&mut h, "grain-balanced");
+    let balanced = error(h.state());
+    assert!(balanced > 0. && balanced < fast, "{balanced} vs {fast}");
+    h.get_by_label("New phases").click();
+    h.run_steps(2);
+    assert_eq!(h.state().bench.project.wave.probes.seed, 2);
+    h.hover_at(egui::pos2(925., 46.));
+    h.set_size(vec2(680., 490.));
+    capture(&mut h, "grain-small");
+    assert_ne!(error(h.state()), balanced);
+    h.get_by_label("Error map").click();
+    h.run_steps(2);
+    assert!(!h.state().bench.wave.display.compare_error);
+    h.set_size(vec2(1280., 850.));
+    let d = &mut h.state_mut().bench.wave.display;
+    d.layout = display::Layout::Detail;
+    d.focus = display::View::SamplingError;
+    d.sample = Some((d.focus, [0.; 2]));
+    h.state_mut().bench.wave.panel = Pane::Measure;
+    capture(&mut h, "grain-error");
+}
