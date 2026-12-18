@@ -16,6 +16,11 @@ enum Load {
     Adjust,
     Pedal,
     Spill,
+    Room {
+        quality: acoustics::Quality,
+        modes: bool,
+        reflections: bool,
+    },
 }
 
 impl Load {
@@ -24,8 +29,24 @@ impl Load {
         match self {
             Self::Groove => state.play.looping = true,
             Self::Cymbals => state.kit = Kit::preset(8),
-            Self::Kit | Self::Formed | Self::Adjust | Self::Pedal | Self::Spill => {
-                if matches!(self, Self::Spill) {
+            Self::Kit
+            | Self::Formed
+            | Self::Adjust
+            | Self::Pedal
+            | Self::Spill
+            | Self::Room { .. } => {
+                if let Self::Room {
+                    quality,
+                    modes,
+                    reflections,
+                } = self
+                {
+                    let t = &mut state.kit.space.treatment;
+                    t.quality = quality;
+                    t.modes = modes;
+                    t.reflected_coupling = reflections;
+                }
+                if matches!(self, Self::Spill | Self::Room { .. }) {
                     state.kit.bleed = 1.;
                     for c in &mut state.kit.channels {
                         c.spill.fill(1.);
@@ -58,7 +79,12 @@ impl Load {
                     0.75,
                 );
             }
-            Self::Kit | Self::Formed | Self::Adjust | Self::Pedal | Self::Spill => {
+            Self::Kit
+            | Self::Formed
+            | Self::Adjust
+            | Self::Pedal
+            | Self::Spill
+            | Self::Room { .. } => {
                 for id in 0..N {
                     engine.strike(id, if metal(id) { 0.81 } else { 0.35 }, 0.74);
                 }
@@ -274,7 +300,8 @@ fn measure<const FRAMES: usize>(load: Load, plates: &Plates) -> u64 {
         mut samples,
     } = Rig::new(load, plates);
     let mut cache = scene::Cache::with_plates(&stream.engine.state, plates);
-    let send = matches!(load, Load::Pedal | Load::Spill).then(|| stream.midi.inject());
+    let send =
+        matches!(load, Load::Pedal | Load::Spill | Load::Room { .. }).then(|| stream.midi.inject());
     let mut cc = 0;
     let mut times = Vec::with_capacity(blocks);
     let mut hash = DefaultHasher::new();
@@ -353,16 +380,47 @@ fn drum_render_blocks_with_construction() {
     }
 }
 
-/// Equal-duration runs. A change of host buffer size must never alter
-/// the played notes or move the pedal relative to a sample.
+// The fingerprint must agree across hosts with different callback sizes.
+fn matrix(load: Load, solved: &Plates) {
+    let expected = measure::<32>(load, solved);
+    assert_eq!(expected, measure::<64>(load, solved));
+    assert_eq!(expected, measure::<128>(load, solved));
+    assert_eq!(expected, measure::<256>(load, solved));
+}
+
 #[test]
 #[ignore = "compare host callback sizes with --release --nocapture"]
 fn drum_callback_matrix() {
     let solved = worked_kit();
     for load in [Load::Groove, Load::Formed, Load::Pedal, Load::Spill] {
-        let expected = measure::<32>(load, &solved);
-        assert_eq!(expected, measure::<64>(load, &solved));
-        assert_eq!(expected, measure::<128>(load, &solved));
-        assert_eq!(expected, measure::<256>(load, &solved));
+        matrix(load, &solved);
+    }
+}
+
+/// Keep the exact same strikes, solved plates, 1 kHz pedal traffic and
+/// maximum bleed while changing only acoustic quality.
+#[test]
+#[ignore = "compare physical room costs with --release --nocapture"]
+fn drum_room_matrix() {
+    use acoustics::Quality::*;
+    let solved = worked_kit();
+    for (quality, modes, reflections) in [
+        (Direct, false, false),
+        (Live, true, false),
+        (Studio, false, false),
+        (Studio, true, false),
+        (Studio, true, true),
+        (Detailed, false, false),
+        (Detailed, true, false),
+        (Detailed, true, true),
+    ] {
+        matrix(
+            Load::Room {
+                quality,
+                modes,
+                reflections,
+            },
+            &solved,
+        );
     }
 }
