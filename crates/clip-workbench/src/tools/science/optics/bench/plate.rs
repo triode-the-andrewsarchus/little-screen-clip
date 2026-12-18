@@ -110,6 +110,16 @@ struct Impulse {
     masked: std::collections::HashMap<(usize, Masks), Energy>,
     received: f64,
 }
+/// Both replay and forward projection fold the triangular footprint
+/// onto the nearest detector row at either edge of the plate.
+fn ray_footprint(row: usize, height: usize) -> [(usize, f32); 3] {
+    [
+        (row.saturating_sub(1), 0.25),
+        (row, 0.5),
+        ((row + 1).min(height - 1), 0.25),
+    ]
+}
+
 fn bin(y: f64, n: usize) -> usize {
     (((y + 1.) * 0.5 * n as f64) as usize).min(n - 1)
 }
@@ -365,6 +375,26 @@ impl<'a> Film<'a> {
         }
         Some(())
     }
+    fn write_row(&mut self, setup: &Setup<'_>, dest: usize, line: &[Energy], weights: Energy) {
+        // CIE color matching can yield out-of-gamut intensity. Signed
+        // Stokes coordinates retain both signs down to the detector.
+        let energy = weights.map(|v| {
+            let value = if self.meter == Parameter::I {
+                v.max(0.)
+            } else {
+                v
+            };
+            value * setup.gain
+        });
+        if setup.source.emission == Emission::SingleRay {
+            for (k, weight) in ray_footprint(dest, self.out.len() / self.width) {
+                self.accumulate(k, line, energy.map(|v| v * weight));
+            }
+        } else {
+            self.accumulate(dest, line, energy);
+        }
+    }
+
     fn pass(&mut self, setup: Setup<'_>, component: Component, cancel: &AtomicBool) -> Option<f64> {
         let h = self.out.len() / self.width;
         let mut impulse = Impulse {
@@ -374,12 +404,6 @@ impl<'a> Film<'a> {
             touched: Vec::new(),
             masked: Default::default(),
             received: 0.,
-        };
-        // A signed RGB color matching function may produce out-of-gamut
-        // intensity. Preserve signed Q, U and V in spectrally resolved scans.
-        let meter = self.meter;
-        let finish = |v: f32| {
-            if meter == Parameter::I { v.max(0.) } else { v }
         };
         let mut line = vec![[1.; 3]; self.width];
         let mut filtered = line.clone();
@@ -399,21 +423,10 @@ impl<'a> Film<'a> {
             self.illuminate(&mut line, setup.source, y, component)?;
             for dest in impulse.touched.drain(..) {
                 impulse.touched_flag[dest] = false;
-                let weights = std::mem::take(&mut impulse.weights[dest]).map(finish);
-                if single_ray {
-                    for (k, w) in [
-                        (dest.saturating_sub(1), 0.25),
-                        (dest, 0.5),
-                        ((dest + 1).min(h - 1), 0.25),
-                    ] {
-                        self.accumulate(k, &line, weights.map(|v| v * setup.gain * w));
-                    }
-                } else {
-                    self.accumulate(dest, &line, weights.map(|w| w * setup.gain));
-                }
+                let weights = std::mem::take(&mut impulse.weights[dest]);
+                self.write_row(&setup, dest, &line, weights);
             }
-            for ((dest, masks), raw) in impulse.masked.drain() {
-                let weights = raw.map(finish);
+            for ((dest, masks), weights) in impulse.masked.drain() {
                 filtered.copy_from_slice(&line);
                 for (mask, neg) in masks {
                     for (pixel, m) in filtered.iter_mut().zip(self.row(mask, neg)?) {
@@ -422,17 +435,7 @@ impl<'a> Film<'a> {
                         }
                     }
                 }
-                if single_ray {
-                    for (k, w) in [
-                        (dest.saturating_sub(1), 0.25),
-                        (dest, 0.5),
-                        ((dest + 1).min(h - 1), 0.25),
-                    ] {
-                        self.accumulate(k, &filtered, weights.map(|v| v * setup.gain * w));
-                    }
-                } else {
-                    self.accumulate(dest, &filtered, weights.map(|w| w * setup.gain));
-                }
+                self.write_row(&setup, dest, &filtered, weights);
             }
         }
         Some(impulse.received / (rows * setup.samples * 3) as f64)

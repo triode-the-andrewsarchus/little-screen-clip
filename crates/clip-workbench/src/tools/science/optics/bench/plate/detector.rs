@@ -41,12 +41,11 @@ impl Column<'_> {
         let mut factor = 0.;
         for &([_, row], weight) in &self.footprint.taps {
             let share = match source.emission {
-                Emission::SingleRay => {
-                    let a = dest.saturating_sub(1);
-                    let b = (dest + 1).min(self.height - 1);
-                    0.5 * f64::from(row == dest)
-                        + 0.25 * (f64::from(row == a) + f64::from(row == b))
-                }
+                Emission::SingleRay => ray_footprint(dest, self.height)
+                    .into_iter()
+                    .filter(|(y, _)| *y == row)
+                    .map(|(_, w)| f64::from(w))
+                    .sum(),
                 _ if lamp => (1. - (row as f64 - y).abs()).max(0.),
                 _ => f64::from(row == dest),
             };
