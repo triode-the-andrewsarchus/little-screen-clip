@@ -21,6 +21,7 @@ impl Reference {
     }
 }
 
+#[derive(Clone)]
 pub struct Artwork {
     pub reference: Option<Reference>,
     pub full: Arc<RgbaImage>,

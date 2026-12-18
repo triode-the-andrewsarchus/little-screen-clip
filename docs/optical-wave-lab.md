@@ -120,7 +120,9 @@ In **Separate two textures**, click **2 → Trace pair**. The selected orders al
 
 ### Paint, move and reuse a mask
 
-Use **Paint** on any Fourier or mask picture. Draw a brush stroke, circle, annulus, rectangle, line or wedge. Click polygon vertices and double-click to finish. **Amplitude** sets the field magnitude, **Phase** rotates the complex field and **Erase** restores the underlying mask. **Conjugate pair** mirrors amplitude and reverses phase at the opposite point, which helps preserve a real field for a real input. With **Move drawing**, drag either copy or edit the layer's coordinates. Undo and redo also apply to the bench. **Remember** and **Recall** hold one mask in this session. **Mask files** saves the procedural mask and drawings in a `.lscmask` file.
+Use **Paint** on any Fourier or mask picture. Draw a brush stroke, circle, annulus, rectangle, line or wedge. Click polygon vertices and double-click to finish. **Amplitude** sets the field magnitude, **Phase** rotates the complex field and **Erase** restores the underlying mask. **Conjugate pair** mirrors amplitude and reverses phase at the opposite point, which helps preserve a real field for a real input. With **Move drawing**, drag either copy or edit the layer's coordinates. Undo and redo also apply to the bench. **Remember** and **Recall** hold one complete filter in this session. **Mask files** saves the procedural filter, drawings, active image and polarization response in a `.lscmask` file. The file includes every pixel of an enabled image layer, even outside the opening. Turn **Image mask** off to omit those pixels. Opening a drawing without an image removes the previous image layer.
+
+Undo and redo can recover the most recent 16 distinct image plates within a 256 MiB original-pixel budget. Moving the same image uses one entry. If an older image falls outside that history, reopen its mask to recover the pixels.
 
 Under **Image mask**, load or paste pixels. Linear luminance can set amplitude, phase from 0 to 2π, or optical path difference (OPD) up to **White OPD**. A fixed phase and a fixed OPD respond differently to wavelength. Keep **Fixed physical size** checked to preserve dimensions. Choose **Position on spectrum**, drag the image to move it or drag a corner to rotate and scale. **Transmit outside image** controls the surrounding area. Pixel footprints integrate complex transmission, so unresolved phase steps can cancel. The stretched mode fills each computational grid independently.
 
@@ -341,7 +343,7 @@ Switch to **PSF grid**. The tiles follow the **object** from left to right and t
 
 ## Save and exchange optical data
 
-**Save JSON…** stores the apparatus, wave settings, procedural masks, drawings and source design. External pictures, calibration stacks, imported fields and map pixels remain separate. Reopen those inputs when moving a project. Image masks require their own picture even if you have a mask file.
+**Save JSON…** stores the apparatus, wave settings, procedural masks, drawings and source design. External pictures, calibration stacks, imported fields and map pixels remain separate. Reopen those inputs when moving a project. A layout keeps image mask settings. Save a matching `.lscmask` as well to carry the actual pixels.
 
 | Transfer | Preserved data | How to use it |
 | --- | --- | --- |
@@ -349,7 +351,7 @@ Switch to **PSF grid**. The tiles follow the **object** from left to right and t
 | `.lscstokes` | Floating-point RGB I/Q/U/V, source origin, optional pitch and simulation metadata | Save a measured or authored map, or export a simulated detector before its viewing analyzer. Open or paste in capture. |
 | `.lsccapture` | Native analyzer exposures with instrument settings, or settings only | **Capture file** saves, opens and copies a stack. Files shows the recorded exposures before alignment. |
 | `.lsclight` | Registered angular views, array calibration and reference-plane pitch | **Photo light… → Light field… → Views** opens the array. Files previews one labeled central view and copies the whole stack. |
-| `.lscmask` | Physical procedural mask, expression, pair midpoint, strokes and optional polarization axes and delay | Use **Mask files** to open, copy or paste. Files shows a polarizing mask under +45° linear light at 550 nm. |
+| `.lscmask` | Procedural mask, expression, pair midpoint, strokes, optional image with placement, polarization axes and delay | Use **Mask files** to open, copy or paste. Files shows a polarizing mask under +45° linear light at 550 nm. |
 | PNG, **Copy view**, image studio | Tone-mapped display pixels | Edit a visible result or turn it into an image mask. A display copy cannot recover field phase. |
 | Native linear TIFF | Three channels of 32-bit floating detector values | Reuse linear irradiance without the display curve. |
 

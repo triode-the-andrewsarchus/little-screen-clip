@@ -133,7 +133,7 @@ impl Bench {
             self.author.editing = false;
             self.capture.editing = false;
             if media == Some(Media::Mask) {
-                self.wave.open_mask(path.to_owned());
+                self.wave.open_mask(ctx, path.to_owned());
             } else {
                 self.wave.open_field(path.to_owned());
             }

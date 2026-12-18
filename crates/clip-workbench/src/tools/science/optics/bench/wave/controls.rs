@@ -108,6 +108,8 @@ impl Lab {
         self.frequency.suspend();
     }
     pub(in super::super) fn reset_view(&mut self) {
+        self.mask_import = Default::default();
+        self.mask_input = Default::default();
         self.job = Default::default();
         self.tuner = Default::default();
         self.native = Default::default();
@@ -274,9 +276,6 @@ impl Lab {
         self.mask_presets(ui, s);
         ui.collapsing("Mask files", |ui| {
             self.mask_files(ui, s, save);
-            if s.image_mask != ImageMask::Off {
-                ui.weak("Image layers stay separate from the saved aperture and drawings.");
-            }
         });
         ui.collapsing("Image mask", |ui| {
             self.image_controls(ui, s, item, nm, units)

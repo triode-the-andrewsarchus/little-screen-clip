@@ -116,6 +116,10 @@ pub(super) struct Settings {
     pub relay: Relay,
     pub mask: Mask,
     pub object_mask: Mask,
+    // Undo and redo name a session image. Project JSON never contains
+    // texture handles, file paths or implicit dependencies on earlier images.
+    #[serde(skip)]
+    image_revision: Option<TextureId>,
     pub image_mask: ImageMask,
     pub image_plate: Option<clip_optics::mask::plate::Plate>,
     pub image_delay_nm: f64,
@@ -152,6 +156,7 @@ impl Default for Settings {
             relay: Relay::default(),
             mask: Mask::default(),
             object_mask: Mask::default(),
+            image_revision: None,
             image_mask: ImageMask::Off,
             image_plate: None,
             image_delay_nm: 550.,
@@ -248,7 +253,7 @@ pub(super) struct Lab {
     spatial: bool,
     peak: usize,
     all_bands: bool,
-    mask_import: super::data::Import<archive::Drawing>,
+    mask_import: super::data::Import<mask_file::Filter>,
     editor: editor::Editor,
     object: controls::ObjectLayer,
     frequency: selection::Session,
@@ -261,7 +266,8 @@ pub(super) struct Lab {
     import: super::data::Import<(archive::Header, Jones)>,
     complex: Option<Arc<Jones>>,
     precision: precision::Source,
-    bookmark: Option<archive::Drawing>,
+    bookmark: Option<mask_file::Filter>,
+    plate_history: mask_file::History,
     link: Option<controls::Link>,
     link_error: Option<String>,
     animate: bool,
@@ -357,7 +363,7 @@ impl Lab {
 
     fn poll_imports(&mut self, ui: &Ui, project: &mut Project) {
         self.precision.poll(ui, &mut project.wave);
-        self.mask_input.poll_loaded(ui);
+        self.sync_image_plate(ui, &mut project.wave);
         if let Some(mask) = self.mask_import.poll(ui.ctx()) {
             self.install_mask(&mut project.wave, mask);
         }
@@ -451,11 +457,7 @@ impl Bench {
                 .art
                 .as_ref()
                 .map(|a| (a.original.id(), a.full.clone())),
-            mask: lab
-                .mask_input
-                .art
-                .as_ref()
-                .map(|a| (a.original.id(), a.full.clone())),
+            mask: lab.plate_pixels(&self.project.wave),
             complex: lab.complex.clone(),
             exposure: lab.precision.shot.clone(),
         };
@@ -481,6 +483,8 @@ impl Bench {
             if self.project.wave.mode == Mode::Train {
                 assets.scene = self.project.traced_scene().into_owned().into();
             }
+            // The sidebar can recall an entire plate during this frame.
+            assets.mask = lab.plate_pixels(&self.project.wave);
             lab.job.tick(canvas.ctx(), &self.project, assets);
             if lab.panel != Pane::Native || !lab.native.view(canvas, height) {
                 lab.show_result(canvas, &mut self.project, height);

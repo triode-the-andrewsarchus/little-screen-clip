@@ -318,7 +318,7 @@ impl Lab {
                     ImageMask::Phase
                 };
                 s.image_plate = Some(plate);
-                self.mask_input.install(image);
+                self.plate_history.install(s, &mut self.mask_input, image);
                 self.editor.tool = editor::Tool::Plate;
                 self.panel = Pane::Mask;
             }

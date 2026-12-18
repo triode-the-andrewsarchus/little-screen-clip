@@ -145,6 +145,20 @@ mod tests {
             ..Default::default()
         };
         let drawing = archive::Drawing::new(Default::default(), Some(pupil));
+        use clip_optics::mask::plate::{Bitmap, ImageMask, Plate};
+        let file = archive::MaskFile {
+            drawing,
+            image: Some(Bitmap {
+                mode: ImageMask::Phase,
+                plate: Some(Plate {
+                    angle_deg: 18.,
+                    ..Default::default()
+                }),
+                delay_nm: 0.,
+                size: [600, 520],
+            }),
+        };
+        let rgba = [73, 193, 104, 217].repeat(600 * 520);
         let measurement = Pixel {
             i: [3., 1., 0.25],
             q: [0.01; 3],
@@ -205,7 +219,7 @@ mod tests {
             (Media::Capture, capture),
             (Media::Field, field),
             (Media::Stokes, map.encode().unwrap()),
-            (Media::Mask, drawing.encode().unwrap()),
+            (Media::Mask, file.encode(&rgba, &false.into()).unwrap()),
             (Media::LightField, stack.encode().unwrap()),
         ] {
             let requested = bytes.clone();
@@ -247,7 +261,11 @@ mod tests {
                     assert_eq!(decoded.pitch_mm, map.pitch_mm);
                     assert_eq!(decoded.pixels[192].v, measurement.v);
                 }
-                Media::Mask => assert_eq!(archive::Drawing::read(&data).unwrap(), drawing),
+                Media::Mask => {
+                    let (copied, image) = archive::MaskFile::read(&data, &false.into()).unwrap();
+                    assert_eq!(copied, file);
+                    assert_eq!(image, rgba);
+                }
                 Media::LightField => {
                     let decoded = Stack::decode(&data, &false.into()).unwrap();
                     assert_eq!(decoded.array(), array);
