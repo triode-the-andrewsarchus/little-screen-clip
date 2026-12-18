@@ -1,0 +1,189 @@
+//! Backtracking is a replay of forward light transport. It does not assume
+//! that a lossy, polarizing or splitting apparatus has a unique inverse.
+use super::{Part, V, lens::Vec3, light::Stokes, trace};
+use std::sync::atomic::AtomicBool;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Query {
+    pub x: u32,
+    pub y: u32,
+    pub channel: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Leg {
+    pub start: Vec3,
+    pub end: Vec3,
+    pub direction: Vec3,
+    /// Part at the end of this leg, absent for eikonal substeps.
+    pub part: Option<usize>,
+    pub light: Stokes,
+    pub opl_mm: f64,
+}
+
+impl From<trace::Segment> for Leg {
+    fn from(s: trace::Segment) -> Self {
+        Self {
+            start: s.a.push(0.),
+            end: s.b.push(0.),
+            direction: (s.b - s.a)
+                .push(0.)
+                .try_normalize(1e-12)
+                .unwrap_or_else(Vec3::x),
+            part: s.hit,
+            light: s.light,
+            opl_mm: (s.b - s.a).norm() * s.medium,
+        }
+    }
+}
+
+/// Each interaction stores one predecessor. A branch never copies a long
+/// trajectory through gradient glass, even when it immediately dies.
+#[derive(Default)]
+pub(super) struct History(Vec<(Option<usize>, Leg)>);
+
+impl History {
+    pub fn record(&mut self, prior: Option<usize>, leg: Leg) -> usize {
+        self.0.push((prior, leg));
+        self.0.len() - 1
+    }
+
+    pub fn chain(&self, mut end: Option<usize>) -> Vec<Leg> {
+        let mut legs = vec![];
+        while let Some(i) = end {
+            let (prior, leg) = self.0[i];
+            legs.push(leg);
+            end = prior;
+        }
+        legs.reverse();
+        legs
+    }
+}
+
+/// Slide textures are applied during deposition. For a history display,
+/// attenuate only the light beyond each slide, in encounter order.
+pub(super) fn apply_slides(
+    legs: &mut [Leg],
+    scene: &[Part],
+    mut factors: impl Iterator<Item = f64>,
+) {
+    let mut transmission = 1.;
+    for step in legs {
+        step.light.scale(transmission);
+        if let Some(i) = step.part
+            && scene[i].kind == super::Kind::Slide
+        {
+            transmission *= factors.next().unwrap_or(0.);
+        }
+    }
+}
+
+pub(super) struct Path {
+    pub source: usize,
+    pub uv: Option<V>,
+    pub nm: f64,
+    pub pupil: Option<V>,
+    pub legs: Vec<Leg>,
+    /// Displacement from the renderer's interpolated grid landing on
+    /// replay. None also covers a missing exact ray near a vignetted cell.
+    pub residual_px: Option<f64>,
+    pub ghost: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Report {
+    pub signal: f64,
+    pub count: usize,
+    pub paths: Vec<(f64, Path)>,
+    pub notes: Vec<&'static str>,
+}
+
+impl Report {
+    /// Bound memory independently of image dimensions and pupil samples.
+    /// A replay is needed only for paths that can enter the top list.
+    pub fn offer(&mut self, power: f64, replay: impl FnOnce() -> Path) {
+        if !power.is_finite() || power == 0. {
+            return;
+        }
+        self.signal += power;
+        self.count += 1;
+        let i = self.paths.partition_point(|(p, _)| p.abs() >= power.abs());
+        if i < 24 {
+            self.paths.insert(i, (power, replay()));
+            self.paths.truncate(24);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Request<'a> {
+    pub scene: &'a [Part],
+    pub input: super::imaging::Input<'a>,
+    pub single: Option<f64>,
+    pub quality: super::plate::Quality,
+    pub cancel: &'a AtomicBool,
+    pub progress: &'a super::plate::Progress,
+    pub query: Query,
+}
+
+pub(super) fn pixel_uv(idx: usize, width: usize, height: usize) -> V {
+    V::new((idx % width) as f64 + 0.5, (idx / width) as f64 + 0.5)
+        .component_div(&V::new(width as f64, height as f64))
+}
+
+/// Convert a physical Stokes sample or a brightness-weighted artistic
+/// sample back to an actual launch, without interpreting basis coefficients
+/// as independent photons.
+pub(super) fn illuminate(s: &mut Stokes, source: &Part, pixel: [f32; 4], measured: bool) {
+    let [i, q, u, v] = pixel.map(f64::from);
+    if measured {
+        let gain = s.i;
+        *s = Stokes {
+            i: gain * i,
+            q: gain * q,
+            u: gain * u,
+            v: gain * v,
+        };
+    } else {
+        let polarized = if source.light.highlights { q } else { i };
+        s.i *= i;
+        s.q *= polarized;
+        s.u *= polarized;
+        s.v *= polarized;
+    }
+}
+
+/// Linear weights on simulation pixels before sensor electronics. A camera
+/// can sample several of them even when the displayed pixel is one photosite.
+#[derive(Default)]
+pub(super) struct Footprint {
+    pub taps: Vec<([usize; 2], f64)>,
+}
+
+impl Footprint {
+    pub fn pixel(query: Query) -> Self {
+        Self {
+            taps: vec![([query.x as usize, query.y as usize], 1.)],
+        }
+    }
+    pub fn add(&mut self, at: [usize; 2], weight: f64) {
+        if weight <= 0. {
+            return;
+        }
+        if let Some((_, w)) = self.taps.iter_mut().find(|(p, _)| *p == at) {
+            *w += weight;
+        } else {
+            self.taps.push((at, weight));
+        }
+    }
+    pub fn bilinear(&self, x: f32, y: f32) -> f64 {
+        self.taps
+            .iter()
+            .map(|&([i, j], w)| {
+                let dx = (x - i as f32).abs();
+                let dy = (y - j as f32).abs();
+                f64::from((1. - dx).max(0.) * (1. - dy).max(0.)) * w
+            })
+            .sum()
+    }
+}

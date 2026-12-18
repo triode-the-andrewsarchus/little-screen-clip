@@ -7,6 +7,7 @@ mod controls;
 mod crystal;
 mod custom_glass;
 mod data;
+mod detector;
 mod fresnel;
 mod grin;
 mod imaging;

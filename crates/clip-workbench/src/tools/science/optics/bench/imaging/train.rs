@@ -3,6 +3,7 @@
 use super::super::{
     Kind::*,
     Part, V,
+    detector::Leg,
     fresnel::Frame,
     lens::{Face, Form, Prescription, Vec3},
     light::Stokes,
@@ -317,11 +318,23 @@ impl<'a> Train<'a> {
     }
     pub fn follow(
         &self,
+        ray: Ray,
+        nm: f64,
+        light: Stokes,
+        path: Option<[usize; 2]>,
+        mut visit: impl FnMut(Vec3),
+    ) -> Option<Hit> {
+        visit(ray.point);
+        self.travel(ray, nm, light, path, |leg| visit(leg.end))
+    }
+
+    pub fn travel(
+        &self,
         mut ray: Ray,
         nm: f64,
         mut light: Stokes,
         path: Option<[usize; 2]>,
-        mut visit: impl FnMut(Vec3),
+        mut visit: impl FnMut(Leg),
     ) -> Option<Hit> {
         let end = self.surfaces.len();
         let (first, last) = match path {
@@ -332,28 +345,47 @@ impl<'a> Train<'a> {
         let outward = (0..(last + 1).min(end)).map(|i| (i, false, i == last));
         let returning = (first..last).rev().map(|i| (i, true, i == first));
         let transmitted = (first + 1..end).map(|i| (i, false, false));
-        visit(ray.point);
         for (i, backward, reflect) in outward.chain(returning).chain(transmitted) {
             let surface = &self.surfaces[i];
             let start = ray.point;
             if matches!(surface.part.kind, Diffuser | Grating) {
                 // A finite side-arm element can miss the imaging beam entirely.
                 if surface.intersect(&mut ray).is_some() {
-                    visit(ray.point);
+                    visit(Leg {
+                        start,
+                        end: ray.point,
+                        direction: ray.direction,
+                        part: Some(surface.number),
+                        light,
+                        opl_mm: (ray.point - start).norm(),
+                    });
                     surface.scatter(&mut ray, &mut light, nm)?;
                 }
                 continue;
             }
             let (point, normal) = surface.intersect(&mut ray)?;
-            visit(ray.point);
             let p = surface.part;
+            let distance = (ray.point - start).norm();
+            let index = if matches!(p.kind, Thick | Slab) {
+                let (a, b) = surface.media(nm);
+                if backward { b } else { a }
+            } else {
+                1.
+            };
+            visit(Leg {
+                start,
+                end: ray.point,
+                direction: ray.direction,
+                part: Some(surface.number),
+                light,
+                opl_mm: index * distance,
+            });
             if p.kind == Plate {
                 return surface.landing(ray.direction, point, light.i);
             }
             if !self.admits(i, point) {
                 return None;
             }
-            let distance = (ray.point - start).norm();
             surface.interact(
                 &mut ray,
                 &mut light,

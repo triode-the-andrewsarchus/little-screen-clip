@@ -3,7 +3,9 @@
 use super::super::super::{
     Emission,
     branch::{Budget, Mode},
-    crystal, trace,
+    crystal,
+    detector::History,
+    fresnel, trace,
 };
 use super::*;
 
@@ -13,6 +15,8 @@ struct Beam {
     light: Stokes,
     glass: Option<usize>,
     transit: Option<crystal::Transit>,
+    index: f64,
+    prior: Option<usize>,
     route: u64,
     depth: usize,
     mode: Mode,
@@ -21,6 +25,7 @@ struct Beam {
 
 pub(in super::super) struct Arrival {
     pub hit: Hit,
+    pub legs: Vec<Leg>,
     pub route: u64,
     pub slides: Vec<(V, bool)>,
 }
@@ -85,6 +90,7 @@ impl Beam {
     fn crystal_arm(&mut self, surface: Surface<'_>, d: crystal::Departure) {
         self.ray.direction = d.out.direction;
         self.light = d.out.light;
+        self.index = d.index;
         self.glass = d.transit.map(|_| surface.number);
         self.transit = d.transit;
         // A crystal can have two different transmitted landing maps at
@@ -158,6 +164,7 @@ impl Beam {
         self.light = out.light;
         if !reflected {
             self.glass = (media[1] != 1.).then_some(s.number);
+            self.index = media[1];
         }
         Some(reflected)
     }
@@ -335,7 +342,13 @@ impl<'a> Train<'a> {
     }
     // Between two gradient boundaries there is no straight ray to query.
     // Integrate to the next face, then use the shared coating/Fresnel event.
-    fn advance(&self, b: &mut Beam, nm: f64, budget: &mut Budget) -> Option<(usize, Contact)> {
+    fn advance(
+        &self,
+        b: &mut Beam,
+        nm: f64,
+        budget: &mut Budget,
+        history: &mut Option<History>,
+    ) -> Option<(usize, Contact)> {
         if let Some(owner) = b.glass
             && let Some((i, s)) = self
                 .surfaces
@@ -343,13 +356,34 @@ impl<'a> Train<'a> {
                 .enumerate()
                 .find(|(_, s)| s.number == owner && s.part.kind == Grin)
         {
+            let mut length = 0.;
+            let mut append = |step: clip_optics::gradient::Segment, part| {
+                if let Some(history) = history.as_mut() {
+                    let mut light = b.light;
+                    light.rotate(fresnel::angle(step.direction, step.axis));
+                    light.scale(s.part.transmission(nm).clamp(0., 1.).powf(length / 10.));
+                    length += step.length_mm;
+                    b.prior = Some(history.record(
+                        b.prior,
+                        Leg {
+                            start: s.origin + s.vector(step.start),
+                            end: s.origin + s.vector(step.end),
+                            direction: s.vector(step.direction),
+                            part,
+                            light,
+                            opl_mm: step.opl_mm,
+                        },
+                    ));
+                }
+            };
             let exit = s.part.gradient(nm).ok()?.traverse(
                 s.local(b.ray.point - s.origin),
                 s.local(b.ray.direction),
                 s.part.grin_steps,
                 &mut budget.gradient_steps,
-                |_| {},
+                |step| append(step, None),
             )?;
+            append(exit.last, Some(s.number));
             b.light.rotate(exit.rotation_deg);
             b.ray.point = s.origin + s.vector(exit.last.end);
             b.ray.direction = s.vector(exit.direction);
@@ -361,7 +395,21 @@ impl<'a> Train<'a> {
             return Some((i, hit));
         }
         let (i, hit) = self.nearest(b.ray)?;
+        let start = b.ray.point;
         b.ray.point += b.ray.direction * hit.distance;
+        if let Some(history) = history {
+            b.prior = Some(history.record(
+                b.prior,
+                Leg {
+                    start,
+                    end: b.ray.point,
+                    direction: b.ray.direction,
+                    part: Some(self.surfaces[i].number),
+                    light: b.light,
+                    opl_mm: hit.distance * b.index,
+                },
+            ));
+        }
         Some((i, hit))
     }
     pub(in super::super) fn arrivals(
@@ -369,13 +417,38 @@ impl<'a> Train<'a> {
         ray: Ray,
         nm: f64,
         light: Stokes,
+        receive: impl FnMut(Arrival),
+    ) {
+        self.branch(ray, nm, light, None, receive);
+    }
+
+    pub(in super::super) fn replay(
+        &self,
+        ray: Ray,
+        nm: f64,
+        light: Stokes,
+        route: u64,
+    ) -> Option<Arrival> {
+        let mut found = None;
+        self.branch(ray, nm, light, Some(route), |a| found = Some(a));
+        found
+    }
+    fn branch(
+        &self,
+        ray: Ray,
+        nm: f64,
+        light: Stokes,
+        route: Option<u64>,
         mut receive: impl FnMut(Arrival),
     ) {
+        let mut history = route.map(|_| History::default());
         let mut stack = vec![Beam {
             ray,
             light,
             glass: None,
             transit: None,
+            index: 1.,
+            prior: None,
             route: 0,
             depth: 0,
             mode: self.source.limits.image,
@@ -388,7 +461,7 @@ impl<'a> Train<'a> {
                     return;
                 }
                 b.depth += 1;
-                let Some((i, hit)) = self.advance(&mut b, nm, &mut budget) else {
+                let Some((i, hit)) = self.advance(&mut b, nm, &mut budget, &mut history) else {
                     break;
                 };
                 let s = self.surfaces[i];
@@ -396,6 +469,9 @@ impl<'a> Train<'a> {
                     break;
                 }
                 if s.part.kind == Plate {
+                    if route.is_some_and(|r| r != b.route) {
+                        break;
+                    }
                     let d = s.local(b.ray.direction);
                     let hit = Hit {
                         point: V::new(hit.point.z, hit.point.y),
@@ -404,9 +480,16 @@ impl<'a> Train<'a> {
                     };
                     receive(Arrival {
                         hit,
+                        legs: history
+                            .as_ref()
+                            .map(|h| h.chain(b.prior))
+                            .unwrap_or_default(),
                         slides: b.slides,
                         route: b.route,
                     });
+                    if route.is_some() {
+                        return;
+                    }
                     break;
                 }
                 let start = stack.len();

@@ -32,7 +32,9 @@ impl Target<'_> {
                 ray,
                 nm,
                 Stokes::emit(src, row, nm),
-                |Arrival { hit, route, slides }| {
+                |Arrival {
+                     hit, route, slides, ..
+                 }| {
                     let mut coeff = [0.; 4];
                     // I,Q,U,V input is a linear combination of unpolarized,
                     // horizontal, diagonal and circular basis exposures.
@@ -93,43 +95,47 @@ impl Target<'_> {
         grid
     }
 
+    pub(super) fn slide_position(&self, pos: V) -> Landing {
+        let (w, h) = (self.width as f64, self.height as f64);
+        Landing {
+            x: ((pos.x * h + w - 1.) * 0.5) as f32,
+            y: ((pos.y * h + h - 1.) * 0.5) as f32,
+            valid: 1.,
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn slide_value(&self, pixels: &[[f32; 4]], p: Landing, negative: bool) -> f32 {
+        if !self.on_plate(p) {
+            return 0.;
+        }
+        let (w, h) = (self.width, self.height);
+        let at = |x: usize, y: usize| {
+            let value = pixels[y.min(h - 1) * w + x.min(w - 1)][0];
+            if negative {
+                linear_f32_from_gamma_u8(255 - gamma_u8_from_linear_f32(value))
+            } else {
+                value
+            }
+        };
+        let x = p.x.max(0.) as usize;
+        let y = p.y.max(0.) as usize;
+        let t = p.x.max(0.).fract();
+        let row = |j| at(x, j) * (1. - t) + at(x + 1, j) * t;
+        let u = p.y.max(0.).fract();
+        row(y) * (1. - u) + row(y + 1) * u
+    }
+
     fn through_slides(&self, nodes: &[Node], pixels: &[[f32; 4]], depth: &[u8]) -> Vec<[f32; 4]> {
         let mut src = if self.camera.source.is_photo_source() {
             pixels.to_vec()
         } else {
             vec![[1., 0., 0., 0.]; pixels.len()]
         };
-        let w = self.width;
-        let h = self.height;
         for (k, &(_, negative)) in nodes[0].slides.iter().enumerate() {
-            let uv = self.route_grid(nodes, |node| {
-                let pos = node.slides[k].0;
-                Landing {
-                    x: ((pos.x * h as f64 + w as f64 - 1.) * 0.5) as f32,
-                    y: ((pos.y * h as f64 + h as f64 - 1.) * 0.5) as f32,
-                    valid: 1.,
-                    ..Default::default()
-                }
-            });
+            let uv = self.route_grid(nodes, |node| self.slide_position(node.slides[k].0));
             self.raster(&uv, depth, |i, p| {
-                if !self.on_plate(p) {
-                    src[i] = [0.; 4];
-                    return;
-                }
-                let at = |x: usize, y: usize| {
-                    let value = pixels[y.min(h - 1) * w + x.min(w - 1)][0];
-                    if negative {
-                        linear_f32_from_gamma_u8(255 - gamma_u8_from_linear_f32(value))
-                    } else {
-                        value
-                    }
-                };
-                let x = p.x.max(0.) as usize;
-                let y = p.y.max(0.) as usize;
-                let t = p.x.max(0.).fract();
-                let row = |j| at(x, j) * (1. - t) + at(x + 1, j) * t;
-                let u = p.y.max(0.).fract();
-                let factor = row(y) * (1. - u) + row(y + 1) * u;
+                let factor = self.slide_value(pixels, p, negative);
                 src[i] = src[i].map(|v| v * factor);
             });
         }
@@ -155,40 +161,45 @@ impl Target<'_> {
         Some(paths)
     }
 
-    pub(super) fn paths(
+    /// Visit the exact same per-pupil, per-path interpolation grids for
+    /// display and detector backtracking. Receiver coordinates and slide
+    /// modulation belong to a single route and never mix across branches.
+    pub(super) fn projections(
         &self,
         sample: (f64, f64),
         pupil: V,
         pixels: &[[f32; 4]],
         depth: &[u8],
-        out: &mut [f32],
         cancel: &AtomicBool,
-    ) -> Option<f64> {
+        mut visit: impl FnMut(Option<u64>, &[Vec<Landing>], &[[f32; 4]]),
+    ) -> Option<()> {
         let (nm, power) = sample;
+        if !self.general {
+            let mut grid: Vec<_> = (0..self.layers)
+                .map(|l| self.grid_plane(nm, pupil, self.depth(l)))
+                .collect();
+            for v in grid.iter_mut().flatten() {
+                v.weight = v.weight.map(|x| x * power as f32);
+            }
+            visit(None, &grid, pixels);
+            return Some(());
+        }
         let routes = self.routes(nm, pupil, cancel)?;
-        let mut received = vec![0_f32; pixels.len()];
-        for nodes in routes.values() {
+        for (route, nodes) in routes {
             if cancel.load(Ordering::Relaxed) {
                 return None;
             }
-            let grid = self.route_grid(nodes, |n| Landing {
+            let grid = self.route_grid(&nodes, |n| Landing {
                 weight: n.point.weight.map(|v| v * power as f32),
                 ..n.point
             });
-            let masked;
-            let src = if self.camera.source.is_photo_source() && nodes[0].slides.is_empty() {
-                pixels
+            if self.camera.source.is_photo_source() && nodes[0].slides.is_empty() {
+                visit(Some(route), &grid, pixels);
             } else {
-                masked = self.through_slides(nodes, pixels, depth);
-                &masked
-            };
-            self.raster(&grid, depth, |i, p| {
-                if self.on_plate(p) {
-                    received[i] = received[i].max(p.valid);
-                }
-                p.deposit(src[i], out, self.width);
-            });
+                let masked = self.through_slides(&nodes, pixels, depth);
+                visit(Some(route), &grid, &masked);
+            }
         }
-        Some(received.into_iter().map(f64::from).sum())
+        Some(())
     }
 }

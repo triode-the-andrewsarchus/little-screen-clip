@@ -694,7 +694,7 @@ pub(super) struct Path {
     pub sample: f64,
     depth: usize,
     opl: f64,
-    parent: Option<usize>,
+    pub parent: Option<usize>,
 }
 impl Path {
     pub fn launch(source: &Part, ray: Ray, row: f64, nm: f64) -> Self {

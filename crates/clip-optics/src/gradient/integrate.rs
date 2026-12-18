@@ -5,6 +5,10 @@ use crate::field::jones::{reference, transport};
 pub struct Segment {
     pub start: V,
     pub end: V,
+    /// Unit tangent and parallel-transported first axis at the start.
+    /// These retain the local polarization frame at intermediate samples.
+    pub direction: V,
+    pub axis: V,
     pub length_mm: f64,
     pub opl_mm: f64,
 }
@@ -147,6 +151,8 @@ impl Medium {
             let segment = Segment {
                 start: state.r,
                 end: leg.state.r,
+                direction: previous,
+                axis,
                 length_mm: leg.length,
                 opl_mm: leg.optical,
             };

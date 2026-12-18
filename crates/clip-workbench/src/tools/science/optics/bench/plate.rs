@@ -116,14 +116,36 @@ impl Impulse {
         }
     }
     fn sample(&mut self, setup: &Setup<'_>, row: f64) {
+        let lamp = setup.source.emission == Emission::Collimated;
+        setup.launches(row, self.weights.len(), |path, nm, weight, lum| {
+            let mut arrived = false;
+            propagate(
+                setup.scene,
+                path,
+                nm,
+                |_, _, _| {},
+                |end, path| {
+                    arrived |= matches!(end, End::Plate(_));
+                    self.record(end, path, weight, lamp);
+                },
+            );
+            if arrived {
+                self.received += lum;
+            }
+        });
+    }
+}
+impl Setup<'_> {
+    fn launches(&self, row: f64, height: usize, mut launch: impl FnMut(Path, f64, Energy, f64)) {
+        let setup = self;
         let source = setup.source;
         for i in 0..setup.samples {
             let t = (i as f64 + 0.5) * 2. / setup.samples as f64 - 1.;
-            let subrow = ((i % 8) as f64 - 3.5) / (4. * self.weights.len() as f64);
+            let subrow = ((i % 8) as f64 - 3.5) / (4. * height as f64);
             let ray = match source.emission {
                 Emission::Photo => source.photo_ray(row + subrow, t * source.photo_slope()),
                 Emission::Point | Emission::Collimated => {
-                    source.launch((row + t / self.weights.len() as f64).clamp(-1., 1.))
+                    source.launch((row + t / height as f64).clamp(-1., 1.))
                 }
                 _ => source.launch(row),
             };
@@ -136,21 +158,7 @@ impl Impulse {
                     path.scatter_phase =
                         Some(((i * 17 % setup.samples) as f64 + 0.5) / setup.samples as f64);
                 }
-                // Count a launch once even if many scattered paths reach the plate.
-                let mut arrived = false;
-                propagate(
-                    setup.scene,
-                    path,
-                    nm,
-                    |_, _, _| {},
-                    |end, path| {
-                        arrived |= matches!(end, End::Plate(_));
-                        self.record(end, path, weight, source.emission == Emission::Collimated)
-                    },
-                );
-                if arrived {
-                    self.received += lum;
-                }
+                launch(path, nm, weight, lum);
             };
             if let Some(nm) = setup.single {
                 send(nm, [1.; 3], 3.0);
@@ -396,6 +404,94 @@ impl Film {
         Some(impulse.received / (rows * setup.samples * 3) as f64)
     }
 }
+mod detector;
+pub(super) use detector::{lamps, readout};
+
+struct Plan<'a> {
+    plate: &'a Part,
+    scene: &'a [Part],
+    single: Option<f64>,
+    quality: Quality,
+    spectral: bool,
+    samples: usize,
+    measured: bool,
+    count: usize,
+}
+
+impl<'a> Plan<'a> {
+    fn prepare(
+        scene: &'a [Part],
+        single: Option<f64>,
+        photo: &RgbaImage,
+        map: Option<&Map>,
+        quality: Quality,
+    ) -> Option<(Self, Film)> {
+        let plate = scene.iter().find(|p| p.kind == Kind::Plate)?;
+        let use_spd = super::spectrum::uses_spectral(scene);
+        let spectral = use_spd || scene.iter().any(Part::dispersive);
+        let single = single.or((!spectral).then_some(RGB[1]));
+        let (width, height, base_samples) = quality.budget(single.is_none(), photo);
+        let samples = if single.is_none() && use_spd {
+            match quality {
+                Quality::Live => ((base_samples / 2) / 8).max(1) * 8,
+                Quality::Full | Quality::Limit(_) => base_samples.min(256),
+            }
+        } else {
+            base_samples
+        };
+        let scale = (width / photo.width() as f64)
+            .min(height / photo.height() as f64)
+            .min(1.);
+        let w = (photo.width() as f64 * scale).round().max(1.) as u32;
+        let h = (photo.height() as f64 * scale).round().max(1.) as u32;
+        let small;
+        let photo = if scale < 1. {
+            small = image::imageops::thumbnail(photo, w, h);
+            &small
+        } else {
+            photo
+        };
+        let film = Film::new(photo, map);
+        let count = scene
+            .iter()
+            .filter(|p| p.kind == Kind::Source && !p.muted)
+            .count();
+        (count != 0).then_some((
+            Self {
+                plate,
+                scene,
+                single,
+                quality,
+                spectral: use_spd,
+                samples,
+                measured: map.is_some(),
+                count,
+            },
+            film,
+        ))
+    }
+
+    fn setup(&self, source: &'a Part, progress: &'a Progress) -> Setup<'a> {
+        let (samples, gain) = aux_or_photo_params(
+            source,
+            self.plate,
+            self.scene,
+            self.count,
+            self.samples,
+            self.measured,
+            self.quality,
+        );
+        Setup {
+            progress,
+            scene: self.scene,
+            source,
+            single: self.single,
+            spectral: self.spectral,
+            samples,
+            gain,
+        }
+    }
+}
 pub(super) fn expose(
     scene: &[Part],
     single: Option<f64>,
@@ -405,55 +501,16 @@ pub(super) fn expose(
     cancel: &AtomicBool,
     progress: &Progress,
 ) -> Option<Exposure> {
-    let plate = scene.iter().find(|p| p.kind == Kind::Plate)?;
-    let use_spd = super::spectrum::uses_spectral(scene);
-    let spectral = use_spd || scene.iter().any(Part::dispersive);
-    let single = single.or((!spectral).then_some(RGB[1]));
-    let (width, height, base_samples) = quality.budget(single.is_none(), photo);
-    let samples = if single.is_none() && use_spd {
-        match quality {
-            Quality::Live => ((base_samples / 2) / 8).max(1) * 8,
-            Quality::Full | Quality::Limit(_) => base_samples.min(256),
-        }
-    } else {
-        base_samples
-    };
-    let scale = (width / photo.width() as f64)
-        .min(height / photo.height() as f64)
-        .min(1.);
-    let w = (photo.width() as f64 * scale).round().max(1.) as u32;
-    let h = (photo.height() as f64 * scale).round().max(1.) as u32;
-    let small;
-    let photo = if scale < 1. {
-        small = image::imageops::thumbnail(photo, w, h);
-        &small
-    } else {
-        photo
-    };
-    let mut film = Film::new(photo, map);
+    let (plan, mut film) = Plan::prepare(scene, single, photo, map, quality)?;
+    let (w, h) = (film.width as u32, (film.out.len() / film.width) as u32);
+    let plate = plan.plate;
+    let count = plan.count;
     let mut total = 0.;
     let sources = scene.iter().filter(|p| p.kind == Kind::Source && !p.muted);
-    let count = sources.clone().count();
-    if count == 0 {
-        return None;
-    }
     let steps = sources.clone().map(|s| film.rows(s) * film.passes(s)).sum();
     progress.begin("Rows", steps);
     for source in sources {
-        let (samples, gain) =
-            aux_or_photo_params(source, plate, scene, count, samples, map.is_some(), quality);
-        total += film.project(
-            Setup {
-                progress,
-                source,
-                scene,
-                samples,
-                single,
-                spectral: use_spd,
-                gain,
-            },
-            cancel,
-        )?;
+        total += film.project(plan.setup(source, progress), cancel)?;
     }
     let ref_source = Part::active_photo(scene)
         .or_else(|| scene.iter().find(|p| p.kind == Kind::Source && !p.muted))?;
