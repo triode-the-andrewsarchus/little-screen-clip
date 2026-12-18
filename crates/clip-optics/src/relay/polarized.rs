@@ -1,4 +1,4 @@
-//! Incoherent imaging through a spatially varying Jones pupil.
+//! Coherent and incoherent imaging through a spatially varying Jones pupil.
 //!
 //! For an ideal 4f system with fixed polarization eigenaxes, the four
 //! Mueller point-spread convolutions reduce to two eigen-intensities and
@@ -8,8 +8,10 @@
 //!
 //! See W. S. T. Lam, *Anisotropic Ray Trace* (2015),
 //! [Fig. 1.11 and ch. 6](https://wp.optics.arizona.edu/alumni/wp-content/uploads/sites/113/2023/06/Wai-Sze-T-Lam-Dissertation.pdf).
+mod coherent;
 use super::{C, Field, Model, Relay, Response, photograph::Exposure};
 use crate::field::{Grid, phasor};
+pub use coherent::{JonesFrame, PolarizedOutput};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -101,18 +103,22 @@ impl PolarMask {
         self.axis.valid() && self.delay_nm.abs() <= 1e6
     }
 
+    fn partner(self, first: C, delay: C) -> C {
+        delay
+            * match self.action {
+                Action::Both => first,
+                Action::Polarizer => C::default(),
+                Action::Reference => C::from(1.),
+                Action::Retarder => C::from(first.norm()),
+                Action::Complement => C::from((1. - first.norm_sqr()).max(0.).sqrt()),
+            }
+    }
+
     fn pair(self, mask: &Field) -> Field {
-        let slow = phasor(self.delay_nm / mask.grid().nm());
+        let delay = phasor(self.delay_nm / mask.grid().nm());
         let mut b = mask.clone();
         for v in b.samples_mut() {
-            *v = slow
-                * match self.action {
-                    Action::Both => *v,
-                    Action::Polarizer => C::default(),
-                    Action::Reference => C::from(1.),
-                    Action::Retarder => C::from(v.norm()),
-                    Action::Complement => C::from((1. - v.norm_sqr()).max(0.).sqrt()),
-                };
+            *v = self.partner(*v, delay);
         }
         b
     }
@@ -228,16 +234,40 @@ pub(super) fn integrate_impulse(
 }
 
 struct Kernels<'a> {
-    source: Grid,
-    basis: Basis,
     a: Field,
     b: Field,
     output: Grid,
     cancel: &'a AtomicBool,
 }
 
-impl Kernels<'_> {
-    fn integrate(&self, term: Term, sample: impl Fn(usize) -> Stokes) -> Result<Vec<C>, String> {
+impl<'a> Kernels<'a> {
+    fn transform(
+        mut a: Field,
+        mut b: Field,
+        output: Grid,
+        cancel: &'a AtomicBool,
+    ) -> Result<Self, String> {
+        for field in [&mut a, &mut b] {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Cancelled".into());
+            }
+            field.fft(false);
+        }
+        Ok(Self {
+            a,
+            b,
+            output,
+            cancel,
+        })
+    }
+
+    fn integrate(
+        &self,
+        term: Term,
+        source: Grid,
+        basis: Basis,
+        sample: impl Fn(usize) -> Stokes,
+    ) -> Result<Vec<C>, String> {
         if self.cancel.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
         }
@@ -245,24 +275,24 @@ impl Kernels<'_> {
         for (k, &b) in kernel.data.iter_mut().zip(&self.b.data) {
             *k = term.impulse(*k, b);
         }
-        let image = (0..self.source.size())
-            .map(|i| term.object(self.basis.resolve(sample(i))))
+        let image = (0..source.size())
+            .map(|i| term.object(basis.resolve(sample(i))))
             .collect();
-        let image = Field::from_samples(self.source, image)?;
+        let image = Field::from_samples(source, image)?;
         Ok(integrate_impulse(kernel, image, self.output, self.cancel)?.data)
     }
 
-    fn detector(&self, source: &Emitter) -> Result<Vec<Stokes>, String> {
-        let at = |i: usize| source.states[i];
-        let a = self.integrate(Term::First, at)?;
-        let b = self.integrate(Term::Second, at)?;
-        let cross = self.integrate(Term::Mutual, at)?;
+    fn detector(&self, source: &Emitter, basis: Basis) -> Result<Vec<Stokes>, String> {
+        let term = |kind| self.integrate(kind, source.grid, basis, |i| source.states[i]);
+        let a = term(Term::First)?;
+        let b = term(Term::Second)?;
+        let cross = term(Term::Mutual)?;
         Ok(a.into_iter()
             .zip(b)
             .zip(cross)
             .map(|((a, b), z)| {
                 let (a, b) = (a.re.max(0.), b.re.max(0.));
-                self.basis.restore([a + b, a - b, z.re, z.im])
+                basis.restore([a + b, a - b, z.re, z.im])
             })
             .collect())
     }
@@ -274,6 +304,12 @@ impl Kernels<'_> {
         }
         Response::from_intensity(self.a, ideal_peak)
     }
+}
+
+fn unpolarized_peak(a: &Field, b: &Field) -> f64 {
+    let peak =
+        |p: &Field| (p.data.iter().map(|v| v.norm()).sum::<f64>() / p.grid.side() as f64).powi(2);
+    0.5 * (peak(a) + peak(b))
 }
 
 impl Relay {
@@ -303,30 +339,18 @@ impl Relay {
         }
         let basis = element.axis.basis();
         let [i, q, ..] = basis.resolve(mean);
-        let mut a = mask.clone();
-        let mut b = element.pair(mask);
+        let a = mask.clone();
+        let b = element.pair(mask);
         let masked = a
             .data
             .iter()
             .zip(&b.data)
             .map(|(a, b)| 0.5 * ((i + q) * a.norm_sqr() + (i - q) * b.norm_sqr()).max(0.))
             .collect();
-        let peak = |p: &Field| {
-            (p.data.iter().map(|v| v.norm()).sum::<f64>() / pupil.side() as f64).powi(2)
-        };
-        let ideal = 0.5 * (peak(&a) + peak(&b));
-        a.fft(false);
-        b.fft(false);
-        let kernel = Kernels {
-            source: source.grid,
-            basis,
-            a,
-            b,
-            output: pupil.focal(f2)?,
-            cancel,
-        };
+        let ideal = unpolarized_peak(&a, &b);
+        let kernel = Kernels::transform(a, b, pupil.focal(f2)?, cancel)?;
         Ok(Image {
-            detector: kernel.detector(source)?,
+            detector: kernel.detector(source, basis)?,
             masked,
             response: kernel.response(ideal),
         })
@@ -351,24 +375,16 @@ impl Exposure<'_> {
             }
             validate(sample(i))?;
         }
-        let (mut a, output) = self.fixed()?;
-        let mut b = element.pair(&a);
-        a.fft(false);
-        b.fft(false);
+        let (a, output) = self.fixed()?;
+        let b = element.pair(&a);
         let basis = element.axis.basis();
-        let kernel = Kernels {
-            source: self.grid,
-            basis,
-            a,
-            b,
-            output,
-            cancel: self.cancel,
-        };
+        let kernel = Kernels::transform(a, b, output, self.cancel)?;
         let mut pixels = vec![[0f32; 4]; self.layout.pixels()];
         let ratio = self.ratio();
         for term in [Term::First, Term::Second, Term::Mutual] {
-            let signal =
-                kernel.integrate(term, |i| self.layout.source(i).map_or([0.; 4], &sample))?;
+            let signal = kernel.integrate(term, self.grid, basis, |i| {
+                self.layout.source(i).map_or([0.; 4], &sample)
+            })?;
             for (i, pixel) in pixels.iter_mut().enumerate() {
                 let at = self.layout.detector(i, self.upright);
                 let real = output.interpolate(at, ratio, |k| signal[k].re);

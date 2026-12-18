@@ -4,7 +4,7 @@ mod physical;
 mod rough;
 use clip_optics::{
     C,
-    field::{Field, Grid, Propagation},
+    field::{Field, Grid, Propagation, jones::Jones},
     polarimetry::{Analyzer, Fit},
     relay::{
         Relay,
@@ -151,5 +151,14 @@ fn main() -> Result<(), String> {
         delay_nm: 130.,
     };
     data["stokes"] = json!(relay.image(&emitter, &mask, element, &cancel)?.detector);
+    let mut partner = front.object.clone();
+    partner.multiply(|x, y| C::new(0.5 + 2. * x, 0.35 - 1.7 * y));
+    let pair = Jones::new(front.spectrum, relay.prepare(partner, &cancel)?.spectrum)?;
+    let fields = relay.finish_jones(&pair, &mask, element, &cancel)?;
+    for (key, plane) in [("filtered", fields.filtered), ("jones", fields.out)] {
+        let [s, p] = plane.components();
+        data[format!("{key}_s")] = sampled(s);
+        data[format!("{key}_p")] = sampled(p);
+    }
     serde_json::to_writer(io::stdout().lock(), &data).map_err(|e| e.to_string())
 }

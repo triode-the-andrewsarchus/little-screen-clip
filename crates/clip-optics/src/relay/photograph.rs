@@ -190,6 +190,11 @@ impl Exposure<'_> {
         }
     }
 
+    pub(super) fn extent_mm(&self) -> f64 {
+        let [w, h] = self.layout.size;
+        w.max(h) as f64 * self.grid.pitch_mm()
+    }
+
     // Integrate in f64 even when an individual mode falls below the
     // precision of the exported detector. Avoid a second crop per mode.
     fn accumulate(
@@ -219,19 +224,29 @@ impl Exposure<'_> {
         })
     }
 
+    pub(super) fn propagate_object(
+        &self,
+        object: &mut Field,
+        patch: Option<Region>,
+        warnings: &mut Vec<String>,
+    ) -> Result<Option<Field>, String> {
+        let mut reference = patch
+            .filter(|_| self.mask.preset == Preset::Matched)
+            .map(|r| r.window(object, false));
+        if let Some(f) = &mut reference {
+            self.relay.illuminate(f, self.cancel, warnings)?;
+        }
+        self.relay.illuminate(object, self.cancel, warnings)?;
+        Ok(reference)
+    }
+
     fn coherent(
         &self,
         mut object: Field,
         patch: Option<Region>,
         warnings: &mut Vec<String>,
     ) -> Result<Field, String> {
-        let mut reference = patch
-            .filter(|_| self.mask.preset == Preset::Matched)
-            .map(|r| r.window(&object, false));
-        if let Some(f) = &mut reference {
-            self.relay.illuminate(f, self.cancel, warnings)?;
-        }
-        self.relay.illuminate(&mut object, self.cancel, warnings)?;
+        let reference = self.propagate_object(&mut object, patch, warnings)?;
         self.mask.modulate(
             &mut object,
             reference.as_ref(),
@@ -267,7 +282,7 @@ impl Exposure<'_> {
         self.illuminated(Source::default(), coherent, patch, sample, || {})
     }
 
-    fn check_source(
+    pub(super) fn check_source(
         &self,
         source: Source,
         share: f64,
@@ -300,9 +315,7 @@ impl Exposure<'_> {
     ) -> Result<Signal, String> {
         self.check_source(source, share, patch)?;
         let plan = source.mixture(share)?;
-        let [w, h] = self.layout.size;
-        let span = w.max(h) as f64 * self.grid.pitch_mm();
-        let mut warnings = source.warnings(self.grid, span, &plan.directions);
+        let mut warnings = source.warnings(self.grid, self.extent_mm(), &plan.directions);
         let mut integrated = vec![0.; self.layout.pixels()];
         for mode in plan.directions {
             let mut field = self.layout.object(self.grid, self.cancel, &sample)?;

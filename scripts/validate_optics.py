@@ -222,13 +222,22 @@ def rotation(degrees):
     return np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
 
 
-def polarized(data, mask):
+def polarized(data, mask, a):
     # Construct the full 2x2 space-dependent Jones matrix directly.
     chi = np.deg2rad(14)
     axis = rotation(21) @ np.array([np.cos(chi), 1j * np.sin(chi)])
     projector = np.outer(axis, axis.conj())
     h = mask[:, :, None, None] * projector
     h += np.exp(1j * TAU * 130 / 532) * (np.eye(2) - projector)
+    x, y = coordinates(DX)
+    p = a * (0.5 + 2*x + 1j*(0.35 - 1.7*y))
+    pair = np.stack([lens(a, F1, DX), lens(p, F1, DX)], axis=-1)
+    result = np.einsum("xyij,xyj->xyi", h, pair)
+    step = WAVELENGTH * F1 / (N * DX)
+    for i, suffix in enumerate("sp"):
+        field(data, "filtered_" + suffix, result[:, :, i], step, 1e-9)
+        detector = lens(result[:, :, i], F2, step)
+        field(data, "jones_" + suffix, detector, DX * F2 / F1, 2e-9)
     response = np.empty_like(h)
     for i, j in np.ndindex((2, 2)):
         response[:, :, i, j] = ft(h[:, :, i, j]) * (F1 / F2) / N**2
@@ -420,7 +429,7 @@ def main():
     finite_relay(data["finite"], a)
     etalon(data["etalon"])
     mask = relay(data, a)
-    polarized(data, mask)
+    polarized(data, mask, a)
     polarimeter(data["calibration"])
     if args.poppy:
         aberrated_pupil(data["aberrated"])

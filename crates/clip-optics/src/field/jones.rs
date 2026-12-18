@@ -82,6 +82,11 @@ impl Jones {
     pub fn components(&self) -> [&Field; 2] {
         [&self.s, &self.p]
     }
+    /// For internal transforms which apply the same grid change to both
+    /// components. Discard the pair if either operation fails.
+    pub(crate) fn components_mut(&mut self) -> [&mut Field; 2] {
+        [&mut self.s, &mut self.p]
+    }
     pub fn samples(&self) -> impl Iterator<Item = [C; 2]> + '_ {
         self.s.data.iter().zip(&self.p.data).map(|(&s, &p)| [s, p])
     }
