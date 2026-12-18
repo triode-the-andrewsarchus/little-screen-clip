@@ -1,6 +1,7 @@
 //! Read-only inspection of portable optical data. Loading, nearest-sample
 //! decoding and rasterization run on the regular Files viewer worker.
 //! Copying preserves the validated archive, including phase and provenance.
+mod capture;
 mod raster;
 use super::preview_copy::Copies;
 use crate::{file_source::ReadCheck, shell::StudioShell};
@@ -9,7 +10,7 @@ use egui::{Color32, Rect, Sense, TextureHandle, TextureOptions, Ui, vec2};
 use little_clip_core::{clipboard::copy_bytes_to_system_clipboard, palette::AppPalette};
 use raster::{Pixel, Raster};
 use std::{
-    io::{Cursor, Read},
+    io::{Cursor, Read, Seek},
     path::Path,
     sync::{
         Arc,
@@ -21,12 +22,18 @@ pub(super) fn media(path: &Path) -> Option<Media> {
     Media::for_extension(path.extension()?.to_str()?)
 }
 
+enum Preview {
+    Field(Box<Raster>),
+    Capture(Box<capture::Contact>),
+    Description,
+}
+
 pub(super) struct Viewer {
     kind: Media,
     raw: Option<Arc<Vec<u8>>>,
     pub(super) title: String,
     description: String,
-    image: Option<Raster>,
+    preview: Preview,
     texture: Option<TextureHandle>,
     page: usize,
     sample: Option<usize>,
@@ -62,19 +69,15 @@ impl Viewer {
         let (mut file, identity) = ReadCheck::default().open(path, None, cancel)?;
         let length = file.metadata().map_err(|e| e.to_string())?.len();
         let raw = snapshot(&mut file, length, kind, cancel)?;
-        let (description, image) = match kind {
-            Media::Mask => {
-                let bytes = raw.as_deref().ok_or("Optical mask exceeds 1 MiB.")?;
-                Self::drawing(bytes, cancel)?
+        let (description, preview) = match (kind, &raw) {
+            (Media::Mask, bytes) => Self::drawing(
+                bytes.as_deref().ok_or("Optical mask exceeds 1 MiB.")?,
+                cancel,
+            )?,
+            (_, Some(bytes)) => {
+                Self::read(&mut Cursor::new(bytes.as_slice()), length, kind, cancel)?
             }
-            _ => {
-                let raster = if let Some(ref bytes) = raw {
-                    Raster::read(&mut Cursor::new(bytes.as_slice()), length, kind, cancel)?
-                } else {
-                    Raster::read(&mut file, length, kind, cancel)?
-                };
-                (Self::describe(&raster), Some(raster))
-            }
+            (_, None) => Self::read(&mut file, length, kind, cancel)?,
         };
         identity.check_file(&file)?;
         let title = path
@@ -87,7 +90,7 @@ impl Viewer {
             raw,
             title,
             description,
-            image,
+            preview,
             texture: None,
             page: 0,
             sample: None,
@@ -95,7 +98,22 @@ impl Viewer {
         })
     }
 
-    fn drawing(bytes: &[u8], cancel: &AtomicBool) -> Result<(String, Option<Raster>), String> {
+    fn read(
+        input: &mut (impl Read + Seek),
+        length: u64,
+        kind: Media,
+        cancel: &AtomicBool,
+    ) -> Result<(String, Preview), String> {
+        if kind == Media::Capture {
+            let contact = capture::Contact::read(input, length, cancel)?;
+            Ok((contact.description(), Preview::Capture(Box::new(contact))))
+        } else {
+            let raster = Raster::read(input, length, kind, cancel)?;
+            Ok((Self::describe(&raster), Preview::Field(Box::new(raster))))
+        }
+    }
+
+    fn drawing(bytes: &[u8], cancel: &AtomicBool) -> Result<(String, Preview), String> {
         let doc = Drawing::read(bytes)?;
         let mask = &doc.mask;
         let mut description = format!(
@@ -116,13 +134,16 @@ impl Viewer {
             description.push_str(
                 " · Needs an input spectrum. Open with a coherent object in the 4f processor.",
             );
-            return Ok((description, None));
+            return Ok((description, Preview::Description));
         }
         description.push_str(" · Reference illumination at 550 nm");
         if doc.pupil.is_some() {
             description.push_str(" · Transmitted field for linear +45° input");
         }
-        Ok((description, Some(Raster::mask(&doc, cancel)?)))
+        Ok((
+            description,
+            Preview::Field(Box::new(Raster::mask(&doc, cancel)?)),
+        ))
     }
 
     fn describe(r: &Raster) -> String {
@@ -171,9 +192,11 @@ impl Viewer {
                 let bytes = raw.clone();
                 let kind = self.kind;
                 copies.start(ui.ctx(), move |cancel| {
-                    if kind != Media::Mask {
-                        // A decimated preview has not visited every sample.
-                        Raster::validate_copy(&bytes, cancel)?;
+                    // A decimated preview has not visited every sample.
+                    match kind {
+                        Media::Mask => (),
+                        Media::Capture=>capture::validate_copy(&bytes,cancel)?,
+                        _=>Raster::validate_copy(&bytes,cancel)?,
                     }
                     copy_bytes_to_system_clipboard(&bytes, mime).map_err(|e| e.to_string())?;
                     Ok(format!("Copied optical {name} · {} bytes", bytes.len()))
@@ -191,7 +214,7 @@ impl Viewer {
         ui.label(&self.description);
         ui.horizontal_wrapped(|ui| {
             self.copy(ui, copies);
-            if let Some(r) = &self.image {
+            if let Preview::Field(r) = &self.preview {
                 for (i, p) in r.pages.iter().enumerate() {
                     if ui.selectable_value(&mut self.page, i, p.name).changed() {
                         self.texture = None;
@@ -206,8 +229,10 @@ impl Viewer {
                 }
             }
         });
-        let Some(r) = &self.image else {
-            return;
+        let r = match &mut self.preview {
+            Preview::Capture(sheet) => return sheet.ui(ui),
+            Preview::Description => return,
+            Preview::Field(r) => r,
         };
         let page = &r.pages[self.page];
         ui.weak(page.hint);

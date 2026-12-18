@@ -134,6 +134,40 @@ fn cancelled(token: &AtomicBool) -> Result<(), String> {
     }
 }
 
+/// Center-sample a bounded display grid directly from the pinned input.
+/// The archive readers have checked the row stride and byte extent.
+pub(super) struct SampleGrid {
+    pub original: [u32; 2],
+    pub shown: [usize; 2],
+    pub stride: usize,
+    pub offset: u64,
+}
+impl SampleGrid {
+    pub fn read<T>(
+        &self,
+        input: &mut (impl Read + Seek),
+        cancel: &AtomicBool,
+        decode: impl Fn(&[u8]) -> Result<T, String>,
+    ) -> Result<Vec<T>, String> {
+        let [w, h] = self.shown;
+        let mut samples = Vec::with_capacity(w * h);
+        let mut line = vec![0; self.original[0] as usize * self.stride];
+        for y in 0..h {
+            cancelled(cancel)?;
+            let row = source(y, h, self.original[1]);
+            input
+                .seek(SeekFrom::Start(self.offset + (row * line.len()) as u64))
+                .and_then(|_| input.read_exact(&mut line))
+                .map_err(|e| e.to_string())?;
+            for x in 0..w {
+                let k = source(x, w, self.original[0]) * self.stride;
+                samples.push(decode(&line[k..k + self.stride])?);
+            }
+        }
+        Ok(samples)
+    }
+}
+
 impl Raster {
     pub fn position(&self, i: usize) -> [usize; 2] {
         let [w, h] = self.size;
@@ -173,22 +207,13 @@ impl Raster {
         } else {
             offset
         };
-        let stride = header.samples.stride();
-        let [w, h] = dimensions(&header);
-        let mut samples = Vec::with_capacity(w * h);
-        let mut line = vec![0; header.width as usize * stride];
-        for y in 0..h {
-            cancelled(cancel)?;
-            let row = source(y, h, header.height);
-            input
-                .seek(SeekFrom::Start((offset + row * line.len()) as u64))
-                .and_then(|_| input.read_exact(&mut line))
-                .map_err(|e| e.to_string())?;
-            for x in 0..w {
-                let k = source(x, w, header.width) * stride;
-                samples.push(Pixel::read(&header, &line[k..k + stride])?);
-            }
-        }
+        let grid = SampleGrid {
+            original: [header.width, header.height],
+            shown: dimensions(&header),
+            stride: header.samples.stride(),
+            offset: offset as u64,
+        };
+        let samples = grid.read(input, cancel, |bytes| Pixel::read(&header, bytes))?;
         Self::new(header, samples, cancel)
     }
 

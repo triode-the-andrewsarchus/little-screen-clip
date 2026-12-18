@@ -8,6 +8,15 @@ use clip_optics::{
 use egui_kittest::{Harness, kittest::Queryable};
 use std::io::Write;
 
+impl Viewer {
+    fn raster(&self) -> &Raster {
+        let Preview::Field(r) = &self.preview else {
+            panic!("expected field preview")
+        };
+        r
+    }
+}
+
 fn sample(name: &str, bytes: &[u8]) -> Result<Viewer, String> {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(name);
@@ -23,21 +32,14 @@ fn file_inspector_keeps_binary_field_phase_and_switches_axes() {
     let bytes = archive::encode_field(&x, Some(&y), "After plate").unwrap();
     let v = sample("exit.LSCFIELD", &bytes).unwrap();
     assert_eq!(v.raw.as_deref(), Some(&bytes));
-    let map = v.image.as_ref().unwrap();
+    let map = v.raster();
     let mid = 16 * 32 + 16;
     assert_eq!(map.position(mid), [16, 16]);
     let [i, q, u, c] = map.samples[mid].state(None);
     assert!(
         (i - 1.49).abs() < 1e-10 && (q + 0.51).abs() < 1e-10 && u == 0. && (c - 1.4).abs() < 1e-12
     );
-    let palette = crate::ui_appearance::palette(Default::default());
-    let mut h = Harness::builder()
-        .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
-        .with_size(egui::vec2(1120., 780.))
-        .build_ui_state(
-            |ui, v: &mut Viewer| v.ui(ui, &mut false, &palette, &mut Copies::default()),
-            v,
-        );
+    let mut h = viewer(v);
     h.get_by_label("P phase").click();
     h.run_steps(3);
     assert_eq!(h.state().page, 3);
@@ -58,7 +60,7 @@ fn physical_mask_needs_an_incident_spectrum_only_for_adaptive_filters() {
         .encode()
         .unwrap();
         let v = sample("aperture.lscmask", &bytes).unwrap();
-        assert_eq!(v.image.is_none(), preset.adaptive());
+        assert_eq!(matches!(v.preview, Preview::Description), preset.adaptive());
         assert_eq!(v.raw.as_deref(), Some(&bytes));
     }
     assert!(
@@ -81,7 +83,7 @@ fn polarization_mask_preview_propagates_the_reference_and_keeps_the_archive() {
     let v = sample("waveplate.lscmask", &bytes).unwrap();
     assert_eq!(v.raw.as_deref(), Some(&bytes));
     assert!(v.description.contains("linear +45°"));
-    let frame = v.image.unwrap();
+    let frame = v.raster();
     assert_eq!(frame.header.samples, Samples::Jones64);
     let Pixel::Wave([s, p]) = frame.samples[0] else {
         panic!("Missing Jones components")
@@ -120,7 +122,7 @@ fn maps_keep_detector_provenance_and_reject_wrong_extensions_and_unphysical_ligh
     }
     let v = sample("camera.lscstokes", &bytes).unwrap();
     assert!(v.description.contains("MeasuredLinear"));
-    let r = v.image.unwrap();
+    let r = v.raster();
     assert_eq!(r.samples[0].state(Some(2)), [5., 0., 0., 5.]);
     assert!(sample("fake.lscfield", &bytes).is_err());
     let last = bytes.len() - 4;
@@ -141,7 +143,7 @@ fn large_stokes_map_reads_only_a_bounded_grid_and_never_copies_a_partial_map() {
     drop(f);
     let v = Viewer::load(&path, Media::Stokes, &false.into()).unwrap();
     assert!(v.raw.is_none());
-    let r = v.image.unwrap();
+    let r = v.raster();
     assert_eq!(r.size, [66, 768]);
     assert_eq!(r.position(0), [3, 3]);
     assert_eq!(r.position(r.samples.len() - 1), [508, 5996]);
@@ -156,7 +158,7 @@ fn optical_copy_checks_even_pixels_skipped_by_the_viewer() {
     assert!(Raster::validate_copy(&data, &false.into()).is_ok());
     data[first..first + 4].copy_from_slice(&f32::NAN.to_le_bytes());
     let v = sample("skip.lscstokes", &data).unwrap();
-    assert_eq!(v.image.unwrap().position(0), [1, 0]);
+    assert_eq!(v.raster().position(0), [1, 0]);
     assert!(Raster::validate_copy(&data, &false.into()).is_err());
 }
 
@@ -178,11 +180,49 @@ fn light_field_shows_the_middle_view_and_checks_the_whole_stack_for_copy() {
     }
     let v = sample("rays.lsclight", &bytes).unwrap();
     assert!(v.description.contains("3 × 3 views"));
-    let r = v.image.unwrap();
+    let r = v.raster();
     assert_eq!(r.samples[1].state(Some(1)), [44., 0., 0., 0.]);
     assert_eq!(r.pages.len(), 2);
     assert!(sample("rays.lscstokes", &bytes).is_err());
     assert!(Raster::validate_copy(&bytes, &false.into()).is_ok());
     bytes[offset..offset + 4].copy_from_slice(&(-1f32).to_le_bytes());
     assert!(Raster::validate_copy(&bytes, &false.into()).is_err());
+}
+
+fn viewer(v: Viewer) -> Harness<'static, Viewer> {
+    let palette = crate::ui_appearance::palette(Default::default());
+    Harness::builder()
+        .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+        .with_size(egui::vec2(1120., 780.))
+        .build_ui_state(
+            move |ui, v: &mut Viewer| v.ui(ui, &mut false, &palette, &mut Copies::default()),
+            v,
+        )
+}
+
+#[test]
+fn a_calibration_file_shows_empty_slots_and_the_selected_instrument() {
+    use clip_optics::polarimetry::capture::{Manifest, Options, encode};
+    let mut options = Options::default();
+    options.analyzer[2].angle = 89.7;
+    options.analyzer[2].leakage = 0.0225;
+    let mut bytes = Vec::new();
+    encode(
+        &mut bytes,
+        &Manifest {
+            options,
+            exposures: vec![None; 4],
+        },
+        &false.into(),
+        |_| None,
+    )
+    .unwrap();
+    let v = sample("instrument.lsccapture", &bytes).unwrap();
+    assert!(v.description.contains("Settings only"));
+    let mut h = viewer(v);
+    h.get_by_label("3 · 89.7°").click();
+    h.run_steps(3);
+    h.get_by_label("Analyzer 89.70° · exposure 1.000× · transmission 100.00% · leakage 2.250%");
+    assert!(h.query_by_label("Copy capture").is_some());
+    assert!(h.query_by_label("Copy image").is_none());
 }

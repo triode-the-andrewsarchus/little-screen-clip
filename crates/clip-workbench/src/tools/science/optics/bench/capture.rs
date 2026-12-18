@@ -7,6 +7,7 @@ pub(super) mod original;
 use original::{Active, Original};
 mod inspect;
 mod raster;
+mod session;
 pub(super) mod solve;
 
 use super::{Bench, Emission, Kind, MAX_PARTS, Part, preview, view};
@@ -27,6 +28,7 @@ pub(super) struct Capture {
     original: super::data::Import<Original>,
     dirty: bool,
     auto_fit: bool,
+    settings_only: bool,
     target: usize,
     shots: Shots,
     options: Options,
@@ -51,6 +53,7 @@ impl Default for Capture {
             original: Default::default(),
             dirty: false,
             auto_fit: false,
+            settings_only: false,
             target: 0,
             shots: vec![None; 4],
             options: Default::default(),
@@ -135,13 +138,15 @@ impl Capture {
     }
     pub fn drop_file(&mut self, ctx: &Context, path: PathBuf) {
         if self.job.is_none() {
-            let request = if path
+            use super::data::media::Media;
+            let request = match path
                 .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("lscstokes"))
+                .and_then(|s| s.to_str())
+                .and_then(Media::for_extension)
             {
-                Request::Map(Some(path))
-            } else {
-                Request::File(self.target, Some(path))
+                Some(Media::Stokes) => Request::Map(Some(path)),
+                Some(Media::Capture) => Request::Session(Some(path)),
+                _ => Request::File(self.target, Some(path)),
             };
             self.start(ctx, request);
         }
@@ -645,7 +650,10 @@ impl Bench {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(left, |ui| {
-                    ui.add_enabled_ui(self.capture.job.is_none(), |ui| self.capture.controls(ui));
+                    ui.add_enabled_ui(self.capture.job.is_none(), |ui| {
+                        self.capture.sessions(ui, save);
+                        self.capture.controls(ui);
+                    });
                 });
             self.capture.viewer(right, save, 1.);
         });
@@ -654,7 +662,7 @@ impl Bench {
                 ui,
                 area,
                 &format!(
-                    "Drop analyzer frame {} or a .lscstokes map",
+                    "Drop analyzer frame {}, a Stokes map or a capture file",
                     self.capture.target + 1
                 ),
             );

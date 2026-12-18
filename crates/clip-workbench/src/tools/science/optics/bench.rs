@@ -122,21 +122,25 @@ fn drag_between<T>(h: &mut egui_kittest::Harness<'_, T>, a: Pos2, b: Pos2) {
 impl Bench {
     pub fn drop_photo(&mut self, ctx: &egui::Context, path: &std::path::Path) -> bool {
         self.preview.close_polarimeter();
-        let extension = path.extension();
-        let mask = extension.is_some_and(|s| s.eq_ignore_ascii_case("lscmask"));
-        if mask || extension.is_some_and(|s| s.eq_ignore_ascii_case("lscfield")) {
+        use data::media::Media;
+        let media = path
+            .extension()
+            .and_then(|v| v.to_str())
+            .and_then(Media::for_extension);
+        if matches!(media, Some(Media::Mask | Media::Field)) {
             self.light_field.close();
             self.project.wave.active = true;
             self.author.editing = false;
             self.capture.editing = false;
-            if mask {
+            if media == Some(Media::Mask) {
                 self.wave.open_mask(path.to_owned());
             } else {
                 self.wave.open_field(path.to_owned());
             }
             return true;
         }
-        if extension.is_some_and(|s| s.eq_ignore_ascii_case("lsclight")) || self.light_field.editing
+        if media == Some(Media::LightField)
+            || self.light_field.editing && media != Some(Media::Capture)
         {
             self.capture.editing = false;
             self.author.editing = false;
@@ -144,10 +148,8 @@ impl Bench {
             self.light_field.drop_file(path.to_owned());
             return true;
         }
-        if path
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("lscstokes"))
-        {
+        if matches!(media, Some(Media::Stokes | Media::Capture)) {
+            self.light_field.close();
             self.author.editing = false;
             self.capture.editing = true;
         }

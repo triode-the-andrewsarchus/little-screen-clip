@@ -9,6 +9,14 @@ pub(in super::super) use clip_optics::archive::Media;
 
 pub(in super::super) trait Exchange {
     fn read(self) -> Result<Vec<u8>, String>;
+    fn copy(
+        self,
+        ui: &mut Ui,
+        save: &mut ToolExport,
+        name: &'static str,
+        bytes: u64,
+        encode: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+    );
     fn offer(
         self,
         ui: &mut Ui,
@@ -34,11 +42,22 @@ impl Exchange for Media {
         bytes: usize,
         encode: impl Fn() -> Result<Vec<u8>, String> + Send + Sync + 'static,
     ) {
-        let (label, mime, cap) = self.details();
         let encode = Arc::new(encode);
         let file = encode.clone();
         save.bytes_export(ui, name, move |_| file());
-        if ui.add_enabled(!save.saving() && bytes <= cap,egui::Button::new(format!("Copy {label}")))
+        self.copy(ui, save, name, bytes as u64, move || encode());
+    }
+
+    fn copy(
+        self,
+        ui: &mut Ui,
+        save: &mut ToolExport,
+        name: &'static str,
+        bytes: u64,
+        encode: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+    ) {
+        let (label, mime, cap) = self.details();
+        if ui.add_enabled(!save.saving() && bytes <= cap as u64,egui::Button::new(format!("Copy {label}")))
             .on_hover_text("Lossless optical data for another bench or window. Use Copy view for a conventional image.")
             .on_disabled_hover_text(format!("Wait for export to finish. Above {} MiB, save a file.",cap >> 20))
             .clicked() {
@@ -97,7 +116,7 @@ mod tests {
     };
 
     #[test]
-    #[ignore = "writes four custom types to a disposable desktop selection"]
+    #[ignore = "writes optical data types to a disposable desktop selection"]
     fn isolated_desktop_clipboard_preserves_binary_samples_and_mime_types() {
         assert_eq!(
             std::env::var("LSC_ISOLATED_CLIPBOARD").as_deref(),
@@ -160,7 +179,30 @@ mod tests {
             })
             .collect();
         let stack = Stack::new(array, 0.008, views).unwrap();
+        use clip_optics::polarimetry::capture::{
+            self as session, Encoding, Exposure, Manifest, Pixels,
+        };
+        let manifest = Manifest {
+            options: Default::default(),
+            exposures: vec![
+                None,
+                Some(Exposure {
+                    name: "Analyzer 45".into(),
+                    size: [64, 48],
+                    encoding: Encoding::Rgb16,
+                    demo: false,
+                }),
+                None,
+                None,
+            ],
+        };
+        let mut capture = Vec::new();
+        session::encode(&mut capture, &manifest, &false.into(), |_| {
+            Some(Pixels::Word(vec![4567; 64 * 48 * 3].into()))
+        })
+        .unwrap();
         for (kind, bytes) in [
+            (Media::Capture, capture),
             (Media::Field, field),
             (Media::Stokes, map.encode().unwrap()),
             (Media::Mask, drawing.encode().unwrap()),
@@ -179,6 +221,20 @@ mod tests {
             assert_eq!(data.len(), bytes.len());
             assert!(data == bytes);
             match kind {
+                Media::Capture => {
+                    let read = session::decode(
+                        &mut data.as_slice(),
+                        data.len() as u64,
+                        &false.into(),
+                        |k, _, v| {
+                            assert_eq!(k, 1);
+                            assert!(matches!(v,Pixels::Word(data) if data[1776]==4567));
+                            Ok(())
+                        },
+                    )
+                    .unwrap();
+                    assert_eq!(read, manifest);
+                }
                 Media::Field => {
                     let (header, decoded) = archive::decode_field(&data).unwrap();
                     assert_eq!(header.plane, "intermediate");

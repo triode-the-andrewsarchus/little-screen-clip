@@ -105,6 +105,8 @@ pub enum Request {
     Original,
     Map(Option<PathBuf>),
     Clipboard,
+    Session(Option<PathBuf>),
+    PasteSession,
 }
 pub struct Batch {
     pub shots: Shots,
@@ -153,7 +155,7 @@ impl Shot {
     ) -> Result<Arc<Self>, String> {
         Self::prepare(ctx, name, Native::Float(image), false, cancel)
     }
-    fn prepare(
+    pub(super) fn prepare(
         ctx: &Context,
         name: String,
         native: Native,
@@ -303,6 +305,15 @@ pub fn run(
                 result,
                 error: None,
             }));
+        }
+        Request::Session(path) => {
+            let Some(path) = open(path, "Open analyzer stack or calibration", cancel)? else {
+                return Ok(None);
+            };
+            (shots, options) = super::session::Session::file(ctx, &path, cancel)?.apply(shots);
+        }
+        Request::PasteSession => {
+            (shots, options) = super::session::Session::paste(ctx, cancel)?.apply(shots);
         }
         Request::Process | Request::Original => {}
     }

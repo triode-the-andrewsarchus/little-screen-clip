@@ -156,7 +156,7 @@ impl Capture {
             ui.horizontal_wrapped(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.path)
-                        .hint_text("Photo or Stokes map path")
+                        .hint_text("Photo, Stokes or capture path")
                         .desired_width(190.),
                 );
                 if ui.button("Load").clicked() {
