@@ -25,11 +25,11 @@ impl Experiment {
     }
 
     pub fn coherence(&self, opd_mm: f64) -> f64 {
-        if self.coherence_um > 0. {
-            self.overlap * (-0.5 * (1000. * opd_mm / self.coherence_um).powi(2)).exp()
-        } else {
-            self.overlap
+        paths::Coherence {
+            overlap: self.overlap,
+            length_um: self.coherence_um,
         }
+        .degree(opd_mm)
     }
 
     fn amplitudes(&self, lambda: f64) -> [C; 2] {

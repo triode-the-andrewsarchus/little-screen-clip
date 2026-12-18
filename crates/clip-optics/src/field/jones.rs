@@ -168,3 +168,36 @@ impl Jones {
         self.s.power() + self.p.power()
     }
 }
+
+impl Jones {
+    /// Reflect a planar beam. Positive image Y is S × k, so a reflection
+    /// reverses the image rows about the centered origin. The supplied
+    /// amplitudes include the sign of the reflected P basis vector.
+    pub fn fold(&mut self, coefficients: [C; 2]) {
+        let n = self.grid().side();
+        for (component, gain) in self.components_mut().into_iter().zip(coefficients) {
+            let data = &mut component.data;
+            for y in 1..n / 2 {
+                let (top, bottom) = data.split_at_mut((n - y) * n);
+                top[y * n..(y + 1) * n].swap_with_slice(&mut bottom[..n]);
+            }
+            for z in data {
+                *z *= gain;
+            }
+        }
+    }
+
+    /// Move a beam onto a common detector's row grid without periodic
+    /// repetition. Positive offset moves the beam toward increasing Y.
+    pub fn translate_y(&mut self, offset_mm: f64) -> Result<(), String> {
+        if !offset_mm.is_finite() {
+            return Err("The beam offset must be finite.".into());
+        }
+        let g = self.grid();
+        let rows = offset_mm / g.pitch_mm();
+        for component in self.components_mut() {
+            super::transform::shift_rows(&mut component.data, g.side(), rows);
+        }
+        Ok(())
+    }
+}

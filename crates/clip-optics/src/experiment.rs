@@ -5,6 +5,7 @@ mod aperture;
 mod etalon;
 mod hologram;
 mod interference;
+pub mod paths;
 use crate::{
     C,
     field::{

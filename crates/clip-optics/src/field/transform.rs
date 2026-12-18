@@ -122,3 +122,59 @@ pub(super) fn centered(data: &mut [C], n: usize, inverse: bool) {
         execute(false);
     }
 }
+
+/// Translate a finite field along its row axis. The extra zero rows keep
+/// discarded light from wrapping around to the opposite detector edge.
+pub(super) fn shift_rows(data: &mut [C], n: usize, rows: f64) {
+    if rows.abs() >= n as f64 {
+        data.fill(C::default());
+    } else if (rows - rows.round()).abs() < 1e-8 {
+        let offset = rows.abs().round() as usize * n;
+        let end = data.len() - offset;
+        if offset == 0 {
+            return;
+        }
+        if rows > 0. {
+            data.copy_within(..end, offset);
+            data[..offset].fill(C::default());
+        } else {
+            data.copy_within(offset.., 0);
+            data[end..].fill(C::default());
+        }
+    } else {
+        shift_fraction(data, n, rows);
+    }
+}
+
+fn shift_fraction(data: &mut [C], n: usize, rows: f64) {
+    let m = 2 * n;
+    let forward = plan(m, false);
+    let inverse = plan(m, true);
+    let mut col = vec![C::default(); m];
+    let mut scratch = vec![
+        C::default();
+        forward
+            .get_inplace_scratch_len()
+            .max(inverse.get_inplace_scratch_len())
+    ];
+    let ramp = (0..m)
+        .map(|k| {
+            let bin = if k < n { k as f64 } else { k as f64 - m as f64 };
+            super::phasor(-rows * bin / m as f64) / m as f64
+        })
+        .collect::<Vec<_>>();
+    for x in 0..n {
+        for (dst, src) in col.iter_mut().zip(data.chunks_exact(n)) {
+            *dst = src[x];
+        }
+        col[n..].fill(C::default());
+        forward.process_with_scratch(&mut col, &mut scratch);
+        for (z, w) in col.iter_mut().zip(&ramp) {
+            *z *= w;
+        }
+        inverse.process_with_scratch(&mut col, &mut scratch);
+        for (row, z) in data.chunks_exact_mut(n).zip(&col) {
+            row[x] = *z;
+        }
+    }
+}
