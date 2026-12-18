@@ -24,7 +24,7 @@ fn recorded(c: &Capture, reg: &solve::Registration, x: u32, y: u32) -> Option<Ve
         let frame = c.shots[k]
             .as_ref()?
             .frame(c.options.linear, reg.working == reg.original);
-        values.push(reg.sample(k, &frame, x, y).map(|v| v * reg.gain[k]));
+        values.push(reg.sample(k, &frame, x, y).value.map(|v| v * reg.gain[k]));
     }
     Some(values)
 }
@@ -200,7 +200,7 @@ fn diagnostics(ui: &mut Ui, map: &solve::Map, index: usize) {
             ui.weak("No redundant exposure to check the fit.");
         }
         if q.clipped != 0 {
-            ui.weak("Clipped channel");
+            ui.weak("At least one contributing sensor sample clipped");
         }
         if q.dark != 0 {
             ui.weak("Low signal relative to the noise setting");

@@ -33,7 +33,25 @@ pub(super) fn average(
     cancel: &AtomicBool,
     pixel: impl Fn(u32, u32) -> [f32; 3],
 ) -> Result<Rgb32FImage, String> {
+    integrate(size, dest, cancel, pixel, None)
+}
+
+/// Optionally retain the highest contributing sensor value in each channel.
+/// A saturated texel with a small area may hardly affect the mean.
+pub(super) fn integrate(
+    size: [u32; 2],
+    dest: [u32; 2],
+    cancel: &AtomicBool,
+    pixel: impl Fn(u32, u32) -> [f32; 3],
+    mut peaks: Option<&mut Rgb32FImage>,
+) -> Result<Rgb32FImage, String> {
     let [width, height] = dest;
+    if peaks
+        .as_ref()
+        .is_some_and(|p| p.dimensions() != (width, height))
+    {
+        return Err("Peak image and integration grid do not match.".into());
+    }
     let mut image = Rgb32FImage::new(width, height);
     for y in 0..height {
         if cancel.load(Ordering::Relaxed) {
@@ -41,11 +59,19 @@ pub(super) fn average(
         }
         for x in 0..width {
             let mut sum = [0f64; 3];
+            let mut high = [f32::NEG_INFINITY; 3];
             footprint([x, y], size, dest, |u, v, weight| {
-                for (c, value) in sum.iter_mut().zip(pixel(u, v)) {
-                    *c += weight * f64::from(value);
+                let rgb = pixel(u, v);
+                for k in 0..3 {
+                    sum[k] += weight * f64::from(rgb[k]);
+                    if peaks.is_some() && weight > 0. {
+                        high[k] = high[k].max(rgb[k]);
+                    }
                 }
             });
+            if let Some(peak) = peaks.as_mut() {
+                peak[(x, y)] = Rgb(high);
+            }
             let color = sum.map(|v| v as f32);
             if !color.iter().all(|v| v.is_finite()) {
                 return Err("The exposure contains NaN or infinite samples.".into());

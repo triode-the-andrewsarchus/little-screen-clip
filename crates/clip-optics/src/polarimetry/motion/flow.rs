@@ -138,6 +138,12 @@ pub(super) fn estimate(a: &[Image], b: &[Image], sigma: f64, [x, y]: [usize; 2])
         if value.rank() > result.rank() {
             result = value;
         }
+        // Wider windows are a fallback for underconstrained or large
+        // displacements. Do not paint motion from a distant object onto
+        // a well-constrained quiet patch at the finest available level.
+        if value == Finding::Quiet {
+            break;
+        }
     }
     result
 }

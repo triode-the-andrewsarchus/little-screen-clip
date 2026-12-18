@@ -1,6 +1,6 @@
 use super::super::plate::Progress;
 use super::{
-    raster::{self, Frame, Native},
+    raster::{self, Frame, Native, Preview},
     solve::{self, Map, Options, Registration, View},
 };
 use crate::tools::file_input::choose_file;
@@ -35,8 +35,8 @@ pub struct Shot {
     pub name: String,
     pub preview: [TextureHandle; 2],
     pub demo: bool,
-    pub rgb: Arc<Rgb32FImage>,
-    srgb: Arc<Rgb32FImage>,
+    rgb: Arc<Preview>,
+    srgb: Arc<Preview>,
     pub native: Native,
     pub size: [u32; 2],
 }
@@ -44,14 +44,17 @@ impl Shot {
     pub fn is_float(&self) -> bool {
         matches!(self.native, Native::Float(_))
     }
-    pub fn light(&self, linear: bool) -> &Rgb32FImage {
+    fn levels(&self, linear: bool) -> &Preview {
         if linear { &self.rgb } else { &self.srgb }
+    }
+    pub fn light(&self, linear: bool) -> &Rgb32FImage {
+        &self.levels(linear).mean
     }
     pub(super) fn frame(&self, linear: bool, full: bool) -> Frame<'_> {
         if full {
             Frame::Original(&self.native, linear)
         } else {
-            Frame::Preview(self.light(linear))
+            Frame::Preview(self.levels(linear))
         }
     }
 }
@@ -146,7 +149,7 @@ pub(in super::super) fn decode(
     };
     Ok(Arc::new(Shot {
         name,
-        preview: [thumb(ctx, &srgb), thumb(ctx, &rgb)],
+        preview: [thumb(ctx, &srgb.mean), thumb(ctx, &rgb.mean)],
         demo,
         rgb,
         srgb,
@@ -178,7 +181,7 @@ fn build(
     if shots.iter().any(|s| s.size != size) {
         return Err("Use matching original image dimensions in all active slots.".into());
     }
-    let previews = shots.iter().map(|s| s.light(o.linear)).collect::<Vec<_>>();
+    let previews = shots.iter().map(|s| s.levels(o.linear)).collect::<Vec<_>>();
     progress.begin("Registering exposures", 0);
     let mut registration = Registration::new(&previews, size, o, cancel)?;
     let solve = |reg: Registration, full: bool| {

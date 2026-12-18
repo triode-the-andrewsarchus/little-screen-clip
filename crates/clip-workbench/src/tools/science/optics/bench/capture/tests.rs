@@ -145,7 +145,11 @@ fn bundled_capture_recovers_real_reflections() {
     for (k, shot) in batch.shots.iter().enumerate() {
         let mut error = 0.;
         let mut count = 0;
-        for (p, rgb) in map.pixels.iter().zip(shot.as_ref().unwrap().rgb.pixels()) {
+        for (p, rgb) in map
+            .pixels
+            .iter()
+            .zip(shot.as_ref().unwrap().light(true).pixels())
+        {
             if p.confidence > 0.8 {
                 let recovered = p.analyze(k as f32 * 45.);
                 for (expected, actual) in rgb.0.into_iter().zip(recovered) {
@@ -212,8 +216,15 @@ fn linearizes_before_averaging_and_keeps_sub_byte_precision_in_tiff() {
     let rgb = shot.light(false)[(0, 0)];
     assert!((rgb[0] - 0.5).abs() < 1e-6, "{rgb:?}");
     assert!(rgb[2] > rgb[1] && rgb[2] < 0.06);
+    for linear in [false, true] {
+        let preview = shot.frame(linear, false).sample([22.3, 2.]);
+        assert_eq!(preview.peak[0], 1.);
+        assert_eq!(preview.value[0], 0.5);
+        let left = shot.frame(linear, true).sample([0., 2.]);
+        assert_eq!(left.peak[0], 0.);
+    }
     let native = shot.frame(true, true).sample([1., 2.]);
-    assert_eq!(native, [1., 16384. / 65535., 16385. / 65535.]);
+    assert_eq!(native.value, [1., 16384. / 65535., 16385. / 65535.]);
 }
 
 #[test]
@@ -457,4 +468,81 @@ fn selecting_a_capture_pixel_shows_measured_readings_and_virtual_analyzer() {
     assert_eq!(h.get_all_by_label("0.35294").count(), 2);
     assert_eq!(h.get_all_by_label("0.15686").count(), 2);
     h.get_by_label("Circular");
+}
+
+#[test]
+fn interpolating_a_clipped_channel_preserves_its_warning_and_other_colors() {
+    let mut images = [
+        [0.4, 0.5, 0.4],
+        [0.4, 0.4, 0.45],
+        [0.4, 0.3, 0.4],
+        [0.4, 0.4, 0.35],
+    ]
+    .map(|rgb| Rgb32FImage::from_pixel(24, 16, Rgb(rgb)));
+    images[0][(8, 5)][0] = 1.;
+    images[0][(8, 6)][1] = 1.;
+    let mut options = Options {
+        linear: true,
+        align: false,
+        ..Default::default()
+    };
+    options.manual[0].offset = [0.25, 0.];
+    let m = solve::reconstruct(images.each_ref(), options, &false.into()).unwrap();
+    let w = m.size[0] as usize;
+    let affected = &m.quality[5 * w + 7];
+    assert_eq!(affected.clipped, 1);
+    assert_eq!(affected.confidence, [0, 255, 255]);
+    assert_eq!(m.quality[5 * w + 8].clipped, 1);
+    assert_eq!(m.quality[5 * w + 9].clipped, 0);
+    assert_eq!(m.quality[6 * w + 7].clipped, 2);
+    let p = m.pixels[5 * w + 7];
+    assert_eq!(p.q[0], 0.);
+    assert!((p.q[1] - 0.2).abs() < 1e-6 && (p.u[2] - 0.1).abs() < 1e-6);
+}
+
+#[test]
+fn the_motion_probe_uses_preview_footprints_but_reports_original_pixel_units() {
+    use super::raster::{Frame, Preview};
+    use clip_optics::polarimetry::motion::Finding;
+    let source = |k: u32| Preview {
+        mean: Rgb32FImage::from_fn(88, 64, |i, j| {
+            let (mut x, mut y) = (f64::from(i), f64::from(j));
+            if k % 2 == 1 && x > 40. {
+                x -= 0.6;
+                y += 0.4;
+            }
+            let t = 0.35 + 0.11 * (x * 0.5).sin() + 0.09 * (y * 0.6).cos();
+            Rgb([t as f32; 3])
+        }),
+        peak: None,
+    };
+    let frames = [0, 1, 2, 3].map(source);
+    let o = Options {
+        align: false,
+        linear: true,
+        ..Default::default()
+    };
+    let mut reg =
+        solve::Registration::new(&frames.each_ref(), [264, 192], &o, &false.into()).unwrap();
+    let map = solve::solve(
+        &frames.each_ref().map(Frame::Preview),
+        reg.clone(),
+        &o,
+        &false.into(),
+        &Default::default(),
+    )
+    .unwrap();
+    assert!(View::Motion.available(Some(&map)));
+    let image = map.image(View::Motion, 0.);
+    assert_eq!(image[(62, 32)][0], 255);
+    assert_eq!(image[(20, 32)][0], image[(20, 32)][2]);
+    let (a, b, shift) = reg.motion_at([62, 32]).unwrap();
+    assert_eq!((a, b), ([0, 2].as_slice(), [1, 3].as_slice()));
+    let Finding::Shift { pixels: [x, y], .. } = shift else {
+        panic!("missing motion")
+    };
+    assert!((x - 1.8).abs() < 0.16 && (y + 1.2).abs() < 0.16, "{x},{y}");
+    reg.set_grid([264, 192]).unwrap();
+    assert_eq!(reg.motion_at([187, 97]).unwrap().2, shift);
+    assert!(!View::Motion.available(None));
 }

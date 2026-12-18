@@ -71,13 +71,23 @@ impl Native {
         }
     }
 
-    pub fn preview(&self, linear: bool, cancel: &AtomicBool) -> Result<Arc<Rgb32FImage>, String> {
+    pub(super) fn preview(
+        &self,
+        linear: bool,
+        cancel: &AtomicBool,
+    ) -> Result<Arc<Preview>, String> {
         let (w, h) = self.dimensions();
         let size = [w, h];
-        let image = super::super::sampling::average(size, preview_size(size), cancel, |u, v| {
-            self.pixel(u, v, linear)
-        })?;
-        Ok(Arc::new(image))
+        let dest = preview_size(size);
+        let mut peak = (dest != size).then(|| Rgb32FImage::new(dest[0], dest[1]));
+        let mean = super::super::sampling::integrate(
+            size,
+            dest,
+            cancel,
+            |u, v| self.pixel(u, v, linear),
+            peak.as_mut(),
+        )?;
+        Ok(Arc::new(Preview { mean, peak }))
     }
 }
 
@@ -93,29 +103,62 @@ pub(super) fn preview_size([w, h]: [u32; 2]) -> [u32; 2] {
     [w, h].map(|n| (f64::from(n) * scale).round().clamp(2., f64::from(n)) as u32)
 }
 
+pub(super) struct Preview {
+    pub mean: Rgb32FImage,
+    pub peak: Option<Rgb32FImage>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Reading {
+    pub value: Color,
+    pub peak: Color,
+}
+
+impl Reading {
+    fn blend(self, other: Self, t: f32) -> Self {
+        if t <= 0. {
+            return self;
+        }
+        if t >= 1. {
+            return other;
+        }
+        Self {
+            value: std::array::from_fn(|k| self.value[k] * (1. - t) + other.value[k] * t),
+            peak: std::array::from_fn(|k| self.peak[k].max(other.peak[k])),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Frame<'a> {
-    Preview(&'a Rgb32FImage),
+    Preview(&'a Preview),
     Original(&'a Native, bool),
 }
 
 impl Frame<'_> {
     pub fn size(&self) -> [u32; 2] {
         let (w, h) = match self {
-            Self::Preview(v) => v.dimensions(),
+            Self::Preview(v) => v.mean.dimensions(),
             Self::Original(v, _) => v.dimensions(),
         };
         [w, h]
     }
 
-    fn at(&self, x: u32, y: u32) -> Color {
+    fn at(&self, x: u32, y: u32) -> Reading {
         match self {
-            Self::Preview(v) => v[(x, y)].0,
-            Self::Original(v, linear) => v.pixel(x, y, *linear),
+            Self::Preview(v) => {
+                let value = v.mean[(x, y)].0;
+                let peak = v.peak.as_ref().map_or(value, |p| p[(x, y)].0);
+                Reading { value, peak }
+            }
+            Self::Original(v, linear) => {
+                let value = v.pixel(x, y, *linear);
+                Reading { value, peak: value }
+            }
         }
     }
 
-    pub fn sample(&self, [x, y]: [f64; 2]) -> Color {
+    pub fn sample(&self, [x, y]: [f64; 2]) -> Reading {
         let [w, h] = self.size();
         let (x, y) = (x.clamp(0., (w - 1) as f64), y.clamp(0., (h - 1) as f64));
         let (u, v) = (x.fract() as f32, y.fract() as f32);
@@ -123,13 +166,19 @@ impl Frame<'_> {
         if u == 0. && v == 0. {
             return self.at(a, b);
         }
-        let left = self.at(a, b);
-        let right = self.at((a + 1).min(w - 1), b);
-        let below = self.at(a, (b + 1).min(h - 1));
-        let corner = self.at((a + 1).min(w - 1), (b + 1).min(h - 1));
-        std::array::from_fn(|c| {
-            (1. - v) * (left[c] * (1. - u) + right[c] * u)
-                + v * (below[c] * (1. - u) + corner[c] * u)
-        })
+        let row = |j| {
+            let left = self.at(a, j);
+            if u == 0. {
+                left
+            } else {
+                left.blend(self.at((a + 1).min(w - 1), j), u)
+            }
+        };
+        let top = row(b);
+        if v == 0. {
+            top
+        } else {
+            top.blend(row((b + 1).min(h - 1)), v)
+        }
     }
 }

@@ -4,12 +4,13 @@ mod map;
 mod motion;
 use super::{
     align::{self, Pose, Transform},
-    raster::Frame,
+    raster::{Frame, Preview, Reading},
 };
 use clip_optics::{
     archive::Origin,
     polarimetry::{Analyzer, Fit, MAX_EXPOSURES},
 };
+#[cfg(test)]
 use image::Rgb32FImage;
 pub use map::{Map, Pixel, View};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -107,8 +108,8 @@ pub struct Registration {
 }
 
 impl Registration {
-    pub fn new(
-        previews: &[&Rgb32FImage],
+    pub(super) fn new(
+        previews: &[&Preview],
         original: [u32; 2],
         o: &Options,
         cancel: &AtomicBool,
@@ -116,15 +117,20 @@ impl Registration {
         let (w, h) = previews
             .first()
             .ok_or("Load at least three exposures.")?
+            .mean
             .dimensions();
-        if previews.len() != o.count || previews.iter().any(|v| v.dimensions() != (w, h)) {
+        if previews.len() != o.count || previews.iter().any(|v| v.mean.dimensions() != (w, h)) {
             return Err("All active analyzer exposures need matching dimensions.".into());
         }
         let instrument = o.instrument();
         let [r, g, b] = [0, 1, 2].map(|c| Fit::prepare(&instrument, c, o.full_stokes));
         let fit = [r?, g?, b?];
         let auto = if o.align {
-            align::register(previews, o.rotate, cancel)
+            align::register(
+                &previews.iter().map(|p| &p.mean).collect::<Vec<_>>(),
+                o.rotate,
+                cancel,
+            )
         } else {
             vec![Pose::default(); o.count]
         };
@@ -161,7 +167,7 @@ impl Registration {
                 .map(|i| {
                     let [x, y] =
                         [i % reg.size[0] as usize, i / reg.size[0] as usize].map(|v| v as u32);
-                    std::array::from_fn(|k| reg.sample(k, &images[k], x, y))
+                    std::array::from_fn(|k| reg.sample(k, &images[k], x, y).value)
                 })
                 .collect::<Vec<_>>();
             reg.gain = align::gains(&rows).to_vec();
@@ -187,7 +193,7 @@ impl Registration {
         Ok(())
     }
 
-    pub(super) fn sample(&self, k: usize, frame: &Frame<'_>, x: u32, y: u32) -> Color {
+    pub(super) fn sample(&self, k: usize, frame: &Frame<'_>, x: u32, y: u32) -> Reading {
         let point = self.maps[k].at((self.start[0] + x) as f64, (self.start[1] + y) as f64);
         frame.sample(point)
     }
@@ -203,10 +209,10 @@ impl Solver<'_> {
         let mut samples = [[0f64; MAX_EXPOSURES]; 3];
         let mut clipped = 0;
         for (k, frame) in images.iter().enumerate() {
-            let color = self.registration.sample(k, frame, x, y);
+            let reading = self.registration.sample(k, frame, x, y);
             for c in 0..3 {
-                samples[c][k] = f64::from(color[c]) * f64::from(self.registration.gain[k]);
-                if f64::from(color[c]) >= self.options.white {
+                samples[c][k] = f64::from(reading.value[c]) * f64::from(self.registration.gain[k]);
+                if f64::from(reading.peak[c]) >= self.options.white {
                     clipped |= 1 << c;
                 }
             }
@@ -346,10 +352,11 @@ pub(super) fn reconstruct(
             })
         }
     });
+    let frames = frames.map(|mean| Preview { mean, peak: None });
     let refs = frames.each_ref();
     let reg = Registration::new(
         &refs,
-        [frames[0].width(), frames[0].height()],
+        [frames[0].mean.width(), frames[0].mean.height()],
         &options,
         cancel,
     )?;

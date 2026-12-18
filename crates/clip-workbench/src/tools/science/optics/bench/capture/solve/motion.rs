@@ -23,7 +23,14 @@ impl Registration {
             &self.gain,
             o.white,
             o.noise,
-            |k, x, y| self.sample(k, &images[k], x, y),
+            |k, x, y| {
+                let sample = self.sample(k, &images[k], x, y);
+                if sample.peak.iter().any(|v| f64::from(*v) >= o.white) {
+                    [f32::NAN; 3]
+                } else {
+                    sample.value
+                }
+            },
             cancel,
         )?;
         self.comparison = result.map(|map| {

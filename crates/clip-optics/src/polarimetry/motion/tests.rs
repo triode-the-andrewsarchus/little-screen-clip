@@ -95,7 +95,9 @@ fn known_displacement_is_local_and_separate_from_exposure_drift() {
                 error < 0.09 && explained > 0.98,
                 "{finding:?} · error {error}"
             );
-            assert_eq!(map.at(16, y).unwrap().2, Finding::Quiet);
+            for x in [16, 20, 24, 28] {
+                assert_eq!(map.at(x, y).unwrap().2, Finding::Quiet);
+            }
         }
     }
 }
