@@ -226,10 +226,7 @@ impl Lab {
             }
         }
         if s.input != Input::Complex {
-            ui.checkbox(&mut s.rgb, "Three wavelengths · RGB");
-            if s.rgb {
-                ui.weak("650, 550 and 450 nm add independently. Phase and mask views use green.");
-            }
+            wavelengths(ui, s);
         }
         ui.weak("A photo supplies no measured optical phase or new viewpoint.");
         if s.mode == Mode::Relay {
@@ -291,7 +288,7 @@ impl Lab {
                 }
             });
         });
-        if let Ok(g) = s.grid(if s.rgb { 550. } else { project.nm }) {
+        if let Ok(g) = s.grid(s.reference_nm(project.nm)) {
             ui.weak(format!(
                 "{}² FFT · Δx {:.3} µm · Nyquist {:.1} lp/mm",
                 g.side(),
@@ -362,7 +359,7 @@ impl Lab {
         let general = s.relay.model != Model::Ideal;
         ui.weak(if general {"Explicit free-space steps through finite paraxial lenses. The mask is at its actual axial position."}
             else {"Infinite thin lenses at the exact focal distances. The image inverts in both axes."});
-        let nm = if s.rgb { 550. } else { project.nm };
+        let nm = s.reference_nm(project.nm);
         ui.label(format!(
             "Signed magnification {:+.3}×",
             s.relay.magnification(nm)
@@ -676,5 +673,26 @@ pub(super) fn aberrations(ui: &mut Ui, ab: &mut Aberration) {
         if ui.small_button("Flat wavefront").clicked() {
             *ab = Aberration::default();
         }
+    });
+}
+
+fn wavelengths(ui: &mut Ui, s: &mut Settings) {
+    ui.checkbox(&mut s.rgb, "Three wavelengths · RGB");
+    if !s.rgb {
+        return;
+    }
+    ui.weak("Independent intensities. Green sets the detector grid, phase and mask views.");
+    ui.collapsing("Spectral samples", |ui| {
+        for (value, channel) in s.wavelengths.iter_mut().zip(["Red", "Green", "Blue"]) {
+            ui.add(Slider::new(value, 380.0..=780.).text(channel).suffix(" nm"));
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("650 / 550 / 450").clicked() {
+                s.wavelengths = Settings::default().wavelengths;
+            }
+            if ui.button("Bench RGB").clicked() {
+                s.wavelengths = super::super::plate::RGB;
+            }
+        });
     });
 }

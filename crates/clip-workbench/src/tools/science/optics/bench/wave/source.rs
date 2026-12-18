@@ -102,6 +102,25 @@ fn chart(x: f64, y: f64) -> C {
     phasor(phase) * transmission
 }
 
+fn formula(s: &Settings, grid: Grid) -> Result<Field, String> {
+    let nm = grid.nm();
+    let a = parse_field(&s.amplitude)?;
+    let p = parse_field(&s.phase)?;
+    let mut v = Vec::with_capacity(grid.size());
+    for i in 0..grid.size() {
+        let [x, y] = grid.xy(i);
+        let amplitude = a.at(x, y, nm);
+        let phase = p.at(x, y, nm);
+        if !amplitude.is_finite() || !(0.0..=1e6).contains(&amplitude) || !phase.is_finite() {
+            return Err(format!(
+                "Check the source formula at ({x:.4},{y:.4}) mm. Amplitude must be finite and nonnegative."
+            ));
+        }
+        v.push(C::from_polar(amplitude, phase));
+    }
+    Field::from_samples(grid, v)
+}
+
 pub(super) fn object(
     s: &Settings,
     assets: &Assets,
@@ -127,21 +146,7 @@ pub(super) fn object(
     }
     let grid = Grid::new(s.samples, g.pitch_mm(), nm)?;
     let obj = if s.input == Input::Formula {
-        let a = parse_field(&s.amplitude)?;
-        let p = parse_field(&s.phase)?;
-        let mut v = Vec::with_capacity(grid.size());
-        for i in 0..grid.size() {
-            let [x, y] = grid.xy(i);
-            let power = a.at(x, y, nm);
-            let phase = p.at(x, y, nm);
-            if !power.is_finite() || !(0.0..=1e6).contains(&power) || !phase.is_finite() {
-                return Err(format!(
-                    "Check the source formula at ({x:.4},{y:.4}) mm. Amplitude must be finite and nonnegative."
-                ));
-            }
-            v.push(C::from_polar(power, phase));
-        }
-        Field::from_samples(grid, v)?
+        formula(s, grid)?
     } else {
         Field::generate(grid, |x, y| chart(x / s.width_mm, y / s.width_mm))
     };

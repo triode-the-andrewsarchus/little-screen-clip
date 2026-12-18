@@ -138,6 +138,18 @@ pub(super) fn resample(samples: &[f64], g: Grid, i: usize, ratio: f64) -> f64 {
 }
 
 impl ColorPlanes {
+    pub fn detector(&mut self, channel: Option<usize>, detected: &[f64], g: Grid, ratio: f64) {
+        self.output.resize(g.size(), [0.; 3]);
+        for (i, rgb) in self.output.iter_mut().enumerate() {
+            let value = resample(detected, g, i, ratio) as f32;
+            if let Some(c) = channel {
+                rgb[c] = value;
+            } else {
+                *rgb = [value; 3];
+            }
+        }
+    }
+
     pub fn add(
         &mut self,
         channel: Option<usize>,
@@ -150,12 +162,11 @@ impl ColorPlanes {
         let g = input.grid();
         let n = g.side();
         self.input.resize(g.size(), [0.; 3]);
-        self.output.resize(g.size(), [0.; 3]);
+        self.detector(channel, detected, output.grid(), ratio);
         self.difference.resize(g.size(), [0.; 3]);
         let gain = 1. / magnification.powi(2);
         let step = output.grid().pitch_mm() * ratio / (g.pitch_mm() * magnification);
         for i in 0..g.size() {
-            let sample = resample(detected, output.grid(), i, ratio);
             let point = g.xy(i);
             let at = point.map(|v| (v / g.pitch_mm() * step + n as f64 * 0.5).round() as isize);
             let reference = if (step + 1.).abs() < 1e-10 {
@@ -165,10 +176,9 @@ impl ColorPlanes {
             } else {
                 0.
             };
-            let mut set = |j| {
+            let mut set = |j: usize| {
                 self.input[i][j] = input.samples()[i].norm_sqr() as f32;
-                self.output[i][j] = sample as f32;
-                self.difference[i][j] = (sample - reference).abs() as f32;
+                self.difference[i][j] = (self.output[i][j] - reference as f32).abs();
             };
             if let Some(j) = channel {
                 set(j);
@@ -249,25 +259,50 @@ pub(super) fn textures(
 ) -> Result<Vec<Tile>, String> {
     use View::*;
     let mut tiles = vec![];
-    for view in [
-        Input,
-        Log,
-        Output,
-        Mask,
-        MaskPhase,
-        Difference,
-        Spectrum,
-        Intensity,
-        Phase,
-        Filtered,
-        InputPhase,
-        OutputPhase,
-        Psf,
-        Mtf,
-        Ptf,
-    ] {
+    let (views, has_phase): (&[View], bool) = if result.vector {
+        (
+            &[
+                Input,
+                Intermediate,
+                Output,
+                IntermediatePhase,
+                Spatial,
+                DetectorLog,
+                InputPhase,
+                Second,
+                SecondPhase,
+                SpatialPhase,
+                OutputPhase,
+                Polarization,
+                Circular,
+            ],
+            result.ensemble.is_none(),
+        )
+    } else {
+        (
+            &[
+                Input,
+                Log,
+                Output,
+                Mask,
+                MaskPhase,
+                Difference,
+                Spectrum,
+                Intensity,
+                Phase,
+                Filtered,
+                InputPhase,
+                OutputPhase,
+                Psf,
+                Mtf,
+                Ptf,
+            ],
+            s.coherence() == 1.,
+        )
+    };
+    for &view in views {
         cancelled(cancel)?;
-        if view == OutputPhase && s.coherence() < 1. {
+        if view == OutputPhase && !has_phase {
             continue;
         }
         let Some(data) = result.plane(view.plane()) else {
@@ -276,8 +311,9 @@ pub(super) fn textures(
         let field = data.field();
         let g = field.grid();
         let pixels = match view {
-            Input => rgb(&colors.input, g, false, 0.),
             Output => rgb(&colors.output, g, s.normalize, s.exposure),
+            _ if result.vector => vector::pixels(result, data, view, s),
+            Input => rgb(&colors.input, g, false, 0.),
             Difference => rgb(&colors.difference, g, false, s.exposure),
             _ => mono(field, view, s.log_span),
         };

@@ -89,6 +89,7 @@ pub(super) struct Settings {
     pub width_mm: f64,
     pub coherent: f64,
     pub rgb: bool,
+    pub wavelengths: [f64; 3],
     pub amplitude: String,
     pub phase: String,
     pub relay: Relay,
@@ -117,6 +118,7 @@ impl Default for Settings {
             width_mm: 2.64,
             coherent: 1.,
             rgb: false,
+            wavelengths: [650., 550., 450.],
             amplitude: "exp(-4 * r^2)".into(),
             phase: "2 * theta".into(),
             relay: Relay::default(),
@@ -131,12 +133,24 @@ impl Default for Settings {
     }
 }
 impl Settings {
-    pub fn valid(&self) -> bool {
+    fn reference_nm(&self, nm: f64) -> f64 {
+        if self.rgb { self.wavelengths[1] } else { nm }
+    }
+
+    fn sampling_valid(&self) -> bool {
         self.samples.is_power_of_two()
             && (64..=1024).contains(&self.samples)
             && matches!(self.padding, 1 | 2 | 4)
             && self.samples * self.padding <= 1024
             && (0.001..=1000.).contains(&self.width_mm)
+            && self
+                .wavelengths
+                .into_iter()
+                .all(|nm| (380.0..=780.).contains(&nm))
+    }
+
+    pub fn valid(&self) -> bool {
+        self.sampling_valid()
             && (0.0..=1.).contains(&self.coherent)
             && self.amplitude.len() <= 4096
             && self.phase.len() <= 4096
@@ -247,6 +261,8 @@ impl Bench {
                 s.width_mm = g.span_mm();
                 s.rgb = false;
                 s.input = Input::Complex;
+                s.object_beam = true;
+                s.coherent = 1.;
                 self.project.nm = g.nm();
                 lab.import.loaded = Some(Arc::new(field));
             } else {

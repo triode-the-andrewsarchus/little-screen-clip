@@ -268,3 +268,35 @@ fn independent_bands_are_sampled_at_the_same_detector_coordinate() {
     assert!((display::resample(&samples, g, i, 1.125) - 0.545).abs() < 1e-12);
     assert_eq!(display::resample(&samples, g, 0, 2.), 0.);
 }
+
+#[test]
+fn adjustable_independent_lines_keep_the_green_diagnostics_even_with_duplicate_wavelengths() {
+    let ctx = egui::Context::default();
+    let mut s = Settings {
+        input: Input::Formula,
+        amplitude: "nm / 1000".into(),
+        phase: "0".into(),
+        samples: 64,
+        padding: 1,
+        rgb: true,
+        wavelengths: [660., 532., 660.],
+        normalize: false,
+        ..Default::default()
+    };
+    let mut cache = Default::default();
+    for mode in [Mode::Relay, Mode::Experiment] {
+        s.mode = mode;
+        s.object_beam = true;
+        let r = render(&ctx, &s, &Assets::default(), 420., cache, &false.into()).unwrap();
+        assert_eq!(r.central_nm, 532.);
+        let data = r.plane(Plane::Object).unwrap();
+        assert!((data.stokes(0)[0] - 0.532f64.powi(2)).abs() < 1e-10);
+        if mode == Mode::Relay {
+            let [red, green, blue, _] = r.tile(View::Output).unwrap().pixels[(32, 32)].0;
+            assert!(red > green && red == blue);
+        }
+        cache = r.cache;
+    }
+    s.wavelengths[1] = f64::NAN;
+    assert!(!s.valid());
+}

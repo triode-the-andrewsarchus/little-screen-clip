@@ -148,8 +148,6 @@ impl ResultSet {
 
     fn store(&mut self, front: &Front, frame: clip_optics::relay::Frame) -> Result<(), String> {
         self.central_nm = front.object.grid().nm();
-        self.warnings.sort();
-        self.warnings.dedup();
         let mut filtered = front.spectrum.clone();
         for (v, h) in filtered.samples_mut().iter_mut().zip(frame.mask.samples()) {
             *v *= h;
@@ -186,10 +184,79 @@ fn validate(s: &Settings) -> Result<(), String> {
     if s.mode == Mode::Relay && s.coherence() < 1. && s.mask.preset.adaptive() {
         return Err("Spectrum-dependent masks need a coherent object. Choose an illuminated transparency or a fixed mask.".into());
     }
-    if s.input == Input::Complex && s.rgb {
+    if s.input == Input::Complex && s.rgb && (s.mode == Mode::Relay || s.object_beam) {
         return Err("A complex field carries one measured wavelength.".into());
     }
     Ok(())
+}
+
+/// One independently propagated spectral line. Complex diagnostics always
+/// belong to a single line, even if two channels have the same wavelength.
+pub(super) struct Band<'a> {
+    pub s: &'a Settings,
+    pub assets: &'a Assets,
+    pub channel: Option<usize>,
+    pub nm: f64,
+    pub reference_nm: f64,
+    pub cancel: &'a AtomicBool,
+}
+impl Band<'_> {
+    pub fn reference(&self) -> bool {
+        self.channel.is_none_or(|c| c == 1)
+    }
+
+    fn mask(&self, front: &Front) -> Result<Field, String> {
+        let s = self.s;
+        let reference = match (s.mask.preset, s.patch) {
+            (Preset::Matched, Some(region)) => Some(
+                s.relay
+                    .prepare(region.window(&front.object, false), self.cancel)?
+                    .spectrum,
+            ),
+            _ => None,
+        };
+        let image = source::image_mask(s, self.assets, front.spectrum.grid())?;
+        s.mask.raster(
+            &front.spectrum,
+            reference.as_ref(),
+            image.as_deref(),
+            self.cancel,
+        )
+    }
+
+    fn relay(
+        &self,
+        result: &mut ResultSet,
+        colors: &mut display::ColorPlanes,
+    ) -> Result<(), String> {
+        let s = self.s;
+        let front = result
+            .cache
+            .prepare(s, self.assets, self.nm, self.channel, self.cancel)?;
+        let mask = self.mask(&front)?;
+        let frame = s.relay.finish(&front, mask, s.coherence(), self.cancel)?;
+        let m = s.relay.magnification(self.nm);
+        let ratio = if s.relay.model == Model::Ideal {
+            s.relay.magnification(self.reference_nm) / m
+        } else {
+            1.
+        };
+        colors.add(
+            self.channel,
+            &front.object,
+            &frame.out,
+            &frame.detected,
+            m,
+            ratio,
+        );
+        result.warnings.extend(frame.warnings.iter().cloned());
+        if self.reference() {
+            result.magnification = m;
+            result.peak = s.patch.and_then(|r| r.dominant_frequency(&front.object));
+            result.store(&front, frame)?;
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn render(
@@ -202,63 +269,37 @@ pub(super) fn render(
 ) -> Result<ResultSet, String> {
     validate(s)?;
     let start = Instant::now();
-    if s.mode != Mode::Relay {
-        return vector::render(ctx, s, assets, nm, cache, cancel);
-    }
     let mut result = ResultSet {
         cache,
+        experiment: (s.mode == Mode::Experiment).then_some(s.experiment.kind),
+        p_component: s.p_component,
         ..Default::default()
     };
-    let bands = if s.rgb {
-        vec![(650., Some(0)), (450., Some(2)), (550., Some(1))]
-    } else {
-        vec![(nm, None)]
-    };
     let mut colors = display::ColorPlanes::default();
-    for (nm, channel) in bands {
+    let channels: &[Option<usize>] = if s.rgb {
+        &[Some(0), Some(2), Some(1)]
+    } else {
+        &[None]
+    };
+    for &channel in channels {
         cancelled(cancel)?;
-        let front = result.cache.prepare(s, assets, nm, channel, cancel)?;
-        let reference = if s.mask.preset == Preset::Matched
-            && let Some(region) = s.patch
-        {
-            Some(
-                s.relay
-                    .prepare(region.window(&front.object, false), cancel)?
-                    .spectrum,
-            )
-        } else {
-            None
-        };
-        let image = source::image_mask(s, assets, front.spectrum.grid())?;
-        let mask = s.mask.raster(
-            &front.spectrum,
-            reference.as_ref(),
-            image.as_deref(),
-            cancel,
-        )?;
-        let frame = s.relay.finish(&front, mask, s.coherence(), cancel)?;
-        let m = s.relay.magnification(nm);
-        let ratio = if s.rgb && s.relay.model == Model::Ideal {
-            s.relay.magnification(550.) / m
-        } else {
-            1.
-        };
-        colors.add(
+        let band = Band {
+            s,
+            assets,
             channel,
-            &front.object,
-            &frame.out,
-            &frame.detected,
-            m,
-            ratio,
-        );
-        result.warnings.extend(frame.warnings.iter().cloned());
-        if channel.is_none_or(|c| c == 1) {
-            result.magnification = m;
-            result.peak = s.patch.and_then(|r| r.dominant_frequency(&front.object));
-            result.store(&front, frame)?;
+            nm: channel.map_or(nm, |k| s.wavelengths[k]),
+            reference_nm: s.reference_nm(nm),
+            cancel,
+        };
+        if s.mode == Mode::Relay {
+            band.relay(&mut result, &mut colors)?;
+        } else {
+            band.vector(&mut result, &mut colors)?;
         }
     }
     cancelled(cancel)?;
+    result.warnings.sort();
+    result.warnings.dedup();
     result.tiles = display::textures(ctx, &result, &colors, s, cancel)?;
     result.millis = start.elapsed().as_millis();
     Ok(result)

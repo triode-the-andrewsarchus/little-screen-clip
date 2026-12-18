@@ -4,7 +4,7 @@ use std::time::Duration;
 
 impl Lab {
     pub(super) fn experiment_controls(&mut self, ui: &mut Ui, p: &mut Project) {
-        let nm = if p.wave.rgb { 550. } else { p.nm };
+        let nm = p.wave.reference_nm(p.nm);
         let e = &mut p.wave.experiment;
         let before = e.kind;
         let picker_label = ui.label("Choose an experiment");
@@ -71,12 +71,8 @@ impl Lab {
         if !s.object_beam || s.input != Input::Complex {
             ui.add(Slider::new(&mut e.axis_deg, -90.0..=90.).text("Azimuth °"));
             ui.add(Slider::new(&mut e.ellipticity_deg, -45.0..=45.).text("Ellipticity °"));
-            ui.checkbox(&mut s.rgb, "Three wavelengths · RGB");
         } else {
             ui.weak("Both Jones components of the imported field set the illumination.");
-        }
-        if s.rgb {
-            ui.weak("The detector combines 650, 550 and 450 nm. Other planes display the green component.");
         }
         ui.separator();
         if e.kind.arms() && s.mode == Mode::Experiment {
@@ -92,6 +88,9 @@ impl Lab {
             );
             ui.weak("Gaussian envelope with the specified RMS length. Zero gives infinite temporal coherence. Arm fields remain available separately.");
         }
+        if !s.object_beam || s.input != Input::Complex {
+            wavelengths(ui, s);
+        }
         if s.mode == Mode::Train {
             ui.checkbox(&mut s.p_component, "Show P phase");
         }
@@ -100,8 +99,8 @@ impl Lab {
     }
 
     pub(in super::super) fn experiment_strip(&mut self, ui: &mut Ui, s: &mut Settings, nm: f64) {
+        let lambda = s.reference_nm(nm) * 0.001;
         let e = &mut s.experiment;
-        let lambda = if s.rgb { 0.55 } else { nm * 0.001 };
         let arms = e.kind.interferometer();
         let far = e.model == Propagation::FarField && !arms;
         ui.horizontal_wrapped(|ui| {

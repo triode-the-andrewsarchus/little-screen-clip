@@ -1,14 +1,13 @@
 //! Vector observations keep the complex wave and the measured ensemble apart.
 //! No single Jones phase is assigned to a partially coherent detector.
 use super::{
-    display::{Tile, View, mono, rgb},
+    display::{View, mono},
     process::{Data, Plane, ResultSet, cancelled},
     *,
 };
 use clip_optics::{experiment::Observation, field::jones::stokes};
 use egui::{Color32, ecolor::Hsva};
 use image::Rgba;
-use std::{sync::atomic::AtomicBool, time::Instant};
 
 impl Settings {
     fn illumination(&self, a: &Assets, nm: f64, band: Option<usize>) -> Result<Jones, String> {
@@ -129,7 +128,7 @@ fn polarization([i, q, u, v]: [f64; 4], circular: bool, scale: f64) -> Rgba<u8> 
     )
 }
 
-fn pixels(r: &ResultSet, data: &Data, view: View, s: &Settings) -> RgbaImage {
+pub(super) fn pixels(r: &ResultSet, data: &Data, view: View, s: &Settings) -> RgbaImage {
     let field = data.component(r.p_component);
     if view.phase() {
         return mono(field, view, s.log_span);
@@ -163,79 +162,22 @@ fn pixels(r: &ResultSet, data: &Data, view: View, s: &Settings) -> RgbaImage {
     })
 }
 
-fn build_tiles(
-    ctx: &egui::Context,
-    r: &ResultSet,
-    s: &Settings,
-    rgb_data: &[[f32; 3]],
-    cancel: &AtomicBool,
-) -> Result<Vec<Tile>, String> {
-    use View::*;
-    let mut tiles = Vec::new();
-    for view in [
-        Input,
-        Intermediate,
-        Output,
-        IntermediatePhase,
-        Spatial,
-        DetectorLog,
-        InputPhase,
-        Second,
-        SecondPhase,
-        SpatialPhase,
-        OutputPhase,
-        Polarization,
-        Circular,
-    ] {
-        cancelled(cancel)?;
-        if view == OutputPhase && r.ensemble.is_some() {
-            continue;
-        }
-        let Some(data) = r.plane(view.plane()) else {
-            continue;
-        };
-        let g = data.field().grid();
-        let image = if view == Output {
-            rgb(rgb_data, g, s.normalize, s.exposure)
-        } else {
-            pixels(r, data, view, s)
-        };
-        tiles.push(Tile::new(ctx, view, g, image));
-    }
-    Ok(tiles)
-}
-
-pub(super) fn render(
-    ctx: &egui::Context,
-    s: &Settings,
-    assets: &Assets,
-    nm: f64,
-    cache: process::Cache,
-    cancel: &AtomicBool,
-) -> Result<ResultSet, String> {
-    let start = Instant::now();
-    let mut r = ResultSet {
-        experiment: (s.mode == Mode::Experiment).then_some(s.experiment.kind),
-        cache,
-        p_component: s.p_component,
-        ..Default::default()
-    };
-    let reference_nm = if s.rgb { 550. } else { nm };
-    let bands = if s.rgb {
-        vec![(650., Some(0)), (450., Some(2)), (550., Some(1))]
-    } else {
-        vec![(nm, None)]
-    };
-    let mut colors = vec![[0f32; 3]; s.grid(reference_nm)?.size()];
-    for (nm, band) in bands {
-        cancelled(cancel)?;
-        let mut input = s.illumination(assets, nm, band)?;
+impl process::Band<'_> {
+    pub fn vector(
+        &self,
+        r: &mut ResultSet,
+        colors: &mut display::ColorPlanes,
+    ) -> Result<(), String> {
+        let s = self.s;
+        let mut input = s.illumination(self.assets, self.nm, self.channel)?;
         let obs = if s.mode == Mode::Train {
-            r.cache.1.run(s, &assets.scene, &mut input, cancel)?
+            r.cache
+                .1
+                .run(s, &self.assets.scene, &mut input, self.cancel)?
         } else {
-            s.experiment.run(&input, cancel)?
+            s.experiment.run(&input, self.cancel)?
         };
-        cancelled(cancel)?;
+        cancelled(self.cancel)?;
         r.warnings.extend(obs.warnings.iter().cloned());
         let detected = if let Some(v) = &obs.ensemble {
             v.iter().map(|v| v[0]).collect::<Vec<_>>()
@@ -246,24 +188,13 @@ pub(super) fn render(
         let ratio = if g.pitch_mm() == input.grid().pitch_mm() {
             1.
         } else {
-            reference_nm / nm
+            self.reference_nm / self.nm
         };
-        for (i, rgb) in colors.iter_mut().enumerate() {
-            let value = display::resample(&detected, g, i, ratio) as f32;
-            if let Some(c) = band {
-                rgb[c] = value;
-            } else {
-                *rgb = [value; 3];
-            }
-        }
-        if nm == reference_nm {
+        colors.detector(self.channel, &detected, g, ratio);
+        if self.reference() {
             r.detected = detected;
             r.store_vector(input, obs)?;
         }
+        Ok(())
     }
-    r.warnings.sort();
-    r.warnings.dedup();
-    r.tiles = build_tiles(ctx, &r, s, &colors, cancel)?;
-    r.millis = start.elapsed().as_millis();
-    Ok(r)
 }
