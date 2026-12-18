@@ -45,27 +45,37 @@ impl Route {
             slope: hit.d.dot(&y),
         }
     }
-    fn check(&self, step: Step) -> Result<(), String> {
-        if self.0.iter().any(|s| {
-            s.id == step.id
-                && (s.ray.d - step.ray.d).norm() < 1e-9
-                && (s.ray.p - step.ray.p).norm() < 1e-6
-        }) {
-            return Err(format!(
-                "Feedback at part {}. Open the loop or use the Fabry–Pérot experiment for a cavity.",
-                step.id + 1
-            ));
+    /// In a misaligned cavity the spot can walk across the mirror on
+    /// successive hits. Count the return even with a small angle change.
+    fn admitted(&self, step: Step, visits: usize) -> Result<bool, String> {
+        let hits = self.0.iter().filter(|s| s.id == step.id);
+        if visits == 0 {
+            if hits.into_iter().any(|s| {
+                (s.ray.d - step.ray.d).norm() < 1e-9 && (s.ray.p - step.ray.p).norm() < 1e-6
+            }) {
+                return Err(format!(
+                    "Feedback at part {}. Enable repeated passes and set a visit limit, or open the loop.",
+                    step.id + 1
+                ));
+            }
+        } else if hits
+            .filter(|s| (s.ray.d - step.ray.d).norm() < 0.02)
+            .count()
+            >= visits
+        {
+            return Ok(false);
         }
-        if self.0.len() >= MAX_PARTS {
+        if visits == 0 && self.0.len() >= MAX_PARTS {
             return Err("A folded arm exceeds 96 crossings. Check for feedback.".into());
         }
-        Ok(())
+        Ok(true)
     }
 }
 
 pub(super) struct Layout {
     pub source: usize,
     pub routes: Vec<Route>,
+    pub stopped: Vec<Route>,
     pub warnings: Vec<String>,
 }
 
@@ -161,11 +171,15 @@ fn check_angle(part: &Part, step: Step) -> Result<(), String> {
 }
 
 impl Layout {
-    pub fn new(scene: &[Part]) -> Result<Self, String> {
+    pub fn new(scene: &[Part], visits: usize) -> Result<Self, String> {
+        if visits > MAX_VISITS {
+            return Err(format!("Use no more than {MAX_VISITS} passes."));
+        }
         let source = source_index(scene)?;
         let mut layout = Self {
             source,
             routes: Vec::new(),
+            stopped: Vec::new(),
             warnings: Vec::new(),
         };
         let start = Ray {
@@ -189,25 +203,44 @@ impl Layout {
             if events > MAX_EVENTS {
                 return Err("Folded paths exceed 256 crossings. Check for feedback.".into());
             }
-            route.check(step)?;
+            if !route.admitted(step, visits)? {
+                layout.stopped.push(route);
+                continue;
+            }
             let p = &scene[step.id];
             check_angle(p, step)?;
             visited[step.id] = true;
             layout.advance(p, step, route, &mut pending)?;
         }
-        if layout.routes.is_empty() {
+        layout.finish(scene, &visited, visits)?;
+        Ok(layout)
+    }
+
+    fn finish(&mut self, scene: &[Part], visited: &[bool], visits: usize) -> Result<(), String> {
+        if self.routes.is_empty() {
             return Err("No center ray reaches a plate, probe or returns to the source. Check alignment in Section.".into());
         }
         for (i, p) in scene.iter().enumerate() {
             if !p.muted && !visited[i] {
-                layout.warnings.push(format!(
+                self.warnings.push(format!(
                     "No center ray hits part {} · {}. That plane has no effect.",
                     i + 1,
                     p.name()
                 ));
             }
         }
-        Ok(layout)
+        if visits > 0 {
+            // Keep the direct reflection first. Shorter arrivals prime the
+            // prefix cache with the incident field for the next return.
+            self.routes.sort_by(|a, b| {
+                a.projection(scene)
+                    .length_mm
+                    .total_cmp(&b.projection(scene).length_mm)
+            });
+        } else if self.routes.len() > 16 {
+            return Err("Folded paths exceed 16 detector arrivals.".into());
+        }
+        Ok(())
     }
 
     fn advance(
@@ -219,7 +252,9 @@ impl Layout {
     ) -> Result<(), String> {
         if matches!(p.kind, Source | Plate | Probe) {
             if self.routes.len() >= MAX_ROUTES {
-                return Err("Folded paths exceed 16 detector arrivals.".into());
+                return Err(format!(
+                    "Folded paths exceed {MAX_ROUTES} detector arrivals. Reduce the visit limit."
+                ));
             }
             route.0.push(step);
             if p.kind == Probe {

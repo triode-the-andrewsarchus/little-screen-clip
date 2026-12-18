@@ -23,7 +23,14 @@ fn coordinates(scene: &[Part], rect: Rect) -> impl Fn(V) -> Pos2 + use<> {
     }
 }
 
-fn draw_route(ui: &Ui, source: V, route: &Route, map: &impl Fn(V) -> Pos2, index: usize) {
+fn draw_route(
+    ui: &Ui,
+    source: V,
+    route: &Route,
+    map: &impl Fn(V) -> Pos2,
+    index: usize,
+    drawn: &mut std::collections::HashSet<(usize, [i32; 4])>,
+) {
     let (color, width, offset) = match index {
         0 => (AQUA, 2.3, -1.4),
         1 => (GOLD, 1.8, 1.4),
@@ -33,7 +40,10 @@ fn draw_route(ui: &Ui, source: V, route: &Route, map: &impl Fn(V) -> Pos2, index
     for step in &route.0 {
         let b = map(step.ray.p);
         let d = b - a;
-        if d.length() > 1. {
+        // Many passes can retrace an identical segment. Paint it once per
+        // line style and direction, without hiding distinct walk-off.
+        let segment = [a.x, a.y, b.x, b.y].map(|x| (x * 4.).round() as i32);
+        if d.length() > 1. && drawn.insert((index.min(2), segment)) {
             let tangent = d.normalized();
             let n = tangent.rot90() * offset;
             ui.painter().line_segment([a + n, b + n], (width, color));
@@ -109,8 +119,9 @@ impl Layout {
         ui.painter()
             .rect_filled(bounds, 5., ui.visuals().faint_bg_color);
         let map = coordinates(&p.scene, bounds.shrink(17.));
+        let mut drawn = std::collections::HashSet::new();
         for (index, route) in routes.iter().enumerate().rev() {
-            draw_route(ui, p.scene[self.source].pos, route, &map, index);
+            draw_route(ui, p.scene[self.source].pos, route, &map, index, &mut drawn);
         }
         let station = p.wave.train.station.clamp(1, routes[0].0.len());
         let selected = routes[0].0[station - 1].id;
@@ -120,7 +131,8 @@ impl Layout {
                 continue;
             }
             let center = map(part.pos);
-            let sense = if part.kind == Flat {
+            let movable = controls::movable(part, &p.wave.train.folded);
+            let sense = if movable {
                 Sense::click_and_drag()
             } else {
                 Sense::click()
@@ -132,7 +144,7 @@ impl Layout {
             );
             let active = routes.iter().any(|r| r.0.iter().any(|s| s.id == id));
             marker(ui, part, center, selected == id, active || r.hovered());
-            let tip = if part.kind == Flat {
+            let tip = if movable {
                 " · Drag across for travel, vertically for tilt"
             } else {
                 ""
@@ -193,7 +205,7 @@ fn lengths(ui: &mut Ui, p: &Project, routes: &[&Route], wide: bool) {
 
 impl Lab {
     pub(in super::super) fn folded_strip(&mut self, ui: &mut Ui, p: &mut Project) {
-        let Ok(layout) = Layout::new(&p.scene) else {
+        let Ok(layout) = Layout::new(&p.scene, p.wave.train.folded.visits) else {
             return;
         };
         let Ok(output) = layout.receiver(p.wave.train.folded.receiver) else {

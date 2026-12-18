@@ -18,6 +18,8 @@ impl Lab {
             self.folded_controls(ui, p);
             return;
         }
+        // An inspected cavity encounter can exceed the number of physical parts.
+        s.train.station = s.train.station.min(super::super::super::MAX_PARTS);
         let ordered = match order(&p.scene) {
             Ok(v) => v,
             Err(reason) => {

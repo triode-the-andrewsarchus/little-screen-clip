@@ -138,17 +138,22 @@ fn feedback_and_ambiguous_or_unsupported_layouts_are_rejected_before_sampling() 
     p.scene[3].pos.y = 50.;
     p.scene[2].angle = -90.;
     p.scene[3].angle = 90.;
-    assert!(Layout::new(&p.scene).err().unwrap().contains("Feedback"));
+    assert!(Layout::new(&p.scene, 0).err().unwrap().contains("Feedback"));
     let mut p = project(Example::Michelson);
     p.scene.push(p.scene[1].clone());
     assert!(
-        Layout::new(&p.scene)
+        Layout::new(&p.scene, 0)
             .err()
             .unwrap()
             .contains("same position")
     );
     p.scene[1].kind = CopyBeam;
-    assert!(Layout::new(&p.scene).err().unwrap().contains("unsupported"));
+    assert!(
+        Layout::new(&p.scene, 0)
+            .err()
+            .unwrap()
+            .contains("unsupported")
+    );
 }
 
 #[test]
@@ -156,7 +161,7 @@ fn tilted_michelson_matches_unfolded_plane_waves_in_the_overlap_region() {
     let mut p = project(Example::Michelson);
     let angle = (12. * 0.02f64 / 180.).atan();
     p.scene[2].angle = 0.5 * angle.to_degrees();
-    let layout = Layout::new(&p.scene).unwrap();
+    let layout = Layout::new(&p.scene, 0).unwrap();
     let arm = layout
         .routes
         .iter()
@@ -176,4 +181,77 @@ fn tilted_michelson_matches_unfolded_plane_waves_in_the_overlap_region() {
         };
         close(state[0], expected);
     }
+}
+
+#[test]
+fn repeated_normal_incidence_matches_both_cavity_ports_with_partial_coherence() {
+    use clip_optics::experiment::etalon::Cavity;
+    let mut p = project(Example::FabryPerot);
+    let origin = p.scene[2].pos.x;
+    p.scene[0].light.axis = 31.;
+    p.scene[0].light.ellipticity = -22.;
+    p.scene[1].light.split = 0.46;
+    p.scene[2].light.split = 0.72;
+    for (visits, travel, length_um) in [
+        (1, 0., 0.),
+        (4, 0.25, 0.),
+        (12, -0.112, 152000.),
+        (10, 0., 0.01),
+        (32, 0., 0.),
+    ] {
+        p.scene[2].pos.x = origin + travel * p.nm * 1e-6;
+        let coherence = Coherence {
+            overlap: if length_um > 0. { 0.82 } else { 1. },
+            length_um,
+        };
+        p.wave.train.folded.visits = visits;
+        p.wave.train.folded.coherence = coherence;
+        let layout = Layout::new(&p.scene, visits).unwrap();
+        assert_eq!(layout.routes.len(), 2 * visits + 1);
+        assert_eq!(layout.stopped.len(), 1);
+        let theory = Cavity {
+            mirrors: [0.46, 0.72],
+            gap_mm: p.scene[2].pos.x - p.scene[1].pos.x,
+            coherence,
+        }
+        .response(p.nm, visits)
+        .unwrap();
+        for (id, goal) in [(0, theory.reflected), (3, theory.transmitted)] {
+            p.wave.train.folded.receiver = Some(id);
+            p.wave.train.folded.arm = visits - 1;
+            close(flux(&p), goal);
+        }
+    }
+}
+
+#[test]
+fn resonant_ring_probe_reads_build_up_without_absorbing_the_through_beam() {
+    let mut p = project(Example::Ring);
+    for n in [1, 4, 12, 32] {
+        p.wave.train.folded.visits = n;
+        let tail = 0.6f64.powi(n as i32);
+        p.wave.train.folded.receiver = Some(6);
+        close(flux(&p), 4. * (1. - tail).powi(2));
+        p.wave.train.folded.receiver = Some(7);
+        close(flux(&p), (-1. + 1.6 * tail).powi(2));
+    }
+}
+
+#[test]
+fn a_pass_budget_must_be_explicit_and_walk_off_does_not_bypass_it() {
+    let mut p = project(Example::FabryPerot);
+    assert!(Layout::new(&p.scene, 0).err().unwrap().contains("Feedback"));
+    assert!(Layout::new(&p.scene, MAX_VISITS + 1).is_err());
+    p.wave.train.folded.visits = MAX_VISITS + 1;
+    assert!(Project::decode(&serde_json::to_vec(&p).unwrap()).is_err());
+    p.scene[2].angle = 0.001;
+    let layout = Layout::new(&p.scene, 3).unwrap();
+    assert_eq!(layout.routes.len(), 7);
+    assert_eq!(layout.stopped.len(), 1);
+    let a = layout
+        .routes
+        .iter()
+        .find(|r| r.receiver() == 3 && r.0.len() == 7)
+        .unwrap();
+    assert!(a.projection(&p.scene).offset_mm.abs() > 0.001);
 }

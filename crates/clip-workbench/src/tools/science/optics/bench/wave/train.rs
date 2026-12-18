@@ -36,7 +36,12 @@ impl Default for Setup {
 
 impl Setup {
     pub fn valid(&self) -> bool {
-        self.station <= super::super::MAX_PARTS
+        let limit = if self.folded.enabled {
+            folded::MAX_EVENTS
+        } else {
+            super::super::MAX_PARTS
+        };
+        self.station <= limit
             && self.model != Propagation::FarField
             && self.screen.valid()
             && self.folded.valid()

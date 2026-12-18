@@ -27,8 +27,18 @@ fn projected_stop(wave: &mut Jones, y0: f64, r: f64, cos: f64) {
 }
 
 impl Step {
+    fn port_power(self, p: &Part, nm: f64) -> f64 {
+        if matches!(p.kind, Splitter | Dichroic) {
+            let t = p.split_transmission(nm);
+            if self.reflect { 1. - t } else { t }
+        } else {
+            // A PBS can deliver all power to either port. Ignore losses
+            // in other passive optics when bounding an untraced route.
+            1.
+        }
+    }
+
     fn splitter(self, p: &Part, wave: &mut Jones) {
-        let mut power = 1.;
         if p.kind == PolarSplit {
             let axis = if p.finish.project_splitter {
                 p.projected_axis(self.ray.d.push(0.), p.light.axis)
@@ -36,11 +46,8 @@ impl Step {
                 p.light.axis
             };
             wave.analyzer(axis + if self.reflect { 90. } else { 0. }, 0.);
-        } else {
-            let t = p.split_transmission(wave.grid().nm());
-            power = if self.reflect { 1. - t } else { t };
         }
-        let gain = power.sqrt();
+        let gain = self.port_power(p, wave.grid().nm()).sqrt();
         if self.reflect {
             // Symmetric lossless two-port, r/t in quadrature. The sign
             // on P accounts for the outgoing incidence frame.
@@ -148,6 +155,25 @@ impl Pass<'_> {
 }
 
 impl Plan {
+    fn notes(&self, scene: &[Part], nm: f64) -> Vec<String> {
+        let mut notes = self.warnings.clone();
+        if !self.stopped.is_empty() {
+            let fraction: f64 = self
+                .stopped
+                .iter()
+                .map(|route| {
+                    route
+                        .0
+                        .iter()
+                        .map(|step| step.port_power(&scene[step.id], nm))
+                        .product::<f64>()
+                })
+                .sum();
+            notes.push(format!("Visit limit reached on {} path(s) at {nm:.1} nm. Remaining isolated power ≤ {:.2e}% of input. Interference can amplify the error. Compare more passes.",self.stopped.len(),100.*fraction));
+        }
+        notes
+    }
+
     pub fn pass(
         &self,
         s: &Setup,
@@ -166,16 +192,18 @@ impl Plan {
             setup: s,
             cache: cache.band(scene, input, s.model, &self.routes),
             scene,
-            notes: self.warnings.clone(),
+            notes: self.notes(scene, input.grid().nm()),
             selection: None,
             cancel,
         };
-        let arrivals = self
+        let selected = s.folded.arm.min(self.routes.len() - 1);
+        let mut arrivals = self
             .routes
             .iter()
             .enumerate()
-            .map(|(i, r)| pass.follow(r, i == 0, input))
+            .map(|(i, r)| pass.follow(r, i == selected, input))
             .collect::<Result<Vec<_>, _>>()?;
+        arrivals.rotate_left(selected);
         let mut obs = s.folded.coherence.detect(arrivals, cancel)?;
         if let Some((before, after)) = pass.selection {
             obs.intermediate = after;

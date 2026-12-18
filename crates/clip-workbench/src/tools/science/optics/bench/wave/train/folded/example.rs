@@ -4,6 +4,8 @@ use super::*;
 pub(in super::super::super::super) enum Example {
     MachZehnder,
     Michelson,
+    FabryPerot,
+    Ring,
 }
 
 fn part(kind: Kind, x: f64, y: f64, angle: f64) -> Part {
@@ -20,7 +22,36 @@ impl Example {
         source.light.degree = 1.;
         source.half = 2.;
         let split = part(Splitter, 60., 0., 45.);
+        let visits = match self {
+            Self::FabryPerot => 12,
+            Self::Ring => 8,
+            _ => 0,
+        };
         p.scene = match self {
+            Self::FabryPerot => {
+                // A pair of i√R reflections contributes π in addition to
+                // the propagation phase. Start at a transmission peak.
+                let mut front = part(Splitter, 35., 0., 0.);
+                let mut back = part(Splitter, 90. + 0.25 * 550e-6, 0., 0.);
+                for p in [&mut front, &mut back] {
+                    p.light.split = 0.52;
+                }
+                vec![source, front, back, part(Plate, 125., 0., 0.)]
+            }
+            Self::Ring => {
+                let mut coupler = split;
+                coupler.light.split = 0.64;
+                vec![
+                    source,
+                    coupler,
+                    part(Flat, 60., -27.5, 45.),
+                    part(Flat, 115., -27.5, -45.),
+                    part(Flat, 115., 27.5, 45.),
+                    part(Flat, 60., 27.5, -45.),
+                    part(Probe, 87.5, -27.5, 0.),
+                    part(Plate, 160., 0., 0.),
+                ]
+            }
             Self::MachZehnder => vec![
                 source,
                 split,
@@ -49,6 +80,7 @@ impl Example {
         s.train = Setup {
             folded: Options {
                 enabled: true,
+                visits,
                 ..Default::default()
             },
             use_polarization: true,

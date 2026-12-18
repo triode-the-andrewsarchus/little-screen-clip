@@ -88,6 +88,42 @@ fn part_name(p: &Part, id: usize) -> String {
     )
 }
 
+pub(super) fn movable(part: &Part, options: &Options) -> bool {
+    part.kind == Flat || options.visits > 0 && matches!(part.kind, Splitter | Dichroic | PolarSplit)
+}
+
+impl Options {
+    fn visit_controls(&mut self, ui: &mut Ui) {
+        let mut repeated = self.visits > 0;
+        if ui.checkbox(&mut repeated,"Repeated passes").on_hover_text("Follow returning beams for a finite number of visits, including the first hit at each part in a given direction. Increase the limit to check convergence.").changed() {
+            self.visits=if repeated {8}else{0};
+            self.arm=0;
+        }
+        if repeated {
+            ui.add(Slider::new(&mut self.visits, 1..=MAX_VISITS).text("Visit limit"));
+        }
+    }
+
+    fn arrival(&mut self, ui: &mut Ui, count: usize) {
+        self.arm = self.arm.min(count - 1);
+        if count > 4 {
+            let mut n = self.arm + 1;
+            ui.add(Slider::new(&mut n, 1..=count).text(format!("of {count} paths")))
+                .on_hover_text(
+                    "Show this arrival and the next. All arrivals contribute to the detector.",
+                );
+            self.arm = n - 1;
+        } else if count > 1 {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Arm");
+                for i in 0..count {
+                    ui.selectable_value(&mut self.arm, i, (i + 1).to_string());
+                }
+            });
+        }
+    }
+}
+
 impl Layout {
     fn ports(&self, ui: &mut Ui, parts: &[Part], s: &mut Options) -> Option<usize> {
         let mut chosen = self.receiver(s.receiver).ok();
@@ -118,15 +154,7 @@ impl Layout {
             .iter()
             .filter(|r| r.receiver() == receiver)
             .collect::<Vec<_>>();
-        opts.arm = opts.arm.min(paths.len() - 1);
-        ui.horizontal_wrapped(|ui| {
-            if paths.len() > 1 {
-                ui.label("Arm");
-                for i in 0..paths.len() {
-                    ui.selectable_value(&mut opts.arm, i, (i + 1).to_string());
-                }
-            }
-        });
+        opts.arrival(ui, paths.len());
         let route = paths[opts.arm];
         let label = |i: usize| {
             let step = route.0[i - 1];
@@ -198,13 +226,16 @@ impl Lab {
             for (label, example) in [
                 ("Michelson", Example::Michelson),
                 ("Mach–Zehnder", Example::MachZehnder),
+                ("Fabry–Pérot", Example::FabryPerot),
+                ("Ring", Example::Ring),
             ] {
                 if ui.button(label).clicked() {
                     self.layout_example = Some(example);
                 }
             }
         });
-        let layout = match Layout::new(&p.scene) {
+        p.wave.train.folded.visit_controls(ui);
+        let layout = match Layout::new(&p.scene, p.wave.train.folded.visits) {
             Ok(v) => v,
             Err(reason) => {
                 ui.colored_label(ui.visuals().warn_fg_color, reason);
@@ -216,7 +247,7 @@ impl Lab {
             return;
         };
         let id = route.0[p.wave.train.station - 1].id;
-        if p.scene[id].kind == Flat {
+        if movable(&p.scene[id], &p.wave.train.folded) {
             self.tuner.mirror(ui, p, id);
         }
         edit_part(ui, &mut p.scene[id]);
