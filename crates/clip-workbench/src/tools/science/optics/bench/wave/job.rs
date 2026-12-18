@@ -96,7 +96,7 @@ impl Preview {
             settings: s.clone(),
             scene: assets.scene.clone(),
             nm: project.nm,
-            photo: assets.photo.as_ref().map(|p| p.0),
+            photo: assets.source_id(s.input),
             mask: assets.mask.as_ref().map(|p| p.0),
             complex: assets.complex.as_ref().map(|a| FieldId(Arc::downgrade(a))),
         };

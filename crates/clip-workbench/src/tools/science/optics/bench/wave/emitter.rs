@@ -1,0 +1,212 @@
+//! Linear RGB Stokes exchange between polarimetry, 4f and wave detectors.
+//! No implicit conversion from a Stokes exposure to a coherent Jones field.
+use super::{
+    super::capture::solve::Pixel,
+    process::{Band, Incident, Plane, ResultSet},
+    *,
+};
+use clip_optics::{
+    archive::{Origin, Simulation},
+    relay::{
+        Front,
+        polarized::{Axis, Emitter, PolarMask, Stokes},
+    },
+};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Setup {
+    pub pupil: PolarMask,
+    pub analyze: bool,
+    pub detector: Axis,
+}
+
+impl Setup {
+    pub fn valid(self) -> bool {
+        self.pupil.valid() && self.detector.valid()
+    }
+}
+
+fn mapped(
+    s: &Settings,
+    assets: &Assets,
+    g: Grid,
+    band: Option<usize>,
+) -> Result<Vec<Stokes>, String> {
+    let (_,map)=assets.map.as_ref().ok_or("Choose a Stokes source. Apply a capture, an imported map or a design from Photo light first.")?;
+    let (w, h) = source::fitted(map.size, s.samples);
+    let (left, top) = ((g.side() - w as usize) / 2, (g.side() - h as usize) / 2);
+    let mut states = vec![[0.; 4]; g.size()];
+    let pixels = map.reduced(w, h);
+    for (y, row) in pixels.chunks_exact(w as usize).enumerate() {
+        let start = (top + y) * g.side() + left;
+        for (out, p) in states[start..].iter_mut().zip(row) {
+            *out = p.state(band);
+        }
+    }
+    Ok(states)
+}
+
+fn magnitude(g: Grid, light: impl Iterator<Item = f64>) -> Result<Field, String> {
+    Field::from_samples(g, light.map(|v| C::from(v.max(0.).sqrt())).collect())
+}
+
+/// An explicit new illumination, with power transmission set by the
+/// measured analyzer intensity. This discards the incident polarization.
+pub(super) fn slide(
+    s: &Settings,
+    assets: &Assets,
+    g: Grid,
+    band: Option<usize>,
+) -> Result<Field, String> {
+    let a = Axis {
+        angle_deg: s.analyzer,
+        ellipticity_deg: 0.,
+    }
+    .basis();
+    magnitude(
+        g,
+        mapped(s, assets, g, band)?
+            .into_iter()
+            .map(|v| a.analyze(v)),
+    )
+}
+
+pub(super) fn incident(
+    s: &Settings,
+    assets: &Assets,
+    nm: f64,
+    band: Option<usize>,
+) -> Result<Incident, String> {
+    let g = s.grid(nm)?;
+    let states = if s.input == Input::StokesEmitter {
+        mapped(s, assets, g, band)?
+    } else {
+        let image = source::object(s, assets, nm, band)?;
+        image
+            .samples()
+            .iter()
+            .map(|z| [z.norm_sqr(), 0., 0., 0.])
+            .collect()
+    };
+    let light = Emitter::new(g, states)?;
+    let (fg, power) = light.spectrum(s.relay.lenses[0].focal(nm))?;
+    // These are RMS display magnitudes. Neither gets a phase view or a
+    // complex export. The optical calculation works on the Stokes samples.
+    let object = magnitude(g, light.states().iter().map(|p| p[0]))?;
+    let spectrum = Field::generate(fg, |_, _| C::from(power[0].sqrt()));
+    Ok(Incident {
+        front: Front {
+            object,
+            spectrum,
+            warnings: vec![],
+        },
+        light: Some(Arc::new(light)),
+    })
+}
+
+impl Band<'_> {
+    pub fn incoherent(
+        &self,
+        r: &mut ResultSet,
+        colors: &mut display::ColorPlanes,
+        front: &Front,
+        light: &Arc<Emitter>,
+        mask: Field,
+    ) -> Result<(), String> {
+        let relay = self.s.relay;
+        let setup = self.s.polarized;
+        let image = relay.image(light, &mask, setup.pupil, self.cancel)?;
+        let g = image.response.psf.grid();
+        let m = relay.magnification(self.nm);
+        let ratio = relay.magnification(self.reference_nm) / m;
+        let axis = setup.detector.basis();
+        let signal: Vec<_> = image
+            .detector
+            .iter()
+            .map(|&v| if setup.analyze { axis.analyze(v) } else { v[0] })
+            .collect();
+        let out = magnitude(g, signal.iter().copied())?;
+        colors.add(self.channel, &front.object, &out, &signal, m, ratio);
+        colors.stokes.add(self.channel, &image.detector, g, ratio);
+        if self.reference() {
+            r.magnification = m;
+            r.central_nm = self.nm;
+            r.emitter = Some(light.clone());
+            r.ensemble = Some(image.detector);
+            r.detected = signal;
+            r.scalar(Plane::Object, front.object.clone());
+            r.scalar(Plane::Spectrum, front.spectrum.clone());
+            r.scalar(
+                Plane::Filtered,
+                magnitude(mask.grid(), image.masked.into_iter())?,
+            );
+            r.scalar(Plane::Mask, mask);
+            r.scalar(Plane::Output, out);
+            r.store_response(Some(image.response))?;
+        }
+        Ok(())
+    }
+}
+
+/// Collect all wavelength samples on a single physical photodetector.
+/// The exported light is upstream of the virtual viewing analyzer.
+#[derive(Default)]
+pub(super) struct Detector {
+    reference: Option<Grid>,
+    pixels: Vec<Pixel>,
+}
+
+impl Detector {
+    pub fn add(&mut self, channel: Option<usize>, states: &[Stokes], g: Grid, ratio: f64) {
+        if channel.is_none_or(|k| k == 1) {
+            self.reference = Some(g);
+        }
+        self.pixels.resize(g.size(), Pixel::default());
+        for (i, p) in self.pixels.iter_mut().enumerate() {
+            let v = if (ratio - 1.).abs() < 1e-12 {
+                states[i]
+            } else {
+                std::array::from_fn(|c| display::interpolate(g, i, ratio, |k| states[k][c]))
+            };
+            for (dst, value) in [&mut p.i, &mut p.q, &mut p.u, &mut p.v].into_iter().zip(v) {
+                if let Some(k) = channel {
+                    dst[k] = value as f32;
+                } else {
+                    dst.fill(value as f32);
+                }
+            }
+        }
+    }
+
+    pub fn finish(
+        &mut self,
+        ctx: &egui::Context,
+        s: &Settings,
+        assets: &Assets,
+        nm: f64,
+    ) -> Option<ResultImage> {
+        let grid = self.reference?;
+        let mut map = LightMap::new(
+            [grid.side() as u32; 2],
+            std::mem::take(&mut self.pixels),
+            Origin::Generated,
+        );
+        map.pitch_mm = Some(grid.pitch_mm());
+        let source = if s.mode != Mode::Relay && !s.object_beam {
+            Some(Origin::Generated)
+        } else if s.input.map() {
+            assets.map.as_ref().map(|v| v.1.origin)
+        } else if s.input.photo() {
+            None
+        } else {
+            Some(Origin::Generated)
+        };
+        map.simulation = Some(Simulation {
+            source,
+            rgb: s.rgb,
+            wavelengths_nm: if s.rgb { s.wavelengths } else { [nm; 3] },
+        });
+        Some(ResultImage::from_map(ctx, map, None))
+    }
+}

@@ -106,7 +106,7 @@ impl Editor {
         key: &Key,
         can_apply: bool,
         save: &mut ToolExport,
-    ) -> Option<super::capture::ResultImage> {
+    ) -> Option<(super::capture::ResultImage, bool)> {
         ui.horizontal_wrapped(|ui| {
             if super::back_to_bench(ui) {
                 self.close();
@@ -120,7 +120,12 @@ impl Editor {
                 .on_hover_text("Use this floating Stokes map for all photo emitters.")
                 .clicked()
             {
-                return self.pipeline.shown.as_ref().map(|p| p.result.clone());
+                return self.pipeline.shown.as_ref().map(|p| (p.result.clone(),false));
+            }
+            if ui.add_enabled(ready && can_apply,egui::Button::new("Use in 4f"))
+                .on_hover_text("Enter the ideal 4f relay with independent Stokes emitters. The mask stays in place.")
+                .clicked() {
+                return self.pipeline.shown.as_ref().map(|p| (p.result.clone(),true));
             }
             if let Some(p) = &self.pipeline.shown {
                 let [w, h] = p.result.map.size;
@@ -245,9 +250,13 @@ impl Bench {
         e.pipeline
             .tick(ui.ctx(), key.clone(), inputs, std::mem::take(&mut e.native));
         let apply = e.header(ui, d, &key, can_apply, save);
-        if let Some(result) = apply {
+        if let Some((result, relay)) = apply {
             e.close();
-            self.adopt_source(result);
+            if relay {
+                self.map_to_relay(result);
+            } else {
+                self.adopt_source(result);
+            }
             return;
         }
         let area = ui.available_rect_before_wrap();

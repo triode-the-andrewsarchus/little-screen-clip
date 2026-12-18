@@ -1,6 +1,7 @@
 //! Background 4f calculation. Cache the object-to-mask propagation separately
 //! for each spectral sample. A new drawing only evaluates the return arm.
 use super::*;
+use clip_optics::relay::polarized::Emitter;
 use clip_optics::{
     field::jones::stokes,
     relay::{Front, Lens},
@@ -26,8 +27,13 @@ struct FirstKey {
     lens: Lens,
 }
 
+pub(super) struct Incident {
+    pub front: Front,
+    pub light: Option<Arc<Emitter>>,
+}
+
 #[derive(Clone, Default)]
-pub(super) struct Cache(Vec<(FirstKey, Arc<Front>)>, pub train::PrefixCache);
+pub(super) struct Cache(Vec<(FirstKey, Arc<Incident>)>, pub train::PrefixCache);
 
 impl Cache {
     fn prepare(
@@ -37,13 +43,13 @@ impl Cache {
         nm: f64,
         band: Option<usize>,
         cancel: &AtomicBool,
-    ) -> Result<Arc<Front>, String> {
+    ) -> Result<Arc<Incident>, String> {
         let key = FirstKey {
             input: s.input,
             grid: s.grid(nm)?,
             band,
             samples: s.samples,
-            photo: assets.photo.as_ref().map(|a| a.0),
+            photo: assets.source_id(s.input),
             complex: assets.complex.as_ref().map(|a| FieldId(Arc::downgrade(a))),
             amplitude: s.amplitude.clone(),
             phase: s.phase.clone(),
@@ -54,8 +60,15 @@ impl Cache {
         if let Some((_, front)) = self.0.iter().find(|(k, _)| *k == key) {
             return Ok(front.clone());
         }
-        let obj = source::object(s, assets, nm, band)?;
-        let front = Arc::new(s.relay.prepare(obj, cancel)?);
+        let front = Arc::new(if s.input.independent() {
+            emitter::incident(s, assets, nm, band)?
+        } else {
+            let obj = source::object(s, assets, nm, band)?;
+            Incident {
+                front: s.relay.prepare(obj, cancel)?,
+                light: None,
+            }
+        });
         self.0
             .retain(|(k, _)| k.band != band && k.band.is_some() == band.is_some());
         self.0.push((key, front.clone()));
@@ -127,6 +140,8 @@ pub(super) struct ResultSet {
     pub magnification: f64,
     pub central_nm: f64,
     pub ensemble: Option<Vec<[f64; 4]>>,
+    pub emitter: Option<Arc<Emitter>>,
+    pub output_light: Option<ResultImage>,
     pub experiment: Option<Demo>,
     pub vector: bool,
     pub p_component: bool,
@@ -160,7 +175,14 @@ impl ResultSet {
         self.scalar(Plane::Mask, frame.mask);
         self.scalar(Plane::Output, frame.out);
         self.detected = frame.detected;
-        if let Some(response) = frame.response {
+        self.store_response(frame.response)
+    }
+
+    pub fn store_response(
+        &mut self,
+        response: Option<clip_optics::pupil::Response>,
+    ) -> Result<(), String> {
+        if let Some(response) = response {
             self.strehl = Some(response.strehl);
             let g = response.psf.grid();
             let fg = Grid::new(g.side(), 1. / g.span_mm(), g.nm())?;
@@ -232,11 +254,15 @@ impl Band<'_> {
         colors: &mut display::ColorPlanes,
     ) -> Result<(), String> {
         let s = self.s;
-        let front = result
+        let beam = result
             .cache
             .prepare(s, self.assets, self.nm, self.channel, self.cancel)?;
-        let mask = self.mask(&front)?;
-        let frame = s.relay.finish(&front, mask, s.coherence(), self.cancel)?;
+        let front = &beam.front;
+        let mask = self.mask(front)?;
+        if let Some(light) = &beam.light {
+            return self.incoherent(result, colors, front, light, mask);
+        }
+        let frame = s.relay.finish(front, mask, s.coherence(), self.cancel)?;
         let m = s.relay.magnification(self.nm);
         let ratio = if s.relay.model == Model::Ideal {
             s.relay.magnification(self.reference_nm) / m
@@ -255,7 +281,7 @@ impl Band<'_> {
         if self.reference() {
             result.magnification = m;
             result.peak = s.patch.and_then(|r| r.dominant_frequency(&front.object));
-            result.store(&front, frame)?;
+            result.store(front, frame)?;
         }
         Ok(())
     }
@@ -300,6 +326,7 @@ pub(super) fn render(
         }
     }
     cancelled(cancel)?;
+    result.output_light = colors.stokes.finish(ctx, s, assets, nm);
     result.warnings.sort();
     result.warnings.dedup();
     result.tiles = display::textures(ctx, &result, &colors, s, cancel)?;

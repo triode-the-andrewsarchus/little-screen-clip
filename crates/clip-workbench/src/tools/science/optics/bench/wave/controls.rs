@@ -1,6 +1,7 @@
 //! Controls for physical illumination, the two-lens relay and mask settings.
 mod experiment;
 mod link;
+mod polarized;
 mod scale;
 use super::{
     display::View,
@@ -52,6 +53,7 @@ impl Lab {
         photo: &mut ImageInput,
         item: Option<&crate::ClipItem>,
         save: &mut ToolExport,
+        map: Option<&LightMap>,
     ) {
         let mode = project.wave.mode;
         ui.horizontal_wrapped(|ui| {
@@ -84,7 +86,7 @@ impl Lab {
             Pane::Mask if !relay => self.experiment_controls(ui, project),
             Pane::Optics if !relay => self.beam(ui, &mut project.wave),
             Pane::Mask => self.mask(ui, project, item, save),
-            Pane::Light => self.light(ui, project, photo, item),
+            Pane::Light => self.light(ui, project, photo, item, map),
             Pane::Optics => self.optics(ui, project),
             Pane::Measure => self.measure(ui, &project.wave, save),
         });
@@ -163,7 +165,7 @@ impl Lab {
         });
         ui.separator();
         self.editor.controls(ui, m, units);
-        if s.patch.is_some() {
+        if s.patch.is_some() && !s.input.independent() {
             self.patch_controls(ui, s);
         }
     }
@@ -174,6 +176,7 @@ impl Lab {
         project: &mut Project,
         photo: &mut ImageInput,
         item: Option<&crate::ClipItem>,
+        map: Option<&LightMap>,
     ) {
         let s = &mut project.wave;
         let picker_label = ui.strong("Object interpretation");
@@ -188,6 +191,8 @@ impl Lab {
                     Input::Amplitude,
                     Input::Phase,
                     Input::Emitter,
+                    Input::StokesEmitter,
+                    Input::AnalyzerSlide,
                     Input::Formula,
                     Input::Complex,
                 ] {
@@ -208,7 +213,12 @@ impl Lab {
         if s.input.photo() {
             photo.show(ui, item);
         }
+        if s.input.map() {
+            self.map_controls(ui, project, map);
+        }
+        let s = &mut project.wave;
         match s.input {
+            Input::StokesEmitter | Input::AnalyzerSlide => {}
             Input::Chart => {
                 ui.weak(
                     "A coherent test target with periodic textures and a transparent phase disk.",
@@ -237,7 +247,9 @@ impl Lab {
             }
             Input::Complex => self.complex_input(ui, project.nm, s),
         }
-        if s.mode == Mode::Relay && s.input != Input::Emitter {
+        if s.mode == Mode::Relay && s.input.independent() {
+            polarized::controls(ui, s);
+        } else if s.mode == Mode::Relay {
             ui.add(Slider::new(&mut s.coherent, 0.0..=1.).text("Coherent share"));
             if s.coherent < 1. {
                 ui.weak("Mix a coherent field and independent pixels by intensity. Requires the ideal relay.");
@@ -247,7 +259,7 @@ impl Lab {
             wavelengths(ui, s);
         }
         ui.weak("A photo supplies no measured optical phase or new viewpoint.");
-        if s.mode == Mode::Relay {
+        if s.mode == Mode::Relay && !s.input.independent() {
             self.patch_controls(ui, s);
         }
     }
@@ -483,6 +495,13 @@ impl Lab {
                         &tile.pixels,
                     ));
             }
+            if view.plane()==Plane::Output && let Some(detector)=&result.output_light {
+                let map=detector.map.clone();
+                save.bytes_export(ui,"detector.lscstokes",move |_|map.encode());
+                save.export_status(ui,&["detector.lscstokes"]);
+                if ui.button("Use detector as bench source").clicked() { self.transfer=true; }
+                ui.weak("Linear I, Q, U and V at the detector before any viewing analyzer. Includes padding, pitch and wavelengths.");
+            }
             if result.exportable_plane(view) {
                 let data = data.clone();
                 save.bytes_export(ui, "plane.lscfield", move |_| data.encode(view.plane()));
@@ -533,7 +552,12 @@ pub(super) fn readout(ui: &mut Ui, r: &ResultSet, view: View, i: usize, s: &Sett
         ui.label(format!("Detected I {intensity:.6}"));
     }
     describe_sample(ui, r, view, v, g);
-    if matches!(data.as_ref(), process::Data::Jones(_)) {
+    if matches!(data.as_ref(), process::Data::Jones(_))
+        || (r.emitter.is_some() && matches!(view.plane(), Plane::Object | Plane::Output))
+    {
+        if r.emitter.is_some() && view.plane() == Plane::Output {
+            ui.weak("Simulated Stokes before viewing analyzer");
+        }
         let [i, q, u, v] = r.observed(view.plane(), i);
         let light = super::super::light::Stokes { i, q, u, v };
         super::super::polarization::state(ui, light);
@@ -633,11 +657,12 @@ fn wavelengths(ui: &mut Ui, s: &mut Settings) {
 
 impl ResultSet {
     fn has_phase(&self, view: View) -> bool {
-        view.plane() != Plane::Psf
+        (self.emitter.is_none() || matches!(view.plane(), Plane::Mask | Plane::Otf))
+            && view.plane() != Plane::Psf
             && view != View::Difference
             && (view.plane() != Plane::Output || self.coherent)
     }
-    fn exportable_plane(&self, view: View) -> bool {
+    pub(super) fn exportable_plane(&self, view: View) -> bool {
         self.has_phase(view)
             && !matches!(view.plane(), Plane::Otf | Plane::Spatial)
             && (self.vector || self.coherent || view.plane() == Plane::Mask)
@@ -654,6 +679,9 @@ fn describe_sample(ui: &mut Ui, r: &ResultSet, view: View, v: C, g: Grid) {
             ui.monospace(format!("MTF {:.5} · φ {:+.3} rad", v.norm(), v.arg()));
         }
         _ if !r.has_phase(view) => {
+            if view.plane() != Plane::Output {
+                ui.monospace(format!("Mean I {:.6}", v.norm_sqr()));
+            }
             ui.weak("Incoherent sum · no single field phase");
         }
         _ if v.norm_sqr() < 1e-24 => {

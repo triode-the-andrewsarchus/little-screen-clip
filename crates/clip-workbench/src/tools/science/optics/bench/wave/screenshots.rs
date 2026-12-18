@@ -4,7 +4,7 @@
 use super::super::super::photo::Photo;
 use super::*;
 use egui::vec2;
-use egui_kittest::Harness;
+use egui_kittest::{Harness, kittest::Queryable};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -78,4 +78,36 @@ fn render_workbench() {
         s.experiment = Experiment::preset(kind);
         capture(&mut h, name);
     }
+
+    h.state_mut().bench.capture.acquire(false);
+    h.run_steps(2);
+    h.get_by_label("Load sample").click();
+    let start = Instant::now();
+    h.run_steps(2);
+    while h.query_by_label("Load sample").is_some() {
+        assert!(
+            start.elapsed() < Duration::from_secs(90),
+            "capture sample failed"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+    }
+    capture(&mut h, "capture");
+    h.get_by_label("Use in 4f").click();
+    h.run_steps(3);
+    let bench = &mut h.state_mut().bench;
+    assert_eq!(bench.project.wave.input, Input::StokesEmitter);
+    assert!(!bench.capture.editing);
+    bench.project.wave.mask.preset = Preset::LowPass;
+    bench.project.wave.polarized.analyze = true;
+    bench.project.wave.polarized.pupil.action = clip_optics::relay::polarized::Action::Reference;
+    bench.project.wave.polarized.pupil.delay_nm = 137.5;
+    bench.project.wave.polarized.detector.angle_deg = 45.;
+    capture(&mut h, "polarized");
+    let bench = &mut h.state_mut().bench;
+    bench.project.wave.input = Input::AnalyzerSlide;
+    bench.project.wave.mask.preset = Preset::HighPass;
+    bench.project.wave.mask.radius_mm = 0.18;
+    bench.wave.panel = Pane::Mask;
+    capture(&mut h, "photograph");
 }

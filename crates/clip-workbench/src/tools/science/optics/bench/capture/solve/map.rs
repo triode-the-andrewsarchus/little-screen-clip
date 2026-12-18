@@ -123,6 +123,7 @@ pub struct Map {
     pub redundancy: usize,
     pub origin: Origin,
     pub pitch_mm: Option<f64>,
+    pub simulation: Option<archive::Simulation>,
 }
 impl Map {
     pub fn new(size: [u32; 2], pixels: Vec<Pixel>, origin: Origin) -> Self {
@@ -135,6 +136,7 @@ impl Map {
             condition: 0.,
             redundancy: 0,
             pitch_mm: None,
+            simulation: None,
         }
     }
     pub fn source_name(&self) -> &'static str {
@@ -143,6 +145,7 @@ impl Map {
             Origin::MeasuredLinear => "Measured I, Q, U · V assumed zero",
             Origin::Painted => "Painted polarization",
             Origin::Estimated => "Estimated polarization",
+            Origin::Generated if self.simulation.is_some() => "Simulated detector I, Q, U, V",
             Origin::Generated => "Synthetic light",
         }
     }
@@ -188,10 +191,19 @@ impl Map {
             width,
             height,
             pitch_mm: self.pitch_mm,
-            wavelength_nm: None,
+            wavelength_nm: self
+                .simulation
+                .filter(|s| !s.rgb)
+                .map(|s| s.wavelengths_nm[0]),
+            simulation: self.simulation,
             samples: Samples::StokesRgb32,
             origin: self.origin,
-            plane: "photographic source".into(),
+            plane: if self.simulation.is_some() {
+                "simulated detector"
+            } else {
+                "photographic source"
+            }
+            .into(),
             convention: CONVENTION.into(),
         };
         let mut bytes = header.begin()?;
@@ -249,6 +261,7 @@ impl Map {
         }
         let mut map = Self::new([header.width, header.height], pixels, header.origin);
         map.pitch_mm = header.pitch_mm;
+        map.simulation = header.simulation;
         Ok(map)
     }
 }

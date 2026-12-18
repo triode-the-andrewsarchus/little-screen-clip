@@ -3,13 +3,17 @@ mod canvas;
 mod controls;
 mod display;
 mod editor;
+mod emitter;
 mod job;
 mod mask_file;
 mod process;
 mod source;
 mod train;
 mod vector;
-use super::{Bench, Project};
+use super::{
+    Bench, Project,
+    capture::{ResultImage, solve::Map as LightMap},
+};
 use crate::tools::{
     art::{ImageInput, ToolExport},
     layout,
@@ -34,6 +38,8 @@ pub(super) enum Input {
     Amplitude,
     Phase,
     Emitter,
+    StokesEmitter,
+    AnalyzerSlide,
     Formula,
     Complex,
 }
@@ -45,13 +51,21 @@ impl Input {
             Self::Slide | Self::Amplitude | Self::Phase | Self::Emitter
         )
     }
+    fn independent(self) -> bool {
+        matches!(self, Self::Emitter | Self::StokesEmitter)
+    }
+    fn map(self) -> bool {
+        matches!(self, Self::StokesEmitter | Self::AnalyzerSlide)
+    }
     fn title(self) -> &'static str {
         match self {
             Self::Chart => "Resolution target",
             Self::Slide => "Illuminated transparency",
             Self::Amplitude => "Amplitude image",
             Self::Phase => "Phase image",
-            Self::Emitter => "Incoherent emitter",
+            Self::Emitter => "Unpolarized RGB emitter",
+            Self::StokesEmitter => "Stokes map · emitter",
+            Self::AnalyzerSlide => "Stokes map · analyzer slide",
             Self::Formula => "Field formula",
             Self::Complex => "Complex field",
         }
@@ -98,6 +112,7 @@ pub(super) struct Settings {
     pub image_mask: ImageMask,
     pub patch: Option<Region>,
     pub analyzer: f64,
+    polarized: emitter::Setup,
     pub normalize: bool,
     pub exposure: f32,
     pub log_span: f64,
@@ -127,6 +142,7 @@ impl Default for Settings {
             image_mask: ImageMask::Off,
             patch: None,
             analyzer: 0.,
+            polarized: Default::default(),
             normalize: true,
             exposure: 0.,
             log_span: 7.,
@@ -156,6 +172,7 @@ impl Settings {
             && self.amplitude.len() <= 4096
             && self.phase.len() <= 4096
             && self.analyzer.abs() <= 180.
+            && self.polarized.valid()
             && self.exposure.abs() <= 32.
             && (1.0..=14.).contains(&self.log_span)
             && self.relay.lenses.iter().all(|l| l.valid())
@@ -169,7 +186,7 @@ impl Settings {
     }
 
     fn coherence(&self) -> f64 {
-        if self.input == Input::Emitter {
+        if self.input.independent() {
             0.
         } else {
             self.coherent
@@ -195,6 +212,8 @@ enum Pane {
 }
 #[derive(Default)]
 pub(super) struct Lab {
+    transfer: bool,
+    capture_requested: bool,
     panel: Pane,
     spatial: bool,
     mask_import: super::data::Import<Mask>,
@@ -222,10 +241,23 @@ impl PartialEq for FieldId {
 
 #[derive(Clone, Default)]
 struct Assets {
+    map: Option<(TextureId, Arc<LightMap>)>,
     photo: Option<(TextureId, Arc<RgbaImage>)>,
     mask: Option<(TextureId, Arc<RgbaImage>)>,
     complex: Option<Arc<Jones>>,
     scene: Arc<[super::Part]>,
+}
+
+impl Assets {
+    fn source_id(&self, input: Input) -> Option<TextureId> {
+        if input.map() {
+            self.map.as_ref().map(|v| v.0)
+        } else if input.photo() {
+            self.photo.as_ref().map(|v| v.0)
+        } else {
+            None
+        }
+    }
 }
 
 fn decode(bytes: &[u8]) -> Result<Jones, String> {
@@ -234,6 +266,37 @@ fn decode(bytes: &[u8]) -> Result<Jones, String> {
 
 const FIELD_LIMIT: usize = 160 * 1024 * 1024;
 impl Lab {
+    fn poll_imports(&mut self, ui: &Ui, project: &mut Project) {
+        self.mask_input.poll_loaded(ui);
+        if let Some(mask) = self.mask_import.poll(ui.ctx()) {
+            project.wave.mask = mask;
+            project.wave.mode = Mode::Relay;
+            self.panel = Pane::Mask;
+            self.editor = Default::default();
+        }
+        if let Some(field) = self.import.poll(ui.ctx()) {
+            let g = field.grid();
+            if (64..=1024).contains(&g.side())
+                && (380.0..=780.).contains(&g.nm())
+                && (0.001..=1000.).contains(&g.span_mm())
+            {
+                let s = &mut project.wave;
+                s.samples = g.side();
+                s.padding = 1;
+                s.width_mm = g.span_mm();
+                s.rgb = false;
+                s.input = Input::Complex;
+                s.object_beam = true;
+                s.coherent = 1.;
+                project.nm = g.nm();
+                self.import.loaded = Some(Arc::new(field));
+                self.panel = Pane::Light;
+            } else {
+                self.import.error =
+                    Some("Use a 64–1024 square visible-light field spanning 0.001–1000 mm.".into());
+            }
+        }
+    }
     pub fn open_field(&mut self, path: std::path::PathBuf) {
         self.import
             .start(Some(path), "Open optical field…", FIELD_LIMIT, decode);
@@ -241,6 +304,39 @@ impl Lab {
 }
 
 impl Bench {
+    /// A measured map carries no inter-pixel phase. Enter the ideal,
+    /// shift-invariant intensity model explicitly for this handoff.
+    pub(super) fn map_to_relay(&mut self, light: ResultImage) {
+        let s = &mut self.project.wave;
+        s.active = true;
+        s.input = Input::StokesEmitter;
+        s.mode = Mode::Relay;
+        s.relay.model = Model::Ideal;
+        s.rgb = true;
+        s.patch = None;
+        if let Some(sim) = light.map.simulation
+            && sim
+                .wavelengths_nm
+                .iter()
+                .all(|v| (380.0..=780.).contains(v))
+        {
+            s.rgb = sim.rgb;
+            if s.rgb {
+                s.wavelengths = sim.wavelengths_nm;
+            } else {
+                self.project.nm = sim.wavelengths_nm[0];
+            }
+        }
+        self.adopt_source(light);
+        self.capture.editing = false;
+        self.wave.panel = Pane::Light;
+        self.wave.display = Default::default();
+        self.wave.display.focus = display::View::Output;
+        self.wave.job.paused = false;
+        self.detached = false;
+        self.preview.clear();
+    }
+
     pub(super) fn wave_lab(
         &mut self,
         ui: &mut Ui,
@@ -251,39 +347,15 @@ impl Bench {
     ) {
         photo.poll_input(ui);
         let lab = &mut self.wave;
-        lab.mask_input.poll_loaded(ui);
-        if let Some(mask) = lab.mask_import.poll(ui.ctx()) {
-            self.project.wave.mask = mask;
-            self.project.wave.mode = Mode::Relay;
-            lab.panel = Pane::Mask;
-            lab.editor = Default::default();
-        }
-        if let Some(field) = lab.import.poll(ui.ctx()) {
-            let g = field.grid();
-            if (64..=1024).contains(&g.side())
-                && (380.0..=780.).contains(&g.nm())
-                && (0.001..=1000.).contains(&g.span_mm())
-            {
-                let s = &mut self.project.wave;
-                s.samples = g.side();
-                s.padding = 1;
-                s.width_mm = g.span_mm();
-                s.rgb = false;
-                s.input = Input::Complex;
-                s.object_beam = true;
-                s.coherent = 1.;
-                self.project.nm = g.nm();
-                lab.import.loaded = Some(Arc::new(field));
-                lab.panel = Pane::Light;
-            } else {
-                lab.import.error =
-                    Some("Use a 64–1024 square visible-light field spanning 0.001–1000 mm.".into());
-            }
-        }
+        lab.poll_imports(ui, &mut self.project);
         if self.project.wave.mode == Mode::Relay {
             lab.sync_scene(&mut self.project);
         }
         let mut assets = Assets {
+            map: self
+                .capture
+                .source()
+                .and_then(|s| Some((s.original.id(), s.map?.clone()))),
             scene: Default::default(),
             photo: photo
                 .input
@@ -307,7 +379,14 @@ impl Bench {
         }
         layout::split(ui, height, 302., |tools, canvas| {
             tools.spacing_mut().slider_width = (tools.available_width() - 181.).clamp(54., 150.);
-            lab.sidebar(tools, &mut self.project, &mut photo.input, item, save);
+            lab.sidebar(
+                tools,
+                &mut self.project,
+                &mut photo.input,
+                item,
+                save,
+                assets.map.as_ref().map(|p| p.1.as_ref()),
+            );
             if self.project.wave.mode == Mode::Train {
                 assets.scene = self.project.traced_scene().into_owned().into();
             }
@@ -316,6 +395,16 @@ impl Bench {
         });
         if self.project.wave.mode == Mode::Relay {
             lab.write_scene(&mut self.project);
+        }
+        if std::mem::take(&mut lab.capture_requested) {
+            self.capture.editing = true;
+        }
+        if std::mem::take(&mut lab.transfer)
+            && lab.job.exportable(&self.project.wave)
+            && let Some(result) = lab.job.result.as_ref().and_then(|r| r.output_light.clone())
+        {
+            self.adopt_source(result);
+            self.project.wave.active = false;
         }
     }
 }

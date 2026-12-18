@@ -575,6 +575,12 @@ impl Bench {
             {
                 self.apply_capture(true);
             }
+            if ui.add_enabled(ready, egui::Button::new("Use in 4f"))
+                .on_hover_text("Use independent Stokes emitters and ideal 4f lenses. The mask stays in place.")
+                .clicked()
+                && let Some(result)=self.capture.result.clone() {
+                self.map_to_relay(result);
+            }
             if ready && self.capture.result.as_ref().and_then(|s|s.map.registration.as_ref()).is_some_and(|r|r.original!=r.working)
                 && ui.button("Fit original pixels").on_hover_text("Solve the overlap on the original sensor grid for native maps and exports.").clicked() {
                 self.capture.start(ui.ctx(),Request::Original);

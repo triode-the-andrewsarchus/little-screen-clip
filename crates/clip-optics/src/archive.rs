@@ -39,6 +39,26 @@ pub enum Origin {
     Generated,
 }
 
+/// A computed detector is always generated. Retain what was actually
+/// supplied at the entrance separately from its simulated polarization.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Simulation {
+    /// Absent for an ordinary, unpolarized RGB photograph.
+    pub source: Option<Origin>,
+    /// Effective spectral sample of each output channel in nanometers.
+    pub wavelengths_nm: [f64; 3],
+    pub rgb: bool,
+}
+
+impl Simulation {
+    fn valid(self) -> bool {
+        self.wavelengths_nm
+            .into_iter()
+            .all(|nm| (1.0..=1e7).contains(&nm))
+            && (self.rgb || self.wavelengths_nm == [self.wavelengths_nm[0]; 3])
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Header {
     pub width: u32,
@@ -46,6 +66,8 @@ pub struct Header {
     pub pitch_mm: Option<f64>,
     pub wavelength_nm: Option<f64>,
     pub samples: Samples,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub simulation: Option<Simulation>,
     pub origin: Origin,
     pub plane: String,
     pub convention: String,
@@ -61,6 +83,11 @@ impl Header {
             || self.width > 65536
             || self.height > 65536
             || self.plane.len() > 1024
+            || self.simulation.is_some_and(|s| {
+                !s.valid()
+                    || self.origin != Origin::Generated
+                    || self.samples != Samples::StokesRgb32
+            })
             || self.convention != CONVENTION
             || self.pitch_mm.is_some_and(|v| !(1e-10..=1e6).contains(&v))
             || self
@@ -140,6 +167,7 @@ pub fn encode_field(s: &Field, p: Option<&Field>, plane: &str) -> Result<Vec<u8>
         },
         convention: CONVENTION.into(),
         origin: Origin::Generated,
+        simulation: None,
     };
     let mut out = h.begin()?;
     for i in 0..grid.size() {

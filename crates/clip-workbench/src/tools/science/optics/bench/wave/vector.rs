@@ -27,7 +27,7 @@ impl Settings {
         if !self.object_beam {
             return Ok(e.illumination(g, self.width_mm));
         }
-        if self.input == Input::Emitter || self.coherent < 1. {
+        if self.input.independent() || self.coherent < 1. {
             return Err("Select a coherent input interpretation for a Jones experiment, or turn off Use input as illumination.".into());
         }
         if self.input == Input::Complex {
@@ -60,6 +60,11 @@ impl ResultSet {
     }
 
     pub fn observed(&self, plane: Plane, i: usize) -> [f64; 4] {
+        if plane == Plane::Object
+            && let Some(light) = &self.emitter
+        {
+            return light.states().get(i).copied().unwrap_or([0.; 4]);
+        }
         if plane == Plane::Output
             && let Some(sample) = self.ensemble.as_ref().and_then(|v| v.get(i))
         {
@@ -72,6 +77,9 @@ impl ResultSet {
 
     pub fn title(&self, view: View) -> &'static str {
         match (self.experiment, view) {
+            (_, View::Spectrum) if self.emitter.is_some() => "Fourier · RMS amplitude",
+            (_, View::Psf) if self.emitter.is_some() => "Unpolarized PSF · log I",
+            (_, View::Mask) if self.emitter.is_some() => "First axis · amplitude",
             (None, View::Intermediate) => "After part",
             (None, View::IntermediatePhase) => "After · phase",
             (None, View::Second) => "Before part",
@@ -179,11 +187,14 @@ impl process::Band<'_> {
         };
         cancelled(self.cancel)?;
         r.warnings.extend(obs.warnings.iter().cloned());
-        let detected = if let Some(v) = &obs.ensemble {
-            v.iter().map(|v| v[0]).collect::<Vec<_>>()
+        let coherent;
+        let states = if let Some(v) = &obs.ensemble {
+            v
         } else {
-            obs.detector.samples().map(|v| stokes(v)[0]).collect()
+            coherent = obs.detector.samples().map(stokes).collect::<Vec<_>>();
+            &coherent
         };
+        let detected = states.iter().map(|v| v[0]).collect::<Vec<_>>();
         let g = obs.detector.grid();
         let ratio = if g.pitch_mm() == input.grid().pitch_mm() {
             1.
@@ -191,6 +202,7 @@ impl process::Band<'_> {
             self.reference_nm / self.nm
         };
         colors.detector(self.channel, &detected, g, ratio);
+        colors.stokes.add(self.channel, states, g, ratio);
         if self.reference() {
             r.detected = detected;
             r.store_vector(input, obs)?;

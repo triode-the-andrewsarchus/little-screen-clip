@@ -15,15 +15,18 @@ fn linear_image(image: &RgbaImage, side: usize, fit: bool) -> Rgb32FImage {
         let [r, g, b, a] = image[(x, y)].0;
         Rgb([r, g, b].map(|v| lut[v as usize] * (a as f32 / 255.)))
     });
-    let size = side as u32;
     let (w, h) = if fit {
-        let scale = side as f64 / image.width().max(image.height()) as f64;
-        let scaled = |v: u32| (v as f64 * scale).round().clamp(1., side as f64) as u32;
-        (scaled(image.width()), scaled(image.height()))
+        fitted([image.width(), image.height()], side)
     } else {
-        (size, size)
+        (side as u32, side as u32)
     };
     imageops::resize(&linear, w, h, FilterType::Triangle)
+}
+
+pub(super) fn fitted([w, h]: [u32; 2], side: usize) -> (u32, u32) {
+    let scale = side as f64 / w.max(h) as f64;
+    let scaled = |v: u32| (v as f64 * scale).round().clamp(1., side as f64) as u32;
+    (scaled(w), scaled(h))
 }
 
 fn channel([r, g, b]: [f32; 3], band: Option<usize>) -> f64 {
@@ -128,6 +131,12 @@ pub(super) fn object(
     band: Option<usize>,
 ) -> Result<Field, String> {
     let g = s.grid(nm)?;
+    if s.input == Input::AnalyzerSlide {
+        return emitter::slide(s, assets, g, band);
+    }
+    if s.input == Input::StokesEmitter {
+        return Err("A Stokes emitter has no single complex amplitude.".into());
+    }
     if s.input.photo() {
         return slide(s, assets, g, band);
     }

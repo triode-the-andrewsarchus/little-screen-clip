@@ -227,7 +227,7 @@ fn experiment_inspector_and_all_planes_fit_both_workbench_layouts() {
                     ));
                 }
                 layout::split(ui, 610., 302., |left, right| {
-                    lab.sidebar(left, p, photo, None, save);
+                    lab.sidebar(left, p, photo, None, save, None);
                     lab.show_result(right, p, 610.);
                 });
             },
@@ -318,4 +318,108 @@ fn physical_probes_follow_resolution_changes_and_related_planes() {
     assert_eq!(d.probe(View::Mask, high), d.probe(View::Phase, high));
     d.sample = Some((View::Mask, [3., 2.]));
     assert!(d.probe(View::Mask, high).is_none());
+}
+
+fn measured_assets(id: u64, state: [f32; 4]) -> Assets {
+    let [i, q, u, v] = state.map(|a| [a; 3]);
+    let pixel = super::super::capture::solve::Pixel {
+        i,
+        q,
+        u,
+        v,
+        confidence: 1.,
+    };
+    let map = LightMap::new(
+        [48, 24],
+        vec![pixel; 48 * 24],
+        archive::Origin::MeasuredLinear,
+    );
+    Assets {
+        map: Some((TextureId::Managed(id), Arc::new(map))),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn an_emitter_has_uniform_fourier_irradiance_and_no_spurious_complex_export() {
+    let mut s = Settings {
+        samples: 64,
+        padding: 1,
+        input: Input::StokesEmitter,
+        ..Default::default()
+    };
+    let assets = measured_assets(1, [1., 0., 1., 0.]);
+    s.polarized.pupil.delay_nm = 137.5;
+    s.polarized.detector.ellipticity_deg = -45.;
+    s.polarized.analyze = true;
+    let ctx = egui::Context::default();
+    let frame = render(&ctx, &s, &assets, 550., Default::default(), &false.into()).unwrap();
+    let index = 32 * 64 + 32;
+    assert!(frame.detected[index] < 1e-12);
+    let spectrum = frame.plane(Plane::Spectrum).unwrap().field();
+    assert!(spectrum.samples().windows(2).all(|a| a[0] == a[1]));
+    for v in [View::Input, View::Log, View::Filtered, View::Output] {
+        assert!(!frame.exportable_plane(v));
+    }
+    for v in [View::InputPhase, View::Phase, View::OutputPhase] {
+        assert!(frame.tile(v).is_none());
+    }
+    for v in [
+        View::Circular,
+        View::Polarization,
+        View::Psf,
+        View::Mtf,
+        View::MaskPhase,
+    ] {
+        assert!(frame.tile(v).is_some());
+    }
+    let actual = frame.observed(Plane::Output, index);
+    assert!((actual[3] - 1.).abs() < 1e-12);
+    assert_eq!(frame.observed(Plane::Object, index), [1., 0., 1., 0.]);
+    assert!(frame.observed(Plane::Object, 2)[0] < 1e-12);
+    let detector = frame.output_light.unwrap();
+    let encoded = detector.map.encode().unwrap();
+    let decoded = LightMap::decode(&encoded).unwrap();
+    let meta = decoded.simulation.unwrap();
+    assert_eq!(meta.source, Some(archive::Origin::MeasuredLinear));
+    assert_eq!(decoded.origin, archive::Origin::Generated);
+    assert!((decoded.pitch_mm.unwrap() - s.width_mm / 64.).abs() < 1e-14);
+    assert_eq!(meta.wavelengths_nm, [550.; 3]);
+    assert_eq!(decoded.pixels[index].v, [1.; 3]);
+
+    s.polarized.detector.ellipticity_deg = 45.;
+    let positive = render(&ctx, &s, &assets, 550., frame.cache, &false.into()).unwrap();
+    assert!((positive.detected[index] - 1.).abs() < 1e-12);
+    let negative = measured_assets(2, [1., 0., -1., 0.]);
+    let changed = render(&ctx, &s, &negative, 550., positive.cache, &false.into()).unwrap();
+    assert!(changed.detected[index] < 1e-12);
+}
+
+#[test]
+fn analyzer_slide_is_an_explicit_new_field_and_may_illuminate_the_experiments() {
+    let mut s = Settings {
+        input: Input::AnalyzerSlide,
+        samples: 64,
+        padding: 1,
+        ..Default::default()
+    };
+    let light = measured_assets(77, [2., 2., 0., 0.]);
+    for (angle, intensity) in [(0., 2.), (45., 1.), (90., 0.)] {
+        s.analyzer = angle;
+        let f = source::object(&s, &light, 550., None).unwrap();
+        assert!((f.samples()[32 * 64 + 32].norm_sqr() - intensity).abs() < 1e-12);
+    }
+    let ctx = egui::Context::default();
+    s.mode = Mode::Experiment;
+    s.object_beam = true;
+    s.analyzer = 0.;
+    s.rgb = true;
+    let frame = render(&ctx, &s, &light, 550., Default::default(), &false.into()).unwrap();
+    let output = frame.output_light.unwrap();
+    let sim = output.map.simulation.unwrap();
+    assert!(sim.rgb);
+    assert_eq!(sim.wavelengths_nm, s.wavelengths);
+    assert!(LightMap::decode(&output.map.encode().unwrap()).is_ok());
+    s.input = Input::StokesEmitter;
+    assert!(render(&ctx, &s, &light, 550., Default::default(), &false.into()).is_err());
 }

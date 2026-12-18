@@ -342,10 +342,10 @@ fn screen(ui: &mut Ui, e: &mut Experiment, nm: f64) {
 fn beam_description(ui: &mut Ui, s: &mut Settings) {
     if s.object_beam {
         ui.label(s.input.title());
-        if s.input == Input::Emitter || s.coherent < 1. {
+        if s.input.independent() || s.coherent < 1. {
             ui.weak("Choose a coherent input for this experiment.");
         }
-        if s.input != Input::Emitter
+        if !s.input.independent()
             && s.coherent < 1.
             && ui.button("Set coherent share to 1").clicked()
         {

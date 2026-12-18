@@ -129,13 +129,18 @@ pub(super) struct ColorPlanes {
     input: Vec<[f32; 3]>,
     output: Vec<[f32; 3]>,
     pub difference: Vec<[f32; 3]>,
+    pub stokes: emitter::Detector,
 }
 
 /// Resample independent intensity bands at the same physical detector
 /// positions. In a chromatic relay different bands can have different pitch.
 pub(super) fn resample(samples: &[f64], g: Grid, i: usize, ratio: f64) -> f64 {
+    interpolate(g, i, ratio, |k| samples[k])
+}
+
+pub(super) fn interpolate(g: Grid, i: usize, ratio: f64, at: impl Fn(usize) -> f64) -> f64 {
     if (ratio - 1.).abs() < 1e-12 {
-        return samples[i];
+        return at(i);
     }
     let n = g.side();
     let [x, y] = g.xy(i).map(|x| x * ratio / g.pitch_mm() + n as f64 * 0.5);
@@ -144,8 +149,8 @@ pub(super) fn resample(samples: &[f64], g: Grid, i: usize, ratio: f64) -> f64 {
     }
     let (a, b) = (x as usize, y as usize);
     let row = |j: usize| {
-        let left = samples[j * n + a];
-        let right = samples[j * n + (a + 1).min(n - 1)];
+        let left = at(j * n + a);
+        let right = at(j * n + (a + 1).min(n - 1));
         left + x.fract() * (right - left)
     };
     let low = row(b);
@@ -311,13 +316,20 @@ pub(super) fn textures(
                 Psf,
                 Mtf,
                 Ptf,
+                Polarization,
+                Circular,
             ],
             s.coherence() == 1.,
         )
     };
     for &view in views {
         cancelled(cancel)?;
-        if view == OutputPhase && !has_phase {
+        if (view == OutputPhase && !has_phase)
+            || (result.emitter.is_some() && matches!(view, InputPhase | Phase))
+            || (!result.vector
+                && result.emitter.is_none()
+                && matches!(view, Polarization | Circular))
+        {
             continue;
         }
         let Some(data) = result.plane(view.plane()) else {
@@ -327,7 +339,9 @@ pub(super) fn textures(
         let g = field.grid();
         let pixels = match view {
             Output => rgb(&colors.output, g, s.normalize, s.exposure),
-            _ if result.vector => vector::pixels(result, data, view, s),
+            _ if result.vector || matches!(view, Polarization | Circular) => {
+                vector::pixels(result, data, view, s)
+            }
             Input => rgb(&colors.input, g, false, 0.),
             Difference => rgb(&colors.difference, g, false, s.exposure),
             _ => mono(field, view, s.log_span),

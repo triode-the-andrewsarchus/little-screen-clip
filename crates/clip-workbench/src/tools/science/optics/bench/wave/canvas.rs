@@ -125,7 +125,11 @@ impl Lab {
             }
             Layout::Compare => vec![
                 Input,
-                self.display.spectrum,
+                if r.tile(self.display.spectrum).is_some() {
+                    self.display.spectrum
+                } else {
+                    Log
+                },
                 Output,
                 Mask,
                 MaskPhase,
@@ -204,7 +208,9 @@ impl Lab {
                 r.summary(ui);
             }
         });
-        if s.mode == Mode::Relay && s.coherence() < 1. {
+        if s.mode == Mode::Relay && s.input.independent() {
+            ui.weak("Independent emitters · uniform mean Fourier intensity before the mask · Stokes before the viewing analyzer.");
+        } else if s.mode == Mode::Relay && s.coherence() < 1. {
             ui.weak("The Fourier views show a coherent reference. Only the detector combines independent intensities.");
         }
         if self.link_error.is_some() && self.panel != Pane::Optics {
@@ -237,7 +243,7 @@ impl Lab {
                 self.display.sample = Some((view, map.grid.xy(idx)));
                 ui.ctx().request_repaint();
             }
-            if view == View::Input && !r.vector && primary {
+            if view == View::Input && !r.vector && r.emitter.is_none() && primary {
                 let size =
                     std::array::from_fn(|i| (origin[i] - pos[i]).abs().max(map.grid.pitch_mm()));
                 let center = std::array::from_fn(|i| 0.5 * (origin[i] + pos[i]));
@@ -325,6 +331,7 @@ impl Lab {
     }
     fn overlays(&self, p: &egui::Painter, view: View, map: Map, s: &Settings, r: &ResultSet) {
         if !r.vector
+            && r.emitter.is_none()
             && view.plane() == Plane::Object
             && let Some(patch) = s.patch
         {
@@ -356,7 +363,7 @@ impl ResultSet {
             if view.fourier() {
                 ui.weak("Paint here · scroll to zoom · middle drag to pan");
             }
-            if view == View::Input && !self.vector {
+            if view == View::Input && !self.vector && self.emitter.is_none() {
                 ui.weak("Drag to identify a texture.");
             }
         });

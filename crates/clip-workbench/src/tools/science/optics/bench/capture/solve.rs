@@ -314,6 +314,7 @@ pub(super) fn solve(
     };
     Ok(Map {
         pixels,
+        simulation: None,
         quality,
         size: [w, h],
         origin,
