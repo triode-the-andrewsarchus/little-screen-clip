@@ -25,6 +25,7 @@ pub(super) struct Source<'a> {
     pub small: &'a Arc<RgbaImage>,
     pub full: &'a Arc<RgbaImage>,
     pub map: Option<&'a Arc<Map>>,
+    pub small_map: Option<&'a Arc<Map>>,
 }
 const SETTLE: Duration = Duration::from_millis(120);
 
@@ -279,7 +280,11 @@ impl Preview {
                 ui.ctx(),
                 source,
                 quality,
-                art.map.cloned(),
+                if quality == Quality::Live {
+                    art.small_map.or(art.map).cloned()
+                } else {
+                    art.map.cloned()
+                },
                 depth,
                 progress.clone(),
             );
@@ -357,11 +362,7 @@ impl Preview {
                 }
                 ui.separator();
                 let blink = self.mode == Compare::Blink && blink_requested(ui);
-                let source = if art.map.is_some() {
-                    "Measured source"
-                } else {
-                    "Source"
-                };
+                let source = art.map.map_or("Source", |m| m.source_name());
                 match self.mode {
                     Compare::Pair => ui.add(
                         egui::Label::new(

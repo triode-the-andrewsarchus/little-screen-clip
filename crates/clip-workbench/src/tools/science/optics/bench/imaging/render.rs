@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 struct Landing {
     x: f32,
     y: f32,
-    weight: [f32; 3],
+    weight: [f32; 4],
     valid: f32,
 }
 impl Landing {
@@ -33,7 +33,7 @@ impl Landing {
             valid: mix(self.valid, other.valid),
         }
     }
-    fn deposit(&self, src: [f32; 3], out: &mut [f32], w: usize) {
+    fn deposit(&self, src: [f32; 4], out: &mut [f32], w: usize) {
         if self.valid <= 1e-5 {
             return;
         }
@@ -46,8 +46,8 @@ impl Landing {
         let ix = x.floor() as isize;
         let iy = y.floor() as isize;
         let (fx, fy) = (x - ix as f32, y - iy as f32);
-        let [i, q, u] = self.weight;
-        let flux = i * src[0] + q * src[1] + u * src[2];
+        let [i, q, u, v] = self.weight;
+        let flux = i * src[0] + q * src[1] + u * src[2] + v * src[3];
         for (row, wy) in [(iy, 1. - fy), (iy + 1, fy)] {
             if row as usize >= h {
                 continue;
@@ -120,22 +120,23 @@ impl Target<'_> {
             src.light.gradient = 0.;
         }
         let hit = trace(Stokes::emit(&src, row, nm))?;
-        let mut weight = [hit.flux, 0., 0.];
+        let mut weight = [hit.flux, 0., 0., 0.];
         if self.measured {
             src.light.degree = 1.;
-            for (i, axis) in [0., 45.].into_iter().enumerate() {
+            for (i, (axis, ellipticity)) in super::super::light::BASIS.into_iter().enumerate() {
                 src.light.axis = axis;
+                src.light.ellipticity = ellipticity;
                 weight[i + 1] = trace(Stokes::emit(&src, row, nm))?.flux - hit.flux;
             }
         }
         if !self.measured && src.light.highlights {
             src.light.degree = 0.;
             let diffuse = trace(Stokes::emit(&src, row, nm))?.flux;
-            weight = [diffuse, hit.flux - diffuse, 0.];
+            weight = [diffuse, hit.flux - diffuse, 0., 0.];
         }
         Some(self.landing(hit, weight, ray.direction.dot(&t.source.axis().push(0.))))
     }
-    fn landing(&self, hit: super::train::Hit, weight: [f64; 3], cos: f64) -> Landing {
+    fn landing(&self, hit: super::train::Hit, weight: [f64; 4], cos: f64) -> Landing {
         let pitch = self.plate_width / self.width as f64;
         Landing {
             // Looking from the back of the plate reverses its horizontal axis.
@@ -224,7 +225,7 @@ impl Target<'_> {
         let mut out = vec![0.; source.len()];
         let pixels: Vec<_> = source
             .iter()
-            .map(|p| [p.i[channel], p.q[channel], p.u[channel]])
+            .map(|p| [p.i[channel], p.q[channel], p.u[channel], p.v[channel]])
             .collect();
         let mut accepted = 0_f64;
         let mut spec = camera.settings.spectrum;
@@ -268,7 +269,7 @@ impl Target<'_> {
     fn project(
         &self,
         grids: &[Vec<Landing>],
-        src: &[[f32; 3]],
+        src: &[[f32; 4]],
         depth: &[u8],
         out: &mut [f32],
     ) -> f64 {
@@ -330,6 +331,7 @@ fn pixels(photo: &RgbaImage, map: Option<&Map>, source: &Part, w: u32, h: u32) -
                     let scale = new / p.i[k].max(1e-8);
                     p.q[k] *= scale;
                     p.u[k] *= scale;
+                    p.v[k] *= scale;
                     p.i[k] = new;
                 }
             }

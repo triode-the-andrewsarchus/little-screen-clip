@@ -234,7 +234,7 @@ impl Film {
     }
     fn passes(&self, source: &Part) -> usize {
         match source.emission {
-            Emission::Photo if self.measured.is_some() => 3,
+            Emission::Photo if self.measured.is_some() => 4,
             Emission::Photo if source.light.highlights && source.light.degree != 0. => 2,
             _ => 1,
         }
@@ -248,7 +248,7 @@ impl Film {
     }
     fn project(&mut self, setup: Setup<'_>, cancel: &AtomicBool) -> Option<f64> {
         match self.passes(setup.source) {
-            3 => return self.measured_pass(setup, cancel),
+            4 => return self.measured_pass(setup, cancel),
             1 => return self.pass(setup, Component::Ordinary, cancel),
             _ => {}
         }
@@ -267,16 +267,20 @@ impl Film {
         let b = self.pass(setup, Component::Highlights(true), cancel)?;
         Some((a + b) / 2.)
     }
-    // Incoherent Stokes transport is linear. Trace three physical basis states
+    // Incoherent Stokes transport is linear. Trace four physical basis states
     // per row, then combine their responses per pixel using signed coefficients.
-    // (I,Q,U,0) = (I-Q-U) unpolarized + Q horizontal + U diagonal.
+    // (I,Q,U,V) = (I-Q-U-V) unpolarized + Q horizontal + U diagonal + V circular.
     fn measured_pass(&mut self, setup: Setup<'_>, cancel: &AtomicBool) -> Option<f64> {
         let mut source = setup.source.clone();
         source.light.gradient = 0.;
         source.light.ellipticity = 0.;
         let mut received = 0.;
-        for (k, (degree, axis)) in [(0., 0.), (1., 0.), (1., 45.)].into_iter().enumerate() {
-            source.light.degree = degree;
+        for (k, (axis, ellipticity)) in std::iter::once((0., 0.))
+            .chain(super::light::BASIS)
+            .enumerate()
+        {
+            source.light.degree = if k == 0 { 0. } else { 1. };
+            source.light.ellipticity = ellipticity;
             source.light.axis = axis;
             let ratio = self.pass(
                 Setup {
@@ -311,9 +315,10 @@ impl Film {
                         1.
                     };
                     gain * match k {
-                        0 => p.i[c] - p.q[c] - p.u[c],
+                        0 => p.i[c] - p.q[c] - p.u[c] - p.v[c],
                         1 => p.q[c],
-                        _ => p.u[c],
+                        2 => p.u[c],
+                        _ => p.v[c],
                     }
                 });
             }
@@ -477,7 +482,7 @@ fn aux_or_photo_params(
         Emission::Photo => {
             let samples = if quality == Quality::Live {
                 (base_samples
-                    / (source_count * scene.len().div_ceil(6) * if measured { 3 } else { 1 })
+                    / (source_count * scene.len().div_ceil(6) * if measured { 4 } else { 1 })
                     / 8)
                 .max(1)
                     * 8

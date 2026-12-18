@@ -544,9 +544,9 @@ impl Bench {
         let bottom = ui.cursor().top() + height;
         if let Some(source) = self.capture.source() {
             ui.horizontal_wrapped(|ui| {
-                ui.strong("Measured CPL");
+                ui.strong(source.map.map_or("Polarization map", |m| m.source_name()));
                 ui.weak(format!(
-                    "{} × {}   ·   Four exposures   ·   0° relative to the first frame",
+                    "{} × {}   ·   Any additional retardance is simulated",
                     source.full.width(),
                     source.full.height()
                 ));
@@ -619,6 +619,7 @@ impl Bench {
                     small: &art.small,
                     full: &art.full,
                     map: None,
+                    small_map: None,
                 })
             });
             let Some(source) = source else {

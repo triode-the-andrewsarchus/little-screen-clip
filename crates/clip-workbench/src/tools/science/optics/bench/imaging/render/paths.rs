@@ -33,13 +33,13 @@ impl Target<'_> {
                 nm,
                 Stokes::emit(src, row, nm),
                 |Arrival { hit, route, slides }| {
-                    let mut coeff = [0.; 3];
-                    // I,Q,U input is a linear combination of unpolarized,
-                    // horizontal and diagonal basis exposures.
+                    let mut coeff = [0.; 4];
+                    // I,Q,U,V input is a linear combination of unpolarized,
+                    // horizontal, diagonal and circular basis exposures.
                     if k == 0 && self.measured {
-                        coeff = [1., -1., -1.];
+                        coeff = [1., -1., -1., -1.];
                     } else if k == 0 && highlights {
-                        coeff = [1., -1., 0.];
+                        coeff = [1., -1., 0., 0.];
                     } else {
                         coeff[k] = 1.;
                     }
@@ -69,8 +69,11 @@ impl Target<'_> {
             basis(&source, 0);
             if self.measured {
                 source.light.degree = 1.;
-                for (k, axis) in [0., 45.].into_iter().enumerate() {
+                for (k, (axis, ellipticity)) in
+                    super::super::super::light::BASIS.into_iter().enumerate()
+                {
                     source.light.axis = axis;
+                    source.light.ellipticity = ellipticity;
                     basis(&source, k + 1);
                 }
             }
@@ -90,11 +93,11 @@ impl Target<'_> {
         grid
     }
 
-    fn through_slides(&self, nodes: &[Node], pixels: &[[f32; 3]], depth: &[u8]) -> Vec<[f32; 3]> {
+    fn through_slides(&self, nodes: &[Node], pixels: &[[f32; 4]], depth: &[u8]) -> Vec<[f32; 4]> {
         let mut src = if self.camera.source.is_photo_source() {
             pixels.to_vec()
         } else {
-            vec![[1., 0., 0.]; pixels.len()]
+            vec![[1., 0., 0., 0.]; pixels.len()]
         };
         let w = self.width;
         let h = self.height;
@@ -110,7 +113,7 @@ impl Target<'_> {
             });
             self.raster(&uv, depth, |i, p| {
                 if !self.on_plate(p) {
-                    src[i] = [0.; 3];
+                    src[i] = [0.; 4];
                     return;
                 }
                 let at = |x: usize, y: usize| {
@@ -156,7 +159,7 @@ impl Target<'_> {
         &self,
         sample: (f64, f64),
         pupil: V,
-        pixels: &[[f32; 3]],
+        pixels: &[[f32; 4]],
         depth: &[u8],
         out: &mut [f32],
         cancel: &AtomicBool,

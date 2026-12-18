@@ -1,69 +1,93 @@
 //! A capture is a session photo source. Layouts never contain private paths.
 mod align;
+mod controls;
+mod display;
 mod input;
+mod inspect;
+mod raster;
 pub(super) mod solve;
 
 use super::{Bench, Emission, Kind, MAX_PARTS, Part, preview, view};
 use crate::BackgroundJobs;
 use crate::tools::{art::ToolExport, image_view::Viewport, science::accent};
-use egui::{Context, Sense, TextureHandle, Ui, pos2, vec2};
-use image::RgbaImage;
+use egui::{Context, Sense, Ui, pos2, vec2};
 use input::{ANGLES, Batch, Request, ResultImage, Shots};
 use little_clip_core::jobs::task::Task;
 use solve::{Options, View};
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 pub(super) struct Capture {
     pub editing: bool,
     active: bool,
+    dirty: bool,
+    auto_fit: bool,
     target: usize,
     shots: Shots,
     options: Options,
     result: Option<ResultImage>,
     job: Option<Task<Result<Option<Batch>, String>>>,
+    progress: std::sync::Arc<super::plate::Progress>,
     error: Option<String>,
     path: String,
     view: View,
     angle: f32,
     viewport: Viewport,
     last_fit_scale: f32,
-    display: Option<(View, f32, TextureHandle, Arc<RgbaImage>)>,
+    display: display::Preview,
+    sample: Option<[f32; 2]>,
+    channel: Option<usize>,
 }
 impl Default for Capture {
     fn default() -> Self {
         Self {
             editing: false,
             active: false,
+            dirty: false,
+            auto_fit: false,
             target: 0,
-            shots: Default::default(),
+            shots: vec![None; 4],
             options: Default::default(),
             result: None,
             job: None,
+            progress: Default::default(),
             error: None,
             path: String::new(),
             view: Default::default(),
             angle: 0.,
             viewport: Viewport::default(),
             last_fit_scale: 1.,
-            display: None,
+            display: Default::default(),
+            sample: None,
+            channel: None,
         }
     }
 }
 impl Capture {
     fn start(&mut self, ctx: &Context, request: Request) {
+        self.auto_fit = false;
         let new_set =
             self.shots[0].as_ref().is_some_and(|s| s.demo) && matches!(request, Request::File(..));
         let (shots, options) = if new_set {
-            (Shots::default(), Options::default())
+            (
+                vec![None; self.options.count],
+                Options {
+                    linear: false,
+                    align: true,
+                    ..self.options
+                },
+            )
         } else {
             (self.shots.clone(), self.options)
         };
         let ctx = ctx.clone();
         self.error = None;
+        self.progress = Default::default();
+        let progress = self.progress.clone();
+        progress.begin("Opening exposures", 0);
         self.job = Some(Task::start_unbounded(
             BackgroundJobs::global(),
             move |cancel| {
-                let result = input::run(&ctx, shots, options, request, cancel);
+                let result = input::run(&ctx, shots, options, request, cancel, &progress);
                 ctx.request_repaint();
                 result
             },
@@ -81,19 +105,40 @@ impl Capture {
             Err(e) => self.error = Some(e),
             Ok(Some(batch)) => {
                 self.options = batch.options;
+                self.dirty = false;
                 self.shots = batch.shots;
-                self.target = self.shots.iter().position(Option::is_none).unwrap_or(0);
+                self.target = self
+                    .shots
+                    .iter()
+                    .take(self.options.count)
+                    .position(Option::is_none)
+                    .unwrap_or(0);
                 self.result = batch.result;
-                if self.result.is_none() && self.shots.iter().all(Option::is_some) {
-                    self.error = Some("The four photos need matching dimensions.".into());
+                self.error = batch.error;
+                self.display = Default::default();
+                self.sample = None;
+                if self.result.as_ref().is_none_or(|r| {
+                    r.preview.quality.is_empty()
+                        || r.preview.redundancy == 0
+                            && matches!(self.view, View::Consistency | View::Residual)
+                }) && self.view.diagnostic()
+                {
+                    self.view = View::Analyzer;
                 }
-                self.display = None;
             }
         }
     }
     pub fn drop_file(&mut self, ctx: &Context, path: PathBuf) {
         if self.job.is_none() {
-            self.start(ctx, Request::File(self.target, Some(path)));
+            let request = if path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("lscstokes"))
+            {
+                Request::Map(Some(path))
+            } else {
+                Request::File(self.target, Some(path))
+            };
+            self.start(ctx, request);
         }
     }
     pub fn single(&mut self) {
@@ -104,7 +149,8 @@ impl Capture {
         Some(preview::Source {
             original: &r.texture,
             full: &r.total,
-            small: &r.total,
+            small: &r.small,
+            small_map: Some(&r.preview),
             map: Some(&r.map),
         })
     }
@@ -115,7 +161,7 @@ impl Capture {
             } else {
                 "CPL capture…"
             })
-            .on_hover_text("Reconstruct linear polarization from four exposures")
+            .on_hover_text("Fit three or more analyzer exposures or load an RGB Stokes field")
             .clicked()
         {
             self.editing = true;
@@ -134,9 +180,9 @@ impl Capture {
         else {
             return source;
         };
-        let [w, h] = result.map.size;
+        let [w, h] = result.preview.size;
         let y = (((row + 1.) * 0.5 * f64::from(h)) as u32).min(h - 1);
-        let samples = &result.map.pixels[(y * w) as usize..][..w as usize];
+        let samples = &result.preview.pixels[(y * w) as usize..][..w as usize];
         let mut sum = solve::Pixel::default();
         for pixel in samples {
             for k in 0..3 {
@@ -144,13 +190,15 @@ impl Capture {
                 sum.i[k] += pixel.i[c];
                 sum.q[k] += pixel.q[c];
                 sum.u[k] += pixel.u[c];
+                sum.v[k] += pixel.v[c];
             }
         }
-        let (degree, axis) = sum.strength_angle();
-        source.light.degree = degree.into();
+        let (_, axis) = sum.strength_angle();
+        source.light.degree = sum.degree().into();
         source.light.axis = axis.into();
         source.light.gradient = 0.;
-        source.light.ellipticity = 0.;
+        let [_, q, u, v] = sum.state(None);
+        source.light.ellipticity = 0.5 * v.atan2(q.hypot(u)).to_degrees();
         source
     }
     fn slot(&mut self, ui: &mut Ui, i: usize) {
@@ -178,7 +226,7 @@ impl Capture {
                 }
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
-                        ui.strong(ANGLES[i]);
+                        ui.strong(format!("{}°", self.options.analyzer[i].angle));
                         if ui
                             .button(if shot.is_some() {
                                 "Replace…"
@@ -200,19 +248,19 @@ impl Capture {
                         {
                             self.shots[i] = None;
                             self.result = None;
-                            self.display = None;
+                            self.display = Default::default();
                             self.target = i;
                         }
-                        let next = (i + 1) % 4;
+                        let next = (i + 1) % self.options.count;
                         if ui
-                            .small_button("⇄")
-                            .on_hover_text(format!("Swap with {}", ANGLES[next]))
+                            .small_button("Swap")
+                            .on_hover_text(format!("Swap with frame {}", next + 1))
                             .clicked()
                         {
                             self.shots.swap(i, next);
                             self.result = None;
-                            self.display = None;
-                            if self.shots.iter().all(Option::is_some) {
+                            self.display = Default::default();
+                            if self.ready() {
                                 self.start(ui.ctx(), Request::Process);
                             }
                         }
@@ -222,84 +270,28 @@ impl Capture {
                         .map_or("Select for drop", |s| s.name.as_str());
                     ui.add(egui::Label::new(name).truncate())
                         .on_hover_text(name);
+                    if let Some(shot) = &shot {
+                        ui.weak(format!(
+                            "{} × {} · {}",
+                            shot.size[0],
+                            shot.size[1],
+                            shot.native.encoding()
+                        ));
+                    }
                 });
             });
         });
     }
-    fn controls(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.strong("Four exposures");
-            if ui
-                .button("Car window")
-                .on_hover_text("Load the bundled OPID029 capture · Luo et al. · CC BY 4.0")
-                .clicked()
-            {
-                self.start(ui.ctx(), Request::Demo);
-            }
-        });
-        ui.weak("Keep the CPL on. Lock exposure and focus, then rotate 45° in the same direction for each shot.");
-        for i in 0..4 {
-            ui.push_id(i, |ui| self.slot(ui, i));
-        }
-        if self.shots[0].as_ref().is_some_and(|s| s.demo) {
-            ui.weak("Opening your own photo starts a new set.");
-        } else {
-            ui.weak(format!(
-                "Drop a photo for {}. Click a thumbnail to change the target.",
-                ANGLES[self.target]
-            ));
-        }
-        if !clip_studios::ui_ext::is_zenity_available() {
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.path)
-                        .hint_text("Photo path")
-                        .desired_width(196.),
-                );
-                if ui.button("Load").clicked() {
-                    self.drop_file(ui.ctx(), self.path.trim().into());
-                }
-            });
-        }
-        ui.separator();
-        let before = self.options;
-        ui.horizontal(|ui| {
-            ui.strong("Input");
-            ui.selectable_value(&mut self.options.linear, false, "sRGB");
-            ui.selectable_value(&mut self.options.linear, true, "Linear");
-        });
-        ui.checkbox(&mut self.options.align, "Align frames")
-            .on_hover_text("Correct small shifts and crop to the shared area.");
-        ui.checkbox(&mut self.options.calibrate, "Match exposures")
-            .on_hover_text("Estimate relative exposure from opposing pairs. Leave off for fixed manual exposures.");
-        ui.checkbox(
-            &mut self.options.protect,
-            "Suppress unreliable polarization",
-        )
-        .on_hover_text("Reduce polarization where opposing pairs disagree or the sensor clipped.");
-        ui.checkbox(&mut self.options.reverse, "Reverse rotation direction")
-            .on_hover_text("Swap the 45° and 135° orientations.");
-        if self.options != before && self.shots.iter().all(Option::is_some) {
-            self.start(ui.ctx(), Request::Process);
-        }
-        if let Some(r) = &self.result {
-            egui::Grid::new("registration").show(ui, |ui| {
-                ui.weak("Frame");
-                ui.weak("Shift · px");
-                ui.weak("Gain");
-                ui.end_row();
-                for (k, label) in ANGLES.iter().enumerate() {
-                    let [x, y] = r.map.shifts[k];
-                    ui.label(*label);
-                    ui.monospace(format!("{x:+}, {y:+}"));
-                    ui.monospace(format!("{:.3}×", r.map.gain[k]));
-                    ui.end_row();
-                }
-            });
-        }
-    }
     fn view_controls(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
+            let quality = self
+                .result
+                .as_ref()
+                .is_some_and(|r| !r.preview.quality.is_empty());
+            let redundant = self
+                .result
+                .as_ref()
+                .is_some_and(|r| r.preview.redundancy > 0);
             for (mode, label) in [
                 (View::Analyzer, "Virtual CPL"),
                 (View::Total, "Total light"),
@@ -307,8 +299,19 @@ impl Capture {
                 (View::Angle, "Angle"),
                 (View::Minimum, "Minimum"),
                 (View::Maximum, "Maximum"),
+                (View::Degree, "DoP"),
+                (View::Circular, "Circular"),
                 (View::Confidence, "Confidence"),
+                (View::ChannelConfidence, "RGB confidence"),
+                (View::Consistency, "Consistency"),
+                (View::Residual, "RMS residual"),
+                (View::Problems, "Warnings"),
             ] {
+                if mode.diagnostic() && !quality
+                    || matches!(mode, View::Consistency | View::Residual) && !redundant
+                {
+                    continue;
+                }
                 ui.selectable_value(&mut self.view, mode, label);
             }
         });
@@ -338,6 +341,24 @@ impl Capture {
             View::Strength => {
                 ui.weak("Degree of linear polarization · black 0% to white 100%");
             }
+            View::Degree => {
+                ui.weak("Degree of polarization including circular. White means fully polarized.");
+            }
+            View::Circular => {
+                ui.weak("Signed V/I · red positive, blue negative. Assumed-zero V is black.");
+            }
+            View::ChannelConfidence => {
+                ui.weak("RGB channel confidence. Includes the noise model, conditioning, saturation and fit.");
+            }
+            View::Consistency => {
+                ui.weak("RGB agreement with redundant analyzer readings. Agreement alone does not establish accuracy.");
+            }
+            View::Residual => {
+                ui.weak("RGB root-mean-square sensor residual before protection. Brightness amplified 12×.");
+            }
+            View::Problems => {
+                ui.weak("Red clipped · blue underexposed · green inconsistent or nonphysical. Motion is one possible cause.");
+            }
             View::Confidence => {
                 ui.weak("Green indicates agreement. Red flags motion, clipping, dark areas or inconsistent exposures.");
             }
@@ -345,7 +366,7 @@ impl Capture {
                 ui.weak("Best analyzer angle at each pixel. Some reflections remain visible.");
             }
             View::Total => {
-                ui.weak("Average of the two orthogonal sums · unfiltered brightness can exceed display white.");
+                ui.weak("Calibrated total intensity. Display white clips values above one, the saved map retains them.");
             }
         }
     }
@@ -357,7 +378,9 @@ impl Capture {
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() * 0.32);
                 ui.heading("Polarization capture");
-                ui.label("Open four photos or try the car window sample.");
+                ui.label(
+                    "Open analyzer exposures, load a Stokes map or try the car window sample.",
+                );
                 if ui
                     .add_enabled(self.job.is_none(), egui::Button::new("Load sample"))
                     .clicked()
@@ -368,26 +391,15 @@ impl Capture {
             return;
         }
         self.view_controls(ui);
-        let Some(r) = &self.result else { return };
-        if self
-            .display
-            .as_ref()
-            .is_none_or(|(v, a, _, _)| *v != self.view || *a != self.angle)
-        {
-            let image = Arc::new(r.map.image(self.view, self.angle));
-            self.display = Some((
-                self.view,
-                self.angle,
-                input::texture(ui.ctx(), &image),
-                image,
-            ));
-        }
-        let Some((_, _, tex, pixels)) = &self.display else {
+        self.pixel_inspector(ui);
+        let Some(r) = &self.result else {
             return;
         };
-        let tex_id = tex.id();
-        let size = tex.size_vec2();
-        let export_pixels = pixels.clone();
+        let (tex_id, size) = self.display.show(ui, r, self.view, self.angle);
+        let map = r.map.clone();
+        let preview = &r.preview;
+        let angle = self.angle;
+        let view = self.view;
         ui.horizontal_wrapped(|ui| {
             if ui
                 .button("Fit")
@@ -405,8 +417,12 @@ impl Capture {
             }
             let zoom_pct = (self.last_fit_scale * self.viewport.zoom * 100.).round();
             ui.weak(format!("{zoom_pct:.0}%"));
+
             ui.separator();
-            save.png_export(ui, "cpl-capture.png", move |_| Ok((*export_pixels).clone()));
+            let png = map.clone();
+            save.png_export(ui, "cpl-capture.png", move |_| Ok(png.image(view, angle)));
+            save.bytes_export(ui, "polarization.lscstokes", move |_| map.encode());
+            save.export_status(ui, &["polarization.lscstokes"]);
         });
         let (rect, response) = ui.allocate_exact_size(
             ui.available_size().max(vec2(1., 1.)),
@@ -424,21 +440,38 @@ impl Capture {
             egui::Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
             egui::Color32::WHITE,
         );
+        if let Some(msg) = self.display.status() {
+            let badge = egui::Rect::from_min_size(rect.min + vec2(6., 6.), vec2(147., 24.));
+            p.rect_filled(badge, 4., egui::Color32::from_black_alpha(180));
+            p.text(
+                badge.center(),
+                egui::Align2::CENTER_CENTER,
+                msg,
+                egui::FontId::proportional(13.),
+                egui::Color32::WHITE,
+            );
+        }
+        if let Some([x, y]) = self.sample {
+            let pos = area.min + area.size() * vec2(x, y);
+            p.circle_stroke(pos, 6., (1.5, accent(ui)));
+        }
         if let Some(at) = response
             .hover_pos()
             .filter(|pt| rect.intersect(area).contains(*pt))
         {
             let xy = (at - area.min) / area.size() * size;
-            let [w, h] = r.map.size;
+            let [w, h] = preview.size;
             let p =
-                r.map.pixels[((xy.y as u32).min(h - 1) * w + (xy.x as u32).min(w - 1)) as usize];
+                preview.pixels[((xy.y as u32).min(h - 1) * w + (xy.x as u32).min(w - 1)) as usize];
             let (degree, axis) = p.strength_angle();
-            response.on_hover_text(format!(
-                "Linear {:.1}%   ·   Axis {:.1}°   ·   Confidence {:.0}%",
-                100. * degree,
-                axis,
-                p.confidence * 100.
-            ));
+            if response.clicked() {
+                self.sample = Some([(xy.x / size.x).clamp(0., 1.), (xy.y / size.y).clamp(0., 1.)]);
+            }
+            let mut text = format!("Linear {:.1}%   ·   Axis {:.1}°", 100. * degree, axis);
+            if !preview.quality.is_empty() {
+                text.push_str(&format!("   ·   Confidence {:.0}%", p.confidence * 100.));
+            }
+            response.on_hover_text(text);
         }
     }
 }
@@ -482,8 +515,10 @@ impl Bench {
             let slots = MAX_PARTS.saturating_sub(self.project.scene.len());
             let need_source =
                 usize::from(!self.project.scene.iter().any(|p| p.kind == Kind::Source));
-            let ready =
-                self.capture.result.is_some() && self.capture.job.is_none() && slots >= need_source;
+            let ready = self.capture.result.is_some()
+                && !self.capture.dirty
+                && self.capture.job.is_none()
+                && slots >= need_source;
             if ui
                 .add_enabled(ready, egui::Button::new("Use as source"))
                 .on_hover_text("Use measured light before the virtual CPL")
@@ -503,9 +538,22 @@ impl Bench {
             {
                 self.apply_capture(true);
             }
+            if ready && self.capture.result.as_ref().and_then(|s|s.map.registration.as_ref()).is_some_and(|r|r.original!=r.working)
+                && ui.button("Fit original pixels").on_hover_text("Solve the overlap on the original sensor grid for native maps and exports.").clicked() {
+                self.capture.start(ui.ctx(),Request::Original);
+            }
             if self.capture.job.is_some() {
                 ui.spinner();
-                ui.weak("Loading capture…");
+                let (stage, done, count) = self.capture.progress.read();
+                if count>0 {
+                    ui.add(egui::ProgressBar::new(done as f32/count as f32).desired_width(172.)
+                        .text(format!("{stage} · {:.0}%",100.*done as f64/count as f64)));
+                } else {
+                    ui.weak(format!("{stage}…"));
+                }
+                if ui.small_button("Cancel").clicked() {
+                    self.capture.job = None;
+                }
             }
             if ui.button("Clear set").clicked() {
                 self.capture = Capture {
@@ -528,7 +576,10 @@ impl Bench {
             crate::tools::file_input::drop_overlay(
                 ui,
                 area,
-                &format!("Drop {} photo", ANGLES[self.capture.target]),
+                &format!(
+                    "Drop analyzer frame {} or a .lscstokes map",
+                    self.capture.target + 1
+                ),
             );
         }
     }

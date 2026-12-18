@@ -1,0 +1,64 @@
+//! Coalesce analyzer motion on the bounded preview, without regenerating
+//! the native map or touching its radiometric values on the UI thread.
+use super::*;
+use egui::{TextureHandle, TextureId, Vec2};
+use little_clip_core::jobs::task::AsyncSlot;
+
+type Key = (View, f32);
+#[derive(Default)]
+pub(super) struct Preview {
+    visible: Option<(Key, TextureHandle)>,
+    pending: Option<AsyncSlot<Key, TextureHandle>>,
+}
+
+impl Preview {
+    pub fn status(&self) -> Option<String> {
+        let job = self.pending.as_ref()?;
+        if let Some(((View::Analyzer, angle), _)) = &self.visible
+            && job.key.0 == View::Analyzer
+        {
+            return Some(format!("Showing {angle:.1}°…"));
+        }
+        Some("Updating preview…".into())
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        r: &ResultImage,
+        view: View,
+        angle: f32,
+    ) -> (TextureId, Vec2) {
+        let key = (view, if view == View::Analyzer { angle } else { 0. });
+        if let Some((done, Ok(texture))) = AsyncSlot::take_ready(&mut self.pending)
+            && done.0 == view
+        {
+            self.visible = Some((done, texture));
+        }
+        if view == View::Total {
+            self.pending = None;
+            return (r.texture.id(), r.texture.size_vec2());
+        }
+        if self.visible.as_ref().is_none_or(|(v, _)| *v != key) {
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
+            if self.pending.is_none() {
+                let map = r.preview.clone();
+                let ctx = ui.ctx().clone();
+                self.pending = Some(AsyncSlot::new(
+                    key,
+                    Task::start_unbounded(BackgroundJobs::global(), move |_| {
+                        let t = input::texture(&ctx, &map.image(view, angle));
+                        ctx.request_repaint();
+                        t
+                    }),
+                ));
+            }
+        }
+        let texture = self
+            .visible
+            .as_ref()
+            .filter(|v| v.0.0 == view)
+            .map_or(&r.texture, |v| &v.1);
+        (texture.id(), texture.size_vec2())
+    }
+}

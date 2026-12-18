@@ -1,0 +1,236 @@
+use super::super::{
+    imaging::plots::{AQUA, Chart, GOLD},
+    light::Stokes,
+    polarization,
+};
+use super::*;
+use clip_optics::polarimetry::Fit;
+
+struct Observation {
+    angle: f64,
+    measured: f64,
+    predicted: f64,
+    plain: Option<f64>,
+    retarder: bool,
+}
+
+struct Measurement {
+    raw: [f64; 4],
+    rows: Vec<Observation>,
+}
+
+fn readings(c: &Capture, map: &solve::Map, x: u32, y: u32) -> Option<Measurement> {
+    let reg = map.registration.as_ref()?;
+    if c.dirty || c.job.is_some() || !c.ready() || reg.poses.len() != c.options.count {
+        return None;
+    }
+    let o = c.options;
+    let instrument = o.instrument();
+    let mut values = Vec::new();
+    for (k, _) in instrument.iter().enumerate() {
+        let frame = c.shots[k]
+            .as_ref()?
+            .frame(o.linear, reg.working == reg.original);
+        values.push(reg.sample(k, &frame, x, y).map(|v| v * reg.gain[k]));
+    }
+    let mut predictions = vec![[0f32; 3]; instrument.len()];
+    let mut corrected = predictions.clone();
+    let mut raw = [[0f32; 3]; 4];
+    for channel in 0..3 {
+        let fit = Fit::prepare(&instrument, channel, o.full_stokes).ok()?;
+        let sensor = values.iter().map(|v| v[channel] as f64).collect::<Vec<_>>();
+        let state = fit.solve(&sensor, o.white, o.noise).ok()?.raw;
+        for (i, value) in state.into_iter().enumerate() {
+            raw[i][channel] = value as f32;
+        }
+        for (k, a) in instrument.iter().enumerate() {
+            predictions[k][channel] = a.predict(channel, state) as f32;
+            let normalized = (sensor[k] - a.black[channel]) / (a.exposure * a.transmission);
+            corrected[k][channel] =
+                ((normalized - a.leakage * state[0]) / (1. - a.leakage).max(1e-12)) as f32;
+        }
+    }
+    let select = |v: solve::Color| c.channel.map_or_else(|| solve::luma(v), |i| v[i]) as f64;
+    Some(Measurement {
+        raw: raw.map(select),
+        rows: instrument
+            .iter()
+            .enumerate()
+            .map(|(k, a)| {
+                let retarder = a.delay.iter().any(|v| *v != 0.);
+                Observation {
+                    angle: a.angle.rem_euclid(180.),
+                    measured: select(values[k]),
+                    predicted: select(predictions[k]),
+                    retarder,
+                    plain: (!retarder && a.leakage < 1.).then(|| select(corrected[k])),
+                }
+            })
+            .collect(),
+    })
+}
+
+fn instrument_table(ui: &mut Ui, rows: &[Observation]) {
+    ui.weak("Linear recorded units after optional gain matching. * includes a retarder. Fit precedes clipping protection.");
+    egui::Grid::new("polarimeter-readings")
+        .striped(true)
+        .show(ui, |ui| {
+            for name in ["Angle", "Read", "Fit", "Residual"] {
+                ui.weak(name);
+            }
+            ui.end_row();
+            for m in rows {
+                ui.label(format!(
+                    "{:.1}°{}",
+                    m.angle,
+                    if m.retarder { " *" } else { "" }
+                ));
+                ui.monospace(format!("{:.5}", m.measured));
+                ui.monospace(format!("{:.5}", m.predicted));
+                ui.monospace(format!("{:+.5}", m.measured - m.predicted));
+                ui.end_row();
+            }
+        });
+}
+
+impl Capture {
+    pub(super) fn pixel_inspector(&mut self, ui: &mut Ui) {
+        let Some(result) = &self.result else {
+            return;
+        };
+        let map = &result.map;
+        let [w, h] = map.size;
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(map.source_name());
+            let original = map
+                .registration
+                .as_ref()
+                .is_none_or(|p| p.working == p.original);
+            ui.label(format!(
+                "{w} × {h} · {}",
+                if original { "Native" } else { "Preview" }
+            ));
+            if self.sample.is_none() {
+                ui.weak("Click a pixel to inspect its fit.");
+            }
+        });
+        let Some([u, v]) = self.sample else {
+            return;
+        };
+        let x = ((u * w as f32) as u32).min(w - 1);
+        let y = ((v * h as f32) as u32).min(h - 1);
+        let index = (y * w + x) as usize;
+        let pixel = map.pixels[index];
+        let mut open = true;
+        let mut angle = self.angle;
+        let mut channel = self.channel;
+        let rows = readings(self, map, x, y);
+        egui::Window::new("Polarization sample")
+            .id(ui.scope_id().with("capture-sample"))
+            .open(&mut open)
+            .resizable(true)
+            .default_width(352.)
+            .vscroll(true)
+            .show(ui.ctx(), |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(format!("({x}, {y})"));
+                    for (value, name) in [
+                        (None, "Luma"),
+                        (Some(0), "R"),
+                        (Some(1), "G"),
+                        (Some(2), "B"),
+                    ] {
+                        ui.selectable_value(&mut channel, value, name);
+                    }
+                });
+                let [i, q, u, v] = pixel.state(self.channel);
+                let stokes = Stokes { i, q, u, v };
+                polarization::state(ui, stokes);
+                let predict = |deg: f64| {
+                    let (s, c) = (2. * deg).to_radians().sin_cos();
+                    0.5 * (i + q * c + u * s)
+                };
+                let mut lines = vec![(
+                    AQUA,
+                    "Source",
+                    (0..=360).map(|k| predict(k as f64 * 0.5)).collect(),
+                )];
+                if let Some(m) = &rows {
+                    let [a, b, c, _] = m.raw;
+                    if (i - a).abs() + (q - b).abs() + (u - c).abs() > 1e-6 {
+                        lines.push((
+                            egui::Color32::from_rgb(170, 142, 255),
+                            "Raw fit",
+                            (0..=360)
+                                .map(|k| {
+                                    let (s, t) = (k as f64).to_radians().sin_cos();
+                                    0.5 * (a + b * t + c * s)
+                                })
+                                .collect(),
+                        ));
+                    }
+                    let mut dots = vec![f64::NAN; 361];
+                    for row in &m.rows {
+                        if let Some(value) = row.plain {
+                            dots[(row.angle * 2.).round() as usize] = value;
+                        }
+                    }
+                    lines.push((GOLD, "Linear samples", dots));
+                }
+                if let Some(a) = (Chart {
+                    title: "Ideal analyzer",
+                    x: "degrees",
+                    range: [0., 180.],
+                    cursor: Some(angle as f64),
+                    lines,
+                })
+                .draw_scrub(ui, 175.)
+                {
+                    angle = a.clamp(0., 180.) as f32;
+                }
+                ui.label(format!(
+                    "Predicted at {:.2}° · {:.6}",
+                    angle,
+                    predict(angle as f64)
+                ));
+                if let Some(q) = map.quality.get(index) {
+                    ui.monospace(format!(
+                        "RGB RMS  {:.5}  {:.5}  {:.5}",
+                        q.residual[0], q.residual[1], q.residual[2]
+                    ));
+                    let percent = |a: [u8; 3]| a.map(|v| (100. * v as f64 / 255.).round() as u8);
+                    ui.label(format!("Confidence {:?} %", percent(q.confidence)));
+                    if map.redundancy > 0 {
+                        ui.label(format!("Consistency {:?} %", percent(q.consistency)));
+                        if q.consistency.iter().any(|v| *v < 155) {
+                            ui.weak("Possible motion, exposure drift or registration error.");
+                        }
+                    } else {
+                        ui.weak("No redundant exposure to check the fit.");
+                    }
+                    if q.clipped != 0 {
+                        ui.weak("Clipped channel");
+                    }
+                    if q.dark != 0 {
+                        ui.weak("Low signal relative to the noise setting");
+                    }
+                    if q.nonphysical != 0 {
+                        ui.weak("Unconstrained fit exceeded physical polarization");
+                    }
+                }
+                if let Some(rows) = &rows {
+                    instrument_table(ui, &rows.rows);
+                }
+                polarization::graphics(ui, stokes, None);
+            });
+        self.channel = channel;
+        if self.angle != angle {
+            self.angle = angle;
+            self.view = View::Analyzer;
+            ui.ctx().request_repaint();
+        }
+        if !open {
+            self.sample = None;
+        }
+    }
+}

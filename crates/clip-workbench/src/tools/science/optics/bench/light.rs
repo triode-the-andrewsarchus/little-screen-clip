@@ -6,6 +6,10 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 
+/// Positive unit Q, U and V states as (azimuth, ellipticity) in degrees.
+/// Together with unpolarized light these span a linear Stokes response.
+pub(super) const BASIS: [(f64, f64); 3] = [(0., 0.), (45., 0.), (0., 45.)];
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Settings {
     pub tint: [u8; 3],

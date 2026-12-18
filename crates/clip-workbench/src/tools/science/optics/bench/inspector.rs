@@ -206,7 +206,7 @@ impl Bench {
                     if p.refractive() && p.kind != Grin && !self.project.imaging.active {
                         ui.collapsing("Thin films", |ui| { let n = p.ior(nm); p.film.controls(ui,n); });
                     }
-                    properties(ui, p, nm, self.capture.source().is_some(), &mut enable_rgb);
+                    properties(ui, p, nm, self.capture.source().and_then(|s|s.map).map(|m|m.source_name()), &mut enable_rgb);
                     ui.horizontal(|ui|{
                         super::controls::reset_drag(ui,"Move group",&mut p.group,0,|v| v.range(0..=32).custom_formatter(|v,_|if v==0.{"None".to_owned()}else{format!("{}",v as u8)}))
                             .on_hover_text("Components with the same nonzero number move together. Double-click to type.");
@@ -384,7 +384,7 @@ impl Bench {
         }
     }
 }
-fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool, enable_rgb: &mut bool) {
+fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: Option<&str>, enable_rgb: &mut bool) {
     let mut defaults = Part::new(p.kind, p.pos.x);
     defaults.emission = p.emission;
     reset_field(ui, "X", &mut p.pos.x, 0., -10000.0..=10000., "mm", 0.5);
@@ -884,7 +884,7 @@ fn optical_controls(
     ui: &mut Ui,
     p: &mut Part,
     defaults: &Part,
-    measured: bool,
+    measured: Option<&str>,
     enable_rgb: &mut bool,
 ) {
     match p.kind {
@@ -1128,7 +1128,13 @@ fn optical_controls(
         _ => {}
     }
 }
-fn emitter(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool, enable_rgb: &mut bool) {
+fn emitter(
+    ui: &mut Ui,
+    p: &mut Part,
+    defaults: &Part,
+    measured: Option<&str>,
+    enable_rgb: &mut bool,
+) {
     if p.emission == Emission::Photo {
         reset_field(
             ui,
@@ -1151,9 +1157,11 @@ fn emitter(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool, enable_rg
         0.02,
     );
     ui.separator();
-    if measured && p.emission == Emission::Photo {
-        ui.strong("Measured linear polarization");
-        ui.weak("Strength and axis come from the four CPL shots. Circular polarization is assumed zero.");
+    if let Some(name) = measured
+        && p.emission == Emission::Photo
+    {
+        ui.strong(name);
+        ui.weak("Per-pixel Stokes source. The bench transports it along each emitted direction.");
         tint(
             ui,
             p,

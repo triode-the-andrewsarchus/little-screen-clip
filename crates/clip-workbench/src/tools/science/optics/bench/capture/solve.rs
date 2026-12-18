@@ -1,227 +1,336 @@
-//! Four linear analyzer readings determine I, Q and U independently in R, G and B.
-//! Only the orientation relative to the first exposure is known.
-use super::align;
-use egui::ecolor::{gamma_u8_from_linear_f32, linear_from_gamma};
-use image::{Rgb32FImage, RgbaImage};
+//! Calibrated RGB polarimetry, computed in tiles with one SVD per channel.
+//! Photographic samples and their metadata remain linear until display.
+mod map;
+use super::{
+    align::{self, Pose, Transform},
+    raster::Frame,
+};
+use clip_optics::{
+    archive::Origin,
+    polarimetry::{Analyzer, Fit, MAX_EXPOSURES},
+};
+use image::Rgb32FImage;
+pub use map::{Map, Pixel, View};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub type Color = [f32; 3];
-fn luma([r, g, b]: Color) -> f32 {
+pub fn luma([r, g, b]: Color) -> f32 {
     0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Options {
     pub linear: bool,
     pub align: bool,
+    pub rotate: bool,
     pub calibrate: bool,
     pub protect: bool,
     pub reverse: bool,
+    pub full_stokes: bool,
+    pub count: usize,
+    pub analyzer: [Analyzer; MAX_EXPOSURES],
+    pub manual: [Pose; MAX_EXPOSURES],
+    pub white: f64,
+    pub noise: f64,
 }
+
 impl Default for Options {
     fn default() -> Self {
+        let mut analyzer = std::array::from_fn(|i| Analyzer::linear((i % 4) as f64 * 45.));
+        for (i, a) in analyzer.iter_mut().enumerate().skip(4) {
+            a.angle = if i.is_multiple_of(2) { 0. } else { 90. };
+            a.axis = 45. + ((i - 4) / 2) as f64 * 22.5;
+            a.delay = [90.; 3];
+        }
         Self {
             linear: false,
             align: true,
+            rotate: true,
             calibrate: false,
             protect: true,
             reverse: false,
+            full_stokes: false,
+            count: 4,
+            analyzer,
+            manual: [Pose::default(); MAX_EXPOSURES],
+            white: 0.999,
+            noise: 0.002,
         }
+    }
+}
+impl Options {
+    pub fn pair_calibration(&self) -> bool {
+        self.count == 4 && !self.full_stokes && self.analyzer[..4] == Self::default().analyzer[..4]
+    }
+    pub fn instrument(&self) -> Vec<Analyzer> {
+        self.analyzer[..self.count]
+            .iter()
+            .copied()
+            .map(|mut a| {
+                if self.reverse {
+                    a.angle = -a.angle;
+                    a.axis = -a.axis;
+                }
+                a
+            })
+            .collect()
     }
 }
 
-#[derive(Default, Clone, Copy)]
-pub struct Pixel {
-    pub i: Color,
-    pub q: Color,
-    pub u: Color,
-    pub confidence: f32,
+/// Clipped and dark flags use individual R, G, B bits. Residual is the
+/// unprojected sensor RMS. Consistency is meaningful only with redundancy.
+#[derive(Clone, Copy, Default)]
+pub struct Quality {
+    pub residual: Color,
+    pub consistency: [u8; 3],
+    pub confidence: [u8; 3],
+    pub clipped: u8,
+    pub dark: u8,
+    pub nonphysical: u8,
 }
-impl Pixel {
-    fn measure(values: [Color; 4], options: Options) -> Self {
-        let mut p = Self::default();
-        let [a, b, c, d] = values.map(luma);
-        // Both orthogonal pairs must describe the same total light. Noise in
-        // dark regions needs an absolute tolerance as well as a relative one.
-        let residual = (a + c - b - d).abs() / (0.008 + 0.5 * (a + b + c + d));
-        let quality = (1.25 - 4. * residual).clamp(0., 1.);
-        p.confidence = quality * ((a + b + c + d) * 50.).min(1.);
-        for k in 0..3 {
-            let [a, b, c, d] = values.map(|rgb| rgb[k]);
-            let i = 0.5 * (a + b + c + d);
-            let q = a - c;
-            let u = if options.reverse { d - b } else { b - d };
-            let strength = q.hypot(u);
-            let weight = if options.protect { p.confidence } else { 1. };
-            let scale = weight * (i / strength.max(1e-9)).min(1.);
-            p.i[k] = i;
-            p.q[k] = q * scale;
-            p.u[k] = u * scale;
-        }
-        p
-    }
-    pub fn analyze(&self, angle: f32) -> Color {
-        let (s, c) = (2. * angle).to_radians().sin_cos();
-        std::array::from_fn(|k| 0.5 * (self.i[k] + self.q[k] * c + self.u[k] * s))
-    }
-    pub fn strength_angle(&self) -> (f32, f32) {
-        let (q, u) = (luma(self.q), luma(self.u));
-        (
-            (q.hypot(u) / luma(self.i).max(1e-8)).min(1.),
-            (0.5 * u.atan2(q).to_degrees()).rem_euclid(180.),
-        )
-    }
-    fn display(&self, view: View, angle: f32) -> [u8; 3] {
-        use View::*;
-        let rgb = match view {
-            Total => self.i,
-            Analyzer => self.analyze(angle),
-            Strength => [self.strength_angle().0; 3],
-            Angle => {
-                let (s, a) = self.strength_angle();
-                let [r, g, b, _] =
-                    egui::Color32::from(egui::ecolor::Hsva::new(a / 180., 1., s, 1.)).to_array();
-                return [r, g, b];
-            }
-            Minimum | Maximum => {
-                let a = self.strength_angle().1 + if view == Minimum { 90. } else { 0. };
-                self.analyze(a)
-            }
-            Confidence => [1. - self.confidence, self.confidence * 0.8, 0.08],
-        };
-        rgb.map(gamma_u8_from_linear_f32)
-    }
-}
-#[derive(Clone, Copy, Default, PartialEq)]
-pub enum View {
-    Total,
-    #[default]
-    Analyzer,
-    Strength,
-    Angle,
-    Minimum,
-    Maximum,
-    Confidence,
-}
-pub struct Map {
-    pub pixels: Vec<Pixel>,
+
+#[derive(Clone)]
+pub struct Registration {
+    pub poses: Vec<Pose>,
+    pub maps: Vec<Transform>,
+    pub start: [u32; 2],
     pub size: [u32; 2],
-    pub shifts: [[i32; 2]; 4],
-    pub gain: [f32; 4],
+    pub gain: Vec<f32>,
+    pub original: [u32; 2],
+    pub working: [u32; 2],
 }
-impl Map {
-    pub fn image(&self, view: View, angle: f32) -> RgbaImage {
-        RgbaImage::from_fn(self.size[0], self.size[1], |x, y| {
-            let [r, g, b] = self.pixels[(x + y * self.size[0]) as usize].display(view, angle);
-            image::Rgba([r, g, b, 255])
-        })
-    }
-    // Average Stokes components together, never wrapped polarization angles.
-    pub fn reduced(&self, w: u32, h: u32) -> Vec<Pixel> {
-        if [w, h] == self.size {
-            return self.pixels.clone();
+
+impl Registration {
+    pub fn new(
+        previews: &[&Rgb32FImage],
+        original: [u32; 2],
+        o: &Options,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
+        let (w, h) = previews
+            .first()
+            .ok_or("Load at least three exposures.")?
+            .dimensions();
+        if previews.len() != o.count || previews.iter().any(|v| v.dimensions() != (w, h)) {
+            return Err("All active analyzer exposures need matching dimensions.".into());
         }
-        let [width, height] = self.size;
-        let mut result = Vec::with_capacity((w * h) as usize);
-        for y in 0..h {
-            for x in 0..w {
-                let mut p = Pixel::default();
-                let mut n = 0.;
-                for sy in y * height / h..(y + 1) * height / h {
-                    for sx in x * width / w..(x + 1) * width / w {
-                        let sample = &self.pixels[(sy * width + sx) as usize];
-                        for c in 0..3 {
-                            p.i[c] += sample.i[c];
-                            p.q[c] += sample.q[c];
-                            p.u[c] += sample.u[c];
-                        }
-                        n += 1.;
-                    }
+        let auto = if o.align {
+            align::register(previews, o.rotate, cancel)
+        } else {
+            vec![Pose::default(); o.count]
+        };
+        let mut poses = auto;
+        for (t, manual) in poses.iter_mut().zip(o.manual) {
+            for k in 0..2 {
+                t.offset[k] =
+                    t.offset[k] * original[k] as f64 / [w, h][k] as f64 + manual.offset[k];
+            }
+            t.angle += manual.angle;
+            t.scale = manual.scale;
+        }
+        let mut reg = Self {
+            poses,
+            maps: Vec::new(),
+            start: [0; 2],
+            size: [w, h],
+            original,
+            working: [w, h],
+            gain: vec![1.; o.count],
+        };
+        reg.set_grid([w, h])?;
+        if o.calibrate && o.pair_calibration() {
+            let images = previews
+                .iter()
+                .map(|f| Frame::Preview(f))
+                .collect::<Vec<_>>();
+            let count = (reg.size[0] * reg.size[1]) as usize;
+            let rows = (0..count)
+                .step_by((count / 20000).max(1))
+                .map(|i| {
+                    let [x, y] =
+                        [i % reg.size[0] as usize, i / reg.size[0] as usize].map(|v| v as u32);
+                    std::array::from_fn(|k| reg.sample(k, &images[k], x, y))
+                })
+                .collect::<Vec<_>>();
+            reg.gain = align::gains(&rows).to_vec();
+        }
+        Ok(reg)
+    }
+
+    pub fn set_grid(&mut self, size: [u32; 2]) -> Result<(), String> {
+        self.working = size;
+        self.maps = self
+            .poses
+            .iter()
+            .map(|p| {
+                let mut pose = *p;
+                for (k, v) in pose.offset.iter_mut().enumerate() {
+                    *v *= size[k] as f64 / self.original[k] as f64;
                 }
-                for c in 0..3 {
-                    p.i[c] /= n;
-                    p.q[c] /= n;
-                    p.u[c] /= n;
+                pose.transform(size)
+            })
+            .collect();
+        (self.start, self.size) = align::overlap(size, &self.maps)?;
+        Ok(())
+    }
+
+    pub(super) fn sample(&self, k: usize, frame: &Frame<'_>, x: u32, y: u32) -> Color {
+        let point = self.maps[k].at((self.start[0] + x) as f64, (self.start[1] + y) as f64);
+        frame.sample(point)
+    }
+}
+
+struct Solver<'a> {
+    options: &'a Options,
+    registration: &'a Registration,
+    fit: [Fit; 3],
+}
+
+impl Solver<'_> {
+    fn pixel(&self, x: u32, y: u32, images: &[Frame<'_>]) -> Result<(Pixel, Quality), String> {
+        let mut samples = [[0f64; MAX_EXPOSURES]; 3];
+        let mut clipped = 0;
+        for (k, frame) in images.iter().enumerate() {
+            let color = self.registration.sample(k, frame, x, y);
+            for c in 0..3 {
+                samples[c][k] = f64::from(color[c]) * f64::from(self.registration.gain[k]);
+                if f64::from(color[c]) >= self.options.white {
+                    clipped |= 1 << c;
                 }
-                result.push(p);
             }
         }
-        result
+        let mut p = Pixel {
+            confidence: 1.,
+            ..Default::default()
+        };
+        let mut quality = Quality {
+            clipped,
+            ..Default::default()
+        };
+        for (c, values) in samples.iter().enumerate() {
+            let mut estimate =
+                self.fit[c].solve(&values[..images.len()], f64::MAX, self.options.noise)?;
+            if clipped & (1 << c) != 0 {
+                estimate.clipped = true;
+                estimate.confidence = 0.;
+            }
+            if estimate.dark {
+                quality.dark |= 1 << c;
+            }
+            if estimate.nonphysical {
+                quality.nonphysical |= 1 << c;
+            }
+            let q = |v: f64| (v * 255.).round() as u8;
+            quality.confidence[c] = q(estimate.confidence);
+            quality.residual[c] = estimate.rms as f32;
+            quality.consistency[c] = q(estimate.consistency.unwrap_or(1.));
+            let values = estimate.physical(self.options.protect).map(|v| v as f32);
+            if !values.iter().all(|v| v.is_finite()) {
+                return Err("Calibrated samples exceed finite Stokes range.".into());
+            }
+            [p.i[c], p.q[c], p.u[c], p.v[c]] = values;
+            p.confidence = p.confidence.min(estimate.confidence as f32);
+        }
+        Ok((p, quality))
     }
 }
-pub fn reconstruct(
+
+pub(super) fn solve(
+    images: &[Frame<'_>],
+    registration: Registration,
+    o: &Options,
+    cancel: &AtomicBool,
+    progress: &super::super::plate::Progress,
+) -> Result<Map, String> {
+    if images.len() != o.count
+        || o.count > MAX_EXPOSURES
+        || images.iter().any(|v| v.size() != registration.working)
+    {
+        return Err("Use matching exposure dimensions and calibration.".into());
+    }
+    let m = o.instrument();
+    let [r, g, b] = [0, 1, 2].map(|c| Fit::prepare(&m, c, o.full_stokes));
+    let fit = [r?, g?, b?];
+    let condition = fit.iter().map(|f| f.condition).fold(0., f64::max);
+    let redundancy = fit[0].redundancy();
+    let solver = Solver {
+        options: o,
+        registration: &registration,
+        fit,
+    };
+    let [w, h] = registration.size;
+    let count = w as usize * h as usize;
+    let mut pixels = Vec::new();
+    let mut quality = Vec::new();
+    pixels.try_reserve_exact(count).map_err(|e| e.to_string())?;
+    quality
+        .try_reserve_exact(count)
+        .map_err(|e| e.to_string())?;
+    progress.begin(
+        if registration.original == registration.working {
+            "Native fit"
+        } else {
+            "Preview fit"
+        },
+        h as usize,
+    );
+    for tile in (0..h).step_by(32) {
+        for y in tile..(tile + 32).min(h) {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Cancelled".into());
+            }
+            for x in 0..w {
+                let (p, flags) = solver.pixel(x, y, images)?;
+                pixels.push(p);
+                quality.push(flags);
+            }
+            progress.advance();
+        }
+    }
+    let origin = if o.full_stokes {
+        Origin::MeasuredFull
+    } else {
+        Origin::MeasuredLinear
+    };
+    Ok(Map {
+        pixels,
+        quality,
+        size: [w, h],
+        origin,
+        condition,
+        redundancy,
+        registration: Some(registration),
+        pitch_mm: None,
+    })
+}
+
+#[cfg(test)]
+pub(super) fn reconstruct(
     images: [&Rgb32FImage; 4],
     options: Options,
     cancel: &AtomicBool,
 ) -> Result<Map, String> {
-    let (w, h) = images[0].dimensions();
-    if images.iter().any(|im| im.dimensions() != (w, h)) {
-        return Err("Use the same image dimensions for all four angles.".into());
-    }
     let frames = images.map(|im| {
-        im.pixels()
-            .map(|v| {
-                if options.linear {
-                    v.0
-                } else {
-                    v.0.map(linear_from_gamma)
-                }
+        if options.linear {
+            im.clone()
+        } else {
+            Rgb32FImage::from_fn(im.width(), im.height(), |x, y| {
+                image::Rgb(im[(x, y)].0.map(egui::ecolor::linear_from_gamma))
             })
-            .collect::<Vec<_>>()
+        }
     });
-    let shifts = if options.align {
-        align::translations(&frames, w, h, cancel)
-    } else {
-        [[0; 2]; 4]
-    };
-    let bounds = |k: usize, n: u32| {
-        let starts = shifts.map(|s| -s[k]);
-        let low = starts.into_iter().max().unwrap();
-        let high = n as i32 + starts.into_iter().min().unwrap();
-        low..high
-    };
-    let (xs, ys) = (bounds(0, w), bounds(1, h));
-    let size = [xs.len() as u32, ys.len() as u32];
-    let mut rows = Vec::with_capacity(xs.len() * ys.len());
-    for y in ys {
-        if cancel.load(Ordering::Relaxed) {
-            return Err("Cancelled".into());
-        }
-        for x in xs.clone() {
-            let samples = std::array::from_fn(|i| {
-                let [dx, dy] = shifts[i];
-                frames[i][((y + dy) * w as i32 + x + dx) as usize]
-            });
-            rows.push(samples);
-        }
-    }
-    let gain = if options.calibrate {
-        align::gains(&rows)
-    } else {
-        [1.; 4]
-    };
-    let pixels = rows
-        .into_iter()
-        .map(|row| {
-            let clipped = row.iter().flatten().any(|v| *v >= 0.999);
-            let mut p = Pixel::measure(
-                std::array::from_fn(|i| row[i].map(|x| x * gain[i])),
-                options,
-            );
-            if clipped {
-                p.confidence = 0.;
-                if options.protect {
-                    p.q = [0.; 3];
-                    p.u = [0.; 3];
-                }
-            }
-            p
-        })
-        .collect();
-    Ok(Map {
-        pixels,
-        size,
-        shifts,
-        gain,
-    })
+    let refs = frames.each_ref();
+    let reg = Registration::new(
+        &refs,
+        [frames[0].width(), frames[0].height()],
+        &options,
+        cancel,
+    )?;
+    solve(
+        &refs.map(Frame::Preview),
+        reg,
+        &options,
+        cancel,
+        &Default::default(),
+    )
 }
