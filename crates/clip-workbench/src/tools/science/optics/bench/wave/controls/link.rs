@@ -199,3 +199,72 @@ impl Lab {
         }
     }
 }
+
+#[test]
+fn shifted_linked_4f_and_the_shared_jones_train_agree_at_the_stop_and_receiver() {
+    use clip_optics::field::{Propagation, jones::vector};
+    let mut p = Project::default();
+    let s = &mut p.wave;
+    s.samples = 128;
+    s.width_mm = 1.6;
+    s.padding = 1;
+    s.mask.feather_mm = 0.;
+    s.mask.radius_mm = 0.253;
+    s.mask.center_mm = [0., 0.033];
+    for (lens, (f, r, y, spacing)) in s.relay.lenses.iter_mut().zip([
+        (30., 0.413, 0.024, [0.2, -0.8]),
+        (35., 0.522, -0.044, [1.1, 0.3]),
+    ]) {
+        lens.focal_mm = f;
+        lens.radius_mm = r;
+        lens.center_mm = [0., y];
+        lens.offsets_mm = spacing;
+    }
+    let g = s.grid(550.).unwrap();
+    let object = Field::generate(g, |x, y| {
+        C::from_polar(
+            (-((x - 0.031).powi(2) + (y + 0.084).powi(2)) / 0.025).exp(),
+            17. * x - 12. * y,
+        )
+    });
+    let cancel = false.into();
+    for (model, method) in [
+        (Model::Fresnel, Propagation::Fresnel),
+        (Model::Angular, Propagation::Angular),
+        (Model::BandLimited, Propagation::BandLimited),
+    ] {
+        p.wave.relay.model = model;
+        Lab::default().replace_section(&mut p);
+        assert!(p.wave.linked);
+        let s = &mut p.wave;
+        s.train.model = method;
+        s.train.station = 2;
+        let mut input = Jones::polarized(object.clone(), 28., -14.);
+        let obs = train::PrefixCache::default()
+            .run(s, &p.scene, &mut input, &cancel)
+            .unwrap();
+        let front = s.relay.prepare(object.clone(), &cancel).unwrap();
+        let mask = s.mask.fixed(g, None, &cancel).unwrap();
+        let mut after = front.spectrum.clone();
+        for (z, t) in after.samples_mut().iter_mut().zip(mask.samples()) {
+            *z *= t;
+        }
+        let result = s.relay.finish(&front, mask, 1., &cancel).unwrap();
+        let basis = vector(28., -14.);
+        for (field, scalar) in [
+            (obs.second.as_ref().unwrap(), &front.spectrum),
+            (&obs.intermediate, &after),
+            (&obs.detector, &result.out),
+        ] {
+            let error = field
+                .samples()
+                .zip(scalar.samples())
+                .map(|(v, scalar)| {
+                    (v[0] - scalar * basis[0]).norm_sqr() + (v[1] - scalar * basis[1]).norm_sqr()
+                })
+                .sum::<f64>();
+            let relative = (error * g.pitch_mm().powi(2) / scalar.power()).sqrt();
+            assert!(relative < 1e-8, "{model:?}: {relative:e}");
+        }
+    }
+}

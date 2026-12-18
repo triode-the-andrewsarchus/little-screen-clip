@@ -4,6 +4,9 @@
 //! (j−N/2)/(N Δx). The FFT is unitary in both directions. Physical power
 //! integrals additionally include the pixel area.
 pub mod jones;
+mod sampling;
+pub use sampling::PhaseCheck;
+pub(crate) use sampling::ThinLens;
 mod transform;
 use crate::C;
 use std::f64::consts::{PI, TAU};
@@ -267,26 +270,17 @@ impl Field {
         Ok(())
     }
 
-    /// Applies the phase of a thin lens and an optional circular clear aperture.
+    /// Apply a thin lens and optional circular clear aperture. Returns
+    /// true if neighboring transmitted samples exceed a half-wave step.
     pub fn lens(
         &mut self,
         f_mm: f64,
         center: [f64; 2],
         radius_mm: Option<f64>,
-    ) -> Result<(), String> {
-        if !f_mm.is_finite() || f_mm.abs() < 1e-9 {
-            return Err("A lens needs nonzero focal length.".into());
-        }
-        let k = -0.5 / (self.grid.wavelength_mm() * f_mm);
-        self.multiply(|x, y| {
-            let r2 = (x - center[0]).powi(2) + (y - center[1]).powi(2);
-            if radius_mm.is_some_and(|r| r2 > r * r) {
-                C::default()
-            } else {
-                phasor(r2 * k)
-            }
-        });
-        Ok(())
+    ) -> Result<bool, String> {
+        let mut lens = ThinLens::new(self.grid, f_mm, center, radius_mm)?;
+        self.multiply(|x, y| lens.transmission(x, y, |_, _| 0.));
+        Ok(lens.undersampled())
     }
 
     /// Propagates an isolated angular spectrum or quadratic Fresnel envelope.

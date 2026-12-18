@@ -4,10 +4,9 @@ use super::super::super::{
     fresnel::Boundary,
     lens::{Form, Prescription},
 };
-use super::sampling::PhaseCheck;
 use super::*;
 use clip_optics::{
-    field::{jones, phasor},
+    field::{PhaseCheck, jones, phasor},
     pupil::disk,
 };
 
@@ -261,13 +260,9 @@ pub(super) fn apply(
     let pitch = g.pitch_mm();
     match p.kind {
         Thin => {
-            let f = p.signed_focal();
-            if r.min(g.span_mm() / 2f64.sqrt() + dy.abs()) * pitch
-                > g.wavelength_mm() * f.abs() * 0.5
-            {
-                warnings.push("Thin lens phase may alias. Narrow the input window or increase the grid resolution.".into());
+            if field.lens(p.signed_focal(), [0., dy], Some(r))? {
+                warnings.push("Thin lens phase changes by more than π per sample. Narrow the input window or increase the grid resolution.".into());
             }
-            field.lens(f, [0., dy], Some(r))?;
         }
         Slab if p.crystal.is_some() => {
             crystal(field, p, dy, warnings, cancel)?;

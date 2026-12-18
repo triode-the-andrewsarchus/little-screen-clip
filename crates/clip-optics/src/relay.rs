@@ -8,8 +8,8 @@ pub mod photograph;
 pub mod polarized;
 use crate::{
     C,
-    field::{Field, Propagation, phasor},
-    pupil::{Aberration, Response, disk},
+    field::{Field, Propagation, ThinLens},
+    pupil::{Aberration, Response},
 };
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,27 +65,20 @@ impl Lens {
             && self.aberration.valid()
     }
 
-    pub fn apply(&self, field: &mut Field) -> Result<(), String> {
-        let g = field.grid();
-        let f = self.focal(g.nm());
-        if f <= 0. {
-            return Err("The selected wavelength gives non-positive focal length.".into());
+    /// Apply the decentered pupil and aberrated lens. The return value
+    /// flags undersampling of the *total* unwrapped transmission phase.
+    pub fn apply(&self, field: &mut Field) -> Result<bool, String> {
+        let f = self.focal(field.grid().nm());
+        if f <= 0. || !self.aberration.valid() {
+            return Err("Check the lens aberration and focal length at this wavelength.".into());
         }
         let r = self.radius_mm;
-        let ab = self.aberration;
-        let [cx, cy] = self.center_mm;
-        let k = -0.5 / (f * g.wavelength_mm());
-        field.multiply(|x, y| {
-            let x = x - cx;
-            let y = y - cy;
-            let a = disk(x, y, r, g.pitch_mm());
-            if a <= 0. {
-                return C::default();
-            }
-            let cycles = k * (x * x + y * y) + ab.opd_um(x / r, y / r) * 1e3 / g.nm();
-            phasor(cycles) * a
-        });
-        Ok(())
+        if self.aberration == Aberration::default() {
+            return field.lens(f, self.center_mm, Some(r));
+        }
+        let mut lens = ThinLens::new(field.grid(), f, self.center_mm, Some(r))?;
+        field.multiply(|x, y| lens.transmission(x, y, |u, v| self.aberration.opd_um(u / r, v / r)));
+        Ok(lens.undersampled())
     }
 
     fn pass(
@@ -112,9 +105,6 @@ impl Lens {
                 notes.push(warning);
             }
         }
-        if self.radius_mm * g.pitch_mm() > 0.5 * g.wavelength_mm() * f {
-            notes.push("Lens phase undersampled at the rim. Decrease pitch or stop down.".into());
-        }
         field.propagate(distances[0], propagation)?;
         if field.edge_fraction() > 0.02 {
             notes.push("Light reaches the FFT boundary at a lens. Increase padding.".into());
@@ -122,7 +112,9 @@ impl Lens {
         if cancel.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
         }
-        self.apply(field)?;
+        if self.apply(field)? {
+            notes.push("Lens phase changes by more than π per sample. Decrease pitch, reduce aberration or stop down.".into());
+        }
         field.propagate(distances[1], propagation)
     }
 }

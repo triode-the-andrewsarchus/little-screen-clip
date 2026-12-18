@@ -8,8 +8,8 @@
 //!
 //! See W. S. T. Lam, *Anisotropic Ray Trace* (2015),
 //! [Fig. 1.11 and ch. 6](https://wp.optics.arizona.edu/alumni/wp-content/uploads/sites/113/2023/06/Wai-Sze-T-Lam-Dissertation.pdf).
-use super::{C, Field, Model, Relay, Response, phasor, photograph::Exposure};
-use crate::field::Grid;
+use super::{C, Field, Model, Relay, Response, photograph::Exposure};
+use crate::field::{Grid, phasor};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 

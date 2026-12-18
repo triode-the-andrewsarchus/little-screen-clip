@@ -65,7 +65,7 @@ impl Setup {
         let g = field.grid();
         let nm = g.nm();
         let mut next = 0;
-        let mut sampling = super::sampling::PhaseCheck::new(g.side());
+        let mut sampling = clip_optics::field::PhaseCheck::new(g.side());
         field.try_map(|x,y,v|{
             let j=next%g.side();
             if j==0{cancelled(cancel)?;}

@@ -144,9 +144,20 @@ impl Jones {
         self.s.focal_transform(f_mm)?;
         self.p.focal_transform(f_mm)
     }
-    pub fn lens(&mut self, f_mm: f64, center: [f64; 2], radius: Option<f64>) -> Result<(), String> {
-        self.s.lens(f_mm, center, radius)?;
-        self.p.lens(f_mm, center, radius)
+    /// Apply a polarization-independent lens. Returns true for a
+    /// sampled phase step larger than half a wave within the aperture.
+    pub fn lens(
+        &mut self,
+        f_mm: f64,
+        center: [f64; 2],
+        radius: Option<f64>,
+    ) -> Result<bool, String> {
+        let mut lens = super::ThinLens::new(self.grid(), f_mm, center, radius)?;
+        self.map(|x, y, v| {
+            let h = lens.transmission(x, y, |_, _| 0.);
+            v.map(|z| z * h)
+        });
+        Ok(lens.undersampled())
     }
     pub fn power(&self) -> f64 {
         self.s.power() + self.p.power()

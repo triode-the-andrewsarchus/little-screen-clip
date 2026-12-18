@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    field::Grid,
+    field::{Grid, phasor},
     mask::{
         Mask, Preset,
         paint::{Ink, Shape, Stroke},
@@ -334,4 +334,27 @@ fn unequal_decentered_finite_pupils_reproduce_the_analytic_gaussian_image_and_ph
     let relative = (difference * g.pitch_mm().powi(2) / energy).sqrt();
     assert!(relative < 2e-8, "field residual {relative:e}");
     assert!((frame.out.power() / energy - 1.).abs() < 1e-10);
+}
+
+#[test]
+fn phase_sampling_uses_the_clear_intersection_and_detects_aberrated_lenses() {
+    let g = Grid::new(64, 0.01, 550.).unwrap();
+    let mut lens = Lens {
+        radius_mm: 20.,
+        focal_mm: 100.,
+        ..Default::default()
+    };
+    let field = || Field::generate(g, |_, _| C::from(1.));
+    // The physical rim is far outside this grid. The sampled part is smooth.
+    assert!(!lens.apply(&mut field()).unwrap());
+    lens.radius_mm = 0.2;
+    lens.aberration.0[3] = 4.;
+    assert!(lens.apply(&mut field()).unwrap());
+    let mut relay = Relay {
+        model: Model::Fresnel,
+        ..Default::default()
+    };
+    relay.lenses[0] = lens;
+    let front = relay.prepare(field(), &false.into()).unwrap();
+    assert!(front.warnings.iter().any(|s| s.contains("Lens phase")));
 }
