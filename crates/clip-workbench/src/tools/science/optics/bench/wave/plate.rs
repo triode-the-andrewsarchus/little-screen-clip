@@ -149,6 +149,10 @@ impl Lab {
         if s.image_mask == ImageMask::Off {
             return;
         }
+        if before != s.image_mask && s.image_mask == ImageMask::PhaseCode {
+            s.mask.plate_after_paint = true;
+        }
+        ui.checkbox(&mut s.mask.plate_after_paint,"Place after drawing").on_hover_text("Multiply the finished mask by this image. When off, brush strokes can overwrite image pixels.");
         self.mask_input.show(ui, item);
         if let Some(a) = &self.mask_input.art {
             self.studio.button(

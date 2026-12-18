@@ -89,6 +89,9 @@ pub struct Mask {
     pub amplitude_expr: String,
     pub phase_expr: String,
     pub strokes: Vec<Stroke>,
+    /// A separate downstream plate multiplies the finished drawing. The
+    /// original mode lets brush values override an imported base image.
+    pub plate_after_paint: bool,
 }
 
 impl Default for Mask {
@@ -107,6 +110,7 @@ impl Default for Mask {
             amplitude_expr: "clamp(1 - r / 0.5, 0, 1)".into(),
             phase_expr: "2 * theta".into(),
             strokes: vec![],
+            plate_after_paint: false,
         }
     }
 }
@@ -306,7 +310,8 @@ impl Mask {
             formula,
             peak,
             template,
-            image,
+            image: image.filter(|_| !self.plate_after_paint),
+            plate: image.filter(|_| self.plate_after_paint),
         };
         let n = g.side();
         let (first, rest) = field.samples_mut().split_at_mut(n);
@@ -341,6 +346,7 @@ struct Shader<'a> {
     peak: f64,
     template: Option<&'a [C]>,
     image: Option<&'a [C]>,
+    plate: Option<&'a [C]>,
 }
 
 impl Shader<'_> {
@@ -388,6 +394,14 @@ impl Shader<'_> {
             }
         }
         paint::paint(&self.mask.strokes, g, row, strip, cancel)?;
+        if let Some(plate) = self.plate {
+            for (z, &h) in strip.iter_mut().zip(&plate[row * g.side()..]) {
+                *z *= h;
+                if !z.is_finite() {
+                    return Err("Non-finite transmission through the image plate.".into());
+                }
+            }
+        }
         for (z, t) in data.iter_mut().zip(scratch) {
             *z *= t;
         }

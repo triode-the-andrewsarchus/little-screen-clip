@@ -144,3 +144,39 @@ fn archived_codes_replay_at_the_correct_nyquist_offset_and_physical_power() {
         assert!((v.norm_sqr() * area / power - desired).abs() < 3e-14);
     }
 }
+
+#[test]
+fn a_downstream_plate_adds_its_phase_to_paint_in_all_three_render_paths() {
+    use crate::mask::{
+        Mask,
+        paint::{Ink, Stroke},
+    };
+    let p = plane(32);
+    let g = p.grid();
+    let mid = 16 * 32 + 16;
+    let mut mask = Mask {
+        strokes: vec![Stroke {
+            points: vec![[0.; 2]],
+            radius_mm: 0.025,
+            conjugate: false,
+            ink: Ink::Phase,
+            phase_deg: 90.,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let layer = vec![C::i(); g.size()];
+    for (last, expected) in [(false, C::i()), (true, -C::from(1.))] {
+        mask.plate_after_paint = last;
+        let cancel = false.into();
+        let rendered = mask.raster(&p, None, Some(&layer), &cancel).unwrap();
+        let fixed = mask.fixed(g, Some(&layer), &cancel).unwrap();
+        let mut native = p.clone();
+        mask.modulate(&mut native, None, Some(&layer), &cancel)
+            .unwrap();
+        assert_eq!(rendered.samples(), fixed.samples());
+        assert_eq!(native.samples(), fixed.samples());
+        assert!((fixed.samples()[mid] - expected).norm() < 1e-12);
+        assert_eq!(fixed.samples()[0], C::i());
+    }
+}
