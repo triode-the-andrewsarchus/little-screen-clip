@@ -37,9 +37,11 @@ pub(super) fn number(
 impl Lab {
     pub(in super::super) fn suspend(&mut self) {
         self.job.suspend();
+        self.native.cancel();
     }
     pub(in super::super) fn reset_view(&mut self) {
         self.job = Default::default();
+        self.native = Default::default();
         self.link = None;
         self.link_error = None;
         self.editor = Default::default();
@@ -53,7 +55,7 @@ impl Lab {
         photo: &mut ImageInput,
         item: Option<&crate::ClipItem>,
         save: &mut ToolExport,
-        map: Option<&LightMap>,
+        assets: &Assets,
     ) {
         let mode = project.wave.mode;
         ui.horizontal_wrapped(|ui| {
@@ -70,6 +72,10 @@ impl Lab {
             }
         }
         let relay = project.wave.mode == Mode::Relay;
+        let native = relay && (project.wave.input.photo() || project.wave.input.map());
+        if !native && self.panel == Pane::Native {
+            self.panel = Pane::Light;
+        }
         ui.horizontal_wrapped(|ui| {
             for (p, title) in [
                 (Pane::Mask, if relay { "Mask" } else { "Setup" }),
@@ -79,6 +85,10 @@ impl Lab {
             ] {
                 ui.selectable_value(&mut self.panel, p, title);
             }
+            if native {
+                ui.selectable_value(&mut self.panel, Pane::Native, "Render")
+                    .on_hover_text("Render at the original photograph size");
+            }
         });
         ui.separator();
         ui.push_id(self.panel as u8, |ui| match self.panel {
@@ -86,9 +96,10 @@ impl Lab {
             Pane::Mask if !relay => self.experiment_controls(ui, project),
             Pane::Optics if !relay => self.beam(ui, &mut project.wave),
             Pane::Mask => self.mask(ui, project, item, save),
-            Pane::Light => self.light(ui, project, photo, item, map),
+            Pane::Light => self.light(ui, project, photo, item, assets),
             Pane::Optics => self.optics(ui, project),
             Pane::Measure => self.measure(ui, &project.wave, save),
+            Pane::Native => self.native.controls(ui, project, assets, save),
         });
         ui.separator();
         self.sampling(ui, project);
@@ -176,7 +187,7 @@ impl Lab {
         project: &mut Project,
         photo: &mut ImageInput,
         item: Option<&crate::ClipItem>,
-        map: Option<&LightMap>,
+        assets: &Assets,
     ) {
         let s = &mut project.wave;
         let picker_label = ui.strong("Object interpretation");
@@ -214,7 +225,7 @@ impl Lab {
             photo.show(ui, item);
         }
         if s.input.map() {
-            self.map_controls(ui, project, map);
+            self.map_controls(ui, project, assets.map.as_ref().map(|p| p.1.as_ref()));
         }
         let s = &mut project.wave;
         match s.input {

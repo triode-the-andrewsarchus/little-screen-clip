@@ -201,7 +201,7 @@ pub(super) fn cancelled(cancel: &AtomicBool) -> Result<(), String> {
     }
 }
 
-fn validate(s: &Settings) -> Result<(), String> {
+pub(super) fn validate(s: &Settings) -> Result<(), String> {
     if !s.valid() {
         return Err("Check grid size, wave settings and mask drawing limits.".into());
     }

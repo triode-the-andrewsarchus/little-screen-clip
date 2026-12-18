@@ -6,6 +6,7 @@ mod editor;
 mod emitter;
 mod job;
 mod mask_file;
+mod native;
 mod process;
 mod source;
 mod train;
@@ -209,6 +210,7 @@ enum Pane {
     Light,
     Optics,
     Measure,
+    Native,
 }
 #[derive(Default)]
 pub(super) struct Lab {
@@ -220,6 +222,7 @@ pub(super) struct Lab {
     editor: editor::Editor,
     display: display::Display,
     job: job::Preview,
+    native: native::Session,
     mask_input: ImageInput,
     import: super::data::Import<Jones>,
     bookmark: Option<Mask>,
@@ -379,19 +382,22 @@ impl Bench {
         }
         layout::split(ui, height, 302., |tools, canvas| {
             tools.spacing_mut().slider_width = (tools.available_width() - 181.).clamp(54., 150.);
+            lab.native.poll(tools.ctx(), &self.project, &assets);
             lab.sidebar(
                 tools,
                 &mut self.project,
                 &mut photo.input,
                 item,
                 save,
-                assets.map.as_ref().map(|p| p.1.as_ref()),
+                &assets,
             );
             if self.project.wave.mode == Mode::Train {
                 assets.scene = self.project.traced_scene().into_owned().into();
             }
             lab.job.tick(canvas.ctx(), &self.project, assets);
-            lab.show_result(canvas, &mut self.project, height);
+            if lab.panel != Pane::Native || !lab.native.view(canvas, height) {
+                lab.show_result(canvas, &mut self.project, height);
+            }
         });
         if self.project.wave.mode == Mode::Relay {
             lab.write_scene(&mut self.project);

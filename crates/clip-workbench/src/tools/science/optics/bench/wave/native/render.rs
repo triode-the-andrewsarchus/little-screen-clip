@@ -1,0 +1,307 @@
+//! A settled relay snapshot renders spectral samples sequentially. The
+//! global transforms retain the native spatial frequencies of the input.
+use super::super::super::capture::{self, solve::Pixel};
+use super::{viewer::Layer, *};
+use clip_optics::{
+    archive::Origin,
+    relay::{
+        photograph::{Exposure, Layout},
+        polarized::{Action, Axis},
+    },
+};
+use image::{Rgb32FImage, Rgba, codecs::tiff::TiffEncoder};
+use std::sync::atomic::AtomicBool;
+
+#[derive(Clone, Copy)]
+pub(super) enum Photo<'a> {
+    Rgb(&'a RgbaImage),
+    Map(&'a LightMap),
+}
+
+impl<'a> Photo<'a> {
+    pub fn get(s: &Settings, assets: &'a Assets) -> Result<Self, String> {
+        if s.input.map() {
+            assets
+                .map
+                .as_ref()
+                .map(|v| Self::Map(&v.1))
+                .ok_or("Apply a Stokes photo first.".into())
+        } else {
+            assets
+                .photo
+                .as_ref()
+                .map(|v| Self::Rgb(&v.1))
+                .ok_or("Load an input photograph first.".into())
+        }
+    }
+    fn size(self) -> [u32; 2] {
+        match self {
+            Self::Rgb(img) => [img.width(), img.height()],
+            Self::Map(map) => map.size,
+        }
+    }
+    fn rgb(self, i: usize) -> [f32; 3] {
+        match self {
+            Self::Rgb(img) => {
+                let w = img.width() as usize;
+                source::linear(img[((i % w) as u32, (i / w) as u32)].0)
+            }
+            Self::Map(map) => map.pixels[i].i,
+        }
+    }
+    fn state(self, i: usize, band: Option<usize>) -> [f64; 4] {
+        match self {
+            Self::Map(map) => map.pixels[i].state(band),
+            _ => [source::channel(self.rgb(i), band), 0., 0., 0.],
+        }
+    }
+    fn original(self, upright: bool) -> RgbaImage {
+        let [w, h] = self.size();
+        RgbaImage::from_fn(w, h, |x, y| {
+            let k = (y * w + x) as usize;
+            let i = if upright { k } else { (w * h) as usize - 1 - k };
+            let [r, g, b] = self.rgb(i).map(egui::ecolor::gamma_u8_from_linear_f32);
+            Rgba([r, g, b, 255])
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Plan {
+    pub layout: Layout,
+    pub size: [u32; 2],
+    pub pitch_mm: f64,
+    pub mib: usize,
+    pub upright: bool,
+    pub polarized: bool,
+}
+
+fn working_memory(
+    s: &Settings,
+    assets: &Assets,
+    layout: Layout,
+    polarized: bool,
+) -> Result<usize, String> {
+    let planes = if polarized {
+        4
+    } else if s.coherence() < 1. || s.mask.preset == Preset::Matched && s.patch.is_some() {
+        2
+    } else {
+        1
+    };
+    // Include image-mask conversion scratch, result crop, paint strips,
+    // source comparison, and the small-grid out-of-place FFT scratch.
+    let extra = if s.image_mask != ImageMask::Off {
+        32
+    } else {
+        0
+    };
+    let per_pixel = if polarized { 96 } else { 32 };
+    let bytes =
+        (layout.side() * layout.side()) * (planes * 16 + extra) + layout.pixels() * per_pixel;
+    // Resizing the imported mask also holds a linear copy of its
+    // source resolution, independent of the output window.
+    let mask_source = assets
+        .mask
+        .as_ref()
+        .filter(|_| extra > 0)
+        .map_or(0, |(_, m)| m.len() * 3);
+    let mib = (bytes + mask_source).div_ceil(1 << 20) + 64;
+    if mib > 3072 {
+        return Err(format!(
+            "This render needs about {mib} MiB, over the 3072 MiB working limit. Reduce padding or crop the original."
+        ));
+    }
+    Ok(mib)
+}
+
+impl Plan {
+    pub fn new(p: &Project, assets: &Assets, options: Options) -> Result<Self, String> {
+        let s = &p.wave;
+        process::validate(s)?;
+        if s.mode != Mode::Relay || !(s.input.map() || s.input.photo()) {
+            return Err("Choose a photograph in the 4f processor.".into());
+        }
+        let size = Photo::get(s, assets)?.size();
+        capture::check_dimensions(size.into())?;
+        let layout = Layout::new(size, options.padding)?;
+        let polarized = s.input == Input::StokesEmitter
+            || s.input == Input::Emitter
+                && (s.polarized.pupil.action != Action::Both || options.retain);
+        let nm = s.reference_nm(p.nm);
+        let grid = layout.grid(s.width_mm, nm)?;
+        let pitch_mm = if s.relay.model == Model::Ideal {
+            grid.pitch_mm() * s.relay.magnification(nm).abs()
+        } else {
+            grid.pitch_mm()
+        };
+        let mib = working_memory(s, assets, layout, polarized)?;
+        Ok(Self {
+            size,
+            layout,
+            pitch_mm,
+            mib,
+            upright: options.upright,
+            polarized,
+        })
+    }
+}
+
+pub(super) struct Print {
+    pub rgb: Arc<Rgb32FImage>,
+    pub before: Layer,
+    pub after: Layer,
+    pub map: Option<Arc<LightMap>>,
+    pub warnings: Vec<String>,
+    pub millis: u128,
+}
+
+pub(super) fn tiff(image: &Rgb32FImage) -> Result<Vec<u8>, String> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    image
+        .write_with_encoder(TiffEncoder::new(&mut cursor))
+        .map_err(|e| e.to_string())?;
+    Ok(cursor.into_inner())
+}
+
+fn store(dst: &mut [f32; 3], band: Option<usize>, value: f32) {
+    if let Some(k) = band {
+        dst[k] = value;
+    } else {
+        dst.fill(value);
+    }
+}
+
+struct Detector {
+    rgb: Vec<[f32; 3]>,
+    pixels: Vec<Pixel>,
+    warnings: Vec<String>,
+}
+
+impl Detector {
+    fn band(
+        &mut self,
+        beam: &Exposure<'_>,
+        source: Photo<'_>,
+        s: &Settings,
+        band: Option<usize>,
+    ) -> Result<(), String> {
+        if !self.pixels.is_empty() {
+            let states = beam.stokes(s.polarized.pupil, |i| source.state(i, band))?;
+            let analyzer = s.polarized.detector.basis();
+            for ((p, rgb), state) in self.pixels.iter_mut().zip(&mut self.rgb).zip(states) {
+                let value = if s.polarized.analyze {
+                    analyzer.analyze(state.map(f64::from)) as f32
+                } else {
+                    state[0]
+                };
+                store(rgb, band, value);
+                for (dst, value) in [&mut p.i, &mut p.q, &mut p.u, &mut p.v]
+                    .into_iter()
+                    .zip(state)
+                {
+                    store(dst, band, value);
+                }
+            }
+        } else {
+            let analyzer = Axis {
+                angle_deg: s.analyzer,
+                ellipticity_deg: 0.,
+            }
+            .basis();
+            let field = |i| {
+                let t = if s.input == Input::AnalyzerSlide {
+                    analyzer.analyze(source.state(i, band))
+                } else {
+                    source::channel(source.rgb(i), band)
+                };
+                source::interpret(s.input, t.max(0.))
+            };
+            let signal = beam.scalar(s.coherence(), s.patch, field)?;
+            self.warnings.extend(signal.warnings);
+            let gain = if s.input == Input::Emitter && s.polarized.analyze {
+                0.5
+            } else {
+                1.
+            };
+            for (dst, value) in self.rgb.iter_mut().zip(signal.values) {
+                store(dst, band, gain * value);
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn render(
+    ctx: &egui::Context,
+    plan: Plan,
+    s: &Settings,
+    nm: f64,
+    assets: &Assets,
+    progress: &Progress,
+    cancel: &AtomicBool,
+) -> Result<Print, String> {
+    let start = std::time::Instant::now();
+    let source = Photo::get(s, assets)?;
+    let length = plan.layout.pixels();
+    let mut detector = Detector {
+        rgb: vec![[0.; 3]; length],
+        pixels: if plan.polarized {
+            vec![Pixel::default(); length]
+        } else {
+            vec![]
+        },
+        warnings: vec![],
+    };
+    let channels: &[Option<usize>] = if s.rgb {
+        &[Some(0), Some(1), Some(2)]
+    } else {
+        &[None]
+    };
+    progress.begin("Propagating wavelengths", channels.len());
+    for &channel in channels {
+        process::cancelled(cancel)?;
+        let nm = channel.map_or(nm, |i| s.wavelengths[i]);
+        let mut beam = Exposure {
+            layout: plan.layout,
+            grid: plan.layout.grid(s.width_mm, nm)?,
+            relay: &s.relay,
+            mask: &s.mask,
+            image_mask: None,
+            reference_nm: s.reference_nm(nm),
+            upright: plan.upright,
+            cancel,
+        };
+        let image = source::image_mask(s, assets, beam.pupil()?)?;
+        beam.image_mask = image.as_deref();
+        detector.band(&beam, source, s, channel)?;
+        progress.advance();
+    }
+    process::cancelled(cancel)?;
+    progress.begin("Preparing original pixels", 2);
+    let output = display::expose(&detector.rgb, plan.size, s.normalize, s.exposure);
+    let after = Layer::new(ctx, output);
+    progress.advance();
+    process::cancelled(cancel)?;
+    let before = Layer::new(ctx, source.original(plan.upright));
+    progress.advance();
+    let [w, h] = plan.size;
+    let rgb = Rgb32FImage::from_raw(w, h, detector.rgb.into_flattened())
+        .ok_or("Invalid detector crop.")?;
+    let map = (!detector.pixels.is_empty()).then(|| {
+        let mut map = LightMap::new(plan.size, detector.pixels, Origin::Generated);
+        map.pitch_mm = Some(plan.pitch_mm);
+        map.simulation = Some(emitter::simulation(s, assets, nm));
+        Arc::new(map)
+    });
+    detector.warnings.sort();
+    detector.warnings.dedup();
+    Ok(Print {
+        rgb: Arc::new(rgb),
+        map,
+        before,
+        after,
+        warnings: detector.warnings,
+        millis: start.elapsed().as_millis(),
+    })
+}

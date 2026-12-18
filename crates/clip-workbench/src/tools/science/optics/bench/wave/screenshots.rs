@@ -92,6 +92,17 @@ fn render_workbench() {
         std::thread::sleep(Duration::from_millis(20));
         h.step();
     }
+    let point = egui::pos2(717., 441.);
+    h.hover_at(point);
+    h.step();
+    h.drag_at(point);
+    h.step();
+    h.drop_at(point);
+    h.hover_at(egui::pos2(938., 84.));
+    for _ in 0..8 {
+        std::thread::sleep(Duration::from_millis(14));
+        h.step();
+    }
     capture(&mut h, "capture");
     h.get_by_label("Use in 4f").click();
     h.run_steps(3);
@@ -110,4 +121,22 @@ fn render_workbench() {
     bench.project.wave.mask.radius_mm = 0.18;
     bench.wave.panel = Pane::Mask;
     capture(&mut h, "photograph");
+    h.get_by_label("Render").click();
+    h.run_steps(3);
+    h.get_by_label("Render original pixels").click();
+    h.run_steps(3);
+    let start = Instant::now();
+    while h.query_by_label("Copy rendered photo").is_none() {
+        assert!(
+            start.elapsed() < Duration::from_secs(90),
+            "Original 4f render did not finish"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+        h.step();
+    }
+    h.get_by_label("Split input").click();
+    h.hover_at(egui::pos2(951., 414.));
+    capture(&mut h, "native");
+    h.set_size(vec2(680., 490.));
+    capture(&mut h, "native-small");
 }

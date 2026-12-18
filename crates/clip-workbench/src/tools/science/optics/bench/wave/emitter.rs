@@ -193,20 +193,24 @@ impl Detector {
             Origin::Generated,
         );
         map.pitch_mm = Some(grid.pitch_mm());
-        let source = if s.mode != Mode::Relay && !s.object_beam {
-            Some(Origin::Generated)
-        } else if s.input.map() {
-            assets.map.as_ref().map(|v| v.1.origin)
-        } else if s.input.photo() {
-            None
-        } else {
-            Some(Origin::Generated)
-        };
-        map.simulation = Some(Simulation {
-            source,
-            rgb: s.rgb,
-            wavelengths_nm: if s.rgb { s.wavelengths } else { [nm; 3] },
-        });
+        map.simulation = Some(simulation(s, assets, nm));
         Some(ResultImage::from_map(ctx, map, None))
+    }
+}
+
+pub(super) fn simulation(s: &Settings, assets: &Assets, nm: f64) -> Simulation {
+    let source = if s.mode != Mode::Relay && !s.object_beam {
+        Some(Origin::Generated)
+    } else if s.input.map() {
+        assets.map.as_ref().map(|v| v.1.origin)
+    } else if s.input.photo() {
+        None
+    } else {
+        Some(Origin::Generated)
+    };
+    Simulation {
+        source,
+        rgb: s.rgb,
+        wavelengths_nm: if s.rgb { s.wavelengths } else { [nm; 3] },
     }
 }

@@ -195,16 +195,24 @@ impl ColorPlanes {
 pub(super) use super::super::visual::phase_color;
 
 pub(super) fn rgb(data: &[[f32; 3]], g: Grid, normalize: bool, exposure: f32) -> RgbaImage {
+    expose(data, [g.side() as u32; 2], normalize, exposure)
+}
+
+pub(super) fn expose(
+    data: &[[f32; 3]],
+    [w, h]: [u32; 2],
+    normalize: bool,
+    exposure: f32,
+) -> RgbaImage {
     let max = if normalize {
         data.iter().flatten().copied().fold(1e-12, f32::max)
     } else {
         1.
     };
     let gain = exposure.exp2() / max;
-    let n = g.side() as u32;
-    RgbaImage::from_fn(n, n, |x, y| {
+    RgbaImage::from_fn(w, h, |x, y| {
         let [r, g, b] =
-            data[(x + y * n) as usize].map(|v| gamma_u8_from_linear_f32((v * gain).max(0.)));
+            data[(x + y * w) as usize].map(|v| gamma_u8_from_linear_f32((v * gain).max(0.)));
         Rgba([r, g, b, 255])
     })
 }

@@ -10,7 +10,7 @@ use little_clip_core::jobs::task::{AsyncSlot, Task};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, PartialEq)]
-struct Key {
+pub(super) struct Key {
     settings: Settings,
     nm: f64,
     photo: Option<TextureId>,
@@ -20,6 +20,17 @@ struct Key {
 }
 
 impl Key {
+    pub(super) fn new(project: &Project, assets: &Assets) -> Self {
+        let s = &project.wave;
+        Self {
+            settings: s.clone(),
+            scene: assets.scene.clone(),
+            nm: project.nm,
+            photo: assets.source_id(s.input),
+            mask: assets.mask.as_ref().map(|p| p.0),
+            complex: assets.complex.as_ref().map(|a| FieldId(Arc::downgrade(a))),
+        }
+    }
     fn live_frame_for(&self, next: &Self) -> bool {
         let a = &self.settings;
         let b = &next.settings;
@@ -92,14 +103,7 @@ impl Preview {
 
     pub fn tick(&mut self, ctx: &egui::Context, project: &Project, assets: Assets) {
         let s = &project.wave;
-        let mut key = Key {
-            settings: s.clone(),
-            scene: assets.scene.clone(),
-            nm: project.nm,
-            photo: assets.source_id(s.input),
-            mask: assets.mask.as_ref().map(|p| p.0),
-            complex: assets.complex.as_ref().map(|a| FieldId(Arc::downgrade(a))),
-        };
+        let mut key = Key::new(project, &assets);
         let now = Instant::now();
         if self.desired.as_ref() != Some(&key) {
             self.desired = Some(key.clone());

@@ -9,11 +9,15 @@ use image::{
 };
 use std::f64::consts::TAU;
 
+pub(super) fn linear([r, g, b, a]: [u8; 4]) -> [f32; 3] {
+    static LUT: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    let lut = LUT.get_or_init(|| std::array::from_fn(|i| linear_f32_from_gamma_u8(i as u8)));
+    [r, g, b].map(|v| lut[v as usize] * (a as f32 / 255.))
+}
+
 fn linear_image(image: &RgbaImage, side: usize, fit: bool) -> Rgb32FImage {
-    let lut: [f32; 256] = std::array::from_fn(|i| linear_f32_from_gamma_u8(i as u8));
     let linear = Rgb32FImage::from_fn(image.width(), image.height(), |x, y| {
-        let [r, g, b, a] = image[(x, y)].0;
-        Rgb([r, g, b].map(|v| lut[v as usize] * (a as f32 / 255.)))
+        Rgb(linear(image[(x, y)].0))
     });
     let (w, h) = if fit {
         fitted([image.width(), image.height()], side)
@@ -29,7 +33,7 @@ pub(super) fn fitted([w, h]: [u32; 2], side: usize) -> (u32, u32) {
     (scaled(w), scaled(h))
 }
 
-fn channel([r, g, b]: [f32; 3], band: Option<usize>) -> f64 {
+pub(super) fn channel([r, g, b]: [f32; 3], band: Option<usize>) -> f64 {
     f64::from(band.map_or(0.2126 * r + 0.7152 * g + 0.0722 * b, |k| [r, g, b][k]))
 }
 
@@ -58,6 +62,14 @@ pub(super) fn image_mask(s: &Settings, assets: &Assets, g: Grid) -> Result<Optio
     ))
 }
 
+pub(super) fn interpret(input: Input, t: f64) -> C {
+    match input {
+        Input::Amplitude => C::from(t),
+        Input::Phase => phasor(t),
+        _ => C::from(t.sqrt()),
+    }
+}
+
 fn slide(s: &Settings, assets: &Assets, g: Grid, band: Option<usize>) -> Result<Field, String> {
     let img = &assets
         .photo
@@ -72,11 +84,7 @@ fn slide(s: &Settings, assets: &Assets, g: Grid, band: Option<usize>) -> Result<
     let top = g.side() / 2 - h / 2;
     for (x, y, pixel) in img.enumerate_pixels() {
         let t = channel(pixel.0, band).max(0.);
-        data[(top + y as usize) * g.side() + left + x as usize] = match s.input {
-            Input::Amplitude => C::from(t),
-            Input::Phase => phasor(t),
-            _ => C::from(t.sqrt()),
-        };
+        data[(top + y as usize) * g.side() + left + x as usize] = interpret(s.input, t);
     }
     Field::from_samples(g, data)
 }

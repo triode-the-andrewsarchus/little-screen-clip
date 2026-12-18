@@ -227,7 +227,7 @@ fn experiment_inspector_and_all_planes_fit_both_workbench_layouts() {
                     ));
                 }
                 layout::split(ui, 610., 302., |left, right| {
-                    lab.sidebar(left, p, photo, None, save, None);
+                    lab.sidebar(left, p, photo, None, save, &Assets::default());
                     lab.show_result(right, p, 610.);
                 });
             },

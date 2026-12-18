@@ -29,6 +29,7 @@ mod sampling;
 mod snap;
 mod source;
 mod spectrum;
+mod tiles;
 mod trace;
 mod visual;
 mod wave;
