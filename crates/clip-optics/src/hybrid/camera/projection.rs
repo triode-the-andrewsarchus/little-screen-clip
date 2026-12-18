@@ -73,10 +73,10 @@ impl Cell {
         }
         Ok(det > 0.)
     }
-    fn rasterize(
+    fn rasterize<const N: usize>(
         self,
-        patch: &mut Patch,
-        source: Source<'_>,
+        patch: &mut Patch<N>,
+        source: Source<'_, [f32; N]>,
         n: usize,
         corner: [usize; 2],
         cancel: &AtomicBool,
@@ -86,7 +86,8 @@ impl Cell {
             check(cancel)?;
             let start = y.pixel * source.size[0];
             for x in &xs {
-                let flux = f64::from(source.irradiance[start + x.pixel]) * x.weight * y.weight;
+                let flux =
+                    source.irradiance[start + x.pixel].map(|v| f64::from(v) * x.weight * y.weight);
                 let q = self.corners(x.range, y.range);
                 patch.deposit(q, flux, cancel)?;
             }
@@ -197,14 +198,14 @@ impl Mesh {
 
     /// A field node sees parts of up to four adjacent cells. Accumulate
     /// only their bounding rectangle and the necessary sensor guard band.
-    pub fn project(
+    pub fn project<const N: usize>(
         &self,
         i: usize,
-        source: Source<'_>,
+        source: Source<'_, [f32; N]>,
         screen: [usize; 2],
         radius: usize,
         cancel: &AtomicBool,
-    ) -> Result<Patch, String> {
+    ) -> Result<Patch<N>, String> {
         let n = self.intervals;
         let (x, y) = (i % (n + 1), i / (n + 1));
         let mut vertices = Vec::with_capacity(16);

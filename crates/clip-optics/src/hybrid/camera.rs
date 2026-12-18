@@ -190,16 +190,16 @@ impl Spot {
 
 /// Equal-area source pixels, constant within each pixel, in linear units.
 #[derive(Clone, Copy)]
-pub struct Source<'a> {
+pub struct Source<'a, T = f32> {
     pub size: [usize; 2],
     pub span_mm: [f64; 2],
-    pub irradiance: &'a [f32],
+    pub irradiance: &'a [T],
 }
-impl Source<'_> {
-    fn area(self) -> f64 {
+impl<T> Source<'_, T> {
+    fn area(&self) -> f64 {
         self.span_mm[0] * self.span_mm[1] / self.irradiance.len() as f64
     }
-    fn check(self) -> Result<(), String> {
+    fn check_shape(&self) -> Result<(), String> {
         let [w, h] = self.size;
         if w.max(h) > 32768
             || w.checked_mul(h) != Some(self.irradiance.len())
@@ -212,10 +212,21 @@ impl Source<'_> {
                     .into(),
             );
         }
+        Ok(())
+    }
+}
+
+impl<'a> Source<'a> {
+    fn mono(self) -> Result<Source<'a, [f32; 1]>, String> {
+        self.check_shape()?;
         if self.irradiance.iter().any(|v| !(0.0..=1e18).contains(v)) {
             return Err("Source irradiance must be finite and nonnegative.".into());
         }
-        Ok(())
+        Ok(Source {
+            size: self.size,
+            span_mm: self.span_mm,
+            irradiance: self.irradiance.as_chunks::<1>().0,
+        })
     }
 }
 
@@ -346,7 +357,7 @@ impl Atlas {
         cancel: &AtomicBool,
     ) -> Result<Exposure, String> {
         check(cancel)?;
-        source.check()?;
+        let mono = source.mono()?;
         let [w, h] = detector.checked_size()?;
         let pitch = detector.subpitch_mm();
         let mut screen = vec![0.; w * h];
@@ -361,12 +372,12 @@ impl Atlas {
                 continue;
             };
             let blur = Kernel::new(spot, pitch)?;
-            let patch = mesh.project(i, source, [w, h], blur.radius, cancel)?;
-            let passed = patch.total * spot.power * source.area();
+            let patch = mesh.project(i, mono, [w, h], blur.radius, cancel)?;
+            let passed = patch.total[0] * spot.power * source.area();
             flux.transmitted += passed;
             flux.truncated += passed * blur.lost;
             let gain = spot.power * source.area() / pitch.powi(2);
-            blur.convolve(patch, &mut screen, w, gain, cancel)?;
+            blur.convolve(patch.plane(0), &mut screen, w, gain, cancel)?;
         }
         flux.landed = screen.iter().sum::<f64>() * pitch.powi(2);
         let samples = detector.integrate(&screen, cancel)?;

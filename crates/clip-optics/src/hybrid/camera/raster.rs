@@ -7,12 +7,20 @@ use std::{ops::Range, sync::atomic::AtomicBool};
 
 type Quad = [V; 4];
 
-pub(super) struct Patch {
+pub(super) struct Plane<'a> {
     pub origin: [isize; 2],
     pub size: [usize; 2],
-    pub data: Vec<f64>,
+    pub data: &'a [f64],
+}
+
+/// Clip each projected footprint once, then apply its positive area weights
+/// to all signed components. Separate planes feed the convolution tiles.
+pub(super) struct Patch<const N: usize> {
+    pub origin: [isize; 2],
+    pub size: [usize; 2],
+    data: [Vec<f64>; N],
     /// Fractionally weighted source sum, including out-of-view points.
-    pub total: f64,
+    pub total: [f64; N],
 }
 
 pub(super) fn bounds(vertices: &[V]) -> [V; 2] {
@@ -79,7 +87,21 @@ impl Polygon {
     }
 }
 
-impl Patch {
+impl<const N: usize> Patch<N> {
+    pub fn plane(&self, k: usize) -> Plane<'_> {
+        Plane {
+            origin: self.origin,
+            size: self.size,
+            data: &self.data[k],
+        }
+    }
+
+    fn add(&mut self, i: usize, density: [f64; N], area: f64) {
+        for (dst, value) in self.data.iter_mut().zip(density) {
+            dst[i] += value * area;
+        }
+    }
+
     pub fn new(extent: [V; 2], screen: [usize; 2], radius: usize) -> Self {
         let start = std::array::from_fn(|k| {
             extent[0][k]
@@ -94,19 +116,21 @@ impl Patch {
         Self {
             origin: start,
             size,
-            data: vec![0.; size[0] * size[1]],
-            total: 0.,
+            data: std::array::from_fn(|_| vec![0.; size[0] * size[1]]),
+            total: [0.; N],
         }
     }
 
     pub fn deposit(
         &mut self,
         vertices: Quad,
-        flux: f64,
+        flux: [f64; N],
         cancel: &AtomicBool,
     ) -> Result<(), String> {
-        self.total += flux;
-        if self.data.is_empty() || flux == 0. {
+        for (sum, value) in self.total.iter_mut().zip(flux) {
+            *sum += value;
+        }
+        if self.size.contains(&0) || flux == [0.; N] {
             return Ok(());
         }
         let [left, top] = self.origin;
@@ -125,7 +149,7 @@ impl Patch {
                     .into(),
             );
         }
-        let density = flux / area;
+        let density = flux.map(|v| v / area);
         let [w, _] = self.size;
         // The common axis-aligned camera is separable. This path also
         // handles both signs of magnification and wholly contained cells.
@@ -133,9 +157,9 @@ impl Patch {
         if (bounding - area).abs() <= 1e-11 * area {
             for j in y {
                 check(cancel)?;
-                let row = density * overlap(j, lo.y, hi.y);
+                let row = overlap(j, lo.y, hi.y);
                 for i in x.clone() {
-                    self.data[j * w + i] += row * overlap(i, lo.x, hi.x);
+                    self.add(j * w + i, density, row * overlap(i, lo.x, hi.x));
                 }
             }
         } else {
@@ -147,7 +171,7 @@ impl Patch {
     fn clipped(
         &mut self,
         q: Quad,
-        density: f64,
+        density: [f64; N],
         x: Range<usize>,
         y: Range<usize>,
         cancel: &AtomicBool,
@@ -163,7 +187,7 @@ impl Patch {
             let b = x.end.min(hi.x.ceil() as usize);
             for i in a..b {
                 let cell = Polygon::strip(row.slice(), 0, i);
-                self.data[j * self.size[0] + i] += density * area(cell.slice());
+                self.add(j * self.size[0] + i, density, area(cell.slice()));
             }
         }
         Ok(())
@@ -172,4 +196,30 @@ impl Patch {
 
 fn overlap(i: usize, lo: f64, hi: f64) -> f64 {
     hi.min(i as f64 + 1.) - lo.max(i as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signed_stokes_components_share_the_same_sheared_pixel_footprints() {
+        let mask = [1., -0.3, 0.5, -0.1];
+        let mut patch = Patch::new([V::zeros(), V::new(6., 6.)], [6, 6], 1);
+        let q = [
+            V::new(1., 0.25),
+            V::new(4., 1.75),
+            V::new(3.25, 4.),
+            V::new(0.75, 3.5),
+        ];
+        patch.deposit(q, mask, &false.into()).unwrap();
+        assert_eq!(patch.total, mask);
+        for (k, weight) in mask.into_iter().enumerate() {
+            let plane = patch.plane(k);
+            assert!((plane.data.iter().sum::<f64>() - weight).abs() < 1e-12);
+            for (&value, &i) in plane.data.iter().zip(patch.plane(0).data) {
+                assert!((value - weight * i).abs() < 1e-13);
+            }
+        }
+    }
 }

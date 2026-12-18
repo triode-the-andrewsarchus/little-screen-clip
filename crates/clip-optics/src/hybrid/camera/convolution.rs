@@ -2,7 +2,7 @@
 //! directly. Larger ones reuse a padded FFT of the kernel for all tiles.
 //! Every tile owns disjoint **input** samples and accumulates its entire
 //! output halo. Cropping happens after convolution, including at edges.
-use super::{Blur, Grid, MAX_RADIUS, Spot, check, raster::Patch};
+use super::{Blur, Grid, MAX_RADIUS, Spot, check, raster::Plane};
 use crate::{C, field::Field};
 use std::sync::atomic::AtomicBool;
 
@@ -96,13 +96,13 @@ impl Kernel {
 
     pub fn convolve(
         self,
-        patch: Patch,
+        patch: Plane<'_>,
         out: &mut [f64],
         width: usize,
         gain: f64,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
-        if patch.data.is_empty() || patch.total == 0. || self.taps.is_empty() {
+        if self.taps.is_empty() || !patch.data.iter().any(|&v| v != 0.) {
             return Ok(());
         }
         let mut target = Target { out, width, gain };
@@ -133,7 +133,12 @@ impl Target<'_> {
         }
     }
 
-    fn direct(&mut self, patch: &Patch, taps: &[Tap], cancel: &AtomicBool) -> Result<(), String> {
+    fn direct(
+        &mut self,
+        patch: &Plane<'_>,
+        taps: &[Tap],
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
         let [x, y] = patch.origin;
         for (j, row) in patch.data.chunks_exact(patch.size[0]).enumerate() {
             check(cancel)?;
@@ -178,7 +183,7 @@ impl Transfer {
 
     fn accumulate(
         &self,
-        patch: &Patch,
+        patch: &Plane<'_>,
         target: &mut Target<'_>,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
