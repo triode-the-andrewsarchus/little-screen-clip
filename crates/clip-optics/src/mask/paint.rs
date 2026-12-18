@@ -1,11 +1,30 @@
-//! Nondestructive Fourier-plane drawing in millimeters. Geometry is
-//! rasterized again for each wavelength and output sampling.
+//! Nondestructive drawing on sampled optical planes. Geometry in millimeters
+//! is rasterized again for each wavelength, resolution and image tile.
 use super::{C, falloff};
 use crate::field::Grid;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub type Point = [f64; 2];
+
+/// A rectangular tile with square pixels. `origin_px` locates the zero
+/// of the physical coordinates relative to the tile's top-left pixel center.
+#[derive(Clone, Copy, Debug)]
+pub struct Raster {
+    pub size: [usize; 2],
+    pub origin_px: Point,
+    pub pitch_mm: f64,
+}
+
+impl Raster {
+    pub fn xy(self, x: usize, y: usize) -> Point {
+        let [cx, cy] = self.origin_px;
+        [
+            (x as f64 - cx) * self.pitch_mm,
+            (y as f64 - cy) * self.pitch_mm,
+        ]
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Shape {
@@ -154,28 +173,27 @@ impl Stroke {
 
     fn raster_part(
         &self,
-        g: Grid,
+        g: Raster,
         points: &[Point],
         coverage: &mut [f32],
         cancel: &AtomicBool,
     ) -> Result<(), String> {
-        let n = g.side();
-        let pitch = g.pitch_mm();
-        let ([x0, y0], [x1, y1]) = {
-            let [lo, hi] = self.bounds(points);
-            let index = |v: f64| (v / pitch + n as f64 / 2.).clamp(0., n as f64) as usize;
-            (
-                lo.map(|v| index(v - pitch)),
-                hi.map(|v| index(v + 2. * pitch)),
-            )
+        let pitch = g.pitch_mm;
+        let [lo, hi] = self.bounds(points);
+        let corner = |at: Point, margin: f64| -> [usize; 2] {
+            std::array::from_fn(|k| {
+                (at[k] / pitch + g.origin_px[k] + margin).clamp(0., g.size[k] as f64) as usize
+            })
         };
+        let [x0, y0] = corner(lo, -1.);
+        let [x1, y1] = corner(hi, 2.);
         for y in y0..y1 {
             if cancel.load(Ordering::Relaxed) {
                 return Err("Cancelled".into());
             }
             for x in x0..x1 {
-                let i = x + y * n;
-                let point = g.xy(i);
+                let i = x + y * g.size[0];
+                let point = g.xy(x, y);
                 let sd = if self.shape == Shape::Brush {
                     line_distance(point, points[0], points[points.len() - 1]) - self.radius_mm
                 } else {
@@ -184,6 +202,35 @@ impl Stroke {
                 let a = falloff(sd, self.feather_mm.max(pitch)) as f32;
                 coverage[i] = coverage[i].max(a);
             }
+        }
+        Ok(())
+    }
+
+    /// Rasterize one stroke into a zeroed or reused tile. Overlapping
+    /// segments take the maximum coverage so slow strokes do not darken.
+    pub fn coverage(
+        &self,
+        tile: Raster,
+        dest: &mut [f32],
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        if tile.size[0].checked_mul(tile.size[1]) != Some(dest.len())
+            || !tile.origin_px.iter().all(|v| v.is_finite())
+            || !(1e-12..=1e8).contains(&tile.pitch_mm)
+            || !self.valid()
+        {
+            return Err("Invalid stroke or drawing surface.".into());
+        }
+        dest.fill(0.);
+        if self.points.is_empty() {
+            return Ok(());
+        }
+        if self.shape == Shape::Brush && self.points.len() > 1 {
+            for segment in self.points.windows(2) {
+                self.raster_part(tile, segment, dest, cancel)?;
+            }
+        } else {
+            self.raster_part(tile, &self.points, dest, cancel)?;
         }
         Ok(())
     }
@@ -199,13 +246,15 @@ impl Stroke {
             return Ok(());
         }
         let mut coverage = vec![0f32; g.size()];
-        if self.shape == Shape::Brush && self.points.len() > 1 {
-            for segment in self.points.windows(2) {
-                self.raster_part(g, segment, &mut coverage, cancel)?;
-            }
-        } else {
-            self.raster_part(g, &self.points, &mut coverage, cancel)?;
-        }
+        self.coverage(
+            Raster {
+                size: [g.side(); 2],
+                origin_px: [(g.side() / 2) as f64; 2],
+                pitch_mm: g.pitch_mm(),
+            },
+            &mut coverage,
+            cancel,
+        )?;
         let phase = self.phase_deg.to_radians();
         for (i, z) in dest.iter_mut().enumerate() {
             let other = g.opposite(i);
@@ -237,5 +286,41 @@ impl Stroke {
             *z += w * (target - *z);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn translated_rows_match_monolithic_rectangular_paint() {
+        let s = Stroke {
+            points: vec![[-0.3, -0.17], [0.42, 0.2], [0.5, 0.25]],
+            feather_mm: 0.014,
+            ..Default::default()
+        };
+        let tile = Raster {
+            size: [73, 51],
+            pitch_mm: 0.015,
+            origin_px: [36., 25.],
+        };
+        let mut whole = vec![0.; 73 * 51];
+        let mut part = vec![1.; 73 * 9];
+        let cancel = false.into();
+        s.coverage(tile, &mut whole, &cancel).unwrap();
+        assert!(whole.iter().any(|&v| v > 0.5));
+        s.coverage(
+            Raster {
+                size: [73, 9],
+                origin_px: [36., 25. - 31.],
+                ..tile
+            },
+            &mut part,
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(part, &whole[31 * 73..40 * 73]);
+        assert!(s.coverage(tile, &mut part, &cancel).is_err());
     }
 }
