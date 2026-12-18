@@ -26,6 +26,7 @@ fn native_layout_preserves_aspect_and_every_inverted_sample() {
             assert!((f.grid.pitch_mm() / g.pitch_mm() - 1.5).abs() < 1e-12);
             assert!((f.power() / original - 1.).abs() < 2e-13);
             for i in 0..l.pixels() {
+                assert_eq!(l.source(l.object_index(i)), Some(i));
                 let v = f.data[l.detector(i, true)];
                 assert_eq!(v, f.data[l.detector(l.pixels() - 1 - i, false)]);
                 assert!(

@@ -22,6 +22,7 @@ struct FirstKey {
     complex: Option<FieldId>,
     amplitude: String,
     phase: String,
+    object_mask: Mask,
     analyzer: f64,
     dual: bool,
     illumination: clip_optics::illumination::Source,
@@ -35,6 +36,7 @@ pub(super) struct Incident {
     /// Uniform incident polarization reuses the one scalar first lens.
     pub partner: Option<Front>,
     pub light: Option<Arc<Emitter>>,
+    pub transparency: Option<Arc<Data>>,
 }
 
 #[derive(Clone, Default)]
@@ -100,6 +102,19 @@ impl Cache {
     }
 }
 
+impl Settings {
+    pub(super) fn transparency(
+        &self,
+        g: Grid,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Field>, String> {
+        if self.object_mask.is_clear() {
+            return Ok(None);
+        }
+        self.object_mask.fixed(g, None, cancel).map(Some)
+    }
+}
+
 impl Band<'_> {
     fn first_key(&self) -> Result<FirstKey, String> {
         let (s, assets) = (self.s, self.assets);
@@ -112,6 +127,7 @@ impl Band<'_> {
             complex: assets.complex.as_ref().map(|a| FieldId(Arc::downgrade(a))),
             amplitude: s.amplitude.clone(),
             phase: s.phase.clone(),
+            object_mask: s.object_mask.clone(),
             analyzer: s.analyzer,
             dual: s.jones_relay() && s.input == Input::Complex,
             illumination: if s.coherence() == 0. {
@@ -125,11 +141,27 @@ impl Band<'_> {
     }
 
     fn launch(&self, key: &FirstKey) -> Result<Incident, String> {
-        let (s, assets, cancel) = (self.s, self.assets, self.cancel);
-        if s.input.independent() {
-            return emitter::incident(s, assets, self.nm, self.channel, cancel);
+        let s = self.s;
+        let plate = s.transparency(key.grid, self.cancel)?;
+        let mut beam = if s.input.independent() {
+            self.emitter(plate.as_ref())?
+        } else {
+            self.illuminated(key, plate.as_ref())?
+        };
+        if self.reference() {
+            beam.transparency = plate.map(|f| Arc::new(Data::Scalar(f)));
         }
-        let prepare = |obj| {
+        Ok(beam)
+    }
+
+    fn illuminated(&self, key: &FirstKey, plate: Option<&Field>) -> Result<Incident, String> {
+        let (s, assets, cancel) = (self.s, self.assets, self.cancel);
+        let prepare = |mut obj: Field| {
+            if let Some(screen) = plate {
+                for (value, &t) in obj.samples_mut().iter_mut().zip(screen.samples()) {
+                    *value *= t;
+                }
+            }
             s.relay.prepare_lit(
                 obj,
                 key.illumination,
@@ -151,6 +183,7 @@ impl Band<'_> {
             front,
             partner,
             light: None,
+            transparency: None,
         })
     }
 }
@@ -158,6 +191,7 @@ impl Band<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Plane {
     Object,
+    Transparency,
     Spectrum,
     Mask,
     Filtered,
@@ -349,6 +383,9 @@ impl Band<'_> {
         let mask = self.mask(front)?;
         if self.reference() {
             result.cache.analyze(&beam, s);
+            if let Some(plate) = &beam.transparency {
+                result.planes.push((Plane::Transparency, plate.clone()));
+            }
         }
         if s.jones_relay() {
             return self.coherent_pair(result, colors, &beam, mask);

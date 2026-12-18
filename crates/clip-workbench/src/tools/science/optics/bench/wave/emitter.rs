@@ -82,40 +82,44 @@ pub(super) fn slide(
     )
 }
 
-pub(super) fn incident(
-    s: &Settings,
-    assets: &Assets,
-    nm: f64,
-    band: Option<usize>,
-    cancel: &std::sync::atomic::AtomicBool,
-) -> Result<Incident, String> {
-    let g = s.grid(nm)?;
-    let states = if s.input == Input::StokesEmitter {
-        mapped(s, assets, g, band)?
-    } else {
-        let image = source::object(s, assets, nm, band, cancel)?;
-        image
-            .samples()
-            .iter()
-            .map(|z| [z.norm_sqr(), 0., 0., 0.])
-            .collect()
-    };
-    let light = Emitter::new(g, states)?;
-    let (fg, power) = light.spectrum(s.relay.lenses[0].focal(nm))?;
-    // These are RMS display magnitudes. Neither gets a phase view or a
-    // complex export. The optical calculation works on the Stokes samples.
-    let object = magnitude(g, light.states().iter().map(|p| p[0]))?;
-    let spectrum = Field::generate(fg, |_, _| C::from(power[0].sqrt()));
-    Ok(Incident {
-        front: Front {
-            object,
-            spectrum,
-            angular: None,
-            warnings: vec![],
-        },
-        light: Some(Arc::new(light)),
-        partner: None,
-    })
+impl Band<'_> {
+    pub fn emitter(&self, plate: Option<&Field>) -> Result<Incident, String> {
+        let (s, assets, nm, band, cancel) =
+            (self.s, self.assets, self.nm, self.channel, self.cancel);
+        let g = s.grid(nm)?;
+        let mut states = if s.input == Input::StokesEmitter {
+            mapped(s, assets, g, band)?
+        } else {
+            let image = source::object(s, assets, nm, band, cancel)?;
+            image
+                .samples()
+                .iter()
+                .map(|z| [z.norm_sqr(), 0., 0., 0.])
+                .collect()
+        };
+        if let Some(plate) = plate {
+            for (state, t) in states.iter_mut().zip(plate.samples()) {
+                *state = state.map(|v| v * t.norm_sqr());
+            }
+        }
+        let light = Emitter::new(g, states)?;
+        let (fg, power) = light.spectrum(s.relay.lenses[0].focal(nm))?;
+        // These are RMS display magnitudes. Neither gets a phase view or a
+        // complex export. The optical calculation works on the Stokes samples.
+        let object = magnitude(g, light.states().iter().map(|p| p[0]))?;
+        let spectrum = Field::generate(fg, |_, _| C::from(power[0].sqrt()));
+        Ok(Incident {
+            front: Front {
+                object,
+                spectrum,
+                angular: None,
+                warnings: vec![],
+            },
+            light: Some(Arc::new(light)),
+            partner: None,
+            transparency: None,
+        })
+    }
 }
 
 /// Retain the four uniform mean Stokes components and reconstruct a

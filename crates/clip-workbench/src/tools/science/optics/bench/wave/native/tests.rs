@@ -213,3 +213,46 @@ fn native_jones_quarter_wave_plate_generates_circular_light_before_the_viewing_a
     }
     assert!(map.pixels.iter().any(|p| p.v[1] > 0.5));
 }
+
+#[test]
+fn input_drawings_follow_source_coordinates_at_all_native_padding_factors() {
+    for (input, vector, retain) in [
+        (Input::Slide, false, false),
+        (Input::Slide, true, true),
+        (Input::Emitter, false, false),
+        (Input::Emitter, false, true),
+    ] {
+        let (mut p, assets) = scene(input);
+        p.wave.polarized.jones = vector;
+        p.wave.width_mm = 3.5;
+        let original = run(&p, &assets, Options::default());
+        p.wave.object_mask.strokes.push(Stroke {
+            points: vec![[0.7, -0.2]],
+            radius_mm: 0.16,
+            amplitude: 0.5,
+            conjugate: false,
+            ..Default::default()
+        });
+        for padding in [1., 1.5, 4.] {
+            let filtered = run(
+                &p,
+                &assets,
+                Options {
+                    padding,
+                    retain,
+                    ..Default::default()
+                },
+            );
+            for (x, y, gain) in [(24, 7, 0.25), (10, 11, 1.), (17, 9, 1.)] {
+                for channel in 0..3 {
+                    let expected = original.rgb[(x, y)][channel] * gain;
+                    assert!((filtered.rgb[(x, y)][channel] - expected).abs() < 1e-6);
+                    if retain {
+                        let p = filtered.map.as_ref().unwrap().pixels[(y * 35 + x) as usize];
+                        assert!((p.i[channel] - expected).abs() < 1e-6);
+                    }
+                }
+            }
+        }
+    }
+}

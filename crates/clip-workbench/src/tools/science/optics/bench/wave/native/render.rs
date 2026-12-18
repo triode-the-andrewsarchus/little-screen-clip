@@ -116,7 +116,7 @@ fn working_memory(
         (_, Some(_)) => 16,
         (_, None) => 32,
     };
-    let planes = planes + usize::from(cuda);
+    let planes = planes + usize::from(cuda) + usize::from(!s.object_mask.is_clear());
     let per_pixel = if polarized { 96 } else { 40 };
     let bytes =
         (layout.side() * layout.side()) * (planes * 16 + extra) + layout.pixels() * per_pixel;
@@ -238,13 +238,19 @@ impl Detector {
             ellipticity_deg: 0.,
         }
         .basis();
+        let plate = s.transparency(beam.grid, beam.cancel)?;
+        let transmission = |i| {
+            plate.as_ref().map_or(C::from(1.), |mask| {
+                mask.samples()[beam.layout.object_index(i)]
+            })
+        };
         let field = |i| {
             let t = if s.input == Input::AnalyzerSlide {
                 analyzer.analyze(source.state(i, band))
             } else {
                 source::channel(source.rgb(i), band)
             };
-            source::interpret(s.input, t.max(0.))
+            source::interpret(s.input, t.max(0.)) * transmission(i)
         };
         if s.jones_relay() {
             let setup = s.polarized;
@@ -253,7 +259,10 @@ impl Detector {
             self.record(setup, band, output.states);
             progress.advance();
         } else if !self.pixels.is_empty() {
-            let states = beam.stokes(s.polarized.pupil, |i| source.state(i, band))?;
+            let states = beam.stokes(s.polarized.pupil, |i| {
+                let power = transmission(i).norm_sqr();
+                source.state(i, band).map(|v| v * power)
+            })?;
             self.record(s.polarized, band, states);
             progress.advance();
         } else {

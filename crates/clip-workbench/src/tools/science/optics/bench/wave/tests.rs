@@ -551,3 +551,82 @@ fn cached_analyzer_rebuilds_only_output_and_difference_and_matches_full_rgb_prop
         assert!(!base.same_arrival(&job::Key::new(&p, &assets)));
     }
 }
+
+#[test]
+fn object_phase_and_amplitude_change_the_cached_incident_field_and_erase_cleanly() {
+    use clip_optics::mask::paint::Ink;
+    let mut s = Settings {
+        samples: 64,
+        padding: 1,
+        input: Input::Formula,
+        amplitude: "1".into(),
+        phase: "0".into(),
+        ..Default::default()
+    };
+    let ctx = egui::Context::default();
+    let assets = Assets::default();
+    let cancel = false.into();
+    let mut cache = process::Cache::default();
+    let dc = 32 * 64 + 32;
+    let mut previous_peak = None;
+    for (ink, z) in [
+        (None, C::from(1.)),
+        (Some(Ink::Phase), C::new(0., 1.)),
+        (Some(Ink::Amplitude), C::new(0., 0.5)),
+        (Some(Ink::Restore), C::from(1.)),
+    ] {
+        if let Some(ink) = ink {
+            s.object_mask.strokes.push(Stroke {
+                points: vec![[0., 0.]],
+                radius_mm: 0.25,
+                conjugate: false,
+                phase_deg: 90.,
+                amplitude: 0.5,
+                ink,
+                ..Default::default()
+            });
+        }
+        let frame = render(&ctx, &s, &assets, 550., cache, &cancel).unwrap();
+        let field = frame.plane(Plane::Object).unwrap().field();
+        assert!((field.samples()[dc] - z).norm() < 1e-12);
+        assert!((frame.detected[dc] - z.norm_sqr()).abs() < 1e-11);
+        let spectrum = frame.plane(Plane::Spectrum).unwrap().field();
+        let peak = spectrum.samples()[dc].norm_sqr();
+        if let Some(previous) = previous_peak {
+            assert_ne!(previous, peak);
+        }
+        previous_peak = Some(peak);
+        cache = frame.cache;
+    }
+}
+
+#[test]
+fn independent_emission_is_sensitive_to_object_attenuation_but_blind_to_its_phase() {
+    let mut s = Settings {
+        samples: 64,
+        padding: 1,
+        input: Input::StokesEmitter,
+        ..Default::default()
+    };
+    let assets = measured_assets(5, [1., 0.6, 0.8, 0.]);
+    s.object_mask.preset = Preset::Formula;
+    s.object_mask.amplitude_expr = "0.5".into();
+    s.object_mask.phase_expr = "14*x+y".into();
+    let r = render(
+        &egui::Context::default(),
+        &s,
+        &assets,
+        550.,
+        Default::default(),
+        &false.into(),
+    )
+    .unwrap();
+    for plane in [Plane::Object, Plane::Output] {
+        let light = r.observed(plane, 32 * 64 + 32);
+        for (actual, expected) in light.into_iter().zip([0.25, 0.15, 0.2, 0.]) {
+            assert!((actual - expected).abs() < 1e-7);
+        }
+    }
+    s.object_mask.preset = Preset::Matched;
+    assert!(!s.valid());
+}

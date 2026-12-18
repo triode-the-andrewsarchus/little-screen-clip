@@ -121,6 +121,7 @@ pub(super) struct Settings {
     pub phase: String,
     pub relay: Relay,
     pub mask: Mask,
+    pub object_mask: Mask,
     pub image_mask: ImageMask,
     pub image_plate: Option<clip_optics::mask::plate::Plate>,
     pub image_delay_nm: f64,
@@ -156,6 +157,7 @@ impl Default for Settings {
             phase: "2 * theta".into(),
             relay: Relay::default(),
             mask: Mask::default(),
+            object_mask: Mask::default(),
             image_mask: ImageMask::Off,
             image_plate: None,
             image_delay_nm: 550.,
@@ -201,6 +203,8 @@ impl Settings {
             && (1.0..=14.).contains(&self.log_span)
             && self.relay.lenses.iter().all(|l| l.valid())
             && self.mask.valid()
+            && self.object_mask.valid()
+            && !self.object_mask.preset.adaptive()
             && self.image_plate.is_none_or(|p| p.valid())
             && self.image_delay_nm.abs() <= 1e6
             && self.experiment.valid()

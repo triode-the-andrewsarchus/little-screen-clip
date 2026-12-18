@@ -76,18 +76,27 @@ impl Layout {
         (x < w && y < h).then_some(y * w + x)
     }
 
+    fn coordinates(self, pixel: usize) -> [usize; 2] {
+        let [left, top] = self.corner();
+        [left + pixel % self.size[0], top + pixel / self.size[0]]
+    }
+
+    /// Index in the padded object plane for a pixel of the original photo.
+    pub fn object_index(self, pixel: usize) -> usize {
+        let [x, y] = self.coordinates(pixel);
+        y * self.side + x
+    }
+
     /// Index in the detector FFT array for a pixel in the output crop.
     /// Two forward transforms send j to −j modulo N. With an even original
     /// width this crop starts one pixel past the input's left edge.
     pub fn detector(self, pixel: usize, upright: bool) -> usize {
-        let [left, top] = self.corner();
         let i = if upright {
             pixel
         } else {
             self.pixels() - 1 - pixel
         };
-        let x = left + i % self.size[0];
-        let y = top + i / self.size[0];
+        let [x, y] = self.coordinates(i);
         ((self.side - y) % self.side) * self.side + (self.side - x) % self.side
     }
 

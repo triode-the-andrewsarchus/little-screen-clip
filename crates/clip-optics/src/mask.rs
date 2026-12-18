@@ -1,4 +1,4 @@
-//! Passive complex Fourier masks. Geometry is stored in Fourier-plane mm,
+//! Passive complex masks. Geometry is stored in physical plane mm,
 //! independent of array resolution. Optional strokes replace amplitude or
 //! phase locally and can be erased back to the procedural base.
 pub mod paint;
@@ -129,6 +129,12 @@ impl ExpressionMask {
 }
 
 impl Mask {
+    /// True for an empty, fully transmitting base without any image layer.
+    /// Unused radius and expression controls do not require a raster.
+    pub fn is_clear(&self) -> bool {
+        self.preset == Preset::Clear && self.transmission == 1. && self.strokes.is_empty()
+    }
+
     pub fn valid(&self) -> bool {
         self.center_mm
             .iter()
