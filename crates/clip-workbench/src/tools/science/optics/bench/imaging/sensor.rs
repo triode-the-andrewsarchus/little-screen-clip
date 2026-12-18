@@ -5,8 +5,8 @@ use super::super::{
     detector::{Footprint, Query},
     plate::Exposure,
 };
-use egui::{Ui, ecolor::gamma_u8_from_linear_f32};
-use image::{Rgba, RgbaImage};
+use egui::Ui;
+use image::Rgb32FImage;
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -538,25 +538,23 @@ impl Camera {
             }
             plate.progress.advance();
         }
-        let pixels = RgbaImage::from_fn(w as u32, h as u32, |x, y| {
-            if x == 0 {
-                plate.progress.advance();
+        let mut linear = Rgb32FImage::new(w as u32, h as u32);
+        for (y, row) in linear.rows_mut().enumerate() {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
             }
-            let encode = |v: f32| {
-                if self.stage == Stage::Linear {
-                    (v * 255.).round() as u8
-                } else {
-                    gamma_u8_from_linear_f32(v)
-                }
-            };
-            let [r, g, b] = raw.color(x as usize, y as usize).map(encode);
-            Rgba([r, g, b, 255])
-        });
-        Some(Exposure {
-            pixels,
-            height_ratio: (h * plate.w) as f32 / (w * plate.h) as f32,
-            fraction: plate.channels.iter().map(|c| c.1).sum::<f32>() / 3.,
-        })
+            for (x, pixel) in row.enumerate() {
+                pixel.0 = raw.color(x, y);
+            }
+            plate.progress.advance();
+        }
+        Exposure::develop(
+            linear,
+            (h * plate.w) as f32 / (w * plate.h) as f32,
+            plate.channels.iter().map(|c| c.1).sum::<f32>() / 3.,
+            self.stage != Stage::Linear,
+            cancel,
+        )
     }
 }
 
@@ -642,6 +640,46 @@ mod tests {
         assert_eq!(c.digital(2., 1., &mut rng), 1.);
         assert_eq!(c.digital(-1., 1., &mut rng), 0.);
     }
+    #[test]
+    fn float_detector_retains_adc_levels_and_post_matrix_negative_samples() {
+        let mut camera = Camera {
+            size: [1., 1.],
+            pitch: 10.,
+            shot: false,
+            read: 0.,
+            bits: 12,
+            ev: 0.,
+            wb: [1.; 3],
+            matrix: [[-1., 0., 0.], [0., 1., 0.], [0., 0., 2.]],
+            stage: Stage::Linear,
+            ..Camera::default()
+        };
+        let data = [0.5, 0.25, 2.].map(|v| (vec![v; 64], 1.));
+        let measure = |camera: &Camera| {
+            camera
+                .capture(
+                    Plate {
+                        progress: &Default::default(),
+                        channels: &data,
+                        w: 8,
+                        h: 8,
+                        mm: [2., 2.],
+                    },
+                    8,
+                    &false.into(),
+                )
+                .unwrap()
+        };
+        let linear = measure(&camera);
+        let color = linear.linear[(3, 3)].0;
+        assert_eq!(color, [2048. / 4095., 1024. / 4095., 1.]);
+        assert_eq!(linear.pixels[(3, 3)].0, [128, 64, 255, 255]);
+        camera.stage = Stage::Output;
+        let output = measure(&camera);
+        assert_eq!(output.linear[(3, 3)].0, [-color[0], color[1], 2.]);
+        assert_eq!(output.pixels[(3, 3)].0, [0, 137, 255, 255]);
+    }
+
     #[test]
     fn pixel_pitch_crop_and_seed_repeat() {
         let c = Camera {

@@ -585,3 +585,60 @@ fn skew_detector_history_retains_both_ports_in_the_incidence_frame() {
         .collect();
     assert_eq!(itinerary, [(0, false), (1, true), (0, true), (1, false)]);
 }
+
+#[test]
+fn both_geometric_plates_retain_an_hdr_exposure_even_where_the_preview_is_white() {
+    use super::super::capture::solve::{Map, Pixel};
+    use clip_optics::archive::Origin;
+    let p = Project::default();
+    let picture = RgbaImage::from_pixel(7, 6, Rgba([255; 4]));
+    let cancel = false.into();
+    let progress = Default::default();
+    for full in [false, true] {
+        let measure = |value| {
+            let pixel = Pixel {
+                i: [value; 3],
+                ..Pixel::default()
+            };
+            let map = Map::new([7, 6], vec![pixel; 42], Origin::Generated);
+            let input = Input {
+                photo: &picture,
+                cache: None,
+                depth: None,
+                map: Some(&map),
+            };
+            if full {
+                expose(
+                    &p.scene,
+                    &p.imaging,
+                    input,
+                    Some(550.),
+                    Quality::Live,
+                    &cancel,
+                    &progress,
+                )
+            } else {
+                super::super::plate::expose(
+                    &p.scene,
+                    Some(550.),
+                    input,
+                    Quality::Live,
+                    &cancel,
+                    &progress,
+                )
+            }
+            .unwrap()
+        };
+        let base = measure(1.);
+        let hdr = measure(16.);
+        let mut bright = 0;
+        for (k, (one, sixteen)) in base.linear.pixels().zip(hdr.linear.pixels()).enumerate() {
+            assert_eq!(one.0.map(|v| v * 16.), sixteen.0);
+            if sixteen[0] > 1. {
+                assert_eq!(hdr.pixels[(k as u32 % 7, k as u32 / 7)][0], 255);
+                bright += 1;
+            }
+        }
+        assert!(bright > 0);
+    }
+}

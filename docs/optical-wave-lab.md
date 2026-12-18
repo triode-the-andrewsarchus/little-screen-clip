@@ -219,6 +219,8 @@ For a radiometric photograph choose **Open original / RAW…**, or drop a TIFF, 
 
 The small source preview can clip highlights. Section, full-field and hybrid imaging read intensity at the original precision before averaging. **Open in 4f** reuses those pixels as independent, unpolarized emitters. The long edge derives from the source height and image aspect ratio. A 3:2 landscape on a 20 mm high source spans 30 mm, while a portrait on that source spans 20 mm. Choose **Illuminated transparency** in 4f to illuminate the same image with a coherent beam.
 
+On the receiving plate, hover for linear RGB and click to trace contributions. **Save PNG** encodes the displayed image. **Save TIFF** keeps signed floating-point samples at the selected plate resolution. Both exports follow **Flip plate**. With a simulated sensor enabled, TIFF preserves the selected sensor stage including ADC clipping, quantization and any subsequent color matrix. For incident values before electronics disable the sensor.
+
 The other choices let you prepare a map.
 
 | Source | How to author it |

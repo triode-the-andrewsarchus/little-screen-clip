@@ -15,7 +15,7 @@ use crate::{
     },
 };
 use egui::{Color32, ColorImage, Rect, Sense, TextureHandle, TextureOptions, Ui, vec2};
-use image::RgbaImage;
+use image::{Rgb32FImage, RgbaImage};
 use inspection::Inspection;
 use little_clip_core::jobs::task::{AsyncSlot, Task};
 use std::{
@@ -70,6 +70,14 @@ pub(super) fn export_plate_rgba(pixels: &RgbaImage, flip: bool) -> RgbaImage {
     image::imageops::flip_vertical(pixels)
 }
 
+fn plate_tiff(linear: &Rgb32FImage, flip: bool) -> Result<Vec<u8>, String> {
+    if flip {
+        super::data::tiff(&image::imageops::flip_vertical(linear))
+    } else {
+        super::data::tiff(linear)
+    }
+}
+
 pub(super) fn zoom_controls(ui: &mut Ui, label: &str, viewport: &mut Viewport, fit_scale: f32) {
     if ui
         .button(label)
@@ -121,6 +129,7 @@ impl Key {
                 cache,
                 texture,
                 pixels: Arc::new(exposure.pixels),
+                linear: Arc::new(exposure.linear),
                 height_ratio: exposure.height_ratio,
                 fraction: exposure.fraction,
                 depth,
@@ -149,6 +158,7 @@ struct Frame {
     depth: Option<Arc<image::GrayImage>>,
     texture: TextureHandle,
     pixels: Arc<RgbaImage>,
+    linear: Arc<Rgb32FImage>,
     height_ratio: f32,
     fraction: f32,
 }
@@ -402,15 +412,7 @@ impl Preview {
                 );
                 zoom_controls(ui, "Fit photos", &mut self.viewport, self.last_fit_scale);
                 self.output_size(ui, art.radiance().size());
-                if let Some(frame) = self.ready_frame() {
-                    let pixels = frame.pixels.clone();
-                    let flip = self.flip;
-                    save.png_export(ui, "optical-plate.png", move |_| {
-                        Ok(export_plate_rgba(&pixels, flip))
-                    });
-                } else {
-                    ui.add_enabled(false, egui::Button::new("Save PNG…"));
-                }
+                self.export(ui, save);
                 ui.separator();
                 let blink = self.mode == Compare::Blink && blink_requested(ui);
                 let source = art.map.map_or("Source", |m| m.source_name());
@@ -447,7 +449,17 @@ impl Preview {
                     self.pinned_row = None;
                 }
                 if let Some((px, py, [r, g, b])) = self.hover_pixel {
-                    ui.monospace(format!("({px}, {py}) {r:3},{g:3},{b:3}"));
+                    let sample = self
+                        .last
+                        .as_ref()
+                        .and_then(|f| f.linear.get_pixel_checked(px, py));
+                    if let Some(linear) = sample {
+                        let [red, green, blue] = linear.0;
+                        ui.monospace(format!("({px}, {py})  {red:.5}  {green:.5}  {blue:.5}"))
+                            .on_hover_text(format!(
+                                "Linear RGB at detector coordinates. Display bytes {r}, {g}, {b}."
+                            ));
+                    }
                 }
                 ui.separator();
                 if let Some(key) = &self.key
@@ -478,6 +490,22 @@ impl Preview {
             })
             .inner;
         (blink, clear_ghost)
+    }
+
+    fn export(&self, ui: &mut Ui, save: &mut super::super::ToolExport) {
+        const PNG: &str = "optical-plate.png";
+        const TIFF: &str = "optical-plate-linear.tiff";
+        if let Some(frame) = self.ready_frame() {
+            let pixels = frame.pixels.clone();
+            let linear = frame.linear.clone();
+            let flip = self.flip;
+            save.png_export(ui, PNG, move |_| Ok(export_plate_rgba(&pixels, flip)));
+            save.bytes_export(ui, TIFF, move |_| plate_tiff(&linear, flip));
+        } else {
+            ui.add_enabled(false, egui::Button::new("Save PNG…"));
+            ui.add_enabled(false, egui::Button::new("Save TIFF…"));
+        }
+        save.export_status(ui, &[PNG, TIFF]);
     }
 
     fn ready_frame(&self) -> Option<&Frame> {
@@ -794,6 +822,21 @@ mod tests {
             assert_eq!(source.center(), plate.center());
             assert_eq!(source.width(), plate.width());
             assert_eq!(source.height() * ratio, plate.height());
+        }
+    }
+
+    #[test]
+    fn linear_tiff_keeps_hdr_and_signed_sensor_color_after_a_vertical_flip() {
+        let image = Rgb32FImage::from_fn(3, 2, |x, y| {
+            image::Rgb([x as f32 + 1.5, y as f32 * 0.000001, -0.125])
+        });
+        for flip in [true, false] {
+            let encoded = plate_tiff(&image, flip).unwrap();
+            let read = image::load_from_memory(&encoded).unwrap().into_rgb32f();
+            assert_eq!(read.dimensions(), image.dimensions());
+            for (x, y, pixel) in image.enumerate_pixels() {
+                assert_eq!(*pixel, read[(x, if flip { 1 - y } else { y })]);
+            }
         }
     }
 

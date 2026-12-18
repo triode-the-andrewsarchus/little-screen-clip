@@ -5,7 +5,7 @@ use super::trace::{Emission, End, Kind, Part, Path, propagate};
 use egui::ecolor::gamma_u8_from_linear_f32;
 #[cfg(test)]
 use egui::ecolor::linear_f32_from_gamma_u8;
-use image::RgbaImage;
+use image::{Rgb32FImage, RgbaImage};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,8 +63,32 @@ impl Progress {
 
 pub(super) struct Exposure {
     pub pixels: RgbaImage,
+    pub linear: Rgb32FImage,
     pub height_ratio: f32,
     pub fraction: f32,
+}
+
+impl Exposure {
+    pub fn develop(
+        linear: Rgb32FImage,
+        height_ratio: f32,
+        fraction: f32,
+        gamma: bool,
+        cancel: &AtomicBool,
+    ) -> Option<Self> {
+        let encode = if gamma {
+            gamma_u8_from_linear_f32 as fn(f32) -> u8
+        } else {
+            |v: f32| (v * 255.).round() as u8
+        };
+        let pixels = super::data::display_rgb(&linear, encode, cancel)?;
+        Some(Self {
+            pixels,
+            linear,
+            height_ratio,
+            fraction,
+        })
+    }
 }
 
 type Energy = [f32; 3];
@@ -496,16 +520,14 @@ pub(super) fn expose(
     }
     let ref_source = Part::active_photo(scene)
         .or_else(|| scene.iter().find(|p| p.kind == Kind::Source && !p.muted))?;
-    let mut pixels = RgbaImage::new(w, h);
-    for (p, rgb) in pixels.pixels_mut().zip(film.out) {
-        let [r, g, b] = rgb.map(gamma_u8_from_linear_f32);
-        p.0 = [r, g, b, 255];
-    }
-    Some(Exposure {
-        pixels,
-        height_ratio: (plate.half / ref_source.half) as f32,
-        fraction: (total / count as f64) as f32,
-    })
+    let linear = Rgb32FImage::from_raw(w, h, film.out.into_flattened())?;
+    Exposure::develop(
+        linear,
+        (plate.half / ref_source.half) as f32,
+        (total / count as f64) as f32,
+        true,
+        cancel,
+    )
 }
 
 fn aux_or_photo_params(

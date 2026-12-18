@@ -243,6 +243,12 @@ mod tests {
                 query,
             })
             .unwrap();
+            let linear = frame.linear[(6, target)][1];
+            assert!(
+                (linear - report.signal as f32).abs() < 2e-5 * linear.max(1.),
+                "{g} {p} linear {linear} vs {:?}",
+                report.signal
+            );
             let actual = gamma_u8_from_linear_f32(report.signal as f32);
             let expected = frame.pixels[(6, target)][1];
             assert!(

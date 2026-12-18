@@ -1,5 +1,5 @@
 use super::*;
-use image::Rgba;
+use image::{Rgba, RgbaImage};
 use render::{Film, Frame};
 
 fn fixture() -> (Project, Photo) {

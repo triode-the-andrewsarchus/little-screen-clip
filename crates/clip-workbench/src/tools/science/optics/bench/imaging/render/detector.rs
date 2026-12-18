@@ -227,6 +227,10 @@ pub(in super::super::super) fn readout(r: Request<'_>, settings: &Settings) -> O
 }
 
 #[cfg(test)]
+use egui::ecolor::gamma_u8_from_linear_f32;
+#[cfg(test)]
+use image::RgbaImage;
+#[cfg(test)]
 mod angular;
 
 #[cfg(test)]
@@ -280,6 +284,12 @@ mod tests {
                     query: Query { x, y, channel: 1 },
                 };
                 let report = readout(request, &p.imaging).unwrap();
+                let linear = frame.linear[(x, y)][1];
+                assert!(
+                    (linear - report.signal as f32).abs() < 2e-5 * linear.max(1.),
+                    "{group}/{num} ({x},{y}) linear {linear} vs {:?}",
+                    report.signal
+                );
                 let actual = gamma_u8_from_linear_f32(report.signal as f32);
                 let expected = frame.pixels[(x, y)][1];
                 assert!(

@@ -11,12 +11,11 @@ use super::{
     Settings,
     train::{Train, pupil_sample},
 };
-use egui::ecolor::gamma_u8_from_linear_f32;
 mod detector;
 mod paths;
 pub(in super::super) use super::super::sampling::Input;
 pub(in super::super) use detector::readout;
-use image::RgbaImage;
+use image::Rgb32FImage;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Default)]
@@ -693,14 +692,22 @@ pub(in super::super) fn expose(
             cancel,
         );
     }
-    let pixels = RgbaImage::from_fn(w, h, |x, y| {
-        let i = (y * w + x) as usize;
-        let [r, g, b] = [0, 1, 2].map(|c| gamma_u8_from_linear_f32(channels[c].0[i]));
-        image::Rgba([r, g, b, 255])
-    });
-    Some(Exposure {
-        pixels,
-        height_ratio: (plate.half / reference.half) as f32,
-        fraction: channels.iter().map(|c| c.1).sum::<f32>() / 3.,
-    })
+    let fraction = channels.iter().map(|c| c.1).sum::<f32>() / 3.;
+    let mut linear = Rgb32FImage::new(w, h);
+    for (y, row) in linear.rows_mut().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        for (x, target) in row.enumerate() {
+            target.0 = [0, 1, 2].map(|c| channels[c].0[y * w as usize + x]);
+        }
+    }
+    drop(channels);
+    Exposure::develop(
+        linear,
+        (plate.half / reference.half) as f32,
+        fraction,
+        true,
+        cancel,
+    )
 }

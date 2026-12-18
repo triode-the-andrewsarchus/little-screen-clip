@@ -2,7 +2,7 @@
 //! The sensor uses physical coordinates. Mirror x only for the final
 //! rear-view images, as in the full-field geometric camera.
 use super::{survey::Survey, *};
-use image::{Rgb, Rgba};
+use image::Rgb;
 use std::time::Instant;
 
 pub(super) struct PicturePlane {
@@ -215,16 +215,12 @@ fn display(
     cancel: &AtomicBool,
 ) -> Result<Layer, String> {
     let scale = ev.exp2();
-    let mut output = RgbaImage::new(img.width(), img.height());
-    for (source, target) in img.rows().zip(output.rows_mut()) {
-        check(cancel)?;
-        for (pixel, dest) in source.zip(target) {
-            let [r, g, b] = pixel
-                .0
-                .map(|v| egui::ecolor::gamma_u8_from_linear_f32(v * scale));
-            *dest = Rgba([r, g, b, 255]);
-        }
-    }
+    let output = data::display_rgb(
+        img,
+        |v| egui::ecolor::gamma_u8_from_linear_f32(v * scale),
+        cancel,
+    )
+    .ok_or("Cancelled")?;
     Ok(Layer::new(ctx, output))
 }
 

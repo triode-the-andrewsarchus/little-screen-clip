@@ -10,6 +10,26 @@ use std::{
     time::Duration,
 };
 
+/// Map linear detector values to display bytes. Never change the samples
+/// used for measurement or a subsequent optical calculation.
+pub(super) fn display_rgb(
+    source: &image::Rgb32FImage,
+    encode: impl Fn(f32) -> u8 + Copy,
+    cancel: &AtomicBool,
+) -> Option<image::RgbaImage> {
+    let mut rgba = image::RgbaImage::new(source.width(), source.height());
+    for (input, output) in source.rows().zip(rgba.rows_mut()) {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        for (pixel, target) in input.zip(output) {
+            let [r, g, b] = pixel.0.map(encode);
+            *target = image::Rgba([r, g, b, 255]);
+        }
+    }
+    Some(rgba)
+}
+
 pub(super) fn tiff(image: &image::Rgb32FImage) -> Result<Vec<u8>, String> {
     let mut cursor = std::io::Cursor::new(Vec::new());
     image

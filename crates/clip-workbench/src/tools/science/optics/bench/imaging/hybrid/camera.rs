@@ -25,7 +25,7 @@ use clip_optics::hybrid::{
     camera::{Atlas, Detector, Flux, Source, Spot},
 };
 use egui::{Context, TextureId, Ui};
-use image::{Rgb32FImage, RgbaImage};
+use image::Rgb32FImage;
 use serde::{Deserialize, Serialize};
 use std::sync::{
     Arc,
