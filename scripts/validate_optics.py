@@ -226,6 +226,29 @@ def interfaces(cases):
             raise AssertionError(f"Mitsuba {name} outside float32 tolerance")
 
 
+def facet_response(mi, dist, wi, m, metal):
+    """Evaluate reflection and transmission for one quadrature direction."""
+    x, y, z = map(float, m)
+    cosine, sine = float(wi.z), float(wi.x)
+    c = sine * x + cosine * z
+    wo = mi.reflect(wi, m)
+    gr = dist.smith_g1(wo, m) if wo.z > 0 else 0.0
+    r, ct, _, etai = mi.fresnel(c, 1.5)
+    wt = mi.refract(wi, m, ct, etai)
+    gt = dist.smith_g1(wt, m) if wt.z < 0 else 0.0
+    rs, rp, *_ = mi.fresnel_polarized(c, metal)
+    # Project a fixed incident E along Y onto the facet S axis.
+    sy = cosine * x - sine * z
+    s2 = sy**2 / (sy**2 + y**2)
+    s_power = rs.real**2 + rs.imag**2
+    p_power = rp.real**2 + rp.imag**2
+    polarized = s_power * s2 + p_power * (1 - s2)
+    return np.array([
+        x, y, z, gr, gr * r, gt * (1 - r),
+        gr * mi.fresnel_conductor(c, metal), gr * polarized,
+    ])
+
+
 def rough_interfaces(cases):
     """Integrate the Mitsuba visible-normal PDF directly over solid angle."""
     import mitsuba as mi
@@ -252,22 +275,7 @@ def rough_interfaces(cases):
                 if probability <= 0:
                     continue
                 mass += probability
-                c = sine * x + cosine * z
-                wo = mi.reflect(wi, m)
-                gr = dist.smith_g1(wo, m) if wo.z > 0 else 0.0
-                r, ct, _, etai = mi.fresnel(c, 1.5)
-                wt = mi.refract(wi, m, ct, etai)
-                gt = dist.smith_g1(wt, m) if wt.z < 0 else 0.0
-                rs, rp, *_ = mi.fresnel_polarized(c, metal)
-                # Project a fixed incident E along Y onto the facet S axis.
-                s2 = (cosine * x - sine * z) ** 2 / (1 - c**2)
-                s_power = rs.real**2 + rs.imag**2
-                p_power = rp.real**2 + rp.imag**2
-                polarized = s_power * s2 + p_power * (1 - s2)
-                means += probability * np.array([
-                    x, y, z, gr, gr * r, gt * (1 - r),
-                    gr * mi.fresnel_conductor(c, metal), gr * polarized,
-                ])
+                means += probability * facet_response(mi, dist, wi, m, metal)
         error = np.abs(means - case["means"])
         print(f"Mitsuba GGX α={alpha:.2f}, cos={cosine:.2f} · PDF integral {mass:.7f}, "
               f"max absolute error {error.max():.3e}")

@@ -33,25 +33,35 @@ pub(super) struct Viewer {
     band: Option<usize>,
 }
 
+/// Keep an exact copy only when it can be pasted. Otherwise leave the held
+/// file at the start for sparse row reads. Both paths use one source identity.
+fn snapshot(
+    file: &mut impl Read,
+    length: u64,
+    kind: Media,
+    cancel: &AtomicBool,
+) -> Result<Option<Arc<Vec<u8>>>, String> {
+    if length > kind.details().2 as u64 {
+        return Ok(None);
+    }
+    let mut data = Vec::new();
+    data.try_reserve_exact(length as usize)
+        .map_err(|e| e.to_string())?;
+    data.resize(length as usize, 0);
+    for strip in data.chunks_mut(1 << 20) {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled optical preview.".into());
+        }
+        file.read_exact(strip).map_err(|e| e.to_string())?;
+    }
+    Ok(Some(Arc::new(data)))
+}
+
 impl Viewer {
     pub fn load(path: &Path, kind: Media, cancel: &AtomicBool) -> Result<Self, String> {
         let (mut file, identity) = ReadCheck::default().open(path, None, cancel)?;
         let length = file.metadata().map_err(|e| e.to_string())?.len();
-        let raw = if length <= kind.details().2 as u64 {
-            let mut data = Vec::new();
-            data.try_reserve_exact(length as usize)
-                .map_err(|e| e.to_string())?;
-            data.resize(length as usize, 0);
-            for strip in data.chunks_mut(1 << 20) {
-                if cancel.load(Ordering::Relaxed) {
-                    return Err("Cancelled optical preview.".into());
-                }
-                file.read_exact(strip).map_err(|e| e.to_string())?;
-            }
-            Some(Arc::new(data))
-        } else {
-            None
-        };
+        let raw = snapshot(&mut file, length, kind, cancel)?;
         let (description, image) = match kind {
             Media::Mask => {
                 let bytes = raw.as_deref().ok_or("Optical mask exceeds 1 MiB.")?;
