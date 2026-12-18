@@ -443,7 +443,7 @@ impl Capture {
             ui.separator();
             let png = map.clone();
             save.png_export(ui, "cpl-capture.png", move |_| Ok(png.image(view, angle)));
-            save.bytes_export(ui, "polarization.lscstokes", move |_| map.encode());
+            map.exchange(ui, save, "polarization.lscstokes");
             save.export_status(ui, &["polarization.lscstokes"]);
         });
         let (rect, response) = ui.allocate_exact_size(

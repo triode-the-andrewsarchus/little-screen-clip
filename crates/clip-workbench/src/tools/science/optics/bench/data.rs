@@ -1,5 +1,6 @@
 //! Bounded, asynchronous imports for optical artifacts. Layouts carry
 //! configuration only. Files are chosen explicitly in each session.
+pub(super) mod media;
 use crate::{BackgroundJobs, tools::file_input::choose_file};
 use egui::{Context, Ui};
 use little_clip_core::{file_source::read_file_snapshot, jobs::task::Task};

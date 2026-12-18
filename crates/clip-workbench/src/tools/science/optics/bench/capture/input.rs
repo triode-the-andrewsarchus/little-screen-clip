@@ -99,6 +99,7 @@ pub enum Request {
     Process,
     Original,
     Map(Option<PathBuf>),
+    Clipboard,
 }
 pub struct Batch {
     pub shots: Shots,
@@ -258,12 +259,15 @@ pub fn run(
                 .into_owned();
             shots[i] = Some(decode(ctx, name, &bytes, false, cancel)?);
         }
-        Request::Map(path) => {
-            let Some(path) = open(path, "Open RGB Stokes map", cancel)? else {
-                return Ok(None);
+        Request::Map(_) | Request::Clipboard => {
+            let bytes = if let Request::Map(path) = request {
+                let Some(path) = open(path, "Open RGB Stokes map", cancel)? else {
+                    return Ok(None);
+                };
+                read_file_snapshot(&path, 48_000_000 * 48 + 16396).map_err(|e| e.to_string())?
+            } else {
+                super::super::data::media::Media::Stokes.read()?
             };
-            let bytes =
-                read_file_snapshot(&path, 48_000_000 * 48 + 16396).map_err(|e| e.to_string())?;
             let map = Map::decode(&bytes)?;
             drop(bytes);
             let result = Some(ResultImage::from_map(ctx, map, None));

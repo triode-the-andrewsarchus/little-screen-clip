@@ -152,7 +152,7 @@ impl Session {
         );
         if let Some(map) = &result.map {
             let map = map.clone();
-            save.bytes_export(ui, "4f-photo.lscstokes", move |_| map.encode());
+            map.exchange(ui, save, "4f-photo.lscstokes");
             ui.weak(
                 "I, Q, U, V before the viewing analyzer. Detector pitch and wavelengths included.",
             );

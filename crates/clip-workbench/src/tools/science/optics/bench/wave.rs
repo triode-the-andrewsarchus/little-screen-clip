@@ -17,6 +17,7 @@ mod vector;
 use super::{
     Bench, Project,
     capture::{ResultImage, solve::Map as LightMap},
+    data::media::Media,
 };
 use crate::tools::{
     art::{ImageInput, ToolExport},
@@ -321,6 +322,7 @@ impl Lab {
                 s.input = Input::Complex;
                 s.object_beam = true;
                 s.coherent = 1.;
+                s.illumination = Default::default();
                 project.nm = g.nm();
                 self.complex = Some(Arc::new(field));
                 self.panel = Pane::Light;

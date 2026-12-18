@@ -147,7 +147,7 @@ impl Editor {
                 }
                 ui.add_enabled_ui(ready, |ui| {
                     let map = p.result.map.clone();
-                    save.bytes_export(ui, "source.lscstokes", move |_| map.encode());
+                    map.exchange(ui,save,"source.lscstokes");
                 });
             }
             if self.pipeline.busy() {

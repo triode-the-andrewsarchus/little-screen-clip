@@ -294,6 +294,7 @@ impl Lab {
             .button(ui, "Open optical field…", FIELD_LIMIT, |_, bytes, _| {
                 decode(bytes)
             });
+        self.import.paste(ui, Media::Field, decode);
         if let Some(field) = &self.complex {
             let g = field.grid();
             ui.label(format!(
@@ -539,14 +540,14 @@ impl Lab {
             }
             if view.plane()==Plane::Output && let Some(detector)=&result.output_light {
                 let map=detector.map.clone();
-                save.bytes_export(ui,"detector.lscstokes",move |_|map.encode());
+                map.exchange(ui,save,"detector.lscstokes");
                 save.export_status(ui,&["detector.lscstokes"]);
                 if ui.button("Use detector as bench source").clicked() { self.transfer=true; }
                 ui.weak("Linear I, Q, U and V at the detector before any viewing analyzer. Includes padding, pitch and wavelengths.");
             }
             if result.exportable_plane(view) {
                 let data = data.clone();
-                save.bytes_export(ui, "plane.lscfield", move |_| data.encode(view.plane()));
+                Media::Field.offer(ui,save,"plane.lscfield", g.size()*32+16396,move || data.encode(view.plane()));
                 save.export_status(ui, &["plane.lscfield"]);
                 ui.weak("Export retains complex amplitude, phase, pitch and wavelength.");
             }

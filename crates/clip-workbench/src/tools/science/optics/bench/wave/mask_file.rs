@@ -18,8 +18,8 @@ impl Document {
         }
         Ok(doc.mask)
     }
-    fn encode(self) -> Result<Vec<u8>, String> {
-        let bytes = serde_json::to_vec(&self).map_err(|e| e.to_string())?;
+    fn encode(&self) -> Result<Vec<u8>, String> {
+        let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
         if bytes.len() > LIMIT || !self.mask.valid() {
             return Err("Check mask dimensions and drawing limits before saving.".into());
         }
@@ -41,11 +41,12 @@ impl Lab {
             .button(ui, "Open mask…", LIMIT, |_, bytes, _| {
                 Document::read(bytes)
             });
+        self.mask_import.paste(ui, Media::Mask, Document::read);
         let doc = Document {
             version: 1,
             mask: m.clone(),
         };
-        save.bytes_export(ui, "fourier.lscmask", move |_| doc.encode());
+        Media::Mask.offer(ui, save, "fourier.lscmask", LIMIT, move || doc.encode());
         save.export_status(ui, &["fourier.lscmask"]);
         ui.weak("Saved in physical mm. Load into another relay or drag the file onto the bench.");
     }

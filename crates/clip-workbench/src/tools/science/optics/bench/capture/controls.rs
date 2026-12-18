@@ -119,6 +119,9 @@ impl Capture {
                     .then(|| PathBuf::from(self.path.trim()));
                 self.start(ui.ctx(), Request::Map(path));
             }
+            if ui.button("Paste Stokes map").clicked() {
+                self.start(ui.ctx(), Request::Clipboard);
+            }
         });
         ui.horizontal_wrapped(|ui| {
             if ui.button("Linear · 4").clicked() {
