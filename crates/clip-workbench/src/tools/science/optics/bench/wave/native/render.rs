@@ -96,13 +96,9 @@ pub(super) struct Plan {
     pub exposures: usize,
 }
 
-fn working_memory(
-    s: &Settings,
-    assets: &Assets,
-    layout: Layout,
-    polarized: bool,
-    cuda: bool,
-) -> Result<usize, String> {
+/// Peak live field planes and bytes of detector storage per original
+/// pixel, excluding conversion of optional imported plates.
+fn mode_storage(s: &Settings, polarized: bool) -> (usize, usize) {
     let planes = if polarized
         && !s.phase_sampling()
         && s.coherence() < 1.
@@ -116,15 +112,6 @@ fn working_memory(
     } else {
         1
     };
-    // Include image-mask conversion scratch, result crop, paint strips,
-    // source comparison, column scratch and the optional CUDA staging
-    // plane. CPU fallback may briefly overlap host transfer storage.
-    let extra = match (s.image_mask, s.image_plate) {
-        (ImageMask::Off, _) => 0,
-        (_, Some(_)) => 16,
-        (_, None) => 32,
-    };
-    let planes = planes + usize::from(cuda) + usize::from(!s.object_mask.is_clear());
     let per_pixel = if s.jones_relay() {
         128
     } else if polarized {
@@ -135,6 +122,26 @@ fn working_memory(
     // During phase cycling retain the Stokes sum, current and second
     // moments and RGB error plane. Angular modes can coexist with the sum.
     let per_pixel = per_pixel + if s.phase_sampling() { 64 } else { 0 };
+    (planes, per_pixel)
+}
+
+fn working_memory(
+    s: &Settings,
+    assets: &Assets,
+    layout: Layout,
+    polarized: bool,
+    cuda: bool,
+) -> Result<usize, String> {
+    let (planes, per_pixel) = mode_storage(s, polarized);
+    // Include image-mask conversion scratch, result crop, paint strips,
+    // source comparison, column scratch and the optional CUDA staging
+    // plane. CPU fallback may briefly overlap host transfer storage.
+    let extra = match (s.image_mask, s.image_plate) {
+        (ImageMask::Off, _) => 0,
+        (_, Some(_)) => 16,
+        (_, None) => 32,
+    };
+    let planes = planes + usize::from(cuda) + usize::from(!s.object_mask.is_clear());
     let bytes =
         (layout.side() * layout.side()) * (planes * 16 + extra) + layout.pixels() * per_pixel;
     // Resizing the imported mask also holds a linear copy of its
@@ -215,6 +222,45 @@ fn store(dst: &mut [f32; 3], band: Option<usize>, value: f32) {
     }
 }
 
+/// Read the same linear source at native pixel centers for a directional
+/// mode and its spatially independent counterpart. A common phase never
+/// changes the local Stokes state of an independent emitter.
+struct Object<'a> {
+    image: Photo<'a>,
+    channel: Option<usize>,
+    layout: Layout,
+    kind: Input,
+    screen: Option<Field>,
+    analyzer: clip_optics::relay::polarized::Basis,
+    launch: [f64; 4],
+}
+
+impl Object<'_> {
+    fn transmission(&self, i: usize) -> C {
+        self.screen
+            .as_ref()
+            .map_or(C::from(1.), |f| f.samples()[self.layout.object_index(i)])
+    }
+    fn field(&self, i: usize) -> C {
+        let t = if self.kind == Input::AnalyzerSlide {
+            self.analyzer.analyze(self.image.state(i, self.channel))
+        } else {
+            source::channel(self.image.rgb(i), self.channel)
+        };
+        source::interpret(self.kind, t.max(0.)) * self.transmission(i)
+    }
+
+    fn state(&self, i: usize) -> [f64; 4] {
+        if self.kind == Input::StokesEmitter {
+            let power = self.transmission(i).norm_sqr();
+            self.image.state(i, self.channel).map(|v| v * power)
+        } else {
+            let intensity = self.field(i).norm_sqr();
+            self.launch.map(|v| v * intensity)
+        }
+    }
+}
+
 struct Detector {
     rgb: Vec<[f32; 3]>,
     pixels: Vec<Pixel>,
@@ -241,6 +287,16 @@ impl Detector {
             }
         }
     }
+    fn scalar(&mut self, s: &Settings, band: Option<usize>, signal: impl IntoIterator<Item = f32>) {
+        let gain = if s.input == Input::Emitter && s.polarized.analyze {
+            0.5
+        } else {
+            1.
+        };
+        for (dst, value) in self.rgb.iter_mut().zip(signal) {
+            store(dst, band, gain * value);
+        }
+    }
     fn band(
         &mut self,
         beam: &Exposure<'_>,
@@ -249,47 +305,32 @@ impl Detector {
         band: Option<usize>,
         progress: &Progress,
     ) -> Result<(), String> {
-        let analyzer = Axis {
-            angle_deg: s.analyzer,
-            ellipticity_deg: 0.,
-        }
-        .basis();
-        let plate = s.transparency(beam.grid, beam.cancel)?;
-        let transmission = |i| {
-            plate.as_ref().map_or(C::from(1.), |mask| {
-                mask.samples()[beam.layout.object_index(i)]
-            })
-        };
-        let field = |i| {
-            let t = if s.input == Input::AnalyzerSlide {
-                analyzer.analyze(source.state(i, band))
+        let input = Object {
+            image: source,
+            channel: band,
+            layout: beam.layout,
+            kind: s.input,
+            analyzer: Axis {
+                angle_deg: s.analyzer,
+                ellipticity_deg: 0.,
+            }
+            .basis(),
+            screen: s.transparency(beam.grid, beam.cancel)?,
+            launch: if s.jones_relay() {
+                s.launch().state()
             } else {
-                source::channel(source.rgb(i), band)
-            };
-            source::interpret(s.input, t.max(0.)) * transmission(i)
+                [1., 0., 0., 0.]
+            },
         };
+        let field = |i| input.field(i);
         if s.phase_sampling() {
-            let launch = s.launch().state();
-            let independent = |i| {
-                if s.input == Input::StokesEmitter {
-                    let power = transmission(i).norm_sqr();
-                    source.state(i, band).map(|v| v * power)
-                } else {
-                    let intensity = field(i).norm_sqr();
-                    if s.jones_relay() {
-                        launch.map(|v| v * intensity)
-                    } else {
-                        [intensity, 0., 0., 0.]
-                    }
-                }
-            };
-            let planes = cycles::ExposurePlan {
+            let plan = cycles::ExposurePlan {
                 beam,
                 s,
                 progress,
                 band,
             };
-            return planes.render(self, independent, field);
+            return plan.render(self, |i| input.state(i), field);
         }
         if s.jones_relay() {
             let setup = s.polarized;
@@ -306,10 +347,7 @@ impl Detector {
         } else if !self.pixels.is_empty() {
             self.warnings
                 .extend(s.polarized.pupil.pattern.warning(beam.pupil()?));
-            let states = beam.stokes(s.polarized.pupil, |i| {
-                let power = transmission(i).norm_sqr();
-                source.state(i, band).map(|v| v * power)
-            })?;
+            let states = beam.stokes(s.polarized.pupil, |i| input.state(i))?;
             self.record(s.polarized, band, states);
             progress.advance();
         } else {
@@ -317,14 +355,7 @@ impl Detector {
                 progress.advance()
             })?;
             self.warnings.extend(signal.warnings);
-            let gain = if s.input == Input::Emitter && s.polarized.analyze {
-                0.5
-            } else {
-                1.
-            };
-            for (dst, value) in self.rgb.iter_mut().zip(signal.values) {
-                store(dst, band, gain * value);
-            }
+            self.scalar(s, band, signal.values);
         }
         Ok(())
     }

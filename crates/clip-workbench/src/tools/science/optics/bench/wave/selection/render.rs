@@ -27,6 +27,37 @@ impl ResultSet {
         }
     }
 
+    fn measure_average(
+        &self,
+        probe: &mut Selection<'_>,
+        s: &Settings,
+        mask: &Field,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<Contribution>, String> {
+        let beam = self
+            .cache
+            .reference_beam()
+            .ok_or("No incident modes are available.")?;
+        if s.phase_sampling() {
+            let source = self.emitter.as_ref().ok_or("No sampled emitter.")?;
+            return probe.measure(&self.detected, |gate| {
+                let image = s
+                    .ensemble(mask, Some(gate), cancel)
+                    .mixed(&source.source, beam.modes(s))?;
+                Ok(s.relay_readings(&image.detector))
+            });
+        }
+        let (source, pupil) = if self.jones_relay {
+            (Ensemble::Angular(beam.modes(s)), s.polarized.pupil)
+        } else if let Some(emitter) = &self.emitter {
+            (Ensemble::Points(&emitter.source), emitter.pupil)
+        } else {
+            return probe.mixed(&beam.front, mask, s.coherence(), &self.detected);
+        };
+        let analyzer = s.polarized.analyze.then_some(s.polarized.detector);
+        probe.polarized(source, mask, pupil, analyzer, &self.detected)
+    }
+
     pub(super) fn measure_window(
         &self,
         s: &Settings,
@@ -37,40 +68,10 @@ impl ResultSet {
         let gate = window.mask(false).fixed(mask.grid(), None, cancel)?;
         let mut probe = Selection::new(&s.relay, &gate, cancel)?;
         let analyzer = s.polarized.analyze.then_some(s.polarized.detector);
-        let incident = || {
-            self.cache
-                .reference_beam()
-                .ok_or("No incident modes are available.")
-        };
         let samples = if self.coherent {
             self.project_window(&mut probe, analyzer)?
-        } else if s.phase_sampling() {
-            let beam = incident()?;
-            let source = self.emitter.as_ref().ok_or("No sampled emitter.")?;
-            probe.measure(&self.detected, |gate| {
-                let image = s
-                    .ensemble(mask, Some(gate), cancel)
-                    .mixed(&source.source, beam.modes(s))?;
-                Ok(s.relay_readings(&image.detector))
-            })?
-        } else if self.jones_relay {
-            probe.polarized(
-                Ensemble::Angular(incident()?.modes(s)),
-                mask,
-                s.polarized.pupil,
-                analyzer,
-                &self.detected,
-            )?
-        } else if let Some(emitter) = &self.emitter {
-            probe.polarized(
-                Ensemble::Points(&emitter.source),
-                mask,
-                emitter.pupil,
-                analyzer,
-                &self.detected,
-            )?
         } else {
-            probe.mixed(&incident()?.front, mask, s.coherence(), &self.detected)?
+            self.measure_average(&mut probe, s, mask, cancel)?
         };
         Ok((samples.into(), probe.warnings))
     }

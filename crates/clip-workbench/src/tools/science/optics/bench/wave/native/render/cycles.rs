@@ -41,14 +41,7 @@ impl ExposurePlan<'_> {
         if !target.pixels.is_empty() {
             target.record(self.s.polarized, self.band, output.states);
         } else {
-            let gain = if self.s.input == Input::Emitter && self.s.polarized.analyze {
-                0.5
-            } else {
-                1.
-            };
-            for (rgb, state) in target.rgb.iter_mut().zip(output.states) {
-                store(rgb, self.band, gain * state[0]);
-            }
+            target.scalar(self.s, self.band, output.states.into_iter().map(|v| v[0]));
         }
         Ok(())
     }
