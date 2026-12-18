@@ -144,6 +144,7 @@ pub(super) struct Bundle {
     pub ideal: Response,
     pub fan: Fan,
     pub span_mm: f64,
+    pub minimum_mm: Option<f64>,
     pub focus: Vec<Profile>,
     pub fields: Vec<Option<Profile>>,
     pub model: Model,
@@ -205,7 +206,11 @@ impl Bundle {
             Arc::new(s.sample(object, key.nm, scan_side, cancel)?)
         };
         let na = 0.5 * pupil.grid().wavelength_mm() * pupil.cutoff();
-        let span_mm = (4. * pupil.grid().wavelength_mm() / na.powi(2)).clamp(0.002, 30.);
+        let minimum_mm = pupil.minimum_rms_shift_mm();
+        let depth = 4. * pupil.grid().wavelength_mm() / na.powi(2);
+        let span_mm = depth
+            .max(1.25 * minimum_mm.unwrap_or(0.).abs())
+            .clamp(0.002, 30.);
         let focus = scan(&scan_pupil, span_mm, cancel)?;
         let fields = survey(&s, &key, cancel)?;
         let (model, coating, mixed) = (s.model, s.coating, s.mixed);
@@ -215,6 +220,7 @@ impl Bundle {
             ideal,
             fan,
             span_mm,
+            minimum_mm,
             focus,
             fields,
             model,

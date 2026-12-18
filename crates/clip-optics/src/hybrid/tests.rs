@@ -78,6 +78,7 @@ fn non_paraxial_focus_uses_direction_cosine_and_exact_propagation_phase() {
     }
     let p = Pupil::new(64, 550., Model::Refracted, rays).unwrap();
     assert!(p.statistics(-0.08).rms_um < 1e-9);
+    assert!((p.minimum_rms_shift_mm().unwrap() + 0.08).abs() < 1e-12);
     assert!(p.statistics(0.).rms_um > 1.);
 }
 
@@ -135,4 +136,37 @@ fn degenerate_pupil_and_nonfinite_rays_are_rejected() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn best_rms_focus_removes_tilt_and_defocus_but_keeps_other_aberrations() {
+    let shift = 0.037;
+    let p = lens(128, [1.2, 0.4], |x, y| {
+        50. + 0.2 * x - 0.8 * y + (x * x + y * y) * 0.005 * shift + 0.00017 * (x * x - y * y)
+    });
+    let z = p.minimum_rms_shift_mm().unwrap();
+    assert!((z - shift).abs() < 1e-12);
+    let min = p.statistics(z).rms_um;
+    assert!(min > 0.05 && min < 0.08);
+    for dz in [-0.001, 0.001] {
+        assert!(min < p.statistics(z + dz).rms_um);
+    }
+}
+
+#[test]
+fn a_single_angle_ring_cannot_determine_axial_focus() {
+    let rays = (0..64)
+        .map(|i| {
+            let (s, c) = (TAU * f64::from(i) / 64.).sin_cos();
+            Ray {
+                pupil: [s, c],
+                point: [0.; 2],
+                slope: [s * 0.1, c * 0.1],
+                power: 1.,
+                path_mm: 3.,
+            }
+        })
+        .collect();
+    let p = Pupil::new(64, 550., Model::Refracted, rays).unwrap();
+    assert_eq!(p.minimum_rms_shift_mm(), None);
 }

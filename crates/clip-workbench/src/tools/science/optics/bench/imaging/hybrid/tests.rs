@@ -91,6 +91,8 @@ fn quality_pages_share_the_selected_focus_and_move_the_project_plate() {
             .as_ref()
             .unwrap()
             .gallery
+            .as_ref()
+            .unwrap()
             .selected(2)
             .unwrap()
             .dimensions(),
@@ -100,4 +102,37 @@ fn quality_pages_share_the_selected_focus_and_move_the_project_plate() {
     h.run_steps(2);
     assert!((h.state().1.scene[2].pos.x - 300.003).abs() < 1e-9);
     assert_eq!(h.state().0.z_mm, 0.);
+}
+
+#[test]
+fn oversized_comparison_can_refocus_without_losing_the_pupil_or_moving_the_plate() {
+    let mut h = Harness::builder()
+        .with_size(vec2(1024., 750.))
+        .build_ui_state(
+            |ui, (panel, p, save): &mut (Panel, Project, ToolExport)| {
+                resolve(ui.ctx(), panel, p);
+                panel.show(ui, p, V::new(0., 10.), 700., None, save);
+            },
+            (
+                Panel {
+                    side: 64,
+                    z_mm: 5.,
+                    page: Page::Images,
+                    ..Default::default()
+                },
+                Project::default(),
+                ToolExport::default(),
+            ),
+        );
+    h.run_steps(2);
+    let old = h.state().0.job.result.clone().unwrap();
+    assert!(old.gallery.is_err());
+    h.get_by_label("Min RMS focus").click();
+    h.run_steps(3);
+    let new = h.state().0.job.result.as_ref().unwrap();
+    assert!(Arc::ptr_eq(&old.bundle, &new.bundle));
+    assert!(new.gallery.is_ok());
+    assert!(new.focus.z_mm.abs() < 1e-9);
+    assert!(new.focus.profile.stats.rms_um < 1e-8);
+    assert_eq!(h.state().1.scene[2].pos.x, 300.);
 }

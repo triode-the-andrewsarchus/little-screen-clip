@@ -26,7 +26,9 @@ pub(super) struct Key {
 pub(super) struct Report {
     pub bundle: Arc<Bundle>,
     pub focus: Arc<Focus>,
-    pub gallery: Gallery,
+    // A cropped image comparison may fail even though the focus,
+    // wavefront, and retrievable ray family are all valid.
+    pub gallery: Result<Gallery, String>,
     pub display: Display,
 }
 impl Report {
@@ -55,7 +57,7 @@ impl Report {
             &focus,
             photo.as_ref().map(|p| p.1.as_ref()),
             cancel,
-        )?;
+        );
         Ok(Self {
             bundle,
             focus,

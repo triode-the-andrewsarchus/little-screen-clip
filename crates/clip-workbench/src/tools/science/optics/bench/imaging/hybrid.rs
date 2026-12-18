@@ -257,12 +257,17 @@ impl Panel {
         if report.display.page != self.page {
             return;
         }
-        report
-            .gallery
-            .show(ui, h, &report.focus, self.zoom, &mut self.selected);
+        let gallery = match &report.gallery {
+            Ok(gallery) => gallery,
+            Err(reason) => {
+                ui.colored_label(ui.visuals().warn_fg_color, reason);
+                return;
+            }
+        };
+        gallery.show(ui, h, &report.focus, self.zoom, &mut self.selected);
         self.details(ui, &report, h);
         if ready {
-            self.exports(ui, &report, save);
+            self.exports(ui, &report, gallery, save);
         }
         model_notes(ui, &report);
     }
@@ -284,6 +289,14 @@ impl Panel {
                     .fixed_decimals(5),
             );
             self.focus_reset(ui);
+            if let Some(z) = r.bundle.minimum_mm
+                && ui.add_enabled(ready,egui::Button::new("Min RMS focus"))
+                    .on_hover_text(format!("Preview {z:+.6} mm. Minimize wavefront RMS at this field and wavelength after removing piston and tilt. The physical plate stays put."))
+                    .clicked()
+            {
+                self.z_mm=z;
+                self.message=None;
+            }
             let measured = ready && self.z_mm == r.focus.z_mm && self.z_mm != 0.;
             if ui
                 .add_enabled(measured, egui::Button::new("Move plate here"))
@@ -321,8 +334,8 @@ impl Panel {
         }
     }
 
-    fn exports(&self, ui: &mut Ui, r: &Report, save: &mut ToolExport) {
-        let Some(image) = r.gallery.selected(self.selected) else {
+    fn exports(&self, ui: &mut Ui, r: &Report, gallery: &maps::Gallery, save: &mut ToolExport) {
+        let Some(image) = gallery.selected(self.selected) else {
             return;
         };
         ui.horizontal_wrapped(|ui| {

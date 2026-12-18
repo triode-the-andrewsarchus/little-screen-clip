@@ -167,6 +167,28 @@ impl Pupil {
         (self.grid.side() / 2 - 2) as f64 * self.grid.pitch_mm() / self.grid.wavelength_mm()
     }
 
+    /// Detector translation minimizing power-weighted RMS wavefront error.
+    ///
+    /// The piston and tilt fit is linear in the detector shift. Each
+    /// residual path is therefore a + b z, and the minimum of Σ w(a+b z)²
+    /// is −Σ w a b / Σ w b². A single cone of directions has no measurable
+    /// relative axial phase, so it cannot determine a focus.
+    pub fn minimum_rms_shift_mm(&self) -> Option<f64> {
+        let mut ab = 0.;
+        let mut bb = 0.;
+        for term in &self.terms {
+            let [a, b]: [f64; 2] = term.path.into();
+            let wb = term.ray.power * b;
+            ab += wb * a;
+            bb += wb * b;
+        }
+        if bb <= (64. * f64::EPSILON).powi(2) * self.power {
+            return None;
+        }
+        let z = -ab / bb;
+        z.is_finite().then_some(z)
+    }
+
     pub fn statistics(&self, z_mm: f64) -> Statistics {
         let (mut min, mut max, mut sum) = (f64::INFINITY, f64::NEG_INFINITY, 0.);
         for t in &self.terms {
