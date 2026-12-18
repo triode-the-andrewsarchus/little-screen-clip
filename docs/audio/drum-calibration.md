@@ -950,7 +950,7 @@ Use a [2¼ inch strip](https://gibraltarhardware.com/products/sc-bf-bass-drum-fe
 
 ### Free-edge plate study
 
-The crash (both slots) and splash use free circular plate frequencies and spatial modes for the resolved part of the sound. Keep the fitted ride, China and paired-hat responses. A flat disc is a poor predictor of a folded rim, a thick cup or a pair in intermittent contact. The wash, directional stick impulse, contact feedback, radiation, nonlinear scattering and choke paths remain active. The new model does not solve a shell with a hole at the hub or recalculate eigenvectors for each drilling pattern.
+In **Calibrated**, both crashes and the splash use free circular plate frequencies and spatial modes for the resolved part of the sound. The ride, China and paired hats retain their fitted responses. A flat disc is a poor predictor of a folded rim, a thick cup or a pair in intermittent contact. The wash, directional stick impulse, contact feedback, radiation, nonlinear scattering and choke paths remain active. This baseline omits the bore and keeps the same eigenvectors for different drilling patterns. **Simulated** uses the separate construction solver described below.
 
 **Mechanics.** See [Leissa, NASA SP-160, section 2.3](https://ntrs.nasa.gov/api/citations/19700009156/downloads/19700009156.pdf#page=18), [StruckKit's radial functions](https://github.com/erickampman/StruckKit/blob/24216c321f4ef514b421b793856583e594964940/src/Module/PlateModes.hpp) and [its curvature model](https://github.com/erickampman/StruckKit/blob/24216c321f4ef514b421b793856583e594964940/src/Module/Cymbal.cpp). Run `python scripts/drum_plate_modes.py` with NumPy and SciPy to regenerate the constants. The solver uses the determinant of bending moment and effective transverse shear at the rim for J and modified I Bessel functions. It skips rigid translation and tilt. For Poisson ratio 0.33 the first three squared roots are 5.262, 9.069 and 12.244. Normalize the signed radial shape and each angular projection so that integrating its square over the disc gives the existing 0.14 modal mass fraction. Keep the safety floor on mass for small, thin plates. Contact and pickup sample the same shapes as the display.
 
@@ -1093,3 +1093,97 @@ With **Reflections excite other drums** enabled, pressure can reach a receiver a
 Each image mirrors the emitting surface and its face separation through the actual bounce plane. Signed overlap with each receiving membrane or plate still selects four resonant families. The two-pole wall response is evaluated as a complex transmission coefficient at each receiving frequency before ranking, including the phase shift of both filters. This narrow-band approximation keeps just a fractional delay and a small matrix of impulses in playback. Both directions share distance and material losses. The same attenuation-only row and column bound includes direct and reflected links together.
 
 This graph has no microphone, room-send, gain, solo, recorded-IR or compressor inputs. A two-piece fixture checks the extra kick-driven snare response against the floor flight time, including with every microphone disabled. The local rug changes that path only if it covers the bounce. Other tests exercise a low ceiling, complete absorption, full-coupling rolls and 19 coincident placements. This is a sparse approximation. There is no self-image feedback, no mechanical coupling between the auxiliary percussion bank and the main kit, and no late reverberant feedback into the resonators. In particular, turning on room modes changes the sound reaching a microphone without closing a feedback loop through mixer sends.
+
+### Solving a particular cymbal
+
+The **Simulated** path starts with a shell of revolution. The bore, hub support, crown, bell, lip, taper and alloy enter the mass and stiffness forms. A meridional Kirchhoff–Love element retains motion in all three cylindrical directions, including in-plane inertia. The first solve separates angular orders on the smooth blank. A second Rayleigh–Ritz projection couples orders through the angular moments of the actual cut, formed and worked surface. Repeated sectors keep independent symmetry blocks. An off-axis cut can couple the entire reduced basis. Modes are normalized against the remaining mass.
+
+For dense practice patterns the projection averages fine perforations into local mass and stiffness. Hit tests still see individual openings. Hammer marks contribute both a change in shape and a separate estimated stress field, motivated by the distinction in [Kuratani et al.](https://doi.org/10.1088/1742-6596/744/1/012110). A local Airy stress function represents compression and the surrounding change in hoop stress. The controls describe a finished plate. They cannot predict the residual stress from a particular hammer blow or the effects of heat treatment. Very local modes around punched edges can be missed by the smooth trial basis.
+
+Playback retains 48 paired families, shared between the sheets of a hi-hat. The solved displacement field supplies contact, strike, pickup, pressure and surface motion. The spatial table has 40 radial intervals and 96 angular samples. The unresolved wash uses the estimated population outside the retained set. Finish coefficients do not apply another empirical frequency split to the solved branches. A rotated cut should rotate the response. Tests also distinguish residual stress from relief and check sensitivity to perforation size and symmetry.
+
+The editor waits 180 ms after a construction edit, solves on a worker and caches up to twelve results. Mic, grip and pedal changes reuse the solution. The previous complete construction stays active while a job runs. At handoff the ringing bank releases into the same paths over 2,304 samples (48 ms). Only the live bank takes the next strike. Rapid recalls coalesce to the latest waiting bank. This bounds the work and avoids transferring an arbitrary vector of modal amplitudes between incompatible bases. Long tails from the old geometry are deliberately shortened.
+
+**Checks against metal and recordings.** The flat free-disc test compares with Bessel roots. The separate [eight-inch brass splash measurement](https://doi.org/10.3390/vibration7010008) uses the meridian in Fig. 2c, a 1.2 mm sheet and the test's clamped hub. Match Table 3 by angular and radial order. Across the first ten modes mean absolute relative frequency error was about 4.2%. The regression limits are 5% mean and 11% individually. This checks the blank solver for one measured profile. It gives no comparable tolerance for perforated, hammered or paired instruments.
+
+Repeating the two-second catalogue comparison above with the same strikes, source positions and grouping gives the following mean distances. Lower is closer. The earlier and current columns compare the two room paths with the same construction choice.
+
+| Plate choice | Earlier, 110 takes | Current, 110 takes | Earlier, 55 reserved | Current, 55 reserved |
+| --- | ---: | ---: | ---: | ---: |
+| Calibrated | 0.557 | 0.557 | 0.715 | 0.719 |
+| Simulated | 0.502 | 0.507 | 0.704 | 0.706 |
+
+The current reserved ride-bow distance falls from 0.86 to 0.55 when switching to the solved plates. Open hats move the other way, from 1.08 to 1.38. The small pooled difference masks this tradeoff. The reference products and modeled constructions are only approximate matches. Keep both options available.
+
+### Contacts, event timing and levels
+
+Each instrument has room for four simultaneous tip or beater bodies. With contact patches P and modal mass M, the contact mobility P M⁻¹ Pᵀ retains the signed off-diagonal terms. The impulse of one hand therefore changes the surface speed felt by another. There is one ringing instrument. A fifth contact favors releasing the oldest unheld body and applies an unprocessed blow before reusing its slot. This bounds contact duration under overload, independently of the event recorder.
+
+The per-frame scratch log reserves 72 entries for ordered control changes and contacts, including a burst of 32 live inputs and sequencer events. Takes retain up to 65,536 performance events. Overflow marks the take as stereo audio only and disables performance replay. The live input and recorded event limits are separate. The pedal path updates the moving sheets and their dependent coefficients without rebuilding static mic routes. Strike checks dispatch the same articulation as a live hit from rest. A trial cannot reproduce pre-existing vibration from a preceding note.
+
+The master trim and mute apply to the mix and raw monitor. Peak overload is detected before the optional soft knee at 0.85. The meter tracks the final sample magnitude. Disabling protection preserves over-unity float samples. Neither reading estimates intersample peaks.
+
+### Full performances with the room enabled
+
+Compare the pre-room engine at `8cac2fdb` and the geometry engine at `0e3eb9f8` with the same event streams and solved plates. Use the first 20 seconds, or the available duration, of all 23 MusicDelta drum stems in [MDB Drums](https://github.com/CarlSouthall/MDBDrums). Use the annotated subclass and approximate velocity from nearby MIDI where available, with repeatable variation. Omit unmapped tambourine hits. Use matching kit styles, convert the references from 44.1 to 48 kHz and fold both sides to mono. Weight titles equally. The seven reserved titles were FusionJazz, CoolJazz, Country1, Shadows, Punk, 80sRock and Reggae. These recordings have also been used in earlier studies.
+
+Measure each band's power relative to the excerpt using fourth-order Butterworth bandpasses with edges at 30, 100, 320, 850, 2,100, 5,500 and 12,000 Hz. Measure broadband log energy in disjoint 10 ms frames with a −60 dB floor. For high frequencies use a 3,072-sample Hann window every 480 samples, normalize the roughly 3–15 kHz region by its mean power, then sum into 32 linear frequency groups. Compare the log of the group sum over time and the mean absolute error of individual log group powers.
+
+| Titles | Six-band error, dB ↓ | Broadband correlation ↑ | High-band correlation ↑ | High-band group error, dB ↓ |
+| --- | ---: | ---: | ---: | ---: |
+| 16 development | 2.729 → 2.168 | 0.780 → 0.744 | 0.801 → 0.812 | 9.846 → 9.860 |
+| 7 reserved | 3.325 → 3.179 | 0.753 → 0.705 | 0.781 → 0.778 | 13.537 → 13.554 |
+| All 23 | 2.910 → 2.476 | 0.772 → 0.732 | 0.795 → 0.801 | 10.969 → 10.984 |
+
+Broad spectral balance improved on 16 titles. Short-time dynamics generally moved farther from the recordings. To isolate the change, use sliding 10 ms windows at a 1 ms hop. Also compare the 94–114 ms tail with the first 25 ms peak for hits separated by at least 65 ms before and 135 ms after. Aggregate the per-title tail estimates in dB.
+
+| Signal | Sliding correlation | Tail relative to attack, dB |
+| --- | ---: | ---: |
+| Recorded | 1.000 | −12.22 |
+| Earlier | 0.790 | −14.62 |
+| Earlier raw | 0.769 | −16.63 |
+| Current raw | 0.767 | −16.20 |
+| Direct | 0.796 | −16.19 |
+| Studio early arrivals only | 0.792 | −15.77 |
+| Studio with standing waves off | 0.792 | −14.15 |
+| Studio with standing waves on | 0.745 | −10.03 |
+| Booth | 0.798 | −16.07 |
+
+Most of the extra sustain here comes from the Studio low-frequency field. The raw change is much smaller. Changing rooms can reverse the comparison. Without measured rooms, exact tunings, microphone positions and original bus processing, these data cannot isolate a universal correction to a particular instrument. In level-matched listening with the drum parts replaced in Grunge, SpeedMetal, ModalJazz and FunkJazz, the more pitched kick and softer snare attack are most apparent in dense rock passages. The differences are harder to pick out under the jazz ensemble. These are listening notes from approximate mono substitutions. The backing separation and levels are estimates.
+
+### Full-engine cost with physical geometry
+
+These are wall times in µs on the shared Ryzen 9 5900XT host (one logical CPU, release build, 48 kHz). The tests use the playback iterator, including dispatch and metering. They exclude hardware I/O, time waiting on a device, construction solves, UI preparation and output hashing. A missed block budget here does not establish a device underrun. Other work was running on the host. The maxima are observations rather than worst-case bounds.
+
+Run the manual matrix with `cargo test --release --locked -p clip-workbench --lib drums::sound::timing:: -- --ignored --test-threads=1 --nocapture`. Each row spans 307,200 samples for each block size. Reading left to right, there were 9,600, 4,800, 2,400 and 1,200 blocks, respectively. The budgets are 667, 1,333, 2,667 and 5,333 µs. Every row produced a matching stereo fingerprint across all four block sizes.
+
+- **Groove** plays the stock loop. **Formed** strikes all 19 instruments every 120 ms with a buried kick and uneven snare and tom tuning. Both use the solved kit with hand-worked surfaces, clustered hats with a wavy bottom, a practice ride, two different crashes, a 51-hole China and a Swiss splash.
+- **Pedal** adds 1,000 CC4 events per second. **Spill** also turns up every microphone bleed path. Each named room row uses that entire workload. **W** enables standing waves. **R** adds reflected inter-instrument excitation.
+- **Earlier** uses the pre-room implementation at `8cac2fdb`. **Current** uses `0e3eb9f8`, before the final editor and startup reuse changes. Each cell gives **median / p99 / p99.9 / maximum · missed blocks**. Wall times are rounded to the nearest µs.
+
+| Workload | 32 frames | 64 frames | 128 frames | 256 frames |
+| --- | ---: | ---: | ---: | ---: |
+| Earlier Groove | 104 / 137 / 226 / 2689 · 1 | 211 / 262 / 433 / 492 · 0 | 424 / 732 / 776 / 1040 · 0 | 857 / 1693 / 2576 / 2692 · 0 |
+| Earlier Formed | 227 / 312 / 528 / 891 · 5 | 456 / 753 / 880 / 1081 · 0 | 907 / 1308 / 1380 / 1397 · 0 | 1806 / 2432 / 2587 / 2596 · 0 |
+| Earlier Pedal | 234 / 373 / 568 / 713 · 1 | 462 / 790 / 888 / 969 · 0 | 927 / 1442 / 1845 / 1933 · 0 | 1844 / 2661 / 3120 / 3151 · 0 |
+| Earlier Spill | 232 / 398 / 582 / 959 · 7 | 468 / 843 / 1052 / 1230 · 0 | 937 / 1559 / 1754 / 2003 · 0 | 1863 / 3100 / 3669 / 3774 · 0 |
+| Current Groove | 184 / 319 / 358 / 509 · 0 | 380 / 645 / 702 / 716 · 0 | 774 / 1289 / 1376 / 1407 · 0 | 1554 / 2559 / 2723 / 2740 · 0 |
+| Current Formed | 406 / 683 / 794 / 1053 · 106 | 780 / 1161 / 1370 / 2118 · 8 | 1538 / 2315 / 2599 / 6494 · 2 | 3137 / 5010 / 5194 / 6488 · 1 |
+| Current Pedal | 392 / 655 / 790 / 1150 · 87 | 798 / 1208 / 1350 / 1716 · 8 | 1560 / 2356 / 2961 / 3060 · 4 | 3222 / 4615 / 4878 / 5681 · 1 |
+| Current Spill | 410 / 724 / 1020 / 1335 · 193 | 799 / 1262 / 1507 / 1743 · 26 | 1673 / 2604 / 2886 / 3361 · 14 | 3156 / 3981 / 4717 / 4742 · 0 |
+| Direct | 295 / 573 / 745 / 2629 · 34 | 614 / 1004 / 1130 / 1609 · 2 | 1181 / 1781 / 2238 / 2506 · 0 | 2381 / 3166 / 3304 / 3322 · 0 |
+| Live + W | 365 / 474 / 728 / 806 · 53 | 731 / 1274 / 2084 / 2694 · 32 | 1490 / 2420 / 3336 / 5839 · 11 | 2984 / 3696 / 3805 / 3838 · 0 |
+| Studio | 392 / 646 / 962 / 1451 · 83 | 798 / 1293 / 1751 / 4724 · 35 | 1632 / 2163 / 2557 / 2653 · 0 | 3161 / 3987 / 4397 / 5093 · 0 |
+| Studio + W | 414 / 681 / 872 / 1870 · 103 | 834 / 1198 / 1299 / 1611 · 2 | 1628 / 2165 / 3177 / 4440 · 4 | 3173 / 3940 / 4724 / 7037 · 1 |
+| Studio + W + R | 400 / 576 / 751 / 880 · 56 | 818 / 1195 / 1452 / 1799 · 14 | 1724 / 2255 / 2439 / 2538 · 0 | 3273 / 3996 / 4176 / 4285 · 0 |
+| Detailed | 440 / 1058 / 2154 / 4396 · 1420 | 876 / 1246 / 1341 / 1540 · 6 | 1645 / 2169 / 2598 / 3742 · 1 | 3513 / 4274 / 4443 / 4462 · 0 |
+| Detailed + W | 427 / 590 / 771 / 1219 · 68 | 851 / 1351 / 1389 / 2072 · 55 | 1720 / 2230 / 2423 / 2448 · 0 | 3569 / 4748 / 5519 / 5526 · 2 |
+| Detailed + W + R | 473 / 627 / 844 / 1092 · 75 | 987 / 1312 / 1399 / 1589 · 43 | 1978 / 2496 / 2777 / 2899 · 5 | 3927 / 4719 / 5572 / 5618 · 2 |
+
+The current 128-frame Formed maximum of 6,493.5 µs included 6,465.3 µs of render-thread CPU time. Scheduling delays alone do not explain it. A separate run with the same output fingerprint measured 1,466.2 / 1,942.7 / 2,097.9 / 2,171.5 µs, with no misses and a peak thread time of 2,168 µs. Moving a mic and the pedal every sixth block and switching cached banks every 450 blocks gave 1,588.2 / 2,473.5 / 2,677.7 / 2,766.1 µs with five misses. The extra paths and resonances have a measurable cost. The stock groove leaves considerably more headroom than the simultaneous 19-piece exercise.
+
+### Work avoided during edits
+
+For 129 edits per control, reusing the room spectrum and unchanged pressure projections cut median Studio preparation time from about 177 to 4 µs for a send, 183 to 10 µs for a level and 221 to 51 µs for a mic angle. The corresponding Detailed values were 220 to 5, 229 to 12 and 276 to 63 µs. These measure preparation alone. A real resize still invalidates the room and cost about 50 µs more in these runs. Reusing the same ringing field across a mic move kept the rendered fingerprints unchanged. Returning removed instruments' delay histories to the producer reduced median time to retire 13 of 19 positions from 212 to 13 µs.
+
+A separate thread-local allocator probe observed zero allocations or frees on the rendering thread over 61,440 samples with 480 live edits, all 19 pieces, worked plates, maximum spill, Detailed reflections and continuous CC4. This checks the exercised paths only. The editor and solver allocate normally. The final cold-start test compares 6,500 samples against an already mounted kit starting with a vented hat and pedal motion. A fresh release render of all 120 comparison WAVs matched the files from before the editor and startup changes byte for byte.

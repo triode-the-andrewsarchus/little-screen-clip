@@ -89,5 +89,15 @@ Each pass should check the result in the running workbench or on rendered audio.
 
 ## Critical listening
 
-- [x] Switch the whole kit to raw sound while playing, retain ongoing mic and room histories, and keep the master mute and safety limiter. Check the source label, strike analysis, pin and matched-peak replay in Focus.
+- [x] Switch the whole kit to raw sound while playing, retain ongoing mic and room histories, and keep the master mute, trim and selected output protection. Check the source label, strike analysis, pin and matched-peak replay in Focus.
 - [x] Check stick contact on both wired and unwired snares, upper bass from the kick across a nodal circle and tip contact in open and closed hats. Compare against isolated recordings and the same performances at matched level.
+
+
+## Physical geometry and editing
+
+- [x] Compare the smooth cymbal solver with free-disc modes and an eight-inch measured profile. Rotate a cutout, alter residual stress and test both dense and asymmetric perforations. Check ringing through a bank change and through a rapid recall.
+- [x] Check that a buried beater and another strike share the moving head. Replay simultaneous strikes and pedal changes in order. Exhaust the event budget and keep the stereo take with a visible warning.
+- [x] Inspect instrument, microphone and rug placement at 1920 × 1080 and 3840 × 1200. Check the floor bounce, off-axis gain, pressure nodes, time of flight, decay, bus switching and the standing-wave crossover.
+- [x] Compare incremental routing with a new engine after removal, replacement, retuning and rapid mic moves. Verify that a removed instrument cannot bring back an old tail. Check a cold start with a solved, vented hat and a pedal close as the first input.
+- [x] Keep room and resonance plots through unrelated edits. Change a lug and switch to a drilled plate to force a real update. Omit absent comparison instruments. Reject stale tuning and ring results after changes to the measured sound.
+- [x] Compare 23 recorded performances and recheck 120 reference renders after the editor changes. See [full performances](drum-calibration.md#full-performances-with-the-room-enabled) and [full-engine measurements](drum-calibration.md#full-engine-cost-with-physical-geometry) for the limits of those checks.

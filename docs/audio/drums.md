@@ -143,6 +143,8 @@ The polar diagram points right. Figure 8, hypercardioid and supercardioid have a
 
 Open **Mixer** and play a loop. Each strip listens to one microphone pair or stereo bus. Use **Edit mic** to set the top and underside balance or **Place microphones** to move them. **M** mutes the channel, **S** solos it and **Ø** reverses its polarity. Solo several channels to hear them together. Check **Mono** while changing the under-mic polarity or aligning the overheads to hear cancellations.
 
+**Protect output** is on by default. It softens sample peaks above −1.4 dBFS. The master meter follows the signal you hear. The **Pre** warning shows the highest overload before protection in the last two seconds. Turn protection off for a linear floating-point output, and allow headroom when listening through a device that clips above 0 dBFS. The master level, mute and protection still apply with **Bypass all mics** enabled.
+
 Use **Strike** under a strip to bring up its two direct microphone waveforms beside Output. Try **5 ms** for arrival time, **20 ms** for the attack and **80 ms** for the body. Both traces share a scale. Adjust either mic level after the strike to hear the difference on the next hit and see the balance update immediately. After moving a mic, strike again to capture its new position.
 
 **Sum** shows how much the mic signals reinforce or cancel each other in the displayed interval, compared with the power of two uncorrelated signals at those levels. **Flip** previews the other value and reverses the second mic when clicked. Both values exclude bleed, EQ and compression. Check longer and shorter windows before choosing a polarity. A louder initial tap can come with a thinner body.
@@ -173,15 +175,32 @@ The A/B spacing is a starting choice. For the directional setups see [DPA's ster
 
 ### Place the room pair
 
-In **Mixer**, choose **Edit bus** on the Room strip. Pick a room or change the dimensions, then drag either mic in the plan to set distance and spacing. The other mic mirrors it. Compare the arrival times for the selected instrument. Solo Room, play a loop, then stop the loop to hear how the tail fades. The decay control sets a nominal low-frequency time to −60 dB. HF damping shortens the bright part of the tail.
+Open **Room** and select a room microphone. If you see **Fixed room recording**, click **Use modeled pair**. Start with a room preset, solo the Room strip in **Mixer** and play a loop. Use **Top** for horizontal moves and **Front** or **Side** to adjust height. Check the result in **3D**. **Fit kit** brings the instruments back into view.
 
-Each room mic receives direct sound and a first-order reflection from each wall, floor and ceiling using [Allen and Berkley's image method](https://www.umiacs.umd.edu/~ramani/cmsc828d_audio/AllenBerkley79.pdf). An eight-line [feedback delay network](https://acris.aalto.fi/ws/portalfiles/portal/44331990/ScatteringFDN.pdf) approximates later reflections using orthogonal mixing, frequency-dependent damping and loss per metre. The late field is statistical. The room assumes omnidirectional sources and receivers, a rectangular boundary and average surface absorption. It does not model furniture, obstacles or measured room modes.
+In **Placement**, choose **Mic**, **Source**, **Kit** or **Rug**. **Stereo bar** keeps the pair together when the kit moves. **Independent** lets you move one stand at a time and aim each microphone at a chosen instrument. The rug and independent stands stay where you put them when the kit moves. Check **Paths** and **Arrivals** to see which reflections reach the selected capsule. Try sliding the rug over a floor bounce while keeping the drum and capsule still.
+
+### Find a kick resonance
+
+1. Select the kick and a room microphone. Start with **Studio** quality, turn on **Standing waves** and open **Modes**.
+2. Choose **Nearest mode** to find the room resonance closest to the estimated drum pitch. This selects a pressure pattern and leaves your tuning alone.
+3. Play equal strokes and move the mic from a high-pressure region towards a node. Listen for a change in the sustained bass. Move the kick and repeat. A mode needs both a source that excites it and a receiver that can hear it.
+4. Change one room dimension or the kick tuning. Check the new pitch difference, then disable **Standing waves** to compare. **Direct** switches off all modeled returns, including the late field.
+
+**From surfaces** estimates decay from the room and its treatments. **Manual** sets the decay target directly. **Reflections excite other drums** lets a reflected pressure wave set another drum ringing even with the microphone faders down. Use **Ring check** to isolate the effect.
+
+The model uses a rectangular room. [Image sources](https://www.umiacs.umd.edu/~ramani/cmsc828d_audio/AllenBerkley79.pdf) describe early reflections and a [feedback delay network](https://acris.aalto.fi/ws/portalfiles/portal/44331990/ScatteringFDN.pdf) approximates the diffuse tail above the low-frequency modes. **Live**, **Studio** and **Detailed** increase the number of paths available to close, overhead and room microphones. The display predicts the response of the modeled room. Furniture, obstructions and the measured acoustics of your actual space are outside the model.
 
 ## Compare cymbals
 
 Pick a piece, then choose a design in **Build → Cymbal**. This replaces plate construction and mounting. It leaves your mics, pedal position, stick and damping alone. Try the same Bell, Bow and Edge strikes with Copy A → B. A zero-diameter bell makes a flat ride. The turned lip is a fraction of the radius, taper is the reduction in gauge at the edge, and Bottom / top changes the relative thickness of the lower hat.
 
 Drag the handle at the base of the bell sideways to set its diameter. Drag the left handle vertically to reshape the bow or the right handle to raise the lip. The cross section exaggerates height and gauge. Click the curved plate in Focus to strike it.
+
+Open **Cymbals** for detailed construction. **Calibrated** recalls the fitted sound while keeping your drawing. **Simulated** uses the modes of the designed surface. Editing the shape selects the simulation automatically. Give the solver a moment to finish after you release a control.
+
+- Under **Cutouts**, start with a pattern or use **Punch** to add a single opening. **Move** selects and drags one cut independently. **Erase** removes individual cuts or painted impressions.
+- Under **Finish**, use **Hammer** for one impression or drag to paint a group. On hi-hats, turn off **Match top surface** to give the bottom its own treatment.
+- Open **Modes** and compare two positions with **Strike**. Try opposing points at the same radius on an asymmetric plate. Right-click to choke. Save a copy in B before changing construction to compare the same passage with both designs.
 
 On a solid crash, play a strong edge hit, then tap halfway between the bell and edge while it rings. MIDI note 49 plays the edge and 57 plays the bow.
 
@@ -321,7 +340,7 @@ In **Mixer**, use **Comp** on a strip and select **Edit mic** or **Edit bus**. T
 
 Use **Amount** for linked changes to threshold, ratio and timing, or adjust them separately. Longer attack preserves more stick impact. Start with a low threshold and a short attack on Room, then lower **Blend** to mix the compressed sound with the original room. Try the 80 Hz detector filter if each kick makes the whole kit duck. It preserves the audio bass. Use the strip toggle to compare at matched loudness. Compression starts bypassed and is saved with the kit.
 
-Under **Mixer → Room → Edit bus**, choose **Adjustable room** for simulated walls, a movable pair and adjustable decay. The three recorded spaces use [OpenAIR stereo impulse responses](../../crates/clip-workbench/assets/live_audio/README.md#drum-room-responses). Wheldrake Wood gives short outdoor reflections. The two Nashville pairs compare a wide position and a more distant balcony. They replace the simulated room path, including the early reflections. Each instrument retains its room send and feeds the same fixed source position. The responses include their own arrival delays and the room insert works on the resulting stereo signal. Switching spaces clears the previous tail.
+Under **Mixer → Room → Edit bus**, choose **Adjustable room** for simulated walls, a movable pair and adjustable decay. The three recorded spaces use [OpenAIR stereo impulse responses](../../crates/clip-workbench/assets/live_audio/README.md#drum-room-responses). Wheldrake Wood gives short outdoor reflections. The two Nashville pairs compare a wide position and a more distant balcony. They replace the simulated Room bus, including its early reflections. The close and overhead microphones keep their local reflection paths. Each instrument retains its room send and feeds the same fixed source position. The responses include their own arrival delays and the room insert works on the resulting stereo signal. Switching spaces during playback fades between returns over 30 ms. Each newly selected recording starts with an empty convolution history.
 
 In **Kit**, use **Angled** to see shell depth or **Top** for circular playing surfaces. With **Mics** visible, drag either overhead left or right for spacing and vertically in Angled for height. The kick faces the player. Its port is on the far head. Drum sizes and stand travel are compressed to keep the kit playable. The dimensions in the inspector drive the sound.
 
@@ -329,9 +348,9 @@ For a **wire brush**, choose the narrow or wide fan under **Build → Playing �
 
 ## Find a sympathetic ring
 
-In **Focus**, select the drum you want to strike and turn on **Ring check**. The test renders one stroke from rest using the current articulation, strike point, strength and kit settings. It runs separately from live playback. Changing a setting repeats the test after you pause.
+In **Focus**, select the drum you want to strike and turn on **Ring check**. The test renders one stroke from rest using the current articulation, strike point, strength and kit settings. It runs separately from live playback. Changing the strike, vibration or pickup repeats the test after you pause. Changing the loop tempo or downstream mixer processing leaves the result in place.
 
-Each row follows a different instrument for 800 ms, using either its close mics or its raw vibration. Click a row to audition the response alone at a raised listening level. Stop a running groove first if you want silence around the audition. Mixer processing, room sound and mic bleed are excluded. Use **Bypass all mics** to check for vibration that a muted close pair or opposing capsule polarities might hide.
+Each row follows a different instrument for 800 ms, using either its close mics or its raw vibration. Click a row to audition the response alone at a raised listening level. Stop a running groove first if you want silence around the audition. The close pair includes its local early reflections. Both measurements exclude mixer inserts, mic bleed and the late room return. Use **Bypass all mics** to check for vibration that a muted close pair or opposing capsule polarities might hide.
 
 Try the kick, press **Hold levels** and turn **Sympathy** down. The gold column shows how much each response changed. To compare tunings, hold levels and recall a second setup with the same striking instrument. Changing the struck instrument or switching between mics and raw sound clears the comparison.
 
