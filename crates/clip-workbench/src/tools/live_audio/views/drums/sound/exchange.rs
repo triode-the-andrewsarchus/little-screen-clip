@@ -8,7 +8,8 @@ pub(super) const QUEUE: usize = 128;
 
 pub(super) struct Banks {
     pub(super) scene: Option<Box<scene::Edit>>,
-    voices: [Option<Box<Voice>>; N],
+    pub(super) voices: [Option<Box<Voice>>; N],
+    pub(super) retunes: u32,
     pub(super) projections: [Option<Box<Projection>>; N],
     opening: f32,
 }
@@ -27,6 +28,7 @@ impl Banks {
         });
         Self {
             scene: None,
+            retunes: 0,
             projections: Default::default(),
             voices,
             opening: kit.pieces[HAT].open,
@@ -177,7 +179,14 @@ impl Engine {
                     ..kit.pieces[id]
                 });
             }
-            *slot = self.release[id].offer(&mut self.voices[id], ready, p);
+            if banks.retunes & (1 << id) != 0 {
+                self.release[id]
+                    .target(&mut self.voices[id])
+                    .retune(&mut ready, kit.pieces[id]);
+                *slot = Some(ready);
+            } else {
+                *slot = self.release[id].offer(&mut self.voices[id], ready, p);
+            }
             self.mounted |= 1 << id;
         }
     }

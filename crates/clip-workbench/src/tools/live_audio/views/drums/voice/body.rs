@@ -37,6 +37,23 @@ pub(super) struct Body {
 }
 
 impl Body {
+    pub(super) fn retune(&mut self, prepared: &Self) {
+        self.hz = prepared.hz;
+        self.weight = prepared.weight;
+        self.phase = prepared.phase;
+        self.transfer = prepared.transfer;
+        self.impact_phase = prepared.impact_phase;
+        self.opening = prepared.opening;
+        if self.opening == 0. {
+            self.port = Resonator::default();
+        } else {
+            self.port.retune(&prepared.port);
+        }
+        for (contact, next) in self.contact.iter_mut().zip(&prepared.contact) {
+            contact.retune(next);
+        }
+    }
+
     pub(super) fn configure(&mut self, id: usize, p: Piece) {
         let material = [1., 1.026, 0.963, 1.038, 1.014, 0.985][p.material];
         let diameter = 14. / p.size;

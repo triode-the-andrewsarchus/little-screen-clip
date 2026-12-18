@@ -62,6 +62,10 @@ impl Voice {
                 }
             }
         }
+        self.focus(p);
+    }
+
+    pub(super) fn focus(&mut self, p: Piece) {
         if self.id == KICK
             && let Some(body) = &mut self.body
         {

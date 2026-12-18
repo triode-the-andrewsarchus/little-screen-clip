@@ -91,6 +91,26 @@ impl Cavity {
 }
 
 impl Bed {
+    pub(super) fn retune(&mut self, prepared: &Self, p: Piece) {
+        // Preserve the wire positions, coil energy and pressure in flight.
+        for (s, next) in self.lanes.iter_mut().zip(&prepared.lanes) {
+            s.travel = next.travel;
+            s.shape = next.shape;
+        }
+        self.cavity.lag = prepared.cavity.lag;
+        self.cavity.path.delays = prepared.cavity.path.delays;
+        self.tone = prepared.tone;
+        self.shell_corner = prepared.shell_corner;
+        self.loss = prepared.loss;
+        self.gain = prepared.gain;
+        self.node_mass = prepared.node_mass;
+        self.spring = prepared.spring;
+        self.tail = prepared.tail;
+        if !p.wires_engaged() {
+            self.damp();
+        }
+    }
+
     pub fn configure(&mut self, p: Piece) {
         self.cavity.configure(p);
         let t = p.wire_tension;

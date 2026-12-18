@@ -9,6 +9,7 @@ mod pickup;
 mod plate;
 pub(super) mod pressure;
 pub(super) use pickup::Projection;
+mod tuning;
 mod wires;
 use super::surface::construction::Solution;
 use super::{

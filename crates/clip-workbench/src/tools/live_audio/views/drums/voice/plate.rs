@@ -22,7 +22,7 @@ pub(in super::super) struct Grip {
     held: u8,
     manual: bool,
     initial: f32,
-    scale: f32,
+    pub(super) scale: f32,
     pub loss: f32,
 }
 
@@ -1712,6 +1712,31 @@ impl Wash {
         )
     }
 
+    pub(super) fn retune(&mut self, prepared: &Self) {
+        for (band, next) in self.bands.iter_mut().zip(&prepared.bands) {
+            band.retune(next);
+        }
+        self.solved_ride = prepared.solved_ride;
+        self.drilled = prepared.drilled;
+        self.fine = prepared.fine;
+        self.edge_loss = prepared.edge_loss;
+        self.output = prepared.output;
+        self.transfer = prepared.transfer;
+        self.pair_contact = prepared.pair_contact;
+        self.bow_spread = prepared.bow_spread;
+        self.fast_loss = prepared.fast_loss;
+        if let (Some(s), Some(next)) = (&mut self.scatter, &prepared.scatter) {
+            s.reflection = next.reflection;
+            s.pulse_loss = next.pulse_loss;
+            s.opening = next.opening;
+            s.direct = next.direct;
+            if s.path != next.path {
+                s.path = next.path;
+                s.clear();
+            }
+        }
+    }
+
     pub fn configure(&mut self, id: usize, p: Piece) {
         self.solved_ride = false;
         self.bow_spread = 0.;
@@ -2139,6 +2164,17 @@ pub(super) struct RimContact {
     active: bool,
 }
 impl RimContact {
+    pub(super) fn retune(&mut self, prepared: &Self) {
+        self.vent = prepared.vent;
+        for (s, next) in self.sectors.iter_mut().zip(&prepared.sectors) {
+            *s = Sector {
+                pending: s.pending,
+                countdown: s.countdown,
+                ..*next
+            };
+        }
+    }
+
     fn configure(&mut self, p: Piece) {
         let slope = p.plate.tilt_deg.to_radians().tan() * p.size * 0.0127;
         let outlet = [0., 0.89, 0.72][p.plate.seat];

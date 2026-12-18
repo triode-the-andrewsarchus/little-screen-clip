@@ -27,7 +27,12 @@ fn pedal_mixer_lugs_and_gain_have_distinct_invalidation_scopes() {
     s = next;
     next.kit.pieces[2].offsets[0][2] = 36;
     assert!(mechanical_change(&s.kit.pieces[2], &next.kit.pieces[2]));
-    let retune = cache.edit(&next).unwrap();
+    let update = cache.update(&next, &plates, &plates).unwrap();
+    assert_eq!(update.retunes, 1 << 2);
+    assert!(update.projections.iter().all(Option::is_none));
+    assert_eq!(update.voices.iter().filter(|v| v.is_some()).count(), 1);
+    let retune = update.scene.unwrap();
+    assert!(retune.room.is_none());
     assert!(retune.transfer.is_some());
     assert!(retune.pickups.iter().all(Option::is_none));
     next.kit.pieces[SNARE].move_top(42.);

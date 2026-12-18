@@ -38,6 +38,17 @@ impl Pad {
         self.speed = 0.;
     }
 
+    pub(super) fn retune(&mut self, prepared: &Self) {
+        if self.gel != prepared.gel {
+            self.rest();
+        }
+        *self = Self {
+            speed: self.speed,
+            compression: self.compression,
+            ..*prepared
+        };
+    }
+
     pub(super) fn configure(
         &mut self,
         id: usize,

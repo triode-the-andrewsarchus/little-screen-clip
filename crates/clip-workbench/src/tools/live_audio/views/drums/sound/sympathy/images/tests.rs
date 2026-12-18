@@ -42,15 +42,15 @@ fn floor_image_is_reciprocal_and_a_rug_only_changes_a_path_it_intercepts() {
         material: Material::Padded,
         enabled: true,
     };
-    net.update(&k, &g, &Plates::default(), 0, 0);
+    net.update(&k, &g, &Plates::default(), None, 0, 0);
     assert_eq!(net.returns[0].links, [there, back]);
     k.space.treatment.rug.centre = [hit.point.x, hit.point.y];
-    net.update(&k, &g, &Plates::default(), 0, 0);
+    net.update(&k, &g, &Plates::default(), None, 0, 0);
     assert!(net.returns[0].links[0].gain < there.gain);
     assert_ne!(net.returns[0].links[0].projection, there.projection);
     k.space.treatment.rug.enabled = false;
     k.space.treatment.walls[Wall::Floor as usize] = Material::Open;
-    net.update(&k, &g, &Plates::default(), 0, 0);
+    net.update(&k, &g, &Plates::default(), None, 0, 0);
     assert!(net.returns.is_empty());
 }
 

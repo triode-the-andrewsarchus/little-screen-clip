@@ -289,9 +289,10 @@ impl Engine {
                 self.release[i].cancel(&mut self.voices[i], *p);
                 self.mics[i].retire();
             }
-            if mounted & (1 << i) == 0 && scene::mechanical_change(p, &last.pieces[i]) {
-                self.release[i].target(&mut self.voices[i]).configure(*p);
-            }
+            debug_assert!(
+                mounted & (1 << i) != 0 || !scene::mechanical_change(p, &last.pieces[i]),
+                "unprepared drum construction for instrument {i}"
+            );
         }
     }
 

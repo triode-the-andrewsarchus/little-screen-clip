@@ -211,15 +211,14 @@ impl<'a> Change<'a> {
         &self,
         network: &mut Network,
         g: &Geometry,
-        before: &Plates,
+        banks: &Banks,
         after: &Plates,
     ) -> Option<Box<Transfer>> {
         let (a, b) = (&self.old.kit, &self.next.kit);
         let mut tuned = a.present ^ b.present;
         let mut moved = self.moved;
         for i in 0..N {
-            if before.serial(i) != after.serial(i) || mechanical_change(&b.pieces[i], &a.pieces[i])
-            {
+            if banks.voices[i].is_some() {
                 tuned |= 1 << i;
                 if a.pieces[i].two_heads(i) != b.pieces[i].two_heads(i) {
                     moved |= 1 << i;
@@ -227,7 +226,7 @@ impl<'a> Change<'a> {
             }
         }
         if tuned | moved != 0 || sympathy::boundary_change(&a.space, &b.space) {
-            network.update(b, g, after, moved, tuned);
+            network.update(b, g, after, Some(banks), moved, tuned);
         } else if a.coupling == b.coupling {
             return None;
         }
@@ -300,23 +299,34 @@ impl Cache {
     }
     #[cfg(test)]
     fn edit(&mut self, state: &Setup) -> Option<Box<Edit>> {
-        self.prepare(state, &Plates::default(), &Plates::default())
+        self.update(state, &Plates::default(), &Plates::default())?
+            .scene
     }
-    fn prepare(&mut self, state: &Setup, before: &Plates, after: &Plates) -> Option<Box<Edit>> {
+
+    pub(super) fn update(
+        &mut self,
+        state: &Setup,
+        before: &Plates,
+        after: &Plates,
+    ) -> Option<Banks> {
+        let k = &state.kit;
         let Some(scene) = &mut self.0 else {
             *self = Self::with_plates(state, after);
-            return Some(self.initial(state));
+            let mut banks = Banks::prepare(k, before, after);
+            banks.scene = Some(self.initial(state));
+            return Some(banks);
         };
         let last = &scene.last;
-        let k = &state.kit;
         if *k == last.kit && state.play.solo == last.play.solo && before == after {
             return None;
         }
+        let mut banks = Banks::prepare(k, before, after);
+        banks.retune(&last.kit, k, after);
         let geometry = geometry_changed(&last.kit, k).then(|| Geometry::new(k));
         let current = geometry.as_ref().unwrap_or(&scene.geometry);
         let delta = Change::new(last, state, &scene.geometry, current);
         let pickups: [_; N] = std::array::from_fn(|i| scene.sources[i].refresh(i, &delta, current));
-        let transfer = delta.reproject(&mut scene.network, current, before, after);
+        let transfer = delta.reproject(&mut scene.network, current, &banks, after);
         let room = delta
             .room_changed()
             .then(|| room::Plan::prepare(state, current));
@@ -327,41 +337,33 @@ impl Cache {
         if room.is_none() && transfer.is_none() && pickups.iter().all(Option::is_none) {
             return None;
         }
-        Some(Box::new(Edit {
+        banks.scene = Some(Box::new(Edit {
             pickups,
             transfer,
             room,
-        }))
+        }));
+        Some(banks)
     }
-    pub(super) fn update(
-        &mut self,
-        state: &Setup,
-        before: &Plates,
-        after: &Plates,
-    ) -> Option<Banks> {
-        let previous = self.0.as_ref().map(|s| s.last);
-        let edit = self.prepare(state, before, after);
-        if edit.is_none() && before == after {
-            return None;
-        }
-        let mut banks = Banks::prepare(&state.kit, before, after);
-        if let Some(old) = previous {
-            for (i, q) in state.kit.pieces.iter().enumerate() {
-                let p = &old.kit.pieces[i];
-                if before.serial(i) == after.serial(i)
-                    && microphones(p) != microphones(q)
-                    && !mechanical_change(q, p)
-                {
-                    banks.projections[i] = Some(Box::new(Projection::prepare(
-                        i,
-                        *q,
-                        after.get(i).map(AsRef::as_ref),
-                    )));
-                }
+}
+
+impl Banks {
+    fn retune(&mut self, old: &Kit, kit: &Kit, plates: &Plates) {
+        for (i, &q) in kit.pieces.iter().enumerate() {
+            if self.voices[i].is_some() {
+                continue;
+            }
+            let p = &old.pieces[i];
+            if mechanical_change(&q, p) {
+                self.voices[i] = Some(Box::new(Voice::built(i, q, plates.get(i).cloned())));
+                self.retunes |= 1 << i;
+            } else if microphones(p) != microphones(&q) {
+                self.projections[i] = Some(Box::new(Projection::prepare(
+                    i,
+                    q,
+                    plates.get(i).map(AsRef::as_ref),
+                )));
             }
         }
-        banks.scene = edit;
-        Some(banks)
     }
 }
 
@@ -369,8 +371,9 @@ impl Cache {
 impl Engine {
     pub(super) fn edit(&mut self, state: Setup, pedal: bool) {
         let mut cache = Cache::new(&self.state);
-        if let Some(mut edit) = cache.edit(&state) {
-            edit.install(self);
+        let plates = Plates::default();
+        if let Some(mut banks) = cache.update(&state, &plates, &plates) {
+            self.mount(&mut banks, &state.kit);
         }
         self.apply(state, pedal);
     }

@@ -141,7 +141,7 @@ impl Network {
             paths: Box::default(),
             returns: Vec::new(),
         };
-        net.update(k, g, plates, u32::MAX, u32::MAX);
+        net.update(k, g, plates, None, u32::MAX, u32::MAX);
         net
     }
 
@@ -152,6 +152,7 @@ impl Network {
         k: &Kit,
         g: &Geometry,
         plates: &Plates,
+        prepared: Option<&Banks>,
         moved: u32,
         tuned: u32,
     ) {
@@ -160,6 +161,9 @@ impl Network {
             if rebuild {
                 *listener = k.has(to).then(|| {
                     let p = k.pieces[to];
+                    if let Some(voice) = prepared.and_then(|b| b.voices[to].as_deref()) {
+                        return Receiver::new(voice, p);
+                    }
                     let voice = Voice::built(to, p, plates.get(to).cloned());
                     Receiver::new(&voice, p)
                 });
