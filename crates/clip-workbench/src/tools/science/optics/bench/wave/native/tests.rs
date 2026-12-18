@@ -139,3 +139,24 @@ fn direct_photographic_import_preserves_highlights_and_16_bit_calibration() {
     assert!((linear.rgb[(0, 0)][0] - 30000. / 65535.).abs() < 1e-6);
     assert!((linear.rgb[(1, 0)][0] - linear.rgb[(0, 0)][0] - 1. / 65535.).abs() < 1e-7);
 }
+
+#[test]
+fn original_exposure_matches_the_weighted_sum_of_oblique_illuminations() {
+    use clip_optics::illumination::Profile;
+    let (mut p, assets) = scene(Input::Slide);
+    p.wave.illumination.radius = 2.;
+    p.wave.illumination.profile = Profile::Pair;
+    p.wave.mask.preset = Preset::Knife;
+    let options = Options::default();
+    assert_eq!(Plan::new(&p, &assets, options).unwrap().exposures, 2);
+    let pair = run(&p, &assets, options);
+    p.wave.illumination.profile = Profile::Point;
+    let [a, b] = [-2., 2.].map(|angle| {
+        p.wave.illumination.center[0] = angle;
+        run(&p, &assets, options)
+    });
+    for ((&mix, &x), &y) in pair.rgb.iter().zip(a.rgb.iter()).zip(b.rgb.iter()) {
+        assert!((mix - (x + y) * 0.5).abs() < 1e-6);
+    }
+    assert_ne!(a.after.pixels, b.after.pixels);
+}

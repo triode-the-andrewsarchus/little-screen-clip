@@ -12,6 +12,7 @@ pub mod formula;
 pub mod fresnel;
 pub mod gradient;
 pub mod hybrid;
+pub mod illumination;
 pub mod mask;
 pub mod photoelastic;
 pub mod polarimetry;

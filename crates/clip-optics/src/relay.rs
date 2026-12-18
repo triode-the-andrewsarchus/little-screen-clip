@@ -2,6 +2,8 @@
 //!
 //! The input-to-mask field is independent of edits to the mask or second
 //! lens. Keep it in a preview cache and call [Relay::finish] on each edit.
+mod illumination;
+pub use illumination::Spectra;
 pub mod photograph;
 pub mod polarized;
 use crate::{
@@ -134,13 +136,17 @@ pub struct Relay {
 
 pub struct Front {
     pub object: Field,
+    /// First mode for an angular source. Use Frame::rms_spectrum for its mean.
     pub spectrum: Field,
+    pub angular: Option<Spectra>,
     pub warnings: Vec<String>,
 }
 
 pub struct Frame {
     pub mask: Field,
+    /// Complex detector field for one mode, RMS magnitude for an ensemble.
     pub out: Field,
+    pub rms_spectrum: Option<Field>,
     pub detected: Vec<f64>,
     pub response: Option<Response>,
     pub warnings: Vec<String>,
@@ -195,6 +201,7 @@ impl Relay {
         let mut warnings = Vec::new();
         self.illuminate(&mut spectrum, cancel, &mut warnings)?;
         Ok(Front {
+            angular: None,
             object,
             spectrum,
             warnings,
@@ -202,7 +209,7 @@ impl Relay {
     }
 
     /// Applies the mask and propagates to the image plane. For an ideal relay,
-    /// the mutual intensity is a mixture of one coherent mode and independent
+    /// the mutual intensity is a mixture of illuminated modes and independent
     /// object samples. The latter use incoherent PSF convolution.
     pub fn finish(
         &self,
@@ -222,20 +229,12 @@ impl Relay {
             return Err("Incoherent PSF convolution requires the ideal, shift-invariant relay. Use a coherent field for explicit lens propagation.".into());
         }
         let mut warnings = front.warnings.clone();
-        let mut out = front.spectrum.clone();
-        for (v, h) in out.data.iter_mut().zip(&mask.data) {
-            *v *= h;
-        }
+        let mut image = self.detect(front, &mask, cancel, &mut warnings)?;
         let lens = self.lenses[1];
-        self.project(&mut out, cancel, &mut warnings)?;
-        let mut detected = out.data.iter().map(|v| v.norm_sqr()).collect::<Vec<_>>();
         let response = if self.model == Model::Ideal {
             let response = Response::new(&mask, lens.focal(mask.grid().nm()))?;
             if mixed {
-                let incoherent = convolve(&front.object, &response);
-                for (pixel, v) in detected.iter_mut().zip(incoherent) {
-                    *pixel = *pixel * coherent_fraction + v * (1. - coherent_fraction);
-                }
+                image.mix(front, coherent_fraction, convolve(&front.object, &response));
             }
             Some(response)
         } else {
@@ -245,8 +244,9 @@ impl Relay {
         warnings.dedup();
         Ok(Frame {
             mask,
-            out,
-            detected,
+            rms_spectrum: image.rms_fields(front),
+            out: image.out,
+            detected: image.power,
             response,
             warnings,
         })

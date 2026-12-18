@@ -423,3 +423,54 @@ fn analyzer_slide_is_an_explicit_new_field_and_may_illuminate_the_experiments() 
     s.input = Input::StokesEmitter;
     assert!(render(&ctx, &s, &light, 550., Default::default(), &false.into()).is_err());
 }
+
+#[test]
+fn extended_illumination_shows_mean_fourier_and_image_power_after_mask_edits() {
+    use clip_optics::illumination::{Profile, Source};
+    let ctx = egui::Context::default();
+    let mut s = Settings {
+        input: Input::Formula,
+        amplitude: "1".into(),
+        phase: "0".into(),
+        samples: 64,
+        padding: 1,
+        width_mm: 1.,
+        ..Default::default()
+    };
+    let mut cache = Default::default();
+    for (profile, fraction) in [
+        (Profile::Point, 1.),
+        (Profile::Pair, 1.),
+        (Profile::Pair, 0.45),
+    ] {
+        s.illumination = Source {
+            profile,
+            radius: 1.1,
+            ..Default::default()
+        };
+        s.coherent = fraction;
+        let r = render(&ctx, &s, &Assets::default(), 550., cache, &false.into()).unwrap();
+        let simple = profile == Profile::Point;
+        assert_eq!(r.tile(View::Phase).is_some(), simple);
+        assert_eq!(r.tile(View::OutputPhase).is_some(), simple);
+        assert_eq!(r.exportable_plane(View::Filtered), simple);
+        assert!(r.exportable_plane(View::MaskPhase));
+        assert!(r.detected.iter().all(|v| (*v - 1.).abs() < 5e-12));
+        let f = r.plane(Plane::Spectrum).unwrap().field();
+        assert!((f.power() - 1.).abs() < 1e-10);
+        let center = 32 * 64 + 32;
+        let plus = f.samples()[center + 2].norm_sqr();
+        let minus = f.samples()[center - 2].norm_sqr();
+        assert!((plus - minus).abs() < 1e-8);
+        assert!((plus > f.samples()[center].norm_sqr()) != simple);
+        cache = r.cache;
+    }
+    s.mask.preset = Preset::PhaseOnly;
+    assert!(process::validate(&s).is_err());
+    s.mask.preset = Preset::Knife;
+    let r = render(&ctx, &s, &Assets::default(), 550., cache, &false.into()).unwrap();
+    let filtered = r.plane(Plane::Filtered).unwrap().field();
+    let out = r.plane(Plane::Output).unwrap().field();
+    assert!((filtered.power() - out.power()).abs() < 1e-10);
+    assert!(out.power() > 0.4 && out.power() < 0.6);
+}

@@ -111,7 +111,13 @@ impl Preview {
                 self.completed = None;
             }
         }
-        let max = 256 / s.padding;
+        let multi = s.mode == Mode::Relay && !s.input.independent() && s.illumination.extended();
+        let max = if multi {
+            128 / s.padding
+        } else {
+            256 / s.padding
+        }
+        .max(64);
         self.draft =
             s.samples > max && s.input != Input::Complex && self.settle.is_some_and(|t| now < t);
         if self.draft {

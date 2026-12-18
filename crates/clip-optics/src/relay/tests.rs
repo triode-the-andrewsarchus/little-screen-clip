@@ -205,3 +205,95 @@ fn feathered_phase_is_lossless_and_conjugate_even_across_the_origin() {
         assert!((v.conj() - h.samples()[h.grid.opposite(i)]).norm() < 1e-12);
     }
 }
+
+#[test]
+fn opposite_source_directions_obey_knife_edge_and_shift_the_fourier_peaks() {
+    use crate::illumination::{Profile, Source};
+    let cancel = false.into();
+    let g = Grid::new(64, 1. / 64., 500.).unwrap();
+    let object = Field::generate(g, |_, _| C::from(1.));
+    let relay = Relay::default();
+    let source = Source {
+        profile: Profile::Pair,
+        radius: 4.,
+        ..Default::default()
+    };
+    let input = relay.prepare_lit(object, source, 1., 0, &cancel).unwrap();
+    let mut mask = Mask {
+        preset: Preset::Knife,
+        feather_mm: 0.,
+        ..Default::default()
+    };
+    for angle in [0., 180.] {
+        mask.angle_deg = angle;
+        let m = mask.fixed(input.spectrum.grid(), None, &cancel).unwrap();
+        let image = relay.finish(&input, m, 1., &cancel).unwrap();
+        assert!(image.detected.iter().all(|v| (v - 0.5).abs() < 1e-12));
+        let f = image.rms_spectrum.unwrap();
+        for k in [24, 40] {
+            let v = f.samples()[32 * 64 + k];
+            assert!((v.norm_sqr() * f.grid().pitch_mm().powi(2) - 0.5).abs() < 1e-12);
+        }
+    }
+}
+
+#[test]
+fn partial_coherence_cache_and_streaming_agree_for_a_finite_decentered_relay() {
+    use crate::illumination::{Profile, Source};
+    let source = Source {
+        profile: Profile::Disk,
+        radius: 0.5,
+        order: 2,
+        ..Default::default()
+    };
+    let cancel = false.into();
+    let mut relay = Relay {
+        model: Model::Fresnel,
+        ..Default::default()
+    };
+    relay.lenses[1].center_mm = [0.1, -0.17];
+    relay.lenses[0].radius_mm = 0.28;
+    let compute = |budget| {
+        let front = relay
+            .prepare_lit(object(64), source, 1., budget, &cancel)
+            .unwrap();
+        let modes = front.angular.as_ref().unwrap();
+        assert_eq!(modes.cached_count(), if budget == 0 { 1 } else { 16 });
+        let mask = Mask {
+            preset: Preset::PhaseContrast,
+            ..Default::default()
+        }
+        .fixed(front.spectrum.grid(), None, &cancel)
+        .unwrap();
+        relay.finish(&front, mask, 1., &cancel).unwrap()
+    };
+    let a = compute(0);
+    let b = compute(64 * 1024 * 1024);
+    assert_eq!(a.detected, b.detected);
+    assert_eq!(
+        a.rms_spectrum.unwrap().samples(),
+        b.rms_spectrum.unwrap().samples()
+    );
+    assert!(a.out.power() > 0.01 && a.out.power() < object(64).power());
+}
+
+#[test]
+fn incoherent_floor_mixes_powers_in_the_pupil_and_at_the_detector() {
+    let cancel = false.into();
+    let relay = Relay::default();
+    let front = relay.prepare(object(64), &cancel).unwrap();
+    let mask = Mask::default()
+        .fixed(front.spectrum.grid(), None, &cancel)
+        .unwrap();
+    for share in [0., 0.25, 0.75] {
+        let frame = relay.finish(&front, mask.clone(), share, &cancel).unwrap();
+        let mean = front.object.power() / mask.grid().span_mm().powi(2);
+        let rms = frame.rms_spectrum.unwrap();
+        for (z, a) in rms.samples().iter().zip(front.spectrum.samples()) {
+            let expected = share * a.norm_sqr() + (1. - share) * mean;
+            assert!((z.norm_sqr() - expected).abs() < 1e-10);
+        }
+        assert!((rms.power() - front.object.power()).abs() < 1e-10);
+        assert!((frame.out.power() - front.object.power()).abs() < 1e-10);
+    }
+}

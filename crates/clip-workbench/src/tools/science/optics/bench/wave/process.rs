@@ -23,6 +23,7 @@ struct FirstKey {
     amplitude: String,
     phase: String,
     analyzer: f64,
+    illumination: clip_optics::illumination::Source,
     model: Model,
     lens: Lens,
 }
@@ -54,6 +55,11 @@ impl Cache {
             amplitude: s.amplitude.clone(),
             phase: s.phase.clone(),
             analyzer: s.analyzer,
+            illumination: if s.coherence() == 0. {
+                Default::default()
+            } else {
+                s.illumination
+            },
             model: s.relay.model,
             lens: s.relay.lenses[0],
         };
@@ -65,7 +71,13 @@ impl Cache {
         } else {
             let obj = source::object(s, assets, nm, band, cancel)?;
             Incident {
-                front: s.relay.prepare(obj, cancel)?,
+                front: s.relay.prepare_lit(
+                    obj,
+                    key.illumination,
+                    s.width_mm,
+                    (if s.rgb { 32 } else { 96 }) * 1024 * 1024,
+                    cancel,
+                )?,
                 light: None,
             }
         });
@@ -165,12 +177,13 @@ impl ResultSet {
 
     fn store(&mut self, front: &Front, frame: clip_optics::relay::Frame) -> Result<(), String> {
         self.central_nm = front.object.grid().nm();
-        let mut filtered = front.spectrum.clone();
+        let spectrum = frame.rms_spectrum.unwrap_or_else(|| front.spectrum.clone());
+        let mut filtered = spectrum.clone();
         for (v, h) in filtered.samples_mut().iter_mut().zip(frame.mask.samples()) {
             *v *= h;
         }
         self.scalar(Plane::Object, front.object.clone());
-        self.scalar(Plane::Spectrum, front.spectrum.clone());
+        self.scalar(Plane::Spectrum, spectrum);
         self.scalar(Plane::Filtered, filtered);
         self.scalar(Plane::Mask, frame.mask);
         self.scalar(Plane::Output, frame.out);
@@ -205,8 +218,11 @@ pub(super) fn validate(s: &Settings) -> Result<(), String> {
     if !s.valid() {
         return Err("Check grid size, wave settings and mask drawing limits.".into());
     }
-    if s.mode == Mode::Relay && s.coherence() < 1. && s.mask.preset.adaptive() {
-        return Err("Spectrum-dependent masks need a coherent object. Choose an illuminated transparency or a fixed mask.".into());
+    if s.mode == Mode::Relay
+        && (s.coherence() < 1. || s.illumination.extended())
+        && s.mask.preset.adaptive()
+    {
+        return Err("Spectrum-dependent masks need a single coherent field. Choose a point source at 100% share or a fixed mask.".into());
     }
     if s.input == Input::Complex && s.rgb && (s.mode == Mode::Relay || s.object_beam) {
         return Err("A complex field carries one measured wavelength.".into());
@@ -332,7 +348,7 @@ pub(super) fn render(
     result.coherent = if result.vector {
         result.ensemble.is_none()
     } else {
-        s.coherence() == 1.
+        s.coherence() == 1. && !s.illumination.extended()
     };
     result.tiles = display::textures(ctx, &result, &colors, s, cancel)?;
     result.difference = colors.difference.into_iter().map(|d| d[1]).collect();

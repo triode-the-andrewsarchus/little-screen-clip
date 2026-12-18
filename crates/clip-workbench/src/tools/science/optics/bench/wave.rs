@@ -106,6 +106,7 @@ pub(super) struct Settings {
     pub padding: usize,
     pub width_mm: f64,
     pub coherent: f64,
+    pub illumination: clip_optics::illumination::Source,
     pub rgb: bool,
     pub wavelengths: [f64; 3],
     pub amplitude: String,
@@ -137,6 +138,7 @@ impl Default for Settings {
             padding: 2,
             width_mm: 2.64,
             coherent: 1.,
+            illumination: Default::default(),
             rgb: false,
             wavelengths: [650., 550., 450.],
             amplitude: "exp(-4 * r^2)".into(),
@@ -172,6 +174,7 @@ impl Settings {
 
     fn illumination_valid(&self) -> bool {
         (0.0..=1.).contains(&self.coherent)
+            && self.illumination.valid()
             && self.amplitude.len() <= 4096
             && self.phase.len() <= 4096
             && self.analyzer.abs() <= 180.

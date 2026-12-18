@@ -4,6 +4,7 @@
 use super::{C, Field, Model, Region, Relay, polarized::integrate_impulse};
 use crate::{
     field::Grid,
+    illumination::Source,
     mask::{Mask, Preset},
 };
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -260,31 +261,83 @@ impl Exposure<'_> {
         patch: Option<Region>,
         sample: impl Fn(usize) -> C + Send + Sync,
     ) -> Result<Signal, String> {
+        self.illuminated(Source::default(), coherent, patch, sample, || {})
+    }
+
+    fn check_source(
+        &self,
+        source: Source,
+        share: f64,
+        patch: Option<Region>,
+    ) -> Result<(), String> {
         self.pupil()?;
         if patch.is_some_and(|p| !p.valid()) {
             return Err("Invalid template region.".into());
         }
-        if !(0.0..=1.).contains(&coherent) {
-            return Err("Invalid coherent fraction.".into());
+        if !(0.0..=1.).contains(&share) {
+            return Err("Invalid illumination fraction.".into());
         }
-        if coherent < 1. && (self.relay.model != Model::Ideal || self.mask.preset.adaptive()) {
-            return Err("Independent light needs a fixed mask and an ideal relay.".into());
+        if (share < 1. || source.extended()) && self.mask.preset.adaptive() {
+            return Err("An ensemble of sources needs a fixed pupil mask.".into());
         }
-        let mut warnings = Vec::new();
-        let mut values = if coherent > 0. {
-            let field = self.layout.object(self.grid, self.cancel, &sample)?;
-            self.coherent(field, patch, &mut warnings)?
+        if share < 1. && self.relay.model != Model::Ideal {
+            return Err("Independent light needs an ideal relay.".into());
+        }
+        Ok(())
+    }
+
+    /// Stream the direction integral, retaining just one propagation and
+    /// the cropped f64 intensity sum. A fraction 1 − share of the light can
+    /// come from independent pixels when the relay is shift invariant.
+    /// Notify the caller after each completed direction and independent image.
+    pub fn illuminated(
+        &self,
+        source: Source,
+        share: f64,
+        patch: Option<Region>,
+        sample: impl Fn(usize) -> C + Send + Sync,
+        mut advance: impl FnMut(),
+    ) -> Result<Signal, String> {
+        self.check_source(source, share, patch)?;
+        let mut warnings = vec![];
+        if share == 0. {
+            let values = self.independent(sample)?;
+            advance();
+            return Ok(Signal { values, warnings });
+        }
+        let modes = source.modes()?;
+        let [w, h] = self.layout.size;
+        let span = w.max(h) as f64 * self.grid.pitch_mm();
+        warnings.extend(source.warnings(self.grid, span, &modes));
+        let single = modes.len() == 1 && share == 1.;
+        let mut integrated = if single {
+            vec![]
         } else {
-            self.independent(&sample)?
+            vec![0.; self.layout.pixels()]
         };
-        if coherent > 0. && coherent < 1. {
-            let incoherent = self.independent(sample)?;
-            for (v, b) in values.iter_mut().zip(incoherent) {
-                *v = (*v as f64 * coherent + b as f64 * (1. - coherent)) as f32;
+        for mode in modes {
+            let mut field = self.layout.object(self.grid, self.cancel, &sample)?;
+            mode.illuminate(&mut field);
+            let values = self.coherent(field, patch, &mut warnings)?;
+            advance();
+            warnings.sort();
+            warnings.dedup();
+            if single {
+                return Ok(Signal { values, warnings });
+            }
+            let fraction = mode.weight * share;
+            for (v, p) in integrated.iter_mut().zip(values) {
+                *v += f64::from(p) * fraction;
             }
         }
-        warnings.sort();
-        warnings.dedup();
+        if share < 1. {
+            let independent = self.independent(sample)?;
+            for (v, b) in integrated.iter_mut().zip(independent) {
+                *v += f64::from(b) * (1. - share);
+            }
+            advance();
+        }
+        let values = integrated.into_iter().map(|v| v as f32).collect();
         Ok(Signal { values, warnings })
     }
 }

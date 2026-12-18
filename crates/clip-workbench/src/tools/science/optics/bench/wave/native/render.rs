@@ -86,6 +86,7 @@ pub(super) struct Plan {
     pub mib: usize,
     pub upright: bool,
     pub polarized: bool,
+    pub exposures: usize,
 }
 
 fn working_memory(
@@ -108,7 +109,7 @@ fn working_memory(
     } else {
         0
     };
-    let per_pixel = if polarized { 96 } else { 32 };
+    let per_pixel = if polarized { 96 } else { 40 };
     let bytes =
         (layout.side() * layout.side()) * (planes * 16 + extra) + layout.pixels() * per_pixel;
     // Resizing the imported mask also holds a linear copy of its
@@ -148,6 +149,11 @@ impl Plan {
             grid.pitch_mm()
         };
         let mib = working_memory(s, assets, layout, polarized)?;
+        let exposures = if s.coherence() == 0. {
+            1
+        } else {
+            s.illumination.modes()?.len() + usize::from(s.coherence() < 1.)
+        };
         Ok(Self {
             size,
             layout,
@@ -155,6 +161,7 @@ impl Plan {
             mib,
             upright: options.upright,
             polarized,
+            exposures,
         })
     }
 }
@@ -197,6 +204,7 @@ impl Detector {
         source: Photo<'_>,
         s: &Settings,
         band: Option<usize>,
+        progress: &Progress,
     ) -> Result<(), String> {
         if !self.pixels.is_empty() {
             let states = beam.stokes(s.polarized.pupil, |i| source.state(i, band))?;
@@ -215,6 +223,7 @@ impl Detector {
                     store(dst, band, value);
                 }
             }
+            progress.advance();
         } else {
             let analyzer = Axis {
                 angle_deg: s.analyzer,
@@ -229,7 +238,9 @@ impl Detector {
                 };
                 source::interpret(s.input, t.max(0.))
             };
-            let signal = beam.scalar(s.coherence(), s.patch, field)?;
+            let signal = beam.illuminated(s.illumination, s.coherence(), s.patch, field, || {
+                progress.advance()
+            })?;
             self.warnings.extend(signal.warnings);
             let gain = if s.input == Input::Emitter && s.polarized.analyze {
                 0.5
@@ -244,6 +255,53 @@ impl Detector {
     }
 }
 
+impl Plan {
+    fn propagate(
+        &self,
+        source: Photo<'_>,
+        s: &Settings,
+        nm: f64,
+        assets: &Assets,
+        progress: &Progress,
+        cancel: &AtomicBool,
+    ) -> Result<Detector, String> {
+        let length = self.layout.pixels();
+        let mut detector = Detector {
+            rgb: vec![[0.; 3]; length],
+            pixels: if self.polarized {
+                vec![Pixel::default(); length]
+            } else {
+                vec![]
+            },
+            warnings: vec![],
+        };
+        let channels: &[Option<usize>] = if s.rgb {
+            &[Some(0), Some(1), Some(2)]
+        } else {
+            &[None]
+        };
+        progress.begin("Propagating source modes", channels.len() * self.exposures);
+        for &channel in channels {
+            process::cancelled(cancel)?;
+            let nm = channel.map_or(nm, |i| s.wavelengths[i]);
+            let mut beam = Exposure {
+                layout: self.layout,
+                grid: self.layout.grid(s.width_mm, nm)?,
+                relay: &s.relay,
+                mask: &s.mask,
+                image_mask: None,
+                reference_nm: s.reference_nm(nm),
+                upright: self.upright,
+                cancel,
+            };
+            let image = source::image_mask(s, assets, beam.pupil()?)?;
+            beam.image_mask = image.as_deref();
+            detector.band(&beam, source, s, channel, progress)?;
+        }
+        Ok(detector)
+    }
+}
+
 pub(super) fn render(
     ctx: &egui::Context,
     plan: Plan,
@@ -255,40 +313,7 @@ pub(super) fn render(
 ) -> Result<Print, String> {
     let start = std::time::Instant::now();
     let source = Photo::get(s, assets)?;
-    let length = plan.layout.pixels();
-    let mut detector = Detector {
-        rgb: vec![[0.; 3]; length],
-        pixels: if plan.polarized {
-            vec![Pixel::default(); length]
-        } else {
-            vec![]
-        },
-        warnings: vec![],
-    };
-    let channels: &[Option<usize>] = if s.rgb {
-        &[Some(0), Some(1), Some(2)]
-    } else {
-        &[None]
-    };
-    progress.begin("Propagating wavelengths", channels.len());
-    for &channel in channels {
-        process::cancelled(cancel)?;
-        let nm = channel.map_or(nm, |i| s.wavelengths[i]);
-        let mut beam = Exposure {
-            layout: plan.layout,
-            grid: plan.layout.grid(s.width_mm, nm)?,
-            relay: &s.relay,
-            mask: &s.mask,
-            image_mask: None,
-            reference_nm: s.reference_nm(nm),
-            upright: plan.upright,
-            cancel,
-        };
-        let image = source::image_mask(s, assets, beam.pupil()?)?;
-        beam.image_mask = image.as_deref();
-        detector.band(&beam, source, s, channel)?;
-        progress.advance();
-    }
+    let mut detector = plan.propagate(source, s, nm, assets, progress, cancel)?;
     process::cancelled(cancel)?;
     progress.begin("Preparing original pixels", 2);
     let output = display::expose(&detector.rgb, plan.size, s.normalize, s.exposure);

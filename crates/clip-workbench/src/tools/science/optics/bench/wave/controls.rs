@@ -1,5 +1,6 @@
 //! Controls for physical illumination, the two-lens relay and mask settings.
 mod experiment;
+mod illumination;
 mod link;
 mod polarized;
 mod scale;
@@ -261,10 +262,7 @@ impl Lab {
         if s.mode == Mode::Relay && s.input.independent() {
             polarized::controls(ui, s);
         } else if s.mode == Mode::Relay {
-            ui.add(Slider::new(&mut s.coherent, 0.0..=1.).text("Coherent share"));
-            if s.coherent < 1. {
-                ui.weak("Mix a coherent field and independent pixels by intensity. Requires the ideal relay.");
-            }
+            illumination::controls(ui, s, project.nm);
         }
         if s.input != Input::Complex {
             wavelengths(ui, s);
@@ -361,6 +359,9 @@ impl Lab {
             && let Some(freq) = result.peak
         {
             ui.label(format!("Peak ({:+.2}, {:+.2}) lp/mm", freq[0], freq[1]));
+            if s.illumination.extended() {
+                ui.weak("Guide rings mark the object's unilluminated spectrum. Each source direction shifts this pair.");
+            }
             let scale = result.central_nm * 1e-6 * s.relay.lenses[0].focal(result.central_nm);
             ui.horizontal_wrapped(|ui| {
                 for (reject, label) in [(true, "Suppress"), (false, "Isolate")] {
@@ -378,7 +379,14 @@ impl Lab {
             ui.weak("Looking for periodic structure in the patch…");
         }
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Match patch").clicked() {
+            if ui
+                .add_enabled(
+                    s.coherence() == 1. && !s.illumination.extended(),
+                    egui::Button::new("Match patch"),
+                )
+                .on_disabled_hover_text("Matching requires a single coherent direction")
+                .clicked()
+            {
                 s.mask.preset = Preset::Matched;
             }
             if ui.small_button("Clear patch").clicked() {
@@ -670,7 +678,7 @@ fn wavelengths(ui: &mut Ui, s: &mut Settings) {
 
 impl ResultSet {
     pub(super) fn has_phase(&self, view: View) -> bool {
-        (self.emitter.is_none() || matches!(view.plane(), Plane::Mask | Plane::Otf))
+        (self.vector || self.coherent || matches!(view.plane(), Plane::Mask | Plane::Otf))
             && view.plane() != Plane::Psf
             && view != View::Difference
             && (view.plane() != Plane::Output || self.coherent)

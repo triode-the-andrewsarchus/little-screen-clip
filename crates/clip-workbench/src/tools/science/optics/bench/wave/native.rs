@@ -187,6 +187,9 @@ impl Session {
             plan.layout.side(),
             plan.mib
         ));
+        if plan.exposures > 1 {
+            ui.weak(format!("{} sequential exposures per wavelength. Lower angular order to reduce render time.", plan.exposures));
+        }
         if self.options.padding == 1. {
             ui.weak("Light can wrap at the edges. Add padding to check the border.");
         }

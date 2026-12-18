@@ -83,7 +83,7 @@ impl ResultSet {
 
     pub fn title(&self, view: View) -> &'static str {
         match (self.experiment, view) {
-            (_, View::Spectrum) if self.emitter.is_some() => "Fourier · RMS amplitude",
+            (_, View::Spectrum) if !self.coherent => "Fourier · RMS amplitude",
             (_, View::Psf) if self.emitter.is_some() => "Unpolarized PSF · log I",
             (_, View::Mask) if self.emitter.is_some() => "First axis · amplitude",
             (None, View::Intermediate) => "After part",

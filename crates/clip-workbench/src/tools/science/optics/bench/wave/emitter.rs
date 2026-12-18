@@ -100,6 +100,7 @@ pub(super) fn incident(
         front: Front {
             object,
             spectrum,
+            angular: None,
             warnings: vec![],
         },
         light: Some(Arc::new(light)),

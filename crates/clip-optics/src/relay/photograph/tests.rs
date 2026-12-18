@@ -135,16 +135,24 @@ fn cropped_photographs_match_inspectable_relays_and_chromatic_pitches() {
     relay.lenses[1].dispersion = 0.04;
     relay.lenses[1].focal_mm = 110.;
     let input = layout.object(grid, &cancel, linear).unwrap();
-    for (model, fraction) in [
-        (Model::Ideal, 1.),
-        (Model::Ideal, 0.),
-        (Model::Ideal, 0.37),
-        (Model::Fresnel, 1.),
-        (Model::Angular, 1.),
-        (Model::BandLimited, 1.),
+    use crate::illumination::Profile;
+    for (model, fraction, profile) in [
+        (Model::Ideal, 1., Profile::Point),
+        (Model::Ideal, 0., Profile::Point),
+        (Model::Ideal, 0.37, Profile::Disk),
+        (Model::Fresnel, 1., Profile::Pair),
+        (Model::Angular, 1., Profile::Point),
+        (Model::BandLimited, 1., Profile::Annulus),
     ] {
         relay.model = model;
-        let front = relay.prepare(input.clone(), &cancel).unwrap();
+        let source = Source {
+            profile,
+            order: 1,
+            ..Default::default()
+        };
+        let front = relay
+            .prepare_lit(input.clone(), source, 1.54, 1 << 20, &cancel)
+            .unwrap();
         for preset in [Preset::Vortex, Preset::Knife, Preset::Matched] {
             let mask = Mask {
                 preset,
@@ -164,12 +172,20 @@ fn cropped_photographs_match_inspectable_relays_and_chromatic_pitches() {
                 reference_nm: 550.,
                 upright: false,
             };
-            let result = exposure.scalar(fraction, Some(patch), linear);
-            if preset.adaptive() && fraction < 1. {
+            let mut progress = 0;
+            let result =
+                exposure.illuminated(source, fraction, Some(patch), linear, || progress += 1);
+            if preset.adaptive() && (fraction < 1. || source.extended()) {
                 assert!(result.is_err());
                 continue;
             }
             let signal = result.unwrap();
+            let modes = if fraction == 0. {
+                0
+            } else {
+                source.modes().unwrap().len()
+            };
+            assert_eq!(progress, modes + usize::from(fraction < 1.));
             let reference = relay.prepare(patch.window(&input, false), &cancel).unwrap();
             let filter = mask
                 .raster(&front.spectrum, Some(&reference.spectrum), None, &cancel)
