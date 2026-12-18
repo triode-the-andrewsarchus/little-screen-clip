@@ -115,6 +115,34 @@ fn complex(z: C) -> String {
     format!("{:.3e} ∠ {:+.1}°", z.norm(), z.arg().to_degrees())
 }
 
+fn matrix_tables(ui: &mut Ui, m: Matrix, small: bool) {
+    ui.strong("Jones · amplitude and phase");
+    egui::Grid::new("local-jones").show(ui, |ui| {
+        for (j, z) in m.0.iter().enumerate() {
+            ui.monospace(format!("{}  {}", TITLES[j], complex(*z)));
+            if small || j % 2 == 1 {
+                ui.end_row();
+            }
+        }
+    });
+    ui.strong("Mueller · I Q U V");
+    let columns: [_; 4] = std::array::from_fn(|j| {
+        let mut v = [0.; 4];
+        v[j] = 1.;
+        m.transfer(v)
+    });
+    egui::Grid::new("local-mueller")
+        .spacing([5., 2.])
+        .show(ui, |ui| {
+            for r in 0..4 {
+                for c in columns {
+                    ui.monospace(format!("{:+.3e}", c[r]));
+                }
+                ui.end_row();
+            }
+        });
+}
+
 impl Report {
     fn readout(&self, ui: &mut Ui, k: usize) {
         let pupil = self.request.drawing.plane == Plane::Pupil;
@@ -149,31 +177,7 @@ impl Report {
                     polarization::state(ui, s);
                 });
                 ui.vertical(|ui| {
-                    ui.strong("Jones · amplitude and phase");
-                    egui::Grid::new("local-jones").show(ui, |ui| {
-                        for (j, z) in m.0.iter().enumerate() {
-                            ui.monospace(format!("{}  {}", TITLES[j], complex(*z)));
-                            if small || j % 2 == 1 {
-                                ui.end_row();
-                            }
-                        }
-                    });
-                    ui.strong("Mueller · I Q U V");
-                    let columns: [_; 4] = std::array::from_fn(|j| {
-                        let mut v = [0.; 4];
-                        v[j] = 1.;
-                        m.transfer(v)
-                    });
-                    egui::Grid::new("local-mueller")
-                        .spacing([5., 2.])
-                        .show(ui, |ui| {
-                            for r in 0..4 {
-                                for c in columns {
-                                    ui.monospace(format!("{:+.3e}", c[r]));
-                                }
-                                ui.end_row();
-                            }
-                        });
+                    matrix_tables(ui, m, small);
                 });
             });
         });

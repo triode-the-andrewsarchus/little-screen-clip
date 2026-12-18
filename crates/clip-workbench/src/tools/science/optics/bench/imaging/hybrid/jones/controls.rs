@@ -41,12 +41,7 @@ pub(super) fn photo_pixel(
 }
 
 impl Session {
-    fn source(
-        &mut self,
-        ui: &mut Ui,
-        map: Option<&Map>,
-        k: &OpticalKey,
-    ) -> Result<(Stokes, Option<archive::Origin>), String> {
+    fn point_presets(&mut self, ui: &mut Ui, has_map: bool) {
         let l = &mut self.incident;
         ui.horizontal_wrapped(|ui|{
             ui.strong("Point source");
@@ -60,11 +55,21 @@ impl Session {
                     l.axis=angle;l.ellipticity=ellipticity;l.degree=degree;
                 }
             }
-            ui.add_enabled_ui(map.is_some(),|ui|{
+            ui.add_enabled_ui(has_map,|ui|{
                 ui.selectable_value(&mut self.use_pixel,true,"Photo pixel")
                     .on_hover_text("Use the normalized Stokes state at the chosen object position. The test point still emits unit power.");
             });
         });
+    }
+
+    fn source(
+        &mut self,
+        ui: &mut Ui,
+        map: Option<&Map>,
+        k: &OpticalKey,
+    ) -> Result<(Stokes, Option<archive::Origin>), String> {
+        self.point_presets(ui, map.is_some());
+        let l = &mut self.incident;
         if self.use_pixel {
             let map = map
                 .ok_or("Load a measured or designed Stokes map, or choose a test polarization.")?;
