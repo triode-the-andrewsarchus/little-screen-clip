@@ -119,35 +119,39 @@ impl Bench {
             false,
             |ui| settings.camera.controls(ui),
         );
+        ui.separator();
+    }
+
+    fn coating_controls(&mut self, ui: &mut Ui, nm: f64) {
         let selected = self.selected;
-        let mut apply_film_to_all = None;
-        if let Some(p) = self.project.scene.get_mut(selected)
-            && p.coatable()
-        {
-            let n = p.ior(546.1);
-            let film_active = p.film != imaging::Stack::default();
-            drawer(
-                ui,
-                "drawer_films",
-                "Thin films",
-                film_active,
-                page == Page::Ghosts,
-                |ui| {
-                    ui.weak(format!("{}  {}", selected + 1, p.name()));
-                    if p.film.controls(ui, n) {
-                        apply_film_to_all = Some(p.film);
-                    }
-                },
-            );
-        }
-        if let Some(film) = apply_film_to_all {
-            for part in &mut self.project.scene {
-                if part.coatable() {
-                    part.film = film;
-                }
+        let Some(p) = self
+            .project
+            .scene
+            .get_mut(selected)
+            .filter(|p| p.coatable())
+        else {
+            return;
+        };
+        let active = p.film != imaging::Stack::default();
+        let mut copy = false;
+        drawer(
+            ui,
+            "drawer_films",
+            "Thin films",
+            active,
+            self.page == imaging::Page::Ghosts,
+            |ui| {
+                ui.weak(format!("{}  {}", selected + 1, p.name()));
+                let n = p.ior(nm);
+                copy = p.film.controls(ui, n);
+            },
+        );
+        if copy {
+            let film = p.film;
+            for part in self.project.scene.iter_mut().filter(|p| p.coatable()) {
+                part.film = film;
             }
         }
-        ui.separator();
     }
     pub fn inspector(&mut self, ui: &mut Ui) {
         if self.page == imaging::Page::Diagram {
@@ -156,6 +160,12 @@ impl Bench {
         if self.project.imaging.active {
             self.imaging_controls(ui);
         }
+        self.selected_controls(ui);
+        self.trace_settings(ui);
+        self.paraxial_report(ui);
+    }
+
+    fn selected_controls(&mut self, ui: &mut Ui) {
         let scene = &self.project.scene;
         if let Some(p) = scene.get(self.selected).cloned() {
             ui.strong(format!("{}  {}", self.selected + 1, p.name()))
@@ -195,6 +205,7 @@ impl Bench {
             } else {
                 self.project.nm
             };
+            self.coating_controls(ui, nm);
             let mut enable_rgb = false;
             if let Some(p) = self.project.scene.get_mut(self.selected) {
                 let start = p.pos;
@@ -205,9 +216,6 @@ impl Bench {
                     let mirror = matches!(p.kind, Mirror | Flat | Retroreflector);
                     if mirror || p.kind == Diffuser || p.coatable() {
                         ui.collapsing("Surface finish", |ui| p.finish.controls(ui,mirror,p.kind==Diffuser));
-                    }
-                    if p.coatable() && !self.project.imaging.active {
-                        ui.collapsing("Thin films", |ui| { let n = p.ior(nm); p.film.controls(ui,n); });
                     }
                     properties(ui, p, nm, self.capture.source().and_then(|s|s.map).map(|m|m.source_name()), &mut enable_rgb);
                     ui.horizontal(|ui|{
@@ -229,37 +237,42 @@ impl Bench {
                 .get(self.selected)
                 .is_some_and(|p| p.kind == Probe)
             {
-                ui.separator();
-                ui.strong("Beam probe readout");
-                let traced = self.project.traced_scene();
-                if let Some(r) = super::probe::measure(
-                    &traced,
-                    self.selected,
-                    nm,
-                    self.project.rgb,
-                    self.project.count,
-                ) {
-                    if r.hits == 0 {
-                        ui.weak("No rays currently cross this probe line.");
-                    } else {
-                        value(ui, "Beam width", format!("{:.2} mm", r.width_mm));
-                        value(ui, "RMS waist", format!("{:.2} mm", r.rms_waist_mm));
-                        value(ui, "Centroid Y", format!("{:+.2} mm", r.centroid_y_mm));
-                        value(ui, "Passing flux", format!("{:.1}%", r.flux_pct));
-                        if self.project.rgb {
-                            value(
-                                ui,
-                                "RGB mix",
-                                format!(
-                                    "{:.0}% / {:.0}% / {:.0}%",
-                                    r.rgb_pct[0], r.rgb_pct[1], r.rgb_pct[2]
-                                ),
-                            );
-                        }
-                    }
-                }
+                self.probe_readout(ui, nm);
             }
         }
+    }
+
+    fn probe_readout(&self, ui: &mut Ui, nm: f64) {
+        ui.separator();
+        ui.strong("Beam probe readout");
+        let traced = self.project.traced_scene();
+        let Some(r) = super::probe::measure(
+            &traced,
+            self.selected,
+            nm,
+            self.project.rgb,
+            self.project.count,
+        )
+        .filter(|r| r.hits > 0) else {
+            ui.weak("No rays currently cross this probe line.");
+            return;
+        };
+        value(ui, "Beam width", format!("{:.2} mm", r.width_mm));
+        value(ui, "RMS waist", format!("{:.2} mm", r.rms_waist_mm));
+        value(ui, "Centroid Y", format!("{:+.2} mm", r.centroid_y_mm));
+        value(ui, "Passing flux", format!("{:.1}%", r.flux_pct));
+        if self.project.rgb {
+            value(
+                ui,
+                "RGB mix",
+                format!(
+                    "{:.0}% / {:.0}% / {:.0}%",
+                    r.rgb_pct[0], r.rgb_pct[1], r.rgb_pct[2]
+                ),
+            );
+        }
+    }
+    fn trace_settings(&mut self, ui: &mut Ui) {
         ui.separator();
         let has_spectral = spectrum::uses_spectral(&self.project.scene);
         ui.horizontal_wrapped(|ui| {
@@ -348,6 +361,8 @@ impl Bench {
                 value(ui, "Air index", format!("{n_air:.6}"));
             },
         );
+    }
+    fn paraxial_report(&self, ui: &mut Ui) {
         let traced_scene = self.project.traced_scene();
         let paraxial_nm = if self.project.rgb {
             587.56
@@ -1364,5 +1379,36 @@ mod tests {
             [255, 255, 255],
             "leaving aged glass clears the untouched aged preset tint"
         );
+    }
+}
+
+#[cfg(test)]
+mod film_controls_tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    #[test]
+    fn apply_all_in_section_mode_includes_gradient_glass_and_skips_crystals() {
+        let mut b = Bench::default();
+        b.project.scene[1] = Part::new(Slab, 80.);
+        b.project.scene.push(Part::new(Grin, 140.));
+        let mut calcite = Part::new(Slab, 200.);
+        calcite.crystal = Some(Default::default());
+        b.project.scene.push(calcite);
+        assert!(!b.project.imaging.active);
+        let mut h = Harness::builder()
+            .with_size(vec2(480., 760.))
+            .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+            .build_ui_state(|ui, b: &mut Bench| b.coating_controls(ui, 550.), b);
+        h.get_by_label("Thin films").click();
+        h.run_steps(16);
+        h.get_by_label("MgF₂").click();
+        h.run_steps(3);
+        h.get_by_label("Apply to all glass").click();
+        h.run_steps(2);
+        let scene = &h.state().project.scene;
+        assert_ne!(scene[1].film, imaging::Stack::default());
+        assert_eq!(scene[1].film, scene[3].film);
+        assert_eq!(scene[4].film, imaging::Stack::default());
     }
 }

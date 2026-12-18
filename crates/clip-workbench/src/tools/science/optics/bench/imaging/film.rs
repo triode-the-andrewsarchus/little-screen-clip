@@ -57,7 +57,9 @@ impl Stack {
             }
             if ui
                 .button("Apply to all glass")
-                .on_hover_text("Copy this coating stack to every refractive element")
+                .on_hover_text(
+                    "Copy this stack to all isotropic glass surfaces, including gradient glass",
+                )
                 .clicked()
             {
                 apply_all = true;
