@@ -141,6 +141,7 @@ impl Lab {
                 (ImageMask::Amplitude, "Amplitude"),
                 (ImageMask::Phase, "Phase"),
                 (ImageMask::Delay, "OPD"),
+                (ImageMask::PhaseCode, "SLM code"),
             ] {
                 ui.selectable_value(&mut s.image_mask, v, label);
             }
@@ -173,6 +174,8 @@ impl Lab {
                 1.,
             );
             ui.weak("Linear luminance sets optical path difference. Phase scales with inverse wavelength.");
+        } else if s.image_mask == ImageMask::PhaseCode {
+            ui.weak("Raw device values. Red byte ÷ 256 gives turns of phase. Code 128 adds π. A physical footprint keeps the pixel pitch fixed.");
         } else {
             ui.weak("Linear luminance maps to amplitude or 0–2π phase.");
         }

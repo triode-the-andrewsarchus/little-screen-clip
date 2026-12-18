@@ -3,6 +3,7 @@
 //! The input-to-mask field is independent of edits to the mask or second
 //! lens. Keep it in a preview cache and call [Relay::finish] on each edit.
 pub mod contribution;
+pub mod design;
 mod illumination;
 pub use illumination::Spectra;
 pub mod photograph;
