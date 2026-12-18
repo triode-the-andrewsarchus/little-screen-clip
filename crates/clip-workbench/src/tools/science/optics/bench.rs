@@ -684,17 +684,7 @@ impl Bench {
             photo.input.show(ui, item);
         }
         if self.project.imaging.active && self.page == imaging::Page::Quality {
-            let source = self
-                .capture
-                .source()
-                .map(|s| (s.original.id(), s.full.clone()))
-                .or_else(|| {
-                    photo
-                        .input
-                        .art
-                        .as_ref()
-                        .map(|a| (a.original.id(), a.full.clone()))
-                });
+            let source = self.capture.photo(photo);
             let h = bottom - ui.cursor().top();
             egui::ScrollArea::vertical()
                 .id_salt("quality")
@@ -759,16 +749,7 @@ impl Bench {
         save: &mut super::ToolExport,
     ) {
         if self.receives_image() {
-            let source = self.capture.source().or_else(|| {
-                photo.input.art.as_ref().map(|art| preview::Source {
-                    original: &art.original,
-                    small: &art.small,
-                    full: &art.full,
-                    map: None,
-                    small_map: None,
-                    angular: None,
-                })
-            });
+            let source = self.capture.photo(photo);
             let Some(source) = source else {
                 ui.weak("Loading source photo…");
                 return;

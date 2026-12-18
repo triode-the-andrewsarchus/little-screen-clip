@@ -122,14 +122,14 @@ impl Request {
             settings: p.imaging.pupil_settings(),
             grid: spec.grid,
             side: spec.pupil,
-            aspect: source.map_or(1.5, |(_, img)| img.width() as f64 / img.height() as f64),
+            aspect: source.map_or(1.5, Photo::aspect),
             z_mm,
             lines: if p.rgb { RGB.into() } else { vec![p.nm] },
         };
         Self {
             sensor: SensorKey {
                 optics,
-                photo: source.map(|v| v.0),
+                photo: source.map(|v| v.id),
                 edge: spec.edge,
                 crop_pitch: spec.crop.then_some(p.imaging.camera.pitch * 1e-3),
                 center: if spec.crop { spec.offset } else { [0.; 2] },
@@ -218,6 +218,11 @@ impl Session {
             });
         } else {
             self.controls(ui, p, z, photo.is_some());
+        }
+        if !p.imaging.frame.chart && photo.as_ref().is_some_and(|p| p.map.is_some()) {
+            ui.weak(
+                "Linear source intensity I · scalar pupils omit polarization and view dependence.",
+            );
         }
         let key = Request::new(p, *z, photo.as_ref());
         let ready = self.refresh(ui, key, photo);

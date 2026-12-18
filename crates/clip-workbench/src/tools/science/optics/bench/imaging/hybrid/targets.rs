@@ -2,15 +2,16 @@
 //! irradiance at four times sensor sampling, apply the OTF and pixel aperture
 //! there, then take every fourth sample. Keep a wide guard band for the FFT.
 use super::{
-    Sensor,
+    Photo, Sensor,
     measure::{Bundle, Focus},
+    sampling,
 };
 use clip_optics::{
     C,
     field::{Field, Grid},
     hybrid::image::Kernel,
 };
-use egui::ecolor::{gamma_u8_from_linear_f32, linear_f32_from_gamma_u8};
+use egui::ecolor::gamma_u8_from_linear_f32;
 use image::{Rgba, RgbaImage};
 use std::{
     f64::consts::TAU,
@@ -35,12 +36,11 @@ fn target(x: f64, y: f64) -> f64 {
     0.5 + 0.45 * (TAU * (0.022 * r * r)).cos()
 }
 
-fn scene(img: &RgbaImage, x: f64, y: f64) -> f64 {
+fn scene(img: &Photo, x: f64, y: f64) -> f64 {
     let coord =
         |offset: f64, n: u32| (n as f64 * 0.5 + 2. * offset).clamp(0., (n - 1) as f64) as u32;
-    let [r, g, b, a] = img[(coord(x, img.width()), coord(y, img.height()))].0;
-    let [r, g, b] = [r, g, b].map(linear_f32_from_gamma_u8);
-    f64::from((0.2126 * r + 0.7152 * g + 0.0722 * b) * a as f32 / 255.)
+    let (w, h) = img.raster.dimensions();
+    sampling::channel(img.rgb(coord(x, w), coord(y, h), false), None)
 }
 
 fn capture(object: &Field, kernel: Kernel, cancel: &AtomicBool) -> Result<RgbaImage, String> {
@@ -61,7 +61,7 @@ pub(super) fn compare(
     b: &Bundle,
     f: &Focus,
     s: Sensor,
-    photo: Option<&RgbaImage>,
+    photo: Option<&Photo>,
     cancel: &AtomicBool,
 ) -> Result<[RgbaImage; 3], String> {
     let grid = Grid::new(SIDE, s.pitch_mm / FACTOR as f64, b.key.nm)?;

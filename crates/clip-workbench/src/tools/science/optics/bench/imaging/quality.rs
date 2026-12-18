@@ -84,7 +84,7 @@ impl QualityPanel {
         &mut self,
         ui: &mut Ui,
         p: &mut Project,
-        photo: Option<super::hybrid::Photo>,
+        photo: Option<super::super::preview::Source<'_>>,
         h: f32,
         save: &mut crate::tools::art::ToolExport,
     ) {
@@ -93,6 +93,7 @@ impl QualityPanel {
             ui.weak("Enable a photo source to measure field quality.");
             return;
         };
+        let photo = photo.map(super::hybrid::Photo::from);
         self.navigation(ui);
         if self.analysis == Analysis::Camera {
             self.stop_spots();
@@ -107,9 +108,7 @@ impl QualityPanel {
             }
             return;
         }
-        let aspect = photo
-            .as_ref()
-            .map_or(1., |(_, s)| s.width() as f64 / s.height() as f64);
+        let aspect = photo.as_ref().map_or(1., super::hybrid::Photo::aspect);
         let end = match self.direction {
             0 => V::new(0., 1.) * source.half,
             1 => V::new(aspect, 0.) * source.half,

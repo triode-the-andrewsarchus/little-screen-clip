@@ -15,7 +15,14 @@ fn fixture() -> (Project, Photo) {
             255,
         ])
     });
-    (p, (TextureId::Managed(41), Arc::new(image)))
+    (
+        p,
+        Photo {
+            id: TextureId::Managed(41),
+            raster: Arc::new(image),
+            map: None,
+        },
+    )
 }
 
 fn render(p: &Project, photo: &Photo, cached: Option<Arc<Film>>) -> Frame {
@@ -62,7 +69,7 @@ fn one_to_one_lens_preserves_channels_and_linear_power_on_the_rear_plate() {
         assert!((flux.collected / flux.transmitted - 1.).abs() < 1e-5);
         for (i, j) in [(3, 2), (20, 3), (4, 13), (19, 11)] {
             let (x, y) = (i * 10 + 5, (15 - j) * 10 + 5);
-            let ref_pixel = sampling::linear(photo.1[(i, j)].0);
+            let ref_pixel = sampling::linear(photo.raster[(i, j)].0);
             let expected = 3. * ref_pixel[k] as f64 * power;
             let geo = film.views[0].rgb[(x, y)].0[k];
             let flat = film.views[1].rgb[(x, y)].0[k];
@@ -134,4 +141,37 @@ fn cancellation_limits_and_unsupported_components_are_explicit() {
     assert!(previous.valid());
     previous.frame.grid = 10;
     assert!(!previous.valid());
+}
+
+#[test]
+fn a_calibrated_source_reaches_all_three_sensors_without_an_srgb_round_trip() {
+    use super::super::super::super::capture::{
+        ResultImage,
+        solve::{Map, Pixel},
+    };
+    use clip_optics::archive::Origin;
+    let (p, mut photo) = fixture();
+    let i = [4.5, 1.25, 0.00011];
+    let samples = vec![
+        Pixel {
+            i,
+            q: i,
+            ..Pixel::default()
+        };
+        24 * 16
+    ];
+    let map = Map::new([24, 16], samples, Origin::MeasuredLinear);
+    let src = ResultImage::from_map(&Context::default(), map, None);
+    photo.map = Some(src.map);
+    photo.raster = src.total;
+    assert_eq!(photo.raster[(12, 8)].0, [255, 255, 0, 255]);
+    assert_eq!(photo.rgb(12, 8, false), i);
+    assert_eq!(photo.rgb(12, 8, true)[0], 0.);
+    let frame = render(&p, &photo, None);
+    for view in &frame.film.views {
+        let measured = view.shot.native.pixel(120, 80, true);
+        for (v, expected) in measured.into_iter().zip(i) {
+            assert!((v / expected - 1.).abs() < 0.005, "{v} vs {expected}");
+        }
+    }
 }

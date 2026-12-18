@@ -169,6 +169,21 @@ impl Capture {
             map: Some(&r.map),
         })
     }
+    pub fn photo<'a>(
+        &'a self,
+        photo: &'a super::super::photo::Photo,
+    ) -> Option<preview::Source<'a>> {
+        self.source().or_else(|| {
+            photo.input.art.as_ref().map(|art| preview::Source {
+                original: &art.original,
+                small: &art.small,
+                full: &art.full,
+                map: None,
+                small_map: None,
+                angular: None,
+            })
+        })
+    }
     pub fn toolbar(&mut self, ui: &mut Ui) {
         if ui
             .button(if self.result.is_some() {

@@ -1,6 +1,6 @@
 use super::super::super::visual::{log_intensity, phase_color};
 use super::{
-    Display, Page,
+    Display, Page, Photo,
     measure::{Bundle, Focus},
     targets,
 };
@@ -81,7 +81,7 @@ impl Gallery {
         d: Display,
         b: &Bundle,
         f: &Focus,
-        photo: Option<&RgbaImage>,
+        photo: Option<&Photo>,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
         let mut maps = vec![];

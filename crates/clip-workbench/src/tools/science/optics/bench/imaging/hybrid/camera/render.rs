@@ -99,14 +99,17 @@ fn prepare(
     if key.photo.is_none() {
         return chart(edge.min(2048), negative, cancel);
     }
-    let (id, photo) = photo.ok_or("Load a photograph or choose the field target.")?;
-    if key.photo != Some(id) {
+    let photo = photo.ok_or("Load a photograph or choose the field target.")?;
+    if key.photo != Some(photo.id) {
         return Err("The source photograph changed.".into());
     }
-    let size = Quality::Limit(edge).dimensions(&photo);
-    sampling::average(photo.dimensions().into(), size.into(), cancel, |x, y| {
-        sampling::linear_source(photo[(x, y)].0, negative)
-    })
+    let size = Quality::Limit(edge).dimensions(&photo.raster);
+    sampling::average(
+        photo.raster.dimensions().into(),
+        size.into(),
+        cancel,
+        |x, y| photo.rgb(x, y, negative),
+    )
 }
 
 struct Illumination {

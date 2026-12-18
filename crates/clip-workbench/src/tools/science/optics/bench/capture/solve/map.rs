@@ -79,7 +79,11 @@ impl Pixel {
     pub(in super::super::super) fn negative(mut self) -> Self {
         for c in 0..3 {
             let old = self.i[c];
-            let new = linear_from_gamma(1. - gamma_from_linear(old.clamp(0., 1.)));
+            let new = if old >= 1. {
+                0.
+            } else {
+                linear_from_gamma(1. - gamma_from_linear(old.max(0.)))
+            };
             let scale = if old > 1e-8 { new / old } else { 0. };
             self.i[c] = new;
             self.q[c] *= scale;

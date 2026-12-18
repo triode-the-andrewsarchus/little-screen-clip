@@ -9,7 +9,7 @@ mod plots;
 mod targets;
 
 use super::{
-    super::{Kind, Project, V},
+    super::{Kind, Project, V, capture::solve::Map, preview, sampling},
     Settings,
 };
 use crate::tools::art::ToolExport;
@@ -20,7 +20,44 @@ use job::{Job, Key, Report};
 use measure::OpticalKey;
 use std::sync::Arc;
 
-pub(super) type Photo = (TextureId, Arc<RgbaImage>);
+/// The display raster determines the source dimensions. For reconstructed
+/// photographs use linear I throughout, including values outside display gamut.
+#[derive(Clone)]
+pub(super) struct Photo {
+    id: TextureId,
+    raster: Arc<RgbaImage>,
+    map: Option<Arc<Map>>,
+}
+
+impl From<preview::Source<'_>> for Photo {
+    fn from(source: preview::Source<'_>) -> Self {
+        Self {
+            id: source.original.id(),
+            raster: source.full.clone(),
+            map: source.map.cloned(),
+        }
+    }
+}
+
+impl Photo {
+    pub(super) fn aspect(&self) -> f64 {
+        f64::from(self.raster.width()) / f64::from(self.raster.height())
+    }
+
+    fn rgb(&self, x: u32, y: u32, negative: bool) -> [f32; 3] {
+        match &self.map {
+            Some(map) => {
+                let pixel = map.pixels[(y * map.size[0] + x) as usize];
+                if negative {
+                    pixel.negative().i
+                } else {
+                    pixel.i
+                }
+            }
+            None => sampling::linear_source(self.raster[(x, y)].0, negative),
+        }
+    }
+}
 
 #[derive(PartialEq, Clone, Copy, Default)]
 enum Page {
@@ -274,7 +311,7 @@ impl Panel {
         self.camera.suspend();
         self.controls(ui, p, photo.is_some());
         let photo = photo.filter(|_| self.use_photo && self.page == Page::Images);
-        let key = self.key(p, end, photo.as_ref().map(|a| a.0));
+        let key = self.key(p, end, photo.as_ref().map(|a| a.id));
         let ready = self.job.tick(ui.ctx(), key, photo);
         if !ready {
             ui.horizontal(|ui| {
@@ -363,7 +400,7 @@ impl Panel {
             Page::Images => {
                 ui.weak("Local monochrome image at this field · 96 × 96 pixels · 4× sampling before pixel integration · identical input and exposure");
                 if self.use_photo {
-                    ui.weak("Center patch at two source pixels per sensor pitch. Input is the linearized display image.");
+                    ui.weak("Center patch at two source pixels per sensor pitch. Linear luminance from source intensity I.");
                 } else {
                     ui.weak("Sweep from 0.04 to 0.85 cycles/pixel, slanted edge and radial chirp. Above 0.5 cycles/pixel look for aliases.");
                 }

@@ -51,14 +51,7 @@ impl Report {
         if cancel.load(Ordering::Relaxed) {
             return Err("Cancelled".into());
         }
-        let gallery = Gallery::prepare(
-            ctx,
-            key.display,
-            &bundle,
-            &focus,
-            photo.as_ref().map(|p| p.1.as_ref()),
-            cancel,
-        );
+        let gallery = Gallery::prepare(ctx, key.display, &bundle, &focus, photo.as_ref(), cancel);
         Ok(Self {
             bundle,
             focus,
