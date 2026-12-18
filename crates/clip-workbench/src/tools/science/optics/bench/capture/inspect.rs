@@ -149,6 +149,40 @@ fn analyzer_plot(ui: &mut Ui, mut angle: f32, stokes: Stokes, rows: Option<&Meas
     angle
 }
 
+fn apparent_motion(ui: &mut Ui, map: &solve::Map, point: [u32; 2]) {
+    use clip_optics::polarimetry::motion::Finding;
+    let Some((a, b, finding)) = map.registration.as_ref().and_then(|r| r.motion_at(point)) else {
+        return;
+    };
+    let names = |slots: &[usize]| {
+        slots
+            .iter()
+            .map(|k| (k + 1).to_string())
+            .collect::<Vec<_>>()
+            .join(" + ")
+    };
+    let label = ui.label(format!("Total light · slots {} vs {}", names(a), names(b)));
+    label.on_hover_text("Calibrated groups cancel the polarization response. A local translation is fitted after allowing gain and offset drift.");
+    match finding {
+        Finding::Unknown => {
+            ui.weak("Too little unclipped detail for a 2D shift estimate.");
+        }
+        Finding::Quiet => {
+            ui.weak("No clear displacement above the detection threshold.");
+        }
+        Finding::Unresolved => {
+            ui.weak("Intensity changed without a clear translation.");
+        }
+        Finding::Shift {
+            pixels: [x, y],
+            explained,
+        } => {
+            ui.monospace(format!("Apparent shift ({x:+.2}, {y:+.2}) native px"));
+            ui.weak(format!("A translation explains {:.0}% of the local variation. Motion and misregistration are both possible.", 100.*explained));
+        }
+    }
+}
+
 fn diagnostics(ui: &mut Ui, map: &solve::Map, index: usize) {
     if let Some(q) = map.quality.get(index) {
         ui.monospace(format!(
@@ -243,6 +277,7 @@ impl Capture {
                 polarization::state(ui, stokes);
                 angle = analyzer_plot(ui, angle, stokes, rows.as_ref());
                 diagnostics(ui, map, index);
+                apparent_motion(ui, map, [x, y]);
                 if let Some(rows) = &rows {
                     instrument_table(ui, &rows.rows);
                 }

@@ -34,7 +34,7 @@ impl Pixel {
     fn display(&self, view: View, angle: f32, quality: Option<&Quality>) -> [u8; 3] {
         use View::*;
         let rgb = match view {
-            Total => self.i,
+            Total | Motion => self.i,
             Analyzer => self.analyze(angle),
             Strength => [self.strength_angle().0; 3],
             Degree => [self.degree(); 3],
@@ -99,6 +99,7 @@ pub enum View {
     Consistency,
     Residual,
     Problems,
+    Motion,
 }
 
 impl View {
@@ -110,7 +111,25 @@ impl View {
                 | Self::Consistency
                 | Self::Residual
                 | Self::Problems
+                | Self::Motion
         )
+    }
+
+    pub fn available(self, map: Option<&Map>) -> bool {
+        if !self.diagnostic() {
+            return true;
+        }
+        let Some(m) = map.filter(|m| !m.quality.is_empty()) else {
+            return false;
+        };
+        match self {
+            Self::Motion => m
+                .registration
+                .as_ref()
+                .is_some_and(|r| r.comparison.is_some()),
+            Self::Consistency | Self::Residual => m.redundancy > 0,
+            _ => true,
+        }
     }
 }
 
@@ -156,7 +175,14 @@ impl Map {
     pub fn tile(&self, view: View, angle: f32, [x0, y0]: [u32; 2], [w, h]: [u32; 2]) -> RgbaImage {
         RgbaImage::from_fn(w, h, |x, y| {
             let k = (x + x0 + (y + y0) * self.size[0]) as usize;
-            let [r, g, b] = self.pixels[k].display(view, angle, self.quality.get(k));
+            let [r, g, b] = if view == View::Motion
+                && let Some(reg) = &self.registration
+            {
+                let level = gamma_u8_from_linear_f32(luma(self.pixels[k].i));
+                reg.motion_color([x + x0, y + y0], level)
+            } else {
+                self.pixels[k].display(view, angle, self.quality.get(k))
+            };
             image::Rgba([r, g, b, 255])
         })
     }

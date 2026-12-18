@@ -1,6 +1,7 @@
 //! Calibrated linear and full-Stokes reconstruction for independent analyzer
 //! exposures. The instrument matrix is inverted once per color channel.
 //! The Jones convention is shared with [crate::field::jones].
+pub mod motion;
 use nalgebra::DMatrix;
 use serde::{Deserialize, Serialize};
 

@@ -1,6 +1,7 @@
 //! Calibrated RGB polarimetry, computed in tiles with one SVD per channel.
 //! Photographic samples and their metadata remain linear until display.
 mod map;
+mod motion;
 use super::{
     align::{self, Pose, Transform},
     raster::Frame,
@@ -102,6 +103,7 @@ pub struct Registration {
     pub working: [u32; 2],
     pub instrument: Vec<Analyzer>,
     pub fit: [Fit; 3],
+    comparison: Option<std::sync::Arc<motion::Comparison>>,
 }
 
 impl Registration {
@@ -137,6 +139,7 @@ impl Registration {
         }
         let mut reg = Self {
             poses,
+            comparison: None,
             instrument,
             fit,
             maps: Vec::new(),
@@ -147,11 +150,11 @@ impl Registration {
             gain: vec![1.; o.count],
         };
         reg.set_grid([w, h])?;
+        let images = previews
+            .iter()
+            .map(|f| Frame::Preview(f))
+            .collect::<Vec<_>>();
         if o.calibrate && o.pair_calibration() {
-            let images = previews
-                .iter()
-                .map(|f| Frame::Preview(f))
-                .collect::<Vec<_>>();
             let count = (reg.size[0] * reg.size[1]) as usize;
             let rows = (0..count)
                 .step_by((count / 20000).max(1))
@@ -163,6 +166,7 @@ impl Registration {
                 .collect::<Vec<_>>();
             reg.gain = align::gains(&rows).to_vec();
         }
+        reg.track(&images, o, cancel)?;
         Ok(reg)
     }
 

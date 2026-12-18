@@ -120,11 +120,9 @@ impl Capture {
                 self.error = batch.error;
                 self.display = Default::default();
                 self.sample = None;
-                if self.result.as_ref().is_none_or(|r| {
-                    r.preview.quality.is_empty()
-                        || r.preview.redundancy == 0
-                            && matches!(self.view, View::Consistency | View::Residual)
-                }) && self.view.diagnostic()
+                if !self
+                    .view
+                    .available(self.result.as_ref().map(|r| r.preview.as_ref()))
                 {
                     self.view = View::Analyzer;
                 }
@@ -300,14 +298,7 @@ impl Capture {
     }
     fn view_controls(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            let quality = self
-                .result
-                .as_ref()
-                .is_some_and(|r| !r.preview.quality.is_empty());
-            let redundant = self
-                .result
-                .as_ref()
-                .is_some_and(|r| r.preview.redundancy > 0);
+            let preview = self.result.as_ref().map(|r| r.preview.as_ref());
             for (mode, label) in [
                 (View::Analyzer, "Virtual CPL"),
                 (View::Total, "Total light"),
@@ -322,10 +313,9 @@ impl Capture {
                 (View::Consistency, "Consistency"),
                 (View::Residual, "RMS residual"),
                 (View::Problems, "Warnings"),
+                (View::Motion, "Apparent motion"),
             ] {
-                if mode.diagnostic() && !quality
-                    || matches!(mode, View::Consistency | View::Residual) && !redundant
-                {
+                if !mode.available(preview) {
                     continue;
                 }
                 ui.selectable_value(&mut self.view, mode, label);
@@ -375,8 +365,11 @@ impl Capture {
             View::Problems => {
                 ui.weak("Red clipped · blue underexposed · green inconsistent or nonphysical. Motion is one possible cause.");
             }
+            View::Motion => {
+                ui.weak("Pink possible shift · amber unexplained change · blue insufficient detail · gray quiet. Estimated from registered previews. Click to inspect.");
+            }
             View::Confidence => {
-                ui.weak("Green indicates agreement. Red flags motion, clipping, dark areas or inconsistent exposures.");
+                ui.weak("Green indicates higher confidence. Red flags low signal, clipping, poorly conditioned fits or inconsistent exposures.");
             }
             View::Minimum | View::Maximum => {
                 ui.weak("Best analyzer angle at each pixel. Some reflections remain visible.");
