@@ -248,13 +248,7 @@ impl PrefixCache {
         let (src, parts, plan) = if s.train.folded.enabled {
             let plan = folded::Plan::prepare(scene, &s.train)?;
             let source = &scene[plan.source];
-            input.map(|_, y, v| {
-                if y.abs() <= source.half {
-                    v
-                } else {
-                    [C::default(); 2]
-                }
-            });
+            element::plate(input, 0., source.half);
             (source, Vec::new(), Some(plan))
         } else {
             let indices = order(scene)?;

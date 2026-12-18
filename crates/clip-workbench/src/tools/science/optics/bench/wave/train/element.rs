@@ -255,6 +255,16 @@ fn crystal(
     Ok(())
 }
 
+pub(super) fn plate(field: &mut Jones, dy: f64, r: f64) {
+    field.map(|_, y, v| {
+        if (y - dy).abs() <= r {
+            v
+        } else {
+            [C::default(); 2]
+        }
+    });
+}
+
 pub(super) fn apply(
     field: &mut Jones,
     p: &Part,
@@ -290,13 +300,7 @@ pub(super) fn apply_at(
             let a = disk(x, y - dy, r, pitch);
             attenuate(v, if p.kind == Stop { a } else { 1. - a })
         }),
-        Plate => field.map(|_, y, v| {
-            if (y - dy).abs() <= r {
-                v
-            } else {
-                [C::default(); 2]
-            }
-        }),
+        Plate => plate(field, dy, r),
         SlitMask => field.map(|_, y, v| {
             let open = (0..8)
                 .filter(|i| !p.slit_mask_blocks(y - dy + (*i as f64 - 3.5) * pitch / 8.))

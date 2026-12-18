@@ -78,17 +78,12 @@ impl Coherence {
             check(cancel)?;
             let y = g.xy(row * n)[1];
             for (k, (path, beam)) in arrivals.iter().enumerate() {
-                let [s, p] = beam.components().map(|c| &c.samples()[row * n..][..n]);
-                for ((dst, &a), &b) in samples.iter_mut().zip(s).zip(p) {
-                    let one = jones::stokes([a, b]);
-                    for (u, v) in dst.iter_mut().zip(one) {
-                        *u += v;
-                    }
-                }
+                let [s, p] = line(beam, row, n);
+                add_direct(samples, s, p);
                 for (other, wave) in &arrivals[..k] {
                     let degree = self.degree(path.path(y) - other.path(y));
                     if degree != 0. {
-                        let [a, b] = wave.components().map(|c| &c.samples()[row * n..][..n]);
+                        let [a, b] = line(wave, row, n);
                         for i in 0..n {
                             add_cross(&mut samples[i], [s[i], p[i]], [a[i], b[i]], degree);
                         }
@@ -144,6 +139,18 @@ impl Coherence {
             ensemble,
             warnings,
         })
+    }
+}
+
+fn line(wave: &Jones, row: usize, n: usize) -> [&[C]; 2] {
+    wave.components().map(|c| &c.samples()[row * n..][..n])
+}
+
+fn add_direct(samples: &mut [[f64; 4]], s: &[C], p: &[C]) {
+    for ((dst, &a), &b) in samples.iter_mut().zip(s).zip(p) {
+        for (u, v) in dst.iter_mut().zip(jones::stokes([a, b])) {
+            *u += v;
+        }
     }
 }
 

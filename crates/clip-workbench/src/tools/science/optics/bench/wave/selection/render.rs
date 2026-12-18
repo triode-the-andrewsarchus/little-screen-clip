@@ -11,6 +11,21 @@ impl ResultSet {
             .ok_or_else(|| format!("Missing {plane:?} for the frequency probe."))
     }
 
+    fn project_window(
+        &self,
+        probe: &mut Selection<'_>,
+        analyzer: Option<clip_optics::relay::polarized::Axis>,
+    ) -> Result<Vec<Contribution>, String> {
+        match (
+            self.plane_data(Plane::Filtered)?,
+            self.plane_data(Plane::Output)?,
+        ) {
+            (Data::Scalar(f), Data::Scalar(t)) => probe.coherent(f, t),
+            (Data::Jones(f), Data::Jones(t)) => probe.jones(f, t, analyzer),
+            _ => Err("The pupil and detector must use the same field model.".into()),
+        }
+    }
+
     pub(super) fn measure_window(
         &self,
         s: &Settings,
@@ -36,14 +51,7 @@ impl ResultSet {
                 .ok_or("No incident modes are available.")?;
             probe.mixed(front, mask, s.coherence(), &self.detected)?
         } else {
-            match (
-                self.plane_data(Plane::Filtered)?,
-                self.plane_data(Plane::Output)?,
-            ) {
-                (Data::Scalar(f), Data::Scalar(t)) => probe.coherent(f, t)?,
-                (Data::Jones(f), Data::Jones(t)) => probe.jones(f, t, analyzer)?,
-                _ => return Err("The pupil and detector must use the same field model.".into()),
-            }
+            self.project_window(&mut probe, analyzer)?
         };
         Ok((samples.into(), probe.warnings))
     }
@@ -84,13 +92,7 @@ impl Request {
             for (row, source) in image.rows_mut().zip(samples.chunks_exact(n)) {
                 process::cancelled(cancel)?;
                 for (pixel, &p) in row.zip(source) {
-                    let v = match view {
-                        View::Selected => p.selected,
-                        View::Remainder => p.remainder,
-                        View::Interference => p.interference(weight),
-                        _ => p.intensity(weight),
-                    };
-                    *pixel = color(v * scale, view == View::Interference);
+                    *pixel = display_sample(p, view, weight, scale);
                 }
             }
             tiles.push(Tile::new(ctx, view, grid, image));
@@ -104,7 +106,15 @@ impl Request {
     }
 }
 
-fn color(signal: f64, signed: bool) -> Rgba<u8> {
+fn display_sample(p: Contribution, view: View, weight: C, scale: f64) -> Rgba<u8> {
+    let v = match view {
+        View::Selected => p.selected,
+        View::Remainder => p.remainder,
+        View::Interference => p.interference(weight),
+        _ => p.intensity(weight),
+    };
+    let signal = v * scale;
+    let signed = view == View::Interference;
     let x = gamma_u8_from_linear_f32(signal.abs().min(1.) as f32);
     let [r, g, b] = if !signed {
         [x; 3]

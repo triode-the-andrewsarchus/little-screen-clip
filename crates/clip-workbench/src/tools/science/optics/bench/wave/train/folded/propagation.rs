@@ -84,6 +84,27 @@ struct Pass<'a> {
 }
 
 impl Pass<'_> {
+    fn visit(
+        &mut self,
+        step: Step,
+        wave: &mut Jones,
+        detector: Option<Projection>,
+        inspect: bool,
+    ) -> Result<(), String> {
+        let p = &self.scene[step.id];
+        let before = inspect.then(|| wave.clone());
+        if let Some(projection) = detector {
+            projection.register(wave)?;
+            element::plate(wave, 0., p.half);
+        } else {
+            step.cross(p, wave, &mut self.notes, self.cancel)?;
+        }
+        if let Some(before) = before {
+            self.selection = Some((before, wave.clone()));
+        }
+        Ok(())
+    }
+
     fn follow(
         &mut self,
         route: &Route,
@@ -110,23 +131,12 @@ impl Pass<'_> {
                     cache.save(route, i, &wave, &self.notes[messages..]);
                 }
             }
-            let p = &self.scene[step.id];
-            let before = (inspect && i == selected).then(|| wave.clone());
-            if i == last {
-                projection.register(&mut wave)?;
-                wave.map(|_, y, v| {
-                    if y.abs() <= p.half {
-                        v
-                    } else {
-                        [C::default(); 2]
-                    }
-                });
-            } else {
-                step.cross(p, &mut wave, &mut self.notes, self.cancel)?;
-            }
-            if let Some(before) = before {
-                self.selection = Some((before, wave.clone()));
-            }
+            self.visit(
+                step,
+                &mut wave,
+                (i == last).then_some(projection),
+                inspect && i == selected,
+            )?;
         }
         if !wave.power().is_finite() {
             return Err(
