@@ -374,6 +374,11 @@ impl Bench {
             self.preview.unpin_detector();
         }
         self.ray_inspector.update(target, scan, clicked);
+        self.highlight_path(ui, surface, color);
+    }
+
+    // Detector replay takes precedence over a pinned section sample.
+    fn highlight_path(&self, ui: &Ui, surface: &Surface, color: Color32) {
         if let Some((path, i)) = self.preview.detector_path() {
             path.paint(&surface.paint, |v| surface.map(v.xy()), i, color);
         } else if let Some(s) = self.ray_inspector.selected() {
