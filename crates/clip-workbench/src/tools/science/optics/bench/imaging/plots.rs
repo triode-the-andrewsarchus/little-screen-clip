@@ -4,6 +4,57 @@ use egui::{Align2, Color32, FontId, Rect, Shape, Ui, pos2, vec2};
 pub(in super::super) const AQUA: Color32 = Color32::from_rgb(63, 200, 184);
 pub(in super::super) const GOLD: Color32 = Color32::from_rgb(247, 167, 61);
 
+/// Keep each chart wide enough for tick labels and pointer scrubbing.
+/// Small workspaces show the same panels one at a time.
+pub(super) fn panels(
+    ui: &mut Ui,
+    selected: &mut usize,
+    labels: [&str; 3],
+    mut show: impl FnMut(&mut Ui, usize),
+) {
+    if ui.available_width() >= 876. {
+        ui.columns(3, |cols| {
+            for (i, col) in cols.iter_mut().enumerate() {
+                show(col, i);
+            }
+        });
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            for (i, name) in labels.iter().enumerate() {
+                ui.selectable_value(selected, i, *name);
+            }
+        });
+        ui.push_id(labels[*selected], |ui| show(ui, *selected));
+    }
+}
+
+pub(super) fn metric(ui: &mut Ui, name: &str, value: String) {
+    let width = |text: &str, style: egui::TextStyle| {
+        ui.painter()
+            .layout_no_wrap(
+                text.to_owned(),
+                style.resolve(ui.style()),
+                ui.visuals().text_color(),
+            )
+            .size()
+            .x
+    };
+    let needed = width(name, egui::TextStyle::Body)
+        + width(&value, egui::TextStyle::Monospace)
+        + ui.spacing().item_spacing.x;
+    if needed > ui.available_width() {
+        ui.weak(name);
+        ui.monospace(value);
+    } else {
+        ui.horizontal(|ui| {
+            ui.weak(name);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.monospace(value)
+            });
+        });
+    }
+}
+
 pub(super) fn format_tick(v: f64, span: f64) -> String {
     if v.abs() < 1e-12 || (span > 0. && v.abs() < span * 1e-6) {
         return "0".to_owned();

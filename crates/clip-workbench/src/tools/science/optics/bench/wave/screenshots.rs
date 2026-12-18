@@ -929,3 +929,71 @@ fn render_jones_camera_photo() {
     h.run_steps(4);
     assert!(h.state().bench.wave.camera_plate.is_none());
 }
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_jones_camera_study() {
+    use super::super::imaging;
+    let mut h = split_focus();
+    h.set_size(vec2(1340., 990.));
+    until(&mut h, "jones-transfer", |h| {
+        h.query_by_label("Transfer after analyzer").is_some()
+    });
+    h.get_by_label("Transfer after analyzer").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Transfer after analyzer").click();
+    h.run_steps(8);
+    h.get_by_label("Vertical MTF").scroll_to_me();
+    h.run_steps(10);
+    h.get_by_label("Vertical MTF").click();
+    h.run_steps(3);
+    h.get_by_label("Pin for study").click();
+    h.run_steps(3);
+    h.get_by_label("Study points · 1").click();
+    capture(&mut h, "jones-transfer");
+    h.get_by_label("Use in Optimize").click();
+    h.run_steps(5);
+    assert!(h.state().bench.page == imaging::Page::Optimize);
+    h.get_by_label("Min. transmission").scroll_to_me();
+    h.hover_at(egui::pos2(1201., 49.));
+    h.run_steps(12);
+    until(&mut h, "jones-plate", |h| {
+        h.query_by_label_contains("of rays received").is_some()
+    });
+    capture(&mut h, "jones-study");
+    h.get_by_label("None").scroll_to_me();
+    h.run_steps(12);
+    h.get_by_label("None").click();
+    h.run_steps(4);
+    h.get_by_label("Delay at edge ± · nm").scroll_to_me();
+    h.run_steps(12);
+    h.get_by_label("Axis · °").click();
+    h.run_steps(3);
+    capture(&mut h, "jones-variables");
+    h.get_by_label("64²").scroll_to_me();
+    h.run_steps(12);
+    h.get_by_label("64²").click();
+    h.run_steps(3);
+    h.get_all_by_label("Optimize")
+        .last()
+        .unwrap()
+        .scroll_to_me();
+    h.run_steps(12);
+    h.get_all_by_label("Optimize").last().unwrap().click();
+    until(&mut h, "jones-optimized", |h| {
+        h.query_by_label("Probe power · %").is_some()
+    });
+    h.get_by_label("Apply changes");
+    until(&mut h, "jones-trial", |h| {
+        h.query_by_label_contains("of rays received").is_some()
+    });
+    capture(&mut h, "jones-optimized");
+    h.set_size(vec2(680., 490.));
+    h.run_steps(4);
+    capture(&mut h, "jones-optimized-small");
+    h.get_by_label("Error").click();
+    h.run_steps(3);
+    h.get_by_label("Changes").click();
+    h.run_steps(3);
+    h.get_by_label("Changed values");
+}

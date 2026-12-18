@@ -5,7 +5,7 @@ mod search;
 mod variables;
 use super::{
     super::{Project, view},
-    plots::{AQUA, Chart, GOLD},
+    plots::{AQUA, Chart, GOLD, metric, panels},
 };
 use crate::BackgroundJobs;
 use egui::{DragValue, Ui};
@@ -68,6 +68,7 @@ pub(in super::super) struct Study {
     report: Option<Report>,
     error: Option<String>,
     candidate: bool,
+    section: usize,
     limit: f64,
 }
 impl Study {
@@ -85,6 +86,7 @@ impl Study {
         self.report = None;
         self.error = None;
         self.candidate = false;
+        self.section = 0;
     }
 
     pub fn sync(&mut self, p: &Project, tolerance: bool) {
@@ -320,56 +322,41 @@ impl Study {
                 }
             }
         });
-        ui.columns(3, |cols| {
-            let kind = self.options.merit.kind;
-            compare(&mut cols[0], r, kind, tolerance);
-            if tolerance {
-                distribution(&mut cols[1], r, &mut self.limit, h, kind);
-                cols[2].strong("Largest change · one at a time");
-                egui::ScrollArea::vertical()
-                    .id_salt("rank")
-                    .max_height(h - 36.)
-                    .show(&mut cols[2], |ui| {
-                        for (label, v) in &r.sensitivity {
-                            metric(
-                                ui,
-                                label,
-                                if v.is_finite() {
-                                    format!("{v:.3} {}", kind.unit())
-                                } else {
-                                    "Invalid".into()
-                                },
-                            );
-                        }
-                    });
-            } else {
-                let _ = Chart {
-                    title: "Weighted error · lower is better",
-                    x: "Pass",
-                    range: [0., (r.samples.len() - 1) as f64],
-                    cursor: None,
-                    lines: vec![(AQUA, "Weighted error", r.samples.clone())],
+        let kind = self.options.merit.kind;
+        let labels = if tolerance {
+            ["Results", "Yield", "Sensitivity"]
+        } else {
+            ["Results", "Error", "Changes"]
+        };
+        panels(ui, &mut self.section, labels, |ui, i| {
+            if i == 1 {
+                if tolerance {
+                    distribution(ui, r, &mut self.limit, h, kind);
+                } else {
+                    let _ = Chart {
+                        title: "Weighted error · lower is better",
+                        x: "Pass",
+                        range: [0., (r.samples.len() - 1) as f64],
+                        cursor: None,
+                        lines: vec![(AQUA, "Weighted error", r.samples.clone())],
+                    }
+                    .draw(ui, h);
                 }
-                .draw(&mut cols[1], h);
-                cols[2].strong("Changed values");
-                egui::ScrollArea::vertical()
-                    .id_salt("changes")
-                    .max_height(h - 36.)
-                    .show(&mut cols[2], |ui| {
-                        for &v in self.vars.iter().filter(|v| v.enabled) {
-                            let a = v.value(self.original.as_ref().unwrap());
-                            let b = v.value(&r.project);
-                            if a != b {
-                                let pct = if a.abs() > 1e-9 {
-                                    format!(" ({:+.1}%)", (b - a) / a.abs() * 100.)
-                                } else {
-                                    String::new()
-                                };
-                                metric(ui, &v.label(), format!("{a:.4} → {b:.4}{pct}"));
-                            }
-                        }
-                    });
+                return;
             }
+            egui::ScrollArea::vertical()
+                .id_salt(("study-report", i))
+                .min_scrolled_height(0.)
+                .max_height(h)
+                .show(ui, |ui| {
+                    if i == 0 {
+                        compare(ui, r, kind, tolerance);
+                    } else if tolerance {
+                        sensitivity(ui, r, kind);
+                    } else if let Some(original) = self.original.as_ref() {
+                        changes(ui, &self.vars, original, r);
+                    }
+                });
         });
         apply.then(|| r.project.clone())
     }
@@ -420,14 +407,37 @@ impl Options {
         );
     }
 }
-fn metric(ui: &mut Ui, name: &str, value: String) {
-    ui.horizontal(|ui| {
-        ui.weak(name);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.monospace(value)
-        });
-    });
+fn sensitivity(ui: &mut Ui, r: &Report, kind: Objective) {
+    ui.strong("Largest change · one at a time");
+    for (label, v) in &r.sensitivity {
+        metric(
+            ui,
+            label,
+            if v.is_finite() {
+                format!("{v:.3} {}", kind.unit())
+            } else {
+                "Invalid".into()
+            },
+        );
+    }
 }
+
+fn changes(ui: &mut Ui, vars: &[Variable], original: &Project, r: &Report) {
+    ui.strong("Changed values");
+    for &v in vars.iter().filter(|v| v.enabled) {
+        let a = v.value(original);
+        let b = v.value(&r.project);
+        if a != b {
+            let pct = if a.abs() > 1e-9 {
+                format!(" ({:+.1}%)", (b - a) / a.abs() * 100.)
+            } else {
+                String::new()
+            };
+            metric(ui, &v.label(), format!("{a:.4} → {b:.4}{pct}"));
+        }
+    }
+}
+
 fn compare(ui: &mut Ui, r: &Report, kind: Objective, tolerance: bool) {
     ui.strong("Current → trial");
     let a = r.before;

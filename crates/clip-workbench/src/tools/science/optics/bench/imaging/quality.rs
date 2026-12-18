@@ -1,6 +1,6 @@
 use super::{
     super::{Kind, Project, V, view},
-    plots::{AQUA, Chart, GOLD},
+    plots::{AQUA, Chart, GOLD, metric, panels},
     spots::{Spot, measure},
 };
 use crate::BackgroundJobs;
@@ -29,6 +29,8 @@ pub(in super::super) struct QualityPanel {
     hybrid: super::hybrid::Panel,
     index: usize,
     enlarged: Option<usize>,
+    detail_tab: usize,
+    field_tab: usize,
     psf: bool,
     transfer: Option<(usize, Vec<V>)>,
 }
@@ -180,7 +182,14 @@ impl QualityPanel {
                         .collect(),
                 ));
             }
-            let offset = details(ui, s, dh, max, &self.transfer.as_ref().unwrap().1);
+            let offset = details(
+                ui,
+                s,
+                dh,
+                max,
+                &self.transfer.as_ref().unwrap().1,
+                &mut self.detail_tab,
+            );
             if let Some(z) = offset
                 && let Some(i) = p.scene.iter().position(|v| v.kind == Kind::Plate)
             {
@@ -218,7 +227,12 @@ impl QualityPanel {
                         }
                     });
                 });
-                ui.horizontal(|ui| {
+                let layout = if ui.available_width() < 420. {
+                    egui::Layout::top_down(egui::Align::Min)
+                } else {
+                    egui::Layout::left_to_right(egui::Align::Center)
+                };
+                ui.with_layout(layout, |ui| {
                     let spot_radius = (s.geo_radius_mm() * 1.15)
                         .max(s.airy_radius_mm() * 1.35)
                         .max(0.005);
@@ -356,25 +370,28 @@ impl QualityPanel {
                 .map(|v| v.as_ref().map_or(f64::NAN, f))
                 .collect()
         };
-        let charts = [
-            (
-                "Field curvature · best focus in mm",
-                vec![
-                    (AQUA, "Horizontal", series(|s| s.fit.split().x)),
-                    (GOLD, "Vertical", series(|s| s.fit.split().y)),
-                ],
-            ),
-            (
-                "Radial distortion · %",
-                vec![(AQUA, "Distortion", series(|s| s.distortion))],
-            ),
-            (
-                "Pupil throughput · %",
-                vec![(GOLD, "Throughput", series(|s| s.throughput * 100.))],
-            ),
-        ];
-        ui.columns(3, |cols| {
-            for (ui, (title, lines)) in cols.iter_mut().zip(charts) {
+        panels(
+            ui,
+            &mut self.field_tab,
+            ["Curvature", "Distortion", "Throughput"],
+            |ui, k| {
+                let (title, lines) = match k {
+                    0 => (
+                        "Field curvature · best focus in mm",
+                        vec![
+                            (AQUA, "Horizontal", series(|s| s.fit.split().x)),
+                            (GOLD, "Vertical", series(|s| s.fit.split().y)),
+                        ],
+                    ),
+                    1 => (
+                        "Radial distortion · %",
+                        vec![(AQUA, "Distortion", series(|s| s.distortion))],
+                    ),
+                    _ => (
+                        "Pupil throughput · %",
+                        vec![(GOLD, "Throughput", series(|s| s.throughput * 100.))],
+                    ),
+                };
                 let at = Chart {
                     title,
                     lines,
@@ -386,8 +403,8 @@ impl QualityPanel {
                 if let Some(x) = at {
                     self.index = (x * STEPS as f64 / 100.).round() as usize;
                 }
-            }
-        });
+            },
+        );
     }
 }
 const COLORS: [Color32; 3] = [
@@ -444,55 +461,67 @@ fn paint_spot(ui: &Ui, s: &Spot, r: Rect, radius: f64, psf: bool) {
         }
     }
 }
-fn details(ui: &mut Ui, s: &Spot, h: f32, fmax: f64, transfer: &[V]) -> Option<f64> {
+fn details(
+    ui: &mut Ui,
+    s: &Spot,
+    h: f32,
+    fmax: f64,
+    transfer: &[V],
+    selected: &mut usize,
+) -> Option<f64> {
     let m = s.fit;
     let span = (m.focus().abs() * 1.6).clamp(0.5, 500.);
 
     let mut offset = None;
-    ui.columns(3, |cols| {
-        Chart {
-            title: "MTF · contrast %",
-            x: "Cycles / mm",
-            range: [0., fmax],
-            cursor: None,
-            lines: vec![
-                (AQUA, "Horizontal", transfer.iter().map(|v| v.x).collect()),
-                (GOLD, "Vertical", transfer.iter().map(|v| v.y).collect()),
-            ],
-        }
-        .draw(&mut cols[0], h);
-        offset = Chart {
-            title: "Through focus · RMS µm",
-            x: "Shift mm",
-            range: [-span, span],
-            cursor: Some(0.),
-            lines: vec![(
-                AQUA,
-                "RMS radius",
-                (0..=100)
-                    .map(|i| 1000. * m.rms(span * (i as f64 / 50. - 1.)))
-                    .collect(),
-            )],
-        }
-        .draw(&mut cols[1], h);
-        let ui = &mut cols[2];
-        ui.strong("Aberration estimates");
-        let mut row = |name: &str, v: f64| {
-            if v.is_finite() {
-                ui.horizontal(|ui| {
-                    ui.weak(name);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.monospace(format!("{v:+.3} mm"))
-                    });
-                });
+    panels(
+        ui,
+        selected,
+        ["MTF", "Through focus", "Aberrations"],
+        |ui, i| match i {
+            0 => {
+                Chart {
+                    title: "MTF · contrast %",
+                    x: "Cycles / mm",
+                    range: [0., fmax],
+                    cursor: None,
+                    lines: vec![
+                        (AQUA, "Horizontal", transfer.iter().map(|v| v.x).collect()),
+                        (GOLD, "Vertical", transfer.iter().map(|v| v.y).collect()),
+                    ],
+                }
+                .draw(ui, h);
             }
-        };
-        row("Astigmatic separation", m.split().x - m.split().y);
-        row("Edge − inner focus", s.spherical().unwrap_or(f64::NAN));
-        row("Coma · asymmetry", s.asymmetry().norm());
-        row("Lateral color", s.color_shift);
-        row("Axial color", s.axial_color);
-    });
+            1 => {
+                offset = Chart {
+                    title: "Through focus · RMS µm",
+                    x: "Shift mm",
+                    range: [-span, span],
+                    cursor: Some(0.),
+                    lines: vec![(
+                        AQUA,
+                        "RMS radius",
+                        (0..=100)
+                            .map(|i| 1000. * m.rms(span * (i as f64 / 50. - 1.)))
+                            .collect(),
+                    )],
+                }
+                .draw(ui, h);
+            }
+            _ => {
+                ui.strong("Aberration estimates");
+                let mut row = |name: &str, v: f64| {
+                    if v.is_finite() {
+                        metric(ui, name, format!("{v:+.3} mm"));
+                    }
+                };
+                row("Astigmatic separation", m.split().x - m.split().y);
+                row("Edge − inner focus", s.spherical().unwrap_or(f64::NAN));
+                row("Coma · asymmetry", s.asymmetry().norm());
+                row("Lateral color", s.color_shift);
+                row("Axial color", s.axial_color);
+            }
+        },
+    );
     ui.horizontal_wrapped(|ui| {
         if ui
             .button(format!("Focus here  {:+.3} mm", m.focus()))
