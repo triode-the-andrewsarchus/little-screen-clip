@@ -24,6 +24,11 @@ impl Grid {
                 "Choose a power of two from 8 to {MAX_SIDE} samples per side."
             ));
         }
+        Self::sampled(side, pitch_mm, nm)
+    }
+
+    // The native-photo layout also admits bounded, smooth, even FFT sizes.
+    pub(crate) fn sampled(side: usize, pitch_mm: f64, nm: f64) -> Result<Self, String> {
         if !(1e-10..=1e6).contains(&pitch_mm) || !(1.0..=1e7).contains(&nm) {
             return Err(
                 "The wavelength or sample pitch is outside the physical grid range.".into(),
@@ -68,7 +73,7 @@ impl Grid {
     }
 
     pub fn focal(self, f_mm: f64) -> Result<Self, String> {
-        Grid::new(
+        Self::sampled(
             self.side,
             self.wavelength_mm() * f_mm.abs() / self.span_mm(),
             self.nm,

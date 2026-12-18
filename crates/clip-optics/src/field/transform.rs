@@ -48,6 +48,22 @@ fn transpose(src: &[C], dest: &mut [C], n: usize, parallel: bool) {
     }
 }
 
+// Native photographs can take over a GiB per complex plane. Visit
+// triangular pairs of tiles so both sides of a swap stay in cache, and
+// reuse the field for the column transforms. Edge tiles may be partial.
+fn transpose_in_place(data: &mut [C], n: usize) {
+    const TILE: usize = 32;
+    for y in (0..n).step_by(TILE) {
+        for x in (y..n).step_by(TILE) {
+            for j in y..(y + TILE).min(n) {
+                for k in x.max(j + 1)..(x + TILE).min(n) {
+                    data.swap(j * n + k, k * n + j);
+                }
+            }
+        }
+    }
+}
+
 fn checkerboard(data: &mut [C], n: usize) {
     for (y, row) in data.chunks_exact_mut(n).enumerate() {
         for z in row.iter_mut().skip(1 - y % 2).step_by(2) {
@@ -58,15 +74,21 @@ fn checkerboard(data: &mut [C], n: usize) {
 
 pub(super) fn centered(data: &mut [C], n: usize, inverse: bool) {
     let fft = plan(n, inverse);
-    let mut tmp = vec![C::default(); data.len()];
     let mut execute = |parallel: bool| {
         // On an even square, the two centering phase factors have no
         // residual global phase. This is fftshift(FFT(ifftshift(u))).
         checkerboard(data, n);
         rows(data, &*fft, parallel);
-        transpose(data, &mut tmp, n, parallel);
-        rows(&mut tmp, &*fft, parallel);
-        transpose(&tmp, data, n, parallel);
+        if n > 1024 {
+            transpose_in_place(data, n);
+            rows(data, &*fft, parallel);
+            transpose_in_place(data, n);
+        } else {
+            let mut tmp = vec![C::default(); data.len()];
+            transpose(data, &mut tmp, n, parallel);
+            rows(&mut tmp, &*fft, parallel);
+            transpose(&tmp, data, n, parallel);
+        }
         checkerboard(data, n);
         let gain = 1. / n as f64;
         for z in data.iter_mut() {
