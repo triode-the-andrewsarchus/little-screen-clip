@@ -45,6 +45,37 @@ fn polarimeter() -> Result<Value, String> {
     }))
 }
 
+fn interfaces() -> Vec<Value> {
+    use clip_optics::fresnel::{Coefficients, transform};
+    let mut cases = vec![];
+    for (n, k) in [
+        (1.5, 0.),
+        (1. / 1.5, 0.),
+        (1.333, 0.),
+        (0.25, 3.1),
+        (1.02, 6.2),
+    ] {
+        for cosine in [1., 0.93, 0.72, 1.5_f64.atan().cos(), 0.35, 0.12] {
+            let (r, t) = if k > 0. {
+                (Coefficients::conductor(C::new(n, k), cosine), None)
+            } else {
+                let c = Coefficients::bare([1., n], cosine);
+                (c.r, Some(c.t))
+            };
+            let columns = |v| {
+                std::array::from_fn::<_, 4, _>(|j| {
+                    transform(std::array::from_fn(|i| f64::from(i == j)), v)
+                })
+            };
+            cases.push(json!({
+                "n":n,"k":k,"cos":cosine,"reflection":columns(r),
+                "transmission":t.map(columns),"amplitudes":r.map(|z|[z.re,z.im]),
+            }));
+        }
+    }
+    cases
+}
+
 fn main() -> Result<(), String> {
     let cancel = AtomicBool::new(false);
     let g = Grid::new(64, 0.0125, 532.)?;
@@ -56,6 +87,7 @@ fn main() -> Result<(), String> {
         )
     });
     let mut data = json!({"object":sampled(&input),"calibration":polarimeter()?});
+    data["interfaces"] = json!(interfaces());
     for (name, model, z) in [
         ("fresnel", Propagation::Fresnel, 8.7),
         ("integral", Propagation::Fresnel, g.sampling_distance()),

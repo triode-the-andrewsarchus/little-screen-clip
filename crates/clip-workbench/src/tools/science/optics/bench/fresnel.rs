@@ -4,55 +4,7 @@
 use super::{imaging::Stack, lens::Vec3, light::Stokes};
 use num_complex::Complex64 as C;
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Coefficients {
-    pub r: [C; 2],
-    pub t: [C; 2],
-    pub cos_t: Option<f64>,
-}
-
-impl Coefficients {
-    pub fn bare([a, b]: [f64; 2], cos: f64) -> Self {
-        let c = cos.abs().min(1.);
-        if a == b {
-            return Self {
-                r: [C::default(); 2],
-                t: [C::from(1.); 2],
-                cos_t: Some(c),
-            };
-        }
-        let q = b * b - a * a * (1. - c * c);
-        if q <= 0. {
-            let k = C::new(0., (-q).sqrt());
-            let rs = (a * c - k) / (a * c + k);
-            let rp = (b * b * c - a * k) / (b * b * c + a * k);
-            return Self {
-                r: [rs, rp],
-                t: [C::default(); 2],
-                cos_t: None,
-            };
-        }
-        let bc = q.sqrt();
-        let ct = bc / b;
-        let den = [a * c + bc, b * c + a * ct];
-        let flux = 2. * (a * c * bc).sqrt();
-        Self {
-            r: [
-                C::from((a * c - bc) / den[0]),
-                C::from((b * c - a * ct) / den[1]),
-            ],
-            t: den.map(|d| C::from(flux / d)),
-            cos_t: Some(ct),
-        }
-    }
-
-    pub fn conductor(index: C, cos: f64) -> [C; 2] {
-        let c = cos.abs().min(1.);
-        let n2 = index * index;
-        let kz = (n2 - (1. - c * c)).sqrt();
-        [(c - kz) / (c + kz), (n2 * c - kz) / (n2 * c + kz)]
-    }
-}
+pub(super) use clip_optics::fresnel::Coefficients;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Boundary {
@@ -82,12 +34,9 @@ impl Boundary {
 }
 
 impl Stokes {
-    pub fn apply(&mut self, [s, p]: [C; 2]) {
-        let z = p * s.conj();
-        let a = 0.5 * (self.i + self.q) * s.norm_sqr();
-        let b = 0.5 * (self.i - self.q) * p.norm_sqr();
-        (self.i, self.q) = (a + b, a - b);
-        (self.u, self.v) = (self.u * z.re - self.v * z.im, self.u * z.im + self.v * z.re);
+    pub fn apply(&mut self, coefficients: [C; 2]) {
+        [self.i, self.q, self.u, self.v] =
+            clip_optics::fresnel::transform([self.i, self.q, self.u, self.v], coefficients);
     }
 }
 

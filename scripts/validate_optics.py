@@ -2,7 +2,8 @@
 """Compare the public Rust optics API with independent numerical references.
 
 Run from any directory with NumPy and SciPy. Pass --lightpipes to require a
-second Fresnel solver. Calculations use mm, centered samples and exp(-i wt).
+second propagation solver and --mitsuba for polarized interfaces.
+Calculations use mm, centered samples and exp(-i wt).
 The example writes arrays to stdout and does not open a desktop application.
 """
 
@@ -194,9 +195,38 @@ def polarimeter(calibration):
     check("Analyzer residual", calibration["rms"], rms)
 
 
+def interfaces(cases):
+    import mitsuba as mi
+    from drjit.scalar import Complex2f
+
+    mi.set_variant("scalar_rgb")
+    # Mitsuba uses n - ik and the conjugate temporal phasor. Reverse V
+    # on both sides of the Mueller operator to use the workbench frame.
+    convert = np.diag([1, 1, 1, -1])
+    errors = {"amplitude": [], "reflection": [], "transmission": []}
+    for case in cases:
+        n, k, cosine = case["n"], case["k"], case["cos"]
+        eta = Complex2f(n, -k)
+        rs, rp, *_ = mi.fresnel_polarized(cosine, eta)
+        expected = [[v.real, -v.imag] for v in (rs, rp)]
+        errors["amplitude"].append(np.subtract(case["amplitudes"], expected))
+        matrices = {"reflection": mi.mueller.specular_reflection(cosine, eta)}
+        if not k:
+            matrices["transmission"] = mi.mueller.specular_transmission(cosine, n)
+        for name, matrix in matrices.items():
+            expected = convert @ np.array(matrix) @ convert
+            errors[name].append(np.asarray(case[name]).T - expected)
+    for name, rows in errors.items():
+        maximum = np.abs(rows).max()
+        print(f"Mitsuba {mi.__version__} · {name} · {len(rows)} cases, max error {maximum:.3e}")
+        if not np.isfinite(maximum) or maximum > 2e-6:
+            raise AssertionError(f"Mitsuba {name} outside float32 tolerance")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lightpipes", action="store_true", help="also check LightPipes Forvard")
+    parser.add_argument("--mitsuba", action="store_true", help="also check Mitsuba interfaces")
     parser.add_argument("--offline", action="store_true", help="pass --offline to Cargo")
     args = parser.parse_args()
     command = ["cargo", "run", "--quiet", "--locked", "-p", "clip-optics", "--example", "reference"]
@@ -211,6 +241,8 @@ def main():
     mask = relay(data, a)
     polarized(data, mask)
     polarimeter(data["calibration"])
+    if args.mitsuba:
+        interfaces(data["interfaces"])
     print("All numerical comparisons passed.")
 
 
