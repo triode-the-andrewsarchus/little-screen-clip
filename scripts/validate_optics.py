@@ -135,8 +135,11 @@ def relay(data, a):
     incoherent *= (abs(h) ** 2).mean() / magnification**2
     detected = 0.37 * abs(image) ** 2 + 0.63 * incoherent
     check("Partially coherent intensity · direct sum", data["detected"], detected.ravel())
+    # Independent input points have a spatially uniform Fourier irradiance.
+    independent = np.sum(abs(a) ** 2) * DX**2 / (N * step) ** 2
+    field(data, "rms_fourier", np.sqrt(0.37 * abs(first) ** 2 + 0.63 * independent), step)
+    field(data, "rms_image", np.sqrt(detected), DX * magnification)
     return h
-
 
 
 # Hermitian coherency matrix basis, V = 2 Im(P conj(S)).
@@ -223,6 +226,55 @@ def interfaces(cases):
             raise AssertionError(f"Mitsuba {name} outside float32 tolerance")
 
 
+def rough_interfaces(cases):
+    """Integrate the Mitsuba visible-normal PDF directly over solid angle."""
+    import mitsuba as mi
+    from drjit.scalar import Complex2f
+
+    mi.set_variant("scalar_rgb")
+    metal = Complex2f(0.25, -3.1)
+    nodes, weights = np.polynomial.legendre.leggauss(112)
+    phi = np.arange(256) * TAU / 256
+    azimuths = list(zip(np.cos(phi).tolist(), np.sin(phi).tolist()))
+    for case in cases:
+        alpha, cosine = case["alpha"], case["cos"]
+        dist = mi.MicrofacetDistribution(mi.MicrofacetType.GGX, alpha, True)
+        sine = (1 - cosine**2) ** 0.5
+        wi = mi.Vector3f(sine, 0, cosine)
+        means = np.zeros(8)
+        mass = 0.0
+        for z, weight in zip(((nodes + 1) / 2).tolist(), weights.tolist()):
+            radius = (1 - z * z) ** 0.5
+            for a, b in azimuths:
+                x, y = radius * a, radius * b
+                m = mi.Vector3f(x, y, z)
+                probability = dist.pdf(wi, m) * weight * (TAU / 512)
+                if probability <= 0:
+                    continue
+                mass += probability
+                c = sine * x + cosine * z
+                wo = mi.reflect(wi, m)
+                gr = dist.smith_g1(wo, m) if wo.z > 0 else 0.0
+                r, ct, _, etai = mi.fresnel(c, 1.5)
+                wt = mi.refract(wi, m, ct, etai)
+                gt = dist.smith_g1(wt, m) if wt.z < 0 else 0.0
+                rs, rp, *_ = mi.fresnel_polarized(c, metal)
+                # Project a fixed incident E along Y onto the facet S axis.
+                s2 = (cosine * x - sine * z) ** 2 / (1 - c**2)
+                s_power = rs.real**2 + rs.imag**2
+                p_power = rp.real**2 + rp.imag**2
+                polarized = s_power * s2 + p_power * (1 - s2)
+                means += probability * np.array([
+                    x, y, z, gr, gr * r, gt * (1 - r),
+                    gr * mi.fresnel_conductor(c, metal), gr * polarized,
+                ])
+        error = np.abs(means - case["means"])
+        print(f"Mitsuba GGX α={alpha:.2f}, cos={cosine:.2f} · PDF integral {mass:.7f}, "
+              f"max absolute error {error.max():.3e}")
+        if abs(mass - 1) > 2e-4 or not np.all(error < 4e-4):
+            raise AssertionError(f"GGX angular moments or throughput disagree: {error}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lightpipes", action="store_true", help="also check LightPipes Forvard")
@@ -243,6 +295,7 @@ def main():
     polarimeter(data["calibration"])
     if args.mitsuba:
         interfaces(data["interfaces"])
+        rough_interfaces(data["rough"])
     print("All numerical comparisons passed.")
 
 

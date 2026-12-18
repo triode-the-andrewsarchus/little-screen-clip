@@ -1,5 +1,6 @@
 //! Emit small deterministic arrays for scripts/validate_optics.py.
 //! All optical computations here go through the public library API.
+mod rough;
 use clip_optics::{
     C,
     field::{Field, Grid, Propagation},
@@ -88,6 +89,7 @@ fn main() -> Result<(), String> {
     });
     let mut data = json!({"object":sampled(&input),"calibration":polarimeter()?});
     data["interfaces"] = json!(interfaces());
+    data["rough"] = json!(rough::cases());
     for (name, model, z) in [
         ("fresnel", Propagation::Fresnel, 8.7),
         ("integral", Propagation::Fresnel, g.sampling_distance()),
@@ -111,8 +113,16 @@ fn main() -> Result<(), String> {
             3. * x + 1.25 * y * y,
         )
     });
+    let coherent = relay.finish(&front, mask.clone(), 1., &cancel)?;
+    data["image"] = sampled(&coherent.out);
     let frame = relay.finish(&front, mask.clone(), 0.37, &cancel)?;
-    data["image"] = sampled(&frame.out);
+    data["rms_image"] = sampled(&frame.out);
+    data["rms_fourier"] = sampled(
+        frame
+            .rms_spectrum
+            .as_ref()
+            .ok_or("Expected an RMS spectrum")?,
+    );
     data["detected"] = json!(frame.detected);
     let response = frame.response.ok_or("Expected an isoplanatic response")?;
     data["psf"] = sampled(&response.psf);

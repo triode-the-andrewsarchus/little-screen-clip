@@ -14,6 +14,7 @@ pub mod gradient;
 pub mod hybrid;
 pub mod illumination;
 pub mod mask;
+pub mod microfacet;
 pub mod photoelastic;
 pub mod polarimetry;
 pub mod pupil;
