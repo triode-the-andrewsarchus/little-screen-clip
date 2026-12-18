@@ -44,7 +44,16 @@ fn synthetic(ctx: &Context) -> Capture {
                     Rgb(values.map(|v| v as f32)),
                 ))),
             };
-            Some(Shot::prepare(ctx, format!("frame {i}"), native, false, &false.into()).unwrap())
+            Some(
+                Shot::prepare(
+                    ctx,
+                    format!("frame {i}"),
+                    native,
+                    Recording::Camera,
+                    &false.into(),
+                )
+                .unwrap(),
+            )
         })
         .collect();
     // An inactive, previously loaded seventh slot stays local.
@@ -132,4 +141,35 @@ fn calibration_alone_has_no_frame_data_and_preserves_inactive_slots() {
     for (a, b) in applied.iter().zip(&c.shots) {
         assert!(Arc::ptr_eq(a.as_ref().unwrap(), b.as_ref().unwrap()));
     }
+}
+
+#[test]
+fn virtual_frames_stay_virtual_after_file_and_calibration_round_trips() {
+    let ctx = Context::default();
+    let mut c = synthetic(&ctx);
+    c.shots.truncate(6);
+    Arc::get_mut(c.shots[0].as_mut().unwrap())
+        .unwrap()
+        .recording = Recording::Virtual(None);
+    let session = Session::snapshot(&c);
+    assert!(session.info().exposures[0].as_ref().unwrap().simulated);
+    let mut file = tempfile::NamedTempFile::new().unwrap();
+    session.write(&mut file, &false.into()).unwrap();
+    let batch = fit(
+        &ctx,
+        vec![],
+        Options::default(),
+        Request::Session(Some(file.path().to_owned())),
+    );
+    let map = batch.result.unwrap().map;
+    assert_eq!(map.origin, clip_optics::archive::Origin::Generated);
+    assert!(map.source_name().contains("Virtual"));
+    assert!(map.incident(0).is_none());
+    let settings = Session {
+        shots: vec![None; 6],
+        options: batch.options,
+    };
+    let (shots, options) = settings.apply(batch.shots);
+    let again = fit(&ctx, shots, options, Request::Process);
+    assert_eq!(again.result.unwrap().map.source_name(), map.source_name());
 }

@@ -131,6 +131,7 @@ impl Capture {
                 self.start(ui.ctx(), Request::Clipboard);
             }
         });
+        self.virtual_capture(ui);
         ui.horizontal_wrapped(|ui| {
             if ui.button("Linear · 4").clicked() {
                 self.options = Options {
@@ -157,7 +158,7 @@ impl Capture {
         } else {
             ui.weak("Linear capture assumes V = 0. Keep exposure and focus fixed. Use at least three independent analyzer axes.");
         }
-        if self.shots[0].as_ref().is_some_and(|s| s.demo) {
+        if self.shots.iter().flatten().any(|s| s.is_example()) {
             ui.weak("Opening your own exposure starts a new set.");
         }
         if !clip_studios::ui_ext::is_zenity_available() {

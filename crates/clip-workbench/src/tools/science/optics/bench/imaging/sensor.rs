@@ -369,7 +369,7 @@ impl Plate<'_> {
     }
 }
 
-fn gaussian(rng: &mut StdRng) -> f64 {
+pub(in super::super) fn gaussian(rng: &mut impl Rng) -> f64 {
     (-2. * (1. - rng.random::<f64>()).ln()).sqrt()
         * (std::f64::consts::TAU * rng.random::<f64>()).cos()
 }

@@ -113,6 +113,17 @@ impl Contact {
         } else {
             format!("{present} of {} exposures", o.count)
         };
+        let source = if self
+            .manifest
+            .exposures
+            .iter()
+            .flatten()
+            .any(|f| f.simulated)
+        {
+            "Virtual "
+        } else {
+            ""
+        };
         let fit = if o.full_stokes {
             "I/Q/U/V fit"
         } else {
@@ -123,7 +134,7 @@ impl Contact {
         } else {
             String::new()
         };
-        format!("{kind} · {fit}{pitch}")
+        format!("{kind} · {source}{fit}{pitch}")
     }
 
     fn details(&self, ui: &mut Ui) {
@@ -239,6 +250,7 @@ mod tests {
             size: [5, 7],
             encoding,
             demo: false,
+            simulated: false,
         }
     }
     #[test]

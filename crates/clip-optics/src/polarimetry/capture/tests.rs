@@ -22,6 +22,7 @@ fn measurement() -> Manifest {
             size: [223, 111],
             encoding,
             demo: false,
+            simulated: false,
         })
     };
     Manifest {

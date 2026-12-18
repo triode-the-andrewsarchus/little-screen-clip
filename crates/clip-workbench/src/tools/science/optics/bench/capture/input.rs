@@ -31,16 +31,27 @@ const SAMPLE: [&[u8]; 4] = [
         "/assets/optics/135.webp"
     )),
 ];
+pub(super) enum Recording {
+    Camera,
+    Sample,
+    /// A freshly simulated trial retains its known incident field. A
+    /// reopened archive contains only the simulated sensor readings.
+    Virtual(Option<Arc<[solve::Pixel]>>),
+}
+
 pub struct Shot {
     pub name: String,
     pub preview: [TextureHandle; 2],
-    pub demo: bool,
+    pub(super) recording: Recording,
     rgb: Arc<Preview>,
     srgb: Arc<Preview>,
     pub native: Native,
     pub size: [u32; 2],
 }
 impl Shot {
+    pub(super) fn is_example(&self) -> bool {
+        !matches!(self.recording, Recording::Camera)
+    }
     pub fn is_float(&self) -> bool {
         matches!(self.native, Native::Float(_))
     }
@@ -100,6 +111,7 @@ impl ResultImage {
 
 pub enum Request {
     Demo,
+    Trial(Box<super::trial::Trial>),
     File(usize, Option<PathBuf>),
     Process,
     Original,
@@ -143,7 +155,17 @@ pub(in super::super) fn decode(
     cancel: &AtomicBool,
 ) -> Result<Arc<Shot>, String> {
     let native = Native::decode(&name, bytes)?;
-    Shot::prepare(ctx, name, native, demo, cancel)
+    Shot::prepare(
+        ctx,
+        name,
+        native,
+        if demo {
+            Recording::Sample
+        } else {
+            Recording::Camera
+        },
+        cancel,
+    )
 }
 
 impl Shot {
@@ -153,13 +175,19 @@ impl Shot {
         image: Arc<Rgb32FImage>,
         cancel: &AtomicBool,
     ) -> Result<Arc<Self>, String> {
-        Self::prepare(ctx, name, Native::Float(image), false, cancel)
+        Self::prepare(
+            ctx,
+            name,
+            Native::Float(image),
+            Recording::Virtual(None),
+            cancel,
+        )
     }
     pub(super) fn prepare(
         ctx: &Context,
         name: String,
         native: Native,
-        demo: bool,
+        recording: Recording,
         cancel: &AtomicBool,
     ) -> Result<Arc<Self>, String> {
         let (w, h) = native.dimensions();
@@ -173,7 +201,7 @@ impl Shot {
         Ok(Arc::new(Shot {
             name,
             preview: [thumb(ctx, &srgb.mean), thumb(ctx, &rgb.mean)],
-            demo,
+            recording,
             rgb,
             srgb,
             native,
@@ -213,7 +241,14 @@ fn build(
             .iter()
             .map(|s| s.frame(o.linear, full))
             .collect::<Vec<_>>();
-        solve::solve(&images, reg, o, cancel, progress)
+        let mut map = solve::solve(&images, reg, o, cancel, progress)?;
+        if let Some(reference) = shots.iter().find_map(|s| match &s.recording {
+            Recording::Virtual(known) => Some(known.clone()),
+            _ => None,
+        }) {
+            map.mark_virtual(o.full_stokes, reference);
+        }
+        Ok::<Map, String>(map)
     };
     let preview = solve(registration.clone(), false)?;
     if !original || size == registration.working {
@@ -249,6 +284,9 @@ pub fn run(
         shots.resize(options.count, None);
     }
     match request {
+        Request::Trial(trial) => {
+            (shots, options) = trial.run(ctx, cancel, progress)?;
+        }
         Request::Demo => {
             // Preserve the bundled four channels on their supplied common grid.
             options = Options {

@@ -35,11 +35,30 @@ impl Pixel {
         let [i, q, u, v] = self.state(None);
         (q.hypot(u).hypot(v) / i.max(1e-10)).min(1.) as f32
     }
-    fn display(&self, view: View, angle: f32, quality: Option<&Quality>) -> [u8; 3] {
+    fn error(&self, reference: Pixel) -> Color {
+        std::array::from_fn(|c| {
+            let a = self.state(Some(c));
+            let b = reference.state(Some(c));
+            a.iter()
+                .zip(b)
+                .map(|(x, y)| (x - y).powi(2))
+                .sum::<f64>()
+                .sqrt() as f32
+        })
+    }
+    fn display(
+        &self,
+        view: View,
+        angle: f32,
+        quality: Option<&Quality>,
+        reference: Option<Pixel>,
+    ) -> [u8; 3] {
         use View::*;
         let rgb = match view {
             Total | Motion => self.i,
             Analyzer => self.analyze(angle),
+            Incident => reference.map_or([0.; 3], |p| p.analyze(angle)),
+            StateError => reference.map_or([0.; 3], |p| self.error(p).map(|d| (10. * d).min(1.))),
             Strength => [self.strength_angle().0; 3],
             Degree => [self.degree(); 3],
             Circular => {
@@ -134,6 +153,8 @@ pub enum View {
     Maximum,
     Confidence,
     ChannelConfidence,
+    Incident,
+    StateError,
     Consistency,
     Recovery,
     Residual,
@@ -142,11 +163,16 @@ pub enum View {
 }
 
 impl View {
+    pub fn uses_angle(self) -> bool {
+        matches!(self, Self::Analyzer | Self::Incident)
+    }
     pub fn diagnostic(self) -> bool {
         matches!(
             self,
             Self::Confidence
                 | Self::ChannelConfidence
+                | Self::Incident
+                | Self::StateError
                 | Self::Consistency
                 | Self::Recovery
                 | Self::Residual
@@ -163,6 +189,7 @@ impl View {
             return false;
         };
         match self {
+            Self::Incident | Self::StateError => m.reference.is_some(),
             Self::Recovery => m
                 .registration
                 .as_ref()
@@ -177,6 +204,9 @@ impl View {
     }
 }
 
+const LINEAR: &str = "Virtual capture · I, Q, U · V assumed zero";
+const FULL: &str = "Virtual capture · I, Q, U, V";
+
 pub struct Map {
     pub pixels: Vec<Pixel>,
     pub size: [u32; 2],
@@ -187,6 +217,8 @@ pub struct Map {
     pub origin: Origin,
     pub pitch_mm: Option<f64>,
     pub simulation: Option<archive::Simulation>,
+    pub(super) virtual_plane: Option<&'static str>,
+    pub(super) reference: Option<std::sync::Arc<[Pixel]>>,
 }
 impl Map {
     pub fn new(size: [u32; 2], pixels: Vec<Pixel>, origin: Origin) -> Self {
@@ -200,8 +232,29 @@ impl Map {
             redundancy: 0,
             pitch_mm: None,
             simulation: None,
+            virtual_plane: None,
+            reference: None,
         }
     }
+    pub(in super::super) fn mark_virtual(
+        &mut self,
+        full: bool,
+        reference: Option<std::sync::Arc<[Pixel]>>,
+    ) {
+        self.origin = Origin::Generated;
+        self.virtual_plane = Some(if full { FULL } else { LINEAR });
+        self.reference = reference;
+    }
+
+    pub(in super::super) fn incident(&self, index: usize) -> Option<Pixel> {
+        let reference = self.reference.as_deref()?;
+        let reg = self.registration.as_ref()?;
+        let w = self.size[0] as usize;
+        let x = index % w + reg.start[0] as usize;
+        let y = index / w + reg.start[1] as usize;
+        reference.get(x + y * reg.working[0] as usize).copied()
+    }
+
     pub fn span_mm(&self) -> Option<f64> {
         let span = self.pitch_mm? * f64::from(self.size[0].max(self.size[1]));
         (0.001..=1000.).contains(&span).then_some(span)
@@ -214,7 +267,7 @@ impl Map {
             Origin::Painted => "Painted polarization",
             Origin::Estimated => "Estimated polarization",
             Origin::Generated if self.simulation.is_some() => "Simulated detector I, Q, U, V",
-            Origin::Generated => "Synthetic light",
+            Origin::Generated => self.virtual_plane.unwrap_or("Synthetic light"),
         }
     }
     pub fn image(&self, view: View, angle: f32) -> RgbaImage {
@@ -230,7 +283,7 @@ impl Map {
                 let level = gamma_u8_from_linear_f32(luma(self.pixels[k].i));
                 reg.motion_color([x + x0, y + y0], level)
             } else {
-                self.pixels[k].display(view, angle, self.quality.get(k))
+                self.pixels[k].display(view, angle, self.quality.get(k), self.incident(k))
             };
             image::Rgba([r, g, b, 255])
         })
@@ -302,7 +355,9 @@ impl Map {
             array: None,
             samples: Samples::StokesRgb32,
             origin: self.origin,
-            plane: if self.simulation.is_some() {
+            plane: if let Some(label) = self.virtual_plane {
+                label
+            } else if self.simulation.is_some() {
                 "simulated detector"
             } else {
                 "photographic source"
@@ -348,6 +403,15 @@ impl Map {
         let mut map = Self::new([header.width, header.height], pixels, header.origin);
         map.pitch_mm = header.pitch_mm;
         map.simulation = header.simulation;
+        if header.origin == Origin::Generated
+            && header.simulation.is_none()
+            && matches!(header.plane.as_str(), LINEAR | FULL)
+        {
+            if header.plane == LINEAR && map.pixels.iter().any(|p| p.v != [0.; 3]) {
+                return Err("A virtual linear fit must have V set to zero.".into());
+            }
+            map.mark_virtual(header.plane == FULL, None);
+        }
         Ok(map)
     }
 }

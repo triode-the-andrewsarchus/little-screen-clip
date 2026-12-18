@@ -293,6 +293,8 @@ pub(super) fn solve(
     Ok(Map {
         pixels,
         simulation: None,
+        reference: None,
+        virtual_plane: None,
         quality,
         size: [w, h],
         origin,

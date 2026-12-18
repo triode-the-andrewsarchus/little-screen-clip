@@ -3,6 +3,7 @@ mod probe;
 mod study;
 pub(super) use study::Study;
 mod sensor;
+pub(super) use sensor::gaussian;
 mod spectral;
 pub(super) use spectral::Curve;
 mod film;

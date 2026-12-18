@@ -130,6 +130,28 @@ fn apparent_motion(ui: &mut Ui, map: &solve::Map, point: [u32; 2]) {
     }
 }
 
+fn comparison(ui: &mut Ui, reference: [f64; 4], output: [f64; 4], rows: Option<&Measurement>) {
+    ui.strong("Virtual capture · known input");
+    egui::Grid::new("virtual-capture-reference")
+        .striped(true)
+        .show(ui, |ui| {
+            for title in ["", "Input", "Δ raw fit", "Δ output"] {
+                ui.weak(title);
+            }
+            ui.end_row();
+            for (i, label) in ["I", "Q", "U", "V"].iter().enumerate() {
+                let known = reference[i];
+                ui.label(*label);
+                ui.monospace(format!("{known:.5}"));
+                ui.monospace(
+                    rows.map_or_else(|| "—".into(), |r| format!("{:+.5}", r.raw[i] - known)),
+                );
+                ui.monospace(format!("{:+.5}", output[i] - known));
+                ui.end_row();
+            }
+        });
+}
+
 fn diagnostics(ui: &mut Ui, map: &solve::Map, index: usize) {
     if let Some(q) = map.quality.get(index) {
         ui.monospace(format!(
@@ -263,6 +285,9 @@ impl Capture {
                 let stokes = Stokes { i, q, u, v };
                 polarization::state(ui, stokes);
                 angle = analyzer_plot(ui, angle, stokes, rows.as_ref());
+                if let Some(reference) = map.incident(index) {
+                    comparison(ui, reference.state(channel), [i, q, u, v], rows.as_ref());
+                }
                 diagnostics(ui, map, index);
                 apparent_motion(ui, map, [x, y]);
                 if let Some(rows) = &rows {
@@ -273,7 +298,9 @@ impl Capture {
         self.channel = channel;
         if self.angle != angle {
             self.angle = angle;
-            self.view = View::Analyzer;
+            if !self.view.uses_angle() {
+                self.view = View::Analyzer;
+            }
             ui.ctx().request_repaint();
         }
         if !open {

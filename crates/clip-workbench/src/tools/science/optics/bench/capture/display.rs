@@ -20,8 +20,9 @@ impl Preview {
             return Some("Loading native pixels…".into());
         }
         let job = self.pending.as_ref()?;
-        if let Some(((View::Analyzer, angle), _)) = &self.visible
-            && job.key.0 == View::Analyzer
+        if let Some(((view, angle), _)) = &self.visible
+            && view.uses_angle()
+            && job.key.0 == *view
         {
             return Some(format!("Showing {angle:.1}°…"));
         }
@@ -35,7 +36,7 @@ impl Preview {
         view: View,
         angle: f32,
     ) -> (TextureId, Vec2) {
-        let key = (view, if view == View::Analyzer { angle } else { 0. });
+        let key = (view, if view.uses_angle() { angle } else { 0. });
         if let Some((done, Ok(texture))) = AsyncSlot::take_ready(&mut self.pending)
             && done.0 == view
         {
@@ -78,7 +79,7 @@ impl Preview {
         area: egui::Rect,
     ) {
         let map = &r.map;
-        let key = (view, if view == View::Analyzer { angle } else { 0. });
+        let key = (view, if view.uses_angle() { angle } else { 0. });
         let size = vec2(map.size[0] as f32, map.size[1] as f32);
         let magnification = (area.size() / size).min_elem() * p.ctx().pixels_per_point();
         if self.layer != Some(key) {

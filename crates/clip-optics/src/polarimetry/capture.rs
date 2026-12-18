@@ -186,6 +186,10 @@ pub struct Exposure {
     pub size: [u32; 2],
     pub encoding: Encoding,
     pub demo: bool,
+    /// A forward model produced this frame. Never classify a fit using
+    /// simulated exposures as a measurement of the physical scene.
+    #[serde(default)]
+    pub simulated: bool,
 }
 
 impl Exposure {

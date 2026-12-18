@@ -9,6 +9,7 @@ mod inspect;
 mod raster;
 mod session;
 pub(super) mod solve;
+mod trial;
 
 use super::{Bench, Emission, Kind, MAX_PARTS, Part, preview, view};
 use crate::BackgroundJobs;
@@ -29,6 +30,7 @@ pub(super) struct Capture {
     dirty: bool,
     auto_fit: bool,
     settings_only: bool,
+    trial: trial::Settings,
     target: usize,
     shots: Shots,
     options: Options,
@@ -54,6 +56,7 @@ impl Default for Capture {
             dirty: false,
             auto_fit: false,
             settings_only: false,
+            trial: Default::default(),
             target: 0,
             shots: vec![None; 4],
             options: Default::default(),
@@ -75,8 +78,8 @@ impl Default for Capture {
 impl Capture {
     fn start(&mut self, ctx: &Context, request: Request) {
         self.auto_fit = false;
-        let new_set =
-            self.shots[0].as_ref().is_some_and(|s| s.demo) && matches!(request, Request::File(..));
+        let new_set = self.shots.iter().flatten().any(|s| s.is_example())
+            && matches!(request, Request::File(..));
         let (shots, options) = if new_set {
             (
                 vec![None; self.options.count],
@@ -338,6 +341,8 @@ impl Capture {
             let preview = self.result.as_ref().map(|r| r.preview.as_ref());
             for (mode, label) in [
                 (View::Analyzer, "Virtual CPL"),
+                (View::Incident, "Input CPL"),
+                (View::StateError, "State error"),
                 (View::Total, "Total light"),
                 (View::Strength, "Strength"),
                 (View::Angle, "Angle"),
@@ -360,7 +365,13 @@ impl Capture {
             }
         });
         match self.view {
-            View::Analyzer => {
+            View::StateError => {
+                ui.weak("RGB length of the I/Q/U/V error after projection and suppression, amplified 10×. Includes any V lost in a linear fit.");
+            }
+            View::Analyzer | View::Incident => {
+                if self.view == View::Incident {
+                    ui.weak("Known input at the same analyzer angle. Compare with Virtual CPL to see the reconstruction.");
+                }
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().slider_width = (ui.available_width() - 370.).clamp(175., 540.);
                     crate::tools::view::value_slider(ui, "888°", &mut self.angle, 0., |v| {
@@ -441,6 +452,11 @@ impl Capture {
             }
         }
     }
+    #[cfg(all(test, feature = "optics-screenshots"))]
+    pub(super) fn preview_ready(&self) -> bool {
+        self.result.is_some() && self.job.is_none() && self.display.status().is_none()
+    }
+
     pub(super) fn detector(image: ResultImage) -> Self {
         Self {
             result: Some(image),

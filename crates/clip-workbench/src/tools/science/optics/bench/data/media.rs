@@ -205,6 +205,7 @@ mod tests {
                     size: [64, 48],
                     encoding: Encoding::Rgb16,
                     demo: false,
+                    simulated: false,
                 }),
                 None,
                 None,

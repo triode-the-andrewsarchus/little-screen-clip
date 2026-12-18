@@ -4,6 +4,7 @@
 use super::{
     super::data::media::{Exchange, Media},
     Capture, Native, Options, Request, Shot, Shots, ToolExport, Ui,
+    input::Recording,
 };
 use clip_optics::polarimetry::capture::{self as format, Encoding, Exposure, Manifest, Pixels};
 use egui::Context;
@@ -70,7 +71,8 @@ impl Session {
                         Native::Word(_) => Encoding::Rgb16,
                         Native::Float(_) => Encoding::Rgb32F,
                     },
-                    demo: shot.demo,
+                    demo: matches!(shot.recording, Recording::Sample),
+                    simulated: matches!(shot.recording, Recording::Virtual(_)),
                 })
             })
             .collect();
@@ -99,7 +101,13 @@ impl Session {
                 ctx,
                 frame.name.clone(),
                 native,
-                frame.demo,
+                if frame.simulated {
+                    Recording::Virtual(None)
+                } else if frame.demo {
+                    Recording::Sample
+                } else {
+                    Recording::Camera
+                },
                 cancel,
             )?);
             Ok(())
