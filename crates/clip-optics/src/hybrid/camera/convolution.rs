@@ -31,15 +31,7 @@ impl Kernel {
         spot.visit(|[x, y], _| extent = extent.max(x.abs().max(y.abs())));
         let radius = ((extent / pitch).ceil() as usize).min(MAX_RADIUS);
         let side = 2 * radius + 1;
-        let mut bins = vec![0.; side * side];
-        let mut total = 0.;
-        spot.visit(|q, w| {
-            total += w;
-            let [x, y] = q.map(|v| v / pitch + radius as f64);
-            for (i, a) in crate::sampling::bilinear([side; 2], x, y) {
-                bins[i] += a * w;
-            }
-        });
+        let (bins, total) = spot.deposit(side, pitch);
         Self::from_bins(bins, side, total)
     }
 

@@ -11,7 +11,7 @@
 mod convolution;
 mod projection;
 mod raster;
-use super::{Grid, Pupil};
+use super::{Grid, Pupil, Response};
 use convolution::Kernel;
 use nalgebra::Vector2;
 use projection::Mesh;
@@ -47,14 +47,21 @@ impl Spot {
     /// Store a compact unit-sum PSF after removing the best-fit tilt.
     /// Both variants use the same actual vignetting and distortion.
     pub fn diffraction(p: &Pupil, z_mm: f64, ideal: bool) -> Result<Self, String> {
+        Self::with_response(p, z_mm, ideal).map(|(spot, _)| spot)
+    }
+
+    /// Retain the complex transfer function for diagnostics on the exact
+    /// same pupil, without a second propagation or an f32 round trip.
+    pub fn with_response(p: &Pupil, z_mm: f64, ideal: bool) -> Result<(Self, Response), String> {
         let response = p.response(z_mm, ideal)?;
-        let psf = response.psf;
+        let psf = &response.psf;
         let values = psf.samples().iter().map(|z| z.re as f32).collect();
-        Ok(Self {
+        let spot = Self {
             center_mm: p.position(z_mm),
             power: p.power(),
             blur: Blur::Regular(psf.grid(), values),
-        })
+        };
+        Ok((spot, response))
     }
 
     pub fn geometric(p: &Pupil, z_mm: f64) -> Self {
@@ -126,6 +133,50 @@ impl Spot {
             .filter(|(i, _)| !inner.contains(&(i % n)) || !inner.contains(&(i / n)))
             .map(|(_, w)| f64::from(*w))
             .sum()
+    }
+
+    /// Quick, centered preview in detector coordinates at a common
+    /// physical scale. A missing halo stays dark. Display interpolation
+    /// at fine pitches is linear. Use [Atlas::expose] for radiometry.
+    pub fn thumbnail(&self, side: usize, pitch_mm: f64) -> Result<Vec<f64>, String> {
+        if !(1..=513).contains(&side)
+            || side.is_multiple_of(2)
+            || !(1e-10..=1e6).contains(&pitch_mm)
+        {
+            return Err("Use an odd preview side up to 513 pixels and a positive pitch.".into());
+        }
+        if let Blur::Regular(g, data) = &self.blur
+            && pitch_mm < g.pitch_mm()
+        {
+            let size = [g.side(); 2];
+            let step = pitch_mm / g.pitch_mm();
+            let sample = |i: usize| {
+                let [x, y] = [i % side, i / side]
+                    .map(|j| (j as f64 - (side / 2) as f64) * step + (g.side() / 2) as f64);
+                crate::sampling::bilinear(size, x, y)
+                    .map(|(k, w)| f64::from(data[k]) * w)
+                    .sum::<f64>()
+                    * step
+                    * step
+            };
+            return Ok((0..side * side).map(sample).collect());
+        }
+        Ok(self.deposit(side, pitch_mm).0)
+    }
+
+    /// Triangle weights preserve both mass and first moment. Count power
+    /// outside the window too, so a cropped kernel keeps its loss.
+    fn deposit(&self, side: usize, pitch: f64) -> (Vec<f64>, f64) {
+        let mut bins = vec![0.; side * side];
+        let mut total = 0.;
+        self.visit(|q, w| {
+            total += w;
+            let [x, y] = q.map(|v| v / pitch + (side / 2) as f64);
+            for (i, a) in crate::sampling::bilinear([side; 2], x, y) {
+                bins[i] += a * w;
+            }
+        });
+        (bins, total)
     }
 
     fn visit(&self, mut add: impl FnMut([f64; 2], f64)) {

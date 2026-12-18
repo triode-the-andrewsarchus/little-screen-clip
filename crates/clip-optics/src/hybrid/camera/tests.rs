@@ -255,3 +255,39 @@ fn undersampled_inverted_or_invalid_field_sheets_are_rejected() {
         .is_err()
     );
 }
+
+#[test]
+fn thumbnail_resolves_asymmetric_rays_at_a_fixed_scale_and_leaves_edges_dark() {
+    let spot = Spot::sampled([3., 6.], 0.9, vec![[0.0015, -0.002, 3.], [0.008, 0., 1.]]).unwrap();
+    let image = spot.thumbnail(7, 0.001).unwrap();
+    close(image[7 + 4], 0.375);
+    close(image[7 + 5], 0.375);
+    close(image.iter().sum(), 0.75);
+    let wide = spot.thumbnail(9, 0.002).unwrap();
+    close(wide.iter().sum(), 1.);
+    close(wide[4 * 9 + 8], 0.25);
+    for (n, pitch) in [(0, 1.), (2, 1.), (515, 1.), (3, 0.), (3, f64::NAN)] {
+        assert!(spot.thumbnail(n, pitch).is_err());
+    }
+}
+
+#[test]
+fn magnified_wave_preview_has_the_same_center_and_physical_spacing_as_native_samples() {
+    let grid = Grid::new(8, 0.001, 550.).unwrap();
+    let mut data = vec![0.; grid.size()];
+    data[4 * 8 + 4] = 0.75;
+    data[4 * 8 + 6] = 0.25;
+    let spot = Spot {
+        center_mm: [0.; 2],
+        power: 1.,
+        blur: Blur::Regular(grid, data),
+    };
+    let preview = spot.thumbnail(21, 0.0005).unwrap();
+    let native = spot.thumbnail(11, 0.001).unwrap();
+    close(preview.iter().sum(), 1.);
+    close(preview[10 * 21 + 10] * 4., 0.75);
+    close(preview[10 * 21 + 11] * 4., 0.375);
+    for (i, &v) in native.iter().enumerate() {
+        close(preview[2 * (i / 11 * 21 + i % 11)] * 4., v);
+    }
+}
