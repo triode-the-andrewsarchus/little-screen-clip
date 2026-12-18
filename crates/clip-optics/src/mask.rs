@@ -76,6 +76,9 @@ impl Preset {
 pub struct Mask {
     pub preset: Preset,
     pub center_mm: [f64; 2],
+    /// Midpoint of a notch or pass pair. Oblique illumination displaces
+    /// the zero order away from the optical axis.
+    pub pair_origin_mm: [f64; 2],
     pub radius_mm: f64,
     pub width_mm: f64,
     pub feather_mm: f64,
@@ -93,6 +96,7 @@ impl Default for Mask {
         Self {
             preset: Preset::Clear,
             center_mm: [0.; 2],
+            pair_origin_mm: [0.; 2],
             radius_mm: 0.32,
             width_mm: 0.14,
             feather_mm: 0.01,
@@ -126,7 +130,10 @@ impl ExpressionMask {
 
 impl Mask {
     pub fn valid(&self) -> bool {
-        self.center_mm.iter().all(|v| v.abs() <= 1e5)
+        self.center_mm
+            .iter()
+            .chain(&self.pair_origin_mm)
+            .all(|v| v.abs() <= 1e5)
             && (1e-7..=1e4).contains(&self.radius_mm)
             && (1e-7..=1e4).contains(&self.width_mm)
             && (0.0..=1e4).contains(&self.feather_mm)
@@ -149,6 +156,7 @@ impl Mask {
             Preset::Isolate
         };
         self.center_mm = xy;
+        self.pair_origin_mm = [0.; 2];
         self.radius_mm = radius_mm.clamp(1e-7, 1e4);
     }
 
@@ -188,7 +196,8 @@ impl Mask {
             Derivative => C::i() * (projection / self.radius_mm).clamp(-1., 1.),
             Laplacian => C::from(-(r / self.radius_mm).powi(2).min(1.)),
             Notch | Isolate => {
-                let other = circle(x + cx, y + cy, self.radius_mm);
+                let [ox, oy] = self.pair_origin_mm;
+                let other = circle(x + cx - 2. * ox, y + cy - 2. * oy, self.radius_mm);
                 let pair = disk().max(other);
                 C::from(if self.preset == Notch {
                     1. - pair

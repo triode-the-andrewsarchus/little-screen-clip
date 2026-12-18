@@ -42,7 +42,12 @@ fn physical_notch_recovers_orthogonal_texture_and_changes_with_wavelength() {
         center_mm: [0.05, 0.],
         size_mm: [0.75, 0.85],
     };
-    let [fx, fy] = r.dominant_frequency(&obj).unwrap();
+    let peaks = r.peaks(&obj);
+    assert_eq!(peaks.len(), 2, "{peaks:?}");
+    let [fx, fy] = peaks[0].frequency;
+    let [fx2, fy2] = peaks[1].frequency;
+    assert!(fx2.abs() < 0.01 && (fy2 - 19.).abs() < 0.01, "{peaks:?}");
+    assert!((peaks[1].relative_power - 0.25).abs() < 1e-3);
     assert!((fx - 8.).abs() < 0.01 && fy.abs() < 0.01);
     let mut mask = Mask::default();
     mask.select_peak([fx * 0.05, fy * 0.05], 0.07, true);
@@ -357,4 +362,72 @@ fn phase_sampling_uses_the_clear_intersection_and_detects_aberrated_lenses() {
     relay.lenses[0] = lens;
     let front = relay.prepare(field(), &false.into()).unwrap();
     assert!(front.warnings.iter().any(|s| s.contains("Lens phase")));
+}
+
+#[test]
+fn patch_finds_distinct_lattice_peaks_and_a_one_sided_phase_carrier() {
+    let g = Grid::new(256, 1. / 128., 550.).unwrap();
+    let patch = Region {
+        center_mm: [0.03, 0.14],
+        size_mm: [1.23, 0.72],
+    };
+    let a = Field::generate(g, |x, y| {
+        let wave = |p: f64, q: f64| TAU * (x * p + y * q);
+        C::from(4. + wave(9.21, 12.33).cos() + 0.7 * wave(18.42, 24.66).sin())
+            + C::from_polar(0.29, wave(-26., 7.))
+    });
+    let peaks = patch.peaks(&a);
+    assert_eq!(peaks.len(), 3, "{peaks:?}");
+    for (p, [fx, fy]) in peaks
+        .iter()
+        .zip([[9.21, 12.33], [18.42, 24.66], [26., -7.]])
+    {
+        let [a, b] = p.frequency;
+        assert!((fx - a).hypot(fy - b) < 0.012, "{peaks:?}");
+    }
+}
+
+#[test]
+fn thin_window_resolves_along_its_long_axis_and_flat_frames_are_empty() {
+    let g = Grid::new(128, 1. / 128., 500.).unwrap();
+    let patch = Region {
+        center_mm: [0.; 2],
+        size_mm: [0.9, 0.07],
+    };
+    let field = Field::generate(g, |x, _| C::from(1. + (TAU * 6. * x).cos()));
+    let peaks = patch.peaks(&field);
+    assert_eq!(peaks.len(), 1, "{peaks:?}");
+    assert!((peaks[0].frequency[0] - 6.).abs() < 0.01);
+    let flat = Field::generate(g, |_, _| C::new(0.41, 0.717));
+    assert_eq!(patch.peaks(&flat), vec![]);
+    assert!(
+        Region {
+            center_mm: [2., 0.],
+            ..patch
+        }
+        .peaks(&field)
+        .is_empty()
+    );
+}
+
+#[test]
+fn tilted_grating_stops_are_centered_on_the_illumination_spot() {
+    let g = Grid::new(128, 1. / 128., 500.).unwrap();
+    let mut a = Field::generate(g, |x, _| C::from(1. + 0.5 * (TAU * 7. * x).cos()));
+    crate::illumination::Mode {
+        direction: [0.0015, 0.002],
+        weight: 1.,
+    }
+    .illuminate(&mut a);
+    let mut mask = Mask::default();
+    mask.select_peak([0.50, 0.2], 0.07, true);
+    mask.pair_origin_mm = [0.15, 0.2];
+    let frame = run(Relay::default(), a.clone(), &mask, 1.);
+    assert!(frame.detected.iter().all(|i| (i - 1.).abs() < 1e-12));
+    mask.preset = Preset::Isolate;
+    let isolated = run(Relay::default(), a, &mask, 1.);
+    for (i, &value) in isolated.detected.iter().enumerate() {
+        let [x, _] = g.xy(i);
+        assert!((value - (0.5 * (TAU * 7. * x).cos()).powi(2)).abs() < 1e-12);
+    }
 }

@@ -6,11 +6,13 @@ mod illumination;
 pub use illumination::Spectra;
 pub mod photograph;
 pub mod polarized;
+mod region;
 use crate::{
     C,
     field::{Field, Propagation, ThinLens},
     pupil::{Aberration, Response},
 };
+pub use region::{Peak, Region};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -254,83 +256,6 @@ fn convolve(object: &Field, response: &Response) -> Vec<f64> {
     }
     intensity.filter(&response.otf);
     intensity.data.into_iter().map(|z| z.re.max(0.)).collect()
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Region {
-    pub center_mm: [f64; 2],
-    pub size_mm: [f64; 2],
-}
-
-impl Region {
-    pub fn valid(&self) -> bool {
-        self.center_mm.iter().all(|v| v.abs() <= 1000.)
-            && self.size_mm.iter().all(|v| (1e-9..=2000.).contains(v))
-    }
-
-    /// Apodizes the selected object patch with a separable Hann window.
-    pub fn window(self, object: &Field, remove_mean: bool) -> Field {
-        let [cx, cy] = self.center_mm;
-        let [w, h] = self.size_mm;
-        let hann = |v: f64| {
-            if v.abs() < 0.5 {
-                0.5 + 0.5 * (std::f64::consts::TAU * v).cos()
-            } else {
-                0.
-            }
-        };
-        let amplitude = |x: f64, y: f64| hann((x - cx) / w) * hann((y - cy) / h);
-        let mut out = object.clone();
-        let mut mean = C::default();
-        if remove_mean {
-            let mut sum = 0.;
-            for (i, value) in object.data.iter().enumerate() {
-                let [x, y] = object.grid.xy(i);
-                let weight = amplitude(x, y);
-                mean += value * weight;
-                sum += weight;
-            }
-            mean /= sum.max(1e-20);
-        }
-        for (i, value) in out.data.iter_mut().enumerate() {
-            let [x, y] = out.grid.xy(i);
-            *value = (*value - mean) * amplitude(x, y);
-        }
-        out
-    }
-
-    /// Returns a spatial frequency above the main lobe of the selected
-    /// window. A small three-point interpolation refines the peak location.
-    pub fn dominant_frequency(self, object: &Field) -> Option<[f64; 2]> {
-        let mut patch = self.window(object, true);
-        patch.fft(false);
-        let g = patch.grid;
-        let n = g.side();
-        let minimum = 2. / self.size_mm[0].min(self.size_mm[1]);
-        let power = |i: usize| patch.data[i].norm_sqr();
-        let best = (0..g.size())
-            .filter(|&i| {
-                let [x, y] = g.frequency(i);
-                x.hypot(y) > minimum && (x > 0. || (x == 0. && y > 0.))
-            })
-            .max_by(|&a, &b| power(a).total_cmp(&power(b)))?;
-        if power(best) < 1e-20 {
-            return None;
-        }
-        let mut freq = g.frequency(best);
-        for (k, stride) in [1, n].into_iter().enumerate() {
-            let j = best / stride % n;
-            if j == 0 || j + 1 == n {
-                continue;
-            }
-            let [a, b, c] = [best - stride, best, best + stride].map(|i| power(i).max(1e-30).ln());
-            let den = a - 2. * b + c;
-            if den < -1e-10 {
-                freq[k] += (0.5 * (a - c) / den).clamp(-0.5, 0.5) / g.span_mm();
-            }
-        }
-        Some(freq)
-    }
 }
 
 #[cfg(test)]
