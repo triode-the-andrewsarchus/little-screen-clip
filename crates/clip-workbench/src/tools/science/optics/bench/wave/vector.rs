@@ -14,6 +14,17 @@ impl Settings {
     fn illumination(&self, a: &Assets, nm: f64, band: Option<usize>) -> Result<Jones, String> {
         let e = &self.experiment;
         let g = self.grid(nm)?;
+        if !self.object_beam && self.mode == Mode::Train {
+            let field = Field::generate(g, |x, y| {
+                let half = self.width_mm * 0.5;
+                if (-half..half).contains(&x) && (-half..half).contains(&y) {
+                    C::from(1.)
+                } else {
+                    C::default()
+                }
+            });
+            return Ok(Jones::polarized(field, e.axis_deg, e.ellipticity_deg));
+        }
         if !self.object_beam {
             return Ok(e.illumination(g, self.width_mm));
         }
@@ -62,6 +73,10 @@ impl ResultSet {
 
     pub fn title(&self, view: View) -> &'static str {
         match (self.experiment, view) {
+            (None, View::Intermediate) => "After part",
+            (None, View::IntermediatePhase) => "After · phase",
+            (None, View::Second) => "Before part",
+            (None, View::SecondPhase) => "Before · phase",
             (Some(kind), View::Intermediate) if kind.arms() => "Arm A",
             (Some(kind), View::IntermediatePhase) if kind.arms() => "Arm A · phase",
             (Some(kind), View::Second) if kind.arms() => "Arm B",
@@ -195,11 +210,13 @@ pub(super) fn render(
     s: &Settings,
     assets: &Assets,
     nm: f64,
+    cache: process::Cache,
     cancel: &AtomicBool,
 ) -> Result<ResultSet, String> {
     let start = Instant::now();
     let mut r = ResultSet {
-        experiment: Some(s.experiment.kind),
+        experiment: (s.mode == Mode::Experiment).then_some(s.experiment.kind),
+        cache,
         p_component: s.p_component,
         ..Default::default()
     };
@@ -212,8 +229,12 @@ pub(super) fn render(
     let mut colors = vec![[0f32; 3]; s.grid(reference_nm)?.size()];
     for (nm, band) in bands {
         cancelled(cancel)?;
-        let input = s.illumination(assets, nm, band)?;
-        let obs = s.experiment.run(&input, cancel)?;
+        let mut input = s.illumination(assets, nm, band)?;
+        let obs = if s.mode == Mode::Train {
+            r.cache.1.run(s, &assets.scene, &mut input, cancel)?
+        } else {
+            s.experiment.run(&input, cancel)?
+        };
         cancelled(cancel)?;
         r.warnings.extend(obs.warnings.iter().cloned());
         let detected = if let Some(v) = &obs.ensemble {

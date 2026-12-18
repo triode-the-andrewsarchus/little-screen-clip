@@ -59,7 +59,9 @@ impl Lab {
             }
         } else {
             ui.weak(
-                if matches!(e.kind, Demo::Poisson | Demo::Speckle | Demo::Modulator) {
+                if s.mode == Mode::Experiment
+                    && matches!(e.kind, Demo::Poisson | Demo::Speckle | Demo::Modulator)
+                {
                     "Gaussian beam with a 1/e amplitude radius of 28% of the object width."
                 } else {
                     "Uniform plane wave within the physical object window."
@@ -77,7 +79,7 @@ impl Lab {
             ui.weak("The detector combines 650, 550 and 450 nm. Other planes display the green component.");
         }
         ui.separator();
-        if e.kind.arms() {
+        if e.kind.arms() && s.mode == Mode::Experiment {
             ui.strong("Mutual coherence");
             ui.add(Slider::new(&mut e.overlap, 0.0..=1.).text("Spatial overlap"));
             number(
@@ -89,6 +91,9 @@ impl Lab {
                 0.05,
             );
             ui.weak("Gaussian envelope with the specified RMS length. Zero gives infinite temporal coherence. Arm fields remain available separately.");
+        }
+        if s.mode == Mode::Train {
+            ui.checkbox(&mut s.p_component, "Show P phase");
         }
         ui.strong("Reading polarization");
         ui.weak("Linear hue follows twice the azimuth. Saturation measures linear fraction. Orange and blue indicate positive and negative circular polarization. Brightness follows intensity.");

@@ -45,13 +45,13 @@ impl Map {
 impl Lab {
     pub(super) fn show_result(&mut self, ui: &mut Ui, project: &mut Project, height: f32) {
         let start = ui.cursor().top();
-        let s = &mut project.wave;
         self.toolbar(ui);
-        if s.mode == Mode::Relay {
-            diagram::draw(ui, s);
-        } else {
-            self.experiment_strip(ui, s, project.nm);
+        match project.wave.mode {
+            Mode::Relay => diagram::draw(ui, &mut project.wave),
+            Mode::Experiment => self.experiment_strip(ui, &mut project.wave, project.nm),
+            Mode::Train => self.train_strip(ui, project),
         }
+        let s = &mut project.wave;
         self.status(ui, s);
         let Some(result) = self.job.result.clone() else {
             return;

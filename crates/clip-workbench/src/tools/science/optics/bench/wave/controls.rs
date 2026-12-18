@@ -55,6 +55,7 @@ impl Lab {
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut project.wave.mode, Mode::Relay, "4f processor");
             ui.selectable_value(&mut project.wave.mode, Mode::Experiment, "Experiments");
+            ui.selectable_value(&mut project.wave.mode, Mode::Train, "Bench");
         });
         if mode != project.wave.mode {
             self.panel = Pane::Mask;
@@ -77,6 +78,7 @@ impl Lab {
         });
         ui.separator();
         ui.push_id(self.panel as u8, |ui| match self.panel {
+            Pane::Mask if project.wave.mode == Mode::Train => self.train_controls(ui, project),
             Pane::Mask if !relay => self.experiment_controls(ui, project),
             Pane::Optics if !relay => self.beam(ui, &mut project.wave),
             Pane::Mask => self.mask(ui, &mut project.wave, item),
@@ -179,7 +181,7 @@ impl Lab {
         if before != s.input {
             s.patch = None;
         }
-        if s.mode == Mode::Experiment {
+        if s.mode != Mode::Relay {
             ui.checkbox(&mut s.object_beam, "Use input as illumination");
             if !s.object_beam {
                 ui.weak("This experiment uses its own illumination.");

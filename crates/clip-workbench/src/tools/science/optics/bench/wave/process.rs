@@ -27,7 +27,7 @@ struct FirstKey {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Cache(Vec<(FirstKey, Arc<Front>)>);
+pub(super) struct Cache(Vec<(FirstKey, Arc<Front>)>, pub train::PrefixCache);
 
 impl Cache {
     fn prepare(
@@ -203,7 +203,7 @@ pub(super) fn render(
     validate(s)?;
     let start = Instant::now();
     if s.mode != Mode::Relay {
-        return vector::render(ctx, s, assets, nm, cancel);
+        return vector::render(ctx, s, assets, nm, cache, cancel);
     }
     let mut result = ResultSet {
         cache,

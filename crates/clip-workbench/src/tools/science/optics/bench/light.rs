@@ -59,6 +59,19 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    /// Relative P delay in nanometers, shared by ray and Jones propagation.
+    pub fn retardance_nm(self, h: f64, cos: f64) -> f64 {
+        let delay = if self.thickness_um > 0. {
+            let internal_cos = (1. - (1. - cos * cos) / self.nd.powi(2)).max(1e-8).sqrt();
+            self.thickness_um * 1000. * self.birefringence / internal_cos
+        } else {
+            self.delay
+        };
+        delay + self.gradient * h
+    }
+}
+
 impl Part {
     pub fn refractive(&self) -> bool {
         matches!(
@@ -228,13 +241,7 @@ impl Stokes {
             }
             Kind::Retarder => {
                 self.rotate(-axis);
-                let delay = if l.thickness_um > 0. {
-                    let internal_cos = (1. - (1. - cos * cos) / l.nd.powi(2)).max(1e-8).sqrt();
-                    l.thickness_um * 1000. * l.birefringence / internal_cos
-                } else {
-                    l.delay
-                };
-                self.phase(std::f64::consts::TAU * (delay + l.gradient * h) / nm);
+                self.phase(std::f64::consts::TAU * l.retardance_nm(h, cos) / nm);
                 self.rotate(axis);
             }
             Kind::Rotator => self.rotate((l.axis + l.gradient * h) * cos.signum()),

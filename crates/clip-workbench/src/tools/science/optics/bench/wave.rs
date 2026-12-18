@@ -6,6 +6,7 @@ mod editor;
 mod job;
 mod process;
 mod source;
+mod train;
 mod vector;
 use super::{Bench, Project};
 use crate::tools::{
@@ -69,6 +70,7 @@ pub(super) enum Mode {
     #[default]
     Relay,
     Experiment,
+    Train,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -76,6 +78,7 @@ pub(super) enum Mode {
 pub(super) struct Settings {
     pub active: bool,
     pub mode: Mode,
+    train: train::Setup,
     pub experiment: Experiment,
     pub object_beam: bool,
     pub p_component: bool,
@@ -103,6 +106,7 @@ impl Default for Settings {
         Self {
             active: false,
             mode: Mode::default(),
+            train: Default::default(),
             experiment: Experiment::default(),
             object_beam: false,
             p_component: false,
@@ -142,6 +146,7 @@ impl Settings {
             && self.relay.lenses.iter().all(|l| l.valid())
             && self.mask.valid()
             && self.experiment.valid()
+            && self.train.valid()
             && self.patch.is_none_or(|r| {
                 r.center_mm.into_iter().all(|v| v.abs() <= 1000.)
                     && r.size_mm.into_iter().all(|v| (1e-9..=2000.).contains(&v))
@@ -203,6 +208,7 @@ struct Assets {
     photo: Option<(TextureId, Arc<RgbaImage>)>,
     mask: Option<(TextureId, Arc<RgbaImage>)>,
     complex: Option<Arc<Jones>>,
+    scene: Arc<[super::Part]>,
 }
 
 impl Bench {
@@ -239,7 +245,8 @@ impl Bench {
         if self.project.wave.mode == Mode::Relay {
             lab.sync_scene(&mut self.project);
         }
-        let assets = Assets {
+        let mut assets = Assets {
+            scene: Default::default(),
             photo: photo
                 .input
                 .art
@@ -255,6 +262,9 @@ impl Bench {
         layout::split(ui, height, 302., |tools, canvas| {
             tools.spacing_mut().slider_width = (tools.available_width() - 110.).clamp(70., 170.);
             lab.sidebar(tools, &mut self.project, &mut photo.input, item, save);
+            if self.project.wave.mode == Mode::Train {
+                assets.scene = self.project.traced_scene().into_owned().into();
+            }
             lab.job.tick(canvas.ctx(), &self.project, assets);
             lab.show_result(canvas, &mut self.project, height);
         });

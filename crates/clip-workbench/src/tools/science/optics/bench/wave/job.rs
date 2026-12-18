@@ -15,6 +15,7 @@ struct Key {
     photo: Option<TextureId>,
     mask: Option<TextureId>,
     complex: Option<FieldId>,
+    scene: Arc<[super::super::Part]>,
 }
 
 #[derive(Default)]
@@ -58,6 +59,7 @@ impl Preview {
         let s = &project.wave;
         let mut key = Key {
             settings: s.clone(),
+            scene: assets.scene.clone(),
             nm: project.nm,
             photo: assets.photo.as_ref().map(|p| p.0),
             mask: assets.mask.as_ref().map(|p| p.0),
