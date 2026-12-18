@@ -131,7 +131,7 @@ impl Bounds {
         let s = k.space;
         let position = &k.placement;
         Self {
-            size: Point::new(s.width, s.depth, s.ceiling),
+            size: s.size(),
             origin: Point::new(s.width * 0.5 + position.kit_x, position.kit_y, 0.),
         }
     }

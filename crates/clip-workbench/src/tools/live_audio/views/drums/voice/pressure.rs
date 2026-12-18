@@ -223,6 +223,7 @@ impl Receiver {
         receiver: &Instrument,
         ray: Ray,
         paired: bool,
+        transmission: acoustics::Bands,
     ) -> Coupling {
         let direction = receiver.axes.local(ray.arrival);
         let patches = Footprint::new(source, receiver, ray, paired);
@@ -233,6 +234,9 @@ impl Receiver {
             .sqrt();
         for zone in &self.zones {
             let mut f = zone.integral(&patches);
+            if transmission != [1.; 3] {
+                zone.filter(&mut f, transmission);
+            }
             // First-order compact piston radiation of the sender, at the
             // receiving resonance. A thin plate also sees a front/back
             // pressure difference which vanishes for grazing incidence.
@@ -301,6 +305,19 @@ impl Footprint {
 }
 
 impl Zone {
+    // A narrow resonant band sees almost constant complex gain. Evaluate
+    // the image-path filter at the modal frequency, including phase. This
+    // needs no additional filter history or per-sample multiply per wall.
+    fn filter(&self, force: &mut Force, transmission: acoustics::Bands) {
+        for (lane, k) in self.wave_number.into_iter().enumerate() {
+            let h = acoustics::response(transmission, k * SOUND_SPEED / RATE);
+            for side in &mut force.load {
+                let (x, y) = (side[lane], side[lane + 2]);
+                side[lane] = x * h.re + y * h.im;
+                side[lane + 2] = y * h.re - x * h.im;
+            }
+        }
+    }
     fn integral(&self, patches: &Footprint) -> Force {
         let mut f = Force {
             k: self.k as u8,

@@ -254,8 +254,8 @@ impl Wave {
             let y = value + alpha * (pressure - value);
             if y.abs() < 1e-20 { 0. } else { y }
         };
-        self.low = pole(self.low, 0.03850884);
-        self.mid = pole(self.mid, 0.230_334_6);
+        self.low = pole(self.low, acoustics::POLES[0]);
+        self.mid = pole(self.mid, acoustics::POLES[1]);
         self.line[cursor] = f32x4::new([self.low, self.mid, pressure, axial]);
     }
 }

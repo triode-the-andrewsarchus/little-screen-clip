@@ -127,3 +127,28 @@ fn incremental_scene_matches_a_new_engine_after_swaps_removals_and_moves() {
         assert_eq!(comparison.frame(), fresh.frame(), "sample {n}");
     }
 }
+
+#[test]
+fn mechanical_returns_and_modal_listening_invalidate_only_their_own_stage() {
+    let mut s = Setup::default();
+    let mut cache = Cache::new(&s);
+    s.kit.space.treatment.reflected_coupling = true;
+    let edit = cache.edit(&s).unwrap();
+    assert!(edit.transfer.is_some() && edit.room.is_none());
+    assert!(edit.pickups.iter().all(Option::is_none));
+    s.kit.space.treatment.modes = false;
+    let edit = cache.edit(&s).unwrap();
+    assert!(edit.transfer.is_none() && edit.room.is_some());
+    assert!(edit.pickups.iter().all(Option::is_none));
+    s.kit.space.spacing *= 0.7;
+    assert!(cache.edit(&s).unwrap().transfer.is_none());
+    s.kit.pieces[HAT].open = 0.77;
+    assert!(cache.edit(&s).is_none());
+    s.kit.space.treatment.rug.enabled = true;
+    let edit = cache.edit(&s).unwrap();
+    assert!(edit.transfer.is_some() && edit.room.is_some());
+    s.kit.space.treatment.reflected_coupling = false;
+    assert!(cache.edit(&s).unwrap().transfer.is_some());
+    s.kit.space.treatment.rug.enabled = false;
+    assert!(cache.edit(&s).unwrap().transfer.is_none());
+}

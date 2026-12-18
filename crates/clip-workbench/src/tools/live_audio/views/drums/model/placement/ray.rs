@@ -53,13 +53,13 @@ impl Wall {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bounce {
     pub wall: Wall,
     pub point: Point,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ray {
     pub distance: f32,
     /// Direction from the source toward the first interaction.

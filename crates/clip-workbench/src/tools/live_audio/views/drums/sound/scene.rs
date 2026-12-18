@@ -130,7 +130,18 @@ fn levels(p: &Piece) -> (f32, f32, bool) {
 }
 
 fn geometry_changed(a: &Kit, b: &Kit) -> bool {
-    let scene = |k: &Kit| (k.placement, k.positions, k.space, k.bar, k.height, k.spread);
+    let scene = |k: &Kit| {
+        let s = k.space;
+        (
+            k.placement,
+            k.positions,
+            s.size(),
+            [s.distance, s.spacing, s.height],
+            k.bar,
+            k.height,
+            k.spread,
+        )
+    };
     scene(a) != scene(b)
         || a.pieces
             .iter()
@@ -143,6 +154,7 @@ struct Change<'a> {
     next: &'a Setup,
     moved: u32,
     receivers: u32,
+    boundaries: bool,
     common: bool,
     master: bool,
 }
@@ -160,15 +172,17 @@ impl<'a> Change<'a> {
                 receivers |= 1 << i;
             }
         }
+        let boundaries = g.bounds.size != h.bounds.size
+            || a.space.treatment.surfaces() != b.space.treatment.surfaces();
         Self {
             old,
             next,
             moved,
             receivers,
+            boundaries,
             common: g.overhead != h.overhead
                 || g.room != h.room
-                || g.bounds.size != h.bounds.size
-                || a.space.treatment != b.space.treatment
+                || boundaries
                 || a.align != b.align,
             master: a.overhead != b.overhead
                 || a.reflections != b.reflections
@@ -185,7 +199,9 @@ impl<'a> Change<'a> {
         self.common
             || self.master
             || self.moved | self.receivers != 0
-            || a.space != b.space
+            || a.space.treatment.modes != b.space.treatment.modes
+            || a.space.treatment.physical != b.space.treatment.physical
+            || (a.space.rt60, a.space.damping) != (b.space.rt60, b.space.damping)
             || a.room != b.room
             || a.ambience != b.ambience
             || (0..N).any(|i| listen(a, i) != listen(b, i))
@@ -210,7 +226,7 @@ impl<'a> Change<'a> {
                 }
             }
         }
-        if tuned | moved != 0 {
+        if tuned | moved != 0 || sympathy::boundary_change(&a.space, &b.space) {
             network.update(b, g, after, moved, tuned);
         } else if a.coupling == b.coupling {
             return None;
@@ -218,7 +234,7 @@ impl<'a> Change<'a> {
         Some(network.render(b.coupling))
     }
     fn outgoing(&self, i: usize) -> bool {
-        self.moved & (1 << i) != 0 || self.old.kit.space.treatment != self.next.kit.space.treatment
+        self.moved & (1 << i) != 0 || self.boundaries
     }
     fn own(&self, i: usize) -> bool {
         let (a, b) = (&self.old.kit.pieces[i], &self.next.kit.pieces[i]);

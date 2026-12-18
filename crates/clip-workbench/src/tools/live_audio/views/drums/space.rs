@@ -56,6 +56,8 @@ pub(super) fn quality(ui: &mut Ui, s: &mut Room) {
         }
     });
     if s.treatment.quality != Quality::Direct {
+        ui.checkbox(&mut s.treatment.reflected_coupling, "Reflections excite other drums")
+            .on_hover_text("Adds the strongest reflected paths to sympathetic vibration. This can increase CPU use. It works even with microphones bypassed.");
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut s.treatment.modes, "Standing waves")
                 .on_hover_text("Low notes build up or cancel as you move drums and microphones.");

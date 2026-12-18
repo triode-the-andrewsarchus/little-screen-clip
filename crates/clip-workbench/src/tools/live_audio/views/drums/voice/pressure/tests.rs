@@ -123,7 +123,7 @@ fn formed_asymmetric_metal_keeps_signed_mesh_overlap_and_two_distinct_axes() {
     let align = |angle| {
         let offset = target.axes.normal * 0.2 + target.axes.radial(angle) * 0.35;
         let ray = Ray::direct(target.center + offset, target.center);
-        receiver.project(&g.instruments[SNARE], target, ray, true)
+        receiver.project(&g.instruments[SNARE], target, ray, true, [1.; 3])
     };
     let mut changed = voice.clone();
     align(0.).excite(&mut changed, [1., 0.], [0.; 2]);

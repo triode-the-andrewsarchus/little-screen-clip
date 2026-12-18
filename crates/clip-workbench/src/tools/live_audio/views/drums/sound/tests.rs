@@ -243,6 +243,8 @@ fn stacked_tom_rolls_settle_at_full_sympathy() {
         bleed: 0.,
         ..Default::default()
     };
+    kit.space.treatment.reflected_coupling = true;
+    kit.space.treatment.quality = acoustics::Quality::Detailed;
     for i in 2..HAT {
         kit.pieces[i].transpose(i, 131.);
         kit.positions.0[i] = [0.5, 0.5];

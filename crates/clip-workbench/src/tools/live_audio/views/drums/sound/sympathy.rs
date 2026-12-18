@@ -3,6 +3,9 @@
 use super::super::voice::pressure::{Coupling, Incident, Loads, Modes, Receiver};
 use super::*;
 use wide::f32x4;
+mod images;
+
+pub(super) use images::boundary_change;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Link {
@@ -13,22 +16,60 @@ pub(super) struct Link {
     projection: Coupling,
 }
 
+fn spreading(distance: f32) -> f32 {
+    1. / (1. + distance / 0.45)
+}
+
+fn directivity(g: &Geometry, from: usize, direction: Point) -> f32 {
+    if metal(from) {
+        g.instruments[from].axes.normal.dot(&direction)
+    } else {
+        1.
+    }
+}
+
 impl Link {
-    fn direct(g: &Geometry, to: usize, from: usize, listener: &Receiver, paired: bool) -> Self {
+    fn new(
+        g: &Geometry,
+        [from, to]: [usize; 2],
+        listener: &Receiver,
+        paired: bool,
+        ray: Ray,
+        pressure: acoustics::Bands,
+    ) -> Self {
         let (src, dst) = (&g.instruments[from], &g.instruments[to]);
-        let ray = Ray::direct(src.center, dst.center);
         let lag = travel(ray.distance).max(1.);
-        let directivity = if metal(from) {
-            src.axes.normal.dot(&ray.departure)
-        } else {
-            1.
-        };
+        debug_assert!(lag < PRESSURE_HISTORY as f32);
+        let peak = pressure.into_iter().fold(0f32, f32::max);
+        debug_assert!(peak > 0.);
         Self {
             delay: lag as usize,
             fraction: lag.fract(),
-            gain: 1. / (1. + ray.distance / 0.45),
-            directivity,
-            projection: listener.project(src, dst, ray, paired),
+            gain: spreading(ray.distance) * peak,
+            directivity: directivity(g, from, ray.departure),
+            projection: listener.project(src, dst, ray, paired, pressure.map(|w| w / peak)),
+        }
+    }
+
+    fn append(&self, row: &mut Vec<Group>, from: usize, limit: f32) {
+        if self.gain == 0. {
+            return;
+        }
+        let (modes, loads) = self.projection.pack();
+        let path = Path {
+            from,
+            delay: self.delay,
+            fraction: self.fraction,
+            gain: self.gain * limit * self.directivity,
+            loads,
+        };
+        if let Some(group) = row.iter_mut().find(|q| q.modes == modes) {
+            group.paths.push(path);
+        } else {
+            row.push(Group {
+                modes,
+                paths: vec![path],
+            });
         }
     }
 }
@@ -91,12 +132,14 @@ type Matrix = [[Link; N]; N];
 pub(super) struct Network {
     receivers: [Option<Receiver>; N],
     paths: Box<Matrix>,
+    returns: Vec<images::Return>,
 }
 impl Network {
     pub(super) fn new(k: &Kit, g: &Geometry, plates: &Plates) -> Self {
         let mut net = Self {
             receivers: std::array::from_fn(|_| None),
             paths: Box::default(),
+            returns: Vec::new(),
         };
         net.update(k, g, plates, u32::MAX, u32::MAX);
         net
@@ -129,12 +172,21 @@ impl Network {
                     Some(recv)
                         if to != from && k.has(from) && percussion(from) == percussion(to) =>
                     {
-                        Link::direct(g, to, from, recv, k.pieces[from].two_heads(from))
+                        let ray = Ray::direct(g.instruments[from].center, g.instruments[to].center);
+                        Link::new(
+                            g,
+                            [from, to],
+                            recv,
+                            k.pieces[from].two_heads(from),
+                            ray,
+                            [1.; 3],
+                        )
                     }
                     _ => Link::default(),
                 };
             }
         }
+        self.reflections(k, g, moved, tuned);
     }
 
     pub(super) fn render(&self, coupling: f32) -> Box<Transfer> {
@@ -142,32 +194,21 @@ impl Network {
         // Attenuate only. Symmetric pressure spreading survives crowding,
         // but adding more and more near-coincident sources cannot give a
         // row unbounded aggregate feedback gain.
-        let cap = self.paths.each_ref().map(|row| {
-            let strength = row.iter().map(|l| l.gain).sum::<f32>();
-            coupling.min(2. / strength.max(1.))
-        });
+        let mut strength = self
+            .paths
+            .each_ref()
+            .map(|row| row.iter().map(|l| l.gain).sum::<f32>());
+        for (i, _, link) in self.returns.iter().flat_map(images::Return::edges) {
+            strength[i] += link.gain;
+        }
+        let cap = strength.map(|s| coupling.min(2. / s.max(1.)));
         for (i, row) in paths.iter_mut().enumerate() {
             for (j, link) in self.paths[i].iter().enumerate() {
-                if link.gain == 0. {
-                    continue;
-                }
-                let (modes, loads) = link.projection.pack();
-                let path = Path {
-                    from: j,
-                    delay: link.delay,
-                    fraction: link.fraction,
-                    gain: link.gain * cap[i].min(cap[j]) * link.directivity,
-                    loads,
-                };
-                if let Some(group) = row.iter_mut().find(|q| q.modes == modes) {
-                    group.paths.push(path);
-                } else {
-                    row.push(Group {
-                        modes,
-                        paths: vec![path],
-                    });
-                }
+                link.append(row, j, cap[i].min(cap[j]));
             }
+        }
+        for (i, j, link) in self.returns.iter().flat_map(images::Return::edges) {
+            link.append(&mut paths[i], j, cap[i].min(cap[j]));
         }
         paths
     }
@@ -231,6 +272,8 @@ mod tests {
             coupling: 1.,
             ..Default::default()
         };
+        kit.space.treatment.reflected_coupling = true;
+        kit.space.treatment.quality = acoustics::Quality::Detailed;
         kit.positions.0.fill([0.5, 0.5]);
         for s in &mut kit.placement.stands {
             s.height = Some(0.9);

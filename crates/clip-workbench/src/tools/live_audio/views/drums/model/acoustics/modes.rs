@@ -118,7 +118,7 @@ impl Room {
         // Keep the lowpass transition inside the set of retained modes.
         // Do not accidentally prefer one side of a degenerate pair.
         let top = schroeder.min(240.) * 1.5;
-        let size = Point::new(self.width, self.depth, self.ceiling);
+        let size = self.size();
         let limit = size.map(|x| (top * 2. * x / SOUND_SPEED).floor() as u8);
         let mut modes = Vec::new();
         for x in 0..=limit.x {

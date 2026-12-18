@@ -2135,6 +2135,7 @@ mod tests {
             &receiver,
             placement::Ray::direct(source.center, receiver.center),
             false,
+            [1.; 3],
         )
     }
 

@@ -11,6 +11,17 @@ pub mod modes;
 
 pub type Bands = [f32; 3];
 
+// Two parallel one-poles at 300 Hz and 2 kHz at the engine's 48 kHz.
+// Use one transfer function for recorded sound and incident pressure.
+pub const POLES: [f32; 2] = [0.03850884, 0.230_334_6];
+
+pub fn response([low, mid, high]: Bands, radians: f32) -> rustfft::num_complex::Complex32 {
+    use rustfft::num_complex::Complex32;
+    let delay = Complex32::from_polar(1., -radians);
+    let [a, b] = POLES.map(|pole| pole / (1. - (1. - pole) * delay));
+    (low - mid) * a + (mid - high) * b + high
+}
+
 // Approximate atmospheric loss at 125 Hz, 1 kHz and 4 kHz in dB per
 // metre at 20 °C and 50% RH. See drum-calibration.md for the sources.
 const AIR: Bands = [0.00045, 0.0047, 0.030];
@@ -221,6 +232,10 @@ impl Treatment {
         }
     }
 
+    pub fn surfaces(&self) -> (Quality, [Material; 6], Rug) {
+        (self.quality, self.walls, self.rug)
+    }
+
     pub fn material(&self, bounce: Bounce) -> Material {
         if bounce.wall == Wall::Floor && self.rug.contains(bounce.point) {
             self.rug.material
@@ -249,9 +264,13 @@ pub struct Decay {
 }
 
 impl Room {
+    pub fn size(&self) -> Point {
+        Point::new(self.width, self.depth, self.ceiling)
+    }
+
     pub fn decay(&self) -> Decay {
         let t = &self.treatment;
-        let [w, d, h] = [self.width, self.depth, self.ceiling];
+        let [w, d, h] = self.size().into();
         let area = [d * h, w * h, w * d];
         let volume = w * d * h;
         let boundary = 2. * area.iter().sum::<f32>();
