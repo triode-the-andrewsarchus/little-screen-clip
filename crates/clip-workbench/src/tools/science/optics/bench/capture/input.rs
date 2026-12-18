@@ -271,6 +271,42 @@ fn open(
     choose_file(&[&format!("--title={title}")], cancel)
 }
 
+impl Batch {
+    fn map(ctx: &Context, bytes: Vec<u8>) -> Result<Self, String> {
+        let map = Map::decode(&bytes)?;
+        drop(bytes);
+        Ok(Self {
+            result: Some(ResultImage::from_map(ctx, map, None)),
+            shots: vec![None; 4],
+            options: Default::default(),
+            error: None,
+        })
+    }
+}
+
+// Preserve the supplied common grid and linear encoding.
+fn sample(ctx: &Context, cancel: &AtomicBool) -> Result<(Shots, Options), String> {
+    let options = Options {
+        linear: true,
+        align: false,
+        ..Default::default()
+    };
+    let mut shots = Vec::with_capacity(SAMPLE.len());
+    for (name, bytes) in ANGLES.into_iter().zip(SAMPLE) {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
+        shots.push(Some(decode(
+            ctx,
+            format!("Car window · {name}"),
+            bytes,
+            true,
+            cancel,
+        )?));
+    }
+    Ok((shots, options))
+}
+
 pub fn run(
     ctx: &Context,
     mut shots: Shots,
@@ -288,25 +324,7 @@ pub fn run(
             (shots, options) = trial.run(ctx, cancel, progress)?;
         }
         Request::Demo => {
-            // Preserve the bundled four channels on their supplied common grid.
-            options = Options {
-                linear: true,
-                align: false,
-                ..Default::default()
-            };
-            shots = vec![None; 4];
-            for (i, bytes) in SAMPLE.iter().enumerate() {
-                if cancel.load(Ordering::Relaxed) {
-                    return Ok(None);
-                }
-                shots[i] = Some(decode(
-                    ctx,
-                    format!("Car window · {}", ANGLES[i]),
-                    bytes,
-                    true,
-                    cancel,
-                )?);
-            }
+            (shots, options) = sample(ctx, cancel)?;
         }
         Request::File(i, path) => {
             let Some(path) = open(path, &format!("Open analyzer exposure {}", i + 1), cancel)?
@@ -324,25 +342,17 @@ pub fn run(
                 .into_owned();
             shots[i] = Some(decode(ctx, name, &bytes, false, cancel)?);
         }
-        Request::Map(_) | Request::Clipboard => {
-            let bytes = if let Request::Map(path) = request {
-                let Some(path) = open(path, "Open RGB Stokes map", cancel)? else {
-                    return Ok(None);
-                };
-                read_file_snapshot(&path, 48_000_000 * 48 + 16396).map_err(|e| e.to_string())?
-            } else {
-                use super::super::data::media::{Exchange, Media};
-                Media::Stokes.read()?
+        Request::Map(path) => {
+            let Some(path) = open(path, "Open RGB Stokes map", cancel)? else {
+                return Ok(None);
             };
-            let map = Map::decode(&bytes)?;
-            drop(bytes);
-            let result = Some(ResultImage::from_map(ctx, map, None));
-            return Ok(Some(Batch {
-                shots: vec![None; 4],
-                options: Default::default(),
-                result,
-                error: None,
-            }));
+            let bytes =
+                read_file_snapshot(&path, 48_000_000 * 48 + 16396).map_err(|e| e.to_string())?;
+            return Batch::map(ctx, bytes).map(Some);
+        }
+        Request::Clipboard => {
+            use super::super::data::media::{Exchange, Media};
+            return Batch::map(ctx, Media::Stokes.read()?).map(Some);
         }
         Request::Session(path) => {
             let Some(path) = open(path, "Open analyzer stack or calibration", cancel)? else {

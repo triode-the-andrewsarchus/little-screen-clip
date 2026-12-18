@@ -93,27 +93,25 @@ pub fn encode<'a>(
         .map_err(|e| e.to_string())
 }
 
-fn read_frame(
-    frame: &Exposure,
-    mut fill: impl FnMut(&mut [u8]) -> Result<(), String>,
-) -> Result<Pixels<'static>, String> {
-    let bytes = frame.bytes()?;
-    let mut data = match frame.encoding {
-        Encoding::Rgb8 => Pixels::Byte(Vec::new().into()),
-        Encoding::Rgb16 => Pixels::Word(Vec::new().into()),
-        Encoding::Rgb32F => Pixels::Float(Vec::new().into()),
-    };
-    match &mut data {
-        Pixels::Byte(v) => v.to_mut().try_reserve_exact(bytes),
-        Pixels::Word(v) => v.to_mut().try_reserve_exact(bytes / 2),
-        Pixels::Float(v) => v.to_mut().try_reserve_exact(bytes / 4),
+impl Pixels<'static> {
+    fn empty(encoding: Encoding, bytes: usize) -> Result<Self, String> {
+        fn reserve<T>(size: usize) -> Result<Vec<T>, String> {
+            let mut data = Vec::new();
+            data.try_reserve_exact(size / std::mem::size_of::<T>())
+                .map_err(|e| e.to_string())?;
+            Ok(data)
+        }
+        Ok(match encoding {
+            Encoding::Rgb8 => Self::Byte(reserve(bytes)?.into()),
+            Encoding::Rgb16 => Self::Word(reserve(bytes)?.into()),
+            Encoding::Rgb32F => Self::Float(reserve(bytes)?.into()),
+        })
     }
-    .map_err(|e| e.to_string())?;
-    let mut buf = vec![0_u8; BLOCK];
-    for offset in (0..bytes).step_by(BLOCK) {
-        let chunk = &mut buf[..BLOCK.min(bytes - offset)];
-        fill(chunk)?;
-        match &mut data {
+
+    // BLOCK and the manifest's byte count are multiples of the word
+    // size, so a block never leaves an incomplete sample.
+    fn append(&mut self, chunk: &[u8]) -> Result<(), String> {
+        match self {
             Pixels::Byte(v) => v.to_mut().extend_from_slice(chunk),
             Pixels::Word(v) => v.to_mut().extend(
                 chunk
@@ -137,8 +135,31 @@ fn read_frame(
                 }
             }
         }
+        Ok(())
     }
-    Ok(data)
+}
+
+struct Reader<'a, R> {
+    input: &'a mut R,
+    hash: Sha256,
+    cancel: &'a AtomicBool,
+    scratch: Vec<u8>,
+}
+
+impl<R: Read> Reader<'_, R> {
+    fn frame(&mut self, frame: &Exposure) -> Result<Pixels<'static>, String> {
+        check(self.cancel)?;
+        let bytes = frame.bytes()?;
+        let mut data = Pixels::empty(frame.encoding, bytes)?;
+        for offset in (0..bytes).step_by(BLOCK) {
+            check(self.cancel)?;
+            let chunk = &mut self.scratch[..BLOCK.min(bytes - offset)];
+            self.input.read_exact(chunk).map_err(|e| e.to_string())?;
+            self.hash.update(&*chunk);
+            data.append(chunk)?;
+        }
+        Ok(data)
+    }
 }
 
 /// Decode one frame at a time. Keep delivered frames private until the
@@ -151,19 +172,16 @@ pub fn decode(
 ) -> Result<Manifest, String> {
     check(cancel)?;
     let (manifest, prefix) = Manifest::parse(input, length)?;
-    let mut hash = Sha256::new();
-    hash.update(&prefix);
-    let mut fill = |buf: &mut [u8]| {
-        check(cancel)?;
-        input.read_exact(buf).map_err(|e| e.to_string())?;
-        hash.update(buf);
-        Ok(())
+    let mut reader = Reader {
+        input,
+        hash: Sha256::new().chain_update(&prefix),
+        cancel,
+        scratch: vec![0; BLOCK],
     };
     for (i, frame) in manifest.frames() {
-        check(cancel)?;
-        receive(i, frame, read_frame(frame, &mut fill)?)?;
+        receive(i, frame, reader.frame(frame)?)?;
     }
-    crate::archive::checked::verify(hash, input)?;
+    crate::archive::checked::verify(reader.hash, input)?;
     check(cancel)?;
     Ok(manifest)
 }
