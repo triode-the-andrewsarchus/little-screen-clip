@@ -107,10 +107,15 @@ fn main() -> Result<(), String> {
         field.propagate(z, model)?;
         data[name] = sampled(&field);
     }
+    images(&mut data, input, &cancel)?;
+    serde_json::to_writer(io::stdout().lock(), &data).map_err(|e| e.to_string())
+}
+
+fn images(data: &mut Value, input: Field, cancel: &AtomicBool) -> Result<(), String> {
     let mut relay = Relay::default();
     relay.lenses[0].focal_mm = 80.;
     relay.lenses[1].focal_mm = 120.;
-    let front = relay.prepare(input, &cancel)?;
+    let front = relay.prepare(input, cancel)?;
     data["fourier"] = sampled(&front.spectrum);
     let mask = Field::generate(front.spectrum.grid(), |x, y| {
         let inside = (x - 0.08).hypot(y + 0.035) < 0.64;
@@ -119,9 +124,9 @@ fn main() -> Result<(), String> {
             3. * x + 1.25 * y * y,
         )
     });
-    let coherent = relay.finish(&front, mask.clone(), 1., &cancel)?;
+    let coherent = relay.finish(&front, mask.clone(), 1., cancel)?;
     data["image"] = sampled(&coherent.out);
-    let frame = relay.finish(&front, mask.clone(), 0.37, &cancel)?;
+    let frame = relay.finish(&front, mask.clone(), 0.37, cancel)?;
     data["rms_image"] = sampled(&frame.out);
     data["rms_fourier"] = sampled(
         frame
@@ -140,8 +145,7 @@ fn main() -> Result<(), String> {
             .collect::<Vec<_>>()
     );
 
-    polarized_images(&mut data, relay, front, &mask, &cancel)?;
-    serde_json::to_writer(io::stdout().lock(), &data).map_err(|e| e.to_string())
+    polarized_images(data, relay, front, &mask, cancel)
 }
 
 /// The incoherent and the Jones cases see exactly the same pupil.

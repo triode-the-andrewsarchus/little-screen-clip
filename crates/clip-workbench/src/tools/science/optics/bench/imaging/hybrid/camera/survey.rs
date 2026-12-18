@@ -92,6 +92,23 @@ struct Node {
     spreads: [Spot; 3],
 }
 impl Node {
+    fn at(
+        s: &Sampler<'_>,
+        point: V,
+        nm: f64,
+        key: &Optics,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Self>, String> {
+        s.field_point(point, nm, key.side, cancel)
+            .and_then(|p| p.map(|p| Self::new(p, key.z_mm)).transpose())
+            .map_err(|e| {
+                format!(
+                    "{nm:.1} nm, field ({:.2}, {:.2}) mm · {e}",
+                    point.x, point.y
+                )
+            })
+    }
+
     fn new(p: Pupil, z: f64) -> Result<Self, String> {
         let actual = Spot::diffraction(&p, z, false)?;
         let stats = p.statistics(z);
@@ -128,15 +145,7 @@ impl Band {
             check(cancel)?;
             let [x, y] = [i % n, i / n].map(|v| v as f64 / (n - 1) as f64 - 0.5);
             let point = V::new(object[0] * x, object[1] * y);
-            let node = s
-                .field_point(point, nm, key.side, cancel)
-                .and_then(|p| p.map(|p| Node::new(p, key.z_mm)).transpose())
-                .map_err(|e| {
-                    format!(
-                        "{nm:.1} nm, field ({:.2}, {:.2}) mm · {e}",
-                        point.x, point.y
-                    )
-                })?;
+            let node = Node::at(s, point, nm, key, cancel)?;
             match node {
                 Some(node) => {
                     fields.push(Some(node.metrics));
