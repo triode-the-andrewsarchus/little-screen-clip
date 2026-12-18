@@ -1,0 +1,197 @@
+# Computational optics models and validation
+
+The [wave lab walkthrough](optical-wave-lab.md) covers the controls. This document describes the quantities they report, the assumptions behind them and ways to check a result. The [numerical library](../crates/clip-optics/src/lib.rs) runs without a desktop. The [optical bench](../crates/clip-workbench/src/tools/science/optics/bench) owns scene geometry, sampling policy, images, capture and interaction.
+
+## Light, axes and units
+
+Geometry and path lengths use mm. Wavelengths use vacuum nm, wavefront coefficients use µm of optical path and frequency axes use cycles/mm. Convert to a common unit inside a phase. Propagation has time dependence `exp(−iωt)`, so a path of optical length `L` contributes `exp(+i2πL/λ)`. A passive complex index is `n + iκ`. Positive retardance advances the phasor of the slow component relative to the fast one.
+
+For a ray with unit direction **k**, the stored S reference projects bench Z onto its transverse plane, using Y near the pole. P is **k** × S. The local interface basis uses S along **k** × normal, or the stored reference at a degenerate incidence plane. Incoming and outgoing rotations are evaluated separately. This is important on reflection, where P changes its tangential sense. For a bend without a mirror use the shortest rotation between ray directions. Along a curved ray parallel-transport the transverse frame. See [Mitsuba's basis discussion](https://mitsuba.readthedocs.io/en/stable/src/key_topics/polarization.html) and [polarization transport along a ray](https://arxiv.org/abs/0903.1910).
+
+For a Jones pair `(s,p)` we store
+
+- `I = |s|² + |p|²` and `Q = |s|² − |p|²`
+- `U + iV = 2 p conj(s)`
+- `DoP = R/I`, `DoLP = hypot(Q,U)/I` and signed circular fraction `V/I`, with `R = hypot(Q,U,V)`
+- azimuth `atan2(U,Q)/2` and ellipticity angle `atan2(V,hypot(Q,U))/2`.
+
+For partial polarization these are averages of the quadratic field products. The physical domain is `0 ≤ R ≤ I`. Black has no polarization direction. Circular light has no preferred azimuth. An optical element with S/P amplitudes `a,b` scales `(I+Q)/2` by `|a|²`, `(I−Q)/2` by `|b|²` and `U+iV` by `b conj(a)`. An ideal linear analyzer at angle θ reads `(I + Q cos 2θ + U sin 2θ)/2`. An arbitrary overall field phase is absent in a Stokes state. A ray's propagation phase modulo one turn and any relative S/P phase cannot, on their own, reconstruct interference between independent rays.
+
+## Interfaces, paths and materials
+
+For real incident and exit indices `n₁,n₂` let `c = cos θᵢ` and `d = cos θₜ` from Snell's law. The [Fresnel kernel](../crates/clip-optics/src/fresnel.rs) uses normal power flux for transmission. With `Dₛ = n₁c + n₂d` and `Dₚ = n₂c + n₁d`,
+
+- `rₛ = (n₁c − n₂d)/Dₛ` and `rₚ = (n₂c − n₁d)/Dₚ`
+- `tⱼ = 2√(n₁c n₂d)/Dⱼ`.
+
+For each polarization `|r|² + |t|² = 1` in a lossless propagating channel. At normal incidence from air to n = 1.5 the two reflected amplitudes are −0.2 and +0.2 and each reflects 4% of the power. At `atan(n₂/n₁)` the P reflection vanishes for a bare interface. For `n₁ > n₂` the critical angle is `asin(n₂/n₁)`. At and above this angle the propagating transmission port closes. The decaying complex square root retains the total-reflection phase difference. No tunneling across a second interface is assumed. Lossless coating stacks compose complex S/P amplitudes on exterior faces, reversing layer order for reverse incidence. Internal-film interference survives even in the intensity-only path sum. A coating or metal generally changes the minimum of the reflection curve.
+
+**Split** enumerates ports. **Sample** draws reflection with probability `(|rₛ|²+|rₚ|²)/2`, then divides a surviving branch by its probability. The same draw applies to every Stokes basis input at that sample. **Direct** skips partial dielectric reflections and supports the older diagnostic ghost pass. New projects default to reflected rays on the diagram, direct photographs, 192 interactions, 32 paths and a minimum fraction of 10⁻⁵. An older layout without these settings retains its original diagram policy. Work limits apply across the entire tree per launch. Cutoffs, lost branches and absorption can all reduce recorded power. Raise budgets and reduce the cutoff when testing conservation. For a lossless, parallel plate with single-face intensity reflectance `R` and all parallel beams collected, the incoherent limit is `T = (1−R)/(1+R)`. Use the etalon experiment for coherent round trips.
+
+- Smooth, tinted and absorbing dielectric solids use real refraction plus spectral attenuation over the path. A transmission per 10 mm enters as `T₁₀^(length/10 mm)`. A semi-infinite conductor uses complex reflection and absorbs unreturned power. Its three editable n,κ samples are an approximation to optical constants. Use sample-specific data for a real coating.
+- Rough interfaces sample a visible GGX normal, scatter in that local basis and apply outgoing Smith masking. The section projects slopes into its plane. Unrecovered multiple scattering is lost. Compare [Heitz's sampling method](https://jcgt.org/published/0007/04/01/paper.pdf), [Mitsuba surface models](https://mitsuba.readthedocs.io/en/stable/src/generated/plugins_bsdfs.html) and its [rough conductor implementation](https://github.com/mitsuba-renderer/mitsuba3/blob/master/src/bsdfs/roughconductor.cpp).
+- A diffuser can spread a fan, sample a cosine hemisphere or apply a Rayleigh dipole matrix in the scattering plane. The latter models a single forward-hemisphere scatter. Section weights reflect its restricted angular measure. Partial depolarization scales the polarized part at fixed total intensity.
+
+- A uniaxial slab in air matches tangential wave vector, E and H at plane faces. Each channel is normalized to unit normal Poynting flux. In ray tracing distinguish the wave normal from the energy direction and accumulate phase using the wave vector dotted with displacement. The coherent bench propagates angular modes and couples internal reflections. The slab is lossless and omits optical activity. See [Weidlich and Wilkie](https://www.cg.tuwien.ac.at/research/publications/2008/weidlich_2007_rrbuc/weidlich_2007_rrbuc-paper.pdf) and [Ghosh dispersion for calcite and quartz](https://doi.org/10.1016/S0030-4018(99)00091-7).
+- Photoelasticity uses local principal stress directions and a stress-optic coefficient times thickness and principal stress difference. Uniform loading, a planar stress tensor, pure bending and the [infinite sheet with a circular hole](https://live.ocw.mit.edu/courses/3-11-mechanics-of-materials-fall-1999/2ed676922db750766161cdd004b2270a_MIT3_11F99_airy.pdf) are thin plate models. They omit boundary effects of real grips.
+- A smooth graded-index solid integrates `d(n k)/ds = ∇n` along the 3D ray with a fourth-order Runge–Kutta step, for local `n(X,Y,λ)` invariant in Z. Use smooth functions. Discontinuous index jumps require an explicit interface. See [gradient-index ray tracing](https://home.imphys.tudelft.nl/~fbociort/diss.pdf).
+
+## Sampled wave propagation
+
+For even side N, pitch d and width `W = Nd` the physical coordinate of column j is `(j−N/2)d`. The corresponding frequency is `(j−N/2)/W`. The same rule applies to rows. A two-dimensional forward FFT has negative exponent and factor `1/N`. The inverse reverses the sign and uses the same factor. A scalar field stores complex amplitudes, with integrated power `d² Σ |E|²`. A Jones field stores two transverse components. Add their intensities for a polarization-insensitive detector. These are scalar diffraction operators on each component. They do not enforce a high-NA vector boundary problem.
+
+| Operation | Field action | Sampling consequence |
+| --- | --- | --- |
+| Fresnel | Multiply the spectrum by `exp(i k z − iπ λ z ρ²)` where `k = 2π/λ` and `ρ² = fₓ² + fᵧ²` | Paraxial, unchanged pitch. The full band fits the transfer-phase limit when `abs(z) ≤ N d²/λ`. |
+| Angular spectrum | Multiply by `exp(i k z √(1−λ²ρ²))` | Same pitch. Evanescent frequencies decay forward and are dropped on reverse propagation. |
+| Band-limited angular | Keep frequencies satisfying `(2z λ max(abs(fₓ),abs(fᵧ))/W)² ≤ 1−λ²ρ²` | Enforces a half-cycle transfer step in each direction. Removed power is real numerical loss. |
+| Fraunhofer | Scaled Fourier transform with carrier `exp(i k z)` and output quadratic phase `exp(iπ r²/(λz))` | Output pitch `d′ = λ abs(z)/W`. The illuminated radius a should give `a²/(λ abs(z)) ≪ 1`. Check output phase sampling separately. |
+| Front focus to back focus | Scaled Fourier transform with carrier `exp(2i k f)`, no quadratic phase | Output pitch `d′ = λ abs(f)/W`. Positive f uses a forward FFT. |
+
+Both scaled transforms multiply the unitary result by `−i sign(z) d/d′`, using f in place of z for a focal transform. This preserves **integrated** power when the physical pixel area changes. At zero propagation distance the field is unchanged. See [Matsushima and Shimobaba on band limitation](https://doi.org/10.1364/OE.17.019662), [POPPY Fresnel propagation](https://poppy-optics.readthedocs.io/en/latest/fresnel.html) and the [LightPipes manual](https://opticspy.github.io/lightpipes/manual.html).
+
+### Check the grid first
+
+1. Keep object width constant and double the sample count. This halves d, increases the unaliased input bandwidth and may require more padding for long steps. A lens or phase screen with a step greater than π per sample needs closer spacing or a smaller illuminated area.
+2. Keep d fixed and increase the window. Zero padding moves periodic copies apart. In a focal transform it gives more samples over the same frequency range. It cannot recover unsampled input detail. Propagating a periodic field in two shorter steps alone cannot remove circular wraparound.
+3. Compare the central intensity, total power, fringe locations and phase on a bright line. Boundary warnings indicate that light reaches a periodic edge. A small boundary value at the final plane alone cannot exclude a return from an earlier plane.
+4. Inspect wrapped phase in radians. A line cut unwraps consecutive samples by the smallest phase step and starts a new segment after darkness. Values below 10⁻²⁴ intensity break the cut. A phase difference converted to OPD uses `λ Δφ/(2π)` and inherits the unknown number of full turns. A zero is a phase singularity.
+5. For a circular clear pupil the solver integrates the area of the disk in each pixel and treats the local field and lens phase as constant over that area. A partly covered pixel stores a mean **amplitude**. Its power can be less than the transmitted area. Other edges and phase jumps also need convergence checks.
+
+The shared wave bench propagates a forward train between axial stations. A thin lens applies its quadratic phase and pupil. Thick glass uses an axial thickness screen with normal-incidence coating response and bulk loss. GRIN uses integrated axial delay. The optional material screen accepts amplitude, optical thickness, extinction, phase, axis and retardance as functions. These approximations omit internal bending and arbitrary folded returns. A crystal is treated separately. Use the geometric trace for incompatible arrangements. Specialized interferometers below provide coherent folded examples.
+
+## 4f image formation
+
+The [relay](../crates/clip-optics/src/relay.rs) caches the object and the field reaching the mask independently of downstream edits. The ideal path uses two scaled front-to-back focal transforms. An unobstructed input `E(x,y)` gives `E(x/M,y/M)/abs(M)` times a common phase, with `M = −f₂/f₁`. The centered discrete inverse position is `(−j mod N,−k mod N)`. A periodic image has only one Nyquist bin per axis. Treat it as its own partner under inversion.
+
+The explicit path propagates each nominal gap `f₀ + offset`, applies a finite, decentered lens with `f(λ)` and optical path aberration, then propagates to the next station. It keeps the same pitch throughout. Exact inversion and the ideal frequency ruler need the nominal geometry. A chromatic focal shift moves the true focal plane even if the physical gaps remain fixed. RGB uses three independent wavelength calculations with shared physical dimensions. For the ideal relay, display resampling aligns detector coordinates with the reference wavelength. RGB values are a sparse spectral approximation.
+
+A field mask multiplies the **complex amplitude**. For a passive amplitude t, the transmitted fraction at that point is `|t|²`. A real input and a Hermitian mask preserve reality up to common phase. A complex input need not have symmetric orders. The texture selector ranks conjugate pairs in a mean-subtracted, Hann-windowed patch and refines local peak coordinates. Its off-axis prediction shifts both orders by the illumination carrier. Mask drawings occupy physical mm. An aperture passing the same spatial frequency at every wavelength generally needs different radii. Adaptive masks, including phase-only reconstruction and a spectrum-matched filter, are computed for one field and then held at that setting. A PSF calculated from such a mask describes that frozen setting.
+
+For a fixed isoplanatic pupil h, coherent imaging sums fields and incoherent imaging convolves **intensities** with the squared impulse amplitude. The normalized PSF sums to one for a nonzero pupil. A separate gain carries throughput. The complex optical transfer function is the FFT of the normalized intensity PSF with unit DC. MTF is its magnitude and phase transfer is its argument. For a circular pupil of diameter D in air, the coherent amplitude cutoff is `D/(2 λ f)`. Incoherent intensity transfer extends to `D/(λ f)`, with normalized contrast `2(acos u − u √(1−u²))/π` at relative frequency u between 0 and 1. OTF circular wrap can corrupt a wide pupil. Leave enough empty pupil support for its autocorrelation.
+
+**Independent polarized emitters** retain the mutual coherence of S and P *at one object pixel*. The axis selector defines two orthogonal eigenpolarizations. In this basis the diagonal coherency powers see `|h₁|²` and `|h₂|²`, and `U+iV` sees `h₂ conj(h₁)`, where h₁ and h₂ are the two complex impulse responses. Three convolutions suffice. The PSF shown for a matrix pupil averages over equal unpolarized input components before a viewing analyzer. An arbitrary spatially varying input polarization generally cannot be modeled by this one averaged PSF.
+
+**Partial spatial coherence** uses independent tilted plane waves with quadrature weights. The sum of their detected intensities is mixed with independent-pixel imaging according to source share. This is a specific mixture of mutual intensities. Increase the direction count until visibility converges. An ensemble has no unique pointwise phase. A Fourier RMS amplitude is `√⟨|E|²⟩`. A photograph represents a transparency or independent emitters only after the user chooses an interpretation. A 2D Stokes photograph supplies neither a coherent field nor an angular light field.
+
+### Interference
+
+For two arm vectors A and B the intensity is `‖A‖² + ‖B‖² + 2 γ Re(A†B)` including the arm phases. The overlap factor γ includes user overlap and a Gaussian envelope `exp(−OPD²/(2L²))`. A coherence length setting of zero disables that envelope. Orthogonal states cannot interfere until projected onto a common analyzer. A reciprocal splitter uses `t = √(1−R)` and `r = i√R` with −1 per external mirror. A Michelson mirror displacement changes optical path by twice the movement. A mirror tilt α gives plane-fringe spacing `λ/abs(sin 2α)`. The Mach–Zehnder model uses single-pass path change. These are collimated two-arm models.
+
+The symmetric air etalon has internal reflection `+√R`, external reflection `−√R` and transmission `√(1−R)`. At round-trip phase δ its coherent intensity transmission is `(1−R)²/(1−2R cos δ+R²)`. At finite coherence each path pair separated by j trips contributes a factor `exp(−(j OPD/L)²/2)`. The [summation](../crates/clip-optics/src/experiment/etalon.rs) includes all such pairs. Its fully incoherent limit agrees with a glass plate. A wedge varies the local spacing and neglects lateral walk-off. See [Fabry–Pérot theory](https://courses.washington.edu/me557/reading/fabry-perot_class%20note.pdf).
+
+## Hybrid image quality and optimization
+
+A small family of directly transmitted rays at one object position supplies power, optical path L, detector intercept h and transverse direction q. The local phase approximation at detector point x is proportional to `L + q·(x−h) + k_z Δz`. Remove a common piston and fit angular tilt using power weights. For an ideal paraxial train use slopes and `k_z−1 ≈ −|q|²/2`. For refracting surfaces use direction cosines. Bin residual path and power in q to form a coherent pupil at a reference distance of 1 mm. Detector pitch is `λ/(N Δq)`. Use this local tangent-plane approximation with a well sampled, single-valued exit pupil. See [reference sphere and exit pupil](https://ansyshelp.ansys.com/public/Views/Secured/Zemax/v26101/en/OpticStudio_User_Guide/OpticStudio_Help/topics/Exit_Pupil.html).
+
+- This is scalar direct-path diffraction. Coatings use a mean S/P transmission phase. It excludes scattering, ghost interference and overlapping caustic sheets. More than half a wave between adjacent cells or a quarter wave of within-bin spread triggers a warning.
+- RMS and peak-to-valley use unwrapped ray paths. Fit 15 real, unit-RMS [Noll modes](https://poppy-optics.readthedocs.io/en/latest/wfe.html) through radial order four on the entrance disk. The fit is weighted on the available samples. Vignetting breaks exact orthogonality. A rank-deficient system has no reported decomposition.
+- After piston and tilt removal each ray residual is `a + b Δz`, so the minimum RMS shift is `−Σwab / Σwb²` when this is defined. The spot, MTF and wavefront objectives can favor different focus positions.
+- Strehl uses the same pupil amplitude with zero aberration as its peak reference. Hybrid focus also evaluates Fourier moments and searches around the brightest pixel for a local subpixel maximum. It can miss a distant unresolved peak. Discrete encircled energy includes samples on the boundary and is centered on the reference axis. A lateral shift can affect this curve even at unchanged Strehl.
+- A centered square sensitive area of width w multiplies transfer by `sinc(π w fₓ) sinc(π w fᵧ)` with `sinc(t) = sin(t)/t`. Pixel pitch p sets Nyquist to `1/(2p)`. A nonzero MTF above Nyquist warns of aliasing. It is a presampling measurement.
+- The through-focus scan uses 17 detector positions on at most a 256² grid. The field survey uses seven object positions and at most 128². A design study allows five probes and 32² through 256² pupil grids. Review dense verification and compare the selected fields before applying a result. Search is local and tolerance distributions depend on the chosen bounds and seed.
+
+## Capture, calibration and uncertainty
+
+The [capture pipeline](../crates/clip-workbench/src/tools/science/optics/bench/capture) keeps the original sample precision. Use sRGB decoding for ordinary encoded photos and linear data for radiometric exports. Conversion precedes spatial averaging. A preview keeps the maximum of each contributing channel for clipping tests. A saturated highlight can be invisible in the mean. Whole-frame registration works on linear previews. Manual adjustments use original pixels, rotation and scale. Native fitting uses those transforms with a common overlap and bilinear sampling. The method assumes one coordinate transform per exposure. It cannot correct all parallax, changes of lighting, rolling shutter or independently moving objects.
+
+The [polarimeter](../crates/clip-optics/src/polarimetry.rs) constructs an instrument matrix A for each channel. For exposure gain g, pass transmission t, blocked-to-pass intensity ratio ε and black b, the predicted reading after a retarder is
+
+`b + g t [(1+ε) I + (1−ε)(Q′ cos 2θ + U′ sin 2θ)]/2`.
+
+Primes denote the state after the calibrated pre-analyzer retarder. Express each row in terms of *incident* I, Q, U and optionally V. Use the SVD pseudoinverse of A on the black-subtracted readings. Reject a smallest singular value at or below 10⁻⁶ of the largest. With four ideal analyzer angles 0°, 45°, 90° and 135°, I is half the sum of the readings, Q is the difference between the 0° and 90° readings and U is the difference between the 45° and 135° readings. V is assumed zero. The full fit needs independent sensitivity to V. See [calibrated full-Stokes polarimetry](https://pmc.ncbi.nlm.nih.gov/articles/PMC6389910/).
+
+Residual RMS is measured in recorded linear units before projection into the physical Stokes domain. Redundant rows allow a consistency score based on residual divided by RMS signal plus noise. With exactly as many independent equations as unknowns the residual has no independent diagnostic power. The largest row norm of the inverse times the entered noise estimates the worst component standard deviation σ for independent equal-variance sensor noise. The confidence heuristic flags weak signal below 4σ, penalizes excess polarization beyond 3σ and gives clipped channels zero confidence. Optional suppression scales the polarized part of the physically bounded state. Systematic calibration error can still fit perfectly.
+
+Motion analysis compares independent intensity estimates on disjoint exposure sets. It looks for nonnegative weights satisfying `Aᵀw = (1,0,0,0)` in full mode, or its three-column equivalent. Complementary analyzers are one example. A local [Lucas–Kanade fit](https://web.stanford.edu/class/cs231a/course_notes/09-optical-flow.pdf) distinguishes apparent shifts from local gain and offset changes. The comparison runs at preview density and reports shifts in original pixels. Missing redundant groups, saturation or insufficient texture limit the result. An unresolved difference does not establish motion. Preserve the original frames and instrument calibration for reproducible measurement.
+
+## Data and computational costs
+
+| Operation | Limits and working data |
+| --- | --- |
+| Capture | 3–12 matched exposures. Each side 2–16,384 pixels, at most 48 MP per frame. Guarded reads up to 768 MiB per file. Preview fits inside 960 × 640. |
+| Decoding | 8- and 16-bit RGB and supported linear floating rasters including TIFF and EXR. Explicit RAW development uses FlashRaw linear RGB with orientation and cropping, up to 128 MiB per input, without embedded-preview substitution. Support depends on sensor and codec. |
+| Full fit | 32-row tiles on workers, with cancellation and progress. Input frames and output maps remain in memory. 24 MP needs about 1.07 GiB for the RGB Stokes values alone, plus diagnostics, previews and input buffers. |
+| Wave preview | 64–1024 power-of-two samples before padding, with 1×, 2× or 4× padding up to 1024² total. Visible controls use 380–780 nm. Library grids admit 8–2048 samples per side. |
+| Original-pixel 4f | Uses a square transform with an even, smooth side up to 8192 and the photo centered at its native pitch. The estimated working limit is 3072 MiB. A large file can exceed this even at 1× padding. No automatic reduction on refusal. |
+| FFT | Time grows as `N² log N` and storage as `N²`. One 1024² double complex component costs 16 MiB. Each direction, spectral line and polarization component adds work. Coalesced previews reuse first-lens or train results where possible. |
+
+The [optical archive](../crates/clip-optics/src/archive.rs) begins with ASCII `LSCOPT01`, a little-endian 32-bit header length and a UTF-8 JSON header up to 16 KiB. Samples follow in row-major order, x to the right and y down. The header records type, dimensions, plane, convention, origin and applicable physical metadata. A simulated Stokes detector has a generated origin and can retain input origin and effective wavelengths separately. A map contains the **processed state**, including any suppression. It does not archive the fit residual stack.
+
+| File | Sample order | Native clipboard limit |
+| --- | --- | --- |
+| `.lscfield` | Real and imaginary f64, S then P for Jones. 16 or 32 bytes/pixel. | 64 MiB |
+| `.lscstokes` | RGB triplets of f32 for I, Q, U then V. 48 bytes/pixel. | 128 MiB |
+| `.lscmask` | Separate versioned JSON with procedural settings and drawings. External images stay separate. | 1 MiB |
+
+The CPU path uses up to four workers. On supported Linux x86-64 builds, `clip-workbench` feature `optics-cuda` enables an optional [cuFFT](https://docs.nvidia.com/cuda/cufft/) path for original-pixel rendering. It uses double complex transforms, with a CPU fallback when the device path is unavailable. Mask evaluation, image conversion, host transfers and setup still cost time. Keep the default CPU path unless a local measurement supports changing it.
+
+One release run on a Ryzen 9 5900XT and GeForce RTX 3090 gave the following timings. These numbers are indicative, with no guarantee for another machine. FFT medians count transfers. The RGB test includes plan creation and the synthetic high-pass calculation.
+
+| Calculation | CPU | CUDA |
+| --- | ---: | ---: |
+| 1024² FFT | 1.41 ms | 7.54 ms |
+| 2048² FFT | 13.99 ms | 34.93 ms |
+| 4096² FFT | 74.34 ms | 140.39 ms |
+| 2048 × 1365 RGB | 255 ms | 520 ms |
+| 4096 × 2730 RGB | 1131 ms | 1832 ms |
+
+## Validation
+
+Run the numerical tests independently or include the workbench routing, rendering and interaction tests. Run these commands at the workspace root.
+
+```sh
+cargo test --locked -p clip-optics
+cargo test --locked -p clip-workbench --lib optics::
+cargo test --locked -p clip-file-manager optical_
+cargo clippy --locked -p clip-optics --all-targets -- -D warnings
+```
+
+The tests cover normal, Brewster and critical incidence, local frame rotations, periscopes, polarized splitters, retarders, TIR, glass and coating energy budgets, and physical Stokes vectors. Wave checks include round trips, Parseval, slit and circular diffraction, propagation and focal scaling, 4f inversion, matched and directional filters, fringe spacing and visibility, PSF/MTF, padding and convergence. The capture tests exercise rank, calibration, clipped input, rotation, motion and archive round trips.
+
+The [independent validation script](../scripts/validate_optics.py) runs the Rust [reference example](../crates/clip-optics/examples/reference/main.rs) and compares its numerical arrays to other calculations. The base run needs NumPy and SciPy. Each of the three extra reference packages is optional. Passing a flag requires that package and runs its comparisons.
+
+```sh
+python3 -m venv /tmp/lsc-optics-reference
+source /tmp/lsc-optics-reference/bin/activate
+python -m pip install numpy scipy
+python scripts/validate_optics.py
+python -m pip install LightPipes==2.1.5 poppy==1.2.1 mitsuba==3.9.1
+python scripts/validate_optics.py --lightpipes --poppy --mitsuba
+```
+
+Representative results from the included cases follow. Errors are relative L2 unless specified. The comparisons isolate numerical conventions. They do not establish accuracy for an arbitrary optical system.
+
+| Reference and case | Observed error |
+| --- | ---: |
+| SciPy direct Fresnel integral | 1.03 × 10⁻¹¹ |
+| SciPy Fraunhofer field including output phase | 1.53 × 10⁻⁹ |
+| SciPy finite, shifted, aberrated two-lens relay at detector | 4.10 × 10⁻¹¹ |
+| NumPy partially coherent intensity by direct sum | 4.40 × 10⁻¹⁶ |
+| SciPy direct spectral integral of the etalon | 2.63 × 10⁻¹⁴ |
+| SciPy calibrated analyzer fit | 3.04 × 10⁻¹⁵ |
+| LightPipes complex angular envelope after removing a common phase of magnitude 1.34 × 10⁻⁵ rad | 3.07 × 10⁻¹¹ |
+| POPPY matrix transform of a truncated asymmetric annulus with 15 Noll terms, PSF | 8.94 × 10⁻¹⁶ |
+| POPPY PSF to complex OTF and encircled energy | ≤ 1.03 × 10⁻¹⁵ |
+| SciPy simplex spot search, subpixel Strehl | 7.91 × 10⁻¹⁶ |
+| Mitsuba polarized reflection, 30 cases, maximum absolute Mueller error | 4.44 × 10⁻⁷ |
+| Mitsuba GGX visible-facet quadrature, four configurations, maximum absolute error | 7.52 × 10⁻⁶ |
+
+POPPY's FFT-style forward matrix uses the opposite phasor sign in this comparison. Conjugate the pupil before comparing intensities. The [Mitsuba checks](https://mitsuba.readthedocs.io/en/stable/src/api_reference.html#mitsuba.fresnel_polarized) translate phase and polarization conventions before comparing numeric components.
+
+Optional CUDA tests need separate processes for the device and hidden-device cases. The benchmark includes grids with non-power-of-two sides.
+
+```sh
+cargo test -p clip-optics --features cuda-fft device_matches_cpu -- --ignored
+CUDA_VISIBLE_DEVICES='' cargo test -p clip-optics --features cuda-fft unavailable_device -- --ignored
+cargo run --release -p clip-optics --example throughput --features cuda-fft
+```
+
+To render the workbench examples offscreen, enable the optional screenshot feature and use a directory outside the repository.
+
+```sh
+LSC_OPTICS_SCREENSHOTS=/tmp/lsc-optics-screens cargo test -p clip-workbench --lib \
+  --features optics-screenshots optics::bench::wave::screenshots -- --ignored --test-threads=1
+```
+
+The car-window examples use the [bundled OPID exposures with attribution](../crates/clip-workbench/assets/optics/README.md).

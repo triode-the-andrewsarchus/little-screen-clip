@@ -1,0 +1,211 @@
+# Optical wave lab
+
+Open **Science → Optics → Optical bench** or run `clip-workbench --tool optical-bench`. For a first experiment, choose **Wave optics · 4f → 4f processor → Mask → Try a 4f experiment → Separate two textures**. No photograph, GPU or download is required.
+
+The source contains two crossing patterns. The Fourier plane has a central spot and two pairs of smaller spots. An opaque pair of stops blocks one pattern. Try **Pair 2 → Suppress** to change which stripes survive. **Isolate** passes only the selected pair. The brightness pattern can repeat twice as often as the electric field because the detector measures its squared magnitude.
+
+- [Process a photograph](#process-a-photograph)
+- [Work with the Fourier plane](#work-with-the-fourier-plane)
+- [Inspect fields and measure fringes](#inspect-fields-and-measure-fringes)
+- [Run wave experiments](#run-wave-experiments)
+- [Share a layout across engines](#share-a-layout-across-engines)
+- [Trace polarization and reflections](#trace-polarization-and-reflections)
+- [Build a polarized photo source](#build-a-polarized-photo-source)
+- [Measure polarization from a stack](#measure-polarization-from-a-stack)
+- [Evaluate a camera](#evaluate-a-camera)
+- [Save and exchange optical data](#save-and-exchange-optical-data)
+- [Equations, sampling, limits and independent checks](optical-models.md)
+
+## Process a photograph
+
+1. In **4f processor → Input**, choose the physical interpretation first. Try **Illuminated transparency** to illuminate a virtual slide with a plane wave. Load, paste or drop an image. For high-bit-depth, floating-point or raw sensor input, choose **Open original / RAW…** and check the encoding.
+2. Use **Compare**. The upper row shows input, Fourier plane and detector. The lower row shows the mask amplitude, mask phase and absolute intensity difference. **View** switches the spectrum between field amplitude, intensity, log intensity, phase and the filtered spectrum where available.
+3. Choose **Mask → Low pass**. Drag either gold tip at the central mask in the diagram to open the aperture, or choose **Size filter** and drag on the spectrum. Fine texture vanishes first as the hole closes. The small aqua grip moves the aperture off axis. Try **High pass** to swap the opening for an opaque disk.
+4. Set **Three wavelengths · RGB** under **Input** to see each color pass through the same physical mask. Green sets the reference grid and phase readouts. A red pattern of a given spatial frequency lands farther from the axis than a blue one for equal focal lengths.
+5. Select a plane and open **Inspect** for measurements or a display copy. **Render → Render original pixels** computes at the source sampling for compatible photographs. Enable **Rotate output upright** if desired. Inspect the split or blink view at 1:1 before saving. Use PNG for the displayed result, float TIFF for linear intensity and a Stokes file for polarized detector data.
+
+An ideal 4f relay spaces the object, first lens, mask, second lens and detector by `f₁, f₁, f₂, f₂`. Two forward transforms invert **both** axes. Signed magnification is `−f₂/f₁`. The difference view compares against the inverted, scaled original. The geometric camera uses its own back-of-plate viewing convention. Display normalization can make a weak signal look bright. Turn off **Normalize output peak** under **Display exposure** or compare the numbers under **Inspect** to judge loss.
+
+### Choose an object
+
+| Input | Light supplied to the calculation |
+| --- | --- |
+| Resolution target | A coherent test chart with bars, radial spokes and a transparent phase feature |
+| Illuminated transparency | Linear pixel intensity sets power transmission. Field amplitude is its square root. |
+| Amplitude image | Linear pixel value directly sets amplitude. A value of 0.5 gives 0.25 intensity at unit incident power. |
+| Phase image | Unit amplitude within the picture. Linear values from zero to one span a full phase turn. |
+| Unpolarized RGB emitter | Independent source pixels. Image intensity follows the intensity point spread function (PSF). |
+| Stokes map · emitter | Independent polarized pixels through a polarization-dependent pupil and optional viewing analyzer |
+| Stokes map · analyzer slide | The intensity viewed through the chosen analyzer creates a new transparency under coherent illumination. |
+| Field formula | Editable amplitude and phase in radians |
+| Complex field | A saved optical field. Keep its grid, physical width and wavelength. The scalar processor projects a Jones field through the chosen analyzer. Use the vector bench for both components. |
+
+A photograph records intensity from one camera. It cannot supply the mutual phase of scene points or a new view through a different pupil. A measured Stokes map adds local polarization information. It still lacks inter-pixel phase and angular views. The two emitter choices deliberately use intensity summation.
+
+For an illuminated object, **Point** with **Source share** at 1 gives one coherent direction. Move the point on the source diagram to tilt the beam. Try a pair, disk, annulus or Gaussian to add independent directions. Expand **Spatial coherence** for predicted equal-slit visibility. Reducing **Source share** mixes in light from fully independent pixels, which requires an ideal relay with a fixed mask. Recover phase only from a single coherent mode.
+
+## Work with the Fourier plane
+
+**Try a 4f experiment** loads a complete editable configuration. Undo restores the previous project. The wavelength is shared with the bench. Examples with a physical stop set its initial radius for the current wavelength.
+
+| Experiment | What to try |
+| --- | --- |
+| Open the iris | Open the stop until the coarse bars resolve, then look for the finer pattern. |
+| Separate two textures | Switch between the two pairs. Compare suppression with isolation. |
+| Reveal transparent cells | Sweep the central phase from +90° through zero to −90°. A transparent phase object disappears at zero and reverses contrast. |
+| See a phase gradient | Rotate the knife edge by 180°. The bright side of a smooth phase bump changes sides. |
+| Split detail by color | At 0.45 mm only blue resolves the bars. Try 0.515 mm, then 0.62 mm. |
+| Change the coherence | Increase **Input → Source share** from zero to one. These stripes lie between the incoherent and coherent cutoffs. |
+| Find a repeated motif | Drag a selection around one pair of spots. The bright matches appear at inverted offsets relative to the reference. |
+| Defocus a real aperture | Set **Optics → Lens 2 → After · Δz** from −12 to 0 mm. Vary the lens radius and look for diffraction. |
+
+### Find and remove a texture
+
+Drag a box on **Input** in the 4f editor. Include several periods and exclude unrelated edges. The lab subtracts the local mean, applies a Hann window and ranks up to six separated peak pairs by combined power. A long selection resolves finer frequency differences along its long axis. The gold rings show the selected pair. A strong edge can produce peaks too. Check the pattern with **Isolate** before blocking it.
+
+- **Suppress** and **Isolate** replace the base mask at the reference wavelength. Existing drawings and image layers still apply.
+- **Add stops** keeps the base mask. It adds movable opaque drawings for the selected pair. Select another pair and repeat. **At all 3 wavelengths** places the stops at the three predicted positions. All colors traverse every stop.
+- **Match patch** installs a filter proportional to the complex conjugate of the reference spectrum. Clearing the patch leaves the full object as the reference for autocorrelation.
+- For manual selection, choose **Reject** or **Isolate** under **Edit the spectrum**. Drag from a peak to set a radius. **Midpoint of pair** sets the symmetry center. Oblique illumination displaces that center. An extended source spreads out the orders.
+
+At normal incidence, `x_mask = λ f₁ νₓ` and `y_mask = λ f₁ νᵧ` in the ideal relay. Enter mask positions in **mm** or **lp/mm** (line pairs per millimetre). With 550 nm and 100 mm, 10 lp/mm lands 0.55 mm off axis. Stored dimensions stay in millimetres. On a displaced or aberrated relay the conversion is nominal. Check the actual spectrum.
+
+### Paint, move and reuse a mask
+
+Use **Paint** on any Fourier or mask picture. Draw a brush stroke, circle, annulus, rectangle, line or wedge. Click polygon vertices and double-click to finish. **Amplitude** sets the field magnitude, **Phase** rotates the complex field and **Erase** restores the underlying mask. **Conjugate pair** mirrors amplitude and reverses phase at the opposite point, which helps preserve a real field for a real input. With **Move drawing**, drag either copy or edit the layer's coordinates. Undo and redo also apply to the bench. **Remember** and **Recall** hold one mask in this session. **Mask files** saves the procedural mask and drawings in a `.lscmask` file.
+
+Under **Image mask**, load or paste pixels. Linear luminance can set amplitude, phase from 0 to 2π, or optical path difference (OPD) up to **White OPD**. A fixed phase and a fixed OPD respond differently to wavelength. Keep **Fixed physical size** checked to preserve dimensions. Choose **Position on spectrum**, drag the image to move it or drag a corner to rotate and scale. **Transmit outside image** controls the surrounding area. Pixel footprints integrate complex transmission, so unresolved phase steps can cancel. The stretched mode fills each computational grid independently.
+
+### Use an expression
+
+Choose **Formula** for a mask, **Field formula** for a source, **Phase modulator** in the experiments, or **Add thin screen at selected plane** in the forward wave bench. Positions `x`, `y` and `r` are in mm, `theta` is the azimuth in radians and `nm` is the wavelength in nanometres. The same bounded parser accepts `x` alone for one-dimensional profiles. It supports `pi`, `tau`, `e`, ordinary arithmetic, `^`, trig and inverse trig functions, hyperbolic functions, `sqrt`, `abs`, `exp`, `ln`, `log10`, `floor`, `ceil`, `min`, `max`, `pow`, `atan2` and `clamp`.
+
+| Quantity | Example | Effect |
+| --- | --- | --- |
+| Amplitude | `exp(-4*r^2)` | Gaussian field |
+| Amplitude | `clamp((0.4-r)*100,0,1)` | Circular opening with a 10 µm transition |
+| Phase | `3*theta` | Charge-three vortex |
+| Phase | `tau*0.00025/(nm*1e-6)` | A fixed 250 nm path delay |
+| Screen index | `1.52-0.03*min(1,r^2)` | Radial index gradient |
+
+## Inspect fields and measure fringes
+
+**All planes** shows the available fields and transfer diagnostics. Click a tile title for **Detail**, scroll to zoom, middle-drag to pan and use **Fit** to reset. **Padding** in the view toolbar reveals the computational border. Changing **Sampling → Padding** recalculates on a larger grid.
+
+Open **Inspect** and click a sample. The probe reports physical coordinates, the selected wavelength's field or mean intensity, and polarization where available. Use **Row** or **Column**, or select **Ruler** and drag from A to B. Scrub a graph to move the probe back on the image. The line reads nearest grid samples, including dark samples. The distance axis follows the straight segment. **Measure fringe spacing** divides its length by the number of complete periods you count. Sampled contrast uses the extrema on the segment, so a varying envelope affects the estimate.
+
+**Unwrap phase** assumes less than π of change between successive samples. Dark gaps reset the reference. **OPD · nm** converts phase to equivalent path at this wavelength. The unwrapped result can still differ by an unknown whole number of waves. The lab omits a combined field phase for an incoherent detector. A polarization ellipse at one pixel cannot establish the phase between two independent pixels.
+
+### Reproduce a double-slit measurement
+
+Choose **Experiments → Young’s double slit**. Use **Far field**, 500 nm, 1,000 mm detector distance, 0.32 mm separation and 0.06 mm slit width. Set the object width to 1.28 mm, the grid to 128 and padding to 2×. Use the built-in illumination. With **Half length** at 0.4 mm, draw the ruler horizontally from the central maximum to the second bright order. Enter two periods. The predicted carrier spacing is `λz/d = 1.5625 mm`, eight detector samples per period. The finite slit envelope can move an intensity maximum slightly away from the ideal carrier maximum. Check the dark minima as well.
+
+## Run wave experiments
+
+Select **Experiments → Setup** and choose an experiment. **Beam** sets illumination and the input electric-field ellipse. **Detector analyzer** projects the arriving light. For a photograph or a complex field, first choose an explicit input interpretation and enable **Use input as illumination**. The input must be capable of supplying a coherent field. **Scan** advances detector distance or delay as calculations finish. Use the slider to position the detector directly. Far-field examples instead rescale with distance.
+
+| Setup | What to look for |
+| --- | --- |
+| Young’s double slit, Single slit | Compare the fringe period and the wider single-slit envelope. |
+| Circular aperture · Airy disk | The first minimum moves outward as the opening shrinks. Inspect the log intensity to see faint rings. |
+| Opaque disk · Poisson spot | Move through the Fresnel shadow and check its bright center. |
+| Diffraction grating, Fresnel zone plate | Change the grating pitch, or focus the zone plate at its design wavelength and change the wavelength. |
+| Aperture blades · spikes | Compare the overlapping spikes from parallel edges of even-sided apertures with an odd blade count. |
+| Laser speckle | Change the illuminated radius or the phase-screen cell size. The random realization is repeatable. |
+| Michelson, Mach–Zehnder | Set tilt to zero and scan one fringe. Check the complementary port, then shorten the coherence length. Michelson mirror travel contributes **twice** its displacement to OPD. |
+| Polarization eraser | With orthogonal arm polarizations, insert a 45° analyzer and compare visibility with the analyzer removed. |
+| Newton’s rings | Change the spherical radius or the central air gap. |
+| Fabry–Pérot etalon | Drag across one resonance, select T or R, then raise reflectivity to narrow the peaks. Try **Snap to resonance**. |
+| Stress birefringence | Rotate the analyzer against a synthetic retarder with radial axes and varying delay. |
+| Phase modulator | Edit amplitude and phase, view the spatial spectrum and move the detector. |
+| Off-axis hologram | Inspect the recording and reconstruction planes. Change the reference tilt to separate diffraction orders. Use **Reconstruct at recording distance**. |
+
+The interferometers use explicit optical paths, splitter phases and polarization overlap. Their diagrams describe dedicated calculations. A general folded geometric layout does not automatically become an interferometer. Use the 4f setups for Fourier filtering and phase contrast.
+
+## Share a layout across engines
+
+| Model | Useful for | Important limit |
+| --- | --- | --- |
+| **Section** | Fast ray diagrams, polarized paths, folds, construction and vertical image effects | A two-dimensional slice is applied to each image column. |
+| **Full field** | Camera photos, skew rays, shaped stops, scatter, ghosts and depth | Geometric paths add as independent intensities. |
+| Polarized geometric | Both ray modes transport Stokes vectors through polarizing surfaces and elements. | A Stokes vector does not record an absolute field phase. |
+| **Wave optics · 4f → Bench** | Coherent Jones propagation through compatible stations | One left-to-right, smooth, untilted path |
+| **4f processor** | Coherent or partially coherent transparency and incoherent, polarized emitters | Independent pixels require a shift-invariant ideal relay. |
+| Hybrid image quality | Diffraction from a sampled geometric pupil, aberrations and design studies | Local evaluation at the selected field and wavelength |
+
+In **4f processor → Optics**, the **Ideal FFT** model has infinite, perfectly placed lenses. Drag a lens horizontally to change its focal length. **Fresnel**, **Angular** and **Band-limited** use four free-space gaps, finite clear radii, lens shifts, axial offsets, chromatic focal shifts and wavefront coefficients. Drag a real lens along the bench to change adjacent gaps or vertically to shift its axis. **Balance sampling for lens 1** changes the physical object width. Recheck your sampling and any fixed-size features.
+
+**Read and link current section** expects a source, two positive thin lenses with a circular stop between them and a plate, in that order. **Replace section with linked 4f** builds those five parts and replaces the geometric layout in one undoable edit. Change the stop in Section and return to 4f. Its mask radius and vertical displacement follow. Geometry changes in the relay go back to Section, too. The geometric stop has no horizontal position in this slice. Complex masks, strokes, incident fields and polarization choices remain wave settings. A non-circular base filter releases the link. A shifted or defocused section selects explicit propagation.
+
+Choose **Wave optics · 4f → Bench** to propagate through an existing straight train. Supply one collimated or photo source and a receiving plate. Add smooth glass, lenses, apertures, filters and Jones elements. **Match source width** sets the grid extent. **Use source polarization** models partial polarization by an intensity sum of orthogonal source modes. Intermediate planes then show the first mode. **Inspect before and after** selects a station. **Add thin screen at selected plane** adds a programmable material and polarization layer at that selection. The bench reports incompatible elements so you can mute them or use the appropriate geometric model. See the [model notes](optical-models.md) for thin-element approximations.
+
+## Trace polarization and reflections
+
+1. In Section choose **Layouts → Polarization → Brewster reflection**. Click the illuminated glass face. Switch between **Incident**, **Reflected** and **Transmitted**. The ellipse, Stokes readout, local axes and Poincaré point follow the selected port. At Brewster incidence the reflected P component goes to zero. A smooth ungrouped block on its first encounter can pivot about the hit by dragging the incidence plot or choosing **Set Brewster**.
+2. Hover a ray for a reading or click to keep it selected. Inspect the wavelength, power, degree of polarization, linear and circular fractions, azimuth and ellipticity. When a source is editable, drag the sphere control to change its polarization. Hold Shift for negative V. Use the degree control to move inside the sphere. A zero polarized fraction has no unique ellipse or axis.
+3. Select a source and expand **Fresnel paths & limits**. Toggle **Show glass reflections** in the drawing. For photographs, **Direct** follows transmission and total reflection, **Split** follows both available ports and **Sample** chooses a port with a compensating weight. Use Split for a glass beamsplitter or internal window ghosts. Reduce the minimum fraction and raise the path and interaction limits until the detector reading settles. Sample is useful with many pupil rays.
+4. To follow light back through the camera, click a pixel in the receiving plate image after rendering finishes and select a channel and contribution. **Toward source** and **Toward plate** step through a replay of the forward path. Compare the recorded port with either physical port before cutoff or sampling weights. The X–Z projection complements the main section for skew paths. A reported pixel residual measures the difference between an exact replay and the interpolated rendering grid.
+
+For glare suppression, send unpolarized light toward a smooth glass surface near Brewster incidence. Put an analyzer across the reflected arm and turn it through 90°. For internal reflections, try a tinted glass block and compare the direct and split images. For a different demonstration, put a stressed retarder between crossed polarizers or use a uniaxial crystal block to separate ordinary and extraordinary rays.
+
+## Build a polarized photo source
+
+Choose **Photo light…** on the bench. **Unpolarized** and **Artistic** use the shared picture. Artistic light can give brighter pixels more polarization. The other choices let you prepare a map.
+
+| Source | How to author it |
+| --- | --- |
+| Painted | Set background polarization and brush degree, axis and ellipticity into selected regions. |
+| Estimated | Start with a plane, luminance relief, imported depth, RGB normals or estimated depth. Adjust height scale and normal spacing. Select material A or B by brightness, color, a mask or painted strokes. Tune index, absorption, roughness, body and backlight, lamp direction and environment. Paint normals or polarization to correct the result. |
+| Rendered scene | Generate polarized light from an orthographic sphere scene with checkerboard and sky. The scene uses direct shading without cast shadows or visibility bounces. |
+| Measured linear | Fit I, Q and U from exposures. The source assumes V = 0. |
+| Measured full | Fit I, Q, U and V using a calibrated retarder sequence. |
+
+On a depth map, white is nearer. RGB normals encode XYZ from −1 to +1 with green pointing up and blue toward the camera. Imported maps stretch to the source extent. A material mask mixes A at black and B at white. The depth model supplies relative relief. The estimated mode uses Fresnel reflection and approximate body, specular and transmitted shares while retaining the input RGB intensity. A steep change in brightness can be a shadow or paint, so inferred geometry and polarization remain editable hypotheses. These models supply one view. Changing the emission cone cannot uncover hidden surfaces.
+
+## Measure polarization from a stack
+
+Open **CPL capture…** or **Photo light… → Measured linear…**. Try **Car window** or **Load sample** for the [bundled four-exposure scene and attribution](../crates/clip-workbench/assets/optics/README.md). The sample itself is 640 × 640. Your files retain their native sampling within the [input limits](optical-models.md#data-and-computational-costs).
+
+1. Use a stationary camera, still scene, fixed focus, exposure and color development. Supply matching original dimensions. For a photographic circular polarizer the linear analyzer must face the scene. Its camera-side quarter-wave plate does not measure incident circular polarization.
+2. **Linear · 4** starts with 0°, 45°, 90° and 135°. Zero is the first analyzer orientation. Supply three to twelve readings and enter actual angles under **Calibrate frame**. **Reverse analyzer and retarder angles** changes the angular sense. Check **sRGB** or **Linear** for integer data. Floating-point input and developed RAW are linear.
+3. **Full · 6** retains the four linear readings and adds two through a quarter-wave retarder at 45° **before** the analyzer, analyzed at 0° and 90°. Enable **Solve for circular V** for another calibrated sequence spanning all four Stokes coordinates. Enter the measured fast axis and RGB retardance in degrees. At least four independent rows are needed. Extra linear analyzers alone cannot recover V.
+4. Enter each relative exposure, pass transmission, blocked-to-pass intensity ratio and per-channel linear black level. **Match opposing exposures** estimates relative gains only for the standard linear four-shot sequence. Calibrate the **Clip level** and **Noise RMS** for the recorded linear input.
+5. Enable **Align subpixel translations**, optionally **Refine rotation up to 3°**, then inspect overlap. Adjust X and Y in original pixels, rotation and scale per frame. A global transform cannot repair parallax or scene motion. Use **Preview fit** while adjusting and **Fit original pixels** when ready. The reconstruction crops to a shared valid area. Check the reported dimensions before exporting.
+6. Click the image to inspect one pixel. Choose a color or luma and compare readings, model predictions and residuals. Drag the virtual analyzer through the sinusoid or change **Analyzer**. **Minimum** and **Maximum** use a different angle at each pixel. A real single filter corresponds to the global **Virtual CPL** angle.
+7. Compare **Consistency**, **RMS residual**, **RGB confidence**, **Warnings** and **Apparent motion**. An exactly determined system can fit noisy data perfectly. Redundant readings help detect inconsistency. Clipping, darkness, motion, conditioning and other problems can all limit a measurement. Confidence is a diagnostic estimate, never a calibrated probability. **Suppress unreliable polarization** scales the polarized components by confidence.
+8. **Use as source** sends light before the virtual analyzer. **Use and add polarizer** also inserts the selected analyzer. **Use in 4f** starts with independent Stokes emitters and ideal lenses. **Single photo** returns to the ordinary image.
+
+A linear fit explicitly assumes V = 0. A full fit estimates V from calibrated observations. A downstream retarder can generate circular polarization from either source. A simulated detector map is labeled as generated and retains its input origin when available. The Stokes archive stores the map and its metadata. Keep the raw stack and calibration separately if you want to revisit registration, residuals or the confidence model.
+
+## Evaluate a camera
+
+Choose **Full field → Image quality** on a straight photo layout such as a cemented doublet. **Geometric** shows ray spots. **Hybrid · wave PSF** builds a sampled pupil from the same assembly. Choose a vertical, horizontal or diagonal field, then change field position, wavelength and pupil grid. Compare at increasing density, especially when the pupil clips.
+
+| Page | Question |
+| --- | --- |
+| Point spread | How broad is the diffraction pattern, and how much energy falls inside a chosen radius? |
+| Pupil & OPD | Where is the pupil vignetted and how much residual wavefront error remains? Which Zernike modes describe it? |
+| Transfer | How does modulation and phase transfer vary by frequency and direction? How does the active pixel area change it? |
+| Field & focus | How do the PSF and modulation change across the field and through focus? |
+| Ray fans | Where do transverse and longitudinal ray errors change across the pupil? |
+| Image comparison | How do geometric, diffraction-limited and aberrated responses compare on the same target or photo center? |
+
+The first **Strehl** value estimates the peak between detector samples. Hover it to read the spot displacement from image center. The sampled ratio and the survey plots use the brightest discrete pixel. Both compare against a flat wave with the same pupil amplitude. A large discrepancy calls for a closer look at sampling.
+
+**Virtual shift** explores focus without editing the assembly. **Min RMS focus** fits a shift that reduces pupil-weighted wavefront error, with piston and tilt removed. This optimum may differ from the sharpest geometric spot or maximum contrast at a particular frequency. **Move plate here** applies it to the bench. **At plate** restores the physical observation plane.
+
+In **Optimize** or **Tolerances**, choose **Spot radius**, **RMS WFE** or **MTF**. For wave objectives set the wavelength and pupil density and add up to five field probes. Object coordinates are in source half-heights. The frequency axis at 0° is horizontal. Choose MTF in line pairs per mm and optionally include square pixels. A frequency above the sensor Nyquist limit can still have optical contrast before sampling. It cannot be uniquely recorded by that sensor. Inspect the higher-density verification before applying an optimization. The large camera preview remains geometric.
+
+## Save and exchange optical data
+
+**Save JSON…** stores the apparatus, wave settings, procedural masks, drawings and source design. External pictures, calibration stacks, imported fields and map pixels remain separate. Reopen those inputs when moving a project. Image masks require their own picture even if you have a mask file.
+
+| Transfer | Preserved data | How to use it |
+| --- | --- | --- |
+| `.lscfield` | Complex scalar or two-component Jones amplitudes, wavelength, grid pitch and plane label | **Inspect** a coherent plane and save or **Copy field**. Choose **Complex field** to reopen or paste. |
+| `.lscstokes` | Floating-point RGB I/Q/U/V, source origin, optional pitch and simulation metadata | Save a measured or authored map, or export a simulated detector before its viewing analyzer. Open or paste in capture. |
+| `.lscmask` | Physical procedural mask, expression, pair midpoint and strokes | Use **Mask files** to open, copy or paste. |
+| PNG, **Copy view**, image studio | Tone-mapped display pixels | Edit a visible result or turn it into an image mask. A display copy cannot recover field phase. |
+| Native linear TIFF | Three channels of 32-bit floating detector values | Reuse linear irradiance without the display curve. |
+
+Drop an optical file on the bench to open it. The standalone file manager can inspect these types directly. The typed clipboard uses the same encoding as the files. Above its size limit, save a file. Optical coordinates and wavelength are retained by the optical formats. Ordinary RGB editors operate on a displayed copy. The studio handoff keeps the scale for returning pixels to the mask editor.

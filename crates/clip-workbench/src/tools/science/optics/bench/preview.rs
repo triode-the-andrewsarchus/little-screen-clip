@@ -392,7 +392,7 @@ impl Preview {
                         .add(
                             egui::Label::new(
                                 egui::RichText::new(
-                                    "Click left to pin a row · Right to trace a pixel",
+                                    "Click source to pin row · Click plate to trace",
                                 )
                                 .weak(),
                             )
