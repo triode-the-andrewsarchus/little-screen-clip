@@ -60,7 +60,7 @@ pub(super) fn zoom_controls(ui: &mut Ui, label: &str, viewport: &mut Viewport, f
         .on_hover_text("Zoom to native source pixel size")
         .clicked()
     {
-        viewport.zoom = (1. / (fit_scale * ui.ctx().pixels_per_point()).max(1e-3)).clamp(1., 64.);
+        viewport.native_pixels(fit_scale, ui.ctx().pixels_per_point());
     }
     let zoom_pct = (fit_scale * viewport.zoom * ui.ctx().pixels_per_point() * 100.).round();
     ui.weak(format!("{zoom_pct:.0}%"));

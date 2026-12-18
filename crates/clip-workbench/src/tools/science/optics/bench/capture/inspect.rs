@@ -224,6 +224,7 @@ impl Capture {
             .open(&mut open)
             .resizable(true)
             .default_width(352.)
+            .default_height(555.)
             .vscroll(true)
             .show(ui.ctx(), |ui| {
                 ui.horizontal_wrapped(|ui| {
