@@ -2,6 +2,8 @@
 //! Each probe is propagated coherently. Only irradiance and Stokes vectors
 //! are averaged. An ideal shift-invariant instrument should normally use
 //! exact convolution via [Relay::image] instead.
+mod cache;
+pub use cache::Probes;
 mod detector;
 mod probe;
 use super::{C, Emitter, Field, Grid, Model, Modes, PolarMask, Relay, Stokes, validate};
@@ -94,12 +96,30 @@ pub struct Ensemble<'a> {
     pub cancel: &'a AtomicBool,
 }
 
+#[derive(Clone)]
 enum Wave {
     Scalar(Field),
     Pair(Jones),
 }
 
 impl Wave {
+    fn illuminate(
+        mut self,
+        relay: &Relay,
+        cancel: &AtomicBool,
+        warnings: &mut Vec<String>,
+    ) -> Result<Self, String> {
+        match &mut self {
+            Wave::Scalar(f) => relay.illuminate(f, cancel, warnings)?,
+            Wave::Pair(pair) => {
+                for c in pair.components_mut() {
+                    relay.illuminate(c, cancel, warnings)?;
+                }
+            }
+        }
+        Ok(self)
+    }
+
     fn state(&self, i: usize) -> Stokes {
         match self {
             Self::Scalar(f) => [f.data[i].norm_sqr(), 0., 0., 0.],
@@ -153,18 +173,26 @@ impl Wave {
 
 impl Ensemble<'_> {
     pub fn preview(&self, light: &Emitter) -> Result<Estimate, String> {
-        self.run(light.grid(), None, |i| light.states()[i], || {})
+        self.run(light.grid(), None, None, |i| light.states()[i], || {})
     }
 
     /// Add the deterministic angular modes with their existing power
     /// fractions. Phase steps replay the same random screens so the
     /// measured interference comes from the same input realizations.
-    pub fn mixed(&self, light: &Emitter, modes: Modes<'_>) -> Result<Estimate, String> {
+    pub fn mixed(&self, probes: &Probes, modes: Modes<'_>) -> Result<Estimate, String> {
         modes.check(self.mask)?;
+        probes.check(self)?;
+        let light = probes.source();
         if light.grid() != modes.primary.object.grid() {
             return Err("The independent and angular source grids disagree.".into());
         }
-        let mut estimate = self.preview(light)?;
+        let mut estimate = self.run(
+            light.grid(),
+            None,
+            Some(probes),
+            |i| light.states()[i],
+            || {},
+        )?;
         if modes.launch.share == 0. {
             return Ok(estimate);
         }
@@ -213,6 +241,7 @@ impl Ensemble<'_> {
         self.run(
             grid,
             Some(Crop { layout, upright }),
+            None,
             |i| layout.source(i).map_or([0.; 4], &source),
             advance,
         )
@@ -233,22 +262,7 @@ impl Ensemble<'_> {
         Ok(())
     }
 
-    fn propagate(
-        &self,
-        wave: &mut Wave,
-        spectrum: &mut [Stokes],
-        warnings: &mut Vec<String>,
-    ) -> Result<(), String> {
-        let weight = 1. / self.sampling.exposures() as f64;
-        match wave {
-            Wave::Scalar(f) => self.relay.illuminate(f, self.cancel, warnings)?,
-            Wave::Pair(pair) => {
-                for c in pair.components_mut() {
-                    self.relay.illuminate(c, self.cancel, warnings)?;
-                }
-            }
-        }
-        wave.record(spectrum, weight);
+    fn project(&self, wave: &mut Wave, warnings: &mut Vec<String>) -> Result<(), String> {
         match wave {
             Wave::Scalar(f) => {
                 for (i, z) in f.data.iter_mut().enumerate() {
@@ -274,6 +288,7 @@ impl Ensemble<'_> {
         &self,
         grid: Grid,
         crop: Option<Crop>,
+        probes: Option<&Probes>,
         source: impl Fn(usize) -> Stokes + Sync,
         mut advance: impl FnMut(),
     ) -> Result<Estimate, String> {
@@ -290,16 +305,29 @@ impl Ensemble<'_> {
             Vec::new()
         };
         let mut target = Detector::new(grid.size(), crop);
-        for group in 0..cfg.repeats {
-            for row in 0..cfg.cycle {
-                let vector = self.pupil.is_some();
-                let pattern = Pattern::new(cfg, grid.side(), vector, group, row);
-                let mut wave = Wave::launch(pattern, grid, vector, &source, self.cancel)?;
-                self.propagate(&mut wave, &mut spectrum, &mut warnings)?;
-                target.add(&wave, cfg);
-                advance();
+        let prefix = probes.map_or(&[][..], |p| p.prefix(&mut warnings));
+        let vector = self.pupil.is_some();
+        for index in 0..cfg.exposures() {
+            if self.cancel.load(Ordering::Relaxed) {
+                return Err("Cancelled".into());
             }
-            target.complete(group + 1);
+            let mut wave = if let Some(saved) = prefix.get(index) {
+                saved.clone()
+            } else {
+                let pattern = cfg.pattern(grid, vector, index);
+                Wave::launch(pattern, grid, vector, &source, self.cancel)?.illuminate(
+                    &self.relay,
+                    self.cancel,
+                    &mut warnings,
+                )?
+            };
+            wave.record(&mut spectrum, 1. / cfg.exposures() as f64);
+            self.project(&mut wave, &mut warnings)?;
+            target.add(&wave, cfg);
+            advance();
+            if (index + 1).is_multiple_of(cfg.cycle) {
+                target.complete((index + 1) / cfg.cycle);
+            }
         }
         warnings.sort();
         warnings.dedup();

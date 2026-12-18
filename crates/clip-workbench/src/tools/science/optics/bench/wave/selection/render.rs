@@ -39,11 +39,11 @@ impl ResultSet {
             .reference_beam()
             .ok_or("No incident modes are available.")?;
         if s.phase_sampling() {
-            let source = self.emitter.as_ref().ok_or("No sampled emitter.")?;
+            let probes = beam.probes.as_ref().ok_or("No sampled emitter.")?;
             return probe.measure(&self.detected, |gate| {
                 let image = s
                     .ensemble(mask, Some(gate), cancel)
-                    .mixed(&source.source, beam.modes(s))?;
+                    .mixed(probes, beam.modes(s))?;
                 Ok(s.relay_readings(&image.detector))
             });
         }

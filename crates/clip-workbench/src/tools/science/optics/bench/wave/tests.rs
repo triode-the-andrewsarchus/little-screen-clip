@@ -645,3 +645,50 @@ fn independent_emission_is_sensitive_to_object_attenuation_but_blind_to_its_phas
     s.object_mask.preset = Preset::Matched;
     assert!(!s.valid());
 }
+
+#[test]
+fn independent_probe_cache_tracks_launch_and_reuses_mask_side_fields() {
+    let mut s = Settings {
+        samples: 64,
+        padding: 1,
+        coherent: 0.26,
+        input: Input::Formula,
+        ..Default::default()
+    };
+    s.relay.model = Model::Fresnel;
+    s.polarized.jones = true;
+    s.probes.cycle = 2;
+    let ctx = egui::Context::default();
+    let make = |s: &Settings, cache| {
+        render(&ctx, s, &Assets::default(), 550., cache, &false.into()).unwrap()
+    };
+    let first = make(&s, Default::default());
+    let original = first.cache.reference_beam().unwrap();
+    assert_eq!(original.probes.as_ref().unwrap().cached_count(), 4);
+    s.mask.preset = Preset::LowPass;
+    s.relay.lenses[1].offsets_mm[1] += 1.5;
+    s.polarized.pupil.action = clip_optics::relay::polarized::Action::Reference;
+    s.polarized.pupil.delay_nm = 114.;
+    s.coherent = 0.4;
+    let next = make(&s, first.cache.clone());
+    let fresh = make(&s, Default::default());
+    assert!(std::ptr::eq(original, next.cache.reference_beam().unwrap()));
+    assert_eq!(next.detected, fresh.detected);
+    assert_eq!(next.ensemble, fresh.ensemble);
+    assert_ne!(next.detected, first.detected);
+    for which in 0..4 {
+        let mut changed = s.clone();
+        match which {
+            0 => changed.polarized.launch.angle_deg = 36.,
+            1 => changed.probes.seed += 7,
+            2 => changed.polarized.jones = false,
+            _ => changed.relay.lenses[0].center_mm[0] = 0.3,
+        }
+        let different = make(&changed, first.cache.clone());
+        assert!(!std::ptr::eq(
+            original,
+            different.cache.reference_beam().unwrap()
+        ));
+        assert_ne!(different.detected, next.detected);
+    }
+}

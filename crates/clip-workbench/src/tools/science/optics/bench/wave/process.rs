@@ -1,7 +1,10 @@
 //! Background 4f calculation. Cache the object-to-mask propagation separately
 //! for each spectral sample. A new drawing only evaluates the return arm.
 use super::*;
-use clip_optics::relay::polarized::Emitter;
+use clip_optics::relay::polarized::{
+    Emitter,
+    ensemble::{Probes, Sampling},
+};
 use clip_optics::{
     field::jones::stokes,
     relay::{Front, Lens, Peak},
@@ -28,6 +31,26 @@ struct FirstKey {
     illumination: clip_optics::illumination::Source,
     model: Model,
     lens: Lens,
+    probes: Option<ProbeKey>,
+}
+
+/// Only source polarization belongs in the launch key. The Jones
+/// mask, analyzer, angular power fraction and second lens act later.
+#[derive(Clone, PartialEq)]
+struct ProbeKey {
+    sampling: Sampling,
+    vector: bool,
+    polarization: Option<[f64; 4]>,
+}
+
+impl FirstKey {
+    /// Divide 96 MiB of extra spectrum storage across all colors,
+    /// independent probes and directional component lists.
+    fn cache_bytes(&self) -> usize {
+        let angular = usize::from(self.illumination.extended()) * (1 + usize::from(self.dual));
+        let lists = (angular + usize::from(self.probes.is_some())).max(1);
+        (if self.band.is_some() { 32 } else { 96 }) * 1024 * 1024 / lists
+    }
 }
 
 pub(super) struct Incident {
@@ -36,6 +59,7 @@ pub(super) struct Incident {
     /// Uniform incident polarization reuses the one scalar first lens.
     pub partner: Option<Front>,
     pub light: Option<Arc<Emitter>>,
+    pub probes: Option<Probes>,
     pub transparency: Option<Arc<Data>>,
 }
 
@@ -155,6 +179,12 @@ impl Band<'_> {
             },
             model: s.relay.model,
             lens: s.relay.lenses[0],
+            probes: s.phase_sampling().then(|| ProbeKey {
+                sampling: s.probes,
+                vector: s.ensemble_pupil().is_some(),
+                polarization: (s.jones_relay() && s.input != Input::Complex)
+                    .then(|| s.launch().state()),
+            }),
         })
     }
 
@@ -166,6 +196,15 @@ impl Band<'_> {
         } else {
             self.illuminated(key, plate.as_ref())?
         };
+        if let Some(key_probes) = &key.probes {
+            beam.probes = Some(key_probes.sampling.prepare(
+                beam.independent_pixels(s)?,
+                &s.relay,
+                key_probes.vector,
+                key.cache_bytes(),
+                self.cancel,
+            )?);
+        }
         if self.reference() {
             beam.transparency = plate.map(|f| Arc::new(Data::Scalar(f)));
         }
@@ -180,13 +219,8 @@ impl Band<'_> {
                     *value *= t;
                 }
             }
-            s.relay.prepare_lit(
-                obj,
-                key.illumination,
-                s.width_mm,
-                (if s.rgb { 32 } else { 96 }) * 1024 * 1024,
-                cancel,
-            )
+            s.relay
+                .prepare_lit(obj, key.illumination, s.width_mm, key.cache_bytes(), cancel)
         };
         let (front, partner) = if key.dual {
             let [a, b] = assets.imported(key.grid)?.components();
@@ -201,6 +235,7 @@ impl Band<'_> {
             front,
             partner,
             light: None,
+            probes: None,
             transparency: None,
         })
     }

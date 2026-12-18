@@ -168,6 +168,7 @@ impl Band<'_> {
                 warnings: vec![],
             },
             light: Some(Arc::new(light)),
+            probes: None,
             partner: None,
             transparency: None,
         })
@@ -219,17 +220,17 @@ impl Band<'_> {
         mask: &Field,
     ) -> Result<Measurement, String> {
         let s = self.s;
-        let source = beam.independent_pixels(s)?;
+        let probes = beam.probes.as_ref().ok_or("No sampled emitter.")?;
         let image = s
             .ensemble(mask, None, self.cancel)
-            .mixed(&source, beam.modes(s))?;
+            .mixed(probes, beam.modes(s))?;
         if self.reference() {
             r.uncertainty = Some(ensemble::Uncertainty::new(&image, s.probes));
         }
         r.warnings.extend(image.warnings);
         Ok(Measurement {
             light: Incoherent {
-                source,
+                source: probes.source().clone(),
                 fourier: Spectrum::Sampled(Arc::new(image.spectrum)),
                 pupil: s.ensemble_pupil().unwrap_or_default(),
             },

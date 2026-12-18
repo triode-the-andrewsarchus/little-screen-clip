@@ -10,7 +10,8 @@ use crate::{
 
 /// The same polarization distribution applies at every source direction.
 /// The remainder of the angular share consists of independent pixels
-/// retaining the local polarization, for an isoplanatic relay only.
+/// retaining the local polarization. Use exact convolution for an
+/// isoplanatic relay or [super::ensemble::Ensemble] for finite lenses.
 #[derive(Clone, Copy, Debug)]
 pub struct Launch {
     pub axis: Axis,

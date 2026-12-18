@@ -217,3 +217,88 @@ fn rectangular_native_samples_and_progress_match_a_padded_polarized_preview() {
     sim.sampling.cycle = 7;
     assert!(!sim.sampling.valid());
 }
+
+#[test]
+fn streamed_and_partially_cached_fields_are_identical_including_warnings() {
+    use crate::relay::polarized::{Axis, Launch};
+    use std::sync::Arc;
+    let g = Grid::new(16, 0.011, 540.).unwrap();
+    let f = Field::generate(g, |x, y| phasor(x * 4.) * (0.53 + y));
+    let mut sim = instrument(&f, Model::Fresnel, 4);
+    let front = sim.relay.prepare(f.clone(), sim.cancel).unwrap();
+    let modes = Modes {
+        primary: &front,
+        partner: None,
+        launch: Launch {
+            degree: 0.51,
+            axis: Axis {
+                angle_deg: 45.,
+                ellipticity_deg: -23.,
+            },
+            share: 0.27,
+        },
+    };
+    for vector in [false, true] {
+        sim.pupil = vector.then_some(PolarMask::default());
+        let light = if vector {
+            modes.object().unwrap()
+        } else {
+            Emitter::new(g, vec![[1., 0., 0., 0.]; g.size()]).unwrap()
+        };
+        let light = Arc::new(light);
+        let bytes = g.size() * std::mem::size_of::<C>() * if vector { 2 } else { 1 };
+        let prepare = |limit| {
+            sim.sampling
+                .prepare(light.clone(), &sim.relay, vector, limit, sim.cancel)
+                .unwrap()
+        };
+        let streamed = sim.mixed(&prepare(0), modes).unwrap();
+        for count in [1, 3, 4, 8, 15] {
+            let bank = prepare((count + 1) * bytes - 1);
+            assert_eq!(bank.cached_count(), count.min(sim.sampling.exposures()));
+            let image = sim.mixed(&bank, modes).unwrap();
+            assert_eq!(image.spectrum, streamed.spectrum);
+            assert_eq!(image.detector, streamed.detector);
+            assert_eq!(image.error, streamed.error);
+            assert_eq!(image.warnings, streamed.warnings);
+        }
+    }
+}
+
+#[test]
+fn stale_or_cancelled_prefixes_cannot_drive_a_new_detector() {
+    use crate::relay::polarized::Launch;
+    use std::sync::Arc;
+    let g = Grid::new(16, 0.011, 540.).unwrap();
+    let f = Field::generate(g, |_, _| C::from(1.));
+    let stopped = AtomicBool::new(false);
+    let mut sim = instrument(&f, Model::Angular, 4);
+    sim.cancel = &stopped;
+    let front = sim.relay.prepare(f.clone(), sim.cancel).unwrap();
+    let modes = Modes {
+        primary: &front,
+        partner: None,
+        launch: Launch {
+            share: 0.,
+            ..Default::default()
+        },
+    };
+    let light = Arc::new(Emitter::new(g, vec![[1., 0., 0., 0.]; g.size()]).unwrap());
+    let bank = sim
+        .sampling
+        .prepare(light, &sim.relay, false, usize::MAX, sim.cancel)
+        .unwrap();
+    sim.relay.lenses[1].focal_mm += 0.7;
+    assert!(sim.mixed(&bank, modes).is_ok());
+    sim.sampling.seed += 1;
+    assert!(sim.mixed(&bank, modes).is_err());
+    sim.sampling.seed -= 1;
+    sim.pupil = Some(PolarMask::default());
+    assert!(sim.mixed(&bank, modes).is_err());
+    sim.pupil = None;
+    sim.relay.lenses[0].center_mm[1] = 0.;
+    assert!(sim.mixed(&bank, modes).is_err());
+    sim.relay = system(Model::Angular);
+    stopped.store(true, Ordering::Relaxed);
+    assert_eq!(sim.mixed(&bank, modes).err().as_deref(), Some("Cancelled"));
+}
