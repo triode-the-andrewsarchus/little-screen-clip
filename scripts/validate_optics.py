@@ -23,6 +23,7 @@ DX = 0.0125
 WAVELENGTH = 532e-6
 TAU = 2 * np.pi
 F1, F2 = 80.0, 120.0
+POINTS = [(31, 34, [1, 0.2, 0.35, -0.4]), (13, 17, [2, -1.2, 0, 1.6])]
 
 
 def check(name, measured, reference, limit=2e-10):
@@ -220,19 +221,46 @@ def finite_relay(data, a):
     x, y = coordinates(DX)
     mask = np.exp(-(np.hypot(x, y) / 0.19)**4 + 1j * (15 * x - 26 * x * y))
 
-    def half(obj, focal, radius, dx, dy, defocus, coma):
+    def pupil(focal, radius, dx, dy, defocus, coma):
         u, v = x - dx, y - dy
         rho2 = (u**2 + v**2) / radius**2
         opd = np.sqrt(3) * defocus * (2 * rho2 - 1)
         opd += np.sqrt(8) * coma * (3 * rho2 - 2) * u / radius
         path = opd / 1000 - (u**2 + v**2) / (2 * focal)
-        pupil = cover_disk(u, v, radius) * np.exp(1j * TAU * path / WAVELENGTH)
-        return integral(integral(obj, z, DX) * pupil, z, DX)
+        return cover_disk(u, v, radius) * np.exp(1j * TAU * path / WAVELENGTH)
 
-    front = half(a, 0.94 * z, 0.2753, 0.02, -0.027, 0.016, -0.011)
-    image = half(front * mask, 1.09 * z, 0.2594, -0.038, 0.015, -0.009, 0.021)
+    def half(obj, lens):
+        return integral(integral(obj, z, DX) * lens, z, DX)
+
+    first = pupil(0.94 * z, 0.2753, 0.02, -0.027, 0.016, -0.011)
+    second = pupil(1.09 * z, 0.2594, -0.038, 0.015, -0.009, 0.021)
+    front = half(a, first)
+    image = half(front * mask, second)
     field(data, "plane", front, DX, 2e-9)
     field(data, "detector", image, DX, 2e-9)
+
+    # No random phases, eigenvector factorization or shift invariance.
+    # Each independent point has its own 2×2 impulse response.
+    h = pupil_matrix(mask, DX, True)
+    before = np.zeros_like(h)
+    after = np.zeros_like(h)
+    for row, col, state in POINTS:
+        point = np.zeros((N, N))
+        point[row, col] = 1
+        arm = half(point, first)
+        source = np.einsum("k,kij->ij", state, SIGMA) / 2
+        before += abs(arm[..., None, None])**2 * source
+        response = np.empty_like(h)
+        for i, j in np.ndindex((2, 2)):
+            response[..., i, j] = half(arm * h[..., i, j], second)
+        after += response @ source @ response.conj().swapaxes(-1, -2)
+    for key, predicted in [("pupil_stokes", before), ("image_stokes", after)]:
+        expected = np.einsum("xyij,kji->xyk", predicted, SIGMA).real.reshape(-1, 4)
+        measured = np.asarray(data[key])
+        for i, symbol in enumerate("IQUV"):
+            check(f"Finite 4f · {key} · {symbol}", measured[:, i], expected[:, i], 2e-9)
+    if not 0 <= data["relative_error"] < 1e-13:
+        raise AssertionError("Orthogonal phase cycles should agree to roundoff")
 
 
 def etalon(cases):
@@ -308,21 +336,25 @@ def rotation(degrees):
     return np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
 
 
-def polarized(data, mask, a):
+def pupil_matrix(mask, pitch, spiral):
     # Construct the full 2x2 space-dependent Jones matrix directly.
     chi = np.deg2rad(14)
     axis = rotation(21) @ np.array([np.cos(chi), 1j * np.sin(chi)])
-    x, y = coordinates(WAVELENGTH * F1 / (N * DX))
-    azimuth = np.arctan2(-y - 0.034, x - 0.012)
-    for prefix, angle in [("", np.zeros_like(x)), ("spiral_", -1.5 * azimuth)]:
-        local = np.moveaxis(rotation(np.rad2deg(angle)), (0, 1), (2, 3)) @ axis
-        projector = local[..., :, None] * local.conj()[..., None, :]
-        polarized_relay(data, mask, a, projector, prefix)
-
-
-def polarized_relay(data, mask, a, projector, prefix):
+    x, y = coordinates(pitch)
+    angle = -1.5 * np.arctan2(-y - 0.034, x - 0.012) if spiral else np.zeros_like(x)
+    local = np.moveaxis(rotation(np.rad2deg(angle)), (0, 1), (2, 3)) @ axis
+    projector = local[..., :, None] * local.conj()[..., None, :]
     h = mask[:, :, None, None] * projector
-    h += np.exp(1j * TAU * 130 / 532) * (np.eye(2) - projector)
+    return h + np.exp(1j * TAU * 130 / 532) * (np.eye(2) - projector)
+
+
+def polarized(data, mask, a):
+    for prefix in ["", "spiral_"]:
+        h = pupil_matrix(mask, WAVELENGTH * F1 / (N * DX), bool(prefix))
+        polarized_relay(data, h, a, prefix)
+
+
+def polarized_relay(data, h, a, prefix):
     x, y = coordinates(DX)
     p = a * (0.5 + 2*x + 1j*(0.35 - 1.7*y))
     pair = np.stack([lens(a, F1, DX), lens(p, F1, DX)], axis=-1)
@@ -340,7 +372,7 @@ def polarized_relay(data, mask, a, projector, prefix):
     if prefix == "spiral_":
         partial_polarization(data["polarized_mixture"], h, a, response)
     predicted = np.zeros_like(response)
-    for row, col, state in [(31, 34, [1, 0.2, 0.35, -0.4]), (13, 17, [2, -1.2, 0, 1.6])]:
+    for row, col, state in POINTS:
         arm = np.roll(response, (N // 2 - row, N // 2 - col), axis=(0, 1))
         source = np.einsum("k,kij->ij", state, SIGMA) / 2
         predicted += arm @ source @ arm.conj().swapaxes(-1, -2)

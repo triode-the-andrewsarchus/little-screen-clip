@@ -2,7 +2,10 @@
 use super::*;
 use clip_optics::{
     experiment::{Experiment, Kind},
-    relay::Model,
+    relay::{
+        Model,
+        polarized::ensemble::{Ensemble, Sampling},
+    },
 };
 
 /// All four propagation distances match the Fresnel quadrature pitch.
@@ -31,7 +34,28 @@ pub(super) fn finite(input: &Field, cancel: &AtomicBool) -> Result<Value, String
         C::from_polar((-(x.hypot(y) / 0.19).powi(4)).exp(), 15. * x - 26. * x * y)
     });
     let detector = relay.finish(&front, mask, 1., cancel)?;
-    Ok(json!({"plane":sampled(&front.spectrum),"detector":sampled(&detector.out)}))
+    // The two positions have different x parity. Four orthogonal codes
+    // give exactly two independent Jones modes per illuminated site.
+    let image = Ensemble {
+        relay,
+        mask: &detector.mask,
+        pupil: Some(elliptical_pupil(Orientation::Azimuth)),
+        gate: None,
+        sampling: Sampling {
+            cycle: 4,
+            repeats: 3,
+            seed: 9,
+        },
+        cancel,
+    }
+    .preview(&point_sources(g)?)?;
+    Ok(json!({
+        "plane": sampled(&front.spectrum),
+        "detector": sampled(&detector.out),
+        "pupil_stokes": image.spectrum,
+        "image_stokes": image.detector,
+        "relative_error": image.relative_error()
+    }))
 }
 
 pub(super) fn etalon() -> Value {

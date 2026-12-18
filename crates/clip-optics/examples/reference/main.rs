@@ -150,7 +150,31 @@ fn images(data: &mut Value, input: Field, cancel: &AtomicBool) -> Result<(), Str
     polarized_images(data, relay, front, &mask, cancel)
 }
 
-/// The incoherent and the Jones cases see exactly the same pupil.
+/// Partially and fully polarized point sources shared by the two relays.
+fn point_sources(g: Grid) -> Result<Emitter, String> {
+    let mut points = vec![[0.; 4]; g.size()];
+    points[31 * 64 + 34] = [1., 0.2, 0.35, -0.4];
+    points[13 * 64 + 17] = [2., -1.2, 0., 1.6];
+    Emitter::new(g, points)
+}
+
+fn elliptical_pupil(orientation: Orientation) -> PolarMask {
+    PolarMask {
+        action: Action::Reference,
+        axis: Axis {
+            angle_deg: 21.,
+            ellipticity_deg: 14.,
+        },
+        delay_nm: 130.,
+        pattern: Pattern {
+            orientation,
+            order: -3,
+            center_mm: [0.012, -0.034],
+            ..Default::default()
+        },
+    }
+}
+
 fn polarized_images(
     data: &mut Value,
     relay: Relay,
@@ -159,19 +183,7 @@ fn polarized_images(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let g = front.object.grid();
-    let mut points = vec![[0.; 4]; g.size()];
-    points[31 * 64 + 34] = [1., 0.2, 0.35, -0.4];
-    points[13 * 64 + 17] = [2., -1.2, 0., 1.6];
-    let emitter = Emitter::new(g, points)?;
-    let element = PolarMask {
-        action: Action::Reference,
-        axis: Axis {
-            angle_deg: 21.,
-            ellipticity_deg: 14.,
-        },
-        delay_nm: 130.,
-        ..Default::default()
-    };
+    let emitter = point_sources(g)?;
     let mut partner = front.object.clone();
     partner.multiply(|x, y| C::new(0.5 + 2. * x, 0.35 - 1.7 * y));
     let pair = Jones::new(front.spectrum, relay.prepare(partner, cancel)?.spectrum)?;
@@ -179,15 +191,7 @@ fn polarized_images(
         ("", Orientation::Uniform),
         ("spiral_", Orientation::Azimuth),
     ] {
-        let pupil = PolarMask {
-            pattern: Pattern {
-                orientation,
-                order: -3,
-                center_mm: [0.012, -0.034],
-                ..Default::default()
-            },
-            ..element
-        };
+        let pupil = elliptical_pupil(orientation);
         if orientation == Orientation::Azimuth {
             data["polarized_mixture"] = extended(&front.object, relay, mask, pupil, cancel)?;
         }
