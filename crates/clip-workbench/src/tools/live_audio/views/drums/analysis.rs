@@ -509,7 +509,7 @@ impl Drums {
         }
     }
     pub(super) fn receive_recording(&mut self, ui: &mut Ui) {
-        if self.mix_mode || self.pad_view.visible || !self.motion.focused {
+        if self.desk != Desk::Focus || self.pad_view.visible {
             self.analysis.tuner.fit = None;
             self.analysis.reference.player = None;
         }
@@ -527,8 +527,7 @@ impl Drums {
             self.analysis.pinned = Some(hit);
             self.analysis.follow_pin = false;
             self.pad_view.visible = false;
-            self.mix_mode = false;
-            self.motion.focused = true;
+            self.desk = Desk::Focus;
         }
     }
     pub(super) fn focus_view(&mut self, ui: &mut Ui) {

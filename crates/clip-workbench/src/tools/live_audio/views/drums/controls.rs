@@ -173,7 +173,7 @@ fn diameter(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
         NAMES[id]
     ));
 }
-pub(super) fn overheads(ui: &mut Ui, k: &mut Kit, id: usize) {
+pub(super) fn overhead_setups(ui: &mut Ui, k: &mut Kit) {
     ui.horizontal_wrapped(|ui| {
         for (name, pattern, spacing, angle) in StereoBar::SETUPS {
             let active = k.placement.overhead_stands.is_none()
@@ -195,12 +195,19 @@ pub(super) fn overheads(ui: &mut Ui, k: &mut Kit, id: usize) {
     ui.horizontal(|ui| {
         pickup::polar(ui, &mut k.bar.pattern, AQUA);
     });
+}
+pub(super) fn overheads(ui: &mut Ui, k: &mut Kit, id: usize) {
+    overhead_setups(ui, k);
     slider(ui, "Reflections", &mut k.reflections, 0., 1., 0.65, "");
     if space::mount(ui, k, placement::Pair::Overheads) {
         space::pair_positions(ui, k, id, placement::Pair::Overheads);
         pickup::bar_view(ui, k, id);
         return;
     }
+    overhead_bar(ui, k, id);
+    pickup::bar_view(ui, k, id);
+}
+pub(super) fn overhead_bar(ui: &mut Ui, k: &mut Kit, id: usize) {
     if k.bar.pattern != Polar::Omni {
         slider(ui, "Pair angle", &mut k.bar.angle, 0., 180., 90., "°");
     }
@@ -258,7 +265,6 @@ pub(super) fn overheads(ui: &mut Ui, k: &mut Kit, id: usize) {
             "At wall · reduce spacing or offset",
         );
     }
-    pickup::bar_view(ui, k, id);
 }
 fn dimensions(ui: &mut Ui, id: usize, p: &mut Piece, b: &Piece) {
     let old = p.size;

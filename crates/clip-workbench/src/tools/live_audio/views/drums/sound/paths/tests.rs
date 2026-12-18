@@ -227,3 +227,46 @@ fn batched_paths_are_causal_and_match_scalar_samples_at_wrap_and_reset() {
         }
     }
 }
+
+#[test]
+fn predicted_air_transfer_matches_rendered_impulses_with_signed_reflections() {
+    use rustfft::num_complex::Complex32;
+    let mut k = Kit::preset(1);
+    k.space.treatment.quality = Quality::Detailed;
+    k.placement.room_pattern = Polar::Eight;
+    k.placement.room_yaw = 47.;
+    let g = Geometry::new(&k);
+    let projector = Projector {
+        id: RIDE,
+        target: Destination::Room(1),
+        kit: &k,
+        geometry: &g,
+    };
+    let mut paths = projector.images(false);
+    paths.push(projector.arrival(projector.ray(projector.origin(false)), false));
+    assert!(paths.iter().any(|a| a.gain[1] < 0.));
+    assert!(paths.iter().any(|a| a.gain[1] > 0.));
+    let taps: Vec<_> = paths.iter().map(|p| p.tap(0.)).collect();
+    let mut wave = Wave::default();
+    let signal: Vec<f32> = (0..HISTORY)
+        .map(|i| {
+            wave.emit(i, f32::from(i == 0), 0.);
+            taps.iter()
+                .map(|tap| tap.sample(&wave, i).reduce_add())
+                .sum()
+        })
+        .collect();
+    for hz in [29., 111., 441., 888., 2015., 5300., 12480., 17910.] {
+        let radians = std::f32::consts::TAU * hz / RATE;
+        let measured: Complex32 = signal
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| Complex32::from_polar(v, -radians * i as f32))
+            .sum();
+        let predicted: Complex32 = paths.iter().map(|p| p.transfer(hz)).sum();
+        assert!(
+            (measured - predicted).norm() < 8e-5,
+            "{hz} Hz: {measured} vs {predicted}"
+        );
+    }
+}

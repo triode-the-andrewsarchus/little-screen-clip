@@ -1,0 +1,75 @@
+use super::*;
+use egui_kittest::{Harness, kittest::Queryable};
+
+fn lab(size: [f32; 2]) -> Harness<'static, Drums> {
+    Harness::builder()
+        .with_size(size)
+        .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+        .build_ui_state(
+            |ui, d: &mut Drums| {
+                ui.horizontal_wrapped(|ui| d.views(ui));
+                if d.desk == Desk::Room {
+                    d.room_view(ui);
+                }
+            },
+            Drums::default(),
+        )
+}
+
+#[test]
+fn room_inspection_never_edits_the_kit_and_uses_all_of_the_available_height() {
+    for [w, h] in [[1870., 1000.], [2470., 1300.], [3730., 1100.]] {
+        let mut ui = lab([w, h]);
+        let saved = ui.state().kit;
+        for label in [
+            "Room",
+            "Top",
+            "Front",
+            "Side",
+            "Fit kit",
+            "3D",
+            "Paths",
+            "Arrivals",
+            "Modes",
+            "Placement",
+        ] {
+            ui.get_by_role_and_label(egui::Role::Button, label).click();
+            ui.run_steps(3);
+            assert!(saved == ui.state().kit, "{label} modified a saved setup");
+        }
+        assert!(ui.state().room.tab == Tab::Place);
+        let end = ui.get_by_label("Arrivals").rect();
+        assert!(
+            end.top() > 0.56 * h && end.bottom() < h - 80.,
+            "{w}×{h}: {end:?}"
+        );
+        let edge = ui.get_by_label("Modes").rect();
+        assert!(
+            edge.right() < w && edge.left() > 0.64 * w,
+            "{w}×{h}: {edge:?}"
+        );
+    }
+}
+
+#[test]
+fn room_microphones_can_be_unlinked_aimed_and_returned_to_the_bar() {
+    let mut ui = lab([1890., 988.]);
+    ui.get_by_label("Room").click();
+    ui.run_steps(3);
+    let original = ui.state().kit;
+    ui.get_by_label("Independent").click();
+    ui.run_steps(3);
+    let initial = ui.state().kit.placement.room_stands.unwrap();
+    let id = ui.state().play.selected;
+    ui.get_by_label(&format!("Aim at {}", NAMES[id])).click();
+    ui.run_steps(3);
+    let g = Geometry::new(&ui.state().kit);
+    assert!(g.room[0].cosine(g.instruments[id].anchor) > 0.99999);
+    assert_eq!(ui.state().kit.placement.room_stands.unwrap()[1], initial[1]);
+    ui.get_by_label("Stereo bar").click();
+    ui.run_steps(3);
+    assert!(ui.state().kit == original);
+    ui.get_by_label("Cymbals").click();
+    ui.run_steps(3);
+    assert!(ui.state().desk == Desk::Cymbals);
+}

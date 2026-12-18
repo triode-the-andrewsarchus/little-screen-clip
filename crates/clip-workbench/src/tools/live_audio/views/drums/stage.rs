@@ -445,22 +445,43 @@ impl Drums {
         self.overhead_pair(ui, p, area, face.lift > 0.);
     }
     fn overhead_pair(&mut self, ui: &mut Ui, p: &Painter, area: Rect, angled: bool) {
-        let height_scale = (area.top() - p.clip_rect().top() - 48.).max(1.) / 210.;
-        let y = if angled {
-            area.top() - 24. - (self.kit.height - 40.) * height_scale
-        } else {
-            area.top() - 24.
+        let g = placement::Geometry::new(&self.kit);
+        let linked = self.kit.placement.overhead_stands.is_none();
+        let [l, r] = g.overhead.map(|mic| mic.position);
+        let min_height = if linked { 1.25 } else { 0. };
+        let max_height = if linked { 3.35 } else { g.bounds.size.z };
+        let height_scale =
+            (area.top() - p.clip_rect().top() - 48.).max(1.) / (max_height - min_height);
+        let extent = g
+            .overhead
+            .iter()
+            .map(|c| (c.position.x - g.bounds.origin.x).abs())
+            .fold(1.2, f32::max);
+        let scale = (area.width() * 0.5 - 45.).max(1.) / extent;
+        let y_at = |height: f32| {
+            area.top()
+                - 24.
+                - if angled {
+                    (height - min_height).max(0.) * height_scale
+                } else {
+                    0.
+                }
         };
-        let scale = (area.width() * 0.5 - 45.) / (120. + self.kit.bar.offset.abs());
-        let center = area.center().x + self.kit.bar.offset * scale;
-        p.hline(
-            area.left() + 12. ..=area.right() - 12.,
-            y,
-            (1., plot_grid(ui)),
-        );
-        for sign in [-1., 1.] {
-            let start = pos2(center + sign * scale * self.kit.spread * 0.5, y);
-            let pt = start + vec2(sign * 13., 0.);
+        let y = y_at(l.z.max(r.z));
+        if linked {
+            p.hline(
+                area.left() + 12. ..=area.right() - 12.,
+                y,
+                (1., plot_grid(ui)),
+            );
+        }
+        for (side, capsule) in g.overhead.iter().enumerate() {
+            let sign = if (l.x > r.x) ^ (side == 1) { 1. } else { -1. };
+            // Keep coincident capsule handles apart in this strip. Their
+            // acoustic positions and the distance readout stay coincident.
+            let x = area.center().x + scale * (capsule.position.x - g.bounds.origin.x);
+            let y = y_at(capsule.position.z);
+            let pt = pos2(x + sign * 13., y);
             if angled {
                 let foot = pos2(
                     area.center().x + sign * (area.width() * 0.5 - 18.),
@@ -476,41 +497,57 @@ impl Drums {
                     );
                 }
             }
-            motion::capsule(p, pt, vec2(sign, 0.), GOLD);
+            let dir = vec2(-capsule.axis.x, capsule.axis.z);
+            motion::capsule(
+                p,
+                pt,
+                if dir.length_sq() > 0.01 {
+                    dir.normalized()
+                } else {
+                    vec2(sign, 0.)
+                },
+                GOLD,
+            );
             let response = ui
                 .interact(
                     Rect::from_center_size(pt, vec2(25., 25.)),
-                    ui.scope_id().with(("overhead", sign > 0.)),
+                    ui.scope_id().with(("overhead", side)),
                     Sense::drag(),
                 )
-                .on_hover_cursor(if angled {
-                    egui::CursorIcon::Grab
+                .on_hover_cursor(egui::CursorIcon::Grab)
+                .on_hover_text(if linked {
+                    "Drag to change bar spacing. In the angled view drag vertically for height."
                 } else {
-                    egui::CursorIcon::ResizeHorizontal
-                })
-                .on_hover_text(if angled {
-                    "Drag horizontally for spacing and vertically for height"
-                } else {
-                    "Drag to change overhead spacing"
+                    "Independent stand · drag horizontally or use the angled view for height."
                 });
-            if response.dragged()
-                && let Some(mouse) = response.interact_pointer_pos()
-            {
-                if angled {
-                    self.kit.height =
-                        (self.kit.height - response.drag_delta().y / height_scale).clamp(40., 250.);
+            if response.dragged() {
+                let delta = response.drag_delta();
+                let x = delta.x / scale;
+                let z = if angled { -delta.y / height_scale } else { 0. };
+                if linked {
+                    self.kit.spread = (self.kit.spread + sign * 200. * x).clamp(0., 240.);
+                    if z != 0. {
+                        self.kit.set_overhead_height(l.z + z);
+                    }
+                } else {
+                    placement::Destination::Overhead(side).move_to(
+                        &mut self.kit,
+                        &g,
+                        capsule.position + placement::Point::new(x, 0., z),
+                    );
                 }
-                self.kit.spread = (((mouse.x - center) * sign - 13.) * 2. / scale).clamp(0., 240.);
             }
         }
+        let separation = (l - r).norm() * 100.;
+        let height = if linked {
+            format!("{:.0} cm high", l.z * 100.)
+        } else {
+            format!("L {:.0} · R {:.0} cm high", l.z * 100., r.z * 100.)
+        };
         p.text(
             pos2(area.center().x, y - 6.),
             Align2::CENTER_BOTTOM,
-            format!(
-                "Overheads   {:.0} cm apart   ·   {:.0} cm high",
-                self.kit.spread,
-                self.kit.overhead_height() * 100.
-            ),
+            format!("Overheads   {separation:.0} cm apart   ·   {height}"),
             FontId::proportional(12.),
             ui.visuals().text_color(),
         );

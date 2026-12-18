@@ -1,0 +1,281 @@
+//! The inspector listens to the same prepared paths as the instrument.
+//! No audio thread, graphics resources or synthesis state live in the view.
+use super::*;
+use egui::{ComboBox, ScrollArea, UiBuilder};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Tab {
+    #[default]
+    Place,
+    Paths,
+    Modes,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Handle {
+    Body(usize),
+    Mic(Destination),
+    Kit,
+    Rug,
+}
+
+pub(in super::super) struct Editor {
+    pub(super) camera: view::Camera,
+    pub(super) tab: Tab,
+    pub(super) target: Destination,
+    pub(super) focus: Handle,
+    pub(super) path: [Option<Wall>; 2],
+    pub(super) rear: bool,
+    pub(super) order: [u8; 3],
+    pub(super) chart: chart::Plot,
+}
+impl Default for Editor {
+    fn default() -> Self {
+        Self {
+            camera: Default::default(),
+            tab: Tab::default(),
+            target: Destination::Room(0),
+            focus: Handle::Mic(Destination::Room(0)),
+            path: [Some(Wall::Floor), None],
+            rear: false,
+            order: [0, 1, 0],
+            chart: Default::default(),
+        }
+    }
+}
+
+pub(super) fn key(path: &Arrival) -> [Option<Wall>; 2] {
+    path.ray.bounces.map(|hit| hit.map(|h| h.wall))
+}
+
+pub(super) struct Study {
+    pub g: Geometry,
+    pub id: usize,
+    pub target: Destination,
+    pub mic: Capsule,
+    pub origin: Point,
+    pub paths: Vec<Arrival>,
+    pub bank: Arc<Spectrum>,
+}
+impl Study {
+    pub fn new(k: &Kit, id: usize, target: Destination, rear: bool, bank: Arc<Spectrum>) -> Self {
+        let g = Geometry::new(k);
+        let p = Projector {
+            id,
+            geometry: &g,
+            kit: k,
+            target,
+        };
+        let mic = target.mic(&g);
+        let origin = p.origin(rear);
+        let mut paths = p.images(rear);
+        paths.sort_by(|a, b| a.ray.distance.total_cmp(&b.ray.distance));
+        paths.insert(0, p.arrival(p.ray(origin), rear));
+        Self {
+            g,
+            id,
+            target,
+            mic,
+            origin,
+            paths,
+            bank,
+        }
+    }
+    pub fn selected(&self, editor: &Editor) -> usize {
+        self.paths
+            .iter()
+            .position(|p| key(p) == editor.path)
+            .unwrap_or(0)
+    }
+    pub fn mode(&self, editor: &Editor) -> Option<Mode> {
+        self.bank
+            .modes
+            .iter()
+            .find(|m| m.order == editor.order)
+            .or(self.bank.modes.first())
+            .copied()
+    }
+}
+
+fn environments(ui: &mut Ui, k: &mut Kit) {
+    panel(ui, "Environment", AQUA, |ui| {
+        preset(ui, &mut k.space);
+        dimensions(ui, &mut k.space);
+        ui.separator();
+        quality(ui, &mut k.space);
+    });
+    surfaces(ui, &mut k.space);
+    panel(ui, "Reverberation", GOLD, |ui| decay(ui, &mut k.space));
+}
+
+pub(super) fn mic_name(d: Destination, k: &Kit) -> String {
+    match d {
+        Destination::Room(side) => format!("Room {}", ["L", "R"][side]),
+        Destination::Overhead(side) => format!("Overhead {}", ["L", "R"][side]),
+        Destination::Close(i, bottom) => {
+            let face = k.pieces[i].mic_names(i)[usize::from(bottom)];
+            format!("{} · {face}", NAMES[i])
+        }
+    }
+}
+
+impl Editor {
+    fn choose_mic(&mut self, ui: &mut Ui, k: &Kit, id: usize) {
+        if let Destination::Close(i, _) = self.target
+            && (!k.has(i) || percussion(i) != percussion(id))
+        {
+            self.target = Destination::Close(id, false);
+        }
+        let before = self.target;
+        ComboBox::from_id_salt("destination")
+            .width(170.)
+            .height(525.)
+            .selected_text(mic_name(before, k))
+            .show_ui(ui, |ui| {
+                for target in [
+                    Destination::Room(0),
+                    Destination::Room(1),
+                    Destination::Overhead(0),
+                    Destination::Overhead(1),
+                ] {
+                    ui.selectable_value(&mut self.target, target, mic_name(target, k));
+                }
+                ui.separator();
+                for i in std::iter::once(id).chain(k.bank(percussion(id)).filter(|i| *i != id)) {
+                    for side in 0..2 {
+                        let d = Destination::Close(i, side == 1);
+                        ui.selectable_value(&mut self.target, d, mic_name(d, k));
+                    }
+                }
+            });
+        if self.target != before || matches!(self.focus, Handle::Mic(_)) {
+            self.focus = Handle::Mic(self.target);
+        }
+        if matches!(self.focus, Handle::Body(_)) {
+            self.focus = Handle::Body(id);
+        }
+    }
+    fn study(&self, ui: &Ui, k: &Kit, id: usize) -> Study {
+        Study::new(
+            k,
+            id,
+            self.target,
+            self.rear && matches!(kind(id), KICK | SNARE),
+            spectrum(ui, &k.space),
+        )
+    }
+    pub(super) fn focus(&mut self, handle: Handle) {
+        self.focus = handle;
+        if let Handle::Mic(d) = handle {
+            self.target = d;
+        }
+    }
+}
+
+impl Drums {
+    fn path_bar(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Source");
+            let mut id = self.play.selected;
+            ComboBox::from_id_salt("acoustic-source")
+                .width(125.)
+                .selected_text(NAMES[id])
+                .show_ui(ui, |ui| {
+                    for i in self.kit.bank(self.play.percussion) {
+                        ui.selectable_value(&mut id, i, NAMES[i]);
+                    }
+                });
+            if id != self.play.selected {
+                self.select(id);
+                self.room.focus(Handle::Body(id));
+            }
+            if ui
+                .button("Strike")
+                .on_hover_text("Play the selected source · Space")
+                .clicked()
+            {
+                self.strike();
+            }
+            if matches!(kind(id), KICK | SNARE) {
+                ui.selectable_value(
+                    &mut self.room.rear,
+                    false,
+                    if kind(id) == KICK { "Centre" } else { "Batter" },
+                );
+                ui.selectable_value(&mut self.room.rear, true, "Resonant");
+            }
+            ui.separator();
+            ui.label("Mic");
+            self.room.choose_mic(ui, &self.kit, id);
+            if self.play.bypass_mics {
+                if ui.button("Hear microphones").clicked() {
+                    self.play.bypass_mics = false;
+                }
+            } else if self.kit.ambience != Ambience::Modeled
+                && matches!(self.room.target, Destination::Room(_))
+            {
+                ui.weak("Fixed room recording");
+                if ui.button("Use modeled pair").clicked() {
+                    self.kit.ambience = Ambience::Modeled;
+                }
+            }
+        });
+    }
+
+    fn lab(&mut self, ui: &mut Ui) {
+        self.transport(ui);
+        self.path_bar(ui);
+        let id = self.play.selected;
+        let e = &mut self.room;
+        let k = &mut self.kit;
+        let study = e.study(ui, k, id);
+        let width = ui.available_width();
+        let right = (width * 0.27).clamp(342., 470.);
+        let left = width - right - ui.spacing().item_spacing.x;
+        let height = ui.available_height();
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                vec2(left, height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    let chart_h = (height * 0.255).clamp(158., 365.);
+                    view::show(ui, k, e, &study, chart_h);
+                    chart::show(ui, e, &study);
+                },
+            );
+            ui.allocate_ui_with_layout(
+                vec2(right, height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    inspect::show(ui, k, e, &study);
+                },
+            );
+        });
+        if let Handle::Body(i) = e.focus
+            && i != id
+        {
+            self.select(i);
+        }
+    }
+
+    pub(in super::super) fn room_view(&mut self, ui: &mut Ui) {
+        let size = ui.available_size();
+        let rail = (size.x * 0.184).clamp(305., 395.);
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let mut pane = |name, r| {
+            let mut child = ui.new_child(UiBuilder::new().id_salt(name).max_rect(r));
+            child.set_clip_rect(ui.clip_rect().intersect(r));
+            child
+        };
+        let (left, main) = rect.split_left_right_at_x(rect.left() + rail);
+        ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(&mut pane("room-controls", left), |ui| {
+                environments(ui, &mut self.kit)
+            });
+        self.lab(&mut pane(
+            "room-main",
+            Rect::from_min_max(main.min + vec2(10., 0.), main.max),
+        ));
+    }
+}

@@ -43,6 +43,19 @@ impl Arrival {
     fn score(&self) -> f32 {
         self.gain.iter().map(|v| v * v).sum()
     }
+    /// Small-signal transfer for a unit pressure impulse, with the same
+    /// two material filters and fractional delay as the early-path bank.
+    /// The separate axial component depends on the instrument excitation.
+    pub fn transfer(self, hz: f32) -> rustfft::num_complex::Complex32 {
+        use rustfft::num_complex::Complex32;
+        let w = hz * (std::f32::consts::TAU / RATE);
+        let samples = travel(self.ray.distance);
+        let frac = samples.fract();
+        let delay = Complex32::from_polar(1., -w * samples.floor());
+        let lerp = (1. - frac) + Complex32::from_polar(frac, -w);
+        acoustics::response(self.gain, w) * delay * lerp
+    }
+
     pub(super) fn tap(&self, advance: f32) -> Tap {
         let samples = travel((self.ray.distance - advance).max(0.));
         debug_assert!(samples < (HISTORY - 1) as f32);

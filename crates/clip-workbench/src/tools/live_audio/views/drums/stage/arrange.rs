@@ -172,11 +172,13 @@ impl Drums {
         p.rect_filled(area, 10., plot_bg(ui));
         let base = Kit::default();
         let extent = self.footprint(&base, false, false);
-        let size = ((area.width() - 64.)
-            / extent
-                .x
-                .max((self.kit.spread + self.kit.bar.offset.abs() * 2.) / 180.))
-        .min((area.height() - 70.) / extent.y);
+        let g = placement::Geometry::new(&self.kit);
+        let mic_extent = g.overhead.map(|mic| {
+            let [x, y] = g.bounds.stage(mic.position);
+            vec2((x - 0.5).abs(), (y - 0.36).abs()) * 2.
+        });
+        let extent = extent.max(mic_extent[0]).max(mic_extent[1]);
+        let size = ((area.width() - 64.) / extent.x).min((area.height() - 70.) / extent.y);
         let origin = area.center() - vec2(0.5, 0.36) * size;
         let face = |i, kit: &Kit| Face::place(i, kit, base.pieces[i], false, origin, size);
         let faces = std::array::from_fn(|i| face(i, &self.kit));

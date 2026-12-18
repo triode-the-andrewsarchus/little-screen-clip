@@ -23,6 +23,16 @@ use crate::tools::midi_monitor::input::{Filter, Worker};
 use model::*;
 use sound::{Action, Audio, Pattern, Play, Stroke};
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Desk {
+    #[default]
+    Kit,
+    Focus,
+    Cymbals,
+    Mixer,
+    Room,
+}
+
 #[derive(Default)]
 pub(in crate::tools::live_audio) struct Drums {
     kit: Kit,
@@ -38,7 +48,8 @@ pub(in crate::tools::live_audio) struct Drums {
     flash: [f64; N],
     page: usize,
     reject: Option<usize>,
-    mix_mode: bool,
+    desk: Desk,
+    room: space::Editor,
     view: stage::View,
     moving: Option<(usize, egui::Vec2)>,
     mix_channel: usize,
@@ -77,7 +88,9 @@ impl Drums {
         if self.play.percussion != percussion(i) {
             self.play.solos = 0;
         }
-        if !self.mix_mode || (self.mix_channel < N && self.play.percussion != percussion(i)) {
+        if self.desk != Desk::Mixer
+            || (self.mix_channel < N && self.play.percussion != percussion(i))
+        {
             self.mix_channel = i;
         }
         if self.play.selected != i {
@@ -139,7 +152,7 @@ impl Drums {
             }
         }
         if pressed(egui::Key::Space) {
-            if self.designer.open && !self.pad_view.visible {
+            if self.desk == Desk::Cymbals && !self.pad_view.visible {
                 self.select(self.designer.slot);
             }
             self.trigger(self.play.repeat());
@@ -257,14 +270,14 @@ impl Drums {
                 self.select(TIMP);
             }
             ui.separator();
-            if !self.motion.focused && !self.mix_mode {
+            if self.desk == Desk::Kit {
                 ui.selectable_value(&mut self.view, stage::View::Angled, "Angled");
                 ui.selectable_value(&mut self.view, stage::View::Top, "Top");
                 ui.selectable_value(&mut self.view, stage::View::Arrange, "Arrange")
                     .on_hover_text("Move drums and cymbals with their close mics. Drop on another piece to swap places.");
                 ui.separator();
             }
-            if self.motion.focused && !self.mix_mode {
+            if self.desk == Desk::Focus {
                 if ui.checkbox(&mut self.pad_view.follow, "Follow pads")
                     .on_hover_text("Focus on the last MIDI pad played. Keep this off to watch one instrument while playing the kit.")
                     .changed() && self.pad_view.follow {
@@ -592,7 +605,7 @@ impl Drums {
         let width = (ui.available_width() * 0.38).clamp(410., 610.);
         crate::tools::layout::split(ui, height - 4., width, |left, right| {
             self.transport(right);
-            if self.motion.focused {
+            if self.desk == Desk::Focus {
                 self.focus_view(right);
                 self.inspector(left, setup, reference);
                 return;
@@ -663,7 +676,7 @@ impl Drums {
             &self.kit,
             &self.library.designs,
             priority,
-            self.designer.open && !self.pad_view.visible,
+            self.desk == Desk::Cymbals && !self.pad_view.visible,
         );
         self.motion
             .capture(self.play.selected, &mut self.audio, &self.builder.plates);
@@ -672,24 +685,23 @@ impl Drums {
         if self.pad_view.visible {
             self.tuner.stop();
             self.mapping_view(ui);
-        } else if self.mix_mode {
-            self.mixer(ui, height);
-        } else if self.designer.open {
-            self.tuner.stop();
-            self.cymbal_design(ui);
         } else {
-            self.kit_view(ui, height, setup, reference);
-            // Advance only after the mesh, force and waveform share one sample.
-            self.motion.advance_replay(ui);
+            match self.desk {
+                Desk::Kit | Desk::Focus => {
+                    self.kit_view(ui, height, setup, reference);
+                    // Advance only after the mesh, force and waveform share one sample.
+                    self.motion.advance_replay(ui);
+                }
+                Desk::Mixer => self.mixer(ui, height),
+                Desk::Cymbals => self.cymbal_design(ui),
+                Desk::Room => self.room_view(ui),
+            }
         }
-        if self.page != 1 {
+        if self.page != 1 || !matches!(self.desk, Desk::Kit | Desk::Focus) {
             self.tuner.stop();
         }
-        self.analysis.overlay(
-            ui,
-            area,
-            !self.pad_view.visible && !self.mix_mode && !self.designer.open && self.motion.focused,
-        );
+        self.analysis
+            .overlay(ui, area, !self.pad_view.visible && self.desk == Desk::Focus);
         self.publish_pads();
         self.audio
             .send(self.playing_kit(), self.play, None, &self.builder.plates);
@@ -756,40 +768,45 @@ impl Drums {
 
 impl Drums {
     fn views(&mut self, ui: &mut Ui) {
-        for (focus, label) in [(false, "Kit"), (true, "Focus")] {
+        for (desk, label, tip) in [
+            (Desk::Kit, "Kit", "Play and tune the kit"),
+            (
+                Desk::Focus,
+                "Focus",
+                "Study the selected instrument and compare recordings",
+            ),
+            (
+                Desk::Cymbals,
+                "Cymbals",
+                "Shape a cymbal, cut holes, paint hammer marks and explore its modes",
+            ),
+            (
+                Desk::Mixer,
+                "Mixer",
+                "Mix the channels, set bleed and adjust compression",
+            ),
+            (
+                Desk::Room,
+                "Room",
+                "Place microphones and trace reflection paths and standing waves",
+            ),
+        ] {
             if ui
-                .selectable_label(
-                    !self.pad_view.visible
-                        && !self.mix_mode
-                        && !self.designer.open
-                        && self.motion.focused == focus,
-                    label,
-                )
+                .selectable_label(self.desk == desk && !self.pad_view.visible, label)
+                .on_hover_text(tip)
                 .clicked()
             {
                 self.pad_view.visible = false;
-                self.mix_mode = false;
-                self.designer.open = false;
-                self.motion.focused = focus;
+                self.desk = desk;
+                match desk {
+                    Desk::Cymbals => self.design_metal(self.play.selected),
+                    Desk::Mixer => {
+                        self.mix_channel = self.play.selected;
+                        self.play.solo = 0;
+                    }
+                    _ => {}
+                }
             }
-        }
-        if ui
-            .selectable_label(self.designer.open && !self.pad_view.visible, "Cymbals")
-            .on_hover_text("Shape a cymbal, cut holes, paint hammer marks and explore its modes")
-            .clicked()
-        {
-            self.design_metal(self.play.selected);
-        }
-        if ui
-            .selectable_label(!self.pad_view.visible && self.mix_mode, "Mixer")
-            .clicked()
-        {
-            self.pad_view.visible = false;
-            self.designer.open = false;
-            self.mix_mode = true;
-            self.mix_channel = self.play.selected;
-            self.play.solo = 0;
-            self.tuner.stop();
         }
         if (self.play.solos != 0 || self.play.solo != 0) && ui.button("Clear solo").clicked() {
             self.play.solos = 0;

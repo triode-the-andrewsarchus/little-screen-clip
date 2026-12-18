@@ -1,6 +1,18 @@
 //! Room controls share the same named planes and pressure coefficients as
 //! the path inspector. Surface edits stay independent of the mixer sends.
 use super::*;
+use crate::tools::live_audio::meter::db;
+use egui::Pos2;
+mod chart;
+mod inspect;
+mod studio;
+mod view;
+use acoustics::modes::Mode;
+use placement::{Capsule, Limit, Point, milliseconds};
+use sound::paths::{Arrival, Projector};
+pub(super) use studio::Editor;
+use studio::{Handle, Study, Tab};
+
 use acoustics::modes::Spectrum;
 use acoustics::{Material, Quality};
 use controls::slider;
@@ -169,6 +181,9 @@ pub(super) fn surfaces(ui: &mut Ui, s: &mut Room) {
             assembly(ui, label, &mut walls[wall as usize]);
         }
     });
+    rug_settings(ui, s);
+}
+fn rug_settings(ui: &mut Ui, s: &mut Room) {
     panel(ui, "Drum rug", GOLD, |ui| {
         let r = &mut s.treatment.rug;
         ui.checkbox(&mut r.enabled, "Cover part of the floor");
@@ -206,3 +221,47 @@ pub(super) fn decay(ui: &mut Ui, s: &mut Room) {
     ui.weak(format!("T60    Low {lo:.2}    Mid {mid:.2}    High {hi:.2} s"))
         .on_hover_text(format!("Estimated decay to −60 dB\nVolume   {:.1} m³\nMean free path   {:.2} m\nFloor absorption at 1 kHz   {:.0}%",d.volume,d.free_path,100.*d.faces[Wall::Floor as usize][1]));
 }
+
+pub(super) fn room_bar(ui: &mut Ui, s: &mut Room) {
+    let base = Room::default();
+    slider(
+        ui,
+        "Distance",
+        &mut s.distance,
+        0.9,
+        s.depth - 1.7,
+        base.distance.min(s.depth - 1.7),
+        " m",
+    );
+    slider(
+        ui,
+        "Spacing",
+        &mut s.spacing,
+        0.,
+        s.width - 0.5,
+        base.spacing,
+        " m",
+    );
+    slider(
+        ui,
+        "Mic height",
+        &mut s.height,
+        0.35,
+        s.ceiling - 0.2,
+        base.height,
+        " m",
+    );
+}
+
+pub(super) fn dimensions(ui: &mut Ui, s: &mut Room) {
+    let base = Room::default();
+    slider(ui, "Width", &mut s.width, 3., 10., base.width, " m");
+    slider(ui, "Depth", &mut s.depth, 3.5, 12., base.depth, " m");
+    slider(ui, "Ceiling", &mut s.ceiling, 2.3, 7., base.ceiling, " m");
+    s.distance = s.distance.min(s.depth - 1.7);
+    s.spacing = s.spacing.min(s.width - 0.5);
+    s.height = s.height.min(s.ceiling - 0.2);
+}
+
+#[cfg(test)]
+mod tests;

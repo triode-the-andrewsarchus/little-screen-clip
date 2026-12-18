@@ -27,7 +27,6 @@ pub struct Motion {
     slow_hits: bool,
     speed: usize,
     gain: usize,
-    pub focused: bool,
     pub show_mics: bool,
 }
 impl Motion {
@@ -266,7 +265,7 @@ impl Motion {
         }
         true
     }
-    fn timeline(&mut self, ui: &mut Ui) {
+    fn timeline(&mut self, ui: &mut Ui, focused: bool) {
         let end = self.frames.len().saturating_sub(1) as f32;
         let (rect, res) =
             ui.allocate_exact_size(vec2(ui.available_width(), 42.), Sense::click_and_drag());
@@ -316,10 +315,7 @@ impl Motion {
             FontId::monospace(12.),
             ui.visuals().text_color(),
         );
-        if self.focused
-            && rect.width() > 450.
-            && frame.stick_pose.is_some()
-            && frame.pedal_rim.is_none()
+        if focused && rect.width() > 450. && frame.stick_pose.is_some() && frame.pedal_rim.is_none()
         {
             let contact = match (frame.id, frame.shoulder) {
                 (SNARE, true) => "Tip + hoop",
@@ -335,7 +331,7 @@ impl Motion {
                 trace_color(ui, GOLD),
             );
         }
-        if !self.focused && rect.width() > 355. && self.frames.iter().any(|f| f.force > 0.) {
+        if !focused && rect.width() > 355. && self.frames.iter().any(|f| f.force > 0.) {
             let peak = self.frames.iter().map(|f| f.force).fold(0f32, f32::max);
             p.text(
                 rect.right_top(),
@@ -732,7 +728,7 @@ impl Drums {
         let (area, res) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         let p = ui.painter_at(area);
-        self.motion.timeline(ui);
+        self.motion.timeline(ui, self.desk == Desk::Focus);
         p.rect_filled(area, 10., plot_bg(ui));
         let mics = self.motion.show_mics;
         let wires = id == SNARE && self.kit.pieces[id].wires > 0;

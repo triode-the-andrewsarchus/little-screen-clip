@@ -85,29 +85,33 @@ pub(super) fn controls(
                         ui.checkbox(&mut p.invert, "Reverse polarity");
                     }
                 });
-                slider(ui, "Radius", &mut mic.radial, 0., 1., base.radial, "");
-                slider(
-                    ui,
-                    "Azimuth",
-                    &mut mic.azimuth,
-                    -180.,
-                    180.,
-                    base.azimuth,
-                    "°",
-                );
-                let [near, far] = mic.mic_limits();
-                let (label, reset) = if mic.inside.is_some() {
-                    ("From batter", mic.shell_cm() * 0.5)
-                } else {
-                    ("Distance", base.close)
-                };
-                slider(ui, label, &mut mic.close, near, far, reset, " cm");
-                slider(ui, "Angle", &mut mic.angle, 0., 90., base.angle, "°");
+                placement_controls(ui, &mut mic, base);
                 rejection(ui, geometry, id, source, &mut mic, bottom);
                 p.position_mic(mic, bottom);
             })
         });
     }
+}
+
+pub(super) fn placement_controls(ui: &mut Ui, mic: &mut Piece, base: Piece) {
+    slider(ui, "Radius", &mut mic.radial, 0., 1., base.radial, "");
+    slider(
+        ui,
+        "Azimuth",
+        &mut mic.azimuth,
+        -180.,
+        180.,
+        base.azimuth,
+        "°",
+    );
+    let [near, far] = mic.mic_limits();
+    let (label, reset) = if mic.inside.is_some() {
+        ("From batter", mic.shell_cm() * 0.5)
+    } else {
+        ("Distance", base.close)
+    };
+    slider(ui, label, &mut mic.close, near, far, reset, " cm");
+    slider(ui, "Angle", &mut mic.angle, 0., 90., base.angle, "°");
 }
 
 pub(super) fn polar(ui: &mut Ui, pattern: &mut Polar, ink: Color32) {

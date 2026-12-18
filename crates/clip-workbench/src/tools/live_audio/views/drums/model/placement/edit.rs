@@ -8,6 +8,13 @@ pub enum Destination {
     Room(usize),
 }
 
+impl Bounds {
+    pub fn place(&self, k: &mut Kit, id: usize, position: Point) {
+        let [x, y] = self.stage(position);
+        k.move_piece(id, [x.clamp(0., 1.), y.clamp(0., 0.72)]);
+    }
+}
+
 impl Destination {
     pub fn mic(self, g: &Geometry) -> Capsule {
         match self {

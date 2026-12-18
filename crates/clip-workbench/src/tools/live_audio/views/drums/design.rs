@@ -38,7 +38,6 @@ enum Page {
 
 #[derive(Default)]
 pub(super) struct Editor {
-    pub open: bool,
     pub slot: usize,
     bottom: bool,
     show_dents: bool,
@@ -108,14 +107,13 @@ impl Drums {
             .find(|&i| metal(i) && self.kit.has(i))
             .unwrap_or(HAT);
         self.select(id);
-        self.mix_mode = false;
         self.pad_view.visible = false;
-        self.designer.open = true;
+        self.desk = Desk::Cymbals;
         self.designer.switch(id, false);
     }
 
     pub(super) fn design_priority(&mut self) -> usize {
-        if !self.designer.open {
+        if self.desk != Desk::Cymbals {
             return self.play.selected;
         }
         if !self.kit.has(self.designer.slot) {

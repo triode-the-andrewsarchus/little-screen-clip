@@ -361,7 +361,7 @@ impl Drums {
                 place = ui.button("Place microphones").clicked();
             });
             if place {
-                self.mix_mode = false;
+                self.desk = Desk::Kit;
                 self.select(id);
                 self.page = 2;
                 self.motion.show_mics = true;
@@ -470,7 +470,6 @@ impl Drums {
         }
         let ids = self.kit.bank(self.play.percussion);
         let geometry = placement::Geometry::new(&self.kit);
-        let base = Room::default();
         panel(ui, "Live room", BLUE, |ui| {
             space::preset(ui, &mut self.kit.space);
             space::quality(ui, &mut self.kit.space);
@@ -487,42 +486,11 @@ impl Drums {
                 ids,
                 self.kit.placement.room_yaw,
             );
-            slider(
-                ui,
-                "Distance",
-                &mut s.distance,
-                0.9,
-                s.depth - 1.7,
-                base.distance.min(s.depth - 1.7),
-                " m",
-            );
-            slider(
-                ui,
-                "Spacing",
-                &mut s.spacing,
-                0.,
-                s.width - 0.5,
-                base.spacing,
-                " m",
-            );
-            slider(
-                ui,
-                "Mic height",
-                &mut s.height,
-                0.35,
-                s.ceiling - 0.2,
-                base.height,
-                " m",
-            );
+            space::room_bar(ui, s);
         });
         let s = &mut self.kit.space;
         panel(ui, "Dimensions & decay", GOLD, |ui| {
-            slider(ui, "Width", &mut s.width, 3., 10., base.width, " m");
-            slider(ui, "Depth", &mut s.depth, 3.5, 12., base.depth, " m");
-            slider(ui, "Ceiling", &mut s.ceiling, 2.3, 7., base.ceiling, " m");
-            s.distance = s.distance.min(s.depth - 1.7);
-            s.spacing = s.spacing.min(s.width - 0.5);
-            s.height = s.height.min(s.ceiling - 0.2);
+            space::dimensions(ui, s);
             space::decay(ui, s);
         });
         space::surfaces(ui, s);
