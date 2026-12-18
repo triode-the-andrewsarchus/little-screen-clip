@@ -8,6 +8,7 @@ use exchange::{Banks, Release};
 mod room;
 mod scene;
 mod sympathy;
+mod transition;
 use super::{
     model::*,
     surface::{Buzz, bed_pickup, construction::Plates},
@@ -19,6 +20,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering::Relaxed},
 };
+use transition::Transition;
 mod output;
 mod pattern;
 pub(super) mod performance;

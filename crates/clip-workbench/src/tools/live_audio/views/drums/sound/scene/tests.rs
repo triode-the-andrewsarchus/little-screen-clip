@@ -85,7 +85,7 @@ fn rapid_mic_drag_keeps_the_wave_and_converges_to_the_last_endpoint() {
         }
         changed += (a.mics[2].direct - fixed.mics[2].direct).abs();
         if n > 3500 {
-            assert_eq!(a.mics[2].fade, 0);
+            assert!(!a.mics[2].motion.moving());
             assert!((a.mics[2].direct - final_mic.mics[2].direct).abs() < 2e-6);
         }
     }

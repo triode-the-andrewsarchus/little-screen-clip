@@ -469,10 +469,7 @@ const MOTION: u16 = 240; // 5 ms at 48 kHz, two fixed read positions
 pub(super) struct Mics {
     pub(super) history: History,
     pub(super) current: Box<Pickup>,
-    previous: Option<Box<Pickup>>,
-    pending: Option<Box<Pickup>>,
-    queued: bool,
-    pub(super) fade: u16,
+    pub(super) motion: Transition<Pickup>,
     pub(super) raw: f32,
     pub(super) direct: f32,
     pub(super) pair: [f32; 2],
@@ -482,10 +479,7 @@ impl Mics {
         Self {
             history: History::new(),
             current: Box::default(),
-            previous: None,
-            pending: None,
-            fade: 0,
-            queued: false,
+            motion: Transition::default(),
             raw: 0.,
             direct: 0.,
             pair: [0.; 2],
@@ -495,33 +489,23 @@ impl Mics {
         self.current = scene::Source::new(i, k, &Geometry::new(k)).listen(i, k, solo);
     }
 
-    // Return even the obsolete allocation to the producer. During a
-    // continuous drag complete the audible fade and keep just its newest
-    // successor. No growing stack of sources and no jumps back mid-fade.
-    pub(super) fn offer(&mut self, next: Box<Pickup>) -> Option<Box<Pickup>> {
-        if self.fade > 0 {
-            self.queued = true;
-            self.pending.replace(next)
-        } else {
-            self.begin(next)
+    fn start(quiet: usize) -> impl FnOnce(&Pickup, &mut Pickup) -> u16 {
+        move |current, next| {
+            if quiet >= HISTORY {
+                return 0;
+            }
+            next.inherit(current);
+            MOTION
         }
     }
 
-    fn begin(&mut self, mut next: Box<Pickup>) -> Option<Box<Pickup>> {
-        if self.history.quiet < HISTORY {
-            next.inherit(&self.current);
-            self.fade = MOTION;
-        }
-        self.previous
-            .replace(std::mem::replace(&mut self.current, next))
+    pub(super) fn offer(&mut self, next: Box<Pickup>) -> Option<Box<Pickup>> {
+        self.motion
+            .offer(&mut self.current, next, Self::start(self.history.quiet))
     }
 
     pub(super) fn retire(&mut self) {
-        self.fade = 0;
-        if self.queued {
-            std::mem::swap(&mut self.current, self.pending.as_mut().unwrap());
-            self.queued = false;
-        }
+        self.motion.retire(&mut self.current);
         self.current.clear();
         self.history.pressure.fill([0.; 4]);
         self.history.line.fill([0.; 6]);
@@ -586,7 +570,7 @@ impl Mics {
             // Once the entire circular history is empty, its position is
             // immaterial. Keep the proximity filters alive through the tail.
             if self.history.quiet >= self.history.line.len()
-                && self.fade == 0
+                && !self.motion.moving()
                 && path.bass.iter().all(|v| v.abs() < 1e-20)
             {
                 self.current.bass.fill(0.);
@@ -599,7 +583,7 @@ impl Mics {
             self.history.quiet = 0;
         }
         self.history.emit(id, source, radiation, path.corner);
-        if self.fade == 0 {
+        if !self.motion.moving() {
             self.current.collect(&self.history, id, buses);
             self.direct = self.current.direct;
             self.pair = self.current.pair;
@@ -610,13 +594,11 @@ impl Mics {
     }
 
     fn crossfade(&mut self, id: usize, buses: &mut Levels) {
-        let old = self.previous.as_mut().unwrap();
+        let (old, old_gain) = self.motion.previous().unwrap();
         let mut a = Levels::default();
         let mut b = Levels::default();
         old.collect(&self.history, id, &mut a);
         self.current.collect(&self.history, id, &mut b);
-        let t = f32::from(self.fade) / f32::from(MOTION);
-        let old_gain = t * t * (3. - 2. * t);
         let blend = |prev: f32, next: f32| prev * old_gain + next * (1. - old_gain);
         for ((out, x), y) in buses
             .iter_mut()
@@ -628,11 +610,7 @@ impl Mics {
         }
         self.direct = blend(old.direct, self.current.direct);
         self.pair = [0, 1].map(|i| blend(old.pair[i], self.current.pair[i]));
-        self.fade -= 1;
-        if self.fade == 0 && self.queued {
-            let next = self.pending.take().unwrap();
-            self.pending = self.begin(next);
-            self.queued = false;
-        }
+        self.motion
+            .advance(&mut self.current, Self::start(self.history.quiet));
     }
 }
