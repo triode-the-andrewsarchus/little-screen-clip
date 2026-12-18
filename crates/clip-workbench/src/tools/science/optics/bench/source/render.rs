@@ -174,6 +174,40 @@ impl Render<'_> {
         Ok(samples)
     }
 
+    fn expose_rows(
+        &self,
+        top: u32,
+        pixels: &mut [Pixel],
+        guides: &mut [(Guide, RgbaImage)],
+        progress: &super::super::plate::Progress,
+    ) -> Result<(), String> {
+        let width = self.size[0] as usize;
+        let tile = self.tile(top, (pixels.len() / width) as u32)?;
+        for (row, (out, texels)) in pixels
+            .chunks_exact_mut(width)
+            .zip(tile.chunks_exact(width))
+            .enumerate()
+        {
+            if self.cancel.load(Ordering::Relaxed) {
+                return Err("Cancelled".into());
+            }
+            for (x, (pixel, texel)) in out.iter_mut().zip(texels).enumerate() {
+                let s = texel.edited;
+                let light = if self.d.mode == Mode::Painted || s.sky {
+                    Light::default()
+                } else {
+                    self.shading.at(s.normal, s.layer, luma(s.intensity) as f64)
+                };
+                *pixel = texel.expose(self.d, light);
+                for (guide, image) in guides.iter_mut() {
+                    image[(x as u32, top + row as u32)] = guide.color(s, *pixel, light);
+                }
+            }
+            progress.advance();
+        }
+        Ok(())
+    }
+
     fn run(
         &self,
         preview: bool,
@@ -198,26 +232,18 @@ impl Render<'_> {
             }
         }
         progress.begin("Source rows", h as usize);
-        for top in (0..h).step_by(32) {
-            let tile = self.tile(top, (h - top).min(32))?;
-            for (row, samples) in tile.chunks_exact(w as usize).enumerate() {
-                if self.cancel.load(Ordering::Relaxed) {
-                    return Err("Cancelled".into());
-                }
-                for (x, texel) in samples.iter().enumerate() {
-                    let s = texel.edited;
-                    let light = if d.mode == Mode::Painted || s.sky {
-                        Light::default()
-                    } else {
-                        self.shading.at(s.normal, s.layer, luma(s.intensity) as f64)
-                    };
-                    let pixel = texel.expose(d, light);
-                    pixels.push(pixel);
-                    for (guide, image) in &mut guides {
-                        image[(x as u32, top + row as u32)] = guide.color(s, pixel, light);
-                    }
-                }
-                progress.advance();
+        // Keep the complete set of geometry, paint and irradiance scratch
+        // below 65,536 texels per worker even on wide original photographs.
+        let lines = (65536 / w).clamp(1, 32);
+        pixels.resize((w * h) as usize, Pixel::default());
+        let strips = pixels.chunks_mut((w * lines) as usize).enumerate();
+        if guides.is_empty() {
+            clip_optics::try_tiles(strips, |(k, out)| {
+                self.expose_rows(k as u32 * lines, out, &mut [], progress)
+            })?;
+        } else {
+            for (k, out) in strips {
+                self.expose_rows(k as u32 * lines, out, &mut guides, progress)?;
             }
         }
         let origin = match d.mode {

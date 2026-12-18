@@ -170,23 +170,24 @@ impl Settings {
                 .all(|nm| (380.0..=780.).contains(&nm))
     }
 
-    pub fn valid(&self) -> bool {
-        self.sampling_valid()
-            && (0.0..=1.).contains(&self.coherent)
+    fn illumination_valid(&self) -> bool {
+        (0.0..=1.).contains(&self.coherent)
             && self.amplitude.len() <= 4096
             && self.phase.len() <= 4096
             && self.analyzer.abs() <= 180.
             && self.polarized.valid()
+    }
+
+    pub fn valid(&self) -> bool {
+        self.sampling_valid()
+            && self.illumination_valid()
             && self.exposure.abs() <= 32.
             && (1.0..=14.).contains(&self.log_span)
             && self.relay.lenses.iter().all(|l| l.valid())
             && self.mask.valid()
             && self.experiment.valid()
             && self.train.valid()
-            && self.patch.is_none_or(|r| {
-                r.center_mm.into_iter().all(|v| v.abs() <= 1000.)
-                    && r.size_mm.into_iter().all(|v| (1e-9..=2000.).contains(&v))
-            })
+            && self.patch.is_none_or(|r| r.valid())
     }
 
     fn coherence(&self) -> f64 {

@@ -268,57 +268,50 @@ pub(super) fn textures(
 ) -> Result<Vec<Tile>, String> {
     use View::*;
     let mut tiles = vec![];
-    let (views, has_phase): (&[View], bool) = if result.vector {
-        (
-            &[
-                Input,
-                Intermediate,
-                Output,
-                IntermediatePhase,
-                Spatial,
-                DetectorLog,
-                InputPhase,
-                Second,
-                SecondPhase,
-                SpatialPhase,
-                OutputPhase,
-                Polarization,
-                Circular,
-            ],
-            result.ensemble.is_none(),
-        )
+    let views: &[View] = if result.vector {
+        &[
+            Input,
+            Intermediate,
+            Output,
+            IntermediatePhase,
+            Spatial,
+            DetectorLog,
+            InputPhase,
+            Second,
+            SecondPhase,
+            SpatialPhase,
+            OutputPhase,
+            Polarization,
+            Circular,
+        ]
     } else {
-        (
-            &[
-                Input,
-                Log,
-                Output,
-                Mask,
-                MaskPhase,
-                Difference,
-                Spectrum,
-                Intensity,
-                Phase,
-                Filtered,
-                InputPhase,
-                OutputPhase,
-                Psf,
-                Mtf,
-                Ptf,
-                Polarization,
-                Circular,
-            ],
-            s.coherence() == 1.,
-        )
+        &[
+            Input,
+            Log,
+            Output,
+            Mask,
+            MaskPhase,
+            Difference,
+            Spectrum,
+            Intensity,
+            Phase,
+            Filtered,
+            InputPhase,
+            OutputPhase,
+            Psf,
+            Mtf,
+            Ptf,
+            Polarization,
+            Circular,
+        ]
     };
     for &view in views {
         cancelled(cancel)?;
-        if (view == OutputPhase && !has_phase)
-            || (result.emitter.is_some() && matches!(view, InputPhase | Phase))
-            || (!result.vector
-                && result.emitter.is_none()
-                && matches!(view, Polarization | Circular))
-        {
+        if view.phase() && !result.has_phase(view) {
+            continue;
+        }
+        let stokes = matches!(view, Polarization | Circular);
+        if stokes && !result.vector && result.emitter.is_none() {
             continue;
         }
         let Some(data) = result.plane(view.plane()) else {
@@ -328,9 +321,7 @@ pub(super) fn textures(
         let g = field.grid();
         let pixels = match view {
             Output => rgb(&colors.output, g, s.normalize, s.exposure),
-            _ if result.vector || matches!(view, Polarization | Circular) => {
-                vector::pixels(result, data, view, s)
-            }
+            _ if result.vector || stokes => vector::pixels(result, data, view, s),
             Input => rgb(&colors.input, g, false, 0.),
             Difference => rgb(&colors.difference, g, false, s.exposure),
             _ => mono(field, view, s.log_span),

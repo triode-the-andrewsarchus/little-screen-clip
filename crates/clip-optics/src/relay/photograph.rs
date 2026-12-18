@@ -261,6 +261,9 @@ impl Exposure<'_> {
         sample: impl Fn(usize) -> C + Send + Sync,
     ) -> Result<Signal, String> {
         self.pupil()?;
+        if patch.is_some_and(|p| !p.valid()) {
+            return Err("Invalid template region.".into());
+        }
         if !(0.0..=1.).contains(&coherent) {
             return Err("Invalid coherent fraction.".into());
         }

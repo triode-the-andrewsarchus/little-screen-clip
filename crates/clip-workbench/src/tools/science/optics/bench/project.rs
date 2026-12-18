@@ -145,19 +145,23 @@ impl Part {
             && self.film.valid()
             && self.limits.valid()
             && self.finish.valid()
-            && self
-                .light
-                .stress
-                .is_none_or(|plate| self.kind == Retarder && plate.valid())
-            && self.crystal.is_none_or(|c| self.kind == Slab && c.valid())
-            && self
-                .lens
-                .as_ref()
-                .is_none_or(|l| self.kind == Thick && l.valid())
-            && self
-                .custom_glass
-                .as_ref()
-                .is_none_or(|g| self.kind == GlassShape && g.valid())
+            && self.valid_profile()
+    }
+
+    fn valid_profile(&self) -> bool {
+        match (
+            &self.light.stress,
+            &self.crystal,
+            &self.lens,
+            &self.custom_glass,
+        ) {
+            (None, None, None, None) => true,
+            (Some(plate), None, None, None) => self.kind == Retarder && plate.valid(),
+            (None, Some(c), None, None) => self.kind == Slab && c.valid(),
+            (None, None, Some(l), None) => self.kind == Thick && l.valid(),
+            (None, None, None, Some(g)) => self.kind == GlassShape && g.valid(),
+            _ => false,
+        }
     }
     pub fn min_half(&self) -> f64 {
         match self.kind {

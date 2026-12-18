@@ -669,7 +669,7 @@ fn wavelengths(ui: &mut Ui, s: &mut Settings) {
 }
 
 impl ResultSet {
-    fn has_phase(&self, view: View) -> bool {
+    pub(super) fn has_phase(&self, view: View) -> bool {
         (self.emitter.is_none() || matches!(view.plane(), Plane::Mask | Plane::Otf))
             && view.plane() != Plane::Psf
             && view != View::Difference

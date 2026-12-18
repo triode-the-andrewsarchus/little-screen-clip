@@ -271,6 +271,11 @@ pub struct Region {
 }
 
 impl Region {
+    pub fn valid(&self) -> bool {
+        self.center_mm.iter().all(|v| v.abs() <= 1000.)
+            && self.size_mm.iter().all(|v| (1e-9..=2000.).contains(v))
+    }
+
     /// Apodizes the selected object patch with a separable Hann window.
     pub fn window(self, object: &Field, remove_mean: bool) -> Field {
         let [cx, cy] = self.center_mm;

@@ -329,12 +329,12 @@ pub(super) fn render(
     result.output_light = colors.stokes.finish(ctx, s, assets, nm);
     result.warnings.sort();
     result.warnings.dedup();
-    result.tiles = display::textures(ctx, &result, &colors, s, cancel)?;
     result.coherent = if result.vector {
         result.ensemble.is_none()
     } else {
         s.coherence() == 1.
     };
+    result.tiles = display::textures(ctx, &result, &colors, s, cancel)?;
     result.difference = colors.difference.into_iter().map(|d| d[1]).collect();
     result.millis = start.elapsed().as_millis();
     Ok(result)
