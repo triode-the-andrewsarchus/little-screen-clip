@@ -280,8 +280,8 @@ mod tests {
                 direct.distance
             })
         };
-        for (_, room) in Room::PRESETS {
-            k.space = room;
+        for preset in Room::PRESETS {
+            k.space = preset.room;
             assert!(k.valid());
             let [left, right] = arrivals(&k);
             assert!(left < right);

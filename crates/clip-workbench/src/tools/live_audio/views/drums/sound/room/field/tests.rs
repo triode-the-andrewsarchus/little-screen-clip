@@ -56,7 +56,8 @@ fn schroeder(data: &[[[f32; 2]; 3]], hz: f32) -> f32 {
 
 #[test]
 fn measured_octave_decays_track_boundary_losses() {
-    for (name, mut space) in Room::PRESETS.into_iter().take(4) {
+    for preset in Room::PRESETS.into_iter().take(4) {
+        let (name, mut space) = (preset.name, preset.room);
         // The diffuse-field decay law applies above the modal crossover.
         space.treatment.modes = false;
         let k = Kit {
@@ -88,7 +89,8 @@ fn crossover_energy_agrees_with_long_reflections_over_a_volume() {
     let fft = FftPlanner::new().plan_fft_forward(count);
     let mut wave = vec![Complex32::default(); count];
     for (index, reference_db) in [(0, 4.50), (1, 0.91), (2, 7.23), (3, -1.29)] {
-        let (name, space) = Room::PRESETS[index];
+        let preset = Room::PRESETS[index];
+        let (name, space) = (preset.name, preset.room);
         let mut k = Kit {
             space,
             overhead: 0.,
@@ -208,7 +210,7 @@ fn stereo_capture_keeps_its_fixed_view_and_never_convolves_the_virtual_field() {
     assert!((current.dry(&m) - 0.21).abs() < 1e-6);
 
     let mut moved = k;
-    moved.space = Room::PRESETS[3].1;
+    moved.space = Room::PRESETS[3].room;
     moved.placement.kit_x += 0.35;
     let prior = Capture::new(&moved, 4);
     let (mut one, mut two) = (Captured::new(), Captured::new());
@@ -288,7 +290,7 @@ fn changing_a_live_room_starts_on_the_old_sample_and_finishes_the_latest_edit() 
             h.pos = n + 1;
         }
         if (2800..6200).contains(&n) && n % 100 == 0 {
-            target.kit.space = Room::PRESETS[(n / 100) % 4].1;
+            target.kit.space = Room::PRESETS[(n / 100) % Room::PRESETS.len()].room;
             target.kit.room = n as f32 / 7000.;
             target.kit.ambience = if n < 5000 {
                 Ambience::ALL[(n / 100) % 4].0

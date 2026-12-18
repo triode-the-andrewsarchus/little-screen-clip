@@ -44,6 +44,24 @@ fn assembly(ui: &mut Ui, label: &str, material: &mut Material) {
     });
 }
 
+pub(super) fn preset(ui: &mut Ui, room: &mut Room) {
+    let current = room.preset();
+    let width = ui.available_width().min(252.);
+    let menu = egui::ComboBox::from_id_salt("drum-acoustic-presets")
+        .width(width)
+        .selected_text(current.map_or("Custom room", |p| p.name))
+        .show_ui(ui, |ui| {
+            for preset in Room::PRESETS {
+                ui.selectable_value(room, preset.room, preset.name)
+                    .on_hover_text(preset.description);
+            }
+        });
+    menu.response.on_hover_text(current.map_or(
+        "Load room dimensions, surfaces and room mic spacing.",
+        |p| p.description,
+    ));
+}
+
 pub(super) fn quality(ui: &mut Ui, s: &mut Room) {
     ui.horizontal_wrapped(|ui|{
         for (q,name,help) in [

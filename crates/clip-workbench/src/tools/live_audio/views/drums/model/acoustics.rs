@@ -8,6 +8,7 @@ use super::{Deserialize, Room, Serialize};
 mod tests;
 
 pub mod modes;
+mod presets;
 
 pub type Bands = [f32; 3];
 
@@ -179,7 +180,7 @@ pub struct Treatment {
 
 impl Default for Treatment {
     fn default() -> Self {
-        Self::STUDIO
+        Room::default().treatment
     }
 }
 impl Treatment {
@@ -193,42 +194,12 @@ impl Treatment {
             reflected_coupling: false,
         }
     }
-    // Wall order is the order of Wall::ALL.
-    pub const STUDIO: Self = {
-        use Material::*;
-        Self::new(
-            [Wood, Drywall, Drapes, Brick, Hardwood, Ceiling],
-            Rug::new(2.5, false),
-        )
-    };
-    pub const BOOTH: Self = {
-        use Material::*;
-        Self::new(
-            [Panel, Drapes, Panel, Drywall, Padded, Ceiling],
-            Rug::new(1.6, false),
-        )
-    };
-    pub const GARAGE: Self = {
-        use Material::*;
-        Self::new(
-            [Brick, Brick, Wood, Concrete, Concrete, Drywall],
-            Rug::new(2., false),
-        )
-    };
-    pub const HALL: Self = {
-        use Material::*;
-        Self::new(
-            [Brick, Brick, Wood, Drapes, Hardwood, Wood],
-            Rug::new(4.5, false),
-        )
-    };
-
     pub(super) fn legacy() -> Self {
         // Existing sessions keep the decay settings they saved.
         Self {
             physical: false,
             modes: false,
-            ..Self::STUDIO
+            ..Self::default()
         }
     }
 

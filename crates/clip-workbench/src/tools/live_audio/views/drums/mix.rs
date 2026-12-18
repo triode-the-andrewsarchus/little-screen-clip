@@ -473,13 +473,7 @@ impl Drums {
         let s = &mut self.kit.space;
         let base = Room::default();
         panel(ui, "Live room", BLUE, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (name, room) in Room::PRESETS {
-                    if ui.selectable_label(*s == room, name).clicked() {
-                        *s = room;
-                    }
-                }
-            });
+            space::preset(ui, s);
             space::quality(ui, s);
             room_plan(ui, s, self.play.selected, &geometry, ids);
             slider(

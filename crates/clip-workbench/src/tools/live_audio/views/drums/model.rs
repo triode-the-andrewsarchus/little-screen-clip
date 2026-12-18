@@ -1179,68 +1179,10 @@ pub struct Room {
 }
 impl Default for Room {
     fn default() -> Self {
-        Self::PRESETS[1].1
+        Self::PRESETS[1].room
     }
 }
 impl Room {
-    pub const PRESETS: [(&'static str, Self); 4] = [
-        (
-            "Booth",
-            Self {
-                width: 3.2,
-                depth: 4.,
-                ceiling: 2.5,
-                distance: 1.45,
-                spacing: 0.8,
-                height: 1.1,
-                rt60: 0.24,
-                damping: 0.82,
-                treatment: acoustics::Treatment::BOOTH,
-            },
-        ),
-        (
-            "Studio",
-            Self {
-                width: 5.,
-                depth: 6.5,
-                ceiling: 3.2,
-                distance: 2.8,
-                spacing: 1.8,
-                height: 1.55,
-                rt60: 0.62,
-                damping: 0.55,
-                treatment: acoustics::Treatment::STUDIO,
-            },
-        ),
-        (
-            "Garage",
-            Self {
-                width: 4.,
-                depth: 7.,
-                ceiling: 2.6,
-                distance: 4.2,
-                spacing: 2.,
-                height: 1.2,
-                rt60: 1.13,
-                damping: 0.28,
-                treatment: acoustics::Treatment::GARAGE,
-            },
-        ),
-        (
-            "Hall",
-            Self {
-                width: 9.,
-                depth: 12.,
-                ceiling: 6.,
-                distance: 6.,
-                spacing: 3.,
-                height: 1.8,
-                rt60: 2.25,
-                damping: 0.37,
-                treatment: acoustics::Treatment::HALL,
-            },
-        ),
-    ];
     fn valid(self) -> bool {
         [
             (self.width, 3., 10.),

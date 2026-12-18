@@ -180,3 +180,49 @@ fn modal_budget_preserves_degenerate_families_and_excludes_dc() {
         }
     }
 }
+
+#[test]
+fn rooms_fit_the_default_rig_and_remain_editable_after_round_trip() {
+    use super::super::placement::Geometry;
+    let kit = Kit::default();
+    for p in Room::PRESETS {
+        let mut k = Kit {
+            space: p.room,
+            ..kit
+        };
+        assert!(k.valid(), "{}", p.name);
+        let g = Geometry::new(&k);
+        let label = k.space.preset().unwrap().name;
+        for mic in g.room {
+            assert!(!mic.adjusted, "{label} · {:?}", mic.position);
+        }
+        let encoded = serde_json::to_string(&k).unwrap();
+        let changed: Kit = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(changed.space, k.space);
+        assert_eq!(changed.placement, kit.placement);
+        k.space.width += 0.05;
+        assert!(k.valid() && k.space.preset().is_none());
+        assert_eq!(label, p.name);
+    }
+}
+
+#[test]
+fn treatment_and_dimensions_distinguish_the_room_choices() {
+    let get = |name| {
+        Room::PRESETS
+            .into_iter()
+            .find(|p| p.name == name)
+            .unwrap()
+            .room
+    };
+    let t = |name| get(name).decay().seconds[1];
+    assert_eq!(t("Anechoic"), 0.);
+    assert!(get("Anechoic").spectrum().modes.is_empty());
+    assert!(get("Basement").treatment.rug.enabled);
+    assert!(t("Booth") < t("Bedroom") && t("Bedroom") < t("Live room"));
+    assert!(t("Vintage rock") > t("Studio"));
+    let s = get("Stairwell");
+    assert!(s.height > 4. && s.ceiling > 2. * s.width);
+    let first = s.spectrum().modes[0];
+    assert_eq!(first.order, [0, 0, 1]);
+}
