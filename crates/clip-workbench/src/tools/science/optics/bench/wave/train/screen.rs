@@ -65,8 +65,7 @@ impl Setup {
         let g = field.grid();
         let nm = g.nm();
         let mut next = 0;
-        let mut row = vec![[0.; 2]; g.side()];
-        let mut alias = false;
+        let mut sampling = super::sampling::PhaseCheck::new(g.side());
         field.try_map(|x,y,v|{
             let j=next%g.side();
             if j==0{cancelled(cancel)?;}
@@ -82,14 +81,12 @@ impl Setup {
             if !pair.iter().all(|u|u.abs()<1e12){
                 return Err(format!("Phase at ({x:.5},{y:.5}) mm exceeds numerical precision."));
             }
-            let jump=|prior:[f64;2]|(0..2).any(|k|(prior[k]-pair[k]).abs()>0.5);
-            alias|=j>0&&jump(row[j-1])||next>=g.side()&&jump(row[j]);
-            row[j]=pair;
+            sampling.track(Some(pair));
             next+=1;
             let h=phasor(cycles)*(a*(-std::f64::consts::TAU*k*d/g.wavelength_mm()).exp());
             Ok(jones::element(v,axis,[h,h*phasor(delay/nm)]))
         })?;
-        if alias {
+        if sampling.alias {
             notes.push("Screen phase or retardance exceeds half a cycle per sample at some locations. Check wrapped discontinuities or refine sampling.".into());
         }
         Ok(())

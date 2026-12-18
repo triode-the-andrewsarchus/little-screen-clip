@@ -951,17 +951,8 @@ impl Path {
             }
             Slide => self.slides.push((h / p.half, p.negative)),
             _ => {
-                let h = h / p.half;
-                let cos = self.ray.d.dot(&p.axis());
-                let a = p.light.axis
-                    + if p.kind == Polarizer {
-                        p.light.gradient * h
-                    } else {
-                        0.
-                    };
-                let (s, c) = a.to_radians().sin_cos();
                 self.light
-                    .filter_at(p, h, nm, cos, (s * cos).atan2(c).to_degrees());
+                    .filter_at(p, [0., h / p.half], nm, self.ray.d.push(0.));
             }
         }
         None

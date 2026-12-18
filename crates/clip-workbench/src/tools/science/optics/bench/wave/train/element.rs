@@ -6,6 +6,7 @@ use super::super::super::{
     grin,
     lens::{Form, Prescription},
 };
+use super::sampling::PhaseCheck;
 use super::*;
 use clip_optics::{
     field::{jones, phasor},
@@ -101,24 +102,19 @@ impl<'a> Glass<'a> {
         let g = field.grid();
         let r = self.part.half;
         let mut invalid = false;
-        let mut undersampled = false;
-        let mut previous = 0.;
-        let mut last_y = f64::NAN;
+        let mut sampling = PhaseCheck::new(g.side());
         field.map(|x, y, beam| {
             let y = y - dy;
             if x * x + y * y > r * r {
-                last_y = f64::NAN;
+                sampling.track(None);
                 return [C::default(); 2];
             }
             let Some((length, opd)) = self.path(x, y) else {
                 invalid = true;
+                sampling.track(None);
                 return [C::default(); 2];
             };
-            if last_y == y && (opd - previous).abs() > g.wavelength_mm() * 0.5 {
-                undersampled = true;
-            }
-            previous = opd;
-            last_y = y;
+            sampling.track(Some([opd / g.wavelength_mm(); 2]));
             let t = self.amplitude
                 * self.attenuation.powf(length / 20.)
                 * phasor(opd / g.wavelength_mm());
@@ -130,7 +126,7 @@ impl<'a> Glass<'a> {
                     .into(),
             );
         }
-        if undersampled {
+        if sampling.alias {
             warnings.push(format!(
                 "{} OPD changes by more than half a wavelength per sample.",
                 self.part.name()
@@ -153,16 +149,30 @@ fn transmit(part: &Part, beam: [C; 2], h: f64, nm: f64) -> [C; 2] {
             l.axis + l.gradient * h,
             [C::from(1.), C::from(l.leakage.sqrt())],
         ),
-        Retarder => jones::element(
-            beam,
-            l.axis,
-            [C::from(1.), phasor(l.retardance_nm(h, 1.) / nm)],
-        ),
         Rotator => {
             let (s, c) = (l.axis + l.gradient * h).to_radians().sin_cos();
             [beam[0] * c - beam[1] * s, beam[0] * s + beam[1] * c]
         }
         _ => beam,
+    }
+}
+
+fn retarder(field: &mut Jones, p: &Part, dy: f64, notes: &mut Vec<String>) {
+    let g = field.grid();
+    let mut sampling = PhaseCheck::new(g.side());
+    field.map(|x, y, v| {
+        let y = y - dy;
+        if x * x + y * y > p.half * p.half {
+            sampling.track(None);
+            return v;
+        }
+        let (axis, paths) = p.light.retarder([x / p.half, y / p.half], 1.);
+        let cycles = paths.map(|d| d / g.nm());
+        sampling.track(Some(cycles));
+        jones::element(v, axis, cycles.map(phasor))
+    });
+    if sampling.alias {
+        notes.push("Retarder phase changes by over half a cycle per sample. Check discontinuities and increase sampling.".into());
     }
 }
 
@@ -245,7 +255,8 @@ pub(super) fn apply(
                 .count();
             attenuate(v, open as f64 / 8.)
         }),
-        Filter | Retarder | Polarizer | Rotator => field.map(|x, y, v| {
+        Retarder => retarder(field, p, dy, warnings),
+        Filter | Polarizer | Rotator => field.map(|x, y, v| {
             let y = y - dy;
             if x * x + y * y <= r * r {
                 transmit(p, v, y / r, g.nm())

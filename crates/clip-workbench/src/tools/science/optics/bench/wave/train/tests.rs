@@ -111,3 +111,34 @@ fn coherent_plate_replaces_air_and_shifted_input_face_invalidates_cache() {
     scene[1].thick = 11.;
     assert!(order(&scene).is_err());
 }
+
+#[test]
+fn stress_plate_matches_the_ray_ellipse_and_crossed_polariscope_at_each_point() {
+    use crate::tools::science::optics::bench::lens::Vec3;
+    let mut plate = Part::new(Retarder, 0.);
+    plate.half = 1.;
+    plate.light.axis = 23.;
+    let stress = clip_optics::photoelastic::Plate::default();
+    plate.light.stress = Some(stress);
+    let mut wave = beam();
+    let g = wave.grid();
+    let mut warnings = vec![];
+    element::apply(&mut wave, &plate, 0., &mut warnings, &false.into()).unwrap();
+    let mut src = Part::new(Source, 0.);
+    src.light.degree = 1.;
+    for (i, v) in wave.samples().enumerate() {
+        let [x, y] = g.xy(i);
+        let mut s = Stokes::emit(&src, y, g.nm());
+        s.filter_at(&plate, [x, y], g.nm(), Vec3::x());
+        for (a, b) in stokes(v).into_iter().zip([s.i, s.q, s.u, s.v]) {
+            assert!((a - b).abs() < 1e-11);
+        }
+        let t = stress.at([x, y], plate.light.axis);
+        let expected = (2. * t.axis_deg.to_radians()).sin().powi(2)
+            * (std::f64::consts::PI * t.difference_nm / g.nm())
+                .sin()
+                .powi(2);
+        assert!((v[1].norm_sqr() - expected).abs() < 1e-11);
+    }
+    assert!(warnings.iter().any(|n| n.contains("half a cycle")));
+}

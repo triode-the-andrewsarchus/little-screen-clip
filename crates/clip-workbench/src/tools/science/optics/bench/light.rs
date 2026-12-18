@@ -34,6 +34,8 @@ pub(super) struct Settings {
     pub birefringence: f64,
     #[serde(default)]
     pub thickness_um: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stress: Option<clip_optics::photoelastic::Plate>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub spectral: bool,
     #[serde(
@@ -61,6 +63,7 @@ impl Default for Settings {
             leakage: 0.,
             birefringence: 0.009,
             thickness_um: 0.,
+            stress: None,
             spectral: false,
             spd: Default::default(),
         }
@@ -68,6 +71,18 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Local plate axes and signed optical paths in nanometers. The
+    /// stress-optical law supplies only a difference, with mean set to zero.
+    pub fn retarder(self, xy: [f64; 2], cos: f64) -> (f64, [f64; 2]) {
+        if let Some(plate) = self.stress {
+            let stress = plate.at(xy, self.axis);
+            let d = stress.difference_nm * 0.5;
+            (stress.axis_deg, [d, -d])
+        } else {
+            (self.axis, [0., self.retardance_nm(xy[1], cos)])
+        }
+    }
+
     /// Relative P delay in nanometers, shared by ray and Jones propagation.
     pub fn retardance_nm(self, h: f64, cos: f64) -> f64 {
         let delay = if self.thickness_um > 0. {
@@ -242,25 +257,32 @@ impl Stokes {
     }
     #[cfg(test)]
     pub fn filter(&mut self, p: &Part, h: f64, nm: f64) {
-        let axis = p.light.axis
-            + if p.kind == Kind::Polarizer {
-                p.light.gradient * h
-            } else {
-                0.
-            };
-        self.filter_at(p, h, nm, 1., axis);
+        self.filter_at(p, [0., h], nm, p.axis().push(0.));
     }
-    pub fn filter_at(&mut self, p: &Part, h: f64, nm: f64, cos: f64, axis: f64) {
+
+    /// Project each physical optic axis directly onto the transverse plane.
+    /// The sign of the propagation direction also reverses the apparent roll.
+    pub fn filter_at(&mut self, p: &Part, xy: [f64; 2], nm: f64, dir: super::lens::Vec3) {
         let l = p.light;
+        let h = xy[1];
+        let cos = dir.xy().dot(&p.axis());
+        let axis_angle = |angle: f64| {
+            let (s, c) = angle.to_radians().sin_cos();
+            let axis = (-p.tangent() * s).push(c);
+            super::fresnel::angle(dir, axis)
+        };
         match p.kind {
             Kind::Polarizer => {
+                let axis = axis_angle(l.axis + l.gradient * h);
                 self.rotate(-axis);
                 self.diattenuate(1., l.leakage, 0.);
                 self.rotate(axis);
             }
             Kind::Retarder => {
+                let (angle, [a, b]) = l.retarder(xy, cos);
+                let axis = axis_angle(angle);
                 self.rotate(-axis);
-                self.phase(std::f64::consts::TAU * l.retardance_nm(h, cos) / nm);
+                self.phase(std::f64::consts::TAU * (b - a) / nm);
                 self.rotate(axis);
             }
             Kind::Rotator => self.rotate((l.axis + l.gradient * h) * cos.signum()),

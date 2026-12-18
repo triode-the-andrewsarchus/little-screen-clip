@@ -11,6 +11,7 @@ pub mod field;
 pub mod formula;
 pub mod hybrid;
 pub mod mask;
+pub mod photoelastic;
 pub mod polarimetry;
 pub mod pupil;
 pub mod relay;

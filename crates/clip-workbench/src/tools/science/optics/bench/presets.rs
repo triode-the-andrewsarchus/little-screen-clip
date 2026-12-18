@@ -63,6 +63,7 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Rough metallic mirror",
             "Calcite walk-off",
             "Double image",
+            "Photoelastic hole",
         ],
     ),
     (
@@ -126,6 +127,14 @@ pub(super) fn make(group: usize, i: usize) -> Project {
     match group {
         0 => image(s, i),
         1 => glass(s, i),
+        2 if i == 17 => {
+            polarization(s, 6);
+            if let Some(plate) = s.iter_mut().find(|p| p.kind == Retarder) {
+                plate.half = 22.;
+                plate.light.axis = 30.;
+                plate.light.stress = Some(Default::default());
+            }
+        }
         2 if i >= 15 => {
             project.rgb = false;
             project.nm = 589.3;
@@ -151,6 +160,7 @@ pub(super) fn initial_selection(group: usize, index: usize, scene: &[Part]) -> u
             .iter()
             .rposition(|p| p.kind == effects::RECIPES[index].focus)
             .unwrap_or(1),
+        2 if index == 17 => scene.iter().position(|p| p.kind == Retarder).unwrap_or(1),
         2 if index >= 15 => scene.iter().position(|p| p.crystal.is_some()).unwrap_or(1),
         2 => scene.len() - 1,
         1 if index >= 5 => 3,
@@ -205,6 +215,9 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
         }
         (2, 16) => {
             "Two images from a calcite plate. Turn the analyzer to 0° or 90° to isolate each polarization"
+        }
+        (2, 17) => {
+            "Stress concentration around a hole. Drag the plate preview to rotate the applied tension between crossed polarizers"
         }
         (3, 0) => "Collimated beam projecting a positive transparency slide",
         (3, 1) => "Collimated beam projecting an inverted negative slide",

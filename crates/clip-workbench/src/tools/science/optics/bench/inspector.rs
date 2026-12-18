@@ -1,3 +1,4 @@
+mod stress;
 use super::controls::{reset_field, reset_slider, slider_double_clicked};
 use super::*;
 
@@ -1231,6 +1232,7 @@ fn polarization(ui: &mut Ui, p: &mut Part, defaults: &Part) {
     let l = &mut p.light;
     let d = &defaults.light;
     let label = match p.kind {
+        Retarder if l.stress.is_some() => "Load angle",
         Retarder => "Fast axis",
         Rotator => "Rotation",
         PolarSplit => "Pass axis",
@@ -1249,6 +1251,14 @@ fn polarization(ui: &mut Ui, p: &mut Part, defaults: &Part) {
         );
     }
     if p.kind == Retarder {
+        let mut stress = l.stress.is_some();
+        if ui.checkbox(&mut stress, "Photoelastic stress").changed() {
+            l.stress = stress.then(Default::default);
+        }
+        if let Some(plate) = &mut l.stress {
+            stress::controls(ui, plate, &mut l.axis, p.half);
+            return;
+        }
         let mut material = l.thickness_um > 0.;
         if ui
             .checkbox(&mut material, "Use birefringent material")

@@ -3,7 +3,7 @@
 use super::super::{
     Kind::*,
     Part, V,
-    fresnel::{self, Frame},
+    fresnel::Frame,
     lens::{Face, Form, Prescription, Vec3},
     light::Stokes,
 };
@@ -435,17 +435,7 @@ impl Surface<'_> {
             }
             Stop | Blocker | SlitMask => {}
             _ => {
-                let h = point.y / p.half;
-                let signed = normal.dot(&ray.direction);
-                let axis = p.light.axis
-                    + if p.kind == Polarizer {
-                        p.light.gradient * h
-                    } else {
-                        0.
-                    };
-                let (sin, cos) = axis.to_radians().sin_cos();
-                let projected = fresnel::angle(ray.direction, Vec3::z() * cos - self.tangent * sin);
-                light.filter_at(p, h, nm, signed, projected);
+                light.filter_at(p, [point.z / p.half, point.y / p.half], nm, ray.direction);
             }
         }
         Some(())

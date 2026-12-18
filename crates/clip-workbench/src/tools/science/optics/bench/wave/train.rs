@@ -2,6 +2,7 @@
 //! Unsupported parts are reported before allocating a detector field.
 mod controls;
 mod element;
+mod sampling;
 mod screen;
 use super::super::{Emission, Kind::*, Part};
 use super::{process::cancelled, *};
