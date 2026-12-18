@@ -96,7 +96,8 @@ impl Viewer {
     }
 
     fn drawing(bytes: &[u8], cancel: &AtomicBool) -> Result<(String, Option<Raster>), String> {
-        let mask = Drawing::read(bytes)?;
+        let doc = Drawing::read(bytes)?;
+        let mask = &doc.mask;
         let mut description = format!(
             "{} · center ({:+.4}, {:+.4}) mm · radius {:.4} mm · {} drawings",
             mask.preset.name(),
@@ -105,6 +106,12 @@ impl Viewer {
             mask.radius_mm,
             mask.strokes.len()
         );
+        if let Some(pupil) = doc.pupil {
+            description.push_str(&format!(
+                " · {:?} axes · {:?} · {:.1} nm delay",
+                pupil.pattern.orientation, pupil.action, pupil.delay_nm
+            ));
+        }
         if mask.preset.adaptive() {
             description.push_str(
                 " · Needs an input spectrum. Open with a coherent object in the 4f processor.",
@@ -112,7 +119,10 @@ impl Viewer {
             return Ok((description, None));
         }
         description.push_str(" · Reference illumination at 550 nm");
-        Ok((description, Some(Raster::mask(&mask, cancel)?)))
+        if doc.pupil.is_some() {
+            description.push_str(" · Transmitted field for linear +45° input");
+        }
+        Ok((description, Some(Raster::mask(&doc, cancel)?)))
     }
 
     fn describe(r: &Raster) -> String {

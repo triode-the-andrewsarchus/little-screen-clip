@@ -2,9 +2,12 @@
 //! use nearest-center decimation, so averaging cannot create a false phase.
 use clip_optics::{
     C,
-    archive::{self, Header, Media, Origin, Samples},
-    field::{Grid, jones::stokes},
-    mask::Mask,
+    archive::{self, Drawing, Header, Media, Origin, Samples},
+    field::{
+        Field, Grid,
+        jones::{Jones, stokes},
+    },
+    relay::polarized::Orientation,
 };
 use egui::{Color32, ColorImage, ecolor::Hsva};
 use std::{
@@ -185,7 +188,8 @@ impl Raster {
 
     /// Aperture drawings have physical coordinates but no prescribed
     /// illumination or field of view. Use a labeled reference for fixed masks.
-    pub fn mask(mask: &Mask, cancel: &AtomicBool) -> Result<Self, String> {
+    pub fn mask(doc: &Drawing, cancel: &AtomicBool) -> Result<Self, String> {
+        let mask = &doc.mask;
         let extent = |[x, y]: [f64; 2]| x.abs().max(y.abs());
         let radius = mask.strokes.iter().fold(
             extent(mask.center_mm) + mask.radius_mm + mask.width_mm + mask.feather_mm,
@@ -194,20 +198,41 @@ impl Raster {
                 a.max(bound * 2. + stroke.radius_mm + stroke.feather_mm)
             },
         );
-        let pitch = (2.25 * radius / 256.).clamp(1e-9, 1e5);
+        let axis_extent = doc.pupil.map_or(0., |p| {
+            let t = p.pattern;
+            match t.orientation {
+                Orientation::Grating => extent(t.center_mm) + t.period_mm * 2.,
+                Orientation::Azimuth => extent(t.center_mm) + mask.radius_mm,
+                _ => 0.,
+            }
+        });
+        let pitch = (2.25 * radius.max(axis_extent) / 256.).clamp(1e-9, 1e5);
         let grid = Grid::new(256, pitch, 550.)?;
         let field = mask.fixed(grid, None, cancel)?;
-        let samples = field
-            .samples()
-            .iter()
-            .map(|&z| Pixel::Wave([z, C::default()]))
-            .collect();
+        let (kind, samples) = if let Some(pupil) = doc.pupil {
+            let mut reference =
+                Jones::polarized(Field::generate(grid, |_, _| C::from(1.)), 45., 0.);
+            pupil.filter(&mut reference, &field, cancel)?;
+            (
+                Samples::Jones64,
+                reference.samples().map(Pixel::Wave).collect(),
+            )
+        } else {
+            (
+                Samples::Scalar64,
+                field
+                    .samples()
+                    .iter()
+                    .map(|&z| Pixel::Wave([z, C::default()]))
+                    .collect(),
+            )
+        };
         let header = Header {
             width: 256,
             height: 256,
             pitch_mm: Some(pitch),
             wavelength_nm: Some(grid.nm()),
-            samples: Samples::Scalar64,
+            samples: kind,
             origin: Origin::Generated,
             plane: "Reference mask".into(),
             convention: archive::CONVENTION.into(),

@@ -1,6 +1,6 @@
 //! Common file and clipboard identities. File-based transfers may be
 //! larger than the bounded native clipboard transport.
-use crate::mask::Mask;
+use crate::{mask::Mask, relay::polarized::PolarMask};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,27 +30,47 @@ impl Media {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+/// Version 1 is a scalar drawing. Version 2 binds the same physical
+/// drawing to its polarization response. Illumination and detection
+/// settings belong to the receiving instrument.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Drawing {
-    pub version: u8,
+    version: u8,
     pub mask: Mask,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pupil: Option<PolarMask>,
 }
 impl Drawing {
     pub const LIMIT: usize = 1024 * 1024;
 
-    pub fn read(bytes: &[u8]) -> Result<Mask, String> {
+    pub fn new(mask: Mask, pupil: Option<PolarMask>) -> Self {
+        Self {
+            version: if pupil.is_some() { 2 } else { 1 },
+            mask,
+            pupil,
+        }
+    }
+    fn valid(&self) -> bool {
+        self.mask.valid()
+            && match (self.version, self.pupil) {
+                (1, None) => true,
+                (2, Some(pupil)) => pupil.valid(),
+                _ => false,
+            }
+    }
+    pub fn read(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() > Self::LIMIT {
             return Err("Mask drawings are limited to 1 MiB.".into());
         }
         let doc: Self = serde_json::from_slice(bytes).map_err(|e| format!("Invalid mask · {e}"))?;
-        if doc.version != 1 || !doc.mask.valid() {
+        if !doc.valid() {
             return Err("Unsupported mask version, dimensions or drawing count.".into());
         }
-        Ok(doc.mask)
+        Ok(doc)
     }
     pub fn encode(&self) -> Result<Vec<u8>, String> {
         let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
-        if bytes.len() > Self::LIMIT || self.version != 1 || !self.mask.valid() {
+        if bytes.len() > Self::LIMIT || !self.valid() {
             return Err("Check mask dimensions and drawing limits before saving.".into());
         }
         Ok(bytes)

@@ -271,26 +271,9 @@ impl Lab {
         }
         let units = Units::picker(ui, &mut self.spatial, s.relay, nm);
         mask_fields(ui, m, units);
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .small_button("Remember")
-                .on_hover_text("Keep a reusable copy of this mask for this session")
-                .clicked()
-            {
-                self.bookmark = Some(m.clone());
-            }
-            if let Some(stored) = &self.bookmark
-                && ui.small_button("Recall").clicked()
-            {
-                *m = stored.clone();
-            }
-            if ui.small_button("Clear plane").clicked() {
-                *m = Mask::default();
-                s.image_mask = ImageMask::Off;
-            }
-        });
+        self.mask_presets(ui, s);
         ui.collapsing("Mask files", |ui| {
-            self.mask_files(ui, m, save);
+            self.mask_files(ui, s, save);
             if s.image_mask != ImageMask::Off {
                 ui.weak("Image layers stay separate from the saved aperture and drawings.");
             }

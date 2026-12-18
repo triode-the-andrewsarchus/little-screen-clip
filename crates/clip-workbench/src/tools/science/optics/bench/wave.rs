@@ -255,7 +255,7 @@ pub(super) struct Lab {
     spatial: bool,
     peak: usize,
     all_bands: bool,
-    mask_import: super::data::Import<Mask>,
+    mask_import: super::data::Import<archive::Drawing>,
     editor: editor::Editor,
     object: controls::ObjectLayer,
     frequency: selection::Session,
@@ -268,7 +268,7 @@ pub(super) struct Lab {
     import: super::data::Import<(archive::Header, Jones)>,
     complex: Option<Arc<Jones>>,
     precision: precision::Source,
-    bookmark: Option<Mask>,
+    bookmark: Option<archive::Drawing>,
     link: Option<controls::Link>,
     link_error: Option<String>,
     animate: bool,
@@ -325,10 +325,7 @@ impl Lab {
         self.precision.poll(ui, &mut project.wave);
         self.mask_input.poll_loaded(ui);
         if let Some(mask) = self.mask_import.poll(ui.ctx()) {
-            project.wave.mask = mask;
-            project.wave.mode = Mode::Relay;
-            self.panel = Pane::Mask;
-            self.editor = Default::default();
+            self.install_mask(&mut project.wave, mask);
         }
         if let Some((header, field)) = self.import.poll(ui.ctx()) {
             let g = field.grid();

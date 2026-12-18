@@ -48,13 +48,13 @@ fn file_inspector_keeps_binary_field_phase_and_switches_axes() {
 #[test]
 fn physical_mask_needs_an_incident_spectrum_only_for_adaptive_filters() {
     for preset in [Preset::LowPass, Preset::Matched] {
-        let bytes = Drawing {
-            version: 1,
-            mask: Mask {
+        let bytes = Drawing::new(
+            Mask {
                 preset,
                 ..Default::default()
             },
-        }
+            None,
+        )
         .encode()
         .unwrap();
         let v = sample("aperture.lscmask", &bytes).unwrap();
@@ -68,6 +68,26 @@ fn physical_mask_needs_an_incident_spectrum_only_for_adaptive_filters() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn polarization_mask_preview_propagates_the_reference_and_keeps_the_archive() {
+    use clip_optics::relay::polarized::PolarMask;
+    let pupil = PolarMask {
+        delay_nm: 137.5,
+        ..Default::default()
+    };
+    let bytes = Drawing::new(Mask::default(), Some(pupil)).encode().unwrap();
+    let v = sample("waveplate.lscmask", &bytes).unwrap();
+    assert_eq!(v.raw.as_deref(), Some(&bytes));
+    assert!(v.description.contains("linear +45°"));
+    let frame = v.image.unwrap();
+    assert_eq!(frame.header.samples, Samples::Jones64);
+    let Pixel::Wave([s, p]) = frame.samples[0] else {
+        panic!("Missing Jones components")
+    };
+    assert!((p - C::i() * s).norm() < 1e-12);
+    assert!((s.norm_sqr() - 0.5).abs() < 1e-12);
 }
 
 fn detector(width: u32, height: u32) -> Header {

@@ -231,7 +231,7 @@ fn geometry(ui: &mut Ui, p: &mut PolarMask, nm: f64) {
 }
 
 impl Lab {
-    pub(super) fn paint_axes(&mut self) {
+    pub(in super::super) fn paint_axes(&mut self) {
         self.editor.pen.ink = clip_optics::mask::paint::Ink::Phase;
         self.editor.pen.phase_deg = 90.;
         self.editor.pen.conjugate = false;

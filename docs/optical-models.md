@@ -74,7 +74,11 @@ For a fixed isoplanatic pupil h, coherent imaging sums fields and incoherent ima
 
 **Coherent polarization** uses a Jones pupil with two orthogonal eigenstates. For a unit vector u and amplitude masks a and b, each Fourier sample sees the matrix `b Id + (a−b) u u†`. Apply the second lens to both components and evaluate a viewing analyzer by squared Hermitian projection. The two components are mutually coherent even with an unfiltered reference axis. This rapid editing path supports one direction per wavelength. Arbitrary Jones input preserves both phases. The selected component supplies the reference for a field-dependent mask. The viewer reuses the pre-analyzer detector when only the analyzer or display exposure changes.
 
-**Independent polarized emitters** retain the mutual coherence of S and P *at one object pixel*. The axis selector defines two orthogonal eigenpolarizations. In this basis the diagonal coherency powers see `|h₁|²` and `|h₂|²`, and `U+iV` sees `h₂ conj(h₁)`, where h₁ and h₂ are the two complex impulse responses. Three convolutions suffice. The PSF shown for a matrix pupil averages over equal unpolarized input components before a viewing analyzer. An arbitrary spatially varying input polarization generally cannot be modeled by this one averaged PSF.
+**Independent polarized emitters** retain the mutual coherence of S and P *at one object pixel*. For a fixed choice of orthogonal eigenpolarizations the diagonal coherency powers see `|h₁|²` and `|h₂|²`, and `U+iV` sees `h₂ conj(h₁)`, where h₁ and h₂ are the two complex impulse responses. Three convolutions suffice for fixed axes. The PSF shown for a matrix pupil averages over equal unpolarized input components before a viewing analyzer. An arbitrary spatially varying input polarization generally cannot be modeled by this one averaged PSF.
+
+**Patterned pupils** rotate the first eigenpolarization while retaining its ellipticity. A [q-plate](https://www.nature.com/articles/srep07840) adds qφ to the orientation, with φ increasing from S toward P and 2q an integer. With linear eigenaxes, half-wave delay and circular input of sign σ, the plate flips σ and imparts phase σ2qφ up to a constant. At an exact unresolved core the code averages the Jones matrix over azimuth. Cancellation there can reduce sampled power. Check convergence by decreasing the Fourier pitch, for example through object padding. A grating winds the doubled angle once per period Λ. The two ideal first orders move by ±λf₂/Λ on the detector. A period below two samples aliases. When the drawing supplies the angle, its magnitude sets amplitude and its argument adds twice the axis offset to the Stokes azimuth. Zero amplitude uses the base orientation.
+
+For independent points with spatially varying axes, transform all four complex Jones entries into an impulse matrix H before forming intensities. Each source coherency matrix W contributes H W H† at the appropriate inverted displacement, including the inverse square magnification factor. The [Mueller point-spread matrix](https://doi.org/10.1364/JOSAA.7.001614) follows by evaluating this map on the four Stokes basis matrices. Eight complex convolutions give the two output pairs I+iQ and U+iV. This costs more than the fixed-axis case and uses up to eight complex work planes in the convolution. The displayed PSF uses half the squared Frobenius norm of H. The sampled peak ratio uses an upper bound with phases aligned and the same local unpolarized throughput. Rotating eigenaxes can put that ideal peak out of reach.
 
 **Partial spatial coherence** uses independent tilted plane waves with quadrature weights. The sum of their detected intensities is mixed with independent-pixel imaging according to source share. This is a specific mixture of mutual intensities. Increase the direction count until visibility converges. An ensemble has no unique pointwise phase. A Fourier RMS amplitude is `√⟨|E|²⟩`. A photograph represents a transparency or independent emitters only after the user chooses an interpretation. A 2D Stokes photograph supplies neither a coherent field nor an angular light field.
 
@@ -144,7 +148,7 @@ The [optical archive](../crates/clip-optics/src/archive.rs) begins with ASCII `L
 | --- | --- | --- |
 | `.lscfield` | Real and imaginary f64, S then P for Jones. 16 or 32 bytes/pixel. | 64 MiB |
 | `.lscstokes` | RGB triplets of f32 for I, Q, U then V. 48 bytes/pixel. | 128 MiB |
-| `.lscmask` | Separate versioned JSON with procedural settings and drawings. External images stay separate. | 1 MiB |
+| `.lscmask` | JSON v1 stores procedural settings and drawings. Version 2 also stores the polarization response. External images, illumination and detector settings stay separate. | 1 MiB |
 
 The CPU path uses up to four workers. On supported Linux x86-64 builds, `clip-workbench` feature `optics-cuda` enables an optional [cuFFT](https://docs.nvidia.com/cuda/cufft/) path for original-pixel rendering. It uses double complex transforms, with a CPU fallback when the device path is unavailable. Mask evaluation, image conversion, host transfers and setup still cost time. Keep the default CPU path unless a local measurement supports changing it.
 
@@ -190,6 +194,8 @@ Representative results from the included cases follow. Errors are relative L2 un
 | SciPy Fraunhofer field including output phase | 1.53 × 10⁻⁹ |
 | SciPy finite, shifted, aberrated two-lens relay at detector | 4.10 × 10⁻¹¹ |
 | NumPy spatially varying complex Jones matrix, both coherent detector components | ≤ 5.53 × 10⁻¹⁰ |
+| NumPy helical elliptical pupil, direct sum over two independent Stokes points, all four detector components | ≤ 1.79 × 10⁻¹⁵ |
+| NumPy helical elliptical pupil, unpolarized PSF | 3.22 × 10⁻¹⁵ |
 | NumPy partially coherent intensity by direct sum | 4.40 × 10⁻¹⁶ |
 | SciPy direct spectral integral of the etalon | 2.63 × 10⁻¹⁴ |
 | SciPy calibrated analyzer fit | 3.04 × 10⁻¹⁵ |

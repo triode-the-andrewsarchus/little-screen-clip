@@ -53,6 +53,16 @@ Under **Fourier-plane polarization**, choose how the second eigenpolarization se
 
 Enable **Viewing analyzer**. Drag its angle under the bench. For a uniform incident polarization, choose **Parallel** to match it or **Crossed** to reject it. These buttons set both orientation and ellipticity. The output and difference show the analyzer reading. The Stokes map and any coherent field export retain both components before the viewing analyzer. Open **Inspect** and click in the spectrum. Switch between **Before mask** and **After mask** at the same physical point. Compare total incident and transmitted intensity and the polarization ellipse. The local transmission includes both polarization components, even when the mask display shows only the first eigenaxis. For a Stokes emitter the unfiltered spectrum is uniform. An anisotropic mask can change its polarization from point to point without creating a single coherent field.
 
+### Rotate a different axis at each Fourier coordinate
+
+With a Jones relay or independent emitter, open **Mask → Pupil axes**. The first change from equal, undelayed transmission sets a half-wave delay at the reference wavelength. You can set it to zero to see the pattern disappear. A delay in nm stays fixed when you change wavelength.
+
+- **Vortex** rotates the axis by q times the angle around the gold center. Drag that center. Choose **Radial** to pass only radial polarization, or **q-plate** to reverse the handedness of circular light and add a phase winding. In **Input**, switch between +V and −V and follow the color sequence in **Output phase**.
+- **Grating** rotates the axis by 180° over one period. Drag the gold line on **Pupil axes** to define the origin, direction and period. The two circular components separate along this direction. A shorter line gives a larger separation. Orange indicates positive V and blue indicates negative V.
+- **Painted** interprets the mask phase as *twice* the local axis offset. A +90° phase brush adds 45° to the axis. At half-wave delay this turns incident S into P for an initially horizontal axis. Use the same shapes, expressions, image masks and eraser as for amplitude. The phase used to set orientation no longer adds a common optical delay.
+
+The orientation tile uses hue for the local axis and short lines for the major axis of its ellipse. Open **Inspect** and click to read the eigenpolarization. **View** brings back mask amplitude and phase in the upper row. **All planes** includes both the analyzer reading and polarization before the analyzer. The three pattern examples open with the Fourier plane enlarged eight times. **Fit** restores the whole pupil.
+
 ## Draw on the object
 
 Try **Mask → Try a 4f experiment → Write in phase**. Draw on the white input. The phase view shows your brush marks while the input intensity stays constant. The detector sees a bright, inverted drawing because the Fourier mask delays the central order. Choose **Mask** and change the phase disk from +90° to zero to make the drawing disappear. Continue to −90° for dark marks.
@@ -78,6 +88,9 @@ Try **Mask → Try a 4f experiment → Write in phase**. Draw on the white input
 | Change the coherence | Increase **Input → Source share** from zero to one. These stripes lie between the incoherent and coherent cutoffs. |
 | Find a repeated motif | Drag a selection around one pair of spots. The bright matches appear at inverted offsets relative to the reference. |
 | Cancel the background | Cross the analyzer. The two components cancel where the low-pass pupil is open. Compare **Parallel** and vary the opening to find where the finer stripes vanish. |
+| Turn spin into a vortex | Match the dark center to one turn of the phase. Drag the gold center away from the bright part of the spectrum. |
+| Separate circular states | Choose +V, −V and S under **Input**. Compare the spots on the detector and their handedness. |
+| Paint a wave plate | Paint across the center of **Pupil axes**. Alternate between **Parallel** and **Crossed**. |
 | Defocus a real aperture | Set **Optics → Lens 2 → After · Δz** from −12 to 0 mm. Vary the lens radius and look for diffraction. |
 
 ### Find and remove a texture
@@ -249,7 +262,7 @@ In **Optimize** or **Tolerances**, choose **Spot radius**, **RMS WFE** or **MTF*
 | --- | --- | --- |
 | `.lscfield` | Complex scalar or two-component Jones amplitudes, wavelength, grid pitch and plane label | **Inspect** a coherent plane and save or **Copy field**. Choose **Complex field** to reopen or paste. |
 | `.lscstokes` | Floating-point RGB I/Q/U/V, source origin, optional pitch and simulation metadata | Save a measured or authored map, or export a simulated detector before its viewing analyzer. Open or paste in capture. |
-| `.lscmask` | Physical procedural mask, expression, pair midpoint and strokes | Use **Mask files** to open, copy or paste. |
+| `.lscmask` | Physical procedural mask, expression, pair midpoint, strokes and optional polarization axes and delay | Use **Mask files** to open, copy or paste. Files shows a polarizing mask under +45° linear light at 550 nm. |
 | PNG, **Copy view**, image studio | Tone-mapped display pixels | Edit a visible result or turn it into an image mask. A display copy cannot recover field phase. |
 | Native linear TIFF | Three channels of 32-bit floating detector values | Reuse linear irradiance without the display curve. |
 
