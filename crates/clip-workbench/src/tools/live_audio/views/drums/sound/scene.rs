@@ -9,11 +9,15 @@ use sympathy::{Network, Transfer};
 pub(super) struct Edit {
     pickups: [Option<Box<Pickup>>; N],
     transfer: Option<Box<Transfer>>,
+    room: Option<Box<room::Plan>>,
 }
 impl Edit {
     pub(super) fn install(&mut self, engine: &mut Engine) {
         if let Some(transfer) = &mut self.transfer {
             std::mem::swap(&mut engine.transfer, transfer);
+        }
+        if let Some(plan) = self.room.take() {
+            self.room = engine.room.offer(plan);
         }
         for (mic, slot) in engine.mics.iter_mut().zip(&mut self.pickups) {
             if let Some(next) = slot.take() {
@@ -102,23 +106,6 @@ pub(super) fn mechanical_change(next: &Piece, previous: &Piece) -> bool {
     *next != prior
 }
 
-pub(super) fn room_changed(a: &Setup, b: &Setup) -> bool {
-    let settings = |s: &Setup| {
-        let k = &s.kit;
-        (
-            k.space,
-            k.ambience,
-            k.reflections,
-            k.overhead,
-            k.room,
-            k.spread,
-            k.height,
-            s.play.solo,
-        )
-    };
-    settings(a) != settings(b)
-}
-
 // Keep signatures local to the stage that consumes them. In particular
 // opening the hats, changing a stick or EQ and tuning a lug cannot move
 // a source or any of the receivers.
@@ -181,7 +168,6 @@ impl<'a> Change<'a> {
             common: g.overhead != h.overhead
                 || g.room != h.room
                 || g.bounds.size != h.bounds.size
-                || a.ambience != b.ambience
                 || a.space.treatment != b.space.treatment
                 || a.align != b.align,
             master: a.overhead != b.overhead
@@ -190,6 +176,21 @@ impl<'a> Change<'a> {
                 || old.play.solo != next.play.solo,
         }
     }
+    fn room_changed(&self) -> bool {
+        let (a, b) = (&self.old.kit, &self.next.kit);
+        let listen = |k: &Kit, i: usize| {
+            let c = &k.channels[i];
+            (levels(&k.pieces[i]), c.overhead, c.room, c.spill)
+        };
+        self.common
+            || self.master
+            || self.moved | self.receivers != 0
+            || a.space != b.space
+            || a.room != b.room
+            || a.ambience != b.ambience
+            || (0..N).any(|i| listen(a, i) != listen(b, i))
+    }
+
     fn reproject(
         &self,
         network: &mut Network,
@@ -278,6 +279,7 @@ impl Cache {
                 Some(scene.sources[i].listen(i, &state.kit, state.play.solo))
             }),
             transfer: Some(scene.network.render(state.kit.coupling)),
+            room: Some(room::Plan::prepare(state, &scene.geometry)),
         })
     }
     #[cfg(test)]
@@ -299,14 +301,21 @@ impl Cache {
         let delta = Change::new(last, state, &scene.geometry, current);
         let pickups: [_; N] = std::array::from_fn(|i| scene.sources[i].refresh(i, &delta, current));
         let transfer = delta.reproject(&mut scene.network, current, before, after);
+        let room = delta
+            .room_changed()
+            .then(|| room::Plan::prepare(state, current));
         if let Some(g) = geometry {
             scene.geometry = g;
         }
         scene.last = *state;
-        if transfer.is_none() && pickups.iter().all(Option::is_none) {
+        if room.is_none() && transfer.is_none() && pickups.iter().all(Option::is_none) {
             return None;
         }
-        Some(Box::new(Edit { pickups, transfer }))
+        Some(Box::new(Edit {
+            pickups,
+            transfer,
+            room,
+        }))
     }
     pub(super) fn update(
         &mut self,

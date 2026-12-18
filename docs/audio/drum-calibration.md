@@ -1041,3 +1041,26 @@ Each source produces a shared set of bands from complementary differences of low
 | Detailed | Six walls | Six walls and four second images | Six walls and all 18 second images |
 
 Counts are per radiating face. Inter-instrument close bleed uses the direct sound and at most one floor return. A rug replaces the floor material only at a bounce on its footprint. Diffuse estimates use its clipped area. Floor and ceiling are two of the six planes. Delay storage spans 8,192 frames at 48 kHz, exceeding three diagonals of the largest supported 10 × 12 × 7 m room plus interpolation. The projector chooses images outside playback. During a move the renderer crossfades fixed positions for 5 ms with continuous emission history. A further drag replaces a pending destination while the current transition finishes.
+
+### A common late field
+
+An eight-line feedback delay network carries the late sound to all three microphone groups. Eight stratified locations on the boundary act as scattering directions. Each radiator reaches them with the same flight time, directional response and underside contribution used for image sources. Each microphone then observes its own set of fractional delays from those locations, including the signed response of its polar pattern. There is no random stereo width control. Coincident capsules with the same pattern and gain agree sample for sample.
+
+Householder scattering with a cyclic permutation preserves energy before loss. The line lengths are distinct primes near fractions of the mean free path 4V/S with a contribution from the corresponding room dimension. For unit source pressure at one metre, the mirror density of a shell of thickness Δr is approximately 4πr²Δr/V. The 1/r² intensity cancels r². We divide the resulting 4πΔr/V among eight lines and excite them with its square root. This is a diffuse estimate after the first few flights. It does not model individual scatterers on the wall.
+
+Each segment of length L has pressure gain exp(−ln(1000)L/(343 T60)). The room uses Eyring or an explicit artistic override. The initial and circulating paths use three bands. The last leg to the listener approximates absorption with its middle band. For the two one-pole crossovers in each loop, the producer fits gains at 125, 1000 and 4000 Hz using the actual complex filter responses. This limits [errors due to overlap between bands](https://dafx.de/paper-archive/2017/papers/DAFx17_paper_11.pdf) without adding a long filter chain. The response remains bounded during editing. Virtual positions crossfade over 10 ms and share the ringing delay lines. A delay change interpolates between two fixed reads with a single feedback step.
+
+The room, overhead, kit spill and auxiliary percussion spill mixes travel through four identical SIMD lanes. Each custom spill row can use another lane with the same operator. The pattern, polarity, level and location of a microphone affect its readout only. Close diffuse pickup scales with bleed and excludes internal capsules. A spot channel with bleed at zero still has its own modeled early reflections. Edits to sends affect future injected sound. A sound already in the room may continue to decay.
+
+A measured pair replaces the complete room bus. It takes a dry mono sum of radiator contributions at fixed nominal incidence and the stereo IR supplies the direct arrival, reflections and decay. Its stereo geometry stays fixed when moving virtual mics. The close and overhead groups keep their adjustable room. Switching capture crossfades outputs for 30 ms, including the 256-sample convolution latency. The two renderers are never convolved in series. The three bundled IRs have a regression test against every source sample, including the final block. They do not provide a measured map of arbitrary positions.
+
+The isolated diffuse impulse test uses three cascaded octave bandpasses, backwards energy integration and a least-squares fit from −5 to −25 dB. Values are seconds extrapolated to −60 dB, excluding direct and specular arrivals.
+
+| Preset | 125 Hz target / measured | 1 kHz | 4 kHz |
+| --- | ---: | ---: | ---: |
+| Booth | 0.290 / 0.301 | 0.083 / 0.100 | 0.071 / 0.067 |
+| Studio | 0.386 / 0.386 | 0.331 / 0.336 | 0.307 / 0.313 |
+| Garage | 0.882 / 0.950 | 2.360 / 2.319 | 1.383 / 1.390 |
+| Hall | 1.378 / 1.388 | 1.352 / 1.350 | 1.145 / 1.152 |
+
+For the Studio impulse, moving the second identical capsule sideways by 0, 1, 10, 100 and 1000 mm produces broadband correlations of 1.00, 0.99, 0.63, 0.22 and 0.05 over 250 ms. This is a test of local coherence, not a prediction of correlation for a band-limited drum hit. A 20 ms approximation to [normalized echo density](https://aes.org/publications/elibrary/elibrary-page/?id=13819) counts samples above one RMS magnitude, divided by the Gaussian expectation 0.3173. From the first diffuse arrival, the Studio reaches 0.93 in the 30–50 ms window and Hall reaches 0.93 in the 100–120 ms window. A low-density arrival is expected in a larger volume. Eight directions remain a coarse approximation for moving a directional mic in the near field.

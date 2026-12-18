@@ -1,6 +1,7 @@
 //! Prepared specular arrivals plus a diffuse late field. All delay storage
 //! is allocated at stream creation. Distances are in metres.
 use super::*;
+mod field;
 use crate::tools::live_audio::effects::Convolver;
 
 const CAPTURES: [&[u8]; 3] = [
@@ -62,7 +63,6 @@ impl Radiation {
 pub(super) struct Early {
     paths: [paths::PickupPaths; 2],
     pub(super) send: f32,
-    recorded_send: Option<Radiation>,
 }
 impl Early {
     #[cfg(test)]
@@ -71,23 +71,17 @@ impl Early {
     }
     pub fn configure(&mut self, id: usize, k: &Kit, geometry: &Geometry) {
         self.send = k.channels[id].room;
-        // Each measured IR already contains both arrival times, reflections
-        // and the tail at one fixed pair. It receives no virtual images.
-        self.recorded_send =
-            (k.ambience != Ambience::Modeled).then(|| Radiation::new(id, 0.65, 0., 1.));
-        if self.recorded_send.is_none() {
-            for (i, pair) in self.paths.iter_mut().enumerate() {
-                let target = paths::Destination::Room(i);
-                pair.prepare(
-                    &paths::Projector {
-                        id,
-                        target,
-                        geometry,
-                        kit: k,
-                    },
-                    0.,
-                );
-            }
+        for (i, pair) in self.paths.iter_mut().enumerate() {
+            let target = paths::Destination::Room(i);
+            pair.prepare(
+                &paths::Projector {
+                    id,
+                    target,
+                    geometry,
+                    kit: k,
+                },
+                0.,
+            );
         }
     }
     pub fn clear(&mut self) {
@@ -99,291 +93,171 @@ impl Early {
         if self.send == 0. || mic.quiet >= HISTORY {
             return;
         }
-        if let Some(radiation) = self.recorded_send {
-            let dry = self.send * radiation.sample(mic.line[mic.pos]);
-            pair[0] += dry;
-            pair[1] += dry;
-            return;
-        }
         for (out, paths) in pair.iter_mut().zip(&mut self.paths) {
             *out += self.send * paths.sample(mic);
         }
     }
 }
 
-struct Line {
-    data: Vec<f32>,
-    index: usize,
-    gain: f32,
-    low: f32,
+/// The measured pair has no movable virtual receiver. Its only input
+/// is an isolated, dry sum of the radiators, never the room bus.
+#[derive(Default)]
+struct Capture {
+    index: Option<usize>,
+    sends: Vec<(usize, f32, Radiation)>,
+    level: f32,
 }
-struct Field {
-    lines: [Line; 8],
-    reflections: [Scatter<512>; 2],
-    pos: usize,
-    damping: f32,
-    diffuse: f32,
-    early: f32,
-    width: f32,
-}
-impl Field {
-    fn new(lengths: [usize; 8]) -> Self {
-        let lines = lengths.map(|n| Line {
-            data: vec![0.; n],
-            index: 0,
-            gain: 0.,
-            low: 0.,
-        });
-        Self {
-            lines,
-            // Equal total path lengths on both sides, different individual
-            // reflections. Preserve arrival time and spread the first echoes.
-            reflections: [[41, 97, 179, 313], [61, 79, 131, 359]].map(|delays| Scatter {
-                gain: 0.64,
-                wet: 1.,
-                delays,
-                ..Default::default()
-            }),
-            pos: 0,
-            early: 0.,
-            damping: 0.,
-            diffuse: 0.,
-            width: 0.,
-        }
-    }
-    fn clear(&mut self) {
-        for path in &mut self.reflections {
-            path.clear();
-        }
-        for line in &mut self.lines {
-            line.data.fill(0.);
-            line.low = 0.;
-        }
-    }
-    fn set(&mut self, rt60: f32, damping: f32, width: f32, early: f32, diffuse: f32) {
-        self.damping = 1. - (-std::f32::consts::TAU * (17500. - 16200. * damping) / RATE).exp();
-        self.width = width;
-        self.early = early;
-        self.diffuse = diffuse;
-        for line in &mut self.lines {
-            line.gain = (-6.908 * line.data.len() as f32 / (RATE * rt60)).exp();
-        }
-    }
-    fn process(&mut self, input: [f32; 2]) -> [f32; 2] {
-        let mut out = [0.; 2];
-        let mut sum = 0.;
-        for (i, line) in self.lines.iter_mut().enumerate() {
-            let v = line.data[line.index];
-            line.low += self.damping * (v - line.low);
-            sum += line.low;
-            out[i % 2] += line.low * if i < 4 { 0.5 } else { -0.5 };
-        }
-        for (i, line) in self.lines.iter_mut().enumerate() {
-            // Orthogonal Householder mixing keeps the loop passive before
-            // applying the lowpass and per-path loss. Offset the return
-            // permutation so even a centred impulse excites both sides.
-            let feedback = 0.25 * sum - line.low;
-            let sample = 0.5 * input[(i / 2) % 2] + feedback * line.gain;
-            line.data[line.index] = if sample.abs() < 1e-20 { 0. } else { sample };
-            line.index = (line.index + 1) % line.data.len();
-        }
-        for side in 0..2 {
-            let pressure = self.early * input[side] + self.diffuse * out[side];
-            out[side] = self.reflections[side].phase(pressure, self.pos);
-        }
-        self.pos = self.pos.wrapping_add(1);
-        let mid = (out[0] + out[1]) * 0.5;
-        [0, 1].map(|side| mid + self.width * (out[side] - mid))
-    }
-}
-
-// Short paths to the overhead bar. Keep the bottom end coherent and
-// scatter the upper part of the wavefront, independently of the room fader.
-pub(super) struct OverheadField {
-    field: Field,
-    body: [f32; 2],
-    kick_body: [f32; 2],
-    amount: f32,
-}
-impl OverheadField {
-    pub fn new() -> Self {
-        Self {
-            field: Field::new([251, 317, 439, 503, 643, 743, 859, 1019]),
-            body: [0.; 2],
-            kick_body: [0.; 2],
-            amount: 0.,
-        }
-    }
-    pub fn set(&mut self, k: &Kit, solo: usize) {
-        let decay = k.space.decay();
-        let amount = if matches!(solo, 0 | 3) && k.overhead > 0. && decay.seconds[1] > 0. {
-            k.reflections / 0.65 * (k.height / 120.).clamp(0.5, 1.25)
-        } else {
-            0.
-        };
-        if amount == 0. && self.amount != 0. {
-            self.field.clear();
-            self.body = [0.; 2];
-            self.kick_body = [0.; 2];
-        }
-        self.amount = amount;
-        let rt60 = 0.425 * (decay.seconds[1] / 0.62).sqrt();
-        if k.spread == 0. {
-            for history in [&mut self.body, &mut self.kick_body] {
-                *history = [0.5 * (history[0] + history[1]); 2];
-            }
-        }
-        let width = 1. - (-0.06 * k.spread).exp();
-        self.field.set(
-            rt60,
-            0.4 * (1. - decay.seconds[2] / decay.seconds[1].max(0.01)).clamp(0., 1.),
-            width,
-            0.58,
-            0.76,
-        );
-    }
-    pub fn process(&mut self, kit: [f32; 2], kick: [f32; 2]) -> [f32; 2] {
-        let input = [0, 1].map(|i| kit[i] + kick[i]);
-        if self.amount == 0. {
-            return input;
-        }
-        let presence = [0, 1].map(|i| {
-            // More of the kick's low-mid energy reaches the diffuse field.
-            // Estimate the two corners from the early and late spectra of
-            // recorded overhead pairs. Both feed the same reflection paths.
-            self.body[i] += 0.11 * (kit[i] - self.body[i]);
-            self.kick_body[i] += 0.024 * (kick[i] - self.kick_body[i]);
-            input[i] - self.body[i] - self.kick_body[i]
-        });
-        let wet = self.field.process(presence);
-        [0, 1].map(|i| input[i] + self.amount * (wet[i] - 0.32 * presence[i]))
-    }
-}
-
-pub(super) struct Tail {
-    field: Field,
-    spaces: Vec<[Convolver; 2]>,
-    active: Option<usize>,
-    gain: f32,
-    direct: bool,
-}
-impl Tail {
-    pub fn new() -> Self {
-        Self {
-            field: Field::new([883, 1061, 1193, 1301, 1499, 1699, 1867, 2081]),
-            spaces: CAPTURES.into_iter().map(prepare).collect(),
-            active: None,
-            gain: 0.,
-            direct: false,
-        }
-    }
-    pub fn set(&mut self, k: &Kit, solo: usize) {
-        let active = (k.ambience as usize).checked_sub(1);
-        if self.active != active {
-            self.active = active;
-            if let Some(index) = active {
-                for convolution in &mut self.spaces[index] {
-                    convolution.reset();
+impl Capture {
+    fn new(k: &Kit, solo: usize) -> Self {
+        let index = (k.ambience as usize).checked_sub(1);
+        let mut sends = Vec::new();
+        if index.is_some() {
+            for (id, channel) in k.channels.iter().take(N).enumerate() {
+                if k.has(id) && channel.room != 0. {
+                    sends.push((id, channel.room, Radiation::new(id, 0.65, 0., 1.)));
                 }
-            } else {
-                self.field.clear();
             }
         }
-        let r = k.space;
-        self.gain = if matches!(solo, 0 | 4) { k.room } else { 0. };
-        let width = 1. - (-3. * r.spacing).exp();
-        let [_, rt60, high] = r.decay().seconds;
-        self.direct = rt60 == 0.;
-        if self.direct {
-            self.field.clear();
-            return;
+        Self {
+            index,
+            sends,
+            level: if matches!(solo, 0 | 4) { k.room } else { 0. },
         }
-        let diffuse = 0.72 * (rt60 / 0.62).sqrt().min(1.5);
-        self.field
-            .set(rt60, (1. - high / rt60).clamp(0., 1.), width, 0.68, diffuse);
     }
-    pub fn process(&mut self, input: [f32; 2]) -> [f32; 2] {
-        if let Some(index) = self.active {
-            return [0, 1].map(|i| self.gain * self.spaces[index][i].sample(input[i]));
+
+    fn dry(&self, sources: &[Mics; N]) -> f32 {
+        let mut dry = 0.;
+        for &(id, send, p) in &self.sends {
+            let history = &sources[id].history;
+            if history.quiet < HISTORY {
+                let cursor = history.pos.wrapping_sub(1) & (HISTORY - 1);
+                dry += send * p.sample(history.line[cursor]);
+            }
         }
-        if self.direct {
-            return input.map(|s| s * self.gain);
-        }
-        self.field.process(input).map(|s| s * self.gain)
+        dry
     }
 }
 
+struct Captured(Vec<[Convolver; 2]>);
+
+impl Captured {
+    fn new() -> Self {
+        Self(CAPTURES.into_iter().map(prepare).collect())
+    }
+    fn start(&mut self, old: &Capture, new: &Capture, running: bool) -> u16 {
+        if old.index != new.index {
+            if let Some(i) = new.index {
+                for channel in &mut self.0[i] {
+                    channel.reset();
+                }
+            }
+            // The captured IR has 256 samples of convolution latency.
+            // Let that first block arrive before fading out the old room.
+            if running {
+                return 1440;
+            }
+        }
+        if running { 480 } else { 0 }
+    }
+
+    fn render(&mut self, index: Option<usize>, dry: f32, modeled: [f32; 2]) -> [f32; 2] {
+        match index {
+            Some(i) => [0, 1].map(|side| self.0[i][side].sample(dry)),
+            None => modeled,
+        }
+    }
+
+    fn mix(
+        &mut self,
+        mics: &[Mics; N],
+        modeled: [f32; 2],
+        current: &Capture,
+        previous: Option<(&Capture, f32)>,
+    ) -> [f32; 2] {
+        let dry = current.dry(mics);
+        let Some((old, t)) = previous else {
+            return self
+                .render(current.index, dry, modeled)
+                .map(|x| x * current.level);
+        };
+        let blend = |a: f32, b: f32| t * a + (1. - t) * b;
+        if current.index == old.index {
+            // A send or level edit must never run a convolver twice per frame.
+            let level = blend(old.level, current.level);
+            return self
+                .render(current.index, blend(old.dry(mics), dry), modeled)
+                .map(|x| x * level);
+        }
+        let a = self.render(old.index, old.dry(mics), modeled);
+        let b = self.render(current.index, dry, modeled);
+        [0, 1].map(|i| blend(a[i] * old.level, b[i] * current.level))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Plan {
+    pair: Capture,
+    space: field::Layout,
+}
+
+impl Plan {
+    pub(super) fn prepare(s: &Setup, g: &Geometry) -> Box<Self> {
+        let k = &s.kit;
+        Box::new(Self {
+            pair: Capture::new(k, s.play.solo),
+            space: field::Layout::new(k, g, s.play.solo),
+        })
+    }
+}
+
+pub(super) struct RoomSound {
+    plan: Box<Plan>,
+    motion: Transition<Plan>,
+    field: field::Field,
+    captured: Captured,
+    running: bool,
+}
+
+impl RoomSound {
+    pub(super) fn new() -> Self {
+        Self {
+            plan: Box::default(),
+            motion: Transition::default(),
+            field: field::Field::new(),
+            captured: Captured::new(),
+            running: false,
+        }
+    }
+    pub(super) fn offer(&mut self, next: Box<Plan>) -> Option<Box<Plan>> {
+        self.motion.offer(&mut self.plan, next, |old, new| {
+            self.captured.start(&old.pair, &new.pair, self.running)
+        })
+    }
+    pub(super) fn process(&mut self, mics: &[Mics; N], buses: &mut Levels) {
+        self.running = true;
+        let prior = self.motion.previous().map(|(p, t)| (&*p, t));
+        self.field.process(
+            mics,
+            buses,
+            &self.plan.space,
+            prior.map(|(p, t)| (&p.space, t)),
+        );
+        buses[ROOM] = self.captured.mix(
+            mics,
+            buses[ROOM],
+            &self.plan.pair,
+            prior.map(|(p, t)| (&p.pair, t)),
+        );
+        if prior.is_some() {
+            self.motion.advance(&mut self.plan, |old, new| {
+                self.captured.start(&old.pair, &new.pair, true)
+            });
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn overhead_reflections_respect_spacing_and_clear_on_bypass() {
-        let mut k = Kit {
-            room: 0.,
-            ..Kit::default()
-        };
-        let mut pair = OverheadField::new();
-        for spacing in [90., 0.] {
-            k.spread = spacing;
-            pair.set(&k, 3);
-            let first = pair.process([1.; 2], [0.; 2]);
-            assert!(first[0] > 0.5);
-            let mut stereo = 0.;
-            let mut energy = 0.;
-            for _ in 0..2400 {
-                let [l, r] = pair.process([0.; 2], [0.; 2]);
-                stereo += (l - r).abs();
-                energy += l * l + r * r;
-            }
-            assert!(energy > 0.1);
-            assert_eq!(stereo > 0., spacing > 0.);
-            pair.set(&k, 1);
-            assert_eq!(pair.process([0.; 2], [0.; 2]), [0.; 2]);
-            pair.set(&k, 0);
-            for _ in 0..2400 {
-                assert_eq!(pair.process([0.; 2], [0.; 2]), [0.; 2]);
-            }
-        }
-        k.spread = 90.;
-        pair.set(&k, 3);
-        pair.process([1., 0.], [0., 1.]);
-        k.spread = 0.;
-        pair.set(&k, 3);
-        for _ in 0..1200 {
-            let [left, right] = pair.process([0.; 2], [0.; 2]);
-            assert_eq!(left, right);
-        }
-        k.reflections = 0.;
-        pair.set(&k, 0);
-        assert_eq!(pair.process([0.8, -0.1], [0.; 2]), [0.8, -0.1]);
-    }
-
-    #[test]
-    fn kick_reflections_retain_more_upper_bass_on_the_same_paths() {
-        let mut field = OverheadField::new();
-        let kit = Kit::default();
-        let [other, kick] = [false, true].map(|is_kick| {
-            field.set(&kit, 3);
-            let mut tail = 0.;
-            for n in 0..7200 {
-                let sample = if n < 1600 {
-                    (std::f32::consts::TAU * 150. * n as f32 / RATE).sin()
-                } else {
-                    0.
-                };
-                let mut sends = [[0.; 2]; 2];
-                sends[usize::from(is_kick)] = [sample; 2];
-                let pair = field.process(sends[0], sends[1]);
-                if n >= 2400 {
-                    tail += pair[0].powi(2) + pair[1].powi(2);
-                }
-            }
-            field.set(&kit, 1);
-            tail
-        });
-        assert!(other > 0. && kick > 3. * other);
-    }
-
     #[test]
     fn image_sources_follow_room_geometry_and_ignore_overhead_movement() {
         let mut k = Kit::default();
@@ -420,7 +294,7 @@ mod tests {
 
     #[test]
     fn room_hears_the_wire_bed_and_the_floor_sees_more_of_it() {
-        let mut k = Kit::default();
+        let k = Kit::default();
         let mut mic = Mics::new();
         // Isolate the underside without the top or the low-band history.
         let mut underside = [0.; 6];
@@ -430,104 +304,35 @@ mod tests {
             mic.history.back.emit(t, 1., 0.);
         }
         mic.history.quiet = 0;
-        for (space, _) in Ambience::ALL {
-            k.ambience = space;
-            mic.current.early.set(SNARE, &k);
-            let mut pair = [0.; 2];
-            mic.current.early.feed(&mic.history, &mut pair);
-            assert!(pair.iter().all(|v| *v > 0.));
-            if space == Ambience::Modeled {
-                let g = Geometry::new(&k);
-                let p = paths::Projector {
-                    id: SNARE,
-                    target: paths::Destination::Room(0),
-                    geometry: &g,
-                    kit: &k,
-                };
-                let amplitude = |wall| {
-                    let r =
-                        Ray::reflected(&g.bounds, p.origin(true), g.room[0].position, wall, None)
-                            .unwrap();
-                    p.arrival(r, true).gain[1]
-                };
-                let floor = amplitude(Wall::Floor);
-                let ceiling = amplitude(Wall::Ceiling);
-                assert!(floor > ceiling && ceiling > 0.);
-            } else {
-                // The capture is already stereo and has its own flight time.
-                k.space = Room::PRESETS[3].1;
-                mic.current.early.set(SNARE, &k);
-                let mut moved = [0.; 2];
-                mic.current.early.feed(&mic.history, &mut moved);
-                assert_eq!(moved, pair);
-            }
-        }
+        mic.current.early.set(SNARE, &k);
+        let mut pair = [0.; 2];
+        mic.current.early.feed(&mic.history, &mut pair);
+        assert!(pair.iter().all(|v| *v > 0.));
+        let g = Geometry::new(&k);
+        let p = paths::Projector {
+            id: SNARE,
+            target: paths::Destination::Room(0),
+            geometry: &g,
+            kit: &k,
+        };
+        let amplitude = |wall| {
+            let r =
+                Ray::reflected(&g.bounds, p.origin(true), g.room[0].position, wall, None).unwrap();
+            p.arrival(r, true).gain[1]
+        };
+        let floor = amplitude(Wall::Floor);
+        let ceiling = amplitude(Wall::Ceiling);
+        assert!(floor > ceiling && ceiling > 0.);
         mic.current.early.set(CRASH, &k);
         let mut pair = [0.; 2];
         mic.current.early.feed(&mic.history, &mut pair);
         assert_eq!(pair, [0.; 2]);
     }
-
-    #[test]
-    fn early_room_reflections_spread_before_the_late_field_and_clear_on_switch() {
-        let mut k = Kit {
-            room: 1.,
-            ..Kit::default()
-        };
-        let mut tail = Tail::new();
-        tail.set(&k, 0);
-        let mut side = 0.;
-        let mut energy = 0.;
-        for i in 0..850 {
-            let [l, r] = tail.process([f32::from(i == 0); 2]);
-            side += (l - r).powi(2);
-            energy += l * l + r * r;
-        }
-        assert!(energy > 0.1 && side > 0.4 * energy);
-        k.ambience = Ambience::Wood;
-        tail.set(&k, 0);
-        k.ambience = Ambience::Modeled;
-        tail.set(&k, 0);
-        for _ in 0..2400 {
-            assert_eq!(tail.process([0.; 2]), [0.; 2]);
-        }
-    }
-
-    #[test]
-    fn late_field_decays_and_respects_mic_spacing_and_solo() {
-        let [booth, hall] = [0, 3].map(|i| {
-            let mut k = Kit {
-                space: Room::PRESETS[i].1,
-                ..Default::default()
-            };
-            k.space.spacing = 0.;
-            let mut tail = Tail::new();
-            tail.set(&k, 0);
-            tail.process([1.; 2]);
-            let mut energy = [0.; 3];
-            for j in 0..96000 {
-                let [l, r] = tail.process([0.; 2]);
-                assert_eq!(l, r);
-                energy[if j < 9600 {
-                    0
-                } else if j < 48000 {
-                    1
-                } else {
-                    2
-                }] += l * l;
-            }
-            assert!(energy[0] > 0. && energy[0] > energy[1] && energy[1] > energy[2]);
-            tail.set(&k, 1);
-            assert_eq!(tail.process([1.; 2]), [0.; 2]);
-            energy[1] / energy[0]
-        });
-        assert!(hall > booth * 100.);
-    }
 }
 
 #[test]
 fn measured_rooms_preserve_stereo_arrivals_and_clear_tails_on_switch() {
-    let mut room = Tail::new();
+    let mut room = Captured::new();
     let mut kit = Kit {
         room: 1.,
         ..Default::default()
@@ -537,13 +342,14 @@ fn measured_rooms_preserve_stereo_arrivals_and_clear_tails_on_switch() {
         assert_eq!(input.spec().channels, 2);
         assert_eq!(input.spec().sample_rate, 48000);
         kit.ambience = space;
-        room.set(&kit, 4);
+        let pair = Capture::new(&kit, 4);
+        room.start(&Capture::default(), &pair, false);
         let mut stereo = 0.;
         let mut power = 0.;
         let frames = input.duration() as usize;
         let mut published = input.into_samples::<i16>();
         for index in 0..(frames + 256) {
-            let frame = room.process([f32::from(index == 0); 2]);
+            let frame = room.render(pair.index, f32::from(index == 0), [1.; 2]);
             for channel in frame {
                 let expected = if index < 256 {
                     0.
@@ -562,13 +368,12 @@ fn measured_rooms_preserve_stereo_arrivals_and_clear_tails_on_switch() {
             stereo > 0.1 && (0.4..0.5).contains(&power),
             "{stereo} {power}"
         );
-        room.process([1.; 2]);
-        kit.ambience = Ambience::Modeled;
-        room.set(&kit, 4);
-        kit.ambience = space;
-        room.set(&kit, 4);
+        room.render(pair.index, 1., [0.; 2]);
+        let modeled = Capture::default();
+        room.start(&pair, &modeled, true);
+        room.start(&modeled, &pair, true);
         for _ in 0..2400 {
-            assert_eq!(room.process([0.; 2]), [0.; 2]);
+            assert_eq!(room.render(pair.index, 0., [1.; 2]), [0.; 2]);
         }
     }
 }

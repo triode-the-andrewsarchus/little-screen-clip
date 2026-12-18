@@ -159,8 +159,7 @@ struct Engine {
     contacts: Contacts,
     state: Setup,
     console: Console,
-    room: room::Tail,
-    overhead: room::OverheadField,
+    room: room::RoomSound,
     voices: [Box<Voice>; N],
     mics: [Mics; N],
     transfer: Box<sympathy::Transfer>,
@@ -183,8 +182,7 @@ impl Engine {
             mics: std::array::from_fn(|_| Mics::new()),
             state,
             console: Console::default(),
-            room: room::Tail::new(),
-            overhead: room::OverheadField::new(),
+            room: room::RoomSound::new(),
             transfer: Box::default(),
             next: 0.,
             step: 0,
@@ -197,8 +195,6 @@ impl Engine {
     }
     fn route(&mut self) {
         let k = &self.state.kit;
-        self.room.set(k, self.state.play.solo);
-        self.overhead.set(k, self.state.play.solo);
         self.console.set(k, self.state.play.solos);
         let scene = scene::Cache::new(&self.state);
         let mut update = scene.initial(&self.state);
@@ -279,10 +275,6 @@ impl Engine {
             return;
         }
         self.console.update(last, &new);
-        if scene::room_changed(last, &new) {
-            self.room.set(&new.kit, new.play.solo);
-            self.overhead.set(&new.kit, new.play.solo);
-        }
         self.update_voices(&new.kit, mounted);
         self.state = new;
     }
@@ -315,12 +307,7 @@ impl Engine {
         let mut buses = Levels::default();
         let drives = self.receive();
         let mut source = 0.;
-        let mut kick = [0.; 2];
-        // Both kicks feed the same reflection field, each from its own position.
-        let order = [KICK, LEFT_KICK]
-            .into_iter()
-            .chain((1..N).filter(|&i| i != LEFT_KICK));
-        for i in order.filter(|&i| self.state.kit.has(i)) {
+        for i in (0..N).filter(|&i| self.state.kit.has(i)) {
             let drive = drives[i];
             let p = self.state.kit.pieces[i];
             let v = &mut self.voices[i];
@@ -331,15 +318,9 @@ impl Engine {
             }
             self.mics[i].capture(i, audio, v, &mut buses);
             fade.finish(v, p, self.state.play.grips[i]);
-            if kind(i) == KICK {
-                for (sum, mic) in kick.iter_mut().zip(&mut buses[OVERHEAD]) {
-                    *sum += std::mem::take(mic);
-                }
-            }
             source += self.mics[i].raw;
         }
-        buses[ROOM] = self.room.process(buses[ROOM]);
-        buses[OVERHEAD] = self.overhead.process(buses[OVERHEAD], kick);
+        self.room.process(&self.mics, &mut buses);
         self.console.mix(buses, source, &self.state.play)
     }
 }

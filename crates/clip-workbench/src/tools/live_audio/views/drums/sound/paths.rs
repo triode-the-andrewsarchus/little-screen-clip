@@ -87,7 +87,7 @@ impl Projector<'_> {
         Ray::direct(origin, self.target.mic(self.geometry).position)
     }
 
-    fn radial(&self, ray: Ray, rear: bool) -> (Bands, f32) {
+    pub(super) fn radial(&self, ray: Ray, rear: bool) -> (Bands, f32) {
         let axial = self.geometry.instruments[self.id]
             .axes
             .normal
@@ -198,7 +198,6 @@ impl Tap {
         let [a, b, c, d] = f32x4::transpose(values);
         a + b + c + d
     }
-    #[cfg(test)]
     #[inline]
     pub(super) fn sample(self, wave: &Wave, cursor: usize) -> f32x4 {
         let pos = cursor.wrapping_sub(self.delay);
