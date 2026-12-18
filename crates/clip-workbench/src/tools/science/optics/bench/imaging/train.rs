@@ -232,6 +232,9 @@ impl<'a> Train<'a> {
             if matches!(p.kind, Source | Probe) || p.muted {
                 continue;
             }
+            if p.crystal.is_some() {
+                return Err((Some(i), "A crystal has multiple image paths. Use full-field photo rendering or the wave train for this plate.".into()));
+            }
             if !forward_surface(p)
                 || p.angle.abs() >= 89.
                 || p.pos.x <= source.pos.x

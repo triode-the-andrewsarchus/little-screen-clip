@@ -4,6 +4,7 @@ mod canvas;
 mod capture;
 mod catalog;
 mod controls;
+mod crystal;
 mod custom_glass;
 mod data;
 mod fresnel;

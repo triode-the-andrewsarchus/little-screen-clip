@@ -80,3 +80,34 @@ fn the_checkpoint_is_reused_for_later_edits_and_invalidated_when_the_incident_pa
     scene[3].muted = true;
     assert!(order(&scene).is_ok());
 }
+
+#[test]
+fn coherent_plate_replaces_air_and_shifted_input_face_invalidates_cache() {
+    use clip_optics::crystal::Material;
+    let mut scene = parts(&[Source, Slab, Plate]);
+    scene[1].crystal = Some(crate::tools::science::optics::bench::crystal::Plate {
+        axis_deg: 90.,
+        material: Material::Constant {
+            ordinary: 1.5,
+            extraordinary: 1.6,
+        },
+    });
+    let mut cache = PrefixCache::default();
+    let mut prev = None;
+    for count in [2500., 3400.] {
+        let d = count * 0.00055 / 1.5;
+        scene[1].thick = d;
+        let obs = cache
+            .run(&Settings::default(), &scene, &mut beam(), &false.into())
+            .unwrap();
+        let expected = clip_optics::field::phasor((10. - d) / 0.00055 + count);
+        assert!((obs.detector.samples().next().unwrap()[0] - expected).norm() < 1e-9);
+        let current = cache.0[0].clone();
+        if let Some(old) = prev {
+            assert!(!Arc::ptr_eq(&old, &current));
+        }
+        prev = Some(current);
+    }
+    scene[1].thick = 11.;
+    assert!(order(&scene).is_err());
+}

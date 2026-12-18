@@ -166,11 +166,49 @@ fn transmit(part: &Part, beam: [C; 2], h: f64, nm: f64) -> [C; 2] {
     }
 }
 
+fn crystal(
+    field: &mut Jones,
+    p: &Part,
+    dy: f64,
+    notes: &mut Vec<String>,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let g = field.grid();
+    let c = p
+        .crystal
+        .and_then(|plate| plate.medium(p, g.nm()))
+        .ok_or("Wavelength outside the crystal dispersion range.")?;
+    let stop = |x: f64, y: f64, beam: [C; 2]| {
+        if x.hypot(y - dy) <= p.half {
+            beam
+        } else {
+            [C::default(); 2]
+        }
+    };
+    field.map(stop);
+    if let Some(msg) = g.sampling_warning(p.thick, Propagation::Angular) {
+        notes.push(format!("Crystal, conservative air bound · {msg}"));
+    }
+    let axis = nalgebra::Vector3::x();
+    if let Some(f) = c.face(axis, nalgebra::Vector3::zeros()) {
+        let e = f.separate(None, [1., 0., 0., 0.])[2].direction;
+        let shift = p.thick * e.y / e.x;
+        if shift.abs() > 0.25 * g.span_mm() {
+            notes.push(format!("Crystal shifts the extraordinary beam by {shift:.3} mm. Enlarge the padded window to avoid periodic copies."));
+        }
+    }
+    c.propagate(field, p.thick, cancel)?;
+    field.map(stop);
+    notes.push("Crystal includes coherent internal reflections and stops at both faces. Internal clipping and optical activity are omitted.".into());
+    Ok(())
+}
+
 pub(super) fn apply(
     field: &mut Jones,
     p: &Part,
     origin: f64,
     warnings: &mut Vec<String>,
+    cancel: &AtomicBool,
 ) -> Result<(), String> {
     let g = field.grid();
     let dy = p.pos.y - origin;
@@ -185,6 +223,9 @@ pub(super) fn apply(
                 warnings.push("Thin lens phase may alias. Narrow the input window or increase the grid resolution.".into());
             }
             field.lens(f, [0., dy], Some(r))?;
+        }
+        Slab if p.crystal.is_some() => {
+            crystal(field, p, dy, warnings, cancel)?;
         }
         Thick | Slab | Grin => Glass::new(p, g.nm()).apply(field, dy, warnings)?,
         Stop | Blocker => field.map(|x, y, v| {

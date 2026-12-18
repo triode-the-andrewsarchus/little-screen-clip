@@ -1467,6 +1467,12 @@ impl Surface {
         let point = |x, y| self.map(p.world(x, y));
         let stroke = Stroke::new(2., ink);
         let h = p.half;
+        if let Some(plate) = p.crystal {
+            let axis = plate.axis(p).xy() * (0.4 * p.thick.min(h * 2.));
+            let ends = [self.map(p.pos - axis), self.map(p.pos + axis)];
+            self.paint
+                .add(Shape::dashed_line(&ends, Stroke::new(1.5, ink), 5., 3.));
+        }
         let curve = |sign: f64| {
             (0..=48).map(move |i| {
                 let y = sign * h * (i as f64 / 24. - 1.);

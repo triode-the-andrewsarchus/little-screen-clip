@@ -38,6 +38,17 @@ impl Setup {
     }
 }
 
+// Most elements are thin screens at the vertex. A crystal propagates all
+// the way from its entrance face to its exit face.
+fn faces(p: &Part) -> [f64; 2] {
+    let half = if p.crystal.is_some() {
+        p.thick * 0.5
+    } else {
+        0.
+    };
+    [p.pos.x - half, p.pos.x + half]
+}
+
 pub(super) fn order(scene: &[Part]) -> Result<Vec<usize>, String> {
     let mut sorted = scene
         .iter()
@@ -56,7 +67,8 @@ pub(super) fn order(scene: &[Part]) -> Result<Vec<usize>, String> {
     }
     for (n, &i) in sorted.iter().enumerate() {
         let p = &scene[i];
-        if p.angle.abs() > 1e-7 || p.refractive() && p.finish.roughness > 0. {
+        if p.angle.abs() > 1e-7 || p.refractive() && p.crystal.is_none() && p.finish.roughness > 0.
+        {
             return Err(format!(
                 "Part {} · {} needs an untilted, smooth surface for forward wave propagation.",
                 i + 1,
@@ -77,8 +89,10 @@ pub(super) fn order(scene: &[Part]) -> Result<Vec<usize>, String> {
                 p.name()
             ));
         }
-        if n > 0 && p.pos.x <= scene[sorted[n - 1]].pos.x {
-            return Err("Separate coincident wave planes along the bench.".into());
+        if n > 0 && faces(p)[0] <= faces(&scene[sorted[n - 1]])[1] {
+            return Err(
+                "Separate overlapping wave planes along the bench, including crystal faces.".into(),
+            );
         }
     }
     Ok(sorted)
@@ -104,7 +118,7 @@ impl Checkpoint {
             return false;
         };
         self.method == setup.model
-            && self.distance == station.pos.x
+            && self.distance == faces(station)[0]
             && input.grid() == self.input.grid()
             && self.prefix.iter().eq(before.iter().copied())
             && self.input.samples().eq(input.samples())
@@ -148,11 +162,11 @@ impl PrefixCache {
         for (i, pair) in parts.windows(2).enumerate() {
             cancelled(cancel)?;
             if i > 0 {
-                element::apply(&mut wave, pair[0], y, &mut notes)?;
+                element::apply(&mut wave, pair[0], y, &mut notes, cancel)?;
             }
             travel(
                 &mut wave,
-                pair[1].pos.x - pair[0].pos.x,
+                faces(pair[1])[0] - faces(pair[0])[1],
                 s.model,
                 &mut notes,
             )?;
@@ -166,7 +180,7 @@ impl PrefixCache {
             }
             self.0.push(Arc::new(Checkpoint {
                 prefix: parts[..count].iter().map(|p| (*p).clone()).collect(),
-                distance: parts[count].pos.x,
+                distance: faces(parts[count])[0],
                 method: s.model,
                 input: input.clone(),
                 field: wave.clone(),
@@ -187,7 +201,7 @@ impl PrefixCache {
         let index = s.station.clamp(1, parts.len() - 1);
         let (before, mut warnings) = self.before(s, &parts[..=index], input, cancel)?;
         let mut field = before.clone();
-        element::apply(&mut field, parts[index], y, &mut warnings)?;
+        element::apply(&mut field, parts[index], y, &mut warnings, cancel)?;
         if s.screen.enabled {
             s.screen.apply(&mut field, cancel, &mut warnings)?;
         }
@@ -196,11 +210,11 @@ impl PrefixCache {
             cancelled(cancel)?;
             travel(
                 &mut field,
-                pair[1].pos.x - pair[0].pos.x,
+                faces(pair[1])[0] - faces(pair[0])[1],
                 s.model,
                 &mut warnings,
             )?;
-            element::apply(&mut field, pair[1], y, &mut warnings)?;
+            element::apply(&mut field, pair[1], y, &mut warnings, cancel)?;
         }
         if !field.power().is_finite() {
             return Err(

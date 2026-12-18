@@ -85,7 +85,9 @@ impl Bench {
                     enable_rgb = true;
                 }
                 if let Some(p) = self.project.scene.get_mut(self.selected) {
-                    if matches!(p.kind, Source | Filter | Dichroic) || p.refractive() {
+                    if matches!(p.kind, Source | Filter | Dichroic)
+                        || p.refractive() && p.crystal.is_none()
+                    {
                         ui.weak(format!("{}   {}", self.selected + 1, p.name()));
                         if p.light.spectral {
                             ui.weak("Edit the spectrum in the component controls below.");
@@ -119,7 +121,7 @@ impl Bench {
         let selected = self.selected;
         let mut apply_film_to_all = None;
         if let Some(p) = self.project.scene.get_mut(selected)
-            && p.refractive()
+            && p.coatable()
         {
             let n = p.ior(546.1);
             let film_active = p.film != imaging::Stack::default();
@@ -139,7 +141,7 @@ impl Bench {
         }
         if let Some(film) = apply_film_to_all {
             for part in &mut self.project.scene {
-                if part.refractive() {
+                if part.coatable() {
                     part.film = film;
                 }
             }
@@ -200,10 +202,10 @@ impl Bench {
                         ui.collapsing("Fresnel paths & limits", |ui| p.limits.controls(ui));
                     }
                     let mirror = matches!(p.kind, Mirror | Flat | Retroreflector);
-                    if mirror || p.kind == Diffuser || (p.refractive() && p.kind != Grin) {
+                    if mirror || p.kind == Diffuser || p.coatable() {
                         ui.collapsing("Surface finish", |ui| p.finish.controls(ui,mirror,p.kind==Diffuser));
                     }
-                    if p.refractive() && p.kind != Grin && !self.project.imaging.active {
+                    if p.coatable() && !self.project.imaging.active {
                         ui.collapsing("Thin films", |ui| { let n = p.ior(nm); p.film.controls(ui,n); });
                     }
                     properties(ui, p, nm, self.capture.source().and_then(|s|s.map).map(|m|m.source_name()), &mut enable_rgb);
@@ -698,6 +700,9 @@ fn custom_glass_controls(ui: &mut Ui, p: &mut Part) {
 
 fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64, enable_rgb: &mut bool) {
     ui.separator();
+    if p.kind == Slab && p.crystal_controls(ui, nm) {
+        return;
+    }
     if p.lens.is_none() {
         choose_glass(ui, p);
         ui.horizontal_wrapped(|ui| {

@@ -95,6 +95,9 @@ impl Part {
             Kind::Thick | Kind::Prism | Kind::Slab | Kind::GlassShape | Kind::Grin | Kind::Fresnel
         )
     }
+    pub fn coatable(&self) -> bool {
+        self.refractive() && self.kind != Kind::Grin && self.crystal.is_none()
+    }
     pub fn dispersive(&self) -> bool {
         self.refractive()
             || matches!(self.kind, Kind::Retarder | Kind::Dichroic | Kind::Grating)

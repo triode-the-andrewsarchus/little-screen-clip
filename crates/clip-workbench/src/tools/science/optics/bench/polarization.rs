@@ -36,8 +36,10 @@ impl Sample {
     }
 
     fn interface(&self, ui: &mut Ui) {
-        let Some(event) = self.segment.glass else {
-            return;
+        let event = match self.segment.interface {
+            None => return,
+            Some(trace::Interface::Crystal(c)) => return c.inspect(ui, self.segment.at(1.).0),
+            Some(trace::Interface::Glass(event)) => event,
         };
         let b = event.boundary;
         let [n1, n2] = b.media;

@@ -3,7 +3,7 @@
 use super::super::super::{
     Emission,
     branch::{Budget, Mode},
-    grin, trace,
+    crystal, grin, trace,
 };
 use super::*;
 
@@ -12,6 +12,7 @@ struct Beam {
     ray: Ray,
     light: Stokes,
     glass: Option<usize>,
+    transit: Option<crystal::Transit>,
     route: u64,
     depth: usize,
     mode: Mode,
@@ -81,6 +82,37 @@ impl Beam {
         self.route =
             self.route.wrapping_mul(0x100000001b3) ^ (2 * number as u64 + 1 + u64::from(reflected));
     }
+    fn crystal_arm(&mut self, surface: Surface<'_>, d: crystal::Departure) {
+        self.ray.direction = d.out.direction;
+        self.light = d.out.light;
+        self.glass = d.transit.map(|_| surface.number);
+        self.transit = d.transit;
+        // A crystal can have two different transmitted landing maps at
+        // the same surface. Keep their meshes separate through exit.
+        if let Some(t) = d.transit {
+            self.visit(super::super::super::MAX_PARTS * 4 + t.mode as usize, false);
+        }
+        self.visit(surface.number * 4 + surface.face, d.reflected);
+    }
+
+    fn refract_crystal(&mut self, s: Surface<'_>, nm: f64, pending: &mut Vec<Self>) -> Option<()> {
+        let dir = self.ray.direction;
+        let entering = (dir.dot(&s.axis) > 0.) == (s.face == 0);
+        if entering == self.transit.is_some() {
+            return None;
+        }
+        let c = crystal::Contact::new(s.part, nm, dir, self.transit)?;
+        let mut arms = c.branch(self.light, self.mode, self.ray.sample, self.depth)?;
+        let first = arms.next()?;
+        for arm in arms {
+            let mut b = self.clone();
+            b.crystal_arm(s, arm);
+            pending.push(b);
+        }
+        self.crystal_arm(s, first);
+        Some(())
+    }
+
     fn glass_edge(
         &mut self,
         s: Surface<'_>,
@@ -195,6 +227,7 @@ impl Beam {
                 .slides
                 .push((V::new(hit.point.z, hit.point.y) / p.half, p.negative)),
             Grating | Diffuser => s.scatter(&mut self.ray, &mut self.light, nm)?,
+            Slab if p.crystal.is_some() => return self.refract_crystal(s, nm, pending),
             Thick | Slab | Prism | GlassShape | Fresnel => {
                 returned = self.glass_edge(s, &hit, nm, pending);
             }
@@ -335,6 +368,7 @@ impl<'a> Train<'a> {
             ray,
             light,
             glass: None,
+            transit: None,
             route: 0,
             depth: 0,
             mode: self.source.limits.image,

@@ -80,6 +80,9 @@ struct Vertex {
 }
 
 pub(super) fn analyze(scene: &[Part], nm: f64) -> Option<ParaxialReport> {
+    if scene.iter().any(|p| !p.muted && p.crystal.is_some()) {
+        return None;
+    }
     let mut elements: Vec<&Part> = scene
         .iter()
         .filter(|p| {

@@ -3,6 +3,7 @@
 use super::branch::{Budget, Limits, Mode};
 #[cfg(test)]
 use super::catalog::index;
+use super::crystal::{self, Contact, Departure, Transit};
 use super::fresnel::{Outcome, Scatter};
 use super::lens::{Prescription, Vec3};
 use super::light::{Settings, Stokes};
@@ -66,6 +67,8 @@ pub(super) struct Part {
     pub limits: Limits,
     #[serde(default)]
     pub finish: super::material::Finish,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crystal: Option<crystal::Plate>,
     pub half: f64,
     pub focal: f64,
     pub radius: f64,
@@ -178,6 +181,7 @@ impl Part {
             light,
             limits: Limits::default(),
             finish: Default::default(),
+            crystal: None,
             lens: None,
             custom_glass: (kind == GlassShape).then(Default::default),
             group: 0,
@@ -234,6 +238,7 @@ impl Part {
             Mirror => "Curved mirror",
             Retroreflector => "Retroreflector",
             Flat => "Plane mirror",
+            Slab if self.crystal.is_some() => "Uniaxial crystal",
             Slab => "Glass block",
             Filter => "Color filter",
             Slide => "Photo slide",
@@ -678,6 +683,7 @@ pub(super) struct Path {
     // the interior of each angular stratum across successive source samples.
     pub scatter_phase: Option<f64>,
     glass: Option<usize>,
+    transit: Option<Transit>,
     medium: f64,
     limits: Limits,
     pub mode: Mode,
@@ -696,6 +702,7 @@ impl Path {
             slides: Vec::new(),
             scatter_phase: None,
             glass: None,
+            transit: None,
             medium: 1.,
             limits: source.limits,
             mode: if source.limits.diagram {
@@ -855,6 +862,29 @@ impl Path {
         }
     }
 
+    fn depart(&mut self, id: usize, d: Departure) {
+        self.set(d.out);
+        self.transit = d.transit;
+        self.medium = d.index;
+        self.glass = d.transit.map(|_| id);
+    }
+
+    fn crystal(&mut self, id: usize, contact: Contact, pending: &mut Vec<Self>) -> Option<End> {
+        let Some(mut rays) = contact.branch(self.light, self.mode, self.sample, self.depth) else {
+            return Some(End::Blocked);
+        };
+        let Some(first) = rays.next() else {
+            return Some(End::Blocked);
+        };
+        for d in rays {
+            let mut other = self.clone();
+            other.depart(id, d);
+            pending.push(other);
+        }
+        self.depart(id, first);
+        None
+    }
+
     fn interact(
         &mut self,
         p: &Part,
@@ -890,7 +920,7 @@ impl Path {
                         opl: self.opl,
                         parent: self.parent,
                         hit: None,
-                        glass: None,
+                        interface: None,
                         attenuation: 1.,
                     });
                     self.parent = Some(*index);
@@ -967,6 +997,12 @@ fn nearest(scene: &[Part], ray: Ray) -> Option<(usize, Hit)> {
         .filter_map(|(i, p)| p.hit(ray).map(|hit| (i, hit)))
         .min_by(|a, b| a.1.distance.total_cmp(&b.1.distance))
 }
+#[derive(Clone, Copy)]
+pub(super) enum Interface {
+    Glass(Scatter),
+    Crystal(Contact),
+}
+
 /// A section ray ending at a surface or at the edge of the drawing.
 /// Parent indexes address earlier segments from the same launch.
 #[derive(Clone, Copy)]
@@ -978,7 +1014,7 @@ pub(super) struct Segment {
     pub opl: f64,
     pub parent: Option<usize>,
     pub hit: Option<usize>,
-    pub glass: Option<Scatter>,
+    pub interface: Option<Interface>,
     pub attenuation: f64,
 }
 
@@ -1013,7 +1049,7 @@ impl Path {
             opl: self.opl,
             parent: self.parent,
             hit: None,
-            glass: None,
+            interface: None,
             attenuation: 1.,
         };
         let Some((i, hit)) = nearest(scene, self.ray) else {
@@ -1027,12 +1063,22 @@ impl Path {
         if hit.rim || self.glass.is_some_and(|other| other != i) {
             return (segment, None);
         }
+        if p.crystal.is_some() {
+            if hit.normal.dot(&p.axis()).abs() < 0.999999 {
+                return (segment, None);
+            }
+            let Some(contact) = Contact::new(p, nm, self.ray.d.push(0.), self.transit) else {
+                return (segment, None);
+            };
+            segment.interface = Some(Interface::Crystal(contact));
+            return (segment, Some(hit));
+        }
         if self.glass.is_some() {
             segment.attenuation = p.transmission(nm).clamp(0., 1.).powf(hit.distance / 10.);
             self.light.scale(segment.attenuation);
         }
         if p.refractive() && p.kind != Grin {
-            segment.glass = Some(self.glass_scatter(p, i, &hit, nm));
+            segment.interface = Some(Interface::Glass(self.glass_scatter(p, i, &hit, nm)));
         }
         (segment, Some(hit))
     }
@@ -1071,11 +1117,15 @@ pub(super) fn walk(
                 break;
             };
             let start = pending.len();
-            if let Some(scatter) = segment.glass {
-                path.refract(i, scatter, &mut pending);
-            } else if let Some(result) =
-                path.interact(&scene[i], hit, nm, &mut pending, &mut draw, &mut index)
-            {
+            let result = match segment.interface {
+                Some(Interface::Glass(scatter)) => {
+                    path.refract(i, scatter, &mut pending);
+                    None
+                }
+                Some(Interface::Crystal(contact)) => path.crystal(i, contact, &mut pending),
+                None => path.interact(&scene[i], hit, nm, &mut pending, &mut draw, &mut index),
+            };
+            if let Some(result) = result {
                 end(result, &path);
                 break;
             }

@@ -61,6 +61,8 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Glare suppression",
             "Window reflections",
             "Rough metallic mirror",
+            "Calcite walk-off",
+            "Double image",
         ],
     ),
     (
@@ -124,6 +126,11 @@ pub(super) fn make(group: usize, i: usize) -> Project {
     match group {
         0 => image(s, i),
         1 => glass(s, i),
+        2 if i >= 15 => {
+            project.rgb = false;
+            project.nm = 589.3;
+            crystal(s, i == 16);
+        }
         2 if i >= 11 => {
             project.rgb = false;
             project.count = if i == 14 { 16 } else { 3 };
@@ -144,6 +151,7 @@ pub(super) fn initial_selection(group: usize, index: usize, scene: &[Part]) -> u
             .iter()
             .rposition(|p| p.kind == effects::RECIPES[index].focus)
             .unwrap_or(1),
+        2 if index >= 15 => scene.iter().position(|p| p.crystal.is_some()).unwrap_or(1),
         2 => scene.len() - 1,
         1 if index >= 5 => 3,
         _ => 1,
@@ -192,6 +200,12 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
         (2, 12) => "Rotate the analyzer in the reflected arm to admit or extinguish glare",
         (2, 13) => "Inspect the displaced partial returns from both sides of a window",
         (2, 14) => "Visible GGX facets scatter a polarized beam from an absorbing conductor",
+        (2, 15) => {
+            "Rotate the calcite optic axis and watch the extraordinary energy ray walk away from the straight wave normal"
+        }
+        (2, 16) => {
+            "Two images from a calcite plate. Turn the analyzer to 0° or 90° to isolate each polarization"
+        }
         (3, 0) => "Collimated beam projecting a positive transparency slide",
         (3, 1) => "Collimated beam projecting an inverted negative slide",
         (3, 2) => "Two positive slides stacked along the optical axis",
@@ -417,6 +431,25 @@ fn assembly(s: &mut Vec<Part>, i: usize) {
     s[2].light.power = 3.;
     focus_plate(s);
 }
+fn crystal(s: &mut Vec<Part>, photo: bool) {
+    s[0].limits.threshold = 1e-7;
+    if photo {
+        // Move the image plane by the paraxial focus shift of the ordinary branch.
+        s[2].pos.x += 32. * (1. - 1. / 1.6583);
+        s[1].half = 8.;
+        s[0].light.power = 4.;
+        add(s, Polarizer, 270.).light.axis = 45.;
+    } else {
+        s.truncate(1);
+        s[0].emission = Emission::SingleRay;
+        s[0].light.power = 1.;
+        add(s, Plate, 160.);
+    }
+    let p = add(s, Slab, if photo { 220. } else { 90. });
+    p.crystal = Some(Default::default());
+    p.thick = if photo { 32. } else { 48. };
+}
+
 fn reflection(s: &mut Vec<Part>, i: usize, nm: f64) {
     s.truncate(1);
     let src = &mut s[0];

@@ -145,6 +145,7 @@ impl Part {
             && self.film.valid()
             && self.limits.valid()
             && self.finish.valid()
+            && self.crystal.is_none_or(|c| self.kind == Slab && c.valid())
             && self
                 .lens
                 .as_ref()

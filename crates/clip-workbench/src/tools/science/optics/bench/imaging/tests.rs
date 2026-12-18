@@ -421,3 +421,63 @@ fn positive_negative_and_stacked_slides_modulate_both_axes() {
         assert!(stack[(x, y)][0] < value);
     }
 }
+
+#[test]
+fn crystal_images_have_distinct_routes_and_the_analyzer_extinguishes_each() {
+    use super::super::Kind;
+    let mut p = presets::make(2, 16);
+    let analyzer = p
+        .scene
+        .iter()
+        .position(|p| p.kind == Kind::Polarizer)
+        .unwrap();
+    let collect = |p: &Project| {
+        let t = Train::open(&p.scene, &p.scene[0], &p.scene[2], &p.imaging);
+        let ray = t.emit(V::zeros(), V::zeros(), 0.).unwrap();
+        let mut hits = Vec::new();
+        t.arrivals(ray, p.nm, Stokes::emit(t.source, 0., p.nm), |a| {
+            hits.push(a)
+        });
+        hits.sort_by(|a, b| a.hit.point.y.total_cmp(&b.hit.point.y));
+        hits
+    };
+    let both = collect(&p);
+    assert_eq!(both.len(), 2);
+    assert_ne!(both[0].route, both[1].route);
+    assert!((both[0].hit.point.y + 3.52).abs() < 0.03);
+    assert!(both[1].hit.point.norm() < 1e-10);
+    for (k, axis) in [90., 0.].into_iter().enumerate() {
+        p.scene[analyzer].light.axis = axis;
+        let one = collect(&p);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].route, both[k].route);
+        assert!((one[0].hit.flux - 2. * both[k].hit.flux).abs() < 1e-10);
+    }
+    assert!(Train::build(&p.scene, &p.imaging).is_err());
+}
+
+#[test]
+fn analyzer_moves_the_photographed_stripe_by_the_predicted_calcite_walkoff() {
+    let mut p = presets::make(2, 16);
+    let photo = RgbaImage::from_fn(48, 96, |_, y| {
+        let a = if (46..50).contains(&y) { 180 } else { 0 };
+        Rgba([a, a, a, 255])
+    });
+    let positions = [0., 90.].map(|axis| {
+        p.scene[3].light.axis = axis;
+        let frame = live_camera(&p, &photo).pixels;
+        let mut y_sum = 0.;
+        let mut power = 0.;
+        for (_, y, c) in frame.enumerate_pixels() {
+            let w = c[1] as f64;
+            power += w;
+            y_sum += y as f64 * w;
+        }
+        assert!(power > 0.);
+        y_sum / power * 2. * p.scene[2].half / frame.height() as f64
+    });
+    assert!(
+        ((positions[0] - positions[1]).abs() - 3.52).abs() < 0.25,
+        "{positions:?}"
+    );
+}
