@@ -1,8 +1,9 @@
-//! Complementary scalar diffraction analysis of the existing 3D camera.
+//! Scalar and Jones diffraction analysis of the existing 3D camera.
 mod camera;
 pub(super) use camera::Action;
 pub(in super::super) use camera::{FrameSpec, Picture};
 mod job;
+mod jones;
 mod maps;
 mod measure;
 mod plots;
@@ -56,6 +57,7 @@ enum Page {
     #[default]
     Psf,
     Pupil,
+    Jones,
     Transfer,
     Survey,
     Fans,
@@ -82,6 +84,7 @@ struct Display {
 
 pub(super) struct Panel {
     job: Job,
+    jones: jones::Session,
     camera: camera::Session,
     page: Page,
     side: usize,
@@ -100,6 +103,7 @@ impl Default for Panel {
     fn default() -> Self {
         Self {
             job: Job::default(),
+            jones: Default::default(),
             camera: Default::default(),
             page: Page::Psf,
             side: 256,
@@ -141,6 +145,7 @@ fn shift_plate(p: &mut Project, shift: f64) -> Result<(), String> {
 impl Panel {
     pub fn suspend(&mut self) {
         self.job.suspend();
+        self.jones.suspend();
         self.camera.suspend();
     }
 
@@ -153,6 +158,7 @@ impl Panel {
         save: &mut ToolExport,
     ) -> Option<Action> {
         self.job.suspend();
+        self.jones.suspend();
         let action = self.camera.show(ui, p, &mut self.z_mm, photo, height, save);
         if let Some(Action::Inspect(_, nm)) = &action {
             p.nm = *nm;
@@ -173,6 +179,7 @@ impl Panel {
         let pages = [
             (Page::Psf, "Point spread"),
             (Page::Pupil, "Pupil & OPD"),
+            (Page::Jones, "Jones pupil"),
             (Page::Transfer, "Transfer"),
             (Page::Survey, "Field & focus"),
             (Page::Fans, "Ray fans"),
@@ -217,10 +224,19 @@ impl Panel {
                     .speed(1.),
             )
             .labelled_by(name.id);
-            if self.page == Page::Psf {
-                ui.checkbox(&mut self.log, "Log");
+            if matches!(self.page, Page::Psf | Page::Jones) {
+                ui.add_enabled(
+                    self.page != Page::Jones || !self.jones.phase_view(),
+                    egui::Checkbox::new(&mut self.log, "Log"),
+                )
+                .on_hover_text("Apply logarithmic contrast to the intensity views.");
+                let selected = if self.page == Page::Jones {
+                    self.jones.zoom(&mut self.zoom)
+                } else {
+                    &mut self.zoom
+                };
                 for zoom in [1, 2, 4, 8, 16] {
-                    ui.selectable_value(&mut self.zoom, zoom, format!("{zoom}×"));
+                    ui.selectable_value(selected, zoom, format!("{zoom}×"));
                 }
             }
         });
@@ -302,6 +318,12 @@ impl Panel {
     ) {
         self.camera.suspend();
         self.controls(ui, p, photo.is_some());
+        if self.page == Page::Jones {
+            self.job.suspend();
+            self.jones_view(ui, p, end, h, photo.as_ref(), save);
+            return;
+        }
+        self.jones.suspend();
         let photo = photo.filter(|_| self.use_photo && self.page == Page::Images);
         let key = self.key(p, end, photo.as_ref().map(|a| a.id));
         let ready = self.job.tick(ui.ctx(), key, photo);
@@ -318,7 +340,13 @@ impl Panel {
         let Some(report) = self.job.result.clone() else {
             return;
         };
-        self.focus_controls(ui, p, &report, ready);
+        self.focus_controls(
+            ui,
+            p,
+            report.bundle.span_mm,
+            report.bundle.minimum_mm,
+            ready.then_some(report.focus.z_mm),
+        );
         metrics(ui, &report, self.cycles);
         if report.display.page != self.page {
             return;
@@ -345,8 +373,15 @@ impl Panel {
         }
     }
 
-    fn focus_controls(&mut self, ui: &mut Ui, p: &mut Project, r: &Report, ready: bool) {
-        let span = r.bundle.span_mm.max(self.z_mm.abs());
+    fn focus_controls(
+        &mut self,
+        ui: &mut Ui,
+        p: &mut Project,
+        span: f64,
+        minimum: Option<f64>,
+        measured_z: Option<f64>,
+    ) {
+        let span = span.max(self.z_mm.abs());
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 Slider::new(&mut self.z_mm, -span..=span)
@@ -355,15 +390,15 @@ impl Panel {
                     .fixed_decimals(5),
             );
             self.focus_reset(ui);
-            if let Some(z) = r.bundle.minimum_mm
-                && ui.add_enabled(ready,egui::Button::new("Min RMS focus"))
+            if let Some(z) = minimum
+                && ui.add_enabled(measured_z.is_some(),egui::Button::new("Min RMS focus"))
                     .on_hover_text(format!("Preview {z:+.6} mm. Minimize wavefront RMS at this field and wavelength after removing piston and tilt. The physical plate stays put."))
                     .clicked()
             {
                 self.z_mm=z;
                 self.message=None;
             }
-            let measured = ready && self.z_mm == r.focus.z_mm && self.z_mm != 0.;
+            let measured = measured_z==Some(self.z_mm) && self.z_mm!=0.;
             if ui
                 .add_enabled(measured, egui::Button::new("Move plate here"))
                 .clicked()
@@ -384,6 +419,7 @@ impl Panel {
         let s = r.display.sensor;
         let f = &r.focus;
         match self.page {
+            Page::Jones => {}
             Page::Psf => plots::energy(ui, f, h, self.zoom),
             Page::Pupil => plots::zernike(ui, f),
             Page::Transfer => plots::transfer(ui, &f.profile, s, &mut self.cycles, h),

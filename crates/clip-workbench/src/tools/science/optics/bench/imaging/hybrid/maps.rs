@@ -36,17 +36,17 @@ impl Map {
     }
 }
 
-fn gray(t: f64) -> Rgba<u8> {
+pub(super) fn gray(t: f64) -> Rgba<u8> {
     let v = (255. * t.clamp(0., 1.)).round() as u8;
     Rgba([v, v, v, 255])
 }
 
-fn raster(g: Grid, f: impl Fn(usize) -> Rgba<u8>) -> RgbaImage {
+pub(super) fn raster(g: Grid, f: impl Fn(usize) -> Rgba<u8>) -> RgbaImage {
     let n = g.side() as u32;
     RgbaImage::from_fn(n, n, |x, y| f((x + n * y) as usize))
 }
 
-fn intensity(field: &Field, log: bool) -> RgbaImage {
+pub(super) fn intensity(field: &Field, log: bool) -> RgbaImage {
     let peak = field.samples().iter().map(|z| z.re).fold(1e-20, f64::max);
     raster(field.grid(), |k| {
         let t = field.samples()[k].re / peak;
@@ -126,47 +126,94 @@ impl Gallery {
                     add(title, image);
                 }
             }
-            Page::Survey | Page::Fans => {}
+            Page::Survey | Page::Fans | Page::Jones => {}
         }
         Ok(Self { page: d.page, maps })
     }
 
     pub fn show(&self, ui: &mut Ui, h: f32, focus: &Focus, zoom: usize, selected: &mut usize) {
-        if self.maps.is_empty() {
-            return;
+        let zoom = if self.page == Page::Psf { zoom } else { 1 };
+        if let (Some(k), _) = self.tiles(ui, h, zoom, selected, None) {
+            self.readout(ui, k, focus);
         }
-        let edge = ((ui.available_width() - ui.spacing().item_spacing.x * 2.) / 3.)
-            .min(h.max(100.) * 0.5)
-            .max(20.);
-        let n = self.maps[0].image.width() as usize;
-        let extent = if self.page == Page::Psf {
-            (n / zoom).max(16).min(n)
+    }
+
+    pub(super) fn from_images(
+        ctx: &Context,
+        images: impl IntoIterator<Item = (&'static str, RgbaImage)>,
+    ) -> Self {
+        Self {
+            page: Page::Jones,
+            maps: images
+                .into_iter()
+                .map(|(name, img)| Map::new(ctx, name, img))
+                .collect(),
+        }
+    }
+
+    pub(super) fn tiles(
+        &self,
+        ui: &mut Ui,
+        h: f32,
+        zoom: usize,
+        selected: &mut usize,
+        anchor: Option<usize>,
+    ) -> (Option<usize>, bool) {
+        if self.maps.is_empty() {
+            return (None, false);
+        }
+        let columns = if self.maps.len() == 4 && ui.available_width() < 500. {
+            2
         } else {
-            n
+            self.maps.len()
         };
+        let count = columns as f32;
+        let gap = ui.spacing().item_spacing.x;
+        let available = (ui.available_width() - gap * (count - 1.)) / count;
+        let max_edge = if columns == 2 {
+            (0.5 * h - ui.spacing().interact_size.y - ui.spacing().item_spacing.y * 2.).max(90.)
+        } else {
+            0.5 * h.max(100.)
+        };
+        let edge = available.min(max_edge).max(20.);
+        let n = self.maps[0].image.width() as usize;
+        let extent = (n / zoom).max(16).min(n);
+        let mut clicked = false;
         let uv = Rect::from_center_size(pos2(0.5, 0.5), vec2(1., 1.) * (extent as f32 / n as f32));
         let mut hover = None;
         let mut panes = vec![];
-        ui.horizontal(|ui| {
-            for (i, map) in self.maps.iter().enumerate() {
-                ui.vertical(|ui| {
-                    ui.set_width(edge);
-                    if ui.selectable_label(*selected == i, map.name).clicked() {
-                        *selected = i;
-                    }
-                    let (rect, res) = ui.allocate_exact_size(vec2(edge, edge), Sense::click());
-                    if res.clicked() {
-                        *selected = i;
-                    }
-                    ui.painter().image(map.tex.id(), rect, uv, Color32::WHITE);
-                    if let Some(at) = res.hover_pos() {
-                        hover = Some((at - rect.min) / rect.size());
-                    }
-                    panes.push(rect);
-                });
-            }
-        });
-        if let Some(pt) = hover {
+        for row in self.maps.chunks(columns) {
+            ui.horizontal_top(|ui| {
+                ui.add_space(((available - edge) * 0.5 * count).max(0.));
+                for map in row {
+                    let i = panes.len();
+                    ui.vertical(|ui| {
+                        ui.set_width(edge);
+                        if ui.selectable_label(*selected == i, map.name).clicked() {
+                            *selected = i;
+                        }
+                        let (rect, res) = ui.allocate_exact_size(vec2(edge, edge), Sense::click());
+                        if res.clicked() {
+                            *selected = i;
+                            clicked = true;
+                        }
+                        ui.painter().image(map.tex.id(), rect, uv, Color32::WHITE);
+                        if let Some(at) = res.hover_pos() {
+                            hover = Some((at - rect.min) / rect.size());
+                        }
+                        panes.push(rect);
+                    });
+                }
+            });
+        }
+        let at = |k: usize| {
+            let pixel = vec2((k % n) as f32 + 0.5, (k / n) as f32 + 0.5) / n as f32;
+            (pixel - uv.min.to_vec2()) / uv.size()
+        };
+        if let Some(pt) = hover.or_else(|| anchor.map(at))
+            && (0.0..=1.).contains(&pt.x)
+            && (0.0..=1.).contains(&pt.y)
+        {
             for rect in panes {
                 let at = rect.min + pt * rect.size();
                 ui.painter()
@@ -174,8 +221,9 @@ impl Gallery {
             }
             let pos = uv.min + pt * uv.size();
             let index = |x: f32| ((x * n as f32) as usize).min(n - 1);
-            self.readout(ui, index(pos.x) + index(pos.y) * n, focus);
+            return (Some(index(pos.x) + index(pos.y) * n), clicked);
         }
+        (None, false)
     }
 
     pub fn selected(&self, k: usize) -> Option<Arc<RgbaImage>> {

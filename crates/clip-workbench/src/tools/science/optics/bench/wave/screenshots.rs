@@ -827,3 +827,50 @@ fn render_cavity_benches() {
     capture(&mut h, "ring-through");
     assert!(port_fraction(&h) < 1.01);
 }
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_jones_camera_pupil() {
+    use super::super::{Kind, Part, imaging};
+    let mut w = Workshop::default();
+    w.bench.project.imaging.active = true;
+    w.bench.page = imaging::Page::Quality;
+    let mut retarder = Part::new(Kind::Retarder, 161.);
+    retarder.half = w.bench.project.scene[1].half * 1.02;
+    retarder.light.axis = 45.;
+    retarder.light.gradient = 1340.;
+    w.bench.project.scene.push(retarder);
+    let mut h = workshop(w);
+    h.run_steps(3);
+    h.get_by_label("Hybrid · wave PSF").click();
+    h.run_steps(3);
+    h.get_by_label("Jones pupil").click();
+    h.run_steps(3);
+    h.get_by_label("+V").click();
+    h.hover_at(egui::pos2(825., 21.));
+    for (control, name) in [
+        ("Spot & Stokes", "vector-stokes"),
+        ("Pupil matrix", "vector-pupil"),
+        ("Phase", "vector-phase"),
+        ("Spot matrix", "vector-image"),
+    ] {
+        h.get_by_label(control).click();
+        until(&mut h, name, |h| {
+            h.query_by_label_contains("Point flux").is_some()
+                && h.query_by_label_contains("Updating Jones").is_none()
+        });
+        capture(&mut h, name);
+    }
+    h.set_size(vec2(680., 490.));
+    capture(&mut h, "vector-small");
+    h.get_by_label("P → P").scroll_to_me();
+    h.run_steps(12);
+    capture(&mut h, "vector-grid-small");
+    h.get_by_label("Local Jones and Mueller matrices").scroll_to_me();
+    h.run_steps(12);
+    h.get_by_label("Local Jones and Mueller matrices").click();
+    h.run_steps(8);
+    h.get_by_label("Mueller · I Q U V").scroll_to_me();
+    h.run_steps(12);
+    capture(&mut h, "vector-matrices-small");
+}

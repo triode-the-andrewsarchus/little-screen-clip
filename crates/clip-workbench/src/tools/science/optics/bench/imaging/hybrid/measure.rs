@@ -193,6 +193,16 @@ fn survey(
         .collect()
 }
 
+pub(super) fn focus_range(pupil: &Pupil) -> (f64, Option<f64>) {
+    let na = 0.5 * pupil.grid().wavelength_mm() * pupil.cutoff();
+    let minimum_mm = pupil.minimum_rms_shift_mm();
+    let depth = 4. * pupil.grid().wavelength_mm() / na.powi(2);
+    let span_mm = depth
+        .max(1.25 * minimum_mm.unwrap_or(0.).abs())
+        .clamp(0.002, 30.);
+    (span_mm, minimum_mm)
+}
+
 impl Bundle {
     pub fn acquire(key: OpticalKey, cancel: &AtomicBool) -> Result<Self, String> {
         let t = Train::build(&key.scene, &key.settings).map_err(|e| e.1)?;
@@ -207,12 +217,7 @@ impl Bundle {
         } else {
             Arc::new(s.sample(object, key.nm, scan_side, cancel)?)
         };
-        let na = 0.5 * pupil.grid().wavelength_mm() * pupil.cutoff();
-        let minimum_mm = pupil.minimum_rms_shift_mm();
-        let depth = 4. * pupil.grid().wavelength_mm() / na.powi(2);
-        let span_mm = depth
-            .max(1.25 * minimum_mm.unwrap_or(0.).abs())
-            .clamp(0.002, 30.);
+        let (span_mm, minimum_mm) = focus_range(&pupil);
         let focus = scan(&scan_pupil, span_mm, cancel)?;
         let fields = survey(&s, &key, cancel)?;
         let (model, coating, mixed) = (s.model, s.coating, s.mixed);
