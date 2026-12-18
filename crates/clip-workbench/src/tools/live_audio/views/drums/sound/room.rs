@@ -90,7 +90,12 @@ impl Early {
             }
         }
     }
-    pub fn feed(&self, mic: &History, pair: &mut [f32; 2]) {
+    pub fn clear(&mut self) {
+        for path in &mut self.paths {
+            path.reset();
+        }
+    }
+    pub fn feed(&mut self, mic: &History, pair: &mut [f32; 2]) {
         if self.send == 0. || mic.quiet >= HISTORY {
             return;
         }
@@ -100,7 +105,7 @@ impl Early {
             pair[1] += dry;
             return;
         }
-        for (out, paths) in pair.iter_mut().zip(&self.paths) {
+        for (out, paths) in pair.iter_mut().zip(&mut self.paths) {
             *out += self.send * paths.sample(mic);
         }
     }

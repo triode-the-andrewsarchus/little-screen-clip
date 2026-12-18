@@ -365,6 +365,13 @@ impl Pickup {
     }
 
     fn clear(&mut self) {
+        self.early.clear();
+        for (_, path) in &mut self.spill {
+            path.reset();
+        }
+        for path in &mut self.reflected {
+            path.reset();
+        }
         self.bass.fill(0.);
         self.interpolation.fill(0.);
         for path in &mut self.scatter {
@@ -388,7 +395,7 @@ impl Pickup {
 
     fn collect(&mut self, mic: &History, id: usize, buses: &mut Levels) {
         self.early.feed(mic, &mut buses[ROOM]);
-        for (dest, path) in &self.spill {
+        for (dest, path) in &mut self.spill {
             path.feed(mic, &mut buses[*dest]);
         }
         self.capture_pair(mic, &mut buses[id]);

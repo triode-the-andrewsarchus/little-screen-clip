@@ -3,6 +3,7 @@
 //! before the receiving strip's pan, filters, mute and fader.
 use super::*;
 use crate::tools::live_audio::{compressor::Compressor, engine::mix::Mix};
+use wide::f32x4;
 
 pub(super) const SOURCE_GAIN: f32 = 0.09;
 pub(super) const INPUT_GAIN: f32 = 0.28;
@@ -181,6 +182,8 @@ pub(super) struct Spill {
     direct: Response,
     floor: paths::Tap,
     bright: f32,
+    frames: [f32; 4],
+    index: usize,
 }
 #[derive(Clone, Copy)]
 struct Response {
@@ -190,9 +193,16 @@ struct Response {
     cancellation: f32,
 }
 impl Response {
-    fn sample(&self, source: &History, bright: f32) -> f32 {
-        let [body, detail, _, _, _, low] = source.arrival(self.delay, self.fraction);
-        self.level * (body - self.cancellation * low + bright * detail)
+    fn preview(&self, source: &History, bright: f32) -> f32x4 {
+        let start = source.pos.wrapping_sub(self.delay + 1);
+        let samples: [_; 5] =
+            std::array::from_fn(|n| source.line[start.wrapping_add(n) & (HISTORY - 1)]);
+        let band = |i| {
+            let a = f32x4::new(std::array::from_fn(|j| samples[j + 1][i]));
+            let b = f32x4::new(std::array::from_fn(|j| samples[j][i]));
+            a + (b - a) * self.fraction
+        };
+        (band(0) - band(5) * self.cancellation + band(1) * bright) * self.level
     }
 }
 
@@ -259,6 +269,8 @@ impl Spill {
             direct: response(path),
             floor,
             bright,
+            frames: [0.; 4],
+            index: 4,
         })
     }
     pub fn scaled(mut self, gain: f32) -> Self {
@@ -266,10 +278,50 @@ impl Spill {
         self.floor.weight *= gain;
         self
     }
-    pub fn feed(&self, mic: &History, bus: &mut [f32; 2]) {
-        let v = self.direct.sample(mic, self.bright)
-            + self.floor.sample(&mic.air, mic.pos).reduce_add();
+    pub fn reset(&mut self) {
+        self.index = 4;
+    }
+    pub fn feed(&mut self, mic: &History, bus: &mut [f32; 2]) {
+        if self.index >= 4 || self.index > self.direct.delay {
+            let front = self.direct.preview(mic, self.bright);
+            self.frames = (front + self.floor.spill(&mic.air, mic.pos)).to_array();
+            self.index = 0;
+        }
+        let v = self.frames[self.index];
+        self.index += 1;
         bus[0] += v;
         bus[1] += v;
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn spill_bursts_match_individual_reads_at_every_short_distance() {
+    let mut m = Mics::new();
+    let h = &mut m.history;
+    for delay in [0, 1, 2, 3, 77, 170] {
+        let mut path = Spill {
+            direct: Response {
+                delay,
+                fraction: 0.32,
+                level: 0.096,
+                cancellation: 0.6,
+            },
+            floor: Default::default(),
+            bright: 1.12,
+            frames: [0.; 4],
+            index: 4,
+        };
+        h.line.fill([0.; 6]);
+        for n in 0..500 {
+            h.pos = (HISTORY - 15 + n) & (HISTORY - 1);
+            h.line[h.pos] = std::array::from_fn(|i| ((n * 6 + i) as f32 * 0.71).cos());
+            let [body, detail, _, _, _, low] = h.arrival(delay, path.direct.fraction);
+            let expected =
+                path.direct.level * (body - path.direct.cancellation * low + detail * path.bright);
+            let mut out = [0.; 2];
+            path.feed(h, &mut out);
+            assert_eq!(out, [expected; 2]);
+        }
     }
 }

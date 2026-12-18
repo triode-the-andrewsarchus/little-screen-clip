@@ -182,6 +182,24 @@ pub(super) struct Tap {
 
 impl Tap {
     #[inline]
+    fn accumulate(self, wave: &Wave, cursor: usize, values: &mut [f32x4; 4]) {
+        let mut j = cursor.wrapping_sub(self.delay);
+        let mut last = wave.line[j.wrapping_sub(1) & (HISTORY - 1)];
+        for value in values {
+            let a = wave.line[j & (HISTORY - 1)];
+            *value += (a + (last - a) * self.fraction) * self.weight;
+            last = a;
+            j = j.wrapping_add(1);
+        }
+    }
+    pub(super) fn spill(self, wave: &Wave, cursor: usize) -> f32x4 {
+        let mut values = [f32x4::ZERO; 4];
+        self.accumulate(wave, cursor, &mut values);
+        let [a, b, c, d] = f32x4::transpose(values);
+        a + b + c + d
+    }
+    #[cfg(test)]
+    #[inline]
     pub(super) fn sample(self, wave: &Wave, cursor: usize) -> f32x4 {
         let pos = cursor.wrapping_sub(self.delay);
         let a = wave.line[pos & (HISTORY - 1)];
@@ -231,6 +249,9 @@ impl Wave {
 pub(super) struct PickupPaths {
     front: Vec<Tap>,
     rear: Vec<Tap>,
+    frames: [f32; 4],
+    index: usize,
+    span: usize,
 }
 impl PickupPaths {
     pub(super) fn prepare(&mut self, projector: &Projector<'_>, advance: f32) {
@@ -251,13 +272,45 @@ impl PickupPaths {
         } else {
             self.rear.clear();
         }
+        self.span = self
+            .front
+            .iter()
+            .chain(&self.rear)
+            .map(|tap| tap.delay + 1)
+            .min()
+            .unwrap_or(4)
+            .min(4);
+        self.index = self.span;
     }
-    #[inline]
-    pub(super) fn sample(&self, mic: &History) -> f32 {
+
+    // Later arrivals use only pressure that was emitted in the past.
+    // Compute a few consecutive delayed reads together with no lookahead
+    // into live input. Very short paths shorten the burst to stay causal.
+    fn fill(&mut self, mic: &History) {
         let sum = |taps: &[Tap], line: &Wave| {
-            taps.iter()
-                .fold(f32x4::ZERO, |v, t| v + t.sample(line, mic.pos))
+            let mut values = [f32x4::ZERO; 4];
+            for t in taps {
+                t.accumulate(line, mic.pos, &mut values);
+            }
+            values
         };
-        (sum(&self.front, &mic.air) + sum(&self.rear, &mic.back)).reduce_add()
+        let first = sum(&self.front, &mic.air);
+        let second = sum(&self.rear, &mic.back);
+        self.frames = std::array::from_fn(|i| (first[i] + second[i]).reduce_add());
+        self.index = 0;
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.index = self.span;
+    }
+
+    #[inline]
+    pub(super) fn sample(&mut self, mic: &History) -> f32 {
+        if self.index >= self.span {
+            self.fill(mic);
+        }
+        let value = self.frames[self.index];
+        self.index += 1;
+        value
     }
 }

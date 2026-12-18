@@ -177,3 +177,53 @@ fn free_field_falls_by_six_db_and_a_plate_flips_its_low_lobe() {
     assert!((values[0] / values[1] - 2.).abs() < 0.001);
     assert!((values[0] + values[2]).abs() < 1e-5);
 }
+
+#[test]
+fn batched_paths_are_causal_and_match_scalar_samples_at_wrap_and_reset() {
+    let mut m = Mics::new();
+    let h = &mut m.history;
+    for delay in [0, 1, 2, 3, 183, HISTORY - 2] {
+        let tap = Tap {
+            delay,
+            fraction: 0.718,
+            weight: f32x4::new([0.04, 0.18, 0.72, -0.08]),
+        };
+        let mut paths = PickupPaths {
+            front: vec![
+                tap,
+                Tap {
+                    delay: HISTORY - 2,
+                    fraction: 0.6,
+                    ..tap
+                },
+            ],
+            rear: vec![Tap {
+                fraction: 0.15,
+                ..tap
+            }],
+            span: (delay + 1).min(4),
+            ..Default::default()
+        };
+        paths.reset();
+        h.air.clear();
+        h.back.clear();
+        for frame in 0..HISTORY * 2 {
+            if frame == HISTORY + 7 {
+                paths.reset();
+            }
+            h.pos = frame % HISTORY;
+            let pulse = (frame as f32 * 0.0381).sin();
+            h.air.emit(h.pos, pulse, 0.28 * pulse);
+            h.back.emit(h.pos, pulse * 0.4, 0.);
+            let expected = (paths.front[0].sample(&h.air, h.pos)
+                + paths.front[1].sample(&h.air, h.pos)
+                + paths.rear[0].sample(&h.back, h.pos))
+            .reduce_add();
+            assert_eq!(paths.sample(h), expected, "{frame}, delay {delay}");
+            assert_eq!(
+                tap.spill(&h.air, h.pos).to_array()[0],
+                tap.sample(&h.air, h.pos).reduce_add()
+            );
+        }
+    }
+}
