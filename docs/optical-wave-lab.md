@@ -299,6 +299,14 @@ Open **CPL capture…** or **Photo light… → Measured linear…**. Try **Car 
 
 A linear fit explicitly assumes V = 0. A full fit estimates V from calibrated observations. A downstream retarder can generate circular polarization from either source. A simulated detector map is labeled as generated and retains its input origin when available. The Stokes archive stores the map and its metadata.
 
+### Inspect uncertainty and recover highlights
+
+Set **Noise RMS** to the standard deviation of a registered linear reading after any gain matching. Estimate it from repeated exposures of a stable patch. **Calibrate frame → Noise RMS multiplier** adjusts it per color for that frame. Twice the standard deviation gives one quarter the fit weight. A reference RMS of zero disables uncertainty estimates while keeping relative weights.
+
+Click a pixel, choose a channel and open **Fit uncertainty · 1σ**. The shaded band follows the raw fitted analyzer curve. The source can differ after physical projection or suppression. Near zero intensity or polarization, a small fluctuation can swing a derived angle by many degrees. The inspector hides poorly determined quantities. Check **Reduced χ² RGB** when there are spare readings. Large values can signal motion, calibration problems or underestimated noise.
+
+To cover glare, include shorter frames with known relative exposures. At each angle try a normal exposure and one at a quarter of the time, with all other settings fixed. Enter gains of 1 and 0.25. Set **Clip level** to the sensor limit in recorded linear units. Enable **Refit without clipped readings** and compare **Warnings** with **Recovered RGB**. A lit color in the recovery map has enough independent measurements left to refit. A minus sign in the readings table marks the colors excluded for that row. A dash in the consistency readout means there was no extra reading to test agreement. Check **Fit original pixels** before judging small highlights because each preview pixel retains the peak of its entire footprint.
+
 ### Save a measurement or reuse an instrument
 
 Under **Capture file**, save a `.lsccapture` to keep the original pixels in each active slot, along with their angle, exposure, retardance, alignment and reconstruction settings. Saving also works with gaps in the sequence. Check which slots are active first. The file contains the exposure labels and image data. For RAW inputs it contains developed linear RGB. Keep the original camera files to change development.
