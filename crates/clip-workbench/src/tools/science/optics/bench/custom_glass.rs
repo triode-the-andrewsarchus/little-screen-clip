@@ -1,7 +1,7 @@
 //! Custom 2D glass optics: closed arc/segment contours and bounded `f(x) < y < g(x)` shapes.
 use super::V;
-use serde::{Deserialize, Serialize};
 use clip_optics::formula::Scope;
+use serde::{Deserialize, Serialize};
 use std::f64::consts::{PI, TAU};
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]

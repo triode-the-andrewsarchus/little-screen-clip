@@ -85,15 +85,21 @@ impl ResultSet {
             let rms = emitter::magnitude(g, r.detected.iter().copied())?;
             *out = Arc::new(Data::Scalar(rms));
         }
-        r.replace_views(ctx,s,cancel,g)?;
+        r.replace_views(ctx, s, cancel, g)?;
         r.millis = start.elapsed().as_millis();
         r.reanalyzed = true;
         Ok(r)
     }
 
-    fn replace_views(&mut self,ctx:&egui::Context,s:&Settings,cancel:&AtomicBool,g:Grid) -> Result<(),String> {
+    fn replace_views(
+        &mut self,
+        ctx: &egui::Context,
+        s: &Settings,
+        cancel: &AtomicBool,
+        g: Grid,
+    ) -> Result<(), String> {
         let mut colors = ColorPlanes::default();
-        colors.compare(self,s,cancel)?;
+        colors.compare(self, s, cancel)?;
         for tile in &mut self.tiles {
             let (bands, normalize) = match tile.view {
                 View::Output => (&colors.output, s.normalize),
@@ -104,7 +110,7 @@ impl ResultSet {
             let pixels = display::rgb(bands, g, normalize, s.exposure);
             *tile = Tile::new(ctx, tile.view, g, pixels);
         }
-        self.difference=colors.difference.into_iter().map(|v|v[1]).collect();
+        self.difference = colors.difference.into_iter().map(|v| v[1]).collect();
         Ok(())
     }
 }
