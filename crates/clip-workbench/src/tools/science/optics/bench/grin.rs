@@ -124,6 +124,34 @@ mod tests {
         assert!((ray.p.x - 220.).abs() < 1e-8 && ray.d.x > 0.999);
     }
     #[test]
+    fn curved_detector_replay_retains_entry_and_exit_tangents() {
+        use super::super::{branch::Mode, detector::Leg};
+        let mut p = Part::new(Kind::Grin, 60.);
+        p.half = 29.;
+        p.thick = 45.;
+        p.grin_steps = 24;
+        p.grin_profile = GrinProfile::ParabolicY;
+        p.grin_delta = 0.2;
+        let mut src = Part::new(Kind::Source, 0.);
+        src.pos.y = 14.;
+        let mut path = trace::Path::launch(&src, src.launch(0.), 0., 550.);
+        path.mode = Mode::Direct;
+        let mut legs = Vec::<Leg>::new();
+        trace::walk(&[p], path, 550., |s| legs.push(s.into()), |_, _| {});
+        let mut hits = legs
+            .windows(2)
+            .filter_map(|w| Some((w[0].interface.as_ref()?, &w[1])));
+        let (entrance, first) = hits.next().unwrap();
+        assert_eq!(entrance.recorded_reflection(first), Some(false));
+        assert!((first.direction - (first.end - first.start).normalize()).norm() > 1e-5);
+        let (exit, last) = hits.next().unwrap();
+        assert_eq!(exit.recorded_reflection(last), Some(false));
+        let boundary = exit.event.boundary;
+        assert!((boundary.cosine - exit.incident.direction.x).abs() < 1e-12);
+        assert!((exit.incident.direction.y * boundary.media[0] - last.direction.y).abs() < 1e-12);
+        assert!(hits.next().is_none());
+    }
+    #[test]
     fn parabolic_grin_focuses_and_linear_mirage_bends_toward_high_index() {
         let mut source = Part::new(Kind::Source, 0.);
         source.emission = super::super::Emission::SingleRay;

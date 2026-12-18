@@ -194,7 +194,7 @@ impl Beam {
                         self.depth,
                         false,
                     )
-                    .mirror(nm);
+                    .mirror(p, nm);
                 self.ray.direction = out.direction;
                 self.light = out.light;
                 returned = true;

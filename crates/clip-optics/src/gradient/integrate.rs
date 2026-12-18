@@ -9,6 +9,8 @@ pub struct Segment {
     /// These retain the local polarization frame at intermediate samples.
     pub direction: V,
     pub axis: V,
+    /// Unit tangent at the end, before any boundary interaction.
+    pub end_direction: V,
     pub length_mm: f64,
     pub opl_mm: f64,
 }
@@ -154,10 +156,12 @@ impl Medium {
         while *budget > 0 {
             *budget -= 1;
             let (leg, face) = self.advance(state, step)?;
+            let direction = leg.state.p.try_normalize(1e-10)?;
             let segment = Segment {
                 start: state.r,
                 end: leg.state.r,
                 direction: previous,
+                end_direction: direction,
                 axis,
                 length_mm: leg.length,
                 opl_mm: leg.optical,
@@ -165,7 +169,6 @@ impl Medium {
             length_mm += leg.length;
             opl_mm += leg.optical;
             state = leg.state;
-            let direction = state.p.try_normalize(1e-10)?;
             axis = transport(axis, previous, direction)?;
             previous = direction;
             if let Some(normal) = face {

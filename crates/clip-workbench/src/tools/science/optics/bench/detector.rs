@@ -30,12 +30,9 @@ pub(super) struct Interface {
 impl Interface {
     fn new(incidence: Incidence, mut event: Scatter, face: Option<usize>) -> Self {
         let frame = Frame::incident(incidence.dir, incidence.facet, incidence.light);
-        let local = |mut port: Outcome| {
+        for port in std::iter::once(&mut event.reflected).chain(event.transmitted.iter_mut()) {
             port.light.rotate(-fresnel::angle(port.direction, frame.s));
-            port
-        };
-        event.reflected = local(event.reflected);
-        event.transmitted = event.transmitted.map(local);
+        }
         Self {
             face,
             incident: Outcome {
@@ -85,20 +82,13 @@ impl Leg {
 
 impl From<trace::Segment> for Leg {
     fn from(s: trace::Segment) -> Self {
-        let direction = (s.b - s.a)
-            .push(0.)
-            .try_normalize(1e-12)
-            .unwrap_or_else(Vec3::x);
+        let direction = s.tangents[0].push(0.);
         let interface = match s.interface {
-            Some(trace::Interface::Glass(event)) => Some(Box::new(Interface {
-                face: None,
-                incident: Outcome {
-                    direction,
-                    light: s.at(1.).0,
-                },
-                s: Vec3::z(),
-                event,
-            })),
+            Some(trace::Interface::Glass(contact)) => Some(Box::new(Interface::new(
+                contact.incidence,
+                contact.scatter(),
+                contact.face,
+            ))),
             _ => None,
         };
         Self {

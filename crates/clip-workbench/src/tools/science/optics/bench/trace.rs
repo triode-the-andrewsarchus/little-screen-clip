@@ -5,7 +5,7 @@ use super::branch::{Budget, Limits, Mode};
 #[cfg(test)]
 use super::catalog::index;
 use super::crystal::{self, Contact, Departure, Transit};
-use super::fresnel::{Outcome, Scatter};
+use super::fresnel::{Incidence, Outcome, Scatter};
 use super::lens::{Prescription, Vec3};
 use super::light::{Settings, Stokes};
 use nalgebra::Vector2;
@@ -800,7 +800,7 @@ impl Path {
         self.ray.d = out.direction.xy();
     }
 
-    fn glass_scatter(&self, p: &Part, i: usize, hit: &Hit, nm: f64) -> Option<Scatter> {
+    fn glass_contact(&self, p: &Part, i: usize, hit: &Hit, nm: f64) -> Option<GlassContact> {
         let media = if let (Some(face), Some(lens)) = (hit.face, &p.lens) {
             let (a, b) = lens.media(p, face, nm);
             if self.ray.d.dot(&hit.normal) > 0. {
@@ -811,17 +811,20 @@ impl Path {
         } else {
             p.interface_media(self.ray.p, self.glass == Some(i), nm)?
         };
-        Some(
-            p.incidence(
+        Some(GlassContact {
+            incidence: p.incidence(
                 self.ray.d.push(0.),
                 self.light,
                 hit.normal.push(0.),
                 self.sample,
                 self.depth,
                 true,
-            )
-            .glass(media, p.film, nm),
-        )
+            ),
+            face: hit.face,
+            media,
+            film: p.film,
+            nm,
+        })
     }
 
     fn refract(&mut self, i: usize, glass: Scatter, branches: &mut Vec<Self>) {
@@ -876,7 +879,7 @@ impl Path {
                     self.depth,
                     true,
                 );
-                self.set(event.mirror(nm));
+                self.set(event.mirror(p, nm));
             }
             Grating => {
                 if !self.diffract(p, nm, branches) {
@@ -939,9 +942,25 @@ fn nearest(scene: &[Part], ray: Ray) -> Option<(usize, Hit)> {
         .filter_map(|(i, p)| p.hit(ray).map(|hit| (i, hit)))
         .min_by(|a, b| a.1.distance.total_cmp(&b.1.distance))
 }
+/// Store the actual incident state, including the integrated direction at
+/// the end of a curved ray. Reconstruct the ports only for selected hits.
+#[derive(Clone, Copy)]
+pub(super) struct GlassContact {
+    pub incidence: Incidence,
+    pub face: Option<usize>,
+    media: [f64; 2],
+    film: super::imaging::Stack,
+    nm: f64,
+}
+impl GlassContact {
+    pub fn scatter(self) -> Scatter {
+        self.incidence.glass(self.media, self.film, self.nm)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Interface {
-    Glass(Scatter),
+    Glass(GlassContact),
     Crystal(Contact),
 }
 
@@ -949,6 +968,7 @@ pub(super) enum Interface {
 /// Parent indexes address earlier segments from the same launch.
 #[derive(Clone, Copy)]
 pub(super) struct Segment {
+    pub tangents: [V; 2],
     pub a: V,
     pub b: V,
     pub light: Stokes,
@@ -963,7 +983,13 @@ pub(super) struct Segment {
 impl Segment {
     pub fn at(&self, fraction: f64) -> (Stokes, f64) {
         let mut light = self.light;
-        light.scale(self.attenuation.powf(fraction));
+        if fraction == 1.
+            && let Some(Interface::Glass(contact)) = self.interface
+        {
+            light = contact.incidence.light;
+        } else {
+            light.scale(self.attenuation.powf(fraction));
+        }
         (
             light,
             self.opl + self.medium * (self.b - self.a).norm() * fraction,
@@ -984,6 +1010,7 @@ pub(super) fn propagate(
 impl Path {
     fn advance(&mut self, scene: &[Part], nm: f64) -> (Segment, Option<Hit>) {
         let mut segment = Segment {
+            tangents: [self.ray.d; 2],
             a: self.ray.p,
             b: self.ray.p + self.ray.d * 50000.,
             light: self.light,
@@ -1020,10 +1047,10 @@ impl Path {
             self.light.scale(segment.attenuation);
         }
         if p.refractive() {
-            let Some(scatter) = self.glass_scatter(p, i, &hit, nm) else {
+            let Some(contact) = self.glass_contact(p, i, &hit, nm) else {
                 return (segment, None);
             };
-            segment.interface = Some(Interface::Glass(scatter));
+            segment.interface = Some(Interface::Glass(contact));
         }
         (segment, Some(hit))
     }
@@ -1081,8 +1108,8 @@ pub(super) fn walk(
             };
             let start = pending.len();
             let result = match segment.interface {
-                Some(Interface::Glass(scatter)) => {
-                    path.refract(i, scatter, &mut pending);
+                Some(Interface::Glass(contact)) => {
+                    path.refract(i, contact.scatter(), &mut pending);
                     None
                 }
                 Some(Interface::Crystal(contact)) => path.crystal(i, contact, &mut pending),

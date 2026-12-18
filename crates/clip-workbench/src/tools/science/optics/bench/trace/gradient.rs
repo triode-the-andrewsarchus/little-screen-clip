@@ -8,6 +8,7 @@ impl Path {
         let b = p.world(e.end.x, e.end.y);
         let attenuation = t.powf(e.length_mm / 10.);
         let segment = Segment {
+            tangents: [e.direction, e.end_direction].map(|d| p.axis() * d.x + p.tangent() * d.y),
             a,
             b,
             light: self.light,
@@ -55,7 +56,7 @@ impl Path {
             face: None,
         };
         segment.hit = Some(i);
-        segment.interface = Some(Interface::Glass(self.glass_scatter(p, i, &hit, nm)?));
+        segment.interface = Some(Interface::Glass(self.glass_contact(p, i, &hit, nm)?));
         Some((segment, Some(hit)))
     }
 }

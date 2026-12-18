@@ -115,16 +115,15 @@ pub(super) struct Incidence {
     pub light: Stokes,
     pub normal: Vec3,
     pub facet: Vec3,
-    pub finish: super::material::Finish,
+    roughness: f64,
 }
 
 impl Incidence {
     fn send(self, frame: Frame, dir: Vec3, coeff: [C; 2], sign: f64) -> Outcome {
         let mut light = frame.scatter(dir, coeff);
-        if self.finish.roughness > 0. {
+        if self.roughness > 0. {
             light.scale(
-                clip_optics::microfacet::Ggx(self.finish.roughness)
-                    .masking(dir.dot(&self.normal) * sign),
+                clip_optics::microfacet::Ggx(self.roughness).masking(dir.dot(&self.normal) * sign),
             );
         }
         Outcome {
@@ -133,13 +132,13 @@ impl Incidence {
         }
     }
 
-    pub fn mirror(self, nm: f64) -> Outcome {
+    pub fn mirror(self, part: &super::Part, nm: f64) -> Outcome {
         let frame = Frame::incident(self.dir, self.facet, self.light);
         let cos = self.dir.dot(&self.facet);
         self.send(
             frame,
             self.dir - 2. * cos * self.facet,
-            self.finish.mirror(nm, cos),
+            part.finish.mirror(nm, cos),
             -1.,
         )
     }
@@ -226,7 +225,7 @@ impl super::Part {
             light,
             normal,
             facet,
-            finish: self.finish,
+            roughness: self.finish.roughness,
         }
     }
 }

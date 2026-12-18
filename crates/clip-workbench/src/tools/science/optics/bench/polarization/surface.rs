@@ -65,29 +65,30 @@ impl super::super::detector::Interface {
 
 impl Sample {
     pub(super) fn port(&self, port: Port) -> Option<Outcome> {
-        let Some(trace::Interface::Glass(event)) = self.segment.interface else {
+        let Some(trace::Interface::Glass(contact)) = self.segment.interface else {
             return None;
         };
         if self.fraction != 1. {
             return None;
         }
-        port.outcome(event)
+        port.outcome(contact.scatter())
     }
 
     pub(super) fn state(&self, ui: &mut Ui, port: &mut Port) -> (Stokes, f64, V) {
-        if self.fraction == 1.
-            && let Some(trace::Interface::Glass(event)) = self.segment.interface
-        {
-            port.choose(ui, event);
-        } else {
-            *port = Port::Incident;
-        }
         let (light, opl) = self.segment.at(self.fraction);
-        let dir = (self.segment.b - self.segment.a).normalize();
-        let Some(out) = self.port(*port) else {
-            return (light, opl, dir);
-        };
-        (out.light, opl, out.direction.xy())
+        if self.fraction == 1.
+            && let Some(trace::Interface::Glass(contact)) = self.segment.interface
+        {
+            let event = contact.scatter();
+            port.choose(ui, event);
+            if let Some(out) = port.outcome(event) {
+                return (out.light, opl, out.direction.xy());
+            }
+            return (light, opl, contact.incidence.dir.xy());
+        }
+        *port = Port::Incident;
+        let [start, end] = self.segment.tangents;
+        (light, opl, start.lerp(&end, self.fraction).normalize())
     }
 
     pub(super) fn interface(
@@ -100,11 +101,11 @@ impl Sample {
         match self.segment.interface {
             None => {}
             Some(trace::Interface::Crystal(c)) => c.inspect(ui, incident),
-            Some(trace::Interface::Glass(event)) => {
+            Some(trace::Interface::Glass(contact)) => {
                 let pivot = target
                     .as_mut()
                     .and_then(|t| Pivot::for_segment(&self.segment, scene, t));
-                glass(ui, event, incident, pivot);
+                glass(ui, contact.scatter(), incident, pivot);
             }
         }
     }
