@@ -73,6 +73,10 @@ fn checkerboard(data: &mut [C], n: usize) {
 }
 
 pub(super) fn centered(data: &mut [C], n: usize, inverse: bool) {
+    #[cfg(all(feature = "cuda-fft", target_os = "linux", target_arch = "x86_64"))]
+    if super::accelerator::transform(data, n, inverse) {
+        return;
+    }
     let fft = plan(n, inverse);
     let mut execute = |parallel: bool| {
         // On an even square, the two centering phase factors have no

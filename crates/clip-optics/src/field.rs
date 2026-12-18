@@ -3,6 +3,7 @@
 //! A grid of side N has its origin at sample (N/2,N/2) and frequencies
 //! (j−N/2)/(N Δx). The FFT is unitary in both directions. Physical power
 //! integrals additionally include the pixel area.
+pub mod accelerator;
 pub mod jones;
 mod sampling;
 pub use sampling::PhaseCheck;

@@ -62,9 +62,9 @@ fn increasing_padding_refines_airy_zero_without_changing_the_pupil() {
 
 #[test]
 fn circle_cell_integrals_preserve_area_across_subpixel_sizes_and_offsets() {
-    for r in [1e-5, 0.037, 0.5, 0.71, 1.8, 13.723, 63.997] {
+    for r in [1e-5_f64, 0.037, 0.5, 0.71, 1.8, 13.723, 63.997] {
         for (cx, cy) in [(0., 0.), (0.5, 0.5), (-0.123, 0.457)] {
-            let limit = (r as f64).ceil() as i32 + 2;
+            let limit = r.ceil() as i32 + 2;
             let mut area = 0.;
             for j in -limit..=limit {
                 for i in -limit..=limit {
