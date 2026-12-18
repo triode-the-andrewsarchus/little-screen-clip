@@ -1,6 +1,7 @@
 //! Lossless, self-describing binary exchange for complex fields and RGB
 //! Stokes maps. The UTF-8 JSON header is followed by little-endian samples.
 //! No paths, executable expressions, or tone mapping are stored.
+pub mod bundle;
 pub(crate) mod checked;
 mod mask_file;
 mod media;
