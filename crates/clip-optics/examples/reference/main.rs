@@ -1,5 +1,6 @@
 //! Emit small deterministic arrays for scripts/validate_optics.py.
 //! All optical computations here go through the public library API.
+mod angular;
 mod camera;
 mod physical;
 mod rough;
@@ -93,6 +94,7 @@ fn main() -> Result<(), String> {
     data["interfaces"] = json!(interfaces());
     data["rough"] = json!(rough::cases());
     data["camera"] = camera::measure(&input, &cancel)?;
+    data["lightfield"] = angular::measure(&cancel)?;
     data["finite"] = physical::finite(&input, &cancel)?;
     data["etalon"] = physical::etalon();
     data["aberrated"] = physical::aberrated(g)?;

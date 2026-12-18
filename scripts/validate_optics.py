@@ -14,7 +14,7 @@ from pathlib import Path
 import subprocess
 
 import numpy as np
-from scipy import fft, linalg, optimize, signal
+from scipy import fft, interpolate, linalg, ndimage, optimize, signal
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,6 +110,45 @@ def camera(data):
     check("SciPy · field-dependent sensor", data["intensity"], result.ravel(), limit=5e-8)
     flux = np.array([source.sum(dtype=np.float64), power, result.sum()]) * 0.025**2
     check("SciPy · integrated camera flux", data["power"], flux, limit=2e-10)
+
+
+def angular(data):
+    """Image-space translation and 4D linear interpolation on an offset pupil."""
+    d, depth, pitch = 87.0, 8.3, 0.23
+    x, y = np.meshgrid(np.arange(23), np.arange(14))
+    xy = np.stack((x - 11.0, y - 6.5), axis=-1) * pitch
+    us = 1.4 + 3.4 * (np.arange(4) - 1.5)
+    vs = -0.7 + 4.2 * (np.arange(3) - 1.0)
+    views = np.empty((3, 4, 14, 23, 4), dtype=np.float64)
+    expected = np.zeros((14, 23, 4))
+    for j, v in enumerate(vs):
+        for i, u in enumerate(us):
+            power = 0.52 + 0.31 * np.cos(1.3*x - 0.4*y + 0.7*u) + 0.07 * np.sin(v - 0.74*y)
+            views[j, i] = np.stack([
+                power,
+                power * 0.52 * np.sin(0.73*x + 0.2*v),
+                power * 0.62 * np.cos(0.2*x - 0.44*u),
+                power * 0.34 * np.sin(v+y),
+            ], axis=-1)
+            if np.hypot(u - 2.1, v - 0.3) > 5.7:
+                continue
+            delta = np.array([u, v]) - xy * (d-depth) / d
+            r2 = np.sum(delta**2, axis=-1) + (d-depth)**2
+            weight = 3.4 * 4.2 * (d-depth)**2 / r2**2
+            translated = ndimage.shift(
+                views[j, i], [v * depth / (d-depth) / pitch, u * depth / (d-depth) / pitch, 0],
+                order=1, mode="grid-constant",
+            )
+            expected += weight[..., None] * translated
+    expected = expected[..., None] * np.array([1.0, 0.75, 0.4])
+    check("SciPy refocus and pupil radiometry", data["refocus"], expected.reshape(-1, 4, 3), 1e-7)
+
+    # Intersect a ray to a nearer aim point with the original camera plane.
+    uv = xy + (np.array([0.6, -0.37]) - xy) * (d / 41.0)
+    grid = (vs, us, np.arange(14), np.arange(23))
+    view = interpolate.RegularGridInterpolator(grid, 0.75 * views, bounds_error=False, fill_value=0)
+    emitted = view((uv[..., 1], uv[..., 0], y, x))
+    check("SciPy 4D radiance lookup", data["launched"], emitted.reshape(-1, 4), 1e-7)
 
 
 def free_space(data, a, lightpipes):
@@ -511,6 +550,7 @@ def main():
     field(data, "object", a)
     windowed_spectrum(data["camera"], a)
     camera(data["camera"])
+    angular(data["lightfield"])
     free_space(data, a, args.lightpipes)
     finite_relay(data["finite"], a)
     etalon(data["etalon"])
