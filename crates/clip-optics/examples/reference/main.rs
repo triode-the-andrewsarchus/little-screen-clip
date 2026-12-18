@@ -8,7 +8,7 @@ use clip_optics::{
     polarimetry::{Analyzer, Fit},
     relay::{
         Relay,
-        polarized::{Action, Axis, Emitter, PolarMask},
+        polarized::{Action, Axis, Emitter, Orientation, Pattern, PolarMask},
     },
 };
 use serde_json::{Value, json};
@@ -164,15 +164,31 @@ fn polarized_images(
         delay_nm: 130.,
         ..Default::default()
     };
-    data["stokes"] = json!(relay.image(&emitter, mask, element, cancel)?.detector);
     let mut partner = front.object.clone();
     partner.multiply(|x, y| C::new(0.5 + 2. * x, 0.35 - 1.7 * y));
     let pair = Jones::new(front.spectrum, relay.prepare(partner, cancel)?.spectrum)?;
-    let fields = relay.finish_jones(&pair, mask, element, cancel)?;
-    for (key, plane) in [("filtered", fields.filtered), ("jones", fields.out)] {
-        let [s, p] = plane.components();
-        data[format!("{key}_s")] = sampled(s);
-        data[format!("{key}_p")] = sampled(p);
+    for (prefix, orientation) in [
+        ("", Orientation::Uniform),
+        ("spiral_", Orientation::Azimuth),
+    ] {
+        let pupil = PolarMask {
+            pattern: Pattern {
+                orientation,
+                order: -3,
+                center_mm: [0.012, -0.034],
+                ..Default::default()
+            },
+            ..element
+        };
+        data[format!("{prefix}stokes")] =
+            json!(relay.image(&emitter, mask, pupil, cancel)?.detector);
+        let fields = relay.finish_jones(&pair, mask, pupil, cancel)?;
+        data[format!("{prefix}polar_psf")] = sampled(&fields.response.ok_or("Missing PSF")?.psf);
+        for (key, plane) in [("filtered", fields.filtered), ("jones", fields.out)] {
+            let [s, p] = plane.components();
+            data[format!("{prefix}{key}_s")] = sampled(s);
+            data[format!("{prefix}{key}_p")] = sampled(p);
+        }
     }
     Ok(())
 }

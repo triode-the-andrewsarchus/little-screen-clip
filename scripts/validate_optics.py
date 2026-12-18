@@ -226,7 +226,15 @@ def polarized(data, mask, a):
     # Construct the full 2x2 space-dependent Jones matrix directly.
     chi = np.deg2rad(14)
     axis = rotation(21) @ np.array([np.cos(chi), 1j * np.sin(chi)])
-    projector = np.outer(axis, axis.conj())
+    x, y = coordinates(WAVELENGTH * F1 / (N * DX))
+    azimuth = np.arctan2(-y - 0.034, x - 0.012)
+    for prefix, angle in [("", np.zeros_like(x)), ("spiral_", -1.5 * azimuth)]:
+        local = np.moveaxis(rotation(np.rad2deg(angle)), (0, 1), (2, 3)) @ axis
+        projector = local[..., :, None] * local.conj()[..., None, :]
+        polarized_relay(data, mask, a, projector, prefix)
+
+
+def polarized_relay(data, mask, a, projector, prefix):
     h = mask[:, :, None, None] * projector
     h += np.exp(1j * TAU * 130 / 532) * (np.eye(2) - projector)
     x, y = coordinates(DX)
@@ -235,12 +243,14 @@ def polarized(data, mask, a):
     result = np.einsum("xyij,xyj->xyi", h, pair)
     step = WAVELENGTH * F1 / (N * DX)
     for i, suffix in enumerate("sp"):
-        field(data, "filtered_" + suffix, result[:, :, i], step, 1e-9)
+        field(data, prefix + "filtered_" + suffix, result[:, :, i], step, 1e-9)
         detector = lens(result[:, :, i], F2, step)
-        field(data, "jones_" + suffix, detector, DX * F2 / F1, 2e-9)
+        field(data, prefix + "jones_" + suffix, detector, DX * F2 / F1, 2e-9)
     response = np.empty_like(h)
     for i, j in np.ndindex((2, 2)):
         response[:, :, i, j] = ft(h[:, :, i, j]) * (F1 / F2) / N**2
+    psf = (abs(response) ** 2).sum(axis=(2, 3)) / 2
+    field(data, prefix + "polar_psf", psf / psf.sum(), DX * F2 / F1)
     predicted = np.zeros_like(response)
     for row, col, state in [(31, 34, [1, 0.2, 0.35, -0.4]), (13, 17, [2, -1.2, 0, 1.6])]:
         arm = np.roll(response, (N // 2 - row, N // 2 - col), axis=(0, 1))
@@ -248,7 +258,7 @@ def polarized(data, mask, a):
         predicted += arm @ source @ arm.conj().swapaxes(-1, -2)
     expected = np.einsum("xyij,kji->xyk", predicted, SIGMA).real.reshape(-1, 4)
     for i, symbol in enumerate("IQUV"):
-        check(f"Jones matrix pupil · {symbol}", np.asarray(data["stokes"])[:, i], expected[:, i])
+        check(f"{prefix}Jones matrix pupil · {symbol}", np.asarray(data[prefix + "stokes"])[:, i], expected[:, i])
 
 
 def polarimeter(calibration):
