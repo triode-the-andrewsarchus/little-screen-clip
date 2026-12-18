@@ -508,6 +508,17 @@ pub(super) fn render(
 ) -> Result<ResultSet, String> {
     validate(s)?;
     let start = Instant::now();
+    let cache = match s.mode {
+        Mode::Relay => Cache {
+            train: Default::default(),
+            ..cache
+        },
+        Mode::Train => Cache {
+            train: cache.train,
+            ..Default::default()
+        },
+        Mode::Experiment => Cache::default(),
+    };
     let mut result = ResultSet {
         cache,
         patterned: (s.mode == Mode::Relay

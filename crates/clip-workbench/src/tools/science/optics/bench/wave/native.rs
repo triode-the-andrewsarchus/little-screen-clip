@@ -170,13 +170,15 @@ impl Session {
             }
         }
         if let Some(error) = &result.error {
-            ui.collapsing("Phase sampling error", |ui|{
-                for &(nm,relative) in &result.noise{
-                    ui.label(format!("{nm:.1} nm · {:.2}% RMS",relative*100.));
+            ui.collapsing("Phase sampling error", |ui| {
+                for &(nm, relative) in &result.noise {
+                    ui.label(format!("{nm:.1} nm · {:.2}% RMS", relative * 100.));
                 }
-                ui.weak("Save the estimated standard error of linear intensity before the analyzer, per color. Independent repeats measure sampling noise.");
-                let error=error.clone();
-                save.bytes_export(ui,"4f-standard-error.tiff",move |_| tiff(&error));
+                ui.weak(
+                    "Save the estimated standard error of linear intensity before the analyzer, per color. Independent repeats measure sampling noise.",
+                );
+                let error = error.clone();
+                save.bytes_export(ui, "4f-standard-error.tiff", move |_| tiff(&error));
             });
         }
         for note in &result.warnings {

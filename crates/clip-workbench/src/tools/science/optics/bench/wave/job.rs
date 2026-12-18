@@ -18,6 +18,31 @@ pub(super) struct Key {
     scene: Arc<[super::super::Part]>,
 }
 
+const INTERACTIVE_PROBES: usize = 16;
+
+impl Settings {
+    /// Vary only numerical precision. Imported complex fields retain their
+    /// exact physical grid and random screens retain the chosen seed.
+    fn reduce_for_gesture(&mut self) -> bool {
+        let before = (self.samples, self.probes);
+        let phase = self.phase_sampling();
+        let multi =
+            self.mode == Mode::Relay && self.coherence() > 0. && self.illumination.extended();
+        if self.input != Input::Complex && self.padding > 0 {
+            let side = if phase || multi { 128 } else { 256 };
+            self.samples = self.samples.min((side / self.padding).max(64));
+        }
+        if phase && self.probes.valid() && self.probes.exposures() > INTERACTIVE_PROBES {
+            self.probes.cycle = self.probes.cycle.min(INTERACTIVE_PROBES / 2);
+            self.probes.repeats = self
+                .probes
+                .repeats
+                .min(INTERACTIVE_PROBES / self.probes.cycle);
+        }
+        before != (self.samples, self.probes)
+    }
+}
+
 impl Key {
     pub(super) fn new(project: &Project, assets: &Assets) -> Self {
         let s = &project.wave;
@@ -66,7 +91,9 @@ impl Key {
     fn live_frame_for(&self, next: &Self) -> bool {
         let a = &self.settings;
         let b = &next.settings;
-        (a.samples * a.padding <= 256 || self.same_arrival(next))
+        let quick = a.samples * a.padding <= 256
+            && (!a.phase_sampling() || a.probes.exposures() <= INTERACTIVE_PROBES);
+        (quick || self.same_arrival(next))
             && a.mode == b.mode
             && a.input == b.input
             && a.jones_relay() == b.jones_relay()
@@ -85,6 +112,9 @@ impl Key {
 pub(super) struct Preview {
     desired: Option<Key>,
     completed: Option<Key>,
+    // Keep a settled first arm while low-resolution frames replace the
+    // visible detector. The final calculation still checks every input.
+    settled: Option<process::Cache>,
     pending: Option<AsyncSlot<Key, Result<ResultSet, String>>>,
     pub result: Option<Arc<ResultSet>>,
     pub error: Option<String>,
@@ -97,6 +127,7 @@ pub(super) struct Preview {
 impl Preview {
     pub fn suspend(&mut self) {
         self.pending = None;
+        self.settled = None;
         self.busy = false;
     }
 
@@ -114,14 +145,21 @@ impl Preview {
         {
             return;
         }
-        self.completed = Some(done);
         match out {
             Ok(result) => {
+                if self.desired.as_ref() == Some(&done) {
+                    self.settled = None;
+                } else if self.settled.is_none()
+                    && let Some(previous) = &self.result
+                {
+                    self.settled = Some(previous.cache.clone());
+                }
                 self.result = Some(Arc::new(result));
                 self.error = None;
             }
             Err(msg) => self.error = Some(msg),
         }
+        self.completed = Some(done);
     }
 
     pub fn exportable(&self, settings: &Settings) -> bool {
@@ -157,7 +195,6 @@ impl Preview {
     }
 
     pub fn tick(&mut self, ctx: &egui::Context, project: &Project, assets: Assets) {
-        let s = &project.wave;
         let mut key = Key::new(project, &assets);
         let now = Instant::now();
         if self.desired.as_ref() != Some(&key) {
@@ -167,19 +204,10 @@ impl Preview {
                 self.completed = None;
             }
         }
-        let multi = s.mode == Mode::Relay && !s.input.independent() && s.illumination.extended();
-        let max = if multi {
-            128 / s.padding
-        } else {
-            256 / s.padding
-        }
-        .max(64);
-        self.draft = s.samples > max
-            && s.input != Input::Complex
-            && self.settle.is_some_and(|t| now < t)
-            && !self.on_detector(&key);
+        self.draft = self.settle.is_some_and(|t| now < t)
+            && !self.on_detector(&key)
+            && key.settings.reduce_for_gesture();
         if self.draft {
-            key.settings.samples = max;
             ctx.request_repaint_after(Duration::from_millis(50));
         }
         self.retire(ctx, &key);
@@ -201,6 +229,11 @@ impl Preview {
     fn dispatch(&mut self, ctx: &egui::Context, key: Key, assets: Assets) {
         let replay = self.on_detector(&key);
         let previous = self.result.clone();
+        let settled = if self.draft {
+            None
+        } else {
+            self.settled.clone()
+        };
         self.pending = Some(super::super::data::preview(
             ctx,
             key,
@@ -208,9 +241,8 @@ impl Preview {
                 if replay && let Some(result) = &previous {
                     return result.reanalyze(ctx, &key.settings, cancel);
                 }
-                let cache = previous
-                    .as_ref()
-                    .map(|p| p.cache.clone())
+                let cache = settled
+                    .or_else(|| previous.as_ref().map(|p| p.cache.clone()))
                     .unwrap_or_default();
                 drop(previous);
                 process::render(ctx, &key.settings, &assets, key.nm, cache, cancel)
@@ -286,5 +318,90 @@ mod tests {
         let mut high = next.clone();
         high.settings.samples = 512;
         assert!(!high.live_frame_for(&next));
+    }
+
+    #[test]
+    fn drafts_bound_phase_work_and_keep_the_sampling_of_a_complex_field() {
+        let mut s = Settings {
+            input: Input::Complex,
+            coherent: 0.3,
+            samples: 1024,
+            padding: 1,
+            ..Default::default()
+        };
+        s.relay.model = Model::Angular;
+        s.probes.cycle = 256;
+        s.probes.repeats = 4;
+        s.probes.seed = 7;
+        let mut project = Project::default();
+        project.wave = s.clone();
+        let key = Key::new(&project, &Assets::default());
+        assert!(s.reduce_for_gesture());
+        assert_eq!(s.probes.exposures(), INTERACTIVE_PROBES);
+        assert_eq!(s.samples, 1024);
+        assert_eq!(s.probes.seed, 7);
+        assert!(s.valid());
+        s.input = Input::Slide;
+        assert!(s.reduce_for_gesture());
+        assert_eq!(s.samples, 128);
+        assert!(!s.reduce_for_gesture());
+        let mut mask_edit = key.clone();
+        mask_edit.settings.mask.preset = Preset::LowPass;
+        assert!(!key.live_frame_for(&mask_edit));
+    }
+
+    #[test]
+    fn drag_drafts_leave_the_settled_first_lens_available_for_the_final_mask() {
+        let ctx = egui::Context::default();
+        let assets = Assets::default();
+        let mut project = Project::default();
+        let s = &mut project.wave;
+        s.coherent = 0.;
+        s.samples = 64;
+        s.padding = 1;
+        s.relay.model = Model::Fresnel;
+        s.probes.cycle = 16;
+        let compute = |key: &Key| {
+            process::render(
+                &ctx,
+                &key.settings,
+                &assets,
+                key.nm,
+                Default::default(),
+                &false.into(),
+            )
+            .unwrap()
+        };
+        let start = Key::new(&project, &assets);
+        let mut job = Preview {
+            desired: Some(start.clone()),
+            ..Default::default()
+        };
+        job.publish(start.clone(), &start, Ok(compute(&start)));
+        let saved = job.result.clone().unwrap();
+        project.wave.mask.preset = Preset::LowPass;
+        let target = Key::new(&project, &assets);
+        job.desired = Some(target.clone());
+        let mut draft = target.clone();
+        assert!(draft.settings.reduce_for_gesture());
+        job.publish(draft.clone(), &draft, Ok(compute(&draft)));
+        assert!(!job.current(&project, &assets));
+        assert!(job.settled.is_some());
+        job.dispatch(&ctx, target.clone(), assets.clone());
+        let limit = Instant::now() + Duration::from_secs(10);
+        while job.pending.is_some() {
+            assert!(Instant::now() < limit);
+            std::thread::sleep(Duration::from_millis(5));
+            job.retire(&ctx, &target);
+        }
+        assert!(job.current(&project, &assets));
+        assert!(job.settled.is_none());
+        let final_image = job.result.unwrap();
+        assert!(std::ptr::eq(
+            saved.cache.reference_beam().unwrap(),
+            final_image.cache.reference_beam().unwrap()
+        ));
+        assert_ne!(saved.detected, final_image.detected);
+        assert_eq!(final_image.detected, compute(&target).detected);
     }
 }
