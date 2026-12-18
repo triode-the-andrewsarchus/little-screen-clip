@@ -3,8 +3,10 @@
 //! The Jones convention is shared with [crate::field::jones].
 pub mod capture;
 pub mod motion;
+mod uncertainty;
 use nalgebra::DMatrix;
 use serde::{Deserialize, Serialize};
+pub use uncertainty::{Covariance, Precision};
 
 pub const MAX_EXPOSURES: usize = 12;
 
@@ -25,6 +27,9 @@ pub struct Analyzer {
     pub leakage: f64,
     /// Additive offset in linear, recorded units.
     pub black: [f64; 3],
+    /// Relative standard deviation of independent linear RGB readings.
+    /// Each fitted row is divided by its scale before the SVD.
+    pub noise_scale: [f64; 3],
 }
 impl Default for Analyzer {
     fn default() -> Self {
@@ -36,6 +41,7 @@ impl Default for Analyzer {
             transmission: 1.,
             leakage: 0.,
             black: [0.; 3],
+            noise_scale: [1.; 3],
         }
     }
 }
@@ -55,6 +61,7 @@ impl Analyzer {
             && (1e-6..=1.).contains(&self.transmission)
             && (0.0..=1.).contains(&self.leakage)
             && self.black.iter().all(|v| v.abs() <= 1e4)
+            && self.noise_scale.iter().all(|v| (1e-3..=1e3).contains(v))
     }
 
     /// Maps incident [I,Q,U,V] to the recorded value before adding black.
@@ -87,10 +94,11 @@ pub struct Fit {
     rows: Vec<[f64; 4]>,
     inverse: Vec<[f64; 4]>,
     black: Vec<f64>,
+    scales: Vec<f64>,
     pub full: bool,
-    /// Condition number of the response matrix, using its singular values.
+    /// Condition number of the whitened response matrix.
     pub condition: f64,
-    /// Largest component standard deviation for independent unit sensor noise.
+    /// Largest component standard deviation at unit reference noise.
     pub noise_gain: f64,
 }
 #[derive(Clone, Copy, Debug)]
@@ -98,7 +106,10 @@ pub struct Estimate {
     /// Unprojected least squares estimate, including any over-polarization.
     pub raw: [f64; 4],
     pub rms: f64,
+    /// Relative residual in whitened sensor units.
     pub relative: f64,
+    /// Sum of squared standardized residuals per redundant equation.
+    pub reduced_chi2: Option<f64>,
     pub consistency: Option<f64>,
     pub confidence: f64,
     pub clipped: bool,
@@ -134,7 +145,11 @@ impl Fit {
             .iter()
             .map(|m| m.response(channel))
             .collect::<Vec<_>>();
-        let matrix = DMatrix::from_fn(n, dimensions, |i, j| rows[i][j]);
+        let scales: Vec<_> = measurements
+            .iter()
+            .map(|m| m.noise_scale[channel])
+            .collect();
+        let matrix = DMatrix::from_fn(n, dimensions, |i, j| rows[i][j] / scales[i]);
         let svd = matrix.svd(true, true);
         let top = svd.singular_values.max();
         let bottom = svd.singular_values.min();
@@ -144,13 +159,22 @@ impl Fit {
         }
         let pinv = svd.pseudo_inverse(top * 1e-6).map_err(str::to_owned)?;
         let inverse = (0..n)
-            .map(|j| std::array::from_fn(|i| if i < dimensions { pinv[(i, j)] } else { 0. }))
+            .map(|j| {
+                std::array::from_fn(|i| {
+                    if i < dimensions {
+                        pinv[(i, j)] / scales[j]
+                    } else {
+                        0.
+                    }
+                })
+            })
             .collect();
         let noise_gain = pinv.row_iter().map(|r| r.norm()).fold(0., f64::max);
         let black = measurements.iter().map(|m| m.black[channel]).collect();
         Ok(Self {
             rows,
             inverse,
+            scales,
             black,
             full,
             condition: top / bottom,
@@ -181,20 +205,25 @@ impl Fit {
         for (j, &v) in values.iter().enumerate() {
             let y = v - self.black[j];
             clipped |= v >= white;
-            energy += y * y;
+            energy += (y / self.scales[j]).powi(2);
             for (c, weight) in raw.iter_mut().zip(self.inverse[j]) {
                 *c += y * weight;
             }
         }
         let n = values.len() as f64;
-        let residual = values
-            .iter()
-            .enumerate()
-            .map(|(j, v)| (v - self.black[j] - dot(self.rows[j], raw)).powi(2))
-            .sum::<f64>();
+        let mut residual = 0.;
+        let mut weighted = 0.;
+        for (j, &v) in values.iter().enumerate() {
+            let error = v - self.black[j] - dot(self.rows[j], raw);
+            residual += error * error;
+            weighted += (error / self.scales[j]).powi(2);
+        }
         let rms = (residual / n).sqrt();
-        let relative = rms / (noise.max(1e-12) + (energy / n).sqrt());
-        let consistency = (self.redundancy() > 0).then(|| (1.25 - 8. * relative).clamp(0., 1.));
+        let relative = (weighted / n).sqrt() / (noise.max(1e-12) + (energy / n).sqrt());
+        let extra = self.redundancy();
+        let reduced_chi2 =
+            (extra > 0 && noise > 0.).then(|| weighted / (noise * noise * extra as f64));
+        let consistency = (extra > 0).then(|| (1.25 - 8. * relative).clamp(0., 1.));
         let [i, q, u, v] = raw;
         let deviation = self.noise_gain * noise;
         let excess = (q.hypot(u).hypot(v) - i).max(0.);
@@ -212,6 +241,7 @@ impl Fit {
             raw,
             rms,
             relative,
+            reduced_chi2,
             consistency,
             confidence,
             clipped,

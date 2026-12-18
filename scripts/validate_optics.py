@@ -429,6 +429,38 @@ def polarimeter(calibration):
     check("Instrument condition", calibration["condition"], singular[0] / singular[-1])
     rms = np.sqrt(np.mean((a @ estimate - observed) ** 2))
     check("Analyzer residual", calibration["rms"], rms)
+    weighted_polarimeter(calibration, a, observed)
+
+
+def weighted_polarimeter(data, a, observed):
+    # Perturb the original readings to differentiate the entire fit and
+    # all angular observables independently of the Rust gradients.
+    noise = 0.001 * np.asarray(data["scales"])
+    design = a / noise[:, None]
+
+    def solve(values):
+        state = linalg.lstsq(design, values / noise, lapack_driver="gelsy")[0]
+        i, q, u, v = state
+        linear = np.hypot(q, u)
+        psi = 0.5 * np.rad2deg(np.arctan2(u, q))
+        chi = 0.5 * np.rad2deg(np.arctan2(v, linear))
+        axis = np.deg2rad(66)
+        predicted = 0.5 * (i + q * np.cos(axis) + u * np.sin(axis))
+        return np.r_[state, linear / i, v / i, np.hypot(linear, v) / i, psi, chi, predicted]
+
+    fit = solve(observed)[:4]
+    chi2 = np.sum(((a @ fit - observed) / noise)**2) / (len(noise) - 4)
+    check("Weighted full Stokes · QR", data["weighted"], fit)
+    check("Weighted residual · reduced χ²", data["reduced_chi2"], chi2)
+    step = 1e-4
+    responses = np.array([
+        (solve(observed + d) - solve(observed - d)) / (2 * step)
+        for d in np.diag(noise * step)
+    ])
+    check("Stokes covariance · sensor perturbation", data["covariance"],
+          responses[:, :4].T @ responses[:, :4], 1e-8)
+    check("Polarization and analyzer uncertainties", data["precision"],
+          linalg.norm(responses[:, 4:], axis=0), 1e-8)
 
 
 def aberrated_pupil(data):

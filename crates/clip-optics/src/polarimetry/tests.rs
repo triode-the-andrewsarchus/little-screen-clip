@@ -27,6 +27,7 @@ fn calibrated_rgb_analyzers_match_independent_jones_simulation() {
         exposure: 0.68 + angle / 400.,
         leakage: 0.02,
         black: [0.01, 0.02, 0.04],
+        noise_scale: [1.; 3],
     });
     for k in 0..3 {
         let fit = Fit::prepare(&measurements, k, true).unwrap();
@@ -75,4 +76,85 @@ fn rank_deficient_instruments_and_bad_observations_are_rejected() {
     assert_eq!(bad.consistency, Some(0.));
     let s = bad.physical(false);
     assert!(s[1].hypot(s[2]).hypot(s[3]) <= s[0] + 1e-12);
+}
+
+#[test]
+fn four_linear_analyzers_give_the_analytic_covariance_at_every_angle() {
+    let instrument = [0., 45., 90., 135.].map(Analyzer::linear);
+    let fit = Fit::prepare(&instrument, 0, false).unwrap();
+    let sigma = 0.005;
+    let cov = fit.covariance(sigma).unwrap();
+    let [Some(i), Some(q), Some(u), None] = cov.components() else {
+        panic!("V is unmeasured")
+    };
+    for (measured, expected) in [(i, sigma), (q, 2f64.sqrt() * sigma), (u, q)] {
+        assert!((measured - expected).abs() < 1e-14);
+    }
+    for angle in -180..=180 {
+        let noise = cov.analyzer(angle as f64).unwrap();
+        assert!((noise - 0.75f64.sqrt() * sigma).abs() < 1e-14);
+    }
+    let state = [1., 0.3, -0.4, 0.];
+    let derived = cov.precision(state);
+    assert!((derived.linear.unwrap() - 1.5 * sigma).abs() < 1e-14);
+    assert!((derived.azimuth_deg.unwrap() - q.to_degrees()).abs() < 1e-12);
+    assert_eq!(derived.ellipticity_deg, None);
+    assert_eq!(derived.circular, None);
+    assert_eq!(cov.precision([0.01, 0.001, 0., 0.]), Precision::default());
+    assert!(fit.covariance(0.).is_none());
+    assert!(fit.covariance(f64::NAN).is_none());
+    assert!(cov.deviation([1.; 4]).is_none());
+    let weights = [0.2126, 0.7152, 0.0722];
+    let mono = Covariance::combine_rgb([cov; 3], weights);
+    let factor = weights.into_iter().map(|x| x * x).sum::<f64>().sqrt();
+    assert!((mono.components()[0].unwrap() - sigma * factor).abs() < 1e-14);
+}
+
+#[test]
+fn repeated_reading_with_triple_noise_has_one_ninth_the_weight() {
+    let mut a = [0., 45., 90., 0.].map(Analyzer::linear);
+    a[3].noise_scale[0] = 3.;
+    let values = [0.6, 0.5, 0.4, 0.9];
+    let red = Fit::prepare(&a, 0, false).unwrap();
+    let fit = red.solve(&values, 1., 0.01).unwrap();
+    for (value, expected) in fit.raw.into_iter().zip([1.03, 0.23, -0.03, 0.]) {
+        assert!((value - expected).abs() < 1e-13);
+    }
+    assert!((fit.rms - ((0.03f64.powi(2) + 0.27f64.powi(2)) / 4.).sqrt()).abs() < 1e-13);
+    assert!((fit.reduced_chi2.unwrap() - 90.).abs() < 1e-10);
+    let green = Fit::prepare(&a, 1, false)
+        .unwrap()
+        .solve(&values, 1., 0.)
+        .unwrap();
+    assert!((green.raw[0] - 1.15).abs() < 1e-13);
+    assert!(green.reduced_chi2.is_none());
+    let cov = red.covariance(1.).unwrap();
+    assert!((cov.matrix()[0][1] + 0.1).abs() < 1e-12);
+    assert!((cov.analyzer(0.).unwrap().powi(2) - 0.9).abs() < 1e-12);
+    a[0].noise_scale[0] = 0.;
+    assert!(Fit::prepare(&a, 0, false).is_err());
+    let old: Analyzer = serde_json::from_str(r#"{"angle":23.0,"exposure":1.0}"#).unwrap();
+    assert_eq!(old, Analyzer::linear(23.));
+}
+
+#[test]
+fn circular_poles_keep_signed_v_precision_but_have_no_preferred_linear_axis() {
+    let mut instrument = [0., 45., 90., 135., 0., 90.].map(Analyzer::linear);
+    for m in &mut instrument[4..] {
+        m.axis = 45.;
+        m.delay = [90.; 3];
+    }
+    let cov = Fit::prepare(&instrument, 0, true)
+        .unwrap()
+        .covariance(0.01)
+        .unwrap();
+    for sign in [-1., 1.] {
+        let precision = cov.precision([1., 0., 0., sign]);
+        assert_eq!(precision.azimuth_deg, None);
+        assert_eq!(precision.ellipticity_deg, None);
+        assert_eq!(precision.linear, None);
+        let sigma = 0.01 * (2. + 2. / 3f64).sqrt();
+        assert!((precision.circular.unwrap() - sigma).abs() < 1e-14);
+        assert!((precision.degree.unwrap() - sigma).abs() < 1e-14);
+    }
 }

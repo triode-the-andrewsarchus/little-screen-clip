@@ -37,15 +37,31 @@ fn polarimeter() -> Result<Value, String> {
                 transmission: 0.81 - 0.01 * k,
                 leakage: 0.002 * k,
                 black: [0.003 * (k + 1.); 3],
+                noise_scale: [1.; 3],
             }
         })
         .collect();
     let values = [0.18, 0.19, 0.16, 0.17, 0.24, 0.25, 0.255];
     let fit = Fit::prepare(&instrument, 1, true)?;
     let estimate = fit.solve(&values, 1., 0.001)?;
+    let mut calibrated = instrument.clone();
+    let scales = [1., 0.73, 1.62, 1.09, 3.1, 0.91, 1.5];
+    for (m, scale) in calibrated.iter_mut().zip(scales) {
+        m.noise_scale[1] = scale;
+    }
+    let weighted = Fit::prepare(&calibrated, 1, true)?;
+    let state = weighted.solve(&values, 1., 0.001)?;
+    let covariance = weighted
+        .covariance(0.001)
+        .ok_or("Missing sensor covariance")?;
+    let p = covariance.precision(state.raw);
     Ok(json!({
         "instrument":instrument, "readings":values, "fit":estimate.raw,
         "condition":fit.condition, "rms":estimate.rms,
+        "scales":scales, "weighted":state.raw, "covariance":covariance.matrix(),
+        "reduced_chi2":state.reduced_chi2,
+        "precision":[p.linear, p.circular, p.degree, p.azimuth_deg,
+            p.ellipticity_deg, covariance.analyzer(33.)],
     }))
 }
 

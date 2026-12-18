@@ -50,7 +50,8 @@ impl Group {
                 let w = LUMA[c] * rgb[c][j];
                 black += w * fits[c].black[slot];
                 let k = w * f64::from(gains[slot]);
-                variance += k * k;
+                // Scales describe the gain-corrected linear readings.
+                variance += (w * fits[c].scales[slot]).powi(2);
                 k
             }));
         }
