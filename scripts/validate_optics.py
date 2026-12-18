@@ -14,7 +14,7 @@ from pathlib import Path
 import subprocess
 
 import numpy as np
-from scipy import fft, linalg, optimize
+from scipy import fft, linalg, optimize, signal
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,6 +63,53 @@ def integral(a, z, d):
     w = np.exp(1j * np.pi * (x[:, None] - x) ** 2 / (WAVELENGTH * z))
     scale = np.exp(1j * TAU * z / WAVELENGTH) * d**2 / (1j * WAVELENGTH * z)
     return (w @ a @ w.T) * scale
+
+
+def windowed_spectrum(data, a):
+    """SciPy's zoom FFT uses samples at indices 0..n-1. Compensate the origin."""
+    count, step = 73, 0.437
+    result = a
+    for axis, offset in [(-1, -2.4), (-2, 4.8)]:
+        start = offset - (count // 2) * step
+        bins = start + step * np.arange(count)
+        result = signal.zoom_fft(result, [start, start + count * step], m=count, fs=N, axis=axis)
+        carrier = np.exp(1j * TAU * bins * (N // 2) / N) / np.sqrt(N)
+        result *= carrier if axis == -1 else carrier[:, None]
+    z = np.asarray(data["zoom"])
+    check("SciPy zoom FFT · offset pupil", z[:, 0] + 1j * z[:, 1], result.ravel())
+
+
+def hats(length):
+    """Integrate all three linear interpolation weights exactly over each source pixel."""
+    edge = np.linspace(-1, 1, length + 1)
+    offsets = edge[None, :] - np.array([[-1], [0], [1]])
+    def ramp(x):
+        return np.maximum(x, 0)**2
+
+    integral = 0.5 * (ramp(offsets + 1) - 2 * ramp(offsets) + ramp(offsets - 1))
+    return np.diff(integral) * (length / 2)
+
+
+def camera(data):
+    """Whole-array convolution, no projection mesh, clipping algorithm or tiles."""
+    height, width = 93, 537
+    ids = np.arange(height * width).reshape(height, width)
+    source = ((137 * ids + 312) % 1031).astype(np.float32) / np.float32(1031)
+    result = np.zeros((height, width))
+    wx, wy = hats(width), hats(height)
+    x, y = np.meshgrid(np.arange(-5, 6), np.arange(-5, 6))
+    power = 0.0
+    for u in [-1, 0, 1]:
+        for v in [-1, 0, 1]:
+            dx = (x + 0.3 * y - 1.1 * u) / (1.4 + 0.4 * v)
+            dy = (y + 0.7 * v) / (1.2 + 0.3 * u)
+            kernel = np.exp(-0.5 * (dx**2 + dy**2))
+            illumination = source * np.outer(wy[v + 1], wx[u + 1]) * (1 - 0.2 * u**2 - 0.35 * v**2)
+            power += illumination.sum()
+            result += signal.fftconvolve(illumination[::-1, ::-1], kernel / kernel.sum(), mode="same")
+    check("SciPy · field-dependent sensor", data["intensity"], result.ravel(), limit=5e-8)
+    flux = np.array([source.sum(dtype=np.float64), power, result.sum()]) * 0.025**2
+    check("SciPy · integrated camera flux", data["power"], flux, limit=2e-10)
 
 
 def free_space(data, a, lightpipes):
@@ -435,6 +482,8 @@ def main():
     r = ((x - 0.067) / 0.082) ** 2 + ((y + 0.051) / 0.128) ** 2
     a = np.exp(-r + 1j * (TAU * (4 * x - 2.25 * y + 17 * x * y) + 0.2))
     field(data, "object", a)
+    windowed_spectrum(data["camera"], a)
+    camera(data["camera"])
     free_space(data, a, args.lightpipes)
     finite_relay(data["finite"], a)
     etalon(data["etalon"])
