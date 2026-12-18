@@ -1,0 +1,137 @@
+use super::*;
+use image::Rgba;
+use render::{Film, Frame};
+
+fn fixture() -> (Project, Photo) {
+    let mut p = Project::default();
+    p.imaging.active = true;
+    p.imaging.frame.edge = 240;
+    p.scene[0].half_angle = 60.;
+    let image = RgbaImage::from_fn(24, 16, |x, y| {
+        Rgba([
+            if x < 12 { 128 } else { 24 },
+            if y < 8 { 190 } else { 10 },
+            if x + y > 20 { 246 } else { 15 },
+            255,
+        ])
+    });
+    (p, (TextureId::Managed(41), Arc::new(image)))
+}
+
+fn render(p: &Project, photo: &Photo, cached: Option<Arc<Film>>) -> Frame {
+    Frame::new(
+        &Context::default(),
+        Request::new(p, 0., Some(photo)),
+        Some(photo.clone()),
+        cached,
+        &Progress::default(),
+        &false.into(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn one_to_one_lens_preserves_channels_and_linear_power_on_the_rear_plate() {
+    let (mut p, photo) = fixture();
+    p.scene[0].light.power = 3.;
+    let frame = render(&p, &photo, None);
+    let film = &frame.film;
+    assert_eq!(film.detector.size, [240, 160]);
+    assert_eq!(film.input, [24, 16]);
+    let picture = film.picture(WAVE);
+    assert_eq!(picture.lines, RGB);
+    assert!((picture.span_mm - 63.).abs() < 1e-10);
+    assert!(picture.shot.is_float());
+    for (k, band) in film.survey.bands.iter().enumerate() {
+        let spots = &band.models[WAVE];
+        let power = spots.spots()[4].as_ref().unwrap().power();
+        for spot in spots.spots() {
+            let actual = spot.as_ref().unwrap().power();
+            assert!((actual - 1.).abs() < 1e-10, "{actual}");
+        }
+        for [u, v] in [[0.1, 0.2], [0.3, 0.8], [0.8, 0.35], [0.6, 0.7]] {
+            let q = spots.position([u, v]).unwrap();
+            assert!((q[0] - (0.5 - u) * 63.).abs() < 1e-9);
+            assert!((q[1] - (0.5 - v) * 42.).abs() < 1e-9);
+        }
+        let flux = film.views[0].flux[k];
+        assert!(
+            (flux.transmitted / flux.incident - power).abs() < 2e-6,
+            "{flux:?} vs {power}"
+        );
+        assert!((flux.collected / flux.transmitted - 1.).abs() < 1e-5);
+        for (i, j) in [(3, 2), (20, 3), (4, 13), (19, 11)] {
+            let (x, y) = (i * 10 + 5, (15 - j) * 10 + 5);
+            let ref_pixel = sampling::linear(photo.1[(i, j)].0);
+            let expected = 3. * ref_pixel[k] as f64 * power;
+            let geo = film.views[0].rgb[(x, y)].0[k];
+            let flat = film.views[1].rgb[(x, y)].0[k];
+            let actual = film.views[2].rgb[(x, y)].0[k];
+            assert!(
+                (f64::from(geo) - expected).abs() < 2e-5,
+                "{geo} vs {expected}"
+            );
+            assert!((flat - actual).abs() < 1e-6);
+            assert_eq!(actual, picture.shot.native.pixel(x, y, true)[k]);
+        }
+    }
+    assert!(picture.shot.native.pixel(195, 45, true)[2] > 1.);
+}
+
+#[test]
+fn changing_exposure_reuses_samples_and_sensor_window_reuses_pupils() {
+    let (mut p, photo) = fixture();
+    p.rgb = false;
+    let first = render(&p, &photo, None);
+    p.imaging.frame.exposure = -2.;
+    let second = render(&p, &photo, Some(first.film.clone()));
+    assert!(Arc::ptr_eq(&first.film, &second.film));
+    assert_ne!(first.layers[WAVE].pixels, second.layers[WAVE].pixels);
+    p.imaging.frame.crop = true;
+    p.imaging.frame.offset = [2., -1.];
+    p.imaging.camera.pitch = 3.;
+    let crop = render(&p, &photo, Some(second.film.clone()));
+    assert!(Arc::ptr_eq(&first.film.survey, &crop.film.survey));
+    assert_eq!(crop.film.detector.size, [240, 240]);
+    assert_eq!(crop.film.detector.center_mm, [2., -1.]);
+    assert!((crop.film.picture(WAVE).span_mm - 0.72).abs() < 1e-10);
+    assert_eq!(crop.film.picture(WAVE).lines, vec![550.]);
+    let meter = crop.film.views[WAVE].flux[0];
+    assert!(meter.collected > 0. && meter.collected < meter.transmitted * 0.01);
+    p.scene[1].half = 24.;
+    let stop = render(&p, &photo, Some(crop.film.clone()));
+    assert!(!stop.reused);
+    assert!(stop.film.survey.plate_gain < crop.film.survey.plate_gain);
+}
+
+#[test]
+fn cancellation_limits_and_unsupported_components_are_explicit() {
+    let (mut p, photo) = fixture();
+    let evaluate = |p: &Project, cancel: bool| {
+        Frame::new(
+            &Context::default(),
+            Request::new(p, 0., Some(&photo)),
+            Some(photo.clone()),
+            None,
+            &Progress::default(),
+            &cancel.into(),
+        )
+        .err()
+        .unwrap()
+    };
+    assert_eq!(evaluate(&p, true), "Cancelled");
+    p.imaging.frame.grid = 13;
+    p.imaging.frame.pupil = 512;
+    assert!(evaluate(&p, false).contains("224 MiB"));
+    p.imaging.frame = FrameSpec::default();
+    p.scene
+        .insert(1, Part::new(super::super::Kind::Diffuser, 90.));
+    assert!(evaluate(&p, false).contains("unsupported"));
+    let mut json = serde_json::to_value(p.imaging).unwrap();
+    json.as_object_mut().unwrap().remove("frame");
+    let mut previous: Settings = serde_json::from_value(json).unwrap();
+    assert_eq!(previous.frame, FrameSpec::default());
+    assert!(previous.valid());
+    previous.frame.grid = 10;
+    assert!(!previous.valid());
+}

@@ -139,23 +139,43 @@ pub(in super::super) fn decode(
     cancel: &AtomicBool,
 ) -> Result<Arc<Shot>, String> {
     let native = Native::decode(&name, bytes)?;
-    let (w, h) = native.dimensions();
-    raster::check_dimensions((w, h))?;
-    let rgb = native.preview(true, cancel)?;
-    let srgb = if matches!(native, Native::Float(_)) {
-        rgb.clone()
-    } else {
-        native.preview(false, cancel)?
-    };
-    Ok(Arc::new(Shot {
-        name,
-        preview: [thumb(ctx, &srgb.mean), thumb(ctx, &rgb.mean)],
-        demo,
-        rgb,
-        srgb,
-        native,
-        size: [w, h],
-    }))
+    Shot::prepare(ctx, name, native, demo, cancel)
+}
+
+impl Shot {
+    pub fn from_detector(
+        ctx: &Context,
+        name: String,
+        image: Arc<Rgb32FImage>,
+        cancel: &AtomicBool,
+    ) -> Result<Arc<Self>, String> {
+        Self::prepare(ctx, name, Native::Float(image), false, cancel)
+    }
+    fn prepare(
+        ctx: &Context,
+        name: String,
+        native: Native,
+        demo: bool,
+        cancel: &AtomicBool,
+    ) -> Result<Arc<Self>, String> {
+        let (w, h) = native.dimensions();
+        raster::check_dimensions((w, h))?;
+        let rgb = native.preview(true, cancel)?;
+        let srgb = if matches!(native, Native::Float(_)) {
+            rgb.clone()
+        } else {
+            native.preview(false, cancel)?
+        };
+        Ok(Arc::new(Shot {
+            name,
+            preview: [thumb(ctx, &srgb.mean), thumb(ctx, &rgb.mean)],
+            demo,
+            rgb,
+            srgb,
+            native,
+            size: [w, h],
+        }))
+    }
 }
 
 fn build(

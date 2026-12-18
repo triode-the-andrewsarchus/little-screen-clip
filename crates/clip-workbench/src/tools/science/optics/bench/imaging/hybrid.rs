@@ -1,4 +1,7 @@
 //! Complementary scalar diffraction analysis of the existing 3D camera.
+mod camera;
+pub(super) use camera::Action;
+pub(in super::super) use camera::{FrameSpec, Picture};
 mod job;
 mod maps;
 mod measure;
@@ -50,6 +53,7 @@ struct Display {
 
 pub(super) struct Panel {
     job: Job,
+    camera: camera::Session,
     page: Page,
     side: usize,
     fraction: f64,
@@ -67,6 +71,7 @@ impl Default for Panel {
     fn default() -> Self {
         Self {
             job: Job::default(),
+            camera: Default::default(),
             page: Page::Psf,
             side: 256,
             fraction: 0.,
@@ -107,6 +112,28 @@ fn shift_plate(p: &mut Project, shift: f64) -> Result<(), String> {
 impl Panel {
     pub fn suspend(&mut self) {
         self.job.suspend();
+        self.camera.suspend();
+    }
+
+    pub fn photograph(
+        &mut self,
+        ui: &mut Ui,
+        p: &mut Project,
+        photo: Option<Photo>,
+        height: f32,
+        save: &mut ToolExport,
+    ) -> Option<Action> {
+        self.job.suspend();
+        let action = self.camera.show(ui, p, &mut self.z_mm, photo, height, save);
+        if let Some(Action::Inspect(_, nm)) = &action {
+            p.nm = *nm;
+            self.side = p.imaging.frame.pupil;
+            self.fill = p.imaging.frame.fill;
+            self.fraction = 1.;
+            self.page = Page::Psf;
+            self.selected = 2;
+        }
+        action
     }
 
     fn controls(&mut self, ui: &mut Ui, p: &mut Project, have_photo: bool) {
@@ -209,13 +236,7 @@ impl Panel {
     fn key(&self, p: &Project, end: V, photo: Option<TextureId>) -> Key {
         let s = p.imaging;
         // Sensor and exposure edits do not affect the launch pupil.
-        let settings = Settings {
-            blades: s.blades,
-            rotation: s.rotation,
-            roundness: s.roundness,
-            squeeze: s.squeeze,
-            ..Settings::default()
-        };
+        let settings = s.pupil_settings();
         let optics = OpticalKey {
             scene: p.traced_scene().into_owned(),
             settings,
@@ -250,6 +271,7 @@ impl Panel {
         photo: Option<Photo>,
         save: &mut ToolExport,
     ) {
+        self.camera.suspend();
         self.controls(ui, p, photo.is_some());
         let photo = photo.filter(|_| self.use_photo && self.page == Page::Images);
         let key = self.key(p, end, photo.as_ref().map(|a| a.0));

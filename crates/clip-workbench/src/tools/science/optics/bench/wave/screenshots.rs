@@ -498,3 +498,59 @@ fn render_patterned_pupil() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_hybrid_camera() {
+    use super::super::imaging;
+    let mut w = Workshop::default();
+    w.bench.project.imaging.active = true;
+    w.bench.page = imaging::Page::Quality;
+    w.bench.project.imaging.frame.edge = 480;
+    let mut h = workshop(w);
+    h.run_steps(3);
+    h.get_by_label("Hybrid camera").click();
+    until(&mut h, "hybrid-camera", |h| {
+        h.query_by_label("Send to 4f").is_some()
+    });
+    h.get_by_label("Field points").click();
+    h.hover_at(egui::pos2(944., 52.));
+    capture(&mut h, "hybrid-camera");
+    h.get_by_label("Split").click();
+    h.run_steps(3);
+    h.get_by_label("Ray").click();
+    h.hover_at(egui::pos2(944., 52.));
+    capture(&mut h, "hybrid-split");
+    h.set_size(vec2(680., 490.));
+    capture(&mut h, "hybrid-camera-small");
+    h.set_size(vec2(1340., 1080.));
+    h.run_steps(3);
+    h.get_by_label("Inspect 546.1 nm PSF").click();
+    until(&mut h, "hybrid-picked", |h| {
+        h.query_by_label_contains("Strehl ").is_some()
+    });
+    assert!(h.query_by_label("Picked point").is_some());
+    h.get_by_label("Hybrid camera").click();
+    until(&mut h, "hybrid-reuse", |h| {
+        h.query_by_label("Crop here").is_some()
+    });
+    h.get_by_label("Crop here").click();
+    until(&mut h, "hybrid-crop", |h| {
+        h.query_by_label_contains("Reused pupil grid").is_some()
+    });
+    capture(&mut h, "hybrid-crop");
+    h.get_by_label("Whole plate").click();
+    until(&mut h, "hybrid-whole", |h| {
+        h.query_by_label("Send to 4f").is_some()
+    });
+    h.get_by_label("Send to 4f").click();
+    h.run_steps(4);
+    h.set_size(vec2(1280., 850.));
+    capture(&mut h, "hybrid-relay");
+    let bench = &h.state().bench;
+    let s = &bench.project.wave;
+    assert!(s.active && s.valid() && s.input == Input::Emitter && s.rgb);
+    assert_eq!(s.wavelengths, super::super::plate::RGB);
+    assert!((s.width_mm - 56.).abs() < 1e-8);
+    assert!(bench.wave.precision.shot.as_ref().unwrap().is_float());
+}

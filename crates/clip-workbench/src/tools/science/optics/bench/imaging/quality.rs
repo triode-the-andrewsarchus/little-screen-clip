@@ -8,13 +8,23 @@ use egui::{Align2, Color32, FontId, Rect, Sense, Ui, vec2};
 use little_clip_core::jobs::task::Task;
 use std::time::Duration;
 
+#[derive(Default, PartialEq, Clone, Copy)]
+enum Analysis {
+    #[default]
+    Geometric,
+    Hybrid,
+    Camera,
+}
+
 #[derive(Default)]
 pub(in super::super) struct QualityPanel {
     key: Option<(Project, V)>,
     job: Option<Task<Option<Vec<Option<Spot>>>>>,
     spots: Vec<Option<Spot>>,
     direction: usize,
-    use_hybrid: bool,
+    analysis: Analysis,
+    custom: Option<V>,
+    pub picture: Option<super::hybrid::Picture>,
     hybrid: super::hybrid::Panel,
     index: usize,
     enlarged: Option<usize>,
@@ -23,6 +33,53 @@ pub(in super::super) struct QualityPanel {
 }
 const STEPS: usize = 8;
 impl QualityPanel {
+    fn stop_spots(&mut self) {
+        if self.job.take().is_some() {
+            self.key = None;
+        }
+    }
+
+    pub fn suspend(&mut self) {
+        self.stop_spots();
+        self.hybrid.suspend();
+    }
+
+    fn navigation(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            let choices = [
+                (Analysis::Geometric, "Geometric"),
+                (Analysis::Hybrid, "Hybrid · wave PSF"),
+                (Analysis::Camera, "Hybrid camera"),
+            ];
+            let current = choices[self.analysis as usize].1;
+            let mut choose = |ui: &mut Ui| {
+                for (mode, label) in choices {
+                    ui.selectable_value(&mut self.analysis, mode, label);
+                }
+            };
+            if ui.available_width() < 440. {
+                egui::ComboBox::from_id_salt("quality-engine")
+                    .width(172.)
+                    .selected_text(current)
+                    .show_ui(ui, choose);
+            } else {
+                choose(ui);
+            }
+            if self.analysis == Analysis::Camera {
+                return;
+            }
+            ui.separator();
+            ui.strong("Field");
+            for (i, label) in ["Vertical", "Horizontal", "Diagonal"].iter().enumerate() {
+                ui.selectable_value(&mut self.direction, i, *label);
+            }
+            if let Some(v) = self.custom {
+                ui.selectable_value(&mut self.direction, 3, "Picked point")
+                    .on_hover_text(format!("Object position ({:+.4}, {:+.4}) mm", v.x, v.y));
+            }
+        });
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -32,27 +89,35 @@ impl QualityPanel {
         save: &mut crate::tools::art::ToolExport,
     ) {
         let Some(source) = super::super::Part::active_photo(&p.scene) else {
+            self.suspend();
             ui.weak("Enable a photo source to measure field quality.");
             return;
         };
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.use_hybrid, false, "Geometric");
-            ui.selectable_value(&mut self.use_hybrid, true, "Hybrid · wave PSF");
-            ui.separator();
-            ui.strong("Field");
-            for (i, label) in ["Vertical", "Horizontal", "Diagonal"].iter().enumerate() {
-                ui.selectable_value(&mut self.direction, i, *label);
+        self.navigation(ui);
+        if self.analysis == Analysis::Camera {
+            self.stop_spots();
+            match self.hybrid.photograph(ui, p, photo, h, save) {
+                Some(super::hybrid::Action::Inspect(point, _)) => {
+                    self.custom = Some(point);
+                    self.direction = 3;
+                    self.analysis = Analysis::Hybrid;
+                }
+                Some(super::hybrid::Action::Transfer(image)) => self.picture = Some(image),
+                None => {}
             }
-        });
+            return;
+        }
         let aspect = photo
             .as_ref()
             .map_or(1., |(_, s)| s.width() as f64 / s.height() as f64);
-        let end =
-            [V::new(0., 1.), V::new(aspect, 0.), V::new(aspect, 1.)][self.direction] * source.half;
-        if self.use_hybrid {
-            if self.job.take().is_some() {
-                self.key = None;
-            }
+        let end = match self.direction {
+            0 => V::new(0., 1.) * source.half,
+            1 => V::new(aspect, 0.) * source.half,
+            2 => V::new(aspect, 1.) * source.half,
+            _ => self.custom.unwrap_or_default(),
+        };
+        if self.analysis == Analysis::Hybrid {
+            self.stop_spots();
             self.hybrid.show(ui, p, end, h, photo, save);
             return;
         }

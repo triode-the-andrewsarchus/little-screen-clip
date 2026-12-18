@@ -1,0 +1,433 @@
+//! Whole-sensor images from the same field-dependent scalar pupils used
+//! by point analysis. Reuse the survey when only the photo, sensor or
+//! display changes. All ray, Fourier and pixel operations run on workers.
+mod render;
+mod survey;
+mod view;
+use super::{
+    super::{
+        super::{
+            Part,
+            capture::Shot,
+            data,
+            plate::{Progress, Quality, RGB},
+            sampling,
+            tiles::Layer,
+        },
+        train::{Train, wavefront::Sampler},
+    },
+    Photo, Project, Settings, V,
+    job::Delivery,
+};
+use crate::tools::art::ToolExport;
+use clip_optics::hybrid::{
+    Model,
+    camera::{Atlas, Detector, Flux, Source, Spot},
+};
+use egui::{Context, TextureId, Ui};
+use image::{Rgb32FImage, RgbaImage};
+use serde::{Deserialize, Serialize};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub(in super::super::super) struct FrameSpec {
+    pub grid: usize,
+    pub pupil: usize,
+    pub edge: usize,
+    pub subsamples: usize,
+    pub fill: f64,
+    pub chart: bool,
+    pub crop: bool,
+    pub exposure: f32,
+    pub offset: [f64; 2],
+}
+
+impl Default for FrameSpec {
+    fn default() -> Self {
+        Self {
+            grid: 3,
+            pupil: 64,
+            edge: 480,
+            subsamples: 1,
+            fill: 1.,
+            chart: false,
+            crop: false,
+            exposure: 0.,
+            offset: [0.; 2],
+        }
+    }
+}
+
+impl FrameSpec {
+    pub fn valid(self) -> bool {
+        matches!(self.grid, 3 | 5 | 7 | 9 | 13)
+            && matches!(self.pupil, 64 | 128 | 256 | 512)
+            && matches!(self.edge, 240 | 480 | 768 | 1024 | 1536 | 2048)
+            && matches!(self.subsamples, 1 | 2 | 4)
+            && (0.01..=1.).contains(&self.fill)
+            && self.exposure.abs() <= 16.
+            && self.offset.iter().all(|q| q.abs() <= 1e6)
+    }
+}
+
+const VIEWS: [&str; 3] = ["Geometric", "Flat phase", "Diffracted"];
+const WAVE: usize = 2;
+
+fn check(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) {
+        Err("Cancelled".into())
+    } else {
+        Ok(())
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct Optics {
+    scene: Vec<Part>,
+    settings: Settings,
+    grid: usize,
+    side: usize,
+    aspect: f64,
+    z_mm: f64,
+    lines: Vec<f64>,
+}
+
+#[derive(Clone, PartialEq)]
+struct SensorKey {
+    optics: Optics,
+    photo: Option<TextureId>,
+    edge: usize,
+    crop_pitch: Option<f64>,
+    center: [f64; 2],
+    sub: usize,
+    fill: f64,
+}
+
+#[derive(Clone, PartialEq)]
+struct Request {
+    sensor: SensorKey,
+    exposure: f32,
+}
+
+impl Request {
+    fn new(p: &Project, z_mm: f64, photo: Option<&Photo>) -> Self {
+        let spec = p.imaging.frame;
+        let source = photo.filter(|_| !spec.chart);
+        let optics = Optics {
+            scene: p.traced_scene().into_owned(),
+            settings: p.imaging.pupil_settings(),
+            grid: spec.grid,
+            side: spec.pupil,
+            aspect: source.map_or(1.5, |(_, img)| img.width() as f64 / img.height() as f64),
+            z_mm,
+            lines: if p.rgb { RGB.into() } else { vec![p.nm] },
+        };
+        Self {
+            sensor: SensorKey {
+                optics,
+                photo: source.map(|v| v.0),
+                edge: spec.edge,
+                crop_pitch: spec.crop.then_some(p.imaging.camera.pitch * 1e-3),
+                center: if spec.crop { spec.offset } else { [0.; 2] },
+                sub: spec.subsamples,
+                fill: spec.fill,
+            },
+            exposure: spec.exposure,
+        }
+    }
+}
+
+pub(in super::super::super) struct Picture {
+    pub shot: Arc<Shot>,
+    pub span_mm: f64,
+    pub lines: Vec<f64>,
+}
+
+pub(in super::super) enum Action {
+    Inspect(V, f64),
+    Transfer(Picture),
+}
+
+#[derive(Default)]
+pub(super) struct Session {
+    job: Delivery<Request, render::Frame>,
+    viewer: view::Viewer,
+    stopped: bool,
+    message: Option<String>,
+}
+impl Session {
+    pub fn suspend(&mut self) {
+        self.job.suspend();
+    }
+    fn refresh(&mut self, ui: &mut Ui, key: Request, photo: Option<Photo>) -> bool {
+        if self.stopped {
+            if ui.button("Resume camera").clicked() {
+                self.stopped = false;
+            }
+            return false;
+        }
+        let film = self.job.result.as_ref().map(|r| r.film.clone());
+        self.job
+            .update(ui.ctx(), key, move |ctx, next, progress, cancel| {
+                render::Frame::new(ctx, next, photo, film, progress, cancel)
+            })
+    }
+
+    fn status(&mut self, ui: &mut Ui, settled: bool) {
+        if settled {
+            if let Some(msg) = &self.job.error {
+                ui.colored_label(ui.visuals().warn_fg_color, msg);
+            }
+        } else if !self.stopped {
+            let (stage, done, count) = self.job.progress.read();
+            ui.horizontal_wrapped(|ui| {
+                ui.spinner();
+                if count > 0 {
+                    ui.label(format!("{stage} · {done}/{count}"));
+                } else {
+                    ui.label("Preparing camera…");
+                }
+                if ui.small_button("Stop").clicked() {
+                    self.stopped = true;
+                    self.suspend();
+                }
+            });
+        }
+        if (!settled || self.job.error.is_some()) && self.job.result.is_some() {
+            ui.weak("Previous image · measurements and export paused");
+        }
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        p: &mut Project,
+        z: &mut f64,
+        photo: Option<Photo>,
+        height: f32,
+        save: &mut ToolExport,
+    ) -> Option<Action> {
+        let start = ui.cursor().top();
+        if height < 450. || ui.available_width() < 490. {
+            ui.collapsing("Optics & sensor", |ui| {
+                self.controls(ui, p, z, photo.is_some())
+            });
+        } else {
+            self.controls(ui, p, z, photo.is_some());
+        }
+        let key = Request::new(p, *z, photo.as_ref());
+        let ready = self.refresh(ui, key, photo);
+        self.status(ui, ready);
+        let ready = ready && self.job.error.is_none();
+        let frame = self.job.result.as_mut()?;
+        let remaining = height - (ui.cursor().top() - start);
+        self.viewer.show(ui, frame, remaining, ready);
+        if !ready {
+            return None;
+        }
+        let transfer = self.viewer.export(ui, frame, save);
+        let result = self
+            .viewer
+            .readout(ui, &frame.film, &mut p.imaging.frame, z);
+        notes(ui, frame);
+        view::power(ui, frame, self.viewer.plane);
+        let result = transfer.or(result);
+        if ui
+            .small_button("Release camera images")
+            .on_hover_text("Drop the previous image and pupil grid, and pause rendering.")
+            .clicked()
+        {
+            self.job = Delivery::default();
+            self.stopped = true;
+        }
+        result
+    }
+
+    fn controls(&mut self, ui: &mut Ui, p: &mut Project, z: &mut f64, photo: bool) {
+        ui.horizontal_wrapped(|ui| {
+            ui.add_enabled_ui(photo, |ui| {
+                ui.selectable_value(&mut p.imaging.frame.chart, false, "Photo")
+            });
+            if photo {
+                ui.selectable_value(&mut p.imaging.frame.chart, true, "Spoke chart");
+            } else {
+                ui.weak("Spoke chart · load a photo above to use it here");
+            }
+            ui.separator();
+            ui.checkbox(&mut p.rgb, "RGB")
+                .on_hover_text("Three independent samples at 656.3, 546.1 and 486.1 nm.");
+            if !p.rgb {
+                ui.add(
+                    egui::DragValue::new(&mut p.nm)
+                        .range(380.0..=780.)
+                        .suffix(" nm"),
+                );
+            }
+            ui.label("Shift");
+            ui.add(
+                egui::DragValue::new(z)
+                    .range(-30.0..=30.)
+                    .speed(0.001)
+                    .suffix(" mm")
+                    .max_decimals(6),
+            );
+            if ui.small_button("At plate").clicked() {
+                *z = 0.;
+            }
+            if ui
+                .add_enabled(*z != 0., egui::Button::new("Move plate here"))
+                .clicked()
+            {
+                self.message = super::shift_plate(p, *z).err();
+                if self.message.is_none() {
+                    *z = 0.;
+                }
+            }
+        });
+        if let Some(msg) = &self.message {
+            ui.colored_label(ui.visuals().warn_fg_color, msg);
+        }
+        sensor(ui, &mut p.imaging);
+    }
+}
+
+fn select(ui: &mut Ui, label: &'static str, n: &mut usize, options: &[usize]) {
+    let id = ui.label(label).id;
+    egui::ComboBox::from_id_salt(label)
+        .width(63.)
+        .selected_text(n.to_string())
+        .show_ui(ui, |ui| {
+            for &v in options {
+                ui.selectable_value(n, v, v.to_string());
+            }
+        })
+        .response
+        .labelled_by(id);
+}
+
+fn sensor(ui: &mut Ui, s: &mut Settings) {
+    let f = &mut s.frame;
+    ui.horizontal_wrapped(|ui| {
+        select(ui, "Field grid", &mut f.grid, &[3, 5, 7, 9, 13]);
+        select(ui, "Pupil", &mut f.pupil, &[64, 128, 256, 512]);
+        select(
+            ui,
+            "Long edge",
+            &mut f.edge,
+            &[240, 480, 768, 1024, 1536, 2048],
+        );
+        select(ui, "Subpixels", &mut f.subsamples, &[1, 2, 4]);
+        ui.label("Fill");
+        ui.add(
+            egui::DragValue::new(&mut f.fill)
+                .range(0.01..=1.)
+                .speed(0.01),
+        );
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.selectable_value(&mut f.crop, false, "Whole plate");
+        ui.selectable_value(&mut f.crop, true, "Sensor crop");
+        if f.crop {
+            ui.add(
+                egui::DragValue::new(&mut s.camera.pitch)
+                    .range(0.5..=100.)
+                    .speed(0.05)
+                    .suffix(" µm/px"),
+            );
+            if ui.small_button("Center").clicked() {
+                f.offset = [0.; 2];
+            }
+        }
+        ui.label("Display");
+        ui.add(
+            egui::DragValue::new(&mut f.exposure)
+                .range(-16.0..=16.)
+                .speed(0.05)
+                .suffix(" EV"),
+        );
+        if ui.small_button("Reset EV").clicked() {
+            f.exposure = 0.;
+        }
+    });
+}
+
+fn notes(ui: &mut Ui, frame: &render::Frame) {
+    let film = &frame.film;
+    let b = &film.survey;
+    let [w, h] = film.detector.size;
+    let [a, c] = film.input;
+    let pitch = film.detector.pitch_mm * 1000.;
+    ui.label(format!(
+        "Source {a} × {c}   ·   Plate {w} × {h}   ·   {pitch:.3} µm/px   ·   {} ms{}",
+        frame.millis,
+        if frame.reused {
+            "   ·   Reused pupil grid"
+        } else {
+            ""
+        }
+    ));
+    let kind = match b.model {
+        Model::Paraxial => "Paraxial",
+        Model::Refracted => "Refracted",
+    };
+    ui.weak(format!("{kind} · Direct scalar image of a flat unpolarized source · Rear of plate · Same throughput and distortion in all three panels."))
+      .on_hover_text("The source uses the shared RGB photograph in linear light. Depth, measured polarization, ghost paths, automatic exposure and camera noise stay out of this comparison. Flat phase keeps the sampled pupil shape and removes its wavefront error.");
+    if b.mixed {
+        ui.weak("Thin lenses in this train act as quadratic phase screens.");
+    }
+    if b.coating {
+        ui.weak("Coatings use the mean transmitted S/P phase.");
+    }
+    diagnostics(ui, film);
+}
+
+fn diagnostics(ui: &mut Ui, film: &render::Film) {
+    let mut blocked = 0;
+    let mut aliased = 0;
+    let mut edge = 0f64;
+    let mut cutoff = 0f64;
+    for sample in film.survey.bands.iter().flat_map(|b| &b.fields) {
+        if let Some(sample) = sample {
+            aliased += usize::from(sample.aliased);
+            edge = edge.max(sample.rim);
+            cutoff = cutoff.max(sample.cutoff);
+        } else {
+            blocked += 1;
+        }
+    }
+    let warn = ui.visuals().warn_fg_color;
+    if blocked > 0 {
+        ui.colored_label(warn,format!("{blocked} blocked field samples · zero throughput. Positions there use an affine continuation. Increase grid density near a cutoff."));
+    }
+    if aliased > 0 {
+        ui.colored_label(warn,format!("{aliased} undersampled pupils · Increase Pupil or refocus. Diffracted results here may alias."));
+    }
+    if edge > 0.01 {
+        ui.colored_label(
+            warn,
+            format!(
+                "Up to {:.2}% in a PSF rim · increase Pupil to check diffraction tails.",
+                100. * edge
+            ),
+        );
+    }
+    if cutoff > 0.5 / film.detector.subpitch_mm() {
+        ui.weak("Optical detail can exceed the integration grid. Increase Subpixels and check convergence.").on_hover_text("Pixel area is integrated before readout. Sampling above the sensor Nyquist limit can still alias.");
+    }
+    let lost = film
+        .views
+        .iter()
+        .flat_map(|v| &v.flux)
+        .filter(|f| f.transmitted > 0.)
+        .map(|f| f.truncated / f.transmitted)
+        .fold(0., f64::max);
+    if lost > 1e-5 {
+        ui.colored_label(warn,format!("Up to {:.3}% of transmitted energy exceeds the 256-subpixel blur radius. Use a coarser pitch or refocus.",100.*lost));
+    }
+}
+#[cfg(test)]
+mod tests;

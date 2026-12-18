@@ -317,6 +317,39 @@ fn decode(bytes: &[u8]) -> Result<(archive::Header, Jones), String> {
 
 const FIELD_LIMIT: usize = 160 * 1024 * 1024;
 impl Lab {
+    pub(super) fn receive_picture(
+        &mut self,
+        p: &mut Project,
+        shot: Arc<super::capture::Shot>,
+        span_mm: f64,
+        lines: &[f64],
+    ) {
+        let s = &mut p.wave;
+        s.active = true;
+        s.mode = Mode::Relay;
+        s.input = Input::Emitter;
+        s.width_mm = span_mm;
+        s.precision = precision::Encoding::Linear;
+        s.relay.model = Model::Ideal;
+        s.patch = None;
+        s.guide = None;
+        s.linked = false;
+        s.rgb = lines.len() == 3;
+        if let [r, g, b] = *lines {
+            s.wavelengths = [r, g, b];
+        } else if let [nm] = *lines {
+            p.nm = nm;
+        }
+        self.precision = Default::default();
+        self.precision.shot = Some(shot);
+        self.link = None;
+        self.link_error = None;
+        self.display = Default::default();
+        self.display.focus = display::View::Output;
+        self.panel = Pane::Light;
+        self.job.paused = false;
+    }
+
     pub(super) fn poll_studio(&mut self, ctx: &egui::Context) {
         self.studio.poll(ctx);
     }

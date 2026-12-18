@@ -37,6 +37,7 @@ use serde::{Deserialize, Serialize};
 pub(super) struct Settings {
     pub active: bool,
     pub camera: sensor::Camera,
+    pub frame: hybrid::FrameSpec,
     pub spectrum: spectral::Spectrum,
     pub stray: ghosts::Stray,
     pub blades: u8,
@@ -53,6 +54,7 @@ impl Default for Settings {
         Self {
             active: false,
             camera: Default::default(),
+            frame: Default::default(),
             spectrum: Default::default(),
             stray: Default::default(),
             blades: 0,
@@ -67,8 +69,19 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    /// Only the entrance aperture changes the direct ray family.
+    fn pupil_settings(self) -> Self {
+        Self {
+            blades: self.blades,
+            rotation: self.rotation,
+            roundness: self.roundness,
+            squeeze: self.squeeze,
+            ..Default::default()
+        }
+    }
     pub fn valid(&self) -> bool {
         self.camera.valid()
+            && self.frame.valid()
             && self.spectrum.valid()
             && self.stray.valid()
             && (self.blades == 0 || (3..=16).contains(&self.blades))

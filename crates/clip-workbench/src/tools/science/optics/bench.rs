@@ -472,6 +472,14 @@ impl Bench {
         item: Option<&crate::ClipItem>,
     ) {
         self.capture.poll(ui.ctx());
+        if self.author.editing
+            || self.capture.editing
+            || self.project.wave.active
+            || !self.project.imaging.active
+            || self.page != imaging::Page::Quality
+        {
+            self.quality.suspend();
+        }
         if self.author.editing {
             self.source_editor(ui, h, photo, item, save);
             return;
@@ -678,6 +686,16 @@ impl Bench {
                 .show(ui, |ui| {
                     self.quality.show(ui, &mut self.project, source, h, save)
                 });
+            if let Some(picture) = self.quality.picture.take() {
+                self.wave.receive_picture(
+                    &mut self.project,
+                    picture.shot,
+                    picture.span_mm,
+                    &picture.lines,
+                );
+                self.detached = false;
+                self.preview.clear();
+            }
             return;
         }
         let available = (bottom - ui.cursor().top() - 132.).max(160.);

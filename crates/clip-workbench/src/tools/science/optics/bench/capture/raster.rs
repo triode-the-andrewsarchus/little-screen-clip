@@ -15,7 +15,7 @@ use std::{
 pub(in super::super) enum Native {
     Byte(RgbImage),
     Word(ImageBuffer<Rgb<u16>, Vec<u16>>),
-    Float(Rgb32FImage),
+    Float(Arc<Rgb32FImage>),
 }
 
 impl Native {
@@ -35,7 +35,9 @@ impl Native {
     }
     pub fn decode(name: &str, bytes: &[u8]) -> Result<Self, String> {
         if raw_image::is_raw_image_path(Path::new(name)) || raw_image::is_raw_image_bytes(bytes) {
-            return raw_image::develop_linear(bytes).map(Self::Float);
+            return raw_image::develop_linear(bytes)
+                .map(Arc::new)
+                .map(Self::Float);
         }
         let mut reader = image_reader(bytes, None).map_err(|e| e.to_string())?;
         let mut limits = raster_preview_limits();
@@ -49,7 +51,7 @@ impl Native {
         image.apply_orientation(orientation);
         match image {
             DynamicImage::ImageRgb32F(_) | DynamicImage::ImageRgba32F(_) => {
-                Ok(Self::Float(image.into_rgb32f()))
+                Ok(Self::Float(Arc::new(image.into_rgb32f())))
             }
             DynamicImage::ImageRgb16(_)
             | DynamicImage::ImageRgba16(_)
