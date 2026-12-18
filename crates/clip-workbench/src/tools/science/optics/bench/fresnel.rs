@@ -91,16 +91,7 @@ impl Stokes {
     }
 }
 
-// Project the fixed bench Z axis into the plane normal to the ray. At its
-// poles use Y. A normal-incidence reflection keeps the same transverse S.
-pub(super) fn reference(dir: Vec3) -> Vec3 {
-    let anchor = if dir.z.abs() < 1. - 1e-12 {
-        Vec3::z()
-    } else {
-        Vec3::y()
-    };
-    (anchor - dir * dir.dot(&anchor)).normalize()
-}
+pub(super) use clip_optics::field::jones::reference;
 
 pub(super) fn angle(dir: Vec3, axis: Vec3) -> f64 {
     let s = reference(dir);

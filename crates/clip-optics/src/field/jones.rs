@@ -4,6 +4,19 @@
 use super::{Field, Grid, Propagation, phasor};
 use crate::C;
 
+/// Bench S is the projection of the horizontal image axis Z into the plane
+/// transverse to the unit propagation direction. Near the poles use Y.
+/// The other axis is P = direction × S.
+pub fn reference(dir: nalgebra::Vector3<f64>) -> nalgebra::Vector3<f64> {
+    use nalgebra::Vector3;
+    let anchor = if dir.z.abs() < 1. - 1e-12 {
+        Vector3::z()
+    } else {
+        Vector3::y()
+    };
+    (anchor - dir * dir.dot(&anchor)).normalize()
+}
+
 #[derive(Debug, Clone)]
 pub struct Jones {
     s: Field,
@@ -75,6 +88,31 @@ impl Jones {
             let [x, y] = self.s.grid.xy(i);
             [*s, *p] = op(x, y, [*s, *p])?;
         }
+        Ok(())
+    }
+
+    /// Apply a spatial-frequency dependent Jones element in lp/mm. The
+    /// closure can run in parallel. On failure discard this field.
+    pub fn try_spectrum<E: Send>(
+        &mut self,
+        op: impl Fn([f64; 2], [C; 2]) -> Result<[C; 2], E> + Send + Sync,
+    ) -> Result<(), E> {
+        let grid = self.grid();
+        self.s.fft(false);
+        self.p.fft(false);
+        let rows = self
+            .s
+            .data
+            .chunks_mut(grid.side())
+            .zip(self.p.data.chunks_mut(grid.side()));
+        crate::try_tiles(rows.enumerate(), |(row, (s, p))| {
+            for (col, (a, b)) in s.iter_mut().zip(p).enumerate() {
+                [*a, *b] = op(grid.frequency(row * grid.side() + col), [*a, *b])?;
+            }
+            Ok::<_, E>(())
+        })?;
+        self.s.fft(true);
+        self.p.fft(true);
         Ok(())
     }
 
