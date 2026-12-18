@@ -70,21 +70,27 @@ impl Projection {
     }
 }
 
-pub(super) fn sampling(cells: &[Cell], grid: Grid, z: f64) -> (f64, f64) {
-    let n = grid.side();
+/// Retain isolated bright cells for the spread diagnostic. The illuminated
+/// region is wholly inside the central half of the grid, so the right and
+/// lower neighbors always exist.
+pub(super) fn illuminated(
+    cells: &[Cell],
+    grid: Grid,
+) -> impl Iterator<Item = (usize, impl Iterator<Item = usize> + '_)> {
     let min = 1e-5 * cells.iter().map(|s| s.weight).fold(0., f64::max);
+    let bright = move |&i: &usize| cells[i].weight > min;
+    (0..cells.len())
+        .filter(bright)
+        .map(move |i| (i, [i + 1, i + grid.side()].into_iter().filter(bright)))
+}
+
+pub(super) fn sampling(cells: &[Cell], grid: Grid, z: f64) -> (f64, f64) {
     let mut step = 0f64;
     let mut spread = 0f64;
-    for (i, cell) in cells.iter().enumerate() {
-        if cell.weight <= min {
-            continue;
-        }
-        spread = spread.max(cell.variance(z));
-        // The illuminated region is wholly inside the central half of the grid.
-        for j in [i + 1, i + n] {
-            if cells[j].weight > min {
-                step = step.max((cells[j].mean(z) - cell.mean(z)).abs());
-            }
+    for (i, adjacent) in illuminated(cells, grid) {
+        spread = spread.max(cells[i].variance(z));
+        for j in adjacent {
+            step = step.max((cells[j].mean(z) - cells[i].mean(z)).abs());
         }
     }
     (

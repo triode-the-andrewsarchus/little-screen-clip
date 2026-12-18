@@ -186,6 +186,7 @@ impl Session {
         let p = &r.focus.pupil;
         let measured = &r.measurement.response;
         let n = p.grid().side();
+        let warn = p.sampling_risk(r.profile.stats, r.focus.ideal);
         ui.horizontal_wrapped(|ui|{
             ui.strong(format!("Point flux {:.3}%",100.*r.input_flux));
             ui.label(format!("After analyzer {:.3}%",100.*measured.gain));
@@ -193,14 +194,13 @@ impl Session {
                 ui.label(format!("Relative peak {:.4}",measured.strehl)).on_hover_text("Peak relative to the upper bound for coherent, aligned analyzed amplitudes with this apodization.");
             }
             let text=format!("Pupil averaging loss {:.4}%",100.*p.averaging_loss());
-            let warn=p.averaging_loss()>1e-3 || r.profile.stats.aliased();
             let color=if warn{ui.visuals().warn_fg_color}else{ui.visuals().weak_text_color()};
             ui.colored_label(color,text).on_hover_text("Unpolarized power lost when different Jones operators fall in the same angular cell. Increase the pupil grid to check convergence.");
         });
-        if r.profile.stats.aliased() {
+        if warn {
             ui.colored_label(
                 ui.visuals().warn_fg_color,
-                "Path changes exceed the sampling limit. Increase the pupil grid.",
+                "Rapid variation within the pupil. Increase the grid and compare the spot and power.",
             );
         }
         let grid = if view == Plane::Pupil {
@@ -232,7 +232,12 @@ impl Session {
     }
 
     pub(super) fn details(&self, ui: &mut Ui, r: &Report) {
-        ui.weak("Unit point source · direct transmission · transverse Jones model. Launch and detection use parallel transport to a common plane. Large angles need longitudinal fields. Check convergence at two grid sizes.");
+        let stats = r.profile.stats;
+        let step = r.focus.pupil.step_turns();
+        let pitch = 1000. * r.focus.amplitude.grid().pitch_mm();
+        ui.weak(format!("PSF pitch {pitch:.3} µm · Largest Jones step {step:.3} turns · Geometric path step {:.3} waves · In-cell RMS {:.3} waves", stats.max_step_waves, stats.spread_waves))
+            .on_hover_text("The Jones step is the angle between normalized complex operators in adjacent illuminated cells. Whole rotations can be missed. Compare a finer grid.");
+        ui.weak("Unit point source · direct transmission · transverse Jones model. Launch and detection use parallel transport to a common plane. Large angles need longitudinal fields.");
         if r.focus.ideal {
             ui.weak("Flat path retains the phase and polarization of coatings and plates.");
         }

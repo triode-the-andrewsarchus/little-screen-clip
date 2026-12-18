@@ -34,6 +34,7 @@ fn constant_retarder_with_diattenuation_preserves_the_scalar_psf_and_all_channel
     let m = Matrix::between(39., -28., [C::from(0.8), C::i() * 0.4]);
     let p = VectorPupil::new(SIDE, 550., Model::Paraxial, rays(|_, _| m)).unwrap();
     close(p.averaging_loss(), 0.);
+    close(p.step_turns(), 0.);
     let input = vector(-18., 25.);
     let state = stokes(input);
     let target = stokes(m.apply(input));
@@ -69,6 +70,7 @@ fn opposite_phase_gradients_separate_s_and_p_by_twice_the_ramp_frequency() {
         Matrix([z, C::default(), C::default(), z.conj()])
     });
     let p = VectorPupil::new(SIDE, 550., Model::Paraxial, samples).unwrap();
+    close(p.step_turns(), offset as f64 / SIDE as f64);
     let g = p.geometry().response(0., false).unwrap();
     let a = p.focus(0., false, &false.into()).unwrap();
     for (i, h) in a.matrices().enumerate() {
@@ -119,4 +121,20 @@ fn crossed_and_elliptical_analyzers_follow_the_same_cached_response() {
     }
     assert!(f.measure([1., 1., 1., 0.], None, &false.into()).is_err());
     assert!(f.at(true, SIDE * SIDE).is_none());
+}
+
+#[test]
+fn phase_steps_remain_visible_when_each_angular_bin_contains_only_one_ray() {
+    for (cycles, expected) in [(0.375, 0.375), (0.75, 0.25), (1., 0.)] {
+        let samples = rays(|x, _| {
+            let t = phasor(cycles * f64::from(x));
+            Matrix(Matrix::IDENTITY.0.map(|v| v * t))
+        });
+        let p = VectorPupil::new(SIDE, 550., Model::Paraxial, samples).unwrap();
+        close(p.averaging_loss(), 0.);
+        close(p.step_turns(), expected);
+        if cycles == 0.375 {
+            assert!(p.sampling_risk(p.geometry().statistics(0.), true));
+        }
+    }
 }

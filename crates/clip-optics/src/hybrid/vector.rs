@@ -16,6 +16,32 @@ pub struct VectorPupil {
     geometry: Pupil,
     operators: Vec<Matrix>,
     averaging_loss: f64,
+    step: f64,
+}
+
+// Frobenius chord between unit directions in the eight real dimensions
+// of a Jones operator. The common phase is significant for diffraction.
+fn operator_step(p: &Pupil, operators: &[Matrix]) -> f64 {
+    let mut maximum = 0.0_f64;
+    for (i, neighbors) in super::project::illuminated(&p.bins, p.grid()) {
+        let a = operators[i];
+        let norm_a = a.throughput().sqrt();
+        for j in neighbors {
+            let b = operators[j];
+            let norm_b = b.throughput().sqrt();
+            if norm_a.min(norm_b) < 1e-8 {
+                continue;
+            }
+            let chord =
+                a.0.into_iter()
+                    .zip(b.0)
+                    .map(|(x, y)| (x / norm_a - y / norm_b).norm_sqr())
+                    .sum::<f64>();
+            maximum = maximum.max(chord);
+        }
+    }
+    // The throughput norm is 1/√2 times the Frobenius norm.
+    (maximum / 8.).min(1.).sqrt().asin() / std::f64::consts::PI
 }
 
 impl VectorPupil {
@@ -61,6 +87,7 @@ impl VectorPupil {
         }
         let averaging_loss = (1. - power / geometry.power()).clamp(0., 1.);
         Ok(Self {
+            step: operator_step(&geometry, &operators),
             geometry,
             operators,
             averaging_loss,
@@ -75,6 +102,23 @@ impl VectorPupil {
     /// Jones matrices share the same direction bin.
     pub fn averaging_loss(&self) -> f64 {
         self.averaging_loss
+    }
+
+    /// Largest change in normalized Jones operator between adjacent
+    /// illuminated cells, in turns of a great circle. This is the wrapped
+    /// phase step for a scalar phase ramp. An unresolved whole cycle
+    /// can be invisible, so check convergence at a finer sampling pitch.
+    pub fn step_turns(&self) -> f64 {
+        self.step
+    }
+
+    /// Conservative sampling warning for a measured pupil. At least four
+    /// samples per full rotation of the Jones operator leave headroom for
+    /// unobserved structure and simultaneous geometric phase changes.
+    pub fn sampling_risk(&self, stats: super::Statistics, flat_path: bool) -> bool {
+        self.step >= 0.25
+            || self.averaging_loss > 1e-3
+            || !flat_path && (stats.aliased() || self.step + stats.max_step_waves >= 0.5)
     }
 
     /// A direction-cosine pupil at a reference distance of 1 mm.
