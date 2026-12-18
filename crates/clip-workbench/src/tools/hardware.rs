@@ -6,20 +6,21 @@ mod radio;
 mod stream;
 
 use egui::Ui;
-pub(super) const TABS: &[&str] = &["Keyboard tester", "Webcam", "HackRF"];
+pub(super) const TABS: &[&str] = &["Keyboard tester", "Webcam", "HackRF", "Pinout bench"];
 
 #[derive(Default)]
 pub(super) struct State {
     keyboard: keys::Tester,
     pub camera: camera::Camera,
     radio: radio::Receiver,
+    pinout: pinout::Bench,
     active: Option<usize>,
 }
 
 impl State {
     pub fn poll_saves(&mut self, ctx: &egui::Context) -> bool {
         self.camera.export.poll(ctx);
-        self.keyboard.poll_save(ctx) || self.camera.export.saving()
+        self.keyboard.poll_save(ctx) || self.camera.export.saving() || self.pinout.poll_save(ctx)
     }
 
     pub fn suspend(&mut self) {
@@ -40,7 +41,8 @@ impl State {
         match index {
             0 => self.keyboard.show(ui),
             1 => self.camera.show(ui),
-            _ => self.radio.show(ui),
+            2 => self.radio.show(ui),
+            _ => self.pinout.show(ui),
         }
     }
 }

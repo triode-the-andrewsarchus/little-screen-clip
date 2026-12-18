@@ -80,6 +80,7 @@ pub(super) enum ViewFace {
     Solder,
 }
 
+#[allow(dead_code)]
 impl ViewFace {
     pub const fn label(self) -> &'static str {
         match self {
@@ -300,6 +301,7 @@ pub(super) enum WireColor {
     Shield,
 }
 
+#[allow(dead_code)]
 pub(super) const ALL_WIRE_COLORS: &[WireColor] = &[
     WireColor::Black,
     WireColor::Red,
@@ -315,6 +317,7 @@ pub(super) const ALL_WIRE_COLORS: &[WireColor] = &[
     WireColor::Shield,
 ];
 
+#[allow(dead_code)]
 impl WireColor {
     pub const fn label(self) -> &'static str {
         match self {
@@ -454,6 +457,7 @@ impl Default for CableProject {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum CheckStatus {
     #[default]
@@ -463,6 +467,7 @@ pub(super) enum CheckStatus {
     Short,
 }
 
+#[allow(dead_code)]
 impl CheckStatus {
     pub const fn label(self) -> &'static str {
         match self {
@@ -474,6 +479,7 @@ impl CheckStatus {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct CheckEntry {
     pub status: CheckStatus,
@@ -658,6 +664,7 @@ pub(super) fn validate_cable(project: &CableProject) -> Vec<WiringWarning> {
     warnings
 }
 
+#[allow(dead_code)]
 /// All pins belonging to the same connected net as `pin` (sorted, including `pin`).
 pub(super) fn net_members(project: &CableProject, pin: PinRef) -> Vec<PinRef> {
     let mut visited = BTreeSet::from([pin]);
