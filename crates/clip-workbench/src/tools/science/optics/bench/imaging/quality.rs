@@ -14,6 +14,8 @@ pub(in super::super) struct QualityPanel {
     job: Option<Task<Option<Vec<Option<Spot>>>>>,
     spots: Vec<Option<Spot>>,
     direction: usize,
+    use_hybrid: bool,
+    hybrid: super::hybrid::Panel,
     index: usize,
     enlarged: Option<usize>,
     psf: bool,
@@ -21,20 +23,42 @@ pub(in super::super) struct QualityPanel {
 }
 const STEPS: usize = 8;
 impl QualityPanel {
-    pub fn show(&mut self, ui: &mut Ui, p: &mut Project, aspect: f64, h: f32) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        p: &mut Project,
+        photo: Option<super::hybrid::Photo>,
+        h: f32,
+        save: &mut crate::tools::art::ToolExport,
+    ) {
         let Some(source) = super::super::Part::active_photo(&p.scene) else {
             ui.weak("Enable a photo source to measure field quality.");
             return;
         };
-        let end =
-            [V::new(0., 1.), V::new(aspect, 0.), V::new(aspect, 1.)][self.direction] * source.half;
-        let ready = self.refresh(ui, p, end);
         ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.use_hybrid, false, "Geometric");
+            ui.selectable_value(&mut self.use_hybrid, true, "Hybrid · wave PSF");
+            ui.separator();
             ui.strong("Field");
             for (i, label) in ["Vertical", "Horizontal", "Diagonal"].iter().enumerate() {
                 ui.selectable_value(&mut self.direction, i, *label);
             }
-            ui.separator();
+        });
+        let aspect = photo
+            .as_ref()
+            .map_or(1., |(_, s)| s.width() as f64 / s.height() as f64);
+        let end =
+            [V::new(0., 1.), V::new(aspect, 0.), V::new(aspect, 1.)][self.direction] * source.half;
+        if self.use_hybrid {
+            if self.job.take().is_some() {
+                self.key = None;
+            }
+            self.hybrid.show(ui, p, end, h, photo, save);
+            return;
+        }
+        self.hybrid.suspend();
+        let ready = self.refresh(ui, p, end);
+        ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.psf, false, "Spot diagram");
             ui.selectable_value(&mut self.psf, true, "Point spread");
             if self.job.is_some() {

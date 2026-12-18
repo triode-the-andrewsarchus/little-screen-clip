@@ -9,6 +9,7 @@ pub(super) use film::Stack;
 mod ghosts;
 pub(super) use ghosts::paths;
 mod depth;
+mod hybrid;
 pub(super) mod plots;
 mod quality;
 mod spots;

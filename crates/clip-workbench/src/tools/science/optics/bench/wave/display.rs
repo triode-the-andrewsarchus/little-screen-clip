@@ -4,10 +4,7 @@ use super::{
     process::{Plane, ResultSet, cancelled},
     *,
 };
-use egui::{
-    Color32, ColorImage, TextureHandle, TextureOptions,
-    ecolor::{Hsva, gamma_u8_from_linear_f32},
-};
+use egui::{ColorImage, TextureHandle, TextureOptions, ecolor::gamma_u8_from_linear_f32};
 use image::Rgba;
 use std::sync::atomic::AtomicBool;
 
@@ -184,13 +181,7 @@ impl ColorPlanes {
     }
 }
 
-pub(super) fn phase_color(z: C, limit: f64) -> [u8; 4] {
-    if z.norm_sqr() <= limit {
-        return [13, 15, 21, 255];
-    }
-    let hue = (z.arg() / std::f64::consts::TAU).rem_euclid(1.);
-    Color32::from(Hsva::new(hue as f32, 0.82, 1., 1.)).to_array()
-}
+pub(super) use super::super::visual::phase_color;
 
 pub(super) fn rgb(data: &[[f32; 3]], g: Grid, normalize: bool, exposure: f32) -> RgbaImage {
     let max = if normalize {
@@ -224,7 +215,7 @@ pub(super) fn mono(field: &Field, view: View, log_span: f64) -> RgbaImage {
             View::Mask | View::Mtf => z.norm(),
             View::Spectrum => (z.norm_sqr() / max).sqrt(),
             View::Intensity => z.norm_sqr() / max,
-            View::Psf => (z.re.max(0.) / max.sqrt() * log_scale).ln_1p() / log_scale.ln_1p(),
+            View::Psf => super::super::visual::log_intensity(z.re / max.sqrt(), log_scale),
             _ => (z.norm_sqr() / max * log_scale).ln_1p() / log_scale.ln_1p(),
         };
         let v = (255. * v.clamp(0., 1.)).round() as u8;

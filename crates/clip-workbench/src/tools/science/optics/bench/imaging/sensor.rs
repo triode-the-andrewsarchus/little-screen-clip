@@ -27,7 +27,7 @@ enum Stage {
 pub(in super::super) struct Camera {
     pub active: bool,
     size: [f64; 2],
-    pitch: f64,
+    pub(super) pitch: f64,
     native: bool,
     position: [f64; 2],
     pattern: Pattern,

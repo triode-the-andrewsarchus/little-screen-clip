@@ -28,6 +28,7 @@ mod snap;
 mod source;
 mod spectrum;
 mod trace;
+mod visual;
 mod wave;
 
 use super::{CHANNELS, accent, value, view};
@@ -606,14 +607,21 @@ impl Bench {
             let source = self
                 .capture
                 .source()
-                .map(|s| s.full)
-                .or_else(|| photo.input.art.as_ref().map(|a| &a.full));
-            let aspect = source.map_or(1., |s| s.width() as f64 / s.height() as f64);
+                .map(|s| (s.original.id(), s.full.clone()))
+                .or_else(|| {
+                    photo
+                        .input
+                        .art
+                        .as_ref()
+                        .map(|a| (a.original.id(), a.full.clone()))
+                });
             let h = bottom - ui.cursor().top();
             egui::ScrollArea::vertical()
                 .id_salt("quality")
                 .max_height(h)
-                .show(ui, |ui| self.quality.show(ui, &mut self.project, aspect, h));
+                .show(ui, |ui| {
+                    self.quality.show(ui, &mut self.project, source, h, save)
+                });
             return;
         }
         let available = (bottom - ui.cursor().top() - 132.).max(160.);
