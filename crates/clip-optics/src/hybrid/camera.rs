@@ -13,7 +13,7 @@ mod projection;
 mod raster;
 use super::{Grid, Pupil, Response};
 use crate::check_cancelled as check;
-use convolution::Kernel;
+use convolution::{Kernel, Target};
 use nalgebra::Vector2;
 use projection::Mesh;
 use std::sync::atomic::AtomicBool;
@@ -375,9 +375,15 @@ impl Atlas {
             let patch = mesh.project(i, mono, [w, h], blur.radius, cancel)?;
             let passed = patch.total[0] * spot.power * source.area();
             flux.transmitted += passed;
-            flux.truncated += passed * blur.lost;
+            flux.truncated += passed * (1. - blur.mass.re).max(0.);
             let gain = spot.power * source.area() / pitch.powi(2);
-            blur.convolve(patch.plane(0), &mut screen, w, gain, cancel)?;
+            let target = Target {
+                real: &mut screen,
+                imag: None,
+                width: w,
+                gain,
+            };
+            blur.convolve(patch.plane(0), target, cancel)?;
         }
         flux.landed = screen.iter().sum::<f64>() * pitch.powi(2);
         let samples = detector.integrate(&screen, cancel)?;

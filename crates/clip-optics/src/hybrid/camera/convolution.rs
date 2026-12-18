@@ -10,11 +10,11 @@ const TILE: usize = 512;
 
 struct Tap {
     offset: [isize; 2],
-    weight: f64,
+    weight: C,
 }
 pub(super) struct Kernel {
     pub radius: usize,
-    pub lost: f64,
+    pub mass: C,
     taps: Vec<Tap>,
 }
 
@@ -35,77 +35,52 @@ impl Kernel {
         Self::from_bins(bins, side, total)
     }
 
-    /// Evaluate the band-limited intensity PSF at the subpixel pitch.
-    /// A source subpixel is an emitting square and a receiving subpixel
-    /// integrates a square. Each contributes one sinc per axis to the OTF.
     fn wave(grid: Grid, values: &[f32], pitch: f64) -> Result<Self, String> {
         let data = values.iter().map(|&v| C::from(f64::from(v))).collect();
-        let mut spectrum = Field::from_samples(grid, data)?;
-        spectrum.fft(false);
-        for (i, h) in spectrum.data.iter_mut().enumerate() {
-            let [fx, fy] = grid.frequency(i);
-            *h *= crate::pupil::pixel_transfer(fx, fy, pitch).powi(2);
-        }
-        let half = 0.5 * grid.span_mm() / pitch;
-        let radius = ((half + 0.5).floor() as usize).min(MAX_RADIUS);
-        let side = 2 * radius + 1;
-        let step = pitch / grid.pitch_mm();
-        let response = spectrum.fourier_window(side, step, [0.; 2], true)?;
-        // Retain just one physical period. When the end samples
-        // coincide, each gets half weight. A truncated halo keeps
-        // the true power loss, even for a normalized input response.
-        let fraction = |j: usize| (half + 0.5 - j.abs_diff(radius) as f64).clamp(0., 1.);
-        let bins: Vec<_> = response
-            .into_iter()
-            .enumerate()
-            .map(|(i, z)| z.re.max(0.) * step * step * fraction(i % side) * fraction(i / side))
-            .collect();
-        let kept = bins.iter().sum::<f64>();
-        let total = if half > radius as f64 + 0.5 {
-            kept.max(1.)
-        } else {
-            kept
-        };
-        Self::from_bins(bins, side, total)
+        let (side, pixels, truncated) = wave_bins(grid, data, pitch)?;
+        let bins: Vec<_> = pixels.iter().map(|z| z.re.max(0.)).collect();
+        let kept: f64 = bins.iter().sum();
+        Self::from_bins(bins, side, if truncated { kept.max(1.) } else { kept })
     }
 
     fn from_bins(bins: Vec<f64>, side: usize, total: f64) -> Result<Self, String> {
         if !(total > 0. && total.is_finite()) {
             return Err("The sampled image response has no finite power.".into());
         }
-        let mut mass = 0.;
+        Ok(Self::packed(
+            side,
+            bins.into_iter().map(|v| C::from(v / total)),
+        ))
+    }
+
+    /// One real source plane can feed two different output planes in a
+    /// single convolution. Keep the sign and absolute weight of both taps.
+    pub fn packed(side: usize, values: impl Iterator<Item = C>) -> Self {
+        let mut mass = C::default();
         let mut taps = Vec::new();
         let mut radius = 0;
-        for (i, w) in bins.into_iter().enumerate() {
-            if w > 0. {
+        for (i, weight) in values.enumerate() {
+            if weight != C::default() {
                 let offset = [i % side, i / side].map(|k| k as isize - (side / 2) as isize);
                 radius = radius
                     .max(offset[0].unsigned_abs())
                     .max(offset[1].unsigned_abs());
-                let weight = w / total;
                 taps.push(Tap { offset, weight });
                 mass += weight;
             }
         }
-        Ok(Self {
-            taps,
-            radius,
-            lost: (1. - mass).max(0.),
-        })
+        Self { taps, radius, mass }
     }
 
     pub fn convolve(
         self,
         patch: Plane<'_>,
-        out: &mut [f64],
-        width: usize,
-        gain: f64,
+        mut target: Target<'_>,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
         if self.taps.is_empty() || !patch.data.iter().any(|&v| v != 0.) {
             return Ok(());
         }
-        let mut target = Target { out, width, gain };
         if self.taps.len() <= 32 || patch.data.len().saturating_mul(self.taps.len()) < 200_000 {
             target.direct(&patch, &self.taps, cancel)
         } else {
@@ -115,21 +90,70 @@ impl Kernel {
     }
 }
 
-struct Target<'a> {
-    out: &'a mut [f64],
-    width: usize,
-    gain: f64,
+/// Integrate a band-limited pair of PSFs at the detector subpixel pitch.
+/// The emitting and receiving squares each contribute one sinc per axis.
+/// Both real and imaginary channels may represent signed Mueller entries.
+pub(super) fn wave_bins(
+    grid: Grid,
+    data: Vec<C>,
+    pitch: f64,
+) -> Result<(usize, Vec<C>, bool), String> {
+    let mut spectrum = Field::from_samples(grid, data)?;
+    spectrum.fft(false);
+    for (i, h) in spectrum.data.iter_mut().enumerate() {
+        let [fx, fy] = grid.frequency(i);
+        *h *= crate::pupil::pixel_transfer(fx, fy, pitch).powi(2);
+    }
+    let half = 0.5 * grid.span_mm() / pitch;
+    let radius = ((half + 0.5).floor() as usize).min(MAX_RADIUS);
+    let side = 2 * radius + 1;
+    let step = pitch / grid.pitch_mm();
+    let response = spectrum.fourier_window(side, step, [0.; 2], true)?;
+    // Retain just one physical period. When the end samples
+    // coincide, each gets half weight. A truncated halo keeps
+    // the true power loss, even for a normalized input response.
+    let fraction = |j: usize| (half + 0.5 - j.abs_diff(radius) as f64).clamp(0., 1.);
+    let bins = response
+        .into_iter()
+        .enumerate()
+        .map(|(i, z)| z * (step * step * fraction(i % side) * fraction(i / side)))
+        .collect();
+    Ok((side, bins, half > radius as f64 + 0.5))
 }
-impl Target<'_> {
-    fn add(&mut self, row: usize, origin: isize, values: impl Iterator<Item = f64>, weight: f64) {
-        if row >= self.out.len() / self.width || origin >= self.width as isize {
+
+pub(super) struct Target<'a> {
+    pub real: &'a mut [f64],
+    pub imag: Option<&'a mut [f64]>,
+    pub width: usize,
+    pub gain: f64,
+}
+impl<'a> Target<'a> {
+    pub fn pair([real, imag]: &'a mut [Vec<f64>; 2], width: usize, gain: f64) -> Self {
+        Self {
+            real,
+            imag: Some(imag),
+            width,
+            gain,
+        }
+    }
+
+    fn add(&mut self, row: usize, origin: isize, values: impl Iterator<Item = C>) {
+        if row >= self.real.len() / self.width || origin >= self.width as isize {
             return;
         }
         let left = origin.max(0) as usize;
-        let dst = &mut self.out[row * self.width + left..(row + 1) * self.width];
-        let scale = weight * self.gain;
-        for (v, a) in dst.iter_mut().zip(values.skip((-origin).max(0) as usize)) {
-            *v += scale * a;
+        let range = row * self.width + left..(row + 1) * self.width;
+        let dst = &mut self.real[range.clone()];
+        let values = values.skip((-origin).max(0) as usize);
+        if let Some(imag) = &mut self.imag {
+            for ((r, i), z) in dst.iter_mut().zip(&mut imag[range]).zip(values) {
+                *r += self.gain * z.re;
+                *i += self.gain * z.im;
+            }
+        } else {
+            for (r, z) in dst.iter_mut().zip(values) {
+                *r += self.gain * z.re;
+            }
         }
     }
 
@@ -147,8 +171,7 @@ impl Target<'_> {
                 self.add(
                     (y + j as isize + dy) as usize,
                     x + dx,
-                    row.iter().copied(),
-                    tap.weight,
+                    row.iter().map(|v| tap.weight * v),
                 );
             }
         }
@@ -175,7 +198,7 @@ impl Transfer {
         };
         for tap in &kernel.taps {
             let [x, y] = tap.offset.map(|d| (n / 2).wrapping_add_signed(d));
-            h.data[y * n + x] = C::from(tap.weight * n as f64);
+            h.data[y * n + x] = tap.weight * n as f64;
         }
         h.fft(false);
         Ok(Self { h, radius })
@@ -214,8 +237,7 @@ impl Transfer {
                     target.add(
                         (y + j as isize) as usize,
                         x,
-                        row[..tw + 2 * r].iter().map(|z| z.re),
-                        1.,
+                        row[..tw + 2 * r].iter().copied(),
                     );
                 }
             }
@@ -228,6 +250,39 @@ impl Transfer {
 mod tests {
     use super::*;
     use std::f64::consts::TAU;
+    #[test]
+    fn direct_and_tiled_pairs_preserve_signed_detail_when_both_spatial_sums_are_zero() {
+        let [w, h] = [557, 14];
+        let input: Vec<_> = (0..w * h)
+            .map(|k| if k % 2 == 0 { 1. } else { -1. })
+            .collect();
+        let plane = Plane {
+            size: [w, h],
+            origin: [-2, 0],
+            data: &input,
+        };
+        let kernel = Kernel::packed(
+            9,
+            (0..81).map(|k| C::new((k % 9) as f64 - 4., (k / 9) as f64 - 4.)),
+        );
+        assert_eq!(kernel.mass, C::default());
+        let mut direct = [vec![0.; w * h], vec![0.; w * h]];
+        let mut fft = direct.clone();
+        let cancel = AtomicBool::new(false);
+        Target::pair(&mut direct, w, 0.25)
+            .direct(&plane, &kernel.taps, &cancel)
+            .unwrap();
+        kernel
+            .convolve(plane, Target::pair(&mut fft, w, 0.25), &cancel)
+            .unwrap();
+        for (reference, observed) in direct.into_iter().zip(fft) {
+            assert!(reference.iter().any(|v| v.abs() > 0.01));
+            for (r, f) in reference.iter().zip(observed) {
+                assert!((r - f).abs() < 1e-10);
+            }
+        }
+    }
+
     #[test]
     fn arbitrary_psf_sampling_matches_the_exact_double_box_integral() {
         let g = Grid::new(32, 0.1, 580.).unwrap();
@@ -254,11 +309,11 @@ mod tests {
                     * fraction(x)
                     * fraction(y);
                 assert!(
-                    (tap.weight - expected).abs() < 3e-9,
+                    (tap.weight - expected).norm() < 3e-9,
                     "{pitch} {x} {y} {} ≠ {expected}",
                     tap.weight
                 );
-                energy += tap.weight;
+                energy += tap.weight.re;
             }
             assert!((energy - 1.).abs() < 1e-11);
         }
