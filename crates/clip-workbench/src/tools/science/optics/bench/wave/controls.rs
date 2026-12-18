@@ -1,4 +1,5 @@
 //! Controls for physical illumination, the two-lens relay and mask settings.
+mod experiment;
 mod link;
 use super::{
     display::View,
@@ -18,14 +19,15 @@ pub(super) fn number(
     speed: f64,
 ) {
     ui.horizontal(|ui| {
-        ui.label(label);
+        let name = ui.label(label);
         ui.add(
             DragValue::new(value)
                 .range(range)
                 .speed(speed)
                 .suffix(unit)
                 .max_decimals(6),
-        );
+        )
+        .labelled_by(name.id);
     });
 }
 
@@ -49,11 +51,25 @@ impl Lab {
         item: Option<&crate::ClipItem>,
         save: &mut ToolExport,
     ) {
+        let mode = project.wave.mode;
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut project.wave.mode, Mode::Relay, "4f processor");
+            ui.selectable_value(&mut project.wave.mode, Mode::Experiment, "Experiments");
+        });
+        if mode != project.wave.mode {
+            self.panel = Pane::Mask;
+            self.animate = false;
+            self.display = Default::default();
+            if project.wave.mode != Mode::Relay {
+                self.display.focus = View::Output;
+            }
+        }
+        let relay = project.wave.mode == Mode::Relay;
         ui.horizontal_wrapped(|ui| {
             for (p, title) in [
-                (Pane::Mask, "Mask"),
+                (Pane::Mask, if relay { "Mask" } else { "Setup" }),
                 (Pane::Light, "Input"),
-                (Pane::Optics, "Optics"),
+                (Pane::Optics, if relay { "Optics" } else { "Beam" }),
                 (Pane::Measure, "Inspect"),
             ] {
                 ui.selectable_value(&mut self.panel, p, title);
@@ -61,6 +77,8 @@ impl Lab {
         });
         ui.separator();
         ui.push_id(self.panel as u8, |ui| match self.panel {
+            Pane::Mask if !relay => self.experiment_controls(ui, project),
+            Pane::Optics if !relay => self.beam(ui, &mut project.wave),
             Pane::Mask => self.mask(ui, &mut project.wave, item),
             Pane::Light => self.light(ui, project, photo, item),
             Pane::Optics => self.optics(ui, project),
@@ -71,7 +89,7 @@ impl Lab {
     }
 
     fn mask(&mut self, ui: &mut Ui, s: &mut Settings, item: Option<&crate::ClipItem>) {
-        ui.strong("Fourier plane");
+        let picker_label = ui.strong("Fourier plane");
         let m = &mut s.mask;
         let before = m.preset;
         ComboBox::from_id_salt("mask-preset")
@@ -81,7 +99,9 @@ impl Lab {
                 for (preset, label) in Preset::ALL {
                     ui.selectable_value(&mut m.preset, preset, label);
                 }
-            });
+            })
+            .response
+            .labelled_by(picker_label.id);
         if before != m.preset {
             let pitch = self
                 .job
@@ -136,7 +156,7 @@ impl Lab {
         item: Option<&crate::ClipItem>,
     ) {
         let s = &mut project.wave;
-        ui.strong("Object interpretation");
+        let picker_label = ui.strong("Object interpretation");
         let before = s.input;
         ComboBox::from_id_salt("object-type")
             .width(ui.available_width().min(260.))
@@ -153,9 +173,17 @@ impl Lab {
                 ] {
                     ui.selectable_value(&mut s.input, v, v.title());
                 }
-            });
+            })
+            .response
+            .labelled_by(picker_label.id);
         if before != s.input {
             s.patch = None;
+        }
+        if s.mode == Mode::Experiment {
+            ui.checkbox(&mut s.object_beam, "Use input as illumination");
+            if !s.object_beam {
+                ui.weak("This experiment uses its own illumination.");
+            }
         }
         if s.input.photo() {
             photo.show(ui, item);
@@ -189,7 +217,7 @@ impl Lab {
             }
             Input::Complex => self.complex_input(ui, project.nm, s),
         }
-        if s.input != Input::Emitter {
+        if s.mode == Mode::Relay && s.input != Input::Emitter {
             ui.add(Slider::new(&mut s.coherent, 0.0..=1.).text("Coherent share"));
             if s.coherent < 1. {
                 ui.weak("Mix a coherent field and independent pixels by intensity. Requires the ideal relay.");
@@ -202,7 +230,9 @@ impl Lab {
             }
         }
         ui.weak("A photo supplies no measured optical phase or new viewpoint.");
-        self.patch_controls(ui, s);
+        if s.mode == Mode::Relay {
+            self.patch_controls(ui, s);
+        }
     }
 
     fn complex_input(&mut self, ui: &mut Ui, nm: f64, s: &mut Settings) {
@@ -410,8 +440,8 @@ impl Lab {
             return;
         };
         let g = tile.grid;
-        ui.strong(view.name());
-        ui.label(if view.plane() == Plane::Otf {
+        ui.strong(result.title(view));
+        ui.label(if matches!(view.plane(), Plane::Otf | Plane::Spatial) {
             format!("Δf {:.3} lp/mm", g.pitch_mm())
         } else {
             format!(
@@ -427,18 +457,55 @@ impl Lab {
             .map_or(g.size() / 2 + g.side() / 2, |(_, i)| i);
         readout(ui, result, view, index, s);
         ui.separator();
-        ui.checkbox(&mut self.display.unwrap, "Unwrap phase across this row");
-        let cut = data
-            .field()
-            .phase_cut(index / g.side(), self.display.unwrap);
-        super::super::imaging::plots::Chart {
-            title: "Phase · radians",
-            x: "sample",
-            range: [0., (g.side() - 1) as f64],
-            cursor: Some((index % g.side()) as f64),
-            lines: vec![(super::super::imaging::plots::AQUA, "", cut)],
+        let row = (index / g.side()) * g.side();
+        let intensity = (row..row + g.side())
+            .map(|i| match view.plane() {
+                Plane::Output => result.detected.get(i).copied().unwrap_or(0.),
+                Plane::Psf => data.field().samples()[i].re,
+                Plane::Otf => data.field().samples()[i].norm(),
+                _ => data.stokes(i)[0],
+            })
+            .collect();
+        let scale = g.pitch_mm();
+        let f = matches!(view.plane(), Plane::Otf | Plane::Spatial);
+        let span = 0.5 * g.span_mm();
+        let x = g.xy(index)[0];
+        if let Some(value) = (super::super::imaging::plots::Chart {
+            title: if view.plane() == Plane::Otf {
+                "Modulation"
+            } else {
+                "Intensity"
+            },
+            x: if f { "lp/mm" } else { "mm" },
+            range: [-span, span - scale],
+            cursor: Some(x),
+            lines: vec![(super::super::imaging::plots::GOLD, "", intensity)],
+        })
+        .draw_scrub(ui, 144.)
+        {
+            self.display.sample = Some((
+                view,
+                row + ((value + span) / scale)
+                    .round()
+                    .clamp(0., (g.side() - 1) as f64) as usize,
+            ));
         }
-        .draw(ui, 158.);
+        let coherent =
+            result.vector && result.ensemble.is_none() || !result.vector && s.coherence() == 1.;
+        if view.plane() != Plane::Psf && (view.plane() != Plane::Output || coherent) {
+            ui.checkbox(&mut self.display.unwrap, "Unwrap phase across this row");
+            let cut = data
+                .component(result.p_component)
+                .phase_cut(index / g.side(), self.display.unwrap);
+            super::super::imaging::plots::Chart {
+                title: "Phase · radians",
+                x: "sample",
+                range: [0., (g.side() - 1) as f64],
+                cursor: Some((index % g.side()) as f64),
+                lines: vec![(super::super::imaging::plots::AQUA, "", cut)],
+            }
+            .draw(ui, 158.);
+        }
         ui.add_enabled_ui(!self.job.busy && self.job.error.is_none(), |ui| {
             let pixels = tile.pixels.clone();
             save.png_export(ui, "optical-view.png", move |_| Ok((*pixels).clone()));
@@ -449,8 +516,9 @@ impl Lab {
                         &tile.pixels,
                     ));
             }
-            if !matches!(view.plane(), Plane::Otf | Plane::Psf)
-                && (s.coherence() == 1. || view.plane() == Plane::Mask)
+            if !matches!(view.plane(), Plane::Otf | Plane::Psf | Plane::Spatial)
+                && (view.plane() != Plane::Output || result.ensemble.is_none())
+                && (result.vector || s.coherence() == 1. || view.plane() == Plane::Mask)
             {
                 let data = data.clone();
                 save.bytes_export(ui, "plane.lscfield", move |_| data.encode(view.plane()));
@@ -466,11 +534,11 @@ pub(super) fn readout(ui: &mut Ui, r: &ResultSet, view: View, i: usize, s: &Sett
         return;
     };
     let g = data.field().grid();
-    let Some(&v) = data.field().samples().get(i) else {
+    let Some(&v) = data.component(r.p_component).samples().get(i) else {
         return;
     };
     let [x, y] = g.xy(i);
-    let unit = if view.plane() == Plane::Otf {
+    let unit = if matches!(view.plane(), Plane::Otf | Plane::Spatial) {
         "lp/mm"
     } else {
         "mm"
@@ -494,7 +562,15 @@ pub(super) fn readout(ui: &mut Ui, r: &ResultSet, view: View, i: usize, s: &Sett
     {
         ui.label(format!("Detected I {intensity:.6}"));
     }
-    if view.plane() != Plane::Output || s.coherence() == 1. {
+    if view.plane() == Plane::Psf {
+        ui.monospace(format!("PSF {:.6}", v.re));
+    } else if view.plane() != Plane::Output
+        || if r.vector {
+            r.ensemble.is_none()
+        } else {
+            s.coherence() == 1.
+        }
+    {
         ui.monospace(format!("|E| {:.5} · φ {:+.3} rad", v.norm(), v.arg()));
         if view.phase() {
             ui.weak(format!(
@@ -502,12 +578,14 @@ pub(super) fn readout(ui: &mut Ui, r: &ResultSet, view: View, i: usize, s: &Sett
                 v.arg() / std::f64::consts::TAU * g.nm()
             ));
         }
-        if matches!(data.as_ref(), process::Data::Jones(_)) {
-            let [i, q, u, v] = data.stokes(i);
-            let light = super::super::light::Stokes { i, q, u, v };
-            super::super::polarization::state(ui, light);
-            super::super::polarization::graphics(ui, light, None);
-        }
+    } else {
+        ui.weak("Incoherent sum · no single field phase");
+    }
+    if matches!(data.as_ref(), process::Data::Jones(_)) {
+        let [i, q, u, v] = r.observed(view.plane(), i);
+        let light = super::super::light::Stokes { i, q, u, v };
+        super::super::polarization::state(ui, light);
+        super::super::polarization::graphics(ui, light, None);
     }
 }
 

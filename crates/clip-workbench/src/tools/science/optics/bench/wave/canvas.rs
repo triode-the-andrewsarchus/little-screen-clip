@@ -47,7 +47,11 @@ impl Lab {
         let start = ui.cursor().top();
         let s = &mut project.wave;
         self.toolbar(ui);
-        diagram::draw(ui, s);
+        if s.mode == Mode::Relay {
+            diagram::draw(ui, s);
+        } else {
+            self.experiment_strip(ui, s, project.nm);
+        }
         self.status(ui, s);
         let Some(result) = self.job.result.clone() else {
             return;
@@ -97,6 +101,21 @@ impl Lab {
             } else {
                 Output
             }],
+            Layout::Compare if r.vector => {
+                let second = if r.tile(Second).is_some() {
+                    Second
+                } else {
+                    Spatial
+                };
+                let last = if r.experiment == Some(Demo::Stress) {
+                    Polarization
+                } else if r.tile(SecondPhase).is_some() {
+                    SecondPhase
+                } else {
+                    DetectorLog
+                };
+                vec![Input, Intermediate, Output, IntermediatePhase, second, last]
+            }
             Layout::Compare => vec![
                 Input,
                 self.display.spectrum,
@@ -121,12 +140,14 @@ impl Lab {
             }
             if let Some(r) = &self.job.result
                 && d.layout != Layout::All
+                && (!r.vector || d.layout == Layout::Detail)
             {
                 let pick = if d.layout == Layout::Compare {
                     &mut d.spectrum
                 } else {
                     &mut d.focus
                 };
+                let picker_label = ui.label("View");
                 egui::ComboBox::from_id_salt("view")
                     .selected_text(pick.name())
                     .show_ui(ui, |ui| {
@@ -134,10 +155,12 @@ impl Lab {
                             if d.layout == Layout::Detail
                                 || tile.view.fourier() && tile.view.plane() != Plane::Mask
                             {
-                                ui.selectable_value(pick, tile.view, tile.view.name());
+                                ui.selectable_value(pick, tile.view, r.title(tile.view));
                             }
                         }
-                    });
+                    })
+                    .response
+                    .labelled_by(picker_label.id);
             }
             ui.checkbox(&mut d.show_padding, "Padding");
             if ui.small_button("Fit").clicked() {
@@ -165,18 +188,21 @@ impl Lab {
             } else if self.job.draft {ui.label("Interactive preview");}
             if let Some(r)=&self.job.result {
                 let side=r.plane(Plane::Output).map_or(0,|v|v.field().grid().side());
-                ui.weak(format!("{side}² · {:.0} nm · {:+.3}× · {} ms",r.central_nm,r.magnification,r.millis))
+                let ratio=if r.vector {
+                    format!("{} phase",if r.p_component {"P"}else{"S"})
+                }else{format!("{:+.3}×",r.magnification)};
+                ui.weak(format!("{side}² · {:.0} nm · {ratio} · {} ms",r.central_nm,r.millis))
                     .on_hover_text("A negative ratio inverts both axes. The difference view uses the inverted, scaled input. Scroll to zoom and drag the middle button to pan.");
                 if let Some(ratio)=r.strehl {
                     ui.weak(format!("Strehl {ratio:.3}")).on_hover_text("Peak relative to a flat phase with the same amplitude pupil.");
                 }
                 if !r.warnings.is_empty(){
-                    ui.colored_label(ui.visuals().warn_fg_color,format!("⚠ {} sampling notes",r.warnings.len()))
+                    ui.colored_label(ui.visuals().warn_fg_color,format!("{} sampling warnings",r.warnings.len()))
                         .on_hover_text(r.warnings.join("\n"));
                 }
             }
         });
-        if s.coherence() < 1. {
+        if s.mode == Mode::Relay && s.coherence() < 1. {
             ui.weak("The Fourier views show a coherent reference. Only the detector combines independent intensities.");
         }
         if self.link_error.is_some() && self.panel != Pane::Optics {
@@ -222,7 +248,7 @@ impl Lab {
         ui.painter_at(label).text(
             label.left_center() + vec2(5., 0.),
             Align2::LEFT_CENTER,
-            view.name(),
+            r.title(view),
             FontId::proportional(12.),
             fg,
         );
@@ -239,7 +265,7 @@ impl Lab {
         };
         let mut frame = viewport.edit(ui, outer, &response, Vec2::splat(t.grid.side() as f32));
         let clip = outer.intersect(frame);
-        if !self.display.show_padding && image {
+        if !self.display.show_padding && image && (!r.vector || view.plane() == Plane::Object) {
             frame = Rect::from_center_size(frame.center(), frame.size() * s.padding as f32);
         }
         let map = Map {
@@ -275,7 +301,7 @@ impl Lab {
                 .input(|i| i.pointer.press_origin())
                 .map(|v| map.point(clip.clamp(v)))
                 .unwrap_or(pos);
-            if view == View::Input && primary {
+            if view == View::Input && !r.vector && primary {
                 let size =
                     std::array::from_fn(|i| (origin[i] - pos[i]).abs().max(t.grid.pitch_mm()));
                 let center = std::array::from_fn(|i| 0.5 * (origin[i] + pos[i]));
@@ -293,12 +319,12 @@ impl Lab {
             }
             if !primary {
                 response.clone().on_hover_ui_at_pointer(|ui| {
-                    ui.label(view.name());
+                    ui.label(r.title(view));
                     controls::readout(ui, r, view, idx, s);
                     if view.fourier() {
                         ui.weak("Paint here · scroll to zoom · middle drag to pan");
                     }
-                    if view == View::Input {
+                    if view == View::Input && !r.vector {
                         ui.weak("Drag to identify a texture.");
                     }
                 });
@@ -340,7 +366,8 @@ impl Lab {
     }
 
     fn overlays(&self, p: &egui::Painter, view: View, map: Map, s: &Settings, r: &ResultSet) {
-        if view.plane() == Plane::Object
+        if !r.vector
+            && view.plane() == Plane::Object
             && let Some(patch) = s.patch
         {
             let [w, h] = patch.size_mm;

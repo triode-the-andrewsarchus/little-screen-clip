@@ -182,3 +182,96 @@ fn mask_and_exposure_edits_preserve_the_spectrum_but_focal_changes_rescale_it() 
     assert_eq!(old[0], old[1]);
     assert_ne!(old[1], old[2]);
 }
+
+#[test]
+fn ensemble_keeps_the_arms_inspectable_and_has_no_detector_phase() {
+    let ctx = egui::Context::default();
+    let mut s = Settings {
+        mode: Mode::Experiment,
+        samples: 64,
+        padding: 1,
+        experiment: Experiment::preset(Demo::Michelson),
+        ..Default::default()
+    };
+    s.experiment.overlap = 0.;
+    let r = render(
+        &ctx,
+        &s,
+        &Assets::default(),
+        550.,
+        Default::default(),
+        &false.into(),
+    )
+    .unwrap();
+    assert!(r.tile(View::SecondPhase).is_some());
+    assert!(r.tile(View::OutputPhase).is_none());
+    assert!(r.detected.iter().all(|v| (*v - 0.5).abs() < 1e-12));
+    assert!((r.observed(Plane::Output, 17)[0] - 0.5).abs() < 1e-12);
+    for p in [Plane::Intermediate, Plane::Second] {
+        let data = r.plane(p).unwrap();
+        let (_, j) = archive::decode_field(&data.encode(p).unwrap()).unwrap();
+        assert_eq!(j.components()[0].samples(), data.field().samples());
+    }
+}
+
+#[test]
+fn experiment_inspector_and_all_planes_fit_both_workbench_layouts() {
+    let mut h = Harness::builder()
+        .with_size(vec2(1120., 780.))
+        .build_ui_state(
+            |ui, (lab, p, photo, save): &mut (Lab, Project, ImageInput, ToolExport)| {
+                if lab.job.result.is_none() {
+                    lab.job.result = Some(Arc::new(
+                        render(
+                            ui.ctx(),
+                            &p.wave,
+                            &Assets::default(),
+                            p.nm,
+                            Default::default(),
+                            &false.into(),
+                        )
+                        .unwrap(),
+                    ));
+                }
+                layout::split(ui, 610., 302., |left, right| {
+                    lab.sidebar(left, p, photo, None, save);
+                    lab.show_result(right, p, 610.);
+                });
+            },
+            (
+                Lab::default(),
+                {
+                    let mut p = Project::default();
+                    p.wave = Settings {
+                        mode: Mode::Experiment,
+                        samples: 64,
+                        padding: 1,
+                        ..Default::default()
+                    };
+                    p
+                },
+                ImageInput::default(),
+                ToolExport::default(),
+            ),
+        );
+    h.get_by_label("All planes").click();
+    h.run_steps(2);
+    assert!(h.state().0.display.layout == display::Layout::All);
+    h.get_by_label("Inspect").click();
+    h.run_steps(2);
+    assert!(h.state().0.panel == Pane::Measure);
+    h.set_size(vec2(610., 450.));
+    h.run_steps(2);
+    h.get_by_label("Detail").click();
+    h.run_steps(2);
+    assert!(h.state().0.display.layout == display::Layout::Detail);
+}
+
+#[test]
+fn independent_bands_are_sampled_at_the_same_detector_coordinate() {
+    let g = Grid::new(64, 0.01, 550.).unwrap();
+    let samples = (0..g.size()).map(|i| g.xy(i)[0] + 0.5).collect::<Vec<_>>();
+    let i = g.size() / 2 + g.side() / 2 + 4;
+    assert!((display::resample(&samples, g, i, 1.125) - 0.545).abs() < 1e-12);
+    assert_eq!(display::resample(&samples, g, 0, 2.), 0.);
+}

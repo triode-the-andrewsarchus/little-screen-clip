@@ -72,6 +72,9 @@ pub(super) enum Plane {
     Output,
     Psf,
     Otf,
+    Intermediate,
+    Second,
+    Spatial,
 }
 
 pub(super) enum Data {
@@ -84,6 +87,12 @@ impl Data {
         match self {
             Self::Scalar(f) => f,
             Self::Jones(v) => v.components()[0],
+        }
+    }
+    pub fn component(&self, p: bool) -> &Field {
+        match self {
+            Self::Jones(v) if p => v.components()[1],
+            _ => self.field(),
         }
     }
     pub fn stokes(&self, index: usize) -> [f64; 4] {
@@ -115,6 +124,10 @@ pub(super) struct ResultSet {
     pub cache: Cache,
     pub magnification: f64,
     pub central_nm: f64,
+    pub ensemble: Option<Vec<[f64; 4]>>,
+    pub experiment: Option<Demo>,
+    pub vector: bool,
+    pub p_component: bool,
 }
 
 impl ResultSet {
@@ -135,7 +148,8 @@ impl ResultSet {
 
     fn store(&mut self, front: &Front, frame: clip_optics::relay::Frame) -> Result<(), String> {
         self.central_nm = front.object.grid().nm();
-        self.warnings = frame.warnings;
+        self.warnings.sort();
+        self.warnings.dedup();
         let mut filtered = front.spectrum.clone();
         for (v, h) in filtered.samples_mut().iter_mut().zip(frame.mask.samples()) {
             *v *= h;
@@ -169,7 +183,7 @@ fn validate(s: &Settings) -> Result<(), String> {
     if !s.valid() {
         return Err("Check grid size, wave settings and mask drawing limits.".into());
     }
-    if s.coherence() < 1. && s.mask.preset.adaptive() {
+    if s.mode == Mode::Relay && s.coherence() < 1. && s.mask.preset.adaptive() {
         return Err("Spectrum-dependent masks need a coherent object. Choose an illuminated transparency or a fixed mask.".into());
     }
     if s.input == Input::Complex && s.rgb {
@@ -188,6 +202,9 @@ pub(super) fn render(
 ) -> Result<ResultSet, String> {
     validate(s)?;
     let start = Instant::now();
+    if s.mode != Mode::Relay {
+        return vector::render(ctx, s, assets, nm, cancel);
+    }
     let mut result = ResultSet {
         cache,
         ..Default::default()
@@ -221,7 +238,20 @@ pub(super) fn render(
         )?;
         let frame = s.relay.finish(&front, mask, s.coherence(), cancel)?;
         let m = s.relay.magnification(nm);
-        colors.add(channel, &front.object, &frame.out, &frame.detected, m);
+        let ratio = if s.rgb && s.relay.model == Model::Ideal {
+            s.relay.magnification(550.) / m
+        } else {
+            1.
+        };
+        colors.add(
+            channel,
+            &front.object,
+            &frame.out,
+            &frame.detected,
+            m,
+            ratio,
+        );
+        result.warnings.extend(frame.warnings.iter().cloned());
         if channel.is_none_or(|c| c == 1) {
             result.magnification = m;
             result.peak = s.patch.and_then(|r| r.dominant_frequency(&front.object));

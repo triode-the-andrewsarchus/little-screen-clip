@@ -138,7 +138,7 @@ impl Editor {
         }
         ui.horizontal_wrapped(|ui| {
             let n = m.strokes.len();
-            ui.label(format!("{n} drawings"));
+            let picker_label = ui.label(format!("{n} drawings"));
             if n > 0 {
                 ComboBox::from_id_salt("layer")
                     .width(70.)
@@ -160,7 +160,9 @@ impl Editor {
                                 self.finish();
                             }
                         }
-                    });
+                    })
+                    .response
+                    .labelled_by(picker_label.id);
                 if let Some(i) = self.selected
                     && ui.small_button("Delete").clicked()
                 {

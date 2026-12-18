@@ -6,6 +6,7 @@ mod editor;
 mod job;
 mod process;
 mod source;
+mod vector;
 use super::{Bench, Project};
 use crate::tools::{
     art::{ImageInput, ToolExport},
@@ -13,6 +14,7 @@ use crate::tools::{
 };
 use clip_optics::{
     C, archive,
+    experiment::{Experiment, Kind as Demo},
     field::{Field, Grid, jones::Jones},
     mask::{Mask, Preset, paint::Stroke},
     relay::{Model, Region, Relay},
@@ -62,10 +64,21 @@ pub(super) enum ImageMask {
     Phase,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Debug, Serialize, Deserialize)]
+pub(super) enum Mode {
+    #[default]
+    Relay,
+    Experiment,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Settings {
     pub active: bool,
+    pub mode: Mode,
+    pub experiment: Experiment,
+    pub object_beam: bool,
+    pub p_component: bool,
     pub linked: bool,
     pub input: Input,
     pub samples: usize,
@@ -89,6 +102,10 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             active: false,
+            mode: Mode::default(),
+            experiment: Experiment::default(),
+            object_beam: false,
+            p_component: false,
             linked: false,
             input: Input::Chart,
             samples: 256,
@@ -124,6 +141,7 @@ impl Settings {
             && (1.0..=14.).contains(&self.log_span)
             && self.relay.lenses.iter().all(|l| l.valid())
             && self.mask.valid()
+            && self.experiment.valid()
             && self.patch.is_none_or(|r| {
                 r.center_mm.into_iter().all(|v| v.abs() <= 1000.)
                     && r.size_mm.into_iter().all(|v| (1e-9..=2000.).contains(&v))
@@ -166,6 +184,7 @@ pub(super) struct Lab {
     bookmark: Option<Mask>,
     link: Option<controls::Link>,
     link_error: Option<String>,
+    animate: bool,
 }
 
 // A weak reference keeps the allocation identity unique while cached,
@@ -217,7 +236,9 @@ impl Bench {
                     Some("Use a 64–1024 square visible-light field spanning 0.001–1000 mm.".into());
             }
         }
-        lab.sync_scene(&mut self.project);
+        if self.project.wave.mode == Mode::Relay {
+            lab.sync_scene(&mut self.project);
+        }
         let assets = Assets {
             photo: photo
                 .input
@@ -237,7 +258,9 @@ impl Bench {
             lab.job.tick(canvas.ctx(), &self.project, assets);
             lab.show_result(canvas, &mut self.project, height);
         });
-        lab.write_scene(&mut self.project);
+        if self.project.wave.mode == Mode::Relay {
+            lab.write_scene(&mut self.project);
+        }
     }
 }
 #[cfg(test)]

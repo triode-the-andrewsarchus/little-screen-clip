@@ -29,6 +29,15 @@ pub(super) enum View {
     Psf,
     Mtf,
     Ptf,
+    Intermediate,
+    IntermediatePhase,
+    Second,
+    SecondPhase,
+    DetectorLog,
+    Polarization,
+    Circular,
+    Spatial,
+    SpatialPhase,
 }
 
 impl View {
@@ -49,6 +58,15 @@ impl View {
             Self::Psf => "PSF · log I",
             Self::Mtf => "MTF",
             Self::Ptf => "Transfer phase",
+            Self::Intermediate => "Intermediate",
+            Self::IntermediatePhase => "Intermediate phase",
+            Self::Second => "Second field",
+            Self::SecondPhase => "Second phase",
+            Self::DetectorLog => "Detector · log I",
+            Self::Polarization => "Linear orientation",
+            Self::Circular => "Circular · V/I",
+            Self::Spatial => "Spatial frequencies",
+            Self::SpatialPhase => "Spectrum phase",
         }
     }
     pub fn plane(self) -> Plane {
@@ -59,6 +77,10 @@ impl View {
             Self::Output | Self::OutputPhase | Self::Difference => Plane::Output,
             Self::Psf => Plane::Psf,
             Self::Mtf | Self::Ptf => Plane::Otf,
+            Self::Intermediate | Self::IntermediatePhase => Plane::Intermediate,
+            Self::Second | Self::SecondPhase => Plane::Second,
+            Self::Polarization | Self::Circular | Self::DetectorLog => Plane::Output,
+            Self::Spatial | Self::SpatialPhase => Plane::Spatial,
             _ => Plane::Spectrum,
         }
     }
@@ -71,7 +93,14 @@ impl View {
     pub fn phase(self) -> bool {
         matches!(
             self,
-            Self::InputPhase | Self::Phase | Self::MaskPhase | Self::OutputPhase | Self::Ptf
+            Self::InputPhase
+                | Self::Phase
+                | Self::MaskPhase
+                | Self::OutputPhase
+                | Self::Ptf
+                | Self::SecondPhase
+                | Self::IntermediatePhase
+                | Self::SpatialPhase
         )
     }
 }
@@ -90,6 +119,27 @@ pub(super) struct ColorPlanes {
     difference: Vec<[f32; 3]>,
 }
 
+/// Resample independent intensity bands at the same physical detector
+/// positions. In a chromatic relay different bands can have different pitch.
+pub(super) fn resample(samples: &[f64], g: Grid, i: usize, ratio: f64) -> f64 {
+    if (ratio - 1.).abs() < 1e-12 {
+        return samples[i];
+    }
+    let n = g.side();
+    let [x, y] = g.xy(i).map(|x| x * ratio / g.pitch_mm() + n as f64 * 0.5);
+    if x < 0. || y < 0. || x > n as f64 - 1. || y > n as f64 - 1. {
+        return 0.;
+    }
+    let (a, b) = (x as usize, y as usize);
+    let row = |j: usize| {
+        let left = samples[j * n + a];
+        let right = samples[j * n + (a + 1).min(n - 1)];
+        left + x.fract() * (right - left)
+    };
+    let low = row(b);
+    low + y.fract() * (row((b + 1).min(n - 1)) - low)
+}
+
 impl ColorPlanes {
     pub fn add(
         &mut self,
@@ -98,6 +148,7 @@ impl ColorPlanes {
         output: &Field,
         detected: &[f64],
         magnification: f64,
+        ratio: f64,
     ) {
         let g = input.grid();
         let n = g.side();
@@ -105,8 +156,9 @@ impl ColorPlanes {
         self.output.resize(g.size(), [0.; 3]);
         self.difference.resize(g.size(), [0.; 3]);
         let gain = 1. / magnification.powi(2);
-        let step = output.grid().pitch_mm() / (g.pitch_mm() * magnification);
-        for (i, sample) in detected.iter().enumerate() {
+        let step = output.grid().pitch_mm() * ratio / (g.pitch_mm() * magnification);
+        for i in 0..g.size() {
+            let sample = resample(detected, output.grid(), i, ratio);
             let point = g.xy(i);
             let at = point.map(|v| (v / g.pitch_mm() * step + n as f64 * 0.5).round() as isize);
             let reference = if (step + 1.).abs() < 1e-10 {
@@ -118,7 +170,7 @@ impl ColorPlanes {
             };
             let mut set = |j| {
                 self.input[i][j] = input.samples()[i].norm_sqr() as f32;
-                self.output[i][j] = *sample as f32;
+                self.output[i][j] = sample as f32;
                 self.difference[i][j] = (sample - reference).abs() as f32;
             };
             if let Some(j) = channel {
@@ -140,7 +192,7 @@ pub(super) fn phase_color(z: C, limit: f64) -> [u8; 4] {
     Color32::from(Hsva::new(hue as f32, 0.82, 1., 1.)).to_array()
 }
 
-fn rgb(data: &[[f32; 3]], g: Grid, normalize: bool, exposure: f32) -> RgbaImage {
+pub(super) fn rgb(data: &[[f32; 3]], g: Grid, normalize: bool, exposure: f32) -> RgbaImage {
     let max = if normalize {
         data.iter().flatten().copied().fold(1e-12, f32::max)
     } else {
