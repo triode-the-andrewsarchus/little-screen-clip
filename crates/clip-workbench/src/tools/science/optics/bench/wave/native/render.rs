@@ -4,6 +4,7 @@ use super::super::super::capture::{self, solve::Pixel};
 use super::{viewer::Layer, *};
 use clip_optics::{
     archive::Origin,
+    field::accelerator,
     relay::{
         photograph::{Exposure, Layout},
         polarized::{Action, Axis},
@@ -89,6 +90,7 @@ pub(super) struct Plan {
     pub mib: usize,
     pub upright: bool,
     pub polarized: bool,
+    pub cuda: bool,
     pub exposures: usize,
 }
 
@@ -97,6 +99,7 @@ fn working_memory(
     assets: &Assets,
     layout: Layout,
     polarized: bool,
+    cuda: bool,
 ) -> Result<usize, String> {
     let planes = if polarized {
         4
@@ -106,12 +109,14 @@ fn working_memory(
         1
     };
     // Include image-mask conversion scratch, result crop, paint strips,
-    // source comparison, and the small-grid out-of-place FFT scratch.
+    // source comparison, column scratch and the optional CUDA staging
+    // plane. CPU fallback may briefly overlap host transfer storage.
     let extra = match (s.image_mask, s.image_plate) {
         (ImageMask::Off, _) => 0,
         (_, Some(_)) => 16,
         (_, None) => 32,
     };
+    let planes = planes + usize::from(cuda);
     let per_pixel = if polarized { 96 } else { 40 };
     let bytes =
         (layout.side() * layout.side()) * (planes * 16 + extra) + layout.pixels() * per_pixel;
@@ -124,8 +129,13 @@ fn working_memory(
         .map_or(0, |(_, m)| m.len() * 3);
     let mib = (bytes + mask_source).div_ceil(1 << 20) + 64;
     if mib > 3072 {
+        let hint = if cuda {
+            "Disable cuFFT, reduce padding or crop the original."
+        } else {
+            "Reduce padding or crop the original."
+        };
         return Err(format!(
-            "This render needs about {mib} MiB, over the 3072 MiB working limit. Reduce padding or crop the original."
+            "This render needs about {mib} MiB, over the 3072 MiB working limit. {hint}"
         ));
     }
     Ok(mib)
@@ -148,7 +158,8 @@ impl Plan {
         } else {
             grid.pitch_mm()
         };
-        let mib = working_memory(s, assets, layout, polarized)?;
+        let cuda = options.cuda && accelerator::COMPILED;
+        let mib = working_memory(s, assets, layout, polarized, cuda)?;
         let exposures = s.illumination.mixture(s.coherence())?.exposures();
         Ok(Self {
             size,
@@ -156,6 +167,7 @@ impl Plan {
             pitch_mm,
             mib,
             upright: options.upright,
+            cuda,
             polarized,
             exposures,
         })
@@ -169,6 +181,7 @@ pub(super) struct Print {
     pub map: Option<Arc<LightMap>>,
     pub warnings: Vec<String>,
     pub millis: u128,
+    pub accelerator: Option<accelerator::Report>,
 }
 
 pub(super) fn tiff(image: &Rgb32FImage) -> Result<Vec<u8>, String> {
@@ -309,7 +322,15 @@ pub(super) fn render(
 ) -> Result<Print, String> {
     let start = std::time::Instant::now();
     let source = Photo::get(s, assets)?;
-    let mut detector = plan.propagate(source, s, nm, assets, progress, cancel)?;
+    process::cancelled(cancel)?;
+    let propagate = || plan.propagate(source, s, nm, assets, progress, cancel);
+    let (mut detector, accelerator) = if plan.cuda {
+        progress.begin("Preparing cuFFT", 1);
+        let (result, report) = accelerator::batch(plan.layout.side(), propagate);
+        (result?, Some(report))
+    } else {
+        (propagate()?, None)
+    };
     process::cancelled(cancel)?;
     progress.begin("Preparing original pixels", 2);
     let output = display::expose(&detector.rgb, plan.size, s.normalize, s.exposure);
@@ -331,6 +352,7 @@ pub(super) fn render(
     detector.warnings.dedup();
     Ok(Print {
         rgb: Arc::new(rgb),
+        accelerator,
         map,
         before,
         after,

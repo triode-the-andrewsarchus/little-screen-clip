@@ -13,6 +13,7 @@ struct Options {
     upright: bool,
     padding: f64,
     retain: bool,
+    cuda: bool,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -20,6 +21,7 @@ impl Default for Options {
             upright: true,
             padding: 1.,
             retain: false,
+            cuda: false,
         }
     }
 }
@@ -124,6 +126,17 @@ impl Session {
             return;
         };
         ui.strong(format!("Finished in {:.2} s", result.millis as f64 / 1000.));
+        if let Some(report) = &result.accelerator {
+            if let Some(name) = &report.device {
+                ui.weak(format!("{} FFTs on {name}", report.transforms));
+            }
+            if let Some(reason) = &report.fallback {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    format!("{reason} CPU fallback enabled."),
+                );
+            }
+        }
         for note in &result.warnings {
             ui.colored_label(ui.visuals().warn_fg_color, note);
         }
@@ -185,6 +198,10 @@ impl Session {
             && p.wave.polarized.pupil.action == clip_optics::relay::polarized::Action::Both
         {
             ui.checkbox(&mut self.options.retain, "Keep Stokes map");
+        }
+        if clip_optics::field::accelerator::COMPILED {
+            ui.checkbox(&mut self.options.cuda, "Try NVIDIA cuFFT for this render")
+                .on_hover_text("Double precision on the first visible GPU. Extra memory and transfers can make this slower than CPU. Compare the elapsed times. Previews stay on CPU.");
         }
         self.poll(ui.ctx(), p, assets);
         let plan = match Plan::new(p, assets, self.options) {

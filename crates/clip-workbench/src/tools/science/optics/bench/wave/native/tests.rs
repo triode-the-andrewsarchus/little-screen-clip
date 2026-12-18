@@ -160,3 +160,29 @@ fn original_exposure_matches_the_weighted_sum_of_oblique_illuminations() {
     }
     assert_ne!(a.after.pixels, b.after.pixels);
 }
+
+#[test]
+#[ignore = "requires optics-cuda, CUDA and cuFFT on device zero"]
+fn cuda_native_rgb_render_matches_the_cpu_detector_and_plan() {
+    let (mut p, assets) = scene(Input::Slide);
+    p.wave.mask.preset = Preset::Vortex;
+    let cpu = run(&p, &assets, Options::default());
+    let gpu = run(
+        &p,
+        &assets,
+        Options {
+            cuda: true,
+            ..Default::default()
+        },
+    );
+    let report = gpu.accelerator.unwrap();
+    assert_eq!(report.transforms, 6, "{report:?}");
+    assert!(report.fallback.is_none());
+    assert!(
+        cpu.rgb
+            .iter()
+            .zip(gpu.rgb.iter())
+            .all(|(a, b)| (a - b).abs() < 1e-6)
+    );
+    assert_eq!(cpu.after.pixels, gpu.after.pixels);
+}

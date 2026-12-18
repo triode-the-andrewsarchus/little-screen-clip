@@ -9,6 +9,7 @@ default-run = "clip-workbench"
 [features]
 ui-inspection = ["eframe/inspection"]
 optics-screenshots = ["egui_kittest/wgpu"]
+optics-cuda = ["clip-optics/cuda-fft"]
 
 [dependencies]
 rtrb = "0.3.6"
