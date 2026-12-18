@@ -8,6 +8,7 @@ pub enum Media {
     Field,
     Mask,
     Stokes,
+    LightField,
 }
 
 impl Media {
@@ -16,6 +17,7 @@ impl Media {
             "lscfield" => Some(Self::Field),
             "lscmask" => Some(Self::Mask),
             "lscstokes" => Some(Self::Stokes),
+            "lsclight" => Some(Self::LightField),
             _ => None,
         }
     }
@@ -25,6 +27,7 @@ impl Media {
         match self {
             Self::Field => ("field", "application/x-lsc-optical-field", 64 << 20),
             Self::Mask => ("mask", "application/x-lsc-fourier-mask", Drawing::LIMIT),
+            Self::LightField => ("light field", "application/x-lsc-light-field", 128 << 20),
             Self::Stokes => ("Stokes map", "application/x-lsc-stokes-rgb", 128 << 20),
         }
     }

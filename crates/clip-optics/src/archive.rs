@@ -20,14 +20,21 @@ pub enum Samples {
     Jones64,
     /// RGB triplets of f32 values, in I Q U V order.
     StokesRgb32,
+    /// One linear RGB triplet per ray, with unpolarized emission assumed.
+    RadianceRgb32,
 }
 
 impl Samples {
+    pub fn is_field(self) -> bool {
+        matches!(self, Self::Scalar64 | Self::Jones64)
+    }
+
     pub fn stride(self) -> usize {
         match self {
             Self::Scalar64 => 16,
             Self::Jones64 => 32,
             Self::StokesRgb32 => 48,
+            Self::RadianceRgb32 => 12,
         }
     }
 }
@@ -68,6 +75,10 @@ pub struct Header {
     pub pitch_mm: Option<f64>,
     pub wavelength_nm: Option<f64>,
     pub samples: Samples,
+    /// Frames are view-major, then row-major. Angles never represent
+    /// extra coherent components of the same field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub array: Option<crate::lightfield::Array>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub simulation: Option<Simulation>,
     pub origin: Origin,
@@ -92,7 +103,7 @@ impl Header {
                 return Err("Inconsistent simulated-detector provenance or wavelengths.".into());
             }
         }
-        if self.samples != Samples::StokesRgb32 {
+        if self.samples.is_field() {
             self.grid()?;
         } else if self.pitch_mm.is_some_and(|v| !(1e-10..=1e6).contains(&v))
             || self
@@ -104,13 +115,45 @@ impl Header {
         Ok(())
     }
 
-    fn length(&self) -> Result<usize, String> {
+    pub fn media(&self) -> Media {
+        if self.array.is_some() {
+            Media::LightField
+        } else if self.samples.is_field() {
+            Media::Field
+        } else {
+            Media::Stokes
+        }
+    }
+
+    pub fn frame_bytes(&self) -> Result<usize, String> {
         let count = u64::from(self.width) * u64::from(self.height);
         if !(1..=48_000_000).contains(&count) || self.width > 65536 || self.height > 65536 {
             return Err("Unsupported optical grid dimensions.".into());
         }
         self.validate_metadata()?;
         Ok(count as usize * self.samples.stride())
+    }
+
+    fn length(&self) -> Result<usize, String> {
+        let frame = self.frame_bytes()?;
+        if self.samples == Samples::RadianceRgb32
+            && (self.array.is_none() || self.origin != Origin::Generated)
+        {
+            return Err("RGB radiance requires an unpolarized light field.".into());
+        }
+        let Some(array) = self.array else {
+            return Ok(frame);
+        };
+        array.validate()?;
+        if self.samples.is_field() || self.pitch_mm.is_none() {
+            return Err(
+                "A light field needs a calibrated pitch and radiance or Stokes samples.".into(),
+            );
+        }
+        frame
+            .checked_mul(array.views())
+            .filter(|n| *n <= crate::lightfield::MAX_BYTES - MAX_PREFIX)
+            .ok_or_else(|| "Light field exceeds 768 MiB.".into())
     }
 
     pub fn grid(&self) -> Result<Grid, String> {
@@ -171,12 +214,14 @@ pub fn unpack(bytes: &[u8]) -> Result<(Header, &[u8]), String> {
 impl Header {
     /// Read one native RGB Stokes sample without allocating a complete map.
     pub fn stokes_at(&self, raw: &[u8]) -> Result<[[f32; 3]; 4], String> {
-        if self.samples != Samples::StokesRgb32 || raw.len() != self.samples.stride() {
+        if self.samples.is_field() || raw.len() != self.samples.stride() {
             return Err("Expected a complete RGB Stokes sample.".into());
         }
         let (words, _) = raw.as_chunks::<4>();
-        let values: [[f32; 3]; 4] =
-            std::array::from_fn(|k| std::array::from_fn(|c| f32::from_le_bytes(words[3 * k + c])));
+        let mut values = [[0_f32; 3]; 4];
+        for (channel, data) in values.iter_mut().zip(words.as_chunks::<3>().0) {
+            *channel = data.map(f32::from_le_bytes);
+        }
         let [i, q, u, v] = values;
         if !values.iter().flatten().all(|x| x.is_finite())
             || (0..3).any(|k| {
@@ -193,7 +238,7 @@ impl Header {
     }
 
     pub fn field_at(&self, raw: &[u8]) -> Result<[C; 2], String> {
-        if self.samples == Samples::StokesRgb32 || raw.len() != self.samples.stride() {
+        if !self.samples.is_field() || raw.len() != self.samples.stride() {
             return Err("Expected a complete field sample.".into());
         }
         let (words, _) = raw.as_chunks::<8>();
@@ -219,6 +264,7 @@ pub fn encode_field(s: &Field, p: Option<&Field>, plane: &str) -> Result<Vec<u8>
         pitch_mm: Some(grid.pitch_mm()),
         wavelength_nm: Some(grid.nm()),
         plane: plane.into(),
+        array: None,
         samples: if p.is_some() {
             Samples::Jones64
         } else {
@@ -246,7 +292,7 @@ pub fn encode_field(s: &Field, p: Option<&Field>, plane: &str) -> Result<Vec<u8>
 
 pub fn decode_field(bytes: &[u8]) -> Result<(Header, Jones), String> {
     let (h, raw) = unpack(bytes)?;
-    if h.samples == Samples::StokesRgb32 {
+    if !h.samples.is_field() {
         return Err("A Stokes map cannot supply mutual phase. Load it as a capture.".into());
     }
     let g = h.grid()?;
@@ -301,6 +347,48 @@ mod tests {
     }
 
     #[test]
+    fn angular_views_keep_their_calibration_and_prevent_accidental_flattening() {
+        let mut h = Header {
+            width: 7,
+            height: 4,
+            pitch_mm: Some(0.25),
+            wavelength_nm: None,
+            origin: Origin::MeasuredLinear,
+            plane: "pupil views".into(),
+            array: Some(crate::lightfield::Array::default()),
+            samples: Samples::StokesRgb32,
+            convention: CONVENTION.into(),
+            simulation: None,
+        };
+        let mut bytes = h.begin().unwrap();
+        let n = bytes.len();
+        bytes.resize(n + 7 * 4 * 48 * 25, 0);
+        let (got, samples) = unpack(&bytes).unwrap();
+        assert_eq!(got, h);
+        assert_eq!(got.media(), Media::LightField);
+        assert_eq!(samples.len(), 25 * got.frame_bytes().unwrap());
+        assert!(decode_field(&bytes).is_err());
+        assert!(unpack(&bytes[..n + 7 * 4 * 48]).is_err());
+        h.samples = Samples::RadianceRgb32;
+        assert!(h.begin().is_err());
+        h.origin = Origin::Generated;
+        let sample = [0.2_f32, 1., 2.3].map(f32::to_le_bytes);
+        assert_eq!(
+            h.stokes_at(sample.as_flattened()).unwrap(),
+            [[0.2, 1., 2.3], [0.; 3], [0.; 3], [0.; 3]]
+        );
+        assert!(h.field_at(sample.as_flattened()).is_err());
+        h.pitch_mm = None;
+        assert!(h.begin().is_err());
+        h.pitch_mm = Some(0.1);
+        h.width = 8192;
+        h.height = 4096;
+        assert!(h.begin().is_err());
+        h.array = None;
+        assert!(h.begin().is_err());
+    }
+
+    #[test]
     fn simulation_headers_cannot_claim_measurements_or_different_wavelengths() {
         let mut header = Header {
             width: 8,
@@ -309,6 +397,7 @@ mod tests {
             wavelength_nm: Some(560.),
             origin: Origin::Generated,
             plane: "detector".into(),
+            array: None,
             samples: Samples::StokesRgb32,
             convention: CONVENTION.into(),
             simulation: Some(Simulation {

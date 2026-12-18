@@ -16,6 +16,9 @@ pub enum Plane {
     Slopes,
 }
 
+/// Bound for a complete light-field archive including metadata.
+pub const MAX_BYTES: usize = 768 << 20;
+
 /// View centers in the second coordinate plane. View 0 is top left.
 /// A singleton dimension assumes invariance along that axis.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

@@ -269,6 +269,7 @@ impl Map {
                 .filter(|s| !s.rgb)
                 .map(|s| s.wavelengths_nm[0]),
             simulation: self.simulation,
+            array: None,
             samples: Samples::StokesRgb32,
             origin: self.origin,
             plane: if self.simulation.is_some() {
@@ -296,7 +297,7 @@ impl Map {
 
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
         let (header, payload) = archive::unpack(bytes)?;
-        if header.samples != Samples::StokesRgb32 {
+        if header.media() != archive::Media::Stokes {
             return Err("Select a floating-point RGB Stokes map.".into());
         }
         super::super::raster::check_dimensions((header.width, header.height))?;
