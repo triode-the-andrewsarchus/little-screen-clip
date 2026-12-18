@@ -58,29 +58,8 @@ fn columns(data: &mut [C], fft: &dyn Fft<f64>, parallel: bool) {
             vec![C::default(); fft.get_inplace_scratch_len()],
         )
     };
-    let apply = |(columns, work): &mut (Vec<C>, Vec<C>), mut strip: Vec<&mut [C]>| {
-        let width = strip[0].len();
-        let tmp = &mut columns[..n * width];
-        // Short groups avoid hammering a single cache set when the
-        // matrix row stride is also a large power of two.
-        for (group, cols) in tmp.chunks_mut(8 * n).enumerate() {
-            for (j, run) in strip.iter().enumerate() {
-                for (x, z) in run[group * 8..].iter().take(8).enumerate() {
-                    cols[x * n + j] = *z;
-                }
-            }
-        }
-        fft.process_with_scratch(tmp, work);
-        let gain = 1. / n as f64;
-        for (group, cols) in tmp.chunks(8 * n).enumerate() {
-            for (j, run) in strip.iter_mut().enumerate() {
-                let mut sign = if j % 2 == 0 { gain } else { -gain };
-                for (x, z) in run[group * 8..].iter_mut().take(8).enumerate() {
-                    *z = cols[x * n + j] * sign;
-                    sign = -sign;
-                }
-            }
-        }
+    let apply = |(columns, work): &mut (Vec<C>, Vec<C>), strip| {
+        transform_strip(fft, strip, columns, work);
     };
     if parallel {
         strips.into_par_iter().for_each_init(scratch, apply);
@@ -88,6 +67,37 @@ fn columns(data: &mut [C], fft: &dyn Fft<f64>, parallel: bool) {
         let mut tmp = scratch();
         for strip in strips {
             apply(&mut tmp, strip);
+        }
+    }
+}
+
+fn transform_strip(
+    fft: &dyn Fft<f64>,
+    mut strip: Vec<&mut [C]>,
+    columns: &mut [C],
+    work: &mut [C],
+) {
+    let n = fft.len();
+    let width = strip[0].len();
+    let tmp = &mut columns[..n * width];
+    // Short groups avoid hammering a single cache set when the
+    // matrix row stride is also a large power of two.
+    for (group, cols) in tmp.chunks_mut(8 * n).enumerate() {
+        for (j, run) in strip.iter().enumerate() {
+            for (x, z) in run[group * 8..].iter().take(8).enumerate() {
+                cols[x * n + j] = *z;
+            }
+        }
+    }
+    fft.process_with_scratch(tmp, work);
+    let gain = 1. / n as f64;
+    for (group, cols) in tmp.chunks(8 * n).enumerate() {
+        for (j, run) in strip.iter_mut().enumerate() {
+            let mut sign = if j % 2 == 0 { gain } else { -gain };
+            for (x, z) in run[group * 8..].iter_mut().take(8).enumerate() {
+                *z = cols[x * n + j] * sign;
+                sign = -sign;
+            }
         }
     }
 }

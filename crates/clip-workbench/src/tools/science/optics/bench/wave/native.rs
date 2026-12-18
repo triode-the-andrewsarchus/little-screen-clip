@@ -26,6 +26,29 @@ impl Default for Options {
     }
 }
 
+impl Options {
+    fn edit(&mut self, ui: &mut Ui, settings: &Settings) {
+        ui.strong("Original photo size");
+        ui.weak("Keep every source pixel. Crop the detector to the photo’s aspect ratio.");
+        ui.horizontal_wrapped(|ui| {
+            ui.label("FFT padding");
+            for n in [1., 1.25, 1.5, 2., 4.] {
+                ui.selectable_value(&mut self.padding, n, format!("{n}×"));
+            }
+        });
+        ui.checkbox(&mut self.upright,"Rotate output upright").on_hover_text("Rotate the physical 4f image by 180° after detection. The preview shows optical inversion.");
+        if settings.input == Input::Emitter
+            && settings.polarized.pupil.action == clip_optics::relay::polarized::Action::Both
+        {
+            ui.checkbox(&mut self.retain, "Keep Stokes map");
+        }
+        if clip_optics::field::accelerator::COMPILED {
+            ui.checkbox(&mut self.cuda, "Try NVIDIA cuFFT for this render")
+                .on_hover_text("Double precision on the first visible GPU. Extra memory and transfers can make this slower than CPU. Compare the elapsed times. Previews stay on CPU.");
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Session {
     options: Options,
@@ -185,24 +208,7 @@ impl Session {
         save: &mut ToolExport,
         studio: &mut studio::Session,
     ) {
-        ui.strong("Original photo size");
-        ui.weak("Keep every source pixel. Crop the detector to the photo’s aspect ratio.");
-        ui.horizontal_wrapped(|ui| {
-            ui.label("FFT padding");
-            for n in [1., 1.25, 1.5, 2., 4.] {
-                ui.selectable_value(&mut self.options.padding, n, format!("{n}×"));
-            }
-        });
-        ui.checkbox(&mut self.options.upright,"Rotate output upright").on_hover_text("Rotate the physical 4f image by 180° after detection. The preview shows optical inversion.");
-        if p.wave.input == Input::Emitter
-            && p.wave.polarized.pupil.action == clip_optics::relay::polarized::Action::Both
-        {
-            ui.checkbox(&mut self.options.retain, "Keep Stokes map");
-        }
-        if clip_optics::field::accelerator::COMPILED {
-            ui.checkbox(&mut self.options.cuda, "Try NVIDIA cuFFT for this render")
-                .on_hover_text("Double precision on the first visible GPU. Extra memory and transfers can make this slower than CPU. Compare the elapsed times. Previews stay on CPU.");
-        }
+        self.options.edit(ui, &p.wave);
         self.poll(ui.ctx(), p, assets);
         let plan = match Plan::new(p, assets, self.options) {
             Ok(plan) => plan,
