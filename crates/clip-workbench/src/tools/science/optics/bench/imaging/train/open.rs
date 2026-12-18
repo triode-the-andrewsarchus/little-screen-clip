@@ -185,18 +185,20 @@ impl Beam {
         let mut returned = false;
         match p.kind {
             Mirror | Flat | Retroreflector => {
-                let out = p
-                    .incidence(
-                        self.ray.direction,
-                        self.light,
-                        hit.normal,
-                        self.ray.sample,
-                        self.depth,
-                        false,
-                    )
-                    .mirror(p, nm);
-                self.ray.direction = out.direction;
-                self.light = out.light;
+                let incidence = p.incidence(
+                    self.ray.direction,
+                    self.light,
+                    hit.normal,
+                    self.ray.sample,
+                    self.depth,
+                    false,
+                );
+                let event = incidence.mirror(p, nm);
+                if let Some(leg) = leg {
+                    leg.inspect(incidence, event, None);
+                }
+                self.ray.direction = event.reflected.direction;
+                self.light = event.reflected.light;
                 returned = true;
             }
             Splitter | PolarSplit | Dichroic | CopyBeam => {

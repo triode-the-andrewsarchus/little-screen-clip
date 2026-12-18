@@ -1021,3 +1021,62 @@ fn render_portable_project() {
     capture(&mut h, "portable-small");
     assert!(h.query_by_label("Copy project").is_some());
 }
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_absorbing_film() {
+    use super::super::{Kind, Part};
+    let mut w = Workshop::default();
+    w.bench.project.scene[0].emission = super::super::Emission::Collimated;
+    w.bench.project.scene[0].half = 11.;
+    w.bench.project.scene[1] = Part::new(Kind::Slab, 160.);
+    w.bench.project.scene[1].angle = 48.;
+    w.bench.selected = 1;
+    let mut h = workshop(w);
+    h.set_size(vec2(1360., 1050.));
+    h.run_steps(5);
+    h.get_by_label("Thin films").scroll_to_me();
+    h.run_steps(12);
+    h.get_by_label("Thin films").click();
+    h.run_steps(15);
+    h.get_by_label("Lossy film").click();
+    h.run_steps(3);
+    h.get_by_label("Absorption").scroll_to_me();
+    h.run_steps(12);
+    h.get_by_label("Absorption").click();
+    h.run_steps(2);
+    let field = h.get_by_label("Incidence").rect().left_center() + vec2(185., 0.);
+    super::super::drag_between(&mut h, field, field + vec2(96., 0.));
+    h.hover_at(egui::pos2(700., 85.));
+    capture(&mut h, "coating");
+    h.get_by_label_contains("Layer 1 heat");
+    let graph = h.get_by_label("Use on bench").rect().center() - vec2(0., 98.);
+    super::super::drag_between(&mut h, graph, graph + vec2(34., 0.));
+    h.run_steps(3);
+    h.get_by_label("Follow bench");
+    h.get_by_label("Use on bench").click();
+    h.run_steps(3);
+    assert!(!h.state().bench.project.rgb);
+    assert!(h.state().bench.project.nm > 590.);
+    h.get_by_label("From glass toward air").click();
+    h.run_steps(4);
+    h.get_by_label("Ψ, Δ").click();
+    h.run_steps(4);
+    h.set_size(vec2(680., 490.));
+    h.run_steps(4);
+    h.get_by_label("Use on bench").scroll_to_me();
+    h.run_steps(16);
+    capture(&mut h, "coating-small");
+    let mut mirror = Part::new(Kind::Flat, 160.);
+    mirror.finish.metal = true;
+    mirror.angle = 34.;
+    mirror.film = h.state().bench.project.scene[1].film;
+    h.state_mut().bench.project.scene[1] = mirror;
+    h.set_size(vec2(1360., 1050.));
+    h.run_steps(5);
+    h.get_by_label("Ψ, Δ").scroll_to_me();
+    h.run_steps(16);
+    capture(&mut h, "coated-metal");
+    h.get_by_label_contains("Metal heat");
+    assert!(h.query_by_label("From glass toward air").is_none());
+}

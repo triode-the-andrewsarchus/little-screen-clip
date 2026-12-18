@@ -26,6 +26,7 @@ pub(super) struct Sample {
     distance: f64,
     nm: f64,
     segment: Segment,
+    event: Option<super::fresnel::Scatter>,
     fraction: f64,
     pub path: Vec<(V, V)>,
 }
@@ -76,7 +77,7 @@ impl Scan {
             |s| {
                 paint(s.a, s.b, s.light.i);
                 if let Some(target) = self.target {
-                    self.consider(target, s, nm);
+                    self.consider(target, s, nm, scene);
                     self.chain.push(s);
                 }
             },
@@ -84,7 +85,7 @@ impl Scan {
         );
     }
 
-    fn consider(&mut self, target: Target, segment: Segment, nm: f64) {
+    fn consider(&mut self, target: Target, segment: Segment, nm: f64, scene: &[Part]) {
         let d = segment.b - segment.a;
         let fraction = if let Some(i) = target.part {
             if segment.hit != Some(i) {
@@ -118,6 +119,7 @@ impl Scan {
                 distance,
                 nm,
                 segment,
+                event: segment.surface(scene, nm),
                 fraction,
                 path,
             },

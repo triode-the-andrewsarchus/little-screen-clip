@@ -254,6 +254,13 @@ For your own geometry, enable **Repeated passes** before closing a loop. Each tr
 
 For glare suppression, send unpolarized light toward a smooth glass surface near Brewster incidence. Put an analyzer across the reflected arm and turn it through 90°. For internal reflections, try a tinted glass block and compare the direct and split images. For a different demonstration, put a stressed retarder between crossed polarizers or use a uniaxial crystal block to separate ordinary and extraordinary rays.
 
+### Measure a coating
+
+1. Select an ordinary glass block. Expand **Thin films** and compare **Bare**, **MgF₂** and **Match λ/4**. At normal incidence the matched layer cancels reflection at the design wavelength. Change **Incidence** to separate S and P. The flat sample in this panel is independent of the angle of your part.
+2. Select **Lossy film** for an illustrative 19 nm coating. Edit real index n, extinction κ and thickness d in order from air toward glass. Compare **R**, **T** and **Absorption**. Drag across the spectrum to check the power budget for each polarization. **Layer 1 heat** is the percentage absorbed in the outermost film. Try **From glass toward air** above the critical angle.
+3. Switch to **Ψ, Δ** to see relative amplitude and phase in reflection. At a true reflection zero for one component, its phase is undefined. **Use on bench** switches to a single wavelength at the probe. **Follow bench** releases the probe without changing the light.
+4. For a protected mirror, select a plane mirror, expand **Surface finish** and enable **Conductor · complex index**. Return to **Thin films**. The table separates absorption in the metal from absorption in the layers. Click a reflected ray to inspect the actual contact. In a folded wave experiment, changing the coating also changes the mirror phase.
+
 ## Build a polarized photo source
 
 Choose **Photo light…** on the bench. **Unpolarized** and **Artistic** use the shared picture or the selected original file. Artistic light can give brighter pixels more polarization. Above unit luminance the weighting saturates, while intensity continues to increase.

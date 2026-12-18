@@ -13,7 +13,7 @@ fn chain(scene: &[Part], initial: Path, nm: f64, last: Option<usize>) -> Vec<Leg
         initial,
         nm,
         |s| {
-            history.record(s.parent, Leg::from(s));
+            history.record(s.parent, Leg::from_segment(s, scene, nm));
         },
         |_, _| {},
     );

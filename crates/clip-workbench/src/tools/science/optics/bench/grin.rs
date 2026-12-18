@@ -137,7 +137,14 @@ mod tests {
         let mut path = trace::Path::launch(&src, src.launch(0.), 0., 550.);
         path.mode = Mode::Direct;
         let mut legs = Vec::<Leg>::new();
-        trace::walk(&[p], path, 550., |s| legs.push(s.into()), |_, _| {});
+        let scene = [p];
+        trace::walk(
+            &scene,
+            path,
+            550.,
+            |s| legs.push(Leg::from_segment(s, &scene, 550.)),
+            |_, _| {},
+        );
         let mut hits = legs
             .windows(2)
             .filter_map(|w| Some((w[0].interface.as_ref()?, &w[1])));

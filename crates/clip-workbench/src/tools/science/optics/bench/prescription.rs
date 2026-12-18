@@ -233,7 +233,6 @@ pub(super) fn editor(ui: &mut Ui, p: &mut Part) {
             }
             asphere(ui, &mut lens.faces[i]);
             if i == 0 {
-                ui.weak("Glass 1");
                 super::inspector::choose_glass(ui, p);
             } else if i < lens.layers {
                 let mut join = lens.joins[i - 1] * p.thick;
@@ -250,8 +249,12 @@ pub(super) fn editor(ui: &mut Ui, p: &mut Part) {
                 if join != lens.joins[i - 1] * p.thick {
                     lens.joins[i - 1] = join / p.thick;
                 }
-                ui.weak(format!("Glass {}", i + 1));
-                catalog::select(ui, &mut lens.glass[i - 1], false);
+                catalog::select(
+                    ui,
+                    &mut lens.glass[i - 1],
+                    false,
+                    &format!("Glass {}", i + 1),
+                );
             }
         });
     }

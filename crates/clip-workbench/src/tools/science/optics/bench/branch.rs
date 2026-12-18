@@ -148,7 +148,12 @@ impl Mode {
             Self::Direct => [0., 1.],
             Self::Enumerate => [1., 1.],
             Self::Sample => {
-                let p = (0.5 * (c.r[0].norm_sqr() + c.r[1].norm_sqr())).clamp(0., 1.);
+                // Choose between the surviving channels. Feed the same
+                // choice to every Stokes basis vector, including for a
+                // strongly absorbing film with R + T far below one.
+                let r = c.r[0].norm_sqr() + c.r[1].norm_sqr();
+                let t = c.t[0].norm_sqr() + c.t[1].norm_sqr();
+                let p = if r == 0. { 0. } else { r / (r + t) };
                 if random(sample, depth, 0) < p {
                     [1. / p, 0.]
                 } else {

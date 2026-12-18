@@ -80,15 +80,13 @@ impl Leg {
     }
 }
 
-impl From<trace::Segment> for Leg {
-    fn from(s: trace::Segment) -> Self {
+impl Leg {
+    pub fn from_segment(s: trace::Segment, scene: &[Part], nm: f64) -> Self {
         let direction = s.tangents[0].push(0.);
         let interface = match s.interface {
-            Some(trace::Interface::Glass(contact)) => Some(Box::new(Interface::new(
-                contact.incidence,
-                contact.scatter(),
-                contact.face,
-            ))),
+            Some(trace::Interface::Surface(contact)) => s
+                .surface(scene, nm)
+                .map(|event| Box::new(Interface::new(contact.incidence, event, contact.face))),
             _ => None,
         };
         Self {

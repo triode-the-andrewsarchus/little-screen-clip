@@ -1,4 +1,5 @@
 use super::*;
+use crate::tools::science::optics::bench::fresnel::Boundary;
 
 /// Project the round clear aperture of a tilted reflector onto a plane
 /// normal to the beam. Only boundary pixels need area quadrature.
@@ -70,7 +71,7 @@ impl Step {
         if matches!(p.kind, Flat | Splitter | Dichroic | PolarSplit) {
             projected_stop(wave, dy, p.half, cos.abs());
             if p.kind == Flat {
-                wave.fold(p.finish.mirror(wave.grid().nm(), cos.abs()));
+                wave.fold(Boundary::mirror(p, cos, wave.grid().nm()).amplitudes().r);
             } else {
                 self.splitter(p, wave);
             }

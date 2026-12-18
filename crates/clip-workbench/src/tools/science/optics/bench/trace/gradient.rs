@@ -56,7 +56,7 @@ impl Path {
             face: None,
         };
         segment.hit = Some(i);
-        segment.interface = Some(Interface::Glass(self.glass_contact(p, i, &hit, nm)?));
+        segment.interface = Some(Interface::Surface(self.surface_contact(p, i, &hit, nm)?));
         Some((segment, Some(hit)))
     }
 }

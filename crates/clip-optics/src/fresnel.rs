@@ -64,6 +64,20 @@ impl Coefficients {
         }
     }
 
+    /// Spectroscopic ellipsometry in degrees, using the tangential
+    /// electric-field ratio −rₚ/rₛ. A dark port lacks an angle. A single
+    /// surviving component has a limiting Ψ and no relative phase Δ.
+    pub fn ellipsometry(self) -> Option<(f64, Option<f64>)> {
+        let [s, p] = self.r;
+        let [a, b] = self.r.map(|z| z.norm());
+        if a.max(b) < 1e-12 {
+            return None;
+        }
+        let psi = b.atan2(a).to_degrees();
+        let delta = (a.min(b) >= 1e-12).then(|| (-p * s.conj()).arg().to_degrees());
+        Some((psi, delta))
+    }
+
     /// Relative complex index n + iκ of a passive, semi-infinite metal.
     pub fn conductor(index: C, cos: f64) -> [C; 2] {
         let c = cos.abs().min(1.);

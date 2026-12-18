@@ -157,7 +157,10 @@ fn rotated_frames_and_non_coplanar_periscope_match_reflected_electric_fields() {
         let mut e = rot * (Vec3::z() * 0.8 + Vec3::y() * 0.6);
         let mut light = beam(super::angle(dir, e), 0.);
         for n in normals.map(|n| rot * n) {
-            let out = p.incidence(dir, light, n, 0., 0, false).mirror(&p, 550.);
+            let out = p
+                .incidence(dir, light, n, 0., 0, false)
+                .mirror(&p, 550.)
+                .reflected;
             e = 2. * e.dot(&n) * n - e;
             dir = out.direction;
             light = out.light;
@@ -174,10 +177,14 @@ fn two_folds_preserve_ellipticity_even_near_normal_and_at_frame_poles() {
     for normal in [Vec3::x(), Vec3::z(), Vec3::new(0.4, 0.6, 0.52).normalize()] {
         for eps in [0., 1e-12, 1e-7, 0.3] {
             let dir = (normal + Vec3::y() * eps).normalize();
-            let a = p.incidence(dir, s, normal, 0., 0, false).mirror(&p, 550.);
+            let a = p
+                .incidence(dir, s, normal, 0., 0, false)
+                .mirror(&p, 550.)
+                .reflected;
             let b = p
                 .incidence(a.direction, a.light, normal, 0., 0, false)
-                .mirror(&p, 550.);
+                .mirror(&p, 550.)
+                .reflected;
             compare(s, b.light);
         }
     }

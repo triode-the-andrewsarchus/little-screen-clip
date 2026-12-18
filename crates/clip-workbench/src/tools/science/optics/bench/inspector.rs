@@ -128,12 +128,13 @@ impl Bench {
             .project
             .scene
             .get_mut(selected)
-            .filter(|p| p.coatable())
+            .filter(|p| p.coatable() || p.reflector() && p.finish.metal)
         else {
             return;
         };
         let active = p.film != imaging::Stack::default();
         let mut copy = false;
+        let mut wavelength = None;
         drawer(
             ui,
             "drawer_films",
@@ -142,10 +143,15 @@ impl Bench {
             self.page == imaging::Page::Ghosts,
             |ui| {
                 ui.weak(format!("{}  {}", selected + 1, p.name()));
-                let n = p.ior(nm);
-                copy = p.film.controls(ui, n);
+                let mut stack = p.film;
+                (copy, wavelength) = stack.controls(ui, p, nm);
+                p.film = stack;
             },
         );
+        if let Some(line) = wavelength {
+            self.project.nm = line;
+            self.project.rgb = false;
+        }
         if copy {
             let film = p.film;
             for part in self.project.scene.iter_mut().filter(|p| p.coatable()) {
@@ -222,7 +228,7 @@ impl Bench {
             if p.kind == Source {
                 ui.collapsing("Fresnel paths & limits", |ui| p.limits.controls(ui));
             }
-            let mirror = matches!(p.kind, Mirror | Flat | Retroreflector);
+            let mirror = p.reflector();
             if mirror || p.kind == Diffuser || p.coatable() {
                 ui.collapsing("Surface finish", |ui| {
                     p.finish.controls(ui, mirror, p.kind == Diffuser)
@@ -1367,7 +1373,8 @@ pub(super) fn apply_glass_choice(p: &mut Part, before: usize) {
 
 pub(super) fn choose_glass(ui: &mut Ui, p: &mut Part) {
     let before = p.glass;
-    catalog::select(ui, &mut p.glass, true);
+    let name = if p.lens.is_some() { "Glass 1" } else { "Glass" };
+    catalog::select(ui, &mut p.glass, true, name);
     apply_glass_choice(p, before);
 }
 

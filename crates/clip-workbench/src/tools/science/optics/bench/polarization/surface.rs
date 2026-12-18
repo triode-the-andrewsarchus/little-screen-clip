@@ -2,7 +2,7 @@
 use super::super::{
     Kind, Part,
     canvas::normalize_angle,
-    fresnel::{Boundary, Outcome, Scatter},
+    fresnel::{Backing, Boundary, Outcome, Scatter},
     imaging::plots::{AQUA, Chart, GOLD},
 };
 use super::{Sample, Segment, Stokes, Ui, V, trace, xyz};
@@ -59,27 +59,24 @@ impl super::super::detector::Interface {
         ));
         super::state(ui, out.light);
         super::graphics(ui, out.light, None);
-        glass(ui, self.event, self.incident.light, None);
+        surface(ui, self.event, self.incident.light, None);
     }
 }
 
 impl Sample {
     pub(super) fn port(&self, port: Port) -> Option<Outcome> {
-        let Some(trace::Interface::Glass(contact)) = self.segment.interface else {
-            return None;
-        };
         if self.fraction != 1. {
             return None;
         }
-        port.outcome(contact.scatter())
+        port.outcome(self.event?)
     }
 
     pub(super) fn state(&self, ui: &mut Ui, port: &mut Port) -> (Stokes, f64, V) {
         let (light, opl) = self.segment.at(self.fraction);
         if self.fraction == 1.
-            && let Some(trace::Interface::Glass(contact)) = self.segment.interface
+            && let Some(trace::Interface::Surface(contact)) = self.segment.interface
+            && let Some(event) = self.event
         {
-            let event = contact.scatter();
             port.choose(ui, event);
             if let Some(out) = port.outcome(event) {
                 return (out.light, opl, out.direction.xy());
@@ -101,11 +98,12 @@ impl Sample {
         match self.segment.interface {
             None => {}
             Some(trace::Interface::Crystal(c)) => c.inspect(ui, incident),
-            Some(trace::Interface::Glass(contact)) => {
+            Some(trace::Interface::Surface(_)) => {
+                let Some(event) = self.event else { return };
                 let pivot = target
                     .as_mut()
                     .and_then(|t| Pivot::for_segment(&self.segment, scene, t));
-                glass(ui, contact.scatter(), incident, pivot);
+                surface(ui, event, incident, pivot);
             }
         }
     }
@@ -176,26 +174,22 @@ impl<'a> Pivot<'a> {
     }
 }
 
-fn glass(ui: &mut Ui, event: Scatter, incident: Stokes, pivot: Option<Pivot<'_>>) {
+fn surface(ui: &mut Ui, event: Scatter, incident: Stokes, pivot: Option<Pivot<'_>>) {
     let b = event.boundary;
     let [n1, n2] = b.media;
     let angle = b.cosine.acos().to_degrees();
-    let transmitted = event.coefficients.cos_t.map_or_else(
-        || "TIR".into(),
-        |c| format!("{:.2}°", c.min(1.).acos().to_degrees()),
-    );
     ui.separator();
-    ui.strong(format!("Interface · {n1:.4} → {n2:.4}"));
-    ui.label(format!("Incidence {angle:.2}° · Exit {transmitted}"));
-    let critical = if n1 > n2 {
-        format!("{:.2}°", (n2 / n1).asin().to_degrees())
-    } else {
-        "none".into()
-    };
-    ui.label(format!(
-        "Bare Brewster {:.2}° · Critical {critical}",
-        (n2 / n1).atan().to_degrees()
-    ));
+    match b.backing {
+        Backing::Glass => angles(ui, event, angle),
+        Backing::Metal(n) => {
+            ui.strong(format!("Conductor · n {:.4} + {:.4}i", n.re, n.im));
+            ui.label(format!("Incidence {angle:.2}° · Opaque"));
+        }
+        Backing::IdealMirror => {
+            ui.strong("Ideal reflector");
+            ui.label(format!("Incidence {angle:.2}°"));
+        }
+    }
     let chart = curves(b, angle);
     if let Some(part) = pivot {
         let requested = chart.draw_scrub(ui, 172.);
@@ -218,14 +212,37 @@ fn glass(ui: &mut Ui, event: Scatter, incident: Stokes, pivot: Option<Pivot<'_>>
     } else {
         chart.draw(ui, 172.);
     }
+    if b.film.coated() || matches!(b.backing, Backing::Metal(_)) {
+        b.power_table(ui);
+        ui.weak("Local optical power before rough surface masking.");
+    }
     port_values(ui, event, incident);
+}
+
+fn angles(ui: &mut Ui, event: Scatter, angle: f64) {
+    let [n1, n2] = event.boundary.media;
+    let transmitted = event.coefficients.cos_t.map_or_else(
+        || "evanescent".into(),
+        |c| format!("{:.2}°", c.min(1.).acos().to_degrees()),
+    );
+    ui.strong(format!("Interface · {n1:.4} → {n2:.4}"));
+    ui.label(format!("Incidence {angle:.2}° · Exit {transmitted}"));
+    let critical = if n1 > n2 {
+        format!("{:.2}°", (n2 / n1).asin().to_degrees())
+    } else {
+        "none".into()
+    };
+    ui.label(format!(
+        "Bare Brewster {:.2}° · Critical {critical}",
+        (n2 / n1).atan().to_degrees()
+    ));
 }
 
 fn curves(b: Boundary, angle: f64) -> Chart<'static> {
     let curves: Vec<_> = (0..=180)
         .map(|i| {
             let c = (i as f64 * 0.5).to_radians().cos();
-            b.film.amplitudes(b.media, c, b.nm)
+            Boundary { cosine: c, ..b }.amplitudes()
         })
         .collect();
     let series = |k: usize, reflect: bool| {
@@ -237,22 +254,25 @@ fn curves(b: Boundary, angle: f64) -> Chart<'static> {
             })
             .collect()
     };
+    let mut lines = vec![(AQUA, "Rs", series(0, true)), (GOLD, "Rp", series(1, true))];
+    if b.backing == Backing::Glass {
+        lines.push((Color32::from_rgb(110, 160, 245), "Ts", series(0, false)));
+        lines.push((Color32::from_rgb(221, 126, 180), "Tp", series(1, false)));
+    }
     Chart {
         title: "Fresnel power %",
         x: "incidence °",
         range: [0., 90.],
         cursor: Some(angle),
-        lines: vec![
-            (AQUA, "Rs", series(0, true)),
-            (GOLD, "Rp", series(1, true)),
-            (Color32::from_rgb(110, 160, 245), "Ts", series(0, false)),
-            (Color32::from_rgb(221, 126, 180), "Tp", series(1, false)),
-        ],
+        lines,
     }
 }
 
 fn port_values(ui: &mut Ui, event: Scatter, incident: Stokes) {
     for (name, coeff) in [("r", event.coefficients.r), ("t", event.coefficients.t)] {
+        if name == "t" && event.transmitted.is_none() {
+            continue;
+        }
         ui.monospace(format!(
             "{name}s {:+.3}{:+.3}i  {name}p {:+.3}{:+.3}i",
             coeff[0].re, coeff[0].im, coeff[1].re, coeff[1].im

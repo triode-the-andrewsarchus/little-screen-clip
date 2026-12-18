@@ -1,26 +1,35 @@
-//! Lossless dielectric stacks. Tangential electric-field convention for
-//! characteristic admittance, with power-normalized transmitted amplitudes.
+//! Physical layers in air-to-substrate order. Older projects have only
+//! thickness and real index. Missing extinction means lossless layers.
+mod witness;
 use super::{
     super::{
+        Part,
         controls::{reset_drag, reset_field},
         fresnel::Coefficients,
     },
     plots::{AQUA, Chart, GOLD},
 };
+use clip_optics::fresnel::layers::{self, Layer, Response};
 use egui::Ui;
 use num_complex::Complex64 as C;
 use serde::{Deserialize, Serialize};
-use std::f64::consts::TAU;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(in super::super) struct Stack {
     count: usize,
     layers: [[f64; 2]; 6],
+    #[serde(default, skip_serializing_if = "transparent")]
+    extinction: [f64; 6],
 }
+fn transparent(k: &[f64; 6]) -> bool {
+    *k == [0.; 6]
+}
+
 impl Default for Stack {
     fn default() -> Self {
         Self {
             count: 0,
+            extinction: [0.; 6],
             layers: [
                 [1.38, 99.64],
                 [1.7, 80.88],
@@ -33,134 +42,127 @@ impl Default for Stack {
     }
 }
 impl Stack {
-    pub(super) fn coated(&self) -> bool {
+    pub(in super::super) fn coated(&self) -> bool {
         self.count > 0
     }
     pub fn valid(&self) -> bool {
         self.count <= 6
+            && self.extinction.iter().all(|k| (0.0..=20.).contains(k))
             && self
                 .layers
                 .iter()
-                .all(|[n, d]| (1.0..=4.).contains(n) && (0.0..=5000.).contains(d))
+                .all(|[n, d]| (0.01..=10.).contains(n) && (0.0..=5000.).contains(d))
     }
-    pub fn controls(&mut self, ui: &mut Ui, n: f64) -> bool {
+    fn presets(&mut self, ui: &mut Ui, substrate: Option<f64>, nm: f64) -> bool {
         let mut apply_all = false;
         let def = Self::default();
-        ui.strong("Exterior coatings");
         ui.horizontal_wrapped(|ui| {
             for (count, name) in [(0, "Bare"), (1, "MgF₂"), (2, "Two layers")] {
-                let active_preset =
-                    self.count == count && self.layers[..count] == def.layers[..count];
-                if ui.selectable_label(active_preset, name).clicked() {
+                let selected = self.count == count
+                    && self.layers[..count] == def.layers[..count]
+                    && self.extinction[..count] == def.extinction[..count];
+                if ui.selectable_label(selected, name).clicked() {
                     *self = Self { count, ..def };
                 }
             }
             if ui
-                .button("Apply to all glass")
-                .on_hover_text(
-                    "Copy this stack to all isotropic glass surfaces, including gradient glass",
-                )
+                .button("Lossy film")
+                .on_hover_text("Illustrative 19 nm film with n = 0.43 and κ = 3.2.")
                 .clicked()
             {
-                apply_all = true;
+                *self = Self { count: 1, ..def };
+                self.layers[0] = [0.43, 19.];
+                self.extinction[0] = 3.2;
+            }
+            if let Some(n) = substrate {
+                if ui
+                    .button("Match λ/4")
+                    .on_hover_text(format!(
+                        "Cancel normal reflection at {nm:.1} nm on the primary glass."
+                    ))
+                    .clicked()
+                {
+                    *self = Self { count: 1, ..def };
+                    self.layers[0] = [n.sqrt(), nm / (4. * n.sqrt())];
+                }
+                apply_all = ui
+                    .button("Apply to all glass")
+                    .on_hover_text(
+                        "Copy this stack to all isotropic glass surfaces, including gradient glass",
+                    )
+                    .clicked();
             }
         });
+        apply_all
+    }
+
+    pub fn controls(&mut self, ui: &mut Ui, part: &Part, nm: f64) -> (bool, Option<f64>) {
+        ui.strong("Exterior coatings");
+        let apply = self.presets(ui, (!part.reflector()).then(|| part.ior(nm)), nm);
+        let def = Self::default();
         ui.horizontal(|ui| {
-            reset_drag(ui, "Layers from air", &mut self.count, def.count, |v| {
+            reset_drag(ui, "Layers from air", &mut self.count, 0, |v| {
                 v.range(0..=6)
             });
         });
-        for (i, l) in self.layers[..self.count].iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                reset_drag(
-                    ui,
-                    &format!("{}   n", i + 1),
-                    &mut l[0],
-                    def.layers[i][0],
-                    |v| v.speed(0.001).range(1.0..=4.).fixed_decimals(3),
-                );
-                reset_drag(ui, "d", &mut l[1], def.layers[i][1], |v| {
-                    v.speed(0.25).range(0.0..=5000.).suffix(" nm")
-                });
+        if self.coated() {
+            ui.weak("Real index n, extinction κ and thickness d. Zero κ is lossless.");
+        }
+        for (i, layer) in self.layers[..self.count].iter_mut().enumerate() {
+            ui.push_id(i, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    reset_drag(
+                        ui,
+                        &format!("{}   n", i + 1),
+                        &mut layer[0],
+                        def.layers[i][0],
+                        |v| v.speed(0.001).range(0.01..=10.).fixed_decimals(3),
+                    );
+                    reset_drag(ui, "κ", &mut self.extinction[i], 0., |v| {
+                        v.speed(0.001).range(0.0..=20.).max_decimals(6)
+                    });
+                    reset_drag(ui, "d", &mut layer[1], def.layers[i][1], |v| {
+                        v.speed(0.25).range(0.0..=5000.).suffix(" nm")
+                    });
+                })
             });
         }
-        let id = ui.make_persistent_id("film-angle");
-        let mut deg = ui.data(|d| d.get_temp::<f64>(id)).unwrap_or(0.);
-        reset_field(ui, "Incidence", &mut deg, 0., 0.0..=85., "°", 0.5);
-        ui.data_mut(|d| d.insert_temp(id, deg));
-        let spectrum: Vec<_> = (0..=80)
-            .map(|i| self.coeffs(1., n, deg.to_radians().cos(), 380. + 5. * i as f64, true))
-            .collect();
-        let line = |i: usize| spectrum.iter().map(|v| 100. * v[i].norm_sqr()).collect();
-        let _ = Chart {
-            title: "Reflection % · s / p",
-            x: "nm",
-            range: [380., 780.],
-            cursor: None,
-            lines: vec![(AQUA, "s-pol", line(0)), (GOLD, "p-pol", line(1))],
-        }
-        .draw(ui, 156.);
-        ui.weak("Flat witness at the primary glass index. Section and full field coat both exterior faces.");
-        apply_all
+        (apply, self.witness(ui, part, nm))
     }
+
     pub fn coeffs(&self, a: f64, b: f64, cos: f64, nm: f64, reflect: bool) -> [C; 2] {
         let c = self.amplitudes([a, b], cos, nm);
         if reflect { c.r } else { c.t }
     }
 
-    pub fn amplitudes(&self, [a, b]: [f64; 2], cos: f64, nm: f64) -> Coefficients {
-        let bare = Coefficients::bare([a, b], cos);
-        if self.count == 0 || cos <= 1e-12 {
-            return bare;
+    pub fn amplitudes(&self, media: [f64; 2], cos: f64, nm: f64) -> Coefficients {
+        if self.count == 0 {
+            return Coefficients::bare(media, cos);
         }
-        let transverse = a * a * (1. - cos * cos);
-        let cosine = |n: f64| C::new(1. - transverse / (n * n), 0.).sqrt();
-        let mut product = [(C::from(1.), C::default(), C::default(), C::from(1.)); 2];
-        for i in 0..self.count {
-            let [n, d] = self.layers[if a > 1. { self.count - 1 - i } else { i }];
-            let c = cosine(n);
-            let k = TAU * n * d / nm;
-            let phase = c * k;
-            let x = phase.cos();
-            // Keep sin(k cos θ) / cos θ finite at the layer's critical angle.
-            let y = -C::i()
-                * if c.norm_sqr() < 1e-24 {
-                    C::from(k)
-                } else {
-                    phase.sin() / c
-                };
-            for (m, (lo, hi)) in product
-                .iter_mut()
-                .zip([(y / n, y * c * c * n), (y * c * c / n, y * n)])
-            {
-                let (u, v, w, z) = *m;
-                *m = (
-                    u * x + v * hi,
-                    u * lo + v * x,
-                    w * x + z * hi,
-                    w * lo + z * x,
-                );
+        let [a, b] = media;
+        self.response(a, C::from(b), cos, nm).ports
+    }
+
+    pub fn response(&self, a: f64, b: C, cos: f64, nm: f64) -> Response<6> {
+        let layers = std::array::from_fn(|i| {
+            let Some(j) = self.layer_index(i, a) else {
+                return Layer::default();
+            };
+            let [n, thickness_nm] = self.layers[j];
+            Layer {
+                index: C::new(n, self.extinction[j]),
+                thickness_nm,
             }
+        });
+        layers::solve(a, b, layers, cos, nm)
+    }
+
+    /// Incidence from glass sees the same physical films in reverse.
+    pub fn layer_index(&self, i: usize, incident: f64) -> Option<usize> {
+        if i >= self.count {
+            return None;
         }
-        let ct = cosine(b);
-        let flux = 2. * (a * b * cos * ct.re).sqrt();
-        let mut result = bare;
-        // Clear admittance denominators analytically, including at ct = 0.
-        for (i, (u, v, w, z)) in product.into_iter().enumerate() {
-            let (left, right) = if i == 0 {
-                (a * cos * (u + v * b * ct), w + z * b * ct)
-            } else {
-                (a * (u * ct + v * b), cos * (w * ct + z * b))
-            };
-            let den = left + right;
-            result.r[i] = (left - right) / den * if i == 0 { 1. } else { -1. };
-            result.t[i] = if bare.cos_t.is_some() {
-                flux / den
-            } else {
-                C::default()
-            };
-        }
-        result
+        Some(if incident > 1. { self.count - 1 - i } else { i })
     }
 }
 
@@ -258,3 +260,6 @@ mod gradient_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod absorbing;

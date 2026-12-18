@@ -112,3 +112,20 @@ fn reversing_an_absorbing_stack_at_fixed_transverse_wavevector_is_reciprocal() {
         }
     }
 }
+
+#[test]
+fn ellipsometric_phase_is_tangential_and_absent_at_a_null() {
+    let normal = Coefficients::bare([1., 1.5], 1.).ellipsometry().unwrap();
+    assert!((normal.0 - 45.).abs() < 1e-12);
+    assert!(normal.1.unwrap().abs() < 1e-12);
+    for deg in [45.0f64, 65.] {
+        let (psi, delta) = Coefficients::bare([1., 1.5], deg.to_radians().cos())
+            .ellipsometry()
+            .unwrap();
+        assert!((0.0..45.).contains(&psi));
+        assert!((delta.unwrap().abs() - if deg == 45. { 0. } else { 180. }).abs() < 1e-12);
+    }
+    let brewster = Coefficients::bare([1., 1.5], 1.5f64.atan().cos());
+    assert_eq!(brewster.ellipsometry().unwrap().1, None);
+    assert_eq!(Coefficients::bare([1., 1.], 1.).ellipsometry(), None);
+}

@@ -114,8 +114,12 @@ impl Part {
     pub fn coatable(&self) -> bool {
         self.refractive() && self.crystal.is_none()
     }
+    pub fn reflector(&self) -> bool {
+        matches!(self.kind, Kind::Mirror | Kind::Flat | Kind::Retroreflector)
+    }
     pub fn dispersive(&self) -> bool {
         self.refractive()
+            || self.reflector() && self.finish.metal
             || matches!(self.kind, Kind::Retarder | Kind::Dichroic | Kind::Grating)
             || self.light.spectral
             || self.light.curve != super::imaging::Curve::default()

@@ -6,8 +6,16 @@ use num_complex::Complex64 as C;
 
 pub(super) use clip_optics::fresnel::Coefficients;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Backing {
+    Glass,
+    Metal(C),
+    IdealMirror,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Boundary {
+    pub backing: Backing,
     pub media: [f64; 2],
     pub cosine: f64,
     pub film: Stack,
@@ -21,6 +29,7 @@ impl Boundary {
             Stack::default()
         };
         Self {
+            backing: Backing::Glass,
             media,
             cosine: cosine.abs().min(1.),
             film,
@@ -28,8 +37,38 @@ impl Boundary {
         }
     }
 
+    pub fn mirror(part: &super::Part, cosine: f64, nm: f64) -> Self {
+        let backing = if part.finish.metal {
+            Backing::Metal(part.finish.index(nm))
+        } else {
+            Backing::IdealMirror
+        };
+        Self {
+            backing,
+            media: [1., 1.],
+            cosine: cosine.abs().min(1.),
+            film: part.film,
+            nm,
+        }
+    }
+
     pub fn amplitudes(self) -> Coefficients {
-        self.film.amplitudes(self.media, self.cosine, self.nm)
+        let mut coefficients = Coefficients {
+            r: [C::from(-1.), C::from(1.)],
+            t: [C::default(); 2],
+            cos_t: None,
+        };
+        match self.backing {
+            Backing::Glass => self.film.amplitudes(self.media, self.cosine, self.nm),
+            Backing::Metal(index) if self.film.coated() => {
+                self.film.response(1., index, self.cosine, self.nm).ports
+            }
+            Backing::Metal(index) => {
+                coefficients.r = Coefficients::conductor(index, self.cosine);
+                coefficients
+            }
+            Backing::IdealMirror => coefficients,
+        }
     }
 }
 
@@ -135,21 +174,18 @@ impl Incidence {
         }
     }
 
-    pub fn mirror(self, part: &super::Part, nm: f64) -> Outcome {
-        let frame = Frame::incident(self.dir, self.facet, self.light);
-        let cos = self.dir.dot(&self.facet);
-        self.send(
-            frame,
-            self.dir - 2. * cos * self.facet,
-            part.finish.mirror(nm, cos),
-            -1.,
-        )
+    pub fn mirror(self, part: &super::Part, nm: f64) -> Scatter {
+        self.scatter(Boundary::mirror(part, self.dir.dot(&self.facet), nm))
     }
 
     pub fn glass(self, media: [f64; 2], film: Stack, nm: f64) -> Scatter {
+        self.scatter(Boundary::new(media, self.dir.dot(&self.facet), film, nm))
+    }
+
+    pub fn scatter(self, boundary: Boundary) -> Scatter {
         let frame = Frame::incident(self.dir, self.facet, self.light);
         let cos = self.dir.dot(&self.facet);
-        let boundary = Boundary::new(media, cos, film, nm);
+        let media = boundary.media;
         let coefficients = boundary.amplitudes();
         let reflected = self.send(frame, self.dir - 2. * cos * self.facet, coefficients.r, -1.);
         let transmitted = coefficients.cos_t.map(|ct| {

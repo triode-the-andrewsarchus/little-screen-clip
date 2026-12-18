@@ -24,9 +24,15 @@ For real incident and exit indices `n₁,n₂` let `c = cos θᵢ` and `d = cos 
 - `rₛ = (n₁c − n₂d)/Dₛ` and `rₚ = (n₂c − n₁d)/Dₚ`
 - `tⱼ = 2√(n₁c n₂d)/Dⱼ`.
 
-For each polarization `|r|² + |t|² = 1` in a lossless propagating channel. At normal incidence from air to n = 1.5 the two reflected amplitudes are −0.2 and +0.2 and each reflects 4% of the power. At `atan(n₂/n₁)` the P reflection vanishes for a bare interface. For `n₁ > n₂` the critical angle is `asin(n₂/n₁)`. At and above this angle the propagating transmission port closes. The decaying complex square root retains the total-reflection phase difference. No tunneling across a second interface is assumed. Lossless coating stacks compose complex S/P amplitudes on exterior faces, reversing layer order for reverse incidence. Internal-film interference survives even in the intensity-only path sum. A coating or metal generally changes the minimum of the reflection curve.
+For each polarization `|r|² + |t|² = 1` in a lossless propagating channel. At normal incidence from air to n = 1.5 the two reflected amplitudes are −0.2 and +0.2 and each reflects 4% of the power. At `atan(n₂/n₁)` the P reflection vanishes for a bare interface. For `n₁ > n₂` the critical angle is `asin(n₂/n₁)`. At and above this angle the propagating transmission port closes. The decaying complex square root retains the total-reflection phase difference. A bare boundary has no second interface to frustrate total reflection. The [film solver](../crates/clip-optics/src/fresnel/layers.rs) does include evanescent coupling across finite layers. A coating or metal generally shifts or fills in a bare reflection minimum.
 
-**Split** enumerates ports. **Sample** draws reflection with probability `(|rₛ|²+|rₚ|²)/2`, then divides a surviving branch by its probability. The same draw applies to every Stokes basis input at that sample. **Direct** skips partial dielectric reflections and supports the older diagnostic ghost pass. New projects default to reflected rays on the diagram, direct photographs, 192 interactions, 32 paths and a minimum fraction of 10⁻⁵. An older layout without these settings retains its original diagram policy. Work limits apply across the entire tree per launch. Cutoffs, lost branches and absorption can all reduce recorded power. Raise budgets and reduce the cutoff when testing conservation. For a lossless, parallel plate with single-face intensity reflectance `R` and all parallel beams collected, the incoherent limit is `T = (1−R)/(1+R)`. Use the etalon experiment for coherent round trips.
+Up to six homogeneous isotropic films sit on each exterior face. List them from air to substrate and reverse the stack for incidence from glass. A metal mirror has an opaque backing. For the convention above, each film has index `n + iκ` with positive κ for absorption. The editor supports n from 0.01 to 10, κ from 0 to 20 and thickness from 0 to 5000 nm. Older projects supply zero κ. Film indices are constant with wavelength. The substrate can be dispersive. The flat witness uses the primary substrate index and omits curvature, gradient and facet masking. The actual ray uses the local incidence, index and sampled normal.
+
+For each S or P input, propagate tangential E and H from the backing to the entrance, removing the growing exponential from each layer matrix. For one-way complex phase δ the remaining exponentials are 1 and `exp(2iδ)`. A series near zero keeps grazing internal waves finite. Normalize the pair together and retain the forward amplitude factors. Subtract normal Poynting flux at successive faces to obtain each film’s absorption. A film can absorb light even above the critical angle. With glass, `R + T + ΣA = 1`. With an opaque metal replace T by absorption in the backing. This accounts for power deposited in the material, without predicting temperature. Internal-film interference survives even in the incoherent sum of ray paths. See [Byrnes on multilayers](https://arxiv.org/abs/1603.02720) and [Langevin et al. on numerical stability](https://arxiv.org/abs/2309.00654).
+
+The ellipsometer reports `tan Ψ = |rₚ/rₛ|` and `Δ = arg(−rₚ/rₛ)` in degrees. The minus sign compensates for the reflected P convention. Δ is undefined for a vanishing component. Wrapped phase jumps are gaps on the plot. The spectrum samples 380–780 nm with a finite grid. Use the single-wavelength probe for narrow fringes.
+
+**Split** enumerates ports. **Sample** draws reflection with probability `(Rₛ + Rₚ)/(Rₛ + Rₚ + Tₛ + Tₚ)`, then divides a surviving branch by its probability. Here R and T are squared magnitudes of the flux amplitudes. The same draw applies to every Stokes basis input at that sample. **Direct** skips partial dielectric reflections and supports the older diagnostic ghost pass. New projects default to reflected rays on the diagram, direct photographs, 192 interactions, 32 paths and a minimum fraction of 10⁻⁵. An older layout without these settings retains its original diagram policy. Work limits apply across the entire tree per launch. Cutoffs, lost branches and absorption can all reduce recorded power. Raise budgets and reduce the cutoff when testing conservation. For a lossless, parallel plate with single-face intensity reflectance `R` and all parallel beams collected, the incoherent limit is `T = (1−R)/(1+R)`. Use the etalon experiment for coherent round trips.
 
 - Smooth, tinted and absorbing dielectric solids use real refraction plus spectral attenuation over the path. A transmission per 10 mm enters as `T₁₀^(length/10 mm)`. A semi-infinite conductor uses complex reflection and absorbs unreturned power. Its three editable n,κ samples are an approximation to optical constants. Use sample-specific data for a real coating.
 - Rough interfaces sample a visible GGX normal, scatter in that local basis and apply outgoing Smith masking. The section projects slopes into its plane. Unrecovered multiple scattering is lost. Compare [Heitz's sampling method](https://jcgt.org/published/0007/04/01/paper.pdf), [Mitsuba surface models](https://mitsuba.readthedocs.io/en/stable/src/generated/plugins_bsdfs.html) and its [rough conductor implementation](https://github.com/mitsuba-renderer/mitsuba3/blob/master/src/bsdfs/roughconductor.cpp).
@@ -287,15 +293,15 @@ cargo clippy --locked -p clip-optics --all-targets -- -D warnings
 
 The tests cover normal, Brewster and critical incidence, local frame rotations, periscopes, polarized splitters, retarders, TIR, glass and coating energy budgets, and physical Stokes vectors. Wave checks include round trips, Parseval, slit and circular diffraction, propagation and focal scaling, 4f inversion, matched and directional filters, fringe spacing and visibility, PSF/MTF, padding and convergence. The capture tests exercise rank, calibration, clipped input, rotation, motion and archive round trips.
 
-The [independent validation script](../scripts/validate_optics.py) runs the Rust [reference example](../crates/clip-optics/examples/reference/main.rs) and compares its numerical arrays to other calculations. The base run needs NumPy and SciPy. Each of the three extra reference packages is optional. Passing a flag requires that package and runs its comparisons.
+The [independent validation script](../scripts/validate_optics.py) runs the Rust [reference example](../crates/clip-optics/examples/reference/main.rs) and compares its numerical arrays to other calculations. The base run needs NumPy and SciPy. Each of the four extra reference packages is optional. Passing a flag requires that package and runs its comparisons.
 
 ```sh
 python3 -m venv /tmp/lsc-optics-reference
 source /tmp/lsc-optics-reference/bin/activate
 python -m pip install numpy scipy
 python scripts/validate_optics.py
-python -m pip install LightPipes==2.1.5 poppy==1.2.1 mitsuba==3.9.1
-python scripts/validate_optics.py --lightpipes --poppy --mitsuba
+python -m pip install LightPipes==2.1.5 poppy==1.2.1 mitsuba==3.9.1 tmm==0.2.0
+python scripts/validate_optics.py --lightpipes --poppy --mitsuba --tmm
 ```
 
 Representative results from the included cases follow. Errors are relative L2 unless specified. The comparisons isolate numerical conventions. They do not establish accuracy for an arbitrary optical system.
@@ -334,6 +340,8 @@ Representative results from the included cases follow. Errors are relative L2 un
 | POPPY matrix transform of a truncated asymmetric annulus with 15 Noll terms, PSF | 8.94 × 10⁻¹⁶ |
 | POPPY PSF to complex OTF and encircled energy | ≤ 1.03 × 10⁻¹⁵ |
 | SciPy simplex spot search, subpixel Strehl | 7.91 × 10⁻¹⁶ |
+| [tmm 0.2.0](https://pypi.org/project/tmm/0.2.0/), 240 complex S/P reflection and transmission pairs, max absolute error | 5.40 × 10⁻¹⁵ and 2.57 × 10⁻¹⁵ |
+| tmm film absorption (960) and backing absorption (240), max absolute error | 1.78 × 10⁻¹⁴ and 1.00 × 10⁻¹⁵ |
 | Mitsuba polarized reflection, 30 cases, maximum absolute Mueller error | 4.44 × 10⁻⁷ |
 | Mitsuba GGX visible-facet quadrature, four configurations, maximum absolute error | 7.52 × 10⁻⁶ |
 

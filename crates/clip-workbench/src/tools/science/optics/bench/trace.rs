@@ -810,30 +810,31 @@ impl Path {
         self.ray.d = out.direction.xy();
     }
 
-    fn glass_contact(&self, p: &Part, i: usize, hit: &Hit, nm: f64) -> Option<GlassContact> {
-        let media = if let (Some(face), Some(lens)) = (hit.face, &p.lens) {
+    fn surface_contact(&self, p: &Part, i: usize, hit: &Hit, nm: f64) -> Option<SurfaceContact> {
+        let incidence = p.incidence(
+            self.ray.d.push(0.),
+            self.light,
+            hit.normal.push(0.),
+            self.sample,
+            self.depth,
+            true,
+        );
+        let media = if p.reflector() {
+            None
+        } else if let (Some(face), Some(lens)) = (hit.face, &p.lens) {
             let (a, b) = lens.media(p, face, nm);
-            if self.ray.d.dot(&hit.normal) > 0. {
+            Some(if self.ray.d.dot(&hit.normal) > 0. {
                 [a, b]
             } else {
                 [b, a]
-            }
+            })
         } else {
-            p.interface_media(self.ray.p, self.glass == Some(i), nm)?
+            Some(p.interface_media(self.ray.p, self.glass == Some(i), nm)?)
         };
-        Some(GlassContact {
-            incidence: p.incidence(
-                self.ray.d.push(0.),
-                self.light,
-                hit.normal.push(0.),
-                self.sample,
-                self.depth,
-                true,
-            ),
-            face: hit.face,
+        Some(SurfaceContact {
+            incidence,
             media,
-            film: p.film,
-            nm,
+            face: hit.face,
         })
     }
 
@@ -880,17 +881,6 @@ impl Path {
             Stop | Source | Blocker | SlitMask => return Some(End::Blocked),
             Plate => return Some(End::Plate(h / p.half)),
             Thin => self.lens(p, h),
-            Mirror | Flat | Retroreflector => {
-                let event = p.incidence(
-                    self.ray.d.push(0.),
-                    self.light,
-                    hit.normal.push(0.),
-                    self.sample,
-                    self.depth,
-                    true,
-                );
-                self.set(event.mirror(p, nm));
-            }
             Grating => {
                 if !self.diffract(p, nm, branches) {
                     return Some(End::Blocked);
@@ -955,22 +945,25 @@ fn nearest(scene: &[Part], ray: Ray) -> Option<(usize, Hit)> {
 /// Store the actual incident state, including the integrated direction at
 /// the end of a curved ray. Reconstruct the ports only for selected hits.
 #[derive(Clone, Copy)]
-pub(super) struct GlassContact {
+pub(super) struct SurfaceContact {
     pub incidence: Incidence,
     pub face: Option<usize>,
-    media: [f64; 2],
-    film: super::imaging::Stack,
-    nm: f64,
+    // None denotes a mirror. Resolve materials from the common scene
+    // instead of copying a complete film stack into every segment.
+    media: Option<[f64; 2]>,
 }
-impl GlassContact {
-    pub fn scatter(self) -> Scatter {
-        self.incidence.glass(self.media, self.film, self.nm)
+impl SurfaceContact {
+    pub fn scatter(self, p: &Part, nm: f64) -> Scatter {
+        match self.media {
+            Some(pair) => self.incidence.glass(pair, p.film, nm),
+            None => self.incidence.mirror(p, nm),
+        }
     }
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Interface {
-    Glass(GlassContact),
+    Surface(SurfaceContact),
     Crystal(Contact),
 }
 
@@ -991,10 +984,17 @@ pub(super) struct Segment {
 }
 
 impl Segment {
+    pub fn surface(&self, scene: &[Part], nm: f64) -> Option<Scatter> {
+        let Interface::Surface(contact) = self.interface? else {
+            return None;
+        };
+        Some(contact.scatter(scene.get(self.hit?)?, nm))
+    }
+
     pub fn at(&self, fraction: f64) -> (Stokes, f64) {
         let mut light = self.light;
         if fraction == 1.
-            && let Some(Interface::Glass(contact)) = self.interface
+            && let Some(Interface::Surface(contact)) = self.interface
         {
             light = contact.incidence.light;
         } else {
@@ -1056,11 +1056,11 @@ impl Path {
             segment.attenuation = p.transmission(nm).clamp(0., 1.).powf(hit.distance / 10.);
             self.light.scale(segment.attenuation);
         }
-        if p.refractive() {
-            let Some(contact) = self.glass_contact(p, i, &hit, nm) else {
+        if p.refractive() || p.reflector() {
+            let Some(contact) = self.surface_contact(p, i, &hit, nm) else {
                 return (segment, None);
             };
-            segment.interface = Some(Interface::Glass(contact));
+            segment.interface = Some(Interface::Surface(contact));
         }
         (segment, Some(hit))
     }
@@ -1118,8 +1118,8 @@ pub(super) fn walk(
             };
             let start = pending.len();
             let result = match segment.interface {
-                Some(Interface::Glass(contact)) => {
-                    path.refract(i, contact.scatter(), &mut pending);
+                Some(Interface::Surface(contact)) => {
+                    path.refract(i, contact.scatter(&scene[i], nm), &mut pending);
                     None
                 }
                 Some(Interface::Crystal(contact)) => path.crystal(i, contact, &mut pending),

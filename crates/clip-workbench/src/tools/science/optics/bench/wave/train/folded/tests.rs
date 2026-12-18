@@ -259,3 +259,38 @@ fn a_pass_budget_must_be_explicit_and_walk_off_does_not_bypass_it() {
         .unwrap();
     assert!(a.projection(&p.scene).offset_mm.abs() > 0.001);
 }
+
+#[test]
+fn a_protected_metal_fold_retains_the_complex_phase_of_both_reflected_axes() {
+    let mut flat = Part::new(Flat, 28.);
+    flat.angle = 47.;
+    flat.finish.metal = true;
+    let mut film = serde_json::to_value(flat.film).unwrap();
+    film["count"] = 1.into();
+    flat.film = serde_json::from_value(film).unwrap();
+    let step = Step {
+        id: 1,
+        ray: Ray {
+            p: flat.pos,
+            d: V::x(),
+        },
+        distance: 0.,
+        reflect: true,
+    };
+    let grid = Grid::new(64, 0.005, 610.).unwrap();
+    let mut wave = Jones::polarized(Field::generate(grid, |_, _| C::from(1.)), 33., -13.);
+    let before = wave.samples().next().unwrap();
+    let cosine = flat.angle.to_radians().cos();
+    let r = flat
+        .film
+        .response(1., flat.finish.index(grid.nm()), cosine, grid.nm())
+        .ports
+        .r;
+    step.cross(&flat, &mut wave, &mut vec![], &false.into())
+        .unwrap();
+    let after = wave.samples().nth(32 * 64 + 32).unwrap();
+    for j in 0..2 {
+        assert!((after[j] - r[j] * before[j]).norm() < 1e-12);
+        assert!((r[j] - flat.finish.mirror(grid.nm(), cosine)[j]).norm() > 0.1);
+    }
+}
