@@ -5,77 +5,11 @@ use super::super::{
 };
 use super::*;
 
-struct Observation {
-    angle: f64,
-    measured: f64,
-    predicted: f64,
-    plain: Option<f64>,
-    retarder: bool,
-}
-
-struct Measurement {
-    raw: [f64; 4],
-    rows: Vec<Observation>,
-}
-
-fn recorded(c: &Capture, reg: &solve::Registration, x: u32, y: u32) -> Option<Vec<solve::Color>> {
-    let mut values = Vec::new();
-    for (k, _) in reg.instrument.iter().enumerate() {
-        let frame = c.shots[k]
-            .as_ref()?
-            .frame(c.options.linear, reg.working == reg.original);
-        values.push(reg.sample(k, &frame, x, y).value.map(|v| v * reg.gain[k]));
-    }
-    Some(values)
-}
-
-fn readings(c: &Capture, map: &solve::Map, x: u32, y: u32) -> Option<Measurement> {
-    let reg = map.registration.as_ref()?;
-    if c.dirty || c.job.is_some() || !c.ready() || reg.poses.len() != c.options.count {
-        return None;
-    }
-    let o = c.options;
-    let instrument = &reg.instrument;
-    let values = recorded(c, reg, x, y)?;
-    let mut predictions = vec![[0f32; 3]; instrument.len()];
-    let mut corrected = predictions.clone();
-    let mut raw = [[0f32; 3]; 4];
-    for channel in 0..3 {
-        let fit = &reg.fit[channel];
-        let sensor = values.iter().map(|v| v[channel] as f64).collect::<Vec<_>>();
-        let state = fit.solve(&sensor, o.white, o.noise).ok()?.raw;
-        for (i, value) in state.into_iter().enumerate() {
-            raw[i][channel] = value as f32;
-        }
-        for (k, a) in instrument.iter().enumerate() {
-            predictions[k][channel] = a.predict(channel, state) as f32;
-            let normalized = (sensor[k] - a.black[channel]) / (a.exposure * a.transmission);
-            corrected[k][channel] =
-                ((normalized - a.leakage * state[0]) / (1. - a.leakage).max(1e-12)) as f32;
-        }
-    }
-    let select = |v: solve::Color| c.channel.map_or_else(|| solve::luma(v), |i| v[i]) as f64;
-    Some(Measurement {
-        raw: raw.map(select),
-        rows: instrument
-            .iter()
-            .enumerate()
-            .map(|(k, a)| {
-                let retarder = a.delay.iter().any(|v| *v != 0.);
-                Observation {
-                    angle: a.angle.rem_euclid(180.),
-                    measured: select(values[k]),
-                    predicted: select(predictions[k]),
-                    retarder,
-                    plain: (!retarder && a.leakage < 1.).then(|| select(corrected[k])),
-                }
-            })
-            .collect(),
-    })
-}
+mod measurement;
+use measurement::{Measurement, Observation, readings};
 
 fn instrument_table(ui: &mut Ui, rows: &[Observation]) {
-    ui.weak("Linear recorded units after optional gain matching. * includes a retarder. Fit precedes clipping protection.");
+    ui.weak("Linear recorded units after optional gain matching. * includes a retarder. ! marks clipping. Fit precedes protection.");
     egui::Grid::new("polarimeter-readings")
         .striped(true)
         .show(ui, |ui| {
@@ -85,9 +19,10 @@ fn instrument_table(ui: &mut Ui, rows: &[Observation]) {
             ui.end_row();
             for m in rows {
                 ui.label(format!(
-                    "{:.1}°{}",
+                    "{:.1}°{}{}",
                     m.angle,
-                    if m.retarder { " *" } else { "" }
+                    if m.retarder { " *" } else { "" },
+                    if m.clipped { " !" } else { "" }
                 ));
                 ui.monospace(format!("{:.5}", m.measured));
                 ui.monospace(format!("{:.5}", m.predicted));
@@ -114,12 +49,7 @@ fn analyzer_plot(ui: &mut Ui, mut angle: f32, stokes: Stokes, rows: Option<&Meas
             lines.push((
                 egui::Color32::from_rgb(170, 142, 255),
                 "Raw fit",
-                (0..=360)
-                    .map(|k| {
-                        let (s, t) = (k as f64).to_radians().sin_cos();
-                        0.5 * (a + b * t + c * s)
-                    })
-                    .collect(),
+                (0..=360).map(|k| m.predict(k as f64 * 0.5)).collect(),
             ));
         }
         let mut dots = vec![f64::NAN; 361];
@@ -137,7 +67,7 @@ fn analyzer_plot(ui: &mut Ui, mut angle: f32, stokes: Stokes, rows: Option<&Meas
         cursor: Some(angle as f64),
         lines,
     })
-    .draw_scrub(ui, 175.)
+    .draw_scrub_band(ui, 175., &rows.map(Measurement::band).unwrap_or_default())
     {
         angle = a.clamp(0., 180.) as f32;
     }
@@ -146,6 +76,9 @@ fn analyzer_plot(ui: &mut Ui, mut angle: f32, stokes: Stokes, rows: Option<&Meas
         angle,
         predict(angle as f64)
     ));
+    if let Some(measurement) = rows {
+        measurement.describe(ui, f64::from(angle));
+    }
     angle
 }
 
@@ -262,7 +195,6 @@ impl Capture {
         let mut open = true;
         let mut angle = self.angle;
         let mut channel = self.channel;
-        let rows = readings(self, map, x, y);
         let plot_top = ui.cursor().top() + 32.;
         // Keep the studio header reachable even in short windows. The
         // inspector scrolls independently of the image behind it.
@@ -295,7 +227,8 @@ impl Capture {
                         ui.selectable_value(&mut channel, value, name);
                     }
                 });
-                let [i, q, u, v] = pixel.state(self.channel);
+                let rows = readings(self, map, x, y, channel);
+                let [i, q, u, v] = pixel.state(channel);
                 let stokes = Stokes { i, q, u, v };
                 polarization::state(ui, stokes);
                 angle = analyzer_plot(ui, angle, stokes, rows.as_ref());

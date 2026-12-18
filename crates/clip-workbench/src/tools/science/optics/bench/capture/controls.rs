@@ -64,6 +64,14 @@ fn calibration(ui: &mut Ui, m: &mut Analyzer, t: &mut align::Pose) {
     );
     component(ui, "Blocked / pass", &mut m.leakage, 0.0..=1., 0.0001, "");
     rgb(ui, "Black level · linear", &mut m.black, -1.0..=1., 0.0001);
+    rgb(
+        ui,
+        "Noise RMS multiplier",
+        &mut m.noise_scale,
+        0.001..=1000.,
+        0.01,
+    );
+    ui.weak("Relative to Noise RMS below. A multiplier of 2 gives one quarter the weight for that channel.");
     ui.label("Retarder before analyzer");
     component(ui, "Fast axis", &mut m.axis, -360.0..=360., 0.1, "°");
     rgb(
@@ -209,6 +217,7 @@ impl Capture {
         ui.checkbox(&mut o.reverse, "Reverse analyzer and retarder angles");
         component(ui, "Clip level", &mut o.white, 0.0001..=1e6, 0.005, "");
         component(ui, "Noise RMS", &mut o.noise, 0.0..=1., 0.0001, "");
+        ui.weak("Standard deviation in registered linear readings after gain matching. Zero disables uncertainty estimates.");
         component(
             ui,
             "Source pitch",

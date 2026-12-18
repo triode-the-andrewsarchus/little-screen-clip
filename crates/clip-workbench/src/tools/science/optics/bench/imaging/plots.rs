@@ -31,11 +31,17 @@ pub(in super::super) struct Chart<'a> {
 }
 impl Chart<'_> {
     pub fn draw(&self, ui: &mut Ui, height: f32) -> Option<f64> {
-        self.draw_inner(ui, height, false)
+        self.draw_inner(ui, height, false, &[])
     }
 
     pub fn draw_scrub(&self, ui: &mut Ui, height: f32) -> Option<f64> {
-        self.draw_inner(ui, height, true)
+        self.draw_inner(ui, height, true, &[])
+    }
+
+    /// Draw lower and upper limits at uniformly spaced abscissas. The
+    /// band shares the axes and pointer transform with the response curve.
+    pub fn draw_scrub_band(&self, ui: &mut Ui, height: f32, band: &[[f64; 2]]) -> Option<f64> {
+        self.draw_inner(ui, height, true, band)
     }
 
     fn header(&self, ui: &Ui, p: &egui::Painter, rect: Rect) -> f32 {
@@ -72,11 +78,19 @@ impl Chart<'_> {
         bottom + 13.
     }
 
-    fn plot_series(&self, ui: &Ui, p: &egui::Painter, graph: Rect, x: impl Fn(f64) -> f32) {
+    fn plot_series(
+        &self,
+        ui: &Ui,
+        p: &egui::Painter,
+        graph: Rect,
+        x: impl Fn(f64) -> f32,
+        band: &[[f64; 2]],
+    ) {
         let (lo, hi) = self
             .lines
             .iter()
             .flat_map(|l| &l.2)
+            .chain(band.iter().flatten())
             .filter(|n| n.is_finite())
             .fold((0_f64, 0_f64), |(a, b), &v| (a.min(v), b.max(v)));
         let hi = if hi - lo < 1e-9 { lo + 1. } else { hi };
@@ -94,6 +108,31 @@ impl Chart<'_> {
                 ui.visuals().weak_text_color(),
             );
         }
+        if band.len() >= 2 {
+            let mut mesh = egui::Mesh::default();
+            let color = view::trace_color(ui, AQUA).gamma_multiply(0.28);
+            let mut linked = false;
+            for (i, &[low, high]) in band.iter().enumerate() {
+                if !low.is_finite() || !high.is_finite() {
+                    linked = false;
+                    continue;
+                }
+                let t = x(i as f64 / (band.len() - 1) as f64);
+                let k = mesh.vertices.len() as u32;
+                mesh.colored_vertex(pos2(t, y(low)), color);
+                mesh.colored_vertex(pos2(t, y(high)), color);
+                if linked {
+                    mesh.add_triangle(k - 2, k - 1, k);
+                    mesh.add_triangle(k - 1, k + 1, k);
+                }
+                linked = true;
+            }
+            p.add(mesh);
+        }
+        self.curves(ui, p, x, y);
+    }
+
+    fn curves(&self, ui: &Ui, p: &egui::Painter, x: impl Fn(f64) -> f32, y: impl Fn(f64) -> f32) {
         for (color, _, data) in &self.lines {
             let stroke = (1.8, view::trace_color(ui, *color));
             let mut path = Vec::new();
@@ -123,7 +162,13 @@ impl Chart<'_> {
         }
     }
 
-    fn draw_inner(&self, ui: &mut Ui, height: f32, scrub_drag: bool) -> Option<f64> {
+    fn draw_inner(
+        &self,
+        ui: &mut Ui,
+        height: f32,
+        scrub_drag: bool,
+        band: &[[f64; 2]],
+    ) -> Option<f64> {
         let (rect, response) = ui.allocate_exact_size(
             vec2(ui.available_width(), height),
             egui::Sense::click_and_drag(),
@@ -140,7 +185,7 @@ impl Chart<'_> {
             return None;
         }
         let x = |t: f64| graph.left() + graph.width() * t as f32;
-        self.plot_series(ui, &p, graph, x);
+        self.plot_series(ui, &p, graph, x, band);
         let [start, end] = self.range;
         let dx = end - start;
         let base = graph.bottom() + 8.;

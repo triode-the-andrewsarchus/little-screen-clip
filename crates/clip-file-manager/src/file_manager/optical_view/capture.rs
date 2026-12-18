@@ -155,6 +155,10 @@ impl Contact {
             "Retarder {:.2}° · RGB delay {:.2?}° · black {:.5?}",
             a.axis, a.delay, a.black
         ));
+        ui.label(format!(
+            "Linear noise RMS {:.5} · RGB multipliers {:.3?}",
+            o.noise, a.noise_scale
+        ));
         ui.weak(format!(
             "Manual shift {:+.2?} px · rotation {:+.3}° · scale {:.5}×",
             p.offset, p.angle, p.scale

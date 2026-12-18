@@ -478,6 +478,9 @@ fn selecting_a_capture_pixel_shows_measured_readings_and_virtual_analyzer() {
     assert_eq!(h.get_all_by_label("0.35294").count(), 2);
     assert_eq!(h.get_all_by_label("0.15686").count(), 2);
     h.get_by_label("Circular");
+    h.get_by_label("Fit uncertainty · 1σ").click();
+    h.run_steps(3);
+    h.get_by_label("Linear fit assumes V = 0. Circular uncertainty is unavailable.");
 }
 
 #[test]

@@ -18,6 +18,7 @@ fn synthetic(ctx: &Context) -> Capture {
     options.analyzer[5].exposure = 1.05;
     options.analyzer[4].black = [0.013, 0.009, 0.014];
     options.analyzer[5].delay = [88., 90., 92.];
+    options.analyzer[1].noise_scale = [0.75, 1., 1.9];
     options.manual[4].offset = [0.31, -0.49];
     let mut shots: Shots = options
         .instrument()

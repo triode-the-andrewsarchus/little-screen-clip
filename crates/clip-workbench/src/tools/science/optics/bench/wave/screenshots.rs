@@ -242,6 +242,10 @@ fn render_workbench() {
         h.step();
     }
     capture(&mut h, "capture");
+    h.get_by_label("Fit uncertainty · 1σ").click();
+    h.run_steps(3);
+    h.hover_at(egui::pos2(938., 84.));
+    capture(&mut h, "capture-precision");
     h.get_by_label("Use in 4f").click();
     h.run_steps(3);
     let bench = &mut h.state_mut().bench;

@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub use uncertainty::{Covariance, Precision};
 
 pub const MAX_EXPOSURES: usize = 12;
+/// Linear sRGB luminance weights for information from independent bands.
+pub const LUMA: [f64; 3] = [0.2126, 0.7152, 0.0722];
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

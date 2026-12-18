@@ -8,7 +8,7 @@ use super::{
 };
 use clip_optics::{
     archive::Origin,
-    polarimetry::{Analyzer, Fit, MAX_EXPOSURES},
+    polarimetry::{Analyzer, Estimate, Fit, MAX_EXPOSURES},
 };
 #[cfg(test)]
 use image::Rgb32FImage;
@@ -140,6 +140,46 @@ impl Registration {
     }
 }
 
+/// The inspector and the tiled fitter use exactly the same interpolation,
+/// sensor clipping test, gain and floating-point precision.
+pub(super) struct Readings {
+    pub channels: [[f64; MAX_EXPOSURES]; 3],
+    pub clipped: [u16; 3],
+}
+
+impl Registration {
+    pub(super) fn record(&self, images: &[Frame<'_>], x: u32, y: u32, white: f64) -> Readings {
+        let mut samples = Readings {
+            channels: [[0.; MAX_EXPOSURES]; 3],
+            clipped: [0; 3],
+        };
+        for (k, frame) in images.iter().enumerate() {
+            let reading = self.sample(k, frame, x, y);
+            for (c, channel) in samples.channels.iter_mut().enumerate() {
+                channel[k] = f64::from(reading.value[c]) * f64::from(self.gain[k]);
+                if f64::from(reading.peak[c]) >= white {
+                    samples.clipped[c] |= 1 << k;
+                }
+            }
+        }
+        samples
+    }
+
+    pub(super) fn estimate(
+        &self,
+        samples: &Readings,
+        c: usize,
+        o: &Options,
+    ) -> Result<Estimate, String> {
+        let mut estimate = self.fit[c].solve(&samples.channels[c][..o.count], f64::MAX, o.noise)?;
+        if samples.clipped[c] != 0 {
+            estimate.clipped = true;
+            estimate.confidence = 0.;
+        }
+        Ok(estimate)
+    }
+}
+
 struct Solver<'a> {
     options: &'a Options,
     registration: &'a Registration,
@@ -147,34 +187,16 @@ struct Solver<'a> {
 
 impl Solver<'_> {
     fn pixel(&self, x: u32, y: u32, images: &[Frame<'_>]) -> Result<(Pixel, Quality), String> {
-        let mut samples = [[0f64; MAX_EXPOSURES]; 3];
-        let mut clipped = 0;
-        for (k, frame) in images.iter().enumerate() {
-            let reading = self.registration.sample(k, frame, x, y);
-            for (c, channel) in samples.iter_mut().enumerate() {
-                channel[k] = f64::from(reading.value[c]) * f64::from(self.registration.gain[k]);
-                if f64::from(reading.peak[c]) >= self.options.white {
-                    clipped |= 1 << c;
-                }
-            }
-        }
+        let samples = self.registration.record(images, x, y, self.options.white);
         let mut p = Pixel {
             confidence: 1.,
             ..Default::default()
         };
-        let mut quality = Quality {
-            clipped,
-            ..Default::default()
-        };
-        for (c, values) in samples.iter().enumerate() {
-            let mut estimate = self.registration.fit[c].solve(
-                &values[..images.len()],
-                f64::MAX,
-                self.options.noise,
-            )?;
-            if clipped & (1 << c) != 0 {
-                estimate.clipped = true;
-                estimate.confidence = 0.;
+        let mut quality = Quality::default();
+        for c in 0..3 {
+            let estimate = self.registration.estimate(&samples, c, self.options)?;
+            if estimate.clipped {
+                quality.clipped |= 1 << c;
             }
             if estimate.dark {
                 quality.dark |= 1 << c;

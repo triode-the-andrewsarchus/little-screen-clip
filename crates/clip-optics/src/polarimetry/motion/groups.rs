@@ -1,10 +1,8 @@
 //! Build independent total-light measurements without assuming specific
 //! analyzer azimuths. For each color solve Aᵀw = (1, 0, 0, 0) on short,
 //! disjoint sets of calibrated exposures. Retarder pairs are allowed.
-use super::super::Fit;
+use super::super::{Fit, LUMA};
 use nalgebra::{DMatrix, DVector};
-
-const LUMA: [f64; 3] = [0.2126, 0.7152, 0.0722];
 
 impl Fit {
     fn intensity(&self, slots: &[usize]) -> Option<Vec<f64>> {
