@@ -2,6 +2,10 @@ use super::*;
 use acoustics::Material;
 
 fn impulse(k: &Kit, g: &Geometry, frames: usize) -> Vec<[[f32; 2]; 3]> {
+    receive(k, g, frames, KICK)
+}
+
+fn receive(k: &Kit, g: &Geometry, frames: usize, spot: usize) -> Vec<[[f32; 2]; 3]> {
     let mut mics: [Mics; N] = std::array::from_fn(|_| Mics::new());
     let mut f = Field::new();
     let mut p = Layout::new(k, g, 0);
@@ -15,7 +19,7 @@ fn impulse(k: &Kit, g: &Geometry, frames: usize) -> Vec<[[f32; 2]; 3]> {
             h.quiet = n;
             let mut buses = Levels::default();
             f.process(&mics, &mut buses, &mut p, None);
-            [buses[ROOM], buses[OVERHEAD], buses[KICK]]
+            [buses[ROOM], buses[OVERHEAD], buses[spot]]
         })
         .collect()
 }
@@ -344,6 +348,29 @@ fn batched_receiver_reads_match_scalar_feedback_across_wrap_and_retirement() {
                         assert_eq!(sample, a + (p - a) * 0.35);
                     }
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn close_room_retains_own_source_and_scales_only_other_instruments() {
+    let mut k = Kit::default();
+    let g = Geometry::new(&k);
+    let mut response = |bleed, spot| {
+        k.bleed = bleed;
+        receive(&k, &g, 9000, spot)
+            .into_iter()
+            .map(|r| r[2][0])
+            .collect::<Vec<_>>()
+    };
+    for spot in [SNARE, KICK] {
+        let full = response(1., spot);
+        assert!(full.iter().any(|x| x.abs() > 1e-7));
+        for bleed in [0., 0.37] {
+            let gain = if spot == SNARE { 1. } else { bleed };
+            for (dry, wet) in response(bleed, spot).iter().zip(&full) {
+                assert!((dry - gain * wet).abs() < 2e-6);
             }
         }
     }

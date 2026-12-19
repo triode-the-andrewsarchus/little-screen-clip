@@ -198,7 +198,7 @@ impl Array<'_> {
                 (
                     i,
                     0,
-                    0.18 * self.k.bleed * p.mic(bottom).level * polarity,
+                    0.18 * p.mic(bottom).level * polarity,
                     1 + usize::from(bottom),
                 )
             }
@@ -233,9 +233,10 @@ impl Array<'_> {
     fn mixes(&self) -> [Mix; PACKS] {
         let mut mixes: [Mix; PACKS] = std::array::from_fn(|_| Mix::default());
         let k = self.k;
-        // The two shared arrays and the two existing spot spill groups
-        // normally fit in one SIMD pack. A non-default spill row gets
-        // its own lane so disabling a single source also mutes its tail.
+        // At unity bleed two entire groups can share the array pack.
+        // Otherwise each spot needs a different mixture. Apply bleed
+        // at injection so the intended source always drives its own
+        // room at unity, including when all other sends are closed.
         mixes[0].sources(k, |i| {
             let c = &k.channels[i];
             [
@@ -251,7 +252,7 @@ impl Array<'_> {
         }
         let mut custom = [false; PACKS];
         for i in (0..N).filter(|&i| k.has(i)) {
-            let (pack, lane) = if k.channels[i].spill == [1.; N] {
+            let (pack, lane) = if k.bleed == 1. && k.channels[i].spill == [1.; N] {
                 (0, 2 + usize::from(percussion(i)))
             } else {
                 custom[1 + i / 4] = true;
@@ -269,12 +270,12 @@ impl Array<'_> {
             mix.sources(k, |i| {
                 std::array::from_fn(|lane| {
                     let d = pack * 4 + lane;
-                    if d >= N || percussion(d) != percussion(i) {
+                    if d >= N || !k.has(d) || percussion(d) != percussion(i) {
                         0.
                     } else if d == i {
                         1.
                     } else {
-                        k.channels[d].spill[i]
+                        k.bleed * k.channels[d].spill[i]
                     }
                 })
             });
