@@ -874,3 +874,62 @@ impl Direct {
         }
     }
 }
+
+#[test]
+fn inspection_predicts_close_proximity_and_aligned_overhead_impulses() {
+    use paths::Destination::*;
+    use rustfft::num_complex::Complex32;
+    let mut k = Kit::default();
+    k.align = true;
+    k.space.treatment.quality = acoustics::Quality::Direct;
+    let g = Geometry::new(&k);
+    for (id, target, rear) in [
+        (SNARE, Close(SNARE, true), false),
+        (KICK, Overhead(0), false),
+        (CRASH, Overhead(1), false),
+        (SNARE, Overhead(0), true),
+    ] {
+        let p = paths::Projector {
+            kit: &k,
+            id,
+            target,
+            geometry: &g,
+        };
+        let (path, direct) = p.direct(rear);
+        let mut pickup = Pickup::prepare(id, &k, &g);
+        let mut h = History::new();
+        let mut response = Vec::new();
+        for i in 0..4096 {
+            h.pos = i;
+            let pulse = f32::from(i == 0);
+            let mut bus = [0.; 2];
+            response.push(match target {
+                Close(_, bottom) => {
+                    h.line[i][2 + usize::from(bottom)] = pulse;
+                    pickup.capture_pair(&h, &mut bus);
+                    pickup.pair[usize::from(bottom)]
+                }
+                Overhead(side) => {
+                    h.line[i][if rear { 4 } else { 0 }] = pulse;
+                    h.air.emit(i, pulse, 0.);
+                    pickup.capture_overheads(&h, id, &mut bus);
+                    bus[side]
+                }
+                _ => unreachable!(),
+            });
+        }
+        for hz in [37., 450., 3100., 12000.] {
+            let w = std::f32::consts::TAU * hz / RATE;
+            let observed: Complex32 = response
+                .iter()
+                .enumerate()
+                .map(|(i, &x)| Complex32::from_polar(x, -w * i as f32))
+                .sum();
+            let expected = direct.transfer(&path, hz);
+            assert!(
+                (observed - expected).norm() < 2e-4,
+                "{id} {hz} {observed} {expected}"
+            );
+        }
+    }
+}

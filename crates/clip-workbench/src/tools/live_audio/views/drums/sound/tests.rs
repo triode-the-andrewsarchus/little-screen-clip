@@ -2655,15 +2655,15 @@ fn solved_and_analytic_cymbals_share_the_signed_far_field_at_tilted_capsules() {
                 mic.position = b.anchor + dir;
                 mic.pattern = Polar::Omni;
             }
-            let mut pickup = Pickup::prepare(CRASH, &k, &g);
+            k.space.treatment.quality = acoustics::Quality::Direct;
             let mut m = Mics::new();
+            m.current = Pickup::prepare(CRASH, &k, &g);
             let mut dc = 0.;
             let mut peak = 0f32;
             for i in 0..1024 {
-                m.history.pos = i;
-                m.history.air.emit(i, f32::from(i == 0), 0.);
-                let mut y = [0.; 2];
-                pickup.capture_overheads(&m.history, CRASH, &mut y);
+                let mut buses = Levels::default();
+                m.capture(CRASH, [f32::from(i == 0), 0.], &v, &mut buses);
+                let y = buses[OVERHEAD];
                 dc += y[0];
                 peak = peak.max(y[0].abs());
             }
