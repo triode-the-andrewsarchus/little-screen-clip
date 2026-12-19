@@ -92,7 +92,7 @@ fn crossover_energy_agrees_with_long_reflections_over_a_volume() {
     let count = RATE as usize / 2;
     let fft = FftPlanner::new().plan_fft_forward(count);
     let mut wave = vec![Complex32::default(); count];
-    for (index, reference_db) in [(0, 4.50), (1, 0.91), (2, 7.23), (3, -1.29)] {
+    for (index, reference_db) in [(0, 4.50), (1, -1.44), (2, 7.23), (3, -1.29), (10, 0.91)] {
         let preset = Room::PRESETS[index];
         let (name, space) = (preset.name, preset.room);
         let mut k = Kit {

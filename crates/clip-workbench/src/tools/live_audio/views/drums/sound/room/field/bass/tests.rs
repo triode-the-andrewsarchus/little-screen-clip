@@ -1,5 +1,14 @@
 use super::*;
 
+fn snare_bus(spectrum: &Spectrum) -> [Mix; PACKS] {
+    let mut bus = [(); PACKS].map(|_| Mix::default());
+    bus[0].injection.push((SNARE, f32x4::ONE));
+    bus[0]
+        .coords
+        .resize(spectrum.modes.len(), Coordinate::default());
+    bus
+}
+
 // Listen to one mode through the actual decimator, modal integration,
 // interpolation and crossover. The early and diffuse branches are silent.
 fn axial(source: f32, receiver: f32, pattern: Polar, offset: usize) -> (Mode, Vec<f32>) {
@@ -16,9 +25,7 @@ fn axial(source: f32, receiver: f32, pattern: Polar, offset: usize) -> (Mode, Ve
     let mut ear = Observer::new(&spectrum.modes, mic);
     let mut chamber = Chamber::new(&g, &k, &spectrum);
     let mut mics = [0; N].map(|_| Mics::new());
-    let mut bus = [(); PACKS].map(|_| Mix::default());
-    bus[0].coords.push(Coordinate::default());
-    bus[0].injection.push((SNARE, f32x4::ONE));
+    let mut bus = snare_bus(&spectrum);
     let samples = (0..RATE as usize / 2 + offset)
         .map(|n| {
             let h = &mut mics[SNARE].history;
@@ -110,11 +117,7 @@ fn frequency_inspector_predicts_the_actual_late_field_with_a_directional_mic() {
     let mic = g.room[1];
     let bank = k.space.spectrum();
     let model = Resonances::new(&bank, &g, SNARE, mic, false);
-    let mut bus = [(); PACKS].map(|_| Mix::default());
-    bus[0].injection.push((SNARE, f32x4::ONE));
-    bus[0]
-        .coords
-        .resize(bank.modes.len(), Coordinate::default());
+    let mut bus = snare_bus(&bank);
     let mut ear = Observer::new(&bank.modes, mic);
     let mut chamber = Chamber::new(&g, &k, &bank);
     let mut mics = [0; N].map(|_| Mics::new());
@@ -161,11 +164,7 @@ fn room_residues_follow_volume_and_mode_order_without_a_bank_size_gain() {
             let spectrum = k.space.spectrum();
             let mut bank = Chamber::new(&g, &k, &spectrum);
             let mut mics = [(); N].map(|_| Mics::new());
-            let mut bus = [(); PACKS].map(|_| Mix::default());
-            bus[0].injection.push((SNARE, f32x4::ONE));
-            bus[0]
-                .coords
-                .resize(spectrum.modes.len(), Coordinate::default());
+            let mut bus = snare_bus(&spectrum);
             let tick = bank.lag.next_multiple_of(STEP);
             for n in 0..=tick + STEP * 9 {
                 let h = &mut mics[SNARE].history;

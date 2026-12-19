@@ -106,7 +106,7 @@ fn studio_modes_have_the_expected_axial_frequencies_and_orthogonal_pickup() {
     let k = Kit::default();
     let g = Geometry::new(&k);
     let spectrum = k.space.spectrum();
-    assert!((spectrum.schroeder - 112.83).abs() < 0.1);
+    assert!((spectrum.schroeder - 112.57).abs() < 0.1);
     for (axis, expected) in [34.3, 26.3846, 53.59375].into_iter().enumerate() {
         let mut order = [0; 3];
         order[axis] = 1;
@@ -221,6 +221,17 @@ fn treatment_and_dimensions_distinguish_the_room_choices() {
     assert!(get("Basement").treatment.rug.enabled);
     assert!(t("Booth") < t("Bedroom") && t("Bedroom") < t("Live room"));
     assert!(t("Vintage rock") > t("Studio"));
+    let depth = |name| {
+        get(name)
+            .spectrum()
+            .modes
+            .into_iter()
+            .find(|m| m.order == [0, 1, 0])
+            .unwrap()
+            .seconds
+    };
+    assert!((depth("Studio") - 1.257).abs() < 0.01);
+    assert!((depth("Brick studio") - 5.017).abs() < 0.01);
     let s = get("Stairwell");
     assert!(s.height > 4. && s.ceiling > 2. * s.width);
     let first = s.spectrum().modes[0];

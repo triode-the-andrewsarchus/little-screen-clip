@@ -43,9 +43,21 @@ const fn space(
     }
 }
 
+const fn studio(name: &'static str, description: &'static str, front: Material) -> Preset {
+    space(
+        name,
+        description,
+        [5., 6.5, 3.2],
+        [2.8, 1.8, 1.55],
+        [0.62, 0.55],
+        [Wood, Drywall, Drapes, front, Hardwood, Ceiling],
+        false,
+    )
+}
+
 impl Room {
     // Keep the first four entries in their original order.
-    pub const PRESETS: [Preset; 10] = [
+    pub const PRESETS: [Preset; 11] = [
         space(
             "Booth",
             "Tight isolation booth with heavy treatment and a padded floor.",
@@ -55,14 +67,10 @@ impl Room {
             [Panel, Drapes, Panel, Drywall, Padded, Ceiling],
             false,
         ),
-        space(
+        studio(
             "Studio",
-            "Tracking room with hardwood, ceiling treatment and curtains behind the player.",
-            [5., 6.5, 3.2],
-            [2.8, 1.8, 1.55],
-            [0.62, 0.55],
-            [Wood, Drywall, Drapes, Brick, Hardwood, Ceiling],
-            false,
+            "Tracking room with hardwood, a drywall front wall and curtains behind the player.",
+            Drywall,
         ),
         space(
             "Garage",
@@ -135,6 +143,11 @@ impl Room {
             [0.15, 0.85],
             [Open; 6],
             false,
+        ),
+        studio(
+            "Brick studio",
+            "Original Studio room with a bare brick front wall and a long bass decay.",
+            Brick,
         ),
     ];
 
