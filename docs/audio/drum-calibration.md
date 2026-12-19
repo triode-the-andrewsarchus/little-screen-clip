@@ -1008,9 +1008,9 @@ Repeating the eleven-tom comparison above against 222c5897, the median absolute 
 
 ### Pressure between instruments
 
-The reference delay is the centre-to-centre flight time at 343 m/s, interpolated between adjacent frames with a minimum delay of one sample. At construction, each receiver integrates the signed motion of its surface against the spatially varying pressure. An 8 by 24 quadrature includes spherical spreading and the relative flight phase between each emitting face and each patch, evaluated at the resonance of each receiving mode. Uniform pressure integrates to nearly zero on a diametric pair. Rotating the incident field changes which component it excites. The worked metal calculation bins the solved signed displacement grid, with the missing material masked out and separate frequencies for the split axes. The compact sender uses the directivity of a circular piston, with a signed dipole term for a plate. The model follows the distinction between in-phase translation and cavity compression in [Gough's discussion of paired membranes](https://www.math.ucdavis.edu/~saito/data/auditory/gough_musical-acoustics.pdf#page=115) and the use of [incidence-dependent modal forces](https://doi.org/10.1016/0022-460X(66)90149-0).
+The reference delay is the centre-to-centre flight time at 343 m/s, interpolated between adjacent frames with a minimum delay of one sample. At construction, each receiver integrates the signed motion of its surface against the spatially varying pressure. A 20 by 48 quadrature includes spherical spreading and the relative flight phase between each emitting face and each patch, evaluated at the resonance of each receiving mode. Uniform pressure integrates to nearly zero on a diametric pair. Rotating the incident field changes which component it excites. The worked metal calculation bins the solved signed displacement grid, with the missing material masked out and separate frequencies for the split axes. The compact sender uses the directivity of a circular piston, with a signed dipole term for a plate. The model follows the distinction between in-phase translation and cavity compression in [Gough's discussion of paired membranes](https://www.math.ucdavis.edu/~saito/data/auditory/gough_musical-acoustics.pdf#page=115) and the use of [incidence-dependent modal forces](https://doi.org/10.1016/0022-460X(66)90149-0).
 
-This is a narrow-band force approximation. Face offsets rotate each narrow-band impulse about the centre arrival. They do not move the broadband wavefront. Each directed path retains four families ranked by excitation, loss and radiation. High spatial frequencies outside the quadrature limit and independent shell resonances are omitted. The radiated signal is a bounded velocity proxy with a calibrated acceleration transient, not calibrated sound pressure in pascals. The receiver uses head participation and inverse mass, with empirical sensitivity for the snare cavity and the two lowest tom bands. The source and receiver projections are not exact adjoints. For stability the summed propagation gain is limited in both directions by attenuation alone. Every receiver reads the previous history before any instrument emits.
+This is a narrow-band force approximation. Face offsets rotate each narrow-band impulse about the centre arrival. They do not move the broadband wavefront. Each directed path retains up to sixteen families ranked by excitation, loss and radiation. The measurements immediately below used the original four-family limit. See the post-acoustics audit for the convergence comparison. High spatial frequencies outside the quadrature limit and independent shell resonances are omitted. The radiated signal is a bounded velocity proxy with a calibrated acceleration transient, not calibrated sound pressure in pascals. The receiver uses head participation and inverse mass, with empirical sensitivity for the snare cavity and the two lowest tom bands. The source and receiver projections are not exact adjoints. For stability the summed propagation gain is limited in both directions by attenuation alone. Every receiver reads the previous history before any instrument emits.
 
 To compare with 6c824dff, measure power in a ±5 Hz band on each **unstruck** tom's top channel from 110–390 ms, relative to the first 80 ms on the struck drum. Take the median over the upper two thirds by level, then across receivers. Render eight velocities, with a 55 Hz kick, 185 Hz snare and three toms tuned approximately to the kit. The extra check uses 50 synchronized strokes from [Lars Muldjord's MuldjordKit 3](https://www.drumgizmo.org/wiki/doku.php?id=kits:muldjordkit) outside the two calibration sets.
 
@@ -1050,7 +1050,7 @@ Householder scattering with a cyclic permutation preserves energy before loss. T
 
 Each segment of length L has pressure gain exp(−ln(1000)L/(343 T60)). The room uses Eyring or an explicit artistic override. The initial and circulating paths use three bands. The last leg to the listener approximates absorption with its middle band. For the two one-pole crossovers in each loop, the producer fits gains at 125, 1000 and 4000 Hz using the actual complex filter responses. This limits [errors due to overlap between bands](https://dafx.de/paper-archive/2017/papers/DAFx17_paper_11.pdf) without adding a long filter chain. The response remains bounded during editing. Virtual positions crossfade over 10 ms and share the ringing delay lines. A delay change interpolates between two fixed reads with a single feedback step.
 
-The room, overhead, kit spill and auxiliary percussion spill mixes travel through four identical SIMD lanes. Each custom spill row can use another lane with the same operator. The pattern, polarity, level and location of a microphone affect its readout only. Close diffuse pickup scales with bleed and excludes internal capsules. A spot channel with bleed at zero still has its own modeled early reflections. Edits to sends affect future injected sound. A sound already in the room may continue to decay.
+The room, overhead, kit spill and auxiliary percussion spill mixes travel through four identical SIMD lanes. Each custom spill row or partially isolated destination uses another lane with the same operator. The pattern, polarity, level and location of a microphone affect its readout only. Bleed scales other sources at injection. At zero bleed, a spot still hears its own early and late room sound. Internal capsules exclude both. Edits to sends affect future injected sound. A sound already in the room may continue to decay.
 
 A measured pair replaces the complete room bus. It takes a dry mono sum of radiator contributions at fixed nominal incidence and the stereo IR supplies the direct arrival, reflections and decay. Its stereo geometry stays fixed when moving virtual mics. The close and overhead groups keep their adjustable room. Switching capture crossfades outputs for 30 ms, including the 256-sample convolution latency. The two renderers are never convolved in series. The three bundled IRs have a regression test against every source sample, including the final block. They do not provide a measured map of arbitrary positions.
 
@@ -1073,14 +1073,15 @@ Each product of three cosines has unit mean-square pressure over the room. Expan
 
 The room Green function uses a residue of 4πc²/V for a monopole referenced at one metre. The modal continuation starts one room diagonal plus 32 samples after emission, retaining phase and attenuation accrued in this interval. Triangular decimation and linear interpolation fit inside that extra delay. The bank advances at 3 kHz. Signed coordinates are shared by microphones, with independent vector lanes for different mixer sends. Moving a microphone preserves the ringing modes. Changing dimensions matches old and new states by the three mode indices during the crossfade. The change represents editing a room at rest, so motion creates no continuous Doppler shift.
 
-In surface mode, decay follows [Rindel's wall encounter rates, equation 8](https://odeon.dk/pdf/A26-ActaAcustica_102_2016_Rindel.pdf#page=2), plus air loss. The floor uses the integral of squared pressure over the clipped rug footprint. The model assumes real, angle-independent reflection coefficients, rigid mode shapes and a rectangular enclosure. Phase shifts in the wall impedance, low-frequency scattering and damping by equipment inside the room are unresolved. An axial mode can consequently ring for much longer than the average field. For example the Studio depth fundamental at 26.38 Hz has a predicted 5.02 s decay between brick and drapes. The width and height fundamentals are 34.30 and 53.59 Hz with 0.60 and 0.25 s decays. Manual mode gives all resonances the specified T60.
+In surface mode, decay follows [Rindel's wall encounter rates, equation 8](https://odeon.dk/pdf/A26-ActaAcustica_102_2016_Rindel.pdf#page=2), plus air loss. The floor uses the integral of squared pressure over the clipped rug footprint. The model assumes real, angle-independent reflection coefficients, rigid mode shapes and a rectangular enclosure. Phase shifts in the wall impedance, low-frequency scattering and damping by equipment inside the room are unresolved. An axial mode can consequently ring for much longer than the average field. For example the Brick studio depth fundamental at 26.38 Hz has a predicted 5.02 s decay between brick and drapes. The width and height fundamentals are 34.30 and 53.59 Hz with 0.60 and 0.25 s decays. Manual mode gives all resonances the specified T60.
 
 Fourth-order Butterworth low and high branches give complementary **power** for the modal and diffuse tails. A sine sweep test checks the sum of squared gains. A second test compares the resulting tail with a separate long image-source sum. For 16 source positions and two omni receivers each, enumerate mirrored cells reachable in 500 ms, multiply the corresponding 125 Hz wall pressure gains once per bounce, divide by distance and interpolate the delay between adjacent samples. Exclude paths shorter than the common modal gate. Average squared DFT magnitudes over placements and bins within 0.75–1.25 times the crossover. All three columns use the same 48 kHz, 24,000-sample window and unit impulse at one metre. Values in dB are transfer levels.
 
 | Room | Crossover | Long image sum | Standing waves on | Diffuse only |
 | --- | ---: | ---: | ---: | ---: |
 | Booth | 101.7 Hz | 4.50 | 3.42 | −2.51 |
-| Studio | 104.3 Hz | 0.91 | 0.70 | −2.70 |
+| Brick studio | 104.3 Hz | 0.91 | 0.70 | −2.70 |
+| Studio | 104.3 Hz | −1.44 | −2.27 | −3.56 |
 | Garage | 115.5 Hz | 7.23 | 6.25 | 4.24 |
 | Hall | 57.2 Hz | −1.29 | −2.29 | −3.07 |
 
@@ -1124,6 +1125,8 @@ The per-frame scratch log reserves 72 entries for ordered control changes and co
 The master trim and mute apply to the mix and raw monitor. Peak overload is detected before the optional soft knee at 0.85. The meter tracks the final sample magnitude. Disabling protection preserves over-unity float samples. Neither reading estimates intersample peaks.
 
 ### Full performances with the room enabled
+
+In this comparison and the historical timing tables below, Studio denotes the original room, now called Brick studio.
 
 Compare the pre-room engine at `8cac2fdb` and the geometry engine at `0e3eb9f8` with the same event streams and solved plates. Use the first 20 seconds, or the available duration, of all 23 MusicDelta drum stems in [MDB Drums](https://github.com/CarlSouthall/MDBDrums). Use the annotated subclass and approximate velocity from nearby MIDI where available, with repeatable variation. Omit unmapped tambourine hits. Use matching kit styles, convert the references from 44.1 to 48 kHz and fold both sides to mono. Weight titles equally. The seven reserved titles were FusionJazz, CoolJazz, Country1, Shadows, Punk, 80sRock and Reggae. These recordings have also been used in earlier studies.
 
@@ -1187,3 +1190,157 @@ The current 128-frame Formed maximum of 6,493.5 µs included 6,465.3 µs of rend
 For 129 edits per control, reusing the room spectrum and unchanged pressure projections cut median Studio preparation time from about 177 to 4 µs for a send, 183 to 10 µs for a level and 221 to 51 µs for a mic angle. The corresponding Detailed values were 220 to 5, 229 to 12 and 276 to 63 µs. These measure preparation alone. A real resize still invalidates the room and cost about 50 µs more in these runs. Reusing the same ringing field across a mic move kept the rendered fingerprints unchanged. Returning removed instruments' delay histories to the producer reduced median time to retire 13 of 19 positions from 212 to 13 µs.
 
 A separate thread-local allocator probe observed zero allocations or frees on the rendering thread over 61,440 samples with 480 live edits, all 19 pieces, worked plates, maximum spill, Detailed reflections and continuous CC4. This checks the exercised paths only. The editor and solver allocate normally. The final cold-start test compares 6,500 samples against an already mounted kit starting with a vented hat and pedal motion. A fresh release render of all 120 comparison WAVs matched the files from before the editor and startup changes byte for byte.
+
+### Post-acoustics audit against `f837ab643`
+
+**Mallets.** Changing a timpani mallet previously left the old weights and lifetime on the kettle. The common resonator now uses the soft reference and a 5.4 s starting lifetime before construction losses. Strike coloration lives at contact. No ongoing vibration changes decay when the player picks up another mallet. Each of the four live selections from rest matched a fresh kettle sample for sample over 12,000 frames. Stick, tip, rim tip and buried-beater controls are read during playing. Aperture has its own continuous update. Capsule settings, polarity and levels update pickup projections or routing independently.
+
+**Publication.** A third solved or analytical plate can arrive before the previous 48 ms release completes. The active plate keeps its incoming pressure row when the first replacement queues. Later queued edits replace the pending bank and its projected forces together. The previous row is swapped back through producer-owned storage. While waiting, other changes to this receiving row can lag by the remainder of the release. Detached tails radiate but receive no further pressure. Tests compare the rows themselves through successive solves, analytical switches, microphone motion, snare drive, hi-hat pedal travel and removal. Smooth output alone would have missed the mismatch.
+
+**Pickup and inspection.** Direct cymbal overheads and close spill now use the same three pressure bands as the image paths. For axial direction cosine u, the gains are u, 0.78 + 0.22 |u| and 0.48 + 0.52 |u|. The unit-pressure test checks equal and opposite integrated arrivals above and below the plate, cancellation in the plane and a nonzero short-wave transient. It runs on a level analytical plate and a tilted asymmetric solve. The overheads still scatter phase and emphasize the initial bow and tip components. The low room modes use only the low band. The mechanical transmitter still uses a signed compact dipole and finite-piston factor. The mesh informs modal emission and pressure reception, but predicting angle-dependent far-field radiation per eigenfunction would require signed, frequency-dependent surface velocity for each mode. Multiplying the summed pressure by a second modal directivity would count the same radiation twice.
+
+The chart predicts a unit pressure input before mixer sends, level, polarity switches and EQ. The direct spot input is the local face signal. For early images the selected face emits unit air pressure. These independent inputs exclude motion-dependent local averaging, axial subtraction, impact, wire and bow spectra. The chart includes the close all-pass delay and proximity pole, aligned overhead times, rear impact delay, overhead phase diffusion and kick high-pass response. Spot spill uses the front source, its effective spreading radius and at most a floor bounce, even in Detailed. Internal capsules have no wall images. The virtual pair is labeled as a preview during measured stereo playback. Tests compare complex DFTs against the actual time-domain taps, including snare and cymbal spill at Studio and Detailed, within 0.0002 absolute pressure.
+
+**Isolation.** On the late field, each external close capsule keeps its intended source at unity. Other sources enter at bleed times their individual send within the same instrument group. Closing a send leaves already launched sound free to decay. Internal capsules still have no diffuse pickup. Mechanical excitation sees none of these sends. At full bleed with uniform sends the two spill groups can still share the room and overhead SIMD pack. Partial or custom sends use one lane per destination through the same linear operator. In an alternating before/after test with all sources restruck every 45 blocks, 128 frames and bleed 0.8, the 13-piece median rose from 842–856 to 945–955 µs. For 19 pieces at unity it stayed around 1.4 ms. At zero bleed the 19-piece median rose from 1.18–1.20 to 1.34–1.38 ms. These isolated comparisons preceded the quadrature change. Direct quality remains the completely dry option.
+
+#### Pressure convergence
+
+For each receiving surface, place a snare 0.53 m radially and 0.28 m along the surface normal, at twelve equally spaced azimuths starting on the local radial axis. Use the default kit placement axes. For solved metal, replace the default crash’s top design with Six, Uneven, HandWorked or Practice. For the tom, change batter lugs 3 and 1 (zero based) by +120 and −90 cents respectively. Compare direct and floor paths separately. Use both faces in the summed squared generalized loads. For the waveform, inject one unit front impulse and render 8,192 raw frames at 48 kHz. This tests the projected receiver in isolation, without the network gain limit, microphone processing or a played note. The reference retains all eligible families at 40 rings × 96 angles. All variants keep the existing ka ≤ 9 and membrane family cutoffs.
+
+| 20 rings × 48 angles | Mean direct force energy retained | Floor | Mean absolute band error |
+| --- | ---: | ---: | ---: |
+| 4 families | 87.0% | 84.1% | 3.63 dB |
+| 8 families | 90.9% | 96.6% | 1.59 dB |
+| 16 families | 96.3% | 99.5% | 0.30 dB |
+| Adaptive, up to 16 | 96.3% | 99.5% | 0.33 dB |
+
+Force fractions divide by all eligible loads at the same quadrature, averaging the seven surface ratios equally. Band errors compare against the finer reference after summing spectral power over angles, with boundaries near 200, 500, 1,000 and 2,000 Hz. The old 8 × 24 grid with four families gave 5.17 dB. Even with 48 slots the analytical crash had 181% relative waveform error on that grid. Increasing angular resolution alone to 48 at eight rings and sixteen families gave 54%, then twenty rings gave 6.7%. A uniform-field regression rejects spurious net loads on opposed analytical lobes.
+
+| Receiver | Mean retained | Direct or floor, lower force fraction | Relative waveform error |
+| --- | ---: | ---: | ---: |
+| Floor tom with +120 and −90 cent lug offsets | 7.0 | 100.0% | 0.2% |
+| Analytical crash | 8.2 | 99.9% | 6.9% |
+| Analytical ride | 9.2 | 100.0% | 0.9% |
+| Six holes | 14.2 | 99.4% | 3.4% |
+| Uneven cutouts | 16.0 | 91.8% | 10.3% |
+| Hand worked | 11.7 | 100.0% | 4.4% |
+| Practice sheet | 16.0 | 82.9% | 8.2% |
+
+The error is the mean of the two path-wise RMS differences divided by reference RMS over all angles. These are numerical convergence measures. They do not establish perceptual equivalence. Directional variation matters. The coefficient of variation of direct response energy over angles was 0.07 for the analytical crash and 0.64 for the hand-worked plate, including the source orientation. Above 2 kHz the reference reflected responses ranged from −36.1 dB relative to total for the analytical crash to −7.7 dB for the practice sheet. The actual floor return can be very quiet after path loss.
+
+Discarding pairs solely by predicted reradiation left only 6.6% of generalized force energy in the worse tom path and raised relative waveform error to 93.4%. Keep the largest sixteen by radiation score, then trim the weakest SIMD pairs only while both cumulative score and squared load discarded remain below 0.05% of their respective shortlists. That bound applies inside the shortlist. The uneven cutouts and practice sheet show why it cannot guarantee 99.95% of all available force. Accumulation stays ordered. Full-sympathy roll decay and crowded-network gain bounds are separate stability tests.
+
+Median of seven mean single-link preparation times rose from 56 to 269 µs before caching patch coordinates and omitting unused faces. In a standalone 19-voice repeated-strike probe at unity bleed, medians were approximately 1.43, 1.59, 1.76 and 1.73 ms per 128 samples for four, eight, sixteen and adaptive families respectively. Adaptive retention saved little time in this stress case. It avoids scattering negligible drives into otherwise inactive oscillators. These are separate runs under varying host load.
+
+#### Why the original Studio rang
+
+At the corner of a rigid rectangular box the expected complex modal coordinate times the omni pickup is
+
+`4πc² · 2^d · exp((−3 ln(10)/T60 + iω)t) / (Vω Fs)`
+
+for an impulse of unit front pressure at one metre. Here d counts nonzero order components, V is volume and Fs is the audio rate. The pressure is the imaginary component. The directional velocity pickup reads the real component in quadrature. In 4 and 6 m cubes at Live and Detailed budgets, the actual launch, triangular 16:1 decimation and pole steps agreed within 0.002% of the undamped amplitude per retained mode, including all three equal-frequency fundamentals. The test centers the pulse on a decimator tick. The normalized triangle then contributes 1/16, cancelling the 16 in the low-rate pole residue. Separate tests sweep all sixteen offsets, measure the directional transfer through interpolation and crossover, and check pressure nodes against velocity maxima. Mode count changes bandwidth. There is no per-bank normalization or all-mode gain knob.
+
+The onset gate is one diagonal flight plus a decimation interval, with one further interval of interpolation latency accounted for in the pole phase and attenuation. The diffuse and modal filters partition late power. A diagonal is a causal lower bound for the modeled late branch, not an exact partition by image order. A few long explicit reflections can still overlap it. The long-image test estimates aggregate crossover error, not a phase match at every seat. Direction-dependent pressure, the polarity of the two emitting faces and the mixer also preclude using an isolated room Green function as an end-to-end drum calibration.
+
+In the original 5 × 6.5 × 3.2 m room every purely longitudinal mode sees heavy curtains opposite bare brick. The model uses the 125 Hz material band for all these modes, including 26.38 Hz. Each gets **5.02 s** even though the predicted average low-band decay is 0.39 s. The first five sit at 26.38, 52.77, 79.15, 105.54 and 131.92 Hz. A single material substitution on the front wall gives **1.26 s** with drywall, average 0.34 s, while retaining the room dimensions, mic positions and standing-wave normalization. Studio now starts with that wall. **Brick studio** recalls the previous configuration. Saved rooms store the surfaces themselves.
+
+Replayed the same first 20 s of the 23 annotated kit excerpts with solved plates. Compare the ensemble mean of per-track median tail levels at 94–114 ms relative to the peak of the first 25 ms. The last column is mean within-track power fraction from 0 to 35 Hz, using 96,000-sample Welch windows.
+
+| Current render | Tail, all 23 | Tail, seven held out | Below 35 Hz |
+| --- | ---: | ---: | ---: |
+| Brick studio, modes off | −13.81 dB | −12.09 dB | 0.50% |
+| Brick studio, modes on | −9.61 dB | −10.45 dB | 5.47% |
+| Studio, modes on | −14.07 dB | −13.54 dB | 1.55% |
+
+The earlier 4.11 dB increase reproduced at 4.20 dB here. A third-order 150 Hz high-pass applied during measurement reduced the gap to 1.70 dB and 220 Hz reduced it to 0.73 dB. The controlled room actually has *less* sustain than the recorded −12.22 dB average. This is a preset decision about excessive bass, without using the unknown mix as a physical target.
+
+**External check.** Used all 130 omnidirectional 96 kHz responses in the [Queen Mary C4DM classroom dataset](https://isophonics.net/content/room-impulse-response-data-set) for analysis only. No audio is included. Downsample to 4 kHz, window 40–500 ms, zero-pad to 0.25 Hz bin spacing and average linear power across the grid. In a nominal 7.5 × 9 × 3.5 m box at 343 m/s the (0,2,0), (1,1,1) and (2,2,1) frequencies are 38.11, 57.33 and 77.10 Hz. Nearby measured peaks are 38.00, 57.75 and 77.25 Hz. The respective 10th–90th percentile spreads across positions are 12.7, 13.4 and 12.3 dB. Several possible orders overlap. This supports checking spatial variability and peak locations, without identifying unique modes or an absolute residue. The 70–140 Hz median band energy at 1.0 and 1.5 s was nearly unchanged, making a full-tail decay fit unreliable. Neither the source spectrum nor the walls represent the modeled Studio.
+
+#### Reciprocal room pressure
+
+Kept the optional first-order mechanical returns. Did not connect the listening field back to the oscillators. In the axial regression, moving the emitter or an omni receiver from the wall to the half-width node drops energy below 10⁻¹⁰ of the wall case. The velocity pickup at that same node retains more than half the wall pressure energy. Feeding a directional microphone sample back would therefore apply force at a pressure null, even before considering sends, solo, bleed or level.
+
+A separate mechanical field would need a source in calibrated volume velocity and a matching pressure-to-generalized-force projection. Integrate the signed chamber basis over both receiving faces in world coordinates. Use that same overlap, transposed with modal mass and area factors, at launch. The present acceleration transient, fitted sensitivities and compact piston approximation do not form that power-conjugate pair. Also, an aggregate coordinate loses emitter identity. Removing self-return would require per-source state or an equivalent subtraction, and a late residual would need to exclude the direct and selected image kernels with a causal transition. A test for this design should bound total stored energy after the last hit, including nearly coincident drum and room resonances, with identical mechanical traces across arbitrary mixer edits. A gain chosen just to prevent runaway would establish none of those properties. No late mechanical feedback or self-return is enabled.
+
+#### Where the time went
+
+Separate diagnostic build, 2,400 × 128 frames per case, original brick room. The table reports rounded percentages of measured stream time in nested timestamp scopes with child intervals removed from their parents. The impact column covers hand and beater contact. Rim closure, wire and cymbal nonlinear work also appears in the rest of the voice. The room column includes diffuse injection, feedback, readout and crossover. The pole column includes low-rate launch, pole rotation and pressure observation. Image time includes the room direct tap in the same bank. The overhead and close column includes history writes and the cost of dispatching child probes. Columns exclude some routing and iterator work.
+
+| Workload | Voice excluding next three | Contact | Bend | Modal step and radiation | Sympathy | Direct mics and history | Spill | Image paths | Room | Poles | Console | Input dispatch |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Groove | 11.6 | 1.8 | 0.4 | 7.9 | 17.8 | 17.4 | 8.9 | 11.5 | 12.0 | 4.4 | 1.8 | 0.1 |
+| Adjustment | 9.6 | 2.1 | 0.7 | 7.7 | 19.4 | 20.9 | 10.1 | 10.1 | 10.9 | 4.2 | 0.9 | 0.1 |
+| Pedal | 10.7 | 2.3 | 0.8 | 8.0 | 21.7 | 17.5 | 10.5 | 10.4 | 9.5 | 4.3 | 0.9 | 0.3 |
+| Detailed + W + R | 9.6 | 2.1 | 0.7 | 7.6 | 30.1 | 15.8 | 9.8 | 14.2 | 4.4 | 1.6 | 0.8 | 0.3 |
+
+These are approximate shares. A short empty scope recorded about 29 counter ticks and the entire wrapper about 98. Subtracting that standalone overhead per call gave impossible negative estimates on some inlined paths, so the table retains probe overhead. Short spill calls are especially sensitive. A separate 7,549-sample hardware cycle profile of uninstrumented Formed and Adjust, including preparation, attributed 20.47% to SIMD pressure reception, 5.50% to spill, 5.45% to image fills and 3.87% to chamber stepping. Both methods identify acoustic coupling as an important partitioning cost.
+
+In the diagnostic pedal run, median thread CPU was 3,826 µs in the 54 all-instrument strike blocks versus 3,179 µs outside the first 512 frames of each cycle. Detailed with reflections gave 3,881 versus 3,269 µs. In Adjust, the 90 blocks rendering a release had a median of 3,646 µs, the 400 update blocks 3,841 µs, and the whole run 3,375 µs. These sets overlap. The largest block sums spent inside mount and release scopes were about 123 and 494 µs respectively, including the old voice inside release. In the pedal test the touch scope peaked near 69 µs. The allocator probe covered 61,440 rendered frames, 480 edits, plate swaps, removal and reinstatement, CC4 and room switching with zero rendering-thread allocations or frees.
+
+The slowest instrumented Detailed block was block 1,517, away from the 45-block all-voice strike grid. Voice stepping, pressure reception, images and room processing were all elevated together. Bend ran twice per continuously active voice in each 128-frame block and accounted for less than 1% overall. There was no unique contact or modal-update spike explaining all outliers. Subnormal arithmetic was not independently counted. No flush-to-zero or fast-math changes were made. Future partitioning should preserve the read-before-write pressure barrier and ordered receiver sums, budget separately for release tails and distribute independent capsule work. No parallel scheduler is included.
+
+#### Final release callback matrix
+
+The release harness ran on logical CPU 14 at 48 kHz using the new Studio. The deadlines for 32, 64, 128 and 256 frames were 667, 1,333, 2,667 and 5,333 µs respectively. Each cell gives elapsed median / p99 / p99.9 / maximum in µs, then missed deadlines. Rows total 307,200 frames each per block size. W enables standing waves, R enables reflected coupling. Formed strikes all 19 instruments together every 120 ms with geometry-derived modes installed on the cymbals. Pedal adds 1 kHz CC4. Spill also opens every bleed send. Room quality rows use the Spill workload. The four-size Groove uses solved plates. The separate analytical Groove, Cymbals and Kit rows have no construction solves. The host was shared and other build or analysis jobs overlapped some rows. The changing background load limits comparisons between cells. Spill and Studio + W use the same settings and produce identical PCM, giving a control for that variation.
+
+
+| Load | 32 frames | 64 frames | 128 frames | 256 frames |
+| --- | ---: | ---: | ---: | ---: |
+| Groove | 248 / 636 / 1456 / 2240 · 84 | 512 / 1013 / 1583 / 2077 · 11 | 1028 / 1622 / 2102 / 2120 · 0 | 2102 / 3516 / 4495 / 4716 · 0 |
+| Formed | 540 / 1258 / 1622 / 2545 · 472 | 1101 / 2663 / 3552 / 4898 · 263 | 2200 / 3940 / 5622 / 6665 · 156 | 4502 / 10519 / 15203 / 17728 · 133 |
+| Pedal | 554 / 1518 / 2565 / 4871 · 606 | 1168 / 3025 / 5025 / 6546 · 1458 | 2714 / 8391 / 18534 / 31059 · 1236 | 4754 / 8761 / 10754 / 11602 · 209 |
+| Spill | 524 / 1079 / 1554 / 2481 · 859 | 1034 / 2080 / 3750 / 4847 · 424 | 2098 / 4021 / 5675 / 7310 · 192 | 4070 / 7683 / 10134 / 10487 · 82 |
+| Groove (analytical) | — | — | 940 / 1895 / 2550 / 2918 · 2 | — |
+| Cymbals | — | — | 1566 / 3328 / 4248 / 5828 · 58 | — |
+| Kit | — | — | 2056 / 4219 / 5658 / 6497 · 138 | — |
+| Formed (repeat) | — | — | 2117 / 3744 / 5236 / 7899 · 135 | — |
+| Adjust | — | — | 2326 / 4974 / 8704 / 9855 · 854 | — |
+| Direct | 421 / 977 / 2135 / 3103 · 432 | 841 / 1801 / 2722 / 2994 · 415 | 1589 / 2593 / 3578 / 4373 · 21 | 3297 / 5340 / 6987 / 7573 · 13 |
+| Live + W | 469 / 814 / 1408 / 2327 · 178 | 926 / 1675 / 2645 / 3163 · 132 | 1868 / 2662 / 3489 / 3739 · 23 | 3803 / 5978 / 7274 / 8676 · 21 |
+| Studio | 469 / 889 / 1455 / 1729 · 204 | 988 / 1825 / 2953 / 3094 · 177 | 1870 / 3674 / 4938 / 6434 · 85 | 3868 / 7271 / 10067 / 10762 · 45 |
+| Studio + W | 504 / 1273 / 2395 / 3124 · 241 | 967 / 1933 / 3185 / 3792 · 175 | 1931 / 2905 / 3482 / 4358 · 52 | 3855 / 6152 / 7645 / 7843 · 24 |
+| Studio + W + R | 513 / 864 / 1558 / 2940 · 235 | 1024 / 1502 / 1823 / 2060 · 143 | 2103 / 2770 / 3631 / 4016 · 34 | 4133 / 5940 / 6718 / 6733 · 25 |
+| Detailed | 506 / 949 / 1522 / 2337 · 222 | 2011 / 3634 / 6267 / 7220 · 2803 | 4761 / 7905 / 14342 / 15426 · 2386 | 8906 / 27096 / 33590 / 48302 · 1193 |
+| Detailed + W | 1108 / 2096 / 3490 / 5163 · 9448 | 2411 / 4306 / 8828 / 14862 · 4780 | 4711 / 11417 / 15868 / 16169 · 2396 | 9044 / 12696 / 23932 / 28301 · 1200 |
+| Detailed + W + R | 1345 / 3006 / 6168 / 8042 · 9600 | 2592 / 4886 / 8674 / 10550 · 4800 | 5586 / 9645 / 17630 / 23035 · 2400 | 5862 / 11642 / 15284 / 15329 · 814 |
+
+| 128-frame load | Mean elapsed µs | Peak thread CPU µs | CPU at slowest elapsed block µs | CPU misses | Grid starts in 20 highest CPU blocks |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Groove | 1065.1 | 2053.8 | 1979.5 | 0 | — |
+| Formed | 2287.6 | 6362.2 | 6362.2 | 142 | 0 |
+| Pedal | 3220.0 | 6509.2 | 5742.3 | 1185 | 8 |
+| Spill | 2214.9 | 6889.6 | 6889.6 | 171 | 0 |
+| Groove (analytical) | 986.5 | 2687.2 | 2687.2 | 1 | — |
+| Cymbals | 1651.2 | 5740.1 | 5740.1 | 54 | 1 |
+| Kit | 2175.0 | 6100.6 | 5910.9 | 132 | 0 |
+| Formed (repeat) | 2209.0 | 7297.1 | 7297.1 | 121 | 1 |
+| Adjust | 2541.8 | 8684.3 | 8684.3 | 802 | 2 |
+| Direct | 1649.3 | 4351.7 | 4351.7 | 15 | 2 |
+| Live + W | 1910.8 | 3697.7 | 3697.7 | 20 | 2 |
+| Studio | 1953.1 | 6085.8 | 6085.8 | 76 | 2 |
+| Studio + W | 1985.3 | 4292.3 | 4292.3 | 49 | 3 |
+| Studio + W + R | 2141.3 | 3937.2 | 3937.2 | 28 | 2 |
+| Detailed | 4847.6 | 8349.4 | 5990.5 | 2377 | 8 |
+| Detailed + W | 4938.1 | 8924.2 | 7575.8 | 2396 | 8 |
+| Detailed + W + R | 5660.6 | 9659.2 | 9590.8 | 2400 | 4 |
+
+**Repeatability.** At 128 frames the slowest Pedal block (119) took 31.06 ms elapsed and 5.74 ms on the rendering thread. Peak thread CPU of 6.51 ms occurred in a different block (1,052). Scheduler delay alone cannot explain the misses. At the same time, comparing raw timings across this run can give the wrong sign for the cost of a feature. For instance, the nominally heavier Spill workload ran faster than Pedal. In an earlier run with the brick wall before the final preparation and spill optimizations, Detailed + W + R had a 2.55 ms median with 557 misses at 128 frames and 1,285 misses at 32 frames. The shared machine’s load changed substantially during the final matrix.
+
+I repeated the first four workloads on CPU 16 and the room sweep on CPU 14. Each used the same 307,200 samples per size. The repeat below reports the 128-frame cases separately so the host variation stays visible.
+
+| Repeat at 128 frames | Median µs | p99 µs | p99.9 µs | Maximum µs | Misses of 2,400 | CPU peak µs | CPU misses |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Groove | 2113 | 3995 | 6461 | 7839 | 89 | 3842 | 49 |
+| Formed | 4582 | 12212 | 16278 | 18884 | 2398 | 11768 | 2396 |
+| Pedal | 4599 | 11701 | 16854 | 20472 | 2391 | 9662 | 2386 |
+| Spill | 2118 | 3577 | 4905 | 6100 | 175 | 6066 | 171 |
+| Direct | 1624 | 3566 | 5256 | 5797 | 113 | 5755 | 111 |
+| Live + W | 1899 | 4004 | 5230 | 5460 | 307 | 5434 | 303 |
+| Studio | 2000 | 3601 | 4167 | 4995 | 166 | 4938 | 166 |
+| Studio + W | 2100 | 5718 | 9048 | 9922 | 409 | 9611 | 408 |
+| Studio + W + R | 2138 | 5757 | 6707 | 8532 | 279 | 8431 | 259 |
+| Detailed | 2137 | 5092 | 7652 | 9241 | 193 | 8818 | 169 |
+| Detailed + W | 2173 | 4106 | 8316 | 9522 | 194 | 9288 | 184 |
+| Detailed + W + R | 2484 | 4565 | 6021 | 6212 | 381 | 5969 | 355 |
+
+The PCM hashes matched across all 48 repeated workload and block-size combinations. The elapsed medians moved in both directions. For Detailed + W + R at 128 frames, the median went from 5.59 to 2.48 ms, leaving only about 0.18 ms of median headroom on the faster run. Of the 381 elapsed misses on that run, 355 blocks exceeded the deadline on thread CPU time alone. At 32 frames the same run missed 2,409 of 9,600 elapsed deadlines and 1,709 on CPU time. These are stress cases without audio device I/O. They justify budgeting for simultaneous work across the kit even when the median fits. The runs cannot isolate a particular cause for every spike or establish a reliable minimum device buffer.

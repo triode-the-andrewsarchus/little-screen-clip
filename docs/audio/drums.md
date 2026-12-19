@@ -151,7 +151,7 @@ Use **Strike** under a strip to bring up its two direct microphone waveforms bes
 
 Factory kits start with the kick pulled back, the snare lifted and low cuts on the kit and stereo pairs to keep bass spill under control. In **Mixer → Balance**, choose **0 dB · No low cuts** to hear those channels without that shaping. **Studio balance** restores the starting faders and cuts. Both leave pan, mutes, compressors, tone shelves, the three percussion strips and the master alone. **Reset all faders to 0 dB** also resets the master and percussion faders and leaves the filters as set.
 
-To hear the kick through the snare mic, solo the snare strip, then strike the kick. Adjust **Kick** under **Bleed into this mic**. The **Kit bleed** control sets the overall strength. The overhead and room sends work independently of close-mic mutes. Each channel has a low cut and two broad shelves. Channel settings follow the saved kit, while solos are temporary.
+To hear the kick through the snare mic, solo the snare strip, then strike the kick. Adjust **Kick** under **Bleed into this mic**. The **Kit bleed** control sets the strength of other instruments. At zero, an external mic still picks up its own drum’s room reflections and tail. Existing tails decay after a send closes. Use **Direct** quality to remove modeled room returns. The overhead and room sends work independently of close-mic mutes. Each channel has a low cut and two broad shelves. Channel settings follow the saved kit, while solos are temporary.
 
 ### Set up stereo overheads
 
@@ -175,9 +175,13 @@ The A/B spacing is a starting choice. For the directional setups see [DPA's ster
 
 ### Place the room pair
 
-Open **Room** and select a room microphone. If you see **Fixed room recording**, click **Use modeled pair**. Start with a room preset, solo the Room strip in **Mixer** and play a loop. Use **Top** for horizontal moves and **Front** or **Side** to adjust height. Check the result in **3D**. **Fit kit** brings the instruments back into view.
+Open **Room** and select a room microphone. If a fixed recording is active, the display previews the virtual pair. Click **Use modeled pair** to hear it. Start with a room preset, solo the Room strip in **Mixer** and play a loop. Use **Top** for horizontal moves and **Front** or **Side** to adjust height. Check the result in **3D**. **Fit kit** brings the instruments back into view.
 
 In **Placement**, choose **Mic**, **Source**, **Kit** or **Rug**. **Stereo bar** keeps the pair together when the kit moves. **Independent** lets you move one stand at a time and aim each microphone at a chosen instrument. The rug and independent stands stay where you put them when the kit moves. Check **Paths** and **Arrivals** to see which reflections reach the selected capsule. Try sliding the rug over a floor bounce while keeping the drum and capsule still.
+
+The **Studio** room uses a drywall front wall to control bass sustain. Try **Brick studio** for the original longer decay. Saved rooms keep their wall materials.
+
+**Unit pressure** shows the transfer before mixer sends, effects and faders. It includes the overhead alignment setting. Choose a different drum’s close mic to inspect spill. Only the direct path and a possible floor bounce are active on that route, even at Detailed quality. An internal kick capsule has no wall reflections. On an instrument’s own close mic, the direct signal comes from the capsule’s face. The source selector changes the reflected component.
 
 ### Find a kick resonance
 
