@@ -1,9 +1,12 @@
 //! Sensor response is applied to the linear optical plate before display
 //! encoding. A full frame may be decimated, while a crop uses native pitch.
 use super::super::controls::{reset_field, reset_slider};
-use super::super::plate::Exposure;
-use egui::{Ui, ecolor::gamma_u8_from_linear_f32};
-use image::{Rgba, RgbaImage};
+use super::super::{
+    detector::{Footprint, Query},
+    plate::Exposure,
+};
+use egui::Ui;
+use image::Rgb32FImage;
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,7 +30,7 @@ enum Stage {
 pub(in super::super) struct Camera {
     pub active: bool,
     size: [f64; 2],
-    pitch: f64,
+    pub(super) pitch: f64,
     native: bool,
     position: [f64; 2],
     pattern: Pattern,
@@ -301,36 +304,72 @@ pub(super) struct Plate<'a> {
     pub h: usize,
     pub mm: [f64; 2],
 }
-impl Plate<'_> {
-    fn sample(&self, x: f64, y: f64, c: usize) -> f32 {
-        let x = (x / self.mm[0] + 0.5) * self.w as f64 - 0.5;
-        let y = (y / self.mm[1] + 0.5) * self.h as f64 - 0.5;
-        if x < -0.5 || y < -0.5 || x >= self.w as f64 - 0.5 || y >= self.h as f64 - 0.5 {
-            return 0.;
-        }
-        let x = x.max(0.);
-        let y = y.max(0.);
-        let (left, top) = (x as usize, y as usize);
-        let (fx, fy) = (x.fract() as f32, y.fract() as f32);
-        let line = |row: usize| {
-            let k = row * self.w;
-            let p = &self.channels[c].0;
-            p[k + left] * (1. - fx) + p[k + (left + 1).min(self.w - 1)] * fx
-        };
-        line(top) * (1. - fy) + line((top + 1).min(self.h - 1)) * fy
-    }
-    fn filtered(&self, x: f64, y: f64, c: usize, r: f64) -> f32 {
-        if r < 1e-10 {
-            return self.sample(x, y, c);
-        }
-        (self.sample(x - r, y - r, c)
-            + self.sample(x - r, y + r, c)
-            + self.sample(x + r, y - r, c)
-            + self.sample(x + r, y + r, c))
-            * 0.25
+#[derive(Clone, Copy)]
+struct SensorGrid {
+    size: [usize; 2],
+    bin: f64,
+    offset: [f64; 2],
+    pitch_mm: f64,
+    radius: f64,
+}
+
+impl SensorGrid {
+    fn position(self, x: usize, y: usize) -> [f64; 2] {
+        std::array::from_fn(|i| {
+            (([x, y][i] as f64 + 0.5) * self.bin + self.offset[i]) * self.pitch_mm
+        })
     }
 }
-fn gaussian(rng: &mut StdRng) -> f64 {
+
+// Use identical quadrature points for exposure and detector replay.
+fn photosite(x: f64, y: f64, r: f64, mut visit: impl FnMut(f64, f64, f32)) {
+    if r < 1e-10 {
+        visit(x, y, 1.);
+    } else {
+        for a in [x - r, x + r] {
+            for b in [y - r, y + r] {
+                visit(a, b, 0.25);
+            }
+        }
+    }
+}
+
+fn interpolation(
+    x: f64,
+    y: f64,
+    mm: [f64; 2],
+    w: usize,
+    h: usize,
+) -> Option<[(usize, usize, f32); 2]> {
+    let coord = |p: f64, d: f64, n: usize| {
+        let t = (p / d + 0.5) * n as f64 - 0.5;
+        if t < -0.5 || t >= n as f64 - 0.5 {
+            return None;
+        }
+        let t = t.max(0.);
+        let i = t as usize;
+        Some((i, (i + 1).min(n - 1), t.fract() as f32))
+    };
+    Some([coord(x, mm[0], w)?, coord(y, mm[1], h)?])
+}
+
+impl Plate<'_> {
+    fn sample(&self, x: f64, y: f64, c: usize) -> f32 {
+        let Some([(l, r, fx), (t, b, fy)]) = interpolation(x, y, self.mm, self.w, self.h) else {
+            return 0.;
+        };
+        let p = &self.channels[c].0;
+        let line = |j: usize| p[j * self.w + l] * (1. - fx) + p[j * self.w + r] * fx;
+        line(t) * (1. - fy) + line(b) * fy
+    }
+    fn filtered(&self, x: f64, y: f64, c: usize, r: f64) -> f32 {
+        let mut value = 0.;
+        photosite(x, y, r, |u, v, w| value += w * self.sample(u, v, c));
+        value
+    }
+}
+
+pub(in super::super) fn gaussian(rng: &mut impl Rng) -> f64 {
     (-2. * (1. - rng.random::<f64>()).ln()).sqrt()
         * (std::f64::consts::TAU * rng.random::<f64>()).cos()
 }
@@ -414,12 +453,7 @@ impl Camera {
         let levels = ((1_u32 << self.bits) - 1) as f64;
         ((noisy / (self.well * bin * bin)).clamp(0., 1.) * levels).round() as f32 / levels as f32
     }
-    pub(super) fn capture(
-        &self,
-        plate: Plate,
-        limit: usize,
-        cancel: &AtomicBool,
-    ) -> Option<Exposure> {
+    fn grid(&self, limit: usize) -> SensorGrid {
         let [nx, ny] = self.dimensions().map(|n| n as usize);
         let bin = if self.native {
             1.
@@ -428,16 +462,58 @@ impl Camera {
         };
         let size = |n: usize| ((n as f64 / bin).round() as usize).clamp(2, limit);
         let (w, h) = (size(nx), size(ny));
-        let area = |axis: usize, count: usize, n: usize| {
+        let offset = std::array::from_fn(|i| {
+            let n = [nx, ny][i];
             let start = if self.native {
-                ((n - count) as f64 * self.position[axis]).round()
+                ((n - [w, h][i]) as f64 * self.position[i]).round()
             } else {
                 0.
             };
-            move |i: usize| ((i as f64 + 0.5) * bin + start - 0.5 * n as f64) * self.pitch * 0.001
-        };
-        let (px, py) = (area(0, w, nx), area(1, h, ny));
-        let radius = self.pitch * 0.0005 * (self.lowpass.powi(2) + (bin * bin - 1.) / 3.).sqrt();
+            start - 0.5 * n as f64
+        });
+        SensorGrid {
+            size: [w, h],
+            bin,
+            offset,
+            pitch_mm: self.pitch * 0.001,
+            radius: self.pitch * 0.0005 * (self.lowpass.powi(2) + (bin * bin - 1.) / 3.).sqrt(),
+        }
+    }
+
+    pub(super) fn footprint(
+        &self,
+        q: Query,
+        mm: [f64; 2],
+        w: usize,
+        h: usize,
+    ) -> Option<Footprint> {
+        let grid = self.grid(w.max(h).clamp(2, 4096));
+        let (x, y) = (q.x as usize, q.y as usize);
+        if x >= grid.size[0] || y >= grid.size[1] {
+            return None;
+        }
+        let [u, v] = grid.position(x, y);
+        let mut footprint = Footprint::default();
+        photosite(u, v, grid.radius, |a, b, weight| {
+            if let Some([(l, r, fx), (t, d, fy)]) = interpolation(a, b, mm, w, h) {
+                for (i, wi) in [(l, 1. - fx), (r, fx)] {
+                    for (j, wj) in [(t, 1. - fy), (d, fy)] {
+                        footprint.add([i, j], f64::from(weight * wi * wj));
+                    }
+                }
+            }
+        });
+        Some(footprint)
+    }
+    pub(super) fn capture(
+        &self,
+        plate: Plate,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> Option<Exposure> {
+        let grid = self.grid(limit);
+        let [w, h] = grid.size;
+        let bin = grid.bin;
         let mut raw = Raw {
             camera: self,
             w,
@@ -451,7 +527,8 @@ impl Camera {
                 return None;
             }
             for x in 0..w {
-                let sample = |c| plate.filtered(px(x), py(y), c, radius);
+                let [u, v] = grid.position(x, y);
+                let sample = |c| plate.filtered(u, v, c, grid.radius);
                 let energy = if self.pattern == Pattern::Mono {
                     0.2126 * sample(0) + 0.7152 * sample(1) + 0.0722 * sample(2)
                 } else {
@@ -461,31 +538,76 @@ impl Camera {
             }
             plate.progress.advance();
         }
-        let pixels = RgbaImage::from_fn(w as u32, h as u32, |x, y| {
-            if x == 0 {
-                plate.progress.advance();
+        let mut linear = Rgb32FImage::new(w as u32, h as u32);
+        for (y, row) in linear.rows_mut().enumerate() {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
             }
-            let encode = |v: f32| {
-                if self.stage == Stage::Linear {
-                    (v * 255.).round() as u8
-                } else {
-                    gamma_u8_from_linear_f32(v)
-                }
-            };
-            let [r, g, b] = raw.color(x as usize, y as usize).map(encode);
-            Rgba([r, g, b, 255])
-        });
-        Some(Exposure {
-            pixels,
-            height_ratio: (h * plate.w) as f32 / (w * plate.h) as f32,
-            fraction: plate.channels.iter().map(|c| c.1).sum::<f32>() / 3.,
-        })
+            for (x, pixel) in row.enumerate() {
+                pixel.0 = raw.color(x, y);
+            }
+            plate.progress.advance();
+        }
+        Exposure::develop(
+            linear,
+            (h * plate.w) as f32 / (w * plate.h) as f32,
+            plate.channels.iter().map(|c| c.1).sum::<f32>() / 3.,
+            self.stage != Stage::Linear,
+            cancel,
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn replay_weights_match_filtered_sensor_integrals_across_crops_and_edges() {
+        let (w, h) = (19, 26);
+        let mm = [3.5, 2.9];
+        let data = [(
+            (0..w * h).map(|i| (i as f32 * 0.3).sin().powi(2)).collect(),
+            1.,
+        )];
+        let plate = Plate {
+            progress: &Default::default(),
+            channels: &data,
+            w,
+            h,
+            mm,
+        };
+        for native in [false, true] {
+            for lowpass in [0., 0.9] {
+                let camera = Camera {
+                    size: [4., 3.],
+                    pitch: 10.,
+                    native,
+                    lowpass,
+                    position: [0.83, 0.04],
+                    ..Camera::default()
+                };
+                let grid = camera.grid(w.max(h));
+                for y in 0..grid.size[1] {
+                    for x in 0..grid.size[0] {
+                        let q = Query {
+                            x: x as u32,
+                            y: y as u32,
+                            channel: 0,
+                        };
+                        let taps = camera.footprint(q, mm, w, h).unwrap().taps;
+                        let actual: f64 = taps
+                            .iter()
+                            .map(|&([i, j], k)| k * f64::from(data[0].0[j * w + i]))
+                            .sum();
+                        let [u, v] = grid.position(x, y);
+                        let expected = plate.filtered(u, v, 0, grid.radius);
+                        assert!((actual - f64::from(expected)).abs() < 2e-7);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn all_bayer_phases_reconstruct_constant_color_at_borders() {
         for pattern in [Pattern::Rggb, Pattern::Bggr, Pattern::Grbg, Pattern::Gbrg] {
@@ -518,6 +640,46 @@ mod tests {
         assert_eq!(c.digital(2., 1., &mut rng), 1.);
         assert_eq!(c.digital(-1., 1., &mut rng), 0.);
     }
+    #[test]
+    fn float_detector_retains_adc_levels_and_post_matrix_negative_samples() {
+        let mut camera = Camera {
+            size: [1., 1.],
+            pitch: 10.,
+            shot: false,
+            read: 0.,
+            bits: 12,
+            ev: 0.,
+            wb: [1.; 3],
+            matrix: [[-1., 0., 0.], [0., 1., 0.], [0., 0., 2.]],
+            stage: Stage::Linear,
+            ..Camera::default()
+        };
+        let data = [0.5, 0.25, 2.].map(|v| (vec![v; 64], 1.));
+        let measure = |camera: &Camera| {
+            camera
+                .capture(
+                    Plate {
+                        progress: &Default::default(),
+                        channels: &data,
+                        w: 8,
+                        h: 8,
+                        mm: [2., 2.],
+                    },
+                    8,
+                    &false.into(),
+                )
+                .unwrap()
+        };
+        let linear = measure(&camera);
+        let color = linear.linear[(3, 3)].0;
+        assert_eq!(color, [2048. / 4095., 1024. / 4095., 1.]);
+        assert_eq!(linear.pixels[(3, 3)].0, [128, 64, 255, 255]);
+        camera.stage = Stage::Output;
+        let output = measure(&camera);
+        assert_eq!(output.linear[(3, 3)].0, [-color[0], color[1], 2.]);
+        assert_eq!(output.pixels[(3, 3)].0, [0, 137, 255, 255]);
+    }
+
     #[test]
     fn pixel_pitch_crop_and_seed_repeat() {
         let c = Camera {

@@ -1,26 +1,39 @@
 //! Small-angle and geometric rays share the same interactive work surface.
+mod branch;
 mod canvas;
 mod capture;
 mod catalog;
 mod controls;
+mod crystal;
 mod custom_glass;
+mod data;
+mod detector;
+mod fresnel;
 mod grin;
 mod imaging;
 mod inspector;
 mod lens;
 mod light;
+mod lightfield;
+mod material;
 mod paraxial;
 mod picker;
 mod plate;
+mod polarization;
 mod prescription;
 mod preset_browser;
 mod presets;
 mod preview;
 mod probe;
 mod project;
+mod sampling;
 mod snap;
+mod source;
 mod spectrum;
+mod tiles;
 mod trace;
+mod visual;
+mod wave;
 
 use super::{CHANNELS, accent, value, view};
 use Kind::*;
@@ -30,6 +43,10 @@ use trace::{Emission, Kind, Part, V, crossing, trace};
 
 pub(in crate::tools::science) struct Bench {
     capture: capture::Capture,
+    light_field: lightfield::Lab,
+    wave: wave::Lab,
+    author: source::Editor,
+    ray_inspector: polarization::Inspector,
     project: Project,
     files: project::Files,
     undo: egui::util::undoer::Undoer<Project>,
@@ -50,6 +67,10 @@ impl Default for Bench {
     fn default() -> Self {
         Self {
             capture: Default::default(),
+            light_field: Default::default(),
+            wave: Default::default(),
+            author: Default::default(),
+            ray_inspector: Default::default(),
             project: Project::default(),
             files: Default::default(),
             undo: Default::default(),
@@ -80,10 +101,70 @@ fn picker_menu(ui: &mut Ui, label: &str, width: f32, body: impl FnOnce(&mut Ui))
         });
 }
 
+fn back_to_bench(ui: &mut Ui) -> bool {
+    ui.button("Back to bench").on_hover_text("Esc").clicked()
+        || !ui.ctx().text_edit_focused()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+}
+
+#[cfg(test)]
+fn drag_between<T>(h: &mut egui_kittest::Harness<'_, T>, a: Pos2, b: Pos2) {
+    h.hover_at(a);
+    h.step();
+    h.drag_at(a);
+    h.step();
+    h.hover_at(b);
+    h.step();
+    h.drop_at(b);
+    h.step();
+}
+
 impl Bench {
     pub fn drop_photo(&mut self, ctx: &egui::Context, path: &std::path::Path) -> bool {
+        self.preview.close_polarimeter();
+        use data::media::Media;
+        let media = path
+            .extension()
+            .and_then(|v| v.to_str())
+            .and_then(Media::for_extension);
+        if matches!(media, Some(Media::Mask | Media::Field)) {
+            self.light_field.close();
+            self.project.wave.active = true;
+            self.author.editing = false;
+            self.capture.editing = false;
+            if media == Some(Media::Mask) {
+                self.wave.open_mask(ctx, path.to_owned());
+            } else {
+                self.wave.open_field(path.to_owned());
+            }
+            return true;
+        }
+        if media == Some(Media::LightField)
+            || self.light_field.editing && media != Some(Media::Capture)
+        {
+            self.capture.editing = false;
+            self.author.editing = false;
+            self.light_field.editing = true;
+            self.light_field.drop_file(path.to_owned());
+            return true;
+        }
+        if matches!(media, Some(Media::Stokes | Media::Capture)) {
+            self.light_field.close();
+            self.author.editing = false;
+            self.capture.editing = true;
+        }
         if self.capture.editing {
             self.capture.drop_file(ctx, path.to_owned());
+            return true;
+        }
+        if self.author.editing {
+            return self.author.drop_file(ctx, path);
+        }
+        if self.project.wave.active {
+            return self.wave.drop_mask_image(ctx, path, &self.project.wave)
+                || self.wave.drop_exposure(ctx, path, &self.project.wave);
+        }
+        if self.capture.drop_original(ctx, path) {
             return true;
         }
         self.capture.single();
@@ -200,7 +281,11 @@ impl Bench {
                         name,
                         mut project,
                     } => {
-                        project.imaging.active = self.project.imaging.active;
+                        project.imaging.active |= self.project.imaging.active;
+                        if (group, index) == presets::SPLIT_SPOT {
+                            self.page = imaging::Page::Quality;
+                            self.quality = imaging::QualityPanel::polarized(project.scene[0].light);
+                        }
                         self.install(*project);
                         self.presets.active_preset = Some(name.to_owned());
                         self.files.loaded_name = Some(name.to_owned());
@@ -212,15 +297,35 @@ impl Bench {
             }
         });
     }
-    fn toolbar(&mut self, ui: &mut Ui, save: &mut super::ToolExport) {
+    fn toolbar(
+        &mut self,
+        ui: &mut Ui,
+        save: &mut super::ToolExport,
+        photo: &mut super::photo::Photo,
+    ) {
         ui.horizontal_wrapped(|ui| {
             self.layout_menu(ui);
-            self.project_controls(ui, save);
+            self.project_controls(ui, save,photo);
             ui.separator();
             if crate::tools::history(ui, &mut self.undo, &mut self.project) {
                 self.grab = None;
                 self.snap_hud = None;
             }
+            ui.separator();
+            if ui.selectable_label(!self.project.wave.active && !self.project.imaging.active,"Section").clicked() {
+                self.project.wave.active=false;
+                self.project.imaging.active=false;
+            }
+            if ui.selectable_label(!self.project.wave.active && self.project.imaging.active,"Full field").clicked() {
+                self.project.wave.active=false;
+                self.project.imaging.active=true;
+            }
+            if ui.selectable_label(self.project.wave.active,"Wave optics · 4f").clicked() {
+                self.project.wave.active=true;
+                self.detached=false;
+                self.preview.clear();
+            }
+            if self.project.wave.active { return; }
             ui.separator();
             let mode = self
                 .project
@@ -264,18 +369,20 @@ impl Bench {
             {
                 self.camera = Default::default();
             }
+            self.source_menu(ui);
             self.capture.toolbar(ui);
             if self.project.photo() || self.detached {
                 ui.toggle_value(&mut self.detached, "Preview window")
                     .on_hover_text("Show the source and plate in a separate window. Close it to dock them here.");
             }
             ui.separator();
-            ui.selectable_value(&mut self.project.imaging.active, false, "Section")
-                .on_hover_text("Trace one vertical slice and reuse it across the width of the photo");
-            ui.selectable_value(&mut self.project.imaging.active, true, "Full field")
-                .on_hover_text("Trace both image axes through the pupil, following folds and split beams");
-            save.export_status(ui, &["optics.json"]);
+            save.export_status(ui, &["optics.json","optics.lscbench"]);
         });
+        if self.project.wave.active {
+            save.export_status(ui, &["optics.json", "optics.lscbench"]);
+            return;
+        }
+        self.wave.suspend();
         if self.project.imaging.active {
             let sequential = self.project.imaging.sequential(&self.project.scene);
             if !sequential {
@@ -391,14 +498,40 @@ impl Bench {
         photo: &mut super::photo::Photo,
         item: Option<&crate::ClipItem>,
     ) {
+        if self.polarimeter(ui, h, save) {
+            return;
+        }
+        self.poll_original(ui.ctx());
         self.capture.poll(ui.ctx());
+        if self.light_field.editing {
+            self.quality.suspend();
+            self.wave.suspend();
+            self.light_field_editor(ui, h, save);
+            return;
+        }
+        if self.author.editing
+            || self.capture.editing
+            || self.project.wave.active
+            || !self.project.imaging.active
+            || self.page != imaging::Page::Quality
+        {
+            self.quality.suspend();
+        }
+        if self.author.editing {
+            self.source_editor(ui, h, photo, item, save);
+            return;
+        }
         if self.capture.editing {
             self.capture_editor(ui, h, photo.hovering, save);
             return;
         }
         let top = ui.cursor().top();
-        self.toolbar(ui, save);
+        self.toolbar(ui, save, photo);
         let height = (h - ui.cursor().top() + top).max(250.);
+        if self.project.wave.active {
+            self.wave_lab(ui, height, save, photo, item);
+            return;
+        }
         let mut preview_ready = false;
         crate::tools::layout::panes(ui, height, 326., |left, right| {
             egui::ScrollArea::vertical()
@@ -456,7 +589,7 @@ impl Bench {
             let nm = self.project.nm;
             if self.project.photo() {
                 preview_ready = true;
-                self.photo_bench(right, height, nm, photo, item, save);
+                self.photo_bench(right, height, photo, item, save);
             } else {
                 self.preview.clear();
                 self.canvas(right, (height - 112.).max(120.), nm);
@@ -505,38 +638,97 @@ impl Bench {
         &mut self,
         ui: &mut Ui,
         height: f32,
-        nm: f64,
+        photo: &mut super::photo::Photo,
+        item: Option<&crate::ClipItem>,
+        save: &mut super::ToolExport,
+    ) {
+        // A tall optical stack can outgrow a small host window. Keep
+        // both views live, including their shared selection and jobs.
+        let docked = !self.detached && self.receives_image();
+        let compact =
+            (height < 570. || ui.available_width() < 530.) && self.page != imaging::Page::Quality;
+        if !compact {
+            self.photo_workspace(ui, height, photo, item, save);
+            return;
+        }
+        let mut top = false;
+        let mut end = false;
+        if docked {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("Jump to");
+                top = ui.small_button("Apparatus").clicked();
+                end = ui.small_button("Photos").clicked();
+            });
+        }
+        let workspace = if docked {
+            height.max(740.)
+        } else {
+            height.max(370.)
+        };
+        egui::ScrollArea::vertical()
+            .id_salt(("optical-stack", self.page as u8))
+            .auto_shrink([false, false])
+            .min_scrolled_height(0.)
+            .show(ui, |ui| {
+                if top {
+                    ui.scroll_to_cursor(Some(egui::Align::Min));
+                }
+                self.photo_workspace(ui, workspace, photo, item, save);
+                if end {
+                    ui.scroll_to_cursor(Some(egui::Align::Max));
+                }
+            });
+    }
+
+    fn quality_view(
+        &mut self,
+        ui: &mut Ui,
+        h: f32,
+        photo: &super::photo::Photo,
+        save: &mut super::ToolExport,
+    ) {
+        let source = self.capture.photo(photo);
+        egui::ScrollArea::vertical()
+            .id_salt("quality")
+            .min_scrolled_height(0.)
+            .max_height(h.max(0.))
+            .show(ui, |ui| {
+                self.quality.show(ui, &mut self.project, source, h, save)
+            });
+        if let Some(plan) = self.quality.plan.take() {
+            self.page = self.study.load(&self.project, plan);
+        }
+        if let Some(picture) = self.quality.picture.take() {
+            match picture.signal {
+                imaging::Signal::Intensity(shot) => self.wave.receive_picture(
+                    &mut self.project,
+                    sampling::Exposure { shot, linear: true },
+                    picture.span_mm,
+                    &picture.lines,
+                ),
+                imaging::Signal::Stokes(plate) => self.wave.receive_plate(&mut self.project, plate),
+            }
+            self.detached = false;
+            self.preview.clear();
+        }
+    }
+
+    fn photo_workspace(
+        &mut self,
+        ui: &mut Ui,
+        height: f32,
         photo: &mut super::photo::Photo,
         item: Option<&crate::ClipItem>,
         save: &mut super::ToolExport,
     ) {
         let area = ui.available_rect_before_wrap();
         let bottom = ui.cursor().top() + height;
-        if let Some(source) = self.capture.source() {
-            ui.horizontal_wrapped(|ui| {
-                ui.strong("Measured CPL");
-                ui.weak(format!(
-                    "{} × {}   ·   Four exposures   ·   0° relative to the first frame",
-                    source.full.width(),
-                    source.full.height()
-                ));
-            });
-        } else {
+        if !self.photographic_input(ui) {
             photo.poll_input(ui);
             photo.input.show(ui, item);
         }
         if self.project.imaging.active && self.page == imaging::Page::Quality {
-            let source = self
-                .capture
-                .source()
-                .map(|s| s.full)
-                .or_else(|| photo.input.art.as_ref().map(|a| &a.full));
-            let aspect = source.map_or(1., |s| s.width() as f64 / s.height() as f64);
-            let h = bottom - ui.cursor().top();
-            egui::ScrollArea::vertical()
-                .id_salt("quality")
-                .max_height(h)
-                .show(ui, |ui| self.quality.show(ui, &mut self.project, aspect, h));
+            self.quality_view(ui, bottom - ui.cursor().top(), photo, save);
             return;
         }
         let available = (bottom - ui.cursor().top() - 132.).max(160.);
@@ -554,7 +746,7 @@ impl Bench {
         } else if self.project.imaging.active && self.page == imaging::Page::Ghosts {
             imaging::paths(ui, &mut self.project, diagram, &mut self.selected);
         } else {
-            self.canvas(ui, diagram, nm);
+            self.canvas(ui, diagram, self.project.nm);
         }
         if !self.detached {
             if self.receives_image() {
@@ -583,14 +775,7 @@ impl Bench {
         save: &mut super::ToolExport,
     ) {
         if self.receives_image() {
-            let source = self.capture.source().or_else(|| {
-                photo.input.art.as_ref().map(|art| preview::Source {
-                    original: &art.original,
-                    small: &art.small,
-                    full: &art.full,
-                    map: None,
-                })
-            });
+            let source = self.capture.photo(photo);
             let Some(source) = source else {
                 ui.weak("Loading source photo…");
                 return;
@@ -643,7 +828,7 @@ mod tests {
         let original = bench.project.clone();
         bench.picker.placement = Some((Thin, None));
         for key in [egui::Key::Escape, egui::Key::Delete] {
-            let _ = ctx.run_ui(
+            let mut out = ctx.run_ui(
                 egui::RawInput {
                     events: vec![egui::Event::Key {
                         key,
@@ -659,6 +844,7 @@ mod tests {
                     assert!(!ui.input(|i| i.key_pressed(egui::Key::Escape)));
                 },
             );
+            out.textures_delta.clear();
             assert!(bench.picker.placement.is_none());
             assert!(bench.project == original);
             bench.page = imaging::Page::Ghosts;
@@ -687,9 +873,10 @@ mod tests {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, height))),
                     ..Default::default()
                 };
-                let out = ctx.run_ui(raw, |ui| {
+                let mut out = ctx.run_ui(raw, |ui| {
                     bench.show(ui, height - 20., &mut save, &mut photo, None);
                 });
+                out.textures_delta.clear();
                 let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
                 assert!(!primitives.is_empty());
                 for item in primitives {

@@ -306,6 +306,7 @@ fn rename_target(viewer: &mut ViewerSession) -> Option<RenameTarget<'_>> {
         | Flowgraph(_) | Database(_) | Calendar(_) | Mail(_) => RenameTarget::Header,
         Eda(_) => RenameTarget::ReloadEda,
         Embroidery(s) => RenameTarget::Title(&mut s.title),
+        Optical(s) => RenameTarget::Title(&mut s.title),
         VcvPatch(s) => RenameTarget::Stem(&mut s.title),
         Shared(Studio::Sheet(s)) => RenameTarget::Named(&mut s.path, &mut s.title),
         Shared(Studio::Midi(s)) => RenameTarget::Named(&mut s.path, &mut s.title),

@@ -1,14 +1,14 @@
 //! Layouts deliberately contain no external file references. Reuse the current
 //! photograph when loading a layout, including for all emitters and slides.
+mod bundle;
+mod transfer;
+use super::super::photo::Photo;
 use super::{Bench, Emission, Kind::*, Part};
-use crate::{
-    BackgroundJobs,
-    tools::{art::ToolExport, file_input::choose_file},
-};
+use crate::tools::art::ToolExport;
 use egui::Ui;
-use little_clip_core::{file_source::read_file_snapshot, jobs::task::Task};
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
+use transfer::{Load, LoadedProject};
 
 pub(super) const MAX_PARTS: usize = 96;
 fn default_temp_c() -> f64 {
@@ -28,6 +28,10 @@ pub(super) struct Project {
     version: u32,
     #[serde(default)]
     pub imaging: super::imaging::Settings,
+    #[serde(default)]
+    pub wave: super::wave::Settings,
+    #[serde(default)]
+    pub source_design: super::source::Design,
     pub scene: Vec<Part>,
     pub rgb: bool,
     pub count: usize,
@@ -49,6 +53,8 @@ impl Default for Project {
         Self {
             version: 1,
             imaging: Default::default(),
+            wave: Default::default(),
+            source_design: Default::default(),
             scene: vec![source, lens, Part::new(Plate, 300.)],
             rgb: true,
             count: 3,
@@ -108,6 +114,8 @@ impl Project {
         let scene = &result.scene;
         if result.version != 1
             || !result.imaging.valid()
+            || !result.wave.valid()
+            || !result.source_design.valid()
             || scene.len() > MAX_PARTS
             || !(2..=20).contains(&result.count)
             || !(380.0..=780.).contains(&result.nm)
@@ -134,21 +142,40 @@ impl Part {
         self.glass < super::catalog::len()
             && (self.index_offset == 0. || self.ior(780.) >= 1.)
             && self.index_offset.abs() <= 0.1
+            && (!self.refractive() || self.index_offset >= self.min_index_offset())
+            && self.valid_spectra()
             && self.film.valid()
-            && self
-                .lens
-                .as_ref()
-                .is_none_or(|l| self.kind == Thick && l.valid())
-            && self
-                .custom_glass
-                .as_ref()
-                .is_none_or(|g| self.kind == GlassShape && g.valid())
+            && self.limits.valid()
+            && self.finish.valid()
+            && self.valid_profile()
     }
-    fn valid_dims(&self) -> bool {
+
+    fn valid_profile(&self) -> bool {
+        match (
+            &self.light.stress,
+            &self.crystal,
+            &self.lens,
+            &self.custom_glass,
+        ) {
+            (None, None, None, None) => true,
+            (Some(plate), None, None, None) => self.kind == Retarder && plate.valid(),
+            (None, Some(c), None, None) => self.kind == Slab && c.valid(),
+            (None, None, Some(l), None) => self.kind == Thick && l.valid(),
+            (None, None, None, Some(g)) => self.kind == GlassShape && g.valid(),
+            _ => false,
+        }
+    }
+    pub fn min_half(&self) -> f64 {
+        match self.kind {
+            Source | Thin | Plate | Stop | Blocker | SlitMask => 0.0005,
+            _ => 1.,
+        }
+    }
+    pub fn valid_dims(&self) -> bool {
         self.group <= 32
             && self.pos.abs().max() <= 10000.
             && self.angle.abs() <= 180.
-            && (1.0..=500.).contains(&self.half)
+            && (self.min_half()..=500.).contains(&self.half)
             && (5.0..=2000.).contains(&self.focal)
             && (5.0..=5000.).contains(&self.radius)
             && (1.0..=200.).contains(&self.thick)
@@ -165,12 +192,15 @@ impl Part {
             && (1..=24).contains(&self.slit_count)
             && (0.05..=0.95).contains(&self.slit_duty)
             && (-0.5..=0.5).contains(&self.grin_delta)
+            && (16..=512).contains(&self.grin_steps)
+            && (self.kind != Grin || self.gradient(550.).is_ok())
             && (2..=32).contains(&self.fresnel_zones)
     }
 }
 impl super::light::Settings {
     fn valid(&self) -> bool {
         (0.0..=16.).contains(&self.power)
+            && (0.0..=256.).contains(&self.cosine_power)
             && self.axis.abs() <= 180.
             && self.gradient.abs() <= 4000.
             && (0.0..=1.).contains(&self.degree)
@@ -187,19 +217,15 @@ impl super::light::Settings {
     }
 }
 
-type LoadedProject = (Project, Option<String>);
-
 #[derive(Default)]
 pub(super) struct Files {
     path: String,
     pub loaded_name: Option<String>,
     pending: Option<Load>,
-    pending_replace: Option<LoadedProject>,
+    previous: Option<Box<bundle::Workspace>>,
+    scope: bundle::Scope,
+    pending_replace: Option<Box<LoadedProject>>,
     error: Option<String>,
-}
-struct Load {
-    original: Project,
-    job: Task<Result<Option<LoadedProject>, String>>,
 }
 impl Files {
     pub fn export_filename(&self) -> String {
@@ -230,6 +256,8 @@ impl Bench {
     pub(super) fn install(&mut self, project: Project) {
         self.undo.add_undo(&self.project);
         self.project = project;
+        self.ray_inspector = Default::default();
+        self.wave.reset_view();
         self.picker.placement = None;
         self.selected = if self.project.scene.len() > 1 { 1 } else { 0 };
         self.camera = Default::default();
@@ -237,40 +265,18 @@ impl Bench {
         self.grab = None;
         self.snap_hud = None;
     }
-    pub fn open(&mut self, path: Option<PathBuf>) {
-        self.files.error = None;
-        self.files.pending_replace = None;
-        let job = Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
-            let path = match path {
-                Some(p) => Some(p),
-                None => choose_file(
-                    &[
-                        "--title=Open optical layout",
-                        "--file-filter=Optical layout | *.json",
-                    ],
-                    cancel,
-                )?,
-            };
-            let Some(path) = path else { return Ok(None) };
-            let name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .map(ToOwned::to_owned);
-            let bytes = read_file_snapshot(&path, 1024 * 1024).map_err(|e| e.to_string())?;
-            Project::decode(&bytes).map(|p| Some((p, name)))
-        });
-        self.files.pending = Some(Load {
-            original: self.project.clone(),
-            job,
-        });
-    }
-    pub fn project_controls(&mut self, ui: &mut Ui, save: &mut ToolExport) {
+    pub(super) fn project_controls(
+        &mut self,
+        ui: &mut Ui,
+        save: &mut ToolExport,
+        photo: &mut Photo,
+    ) {
         let chooser = clip_studios::ui_ext::is_zenity_available();
         if !chooser {
             ui.add(
                 egui::TextEdit::singleline(&mut self.files.path)
                     .desired_width(165.)
-                    .hint_text("Layout path"),
+                    .hint_text("Layout or project path"),
             );
         }
         if ui
@@ -278,25 +284,39 @@ impl Bench {
                 self.files.pending.is_none() && (chooser || !self.files.path.is_empty()),
                 egui::Button::new("Open…"),
             )
-            .on_hover_text("Open layout with the current photo")
+            .on_hover_text("Open a portable project or reuse the current photo with a JSON layout.")
             .clicked()
         {
-            self.open((!chooser).then(|| PathBuf::from(self.files.path.trim())));
+            self.open(
+                ui.ctx(),
+                photo,
+                (!chooser).then(|| PathBuf::from(self.files.path.trim())),
+            );
         }
         if self.files.pending.is_some() {
             ui.spinner();
-            ui.weak("Opening…");
+            if ui.button("Cancel open").clicked() {
+                self.files.pending = None;
+            }
         }
         let project = self.project.clone();
         let filename = self.files.export_filename();
         save.bytes_export_named(ui, "optics.json", &filename, move |_| {
-            serde_json::to_vec_pretty(&project).map_err(|e| e.to_string())
+            let bytes = serde_json::to_vec_pretty(&project).map_err(|e| e.to_string())?;
+            if bytes.len() > clip_optics::archive::bundle::MAX_LAYOUT {
+                return Err("This layout exceeds 4 MiB. Reduce the number of mask points or spectral samples before saving.".to_owned());
+            }
+            Ok(bytes)
         });
 
-        if let Some((candidate, name)) = self.files.pending_replace.take() {
+        self.portable_menu(ui, save, photo);
+        if let Some(candidate) = self.files.pending_replace.take() {
             let mut decision = None;
             ui.horizontal(|ui| {
-                ui.colored_label(ui.visuals().warn_fg_color, "Layout changed while opening:");
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    "The bench changed while opening.",
+                );
                 if ui.button("Replace anyway").clicked() {
                     decision = Some(true);
                 }
@@ -306,12 +326,10 @@ impl Bench {
             });
             match decision {
                 Some(true) => {
-                    self.install(candidate);
-                    self.files.loaded_name = name;
-                    self.presets.active_preset = None;
+                    candidate.apply(self, photo);
                 }
                 Some(false) => {}
-                None => self.files.pending_replace = Some((candidate, name)),
+                None => self.files.pending_replace = Some(candidate),
             }
         }
         if let Some(e) = self.files.error.take() {
@@ -326,28 +344,6 @@ impl Bench {
                 self.files.error = Some(e);
             }
         }
-    }
-    pub fn poll(&mut self, ctx: &egui::Context) {
-        let Some(load) = &self.files.pending else {
-            return;
-        };
-        let Some(result) = load.job.poll() else {
-            ctx.request_repaint_after(Duration::from_millis(35));
-            return;
-        };
-        match result.map_err(|e| e.to_string()).and_then(|r| r) {
-            Ok(Some((p, name))) if self.project == load.original => {
-                self.install(p);
-                self.files.loaded_name = name;
-                self.presets.active_preset = None;
-            }
-            Ok(Some((p, name))) => {
-                self.files.pending_replace = Some((p, name));
-            }
-            Ok(None) => {}
-            Err(e) => self.files.error = Some(e),
-        }
-        self.files.pending = None;
     }
 }
 
@@ -414,11 +410,19 @@ mod tests {
         let mut bench = Bench::default();
         let mut candidate = Project::default();
         candidate.scene[0].half = 42.;
-        bench.files.pending_replace = Some((candidate.clone(), Some("cooke triplet".into())));
+        bench.files.pending_replace = Some(Box::new(LoadedProject {
+            project: candidate,
+            inputs: None,
+            name: Some("cooke triplet".into()),
+        }));
         bench.files.loaded_name = Some("cooke triplet".into());
         assert_eq!(bench.files.export_filename(), "cooke_triplet.json");
 
-        let (stored, name) = bench.files.pending_replace.take().unwrap();
+        let LoadedProject {
+            project: stored,
+            name,
+            ..
+        } = *bench.files.pending_replace.take().unwrap();
         assert_eq!(stored.scene[0].half, 42.);
         assert_eq!(name.as_deref(), Some("cooke triplet"));
         bench.install(stored);

@@ -28,7 +28,7 @@ pub(super) fn system_focus(scene: &[Part], nm: f64) -> Option<(V, bool)> {
 pub(super) fn component_focals(p: &Part, nm: f64) -> Vec<FocalPoint> {
     match p.kind {
         Thin | Fresnel => {
-            let f = if p.negative { -p.focal } else { p.focal };
+            let f = p.signed_focal();
             vec![
                 FocalPoint {
                     pos: p.world(-f, 0.),

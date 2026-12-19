@@ -3,24 +3,27 @@
 //! preserving relative throughput rather than normalizing away vignetting.
 use super::super::{
     Kind, Part, V,
-    capture::solve::{Map, Pixel},
+    detector::{Parameter, Request},
     light::Stokes,
     plate::{Exposure, Progress, Quality},
+    sampling::Samples,
 };
 use super::{
     Settings,
     train::{Train, pupil_sample},
 };
-use egui::ecolor::{gamma_u8_from_linear_f32, linear_f32_from_gamma_u8};
+mod detector;
 mod paths;
-use image::{GrayImage, RgbaImage};
+pub(in super::super) use super::super::sampling::Input;
+pub(in super::super) use detector::readout;
+use image::Rgb32FImage;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Default)]
 struct Landing {
     x: f32,
     y: f32,
-    weight: [f32; 3],
+    weight: [f32; 4],
     valid: f32,
 }
 impl Landing {
@@ -33,7 +36,12 @@ impl Landing {
             valid: mix(self.valid, other.valid),
         }
     }
-    fn deposit(&self, src: [f32; 3], out: &mut [f32], w: usize) {
+    fn energy(self, src: [f32; 4]) -> f32 {
+        let [i, q, u, v] = self.weight;
+        i * src[0] + q * src[1] + u * src[2] + v * src[3]
+    }
+
+    fn deposit(&self, src: [f32; 4], out: &mut [f32], w: usize) {
         if self.valid <= 1e-5 {
             return;
         }
@@ -46,8 +54,7 @@ impl Landing {
         let ix = x.floor() as isize;
         let iy = y.floor() as isize;
         let (fx, fy) = (x - ix as f32, y - iy as f32);
-        let [i, q, u] = self.weight;
-        let flux = i * src[0] + q * src[1] + u * src[2];
+        let flux = self.energy(src);
         for (row, wy) in [(iy, 1. - fy), (iy + 1, fy)] {
             if row as usize >= h {
                 continue;
@@ -93,6 +100,7 @@ fn extend_edges(grid: &mut [Landing], side: usize) {
 
 #[derive(Clone, Copy)]
 struct Target<'a> {
+    meter: Parameter,
     camera: &'a Train<'a>,
     pairs: &'a [([usize; 2], f64)],
     progress: &'a Progress,
@@ -120,31 +128,35 @@ impl Target<'_> {
             src.light.gradient = 0.;
         }
         let hit = trace(Stokes::emit(&src, row, nm))?;
-        let mut weight = [hit.flux, 0., 0.];
+        let base = self.meter.read(hit.light);
+        let mut weight = [base, 0., 0., 0.];
         if self.measured {
             src.light.degree = 1.;
-            for (i, axis) in [0., 45.].into_iter().enumerate() {
+            for (i, (axis, ellipticity)) in super::super::light::BASIS.into_iter().enumerate() {
                 src.light.axis = axis;
-                weight[i + 1] = trace(Stokes::emit(&src, row, nm))?.flux - hit.flux;
+                src.light.ellipticity = ellipticity;
+                weight[i + 1] = self.meter.read(trace(Stokes::emit(&src, row, nm))?.light) - base;
             }
         }
         if !self.measured && src.light.highlights {
             src.light.degree = 0.;
-            let diffuse = trace(Stokes::emit(&src, row, nm))?.flux;
-            weight = [diffuse, hit.flux - diffuse, 0.];
+            let diffuse = self.meter.read(trace(Stokes::emit(&src, row, nm))?.light);
+            weight = [diffuse, base - diffuse, 0., 0.];
         }
         Some(self.landing(hit, weight, ray.direction.dot(&t.source.axis().push(0.))))
     }
-    fn landing(&self, hit: super::train::Hit, weight: [f64; 3], cos: f64) -> Landing {
+    fn landing(&self, hit: super::train::Hit, weight: [f64; 4], cos: f64) -> Landing {
         let pitch = self.plate_width / self.width as f64;
+        let emission = self.camera.source.angular_radiance(cos);
         Landing {
             // Looking from the back of the plate reverses its horizontal axis.
             x: ((self.width - 1) as f64 * 0.5 - hit.point.x / pitch) as f32,
             y: ((self.height - 1) as f64 * 0.5
                 + hit.point.y * self.height as f64 / (2. * self.camera.plate.half))
                 as f32,
-            weight: weight
-                .map(|a| (a * cos.powi(3) / (1. + hit.slope.norm_squared()).sqrt()) as f32),
+            weight: weight.map(|a| {
+                (a * emission * cos.powi(3) / (1. + hit.slope.norm_squared()).sqrt()) as f32
+            }),
             valid: 1.,
         }
     }
@@ -169,117 +181,172 @@ impl Target<'_> {
         extend_edges(&mut points, self.grid + 1);
         points
     }
+    fn exposures(&self) -> (super::ghosts::Stray, Vec<(Self, f32)>) {
+        let mut stray = self.camera.settings.stray;
+        stray.isolate(
+            stray
+                .only
+                .filter(|path| self.pairs.iter().any(|p| p.0 == *path)),
+        );
+        let mut paths = vec![];
+        if !stray.active || stray.only.is_none() {
+            paths.push((*self, 1.));
+        }
+        if stray.active {
+            for &(pair, _) in self.pairs {
+                if stray.only.is_some_and(|path| path != pair) {
+                    continue;
+                }
+                let rays = if stray.only.is_some() {
+                    self.rays
+                } else {
+                    self.rays.clamp(4, 12)
+                };
+                paths.push((
+                    Self {
+                        path: Some(pair),
+                        rays,
+                        ..*self
+                    },
+                    stray.boost as f32,
+                ));
+            }
+        }
+        (stray, paths)
+    }
+
     fn composite(
         &self,
-        source: &[Pixel],
+        source: &Samples<'_>,
         c: usize,
         single: Option<f64>,
         depth: &[u8],
         cancel: &AtomicBool,
     ) -> Option<(Vec<f32>, f32)> {
-        let mut stray = self.camera.settings.stray;
-        let pairs = self.pairs;
-        stray.isolate(stray.only.filter(|path| pairs.iter().any(|v| v.0 == *path)));
-        let (mut image, mut fraction) = if stray.active && stray.only.is_some() {
-            (vec![0.; source.len()], 0.)
-        } else {
-            self.channel(source, c, single, depth, cancel)?
-        };
-        if stray.active {
-            for &(pair, _) in pairs {
-                if stray.only.is_some_and(|path| path != pair) {
-                    continue;
+        let (stray, exposures) = self.exposures();
+        let pixels = self.components(source, c);
+        let mut sum: Option<Vec<f32>> = None;
+        let mut fraction = 0.;
+        for (target, weight) in exposures {
+            let (mut image, coverage) = target.channel(&pixels, single, depth, cancel)?;
+            if sum.is_none() {
+                fraction = coverage;
+            }
+            if let Some(ref mut total) = sum {
+                for (v, w) in image.iter().zip(total) {
+                    *w += v * weight;
                 }
-                let isolated = stray.only.is_some();
-                let bounce = Self {
-                    path: Some(pair),
-                    rays: if isolated {
-                        self.rays
-                    } else {
-                        self.rays.clamp(4, 12)
-                    },
-                    ..*self
-                };
-                let (reflection, coverage) = bounce.channel(source, c, single, depth, cancel)?;
-                if isolated {
-                    fraction = coverage;
+            } else {
+                if weight != 1. {
+                    for v in &mut image {
+                        *v *= weight;
+                    }
                 }
-                for (v, g) in image.iter_mut().zip(reflection) {
-                    *v += g * stray.boost as f32;
-                }
+                sum = Some(image);
             }
         }
-        stray.diffuse(&mut image, self.width);
+        let mut image = sum?;
+        if self.meter == Parameter::I {
+            stray.diffuse(&mut image, self.width);
+        } else {
+            // The lumped barrel and diffuse veil are unpolarized.
+            for value in &mut image {
+                *value *= 1. - stray.scatter as f32;
+            }
+        }
         Some((image, fraction))
     }
-    fn channel(
-        &self,
-        source: &[Pixel],
-        channel: usize,
-        single: Option<f64>,
-        depth: &[u8],
-        cancel: &AtomicBool,
-    ) -> Option<(Vec<f32>, f32)> {
+
+    fn gain(&self, n: usize) -> f32 {
         let camera = self.camera;
-        let mut out = vec![0.; source.len()];
-        let pixels: Vec<_> = source
-            .iter()
-            .map(|p| [p.i[channel], p.q[channel], p.u[channel]])
-            .collect();
-        let mut accepted = 0_f64;
-        let mut spec = camera.settings.spectrum;
-        if self.spectral && single.is_none() && spec.bands == 3 {
-            spec.bands = 31;
-        }
-        let samples = spec.samples(channel, single, self.rays);
-        let n = samples.len();
-        for (i, (nm, power)) in samples.into_iter().enumerate() {
-            if cancel.load(Ordering::Relaxed) {
-                return None;
-            }
-            let pupil = pupil_sample(i, n);
-            if self.general {
-                accepted += self.paths((nm, power), pupil, &pixels, depth, &mut out, cancel)?;
-                self.progress.advance();
-                continue;
-            }
-            let mut grid: Vec<_> = (0..self.layers)
-                .map(|l| self.grid_plane(nm, pupil, self.depth(l)))
-                .collect();
-            for v in grid.iter_mut().flatten() {
-                v.weight = v.weight.map(|x| x * power as f32);
-            }
-            accepted += self.project(&grid, &pixels, depth, &mut out);
-            self.progress.advance();
-        }
         let aperture = if self.general {
             camera.open_gain()
         } else {
             let (radius, distance) = camera.entrance();
             (radius / distance * 140. / 29.).powi(2)
         };
-        let gain = (camera.plate.light.power * aperture / n as f64) as f32;
+        (camera.plate.light.power * aperture / n as f64) as f32
+    }
+
+    fn bands(&self, channel: usize, single: Option<f64>) -> Vec<(f64, f64)> {
+        let mut spec = self.camera.settings.spectrum;
+        if self.spectral && single.is_none() && spec.bands == 3 {
+            spec.bands = 31;
+        }
+        spec.samples(channel, single, self.rays)
+    }
+
+    fn components<'b>(&self, source: &'b Samples<'_>, band: usize) -> Channel<'b> {
+        let part = self.camera.source;
+        let angular = source
+            .angular(part.negative)
+            .filter(|_| part.is_photo_source());
+        Channel {
+            angular,
+            data: if angular.is_some() {
+                vec![]
+            } else {
+                (0..self.width * self.height)
+                    .map(|i| source.channel(part, i, band))
+                    .collect()
+            },
+            slides: [false, true].map(|neg| source.image(neg).map(|light| light.rgb.as_slice())),
+            band,
+        }
+    }
+    fn channel(
+        &self,
+        pixels: &Channel<'_>,
+        single: Option<f64>,
+        depth: &[u8],
+        cancel: &AtomicBool,
+    ) -> Option<(Vec<f32>, f32)> {
+        let count = self.width * self.height;
+        let mut out = vec![0.; count];
+        let mut accepted = 0.;
+        let samples = self.bands(pixels.band, single);
+        let mut received = if self.general {
+            vec![0_f32; count]
+        } else {
+            vec![]
+        };
+        let n = samples.len();
+        for (i, (nm, power)) in samples.into_iter().enumerate() {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            let pupil = pupil_sample(i, n);
+            let pixels = pixels.incident(self, pupil, cancel)?;
+            self.projections(
+                (nm, power),
+                pupil,
+                &pixels,
+                depth,
+                cancel,
+                |_, grid, src| {
+                    self.raster(grid, depth, |idx, p| {
+                        if self.on_plate(p) {
+                            if self.general {
+                                received[idx] = received[idx].max(p.valid);
+                            } else {
+                                accepted += f64::from(p.valid);
+                            }
+                        }
+                        p.deposit(src[idx], &mut out, self.width);
+                    });
+                },
+            )?;
+            if self.general {
+                accepted += received.iter().copied().map(f64::from).sum::<f64>();
+                received.fill(0.);
+            }
+            self.progress.advance();
+        }
+        let gain = self.gain(n);
         for v in &mut out {
             *v *= gain;
         }
-        Some((out, (accepted / (n * source.len()) as f64) as f32))
-    }
-
-    fn project(
-        &self,
-        grids: &[Vec<Landing>],
-        src: &[[f32; 3]],
-        depth: &[u8],
-        out: &mut [f32],
-    ) -> f64 {
-        let mut accepted = 0.;
-        self.raster(grids, depth, |idx, p| {
-            if self.on_plate(p) {
-                accepted += f64::from(p.valid);
-            }
-            p.deposit(src[idx], out, self.width);
-        });
-        accepted
+        Some((out, (accepted / (n * count) as f64) as f32))
     }
 
     fn on_plate(&self, p: Landing) -> bool {
@@ -289,7 +356,16 @@ impl Target<'_> {
             && p.y < self.height as f32 - 0.5
     }
 
-    fn raster(&self, grids: &[Vec<Landing>], depth: &[u8], mut visit: impl FnMut(usize, Landing)) {
+    fn raster(&self, grids: &[Vec<Landing>], depth: &[u8], visit: impl FnMut(usize, Landing)) {
+        self.raster_in(grids, depth, None, visit)
+    }
+    fn raster_in(
+        &self,
+        grids: &[Vec<Landing>],
+        depth: &[u8],
+        window: Option<detector::Window>,
+        mut visit: impl FnMut(usize, Landing),
+    ) {
         let stride = self.grid + 1;
         let mut lines = vec![Landing::default(); stride * self.layers];
         for y in 0..self.height {
@@ -300,7 +376,10 @@ impl Target<'_> {
                     line[k] = grid[row + k].lerp(grid[row + k + stride], fy.fract());
                 }
             }
-            for x in 0..self.width {
+            let columns = window.map_or(0..self.width, |roi| {
+                roi.columns(&lines, self.grid, self.width)
+            });
+            for x in columns {
                 let idx = y * self.width + x;
                 let fx = (x as f32 + 0.5) * self.grid as f32 / self.width as f32;
                 let at = |layer: usize| {
@@ -320,52 +399,39 @@ impl Target<'_> {
     }
 }
 
-fn pixels(photo: &RgbaImage, map: Option<&Map>, source: &Part, w: u32, h: u32) -> Vec<Pixel> {
-    if let Some(map) = map {
-        let mut data = map.reduced(w, h);
-        if source.negative {
-            for p in &mut data {
-                for k in 0..3 {
-                    let new = linear_f32_from_gamma_u8(255 - gamma_u8_from_linear_f32(p.i[k]));
-                    let scale = new / p.i[k].max(1e-8);
-                    p.q[k] *= scale;
-                    p.u[k] *= scale;
-                    p.i[k] = new;
-                }
-            }
-        }
-        return data;
-    }
-    let small;
-    let image = if photo.dimensions() == (w, h) {
-        photo
-    } else {
-        small = image::imageops::thumbnail(photo, w, h);
-        &small
-    };
-    image
-        .pixels()
-        .map(|pixel| {
-            let [r, g, b, a] = pixel.0;
-            let i = [r, g, b].map(|c| {
-                linear_f32_from_gamma_u8(if source.negative { 255 - c } else { c }) * a as f32
-                    / 255.
-            });
-            let [r, g, b] = i;
-            let luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b).sqrt();
-            Pixel {
-                i,
-                q: i.map(|v| v * luminance),
-                ..Default::default()
-            }
-        })
-        .collect()
+/// Stokes samples for one RGB channel and the independent transmissions
+/// on positive and negative slides traversed later in the apparatus.
+#[derive(Clone)]
+struct Channel<'a> {
+    angular: Option<&'a clip_optics::lightfield::Stack>,
+    data: Vec<[f32; 4]>,
+    slides: [Option<&'a [[f32; 3]]>; 2],
+    band: usize,
 }
 
-pub(in super::super) struct Input<'a> {
-    pub photo: &'a RgbaImage,
-    pub map: Option<&'a Map>,
-    pub depth: Option<&'a GrayImage>,
+impl Channel<'_> {
+    /// Both image formation and backtracking consume exactly the same
+    /// bundle of incident Stokes vectors. Slides modulate them later.
+    fn incident(
+        &self,
+        target: &Target<'_>,
+        pupil: V,
+        cancel: &AtomicBool,
+    ) -> Option<std::borrow::Cow<'_, Self>> {
+        let Some(field) = self.angular else {
+            return Some(std::borrow::Cow::Borrowed(self));
+        };
+        let aim = target.camera.aim_at(pupil, target.general);
+        let data = field
+            .illuminate(aim, 2. * target.camera.source.half, self.band, cancel)
+            .ok()?;
+        Some(std::borrow::Cow::Owned(Self {
+            data,
+            angular: None,
+            slides: self.slides,
+            band: self.band,
+        }))
+    }
 }
 
 type Channels = [(Vec<f32>, f32); 3];
@@ -425,7 +491,7 @@ impl Target<'_> {
     }
     fn channels(
         &self,
-        source: &[Pixel],
+        source: &Samples<'_>,
         single: Option<f64>,
         depth: &[u8],
         cancel: &AtomicBool,
@@ -445,8 +511,7 @@ impl Target<'_> {
 
 fn combine(
     targets: &[Target<'_>],
-    photo: &RgbaImage,
-    map: Option<&Map>,
+    source: &Samples<'_>,
     depth: &[u8],
     single: Option<f64>,
     cancel: &AtomicBool,
@@ -456,14 +521,7 @@ fn combine(
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        let src = pixels(
-            photo,
-            map.filter(|_| target.measured),
-            target.camera.source,
-            target.width as u32,
-            target.height as u32,
-        );
-        let channels = target.channels(&src, single, depth, cancel)?;
+        let channels = target.channels(source, single, depth, cancel)?;
         if let Some(total) = &mut sum {
             for ((dst, fraction), (add, f)) in total.iter_mut().zip(channels) {
                 for (a, b) in dst.iter_mut().zip(add) {
@@ -493,7 +551,9 @@ impl<'a> Projectors<'a> {
     fn new(scene: &'a [Part], settings: &'a Settings) -> Option<Self> {
         let plate = scene.iter().find(|p| p.kind == Kind::Plate && !p.muted)?;
         let slides = scene.iter().any(|p| p.kind == Kind::Slide && !p.muted);
-        let sequential = Train::build(scene, settings).ok();
+        let sequential = Train::build(scene, settings)
+            .ok()
+            .filter(|t| t.source.limits.image == super::super::branch::Mode::Direct);
         let general = sequential.is_none();
         let cameras = if let Some(t) = sequential {
             vec![t]
@@ -515,70 +575,143 @@ impl<'a> Projectors<'a> {
     }
 }
 
+struct Plan<'a> {
+    setup: Projectors<'a>,
+    sampling: Sampling,
+    pairs: Vec<([usize; 2], f64)>,
+    plate_width: f64,
+    w: u32,
+    h: u32,
+    depth: Vec<u8>,
+}
+
+impl<'a> Plan<'a> {
+    fn new(
+        scene: &'a [Part],
+        settings: &'a Settings,
+        input: Input<'_>,
+        single: Option<f64>,
+        quality: Quality,
+    ) -> Option<Self> {
+        let [pw, ph] = input.radiance().size();
+        let setup = Projectors::new(scene, settings)?;
+        let reference = setup.reference;
+        let plate_width = 2. * reference.half * f64::from(pw) / f64::from(ph);
+        let sampling = Sampling::new(scene, settings, quality, single);
+        let (w, h) = quality.dimensions([pw, ph]);
+        let depth = input
+            .depth
+            .map(|d| {
+                image::imageops::resize(d, w, h, image::imageops::FilterType::Triangle).into_raw()
+            })
+            .unwrap_or_default();
+        let pairs = if settings.stray.active && !setup.general {
+            super::ghosts::rank(&setup.cameras[0])
+        } else {
+            vec![]
+        };
+        Some(Self {
+            setup,
+            sampling,
+            pairs,
+            plate_width,
+            w,
+            h,
+            depth,
+        })
+    }
+
+    fn targets<'b>(
+        &'b self,
+        progress: &'b Progress,
+        measured: bool,
+        meter: Parameter,
+    ) -> Vec<Target<'b>> {
+        self.setup
+            .cameras
+            .iter()
+            .map(|camera| {
+                let photo = camera.source.is_photo_source();
+                Target {
+                    meter,
+                    progress,
+                    pairs: &self.pairs,
+                    camera,
+                    general: self.setup.general,
+                    plate_width: self.plate_width,
+                    width: self.w as usize,
+                    height: self.h as usize,
+                    grid: self.sampling.grid,
+                    layers: if !self.depth.is_empty() && photo {
+                        3
+                    } else {
+                        1
+                    },
+                    rays: if photo {
+                        self.sampling.rays
+                    } else {
+                        self.sampling.static_rays
+                    },
+                    measured: measured && photo,
+                    spectral: self.sampling.spectral,
+                    path: None,
+                }
+            })
+            .collect()
+    }
+}
+
 pub(in super::super) fn expose(
     scene: &[Part],
     settings: &Settings,
-    Input { photo, map, depth }: Input,
+    input: Input,
     single: Option<f64>,
     quality: Quality,
     cancel: &AtomicBool,
     progress: &Progress,
 ) -> Option<Exposure> {
-    let setup = Projectors::new(scene, settings)?;
-    let plate = setup.plate;
-    let reference = setup.reference;
-    let plate_width = 2. * reference.half * photo.width() as f64 / photo.height() as f64;
-    let sampling = Sampling::new(scene, settings, quality, single);
-    let (w, h) = quality.dimensions(photo);
-    let depth = depth
-        .map(|d| image::imageops::resize(d, w, h, image::imageops::FilterType::Triangle).into_raw())
-        .unwrap_or_default();
-    let pairs = if settings.stray.active && !setup.general {
-        super::ghosts::rank(&setup.cameras[0])
-    } else {
-        vec![]
-    };
-    let targets: Vec<_> = setup
-        .cameras
-        .iter()
-        .map(|camera| {
-            let photo = camera.source.is_photo_source();
-            Target {
-                progress,
-                pairs: &pairs,
-                camera,
-                general: setup.general,
-                plate_width,
-                width: w as usize,
-                height: h as usize,
-                grid: sampling.grid,
-                layers: if !depth.is_empty() && photo { 3 } else { 1 },
-                rays: if photo {
-                    sampling.rays
-                } else {
-                    sampling.static_rays
-                },
-                measured: map.is_some() && photo,
-                spectral: sampling.spectral,
-                path: None,
-            }
-        })
-        .collect();
+    record(
+        Request {
+            scene,
+            input,
+            single,
+            quality,
+            cancel,
+            progress,
+            query: Parameter::I,
+        },
+        settings,
+    )
+}
+
+pub(in super::super) fn record(
+    request: Request<'_, Parameter>,
+    settings: &Settings,
+) -> Option<Exposure> {
+    let Request {
+        scene,
+        input,
+        single,
+        quality,
+        cancel,
+        progress,
+        query,
+    } = request;
+    let plan = Plan::new(scene, settings, input, single, quality)?;
+    let Input { map, .. } = input;
+    let setup = &plan.setup;
+    let (w, h) = (plan.w, plan.h);
+    let (plate_width, reference, plate) = (plan.plate_width, setup.reference, setup.plate);
+    let targets = plan.targets(progress, map.is_some(), query);
     progress.begin(
         "Pupil samples",
         3 * targets.iter().map(Target::samples).sum::<usize>(),
     );
-    let mut channels = combine(&targets, photo, map, &depth, single, cancel)?;
+    let source = input.prepare(scene, [w, h], cancel)?;
+    let mut channels = combine(&targets, &source, &plan.depth, single, cancel)?;
+    drop(source);
     if !setup.slides {
-        super::super::plate::bleed_aux_sources(
-            scene,
-            single,
-            (w as usize, h as usize),
-            &mut channels,
-            quality,
-            cancel,
-            progress,
-        )?;
+        super::super::plate::bleed_aux_sources(request, (w as usize, h as usize), &mut channels)?;
     }
     if settings.camera.active {
         let mm = [plate_width, 2. * plate.half];
@@ -594,14 +727,22 @@ pub(in super::super) fn expose(
             cancel,
         );
     }
-    let pixels = RgbaImage::from_fn(w, h, |x, y| {
-        let i = (y * w + x) as usize;
-        let [r, g, b] = [0, 1, 2].map(|c| gamma_u8_from_linear_f32(channels[c].0[i]));
-        image::Rgba([r, g, b, 255])
-    });
-    Some(Exposure {
-        pixels,
-        height_ratio: (plate.half / reference.half) as f32,
-        fraction: channels.iter().map(|c| c.1).sum::<f32>() / 3.,
-    })
+    let fraction = channels.iter().map(|c| c.1).sum::<f32>() / 3.;
+    let mut linear = Rgb32FImage::new(w, h);
+    for (y, row) in linear.rows_mut().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        for (x, target) in row.enumerate() {
+            target.0 = [0, 1, 2].map(|c| channels[c].0[y * w as usize + x]);
+        }
+    }
+    drop(channels);
+    Exposure::develop(
+        linear,
+        (plate.half / reference.half) as f32,
+        fraction,
+        true,
+        cancel,
+    )
 }

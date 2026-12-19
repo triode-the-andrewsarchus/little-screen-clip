@@ -1,8 +1,59 @@
 use super::super::view;
 use egui::{Align2, Color32, FontId, Rect, Shape, Ui, pos2, vec2};
 
-pub(super) const AQUA: Color32 = Color32::from_rgb(63, 200, 184);
-pub(super) const GOLD: Color32 = Color32::from_rgb(247, 167, 61);
+pub(in super::super) const AQUA: Color32 = Color32::from_rgb(63, 200, 184);
+pub(in super::super) const GOLD: Color32 = Color32::from_rgb(247, 167, 61);
+
+/// Keep each chart wide enough for tick labels and pointer scrubbing.
+/// Small workspaces show the same panels one at a time.
+pub(super) fn panels(
+    ui: &mut Ui,
+    selected: &mut usize,
+    labels: [&str; 3],
+    mut show: impl FnMut(&mut Ui, usize),
+) {
+    if ui.available_width() >= 876. {
+        ui.columns(3, |cols| {
+            for (i, col) in cols.iter_mut().enumerate() {
+                show(col, i);
+            }
+        });
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            for (i, name) in labels.iter().enumerate() {
+                ui.selectable_value(selected, i, *name);
+            }
+        });
+        ui.push_id(labels[*selected], |ui| show(ui, *selected));
+    }
+}
+
+pub(super) fn metric(ui: &mut Ui, name: &str, value: String) {
+    let width = |text: &str, style: egui::TextStyle| {
+        ui.painter()
+            .layout_no_wrap(
+                text.to_owned(),
+                style.resolve(ui.style()),
+                ui.visuals().text_color(),
+            )
+            .size()
+            .x
+    };
+    let needed = width(name, egui::TextStyle::Body)
+        + width(&value, egui::TextStyle::Monospace)
+        + ui.spacing().item_spacing.x;
+    if needed > ui.available_width() {
+        ui.weak(name);
+        ui.monospace(value);
+    } else {
+        ui.horizontal(|ui| {
+            ui.weak(name);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.monospace(value)
+            });
+        });
+    }
+}
 
 pub(super) fn format_tick(v: f64, span: f64) -> String {
     if v.abs() < 1e-12 || (span > 0. && v.abs() < span * 1e-6) {
@@ -22,7 +73,7 @@ pub(super) fn format_tick(v: f64, span: f64) -> String {
     }
 }
 
-pub(super) struct Chart<'a> {
+pub(in super::super) struct Chart<'a> {
     pub title: &'a str,
     pub x: &'a str,
     pub range: [f64; 2],
@@ -31,11 +82,17 @@ pub(super) struct Chart<'a> {
 }
 impl Chart<'_> {
     pub fn draw(&self, ui: &mut Ui, height: f32) -> Option<f64> {
-        self.draw_inner(ui, height, false)
+        self.draw_inner(ui, height, false, &[])
     }
 
     pub fn draw_scrub(&self, ui: &mut Ui, height: f32) -> Option<f64> {
-        self.draw_inner(ui, height, true)
+        self.draw_inner(ui, height, true, &[])
+    }
+
+    /// Draw lower and upper limits at uniformly spaced abscissas. The
+    /// band shares the axes and pointer transform with the response curve.
+    pub fn draw_scrub_band(&self, ui: &mut Ui, height: f32, band: &[[f64; 2]]) -> Option<f64> {
+        self.draw_inner(ui, height, true, band)
     }
 
     fn header(&self, ui: &Ui, p: &egui::Painter, rect: Rect) -> f32 {
@@ -72,11 +129,19 @@ impl Chart<'_> {
         bottom + 13.
     }
 
-    fn plot_series(&self, ui: &Ui, p: &egui::Painter, graph: Rect, x: impl Fn(f64) -> f32) {
+    fn plot_series(
+        &self,
+        ui: &Ui,
+        p: &egui::Painter,
+        graph: Rect,
+        x: impl Fn(f64) -> f32,
+        band: &[[f64; 2]],
+    ) {
         let (lo, hi) = self
             .lines
             .iter()
             .flat_map(|l| &l.2)
+            .chain(band.iter().flatten())
             .filter(|n| n.is_finite())
             .fold((0_f64, 0_f64), |(a, b), &v| (a.min(v), b.max(v)));
         let hi = if hi - lo < 1e-9 { lo + 1. } else { hi };
@@ -94,6 +159,31 @@ impl Chart<'_> {
                 ui.visuals().weak_text_color(),
             );
         }
+        if band.len() >= 2 {
+            let mut mesh = egui::Mesh::default();
+            let color = view::trace_color(ui, AQUA).gamma_multiply(0.28);
+            let mut linked = false;
+            for (i, &[low, high]) in band.iter().enumerate() {
+                if !low.is_finite() || !high.is_finite() {
+                    linked = false;
+                    continue;
+                }
+                let t = x(i as f64 / (band.len() - 1) as f64);
+                let k = mesh.vertices.len() as u32;
+                mesh.colored_vertex(pos2(t, y(low)), color);
+                mesh.colored_vertex(pos2(t, y(high)), color);
+                if linked {
+                    mesh.add_triangle(k - 2, k - 1, k);
+                    mesh.add_triangle(k - 1, k + 1, k);
+                }
+                linked = true;
+            }
+            p.add(mesh);
+        }
+        self.curves(ui, p, x, y);
+    }
+
+    fn curves(&self, ui: &Ui, p: &egui::Painter, x: impl Fn(f64) -> f32, y: impl Fn(f64) -> f32) {
         for (color, _, data) in &self.lines {
             let stroke = (1.8, view::trace_color(ui, *color));
             let mut path = Vec::new();
@@ -123,7 +213,13 @@ impl Chart<'_> {
         }
     }
 
-    fn draw_inner(&self, ui: &mut Ui, height: f32, scrub_drag: bool) -> Option<f64> {
+    fn draw_inner(
+        &self,
+        ui: &mut Ui,
+        height: f32,
+        scrub_drag: bool,
+        band: &[[f64; 2]],
+    ) -> Option<f64> {
         let (rect, response) = ui.allocate_exact_size(
             vec2(ui.available_width(), height),
             egui::Sense::click_and_drag(),
@@ -140,7 +236,7 @@ impl Chart<'_> {
             return None;
         }
         let x = |t: f64| graph.left() + graph.width() * t as f32;
-        self.plot_series(ui, &p, graph, x);
+        self.plot_series(ui, &p, graph, x, band);
         let [start, end] = self.range;
         let dx = end - start;
         let base = graph.bottom() + 8.;
@@ -200,12 +296,13 @@ mod tests {
             lines: vec![(AQUA, "Tangential", vec![]), (GOLD, "Sagittal", vec![2.])],
         };
         let ctx = egui::Context::default();
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut out = ctx.run_ui(Default::default(), |ui| {
             ui.set_width(210.);
             let r = egui::Rect::from_min_size(ui.cursor().min, vec2(210., 160.));
             assert!(chart.header(ui, ui.painter(), r) > r.top() + 42.);
             chart.draw(ui, 160.);
         });
+        out.textures_delta.clear();
     }
     #[test]
     fn adaptive_y_tick_formatter_handles_tiny_unit_and_large_spans() {

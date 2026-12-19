@@ -339,6 +339,8 @@ Choose **New window** while using a tool, or use **Ctrl+K** and press **Shift+En
 
 For shortcuts, use `clip-workbench --tool ID` or `clip-workbench --list-tools`. The Data views share one window so they can use the same table. Open `data` or start on a particular tab such as `curve-fit`. Choose `optics` for the whole group, or launch `lens-distortion`, `focus-depth-of-field`, `optical-bench` or `diffraction` individually.
 
+For interference, [calibrated polarization capture](docs/optical-wave-lab.md#measure-polarization-from-a-stack), [light-field refocusing](docs/optical-wave-lab.md#refocus-a-light-field), computational imaging and editable Fourier masks, start with the [optical wave lab](docs/optical-wave-lab.md). See the [model and validation notes](docs/optical-models.md) for sampling limits, file formats and numerical checks.
+
 On the optical bench, **Preview window** moves the live source and plate views out of the bench. Closing that window docks them again. For two windows from startup, use `clip-workbench --tool optical-bench --separate-previews`.
 
 ## Configuration (`config.toml`)

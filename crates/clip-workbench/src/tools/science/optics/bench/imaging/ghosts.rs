@@ -127,7 +127,7 @@ pub(super) fn rank(t: &Train) -> Vec<([usize; 2], f64)> {
         .map(|(i, s)| {
             let (a, b) = s.media(546.1);
             let film = if a == 1. || b == 1. {
-                s.part.film
+                s.part.film_at(546.1)
             } else {
                 Default::default()
             };
@@ -253,7 +253,7 @@ fn draw(ui: &mut Ui, t: &Train, path: [usize; 2], field_frac: f64, h: f32) {
             |pt| points.push(xy(pt.x, pt.y)),
         ) {
             if hit.point.y.abs() <= t.plate.half {
-                power += hit.flux / 96.;
+                power += hit.light.i / 96.;
             }
             if i % 4 == 0 {
                 painter.add(Shape::line(

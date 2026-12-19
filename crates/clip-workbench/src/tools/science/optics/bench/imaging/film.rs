@@ -1,26 +1,35 @@
-//! Lossless dielectric stacks. Tangential electric-field convention for
-//! characteristic admittance, with power-normalized transmitted amplitudes.
+//! Physical layers in air-to-substrate order. Older projects have only
+//! thickness and real index. Missing extinction means lossless layers.
+mod witness;
 use super::{
     super::{
+        Part,
         controls::{reset_drag, reset_field},
-        light::Stokes,
+        fresnel::Coefficients,
     },
     plots::{AQUA, Chart, GOLD},
 };
+use clip_optics::fresnel::layers::{self, Layer, Response};
 use egui::Ui;
 use num_complex::Complex64 as C;
 use serde::{Deserialize, Serialize};
-use std::f64::consts::TAU;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(in super::super) struct Stack {
     count: usize,
     layers: [[f64; 2]; 6],
+    #[serde(default, skip_serializing_if = "transparent")]
+    extinction: [f64; 6],
 }
+fn transparent(k: &[f64; 6]) -> bool {
+    *k == [0.; 6]
+}
+
 impl Default for Stack {
     fn default() -> Self {
         Self {
             count: 0,
+            extinction: [0.; 6],
             layers: [
                 [1.38, 99.64],
                 [1.7, 80.88],
@@ -32,112 +41,158 @@ impl Default for Stack {
         }
     }
 }
+impl Part {
+    pub fn film_at(&self, nm: f64) -> Stack {
+        self.film.at(self, nm)
+    }
+}
+
 impl Stack {
+    fn at(mut self, part: &Part, nm: f64) -> Self {
+        for (i, curve) in part.spectra.layers[..self.count].iter().enumerate() {
+            if let Some(curve) = curve {
+                let z = curve.at(nm);
+                self.layers[i][0] = z.re;
+                self.extinction[i] = z.im;
+            }
+        }
+        self
+    }
+
+    pub(in super::super) fn coated(&self) -> bool {
+        self.count > 0
+    }
     pub fn valid(&self) -> bool {
         self.count <= 6
+            && self.extinction.iter().all(|k| (0.0..=20.).contains(k))
             && self
                 .layers
                 .iter()
-                .all(|[n, d]| (1.0..=4.).contains(n) && (0.0..=5000.).contains(d))
+                .all(|[n, d]| (0.01..=10.).contains(n) && (0.0..=5000.).contains(d))
     }
-    pub fn controls(&mut self, ui: &mut Ui, n: f64) -> bool {
+    fn presets(&mut self, ui: &mut Ui, part: &mut Part, nm: f64) -> bool {
         let mut apply_all = false;
+        let substrate = (!part.reflector()).then(|| part.ior(nm));
+        let curves = &mut part.spectra.layers;
         let def = Self::default();
-        ui.strong("Exterior coatings");
         ui.horizontal_wrapped(|ui| {
             for (count, name) in [(0, "Bare"), (1, "MgF₂"), (2, "Two layers")] {
-                let active_preset =
-                    self.count == count && self.layers[..count] == def.layers[..count];
-                if ui.selectable_label(active_preset, name).clicked() {
+                let selected = curves[..count].iter().all(Option::is_none)
+                    && self.count == count
+                    && self.layers[..count] == def.layers[..count]
+                    && self.extinction[..count] == def.extinction[..count];
+                if ui.selectable_label(selected, name).clicked() {
+                    *curves = Default::default();
                     *self = Self { count, ..def };
                 }
             }
             if ui
-                .button("Apply to all glass")
-                .on_hover_text("Copy this coating stack to every refractive element")
+                .button("Lossy film")
+                .on_hover_text("Illustrative 19 nm film with n = 0.43 and κ = 3.2.")
                 .clicked()
             {
-                apply_all = true;
+                *curves = Default::default();
+                *self = Self { count: 1, ..def };
+                self.layers[0] = [0.43, 19.];
+                self.extinction[0] = 3.2;
+            }
+            if let Some(n) = substrate {
+                if ui
+                    .button("Match λ/4")
+                    .on_hover_text(format!(
+                        "Cancel normal reflection at {nm:.1} nm on the primary glass."
+                    ))
+                    .clicked()
+                {
+                    *curves = Default::default();
+                    *self = Self { count: 1, ..def };
+                    self.layers[0] = [n.sqrt(), nm / (4. * n.sqrt())];
+                }
+                apply_all = ui
+                    .button("Apply to all glass")
+                    .on_hover_text(
+                        "Copy this stack to all isotropic glass surfaces, including gradient glass",
+                    )
+                    .clicked();
             }
         });
+        apply_all
+    }
+
+    pub fn controls(&mut self, ui: &mut Ui, part: &mut Part, nm: f64) -> (bool, Option<f64>) {
+        ui.strong("Exterior coatings");
+        let apply = self.presets(ui, part, nm);
+        let def = Self::default();
         ui.horizontal(|ui| {
-            reset_drag(ui, "Layers from air", &mut self.count, def.count, |v| {
+            reset_drag(ui, "Layers from air", &mut self.count, 0, |v| {
                 v.range(0..=6)
             });
         });
-        for (i, l) in self.layers[..self.count].iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                reset_drag(
-                    ui,
-                    &format!("{}   n", i + 1),
-                    &mut l[0],
-                    def.layers[i][0],
-                    |v| v.speed(0.001).range(1.0..=4.).fixed_decimals(3),
-                );
-                reset_drag(ui, "d", &mut l[1], def.layers[i][1], |v| {
-                    v.speed(0.25).range(0.0..=5000.).suffix(" nm")
-                });
+        if self.coated() {
+            ui.weak("Real index n, extinction κ and thickness d. Zero κ is lossless.");
+        }
+        for (i, layer) in self.layers[..self.count].iter_mut().enumerate() {
+            ui.push_id(i, |ui| {
+                use super::super::material::{Medium, constants};
+                constants(ui, Medium::Film, &mut part.spectra.layers[i], nm);
+                ui.horizontal_wrapped(|ui| {
+                    if part.spectra.layers[i].is_some() {
+                        ui.label(format!("Layer {}", i + 1));
+                    } else {
+                        reset_drag(
+                            ui,
+                            &format!("{}   n", i + 1),
+                            &mut layer[0],
+                            def.layers[i][0],
+                            |v| v.speed(0.001).range(0.01..=10.).fixed_decimals(3),
+                        );
+                        reset_drag(ui, "κ", &mut self.extinction[i], 0., |v| {
+                            v.speed(0.001).range(0.0..=20.).max_decimals(6)
+                        });
+                    }
+                    reset_drag(ui, "d", &mut layer[1], def.layers[i][1], |v| {
+                        v.speed(0.25).range(0.0..=5000.).suffix(" nm")
+                    });
+                })
             });
         }
-        let id = ui.make_persistent_id("film-angle");
-        let mut deg = ui.data(|d| d.get_temp::<f64>(id)).unwrap_or(0.);
-        reset_field(ui, "Incidence", &mut deg, 0., 0.0..=85., "°", 0.5);
-        ui.data_mut(|d| d.insert_temp(id, deg));
-        let spectrum: Vec<_> = (0..=80)
-            .map(|i| self.coeffs(1., n, deg.to_radians().cos(), 380. + 5. * i as f64, true))
-            .collect();
-        let line = |i: usize| spectrum.iter().map(|v| 100. * v[i].norm_sqr()).collect();
-        let _ = Chart {
-            title: "Reflection % · s / p",
-            x: "nm",
-            range: [380., 780.],
-            cursor: None,
-            lines: vec![(AQUA, "s-pol", line(0)), (GOLD, "p-pol", line(1))],
-        }
-        .draw(ui, 156.);
-        ui.weak("Flat witness at the primary glass index. Full field coats both exterior faces.");
-        apply_all
+        (apply, self.witness(ui, part, nm))
     }
+
     pub fn coeffs(&self, a: f64, b: f64, cos: f64, nm: f64, reflect: bool) -> [C; 2] {
-        let transverse = a * a * (1. - cos * cos);
-        let cosine = |n: f64| C::new(1. - transverse / (n * n), 0.).sqrt();
-        let mut product = [(C::new(1., 0.), C::default(), C::default(), C::new(1., 0.)); 2];
-        for i in 0..self.count {
-            let [n, d] = self.layers[if a > 1. { self.count - 1 - i } else { i }];
-            let c = cosine(n);
-            let phase = c * (TAU * n * d / nm);
-            let (x, y) = (phase.cos(), C::i() * phase.sin());
-            for (m, eta) in product.iter_mut().zip([c * n, n / c]) {
-                let (u, v, w, z) = *m;
-                *m = (
-                    u * x + v * y * eta,
-                    u * y / eta + v * x,
-                    w * x + z * y * eta,
-                    w * y / eta + z * x,
-                );
-            }
-        }
-        let ct = cosine(b);
-        std::array::from_fn(|i| {
-            let (ya, yb) = if i == 0 {
-                (a * cos, b * ct)
-            } else {
-                (a / cos, b / ct)
-            };
-            let (u, v, w, z) = product[i];
-            let left = ya * (u + v * yb);
-            let right = w + z * yb;
-            if reflect {
-                (left - right) / (left + right)
-            } else {
-                2. * (ya * yb.re).sqrt() / (left + right)
-            }
-        })
+        let c = self.amplitudes([a, b], cos, nm);
+        if reflect { c.r } else { c.t }
     }
-}
-pub(super) fn apply(light: &mut Stokes, amplitude: [C; 2]) {
-    let [s, p] = amplitude;
-    light.diattenuate(s.norm_sqr(), p.norm_sqr(), (p * s.conj()).arg());
+
+    pub fn amplitudes(&self, media: [f64; 2], cos: f64, nm: f64) -> Coefficients {
+        if self.count == 0 {
+            return Coefficients::bare(media, cos);
+        }
+        let [a, b] = media;
+        self.response(a, C::from(b), cos, nm).ports
+    }
+
+    pub fn response(&self, a: f64, b: C, cos: f64, nm: f64) -> Response<6> {
+        let layers = std::array::from_fn(|i| {
+            let Some(j) = self.layer_index(i, a) else {
+                return Layer::default();
+            };
+            let [n, thickness_nm] = self.layers[j];
+            Layer {
+                index: C::new(n, self.extinction[j]),
+                thickness_nm,
+            }
+        });
+        layers::solve(a, b, layers, cos, nm)
+    }
+
+    /// Incidence from glass sees the same physical films in reverse.
+    pub fn layer_index(&self, i: usize, incident: f64) -> Option<usize> {
+        if i >= self.count {
+            return None;
+        }
+        Some(if incident > 1. { self.count - 1 - i } else { i })
+    }
 }
 
 #[cfg(test)]
@@ -162,3 +217,78 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod gradient_tests {
+    use super::super::super::{
+        Kind::*,
+        Part, V,
+        branch::Mode,
+        light::Stokes,
+        trace::{self, End},
+    };
+    use super::super::{Settings, train::Train};
+    use crate::tools::science::optics::bench::lens::Vec3;
+
+    #[test]
+    fn uniform_grin_matches_coated_slab_with_repeated_reflections_in_both_engines() {
+        let mut scene = [
+            Part::new(Source, 0.),
+            Part::new(Slab, 35.),
+            Part::new(Plate, 70.),
+        ];
+        let s = &mut scene[0];
+        s.limits.threshold = 1e-10;
+        s.limits.image = Mode::Enumerate;
+        s.light.degree = 0.8;
+        s.light.axis = 35.;
+        s.light.ellipticity = 20.;
+        let pane = &mut scene[1];
+        pane.film.count = 2;
+        pane.grin_delta = 0.;
+        pane.thick = 8.;
+        pane.angle = -8.;
+        pane.light.tint = [224; 3];
+        let run = |parts: &[Part]| {
+            let nm = 540.;
+            let (mut section, mut skew) = (Vec::new(), Vec::new());
+            let source = &parts[0];
+            let path = trace::Path::launch(source, source.launch(0.), 0., nm);
+            trace::propagate(
+                parts,
+                path,
+                nm,
+                |_, _, _| {},
+                |end, p| {
+                    if matches!(end, End::Plate(_)) {
+                        section.push((p.ray.p.y, p.light));
+                    }
+                },
+            );
+            let settings = Settings::default();
+            let t = Train::open(parts, source, &parts[2], &settings);
+            let mut ray = t.emit(V::zeros(), V::zeros(), 0.).unwrap();
+            ray.direction = Vec3::new(1., 0.02, 0.05).normalize();
+            t.arrivals(ray, nm, Stokes::emit(source, 0., nm), |a| skew.push(a.hit));
+            (section, skew)
+        };
+        let (a, b) = run(&scene);
+        scene[1].kind = Grin;
+        let (c, d) = run(&scene);
+        assert!(a.len() >= 2 && b.len() >= 2);
+        assert_eq!((a.len(), b.len()), (c.len(), d.len()));
+        for ((y, s), (z, t)) in a.into_iter().zip(c) {
+            assert!((y - z).abs() < 1e-7);
+            assert!(
+                (s.i - t.i).abs() + (s.q - t.q).abs() + (s.u - t.u).abs() + (s.v - t.v).abs()
+                    < 1e-8
+            );
+        }
+        for (u, v) in b.into_iter().zip(d) {
+            assert!((u.light.i - v.light.i).abs() < 1e-8 && (u.point - v.point).norm() < 1e-7);
+        }
+    }
+}
+
+#[cfg(test)]
+mod absorbing;

@@ -4,16 +4,23 @@ use crate::tools::file_input::choose_file;
 use egui::{Context, Ui};
 use image::{DynamicImage, ImageFormat, RgbaImage};
 use little_clip_core::{
-    file_source::{create_file_in, read_file_snapshot},
+    file_source::{read_file_snapshot, write_new_file_in},
     jobs::task::Task,
     kernel_interface::create_content_directory,
 };
-use std::{io::Cursor, path::PathBuf, sync::atomic::AtomicBool, time::Duration};
+use std::{
+    fs::File,
+    io::{Cursor, Write},
+    path::PathBuf,
+    sync::atomic::AtomicBool,
+    time::Duration,
+};
 
 pub enum Loaded {
     Art(Artwork),
     Graph(Graph),
     Saved(PathBuf),
+    Copied(usize),
     Cancelled,
 }
 fn load(ctx: &Context, path: PathBuf) -> Result<Loaded, String> {
@@ -134,6 +141,7 @@ impl Files {
         self.saving = false;
         match result.map_err(|e| e.to_string()).and_then(|v| v) {
             Ok(Loaded::Saved(path)) => self.notice = format!("Saved {}", path.display()),
+            Ok(Loaded::Copied(size)) => self.notice = format!("Copied {} bytes", size),
             Ok(Loaded::Cancelled) => return None,
             Ok(v) => return Some(v),
             Err(e) => self.notice = e,
@@ -365,11 +373,14 @@ impl Files {
     ) {
         // Snapshot the preview settings before opening the chooser.
         let (graph, map, img) = (graph.clone(), map.clone(), art.full.clone());
-        self.save_bytes(
+        self.save_file(
             path,
             "recolored.png",
             "recolored.png".into(),
-            move |cancel| format.encode(&graph, &map, &img, cancel),
+            move |out, cancel| {
+                let bytes = format.encode(&graph, &map, &img, cancel)?;
+                out.write_all(&bytes).map_err(|e| e.to_string())
+            },
         );
     }
     pub fn png_export(
@@ -381,6 +392,27 @@ impl Files {
         self.bytes_export(ui, name, move |cancel| png(render(cancel)?));
         self.export_status(ui, &[name]);
     }
+    /// Deliver a custom clipboard type on the same bounded job owner as
+    /// file export. Keep the completion alive through navigation and close.
+    pub fn copy_bytes(
+        &mut self,
+        slot: &'static str,
+        mime: &'static str,
+        encode: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+    ) {
+        if self.job.is_some() {
+            return;
+        }
+        self.saving = true;
+        self.start(move |_| {
+            let bytes = encode()?;
+            little_clip_core::clipboard::copy_bytes_to_system_clipboard(&bytes, mime)
+                .map_err(|e| e.to_string())?;
+            Ok(Loaded::Copied(bytes.len()))
+        });
+        self.export_source = Some(slot);
+    }
+
     pub fn bytes_export(
         &mut self,
         ui: &mut Ui,
@@ -395,6 +427,21 @@ impl Files {
         slot: &'static str,
         filename: &str,
         encode: impl FnOnce(&AtomicBool) -> Result<Vec<u8>, String> + Send + 'static,
+    ) {
+        self.stream_export(ui, slot, filename, move |out, cancel| {
+            let bytes = encode(cancel)?;
+            out.write_all(&bytes).map_err(|e| e.to_string())
+        });
+    }
+
+    /// Write large images or a capture stack directly to the held
+    /// staging file, sharing the same destination and completion UI.
+    pub fn stream_export(
+        &mut self,
+        ui: &mut Ui,
+        slot: &'static str,
+        filename: &str,
+        encode: impl FnOnce(&mut File, &AtomicBool) -> Result<(), String> + Send + 'static,
     ) {
         let kind = slot
             .rsplit_once('.')
@@ -423,7 +470,7 @@ impl Files {
                 )
                 .clicked()
             {
-                self.save_bytes(path, slot, filename.to_owned(), encode);
+                self.save_file(path, slot, filename.to_owned(), encode);
                 self.export_source = Some(slot);
             }
         });
@@ -444,12 +491,12 @@ impl Files {
             ui.weak("Another file is being saved");
         }
     }
-    fn save_bytes(
+    fn save_file(
         &mut self,
         path: Option<PathBuf>,
         slot: &'static str,
         filename: String,
-        encode: impl FnOnce(&AtomicBool) -> Result<Vec<u8>, String> + Send + 'static,
+        encode: impl FnOnce(&mut File, &AtomicBool) -> Result<(), String> + Send + 'static,
     ) {
         self.saving = true;
         self.start(move |cancel| {
@@ -479,8 +526,7 @@ impl Files {
             };
             let dir = create_content_directory(path.parent().ok_or("Missing folder")?)
                 .map_err(|e| e.to_string())?;
-            let bytes = encode(cancel)?;
-            create_file_in(&path, &bytes, &dir)?;
+            write_new_file_in(&path, &dir, |out| encode(out, cancel))?;
             Ok(Loaded::Saved(path))
         });
     }

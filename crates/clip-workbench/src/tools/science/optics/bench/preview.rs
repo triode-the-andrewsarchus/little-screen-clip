@@ -1,8 +1,11 @@
+mod inspection;
+mod polarimeter;
 use super::{
     Project,
     capture::solve::Map,
     imaging,
     plate::{Progress, Quality, expose},
+    sampling::{Cache, Exposure, Radiance},
     trace::Part,
 };
 use crate::{
@@ -13,7 +16,8 @@ use crate::{
     },
 };
 use egui::{Color32, ColorImage, Rect, Sense, TextureHandle, TextureOptions, Ui, vec2};
-use image::RgbaImage;
+use image::{Rgb32FImage, RgbaImage};
+use inspection::Inspection;
 use little_clip_core::jobs::task::{AsyncSlot, Task};
 use std::{
     sync::Arc,
@@ -22,10 +26,33 @@ use std::{
 
 pub(super) struct Source<'a> {
     pub original: &'a TextureHandle,
+    pub angular: Option<&'a Arc<clip_optics::lightfield::Stack>>,
     pub small: &'a Arc<RgbaImage>,
     pub full: &'a Arc<RgbaImage>,
+    pub exposure: Option<&'a Exposure>,
     pub map: Option<&'a Arc<Map>>,
+    pub small_map: Option<&'a Arc<Map>>,
 }
+
+impl Source<'_> {
+    pub fn radiance(&self) -> Radiance<'_> {
+        Radiance::new(self.full, self.map.map(Arc::as_ref), self.exposure)
+    }
+
+    // A live calibrated preview is already linear. Negation is
+    // nonlinear and must start from the original intensities.
+    fn planes(&self, quality: Quality, scene: &[Part]) -> (&Arc<RgbaImage>, Option<Arc<Map>>) {
+        if quality == Quality::Live
+            && let Some(map) = self.small_map
+            && !scene.iter().any(|p| !p.muted && p.negative)
+        {
+            (self.small, Some(map.clone()))
+        } else {
+            (self.full, self.map.cloned())
+        }
+    }
+}
+
 const SETTLE: Duration = Duration::from_millis(120);
 
 #[derive(PartialEq)]
@@ -44,46 +71,53 @@ pub(super) fn export_plate_rgba(pixels: &RgbaImage, flip: bool) -> RgbaImage {
     image::imageops::flip_vertical(pixels)
 }
 
+fn plate_tiff(linear: &Rgb32FImage, flip: bool) -> Result<Vec<u8>, String> {
+    if flip {
+        super::data::tiff(&image::imageops::flip_vertical(linear))
+    } else {
+        super::data::tiff(linear)
+    }
+}
+
+pub(super) fn zoom_controls(ui: &mut Ui, label: &str, viewport: &mut Viewport, fit_scale: f32) {
+    if ui
+        .button(label)
+        .on_hover_text("Scroll to zoom · Drag to pan · Double-click to fit")
+        .clicked()
+    {
+        viewport.fit();
+    }
+    if ui
+        .button("1:1")
+        .on_hover_text("Zoom to native source pixel size")
+        .clicked()
+    {
+        viewport.native_pixels(fit_scale, ui.ctx().pixels_per_point());
+    }
+    let zoom_pct = (fit_scale * viewport.zoom * ui.ctx().pixels_per_point() * 100.).round();
+    ui.weak(format!("{zoom_pct:.0}%"));
+}
+
 impl Key {
     fn render(
         &self,
         ctx: &egui::Context,
-        image: &Arc<RgbaImage>,
+        cache: Arc<Cache>,
         quality: Quality,
         map: Option<Arc<Map>>,
         depth: Option<Arc<image::GrayImage>>,
         progress: Arc<Progress>,
     ) -> Task<Option<Frame>> {
         let ctx = ctx.clone();
-        let photo = image.clone();
         let scene = self.scene.clone();
         let nm = self.single;
         let settings = self.imaging;
         Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
+            let input = cache.input(map.as_deref(), depth.as_deref());
             let exposure = if settings.active {
-                imaging::expose(
-                    &scene,
-                    &settings,
-                    imaging::Input {
-                        photo: &photo,
-                        map: map.as_deref(),
-                        depth: depth.as_deref(),
-                    },
-                    nm,
-                    quality,
-                    cancel,
-                    &progress,
-                )?
+                imaging::expose(&scene, &settings, input, nm, quality, cancel, &progress)?
             } else {
-                expose(
-                    &scene,
-                    nm,
-                    &photo,
-                    map.as_deref(),
-                    quality,
-                    cancel,
-                    &progress,
-                )?
+                expose(&scene, nm, input, quality, cancel, &progress)?
             };
             if cancel.load(std::sync::atomic::Ordering::Relaxed) {
                 return None;
@@ -93,10 +127,13 @@ impl Key {
             let texture = ctx.load_texture("Optical bench plate", image, TextureOptions::LINEAR);
             ctx.request_repaint();
             Some(Frame {
+                cache,
                 texture,
                 pixels: Arc::new(exposure.pixels),
+                linear: Arc::new(exposure.linear),
                 height_ratio: exposure.height_ratio,
                 fraction: exposure.fraction,
+                depth,
             })
         })
     }
@@ -108,7 +145,7 @@ fn display_image(ctx: &egui::Context, pixels: &RgbaImage) -> ColorImage {
     let edge = pixels.width().max(pixels.height());
     let small;
     let shown = if edge > max {
-        let (w, h) = Quality::Limit(max).dimensions(pixels);
+        let (w, h) = Quality::Limit(max).dimensions(pixels.dimensions().into());
         small = image::imageops::thumbnail(pixels, w, h);
         &small
     } else {
@@ -118,8 +155,11 @@ fn display_image(ctx: &egui::Context, pixels: &RgbaImage) -> ColorImage {
 }
 
 struct Frame {
+    cache: Arc<Cache>,
+    depth: Option<Arc<image::GrayImage>>,
     texture: TextureHandle,
     pixels: Arc<RgbaImage>,
+    linear: Arc<Rgb32FImage>,
     height_ratio: f32,
     fraction: f32,
 }
@@ -147,12 +187,15 @@ pub(super) struct Preview {
     last_fit_scale: f32,
     pub row: Option<f64>,
     pinned_row: Option<f64>,
+    inspection: Option<Inspection>,
+    polarimeter: Option<Box<polarimeter::Panel>>,
     hover_pixel: Option<(u32, u32, [u8; 3])>,
     key: Option<Key>,
     due: Option<Instant>,
     live_needed: bool,
     task: Option<AsyncSlot<Pass, Option<Frame>>>,
     last: Option<Frame>,
+    cache: Option<Arc<Cache>>,
     error: Option<String>,
 }
 
@@ -168,12 +211,15 @@ impl Default for Preview {
             last_fit_scale: 1.,
             row: None,
             pinned_row: None,
+            inspection: None,
+            polarimeter: None,
             hover_pixel: None,
             key: None,
             due: None,
             live_needed: false,
             task: None,
             last: None,
+            cache: None,
             error: None,
         }
     }
@@ -196,6 +242,7 @@ impl Preview {
             previous.target = key.target;
             if *previous == key {
                 if resized {
+                    self.inspection = None;
                     // The existing frame is already a valid preview of this scene.
                     self.task = None;
                     self.error = None;
@@ -205,12 +252,14 @@ impl Preview {
                 return;
             }
         }
+        self.inspection = None;
         // Let a short live pass finish even when input is faster than rendering.
         // Only the newest position is kept for the next pass.
         let new_photo = self.key.as_ref().is_none_or(|k| k.source != key.source);
         if new_photo {
             self.viewport.fit();
             self.last = None;
+            self.cache = None;
         }
         if new_photo
             || self
@@ -262,12 +311,12 @@ impl Preview {
             None
         };
         self.estimating = false;
-        let (quality, source) = if self.live_needed {
+        let quality = if self.live_needed {
             self.live_needed = false;
-            (Quality::Live, art.small)
+            Quality::Live
         } else if now >= deadline {
             self.due = None;
-            (self.target, art.full)
+            self.target
         } else {
             ui.ctx().request_repaint_after(deadline - now);
             return;
@@ -275,14 +324,22 @@ impl Preview {
         if let Some(key) = &self.key {
             self.error = None;
             let progress = Arc::new(Progress::default());
-            let task = key.render(
-                ui.ctx(),
-                source,
-                quality,
-                art.map.cloned(),
-                depth,
-                progress.clone(),
-            );
+            let (source, map) = art.planes(quality, &key.scene);
+            let angular = art.angular.filter(|_| key.imaging.active);
+            let fast = art.exposure.is_some() && quality == Quality::Live;
+            let cache = self
+                .cache
+                .take()
+                .filter(|c| c.matches(source, angular, fast))
+                .unwrap_or_else(|| {
+                    let mut samples = Cache::new(source.clone());
+                    samples.angular = angular.cloned();
+                    samples.exposure = art.exposure.cloned();
+                    samples.fast = fast;
+                    Arc::new(samples)
+                });
+            self.cache = Some(cache.clone());
+            let task = key.render(ui.ctx(), cache, quality, map, depth, progress.clone());
             self.task = Some(AsyncSlot::new(Pass { quality, progress }, task));
             ui.ctx().request_repaint_after(Duration::from_millis(10));
         }
@@ -296,20 +353,47 @@ impl Preview {
         height: f32,
         save: &mut super::super::ToolExport,
     ) -> bool {
+        let mut imaging = project.imaging;
+        let bottom = ui.cursor().top() + height;
+        if let Some(stack) = art.angular {
+            if imaging.active {
+                let [u, v] = stack.array().count;
+                ui.label(format!("{u} × {v} angular views · outside coverage is dark. Left shows the refocus preview."));
+                if imaging.depth {
+                    ui.weak("Parallax comes from the light field. Depth displacement is off for this source.");
+                    imaging.depth = false;
+                }
+            } else {
+                ui.weak("Section uses the refocused Stokes plane. Switch to Full field for directional rays.");
+            }
+        }
         self.update(
             ui,
             Key {
                 target: self.target,
                 scene: project.traced_scene().into_owned(),
-                imaging: project.imaging,
+                imaging,
                 source: art.original.id(),
                 single: (!project.rgb).then_some(project.nm),
             },
             &art,
         );
-        let bottom = ui.cursor().top() + height;
         let (blink, clear_ghost) = self.controls(ui, &art, save);
-        self.canvas(ui, &art, (bottom - ui.cursor().top()).max(45.), blink);
+        let min_height = if ui.available_width() < 530. {
+            155.
+        } else {
+            45.
+        };
+        self.canvas(
+            ui,
+            &art,
+            (bottom - ui.cursor().top()).max(min_height),
+            blink,
+        );
+        if let (Some(probe), Some(key), Some(frame)) = (&mut self.inspection, &self.key, &self.last)
+        {
+            probe.poll(ui.ctx(), key, &art, frame);
+        }
         clear_ghost
     }
 
@@ -329,59 +413,35 @@ impl Preview {
                 ui.checkbox(&mut self.flip, "Flip plate").on_hover_text(
                     "Invert only the receiving plate vertically (real images invert across focus)",
                 );
-                if ui
-                    .button("Fit photos")
-                    .on_hover_text("Scroll to zoom · Drag to pan · Double-click to fit")
-                    .clicked()
-                {
-                    self.viewport.fit();
-                }
-                if ui
-                    .button("1:1")
-                    .on_hover_text("Zoom to native source pixel size")
-                    .clicked()
-                {
-                    self.viewport.zoom = (1. / self.last_fit_scale.max(1e-3)).clamp(1., 64.);
-                }
-                let zoom_pct = (self.last_fit_scale * self.viewport.zoom * 100.).round();
-                ui.weak(format!("{zoom_pct:.0}%"));
-                self.output_size(ui, art.full);
-                if let Some(frame) = self.ready_frame() {
-                    let pixels = frame.pixels.clone();
-                    let flip = self.flip;
-                    save.png_export(ui, "optical-plate.png", move |_| {
-                        Ok(export_plate_rgba(&pixels, flip))
-                    });
-                } else {
-                    ui.add_enabled(false, egui::Button::new("Save PNG…"));
-                }
+                zoom_controls(ui, "Fit photos", &mut self.viewport, self.last_fit_scale);
+                self.output_size(ui, art.radiance().size());
+                self.export(ui, save);
+                self.polarimeter_button(ui, art);
                 ui.separator();
                 let blink = self.mode == Compare::Blink && blink_requested(ui);
-                let source = if art.map.is_some() {
-                    "Measured source"
-                } else {
-                    "Source"
-                };
+                let source = art.map.map_or("Source", |m| m.source_name());
                 match self.mode {
-                    Compare::Pair => ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(format!(
-                                "{source} first · Hover to trace · Click to pin"
-                            ))
-                            .weak(),
+                    Compare::Pair => ui
+                        .add(
+                            egui::Label::new(
+                                egui::RichText::new(
+                                    "Click source to pin row · Click plate to trace",
+                                )
+                                .weak(),
+                            )
+                            .extend(),
                         )
-                        .extend(),
-                    ),
-                    Compare::Slider => {
-                        ui.weak(format!("{source} on left · Drag wipe · Click to pin"))
-                    }
+                        .on_hover_text(format!("Left · {source}. Right · Receiving plate.")),
+                    Compare::Slider => ui.weak(format!(
+                        "{source} on left · Drag wipe · Click plate to trace"
+                    )),
                     Compare::Blink => ui.colored_label(
                         if blink {
                             ui.visuals().hyperlink_color
                         } else {
                             ui.visuals().weak_text_color()
                         },
-                        "Hold Space for source · Click to pin",
+                        "Hold Space for source · Click plate to trace",
                     ),
                 };
                 if self.pinned_row.is_some()
@@ -391,9 +451,6 @@ impl Preview {
                         .clicked()
                 {
                     self.pinned_row = None;
-                }
-                if let Some((px, py, [r, g, b])) = self.hover_pixel {
-                    ui.monospace(format!("({px}, {py}) {r:3},{g:3},{b:3}"));
                 }
                 ui.separator();
                 if let Some(key) = &self.key
@@ -426,6 +483,22 @@ impl Preview {
         (blink, clear_ghost)
     }
 
+    fn export(&self, ui: &mut Ui, save: &mut super::super::ToolExport) {
+        const PNG: &str = "optical-plate.png";
+        const TIFF: &str = "optical-plate-linear.tiff";
+        if let Some(frame) = self.ready_frame() {
+            let pixels = frame.pixels.clone();
+            let linear = frame.linear.clone();
+            let flip = self.flip;
+            save.png_export(ui, PNG, move |_| Ok(export_plate_rgba(&pixels, flip)));
+            save.bytes_export(ui, TIFF, move |_| plate_tiff(&linear, flip));
+        } else {
+            ui.add_enabled(false, egui::Button::new("Save PNG…"));
+            ui.add_enabled(false, egui::Button::new("Save TIFF…"));
+        }
+        save.export_status(ui, &[PNG, TIFF]);
+    }
+
     fn ready_frame(&self) -> Option<&Frame> {
         if self.task.is_some()
             || self.due.is_some()
@@ -437,8 +510,8 @@ impl Preview {
         self.last.as_ref()
     }
 
-    fn output_size(&mut self, ui: &mut Ui, photo: &RgbaImage) {
-        let (w, h) = photo.dimensions();
+    fn output_size(&mut self, ui: &mut Ui, photo: [u32; 2]) {
+        let [w, h] = photo;
         let label = |target: Quality| {
             let (width, height) = target.dimensions(photo);
             let size = format!("{width} × {height}");
@@ -466,6 +539,7 @@ impl Preview {
                 "Resolution after editing stops. The simulated sensor can crop or bin the plate.",
             );
         if self.target != previous {
+            self.inspection = None;
             ui.ctx().request_repaint();
         }
     }
@@ -522,7 +596,16 @@ impl Preview {
             if last.fraction == 0. {
                 ui.weak("No rays reached the plate");
             } else {
-                ui.weak(format!("{:.1}% of rays received", 100. * last.fraction));
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(format!(
+                            "{:.1}% of rays received",
+                            100. * last.fraction
+                        ))
+                        .weak(),
+                    )
+                    .extend(),
+                );
             }
         }
     }
@@ -537,8 +620,8 @@ impl Preview {
         // the same scale and pan even when the output is taller or shorter.
         let ratio = self.last.as_ref().map_or(1., |f| f.height_ratio);
         let size = vec2(
-            art.full.width() as f32,
-            art.full.height() as f32 * ratio.max(1.),
+            art.radiance().size()[0] as f32,
+            art.radiance().size()[1] as f32 * ratio.max(1.),
         );
         let (mut left, mut right) = if pair {
             let panes = pair_rects(outer, size, ui.spacing().item_spacing.x);
@@ -627,6 +710,12 @@ impl Preview {
         } else {
             None
         };
+        self.inspect_pixel(&response);
+        self.markers(
+            &p,
+            (pair || slider || blink).then_some((source, left)),
+            (!blink).then_some((plate, right)),
+        );
     }
 }
 
@@ -724,6 +813,21 @@ mod tests {
             assert_eq!(source.center(), plate.center());
             assert_eq!(source.width(), plate.width());
             assert_eq!(source.height() * ratio, plate.height());
+        }
+    }
+
+    #[test]
+    fn linear_tiff_keeps_hdr_and_signed_sensor_color_after_a_vertical_flip() {
+        let image = Rgb32FImage::from_fn(3, 2, |x, y| {
+            image::Rgb([x as f32 + 1.5, y as f32 * 0.000001, -0.125])
+        });
+        for flip in [true, false] {
+            let encoded = plate_tiff(&image, flip).unwrap();
+            let read = image::load_from_memory(&encoded).unwrap().into_rgb32f();
+            assert_eq!(read.dimensions(), image.dimensions());
+            for (x, y, pixel) in image.enumerate_pixels() {
+                assert_eq!(*pixel, read[(x, if flip { 1 - y } else { y })]);
+            }
         }
     }
 

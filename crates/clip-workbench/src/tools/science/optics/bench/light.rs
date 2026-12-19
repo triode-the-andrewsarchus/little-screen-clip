@@ -1,10 +1,15 @@
-//! Stokes vectors in the local s/p frame, with s perpendicular to the bench.
+//! Stokes vectors relative to projected bench Z and k × S. At an
+//! interface use the actual scattering plane and rotate back on departure.
 //! A retarder changes phase within a ray. Independent paths sum incoherently.
 use super::{
     catalog::{AGED, CUSTOM, index},
     trace::{Kind, Part},
 };
 use serde::{Deserialize, Serialize};
+
+/// Positive unit Q, U and V states as (azimuth, ellipticity) in degrees.
+/// Together with unpolarized light these span a linear Stokes response.
+pub(super) const BASIS: [(f64, f64); 3] = [(0., 0.), (45., 0.), (0., 45.)];
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Settings {
@@ -14,6 +19,9 @@ pub(super) struct Settings {
     pub gradient: f64,
     pub degree: f64,
     pub highlights: bool,
+    /// Relative angular radiance L(θ)/L(0) = cos(θ)^m within the emission cone.
+    #[serde(default)]
+    pub cosine_power: f64,
     pub ellipticity: f64,
     pub delay: f64,
     pub split: f64,
@@ -27,6 +35,8 @@ pub(super) struct Settings {
     pub birefringence: f64,
     #[serde(default)]
     pub thickness_um: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stress: Option<clip_optics::photoelastic::Plate>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub spectral: bool,
     #[serde(
@@ -44,6 +54,7 @@ impl Default for Settings {
             gradient: 0.,
             degree: 0.,
             highlights: false,
+            cosine_power: 0.,
             ellipticity: 0.,
             delay: 137.5,
             split: 0.5,
@@ -53,21 +64,62 @@ impl Default for Settings {
             leakage: 0.,
             birefringence: 0.009,
             thickness_um: 0.,
+            stress: None,
             spectral: false,
             spd: Default::default(),
         }
     }
 }
 
+impl Settings {
+    /// Local plate axes and signed optical paths in nanometers. The
+    /// stress-optical law supplies only a difference, with mean set to zero.
+    pub fn retarder(self, xy: [f64; 2], cos: f64) -> (f64, [f64; 2]) {
+        if let Some(plate) = self.stress {
+            let stress = plate.at(xy, self.axis);
+            let d = stress.difference_nm * 0.5;
+            (stress.axis_deg, [d, -d])
+        } else {
+            (self.axis, [0., self.retardance_nm(xy[1], cos)])
+        }
+    }
+
+    /// Relative P delay in nanometers, shared by ray and Jones propagation.
+    pub fn retardance_nm(self, h: f64, cos: f64) -> f64 {
+        let delay = if self.thickness_um > 0. {
+            let internal_cos = (1. - (1. - cos * cos) / self.nd.powi(2)).max(1e-8).sqrt();
+            self.thickness_um * 1000. * self.birefringence / internal_cos
+        } else {
+            self.delay
+        };
+        delay + self.gradient * h
+    }
+}
+
 impl Part {
+    pub fn angular_radiance(&self, cos: f64) -> f64 {
+        if self.emission == super::Emission::Photo && self.light.cosine_power > 0. {
+            cos.clamp(0., 1.).powf(self.light.cosine_power)
+        } else {
+            1.
+        }
+    }
+
     pub fn refractive(&self) -> bool {
         matches!(
             self.kind,
             Kind::Thick | Kind::Prism | Kind::Slab | Kind::GlassShape | Kind::Grin | Kind::Fresnel
         )
     }
+    pub fn coatable(&self) -> bool {
+        self.refractive() && self.crystal.is_none()
+    }
+    pub fn reflector(&self) -> bool {
+        matches!(self.kind, Kind::Mirror | Kind::Flat | Kind::Retroreflector)
+    }
     pub fn dispersive(&self) -> bool {
         self.refractive()
+            || self.reflector() && self.finish.metal
             || matches!(self.kind, Kind::Retarder | Kind::Dichroic | Kind::Grating)
             || self.light.spectral
             || self.light.curve != super::imaging::Curve::default()
@@ -80,11 +132,22 @@ impl Part {
     pub fn ior(&self, nm: f64) -> f64 {
         (1. + self.air_shift)
             * (self.index_offset
-                + match self.glass {
-                    AGED => cauchy(1.70, 48., nm),
-                    CUSTOM => cauchy(self.light.nd, self.light.abbe, nm),
-                    _ => index(self.glass, nm),
-                })
+                + self.spectra.bulk[0].as_ref().map_or_else(
+                    || match self.glass {
+                        AGED => cauchy(1.70, 48., nm),
+                        CUSTOM => cauchy(self.light.nd, self.light.abbe, nm),
+                        _ => index(self.glass, nm),
+                    },
+                    |c| c.at(nm).re,
+                ))
+    }
+    /// Flux fraction of the transmitted port of an ordinary or dichroic splitter.
+    pub fn split_transmission(&self, nm: f64) -> f64 {
+        if self.kind == Kind::Dichroic {
+            self.transmission(nm)
+        } else {
+            1. - self.light.split
+        }
     }
     pub fn transmission(&self, nm: f64) -> f64 {
         if self.light.spectral {
@@ -129,14 +192,15 @@ fn cauchy(nd: f64, abbe: f64, nm: f64) -> f64 {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Stokes {
     pub i: f64,
-    q: f64,
-    u: f64,
-    v: f64,
+    pub q: f64,
+    pub u: f64,
+    pub v: f64,
 }
 impl Stokes {
     pub fn emit(p: &Part, row: f64, nm: f64) -> Self {
-        let l = p.light;
-        let i = l.power * p.transmission(nm);
+        Self::emission(p.light, row, p.light.power * p.transmission(nm))
+    }
+    pub fn emission(l: Settings, row: f64, i: f64) -> Self {
         if l.degree == 0. {
             return Self {
                 i,
@@ -185,7 +249,6 @@ impl Stokes {
         self.u *= keep;
         self.v *= keep;
     }
-    #[cfg(test)]
     pub fn polarized_fraction(&self) -> f64 {
         if self.i <= 1e-12 {
             0.
@@ -205,47 +268,37 @@ impl Stokes {
             self.phase(phase);
         }
     }
+    #[cfg(test)]
     pub fn glass(&mut self, ratio: f64, cos: f64, out_cos: Option<f64>) {
-        // Fresnel power transmission. Only the transmitted ray is kept
-        // below the critical angle. Total internal reflection adds phase.
-        if ratio == 1. {
-            // Matched media have no interface, even at grazing incidence.
-            return;
-        }
-        if let Some(t) = out_cos {
-            let flux = 4. * ratio * cos * t;
-            let s = flux / (ratio * cos + t).powi(2);
-            let p = flux / (cos + ratio * t).powi(2);
-            self.diattenuate(s, p, 0.);
-        } else {
-            let k = (1. - cos * cos - 1. / (ratio * ratio)).max(0.).sqrt();
-            self.phase(2. * (k.atan2(cos) - (k * ratio * ratio).atan2(cos)));
-        }
+        let c = super::fresnel::Coefficients::bare([ratio, 1.], cos);
+        self.apply(if out_cos.is_some() { c.t } else { c.r });
     }
+    #[cfg(test)]
     pub fn filter(&mut self, p: &Part, h: f64, nm: f64) {
-        self.oblique_filter(p, h, nm, 1.);
+        self.filter_at(p, [0., h], nm, p.axis().push(0.));
     }
-    pub fn oblique_filter(&mut self, p: &Part, h: f64, nm: f64, cos: f64) {
+
+    /// Project each physical optic axis directly onto the transverse plane.
+    /// The sign of the propagation direction also reverses the apparent roll.
+    pub fn filter_at(&mut self, p: &Part, xy: [f64; 2], nm: f64, dir: super::lens::Vec3) {
         let l = p.light;
+        let h = xy[1];
+        let cos = dir.xy().dot(&p.axis());
         match p.kind {
             Kind::Polarizer => {
-                let a = l.axis + l.gradient * h;
-                self.rotate(-a);
+                let axis = p.projected_axis(dir, l.axis + l.gradient * h);
+                self.rotate(-axis);
                 self.diattenuate(1., l.leakage, 0.);
-                self.rotate(a);
+                self.rotate(axis);
             }
             Kind::Retarder => {
-                self.rotate(-l.axis);
-                let delay = if l.thickness_um > 0. {
-                    let internal_cos = (1. - (1. - cos * cos) / l.nd.powi(2)).max(1e-8).sqrt();
-                    l.thickness_um * 1000. * l.birefringence / internal_cos
-                } else {
-                    l.delay
-                };
-                self.phase(std::f64::consts::TAU * (delay + l.gradient * h) / nm);
-                self.rotate(l.axis);
+                let (angle, [a, b]) = l.retarder(xy, cos);
+                let axis = p.projected_axis(dir, angle);
+                self.rotate(-axis);
+                self.phase(std::f64::consts::TAU * (b - a) / nm);
+                self.rotate(axis);
             }
-            Kind::Rotator => self.rotate(l.axis + l.gradient * h),
+            Kind::Rotator => self.rotate((l.axis + l.gradient * h) * cos.signum()),
             Kind::Depolarizer => {
                 self.q = 0.;
                 self.u = 0.;
@@ -255,20 +308,16 @@ impl Stokes {
             _ => {}
         }
     }
-    pub fn split(&mut self, p: &Part, nm: f64) -> Self {
+    pub fn split(&mut self, p: &Part, nm: f64, axis: f64) -> Self {
         let mut reflected = *self;
         match p.kind {
             Kind::PolarSplit => {
-                self.polarize(p.light.axis);
-                reflected.polarize(p.light.axis + 90.);
+                self.polarize(axis);
+                reflected.polarize(axis + 90.);
             }
             Kind::CopyBeam => {}
             _ => {
-                let pass = if p.kind == Kind::Dichroic {
-                    p.transmission(nm)
-                } else {
-                    1. - p.light.split
-                };
+                let pass = p.split_transmission(nm);
                 self.scale(pass);
                 reflected.scale(1. - pass);
             }

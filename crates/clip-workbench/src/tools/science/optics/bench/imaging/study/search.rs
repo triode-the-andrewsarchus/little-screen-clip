@@ -1,11 +1,15 @@
 use super::super::{super::V, spots::Spot, train::Train};
-use super::{Options, Project, Variable};
+use super::{
+    Options, Project, Variable,
+    merit::{Objective, Reading},
+};
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Metrics {
     pub rms: [f64; 5],
+    pub probes: Reading,
     pub color: f64,
     pub distortion: f64,
     pub light: f64,
@@ -14,11 +18,9 @@ pub(super) struct Metrics {
     pub working_f: f64,
 }
 impl Metrics {
-    pub fn measure(p: &Project, n: usize) -> Option<Self> {
-        let scene = p.traced_scene();
-        let t = Train::build(&scene, &p.imaging).ok()?;
+    fn measure(t: &Train, p: &Project, n: usize) -> Option<Self> {
         let half = t.source.half;
-        let point = |y: f64| Spot::trace(&t, V::new(0., half * y), (!p.rgb).then_some(p.nm), n);
+        let point = |y: f64| Spot::trace(t, V::new(0., half * y), (!p.rgb).then_some(p.nm), n);
         let center = point(0.)?;
         let mut m = Self {
             length: t.plate.pos.x - t.source.pos.x,
@@ -50,11 +52,23 @@ impl Metrics {
     pub fn worst(self) -> f64 {
         self.rms.into_iter().fold(0., f64::max)
     }
+    fn tolerance(self, kind: Objective) -> f64 {
+        if kind == Objective::Spot {
+            self.worst()
+        } else {
+            self.probes.worst
+        }
+    }
     fn cost(self, o: &Options, base: Self) -> f64 {
         let edge = self.rms[1..].iter().map(|v| v * v).sum::<f64>() / 4.;
         let blur = ((1. - o.edge) * self.rms[0].powi(2) + o.edge * edge).sqrt();
         let scale = o.scale.unwrap_or(base.magnification);
-        blur + o.color * self.color
+        let target = match o.merit.kind {
+            Objective::Spot => blur,
+            kind => kind.loss(self.probes.mean),
+        };
+        target
+            + o.color * self.color
             + o.distortion * self.distortion
             + (self.magnification - scale).abs() * 2000.
             + (base.light * o.min_light - self.light).max(0.) * 10000.
@@ -96,7 +110,7 @@ pub(super) fn run(
         progress,
         best_bits,
     };
-    let base=Metrics::measure(p,192).ok_or("Some field points are blocked or have no magnification. Check the apertures and source cone.")?;
+    let base = job.measure(p, !o.tolerance)?;
     let mut report = Report {
         before: base,
         after: base,
@@ -113,6 +127,20 @@ pub(super) fn run(
     Ok(report)
 }
 impl Run<'_> {
+    fn measure(&self, p: &Project, verify: bool) -> Result<Metrics, String> {
+        if self.cancel.load(Relaxed) {
+            return Err("Stopped".into());
+        }
+        let scene = p.traced_scene();
+        let train = Train::build(&scene, &p.imaging).map_err(|e| e.1)?;
+        let mut metrics = Metrics::measure(&train, p, if verify { 192 } else { 64 }).ok_or(
+            "Some field points are blocked or have no magnification. Check the apertures and source cone.",
+        )?;
+        let merit = &self.options.merit;
+        let side = merit.grid * if verify { 2 } else { 1 };
+        metrics.probes = merit.measure(&train, side, self.cancel)?;
+        Ok(metrics)
+    }
     fn evaluate(&self, p: &Project) -> Result<Option<Metrics>, String> {
         if self.cancel.load(Relaxed) {
             return Err("Stopped".into());
@@ -121,13 +149,15 @@ impl Run<'_> {
         if p.check_image().is_err() {
             return Ok(None);
         }
-        Ok(Metrics::measure(p, 64))
+        let result = self.measure(p, false);
+        if self.cancel.load(Relaxed) {
+            return Err("Stopped".into());
+        }
+        Ok(result.ok())
     }
     fn optimize(&self, out: &mut Report) -> Result<(), String> {
         let o = self.options;
-        let base = self
-            .evaluate(self.original)?
-            .ok_or("The starting field is blocked.")?;
+        let base = self.measure(self.original, false)?;
         let mut score = base.cost(o, base);
         self.best_bits.store(score.to_bits(), Relaxed);
         let mut step = 0.5;
@@ -164,8 +194,9 @@ impl Run<'_> {
                 break;
             }
         }
-        let result = Metrics::measure(&out.project, 192)
-            .ok_or("The higher-density pupil check rejected this candidate.")?;
+        let result = self
+            .measure(&out.project, true)
+            .map_err(|e| format!("Higher-density check failed · {e}"))?;
         if result.cost(o, out.before) <= out.before.cost(o, out.before) {
             out.after = result;
         } else {
@@ -183,16 +214,14 @@ impl Run<'_> {
             let Some(m) = self.evaluate(&trial)? else {
                 return Ok(f64::INFINITY);
             };
-            delta = delta.max((m.worst() - base).abs());
+            delta = delta.max((m.tolerance(self.options.merit.kind) - base).abs());
         }
         Ok(delta)
     }
     fn monte_carlo(&self, out: &mut Report) -> Result<(), String> {
         let mut rng = StdRng::seed_from_u64(self.options.seed);
-        let base = self
-            .evaluate(self.original)?
-            .ok_or("The starting field is blocked.")?
-            .worst();
+        let kind = self.options.merit.kind;
+        let base = out.before.tolerance(kind);
         for &v in self.vars {
             out.sensitivity
                 .push((v.label(), self.sensitivity(v, base)?));
@@ -215,9 +244,10 @@ impl Run<'_> {
                 out.invalid += 1;
                 continue;
             };
-            out.samples.push(m.worst());
-            if m.worst() > worst {
-                worst = m.worst();
+            let value = m.tolerance(kind);
+            out.samples.push(value);
+            if kind.loss(value) > worst {
+                worst = kind.loss(value);
                 out.project = p;
                 out.after = m;
             }

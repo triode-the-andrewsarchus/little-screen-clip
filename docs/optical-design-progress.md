@@ -1,5 +1,7 @@
 # Optical bench implementation and verification
 
+For the wave, hybrid, material and polarization extensions, see the [hands-on guide](optical-wave-lab.md) and [numerical checks](optical-models.md#validation).
+
 All additions use the editable bench layout. Keep old projects readable and retain the fast meridional diagram for day-to-day editing. Check off a section after testing the integrated feature.
 
 - [x] **Full-field imaging** — trace a two-dimensional pupil in 3D, render a spatially varying blur map, support shaped stops, anamorphic optics, bokeh and depth from Depth Anything 3.

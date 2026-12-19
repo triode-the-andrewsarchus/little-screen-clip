@@ -3,11 +3,14 @@
 use super::super::{
     Kind::*,
     Part, V,
+    detector::Leg,
+    fresnel::{Incidence, Scatter},
     lens::{Face, Form, Prescription, Vec3},
     light::Stokes,
 };
 use super::Settings;
 mod open;
+pub(super) mod wavefront;
 pub(super) use open::Arrival;
 use std::f64::consts::{PI, TAU};
 
@@ -62,24 +65,21 @@ impl<'a> Surface<'a> {
     fn scatter(&self, ray: &mut Ray, light: &mut Stokes, nm: f64) -> Option<()> {
         let p = self.part;
         let mut d = self.local(ray.direction);
-        let sample = (ray.sample + self.number as f64 * 0.61803398875).fract();
+        let incoming = ray.direction;
         if p.kind == Diffuser {
-            // Sample a truncated Gaussian in the section plane. The diagram's
-            // discrete ray count does not limit the camera's pupil integration.
-            let angle = super::super::trace::scatter_angle(sample) * p.diffuser_spread.to_radians();
-            let (sin, cos) = angle.sin_cos();
-            d = Vec3::new(d.x * cos - d.y * sin, d.y * cos + d.x * sin, d.z);
-            light.depolarize_partial(0.75);
-            light.scale(p.diffuser_transmission);
+            d = p.scatter_3d(d, ray.sample, self.number);
+            ray.direction = self.vector(d);
+            *light = p.diffuse_light(*light, incoming, ray.direction, false);
         } else {
             // For grooves parallel to Z, conserve that direction cosine.
-            let order = super::super::trace::sample_order(p, nm, d.y, d.z, sample)?;
-            d.y = order;
+            let sample = (ray.sample + self.number as f64 * 0.61803398875).fract();
+            d.y = super::super::trace::sample_order(p, nm, d.y, d.z, sample)?;
             d.x = d.x.signum()
                 * (if p.grating_reflective { -1. } else { 1. })
-                * (1. - d.y * d.y - d.z * d.z).sqrt();
+                * (1. - d.y * d.y - d.z * d.z).max(0.).sqrt();
+            ray.direction = self.vector(d);
+            *light = p.grating_light(*light, incoming, ray.direction);
         }
-        ray.direction = self.vector(d);
         (d.x.abs() > 1e-10).then_some(())
     }
     fn intersect(&self, ray: &mut Ray) -> Option<(Vec3, Vec3)> {
@@ -146,7 +146,7 @@ pub(super) struct Train<'a> {
 pub(super) struct Hit {
     pub point: V,
     pub slope: V,
-    pub flux: f64,
+    pub light: Stokes,
 }
 
 pub(super) fn pupil_sample(i: usize, n: usize) -> V {
@@ -159,14 +159,17 @@ fn aperture(settings: &Settings, ray: Vec3, half: f64) -> bool {
     let (s, c) = settings.rotation.to_radians().sin_cos();
     let x = (ray.z * c + ray.y * s) / half;
     let y = (ray.y * c - ray.z * s) / (half * settings.squeeze);
+    // Rays aimed at a sampled aperture rim can land a few ulps beyond
+    // it after intersection. Include the boundary consistently over field.
+    let tolerance = 128. * f64::EPSILON;
     let n = settings.blades;
     if n < 3 {
-        return x * x + y * y <= 1.;
+        return x * x + y * y <= 1. + tolerance;
     }
     let half_sector = PI / f64::from(n);
     let a = (y.atan2(x) + half_sector).rem_euclid(TAU / f64::from(n)) - half_sector;
     let radius = half_sector.cos() / a.cos();
-    x.hypot(y) <= radius + (1. - radius) * settings.roundness
+    x.hypot(y) <= radius + (1. - radius) * settings.roundness + tolerance
 }
 
 impl<'a> Train<'a> {
@@ -222,6 +225,9 @@ impl<'a> Train<'a> {
             if matches!(p.kind, Source | Probe) || p.muted {
                 continue;
             }
+            if p.crystal.is_some() {
+                return Err((Some(i), "A crystal has multiple image paths. Use full-field photo rendering or the wave train for this plate.".into()));
+            }
             if !forward_surface(p)
                 || p.angle.abs() >= 89.
                 || p.pos.x <= source.pos.x
@@ -270,6 +276,27 @@ impl<'a> Train<'a> {
         let pupil = self.surfaces[self.pupil];
         (pupil.part.half, pupil.origin.x - self.source.pos.x)
     }
+    /// Describe the same ray family as launch/emit, expressed in the
+    /// emitter frame. In an open layout a free source can emit parallel
+    /// bundles without targeting a particular surface.
+    pub fn aim_at(&self, sample: V, open: bool) -> clip_optics::lightfield::Aim {
+        use clip_optics::lightfield::Aim;
+        let target = if open {
+            self.aim
+        } else {
+            Some(self.surfaces[self.pupil])
+        };
+        let p = self.source;
+        let Some(stop) = target else {
+            return Aim::Parallel((sample * p.photo_slope()).into());
+        };
+        let delta = stop.position(sample * stop.part.half) - p.pos.push(0.);
+        Aim::Point {
+            offset_mm: [delta.z, delta.dot(&p.tangent().push(0.))],
+            distance_mm: delta.dot(&p.axis().push(0.)),
+        }
+    }
+
     pub fn launch(&self, object: V, pupil: V, depth: f64) -> Option<Ray> {
         let p = self.source.world(depth, object.y);
         let point = Vec3::new(p.x, p.y, object.x);
@@ -304,11 +331,25 @@ impl<'a> Train<'a> {
     }
     pub fn follow(
         &self,
+        ray: Ray,
+        nm: f64,
+        light: Stokes,
+        path: Option<[usize; 2]>,
+        mut visit: impl FnMut(Vec3),
+    ) -> Option<Hit> {
+        visit(ray.point);
+        self.travel::<false>(ray, nm, light, path, |leg| visit(leg.end))
+    }
+
+    // A regular trace needs only the vertices. The detector replay also
+    // records local interface states, including the unchosen port.
+    pub fn travel<const KEEP_PORTS: bool>(
+        &self,
         mut ray: Ray,
         nm: f64,
         mut light: Stokes,
         path: Option<[usize; 2]>,
-        mut visit: impl FnMut(Vec3),
+        mut visit: impl FnMut(Leg),
     ) -> Option<Hit> {
         let end = self.surfaces.len();
         let (first, last) = match path {
@@ -319,49 +360,82 @@ impl<'a> Train<'a> {
         let outward = (0..(last + 1).min(end)).map(|i| (i, false, i == last));
         let returning = (first..last).rev().map(|i| (i, true, i == first));
         let transmitted = (first + 1..end).map(|i| (i, false, false));
-        visit(ray.point);
         for (i, backward, reflect) in outward.chain(returning).chain(transmitted) {
             let surface = &self.surfaces[i];
             let start = ray.point;
             if matches!(surface.part.kind, Diffuser | Grating) {
                 // A finite side-arm element can miss the imaging beam entirely.
                 if surface.intersect(&mut ray).is_some() {
-                    visit(ray.point);
+                    visit(Leg {
+                        start,
+                        end: ray.point,
+                        direction: ray.direction,
+                        part: Some(surface.number),
+                        light,
+                        opl_mm: (ray.point - start).norm(),
+                        interface: None,
+                    });
                     surface.scatter(&mut ray, &mut light, nm)?;
                 }
                 continue;
             }
             let (point, normal) = surface.intersect(&mut ray)?;
-            visit(ray.point);
             let p = surface.part;
+            let distance = (ray.point - start).norm();
+            let index = if matches!(p.kind, Thick | Slab) {
+                let (a, b) = surface.media(nm);
+                if backward { b } else { a }
+            } else {
+                1.
+            };
+            let mut leg = Leg {
+                start,
+                end: ray.point,
+                direction: ray.direction,
+                part: Some(surface.number),
+                light,
+                opl_mm: index * distance,
+                interface: None,
+            };
             if p.kind == Plate {
-                let d = surface.local(ray.direction);
-                if d.x <= 1e-8 {
-                    return None;
-                }
-                return Some(Hit {
-                    point: V::new(point.z, point.y),
-                    slope: V::new(d.z / d.x, d.y / d.x),
-                    flux: light.i,
-                });
+                visit(leg);
+                return surface.landing(ray.direction, point, light);
             }
             if !self.admits(i, point) {
+                visit(leg);
                 return None;
             }
-            let distance = (ray.point - start).norm();
-            surface.interact(
+            let propagated = surface.interact(
                 &mut ray,
                 &mut light,
                 nm,
                 (backward, reflect),
                 (point, normal, distance),
-            )?;
+                |incidence, event| {
+                    if KEEP_PORTS {
+                        leg.inspect(incidence, event, Some(surface.face));
+                    }
+                },
+            );
+            visit(leg);
+            propagated?;
         }
         None
     }
 }
 
 impl Surface<'_> {
+    fn landing(&self, direction: Vec3, point: Vec3, light: Stokes) -> Option<Hit> {
+        let d = self.local(direction);
+        if d.x <= 1e-8 {
+            return None;
+        }
+        Some(Hit {
+            point: V::new(point.z, point.y),
+            slope: V::new(d.z / d.x, d.y / d.x),
+            light,
+        })
+    }
     fn interact(
         &self,
         ray: &mut Ray,
@@ -369,12 +443,14 @@ impl Surface<'_> {
         nm: f64,
         (backward, reflect): (bool, bool),
         (point, normal, distance): (Vec3, Vec3, f64),
+        inspect: impl FnOnce(Incidence, Scatter),
     ) -> Option<()> {
         let p = self.part;
         match p.kind {
             Thin => {
                 let d = self.local(ray.direction);
-                let f = if p.negative { -p.focal } else { p.focal };
+                let f = p.signed_focal();
+                let incoming = ray.direction;
                 ray.direction = self
                     .vector(Vec3::new(
                         d.x.signum(),
@@ -382,6 +458,7 @@ impl Surface<'_> {
                         d.z / d.x.abs() - point.z / f,
                     ))
                     .normalize();
+                *light = light.redirect(incoming, ray.direction);
             }
             Thick | Slab => {
                 let (a, b) = self.media(nm);
@@ -391,71 +468,34 @@ impl Surface<'_> {
                     (a, b, normal)
                 };
                 if a > 1. {
-                    light.scale(p.transmission(nm).powf(distance / 10.));
+                    light.scale(p.bulk_factor(nm, self.face, backward, distance));
                 }
-                let coating = if a == 1. || b == 1. {
-                    p.film
+                if ray.direction.dot(&n) <= 1e-9 {
+                    return None;
+                }
+                let incidence = p.incidence(
+                    ray.direction,
+                    *light,
+                    n,
+                    ray.sample,
+                    self.number * 4 + self.face,
+                    false,
+                );
+                let event = incidence.glass([a, b], p.film_at(nm), nm);
+                inspect(incidence, event);
+                let out = if reflect {
+                    event.reflected
                 } else {
-                    Default::default()
+                    event.transmitted?
                 };
-                interface(ray, n, [a, b], light, coating, nm, reflect)?;
+                ray.direction = out.direction;
+                *light = out.light;
             }
             Stop | Blocker | SlitMask => {}
-            _ => light.oblique_filter(p, point.y / p.half, nm, normal.dot(&ray.direction).abs()),
+            _ => {
+                light.filter_at(p, [point.z / p.half, point.y / p.half], nm, ray.direction);
+            }
         }
         Some(())
     }
-}
-
-fn interface(
-    ray: &mut Ray,
-    n: Vec3,
-    [a, b]: [f64; 2],
-    light: &mut Stokes,
-    film: super::Stack,
-    nm: f64,
-    reflect: bool,
-) -> Option<()> {
-    let cos = ray.direction.dot(&n);
-    if cos <= 1e-9 {
-        return None;
-    }
-    let ratio = a / b;
-    let transverse = (ray.direction - n * cos) * ratio;
-    let d = 1. - transverse.norm_squared();
-    if d <= 0. && !reflect {
-        return None;
-    }
-    let s = ray.direction.cross(&n);
-    let angle = |dir: Vec3| s.dot(&dir.cross(&Vec3::z())).atan2(s.z).to_degrees();
-    let new_dir = if reflect {
-        ray.direction - n * (2. * cos)
-    } else {
-        transverse + n * d.sqrt()
-    };
-    let basis = if s.norm_squared() < 1e-18 {
-        0.
-    } else {
-        angle(ray.direction)
-    };
-    light.rotate(-basis);
-    if !reflect && film == super::Stack::default() {
-        light.glass(ratio, cos, Some(d.sqrt()));
-    } else {
-        let mut coeff = film.coeffs(a, b, cos, nm, reflect);
-        if reflect {
-            coeff[1] = -coeff[1];
-        }
-        if coeff.iter().any(|v| !v.is_finite()) {
-            return None;
-        }
-        super::film::apply(light, coeff);
-    }
-    light.rotate(if s.norm_squared() < 1e-18 {
-        0.
-    } else {
-        angle(new_dir)
-    });
-    ray.direction = new_dir;
-    Some(())
 }

@@ -40,15 +40,14 @@ impl Optics {
         hovered: bool,
     ) {
         self.export.poll(ctx);
-        self.bench.poll(ctx);
+        self.bench.poll(ctx, &mut self.photo);
         self.photo.hovering = hovered;
         if let Some(path) = path {
             if self.diagram.index == 2 {
-                if path
-                    .extension()
-                    .is_some_and(|s| s.eq_ignore_ascii_case("json"))
-                {
-                    self.bench.open(Some(path));
+                if path.extension().is_some_and(|s| {
+                    s.eq_ignore_ascii_case("json") || s.eq_ignore_ascii_case("lscbench")
+                }) {
+                    self.bench.open(ctx, &self.photo, Some(path));
                     return;
                 }
                 if self.bench.drop_photo(ctx, &path) {

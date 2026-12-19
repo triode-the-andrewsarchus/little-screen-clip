@@ -1,7 +1,9 @@
 //! Full-field camera simulation alongside the non-sequential bench section.
+mod probe;
 mod study;
 pub(super) use study::Study;
 mod sensor;
+pub(super) use sensor::gaussian;
 mod spectral;
 pub(super) use spectral::Curve;
 mod film;
@@ -9,7 +11,9 @@ pub(super) use film::Stack;
 mod ghosts;
 pub(super) use ghosts::paths;
 mod depth;
-mod plots;
+mod hybrid;
+pub(super) use hybrid::Signal;
+pub(super) mod plots;
 mod quality;
 mod spots;
 pub(super) use quality::QualityPanel;
@@ -28,7 +32,7 @@ use super::controls::{reset_field, reset_slider, reset_value_slider};
 use super::view;
 pub(super) use depth::Depth;
 use egui::Ui;
-pub(super) use render::{Input, expose};
+pub(super) use render::{Input, expose, readout, record};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -36,6 +40,7 @@ use serde::{Deserialize, Serialize};
 pub(super) struct Settings {
     pub active: bool,
     pub camera: sensor::Camera,
+    pub frame: hybrid::FrameSpec,
     pub spectrum: spectral::Spectrum,
     pub stray: ghosts::Stray,
     pub blades: u8,
@@ -52,6 +57,7 @@ impl Default for Settings {
         Self {
             active: false,
             camera: Default::default(),
+            frame: Default::default(),
             spectrum: Default::default(),
             stray: Default::default(),
             blades: 0,
@@ -66,8 +72,19 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    /// Only the entrance aperture changes the direct ray family.
+    fn pupil_settings(self) -> Self {
+        Self {
+            blades: self.blades,
+            rotation: self.rotation,
+            roundness: self.roundness,
+            squeeze: self.squeeze,
+            ..Default::default()
+        }
+    }
     pub fn valid(&self) -> bool {
         self.camera.valid()
+            && self.frame.valid()
             && self.spectrum.valid()
             && self.stray.valid()
             && (self.blades == 0 || (3..=16).contains(&self.blades))

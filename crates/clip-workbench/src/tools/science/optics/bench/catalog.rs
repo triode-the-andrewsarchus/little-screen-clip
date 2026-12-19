@@ -348,7 +348,8 @@ pub(super) fn filter_and_sort(
     rows
 }
 
-pub(super) fn select(ui: &mut Ui, glass: &mut usize, models: bool) {
+pub(super) fn select(ui: &mut Ui, glass: &mut usize, models: bool, label: &str) {
+    let name_id = ui.weak(label).id;
     let id = ui.make_persistent_id("glass-query");
     let state_id = ui.make_persistent_id("glass-browser-state");
     let current_label = if matches!(*glass, AGED | CUSTOM) {
@@ -368,11 +369,13 @@ pub(super) fn select(ui: &mut Ui, glass: &mut usize, models: bool) {
             let mut picked = None;
             let mut enter_pick = false;
             ui.horizontal(|ui| {
-                let search = ui.add(
-                    egui::TextEdit::singleline(&mut query)
-                        .hint_text("Search glass · BK7, F2, LaK, S-FPL…")
-                        .desired_width((ui.available_width() - 96.).max(110.)),
-                );
+                let search = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut query)
+                            .hint_text("Search glass · BK7, F2, LaK, S-FPL…")
+                            .desired_width((ui.available_width() - 96.).max(110.)),
+                    )
+                    .labelled_by(name_id);
                 if query.is_empty() && !ui.ctx().text_edit_focused() {
                     search.request_focus();
                 }
@@ -471,7 +474,9 @@ pub(super) fn select(ui: &mut Ui, glass: &mut usize, models: bool) {
                 d.insert_temp(id, query);
                 d.insert_temp(state_id, state);
             });
-        });
+        })
+        .response
+        .labelled_by(name_id);
 }
 
 fn abbe_map(ui: &mut Ui, filtered: &[usize], current: usize) -> Option<usize> {

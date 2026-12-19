@@ -43,6 +43,7 @@ mod music;
 mod native_drag;
 mod navigation;
 mod notebook;
+mod optical_view;
 mod pdf_strip;
 mod photo_ratings;
 use little_clip_core::jobs::task as preview_job;

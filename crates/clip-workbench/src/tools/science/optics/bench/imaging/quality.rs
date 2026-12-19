@@ -1,6 +1,6 @@
 use super::{
     super::{Kind, Project, V, view},
-    plots::{AQUA, Chart, GOLD},
+    plots::{AQUA, Chart, GOLD, metric, panels},
     spots::{Spot, measure},
 };
 use crate::BackgroundJobs;
@@ -8,39 +8,140 @@ use egui::{Align2, Color32, FontId, Rect, Sense, Ui, vec2};
 use little_clip_core::jobs::task::Task;
 use std::time::Duration;
 
+#[derive(Default, PartialEq, Clone, Copy)]
+enum Analysis {
+    #[default]
+    Geometric,
+    Hybrid,
+    Camera,
+}
+
 #[derive(Default)]
 pub(in super::super) struct QualityPanel {
     key: Option<(Project, V)>,
     job: Option<Task<Option<Vec<Option<Spot>>>>>,
     spots: Vec<Option<Spot>>,
     direction: usize,
+    analysis: Analysis,
+    custom: Option<V>,
+    pub picture: Option<super::hybrid::Picture>,
+    pub plan: Option<super::probe::Plan>,
+    hybrid: super::hybrid::Panel,
     index: usize,
     enlarged: Option<usize>,
+    detail_tab: usize,
+    field_tab: usize,
     psf: bool,
     transfer: Option<(usize, Vec<V>)>,
 }
 const STEPS: usize = 8;
 impl QualityPanel {
-    pub fn show(&mut self, ui: &mut Ui, p: &mut Project, aspect: f64, h: f32) {
-        let Some(source) = super::super::Part::active_photo(&p.scene) else {
-            ui.weak("Enable a photo source to measure field quality.");
-            return;
-        };
-        let end =
-            [V::new(0., 1.), V::new(aspect, 0.), V::new(aspect, 1.)][self.direction] * source.half;
-        let ready = self.refresh(ui, p, end);
+    pub fn polarized(incident: super::super::light::Settings) -> Self {
+        Self {
+            analysis: Analysis::Hybrid,
+            hybrid: super::hybrid::Panel::polarized(incident),
+            ..Self::default()
+        }
+    }
+
+    fn stop_spots(&mut self) {
+        if self.job.take().is_some() {
+            self.key = None;
+        }
+    }
+
+    pub fn suspend(&mut self) {
+        self.stop_spots();
+        self.hybrid.suspend();
+    }
+
+    fn navigation(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
+            let choices = [
+                (Analysis::Geometric, "Geometric"),
+                (Analysis::Hybrid, "Hybrid · wave PSF"),
+                (Analysis::Camera, "Hybrid camera"),
+            ];
+            let current = choices[self.analysis as usize].1;
+            let mut choose = |ui: &mut Ui| {
+                for (mode, label) in choices {
+                    ui.selectable_value(&mut self.analysis, mode, label);
+                }
+            };
+            if ui.available_width() < 440. {
+                egui::ComboBox::from_id_salt("quality-engine")
+                    .width(172.)
+                    .selected_text(current)
+                    .show_ui(ui, choose);
+            } else {
+                choose(ui);
+            }
+            if self.analysis == Analysis::Camera {
+                return;
+            }
+            ui.separator();
             ui.strong("Field");
             for (i, label) in ["Vertical", "Horizontal", "Diagonal"].iter().enumerate() {
                 ui.selectable_value(&mut self.direction, i, *label);
             }
-            ui.separator();
+            if let Some(v) = self.custom {
+                ui.selectable_value(&mut self.direction, 3, "Picked point")
+                    .on_hover_text(format!("Object position ({:+.4}, {:+.4}) mm", v.x, v.y));
+            }
+        });
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        p: &mut Project,
+        photo: Option<super::super::preview::Source<'_>>,
+        h: f32,
+        save: &mut crate::tools::art::ToolExport,
+    ) {
+        let Some(source) = super::super::Part::active_photo(&p.scene) else {
+            self.suspend();
+            ui.weak("Enable a photo source to measure field quality.");
+            return;
+        };
+        let photo = photo.map(super::hybrid::Photo::from);
+        self.navigation(ui);
+        if self.analysis == Analysis::Camera {
+            self.stop_spots();
+            match self.hybrid.photograph(ui, p, photo, h, save) {
+                Some(super::hybrid::Action::Inspect(point, _)) => {
+                    self.custom = Some(point);
+                    self.direction = 3;
+                    self.analysis = Analysis::Hybrid;
+                }
+                Some(super::hybrid::Action::Study(plan)) => self.plan = Some(plan),
+                Some(super::hybrid::Action::Transfer(image)) => self.picture = Some(image),
+                None => {}
+            }
+            return;
+        }
+        let aspect = photo.as_ref().map_or(1., super::hybrid::Photo::aspect);
+        let end = match self.direction {
+            0 => V::new(0., 1.) * source.half,
+            1 => V::new(aspect, 0.) * source.half,
+            2 => V::new(aspect, 1.) * source.half,
+            _ => self.custom.unwrap_or_default(),
+        };
+        if self.analysis == Analysis::Hybrid {
+            self.stop_spots();
+            self.hybrid.show(ui, p, end, h, photo, save);
+            self.plan = self.hybrid.plan.take();
+            return;
+        }
+        self.hybrid.suspend();
+        let ready = self.refresh(ui, p, end);
+        ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.psf, false, "Spot diagram");
             ui.selectable_value(&mut self.psf, true, "Point spread");
             if self.job.is_some() {
                 ui.separator();
                 ui.spinner();
-                ui.weak("Updating…");
+                ui.weak("Updating · previous measurements paused");
             } else {
                 ui.weak("Click a field cell to inspect & enlarge");
             }
@@ -48,6 +149,10 @@ impl QualityPanel {
         if !ready {
             return;
         }
+        ui.add_enabled_ui(self.job.is_none(), |ui| self.geometric(ui, p, h));
+    }
+
+    fn geometric(&mut self, ui: &mut Ui, p: &mut Project, h: f32) {
         self.index = self.index.min(self.spots.len().saturating_sub(1));
         let top = ui.cursor().top();
         let radius = self.spot_grid(ui, h);
@@ -65,64 +170,7 @@ impl QualityPanel {
             ui.colored_label(view::trace_color(ui, AQUA), "Horizontal");
             ui.colored_label(view::trace_color(ui, GOLD), "Vertical");
         });
-        if let Some(enlarged_idx) = self.enlarged {
-            if let Some(Some(s)) = self.spots.get(enlarged_idx) {
-                let mut close = false;
-                egui::Frame::new()
-                    .inner_margin(vec2(10., 8.))
-                    .corner_radius(6.)
-                    .fill(view::plot_bg(ui))
-                    .stroke((1., super::super::accent(ui).gamma_multiply(0.5)))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.strong(format!(
-                                "Enlarged spot · {:.1}% field",
-                                100. * enlarged_idx as f64 / STEPS as f64
-                            ));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.button("Close").clicked() {
-                                        close = true;
-                                    }
-                                },
-                            );
-                        });
-                        ui.horizontal(|ui| {
-                            let spot_radius = (s.geo_radius_mm() * 1.15)
-                                .max(s.airy_radius_mm() * 1.35)
-                                .max(0.005);
-                            let (big_r, _) =
-                                ui.allocate_exact_size(vec2(190., 190.), Sense::hover());
-                            ui.painter()
-                                .rect_filled(big_r, 4., ui.visuals().extreme_bg_color);
-                            paint_spot(ui, s, big_r.shrink(8.), spot_radius, self.psf);
-                            ui.vertical(|ui| {
-                                ui.monospace(format!("Box ±{:.2} µm", spot_radius * 1000.));
-                                ui.monospace(format!(
-                                    "RMS radius  {:.2} µm",
-                                    s.fit.rms(0.) * 1000.
-                                ));
-                                ui.monospace(format!(
-                                    "GEO radius  {:.2} µm",
-                                    s.geo_radius_mm() * 1000.
-                                ));
-                                ui.monospace(format!(
-                                    "Airy radius {:.2} µm",
-                                    s.airy_radius_mm() * 1000.
-                                ));
-                                ui.monospace(format!("Throughput  {:.1}%", s.throughput * 100.));
-                                ui.monospace(format!("Best focus  {:+.3} mm", s.fit.focus()));
-                            });
-                        });
-                    });
-                if close {
-                    self.enlarged = None;
-                }
-            } else {
-                self.enlarged = None;
-            }
-        }
+        self.enlargement(ui);
         let dh = (h - (ui.cursor().top() - top) - 140.).max(300.) / 2.;
         if let Some(s) = &self.spots[self.index] {
             let max = (1.5 / (s.fit.rms(0.) + 1e-6)).clamp(0.1, 200.);
@@ -134,7 +182,14 @@ impl QualityPanel {
                         .collect(),
                 ));
             }
-            let offset = details(ui, s, dh, max, &self.transfer.as_ref().unwrap().1);
+            let offset = details(
+                ui,
+                s,
+                dh,
+                max,
+                &self.transfer.as_ref().unwrap().1,
+                &mut self.detail_tab,
+            );
             if let Some(z) = offset
                 && let Some(i) = p.scene.iter().position(|v| v.kind == Kind::Plate)
             {
@@ -145,6 +200,59 @@ impl QualityPanel {
             ui.weak("This field is blocked. Check the source cone, alignment and apertures.");
         }
         self.field_charts(ui, dh);
+    }
+    fn enlargement(&mut self, ui: &mut Ui) {
+        let Some(enlarged_idx) = self.enlarged else {
+            return;
+        };
+        let Some(Some(s)) = self.spots.get(enlarged_idx) else {
+            self.enlarged = None;
+            return;
+        };
+        let mut close = false;
+        egui::Frame::new()
+            .inner_margin(vec2(10., 8.))
+            .corner_radius(6.)
+            .fill(view::plot_bg(ui))
+            .stroke((1., super::super::accent(ui).gamma_multiply(0.5)))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong(format!(
+                        "Enlarged spot · {:.1}% field",
+                        100. * enlarged_idx as f64 / STEPS as f64
+                    ));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Close").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                let layout = if ui.available_width() < 420. {
+                    egui::Layout::top_down(egui::Align::Min)
+                } else {
+                    egui::Layout::left_to_right(egui::Align::Center)
+                };
+                ui.with_layout(layout, |ui| {
+                    let spot_radius = (s.geo_radius_mm() * 1.15)
+                        .max(s.airy_radius_mm() * 1.35)
+                        .max(0.005);
+                    let (big_r, _) = ui.allocate_exact_size(vec2(190., 190.), Sense::hover());
+                    ui.painter()
+                        .rect_filled(big_r, 4., ui.visuals().extreme_bg_color);
+                    paint_spot(ui, s, big_r.shrink(8.), spot_radius, self.psf);
+                    ui.vertical(|ui| {
+                        ui.monospace(format!("Box ±{:.2} µm", spot_radius * 1000.));
+                        ui.monospace(format!("RMS radius  {:.2} µm", s.fit.rms(0.) * 1000.));
+                        ui.monospace(format!("GEO radius  {:.2} µm", s.geo_radius_mm() * 1000.));
+                        ui.monospace(format!("Airy radius {:.2} µm", s.airy_radius_mm() * 1000.));
+                        ui.monospace(format!("Throughput  {:.1}%", s.throughput * 100.));
+                        ui.monospace(format!("Best focus  {:+.3} mm", s.fit.focus()));
+                    });
+                });
+            });
+        if close {
+            self.enlarged = None;
+        }
     }
     fn spot_grid(&mut self, ui: &mut Ui, h: f32) -> f64 {
         let row_h = (h * 0.21).clamp(100., 220.);
@@ -262,25 +370,28 @@ impl QualityPanel {
                 .map(|v| v.as_ref().map_or(f64::NAN, f))
                 .collect()
         };
-        let charts = [
-            (
-                "Field curvature · best focus in mm",
-                vec![
-                    (AQUA, "Horizontal", series(|s| s.fit.split().x)),
-                    (GOLD, "Vertical", series(|s| s.fit.split().y)),
-                ],
-            ),
-            (
-                "Radial distortion · %",
-                vec![(AQUA, "Distortion", series(|s| s.distortion))],
-            ),
-            (
-                "Pupil throughput · %",
-                vec![(GOLD, "Throughput", series(|s| s.throughput * 100.))],
-            ),
-        ];
-        ui.columns(3, |cols| {
-            for (ui, (title, lines)) in cols.iter_mut().zip(charts) {
+        panels(
+            ui,
+            &mut self.field_tab,
+            ["Curvature", "Distortion", "Throughput"],
+            |ui, k| {
+                let (title, lines) = match k {
+                    0 => (
+                        "Field curvature · best focus in mm",
+                        vec![
+                            (AQUA, "Horizontal", series(|s| s.fit.split().x)),
+                            (GOLD, "Vertical", series(|s| s.fit.split().y)),
+                        ],
+                    ),
+                    1 => (
+                        "Radial distortion · %",
+                        vec![(AQUA, "Distortion", series(|s| s.distortion))],
+                    ),
+                    _ => (
+                        "Pupil throughput · %",
+                        vec![(GOLD, "Throughput", series(|s| s.throughput * 100.))],
+                    ),
+                };
                 let at = Chart {
                     title,
                     lines,
@@ -292,8 +403,8 @@ impl QualityPanel {
                 if let Some(x) = at {
                     self.index = (x * STEPS as f64 / 100.).round() as usize;
                 }
-            }
-        });
+            },
+        );
     }
 }
 const COLORS: [Color32; 3] = [
@@ -317,7 +428,7 @@ fn paint_spot(ui: &Ui, s: &Spot, r: Rect, radius: f64, psf: bool) {
         } else if r.contains(pos) {
             let grid = (pos - r.min) * (32. / r.width());
             bins[(grid.x as usize).min(31) + 32 * (grid.y as usize).min(31)] +=
-                sample.hit.flux as f32;
+                sample.hit.light.i as f32;
         }
     }
     if psf {
@@ -350,55 +461,67 @@ fn paint_spot(ui: &Ui, s: &Spot, r: Rect, radius: f64, psf: bool) {
         }
     }
 }
-fn details(ui: &mut Ui, s: &Spot, h: f32, fmax: f64, transfer: &[V]) -> Option<f64> {
+fn details(
+    ui: &mut Ui,
+    s: &Spot,
+    h: f32,
+    fmax: f64,
+    transfer: &[V],
+    selected: &mut usize,
+) -> Option<f64> {
     let m = s.fit;
     let span = (m.focus().abs() * 1.6).clamp(0.5, 500.);
 
     let mut offset = None;
-    ui.columns(3, |cols| {
-        Chart {
-            title: "MTF · contrast %",
-            x: "Cycles / mm",
-            range: [0., fmax],
-            cursor: None,
-            lines: vec![
-                (AQUA, "Horizontal", transfer.iter().map(|v| v.x).collect()),
-                (GOLD, "Vertical", transfer.iter().map(|v| v.y).collect()),
-            ],
-        }
-        .draw(&mut cols[0], h);
-        offset = Chart {
-            title: "Through focus · RMS µm",
-            x: "Shift mm",
-            range: [-span, span],
-            cursor: Some(0.),
-            lines: vec![(
-                AQUA,
-                "RMS radius",
-                (0..=100)
-                    .map(|i| 1000. * m.rms(span * (i as f64 / 50. - 1.)))
-                    .collect(),
-            )],
-        }
-        .draw(&mut cols[1], h);
-        let ui = &mut cols[2];
-        ui.strong("Aberration estimates");
-        let mut row = |name: &str, v: f64| {
-            if v.is_finite() {
-                ui.horizontal(|ui| {
-                    ui.weak(name);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.monospace(format!("{v:+.3} mm"))
-                    });
-                });
+    panels(
+        ui,
+        selected,
+        ["MTF", "Through focus", "Aberrations"],
+        |ui, i| match i {
+            0 => {
+                Chart {
+                    title: "MTF · contrast %",
+                    x: "Cycles / mm",
+                    range: [0., fmax],
+                    cursor: None,
+                    lines: vec![
+                        (AQUA, "Horizontal", transfer.iter().map(|v| v.x).collect()),
+                        (GOLD, "Vertical", transfer.iter().map(|v| v.y).collect()),
+                    ],
+                }
+                .draw(ui, h);
             }
-        };
-        row("Astigmatic separation", m.split().x - m.split().y);
-        row("Edge − inner focus", s.spherical().unwrap_or(f64::NAN));
-        row("Coma · asymmetry", s.asymmetry().norm());
-        row("Lateral color", s.color_shift);
-        row("Axial color", s.axial_color);
-    });
+            1 => {
+                offset = Chart {
+                    title: "Through focus · RMS µm",
+                    x: "Shift mm",
+                    range: [-span, span],
+                    cursor: Some(0.),
+                    lines: vec![(
+                        AQUA,
+                        "RMS radius",
+                        (0..=100)
+                            .map(|i| 1000. * m.rms(span * (i as f64 / 50. - 1.)))
+                            .collect(),
+                    )],
+                }
+                .draw(ui, h);
+            }
+            _ => {
+                ui.strong("Aberration estimates");
+                let mut row = |name: &str, v: f64| {
+                    if v.is_finite() {
+                        metric(ui, name, format!("{v:+.3} mm"));
+                    }
+                };
+                row("Astigmatic separation", m.split().x - m.split().y);
+                row("Edge − inner focus", s.spherical().unwrap_or(f64::NAN));
+                row("Coma · asymmetry", s.asymmetry().norm());
+                row("Lateral color", s.color_shift);
+                row("Axial color", s.axial_color);
+            }
+        },
+    );
     ui.horizontal_wrapped(|ui| {
         if ui
             .button(format!("Focus here  {:+.3} mm", m.focus()))

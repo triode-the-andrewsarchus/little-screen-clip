@@ -1,3 +1,4 @@
+mod stress;
 use super::controls::{reset_field, reset_slider, slider_double_clicked};
 use super::*;
 
@@ -85,7 +86,9 @@ impl Bench {
                     enable_rgb = true;
                 }
                 if let Some(p) = self.project.scene.get_mut(self.selected) {
-                    if matches!(p.kind, Source | Filter | Dichroic) || p.refractive() {
+                    if matches!(p.kind, Source | Filter | Dichroic)
+                        || p.refractive() && p.crystal.is_none()
+                    {
                         ui.weak(format!("{}   {}", self.selected + 1, p.name()));
                         if p.light.spectral {
                             ui.weak("Edit the spectrum in the component controls below.");
@@ -116,134 +119,191 @@ impl Bench {
             false,
             |ui| settings.camera.controls(ui),
         );
-        let selected = self.selected;
-        let mut apply_film_to_all = None;
-        if let Some(p) = self.project.scene.get_mut(selected)
-            && p.refractive()
-        {
-            let n = p.ior(546.1);
-            let film_active = p.film != imaging::Stack::default();
-            drawer(
-                ui,
-                "drawer_films",
-                "Thin films",
-                film_active,
-                page == Page::Ghosts,
-                |ui| {
-                    ui.weak(format!("{}  {}", selected + 1, p.name()));
-                    if p.film.controls(ui, n) {
-                        apply_film_to_all = Some(p.film);
-                    }
-                },
-            );
-        }
-        if let Some(film) = apply_film_to_all {
-            for part in &mut self.project.scene {
-                if part.refractive() {
-                    part.film = film;
-                }
-            }
-        }
         ui.separator();
     }
+
+    fn coating_controls(&mut self, ui: &mut Ui, nm: f64) {
+        let selected = self.selected;
+        let Some(p) = self
+            .project
+            .scene
+            .get_mut(selected)
+            .filter(|p| p.coatable() || p.reflector() && p.finish.metal)
+        else {
+            return;
+        };
+        let active = p.film != imaging::Stack::default();
+        let mut copy = false;
+        let mut wavelength = None;
+        drawer(
+            ui,
+            "drawer_films",
+            "Thin films",
+            active,
+            self.page == imaging::Page::Ghosts,
+            |ui| {
+                ui.weak(format!("{}  {}", selected + 1, p.name()));
+                let mut stack = p.film;
+                (copy, wavelength) = ui.push_id(selected, |ui| stack.controls(ui, p, nm)).inner;
+                p.film = stack;
+            },
+        );
+        if let Some(line) = wavelength {
+            self.project.nm = line;
+            self.project.rgb = false;
+        }
+        if copy {
+            let film = p.film;
+            let layers = p.spectra.layers.clone();
+            for part in self.project.scene.iter_mut().filter(|p| p.coatable()) {
+                part.film = film;
+                part.spectra.layers.clone_from(&layers);
+            }
+        }
+    }
     pub fn inspector(&mut self, ui: &mut Ui) {
+        if !self.preview.detector_panel(ui) && self.page == imaging::Page::Diagram {
+            self.ray_inspector.show(ui, &mut self.project.scene);
+        }
         if self.project.imaging.active {
             self.imaging_controls(ui);
         }
-        let scene = &self.project.scene;
-        if let Some(p) = scene.get(self.selected).cloned() {
-            ui.strong(format!("{}  {}", self.selected + 1, p.name()))
-                .on_hover_text("Click a component on the bench or cycle with Tab and Shift+Tab.");
-            ui.horizontal_wrapped(|ui| {
-                if ui
+        self.selected_controls(ui);
+        self.trace_settings(ui);
+        self.paraxial_report(ui);
+    }
+
+    fn selected_controls(&mut self, ui: &mut Ui) {
+        let count = self.project.scene.len();
+        let Some(p) = self.project.scene.get_mut(self.selected) else {
+            return;
+        };
+        ui.strong(format!("{}  {}", self.selected + 1, p.name()))
+            .on_hover_text("Click a component on the bench or cycle with Tab and Shift+Tab.");
+        let (duplicate, remove) = ui
+            .horizontal_wrapped(|ui| {
+                let duplicate = ui
                     .add_enabled(
-                        p.kind != Plate && self.project.scene.len() < MAX_PARTS,
+                        p.kind != Plate && count < MAX_PARTS,
                         egui::Button::new("Duplicate"),
                     )
                     .on_hover_text("Duplicate along +X (Ctrl+D)")
-                    .clicked()
-                {
-                    self.insert(p, true);
-                }
-                if let Some(part) = self.project.scene.get_mut(self.selected) {
-                    let mut muted = part.muted;
-                    if ui
-                        .toggle_value(&mut muted, "Bypass")
-                        .on_hover_text("Temporarily bypass this component (M)")
-                        .changed()
-                    {
-                        part.muted = muted;
-                    }
-                }
-                if ui
+                    .clicked();
+                ui.toggle_value(&mut p.muted, "Bypass")
+                    .on_hover_text("Temporarily bypass this component (M)");
+                let remove = ui
                     .button("Remove")
                     .on_hover_text("Delete / Backspace")
-                    .clicked()
-                {
-                    self.remove();
-                }
-            });
-            ui.separator();
-            let nm = if self.project.rgb {
-                546.1
-            } else {
-                self.project.nm
-            };
-            let mut enable_rgb = false;
-            if let Some(p) = self.project.scene.get_mut(self.selected) {
-                let start = p.pos;
-                ui.push_id((self.selected, p.name()), |ui| {
-                    properties(ui, p, nm, self.capture.source().is_some(), &mut enable_rgb);
-                    ui.horizontal(|ui|{
-                        super::controls::reset_drag(ui,"Move group",&mut p.group,0,|v| v.range(0..=32).custom_formatter(|v,_|if v==0.{"None".to_owned()}else{format!("{}",v as u8)}))
-                            .on_hover_text("Components with the same nonzero number move together. Double-click to type.");
-                    });
-                });
-                if p.pos != start {
-                    let target = std::mem::replace(&mut p.pos, start);
-                    self.project.move_component(self.selected, target);
-                }
+                    .clicked();
+                (duplicate, remove)
+            })
+            .inner;
+        if duplicate {
+            let copy = p.clone();
+            self.insert(copy, true);
+        } else if remove {
+            self.remove();
+        }
+        let nm = if self.project.rgb {
+            546.1
+        } else {
+            self.project.nm
+        };
+        ui.separator();
+        self.coating_controls(ui, nm);
+        self.edit_selection(ui, nm);
+    }
+
+    fn edit_selection(&mut self, ui: &mut Ui, nm: f64) {
+        let source = self
+            .capture
+            .source()
+            .and_then(|s| s.map)
+            .map(|m| m.source_name());
+        let Some(p) = self.project.scene.get_mut(self.selected) else {
+            return;
+        };
+        let start = p.pos;
+        let mut enable_rgb = false;
+        let probe = p.kind == Probe;
+        ui.push_id((self.selected, p.name()), |ui| {
+            if p.kind == Source {
+                ui.collapsing("Fresnel paths & limits", |ui| p.limits.controls(ui));
             }
-            if enable_rgb {
-                self.project.rgb = true;
-            }
-            if self
-                .project
-                .scene
-                .get(self.selected)
-                .is_some_and(|p| p.kind == Probe)
-            {
-                ui.separator();
-                ui.strong("Beam probe readout");
-                let traced = self.project.traced_scene();
-                if let Some(r) = super::probe::measure(
-                    &traced,
-                    self.selected,
-                    nm,
-                    self.project.rgb,
-                    self.project.count,
-                ) {
-                    if r.hits == 0 {
-                        ui.weak("No rays currently cross this probe line.");
-                    } else {
-                        value(ui, "Beam width", format!("{:.2} mm", r.width_mm));
-                        value(ui, "RMS waist", format!("{:.2} mm", r.rms_waist_mm));
-                        value(ui, "Centroid Y", format!("{:+.2} mm", r.centroid_y_mm));
-                        value(ui, "Passing flux", format!("{:.1}%", r.flux_pct));
-                        if self.project.rgb {
-                            value(
-                                ui,
-                                "RGB mix",
-                                format!(
-                                    "{:.0}% / {:.0}% / {:.0}%",
-                                    r.rgb_pct[0], r.rgb_pct[1], r.rgb_pct[2]
-                                ),
-                            );
+            let mirror = p.reflector();
+            if mirror || p.kind == Diffuser || p.coatable() {
+                ui.collapsing("Surface finish", |ui| {
+                    p.finish.controls(ui, mirror, p.kind == Diffuser);
+                    if mirror && p.finish.metal {
+                        material::constants(
+                            ui,
+                            material::Medium::Opaque,
+                            &mut p.spectra.bulk[0],
+                            nm,
+                        );
+                        if p.spectra.bulk[0].is_none() {
+                            p.finish.bands(ui);
                         }
                     }
-                }
+                });
             }
+            properties(ui, p, nm, source, &mut enable_rgb);
+            ui.horizontal(|ui| {
+                super::controls::reset_drag(ui, "Move group", &mut p.group, 0, |v| {
+                    v.range(0..=32).custom_formatter(|v, _| {
+                        if v == 0. {
+                            "None".to_owned()
+                        } else {
+                            format!("{}", v as u8)
+                        }
+                    })
+                })
+                .on_hover_text(
+                    "Components with the same nonzero number move together. Double-click to type.",
+                );
+            });
+        });
+        if p.pos != start {
+            let target = std::mem::replace(&mut p.pos, start);
+            self.project.move_component(self.selected, target);
         }
+        self.project.rgb |= enable_rgb;
+        if probe {
+            self.probe_readout(ui, nm);
+        }
+    }
+
+    fn probe_readout(&self, ui: &mut Ui, nm: f64) {
+        ui.separator();
+        ui.strong("Beam probe readout");
+        let traced = self.project.traced_scene();
+        let Some(r) = super::probe::measure(
+            &traced,
+            self.selected,
+            nm,
+            self.project.rgb,
+            self.project.count,
+        )
+        .filter(|r| r.hits > 0) else {
+            ui.weak("No rays currently cross this probe line.");
+            return;
+        };
+        value(ui, "Beam width", format!("{:.2} mm", r.width_mm));
+        value(ui, "RMS waist", format!("{:.2} mm", r.rms_waist_mm));
+        value(ui, "Centroid Y", format!("{:+.2} mm", r.centroid_y_mm));
+        value(ui, "Passing flux", format!("{:.1}%", r.flux_pct));
+        if self.project.rgb {
+            value(
+                ui,
+                "RGB mix",
+                format!(
+                    "{:.0}% / {:.0}% / {:.0}%",
+                    r.rgb_pct[0], r.rgb_pct[1], r.rgb_pct[2]
+                ),
+            );
+        }
+    }
+    fn trace_settings(&mut self, ui: &mut Ui) {
         ui.separator();
         let has_spectral = spectrum::uses_spectral(&self.project.scene);
         ui.horizontal_wrapped(|ui| {
@@ -332,6 +392,8 @@ impl Bench {
                 value(ui, "Air index", format!("{n_air:.6}"));
             },
         );
+    }
+    fn paraxial_report(&self, ui: &mut Ui) {
         let traced_scene = self.project.traced_scene();
         let paraxial_nm = if self.project.rgb {
             587.56
@@ -371,7 +433,7 @@ impl Bench {
         }
     }
 }
-fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool, enable_rgb: &mut bool) {
+fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: Option<&str>, enable_rgb: &mut bool) {
     let mut defaults = Part::new(p.kind, p.pos.x);
     defaults.emission = p.emission;
     reset_field(ui, "X", &mut p.pos.x, 0., -10000.0..=10000., "mm", 0.5);
@@ -416,6 +478,7 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool, enable_rgb: &m
     } else if !matches!(p.kind, GlassShape)
         && !(p.kind == Source && matches!(p.emission, Emission::Point | Emission::SingleRay))
     {
+        let min_half = p.min_half();
         reset_field(
             ui,
             if p.kind == Stop {
@@ -425,7 +488,7 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool, enable_rgb: &m
             },
             &mut p.half,
             defaults.half,
-            1.0..=500.,
+            min_half..=500.,
             "mm",
             0.2,
         );
@@ -442,7 +505,7 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool, enable_rgb: &m
         );
     }
     if p.kind == Thick {
-        prescription::editor(ui, p);
+        prescription::editor(ui, p, nm);
     }
     match p.kind {
         Thick if p.lens.is_some() => {}
@@ -507,33 +570,7 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: bool, enable_rgb: &m
             0.5,
         ),
         GlassShape => custom_glass_controls(ui, p),
-        Grin => {
-            use super::grin::GrinProfile;
-            ui.horizontal_wrapped(|ui| {
-                for (profile, label) in [
-                    (GrinProfile::ParabolicY, "Parabolic"),
-                    (GrinProfile::LinearY, "Linear mirage"),
-                    (GrinProfile::Radial, "Radial"),
-                ] {
-                    if ui
-                        .selectable_label(p.grin_profile == profile, label)
-                        .clicked()
-                    {
-                        p.grin_profile = profile;
-                    }
-                }
-            });
-            reset_field(
-                ui,
-                "Index gradient Δn",
-                &mut p.grin_delta,
-                defaults.grin_delta,
-                -0.5..=0.5,
-                "",
-                0.01,
-            );
-            ui.weak("Rays curve continuously toward higher refractive index inside the block.");
-        }
+        Grin => p.gradient_controls(ui, nm),
         Thin | Fresnel => {
             reset_field(
                 ui,
@@ -684,21 +721,47 @@ fn custom_glass_controls(ui: &mut Ui, p: &mut Part) {
 
 fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64, enable_rgb: &mut bool) {
     ui.separator();
+    if p.kind == Slab && p.crystal_controls(ui, nm) {
+        return;
+    }
     if p.lens.is_none() {
-        choose_glass(ui, p);
+        choose_glass(ui, p, nm);
+    }
+    if p.lens.is_none() && p.spectra.bulk[0].is_none() {
+        ui.horizontal_wrapped(|ui| {
+            for (name, n, abbe) in [
+                ("Water", 1.333, 55.8),
+                ("Acrylic", 1.491, 57.),
+                ("Polycarbonate", 1.586, 30.),
+            ] {
+                if ui
+                    .small_button(name)
+                    .on_hover_text(
+                        "Approximate visible-range Cauchy model. Adjust n and Abbe below.",
+                    )
+                    .clicked()
+                {
+                    p.glass = catalog::CUSTOM;
+                    p.light.nd = n;
+                    p.light.abbe = abbe;
+                    p.index_offset = 0.;
+                }
+            }
+        });
     }
     if p.index_offset != 0. {
+        let low = p.min_index_offset();
         reset_field(
             ui,
             "Index offset",
             &mut p.index_offset,
             0.,
-            -0.1..=0.1,
+            low..=0.1,
             "",
             0.0001,
         );
     }
-    if p.glass == catalog::CUSTOM {
+    if p.spectra.bulk[0].is_none() && p.glass == catalog::CUSTOM {
         reset_field(
             ui,
             "Index at d",
@@ -717,7 +780,7 @@ fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64, enable_rgb: &mu
             "",
             0.1,
         );
-    } else if p.glass == catalog::AGED {
+    } else if p.spectra.bulk[0].is_none() && p.glass == catalog::AGED {
         ui.weak("Illustrative yellowing and dispersion. Adjust transmission for age.");
     }
     value(
@@ -850,7 +913,7 @@ fn optical_controls(
     ui: &mut Ui,
     p: &mut Part,
     defaults: &Part,
-    measured: bool,
+    measured: Option<&str>,
     enable_rgb: &mut bool,
 ) {
     match p.kind {
@@ -1051,30 +1114,33 @@ fn optical_controls(
             ));
         }
         Diffuser => {
-            ui.horizontal_wrapped(|ui| {
-                for (label, spread, trans) in [
-                    ("Mist 8°", 8., 0.92),
-                    ("Frosted 25°", 25., 0.85),
-                    ("Softbox 65°", 65., 0.72),
-                ] {
-                    if ui
-                        .selectable_label((p.diffuser_spread - spread).abs() < 0.1, label)
-                        .clicked()
-                    {
-                        p.diffuser_spread = spread;
-                        p.diffuser_transmission = trans;
+            p.finish.scattering_controls(ui);
+            if p.finish.distribution == super::material::Distribution::Fan {
+                ui.horizontal_wrapped(|ui| {
+                    for (label, spread, trans) in [
+                        ("Mist 8°", 8., 0.92),
+                        ("Frosted 25°", 25., 0.85),
+                        ("Softbox 65°", 65., 0.72),
+                    ] {
+                        if ui
+                            .selectable_label((p.diffuser_spread - spread).abs() < 0.1, label)
+                            .clicked()
+                        {
+                            p.diffuser_spread = spread;
+                            p.diffuser_transmission = trans;
+                        }
                     }
-                }
-            });
-            reset_field(
-                ui,
-                "Scatter spread ±",
-                &mut p.diffuser_spread,
-                defaults.diffuser_spread,
-                1.0..=85.,
-                "°",
-                0.5,
-            );
+                });
+                reset_field(
+                    ui,
+                    "Scatter spread ±",
+                    &mut p.diffuser_spread,
+                    defaults.diffuser_spread,
+                    1.0..=85.,
+                    "°",
+                    0.5,
+                );
+            }
             reset_slider(
                 ui,
                 &mut p.diffuser_transmission,
@@ -1094,7 +1160,13 @@ fn optical_controls(
         _ => {}
     }
 }
-fn emitter(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool, enable_rgb: &mut bool) {
+fn emitter(
+    ui: &mut Ui,
+    p: &mut Part,
+    defaults: &Part,
+    measured: Option<&str>,
+    enable_rgb: &mut bool,
+) {
     if p.emission == Emission::Photo {
         reset_field(
             ui,
@@ -1117,9 +1189,23 @@ fn emitter(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool, enable_rg
         0.02,
     );
     ui.separator();
-    if measured && p.emission == Emission::Photo {
-        ui.strong("Measured linear polarization");
-        ui.weak("Strength and axis come from the four CPL shots. Circular polarization is assumed zero.");
+    if p.emission == Emission::Photo {
+        reset_field(
+            ui,
+            "Angular exponent",
+            &mut p.light.cosine_power,
+            0.,
+            0.0..=256.,
+            "",
+            0.1,
+        );
+        ui.weak("Relative radiance cos(θ)^m inside the cone. Zero keeps uniform radiance. A photo supplies one view.");
+    }
+    if let Some(name) = measured
+        && p.emission == Emission::Photo
+    {
+        ui.strong(name);
+        ui.weak("Per-pixel Stokes source. The bench transports it along each emitted direction.");
         tint(
             ui,
             p,
@@ -1131,6 +1217,11 @@ fn emitter(ui: &mut Ui, p: &mut Part, defaults: &Part, measured: bool, enable_rg
         return;
     }
     ui.strong("Emitted polarization");
+    ui.collapsing("Edit on the Poincaré sphere", |ui| {
+        let state = light::Stokes::emit(p, 0., 550.);
+        super::polarization::graphics(ui, state, Some(&mut p.light));
+        ui.weak("Drag the disk for +V. Shift-drag for −V.");
+    });
     reset_slider(
         ui,
         &mut p.light.degree,
@@ -1167,12 +1258,21 @@ fn polarization(ui: &mut Ui, p: &mut Part, defaults: &Part) {
     let l = &mut p.light;
     let d = &defaults.light;
     let label = match p.kind {
+        Retarder if l.stress.is_some() => "Load angle",
         Retarder => "Fast axis",
         Rotator => "Rotation",
         PolarSplit => "Pass axis",
         _ => "Axis",
     };
     reset_field(ui, label, &mut l.axis, d.axis, -180.0..=180., "°", 0.5);
+    if p.kind == PolarSplit {
+        ui.checkbox(&mut p.finish.project_splitter, "Pass axis fixed to plate");
+        ui.weak(if p.finish.project_splitter {
+            "Project the physical axis into each ray’s transverse plane, as for a polarizer."
+        } else {
+            "Pass angle measured from local S at each incidence. At normal incidence S follows bench Z."
+        });
+    }
     if p.kind == Polarizer {
         reset_field(
             ui,
@@ -1185,6 +1285,14 @@ fn polarization(ui: &mut Ui, p: &mut Part, defaults: &Part) {
         );
     }
     if p.kind == Retarder {
+        let mut stress = l.stress.is_some();
+        if ui.checkbox(&mut stress, "Photoelastic stress").changed() {
+            l.stress = stress.then(Default::default);
+        }
+        if let Some(plate) = &mut l.stress {
+            stress::controls(ui, plate, &mut l.axis, p.half);
+            return;
+        }
         let mut material = l.thickness_um > 0.;
         if ui
             .checkbox(&mut material, "Use birefringent material")
@@ -1279,9 +1387,15 @@ pub(super) fn apply_glass_choice(p: &mut Part, before: usize) {
     }
 }
 
-pub(super) fn choose_glass(ui: &mut Ui, p: &mut Part) {
+pub(super) fn choose_glass(ui: &mut Ui, p: &mut Part, nm: f64) {
+    material::constants(ui, material::Medium::Dielectric, &mut p.spectra.bulk[0], nm);
+    if p.spectra.bulk[0].is_some() {
+        p.index_offset = p.index_offset.max(p.min_index_offset());
+        return;
+    }
     let before = p.glass;
-    catalog::select(ui, &mut p.glass, true);
+    let name = if p.lens.is_some() { "Glass 1" } else { "Glass" };
+    catalog::select(ui, &mut p.glass, true, name);
     apply_glass_choice(p, before);
 }
 
@@ -1316,5 +1430,36 @@ mod tests {
             [255, 255, 255],
             "leaving aged glass clears the untouched aged preset tint"
         );
+    }
+}
+
+#[cfg(test)]
+mod film_controls_tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    #[test]
+    fn apply_all_in_section_mode_includes_gradient_glass_and_skips_crystals() {
+        let mut b = Bench::default();
+        b.project.scene[1] = Part::new(Slab, 80.);
+        b.project.scene.push(Part::new(Grin, 140.));
+        let mut calcite = Part::new(Slab, 200.);
+        calcite.crystal = Some(Default::default());
+        b.project.scene.push(calcite);
+        assert!(!b.project.imaging.active);
+        let mut h = Harness::builder()
+            .with_size(vec2(480., 760.))
+            .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+            .build_ui_state(|ui, b: &mut Bench| b.coating_controls(ui, 550.), b);
+        h.get_by_label("Thin films").click();
+        h.run_steps(16);
+        h.get_by_label("MgF₂").click();
+        h.run_steps(3);
+        h.get_by_label("Apply to all glass").click();
+        h.run_steps(2);
+        let scene = &h.state().project.scene;
+        assert_ne!(scene[1].film, imaging::Stack::default());
+        assert_eq!(scene[1].film, scene[3].film);
+        assert_eq!(scene[4].film, imaging::Stack::default());
     }
 }

@@ -8,6 +8,8 @@ default-run = "clip-workbench"
 
 [features]
 ui-inspection = ["eframe/inspection"]
+optics-screenshots = ["egui_kittest/wgpu"]
+optics-cuda = ["clip-optics/cuda-fft"]
 
 [dependencies]
 rtrb = "0.3.6"
@@ -69,6 +71,7 @@ rustix.workspace = true
 zstd.workspace = true
 tiny-skia.workspace = true
 clip-studios = { path = "../clip-studios" }
+clip-optics = { path = "../clip-optics", features = ["image-plates"] }
 clip-ui = { path = "../clip-ui" }
 little-clip-core = { path = "../little-clip-core", features = ["office-preview"] }
 little-clip-render = { path = "../little-clip-render" }

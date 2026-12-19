@@ -27,8 +27,7 @@ fn compare_plates(
     let section = super::super::plate::expose(
         &p.scene,
         None,
-        photo,
-        None,
+        photo.into(),
         quality,
         &false.into(),
         &progress,
@@ -40,11 +39,7 @@ fn compare_plates(
     let full = expose(
         &p.scene,
         &p.imaging,
-        Input {
-            photo,
-            map: None,
-            depth: None,
-        },
+        photo.into(),
         None,
         quality,
         &false.into(),
@@ -142,6 +137,7 @@ fn plate_inverts_only_vertical_axis_and_depth_defocuses_point() {
             &p.scene,
             &p.imaging,
             Input {
+                cache: None,
                 photo: &photo,
                 map: None,
                 depth,
@@ -174,7 +170,7 @@ fn assemblies_pass_axial_rays_in_three_dimensions() {
                 Stokes::emit(t.source, 0., 546.),
             )
             .unwrap();
-        assert!(hit.point.norm() < 1e-6 && hit.flux > 0.);
+        assert!(hit.point.norm() < 1e-6 && hit.light.i > 0.);
     }
 }
 
@@ -217,7 +213,7 @@ fn glass_slab_ghost_has_two_reflections_and_two_transmissions() {
         )
         .unwrap();
     assert_eq!(sequence, vec![20., 153., 167., 153., 167., 300.]);
-    assert!((hit.flux - r * r * (1. - r).powi(2)).abs() < 1e-10);
+    assert!((hit.light.i - r * r * (1. - r).powi(2)).abs() < 1e-10);
 }
 #[test]
 fn spectrum_preserves_neutrals_and_warm_lamp_favors_red() {
@@ -260,11 +256,7 @@ fn live_camera(p: &Project, photo: &RgbaImage) -> super::super::plate::Exposure 
     expose(
         &p.scene,
         &p.imaging,
-        Input {
-            photo,
-            map: None,
-            depth: None,
-        },
+        photo.into(),
         None,
         Quality::Live,
         &AtomicBool::new(false),
@@ -401,7 +393,7 @@ fn folded_arm_and_direct_arm_reach_separate_plate_locations() {
         assert_ne!(hits[0].route, hits[1].route);
         for (i, a) in hits.iter().enumerate() {
             assert!((a.hit.point - V::new(4., -10. * i as f64)).norm() < 1e-7);
-            assert!((a.hit.flux - flux[i]).abs() < 1e-7);
+            assert!((a.hit.light.i - flux[i]).abs() < 1e-7);
         }
     }
 }
@@ -419,5 +411,234 @@ fn positive_negative_and_stacked_slides_modulate_both_axes() {
         );
         assert!(neg[(x, y)][0].abs_diff(255 - value) <= 1);
         assert!(stack[(x, y)][0] < value);
+    }
+}
+
+#[test]
+fn crystal_images_have_distinct_routes_and_the_analyzer_extinguishes_each() {
+    use super::super::Kind;
+    let mut p = presets::make(2, 16);
+    let analyzer = p
+        .scene
+        .iter()
+        .position(|p| p.kind == Kind::Polarizer)
+        .unwrap();
+    let collect = |p: &Project| {
+        let t = Train::open(&p.scene, &p.scene[0], &p.scene[2], &p.imaging);
+        let ray = t.emit(V::zeros(), V::zeros(), 0.).unwrap();
+        let mut hits = Vec::new();
+        t.arrivals(ray, p.nm, Stokes::emit(t.source, 0., p.nm), |a| {
+            hits.push(a)
+        });
+        hits.sort_by(|a, b| a.hit.point.y.total_cmp(&b.hit.point.y));
+        hits
+    };
+    let both = collect(&p);
+    assert_eq!(both.len(), 2);
+    assert_ne!(both[0].route, both[1].route);
+    assert!((both[0].hit.point.y + 3.52).abs() < 0.03);
+    assert!(both[1].hit.point.norm() < 1e-10);
+    for (k, axis) in [90., 0.].into_iter().enumerate() {
+        p.scene[analyzer].light.axis = axis;
+        let one = collect(&p);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].route, both[k].route);
+        assert!((one[0].hit.light.i - 2. * both[k].hit.light.i).abs() < 1e-10);
+    }
+    assert!(Train::build(&p.scene, &p.imaging).is_err());
+}
+
+#[test]
+fn analyzer_moves_the_photographed_stripe_by_the_predicted_calcite_walkoff() {
+    let mut p = presets::make(2, 16);
+    let photo = RgbaImage::from_fn(48, 96, |_, y| {
+        let a = if (46..50).contains(&y) { 180 } else { 0 };
+        Rgba([a, a, a, 255])
+    });
+    let positions = [0., 90.].map(|axis| {
+        p.scene[3].light.axis = axis;
+        let frame = live_camera(&p, &photo).pixels;
+        let mut y_sum = 0.;
+        let mut power = 0.;
+        for (_, y, c) in frame.enumerate_pixels() {
+            let w = c[1] as f64;
+            power += w;
+            y_sum += y as f64 * w;
+        }
+        assert!(power > 0.);
+        y_sum / power * 2. * p.scene[2].half / frame.height() as f64
+    });
+    assert!(
+        ((positions[0] - positions[1]).abs() - 3.52).abs() < 0.25,
+        "{positions:?}"
+    );
+}
+
+#[test]
+fn subpixel_black_and_white_stripes_deliver_half_power_through_both_cameras_and_slides() {
+    use super::super::plate::{self, Progress};
+    let image = RgbaImage::from_fn(64, 48, |x, _| {
+        let value = if x % 2 == 0 { 0 } else { 255 };
+        Rgba([value, value, value, 255])
+    });
+    let quality = Quality::Limit(32);
+    for mut p in [Project::default(), presets::make(3, 0), presets::make(3, 1)] {
+        let cancel = false.into();
+        let progress = Progress::default();
+        let expose_center = |p: &Project, image: &RgbaImage| {
+            let input = Input::from(image);
+            let section =
+                plate::expose(&p.scene, None, input, quality, &cancel, &progress).unwrap();
+            let full = expose(
+                &p.scene, &p.imaging, input, None, quality, &cancel, &progress,
+            )
+            .unwrap();
+            [section, full].map(|frame| {
+                assert_eq!(frame.pixels.dimensions(), (32, 24));
+                frame.pixels[(16, 12)][0]
+            })
+        };
+        let stripes = expose_center(&p, &image);
+        // Compare to independent half-power illumination, including finite
+        // pupil throughput and any field-dependent loss in each camera.
+        let value = if p.scene[1].negative { 0 } else { 255 };
+        let open = RgbaImage::from_pixel(64, 48, Rgba([value, value, value, 255]));
+        p.scene[0].light.power *= 0.5;
+        let expected = expose_center(&p, &open);
+        for (measured, reference) in stripes.into_iter().zip(expected) {
+            assert!(
+                reference > 175 && measured.abs_diff(reference) <= 1,
+                "{stripes:?} vs {expected:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn skew_detector_history_retains_both_ports_in_the_incidence_frame() {
+    use super::super::{Kind, Part, branch::Mode, detector};
+    let mut p = Project::default();
+    let nm = 558.;
+    p.scene[1] = Part::new(Kind::Slab, 160.);
+    p.scene[1].light.tint = [190; 3];
+    p.scene[0].limits.image = Mode::Enumerate;
+    p.scene[0].light.degree = 0.84;
+    p.scene[0].light.ellipticity = 14.;
+    let t = Train::build(&p.scene, &p.imaging).unwrap();
+    let ray = t.launch(V::zeros(), V::new(0.33, -0.22), 0.).unwrap();
+    let light = Stokes::emit(t.source, 0., nm);
+    let mut legs = vec![];
+    let direct = t
+        .travel::<true>(ray, nm, light, None, |leg| legs.push(leg))
+        .unwrap();
+    assert_eq!(legs.len(), 3);
+    for step in &legs[..2] {
+        let surface = step.interface.as_ref().unwrap();
+        assert!(surface.s.z.abs() < 0.9);
+        let inc = surface.incident;
+        let r = surface.event.reflected;
+        let t = surface.event.transmitted.unwrap();
+        assert!((r.light.i + t.light.i - inc.light.i).abs() < 1e-12);
+        assert!(inc.direction.dot(&surface.s).abs() < 1e-12);
+        for (port, c) in [
+            (r, surface.event.coefficients.r),
+            (t, surface.event.coefficients.t),
+        ] {
+            assert!((port.direction.cross(&surface.s).norm() - 1.).abs() < 1e-12);
+            let mut expected = inc.light;
+            expected.apply(c);
+            assert!((expected.q - port.light.q).abs() < 1e-12);
+            assert!((expected.u - port.light.u).abs() < 1e-12);
+            assert!((expected.v - port.light.v).abs() < 1e-12);
+        }
+    }
+    let exit = legs[1].interface.as_ref().unwrap();
+    let absorption = p.scene[1]
+        .transmission(nm)
+        .powf((legs[1].end - legs[1].start).norm() / 10.);
+    assert!((exit.incident.light.i - legs[1].light.i * absorption).abs() < 1e-12);
+    assert!((exit.event.transmitted.unwrap().light.i - direct.light.i).abs() < 1e-12);
+
+    p.scene.push(Part::new(Kind::Slide, 60.));
+    let t = Train::open(&p.scene, &p.scene[0], &p.scene[2], &p.imaging);
+    let mut routes = Vec::new();
+    t.arrivals(ray, nm, light, |a| routes.push(a.route));
+    assert!(routes.len() > 1);
+    let mut replay = t.replay(ray, nm, light, routes[0]).unwrap();
+    assert_eq!(replay.legs.len(), 4);
+    detector::apply_slides(&mut replay.legs, &p.scene, [0.25].into_iter());
+    let after = replay.legs[2].interface.as_ref().unwrap();
+    assert!((after.incident.light.i - 0.25 * exit.incident.light.i).abs() < 1e-12);
+    assert!((after.event.reflected.light.v - 0.25 * exit.event.reflected.light.v).abs() < 1e-12);
+    assert!((after.event.transmitted.unwrap().light.i - 0.25 * direct.light.i).abs() < 1e-12);
+    let ghost = t.replay(ray, nm, light, routes[1]).unwrap();
+    let itinerary: Vec<_> = ghost
+        .legs
+        .windows(2)
+        .filter_map(|pair| {
+            let event = pair[0].interface.as_ref()?;
+            Some((
+                event.face.unwrap(),
+                event.recorded_reflection(&pair[1]).unwrap(),
+            ))
+        })
+        .collect();
+    assert_eq!(itinerary, [(0, false), (1, true), (0, true), (1, false)]);
+}
+
+#[test]
+fn both_geometric_plates_retain_an_hdr_exposure_even_where_the_preview_is_white() {
+    use super::super::capture::solve::{Map, Pixel};
+    use clip_optics::archive::Origin;
+    let p = Project::default();
+    let picture = RgbaImage::from_pixel(7, 6, Rgba([255; 4]));
+    let cancel = false.into();
+    let progress = Default::default();
+    for full in [false, true] {
+        let measure = |value| {
+            let pixel = Pixel {
+                i: [value; 3],
+                ..Pixel::default()
+            };
+            let map = Map::new([7, 6], vec![pixel; 42], Origin::Generated);
+            let input = Input {
+                photo: &picture,
+                cache: None,
+                depth: None,
+                map: Some(&map),
+            };
+            if full {
+                expose(
+                    &p.scene,
+                    &p.imaging,
+                    input,
+                    Some(550.),
+                    Quality::Live,
+                    &cancel,
+                    &progress,
+                )
+            } else {
+                super::super::plate::expose(
+                    &p.scene,
+                    Some(550.),
+                    input,
+                    Quality::Live,
+                    &cancel,
+                    &progress,
+                )
+            }
+            .unwrap()
+        };
+        let base = measure(1.);
+        let hdr = measure(16.);
+        let mut bright = 0;
+        for (k, (one, sixteen)) in base.linear.pixels().zip(hdr.linear.pixels()).enumerate() {
+            assert_eq!(one.0.map(|v| v * 16.), sixteen.0);
+            if sixteen[0] > 1. {
+                assert_eq!(hdr.pixels[(k as u32 % 7, k as u32 / 7)][0], 255);
+                bright += 1;
+            }
+        }
+        assert!(bright > 0);
     }
 }

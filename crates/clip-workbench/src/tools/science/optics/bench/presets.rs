@@ -8,6 +8,7 @@ use super::{
 };
 
 pub(super) const IMAGE_FX: usize = 6;
+pub(super) const SPLIT_SPOT: (usize, usize) = (2, 18);
 
 pub(super) const GROUPS: &[(&str, &[&str])] = &[
     (
@@ -57,6 +58,14 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Rotating analyzer",
             "Circular source",
             "Depolarized light",
+            "Brewster reflection",
+            "Glare suppression",
+            "Window reflections",
+            "Rough metallic mirror",
+            "Calcite walk-off",
+            "Double image",
+            "Photoelastic hole",
+            "Polarization split focus",
         ],
     ),
     (
@@ -120,6 +129,39 @@ pub(super) fn make(group: usize, i: usize) -> Project {
     match group {
         0 => image(s, i),
         1 => glass(s, i),
+        2 if (group, i) == SPLIT_SPOT => {
+            project.imaging.active = true;
+            project.imaging.frame.polarized = true;
+            project.imaging.frame.pupil = 128;
+            // Keep the full entrance disk illuminated from the corners so
+            // the two spots are easy to compare across the picture.
+            s[0].half_angle = 45.;
+            s[0].light.degree = 1.;
+            s[0].light.ellipticity = 45.;
+            let mut plate = Part::new(Retarder, s[1].pos.x + 1.);
+            plate.half = s[1].half * 1.02;
+            plate.light.axis = 45.;
+            plate.light.gradient = 1340.;
+            s.push(plate);
+        }
+        2 if i == 17 => {
+            polarization(s, 6);
+            if let Some(plate) = s.iter_mut().find(|p| p.kind == Retarder) {
+                plate.half = 22.;
+                plate.light.axis = 30.;
+                plate.light.stress = Some(Default::default());
+            }
+        }
+        2 if i >= 15 => {
+            project.rgb = false;
+            project.nm = 589.3;
+            crystal(s, i == 16);
+        }
+        2 if i >= 11 => {
+            project.rgb = false;
+            project.count = if i == 14 { 16 } else { 3 };
+            reflection(s, i, project.nm);
+        }
         2 => polarization(s, i),
         3 => slides(s, i),
         4 => rays(s, i),
@@ -135,6 +177,8 @@ pub(super) fn initial_selection(group: usize, index: usize, scene: &[Part]) -> u
             .iter()
             .rposition(|p| p.kind == effects::RECIPES[index].focus)
             .unwrap_or(1),
+        2 if matches!(index, 17 | 18) => scene.iter().position(|p| p.kind == Retarder).unwrap_or(1),
+        2 if index >= 15 => scene.iter().position(|p| p.crystal.is_some()).unwrap_or(1),
         2 => scene.len() - 1,
         1 if index >= 5 => 3,
         _ => 1,
@@ -177,6 +221,24 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
         (2, 8) => "Specular highlights analyzed through 45 deg polarizer",
         (2, 9) => "Elliptical 45 deg polarized light test",
         (2, 10) => "Depolarizer scrambling polarization before analyzer",
+        (2, 11) => {
+            "Click the first glass face at Brewster incidence and inspect the s-polarized reflection"
+        }
+        (2, 12) => "Rotate the analyzer in the reflected arm to admit or extinguish glare",
+        (2, 13) => "Inspect the displaced partial returns from both sides of a window",
+        (2, 14) => "Visible GGX facets scatter a polarized beam from an absorbing conductor",
+        (2, 15) => {
+            "Rotate the calcite optic axis and watch the extraordinary energy ray walk away from the straight wave normal"
+        }
+        (2, 16) => {
+            "Two images from a calcite plate. Turn the analyzer to 0° or 90° to isolate each polarization"
+        }
+        (2, 17) => {
+            "Stress concentration around a hole. Drag the plate preview to rotate the applied tension between crossed polarizers"
+        }
+        SPLIT_SPOT => {
+            "Open the Jones pupil. A gradient retarder splits the focal spot. Rotate the analyzer to +45° or −45° to isolate each image."
+        }
         (3, 0) => "Collimated beam projecting a positive transparency slide",
         (3, 1) => "Collimated beam projecting an inverted negative slide",
         (3, 2) => "Two positive slides stacked along the optical axis",
@@ -402,6 +464,69 @@ fn assembly(s: &mut Vec<Part>, i: usize) {
     s[2].light.power = 3.;
     focus_plate(s);
 }
+fn crystal(s: &mut Vec<Part>, photo: bool) {
+    s[0].limits.threshold = 1e-7;
+    if photo {
+        // Move the image plane by the paraxial focus shift of the ordinary branch.
+        s[2].pos.x += 32. * (1. - 1. / 1.6583);
+        s[1].half = 8.;
+        s[0].light.power = 4.;
+        add(s, Polarizer, 270.).light.axis = 45.;
+    } else {
+        s.truncate(1);
+        s[0].emission = Emission::SingleRay;
+        s[0].light.power = 1.;
+        add(s, Plate, 160.);
+    }
+    let p = add(s, Slab, if photo { 220. } else { 90. });
+    p.crystal = Some(Default::default());
+    p.thick = if photo { 32. } else { 48. };
+}
+
+fn reflection(s: &mut Vec<Part>, i: usize, nm: f64) {
+    s.truncate(1);
+    let src = &mut s[0];
+    src.emission = if i == 14 {
+        Emission::Collimated
+    } else {
+        Emission::SingleRay
+    };
+    src.limits.threshold = 1e-8;
+    src.light.power = 1.;
+    let pane = add(s, if i == 14 { Flat } else { Slab }, 130.);
+    pane.angle = if i >= 13 {
+        45.
+    } else {
+        pane.ior(nm).atan().to_degrees()
+    };
+    pane.thick = if i == 13 { 24. } else { 8. };
+    if i == 14 {
+        pane.finish.metal = true;
+        pane.finish.roughness = 0.12;
+    }
+    let normal = pane.axis();
+    let direction = super::V::x() - 2. * normal.x * normal;
+    let start = pane.pos
+        - super::V::x()
+            * if i == 14 {
+                0.
+            } else {
+                pane.thick * 0.5 / normal.x
+            };
+    let mut along = |kind, distance| {
+        let component = add(s, kind, 0.);
+        component.pos = start + direction * distance;
+        component.angle = direction.y.atan2(direction.x).to_degrees();
+        if kind == Polarizer {
+            component.light.axis = 90.;
+        }
+    };
+    if i == 12 {
+        along(Polarizer, 58.);
+    }
+    along(Plate, 115.);
+}
+
 fn polarization(s: &mut Vec<Part>, i: usize) {
     add(s, Stop, 159.99).half = 29.;
     s[2].light.power = 2.;
@@ -602,8 +727,7 @@ mod tests {
             let frame = expose(
                 &p.scene,
                 None,
-                &photo,
-                None,
+                (&photo).into(),
                 Quality::Live,
                 &false.into(),
                 &Default::default(),
@@ -645,8 +769,7 @@ mod tests {
                     let frame = expose(
                         &p.scene,
                         None,
-                        &photo,
-                        None,
+                        (&photo).into(),
                         Quality::Live,
                         &false.into(),
                         &Default::default(),

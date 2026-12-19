@@ -1,0 +1,269 @@
+//! An ideal or explicitly propagated two-lens relay.
+//!
+//! The input-to-mask field is independent of edits to the mask or second
+//! lens. Keep it in a preview cache and call [Relay::finish] on each edit.
+pub mod contribution;
+pub mod design;
+mod illumination;
+pub use illumination::Spectra;
+pub mod photograph;
+pub mod polarized;
+mod region;
+use crate::{
+    C,
+    field::{Field, Propagation, ThinLens},
+    pupil::{Aberration, Response},
+};
+pub use region::{Peak, Region};
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Model {
+    #[default]
+    Ideal,
+    Fresnel,
+    Angular,
+    BandLimited,
+}
+
+#[cfg(test)]
+impl Model {
+    const ALL: [Self; 4] = [Self::Ideal, Self::Fresnel, Self::Angular, Self::BandLimited];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Lens {
+    pub focal_mm: f64,
+    pub radius_mm: f64,
+    pub center_mm: [f64; 2],
+    pub offsets_mm: [f64; 2],
+    pub aberration: Aberration,
+    /// Fractional focal shift per 100 nm from 550 nm.
+    pub dispersion: f64,
+}
+
+impl Default for Lens {
+    fn default() -> Self {
+        Self {
+            focal_mm: 100.,
+            radius_mm: 1.7,
+            center_mm: [0.; 2],
+            offsets_mm: [0.; 2],
+            aberration: Aberration::default(),
+            dispersion: 0.,
+        }
+    }
+}
+
+impl Lens {
+    pub fn focal(self, nm: f64) -> f64 {
+        self.focal_mm * (1. + self.dispersion * (nm - 550.) / 100.)
+    }
+
+    pub fn valid(&self) -> bool {
+        (0.01..=10000.).contains(&self.focal_mm)
+            && (0.001..=5000.).contains(&self.radius_mm)
+            && self.center_mm.iter().all(|v| v.abs() <= 1e4)
+            && self
+                .offsets_mm
+                .iter()
+                .all(|v| v.abs() <= 1e4 && self.focal_mm + v > 0.)
+            && self.dispersion.abs() <= 0.2
+            && self.aberration.valid()
+    }
+
+    /// Apply the decentered pupil and aberrated lens. The return value
+    /// flags undersampling of the *total* unwrapped transmission phase.
+    pub fn apply(&self, field: &mut Field) -> Result<bool, String> {
+        let f = self.focal(field.grid().nm());
+        if f <= 0. || !self.aberration.valid() {
+            return Err("Check the lens aberration and focal length at this wavelength.".into());
+        }
+        let r = self.radius_mm;
+        if self.aberration == Aberration::default() {
+            return field.lens(f, self.center_mm, Some(r));
+        }
+        let mut lens = ThinLens::new(field.grid(), f, self.center_mm, Some(r))?;
+        field.multiply(|x, y| lens.transmission(x, y, |u, v| self.aberration.opd_um(u / r, v / r)));
+        Ok(lens.undersampled())
+    }
+
+    fn pass(
+        &self,
+        field: &mut Field,
+        model: Model,
+        cancel: &AtomicBool,
+        notes: &mut Vec<String>,
+    ) -> Result<(), String> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
+        let g = field.grid();
+        let f = self.focal(g.nm());
+        let propagation = match model {
+            Model::Ideal => return field.focal_transform(f),
+            Model::Angular => Propagation::Angular,
+            Model::BandLimited => Propagation::BandLimited,
+            Model::Fresnel => Propagation::Fresnel,
+        };
+        let distances = self.offsets_mm.map(|d| self.focal_mm + d);
+        for z in distances {
+            if let Some(warning) = g.sampling_warning(z, propagation) {
+                notes.push(warning);
+            }
+        }
+        field.propagate(distances[0], propagation)?;
+        if field.edge_fraction() > 0.02 {
+            notes.push("Light reaches the FFT boundary at a lens. Increase padding.".into());
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
+        if self.apply(field)? {
+            notes.push("Lens phase changes by more than π per sample. Decrease pitch, reduce aberration or stop down.".into());
+        }
+        field.propagate(distances[1], propagation)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Relay {
+    pub model: Model,
+    pub lenses: [Lens; 2],
+}
+
+pub struct Front {
+    pub object: Field,
+    /// First mode for an angular source. Use Frame::rms_spectrum for its mean.
+    pub spectrum: Field,
+    pub angular: Option<Spectra>,
+    pub warnings: Vec<String>,
+}
+
+pub struct Frame {
+    pub mask: Field,
+    /// Complex detector field for one mode, RMS magnitude for an ensemble.
+    pub out: Field,
+    pub rms_spectrum: Option<Field>,
+    pub detected: Vec<f64>,
+    pub response: Option<Response>,
+    pub warnings: Vec<String>,
+}
+
+impl Relay {
+    pub fn magnification(&self, nm: f64) -> f64 {
+        -self.lenses[1].focal(nm) / self.lenses[0].focal(nm)
+    }
+
+    fn illuminate(
+        &self,
+        spectrum: &mut Field,
+        cancel: &AtomicBool,
+        warnings: &mut Vec<String>,
+    ) -> Result<(), String> {
+        if !self.lenses.iter().all(Lens::valid)
+            || self
+                .lenses
+                .iter()
+                .any(|l| l.focal(spectrum.grid.nm()) <= 0.)
+        {
+            return Err("Invalid lens or optical spacing at this wavelength.".into());
+        }
+        self.lenses[0].pass(spectrum, self.model, cancel, warnings)?;
+        if spectrum.edge_fraction() > 0.02 {
+            warnings.push(
+                "Power near the Fourier boundary may alias. Use more samples across the object."
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    fn project(
+        &self,
+        out: &mut Field,
+        cancel: &AtomicBool,
+        warnings: &mut Vec<String>,
+    ) -> Result<(), String> {
+        self.lenses[1].pass(out, self.model, cancel, warnings)?;
+        if self.model != Model::Ideal && out.edge_fraction() > 0.02 {
+            warnings.push(
+                "Detector edges contain light. Check wraparound by increasing padding.".into(),
+            );
+        }
+        Ok(())
+    }
+
+    pub fn prepare(&self, object: Field, cancel: &AtomicBool) -> Result<Front, String> {
+        let mut spectrum = object.clone();
+        let mut warnings = Vec::new();
+        self.illuminate(&mut spectrum, cancel, &mut warnings)?;
+        Ok(Front {
+            angular: None,
+            object,
+            spectrum,
+            warnings,
+        })
+    }
+
+    /// Applies the mask and propagates to the image plane. For an ideal relay,
+    /// the mutual intensity is a mixture of illuminated modes and independent
+    /// object samples. The latter use incoherent PSF convolution.
+    pub fn finish(
+        &self,
+        front: &Front,
+        mask: Field,
+        coherent_fraction: f64,
+        cancel: &AtomicBool,
+    ) -> Result<Frame, String> {
+        if mask.grid() != front.spectrum.grid() {
+            return Err("Mask must coincide with the Fourier field.".into());
+        }
+        if !(0.0..=1.).contains(&coherent_fraction) {
+            return Err("Invalid coherent fraction.".into());
+        }
+        let mixed = coherent_fraction < 1.;
+        if mixed && self.model != Model::Ideal {
+            return Err("Incoherent PSF convolution requires the ideal, shift-invariant relay. Use a coherent field for explicit lens propagation.".into());
+        }
+        let mut warnings = front.warnings.clone();
+        let mut image = self.detect(front, &mask, cancel, &mut warnings)?;
+        let lens = self.lenses[1];
+        let response = if self.model == Model::Ideal {
+            let response = Response::new(&mask, lens.focal(mask.grid().nm()))?;
+            if mixed {
+                image.mix(front, coherent_fraction, convolve(&front.object, &response));
+            }
+            Some(response)
+        } else {
+            None
+        };
+        warnings.sort();
+        warnings.dedup();
+        Ok(Frame {
+            mask,
+            rms_spectrum: image.rms_fields(front),
+            out: image.out,
+            detected: image.power,
+            response,
+            warnings,
+        })
+    }
+}
+
+fn convolve(object: &Field, response: &Response) -> Vec<f64> {
+    let mut intensity = response.psf.clone();
+    let g = object.grid();
+    let scale = response.gain * (g.pitch_mm() / intensity.grid.pitch_mm()).powi(2);
+    for (i, z) in intensity.data.iter_mut().enumerate() {
+        *z = C::from(object.data[g.opposite(i)].norm_sqr() * scale);
+    }
+    intensity.filter(&response.otf);
+    intensity.data.into_iter().map(|z| z.re.max(0.)).collect()
+}
+
+#[cfg(test)]
+mod tests;

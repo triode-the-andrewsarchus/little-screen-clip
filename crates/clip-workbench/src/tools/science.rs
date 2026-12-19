@@ -52,6 +52,13 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn destination(&self, selected: Option<usize>) -> Option<Destination> {
+        match selected {
+            Some(OPTICS) if !self.optics.bench.image_editor_active() => Some(Destination::Optics),
+            Some(SPEAKER_BOX) => Some(Destination::SpeakerProject),
+            _ => None,
+        }
+    }
     pub(super) fn separate_previews(&mut self) {
         self.optics.bench.detached = true;
     }
@@ -75,9 +82,21 @@ impl State {
         self.speakers.poll(ctx, project, over);
     }
     pub(super) fn saving(&self) -> bool {
-        self.optics.export.saving() || self.speakers.export.saving()
+        self.optics.export.saving()
+            || self.optics.bench.image_write_pending()
+            || self.speakers.export.saving()
     }
-    pub(super) fn show(&mut self, ui: &mut Ui, index: usize, slots: Option<&crate::SlotManager>) {
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        index: usize,
+        slots: Option<&crate::SlotManager>,
+        config: &crate::AppConfig,
+        palette: &crate::AppPalette,
+    ) {
+        if index == OPTICS && self.optics.studio(ui, config, palette) {
+            return;
+        }
         let height = ui.available_height();
         egui::ScrollArea::vertical()
             .id_salt(("science", index))

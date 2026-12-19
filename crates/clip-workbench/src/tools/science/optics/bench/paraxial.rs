@@ -80,6 +80,9 @@ struct Vertex {
 }
 
 pub(super) fn analyze(scene: &[Part], nm: f64) -> Option<ParaxialReport> {
+    if scene.iter().any(|p| !p.muted && p.crystal.is_some()) {
+        return None;
+    }
     let mut elements: Vec<&Part> = scene
         .iter()
         .filter(|p| {
@@ -106,7 +109,7 @@ pub(super) fn analyze(scene: &[Part], nm: f64) -> Option<ParaxialReport> {
             }
             Kind::Thin => {
                 pupil_half = Some(pupil_half.unwrap_or(p.half));
-                let f = if p.negative { -p.focal } else { p.focal };
+                let f = p.signed_focal();
                 vertices.push(Vertex {
                     x: p.pos.x,
                     mat: Mat::thin_lens(f),

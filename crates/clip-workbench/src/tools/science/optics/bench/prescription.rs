@@ -48,7 +48,7 @@ pub(super) fn flip_radius(face: &mut Face) {
     }
 }
 
-pub(super) fn editor(ui: &mut Ui, p: &mut Part) {
+pub(super) fn editor(ui: &mut Ui, p: &mut Part, nm: f64) {
     let save_id = ui.make_persistent_id("saved_prescription");
     let mut custom = p.lens.is_some();
     let prev_custom = custom;
@@ -82,6 +82,7 @@ pub(super) fn editor(ui: &mut Ui, p: &mut Part) {
     ];
     let prev_form = lens.form;
     let mut selected = lens.form as usize;
+    let label = ui.weak("Surface symmetry");
     egui::ComboBox::from_id_salt("cylinder")
         .width(ui.available_width())
         .show_index(ui, &mut selected, 4, |i| {
@@ -91,7 +92,8 @@ pub(super) fn editor(ui: &mut Ui, p: &mut Part) {
                 "Cylindrical · horizontal power",
                 "Anamorphic · biconic (Ry, Rx)",
             ][i]
-        });
+        })
+        .labelled_by(label.id);
     lens.form = forms[selected];
     if lens.form == Form::Anamorphic && prev_form != Form::Anamorphic {
         for face in &mut lens.faces {
@@ -233,8 +235,7 @@ pub(super) fn editor(ui: &mut Ui, p: &mut Part) {
             }
             asphere(ui, &mut lens.faces[i]);
             if i == 0 {
-                ui.weak("Glass 1");
-                super::inspector::choose_glass(ui, p);
+                super::inspector::choose_glass(ui, p, nm);
             } else if i < lens.layers {
                 let mut join = lens.joins[i - 1] * p.thick;
                 let def_join = p.thick * i as f64 / lens.layers as f64;
@@ -250,8 +251,16 @@ pub(super) fn editor(ui: &mut Ui, p: &mut Part) {
                 if join != lens.joins[i - 1] * p.thick {
                     lens.joins[i - 1] = join / p.thick;
                 }
-                ui.weak(format!("Glass {}", i + 1));
-                catalog::select(ui, &mut lens.glass[i - 1], false);
+                use super::material::{Medium, constants};
+                constants(ui, Medium::Dielectric, &mut p.spectra.bulk[i], nm);
+                if p.spectra.bulk[i].is_none() {
+                    catalog::select(
+                        ui,
+                        &mut lens.glass[i - 1],
+                        false,
+                        &format!("Glass {}", i + 1),
+                    );
+                }
             }
         });
     }

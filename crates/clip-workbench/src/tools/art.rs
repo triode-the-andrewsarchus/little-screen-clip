@@ -4,6 +4,7 @@ mod extra;
 mod guides;
 mod input;
 pub(super) use input::Input as ImageInput;
+pub(super) use palette::artwork::Artwork as ImageArtwork;
 pub(super) use palette::picker::oklch_picker;
 pub(super) use palette::{artwork::Reference as ImageReference, files::Files as ToolExport};
 mod measure;

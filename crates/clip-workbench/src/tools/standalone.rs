@@ -221,8 +221,8 @@ pub(crate) fn run(args: &[String]) -> Result<(), eframe::Error> {
         Box::new(move |cc| {
             let ctx = &cc.egui_ctx;
             crate::ui_ext::configure_workbench_style(ctx);
-            let config = AppConfig::load().workbench;
-            let palette = ui_appearance::palette(config.appearance);
+            let config = AppConfig::load();
+            let palette = ui_appearance::palette(config.workbench.appearance);
             ui_appearance::apply_visuals(ctx, &palette);
             let mut tools = Tools::default();
             launch.configure(&mut tools);
@@ -250,7 +250,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), eframe::Error> {
 
 struct ToolApp {
     tools: Tools,
-    config: little_clip_core::config::WorkbenchConfig,
+    config: AppConfig,
     palette: AppPalette,
     state_rx: Option<Receiver<Result<Arc<SlotManager>, String>>>,
     state: Option<Arc<SlotManager>>,
