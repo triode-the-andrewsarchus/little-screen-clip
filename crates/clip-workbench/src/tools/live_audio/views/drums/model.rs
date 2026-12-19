@@ -815,7 +815,8 @@ impl Piece {
                     + 0.16 * self.port);
         }
         if i == TIMP {
-            let seconds = [5.4, 5.8, 6.3, 4.8][self.mallet];
+            // Free decay belongs to the head, even after changing mallets.
+            let seconds = 5.4;
             let register = (142. / self.pitch(i)).clamp(0.55, 1.7);
             return seconds * register / (1. + 6. * self.damping);
         }

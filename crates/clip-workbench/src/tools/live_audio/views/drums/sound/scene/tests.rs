@@ -306,3 +306,28 @@ fn starting_with_a_solved_hat_and_a_pedal_motion_matches_a_mounted_kit() {
     }
     assert!(peak > 1e-5);
 }
+
+#[test]
+fn changing_mallets_from_rest_matches_a_fresh_kettle_without_rebuilding_it() {
+    let mut state = Setup::default();
+    state.kit.present = 1 << TIMP;
+    let plates = Plates::default();
+    for mallet in 0..MALLETS.len() {
+        state.kit.pieces[TIMP].mallet = (mallet + 1) % MALLETS.len();
+        let mut cache = Cache::new(&state);
+        let mut live = Engine::new(state, Default::default());
+        state.kit.pieces[TIMP].mallet = mallet;
+        assert!(cache.update(&state, &plates, &plates).is_none());
+        live.apply(state, false);
+        let mut fresh = Engine::new(state, Default::default());
+        for e in [&mut live, &mut fresh] {
+            e.strike(TIMP, 0.66, 0.81);
+        }
+        let mut peak = 0f32;
+        for _ in 0..12000 {
+            assert_eq!(live.frame(), fresh.frame(), "mallet {mallet}");
+            peak = peak.max(live.mics[TIMP].raw.abs());
+        }
+        assert!(peak > 1e-5);
+    }
+}

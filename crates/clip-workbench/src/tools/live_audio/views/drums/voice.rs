@@ -752,7 +752,9 @@ impl Voice {
     // The Berlin array captures a fast initial drop and a much longer,
     // quieter pitched tail. A short radiating mode shares the main pitch.
     fn kettle(&mut self, p: Piece, pitch: f32, tail: f32) {
-        let hardness = [0.14, 0.56, 0.74, 1.][p.mallet];
+        // Keep the soft-felt reference radiation fixed. Contact stiffness,
+        // patch size and texture depend on the current mallet at impact.
+        let hardness = 0.14;
         for (k, m) in self.modes[..10].iter_mut().enumerate() {
             m.weight = match k {
                 0 => 0.145 + hardness * 0.1,
@@ -931,7 +933,9 @@ impl Voice {
                 let texture = (0.046 + 0.08 * hardness)
                     * v
                     * (0.10 + [110., 82., 137., 82.][p.mallet] * v.powi(4));
-                self.bank.y.add(k, texture, spot);
+                let relative =
+                    (0.50 + 0.95 * [0.14, 0.56, 0.74, 1.][p.mallet]) / (0.50 + 0.95 * 0.14);
+                self.bank.y.add(k, texture * relative, spot);
             }
             if auxiliary(self.id, k) {
                 self.bank.y.first[k] =
