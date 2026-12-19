@@ -132,11 +132,14 @@ impl Part {
     pub fn ior(&self, nm: f64) -> f64 {
         (1. + self.air_shift)
             * (self.index_offset
-                + match self.glass {
-                    AGED => cauchy(1.70, 48., nm),
-                    CUSTOM => cauchy(self.light.nd, self.light.abbe, nm),
-                    _ => index(self.glass, nm),
-                })
+                + self.spectra.bulk[0].as_ref().map_or_else(
+                    || match self.glass {
+                        AGED => cauchy(1.70, 48., nm),
+                        CUSTOM => cauchy(self.light.nd, self.light.abbe, nm),
+                        _ => index(self.glass, nm),
+                    },
+                    |c| c.at(nm).re,
+                ))
     }
     /// Flux fraction of the transmitted port of an ordinary or dichroic splitter.
     pub fn split_transmission(&self, nm: f64) -> f64 {

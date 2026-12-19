@@ -193,7 +193,12 @@ impl Prescription {
             0 => 1.,
             1 => p.ior(nm),
             _ if j > self.layers => 1.,
-            _ => catalog::index(self.glass[j - 2], nm) * (1. + p.air_shift),
+            _ => {
+                p.spectra.bulk[j - 1]
+                    .as_ref()
+                    .map_or_else(|| catalog::index(self.glass[j - 2], nm), |c| c.at(nm).re)
+                    * (1. + p.air_shift)
+            }
         };
         (medium(i), medium(i + 1))
     }

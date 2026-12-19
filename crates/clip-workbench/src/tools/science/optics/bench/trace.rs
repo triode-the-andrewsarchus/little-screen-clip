@@ -68,6 +68,8 @@ pub(super) struct Part {
     pub limits: Limits,
     #[serde(default)]
     pub finish: super::material::Finish,
+    #[serde(default, skip_serializing_if = "super::material::Spectra::empty")]
+    pub spectra: super::material::Spectra,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crystal: Option<crystal::Plate>,
     pub half: f64,
@@ -184,6 +186,7 @@ impl Part {
             light,
             limits: Limits::default(),
             finish: Default::default(),
+            spectra: Default::default(),
             crystal: None,
             lens: None,
             custom_glass: (kind == GlassShape).then(Default::default),
@@ -955,7 +958,7 @@ pub(super) struct SurfaceContact {
 impl SurfaceContact {
     pub fn scatter(self, p: &Part, nm: f64) -> Scatter {
         match self.media {
-            Some(pair) => self.incidence.glass(pair, p.film, nm),
+            Some(pair) => self.incidence.glass(pair, p.film_at(nm), nm),
             None => self.incidence.mirror(p, nm),
         }
     }
@@ -1053,7 +1056,8 @@ impl Path {
             return (segment, Some(hit));
         }
         if self.glass.is_some() {
-            segment.attenuation = p.transmission(nm).clamp(0., 1.).powf(hit.distance / 10.);
+            let reverse = self.ray.d.dot(&hit.normal) < 0.;
+            segment.attenuation = p.bulk_factor(nm, hit.face.unwrap_or(0), reverse, hit.distance);
             self.light.scale(segment.attenuation);
         }
         if p.refractive() || p.reflector() {

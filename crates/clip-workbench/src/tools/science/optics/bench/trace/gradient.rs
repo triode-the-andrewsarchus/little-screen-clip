@@ -35,7 +35,7 @@ impl Path {
     ) -> Option<(Segment, Option<Hit>)> {
         let local = |u: V| Vec3::new(u.dot(&p.axis()), u.dot(&p.tangent()), 0.);
         let world = |u: Vec3| p.axis() * u.x + p.tangent() * u.y;
-        let t = p.transmission(nm).clamp(0., 1.);
+        let t = p.glass_transmission(nm, 0);
         let exit = p.gradient(nm).ok()?.traverse(
             local(self.ray.p - p.pos),
             local(self.ray.d),

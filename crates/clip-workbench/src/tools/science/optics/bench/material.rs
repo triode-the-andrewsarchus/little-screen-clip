@@ -1,6 +1,8 @@
 //! Isotropic single-scattering GGX. Sample a visible facet (Heitz, 2018)
 //! and apply the outgoing Smith masking term. Missing multiple scattering
 //! is a loss. The section projects the visible slopes onto its drawing plane.
+mod dispersion;
+pub(super) use dispersion::Spectra;
 mod scatter;
 use super::{Part, branch::random, fresnel::Coefficients, lens::Vec3};
 use num_complex::Complex64 as C;

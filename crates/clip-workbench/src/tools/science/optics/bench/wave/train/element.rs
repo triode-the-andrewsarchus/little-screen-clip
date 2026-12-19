@@ -15,7 +15,8 @@ struct Glass<'a> {
     prescription: Prescription,
     index: [f64; 3],
     amplitude: C,
-    attenuation: f64,
+    /// Log field transmission per millimeter for each cemented glass.
+    log_gain: [f64; 3],
     gradient: Option<clip_optics::gradient::Medium>,
 }
 
@@ -24,9 +25,10 @@ impl<'a> Glass<'a> {
         let prescription = part.lens.unwrap_or_else(|| Prescription::from_part(part));
         let mut amplitude = C::from(1.);
         let mut index = [1.; 3];
+        let film = part.film_at(nm);
         for i in 0..=prescription.layers {
             let (a, b) = prescription.media(part, i, nm);
-            amplitude *= Boundary::new([a, b], 1., part.film, nm).amplitudes().t[0];
+            amplitude *= Boundary::new([a, b], 1., film, nm).amplitudes().t[0];
             if let Some(n) = index.get_mut(i) {
                 *n = b;
             }
@@ -36,7 +38,7 @@ impl<'a> Glass<'a> {
             prescription,
             index,
             amplitude,
-            attenuation: part.transmission(nm).clamp(0., 1.),
+            log_gain: std::array::from_fn(|i| part.glass_transmission(nm, i).ln() / 20.),
             gradient: (part.kind == Grin).then(|| part.gradient(nm)).transpose()?,
         })
     }
@@ -56,10 +58,10 @@ impl<'a> Glass<'a> {
     fn path(&self, x: f64, y: f64) -> Option<(f64, f64)> {
         let p = self.part;
         match p.kind {
-            Slab => Some((p.thick, p.thick * (self.index[0] - 1.))),
+            Slab => Some((p.thick * self.log_gain[0], p.thick * (self.index[0] - 1.))),
             _ => {
                 let mut prev = self.depth(0, x, y)?;
-                let mut length = 0.;
+                let mut log_gain = 0.;
                 let mut opd = 0.;
                 for i in 0..self.prescription.layers {
                     let next = self.depth(i + 1, x, y)?;
@@ -67,11 +69,11 @@ impl<'a> Glass<'a> {
                     if width <= 0. {
                         return None;
                     }
-                    length += width;
+                    log_gain += self.log_gain[i] * width;
                     opd += (self.index[i] - 1.) * width;
                     prev = next;
                 }
-                Some((length, opd))
+                Some((log_gain, opd))
             }
         }
     }
@@ -88,6 +90,7 @@ impl<'a> Glass<'a> {
         let mut check = PhaseCheck::new(g.side());
         let mut row = None;
         let mut unresolved = false;
+        let film = p.film_at(g.nm());
         let mut transmission = C::default();
         let mut phase = 0.;
         field.try_map(|x, y, v| {
@@ -103,10 +106,10 @@ impl<'a> Glass<'a> {
                 let a = profile.at(-p.thick * 0.5, y).ok_or(error)?;
                 let b = profile.at(p.thick * 0.5, y).ok_or(error)?;
                 phase = opd / g.wavelength_mm();
-                let interface = |media| Boundary::new(media, 1., p.film, g.nm()).amplitudes().t[0];
+                let interface = |media| Boundary::new(media, 1., film, g.nm()).amplitudes().t[0];
                 transmission = interface([1., a])
                     * interface([b, 1.])
-                    * self.attenuation.powf(p.thick / 20.)
+                    * (self.log_gain[0] * p.thick).exp()
                     * phasor(phase);
                 row = Some(y);
             }
@@ -140,15 +143,13 @@ impl<'a> Glass<'a> {
                 sampling.track(None);
                 return [C::default(); 2];
             }
-            let Some((length, opd)) = self.path(x, y) else {
+            let Some((log_gain, opd)) = self.path(x, y) else {
                 invalid = true;
                 sampling.track(None);
                 return [C::default(); 2];
             };
             sampling.track(Some([opd / g.wavelength_mm(); 2]));
-            let t = self.amplitude
-                * self.attenuation.powf(length / 20.)
-                * phasor(opd / g.wavelength_mm());
+            let t = self.amplitude * log_gain.exp() * phasor(opd / g.wavelength_mm());
             beam.map(|a| a * t)
         });
         if invalid {

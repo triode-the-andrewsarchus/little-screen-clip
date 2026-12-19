@@ -5,12 +5,14 @@ use super::super::{
         Project, V,
         branch::Mode,
         fresnel::Backing,
+        lens::Prescription,
         light::Stokes,
         trace::{self, End},
     },
     train::Train,
 };
 use super::*;
+use clip_optics::fresnel::dispersion::{Curve, NOBLE_METALS, Source as Model};
 
 fn coating() -> Stack {
     let mut film = Stack {
@@ -128,5 +130,100 @@ fn sampling_uses_available_power_and_keeps_both_port_estimates_unbiased() {
     }
     for i in 0..2 {
         assert!((mean[i] - reference[i]).abs() < 0.004);
+    }
+}
+
+#[test]
+fn sampled_layers_and_backing_are_independent_and_survive_json() {
+    let mut project = Project::default();
+    let mut flat = Part::new(Flat, 160.);
+    flat.finish.metal = true;
+    flat.film = coating();
+    let metal = |i: usize| Curve::new(Model::Table(NOBLE_METALS[i].1.to_owned())).unwrap();
+    flat.spectra.bulk[0] = Some(metal(0));
+    flat.spectra.layers[1] = Some(metal(1));
+    project.scene[1] = flat;
+    let json = serde_json::to_vec(&project).unwrap();
+    let copy = Project::decode(&json).unwrap();
+    assert!(copy.scene == project.scene);
+    let part = &copy.scene[1];
+    let nm = 548.6;
+    let face = super::super::super::fresnel::Boundary::mirror(part, 0.73, nm);
+    assert_eq!(face.backing, Backing::Metal(C::new(0.43, 2.455)));
+    let mut stack = part.film;
+    stack.layers[1][0] = 0.06;
+    stack.extinction[1] = 3.586;
+    let expected = stack.response(1., C::new(0.43, 2.455), 0.73, nm).ports.r;
+    assert_eq!(face.amplitudes().r, expected);
+    assert_ne!(face.film, part.film_at(450.));
+    project.scene[1].kind = Slab;
+    assert!(Project::decode(&serde_json::to_vec(&project).unwrap()).is_err());
+}
+
+#[test]
+fn cemented_glass_extinction_follows_the_incident_element_in_both_directions() {
+    let mut project = Project::default();
+    let mut p = Part::new(Thick, 160.);
+    p.thick = 10.;
+    p.light.tint = [230; 3];
+    let mut glass = Prescription::from_part(&p);
+    glass.set_layers(3);
+    glass.joins = [0.1, 0.4];
+    glass.faces = [Default::default(); 4];
+    p.lens = Some(glass);
+    let indices: [f64; 3] = [1.45, 1.76, 1.52];
+    let rates = [0.01, 0.03, 0.14];
+    p.spectra.bulk = std::array::from_fn(|i| {
+        Some(
+            Curve::new(Model::Formula {
+                n: indices[i].to_string(),
+                k: format!("{}*nm/(4*pi*1e6)", rates[i]),
+            })
+            .unwrap(),
+        )
+    });
+    project.scene[1] = p;
+    project.scene[0].limits.diagram = false;
+    let scene = &project.scene;
+    let src = &scene[0];
+    let loss: f64 = 1. * rates[0] + 3. * rates[1] + 6. * rates[2];
+    let mut expected = (-loss).exp() * 230. / 255.;
+    let [a, b, c] = indices;
+    for (i, j) in [(1., a), (a, b), (b, c), (c, 1.)] {
+        expected *= 4. * i * j / (i + j).powi(2);
+    }
+    for nm in [432., 700.] {
+        let mut expected_light = Stokes::emit(src, 0., nm);
+        expected_light.scale(expected);
+        for reverse in [false, true] {
+            let mut ray = src.launch(0.);
+            if reverse {
+                ray.p = scene[2].pos;
+                ray.d = -V::x();
+            }
+            let mut reached = None;
+            trace::propagate(
+                &scene[1..2],
+                trace::Path::launch(src, ray, 0., nm),
+                nm,
+                |_, _, _| {},
+                |end, path| {
+                    if matches!(end, End::Escaped) {
+                        reached = Some(path.light);
+                    }
+                },
+            );
+            compare(reached.unwrap(), expected_light);
+        }
+        let train = Train::build(scene, &project.imaging).unwrap();
+        let ray = train.launch(V::zeros(), V::zeros(), 0.).unwrap();
+        let incoming = Stokes::emit(src, 0., nm);
+        compare(
+            train.trace(ray, nm, incoming).unwrap().light,
+            expected_light,
+        );
+        let mut reached = None;
+        train.arrivals(ray, nm, incoming, |a| reached = Some(a.hit.light));
+        compare(reached.unwrap(), expected_light);
     }
 }

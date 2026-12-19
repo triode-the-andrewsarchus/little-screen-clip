@@ -39,7 +39,7 @@ impl Boundary {
 
     pub fn mirror(part: &super::Part, cosine: f64, nm: f64) -> Self {
         let backing = if part.finish.metal {
-            Backing::Metal(part.finish.index(nm))
+            Backing::Metal(part.backing(nm))
         } else {
             Backing::IdealMirror
         };
@@ -47,7 +47,7 @@ impl Boundary {
             backing,
             media: [1., 1.],
             cosine: cosine.abs().min(1.),
-            film: part.film,
+            film: part.film_at(nm),
             nm,
         }
     }

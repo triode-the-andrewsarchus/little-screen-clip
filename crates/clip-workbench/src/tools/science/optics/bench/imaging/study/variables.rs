@@ -84,7 +84,7 @@ impl Variable {
             Focal => (5.0..=2000.).contains(&value),
             Thickness => (1.0..=200.).contains(&value),
             Radius => (5.0..=5000.).contains(&value),
-            Index => value.abs() <= 0.1 && part.ior(780.) >= 1.,
+            Index => (part.min_index_offset()..=0.1).contains(&value) && part.ior(780.) >= 1.,
             Face(_) => value.abs() <= 50000.,
             Conic(_) => value.abs() <= 100.,
         }

@@ -138,7 +138,7 @@ impl Beam {
         };
         if self.glass.is_some() {
             self.light
-                .scale(p.transmission(nm).clamp(0., 1.).powf(hit.distance / 10.));
+                .scale(p.bulk_factor(nm, s.face, d.dot(&hit.normal) < 0., hit.distance));
         }
         let incidence = p.incidence(
             d,
@@ -148,7 +148,7 @@ impl Beam {
             self.depth,
             false,
         );
-        let event = incidence.glass(media, p.film, nm);
+        let event = incidence.glass(media, p.film_at(nm), nm);
         if let Some(leg) = leg {
             leg.inspect(
                 incidence,
@@ -366,7 +366,7 @@ impl<'a> Train<'a> {
                 if let Some(history) = history.as_mut() {
                     let mut light = b.light;
                     light.rotate(fresnel::angle(step.direction, step.axis));
-                    light.scale(s.part.transmission(nm).clamp(0., 1.).powf(length / 10.));
+                    light.scale(s.part.glass_transmission(nm, 0).powf(length / 10.));
                     length += step.length_mm;
                     b.prior = Some(history.record(
                         b.prior,

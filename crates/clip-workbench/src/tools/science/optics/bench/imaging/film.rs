@@ -41,7 +41,24 @@ impl Default for Stack {
         }
     }
 }
+impl Part {
+    pub fn film_at(&self, nm: f64) -> Stack {
+        self.film.at(self, nm)
+    }
+}
+
 impl Stack {
+    fn at(mut self, part: &Part, nm: f64) -> Self {
+        for (i, curve) in part.spectra.layers[..self.count].iter().enumerate() {
+            if let Some(curve) = curve {
+                let z = curve.at(nm);
+                self.layers[i][0] = z.re;
+                self.extinction[i] = z.im;
+            }
+        }
+        self
+    }
+
     pub(in super::super) fn coated(&self) -> bool {
         self.count > 0
     }

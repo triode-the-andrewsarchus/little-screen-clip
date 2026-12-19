@@ -468,7 +468,7 @@ impl Surface<'_> {
                     (a, b, normal)
                 };
                 if a > 1. {
-                    light.scale(p.transmission(nm).powf(distance / 10.));
+                    light.scale(p.bulk_factor(nm, self.face, backward, distance));
                 }
                 if ray.direction.dot(&n) <= 1e-9 {
                     return None;
@@ -481,7 +481,7 @@ impl Surface<'_> {
                     self.number * 4 + self.face,
                     false,
                 );
-                let event = incidence.glass([a, b], p.film, nm);
+                let event = incidence.glass([a, b], p.film_at(nm), nm);
                 inspect(incidence, event);
                 let out = if reflect {
                     event.reflected

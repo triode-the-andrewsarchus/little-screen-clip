@@ -142,6 +142,8 @@ impl Part {
         self.glass < super::catalog::len()
             && (self.index_offset == 0. || self.ior(780.) >= 1.)
             && self.index_offset.abs() <= 0.1
+            && (!self.refractive() || self.index_offset >= self.min_index_offset())
+            && self.valid_spectra()
             && self.film.valid()
             && self.limits.valid()
             && self.finish.valid()
@@ -300,7 +302,11 @@ impl Bench {
         let project = self.project.clone();
         let filename = self.files.export_filename();
         save.bytes_export_named(ui, "optics.json", &filename, move |_| {
-            serde_json::to_vec_pretty(&project).map_err(|e| e.to_string())
+            let bytes = serde_json::to_vec_pretty(&project).map_err(|e| e.to_string())?;
+            if bytes.len() > clip_optics::archive::bundle::MAX_LAYOUT {
+                return Err("This layout exceeds 4 MiB. Reduce the number of mask points or spectral samples before saving.".to_owned());
+            }
+            Ok(bytes)
         });
 
         self.portable_menu(ui, save, photo);

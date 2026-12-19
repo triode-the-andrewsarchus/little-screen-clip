@@ -127,7 +127,7 @@ pub(super) fn rank(t: &Train) -> Vec<([usize; 2], f64)> {
         .map(|(i, s)| {
             let (a, b) = s.media(546.1);
             let film = if a == 1. || b == 1. {
-                s.part.film
+                s.part.film_at(546.1)
             } else {
                 Default::default()
             };

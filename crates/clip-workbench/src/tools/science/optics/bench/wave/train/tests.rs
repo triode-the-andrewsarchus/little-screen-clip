@@ -161,3 +161,44 @@ fn gradient_screen_uses_index_formula_at_both_faces_and_integrated_phase() {
         assert!((v[0] - expected).norm() < 2e-10);
     }
 }
+
+#[test]
+fn a_spectral_doublet_uses_two_optical_lengths_and_separate_absorption_coefficients() {
+    use crate::tools::science::optics::bench::lens::Prescription;
+    use clip_optics::fresnel::dispersion::{Curve, Source as Model};
+    let mut scene = parts(&[Source, Thick, Plate]);
+    let p = &mut scene[1];
+    p.thick = 4.;
+    let mut lens = Prescription::from_part(p);
+    lens.set_layers(2);
+    lens.joins[0] = 0.25;
+    lens.faces = [Default::default(); 4];
+    p.lens = Some(lens);
+    let mut cache = PrefixCache::default();
+    let mut expected_power = None;
+    for k in [0.2, 0.4] {
+        let index = |value: &str, loss: f64| {
+            Some(
+                Curve::new(Model::Formula {
+                    n: value.into(),
+                    k: format!("{loss}*nm/(4*pi*1e6)"),
+                })
+                .unwrap(),
+            )
+        };
+        scene[1].spectra.bulk = [index("1.5", 0.01), index("1.65", k), None];
+        let field = cache
+            .run(&Settings::default(), &scene, &mut beam(), &false.into())
+            .unwrap()
+            .detector;
+        let actual = field.samples().next().unwrap()[0];
+        let mut power = (-0.01 - 3. * k).exp();
+        for (a, b) in [(1f64, 1.5), (1.5, 1.65), (1.65, 1.)] {
+            power *= 4. * a * b / (a + b).powi(2);
+        }
+        let expected = clip_optics::field::phasor((10. + 0.5 + 3. * 0.65) / 0.00055) * power.sqrt();
+        assert!((actual - expected).norm() < 8e-11, "{actual} vs {expected}");
+        assert!(expected_power.is_none_or(|prev| prev > actual.norm_sqr()));
+        expected_power = Some(actual.norm_sqr());
+    }
+}

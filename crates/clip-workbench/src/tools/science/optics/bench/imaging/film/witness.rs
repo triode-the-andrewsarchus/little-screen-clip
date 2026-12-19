@@ -93,6 +93,7 @@ impl Probe {
     }
 
     fn boundary(self, s: Stack, p: &Part, nm: f64) -> Boundary {
+        let s = s.at(p, nm);
         let cosine = self.degrees.to_radians().cos();
         if p.reflector() {
             return Boundary {
@@ -137,7 +138,11 @@ impl Stack {
         let id = ui.make_persistent_id("film-witness");
         let mut probe = ui.data(|d| d.get_temp::<Probe>(id)).unwrap_or_default();
         probe.controls(ui, p.reflector());
-        let optical_nm: f64 = self.layers[..self.count].iter().map(|[n, d]| n * d).sum();
+        let optical_nm: f64 = self.layers[..self.count]
+            .iter()
+            .enumerate()
+            .map(|(i, [n, d])| p.spectra.layers[i].as_ref().map_or(*n, |c| c.n_bounds()[1]) * d)
+            .sum();
         // Aim for eight samples per round-trip phase turn at the blue end.
         let count = (2. * optical_nm * 400. * 8. / 380f64.powi(2)).ceil() as usize;
         let n = count.clamp(200, 1600);
