@@ -158,7 +158,7 @@ impl Transfer {
 
     #[inline(always)]
     fn pressure<const FADE: bool>(
-        &self,
+        row: &[Group],
         simd: impl Simd,
         i: usize,
         voice: &mut Voice,
@@ -167,7 +167,7 @@ impl Transfer {
         weight: f32,
     ) -> f32x4 {
         let mut total = f32x4::ZERO;
-        for group in &self.rows[i] {
+        for group in row {
             total += if tom(i) {
                 group.receive::<true, FADE>(simd, voice, sources, unstruck, weight)
             } else {
@@ -314,16 +314,32 @@ impl Engine {
         for (i, drive) in drives.iter_mut().enumerate() {
             let v = &mut self.voices[i];
             let unstruck = if tom(i) { 1. - v.onset() } else { 0. };
-            let activity = if let Some((old, w)) = &blend
+            let activity = if let Some(held) = self.release[i].receiving() {
+                // All in-flight transitions now refer to the queued surface.
+                Transfer::pressure::<false>(held, simd, i, v, &self.mics, unstruck, 1.)
+            } else if let Some((old, w)) = &blend
                 && self.transfer.changed & (1 << i) != 0
             {
-                old.pressure::<true>(simd, i, v, &self.mics, unstruck, *w)
-                    + self
-                        .transfer
-                        .pressure::<true>(simd, i, v, &self.mics, unstruck, 1. - w)
+                Transfer::pressure::<true>(&old.rows[i], simd, i, v, &self.mics, unstruck, *w)
+                    + Transfer::pressure::<true>(
+                        &self.transfer.rows[i],
+                        simd,
+                        i,
+                        v,
+                        &self.mics,
+                        unstruck,
+                        1. - w,
+                    )
             } else {
-                self.transfer
-                    .pressure::<false>(simd, i, v, &self.mics, unstruck, 1.)
+                Transfer::pressure::<false>(
+                    &self.transfer.rows[i],
+                    simd,
+                    i,
+                    v,
+                    &self.mics,
+                    unstruck,
+                    1.,
+                )
             };
             let [x, y, a, b] = activity.to_array();
             *drive = x.max(y).max(a.max(b) * unstruck);
