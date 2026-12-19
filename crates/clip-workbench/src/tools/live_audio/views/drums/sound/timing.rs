@@ -311,6 +311,7 @@ fn measure<const FRAMES: usize>(load: Load, plates: &Plates) -> u64 {
     let mut times = Vec::with_capacity(blocks);
     let mut hash = DefaultHasher::new();
     let mut cpu_peak = 0f64;
+    let mut samples_cpu = Vec::with_capacity(blocks);
     let mut slowest = (0., 0., 0);
     for block in 0..blocks {
         // 1 kHz CC4, full travel in 127 ms. MIDI device callbacks
@@ -343,6 +344,7 @@ fn measure<const FRAMES: usize>(load: Load, plates: &Plates) -> u64 {
         if wall > slowest.0 {
             slowest = (wall, micros, block);
         }
+        samples_cpu.push((micros, block));
         times.push(wall);
         for sample in chunk.as_flattened() {
             assert!(sample.is_finite());
@@ -364,6 +366,21 @@ fn measure<const FRAMES: usize>(load: Load, plates: &Plates) -> u64 {
         hash.finish(),
         slowest.1,
         slowest.2
+    );
+    samples_cpu.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+    let top = &samples_cpu[..20];
+    let strikes = top
+        .iter()
+        .filter(|(_, b)| (b * FRAMES).is_multiple_of(45 * CHUNK))
+        .count();
+    let attack = top
+        .iter()
+        .filter(|(_, b)| (b * FRAMES) % (45 * CHUNK) < 4 * CHUNK)
+        .count();
+    println!(
+        "CPU peak block {} · slowest 20 CPU blocks · {strikes} at grid strike · {attack} in first 512 frames of grid · CPU late {}",
+        top[0].1,
+        samples_cpu.iter().filter(|(us, _)| *us > budget).count()
     );
     hash.finish()
 }
