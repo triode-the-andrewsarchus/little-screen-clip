@@ -272,3 +272,50 @@ fn predicted_air_transfer_matches_rendered_impulses_with_signed_reflections() {
         );
     }
 }
+
+#[test]
+fn predicted_spill_matches_the_rendered_front_and_floor_at_both_high_qualities() {
+    use rustfft::num_complex::Complex32;
+    for quality in [Quality::Studio, Quality::Detailed] {
+        let mut k = Kit::default();
+        k.space.treatment.quality = quality;
+        let geometry = Geometry::new(&k);
+        for id in [SNARE, CRASH] {
+            let p = Projector {
+                kit: &k,
+                geometry: &geometry,
+                id,
+                target: Destination::Close(4, false),
+            };
+            let (front, model) = p.direct(false);
+            let images = p.images(false);
+            assert_eq!(images.len(), 1);
+            assert!(p.images(true).is_empty());
+            let mut spill = Spill::between(id, 4, &k, false, &geometry).unwrap();
+            let mut h = History::new();
+            let mut response = Vec::new();
+            for i in 0..4096 {
+                h.pos = i;
+                let pulse = f32::from(i == 0);
+                h.line[i][0] = pulse;
+                h.air.emit(i, pulse, 0.);
+                let mut bus = [0.; 2];
+                spill.feed(&h, &mut bus);
+                response.push(bus[0]);
+            }
+            for hz in [40., 250., 3000., 11000.] {
+                let w = std::f32::consts::TAU * hz / RATE;
+                let measured: Complex32 = response
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &v)| Complex32::from_polar(v, -w * i as f32))
+                    .sum();
+                let expected = model.transfer(&front, hz) + model.transfer(&images[0], hz);
+                assert!(
+                    (measured - expected).norm() < 0.0001,
+                    "{id} {hz} {measured} {expected}"
+                );
+            }
+        }
+    }
+}

@@ -270,7 +270,15 @@ impl<'a> Drawing<'a> {
     }
 
     fn path(&self, s: &Study, a: &Arrival, color: Color32, width: f32) {
-        let ends = std::iter::once(s.origin)
+        let origin = if a.ray.bounces[0].is_none()
+            && let Destination::Close(i, bottom) = s.target
+            && i == s.id
+        {
+            s.g.instruments[i].faces[usize::from(bottom)]
+        } else {
+            s.origin
+        };
+        let ends = std::iter::once(origin)
             .chain(a.ray.bounces.iter().flatten().map(|b| b.point))
             .chain([s.mic.position]);
         self.p.add(Shape::line(

@@ -1,4 +1,4 @@
-//! Broadband pressure transfer, before channel EQ, polarity, alignment and
+//! Broadband pressure transfer, before channel EQ, polarity and
 //! faders. Keep narrow notches visible even when several peaks land in a pixel.
 use super::*;
 mod low;
@@ -9,6 +9,7 @@ use rustfft::num_complex::Complex32;
 pub(super) struct Plot {
     arrivals: bool,
     bass: low::Graph,
+    direct: sound::paths::Direct,
     basis: Vec<(f32, acoustics::Bands)>,
     samples: Vec<[f32; 2]>,
 }
@@ -22,26 +23,30 @@ fn ratio(hz: f32) -> f32 {
     (hz / LO).ln() / (HI / LO).ln()
 }
 
-fn amplitude(paths: &[Arrival], hz: f32) -> [f32; 2] {
-    let direct = paths[0].transfer(hz);
-    let images = paths[1..]
+fn amplitude(s: &Study, hz: f32) -> [f32; 2] {
+    let direct = s.direct.transfer(&s.paths[0], hz);
+    let images = s.paths[1..]
         .iter()
-        .map(|path| path.transfer(hz))
+        .map(|path| s.direct.transfer(path, hz))
         .sum::<Complex32>();
     [db(direct.norm()), db((direct + images).norm())]
 }
 
 impl Plot {
-    fn update(&mut self, paths: &[Arrival], count: usize) {
-        let basis = paths.iter().map(|a| (a.ray.distance, a.gain));
-        if self.samples.len() == count && self.basis.iter().copied().eq(basis.clone()) {
+    fn update(&mut self, s: &Study, count: usize) {
+        let basis = s.paths.iter().map(|a| (a.ray.distance, a.gain));
+        if self.direct == s.direct
+            && self.samples.len() == count
+            && self.basis.iter().copied().eq(basis.clone())
+        {
             return;
         }
+        self.direct = s.direct;
         self.basis.clear();
         self.basis.extend(basis);
         self.samples.clear();
         self.samples
-            .extend((0..count).map(|n| amplitude(paths, frequency(n as f32 / (count - 1) as f32))));
+            .extend((0..count).map(|n| amplitude(s, frequency(n as f32 / (count - 1) as f32))));
     }
 }
 
@@ -102,7 +107,10 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, s: &Study) {
             ui.colored_label(trace_color(ui,GOLD),"Direct");
             ui.colored_label(trace_color(ui,AQUA),"Direct + early");
         }
-        ui.weak("Air only").on_hover_text("Unit pressure at the selected source. Includes polarity of the mic pattern, air, surfaces and fractional delays. Excludes drum-specific vibration, the near-field mic model, room modes, late reverb and channel processing.");
+        if s.fixed {ui.weak("Virtual pair preview");}
+        if matches!(s.target,Destination::Close(other,_) if other!=s.id){ui.weak("Spill · front source · floor only");}
+        if s.direct.advance!=0. {ui.weak(format!("Aligned {:+.2} ms",-milliseconds(s.direct.advance)));}
+        ui.weak("Unit pressure").on_hover_text("Unit pressure at the selected source. Includes microphone pattern, propagation, reflection budget, delay alignment and receiver filters. Excludes strike and axial components, local vibration, room modes, late reverb and mixer sends. Close direct uses the capsule’s own face. The source selector controls reflections.");
     });
     let (r, res) = canvas(ui);
     let cursor = res.hover_pos().filter(|pt| r.contains(*pt));
@@ -114,12 +122,12 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, s: &Study) {
             editor.tab = Tab::Paths;
         }
     } else {
-        plot.update(&s.paths, (r.width() * 2.).clamp(400., 5000.) as usize);
-        response(ui, r, &s.paths, &plot.samples, cursor);
+        plot.update(s, (r.width() * 2.).clamp(400., 5000.) as usize);
+        response(ui, r, s, &plot.samples, cursor);
     }
 }
 
-fn response(ui: &Ui, r: Rect, paths: &[Arrival], samples: &[[f32; 2]], cursor: Option<Pos2>) {
+fn response(ui: &Ui, r: Rect, s: &Study, samples: &[[f32; 2]], cursor: Option<Pos2>) {
     let p = ui.painter();
     let text = ui.visuals().weak_text_color();
     let top = (samples.iter().flatten().copied().fold(-72., f32::max) / 6.).ceil() * 6. + 6.;
@@ -164,7 +172,7 @@ fn response(ui: &Ui, r: Rect, paths: &[Arrival], samples: &[[f32; 2]], cursor: O
     }
     if let Some(pt) = cursor {
         let hz = frequency((pt.x - r.left()) / r.width());
-        let [dry, all] = amplitude(paths, hz);
+        let [dry, all] = amplitude(s, hz);
         p.vline(pt.x, r.y_range(), (1., text));
         p.circle_filled(pos2(pt.x, y(all)), 3.5, trace_color(ui, AQUA));
         readout(
@@ -179,7 +187,7 @@ fn response(ui: &Ui, r: Rect, paths: &[Arrival], samples: &[[f32; 2]], cursor: O
 fn arrivals(ui: &Ui, r: Rect, s: &Study, e: &Editor, cursor: Option<Pos2>) -> Option<usize> {
     let p = ui.painter();
     let text = ui.visuals().weak_text_color();
-    let end = milliseconds(s.paths.last()?.ray.distance);
+    let end = s.paths.iter().map(|a| s.ms(a)).fold(0., f32::max);
     let step = (end / 7.).ceil().max(1.);
     let maximum = step * 8.;
     let peak = s
@@ -187,7 +195,7 @@ fn arrivals(ui: &Ui, r: Rect, s: &Study, e: &Editor, cursor: Option<Pos2>) -> Op
         .iter()
         .map(|path| path.gain[1].abs())
         .fold(1e-5, f32::max);
-    let x = |path: &Arrival| r.left() + r.width() * milliseconds(path.ray.distance) / maximum;
+    let x = |path: &Arrival| r.left() + r.width() * s.ms(path) / maximum;
     for i in 0..=8 {
         let t = i as f32 * step;
         let x = r.left() + r.width() * t / maximum;
@@ -235,7 +243,7 @@ fn arrivals(ui: &Ui, r: Rect, s: &Study, e: &Editor, cursor: Option<Pos2>) -> Op
         format!(
             "{}   {:.2} ms   {:+.1} dB",
             inspect::path_name(path),
-            milliseconds(path.ray.distance),
+            s.ms(path),
             db(path.gain[1])
         ),
     );

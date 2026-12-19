@@ -162,7 +162,7 @@ impl Pickup {
         out
     }
 
-    fn configure(&mut self, i: usize, k: &Kit, geometry: &Geometry) {
+    fn configure_direct(&mut self, i: usize, k: &Kit, geometry: &Geometry) -> f32 {
         let body = geometry.instruments[i];
         let close = geometry.close[i];
         let direct = [0, 1].map(|n| Ray::direct(body.faces[n], close[n].position));
@@ -260,6 +260,11 @@ impl Pickup {
             }
         }
         self.configure_overheads(i, k, paths);
+        aligned
+    }
+
+    fn configure(&mut self, i: usize, k: &Kit, geometry: &Geometry) {
+        let aligned = self.configure_direct(i, k, geometry);
         self.early.configure(i, k, geometry);
         for (n, path) in self.reflected.iter_mut().enumerate() {
             let (target, advance) = if n < 2 {
@@ -462,14 +467,12 @@ impl Pickup {
             // The first-order Thiran section has unity magnitude at
             // every frequency. That matters for close wire and tip sounds.
             // Borrow an integer sample for a bounded pole at short fractions.
-            let borrow = usize::from(t.fraction < 0.5 && t.delay > 0);
-            let delay = t.fraction + borrow as f32;
-            let a = (1. - delay) / (1. + delay);
+            let (borrow, a) = t.thiran();
             let input = mic.line[mic.pos.wrapping_sub(t.delay - borrow) & (HISTORY - 1)][2 + i];
             let mut sample = a * input + self.interpolation[i];
             let state = input - a * sample;
             self.interpolation[i] = if state.abs() < 1e-20 { 0. } else { state };
-            self.bass[i] += (sample - self.bass[i]) * 0.02073;
+            self.bass[i] += (sample - self.bass[i]) * PROXIMITY;
             sample += self.lift[i] * self.bass[i];
             self.pair[i] = sample * self.capsule_gain[i] + self.reflected[i].sample(mic);
             self.direct += self.pair[i] * self.close_gain[i];
@@ -719,4 +722,155 @@ fn dragging_one_capsule_reuses_other_listeners_without_changing_the_mix() {
         assert_eq!(fast.mics[KICK].pair, reference.mics[KICK].pair);
     }
     assert!(reused > usize::from(MOTION));
+}
+
+const PROXIMITY: f32 = 0.02073;
+
+impl Tap {
+    fn thiran(self) -> (usize, f32) {
+        let borrow = usize::from(self.fraction < 0.5 && self.delay > 0);
+        let delay = self.fraction + borrow as f32;
+        (borrow, (1. - delay) / (1. + delay))
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Filter {
+    #[default]
+    Air,
+    Close {
+        borrow: usize,
+        a: f32,
+        lift: f32,
+    },
+    Kick(f32),
+    Spread {
+        wet: f32,
+        gain: f32,
+        lags: [usize; 4],
+    },
+}
+
+/// Small-signal pressure path, excluding excitation-dependent source components.
+/// Read the same taps as playback without preparing reflections or filter memories.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Direct {
+    pub advance: f32,
+    samples: f32,
+    filter: Filter,
+}
+
+impl paths::Projector<'_> {
+    pub fn direct(&self, rear: bool) -> (paths::Arrival, Direct) {
+        use paths::Destination::*;
+        let mut path = self.arrival(self.ray(self.origin(rear)), rear);
+        if self.spill() {
+            path = self.spill_direct();
+        }
+        if self.spill() || matches!(self.target, Room(_)) {
+            return (
+                path,
+                Direct {
+                    samples: travel(path.ray.distance),
+                    ..Default::default()
+                },
+            );
+        }
+        let mut pickup = Pickup::default();
+        let advance = pickup.configure_direct(self.id, self.kit, self.geometry);
+        match self.target {
+            Close(_, bottom) => {
+                let i = usize::from(bottom);
+                path.ray = self.ray(self.geometry.instruments[self.id].faces[i]);
+                path.gain = [pickup.capsule_gain[i]; 3];
+                let (borrow, a) = pickup.taps[i].thiran();
+                (
+                    path,
+                    Direct {
+                        advance: 0.,
+                        samples: travel(path.ray.distance),
+                        filter: Filter::Close {
+                            borrow,
+                            a,
+                            lift: pickup.lift[i],
+                        },
+                    },
+                )
+            }
+            Overhead(side) => {
+                let t = pickup.taps[2 + side];
+                let mut samples = t.delay as f32 + t.fraction;
+                let level = t.level[side];
+                let filter = if rear || metal(self.id) {
+                    let s = &pickup.scatter[side];
+                    if rear {
+                        samples += t.rear_delay as f32;
+                        path.gain = [level * t.rear * t.bright; 3];
+                    } else {
+                        path.gain = self.radial(path.ray, false).0.map(|v| v * level);
+                    }
+                    Filter::Spread {
+                        wet: s.wet,
+                        gain: s.gain,
+                        lags: s.delays,
+                    }
+                } else {
+                    path.gain = [level; 3];
+                    if kind(self.id) == KICK {
+                        Filter::Kick(pickup.corner)
+                    } else {
+                        Filter::Air
+                    }
+                };
+                (
+                    path,
+                    Direct {
+                        advance,
+                        samples,
+                        filter,
+                    },
+                )
+            }
+            Room(_) => unreachable!(),
+        }
+    }
+}
+
+impl Direct {
+    pub fn delay(self, path: &paths::Arrival) -> f32 {
+        if path.ray.bounces[0].is_none() {
+            self.samples
+        } else {
+            travel((path.ray.distance - self.advance).max(0.))
+        }
+    }
+    pub fn transfer(self, path: &paths::Arrival, hz: f32) -> rustfft::num_complex::Complex32 {
+        use rustfft::num_complex::Complex32;
+        let air = path.at(hz, self.delay(path));
+        if path.ray.bounces[0].is_some() {
+            return air;
+        }
+        let w = std::f32::consts::TAU * hz / RATE;
+        let delay = |d: f32| Complex32::from_polar(1., -w * d);
+        let z = delay(1.);
+        let low = |pole: f32| pole / (1. - (1. - pole) * z);
+        match self.filter {
+            Filter::Air => air,
+            Filter::Close { borrow, a, lift } => {
+                path.gain[0] * delay(self.samples.floor() - borrow as f32) * (a + z) / (1. + a * z)
+                    * (1. + lift * low(PROXIMITY))
+            }
+            Filter::Kick(pole) => air * 1.45 * (1. - low(pole)),
+            Filter::Spread { wet, gain, lags } => {
+                let phase = lags
+                    .into_iter()
+                    .map(|n| {
+                        let d = delay(n as f32);
+                        (gain + d) / (1. + gain * d)
+                    })
+                    .product::<Complex32>();
+                air * (1. + wet * (phase - 1.))
+            }
+        }
+    }
 }

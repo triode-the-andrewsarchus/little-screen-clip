@@ -214,20 +214,19 @@ fn kit_settings(ui: &mut Ui, k: &mut Kit, s: &Study) {
 }
 
 fn direct(ui: &mut Ui, s: &Study) {
-    let ray = s.paths[0].ray;
     panel(ui, "Direct sound", GOLD, |ui| {
         travel(ui, s, &s.paths[0]);
         if s.mic.internal {
             ui.weak("Internal kick mic · no wall reflections");
         } else if let Some(p) = s.paths.get(1) {
-            let ms = milliseconds(p.ray.distance - ray.distance);
+            let ms = s.ms(p) - s.ms(&s.paths[0]);
             ui.weak(format!("{} first · {ms:.2} ms after direct", path_name(p)));
         }
     });
 }
 
 fn travel(ui: &mut Ui, s: &Study, a: &Arrival) {
-    let ms = milliseconds(a.ray.distance);
+    let ms = s.ms(a);
     let samples = voice::RATE * 0.001 * ms;
     let angle = a.ray.incidence(s.mic).acos().to_degrees();
     ui.monospace(format!(
@@ -286,8 +285,8 @@ fn paths(ui: &mut Ui, k: &Kit, e: &mut Editor, s: &Study) {
     panel(ui, &path_name(a), GOLD, |ui| {
         travel(ui, s, a);
         if selected != 0 {
-            let dt = milliseconds(a.ray.distance - s.paths[0].ray.distance);
-            ui.weak(format!("+{dt:.3} ms after direct"));
+            let dt = s.ms(a) - s.ms(&s.paths[0]);
+            ui.weak(format!("{dt:+.3} ms relative to direct"));
         }
         for b in a.ray.bounces.iter().flatten() {
             let mat = k.space.treatment.material(*b);
@@ -316,7 +315,7 @@ fn paths(ui: &mut Ui, k: &Kit, e: &mut Editor, s: &Study) {
                     }
                     let level = path.gain[1];
                     ui.monospace(format!("{:.2}", path.ray.distance));
-                    ui.monospace(format!("{:5.2}", milliseconds(path.ray.distance)));
+                    ui.monospace(format!("{:5.2}", s.ms(path)));
                     ui.monospace(format!("{:5.1}", db(level)))
                         .on_hover_text(format!("Signed mid-band pressure {level:+.4}"));
                     ui.end_row();
@@ -326,7 +325,7 @@ fn paths(ui: &mut Ui, k: &Kit, e: &mut Editor, s: &Study) {
             ui.weak(if s.mic.internal {
                 "Internal pickup"
             } else {
-                "Choose Live, Studio or Detailed to trace reflections."
+                "No active early returns."
             });
         }
     });

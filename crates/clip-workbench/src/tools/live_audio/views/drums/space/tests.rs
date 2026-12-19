@@ -103,3 +103,27 @@ fn exploring_a_kick_mode_and_tuning_are_distinct_edits() {
     assert!(changed.space == saved.space && changed.placement == saved.placement);
     assert!(changed.valid());
 }
+
+#[test]
+fn spot_spill_inspects_only_the_emitter_and_its_floor_image() {
+    let mut k = Kit::default();
+    for q in [Quality::Studio, Quality::Detailed] {
+        k.space.treatment.quality = q;
+        let s = Study::new(
+            &k,
+            SNARE,
+            Destination::Close(4, false),
+            true,
+            Arc::default(),
+        );
+        assert!(!s.rear);
+        assert_eq!(s.paths.len(), 2);
+        assert_eq!(studio::key(&s.paths[1]), [Some(Wall::Floor), None]);
+    }
+    k.align = true;
+    let s = Study::new(&k, SNARE, Destination::Overhead(0), false, Arc::default());
+    assert!(s.direct.advance > 0.);
+    for p in &s.paths {
+        assert!((s.ms(p) - milliseconds(p.ray.distance - s.direct.advance)).abs() < 1e-4);
+    }
+}

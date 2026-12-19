@@ -6,6 +6,7 @@ use wide::f32x4;
 #[cfg(test)]
 mod tests;
 
+pub use super::microphones::Direct;
 pub use placement::Destination;
 
 impl Destination {
@@ -40,16 +41,20 @@ pub struct Arrival {
 }
 
 impl Arrival {
-    fn score(&self) -> f32 {
+    pub fn score(&self) -> f32 {
         self.gain.iter().map(|v| v * v).sum()
     }
     /// Small-signal transfer for a unit pressure impulse, with the same
     /// two material filters and fractional delay as the early-path bank.
     /// The separate axial component depends on the instrument excitation.
+    #[cfg(test)]
     pub fn transfer(self, hz: f32) -> rustfft::num_complex::Complex32 {
+        self.at(hz, travel(self.ray.distance))
+    }
+    pub(super) fn at(self, hz: f32, samples: f32) -> rustfft::num_complex::Complex32 {
         use rustfft::num_complex::Complex32;
         let w = hz * (std::f32::consts::TAU / RATE);
-        let samples = travel(self.ray.distance);
+
         let frac = samples.fract();
         let delay = Complex32::from_polar(1., -w * samples.floor());
         let lerp = (1. - frac) + Complex32::from_polar(frac, -w);

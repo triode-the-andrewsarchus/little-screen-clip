@@ -57,6 +57,8 @@ pub(super) struct Study {
     pub target: Destination,
     pub mic: Capsule,
     pub origin: Point,
+    pub direct: sound::paths::Direct,
+    pub fixed: bool,
     pub paths: Vec<Arrival>,
     pub bank: Arc<Spectrum>,
 }
@@ -70,10 +72,13 @@ impl Study {
             target,
         };
         let mic = target.mic(&g);
+        let rear = rear && !p.spill();
         let origin = p.origin(rear);
         let mut paths = p.images(rear);
+        paths.retain(|a| a.score() > 1e-12);
         paths.sort_by(|a, b| a.ray.distance.total_cmp(&b.ray.distance));
-        paths.insert(0, p.arrival(p.ray(origin), rear));
+        let (arrival, direct) = p.direct(rear);
+        paths.insert(0, arrival);
         Self {
             g,
             id,
@@ -84,8 +89,13 @@ impl Study {
             mic,
             origin,
             paths,
+            direct,
+            fixed: matches!(target, Destination::Room(_)) && k.ambience != Ambience::Modeled,
             bank,
         }
+    }
+    pub fn ms(&self, path: &Arrival) -> f32 {
+        self.direct.delay(path) * 1000. / voice::RATE
     }
     pub fn selected(&self, editor: &Editor) -> usize {
         self.paths
@@ -213,7 +223,9 @@ impl Drums {
             {
                 self.strike();
             }
-            if matches!(kind(id), KICK | SNARE) {
+            if matches!(kind(id), KICK | SNARE)
+                && !matches!(self.room.target,Destination::Close(other,_) if other!=id)
+            {
                 ui.selectable_value(
                     &mut self.room.rear,
                     false,
@@ -231,7 +243,7 @@ impl Drums {
             } else if self.kit.ambience != Ambience::Modeled
                 && matches!(self.room.target, Destination::Room(_))
             {
-                ui.weak("Fixed room recording");
+                ui.weak("Fixed recording active · virtual pair shown for comparison");
                 if ui.button("Use modeled pair").clicked() {
                     self.kit.ambience = Ambience::Modeled;
                 }
