@@ -143,3 +143,61 @@ fn frequency_inspector_predicts_the_actual_late_field_with_a_directional_mic() {
         );
     }
 }
+
+// Independent impulse residue of the Neumann box, before the complementary
+// crossover. Put both endpoints at a corner and centre the impulse on a
+// decimation tick so the triangular kernel contributes exactly 1 / STEP.
+#[test]
+fn room_residues_follow_volume_and_mode_order_without_a_bank_size_gain() {
+    for side in [4., 6.] {
+        for quality in [acoustics::Quality::Live, acoustics::Quality::Detailed] {
+            let mut k = Kit::default();
+            k.space.width = side;
+            k.space.depth = side;
+            k.space.ceiling = side;
+            k.space.treatment.quality = quality;
+            let mut g = Geometry::new(&k);
+            g.instruments[SNARE].anchor = Point::zeros();
+            let spectrum = k.space.spectrum();
+            let mut bank = Chamber::new(&g, &k, &spectrum);
+            let mut mics = [(); N].map(|_| Mics::new());
+            let mut bus = [(); PACKS].map(|_| Mix::default());
+            bus[0].injection.push((SNARE, f32x4::ONE));
+            bus[0]
+                .coords
+                .resize(spectrum.modes.len(), Coordinate::default());
+            let tick = bank.lag.next_multiple_of(STEP);
+            for n in 0..=tick + STEP * 9 {
+                let h = &mut mics[SNARE].history;
+                h.quiet = 0;
+                h.air.emit(n, f32::from(n == tick - bank.lag), 0.);
+                h.pos = n + 1;
+                bank.step(&mics, &mut bus);
+            }
+            let time = (bank.lag + 10 * STEP) as f32 / RATE;
+            let mut degenerate = 0;
+            for (mode, q) in spectrum.modes.iter().zip(&bus[0].coords) {
+                let n = mode.order.map(f32::from);
+                let count = n.iter().filter(|&&x| x != 0.).count();
+                let square = n.into_iter().map(|x| x * x).sum::<f32>();
+                if square == 1. {
+                    degenerate += 1;
+                }
+                let w = PI * SOUND_SPEED * square.sqrt() / side;
+                let amplitude =
+                    4. * PI * SOUND_SPEED.powi(2) * (1 << count) as f32 / (side.powi(3) * w * RATE);
+                let expected = Complex::from_polar(
+                    amplitude * 10f32.powf(-3. * time / mode.seconds),
+                    w * time,
+                );
+                let actual = Complex::new(q.re.to_array()[0], q.im.to_array()[0])
+                    * mode.pressure(Point::zeros());
+                assert!(
+                    (actual - expected).norm() < amplitude * 2e-5,
+                    "{mode:?} {actual} {expected}"
+                );
+            }
+            assert_eq!(degenerate, 3);
+        }
+    }
+}
