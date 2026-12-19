@@ -2639,8 +2639,10 @@ fn an_isolated_trial_matches_the_live_excitation_sample_for_sample() {
 #[test]
 fn solved_and_analytic_cymbals_share_the_signed_far_field_at_tilted_capsules() {
     use super::super::surface::construction::Request;
-    let mut k = Kit::default();
-    k.align = false;
+    let mut k = Kit {
+        align: false,
+        ..Kit::default()
+    };
     let p = k.pieces[CRASH];
     let mut d = metalwork::Design::from_piece(p);
     d.top = metalwork::Template::Uneven.face();

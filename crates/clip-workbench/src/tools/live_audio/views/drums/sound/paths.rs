@@ -166,13 +166,31 @@ impl Projector<'_> {
         }
     }
 
+    pub(super) fn spill_floor(&self) -> Option<Arrival> {
+        let mic = self.target.mic(self.geometry);
+        if mic.internal || self.kit.space.treatment.quality == Quality::Direct {
+            return None;
+        }
+        Ray::reflected(
+            &self.geometry.bounds,
+            self.origin(false),
+            mic.position,
+            Wall::Floor,
+            None,
+        )
+        .map(|ray| self.arrival(ray, false))
+        .filter(|a| a.score() > 1e-12)
+    }
+
     pub fn images(&self, rear: bool) -> Vec<Arrival> {
-        let q = self.kit.space.treatment.quality;
-        let (first, second) = if self.spill() {
-            (usize::from(!rear && q != Quality::Direct), 0)
-        } else {
-            self.target.budget(q)
-        };
+        if self.spill() {
+            return if rear {
+                Vec::new()
+            } else {
+                self.spill_floor().into_iter().collect()
+            };
+        }
+        let (first, second) = self.target.budget(self.kit.space.treatment.quality);
         let mic = self.target.mic(self.geometry);
         if first == 0 || mic.internal {
             return Vec::new();

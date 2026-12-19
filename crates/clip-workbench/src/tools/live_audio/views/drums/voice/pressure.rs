@@ -60,7 +60,7 @@ impl Coupling {
         let keep = |weights: [f32; RETAIN]| {
             let budget = weights.iter().sum::<f32>() * 0.0005;
             let mut omitted = 0.;
-            for (j, pair) in weights.chunks_exact(2).enumerate().rev() {
+            for (j, pair) in weights.as_chunks::<2>().0.iter().enumerate().rev() {
                 omitted += pair[0] + pair[1];
                 if omitted > budget {
                     return 2 * (j + 1);
@@ -275,7 +275,8 @@ impl Receiver {
         transmission: acoustics::Bands,
     ) -> Coupling {
         let direction = receiver.axes.local(ray.arrival);
-        let patches = Footprint::new(source, receiver, ray, paired);
+        let underside = self.zones.iter().any(|zone| zone.faces[1] != 0.);
+        let patches = Footprint::new(source, receiver, ray, paired, underside);
         let mut best = Coupling::default();
         let mut scores = [0.; RETAIN];
         let transverse = (1. - source.axes.normal.dot(&ray.departure).powi(2))
@@ -326,10 +327,27 @@ struct Patch {
 struct Footprint(Vec<Patch>);
 
 impl Footprint {
-    fn new(source: &Instrument, receiver: &Instrument, ray: Ray, paired: bool) -> Self {
+    fn new(
+        source: &Instrument,
+        receiver: &Instrument,
+        ray: Ray,
+        paired: bool,
+        underside: bool,
+    ) -> Self {
+        // Identical quadrature points on every path. The first preparation
+        // runs on the scene producer, never during pressure playback.
+        static DISC: std::sync::LazyLock<Box<[(Point, f32)]>> = std::sync::LazyLock::new(|| {
+            disc()
+                .map(|(_, r, a)| {
+                    let (s, c) = a.sin_cos();
+                    (Point::new(c, s, 0.), r)
+                })
+                .collect()
+        });
         let separation = receiver.axes.local(ray.arrival) * ray.distance;
         let axis = receiver.axes.local(ray.image_vector(source.axes.normal));
-        let mut paths = Vec::new();
+        let mut paths =
+            Vec::with_capacity((1 + usize::from(paired)) * (1 + usize::from(underside)));
         // The modal radiation is referenced to the instrument centre.
         // Correct the relative phase and pressure for the spherical wave
         // from each radiating face to each receiving patch. Below one
@@ -337,13 +355,13 @@ impl Footprint {
         let core = source.radius * 0.5;
         for from in 0..=usize::from(paired) {
             let offset = (0.5 - from as f32) * source.depth;
-            for to in 0..2 {
+            for to in 0..=usize::from(underside) {
                 let origin =
                     separation + axis * offset - Point::z() * ((0.5 - to as f32) * receiver.depth);
-                let samples = disc()
-                    .map(|(_, r, a)| {
-                        let (s, c) = a.sin_cos();
-                        let d = (origin - Point::new(c, s, 0.) * (r * receiver.radius)).norm();
+                let samples = DISC
+                    .iter()
+                    .map(|&(axis, r)| {
+                        let d = (origin - axis * (r * receiver.radius)).norm();
                         [ray.distance - d, ray.distance.hypot(core) / d.hypot(core)]
                     })
                     .collect();

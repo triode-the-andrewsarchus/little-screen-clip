@@ -72,7 +72,7 @@ fn oblique_pressure_rotates_the_diametric_pair_and_normal_incidence_cancels_it()
     let dst = &g.instruments[ROTO];
     let amplitudes = |offset| {
         let ray = Ray::direct(dst.center + offset, dst.center);
-        let map = Footprint::new(dst, dst, ray, false);
+        let map = Footprint::new(dst, dst, ray, false, false);
         let [a, b, c, d] = z.integral(&map).load[0];
         [a.hypot(c), b.hypot(d)]
     };

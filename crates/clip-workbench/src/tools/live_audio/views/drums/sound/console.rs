@@ -231,8 +231,7 @@ impl Spill {
         let path = projector.spill_direct();
         let samples = travel(path.ray.distance);
         let floor = projector
-            .images(false)
-            .first()
+            .spill_floor()
             .map(|p| p.tap(0.))
             .unwrap_or_default();
         let plate = metal(source).then(|| path.tap(0.));

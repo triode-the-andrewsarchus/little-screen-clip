@@ -879,8 +879,10 @@ impl Direct {
 fn inspection_predicts_close_proximity_and_aligned_overhead_impulses() {
     use paths::Destination::*;
     use rustfft::num_complex::Complex32;
-    let mut k = Kit::default();
-    k.align = true;
+    let mut k = Kit {
+        align: true,
+        ..Kit::default()
+    };
     k.space.treatment.quality = acoustics::Quality::Direct;
     let g = Geometry::new(&k);
     for (id, target, rear) in [
