@@ -177,3 +177,34 @@ fn paired_pressure_matches_ordered_scalar_for_toms_and_plates() {
         }
     }
 }
+
+#[test]
+fn trimming_keeps_weak_radiators_that_receive_strong_forces() {
+    let mut c = Coupling::default();
+    let mut scores = [0.; RETAIN];
+    scores[0] = 1.;
+    c.terms[0].load[0][0] = 0.1;
+    c.terms[6].load[0][0] = 1.;
+    c.terms[12].load[0][0] = 0.0001;
+    c.trim(scores);
+    assert_eq!(c.terms[6].load[0][0], 1.);
+    assert_eq!(c.terms[12].load, [[0.; 4]; 2]);
+    assert_eq!(c.pack().0.pairs, 4);
+}
+
+#[test]
+fn uniform_incidence_cannot_alias_a_crash_lobe_to_an_axisymmetric_force() {
+    let p = Kit::default().pieces[CRASH];
+    let receiver = Receiver::new(&Voice::new(CRASH, p), p);
+    let field = uniform(1);
+    let mut checked = 0;
+    for z in receiver.zones {
+        if surface::radial(CRASH, z.k, 0.5).0 > 0 {
+            checked += 1;
+            for force in z.integral(&field).load[0] {
+                assert!(force.abs() < 2e-6, "{} {force}", z.k);
+            }
+        }
+    }
+    assert!(checked > 10);
+}

@@ -8,15 +8,17 @@ use surface::construction::{RINGS, SPOKES};
 #[cfg(test)]
 mod tests;
 
-const RINGS_Q: usize = 8;
-const ANGLES: usize = 24;
+// In particular, a 24-spoke grid aliases high angular orders of the
+// analytical crash onto its strongly coupled low orders.
+const RINGS_Q: usize = 20;
+const ANGLES: usize = 48;
 const SAMPLES: usize = RINGS_Q * ANGLES;
 const _: () = assert!(SPOKES.is_multiple_of(ANGLES) && RINGS.is_multiple_of(RINGS_Q));
 
 // The first few spatial integrals dominate the small-signal response. Pick
 // the strongest on *each* path, including oblique and perforated plates.
 // A path is a compact list of generalized impulses, not a second modal bank.
-const RETAIN: usize = 4;
+const RETAIN: usize = 16;
 const PAIRS: usize = RETAIN / 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -39,6 +41,7 @@ pub(in super::super) struct Coupling {
 // once per source. Keep unusual directional lobes in their own groups.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(in super::super) struct Modes {
+    pairs: u8,
     indices: [u8; RETAIN],
     attacks: [f32; RETAIN],
 }
@@ -48,10 +51,37 @@ pub(in super::super) struct Loads([[[f32; 8]; 2]; PAIRS]);
 pub(in super::super) struct Incident([[f32; 8]; PAIRS]);
 
 impl Coupling {
+    // A quiet radiator can still receive considerable mechanical energy.
+    // Discard only complete SIMD pairs negligible by *both* measures.
+    fn trim(&mut self, scores: [f32; RETAIN]) {
+        let energy = self
+            .terms
+            .map(|f| f.load.iter().flatten().map(|x| x * x).sum::<f32>());
+        let keep = |weights: [f32; RETAIN]| {
+            let budget = weights.iter().sum::<f32>() * 0.0005;
+            let mut omitted = 0.;
+            for (j, pair) in weights.chunks_exact(2).enumerate().rev() {
+                omitted += pair[0] + pair[1];
+                if omitted > budget {
+                    return 2 * (j + 1);
+                }
+            }
+            0
+        };
+        self.terms[keep(scores).max(keep(energy))..].fill(Force::default());
+    }
+
     pub(in super::super) fn pack(mut self) -> (Modes, Loads) {
-        self.terms.sort_unstable_by_key(|q| q.k);
+        let count = self
+            .terms
+            .iter()
+            .rposition(|f| f.load != [[0.; 4]; 2])
+            .map_or(0, |i| i + 1);
+        let pairs = count.div_ceil(2);
+        self.terms[..2 * pairs].sort_unstable_by_key(|q| q.k);
         (
             Modes {
+                pairs: pairs as u8,
                 indices: self.terms.map(|f| f.k),
                 attacks: self.terms.map(|f| f.attack),
             },
@@ -87,7 +117,7 @@ impl Incident {
         // over the pair can generate a target-feature call per multiply.
         let primary = f32x8::splat(simd, pressure[0]);
         let secondary = f32x8::splat(simd, pressure[1]);
-        for j in 0..PAIRS {
+        for j in 0..usize::from(modes.pairs) {
             let (a, b) = if ATTACK {
                 let w = f32x8::from_fn(simd, |k| modes.attacks[j * 2 + k / 4]);
                 (primary + w * transient[0], secondary + w * transient[1])
@@ -102,9 +132,13 @@ impl Incident {
     }
     #[inline]
     pub(in super::super) fn apply(&self, v: &mut Voice, modes: &Modes) {
-        v.moving = v.moving.max(modes.indices[RETAIN - 1] as usize + 1);
+        let indices = &modes.indices[..2 * usize::from(modes.pairs)];
+        let Some(&last) = indices.last() else {
+            return;
+        };
+        v.moving = v.moving.max(last as usize + 1);
         let (phases, _) = self.0.as_flattened().as_chunks::<4>();
-        for (index, &[x, xx, y, yy]) in modes.indices.into_iter().zip(phases) {
+        for (index, &[x, xx, y, yy]) in indices.iter().copied().zip(phases) {
             let k = index as usize;
             v.bank.x.first[k] += x;
             v.bank.x.second[k] += xx;
@@ -279,6 +313,7 @@ impl Receiver {
                 }
             }
         }
+        best.trim(scores);
         best
     }
 }
