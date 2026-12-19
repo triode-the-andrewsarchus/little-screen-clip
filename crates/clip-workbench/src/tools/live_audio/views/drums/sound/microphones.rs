@@ -8,6 +8,7 @@ pub(super) struct Tap {
     pub(super) fraction: f32,
     pub(super) level: [f32; 2],
     bright: f32,
+    plate: paths::Tap,
     focus: f32,
     bow: f32,
     cancellation: f32,
@@ -193,6 +194,7 @@ impl Pickup {
                 fraction: travel(distance).fract(),
                 level: stereo.map(|v| v * level),
                 bright: b,
+                plate: Default::default(),
                 bow: 0.,
                 cancellation: 0.,
                 rear: 0.,
@@ -245,6 +247,17 @@ impl Pickup {
                 DISTANT_IMPACT,
                 stereo,
             );
+        }
+        if metal(i) {
+            for (side, (tap, path)) in self.taps[2..].iter_mut().zip(paths).enumerate() {
+                let ray = Ray::direct(body.anchor, geometry.overhead[side].position);
+                tap.plate = paths::Arrival {
+                    ray,
+                    gain: paths::radiation(i, path.local.z.clamp(-1., 1.), false).0,
+                    cancellation: 0.,
+                }
+                .tap(aligned);
+            }
         }
         self.configure_overheads(i, k, paths);
         self.early.configure(i, k, geometry);
@@ -472,7 +485,11 @@ impl Pickup {
         for (side, t) in self.taps[2..].iter().enumerate() {
             let [low, hi, _, _, back, directional] = mic.arrival(t.delay, t.fraction);
             let sample = if metal(id) {
-                self.scatter[side].phase(low + (hi + t.bow * directional) * t.bright, mic.pos)
+                // Same three-band source as the other far-field paths.
+                // Receiver-specific impact and bow detail stay local.
+                let pressure = t.plate.sample(&mic.air, mic.pos).reduce_add();
+                let edge = hi * (t.bright - 1.) + t.bow * directional * t.bright;
+                self.scatter[side].phase(pressure + edge, mic.pos)
             } else {
                 let rear = if t.rear_delay == 0 {
                     back

@@ -132,9 +132,42 @@ impl Projector<'_> {
         }
     }
 
+    pub fn spill(&self) -> bool {
+        matches!(self.target,Destination::Close(other,_) if other!=self.id)
+    }
+
+    // Spot spill uses the measured effective radius, before channel trims.
+    pub fn spill_direct(&self) -> Arrival {
+        let ray = self.ray(self.origin(false));
+        let radius = if kind(self.id) < HAT { 0.18 } else { 0.16 };
+        let amp =
+            radius * ray.response(self.target.mic(self.geometry)) / ray.distance.hypot(2. * radius);
+        let axial = ray
+            .departure
+            .dot(&self.geometry.instruments[self.id].axes.normal);
+        let gain = if metal(self.id) {
+            self.radial(ray, false).0.map(|v| v * amp)
+        } else {
+            [amp; 3]
+        };
+        Arrival {
+            ray,
+            gain,
+            cancellation: match kind(self.id) {
+                KICK => 1. - axial.abs(),
+                SNARE..HAT => 0.66,
+                _ => 0.,
+            },
+        }
+    }
+
     pub fn images(&self, rear: bool) -> Vec<Arrival> {
         let q = self.kit.space.treatment.quality;
-        let (first, second) = self.target.budget(q);
+        let (first, second) = if self.spill() {
+            (usize::from(!rear && q != Quality::Direct), 0)
+        } else {
+            self.target.budget(q)
+        };
         let mic = self.target.mic(self.geometry);
         if first == 0 || mic.internal {
             return Vec::new();

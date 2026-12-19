@@ -180,6 +180,7 @@ fn protect(sample: f32, amount: f32) -> f32 {
 #[derive(Clone, Copy)]
 pub(super) struct Spill {
     direct: Response,
+    plate: Option<paths::Tap>,
     floor: paths::Tap,
     bright: f32,
     frames: [f32; 4],
@@ -221,52 +222,33 @@ impl Spill {
         {
             return None;
         }
-        let body = geometry.instruments[source];
-        let capsule = geometry.close[dest][usize::from(bottom)];
-        let path = Ray::direct(body.anchor, capsule.position);
-        let floor = Ray::reflected(
-            &geometry.bounds,
-            body.anchor,
-            capsule.position,
-            Wall::Floor,
-            None,
-        )?;
-        let floor = if k.space.treatment.quality == acoustics::Quality::Direct || capsule.internal {
-            paths::Tap::default()
-        } else {
-            let target = paths::Destination::Close(dest, bottom);
-            let p = paths::Projector {
-                id: source,
-                target,
-                geometry,
-                kit: k,
-            };
-            p.arrival(floor, false).tap(0.)
+        let projector = paths::Projector {
+            id: source,
+            target: paths::Destination::Close(dest, bottom),
+            geometry,
+            kit: k,
         };
-        // Effective source radii and off-axis losses from reciprocal
-        // close-mic comparisons. See drum-calibration.md. Only the heads
-        // store a low-band history. The ride uses that slot for its ping.
-        let (radius, bright) = match kind(source) {
-            KICK => (0.18, DISTANT_IMPACT),
-            SNARE..HAT => (0.18, 1.86),
-            _ => (0.16, 1.05),
-        };
-        let response = |ray: Ray| {
-            let samples = travel(ray.distance);
-            let axial = ray.departure.dot(&body.axes.normal).abs();
-            Response {
-                delay: samples as usize,
-                fraction: samples.fract(),
-                cancellation: match kind(source) {
-                    KICK => 1. - axial,
-                    SNARE..HAT => 0.66,
-                    _ => 0.,
-                },
-                level: radius * ray.response(capsule) / ray.distance.hypot(2. * radius),
-            }
+        let path = projector.spill_direct();
+        let samples = travel(path.ray.distance);
+        let floor = projector
+            .images(false)
+            .first()
+            .map(|p| p.tap(0.))
+            .unwrap_or_default();
+        let plate = metal(source).then(|| path.tap(0.));
+        let bright = match kind(source) {
+            KICK => DISTANT_IMPACT,
+            SNARE..HAT => 1.86,
+            _ => 1.05,
         };
         Some(Self {
-            direct: response(path),
+            direct: Response {
+                delay: samples as usize,
+                fraction: samples.fract(),
+                cancellation: path.cancellation,
+                level: path.gain[0],
+            },
+            plate,
             floor,
             bright,
             frames: [0.; 4],
@@ -274,10 +256,16 @@ impl Spill {
         })
     }
     pub fn same_path(&self, old: &Self) -> bool {
-        self.direct == old.direct && self.floor == old.floor && self.bright == old.bright
+        self.plate == old.plate
+            && self.direct == old.direct
+            && self.floor == old.floor
+            && self.bright == old.bright
     }
     pub fn scaled(mut self, gain: f32) -> Self {
         self.direct.level *= gain;
+        if let Some(p) = &mut self.plate {
+            p.weight *= gain;
+        }
         self.floor.weight *= gain;
         self
     }
@@ -286,7 +274,11 @@ impl Spill {
     }
     pub fn feed(&mut self, mic: &History, bus: &mut [f32; 2]) {
         if self.index >= 4 || self.index > self.direct.delay {
-            let front = self.direct.preview(mic, self.bright);
+            let front = if let Some(tap) = self.plate {
+                tap.spill(&mic.air, mic.pos)
+            } else {
+                self.direct.preview(mic, self.bright)
+            };
             self.frames = (front + self.floor.spill(&mic.air, mic.pos)).to_array();
             self.index = 0;
         }
@@ -304,6 +296,7 @@ fn spill_bursts_match_individual_reads_at_every_short_distance() {
     let h = &mut m.history;
     for delay in [0, 1, 2, 3, 77, 170] {
         let mut path = Spill {
+            plate: None,
             direct: Response {
                 delay,
                 fraction: 0.32,

@@ -325,11 +325,14 @@ fn repositioning_moves_the_acoustic_source_and_keeps_the_same_instrument() {
 }
 #[test]
 fn bow_and_hat_attacks_follow_the_nearer_overhead_without_changing_coincident_mics() {
-    let capture = |id, x: f32, spread: f32, radius: f32| {
+    let capture = |id: usize, x: f32, spread: f32, radius: f32| {
         let mut k = Kit {
             spread,
             ..Kit::default()
         };
+        // Mirror the source as well as the distance. A tilted plate
+        // does not have equal radiation on these two sight lines.
+        k.placement.stands[id].tilt = 0.;
         k.move_piece(id, [x, 0.15]);
         let p = k.pieces[id];
         let mut v = Voice::new(id, p);
@@ -1233,18 +1236,18 @@ fn floor_spill_follows_the_receiving_mic_even_when_the_room_pair_is_muted() {
     };
     kit.space.treatment.walls[Wall::Floor as usize] = acoustics::Material::Tile;
     let hard = impulse(&kit);
-    // Two causal interpolation taps at the onset of each arrival.
-    // The filters leave a tail only on the reflected pressure.
-    assert!(hard.len() > 4);
-    assert_eq!(hard[1].0, hard[0].0 + 1);
-    assert_eq!(hard[3].0, hard[2].0 + 1);
-    assert!(hard[2].0 > hard[0].0 + 100);
+    // Plate directivity now filters the direct impulse too. Subtract
+    // that common tail before testing the first two floor samples.
     kit.space.treatment.walls[Wall::Floor as usize] = acoustics::Material::Padded;
     let soft = impulse(&kit);
-    assert_eq!(soft[..2], hard[..2]);
-    for i in 2..4 {
+    kit.space.treatment.quality = acoustics::Quality::Direct;
+    let direct = impulse(&kit);
+    let index = hard.iter().zip(&direct).position(|(a, b)| a != b).unwrap();
+    assert!(hard[index].0 > hard[0].0 + 100);
+    assert_eq!(hard[..index], soft[..index]);
+    for i in index..index + 2 {
         assert_eq!(soft[i].0, hard[i].0);
-        assert!(soft[i].1.abs() < hard[i].1.abs());
+        assert!((soft[i].1 - direct[i].1).abs() < (hard[i].1 - direct[i].1).abs());
     }
     kit.bleed = 0.;
     assert!(impulse(&kit).is_empty());
@@ -2630,5 +2633,45 @@ fn an_isolated_trial_matches_the_live_excitation_sample_for_sample() {
                 "{id} {stroke:?} at {i}"
             );
         }
+    }
+}
+
+#[test]
+fn solved_and_analytic_cymbals_share_the_signed_far_field_at_tilted_capsules() {
+    use super::super::surface::construction::Request;
+    let mut k = Kit::default();
+    k.align = false;
+    let p = k.pieces[CRASH];
+    let mut d = metalwork::Design::from_piece(p);
+    d.top = metalwork::Template::Uneven.face();
+    let sol = Arc::new(Request::new(CRASH, p, d).solve(&|| false).unwrap());
+    for (tilt, plate) in [(0., None), (39., Some(sol))] {
+        k.placement.stands[CRASH].tilt = tilt;
+        let mut g = Geometry::new(&k);
+        let b = g.instruments[CRASH];
+        let v = Voice::built(CRASH, p, plate);
+        let energy = [b.axes.normal, -b.axes.normal, b.axes.right].map(|dir| {
+            for mic in &mut g.overhead {
+                mic.position = b.anchor + dir;
+                mic.pattern = Polar::Omni;
+            }
+            let mut pickup = Pickup::prepare(CRASH, &k, &g);
+            let mut m = Mics::new();
+            let mut dc = 0.;
+            let mut peak = 0f32;
+            for i in 0..1024 {
+                m.history.pos = i;
+                m.history.air.emit(i, f32::from(i == 0), 0.);
+                let mut y = [0.; 2];
+                pickup.capture_overheads(&m.history, CRASH, &mut y);
+                dc += y[0];
+                peak = peak.max(y[0].abs());
+            }
+            (dc, peak)
+        });
+        let [(above, _), (below, _), (edge, high)] = energy;
+        assert!(above > 0.7 && (above + below).abs() < 1e-4);
+        assert!(edge.abs() < 1e-4 && high > 0.1);
+        assert_eq!(v.construction.is_some(), tilt != 0.);
     }
 }
