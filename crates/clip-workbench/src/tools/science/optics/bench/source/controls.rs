@@ -60,6 +60,7 @@ fn surface(ui: &mut Ui, m: &mut Surface) {
         }
     });
     m.finish.controls(ui, true, false);
+    m.finish.bands(ui);
     if !m.finish.metal {
         ui.add(
             Slider::new(&mut m.n, 1.0..=4.)

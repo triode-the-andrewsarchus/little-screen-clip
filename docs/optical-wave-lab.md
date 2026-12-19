@@ -261,6 +261,21 @@ For glare suppression, send unpolarized light toward a smooth glass surface near
 3. Switch to **Ψ, Δ** to see relative amplitude and phase in reflection. At a true reflection zero for one component, its phase is undefined. **Use on bench** switches to a single wavelength at the probe. **Follow bench** releases the probe without changing the light.
 4. For a protected mirror, select a plane mirror, expand **Surface finish** and enable **Conductor · complex index**. Return to **Thin films**. The table separates absorption in the metal from absorption in the layers. Click a reflected ray to inspect the actual contact. In a folded wave experiment, changing the coating also changes the mirror phase.
 
+### Give a material a spectrum
+
+Open **Optical constants** on a glass element, on a layer inside **Thin films**, or under **Surface finish** on a conductor. Choose **Gold**, **Silver** or **Copper** on a film or mirror to start with measured data. Drag across the preview to read n and κ. **Apply spectrum** changes the part. The return button restores the previous constant settings. The glass transmission plot shows the effect of κ alone over 10 mm.
+
+For **Formula**, enter expressions in the wavelength variable `nm`. For example, use `1.48+4200/nm^2` and `ln(2)*nm/(4*pi*1e6)` for glass that loses half its intensity per millimeter before reflection and tint. For **Table**, paste 2–1024 rows in increasing wavelength order, up to 24 KiB. Use the same number of columns throughout. A third column gives extinction. Without it the glass is lossless.
+
+```text
+nm,n,k
+380,1.53,0.000001
+550,1.51,0.0000002
+780,1.50,0
+```
+
+The applied formula or table travels with both JSON layouts and portable projects. Save after applying an edit. Replacing the coating with a preset clears its layer spectra.
+
 ## Build a polarized photo source
 
 Choose **Photo light…** on the bench. **Unpolarized** and **Artistic** use the shared picture or the selected original file. Artistic light can give brighter pixels more polarization. Above unit luminance the weighting saturates, while intensity continues to increase.

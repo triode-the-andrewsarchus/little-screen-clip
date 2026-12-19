@@ -1080,3 +1080,35 @@ fn render_absorbing_film() {
     h.get_by_label_contains("Metal heat");
     assert!(h.query_by_label("From glass toward air").is_none());
 }
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_spectral_material() {
+    use super::super::{Emission, Kind, Part};
+    let mut w = Workshop::default();
+    w.bench.project.scene[0].emission = Emission::Collimated;
+    let mut flat = Part::new(Kind::Flat, 160.);
+    flat.finish.metal = true;
+    w.bench.project.scene[1] = flat;
+    w.bench.selected = 1;
+    let mut h = workshop(w);
+    h.set_size(vec2(1300., 1020.));
+    h.run_steps(4);
+    for title in [
+        "Surface finish",
+        "Optical constants",
+        "Gold",
+        "Apply spectrum",
+    ] {
+        h.get_by_label(title).click();
+        h.run_steps(15);
+    }
+    h.hover_at(egui::pos2(510., 120.));
+    capture(&mut h, "gold-mirror");
+    let part = &h.state().bench.project.scene[1];
+    assert_eq!(part.backing(548.6), C::new(0.43, 2.455));
+    h.get_by_label("Return to three samples").click();
+    h.run_steps(4);
+    let part = &h.state().bench.project.scene[1];
+    assert_eq!(part.backing(548.6), part.finish.index(548.6));
+}

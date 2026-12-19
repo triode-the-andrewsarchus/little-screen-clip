@@ -144,7 +144,7 @@ impl Bench {
             |ui| {
                 ui.weak(format!("{}  {}", selected + 1, p.name()));
                 let mut stack = p.film;
-                (copy, wavelength) = stack.controls(ui, p, nm);
+                (copy, wavelength) = ui.push_id(selected, |ui| stack.controls(ui, p, nm)).inner;
                 p.film = stack;
             },
         );
@@ -154,8 +154,10 @@ impl Bench {
         }
         if copy {
             let film = p.film;
+            let layers = p.spectra.layers.clone();
             for part in self.project.scene.iter_mut().filter(|p| p.coatable()) {
                 part.film = film;
+                part.spectra.layers.clone_from(&layers);
             }
         }
     }
@@ -231,7 +233,18 @@ impl Bench {
             let mirror = p.reflector();
             if mirror || p.kind == Diffuser || p.coatable() {
                 ui.collapsing("Surface finish", |ui| {
-                    p.finish.controls(ui, mirror, p.kind == Diffuser)
+                    p.finish.controls(ui, mirror, p.kind == Diffuser);
+                    if mirror && p.finish.metal {
+                        material::constants(
+                            ui,
+                            material::Medium::Opaque,
+                            &mut p.spectra.bulk[0],
+                            nm,
+                        );
+                        if p.spectra.bulk[0].is_none() {
+                            p.finish.bands(ui);
+                        }
+                    }
                 });
             }
             properties(ui, p, nm, source, &mut enable_rgb);
@@ -492,7 +505,7 @@ fn properties(ui: &mut Ui, p: &mut Part, nm: f64, measured: Option<&str>, enable
         );
     }
     if p.kind == Thick {
-        prescription::editor(ui, p);
+        prescription::editor(ui, p, nm);
     }
     match p.kind {
         Thick if p.lens.is_some() => {}
@@ -712,7 +725,9 @@ fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64, enable_rgb: &mu
         return;
     }
     if p.lens.is_none() {
-        choose_glass(ui, p);
+        choose_glass(ui, p, nm);
+    }
+    if p.lens.is_none() && p.spectra.bulk[0].is_none() {
         ui.horizontal_wrapped(|ui| {
             for (name, n, abbe) in [
                 ("Water", 1.333, 55.8),
@@ -735,17 +750,18 @@ fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64, enable_rgb: &mu
         });
     }
     if p.index_offset != 0. {
+        let low = p.min_index_offset();
         reset_field(
             ui,
             "Index offset",
             &mut p.index_offset,
             0.,
-            -0.1..=0.1,
+            low..=0.1,
             "",
             0.0001,
         );
     }
-    if p.glass == catalog::CUSTOM {
+    if p.spectra.bulk[0].is_none() && p.glass == catalog::CUSTOM {
         reset_field(
             ui,
             "Index at d",
@@ -764,7 +780,7 @@ fn material(ui: &mut Ui, p: &mut Part, defaults: &Part, nm: f64, enable_rgb: &mu
             "",
             0.1,
         );
-    } else if p.glass == catalog::AGED {
+    } else if p.spectra.bulk[0].is_none() && p.glass == catalog::AGED {
         ui.weak("Illustrative yellowing and dispersion. Adjust transmission for age.");
     }
     value(
@@ -1371,7 +1387,12 @@ pub(super) fn apply_glass_choice(p: &mut Part, before: usize) {
     }
 }
 
-pub(super) fn choose_glass(ui: &mut Ui, p: &mut Part) {
+pub(super) fn choose_glass(ui: &mut Ui, p: &mut Part, nm: f64) {
+    material::constants(ui, material::Medium::Dielectric, &mut p.spectra.bulk[0], nm);
+    if p.spectra.bulk[0].is_some() {
+        p.index_offset = p.index_offset.max(p.min_index_offset());
+        return;
+    }
     let before = p.glass;
     let name = if p.lens.is_some() { "Glass 1" } else { "Glass" };
     catalog::select(ui, &mut p.glass, true, name);

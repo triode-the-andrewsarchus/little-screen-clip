@@ -2,7 +2,10 @@
 //! and apply the outgoing Smith masking term. Missing multiple scattering
 //! is a loss. The section projects the visible slopes onto its drawing plane.
 mod dispersion;
+mod editor;
+pub(super) use clip_optics::fresnel::dispersion::Medium;
 pub(super) use dispersion::Spectra;
+pub(super) use editor::constants;
 mod scatter;
 use super::{Part, branch::random, fresnel::Coefficients, lens::Vec3};
 use num_complex::Complex64 as C;
@@ -67,7 +70,9 @@ impl Finish {
         if mirror {
             ui.checkbox(&mut self.metal, "Conductor · complex index");
         }
-        if mirror && self.metal {
+    }
+    pub fn bands(&mut self, ui: &mut egui::Ui) {
+        if self.metal {
             ui.weak("Opaque metal in air. Edit illustrative n + iκ values for your material.");
             for (nm, [n, k]) in [450, 550, 650].into_iter().zip(&mut self.nk) {
                 ui.horizontal(|ui| {

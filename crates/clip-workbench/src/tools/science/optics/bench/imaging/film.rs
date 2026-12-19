@@ -70,15 +70,19 @@ impl Stack {
                 .iter()
                 .all(|[n, d]| (0.01..=10.).contains(n) && (0.0..=5000.).contains(d))
     }
-    fn presets(&mut self, ui: &mut Ui, substrate: Option<f64>, nm: f64) -> bool {
+    fn presets(&mut self, ui: &mut Ui, part: &mut Part, nm: f64) -> bool {
         let mut apply_all = false;
+        let substrate = (!part.reflector()).then(|| part.ior(nm));
+        let curves = &mut part.spectra.layers;
         let def = Self::default();
         ui.horizontal_wrapped(|ui| {
             for (count, name) in [(0, "Bare"), (1, "MgF₂"), (2, "Two layers")] {
-                let selected = self.count == count
+                let selected = curves[..count].iter().all(Option::is_none)
+                    && self.count == count
                     && self.layers[..count] == def.layers[..count]
                     && self.extinction[..count] == def.extinction[..count];
                 if ui.selectable_label(selected, name).clicked() {
+                    *curves = Default::default();
                     *self = Self { count, ..def };
                 }
             }
@@ -87,6 +91,7 @@ impl Stack {
                 .on_hover_text("Illustrative 19 nm film with n = 0.43 and κ = 3.2.")
                 .clicked()
             {
+                *curves = Default::default();
                 *self = Self { count: 1, ..def };
                 self.layers[0] = [0.43, 19.];
                 self.extinction[0] = 3.2;
@@ -99,6 +104,7 @@ impl Stack {
                     ))
                     .clicked()
                 {
+                    *curves = Default::default();
                     *self = Self { count: 1, ..def };
                     self.layers[0] = [n.sqrt(), nm / (4. * n.sqrt())];
                 }
@@ -113,9 +119,9 @@ impl Stack {
         apply_all
     }
 
-    pub fn controls(&mut self, ui: &mut Ui, part: &Part, nm: f64) -> (bool, Option<f64>) {
+    pub fn controls(&mut self, ui: &mut Ui, part: &mut Part, nm: f64) -> (bool, Option<f64>) {
         ui.strong("Exterior coatings");
-        let apply = self.presets(ui, (!part.reflector()).then(|| part.ior(nm)), nm);
+        let apply = self.presets(ui, part, nm);
         let def = Self::default();
         ui.horizontal(|ui| {
             reset_drag(ui, "Layers from air", &mut self.count, 0, |v| {
@@ -127,17 +133,23 @@ impl Stack {
         }
         for (i, layer) in self.layers[..self.count].iter_mut().enumerate() {
             ui.push_id(i, |ui| {
+                use super::super::material::{Medium, constants};
+                constants(ui, Medium::Film, &mut part.spectra.layers[i], nm);
                 ui.horizontal_wrapped(|ui| {
-                    reset_drag(
-                        ui,
-                        &format!("{}   n", i + 1),
-                        &mut layer[0],
-                        def.layers[i][0],
-                        |v| v.speed(0.001).range(0.01..=10.).fixed_decimals(3),
-                    );
-                    reset_drag(ui, "κ", &mut self.extinction[i], 0., |v| {
-                        v.speed(0.001).range(0.0..=20.).max_decimals(6)
-                    });
+                    if part.spectra.layers[i].is_some() {
+                        ui.label(format!("Layer {}", i + 1));
+                    } else {
+                        reset_drag(
+                            ui,
+                            &format!("{}   n", i + 1),
+                            &mut layer[0],
+                            def.layers[i][0],
+                            |v| v.speed(0.001).range(0.01..=10.).fixed_decimals(3),
+                        );
+                        reset_drag(ui, "κ", &mut self.extinction[i], 0., |v| {
+                            v.speed(0.001).range(0.0..=20.).max_decimals(6)
+                        });
+                    }
                     reset_drag(ui, "d", &mut layer[1], def.layers[i][1], |v| {
                         v.speed(0.25).range(0.0..=5000.).suffix(" nm")
                     });
