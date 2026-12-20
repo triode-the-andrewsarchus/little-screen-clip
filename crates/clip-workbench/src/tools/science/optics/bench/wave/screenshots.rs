@@ -1173,7 +1173,7 @@ fn render_observer_and_glow() {
     until(&mut h, "return-to-eye", |h| {
         h.state().bench.observer.current()
     });
-    assert!(h.query_by_label("Lid opening").is_some() || h.query_by_label("Squint").is_some());
+    assert!(h.query_by_label("Squint").is_some());
     capture(&mut h, "observer-eye-small");
     h.get_by_label("Back to bench").click();
     h.run_steps(4);
