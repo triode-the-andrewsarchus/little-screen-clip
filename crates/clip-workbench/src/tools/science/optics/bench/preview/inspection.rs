@@ -455,6 +455,58 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "optics-screenshots")]
+    #[test]
+    #[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+    fn render_rain_convergence() {
+        use super::super::super::presets;
+        let mut project = presets::make(presets::IMAGE_FX, 0);
+        // Isolate the light cast by the grating against a black field.
+        project.scene[0].light.power = 0.;
+        let mut preview = Preview::default();
+        preview.options.diagnose = true;
+        let state = Rig {
+            preview,
+            project,
+            save: Default::default(),
+            image: Arc::new(RgbaImage::from_pixel(384, 256, image::Rgba([0, 0, 0, 255]))),
+            original: None,
+            target: Pos2::ZERO,
+        };
+        let mut h = Harness::builder()
+            .with_size(vec2(1040., 630.))
+            .with_render_cursor(false)
+            .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+            .build_ui_state(|ui, s: &mut Rig| s.show(ui), state);
+        let dir = std::path::PathBuf::from(std::env::var_os("LSC_OPTICS_SCREENSHOTS").unwrap());
+        std::fs::create_dir_all(&dir).unwrap();
+        let start = Instant::now();
+        h.run_steps(3);
+        let mut draft = None;
+        while h.state().preview.ready_frame().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(180));
+            std::thread::sleep(Duration::from_millis(16));
+            h.step();
+            let v = &h.state().preview;
+            if v.task
+                .as_ref()
+                .is_some_and(|t| matches!(t.key.quality, Quality::Render(..)))
+            {
+                draft = v.last.as_ref().map(|f| f.pixels.clone());
+            }
+        }
+        draft.unwrap().save(dir.join("rain-coarse.png")).unwrap();
+        let frame = h.state().preview.ready_frame().unwrap();
+        frame.pixels.save(dir.join("rain-refined.png")).unwrap();
+        assert!(frame.delta.as_ref().unwrap().percent > 0.);
+        h.get_by_label("Sampling · High").click();
+        h.run_steps(4);
+        h.render()
+            .unwrap()
+            .save(dir.join("rain-sampling.png"))
+            .unwrap();
+    }
+
     #[test]
     fn sampling_menu_refines_the_requested_size_and_excludes_overlay_from_output() {
         let mut project = Project::default();

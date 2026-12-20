@@ -324,6 +324,49 @@ mod tests {
     }
 
     #[test]
+    fn magnified_plate_integrates_subpixels_and_replays_their_weights() {
+        let mut p = presets::make(0, 0);
+        p.imaging.rays = 8;
+        let plate = p.scene.iter_mut().find(|p| p.kind == Kind::Plate).unwrap();
+        plate.half *= 0.5;
+        let input = RgbaImage::from_pixel(25, 25, Rgba([200; 4]));
+        let quality = Quality::Render(25, super::super::super::super::plate::Budget::HIGH);
+        let progress = Progress::default();
+        let cancel = false.into();
+        let request = Request {
+            scene: &p.scene,
+            input: (&input).into(),
+            single: Some(550.),
+            quality,
+            cancel: &cancel,
+            progress: &progress,
+            query: Query {
+                x: 12,
+                y: 12,
+                channel: 1,
+            },
+        };
+        let frame = expose(
+            &p.scene,
+            &p.imaging,
+            request.input,
+            request.single,
+            quality,
+            &cancel,
+            &progress,
+        )
+        .unwrap();
+        let center = frame.linear[(12, 12)][1];
+        let adjacent = frame.linear[(13, 12)][1];
+        assert!(
+            center > 0. && (center - adjacent).abs() < 0.03 * center,
+            "{center}, {adjacent}"
+        );
+        let report = readout(request, &p.imaging).unwrap();
+        assert!((report.signal as f32 - center).abs() < 1e-5);
+    }
+
+    #[test]
     fn clear_inverting_camera_identifies_the_source_center_and_path_length() {
         let mut p = presets::make(0, 0);
         p.scene.insert(1, Part::new(Kind::Polarizer, 110.));

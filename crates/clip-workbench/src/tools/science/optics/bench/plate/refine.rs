@@ -162,6 +162,20 @@ mod tests {
             divisions: 1,
             strata: 8,
         };
+        let photo = scene.iter().find(|p| p.is_photo_source()).unwrap();
+        let custom = Budget {
+            spatial: 3,
+            ..Budget::HIGH
+        };
+        let mixed = Setup {
+            source: photo,
+            samples: 256,
+            ..setup
+        };
+        let adaptive = mixed.refine(Quality::Render(384, custom), 384);
+        assert_eq!(adaptive.samples % 24, 0);
+        assert_eq!(adaptive.samples % adaptive.divisions, 0);
+        assert!((adaptive.samples as f32 * adaptive.gain - 256.).abs() < 1e-4);
         let height = 384;
         setup = setup.refine(Quality::Render(384, Budget::HIGH), height);
         assert!(setup.divisions >= 4);

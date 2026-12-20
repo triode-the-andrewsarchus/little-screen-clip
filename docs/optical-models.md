@@ -235,6 +235,23 @@ The [geometric camera](../crates/clip-workbench/src/tools/science/optics/bench/i
 
 The view editor retains up to 32 earlier edits. Calibration and rearrangement share the original frame storage. Replacing views retains at most another 768 MiB of distinct sample buffers in the undo history. A source already sent to the camera continues using the accepted array.
 
+## Geometric plate sampling
+
+After a short live pass, the preview waits for a pause in editing and can render a coarse and a refined plate at identical output dimensions. Only a settled frame can be exported or traced. The diagnostic compares the largest absolute RGB difference per pixel in linear output before display noise and quantization. A physical camera contributes its own electronics before this comparison. The overlay measures change between these passes. It cannot bound the remaining error. Requesting diagnostics retains the coarse floating-point plate during refinement and uploads an additional overlay texture.
+
+| Mode | Finest section step | Spatial factor | Angular factor |
+|---|---:|---:|---:|
+| Interactive | 2.5 nm | 1 | 1 |
+| High | 0.5 nm | 2 | 2 |
+| Reference | 0.25 nm | 4 | 4 |
+| Custom | 10 to 0.25 nm | 1 to 4 | 1 to 4 |
+
+These values are ceilings on refinement. Pilot rays measure excursions in detector pixels when wavelength or launch direction changes. The section renderer selects subdivisions of a 10 nm interval based on the largest observed spectral displacement. A broadband lamp traces all refined midpoints from 400–700 nm. A photographic emitter interleaves wavelength strata over complete angular cycles. Matching functions and sampled source curves are interpolated from their existing tables. This resolves geometric displacement between table entries without recovering unmeasured spectral lines. A single wavelength stays monochromatic. Ordinary three-line RGB approximations stay discrete.
+
+Section rays overlap adjacent detector rows with edge-conserving weights. Photographic rays integrate the finite width of their source sub-row so a focused unity relay preserves a sharp image. The angular budget grows with pupil spread. Full-field samples share wavelength and pupil coordinates, with spectral refinement bounded by the available pupil samples or 64 times the angular factor, whichever is larger. The longest projected pixel edge in each landing grid selects a regular subpixel grid up to the spatial factor per axis. Its samples deposit bilinearly in linear light and use the same weights in detector replay. These methods only resolve paths present in the geometric model. Narrow stops missed by all pilot rays, visibility changes within interpolation cells, diffraction and coherent interference need separate checks.
+
+Full-field raster cost can grow quadratically in the spatial factor and linearly with joint pupil samples. A highly dispersive section lamp can require 1,200 wavelengths per ray. Use Interactive for edits. Dither uses one repeatable random threshold per pixel shared by RGB to keep neutral grays neutral. Rounding probabilities are proportional to the linear distance between the two neighboring output codes. The optional RGB noise pass models independent channels with Poisson shot noise (normal approximation above 40 electrons), well saturation and additive Gaussian read noise. It reuses the camera noise routines and uses a separate random sequence from dithering.
+
 ## Observer and display sampling
 
 Observer interprets a displayed RGB snapshot as spatially incoherent intensity. It linearizes sRGB before averaging, convolves each channel on a zero-padded grid, and encodes the result for display. Clipped highlights, absolute radiance, phase and polarization cannot be recovered from this snapshot. Applying a second pupil to a diffraction-limited output compounds both blurs.

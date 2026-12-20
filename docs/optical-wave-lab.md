@@ -310,6 +310,17 @@ Turn on a photograph and a receiving plate. Set the plate resolution and wait fo
 
 The reference is the projection of bench Z transverse to each ray. Large-angle rays can interact differently with a physical polarizer. Flipping the plate reverses the display and exported row order while leaving the instrument axes unchanged. Rectangular pixels are displayed at their physical aspect ratio. Their native export omits the scalar pitch. Transfer to a new source averages the finer axis to the coarser pitch and rounds the new size.
 
+## Refine a photograph
+
+With a photo on the geometric bench, try **Layouts → Image FX → After the rain**. Open **Sampling · High** beside the plate controls. Plate resolution chooses the output dimensions. Sampling chooses how finely the renderer integrates the light reaching those pixels.
+
+- **Interactive** is the least expensive settled pass. **High** is the default. **Reference** lets strongly dispersed light reach a quarter-nanometer step in the section renderer and increases spatial and angular limits.
+- **Custom** sets each limit independently. For colored bands, decrease the wavelength spacing. For thin gaps under magnification, raise spatial sampling. For structured blur or sparse pupils, raise angular sampling.
+- **Refine in stages** shows a coarser plate at the chosen size after editing pauses. The final pass replaces it. The **Convergence overlay** always requests both passes. Orange indicates where at least one linear channel changed by more than the selected absolute threshold. A value of 0.01 means one percent of unit intensity. A stable result can still miss a narrow feature in both passes.
+- **Dither 8-bit output** rounds between adjacent codes in the preview and PNG. **RGB sensor noise** simulates photon statistics and read noise with a repeatable seed. Both leave the linear plate TIFF and polarimeter unchanged. An active full-field camera uses its own sensor controls and includes the camera response in its output. Switch off camera shot and read noise when comparing sampling alone.
+
+The overlay never enters a saved photograph. Sampling preferences last for the workbench session. The ray diagram remains a finite set of inspectable paths. See [sampling and limitations](optical-models.md#geometric-plate-sampling) for the numerical details.
+
 ## Look through a telescope, an eye or a display
 
 Choose **Observer…** from the optical bench. It takes a snapshot of a completed plate or wave output. Choose **Source photo** to bypass that rendering, or **Point lights** to try an experiment without loading anything. Observer settings are temporary. **Save PNG** saves the current view when its calculation finishes. **Back to bench** returns to the same project.
