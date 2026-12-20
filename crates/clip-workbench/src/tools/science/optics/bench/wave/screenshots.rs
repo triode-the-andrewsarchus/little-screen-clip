@@ -446,6 +446,12 @@ fn geometric_views(h: &mut Harness<'_, Workshop>) {
         h.state().bench.observer.current()
     });
     capture(h, "observer-plate");
+    h.get_by_label("Fit display").click();
+    until(h, "panel-fit", |h| h.state().bench.observer.current());
+    capture(h, "panel-fit");
+    h.get_by_label("Average fine detail").click();
+    until(h, "panel-averaged", |h| h.state().bench.observer.current());
+    capture(h, "panel-averaged");
     h.get_by_label("Back to bench").click();
     h.run_steps(4);
     let point = egui::pos2(1046., 710.);

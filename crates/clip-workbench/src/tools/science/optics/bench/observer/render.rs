@@ -245,6 +245,38 @@ impl Settings {
         }
     }
 
+    // Permute the vertical strata so a single output pixel samples all
+    // twelve horizontal positions without a 12 by 12 grid.
+    fn panel_sample(
+        self,
+        input: &Snapshot,
+        panel: Panel,
+        x: f64,
+        y: f64,
+        scale: f64,
+        gain: f32,
+    ) -> [f32; 3] {
+        if !self.average || scale >= 8. * self.mask_repeats(panel) {
+            return self.emission(input, panel, x, y, scale, gain);
+        }
+        let mut sum = [0.; 3];
+        let delta = |i: usize| ((i as f64 + 0.5) / 12. - 0.5) / scale;
+        for i in 0..12 {
+            let (u, v) = (x + delta(i), y + delta((i * 5) % 12));
+            if u >= 0.
+                && v >= 0.
+                && u < input.pixels.width() as f64
+                && v < input.pixels.height() as f64
+            {
+                let sample = self.emission(input, panel, u, v, scale * 12f64.sqrt(), gain / 12.);
+                for c in 0..3 {
+                    sum[c] += sample[c];
+                }
+            }
+        }
+        sum
+    }
+
     fn microscope(
         self,
         ctx: &egui::Context,
@@ -264,7 +296,7 @@ impl Settings {
                 let [u, v] = [x, y].map(|k| (k as f64 + 0.5) / scale - width / 2.);
                 let (x, y) = (u + self.center[0] * w as f64, v + self.center[1] * h as f64);
                 let rgb = if x >= 0. && x < w as f64 && y >= 0. && y < h as f64 {
-                    self.emission(input, panel, x, y, scale, gain)
+                    self.panel_sample(input, panel, x, y, scale, gain)
                 } else {
                     [0.; 3]
                 };
@@ -276,7 +308,11 @@ impl Settings {
             image: Picture::new(ctx, output),
             pupil: None,
             spot: None,
-            warning: String::new(),
+            warning: if !self.average && scale < 4. * self.mask_repeats(panel) {
+                "Fine emitters can alias or lose colors. Try Average fine detail.".into()
+            } else {
+                String::new()
+            },
             report: format!(
                 "{width:.2} logical pixels across   ·   {:.2} µm   ·   {:.2} µm/sample",
                 width * self.pitch * self.mask_repeats(panel),
@@ -289,6 +325,20 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn averaged_stripes_recover_all_primaries_at_one_sample_per_pixel() {
+        let input = Snapshot {
+            pixels: Arc::new(RgbaImage::from_pixel(4, 4, Rgba([255; 4]))),
+            flip: false,
+        };
+        let mut s = Settings::default();
+        let raw = s.panel_sample(&input, Panel::Stripe, 1.5, 1.5, 1., 1.);
+        assert!(raw[0] == 0. && raw[1] > 0. && raw[2] == 0.);
+        s.average = true;
+        let rgb = s.panel_sample(&input, Panel::Stripe, 1.5, 1.5, 1., 1.);
+        assert!(rgb.iter().all(|&v| v > 0.1 && v < 0.4));
+    }
 
     #[test]
     fn flipped_detector_pixels_and_linear_light_box_averages_agree() {

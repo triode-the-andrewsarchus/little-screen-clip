@@ -66,6 +66,10 @@ impl Viewer {
         if (r.clicked() || r.dragged())
             && let Some(pos) = r.interact_pointer_pos()
         {
+            let fit = *Settings::zoom_limits([w, h]).start();
+            if self.settings.zoom <= fit {
+                self.settings.zoom = 32f64.max(fit);
+            }
             let local = (pos - r.rect.min) / r.rect.size();
             self.settings.center = [local.x, local.y].map(|v| v.clamp(0., 1.) as f64);
         }
@@ -83,6 +87,14 @@ impl Viewer {
 
     pub(super) fn inputs(&mut self, ui: &mut Ui) {
         ui.strong("Snapshot");
+        let before = self.settings.input;
+        let fitted = self.settings.panel.is_some()
+            && self.settings.zoom
+                <= *Settings::zoom_limits(
+                    self.source()
+                        .map_or([512; 2], |p| p.pixels.dimensions().into()),
+                )
+                .start();
         let s = &mut self.settings;
         ui.horizontal_wrapped(|ui| {
             for (i, label, available) in [
@@ -109,7 +121,11 @@ impl Viewer {
         if s.panel.is_some() {
             let dims = self.source().map_or((512, 512), |p| p.pixels.dimensions());
             ui.label(format!("{} × {} addressable pixels", dims.0, dims.1));
+            if fitted && self.settings.input != before {
+                self.settings.zoom = *Settings::zoom_limits(dims.into()).start();
+            }
             self.navigate(ui, dims);
+            self.settings.zoom_controls(ui, dims.into());
         }
     }
 }
@@ -151,6 +167,46 @@ impl Settings {
         ui.weak("Display RGB snapshot. Save PNG exports this view without changing the detector.");
     }
 
+    fn zoom_limits([w, h]: [u32; 2]) -> std::ops::RangeInclusive<f64> {
+        let fit = 512. / f64::from(w.max(h).max(1));
+        fit..=256f64.max(fit * 2.)
+    }
+
+    fn zoom_controls(&mut self, ui: &mut Ui, dims: [u32; 2]) {
+        let limits = Self::zoom_limits(dims);
+        let fit = *limits.start();
+        ui.horizontal(|ui| {
+            if ui.button("Fit display").clicked() {
+                self.zoom = fit;
+                self.center = [0.5; 2];
+            }
+            if ui
+                .button("Inspect")
+                .on_hover_text("Show 16 logical pixels across")
+                .clicked()
+            {
+                self.zoom = 32f64.max(fit);
+            }
+        });
+        let mut ratio = self.zoom / fit;
+        if ui
+            .add(
+                Slider::new(&mut ratio, 1.0..=*limits.end() / fit)
+                    .logarithmic(true)
+                    .text("Zoom ×"),
+            )
+            .changed()
+        {
+            self.zoom = ratio * fit;
+        }
+        self.zoom = self.zoom.clamp(fit, *limits.end());
+        if self.zoom <= fit {
+            self.center = [0.5; 2];
+        }
+        ui.checkbox(&mut self.average, "Average fine detail")
+            .on_hover_text("Use 12 samples per output pixel when emitters get small. Leave off to see aliasing and moiré.");
+    }
+
     fn panel_controls(&mut self, ui: &mut Ui, panel: Panel) {
         ui.strong("Emitter layout");
         ui.horizontal_wrapped(|ui| {
@@ -172,11 +228,6 @@ impl Settings {
                 }
             }
         });
-        ui.add(
-            Slider::new(&mut self.zoom, 8.0..=256.)
-                .logarithmic(true)
-                .text("Zoom"),
-        );
         let mono = matches!(panel, Panel::Green | Panel::Amber);
         if !mono {
             ui.add(Slider::new(&mut self.fill, 0.4..=1.).text("Aperture scale"));
@@ -374,9 +425,28 @@ impl Settings {
     fn pan_zoom(&mut self, ui: &Ui, r: egui::Response, source_size: [u32; 2]) {
         if r.hovered() {
             let dy = ui.input(|i| i.smooth_scroll_delta.y);
-            self.zoom = (self.zoom * (0.005 * dy as f64).exp()).clamp(8., 256.);
+            if dy != 0.
+                && let Some(pos) = r.hover_pos()
+            {
+                let offset = (pos - r.rect.center()) / r.rect.size();
+                let limits = Self::zoom_limits(source_size);
+                let old = self.zoom;
+                self.zoom = (old * (0.005 * dy as f64).exp()).clamp(*limits.start(), *limits.end());
+                for ((center, d), n) in self
+                    .center
+                    .iter_mut()
+                    .zip([offset.x, offset.y])
+                    .zip(source_size)
+                {
+                    let delta = 512. * d as f64 * (1. / old - 1. / self.zoom) / n as f64;
+                    *center = (*center + delta).clamp(0., 1.);
+                }
+                if self.zoom <= *limits.start() {
+                    self.center = [0.5; 2];
+                }
+            }
         }
-        if r.dragged() {
+        if r.dragged() && self.zoom > *Self::zoom_limits(source_size).start() {
             let delta = r.drag_delta() * 512. / (self.zoom as f32 * r.rect.width());
             for ((x, d), n) in self
                 .center
@@ -413,5 +483,19 @@ impl Settings {
             r.rect.width() * 0.052,
             (2., Color32::from_rgb(240, 155, 40)),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fit_includes_the_long_axis_in_either_orientation() {
+        for dims in [[4032, 3024], [1024, 8192], [512, 512], [1, 1]] {
+            let limits = Settings::zoom_limits(dims);
+            let width = 512. / limits.start();
+            assert!((width - f64::from(dims[0].max(dims[1]))).abs() < 1e-8);
+            assert!(limits.end() > limits.start());
+        }
     }
 }
