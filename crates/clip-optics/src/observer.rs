@@ -105,6 +105,14 @@ impl Pupil {
         if r < self.obstruction * 0.5 {
             return None;
         }
+        // Three peripheral pad shadows in the four-vane example.
+        if self.shape == Shape::Round
+            && [(0., -0.45), (0.39, 0.225), (-0.39, 0.225)]
+                .iter()
+                .any(|&(a, b)| (x - a).hypot(y - b) < 0.033)
+        {
+            return None;
+        }
         let (arms, start) = match self.shape {
             Shape::Segments => (3, -90.),
             Shape::Survey => (6, 45.),
@@ -180,6 +188,37 @@ impl Pupil {
         Some(piston + 2000. * self.surface.opd_um(2. * x, 2. * y))
     }
 
+    // Integrate complex amplitude and geometric clear area independently.
+    fn integrate_cell(self, x: f64, y: f64, pitch: f64, nm: f64) -> (C, f64) {
+        let mut field = C::default();
+        let mut area = 0.;
+        for dy in [-0.25, 0.25] {
+            for dx in [-0.25, 0.25] {
+                if let Some(opd) = self.sample(x + dx * pitch, y + dy * pitch) {
+                    field += phasor(opd / nm) * 0.25;
+                    area += 0.25;
+                }
+            }
+        }
+        (field, area)
+    }
+
+    /// Approximate a flat 80 nm passband with five equal-weight midpoints.
+    /// Intensities share the central wavelength's angular sampling.
+    pub fn band(self, side: usize, nm: f64, cancel: &AtomicBool) -> Result<Spot, String> {
+        let mut center = self.diffraction(side, nm, cancel)?;
+        for offset in [-32., -16., 16., 32.] {
+            let s = self.diffraction(side, nm + offset, cancel)?;
+            center.max_step = center.max_step.max(s.max_step);
+            s.deposit(side, center.step_rad, |i, value| center.energy[i] += value);
+        }
+        let sum: f64 = center.energy.iter().sum();
+        for value in &mut center.energy {
+            *value /= sum;
+        }
+        Ok(center)
+    }
+
     /// The FFT spans three pupil diameters. Each output cell subtends λ/(3D).
     pub fn diffraction(self, side: usize, nm: f64, cancel: &AtomicBool) -> Result<Spot, String> {
         let pitch = 3. / side as f64;
@@ -209,14 +248,9 @@ impl Pupil {
                 }
                 prev = center;
                 last[i] = center;
-                for dy in [-0.25, 0.25] {
-                    for dx in [-0.25, 0.25] {
-                        if let Some(opd) = self.sample(x + dx * pitch, y + dy * pitch) {
-                            *z += phasor(opd / nm) * 0.25;
-                            throughput += 0.25;
-                        }
-                    }
-                }
+                let (value, area) = self.integrate_cell(x, y, pitch, nm);
+                *z = value;
+                throughput += area;
             }
         }
         field.fft(false);
@@ -244,6 +278,35 @@ pub struct Spot {
 }
 
 impl Spot {
+    fn deposit(&self, side: usize, step_rad: f64, mut add: impl FnMut(usize, f64)) -> f64 {
+        let mut retained = 0.;
+        let half = side as f64 * 0.5;
+        let at = |i: usize| half + (i as f64 - self.side as f64 / 2.) * self.step_rad / step_rad;
+        for (i, &power) in self.energy.iter().enumerate() {
+            let (x, y) = (at(i % self.side), at(i / self.side));
+            if !(1.0..side as f64 - 1.).contains(&x) || !(1.0..side as f64 - 1.).contains(&y) {
+                continue;
+            }
+            retained += power;
+            for (j, weight) in crate::sampling::bilinear([side; 2], x, y) {
+                add(j, power * weight);
+            }
+        }
+        retained
+    }
+
+    fn transfer(&self, grid: Grid, step_rad: f64) -> Result<(Field, f64), String> {
+        let mut kernel = Field::generate(grid, |_, _| C::default());
+        let retained = self.deposit(grid.side(), step_rad, |i, power| {
+            kernel.samples_mut()[i].re += power
+        });
+        if retained < 1e-12 {
+            return Err("Increase the image field angle.".into());
+        }
+        kernel.fft(false);
+        Ok((kernel, retained))
+    }
+
     /// Resample by depositing flux, then convolve on a zero-padded grid.
     /// Exclude support beyond the guard band and report the omitted energy.
     pub fn blur(
@@ -262,27 +325,7 @@ impl Spot {
         if pixels.len() != w * h || w.min(h) == 0 || !(step_rad > 0. && step_rad.is_finite()) {
             return Err("Invalid detector sampling".into());
         }
-        let mut kernel = Field::generate(grid, |_, _| C::default());
-        let mut retained = 0.;
-        let half = side as f64 * 0.5;
-        let at = |i: usize| half + (i as f64 - self.side as f64 / 2.) * self.step_rad / step_rad;
-        for (i, &power) in self.energy.iter().enumerate() {
-            let (x, y) = (at(i % self.side), at(i / self.side));
-            if !(1.0..side as f64 - 1.).contains(&x) || !(1.0..side as f64 - 1.).contains(&y) {
-                continue;
-            }
-            retained += power;
-            for (j, b) in [1. - y.fract(), y.fract()].into_iter().enumerate() {
-                for (k, a) in [1. - x.fract(), x.fract()].into_iter().enumerate() {
-                    kernel.samples_mut()[(y as usize + j) * side + x as usize + k].re +=
-                        power * a * b;
-                }
-            }
-        }
-        if retained < 1e-12 {
-            return Err("Increase the image field angle.".into());
-        }
-        kernel.fft(false);
+        let (kernel, retained) = self.transfer(grid, step_rad)?;
         let mut field = Field::generate(grid, |_, _| C::default());
         for (row, src) in field.samples_mut().chunks_mut(side).zip(pixels.chunks(w)) {
             for (v, &s) in row.iter_mut().zip(src) {

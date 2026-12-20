@@ -75,3 +75,15 @@ fn polygon_area_and_double_pass_trefoil_follow_the_rotated_mirror() {
     p.angle_deg = 90.;
     assert!((p.sample(0., 0.25).unwrap() - expected).abs() < 1e-10);
 }
+
+#[test]
+fn broadband_point_spread_is_normalized_and_retains_the_center() {
+    let spot = Pupil::default().band(256, 550., &false.into()).unwrap();
+    assert!((spot.energy.iter().sum::<f64>() - 1.).abs() < 1e-10);
+    let mid = 128 * 257;
+    assert_eq!(
+        spot.energy[mid],
+        spot.energy.iter().copied().fold(0., f64::max)
+    );
+    assert!((spot.energy[mid + 7] - spot.energy[mid - 7]).abs() < 1e-12);
+}
