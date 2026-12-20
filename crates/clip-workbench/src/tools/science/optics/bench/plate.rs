@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Quality {
     Render(u32, Budget),
+    Draft(u32),
     Live,
     Limit(u32),
     Full,
@@ -23,7 +24,7 @@ impl Quality {
     pub fn dimensions(self, [w, h]: [u32; 2]) -> (u32, u32) {
         let edge = match self {
             Self::Full => return (w, h),
-            Self::Limit(px) | Self::Render(px, _) => px,
+            Self::Limit(px) | Self::Render(px, _) | Self::Draft(px) => px,
             Self::Live => 288,
         };
         let scale = (f64::from(edge) / f64::from(w.max(h))).min(1.);
@@ -36,7 +37,12 @@ impl Quality {
     fn budget(self, glass: bool, photo: [u32; 2]) -> (u32, u32, usize) {
         if self != Self::Live {
             let (w, h) = self.dimensions(photo);
-            return (w, h, 896);
+            let samples = match self {
+                Self::Draft(_) => 64,
+                Self::Render(_, Budget::FAST) => 192,
+                _ => 896,
+            };
+            return (w, h, samples);
         }
         let (width, height, rays) = if glass {
             (320., 216., 56)
@@ -71,6 +77,7 @@ impl Progress {
 }
 
 pub(super) struct Exposure {
+    pub gamma: bool,
     pub pixels: RgbaImage,
     pub linear: Rgb32FImage,
     pub height_ratio: f32,
@@ -92,6 +99,7 @@ impl Exposure {
         };
         let pixels = super::data::display_rgb(&linear, encode, cancel)?;
         Some(Self {
+            gamma,
             pixels,
             linear,
             height_ratio,

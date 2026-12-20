@@ -112,10 +112,12 @@ impl Setup<'_> {
             Emission::Collimated => self.samples = old.max(budget.spatial),
             Emission::SingleRay => {}
         }
-        if self.source.is_photo_source() && self.divisions > 1 {
-            let mut cycle = self.divisions;
-            while !cycle.is_multiple_of(self.strata) {
-                cycle *= 2;
+        if self.source.is_photo_source() {
+            // Round up to a complete cycle of both grids, including custom
+            // three-way spatial sampling (24 rows per cycle).
+            let mut cycle = self.strata;
+            while !cycle.is_multiple_of(self.divisions) {
+                cycle += self.strata;
             }
             self.samples = self.samples.div_ceil(cycle) * cycle;
         }

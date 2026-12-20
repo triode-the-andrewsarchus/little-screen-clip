@@ -467,7 +467,13 @@ impl Sampling {
         };
         let live = quality == Quality::Live;
         let required = if single.is_some() { 1 } else { bands };
-        let rays = if live { 8 } else { settings.rays.max(required) };
+        let rays = if live {
+            8
+        } else if matches!(quality, Quality::Draft(_)) {
+            (settings.rays / 2).max(4)
+        } else {
+            settings.rays.max(required)
+        };
         // A parallel slide projector sends the same ray through every pupil
         // sample. Trace it once per wavelength unless an element scatters it.
         let scatter = scene

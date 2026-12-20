@@ -3,7 +3,7 @@ mod probe;
 mod study;
 pub(super) use study::Study;
 mod sensor;
-pub(super) use sensor::gaussian;
+pub(super) use sensor::{gaussian, shot_noise};
 mod spectral;
 pub(super) use spectral::Curve;
 mod film;

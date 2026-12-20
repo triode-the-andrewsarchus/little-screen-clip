@@ -1,5 +1,6 @@
 mod inspection;
 mod polarimeter;
+mod quality;
 use super::{
     Project,
     capture::solve::Map,
@@ -57,6 +58,7 @@ const SETTLE: Duration = Duration::from_millis(120);
 
 #[derive(PartialEq)]
 struct Key {
+    options: quality::Options,
     target: Quality,
     scene: Vec<Part>,
     imaging: imaging::Settings,
@@ -106,15 +108,19 @@ impl Key {
         quality: Quality,
         map: Option<Arc<Map>>,
         depth: Option<Arc<image::GrayImage>>,
-        progress: Arc<Progress>,
+        pass: &Pass,
     ) -> Task<Option<Frame>> {
         let ctx = ctx.clone();
         let scene = self.scene.clone();
         let nm = self.single;
         let settings = self.imaging;
+        let progress = pass.progress.clone();
+        let options = self.options;
+        let previous = pass.previous.clone();
+        let final_pass = quality == self.target;
         Task::start_unbounded(BackgroundJobs::global(), move |cancel| {
             let input = cache.input(map.as_deref(), depth.as_deref());
-            let exposure = if settings.active {
+            let mut exposure = if settings.active {
                 imaging::expose(&scene, &settings, input, nm, quality, cancel, &progress)?
             } else {
                 expose(&scene, nm, input, quality, cancel, &progress)?
@@ -123,10 +129,23 @@ impl Key {
                 return None;
             }
             progress.begin("Preparing texture", 0);
+            let delta = if let Some(old) = previous {
+                Some(options.overlay(&ctx, &old, &exposure.linear, cancel)?)
+            } else {
+                None
+            };
+            if final_pass {
+                options.finish(
+                    &mut exposure,
+                    settings.active && settings.camera.active,
+                    cancel,
+                )?;
+            }
             let image = display_image(&ctx, &exposure.pixels);
             let texture = ctx.load_texture("Optical bench plate", image, TextureOptions::LINEAR);
             ctx.request_repaint();
             Some(Frame {
+                delta,
                 cache,
                 texture,
                 pixels: Arc::new(exposure.pixels),
@@ -155,6 +174,7 @@ fn display_image(ctx: &egui::Context, pixels: &RgbaImage) -> ColorImage {
 }
 
 struct Frame {
+    delta: Option<quality::Delta>,
     cache: Arc<Cache>,
     depth: Option<Arc<image::GrayImage>>,
     texture: TextureHandle,
@@ -173,11 +193,14 @@ enum Compare {
 }
 
 struct Pass {
+    previous: Option<Arc<Rgb32FImage>>,
     quality: Quality,
     progress: Arc<Progress>,
 }
 
 pub(super) struct Preview {
+    options: quality::Options,
+    intermediate: bool,
     depth: imaging::Depth,
     estimating: bool,
     target: Quality,
@@ -204,6 +227,8 @@ impl Default for Preview {
         Self {
             depth: Default::default(),
             estimating: false,
+            options: Default::default(),
+            intermediate: false,
             target: Quality::Limit(960),
             mode: Compare::default(),
             flip: false,
@@ -228,6 +253,7 @@ impl Default for Preview {
 impl Preview {
     pub fn clear(&mut self) {
         *self = Self {
+            options: self.options,
             target: self.target,
             mode: self.mode,
             flip: self.flip,
@@ -247,6 +273,7 @@ impl Preview {
                     self.task = None;
                     self.error = None;
                     self.live_needed = false;
+                    self.intermediate = true;
                     self.due = Some(now);
                 }
                 return;
@@ -270,6 +297,7 @@ impl Preview {
             self.task = None;
         }
         self.live_needed = true;
+        self.intermediate = true;
         self.due = Some(now + SETTLE);
         self.error = None;
         self.key = Some(key);
@@ -315,8 +343,16 @@ impl Preview {
             self.live_needed = false;
             Quality::Live
         } else if now >= deadline {
-            self.due = None;
-            self.target
+            let target = self.options.target(self.target);
+            if self.intermediate
+                && let Some(coarse) = self.options.intermediate(target)
+            {
+                self.intermediate = false;
+                coarse
+            } else {
+                self.due = None;
+                target
+            }
         } else {
             ui.ctx().request_repaint_after(deadline - now);
             return;
@@ -339,8 +375,18 @@ impl Preview {
                     Arc::new(samples)
                 });
             self.cache = Some(cache.clone());
-            let task = key.render(ui.ctx(), cache, quality, map, depth, progress.clone());
-            self.task = Some(AsyncSlot::new(Pass { quality, progress }, task));
+            let previous = if quality == key.target && key.options.diagnose {
+                self.last.as_ref().map(|frame| frame.linear.clone())
+            } else {
+                None
+            };
+            let pass = Pass {
+                quality,
+                progress,
+                previous,
+            };
+            let task = key.render(ui.ctx(), cache, quality, map, depth, &pass);
+            self.task = Some(AsyncSlot::new(pass, task));
             ui.ctx().request_repaint_after(Duration::from_millis(10));
         }
     }
@@ -370,7 +416,8 @@ impl Preview {
         self.update(
             ui,
             Key {
-                target: self.target,
+                options: self.options,
+                target: self.options.target(self.target),
                 scene: project.traced_scene().into_owned(),
                 imaging,
                 source: art.original.id(),
@@ -415,8 +462,13 @@ impl Preview {
                 );
                 zoom_controls(ui, "Fit photos", &mut self.viewport, self.last_fit_scale);
                 self.output_size(ui, art.radiance().size());
+                let camera = self
+                    .key
+                    .as_ref()
+                    .is_some_and(|k| k.imaging.active && k.imaging.camera.active);
                 self.export(ui, save);
                 self.polarimeter_button(ui, art);
+                self.options.controls(ui, camera);
                 ui.separator();
                 let blink = self.mode == Compare::Blink && blink_requested(ui);
                 let source = art.map.map_or("Source", |m| m.source_name());
@@ -507,7 +559,8 @@ impl Preview {
         if self.task.is_some()
             || self.due.is_some()
             || self.error.is_some()
-            || self.key.as_ref()?.target != self.target
+            || self.key.as_ref()?.target != self.options.target(self.target)
+            || self.key.as_ref()?.options != self.options
         {
             return None;
         }
@@ -554,10 +607,10 @@ impl Preview {
         } else if self.estimating {
             ui.weak("Estimating depth…");
         } else if let Some(task) = &self.task {
-            let pass = if task.key.quality == Quality::Live {
-                "Preview"
-            } else {
-                "Render"
+            let pass = match task.key.quality {
+                Quality::Live => "Preview",
+                Quality::Draft(_) => "Coarse",
+                _ => "Render",
             };
             let (stage, done, total) = task.key.progress.read();
             if total > 0 {
@@ -596,6 +649,12 @@ impl Preview {
                 .is_some_and(|key| key.imaging.active && key.imaging.camera.active)
             {
                 ui.weak(format!("PNG {w} × {h}"));
+            }
+            if let Some(delta) = &last.delta {
+                ui.colored_label(
+                    Color32::from_rgb(255, 143, 56),
+                    format!("{:.2}% above Δ", delta.percent),
+                );
             }
             if last.fraction == 0. {
                 ui.weak("No rays reached the plate");
@@ -663,6 +722,12 @@ impl Preview {
             }
             p.with_clip_rect(right)
                 .image(frame.texture.id(), plate, uv, Color32::WHITE);
+            if self.options.diagnose
+                && let Some(delta) = &frame.delta
+            {
+                p.with_clip_rect(right)
+                    .image(delta.texture.id(), plate, uv, Color32::WHITE);
+            }
         }
         if slider {
             draw_divider(&p, bounds.intersect(outer), handle);

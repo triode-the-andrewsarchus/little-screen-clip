@@ -456,6 +456,40 @@ mod tests {
     }
 
     #[test]
+    fn sampling_menu_refines_the_requested_size_and_excludes_overlay_from_output() {
+        let mut project = Project::default();
+        project.rgb = false;
+        let state = Rig {
+            preview: Preview::default(),
+            project,
+            save: Default::default(),
+            image: Arc::new(RgbaImage::from_pixel(
+                33,
+                33,
+                image::Rgba([100, 125, 80, 255]),
+            )),
+            original: None,
+            target: Pos2::ZERO,
+        };
+        let mut h = Harness::builder()
+            .with_size(vec2(1060., 820.))
+            .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+            .build_ui_state(|ui, s: &mut Rig| s.show(ui), state);
+        wait(&mut h, |p| p.ready_frame().is_some());
+        let original = h.state().preview.ready_frame().unwrap().pixels.clone();
+        h.get_by_label("Sampling · High").click();
+        h.run_steps(3);
+        h.get_by_label("Convergence overlay").click();
+        h.run_steps(3);
+        wait(&mut h, |p| {
+            p.ready_frame().is_some_and(|f| f.delta.is_some())
+        });
+        let frame = h.state().preview.ready_frame().unwrap();
+        assert_eq!(frame.pixels, original);
+        assert_eq!(frame.delta.as_ref().unwrap().texture.size(), [33, 33]);
+    }
+
+    #[test]
     fn flipped_plate_click_traces_to_source_switches_channel_and_expires_on_edit() {
         let mut p = Project::default();
         p.rgb = false;
