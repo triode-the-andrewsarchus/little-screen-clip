@@ -16,6 +16,7 @@ pub mod illumination;
 pub mod lightfield;
 pub mod mask;
 pub mod microfacet;
+pub mod observer;
 pub mod photoelastic;
 pub mod polarimetry;
 pub mod pupil;
