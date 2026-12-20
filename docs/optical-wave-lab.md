@@ -310,6 +310,20 @@ Turn on a photograph and a receiving plate. Set the plate resolution and wait fo
 
 The reference is the projection of bench Z transverse to each ray. Large-angle rays can interact differently with a physical polarizer. Flipping the plate reverses the display and exported row order while leaving the instrument axes unchanged. Rectangular pixels are displayed at their physical aspect ratio. Their native export omits the scalar pitch. Transfer to a new source averages the finer axis to the coarser pitch and rounds the new size.
 
+## Look through a telescope, an eye or a display
+
+Choose **Observer…** from the optical bench. It takes a snapshot of a completed plate or wave output. Choose **Source photo** to bypass that rendering, or **Point lights** to try an experiment without loading anything. Observer settings are temporary. **Save PNG** saves the current view when its calculation finishes. **Back to bench** returns to the same project.
+
+* **Telescope** shows the opening, the response to a single point, and the image formed from all the points in the scene. Try **Webb-like**, click a hexagon and move **Piston** to 137.5 nm. At 550 nm that segment now returns light half a cycle out of step. Compare it with **Remove selected segment**. Under **Custom outline and surface**, try a triangular cut and X trefoil, then rotate the pupil. Use **Sample at λ / 3D** with the square test image to see a similar diffraction scale at a different diameter.
+* **Human eye** starts with a partly closed pupil. Compare **Open eye**, **Squint** and **Narrow slit**. A horizontal slit spreads light vertically. Turn the lashes off to isolate the lid effect. Try a little defocus or cylinder and rotate the axis. Increase EV for faint spikes. Disable **Compensate aperture loss** to see dimming as the lid closes.
+* **Pixel microscope** starts on the last completed observer image when available. Switch to **Rendered image** to examine the detector directly. Drag in the overview to choose a detail, scroll over the large view to zoom, and drag to pan. Compare stripe order with diamond RGBG on a colored edge. Pitch calibrates the physical distance shown. Increase the grid to export a more densely sampled crop of the emitters.
+
+**Broadband** takes five wavelength samples per channel. Use the faster three-color setting while moving sliders. The [model notes](optical-models.md#observer-and-display-sampling) explain which effects these previews approximate.
+
+### Light up the ray diagram
+
+Choose **Layouts → Ray paths → White beam · high dispersion** and enable **Glow**. Rotate the flint prism and watch the spectrum and internal reflections move. Turn Glow off to return to the standard grid. The effect is a session display preference. It can increase drawing time and change the wavelengths available for ray picking. It leaves the saved optical design and detector calculation unchanged.
+
 ## Refocus a light field
 
 Choose **Photo light… → Light field…**. The example has 25 cameras and two transparent resolution charts, each with a different polarization. Choose **Near +10** to sharpen the orange spokes, then **Far −10** for blue. Click a spoke and look at **Parallax**. Each horizontal strip follows one camera along the same row of the subject. Drag along a feature from one strip to another. Its slope sets the focus depth. Use **Y** for the other direction. A repeated pattern can suggest several slopes. Check the gold guide against a unique edge.
