@@ -13,6 +13,12 @@ struct Node {
 type Routes = BTreeMap<u64, Vec<Node>>;
 
 impl Target<'_> {
+    pub(super) fn pilot_routes(&self, obj: V, pupil: V, nm: f64) -> Vec<Landing> {
+        let mut routes = Routes::new();
+        self.trace_node(obj, pupil, 0., nm, 0, &mut routes);
+        routes.values().map(|nodes| nodes[0].point).collect()
+    }
+
     fn trace_node(&self, obj: V, pupil: V, z: f64, nm: f64, index: usize, paths: &mut Routes) {
         let camera = self.camera;
         let Some(ray) = camera.emit(obj, pupil, z) else {
@@ -127,7 +133,11 @@ impl Target<'_> {
         let mut src = pixels.data.clone();
         for (k, &(_, negative)) in nodes[0].slides.iter().enumerate() {
             let uv = self.route_grid(nodes, |node| self.slide_position(node.slides[k].0));
-            self.raster(&uv, depth, |i, p| {
+            Self {
+                spatial: 1,
+                ..*self
+            }
+            .raster(&uv, depth, |i, p| {
                 let factor = self.slide_value(pixels, p, negative);
                 src[i] = src[i].map(|v| v * factor);
             });

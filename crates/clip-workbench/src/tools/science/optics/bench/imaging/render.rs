@@ -14,6 +14,7 @@ use super::{
 };
 mod detector;
 mod paths;
+mod refine;
 pub(in super::super) use super::super::sampling::Input;
 pub(in super::super) use detector::readout;
 use image::Rgb32FImage;
@@ -114,6 +115,8 @@ struct Target<'a> {
     plate_width: f64,
     spectral: bool,
     path: Option<[usize; 2]>,
+    spatial: usize,
+    refined_bands: usize,
 }
 impl Target<'_> {
     fn point(&self, object: V, pupil: V, depth: f64, nm: f64) -> Option<Landing> {
@@ -273,6 +276,7 @@ impl Target<'_> {
         if self.spectral && single.is_none() && spec.bands == 3 {
             spec.bands = 31;
         }
+        spec.bands = spec.bands.max(self.refined_bands);
         spec.samples(channel, single, self.rays)
     }
 
@@ -368,8 +372,11 @@ impl Target<'_> {
     ) {
         let stride = self.grid + 1;
         let mut lines = vec![Landing::default(); stride * self.layers];
-        for y in 0..self.height {
-            let fy = (y as f32 + 0.5) * self.grid as f32 / self.height as f32;
+        let n = self.subdivisions(grids);
+        let fraction = 1. / (n * n) as f32;
+        for sy in 0..self.height * n {
+            let y = sy / n;
+            let fy = (sy as f32 + 0.5) * self.grid as f32 / (self.height * n) as f32;
             let row = fy as usize * stride;
             for (line, grid) in lines.chunks_mut(stride).zip(grids) {
                 for k in 0..stride {
@@ -379,9 +386,9 @@ impl Target<'_> {
             let columns = window.map_or(0..self.width, |roi| {
                 roi.columns(&lines, self.grid, self.width)
             });
-            for x in columns {
-                let idx = y * self.width + x;
-                let fx = (x as f32 + 0.5) * self.grid as f32 / self.width as f32;
+            for sx in columns.start * n..columns.end * n {
+                let idx = y * self.width + sx / n;
+                let fx = (sx as f32 + 0.5) * self.grid as f32 / (self.width * n) as f32;
                 let at = |layer: usize| {
                     let k = layer * stride + fx as usize;
                     lines[k].lerp(lines[k + 1], fx.fract())
@@ -393,7 +400,12 @@ impl Target<'_> {
                     let near = (z as usize + 1).min(self.layers - 1);
                     at(z as usize).lerp(at(near), z.fract())
                 };
-                visit(idx, p);
+                let mut point = p;
+                point.weight = p.weight.map(|w| w * fraction);
+                if !self.general {
+                    point.valid *= fraction;
+                }
+                visit(idx, point);
             }
         }
     }
@@ -437,6 +449,8 @@ impl Channel<'_> {
 type Channels = [(Vec<f32>, f32); 3];
 
 struct Sampling {
+    quality: Quality,
+    single: Option<f64>,
     rays: usize,
     static_rays: usize,
     grid: usize,
@@ -469,6 +483,8 @@ impl Sampling {
         let grid = if live { 4 } else { 10 };
         let mask = scene.iter().any(|p| !p.muted && p.kind == Kind::SlitMask);
         Self {
+            quality,
+            single,
             rays,
             static_rays,
             grid: if mask { grid * 4 } else { grid },
@@ -632,7 +648,9 @@ impl<'a> Plan<'a> {
             .iter()
             .map(|camera| {
                 let photo = camera.source.is_photo_source();
-                Target {
+                let target = Target {
+                    spatial: 1,
+                    refined_bands: 0,
                     meter,
                     progress,
                     pairs: &self.pairs,
@@ -655,6 +673,10 @@ impl<'a> Plan<'a> {
                     measured: measured && photo,
                     spectral: self.sampling.spectral,
                     path: None,
+                };
+                match self.sampling.quality.sampling() {
+                    Some(budget) => target.refine(budget, self.sampling.single),
+                    None => target,
                 }
             })
             .collect()
