@@ -1169,6 +1169,12 @@ fn render_observer_and_glow() {
     h.set_size(vec2(690., 490.));
     h.run_steps(4);
     capture(&mut h, "observer-small");
+    h.get_by_label("Human eye").click();
+    until(&mut h, "return-to-eye", |h| {
+        h.state().bench.observer.current()
+    });
+    assert!(h.query_by_label("Lid opening").is_some() || h.query_by_label("Squint").is_some());
+    capture(&mut h, "observer-eye-small");
     h.get_by_label("Back to bench").click();
     h.run_steps(4);
     assert!(h.state().bench.project == project);

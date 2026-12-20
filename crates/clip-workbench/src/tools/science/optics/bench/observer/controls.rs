@@ -14,6 +14,7 @@ impl Viewer {
                     self.settings.input = input;
                     self.settings.exposure = exposure;
                 }
+                self.settings.panel = None;
                 if ocular != eye {
                     let s = &mut self.settings;
                     s.pupil = if ocular {
@@ -27,9 +28,8 @@ impl Viewer {
                         Settings::default().pupil
                     };
                     s.field_deg = if ocular { 3. } else { 0.001 };
-                    s.exposure = if s.input == Input::Lights { 4. } else { 0. };
+                    s.reset_exposure();
                 }
-                self.settings.panel = None;
             }
         }
         if ui.selectable_label(on_panel, "Pixel microscope").clicked() && !on_panel {
@@ -97,11 +97,7 @@ impl Viewer {
             ] {
                 if available && ui.selectable_value(&mut s.input, i, label).changed() {
                     s.center = [0.5; 2];
-                    s.exposure = if i == Input::Lights && s.panel.is_none() {
-                        4.
-                    } else {
-                        0.
-                    };
+                    s.reset_exposure();
                 }
             }
         });
@@ -119,6 +115,15 @@ impl Viewer {
 }
 
 impl Settings {
+    pub(super) fn reset_exposure(&mut self) {
+        self.exposure = match (self.input, self.pupil.shape) {
+            _ if self.panel.is_some() => 0.,
+            (Input::Lights, Shape::Eye) => 4.,
+            (Input::Lights, _) => 8.,
+            _ => 0.,
+        };
+    }
+
     pub(super) fn controls(&mut self, ui: &mut Ui) {
         ui.separator();
         if let Some(panel) = self.panel {
@@ -292,35 +297,58 @@ impl Settings {
         }
         let size = vec2(w, (height - 72.).max(160.));
         if let (Some(pupil), Some(spot)) = (&out.pupil, &out.spot) {
-            let side = (w * 0.45).min((height * 0.33).max(130.)).min(300.);
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label("Pupil · phase");
-                    let r = pupil.show(ui, vec2(side, side));
-                    self.pick_segment(ui, &r);
+            let wide = w >= 600.;
+            let side = if wide {
+                (w * 0.32).min((height - 140.).max(300.) / 2.)
+            } else {
+                (w * 0.45).min((height * 0.33).max(130.))
+            }
+            .min(340.);
+            let row = egui::Layout::left_to_right(egui::Align::Min);
+            let column = egui::Layout::top_down(egui::Align::Min);
+            let (outer, inner) = if wide { (row, column) } else { (column, row) };
+            ui.with_layout(outer, |ui| {
+                ui.with_layout(inner, |ui| {
+                    if wide {
+                        ui.set_width(side);
+                    }
+                    ui.vertical(|ui| {
+                        ui.label("Pupil · phase");
+                        let r = pupil.show(ui, vec2(side, side));
+                        self.pick_segment(ui, &r);
+                    });
+                    ui.vertical(|ui| {
+                        ui.label("Point response");
+                        spot.show(ui, vec2(side, side));
+                    });
                 });
-                ui.vertical(|ui| {
-                    ui.label("Point response");
-                    spot.show(ui, vec2(side, side));
-                });
+                let available = if wide {
+                    vec2(ui.available_width(), size.y)
+                } else {
+                    vec2(w, (size.y - side - 38.).max(220.))
+                };
+                out.image.show(ui, available);
             });
-            out.image.show(ui, vec2(w, (size.y - side - 38.).max(220.)));
         } else {
             let r = out.image.show(ui, size);
-            if r.hovered() {
-                let dy = ui.input(|i| i.smooth_scroll_delta.y);
-                self.zoom = (self.zoom * (0.005 * dy as f64).exp()).clamp(8., 256.);
-            }
-            if r.dragged() {
-                let delta = r.drag_delta() * 512. / (self.zoom as f32 * r.rect.width());
-                for ((x, d), n) in self
-                    .center
-                    .iter_mut()
-                    .zip([delta.x, delta.y])
-                    .zip(out.source_size)
-                {
-                    *x = (*x - d as f64 / n as f64).clamp(0., 1.);
-                }
+            self.pan_zoom(ui, r, out.source_size);
+        }
+    }
+
+    fn pan_zoom(&mut self, ui: &Ui, r: egui::Response, source_size: [u32; 2]) {
+        if r.hovered() {
+            let dy = ui.input(|i| i.smooth_scroll_delta.y);
+            self.zoom = (self.zoom * (0.005 * dy as f64).exp()).clamp(8., 256.);
+        }
+        if r.dragged() {
+            let delta = r.drag_delta() * 512. / (self.zoom as f32 * r.rect.width());
+            for ((x, d), n) in self
+                .center
+                .iter_mut()
+                .zip([delta.x, delta.y])
+                .zip(source_size)
+            {
+                *x = (*x - d as f64 / n as f64).clamp(0., 1.);
             }
         }
     }

@@ -21,7 +21,7 @@ pub(super) fn lights(n: usize) -> Snapshot {
     let pixels = RgbaImage::from_fn(n as u32, n as u32, |x, y| {
         let u = x as f32 / n as f32;
         let v = y as f32 / n as f32;
-        let mut value = [0.00013, 0.0002, 0.00045];
+        let mut value = [0.; 3];
         for (a, b, tint) in [
             (0.5, 0.5, [1., 1., 1.]),
             (0.32, 0.53, [1., 0.59, 0.28]),

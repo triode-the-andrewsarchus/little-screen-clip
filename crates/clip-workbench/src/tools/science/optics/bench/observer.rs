@@ -155,11 +155,7 @@ impl Bench {
         } else {
             Input::Lights
         };
-        v.settings.exposure = if v.settings.input == Input::Lights && v.settings.panel.is_none() {
-            5.
-        } else {
-            0.
-        };
+        v.settings.reset_exposure();
         v.done = None;
     }
 }
