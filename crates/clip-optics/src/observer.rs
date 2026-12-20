@@ -27,6 +27,10 @@ pub struct Pupil {
     pub segment: usize,
     pub piston_nm: f64,
     pub missing: bool,
+    /// Regular polygon inscribed in the circular pupil, disabled below three.
+    pub sides: usize,
+    /// Reflecting surface height relative to ideal focus, in micrometers.
+    pub surface: crate::pupil::Aberration,
     pub diameter_mm: f64,
     pub opening: f64,
     pub lashes: bool,
@@ -47,6 +51,8 @@ impl Default for Pupil {
             segment: 0,
             piston_nm: 0.,
             missing: false,
+            sides: 0,
+            surface: Default::default(),
             diameter_mm: 4.,
             opening: 1.,
             lashes: false,
@@ -147,7 +153,7 @@ impl Pupil {
         let defocus = 0.5
             * self.diameter_mm.powi(2)
             * (self.focus_d * rho2 / 4. + self.cylinder_d * meridian.powi(2));
-        let spherical = self.spherical_um * 5f64.sqrt() * (6. * rho2 * (rho2 - 1.) + 1.);
+        let spherical = self.spherical_um * crate::pupil::zernike(2. * x, 2. * y)[10];
         Some(1000. * (defocus + spherical))
     }
 
@@ -156,11 +162,22 @@ impl Pupil {
             return None;
         }
         let [x, y] = rotate(x, y, self.angle_deg);
-        match self.shape {
-            Shape::Clear => Some(0.),
-            Shape::Eye => self.eye(x, y),
-            _ => self.telescope(x, y),
+        if self.shape == Shape::Eye {
+            return self.eye(x, y);
         }
+        if self.sides >= 3 {
+            let half = std::f64::consts::PI / self.sides as f64;
+            let angle = (y.atan2(x) + half).rem_euclid(2. * half) - half;
+            if x.hypot(y) * angle.cos() > 0.5 * half.cos() {
+                return None;
+            }
+        }
+        let piston = if self.shape == Shape::Clear {
+            0.
+        } else {
+            self.telescope(x, y)?
+        };
+        Some(piston + 2000. * self.surface.opd_um(2. * x, 2. * y))
     }
 
     /// The FFT spans three pupil diameters. Each output cell subtends λ/(3D).

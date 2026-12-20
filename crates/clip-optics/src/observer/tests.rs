@@ -59,3 +59,19 @@ fn squint_broadens_the_vertical_response_and_rotation_swaps_axes() {
     assert!((a.energy[c + 4] / a.energy[c] - 0.031169).abs() < 0.003);
     assert!((a.energy[c + 4 * 256] - b.energy[c + 4]).abs() < 1e-10);
 }
+
+#[test]
+fn polygon_area_and_double_pass_trefoil_follow_the_rotated_mirror() {
+    let mut p = Pupil {
+        sides: 4,
+        ..Default::default()
+    };
+    let spot = p.diffraction(512, 550., &false.into()).unwrap();
+    assert!((spot.area - std::f64::consts::FRAC_2_PI).abs() < 0.005);
+    p.surface.0[9] = 0.1;
+    assert!(p.sample(0.4, 0.).is_none());
+    let expected = 200. * 8f64.sqrt() / 8.;
+    assert!((p.sample(0.25, 0.).unwrap() - expected).abs() < 1e-10);
+    p.angle_deg = 90.;
+    assert!((p.sample(0., 0.25).unwrap() - expected).abs() < 1e-10);
+}
