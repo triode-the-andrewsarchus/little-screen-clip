@@ -153,6 +153,40 @@ pub(super) fn integration_bands() -> &'static [SpectralBand] {
     })
 }
 
+/// Midpoint quadrature on each 10 nm interval. Interpolate the response
+/// functions, but trace the actual direction at every refined wavelength.
+pub(super) fn resolved_bands(divisions: usize) -> &'static [SpectralBand] {
+    static BANDS: [OnceLock<Vec<SpectralBand>>; 41] = [const { OnceLock::new() }; 41];
+    if divisions <= 1 {
+        return integration_bands();
+    }
+    BANDS[divisions].get_or_init(|| {
+        let count = 30 * divisions;
+        let mut white = [0.; 3];
+        let mut lum = 0.;
+        let mut bands = Vec::with_capacity(count);
+        for i in 0..count {
+            let nm = 400. + (i as f64 + 0.5) * 10. / divisions as f64;
+            let xyz = interpolate_xyz(nm);
+            let rgb = xyz_to_raw_linear_rgb(xyz);
+            for c in 0..3 {
+                white[c] += rgb[c];
+            }
+            lum += xyz[1];
+            bands.push(SpectralBand {
+                nm,
+                rgb: rgb.map(|v| v as f32),
+                lum: xyz[1],
+            });
+        }
+        for b in &mut bands {
+            b.rgb = std::array::from_fn(|c| (f64::from(b.rgb[c]) / white[c]) as f32);
+            b.lum *= 3. / lum;
+        }
+        bands
+    })
+}
+
 /// Convert a monochromatic wavelength (`nm`) to a displayable sRGB ray/spectrum color.
 pub(super) fn wavelength_to_srgb(nm: f64) -> Color32 {
     let xyz = interpolate_xyz(nm);

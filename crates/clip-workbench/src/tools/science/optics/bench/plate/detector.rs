@@ -34,22 +34,21 @@ impl Column<'_> {
             .row(bin(h, self.height), negative)
             .map_or(0., |row| f64::from(row[self.x][self.channel]))
     }
-    fn weight(&self, source: &Part, path: &Path, at: f64) -> f64 {
-        let dest = bin(at, self.height);
-        let lamp = path.slides.is_empty() && source.emission == Emission::Collimated;
-        let y = ((at + 1.) * 0.5 * self.height as f64 - 0.5).clamp(0., (self.height - 1) as f64);
+    fn weight(&self, setup: &Setup<'_>, path: &Path, at: f64) -> f64 {
         let mut factor = 0.;
-        for &([_, row], weight) in &self.footprint.taps {
-            let share = match source.emission {
-                Emission::SingleRay => ray_footprint(dest, self.height)
-                    .into_iter()
-                    .filter(|(y, _)| *y == row)
-                    .map(|(_, w)| f64::from(w))
-                    .sum(),
-                _ if lamp => (1. - (row as f64 - y).abs()).max(0.),
-                _ => f64::from(row == dest),
-            };
-            factor += weight * share;
+        for (dest, t) in setup.taps(at, self.height) {
+            for &([_, row], weight) in &self.footprint.taps {
+                let share = if setup.source.emission == Emission::SingleRay {
+                    ray_footprint(dest, self.height)
+                        .into_iter()
+                        .filter(|(y, _)| *y == row)
+                        .map(|(_, w)| f64::from(w))
+                        .sum()
+                } else {
+                    f64::from(row == dest)
+                };
+                factor += weight * share * f64::from(t);
+            }
         }
         factor * path.slides.iter().map(|s| self.slide(s)).product::<f64>()
     }
@@ -102,7 +101,7 @@ impl Column<'_> {
                         let End::Plate(at) = end else {
                             return;
                         };
-                        let power = gain * arm.light.i * self.weight(src, arm, at);
+                        let power = gain * arm.light.i * self.weight(&setup, arm, at);
                         report.offer(power, || probe::Path {
                             source: source_id,
                             uv: photo.then(|| {
@@ -189,6 +188,8 @@ pub(in super::super) fn lamps(
     {
         let (samples, gain) = aux_or_photo_params(source, plate, r.scene, 1, 1, false, r.quality);
         let setup = Setup {
+            divisions: 1,
+            strata: 8,
             scene: r.scene,
             progress: r.progress,
             source,
@@ -197,7 +198,7 @@ pub(in super::super) fn lamps(
             gain,
             single: r.single,
         };
-        column.trace(setup, id, report, r.cancel)?;
+        column.trace(setup.refine(r.quality, height), id, report, r.cancel)?;
     }
     Some(())
 }

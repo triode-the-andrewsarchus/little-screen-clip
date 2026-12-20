@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Quality {
+    Render(u32, Budget),
     Live,
     Limit(u32),
     Full,
@@ -22,7 +23,7 @@ impl Quality {
     pub fn dimensions(self, [w, h]: [u32; 2]) -> (u32, u32) {
         let edge = match self {
             Self::Full => return (w, h),
-            Self::Limit(px) => px,
+            Self::Limit(px) | Self::Render(px, _) => px,
             Self::Live => 288,
         };
         let scale = (f64::from(edge) / f64::from(w.max(h))).min(1.);
@@ -133,34 +134,31 @@ impl Impulse {
             *w += v;
         }
     }
-    fn record(&mut self, end: End, path: &Path, weight: Energy, lamp: bool) {
+    fn record(&mut self, end: End, path: &Path, weight: Energy, setup: &Setup<'_>) {
         let End::Plate(y) = end else { return };
         let n = self.weights.len();
-        let dest = bin(y, n);
-        let energy = weight.map(|v| v * self.meter.read(path.light) as f32);
-        if !path.slides.is_empty() {
-            let masks = path
-                .slides
-                .iter()
-                .map(|&(h, neg)| (bin(h, n), neg))
-                .collect();
-            let weights = self.masked.entry((dest, masks)).or_default();
-            for (w, v) in weights.iter_mut().zip(energy) {
-                *w += v;
+        let power = self.meter.read(path.light) as f32;
+        for (dest, share) in setup.taps(y, n) {
+            if share <= 0. {
+                continue;
             }
-        } else if lamp {
-            // Reconstruct the continuous irradiance between row centres. Keep
-            // the entire contribution on the plate even at its top/bottom rim.
-            let at = ((y + 1.) * 0.5 * n as f64 - 0.5).clamp(0., (n - 1) as f64);
-            let t = at.fract() as f32;
-            self.deposit(at as usize, energy.map(|v| v * (1. - t)));
-            self.deposit(at.ceil() as usize, energy.map(|v| v * t));
-        } else {
-            self.deposit(dest, energy);
+            let energy = weight.map(|v| v * power * share);
+            if path.slides.is_empty() {
+                self.deposit(dest, energy);
+            } else {
+                let masks = path
+                    .slides
+                    .iter()
+                    .map(|&(h, neg)| (bin(h, n), neg))
+                    .collect();
+                let weights = self.masked.entry((dest, masks)).or_default();
+                for (w, v) in weights.iter_mut().zip(energy) {
+                    *w += v;
+                }
+            }
         }
     }
     fn sample(&mut self, setup: &Setup<'_>, row: f64) {
-        let lamp = setup.source.emission == Emission::Collimated;
         setup.launches(row, self.weights.len(), |path, nm, weight, lum| {
             let mut arrived = false;
             propagate(
@@ -170,7 +168,7 @@ impl Impulse {
                 |_, _, _| {},
                 |end, path| {
                     arrived |= matches!(end, End::Plate(_));
-                    self.record(end, path, weight, lamp);
+                    self.record(end, path, weight, setup);
                 },
             );
             if arrived {
@@ -180,12 +178,35 @@ impl Impulse {
     }
 }
 impl Setup<'_> {
+    // A photo sample already integrates a sub-row. Split its box only
+    // where it overlaps a pixel boundary, keeping a focused 1:1 relay sharp.
+    fn taps(&self, y: f64, height: usize) -> [(usize, f32); 2] {
+        let at = ((y + 1.) * 0.5 * height as f64 - 0.5).clamp(0., (height - 1) as f64);
+        let scale = if self.source.is_photo_source() {
+            self.strata as f64
+        } else {
+            1.
+        };
+        let t = ((at.fract() - 0.5) * scale + 0.5).clamp(0., 1.) as f32;
+        [(at as usize, 1. - t), (at.ceil() as usize, t)]
+    }
     fn launches(&self, row: f64, height: usize, mut launch: impl FnMut(Path, f64, Energy, f64)) {
         let setup = self;
         let source = setup.source;
+        // Interleave sub-bands over the angular samples of extended sources.
+        // Every complete cycle visits all wavelengths once.
+        let stride = if source.is_photo_source() && setup.divisions > 1 {
+            setup.divisions
+        } else {
+            1
+        };
         for i in 0..setup.samples {
             let t = (i as f64 + 0.5) * 2. / setup.samples as f64 - 1.;
-            let subrow = ((i % 8) as f64 - 3.5) / (4. * height as f64);
+            let subrow = (2.
+                * ((i * if setup.strata == 8 { 1 } else { 13 } % setup.strata) as f64 + 0.5)
+                / setup.strata as f64
+                - 1.)
+                / height as f64;
             let ray = match source.emission {
                 Emission::Photo => source.photo_ray(row + subrow, t * source.photo_slope()),
                 Emission::Point | Emission::Collimated => {
@@ -213,11 +234,20 @@ impl Setup<'_> {
                     send(nm, weight, 1.0);
                 }
             } else {
-                for band in super::spectrum::integration_bands() {
+                let offset = (i * 13 + i / stride * 7) % stride;
+                for band in super::spectrum::resolved_bands(setup.divisions)
+                    .iter()
+                    .skip(offset)
+                    .step_by(stride)
+                {
                     if source.transmission(band.nm) * source.light.power <= 1e-5 {
                         continue;
                     }
-                    send(band.nm, band.rgb, band.lum);
+                    send(
+                        band.nm,
+                        band.rgb.map(|v| v * stride as f32),
+                        band.lum * stride as f64,
+                    );
                 }
             }
         }
@@ -225,6 +255,8 @@ impl Setup<'_> {
 }
 #[derive(Clone, Copy)]
 struct Setup<'a> {
+    divisions: usize,
+    strata: usize,
     progress: &'a Progress,
     source: &'a Part,
     scene: &'a [Part],
@@ -441,11 +473,14 @@ impl<'a> Film<'a> {
         Some(impulse.received / (rows * setup.samples * 3) as f64)
     }
 }
+mod refine;
+pub(super) use refine::Budget;
 mod detector;
 pub(super) mod polarimeter;
 pub(super) use detector::{lamps, readout};
 
 struct Plan<'a> {
+    height: usize,
     plate: &'a Part,
     scene: &'a [Part],
     single: Option<f64>,
@@ -473,7 +508,7 @@ impl<'a> Plan<'a> {
         let samples = if single.is_none() && use_spd {
             match quality {
                 Quality::Live => ((base_samples / 2) / 8).max(1) * 8,
-                Quality::Full | Quality::Limit(_) => base_samples.min(256),
+                _ => base_samples.min(256),
             }
         } else {
             base_samples
@@ -485,6 +520,7 @@ impl<'a> Plan<'a> {
             .count();
         (count != 0).then_some((
             Self {
+                height: h as usize,
                 plate,
                 scene,
                 single,
@@ -509,6 +545,8 @@ impl<'a> Plan<'a> {
             self.quality,
         );
         Setup {
+            divisions: 1,
+            strata: 8,
             progress,
             scene: self.scene,
             source,
@@ -517,6 +555,7 @@ impl<'a> Plan<'a> {
             samples,
             gain,
         }
+        .refine(self.quality, self.height)
     }
 }
 pub(super) fn expose(
@@ -654,6 +693,8 @@ pub(super) fn bleed_aux_sources(
         let (samples, gain) = aux_or_photo_params(source, plate, scene, 1, 1, false, quality);
         film.project(
             Setup {
+                divisions: 1,
+                strata: 8,
                 progress,
                 source,
                 scene,
@@ -661,7 +702,8 @@ pub(super) fn bleed_aux_sources(
                 single,
                 spectral,
                 gain,
-            },
+            }
+            .refine(quality, h),
             cancel,
         )?;
     }
