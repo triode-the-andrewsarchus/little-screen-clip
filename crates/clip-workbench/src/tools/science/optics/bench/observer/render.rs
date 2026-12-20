@@ -66,6 +66,30 @@ fn channels(
     Ok(planes)
 }
 
+impl Snapshot {
+    fn sample(&self, [a, b]: [f64; 2]) -> [f32; 3] {
+        let (w, h) = self.pixels.dimensions();
+        let mut rgb = [0.; 3];
+        for (i, weight) in clip_optics::sampling::bilinear(
+            [w as usize, h as usize],
+            (a - 0.5).clamp(0., (w - 1) as f64),
+            (b - 0.5).clamp(0., (h - 1) as f64),
+        ) {
+            if weight == 0. {
+                continue;
+            }
+            let value = linear_rgba(
+                self.pixel((i % w as usize) as u32, (i / w as usize) as u32)
+                    .0,
+            );
+            for c in 0..3 {
+                rgb[c] += value[c] * weight as f32;
+            }
+        }
+        rgb
+    }
+}
+
 impl Settings {
     pub(super) fn render(
         self,
@@ -186,6 +210,41 @@ impl Settings {
         ((1. - radius) * 25.).clamp(0., 1.) as f32
     }
 
+    fn emission(
+        self,
+        input: &Snapshot,
+        panel: Panel,
+        x: f64,
+        y: f64,
+        scale: f64,
+        gain: f32,
+    ) -> [f32; 3] {
+        let repeats = self.mask_repeats(panel);
+        let e = panel.emitter(x * repeats, y * repeats, self.fill);
+        let coverage = (0.5 + scale * e.edge / repeats).clamp(0., 1.) as f32;
+        if coverage == 0. {
+            return [0.; 3];
+        }
+        let (center, beam) = if panel.crt() {
+            (
+                [x, y.floor() + 0.5],
+                clip_optics::observer::panel::raster(y, self.beam_width),
+            )
+        } else {
+            (e.center, 1.)
+        };
+        panel
+            .light(e.channel, input.sample(center), self.fourth)
+            .map(|v| v * gain * coverage * beam)
+    }
+
+    fn mask_repeats(self, panel: Panel) -> f64 {
+        match panel {
+            Panel::Grille | Panel::Slot | Panel::Shadow => self.repeats,
+            _ => 1.,
+        }
+    }
+
     fn microscope(
         self,
         ctx: &egui::Context,
@@ -204,26 +263,11 @@ impl Settings {
             for (x, pixel) in row.enumerate() {
                 let [u, v] = [x, y].map(|k| (k as f64 + 0.5) / scale - width / 2.);
                 let (x, y) = (u + self.center[0] * w as f64, v + self.center[1] * h as f64);
-                let e = panel.emitter(x, y, self.fill);
-                let mut rgb = [0.; 3];
-                if x >= 0. && x < w as f64 && y >= 0. && y < h as f64 {
-                    let [a, b] = e.center;
-                    let value = clip_optics::sampling::bilinear(
-                        [w as usize, h as usize],
-                        (a - 0.5).clamp(0., (w - 1) as f64),
-                        (b - 0.5).clamp(0., (h - 1) as f64),
-                    )
-                    .map(|(i, t)| {
-                        linear_rgba(
-                            input
-                                .pixel((i % w as usize) as u32, (i / w as usize) as u32)
-                                .0,
-                        )[e.channel]
-                            * t as f32
-                    })
-                    .sum::<f32>();
-                    rgb[e.channel] = value * gain * (0.5 + scale * e.edge).clamp(0., 1.) as f32;
-                }
+                let rgb = if x >= 0. && x < w as f64 && y >= 0. && y < h as f64 {
+                    self.emission(input, panel, x, y, scale, gain)
+                } else {
+                    [0.; 3]
+                };
                 *pixel = rgba(rgb);
             }
         }
@@ -235,8 +279,8 @@ impl Settings {
             warning: String::new(),
             report: format!(
                 "{width:.2} logical pixels across   ·   {:.2} µm   ·   {:.2} µm/sample",
-                width * self.pitch,
-                self.pitch / scale
+                width * self.pitch * self.mask_repeats(panel),
+                self.pitch * self.mask_repeats(panel) / scale
             ),
         })
     }

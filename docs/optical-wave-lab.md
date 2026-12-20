@@ -318,6 +318,8 @@ Choose **Observer…** from the optical bench. It takes a snapshot of a complete
 * **Human eye** starts with a partly closed pupil. Compare **Open eye**, **Squint** and **Narrow slit**. A horizontal slit spreads light vertically. Turn the lashes off to isolate the lid effect. Try a little defocus or cylinder and rotate the axis. Increase EV for faint spikes. Disable **Compensate aperture loss** to see dimming as the lid closes.
 * **Pixel microscope** starts on the last completed observer image when available. Switch to **Rendered image** to examine the detector directly. Drag in the overview to choose a detail, scroll over the large view to zoom, and drag to pan. Compare stripe order with diamond RGBG on a colored edge. Pitch calibrates the physical distance shown. Increase the grid to export a more densely sampled crop of the emitters.
 
+Try **Sharp RGBY** on yellow and blue areas and move **Yellow share** between zero and one. The yellow stripe lights only where red and green are both present. Compare **OLED RWBG** on a white highlight. For vintage displays, compare **CRT dots**, **CRT slots** and **CRT grille** on the same crop. Narrow **Beam FWHM** for more visible scanlines, then vary **Triads / pixel** to change the mask density independently. **Green CRT** and **Amber CRT** simulate single-color terminals.
+
 **Broadband** takes five wavelength samples per channel. Use the faster three-color setting while moving sliders. The [model notes](optical-models.md#observer-and-display-sampling) explain which effects these previews approximate.
 
 ### Light up the ray diagram

@@ -1159,6 +1159,14 @@ fn render_observer_and_glow() {
         ("Squint", "squint"),
         ("Pixel microscope", "stripe"),
         ("Diamond RGBG", "diamond"),
+        ("Sharp RGBY", "panel-rgby"),
+        ("OLED RWBG", "panel-rwbg"),
+        ("CRT dots", "panel-dots"),
+        ("CRT slots", "panel-slots"),
+        ("CRT grille", "panel-grille"),
+        ("Green CRT", "panel-green"),
+        ("Amber CRT", "panel-amber"),
+        ("Diamond RGBG", "diamond"),
     ] {
         if !button.is_empty() {
             h.get_by_label(button).click();

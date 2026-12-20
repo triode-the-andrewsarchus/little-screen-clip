@@ -248,6 +248,14 @@ The ideal on-axis pupil is sampled over three diameters, with four complex subsa
 
 FFT work scales as O(N² log N) per sampled wavelength plus three padded convolutions. The UI keeps one background calculation in flight. Thin gaps, vanes, eyelashes or rapid phase changes can be undersampled. Compare successive grids before interpreting weak structure. The display microscope costs O(N²) independently of the zoom.
 
+### Four-primary and CRT microscope layouts
+
+**Sharp RGBY** follows the order and approximate proportions in [Sharp’s Quattron illustration](https://global.sharp/corporate/ir/event/policy_meeting/pdf/shar100517e_1.pdf#page=20). Red and blue occupy about 30% each, green and yellow 20% each. **OLED RWBG** follows the [LG G4 subpixel order](https://www.rtings.com/tv/reviews/lg/g4-oled). The defaults of 600 µm and 315 µm illustrate TV-scale pitches. Yellow takes a fraction of min(R,G) from red and green, while white takes a fraction of min(R,G,B) from all three. The summed linear RGB drive stays constant. Different aperture areas can still change apparent brightness. Real filters, spectra, electronics and proprietary channel allocation are outside this approximation.
+
+The [CRT mask geometry overview](https://www.crt-mon.com/pdf/_CRT-Data/CRT-System.pdf#page=3) illustrates the three color patterns. **CRT dots** uses a triangular lattice with a 250 µm diagonal same-color pitch and 216.5 µm horizontal pitch. **CRT slots** staggers neighboring RGB triplets by half a period. **CRT grille** leaves the stripes continuous. The latter two use illustrative horizontal pitches of 280 and 240 µm. **Triads / pixel** specifies horizontal RGB repeats per input sample, independent of zoom. The modeled raster has square sample spacing. **Green CRT** and **Amber CRT** tint linear luminance without an RGB mask.
+
+The static CRT preview samples each raster row with horizontal interpolation and a Gaussian vertical profile. **Beam FWHM** is its full width at half maximum divided by the line spacing. The model uses the nearest scanline and omits adjacent-beam overlap, temporal scanning, persistence, convergence errors and glass reflections. At low zoom, fine masks can alias. Increase the grid or zoom before interpreting fine detail.
+
 ## Data and computational costs
 
 | Operation | Limits and working data |

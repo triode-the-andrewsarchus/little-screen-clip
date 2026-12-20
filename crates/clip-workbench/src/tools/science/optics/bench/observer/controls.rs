@@ -158,6 +158,13 @@ impl Settings {
                 (Panel::Stripe, "RGB stripe"),
                 (Panel::Bgr, "BGR"),
                 (Panel::Diamond, "Diamond RGBG"),
+                (Panel::Quattron, "Sharp RGBY"),
+                (Panel::Wrgb, "OLED RWBG"),
+                (Panel::Shadow, "CRT dots"),
+                (Panel::Slot, "CRT slots"),
+                (Panel::Grille, "CRT grille"),
+                (Panel::Green, "Green CRT"),
+                (Panel::Amber, "Amber CRT"),
             ] {
                 if ui.selectable_label(panel == p, label).clicked() {
                     self.panel = Some(p);
@@ -170,7 +177,24 @@ impl Settings {
                 .logarithmic(true)
                 .text("Zoom"),
         );
-        ui.add(Slider::new(&mut self.fill, 0.4..=1.).text("Aperture scale"));
+        let mono = matches!(panel, Panel::Green | Panel::Amber);
+        if !mono {
+            ui.add(Slider::new(&mut self.fill, 0.4..=1.).text("Aperture scale"));
+        }
+        if matches!(panel, Panel::Quattron | Panel::Wrgb) {
+            let label = if panel == Panel::Quattron {
+                "Yellow share"
+            } else {
+                "White share"
+            };
+            ui.add(Slider::new(&mut self.fourth, 0.0..=1.).text(label));
+        }
+        if panel.crt() {
+            ui.add(Slider::new(&mut self.beam_width, 0.25..=2.).text("Beam FWHM"));
+            if !mono {
+                ui.add(Slider::new(&mut self.repeats, 0.5..=3.).text("Triads / pixel"));
+            }
+        }
         ui.add(Slider::new(&mut self.pitch, 10.0..=600.).text("Pitch µm"));
         for (pos, label) in self.center.iter_mut().zip(["Center X", "Center Y"]) {
             ui.add(Slider::new(pos, 0.0..=1.).text(label).fixed_decimals(4));
@@ -178,8 +202,20 @@ impl Settings {
         if ui.button("Recenter").clicked() {
             self.center = [0.5; 2];
         }
-        ui.weak("Drag to pan. Scroll over the image to magnify. Each pixel is drawn from its own RGB values. The dark gaps and emitter widths are illustrative.");
-        ui.weak(if panel==Panel::Diamond{"441 ppi example. Red and blue diamonds share corners, with a green oval per logical pixel."}else{"Three vertical stripes per pixel. Default 297 µm pitch, 99 µm per stripe."});
+        ui.weak("Drag to pan. Scroll to zoom. Pitches, shapes and drive models are illustrative.");
+        ui.weak(match panel {
+            Panel::Diamond => "Shared red and blue diamonds with one green oval per pixel.",
+            Panel::Quattron => "Quattron-style stripes. The yellow stripe takes a share of the common red and green signal.",
+            Panel::Wrgb => "Red, white, blue, green. White takes a share of the common RGB signal.",
+            Panel::Shadow => "Staggered triangular phosphor dots. Horizontal pitch is 0.866 times diagonal dot pitch.",
+            Panel::Slot => "Elongated phosphor slots. Adjacent triplets are offset by half a slot period.",
+            Panel::Grille => "Continuous phosphor stripes behind a vertical aperture grille.",
+            Panel::Amber | Panel::Green => "Single-color phosphor driven by linear luminance.",
+            _ => "Three vertical stripes per pixel.",
+        });
+        if panel.crt() {
+            ui.weak("Beam width is measured in raster lines. Pitch is the horizontal mask repeat or the monochrome raster spacing.");
+        }
     }
 
     fn eye_controls(&mut self, ui: &mut Ui) {
