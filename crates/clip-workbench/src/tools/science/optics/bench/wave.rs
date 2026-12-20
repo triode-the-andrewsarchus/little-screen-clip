@@ -571,3 +571,19 @@ mod tests;
 
 #[cfg(all(test, feature = "optics-screenshots"))]
 mod screenshots;
+
+impl Lab {
+    pub(super) fn observer_frame(&self) -> Option<Arc<RgbaImage>> {
+        if self.job.busy || self.job.draft || self.job.error.is_some() {
+            return None;
+        }
+        Some(
+            self.job
+                .result
+                .as_ref()?
+                .tile(display::View::Output)?
+                .pixels
+                .clone(),
+        )
+    }
+}

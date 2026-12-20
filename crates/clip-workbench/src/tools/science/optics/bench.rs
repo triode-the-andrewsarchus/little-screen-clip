@@ -16,6 +16,7 @@ mod lens;
 mod light;
 mod lightfield;
 mod material;
+mod observer;
 mod paraxial;
 mod picker;
 mod plate;
@@ -58,6 +59,8 @@ pub(in crate::tools::science) struct Bench {
     camera: canvas::Camera,
     fraction: f32,
     pub(in crate::tools::science) detached: bool,
+    glow: bool,
+    observer: observer::Viewer,
     preview: preview::Preview,
     page: imaging::Page,
     quality: imaging::QualityPanel,
@@ -82,6 +85,8 @@ impl Default for Bench {
             camera: Default::default(),
             fraction: 0.52,
             detached: false,
+            glow: false,
+            observer: Default::default(),
             preview: Default::default(),
             page: Default::default(),
             quality: Default::default(),
@@ -325,7 +330,11 @@ impl Bench {
                 self.detached=false;
                 self.preview.clear();
             }
+            if ui.button("Observer…").on_hover_text("Telescope pupils, eye optics and a subpixel microscope on a snapshot of the preview").clicked(){
+                self.open_observer(photo);
+            }
             if self.project.wave.active { return; }
+            ui.toggle_value(&mut self.glow, "Glow").on_hover_text("Additive beams and polished glass. Dispersive diagrams use extra wavelengths. This can slow drawing. Detector settings stay unchanged.");
             ui.separator();
             let mode = self
                 .project
@@ -347,11 +356,11 @@ impl Bench {
                 }
             }
             ui.separator();
-            ui.add_enabled_ui(self.project.scene.len() < MAX_PARTS, |ui| {
-                picker_menu(ui, "+ Component", 512., |ui| {
-                    self.add_menu(ui);
-                });
-            });
+            if self.project.scene.len() < MAX_PARTS {
+                picker_menu(ui, "+ Component", 512., |ui| self.add_menu(ui));
+            } else {
+                ui.add_enabled(false, egui::Button::new("+ Component"));
+            }
             if let Some((kind, _)) = self.picker.placement {
                 let name = Part::new(kind, 0.).name();
                 if ui
@@ -498,6 +507,10 @@ impl Bench {
         photo: &mut super::photo::Photo,
         item: Option<&crate::ClipItem>,
     ) {
+        if self.observer.active {
+            self.observer.show(ui, h, save);
+            return;
+        }
         if self.polarimeter(ui, h, save) {
             return;
         }

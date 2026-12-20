@@ -263,6 +263,18 @@ fn render_workbench() {
     bench.project.wave.mask.radius_mm = 0.18;
     bench.wave.panel = Pane::Mask;
     capture(&mut h, "photograph");
+    h.get_by_label("Observer…").click();
+    until(&mut h, "wave-observer", |h| {
+        h.state().bench.observer.current()
+    });
+    h.get_by_label("Human eye").click();
+    until(&mut h, "wave-retina", |h| {
+        h.state().bench.observer.current()
+    });
+    assert!(h.query_by_label("Rendered image").is_some());
+    capture(&mut h, "observer-wave");
+    h.get_by_label("Back to bench").click();
+    h.run_steps(4);
     h.get_by_label("Render").click();
     h.run_steps(3);
     h.get_by_label("Render original pixels").click();
@@ -425,6 +437,17 @@ fn geometric_views(h: &mut Harness<'_, Workshop>) {
         h.query_by_label_contains("of rays received").is_some()
     });
     capture(h, "plate");
+    h.get_by_label("Observer…").click();
+    until(h, "plate-observer", |h| h.state().bench.observer.current());
+    h.get_by_label("Pixel microscope").click();
+    h.run_steps(4);
+    h.get_by_label("Rendered image").click();
+    until(h, "plate-microscope", |h| {
+        h.state().bench.observer.current()
+    });
+    capture(h, "observer-plate");
+    h.get_by_label("Back to bench").click();
+    h.run_steps(4);
     let point = egui::pos2(1046., 710.);
     drag_between(h, point, point);
     h.hover_at(egui::pos2(956., 77.));
@@ -1111,4 +1134,42 @@ fn render_spectral_material() {
     h.run_steps(4);
     let part = &h.state().bench.project.scene[1];
     assert_eq!(part.backing(548.6), part.finish.index(548.6));
+}
+
+#[test]
+#[ignore = "requires a headless wgpu adapter and a screenshot destination"]
+fn render_observer_and_glow() {
+    use super::super::presets;
+    let mut w = Workshop::default();
+    w.bench.project = presets::make(4, 25);
+    let project = w.bench.project.clone();
+    let mut h = workshop(w);
+    h.run_steps(4);
+    h.get_by_label("Glow").click();
+    h.hover_at(egui::pos2(820., 65.));
+    capture(&mut h, "prism-glow");
+    assert!(h.state().bench.glow);
+    h.get_by_label("Observer…").click();
+    for (button, view) in [
+        ("", "webb"),
+        ("Remove selected segment", "missing"),
+        ("Hubble-like", "hubble"),
+        ("Roman-like", "roman"),
+        ("Human eye", "eye"),
+        ("Squint", "squint"),
+        ("Pixel microscope", "stripe"),
+        ("Diamond RGBG", "diamond"),
+    ] {
+        if !button.is_empty() {
+            h.get_by_label(button).click();
+        }
+        until(&mut h, view, |h| h.state().bench.observer.current());
+        capture(&mut h, view);
+    }
+    h.set_size(vec2(690., 490.));
+    h.run_steps(4);
+    capture(&mut h, "observer-small");
+    h.get_by_label("Back to bench").click();
+    h.run_steps(4);
+    assert!(h.state().bench.project == project);
 }

@@ -1,4 +1,28 @@
+mod glow;
 use super::*;
+
+fn spectral_palette(source: &Part, glow: bool, dark: bool) -> impl Iterator<Item = (f64, Color32)> {
+    let active: Vec<_> = spectrum::integration_bands()
+        .iter()
+        .filter(|b| source.transmission(b.nm) * source.light.power > 0.015)
+        .map(|b| b.nm)
+        .collect();
+    let gain = (3.0 / active.len().max(1) as f32).sqrt().clamp(0.28, 1.0);
+    active.into_iter().map(move |nm| {
+        let c = if glow {
+            glow::balanced(nm)
+        } else {
+            spectrum::wavelength_to_srgb(nm)
+        };
+        let ink = if dark {
+            Color32::from_rgb_additive(c.r(), c.g(), c.b())
+        } else {
+            c
+        };
+        (nm, ink.gamma_multiply(gain))
+    })
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum DragMode {
     Translate {
@@ -215,8 +239,15 @@ impl Bench {
             self.drag(ui, &response, &before, sys_focus, reference);
             self.camera.zoom_under_pointer(ui, &response, &before);
         }
-        let surface = Surface::new(ui, rect, &self.camera);
-        surface.grid(ui);
+        let mut surface = Surface::new(ui, rect, &self.camera);
+        if self.glow {
+            surface.glow = Some(glow::Glow::new(ui));
+            surface
+                .paint
+                .rect_filled(rect, 5., Color32::from_rgb(6, 9, 14));
+        } else {
+            surface.grid(ui);
+        }
         let color = accent(ui);
         let neutral = ui.visuals().text_color();
         let hovered_part = if self.grab.is_none() && self.picker.placement.is_none() {
@@ -359,6 +390,9 @@ impl Bench {
         };
         let mut scan = polarization::Scan::new(target, surface.scale);
         self.draw_beams(ui, surface, nm, color, &mut scan);
+        if let Some(shader) = &surface.glow {
+            shader.flush(&surface.paint);
+        }
         if !clicked
             && self.ray_inspector.target.is_none()
             && self.grab.is_none()
@@ -407,37 +441,27 @@ impl Bench {
         scan: &mut polarization::Scan,
     ) {
         let traced = self.project.traced_scene();
-        if self.project.rgb && spectrum::uses_spectral(&self.project.scene) {
-            let bands = spectrum::integration_bands();
-            let dark = ui.visuals().dark_mode;
-            for source in self
-                .project
-                .scene
-                .iter()
-                .filter(|s| s.kind == Source && !s.muted)
-            {
-                let active: Vec<f64> = bands
-                    .iter()
-                    .filter(|b| source.transmission(b.nm) * source.light.power > 0.015)
-                    .map(|b| b.nm)
-                    .collect();
-                let gain = (3.0 / active.len().max(1) as f32).sqrt().clamp(0.28, 1.0);
-                for wavelength in active {
-                    let c = spectrum::wavelength_to_srgb(wavelength);
-                    let ray_color = if dark {
-                        Color32::from_rgb_additive(c.r(), c.g(), c.b())
-                    } else {
-                        c
-                    }
-                    .gamma_multiply(gain);
+        let sources = self
+            .project
+            .scene
+            .iter()
+            .filter(|p| p.kind == Source && !p.muted);
+        if self.project.rgb
+            && (spectrum::uses_spectral(&self.project.scene)
+                || self.glow && glow::disperse(&self.project.scene, self.project.count))
+        {
+            for source in sources {
+                for (wavelength, ray_color) in
+                    spectral_palette(source, self.glow, ui.visuals().dark_mode)
+                {
                     self.draw_rays(&traced, surface, wavelength, ray_color, source, scan);
                 }
             }
         } else {
             let wavelengths = if self.project.rgb {
-                plate::RGB.to_vec()
+                &plate::RGB[..]
             } else {
-                vec![nm]
+                std::slice::from_ref(&nm)
             };
             for (k, wavelength) in wavelengths.iter().enumerate() {
                 let ray_color = if !self.project.rgb {
@@ -448,12 +472,7 @@ impl Bench {
                 } else {
                     CHANNELS[k].0
                 };
-                for source in self
-                    .project
-                    .scene
-                    .iter()
-                    .filter(|s| s.kind == Source && !s.muted)
-                {
+                for source in sources.clone() {
                     self.draw_rays(&traced, surface, *wavelength, ray_color, source, scan);
                 }
             }
@@ -469,7 +488,7 @@ impl Bench {
         scan: &mut polarization::Scan,
     ) {
         let color = if !self.project.rgb {
-            if source.light.spectral {
+            if source.light.spectral || self.glow {
                 spectrum::wavelength_to_srgb(wavelength)
             } else {
                 let [tr, tg, tb] = source.light.tint;
@@ -490,10 +509,14 @@ impl Bench {
             scan.trace(traced, path, wavelength, |a, b, power| {
                 let (width, gain) = if single { (2., 0.75) } else { (1.2, 0.53) };
                 let brightness = gain * (power.sqrt().min(1.) as f32).max(0.09);
-                surface.paint.line_segment(
-                    [surface.map(a), surface.map(b)],
-                    (width, color.gamma_multiply(brightness)),
-                );
+                let (a, b) = (surface.map(a), surface.map(b));
+                if let Some(shader) = &surface.glow {
+                    shader.beam(a, b, color, brightness, single);
+                } else {
+                    surface
+                        .paint
+                        .line_segment([a, b], (width, color.gamma_multiply(brightness)));
+                }
             });
         };
         if single {
@@ -1243,6 +1266,7 @@ fn fan_slopes(scene: &[Part], src: &Part, row: f64) -> (f64, f64) {
 
 #[derive(Clone)]
 struct Surface {
+    glow: Option<std::rc::Rc<glow::Glow>>,
     paint: Painter,
     rect: Rect,
     scale: f64,
@@ -1253,6 +1277,7 @@ impl Surface {
         let scale = (rect.width() as f64 / camera.span.x).min(rect.height() as f64 / camera.span.y)
             * camera.zoom;
         Self {
+            glow: None,
             paint: ui.painter_at(rect),
             rect,
             scale,
@@ -1746,7 +1771,14 @@ impl Surface {
             }
             _ => Shape::line_segment([point(0., -h), point(0., h)], stroke),
         };
-        self.paint.add(shape);
+        if let Some(shader) = &self.glow
+            && matches!(p.kind, Prism | Slab | Thick)
+            && let Shape::Path(path) = &shape
+        {
+            shader.glass(&self.paint, &path.points, p.kind);
+        } else {
+            self.paint.add(shape);
+        }
     }
 }
 
@@ -1856,6 +1888,7 @@ mod tests {
                     let (r, response) =
                         ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
                     let surface = Surface {
+                        glow: None,
                         paint: ui.painter_at(r),
                         rect: r,
                         scale: 3.,

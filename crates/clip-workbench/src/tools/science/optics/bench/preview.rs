@@ -499,6 +499,10 @@ impl Preview {
         save.export_status(ui, &[PNG, TIFF]);
     }
 
+    pub(super) fn observer_frame(&self) -> Option<(Arc<RgbaImage>, bool)> {
+        self.ready_frame().map(|f| (f.pixels.clone(), self.flip))
+    }
+
     fn ready_frame(&self) -> Option<&Frame> {
         if self.task.is_some()
             || self.due.is_some()

@@ -106,6 +106,7 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
             "Porro TIR prism",
             "Axicon ring beam",
             "Beam waist probe",
+            "White beam · high dispersion",
         ],
     ),
     (
@@ -273,6 +274,9 @@ pub(super) fn description(group: usize, i: usize) -> &'static str {
             "Conical glass axicon bending upper and lower beams into a symmetric crossing zone"
         }
         (4, 24) => "Non-blocking beam probes measuring passing flux and beam waist through a focus",
+        (4, 25) => {
+            "White pencil through dense flint glass. Enable Glow for a continuous-looking spectrum."
+        }
         (5, 0) => "Plano-convex singlet focused with front stop",
         (5, 1) => "Positive meniscus singlet with front stop",
         (5, 2) => "Parabolic asphere with 4th-order departure term",
@@ -622,6 +626,7 @@ fn rays(s: &mut Vec<Part>, i: usize) {
         GlassShape,
         GlassShape,
         Thin,
+        Prism,
     ][i];
     let p = add(s, kind, 160.);
     p.negative = matches!(i, 1 | 3);
@@ -693,6 +698,17 @@ fn rays(s: &mut Vec<Part>, i: usize) {
         23 => {
             p.custom_glass = Some(super::custom_glass::CustomGlass::axicon());
             s[0].half = 22.;
+        }
+        25 => {
+            p.apex = 48.;
+            p.angle = 22.;
+            p.glass = 1;
+            p.half = 61.;
+            s[0].emission = Emission::SingleRay;
+            let stop = add(s, Blocker, 340.);
+            stop.pos.y = 165.;
+            stop.angle = 45.;
+            stop.half = 30.;
         }
         24 => {
             p.focal = 90.;
