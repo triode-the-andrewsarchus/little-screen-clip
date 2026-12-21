@@ -88,7 +88,7 @@ struct Mode {
 }
 
 fn auxiliary(id: usize, k: usize) -> bool {
-    matches!(k, 10 | 11) || (!matches!(id, TIMP | SNARE) && (12..=13).contains(&k))
+    matches!(k, 10 | 11) || (!matches!(id, TIMP | SNARE | KICK) && (12..=13).contains(&k))
 }
 
 impl Mode {
@@ -177,12 +177,10 @@ impl Mode {
     // dissipates energy proportional to local normal velocity squared.
     fn muffle(&mut self, k: usize, p: &Piece, inverse_mass: f32) {
         self.strip_drag = [0.; 2];
-        let (shape, motion) = match k {
-            10 | 11 => return, // shell and air
-            12 => (1, [0., 1.]),
-            13 => (1, [1., 0.]),
-            _ => (k, [self.participation.powi(2), self.underside.powi(2)]),
-        };
+        if self.film == 0. {
+            return;
+        }
+        let motion = [self.participation.powi(2), self.underside.powi(2)];
         if p.felt.active() {
             let load = dot(motion, p.felt.heads.map(f32::from));
             // Felt follows slow excursions more readily than short waves.
@@ -192,14 +190,13 @@ impl Mode {
             let resistance = 15. * (1. + f2) / (1. + f2 / 12.);
             let drag = -resistance * load * inverse_mass / RATE;
             self.strip_drag =
-                surface::strip_overlap(p.felt, p.size, shape).map(|area| 1. - (drag * area).exp());
+                surface::strip_overlap(p.felt, p.size, k).map(|area| 1. - (drag * area).exp());
         }
         if p.liner == [0.; 2] {
             return;
         }
         let resistance = dot(motion, p.liner);
-        let [(order, a), (_, b), (_, c)] =
-            [0.50, 0.67, 0.84].map(|r| surface::radial(KICK, shape, r));
+        let [(order, a), (_, b), (_, c)] = [0.50, 0.67, 0.84].map(|r| surface::radial(KICK, k, r));
         let overlap = (a * a + b * b + c * c) / if order == 0 { 3. } else { 6. };
         let rate = 0.5 * inverse_mass * overlap * resistance;
         self.loss *= (-rate / RATE).exp();
@@ -457,8 +454,8 @@ impl Voice {
             m.underside = match (double, k) {
                 (true, 0) => ratio * upper,
                 (true, 14) => -ratio * lower,
-                (true, 1) if self.id == SNARE => ratio * resonant,
-                (true, 12) if self.id == SNARE => -ratio * batter,
+                (true, 1) if matches!(self.id, SNARE | KICK) => ratio * resonant,
+                (true, 12) if matches!(self.id, SNARE | KICK) => -ratio * batter,
                 (true, _) => 0.32,
                 _ => 1.,
             };
@@ -570,6 +567,7 @@ impl Voice {
         for (k, r) in ratios.into_iter().enumerate() {
             let strength = if k == 0 { 1. } else { 0.55 / (r * mass.sqrt()) };
             let (strength, sustained) = match (i, k) {
+                (KICK, 3) => (strength, 0.56),
                 (TIMP, 0..=4) => (strength, [0.64, 1.05, 1.20, 1.1, 1.][k]),
                 // The dipole and quadrupole move less air through the
                 // cavity and can outlast the wire-loaded central mode.
@@ -609,7 +607,7 @@ impl Voice {
     // The tap pitches set the diagonal. A diametric pressure field has
     // zero mean and couples more weakly as the heads move apart. Estimate
     // its reach from the first rigid-wall transverse root (kR = 1.841).
-    fn snare_dipoles(&mut self, p: Piece, tail: f32) {
+    fn coupled_dipoles(&mut self, p: Piece, tail: f32) {
         let a = p.head_pitch(0);
         let b = p.head_pitch(1);
         let coupling = 0.48 * (-1.841 * 2. * p.depth / p.size).exp();
@@ -624,11 +622,15 @@ impl Voice {
         let strength = self.modes[1].weight;
         for (k, square, fraction) in [(1, sum - split, share), (12, sum + split, 1. - share)] {
             let mode = &mut self.modes[k];
-            mode.membrane(
-                (0.5 * square).sqrt(),
-                tail * (0.8 + (0.25 + 2.13 * free) * fraction),
-                strength * (0.78 + 1.62 * fraction * free),
-            );
+            let (sustain, gain) = if self.id == KICK {
+                (0.7 - 0.21 * fraction, 0.48)
+            } else {
+                (
+                    0.8 + (0.25 + 2.13 * free) * fraction,
+                    0.78 + 1.62 * fraction * free,
+                )
+            };
+            mode.membrane((0.5 * square).sqrt(), tail * sustain, strength * gain);
             mode.participation = fraction.sqrt();
         }
         self.reset_mode(13);
@@ -715,8 +717,8 @@ impl Voice {
             air_time = air_time.min(6.908 * max_q / (PI * air));
         }
         self.modes[11].configure(air, air_time, if vent > 0. { 0.45 } else { 0.12 });
-        if i == SNARE {
-            self.snare_dipoles(p, tail);
+        if matches!(i, SNARE | KICK) {
+            self.coupled_dipoles(p, tail);
         } else {
             self.modes[12].membrane(
                 p.head_pitch(1),
@@ -1338,7 +1340,9 @@ impl Voice {
         let loss = if self.contact > 1. {
             0.984
         } else if self.id == KICK {
-            1. - 0.00022 * (0.4 + 1.5 * p.damping.min(0.4)) * self.kick_load
+            // Loud strokes lose energy to short waves even on an open,
+            // lightly damped shell. Keep the quiet-limit decay separate.
+            1. - 0.00022 * (0.85 + 0.375 * p.damping.min(0.4)) * self.kick_load
         } else if (2..=4).contains(&self.id) && p.two_heads(self.id) {
             // Small excess loss during large excursions. Because glide
             // tracks the running strain, a soft tap cannot reset it.
@@ -1409,9 +1413,37 @@ impl Voice {
         if metal(self.id) && self.control_clock.is_multiple_of(8) {
             self.scatter(p);
         }
+        if self.id == KICK {
+            self.exchange_rings(p);
+        }
         self.apply_dampers(p);
         let body = self.radiate(loss);
         self.output(p, loss, body, sweep)
+    }
+
+    // The two lowest concentric shapes can exchange energy when the
+    // force differs on inward and outward excursions. A held beater
+    // makes that asymmetry stronger. Use signed displacement / radius
+    // so the exchange vanishes on quiet tails. Rotate mass-normalized
+    // velocities only. This is a fitted coupling, not an extra oscillator.
+    fn exchange_rings(&mut self, p: Piece) {
+        let a = self.bank.inverse_mass[0];
+        let b = self.bank.inverse_mass[3];
+        let ratio = (b / a).sqrt();
+        let excursion = self.bank.x.first[0];
+        let slope = excursion / (TAU * self.modes[0].hz * p.size * 0.0127);
+        let held = if self.hands.supported() {
+            p.beater.pressure
+        } else {
+            0.
+        };
+        let t = (-(0.012 + 0.068 * held) * slope).clamp(-0.004, 0.004);
+        let c = (1. - t * t) / (1. + t * t);
+        let s = 2. * t / (1. + t * t);
+        let y = &mut self.bank.y.first;
+        let (u, v) = (y[0], y[3]);
+        y[0] = c * u - s * v / ratio;
+        y[3] = s * u * ratio + c * v;
     }
 
     fn apply_dampers(&mut self, p: Piece) {
@@ -1559,6 +1591,9 @@ impl Voice {
             || p.gels.iter().any(|gel| gel.grams > 0.)
         {
             self.count
+        } else if self.id == KICK {
+            // The fundamental can also wake the first overtone.
+            4
         } else if self.id == SNARE {
             // The wire bed also reacts on the upper coupled head mode.
             15
@@ -1724,6 +1759,25 @@ mod tests {
         assert!((1.8..2.3).contains(&ratio), "{ratio}");
         // The ordinary modal radiation and signed mean have opposite signs.
         assert!(v.bank.radiation[3] < 0. && v.bank.radiation[3] > mean);
+    }
+
+    #[test]
+    fn kick_dipoles_follow_both_taps_without_a_spurious_center_hit() {
+        let mut p = Kit::preset(1).pieces[KICK];
+        for taps in [[115., 135.], [135., 115.], [126., 126.]] {
+            p.edge = taps;
+            let mut v = Voice::new(KICK, p);
+            let [a, b] = [v.modes[1], v.modes[12]];
+            assert!(a.hz < taps[0].min(taps[1]) && b.hz > taps[0].max(taps[1]));
+            assert!((a.participation * a.underside + b.participation * b.underside).abs() < 1e-5);
+            v.hit(p, 0., 0.8, 0.);
+            for _ in 0..1200 {
+                v.frame(p, 0.);
+            }
+            for k in [1, 12, 13] {
+                assert_eq!(v.bank.motion_squared(k), 0.);
+            }
+        }
     }
 
     #[test]
@@ -2090,6 +2144,40 @@ mod tests {
     }
 
     #[test]
+    fn kick_ring_exchange_preserves_energy_and_only_loads_a_supported_head() {
+        let p = Kit::default().pieces[KICK];
+        let mut voice = Voice::new(KICK, p);
+        let exchange = |v: &mut Voice, displacement| {
+            let energy = |v: &Voice| {
+                [0, 3]
+                    .map(|k| v.bank.motion_squared(k) / v.bank.inverse_mass[k])
+                    .iter()
+                    .sum::<f32>()
+            };
+            v.bank.x.first[0] = displacement;
+            v.bank.y.first[0] = 1.;
+            v.bank.y.first[3] = 0.;
+            let before = energy(v);
+            v.exchange_rings(p);
+            assert!((energy(v) / before - 1.).abs() < 1e-6);
+            v.bank.y.first[3]
+        };
+        assert_eq!(exchange(&mut voice, 0.), 0.);
+        let free = exchange(&mut voice, 1.);
+        assert!(free != 0.);
+        assert_eq!(exchange(&mut voice, -1.), -free);
+        voice.hit(p, 0.12, 0.8, 0.);
+        assert_eq!(exchange(&mut voice, 1.), free);
+        for _ in 0..3600 {
+            voice.frame(p, 0.);
+        }
+        assert!(exchange(&mut voice, 1.).abs() > free.abs());
+        let released = Piece { buried: false, ..p };
+        voice.frame(released, 0.);
+        assert_eq!(exchange(&mut voice, 1.), free);
+    }
+
+    #[test]
     fn a_held_beater_raises_the_sounding_note_until_release() {
         let pitch = |buried, pressure| {
             let mut p = Kit::default().pieces[KICK];
@@ -2411,7 +2499,7 @@ mod tests {
         p.liner = [2., 2.];
         let both = loss(p);
         assert!(front[12] < top[12]);
-        assert!(top[13] < front[13]);
+        assert!(top[1] < front[1]);
         assert!(both[0] < front[0] && both[0] < top[0]);
         for k in [10, 11] {
             assert_eq!(initial[k], both[k]);
@@ -2435,16 +2523,18 @@ mod tests {
         let mut p = Kit::default().pieces[KICK];
         p.felt.heads = [false, true];
         let mut v = Voice::new(KICK, p);
-        assert!(v.modes[12].strip_drag[0] > 0.);
-        assert_eq!(v.modes[13].strip_drag, [0.; 2]);
+        // Each dipole now moves both films, predominantly its own.
+        assert!(v.modes[12].strip_drag[0] > v.modes[1].strip_drag[0]);
+        assert!(v.modes[1].strip_drag[0] > 0.);
         let off_center = v.modes[0].strip_drag[0];
         p.felt.offset = 0.;
         p.felt.heads = [true, false];
         v.configure(p);
         assert!(v.modes[0].strip_drag[0] > off_center);
-        let [across, along] = v.modes[13].strip_drag;
+        let [across, along] = v.modes[1].strip_drag;
         assert!(along > across);
-        assert_eq!(v.modes[12].strip_drag, [0.; 2]);
+        assert!(across > v.modes[12].strip_drag[0]);
+        assert!(v.modes[12].strip_drag[0] > 0.);
         p.felt = Felt::default();
         v.configure(p);
         assert!(v.modes.iter().all(|m| m.strip_drag == [0.; 2]));
@@ -2472,7 +2562,14 @@ mod tests {
                 };
                 let mut v = Voice::new(KICK, p);
                 for k in 0..v.count {
-                    assert!(v.modes[k].loss > 0. && v.modes[k].loss <= base.modes[k].loss);
+                    if base.modes[k].hz == 0. {
+                        // No liner or strip may reactivate a retired oscillator.
+                        assert_eq!(v.modes[k].hz, 0.);
+                        assert_eq!(v.modes[k].loss, 0.);
+                        assert_eq!(v.modes[k].strip_drag, [0.; 2]);
+                    } else {
+                        assert!(v.modes[k].loss > 0. && v.modes[k].loss <= base.modes[k].loss);
+                    }
                 }
                 for t in 0..20000 {
                     if t % 4300 == 0 {

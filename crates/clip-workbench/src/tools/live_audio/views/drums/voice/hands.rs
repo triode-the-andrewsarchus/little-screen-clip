@@ -55,6 +55,12 @@ impl Pool {
         self.used == 1 && !self.points[0].loaded()
     }
 
+    pub fn supported(&self) -> bool {
+        self.points[..self.used]
+            .iter()
+            .any(|h| h.foot.is_some() && !h.stick.active())
+    }
+
     pub fn clear(&mut self) {
         self.used = 1;
         self.points[0] = Hand::default();
