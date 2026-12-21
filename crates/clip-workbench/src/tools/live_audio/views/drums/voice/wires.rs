@@ -26,9 +26,9 @@ pub(super) struct Bed {
     node_mass: f32,
     contact_power: f32,
     excursion: f32,
-    diffusion: f32,
+    coil_power: f32,
     tail: f32,
-    energy: f32,
+    peak: f32,
     colour: f32,
     shell: f32,
     shell_low: f32,
@@ -182,10 +182,10 @@ impl Bed {
             s.load.fill(0.);
         }
         self.cavity.clear();
-        self.energy = 0.;
+        self.peak = 0.;
         self.contact_power = 0.;
         self.excursion = 0.;
-        self.diffusion = 0.;
+        self.coil_power = 0.;
         self.colour = 0.;
         self.shell = 0.;
         self.shell_low = 0.;
@@ -249,29 +249,35 @@ impl Bed {
         // less than proportionally at high loads. Apply this at excitation
         // so a decaying stroke retains its own loss rate.
         let excitation = high.abs() * 1.57 / (1. + 0.34 * high.abs());
-        self.energy = (self.energy * self.tail).max(excitation);
-        self.diffusion += 0.0024 * (self.energy - self.diffusion);
+        self.peak = (self.peak * self.tail).max(excitation);
         // Each new collision excites a burst before the slower wash
         // develops. Smooth its power over ~0.82 ms at 48 kHz. Calibrate
         // their blend from close pairs, separately from the wire forces.
         let drive = (power / LANES as f32).sqrt();
         let transient = drive / (1. + 0.34 * drive);
         self.contact_power += 0.025 * (transient.powi(2) - self.contact_power);
+        // Different turns can hit while an earlier collision rings.
+        // Accumulate their power even below the peak load that sets
+        // occupancy. The diffuse return has a slightly slower amplitude
+        // decay. Square that retention factor for energy.
+        let decay = 1. - 0.8 * (1. - self.tail);
+        self.coil_power = self.coil_power * decay * decay + transient * transient;
         if self.contact_power < 1e-24 {
             self.contact_power = 0.;
+        }
+        if self.coil_power < 1e-24 {
+            self.coil_power = 0.;
         }
         // Individual impacts stand out most on light strokes, before
         // many coils ring together. Fit the 15–30 ms burst relative to
         // the head. Both knees are empirical. The small power offset
         // leaves faint sympathetic motion near its original gain.
-        let occupancy = 1. + 6.25 * self.energy.powi(2);
+        let occupancy = 1. + 6.25 * self.peak.powi(2);
         let isolated = self.contact_power / (0.000025 + occupancy * self.contact_power);
-        // Both terms come from the same contacts. Keep the sharp
-        // compression burst, but allow less of its peak to reappear
-        // as sustained coil noise. Fit to paired top and bottom mics
-        // for both sticks and brushes, before either radiation path.
-        let texture =
-            (0.32 * self.diffusion + (4.7 + 6.4 * isolated) * self.contact_power.sqrt()).min(4.);
+        // Treat short bursts and scattered returns as incoherent.
+        // The two radiation gains are fitted to top/bottom pairs.
+        let burst = ((4.7 + 6.4 * isolated) * 1.22).powi(2) * self.contact_power;
+        let texture = (0.108 * 0.108 * self.coil_power + burst).min(16.).sqrt();
         (high, texture)
     }
 
@@ -300,9 +306,7 @@ impl Bed {
         let through_air = through_air - self.cavity_low;
         [
             self.gain
-                * (0.026 * high
-                    + 0.094 * texture * (self.shell - self.shell_low)
-                    + 0.63 * through_air),
+                * (0.026 * high + 0.094 * texture * (self.shell - self.shell_low) + through_air),
             self.gain * (0.023 * high + coil),
         ]
     }
@@ -363,6 +367,23 @@ mod tests {
     }
 
     #[test]
+    fn a_second_local_impact_adds_to_the_diffuse_wire_tail_below_peak_load() {
+        let mut single = Bed::default();
+        single.configure(Kit::default().pieces[SNARE]);
+        single.coils(1., 1.);
+        let mut repeated = single.clone();
+        single.coils(1., 0.);
+        repeated.coils(1., 0.25);
+        assert_eq!(single.peak, repeated.peak);
+        for _ in 0..2400 {
+            single.coils(0., 0.);
+            repeated.coils(0., 0.);
+        }
+        assert!(repeated.coil_power > single.coil_power);
+        assert!(repeated.coils(0., 0.).1 > single.coils(0., 0.).1);
+    }
+
+    #[test]
     fn broad_coil_beds_sustain_the_tail_unless_choked() {
         let mut p = Kit::default().pieces[SNARE];
         let mut tail = |count, tension| {
@@ -374,7 +395,7 @@ mod tests {
             for _ in 0..7200 {
                 bed.coils(0., 0.);
             }
-            bed.diffusion
+            bed.coil_power.sqrt()
         };
         let narrow = tail(16, 0.55);
         let wide = tail(30, 0.55);
@@ -483,8 +504,8 @@ mod tests {
         let mut bed = Bed::default();
         bed.configure(p);
         let mut voice = Voice::new(SNARE, p);
-        bed.energy = 0.5;
-        bed.diffusion = 0.5;
+        bed.peak = 0.5;
+        bed.coil_power = 0.5;
         let mut lifted = bed.clone();
         lifted.excursion = 0.002 * RATE;
         let quiet = lifted.sound(&voice.modes, &mut voice.bank, 0., 1.)[1];

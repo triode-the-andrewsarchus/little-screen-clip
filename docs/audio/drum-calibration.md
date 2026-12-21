@@ -2345,3 +2345,47 @@ buzz check (12 per wire state, by velocity thirds) likewise went
 from 5.20 to 3.80 dB off and 2.74 to 3.45 dB on over 30–300 ms.
 The earlier stick noise partly masked a shortage of sustained
 wire sound. Its return peaks were implausible even on the bare head.
+
+### Overlapping wire impacts
+
+Smoothing the peak of the summed wire force missed new local
+collisions below that peak. Keep peak loading for the occupancy
+estimate, accumulate decaying power from positive local contact
+changes and sum the short and scattered components in power. The
+decay rate for the diffuse amplitude is estimated at 80% of the
+peak loss per sample. The batter hears a stronger cavity return.
+The wire reaction on the lower head is unchanged. Both microphones
+still hear projections of the same impacts.
+
+Twelve trials included linear and power sums, different loss rates
+and cavity gains. With linear addition, a stronger cavity path got
+the MDLib wires-on buzz error down to 3.31 dB but raised ordinary
+top-mic error from 3.26 to 4.08 dB. The retained power sum gives
+the following tradeoffs against 7984dd1f3. These are calibration
+sets and differences of a few tenths of a dB are weak evidence.
+
+| Mean absolute error, dB | Before | After |
+| --- | ---: | ---: |
+| MDLib buzzes, wires on, 0–300 ms | 3.94 | 3.63 |
+| Virtuosity long buzz, wires on, 30–300 ms | 3.45 | 3.22 |
+| Paired stick high bands, top / bottom | 3.26 / 4.80 | 3.55 / 4.40 |
+| Paired brush high bands, top / bottom | 2.74 / 4.55 | 2.59 / 3.58 |
+| Both stick mics, all bands and broadband, 0–500 ms | 4.23 | 4.05 |
+| MDB whole passages / snare windows | 3.03 / 3.61 | 3.05 / 3.65 |
+
+The paired high bands use the four intervals in Wire bed and brush
+taps with the causal filters started at onset. The longer check
+extends the rebound windows to 300–500 ms and uses velocity thirds.
+In the longer check, DRSKit improved from 3.51 to 2.68 dB while
+CrocellKit worsened from 4.09 to 4.50. Heavy accents and the
+brightness of sustained rolls still vary considerably by library.
+
+I could identify all 15 recordings in shuffled pairs against the
+Studio model. These were the three strengths of each stick library,
+Big Rusty brush taps and Virtuosity long presses. The same renders
+recur, sometimes with very different drum tunings and noise floors.
+This informal check is sensitive to familiarity. Changing only the
+snare to the Arena construction lowered the top-mic 0–300 ms error
+from 2.46 to 2.22 dB for DRSKit and 3.60 to 3.23 for CrocellKit.
+Matching the roughly 142 Hz Big Rusty attack by retuning both heads
+of the Studio drum made its error worse, from 3.86 to 4.93 dB.
