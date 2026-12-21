@@ -273,41 +273,67 @@ fn solved_cup_launches_waves_without_bow_noise_and_clears_them_at_rest() {
     assert!(path.memory.iter().flatten().any(|x| x.abs() > 1e-5));
     assert_ne!(path.bend, 0.);
     assert!(path.ringing);
-    assert!(path.cup.iter().all(|m| m.x[0].abs() + m.y[0].abs() > 1e-8));
+    assert!(
+        path.treble
+            .iter()
+            .all(|m| m.x[0].abs() + m.y[0].abs() > 1e-8)
+    );
     v.wash.rest();
     let path = v.wash.scatter.as_ref().unwrap();
     assert!(!path.ringing);
-    assert!(path.cup.iter().all(|m| m.x == [0.; 2] && m.y == [0.; 2]));
+    assert!(path.treble.iter().all(|m| m.x == [0.; 2] && m.y == [0.; 2]));
     assert_eq!(path.packet, [0.; 2]);
     assert_eq!([path.drive, path.bend], [0.; 2]);
     assert!(path.memory.iter().flatten().all(|x| *x == 0.));
 }
 
 #[test]
-fn solved_ride_keeps_the_cup_load_on_each_tip_and_off_the_edge() {
+fn solved_ride_keeps_the_short_wave_load_on_each_tip_and_off_the_edge() {
     let (p, mut v) = on_blank(RIDE, Template::Plain);
-    for r in [0.62, 0.99] {
+    for (r, ringing) in [(0.62, true), (0.99, false)] {
         let mut bow = v.clone();
         bow.hit(p, r, 0.8, 0.);
         for _ in 0..256 {
             bow.frame(p, 0.);
         }
-        assert!(!bow.wash.scatter.as_ref().unwrap().ringing);
+        assert_eq!(bow.wash.scatter.as_ref().unwrap().ringing, ringing);
     }
     v.hit(p, 0.10, 0.6, 0.);
-    let first = v.hands.points[0].plate.cup;
+    let first = v.hands.points[0].plate.treble;
     v.hit(p, 0.18, 0.6, 0.);
-    let second = v.hands.points[0].plate.cup;
-    assert!(v.hands.points[1..].iter().any(|h| h.plate.cup == first));
+    let second = v.hands.points[0].plate.treble;
+    assert!(v.hands.points[1..].iter().any(|h| h.plate.treble == first));
     assert_ne!(first[0] / first[1], second[0] / second[1]);
     for _ in 0..256 {
         v.frame(p, 0.);
     }
-    let state = v.wash.scatter.as_ref().unwrap().cup.map(|m| m.y);
+    let state = v.wash.scatter.as_ref().unwrap().treble.map(|m| m.y);
     let mut revised = v.clone();
     revised.wash.rest();
     v.retune(&mut revised, p);
-    assert_eq!(v.wash.scatter.as_ref().unwrap().cup.map(|m| m.y), state);
+    assert_eq!(v.wash.scatter.as_ref().unwrap().treble.map(|m| m.y), state);
+}
+
+#[test]
+fn flat_ride_treble_follows_the_bow_without_a_bell_radius() {
+    let p = Kit::default().pieces[RIDE];
+    let mut d = Design::from_piece(p);
+    d.top.flat = true;
+    let s = Request::new(RIDE, p, d).solve(&|| false).unwrap();
+    let p = s.voicing(p);
+    assert_eq!(p.plate.bell, 0.);
+    let mut v = Voice::new(RIDE, p);
+    v.install(Some(Arc::new(s)), p);
+    let [inner, outer] = [0.36, 0.65].map(|r| {
+        v.hit(p, r, 0.7, 0.);
+        let patch = v.hands.points[0].plate.treble;
+        assert!(patch.iter().all(|x| x.is_finite() && *x > 0.));
+        for _ in 0..512 {
+            assert!(v.frame(p, 0.).into_iter().all(f32::is_finite));
+        }
+        patch
+    });
+    assert_ne!(inner, outer);
 }
 
 #[test]

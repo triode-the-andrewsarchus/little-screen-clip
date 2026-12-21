@@ -1,7 +1,7 @@
 //! First solve the smooth stock in separate Fourier orders. For a
 //! circular, unworked blank this is already the final eigensystem.
 use super::{Alloy, Disc, Mesh, TAU, metalwork::Face};
-use super::{CupBand, Plate};
+use super::{ContactBand, Plate};
 
 pub(super) const MAX_ORDER: usize = 40;
 const ELEMENTS: usize = 24;
@@ -178,23 +178,30 @@ pub(super) fn select(modes: &[Trial], n: usize) -> Vec<bool> {
     chosen
 }
 
-/// Representative short waves for the unresolved cup response. Rank
+/// Representative short waves for the unresolved contact response. Rank
 /// unused branches by radiated power under a local load. Sample several
 /// radii so a nodal circle at any one of them cannot hide a whole band.
-pub(super) fn cup_bands(
+pub(super) fn contact_bands(
     mesh: &Mesh,
     bell: f32,
     modes: &[Trial],
     chosen: &[bool],
     hats: bool,
-) -> [CupBand; 4] {
-    let mut bands = [CupBand::default(); 4];
-    if hats || bell <= 0. {
+) -> [ContactBand; 4] {
+    let mut bands = [ContactBand::default(); 4];
+    if hats {
         return bands;
     }
     let mut best = [0.; 4];
-    let radii: [f64; 4] =
-        std::array::from_fn(|i| f64::from((CupBand::START + i as f32 * CupBand::SPACING) * bell));
+    let bow: [f64; 4] =
+        std::array::from_fn(|i| f64::from(ContactBand::START + i as f32 * ContactBand::SPACING));
+    // Sample the same blank on both sides of the fold. On a flat
+    // ride use the bow itself to rank candidates.
+    let radii = if bell > 0. {
+        bow.map(|r| r * f64::from(bell))
+    } else {
+        bow
+    };
     for (t, &kept) in modes.iter().zip(chosen) {
         let hz = t.hz();
         if kept || !(5500. ..10500.).contains(&hz) {
@@ -208,9 +215,14 @@ pub(super) fn cup_bands(
             best[k] = power;
             // One branch represents a neighbourhood, so average its
             // local power with the patch mean before taking amplitude.
-            bands[k] = CupBand {
+            let gains = |samples: [f64; 4]| {
+                let mean = samples.iter().sum::<f64>() * 0.25;
+                samples.map(|w| (0.5 + 0.5 * w / mean.max(1e-15)).sqrt() as f32)
+            };
+            bands[k] = ContactBand {
                 hz: hz as f32,
-                gain: patch.map(|w| (0.5 + 0.5 * w / mean).sqrt() as f32),
+                cup: gains(patch),
+                bow: gains(bow.map(|r| mesh.axial(r, &t.vector).powi(2))),
             };
         }
     }

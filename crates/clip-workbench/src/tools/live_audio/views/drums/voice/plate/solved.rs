@@ -154,10 +154,15 @@ impl Voice {
         let [r, angle, v] = self.strike;
         // Keep the patch and velocity on this tip through its rebounds.
         // A rim blow also has zero bow focus, but cannot load the cup.
-        if self.id == RIDE && bell > 0. {
-            let scale = bell * (1. - self.wash.fine) / (1. + v);
-            self.hands.points[0].plate.cup =
-                solution.top.cup.map(|b| scale * b.at(r / p.plate.bell));
+        if self.id == RIDE {
+            let (radius, load) = if bell > 0. {
+                (r / p.plate.bell, bell / (1. + v))
+            } else {
+                (r, 0.28 * self.wash.bow)
+            };
+            let scale = load * (1. - self.wash.fine);
+            self.hands.points[0].plate.treble =
+                solution.top.treble.map(|b| scale * b.at(radius, bell > 0.));
         }
         let field = solution.sample(r, angle);
         let lathe = solution.top.sheet.lathe.at(r);
@@ -244,7 +249,7 @@ impl Wash {
                 // Approximate the unretained upper branches as short
                 // contact waves. Use the same mean shift and remaining
                 // power budget as the spray, outside the feedback loop.
-                for (m, band) in scatter.cup.iter_mut().zip(s.top.cup) {
+                for (m, band) in scatter.treble.iter_mut().zip(s.top.treble) {
                     let hz = band.hz * top.speed.powi(2);
                     let gain = 3.4 * (hz / 6600.).powi(2) * top.unresolved(hz);
                     m.configure(hz, 5400. / hz.max(1.), gain);

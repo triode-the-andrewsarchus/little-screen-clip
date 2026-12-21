@@ -2183,3 +2183,25 @@ the same six MDB excerpts, FusionJazz and Shadows envelope correlation
 each gained 0.005 while six-band error worsened by 0.004 and 0.058 dB.
 The other four were unchanged. Of 126 solved comparison WAVs, only
 the five ride articulations changed.
+
+#### Bow contact on the same ride
+
+The bow sounded like a click over a splash when the same stroke was
+repeated. Isolating the tip, rasp, solved modes and each drive into
+the returns showed that simply cutting the broadband components made
+the tail whistle. Sample the four short-wave branches across the bow
+as well as the bell, with separate radial weights. A flat ride uses
+the bow for selection. The bow sends less of each new contact into
+rasp and returning waves. The existing oscillators keep ringing
+through changes of stroke. Longer-lived extra partials produced
+too much persistent treble.
+
+Compared with e1c6f391f, the bow errors above moved from 2.87 to
+2.54 dB, 3.31 to 2.91, 1.37 to 1.54 and 4.40 to 3.75 respectively.
+Effective bands at 0–200 ms fell from 75 to 54, against group medians
+of 28–65. The bell and its roll were unchanged. In Shadows, band
+error increased from 4.11 to 4.25 dB while envelope correlation
+stayed at 0.803. In shuffled pairs I picked the recording in all six
+ride examples and nine of fifteen other comparisons. The ride still
+has a recognizable, unusually consistent shimmer. Familiarity with
+the renders and different recording chains limit this listening check.

@@ -86,7 +86,7 @@ impl Request {
             let population = finish::population(&list);
             let profile = face.profile(stock.plate);
             let chosen = blank::select(&list, (PARTS / stride).min(list.len()));
-            let cup = blank::cup_bands(&mesh, profile.bell, &list, &chosen, self.hats);
+            let treble = blank::contact_bands(&mesh, profile.bell, &list, &chosen, self.hats);
             let (trial, n) = blank::reduce(list, &chosen, sheet.symmetry != 0);
             if n == 0 {
                 return None;
@@ -131,7 +131,7 @@ impl Request {
                 [0.; 4]
             };
             Some(Skin {
-                cup,
+                treble,
                 flight,
                 finish,
                 sheet,
@@ -160,25 +160,27 @@ impl Request {
 }
 
 #[derive(Clone, Copy, Default)]
-pub struct CupBand {
+pub struct ContactBand {
     pub hz: f32,
-    gain: [f32; 4],
+    cup: [f32; 4],
+    bow: [f32; 4],
 }
 
-impl CupBand {
+impl ContactBand {
     const START: f32 = 0.32;
     const SPACING: f32 = 0.16;
 
     /// Same radial stations as the smooth blank projection.
-    pub fn at(&self, fraction: f32) -> f32 {
+    pub fn at(&self, fraction: f32, on_cup: bool) -> f32 {
+        let gain = if on_cup { self.cup } else { self.bow };
         let x = ((fraction - Self::START) / Self::SPACING).clamp(0., 3.);
         let i = (x as usize).min(2);
-        self.gain[i] + (x - i as f32) * (self.gain[i + 1] - self.gain[i])
+        gain[i] + (x - i as f32) * (gain[i + 1] - gain[i])
     }
 }
 
 pub struct Skin {
-    pub cup: [CupBand; 4],
+    pub treble: [ContactBand; 4],
     pub finish: finish::Finish,
     pub flight: [f32; 4],
     pub sheet: Sheet,

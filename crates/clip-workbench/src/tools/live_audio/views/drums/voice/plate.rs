@@ -7,7 +7,7 @@ mod aperture;
 pub(super) struct Blow {
     excitation: [f32; 3],
     bow: f32,
-    cup: [f32; 4],
+    treble: [f32; 4],
     shoulder: bool,
 }
 pub(super) use aperture::Aperture;
@@ -496,8 +496,12 @@ impl Voice {
                 && path.path[0] != 0
             {
                 let pulse = attack * impulse * (1. - self.wash.drilled);
-                path.excite_cup(pulse, blow.cup);
-                let drive = pulse * (3.2 - 1.8 * bow);
+                path.excite_treble(pulse, blow.treble);
+                // Some of the bow impulse now leaves through the
+                // short contact bands instead of broadband spray.
+                let patch = bow * self.wash.bow_spread;
+                rasp *= 1. - 0.4 * patch;
+                let drive = pulse * (3.2 - 1.8 * bow - 0.35 * patch);
                 path.drive = (path.drive + drive * (1. - self.wash.edge)).min(4.);
             }
             self.wash
@@ -1629,7 +1633,7 @@ impl Wash {
                     head: 0,
                     impulse: 0.,
                     bend: 0.,
-                    cup: [Resonator::default(); 4],
+                    treble: [Resonator::default(); 4],
                     ringing: false,
                     packet: [0.; 2],
                     drive: 0.,
@@ -1724,7 +1728,7 @@ impl Wash {
             // mic samples a smaller area. Its existing distance-dependent
             // focus blends back to the far field. These two gains are
             // calibrated radiation weights, not extra energy in the loop.
-            out[1] = (1. - 0.68 * amount) * bright + scatter.cup_sound(loss);
+            out[1] = (1. - 0.68 * amount) * bright + scatter.treble_sound(loss);
             *local += 3.6 * amount * bright;
         }
         out
@@ -1753,8 +1757,12 @@ impl Wash {
         let tap = self.decay_tip(loss);
         let mut ping = (tap * 0.38 + 0.86 * attack) * self.smooth;
         let drive = noise * (tap + 0.36 * attack);
-        for m in &mut self.bands[2..] {
-            m.y[0] += m.params.weight * drive;
+        // On the bow, leave space around the lower contact band
+        // for the coherent waves. Colour the new input only.
+        let spread = self.bow_spread * self.bow;
+        let weights = [1. - 0.25 * spread, 1. + 0.8 * spread];
+        for (m, amount) in self.bands[2..].iter_mut().zip(weights) {
+            m.y[0] += m.params.weight * drive * amount;
             m.step(loss);
             ping += m.x[0];
         }
@@ -1939,7 +1947,7 @@ impl Wash {
         self.bow_spread = prepared.bow_spread;
         self.fast_loss = prepared.fast_loss;
         if let (Some(s), Some(next)) = (&mut self.scatter, &prepared.scatter) {
-            for (m, prepared) in s.cup.iter_mut().zip(&next.cup) {
+            for (m, prepared) in s.treble.iter_mut().zip(&next.treble) {
                 m.retune(prepared);
             }
             s.turn = next.turn;
@@ -2189,7 +2197,7 @@ struct PlateScatter {
     impulse: f32,
     phase: [[f32; 4]; 2],
     bend: f32,
-    cup: [Resonator; 4],
+    treble: [Resonator; 4],
     ringing: bool,
     packet: Pair,
     drive: f32,
@@ -2204,7 +2212,7 @@ impl PlateScatter {
         self.packet = [0.; 2];
         self.drive = 0.;
         self.ringing = false;
-        for m in &mut self.cup {
+        for m in &mut self.treble {
             m.x = [0.; 2];
             m.y = [0.; 2];
         }
@@ -2314,19 +2322,19 @@ impl PlateScatter {
         0.35 * self.impulse * hiss
     }
 
-    fn excite_cup(&mut self, pulse: f32, patch: [f32; 4]) {
-        for (m, gain) in self.cup.iter_mut().zip(patch) {
+    fn excite_treble(&mut self, pulse: f32, patch: [f32; 4]) {
+        for (m, gain) in self.treble.iter_mut().zip(patch) {
             let kick = m.params.weight * gain * pulse;
             self.ringing |= kick > 0.;
             m.y[0] = (m.y[0] + kick).min(2.);
         }
     }
 
-    fn cup_sound(&mut self, loss: f32) -> f32 {
+    fn treble_sound(&mut self, loss: f32) -> f32 {
         let mut out = 0.;
         if self.ringing {
             self.ringing = false;
-            for m in &mut self.cup {
+            for m in &mut self.treble {
                 m.step(loss);
                 self.ringing |= m.x[0].abs() + m.y[0].abs() > 1e-10;
                 out += m.y[0];
@@ -2344,7 +2352,7 @@ impl PlateScatter {
         if self.packet[0].abs() + self.packet[1].abs() < 1e-12 {
             self.packet = [0.; 2];
         }
-        let force = self.packet[0] - self.packet[1] + 0.4 * pulse;
+        let force = self.packet[0] - self.packet[1] + 0.38 * pulse;
         self.reflect(force, loss, 0.31 * rate, [0.81, 0.36], 520. * body)
     }
 

@@ -255,7 +255,7 @@ fn mic_and_pedal_edits_reuse_geometry_and_cancellation_can_interrupt_a_solve() {
 }
 
 #[test]
-fn cup_bands_use_distinct_unretained_branches_of_the_current_blank() {
+fn contact_bands_use_distinct_unretained_branches_of_the_current_blank() {
     let request = crash_request(metalwork::Template::Plain);
     let solve = |diameter| {
         let stock = blank::Stock {
@@ -265,14 +265,14 @@ fn cup_bands_use_distinct_unretained_branches_of_the_current_blank() {
         let mesh = stock.mesh(&request.design.top);
         let list = blank::candidates(&mesh, &|| false).unwrap();
         let mask = blank::select(&list, PARTS);
-        let bands = blank::cup_bands(&mesh, stock.plate.bell, &list, &mask, false);
+        let bands = blank::contact_bands(&mesh, stock.plate.bell, &list, &mask, false);
         for b in bands {
             assert!(
                 list.iter()
                     .zip(&mask)
                     .any(|(m, &used)| !used && m.hz() as f32 == b.hz)
             );
-            assert!(b.at(0.).is_finite() && b.at(1.).is_finite());
+            assert!(b.at(0., true).is_finite() && b.at(1., false).is_finite());
         }
         let hz = bands.map(|b| b.hz);
         assert!(hz.windows(2).all(|x| x[1] > x[0]));
