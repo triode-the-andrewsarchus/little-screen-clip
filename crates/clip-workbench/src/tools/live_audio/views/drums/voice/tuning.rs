@@ -32,7 +32,12 @@ impl Voice {
                 self.rim_contact.retune(&prepared.rim_contact);
                 // Only the stand and squeezed air are configured by the
                 // hat. Other hoops belong to particular live articulations.
-                for (hoop, next) in self.hoop.iter_mut().zip(&prepared.hoop).take(2) {
+                for (hoop, next) in self
+                    .hoop
+                    .iter_mut()
+                    .zip(&prepared.hoop)
+                    .take(HAT_RESONANCES)
+                {
                     hoop.retune(next);
                 }
             }

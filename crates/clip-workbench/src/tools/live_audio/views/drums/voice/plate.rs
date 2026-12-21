@@ -63,6 +63,19 @@ fn cup_response(hz: f32, p: Piece) -> f32 {
     1. / (1. + ((hz - center) / (0.18 * center)).powi(2))
 }
 
+// Concentrate a cup strike around the stiff bell. On rides the
+// second bending band also contributes to the initial metallic ping.
+// The bell diameter shifts both bands without retuning the whole plate.
+fn cup_contact(id: usize, hz: f32, p: Piece) -> f32 {
+    let ping = cup_response(hz, p);
+    if id == RIDE {
+        let upper = cup_response(0.55 * hz, p);
+        0.05 + 7.1 * ping.powi(2) + 4.6 * upper.powi(2)
+    } else {
+        0.078 + 6.5 * ping * ping.sqrt()
+    }
+}
+
 // Relative venting fitted to crash demos, not open area percentages.
 // Six and eight large cutouts remove comparable fractions of the disc.
 // Dense bores vent the plate even near the cup.
@@ -79,14 +92,14 @@ fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
             // Keep the low note of a completely separated upper plate.
             let mid = 1. / (1. + ((hz * p.size / 14. - 2360.) / 970.).powi(4));
             (
-                (0.94 - 0.56 * p.open + 0.06 * p.open.powi(8))
+                (0.94 - 0.56 * p.open + 0.18 * p.open.powi(8))
                     * (1. + (1.02 * p.open - 0.53) * mid),
-                1140. * 14. / p.size * p.open * (1. - 0.43 * p.open.powi(6)),
+                1140. * 14. / p.size * p.open * (1. - 0.77 * p.open.powi(6)),
             )
         }
-        SPLASH if p.holes == 0 => (1.22, 2180. * 18. / p.size),
+        SPLASH if p.holes == 0 => (1.06, 2180. * 18. / p.size),
         SPLASH => (0.58, 2550. * 18. / p.size),
-        CHINA if p.holes == 0 => (0.80, 3010. * 18. / p.size),
+        CHINA if p.holes == 0 => (0.94, 2750. * 18. / p.size),
         CHINA => (0.70, 3150. * 18. / p.size),
         RIDE => (0.70, 500. * 21. / p.size),
         CRASH if p.holes == 0 => {
@@ -250,11 +263,15 @@ impl Voice {
                 self.rim_contact.geometry(s, p);
             }
             let vent = self.rim_contact.vent;
-            self.hoop[0].configure(61., 0.19, 0.38);
+            // Foot motion also loads the lower stand through the linkage.
+            // Opposite residues model relative motion at the clutch. The
+            // low thump builds after impact as the two modes dephase.
+            self.hoop[0].configure(61., 0.26, 0.54);
+            self.hoop[2].configure(75., 0.26, -0.48);
             self.hoop[1].configure(
                 (165. + 90. * vent) * 14. / p.size,
                 0.25 - 0.04 * vent,
-                0.26 - 0.04 * vent,
+                0.186 - 0.016 * vent,
             );
         }
         // Effective bending mass. Integrating a linear radial taper
@@ -416,8 +433,8 @@ impl Voice {
             let (contact, ring) = match self.id {
                 // The thin splash needs a short direct edge transient before
                 // its faster wash. Preserve the original inner bow contact.
-                SPLASH => (0.90 - 0.12 * bow, 0.21 + 0.26 * bow),
-                CHINA => (0.13 + 1.17 * bow, 0.52 + 0.26 * bow),
+                SPLASH => (0.65 + 0.13 * bow, 0.16 + 0.31 * bow),
+                CHINA => (0.10 + 1.20 * bow, 0.40 + 0.38 * bow),
                 _ => (0.13 + 1.06 * bow, 0.56 + 0.63 * bow),
             };
             // Even well-vented plates have a local stick contact.
@@ -429,11 +446,11 @@ impl Voice {
         if blow.shoulder {
             self.wash.shoulder(wash * impulse, p.open);
         } else if self.id == HAT {
-            // With the rims in contact, a tap also compresses the air
-            // between the plates. Share the same vented mode as the pedal.
-            let air = &mut self.hoop[1];
-            let pulse = air.params.weight * self.wash.pair_contact * impulse * attack;
-            air.y[0] = (air.y[0] + 1.6 * pulse).min(1.5);
+            // A clamped pair transmits some of the tap to the stand.
+            // The vented squeeze pulse belongs to pedal closure only.
+            let stand = &mut self.hoop[0];
+            let pulse = self.wash.pair_contact * impulse * attack;
+            stand.y[0] = (stand.y[0] + 0.24 * pulse).min(1.5);
             // Separate the short stick contact from flexural vibration.
             self.wash.directional = (self.wash.directional + attack * impulse).min(1.5);
             self.wash.hat_ring = (self.wash.hat_ring + wash * impulse).min(1.5);
@@ -495,12 +512,7 @@ impl Voice {
         for k in 0..self.count {
             let scatter = self.rand();
             let m = &mut self.modes[k];
-            // A large bell radiates more in the middle band. Its presence
-            // need not shift every frequency of the plate.
-            let ping = cup_response(m.hz, p);
-            // At the cup the rim cannot flex as far. Concentrate
-            // force around the shorter, stiffer cup resonances.
-            let bell_gain = bell * (0.078 + 6.5 * ping * ping.sqrt());
+            let bell_gain = bell * cup_contact(self.id, m.hz, p);
             let tip = 1. / (1. + (m.hz / cutoff).powi(2));
             let (order, spatial) = surface::radial(self.id, k, r);
             let edge = spatial * (1. - bell).powi(2) * (0.6 + r) * (1. + flange * 0.7);
@@ -516,8 +528,8 @@ impl Voice {
                 // The simple radial shape favours circular modes too
                 // strongly away from the edge. Broaden the bow response
                 // in the measured 2–4 kHz region, retaining the low flex.
-                let mobility = 1. / (1. + ((m.hz - 3200.) / 950.).powi(4));
-                let focus = (2.76 - 2. * g.hammer) * order.min(3) as f32 * mobility - 0.68;
+                let mobility = 1. / (1. + ((m.hz - 3500.) / 1530.).powi(4));
+                let focus = (2.20 - 1.5 * g.hammer) * order.min(3) as f32 * mobility - 0.68;
                 let upper = ((m.hz / ride_flex_hz(p) - 1.) * 2.).clamp(0., 1.);
                 edge * (1. + self.wash.bow * focus * upper)
             } else if self.id == CRASH && p.holes == 0 {
@@ -652,7 +664,7 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_hat_tap_drives_the_air_pulse_more_than_a_separated_pair() {
+    fn a_closed_hat_tap_drives_the_stand_more_than_a_separated_pair() {
         let energy = [0., 1.].map(|open| {
             let p = Piece {
                 open,
@@ -663,7 +675,9 @@ mod tests {
             let mut sum = 0.;
             for _ in 0..960 {
                 voice.frame(p, 0.);
-                sum += voice.hoop[1].x[0].powi(2);
+                sum += voice.hoop[0].x[0].powi(2);
+                assert_eq!(voice.hoop[1].x, [0.; 2]);
+                assert_eq!(voice.hoop[2].x, [0.; 2]);
             }
             sum
         });
@@ -1558,13 +1572,13 @@ impl Wash {
             self.bow_drive.rotate_right(1);
             self.bow_drive[0] = hiss;
             let [plate, bright] = scatter.reflect::<1>(self.directional, packet, loss, loss_rate);
-            out[0] += 0.82 * (1. - 0.3 * amount) * plate;
+            out[0] += 1.22 * (1. - 0.3 * amount) * plate;
             // Short waves mostly cancel across the whole plate. A spot
             // mic samples a smaller area. Its existing distance-dependent
             // focus blends back to the far field. These two gains are
             // calibrated radiation weights, not extra energy in the loop.
             out[1] = (1. - 0.55 * amount) * bright;
-            *local += 3.5 * amount * bright;
+            *local += 5.6 * amount * bright;
         }
         out
     }
@@ -1685,7 +1699,7 @@ impl Wash {
         let rattle = rubbing * (grain - self.smooth);
         // The foot and stick excite the same upper bending clusters.
         // Keep the rim response out of the stick hardness filter.
-        let rim = 0.45 * burst * hiss;
+        let rim = 0.65 * burst * hiss;
         // The lowest group of bending waves is constrained by the
         // other plate. Its short-wave neighbours remain mobile.
         self.bands[0].y[0] -= self.bands[0].params.weight * 0.83 * contact * hiss * stick_drive;
@@ -1720,7 +1734,7 @@ impl Wash {
             + (0.25 + 0.42 * reflected) * returned[0]
             + diffuse.sqrt() * paired
             + (hiss - 0.74 * self.smooth) * (diffuse * (sizzle + 1.14 * spray) + 3.4 * tip)
-            + (0.85 + 0.65 * open * open + 0.14 * loose)
+            + (0.85 + 1.30 * open.powi(4) + 0.14 * loose)
                 * (self.bright_out - 0.4 * self.bright)
                 * ring;
         let onset = contact * tip * foot_noise * (6. - 4.5 * touch);
@@ -1728,7 +1742,7 @@ impl Wash {
             [
                 stick,
                 pedal
-                    + 0.45 * burst * (foot_noise - self.smooth)
+                    + 0.49 * burst * (foot_noise - self.smooth)
                     + rattle
                     + (1.65 + 2.5 * reflected) * returned[1],
             ],
@@ -1837,15 +1851,15 @@ impl Wash {
             }
             SPLASH if p.holes == 0 => (
                 1.30,
-                [0.46, 0.80, 0.92, 1.29],
-                [0.20, 0.34, 0.79, 0.40],
-                3.7,
+                [0.24, 0.80, 0.92, 1.29],
+                [0.31, 0.40, 0.74, 0.40],
+                2.6,
             ),
             CHINA if p.holes == 0 => (
                 0.78,
-                [0.37, 0.82, 1.11, 1.63],
-                [0.30, 0.46, 0.66, 0.33],
-                1.55,
+                [0.32, 0.78, 1.03, 1.55],
+                [0.41, 0.52, 0.57, 0.24],
+                1.85,
             ),
             SPLASH => (
                 1.30,
@@ -2184,6 +2198,7 @@ pub(super) struct RimContact {
     vent: f32,
     level: f32,
     burst: f32,
+    radiation: f32,
     speed: f32,
     active: bool,
 }
@@ -2317,10 +2332,13 @@ impl RimContact {
         // sectors meet. Faster closures brighten the burst and exhaust
         // the contact energy sooner. Leave a slower, quieter tail.
         let rate = 0.00008
-            + (0.00030 + 0.00072 * self.speed + 0.00016 * self.vent) * (104. * self.level).min(1.);
+            + (0.00036 + 0.00082 * self.speed + 0.00016 * self.vent) * (104. * self.level).min(1.);
         self.level *= loss * (1. - rate);
         self.burst =
             loss * (self.burst + rate * (self.level * (2.0 + 5.0 * self.speed) - self.burst));
-        self.burst * (0.93 + 0.10 * self.vent)
+        // The first few sectors move locally before the whole rim
+        // radiates. Smooth over another 7 ms, also during retriggers.
+        self.radiation = loss * (self.radiation + 0.003 * (self.burst - self.radiation));
+        self.radiation * (1.22 + 0.10 * self.vent)
     }
 }
