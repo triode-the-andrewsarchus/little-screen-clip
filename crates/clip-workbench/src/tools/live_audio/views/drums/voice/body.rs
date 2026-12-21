@@ -506,6 +506,17 @@ impl Body {
         }
     }
 
+    // The two lowest structural clusters move the head and hoop together.
+    // Estimate their shared loss into the strainer with a 50 g effective
+    // mass. Apply once to fresh rotations, never to the ringing state.
+    pub(super) fn load_strainer(&mut self, drag: f32) {
+        let retention = 1. / (1. + drag / 0.050);
+        for k in 0..6 {
+            self.phase.sin[k] *= retention;
+            self.phase.cos[k] *= retention;
+        }
+    }
+
     fn excite(&mut self, force: f32) {
         for i in 0..GROUPS {
             self.y
@@ -635,6 +646,26 @@ mod tests {
         body.scatter_kettle(1.);
         body.rest();
         assert!((0..512).all(|_| body.scatter_kettle(0.) == 0.));
+    }
+
+    #[test]
+    fn releasing_the_strainer_unloads_the_lower_structural_pairs() {
+        let mut p = Kit::default().pieces[SNARE];
+        let mut voice = Voice::new(SNARE, p);
+        let decay = |v: &Voice, k: usize| {
+            let phase = &v.body.as_ref().unwrap().phase;
+            phase.cos[k].hypot(phase.sin[k])
+        };
+        let loaded = decay(&voice, 0);
+        voice.configure(p);
+        assert_eq!(decay(&voice, 0), loaded);
+        let overtone = decay(&voice, 6);
+        p.released = true;
+        let mut open = Voice::new(SNARE, p);
+        voice.retune(&mut open, p);
+        assert!(decay(&voice, 0) > loaded);
+        assert_eq!(decay(&voice, 0), decay(&open, 0));
+        assert_eq!(decay(&voice, 6), overtone);
     }
 
     #[test]

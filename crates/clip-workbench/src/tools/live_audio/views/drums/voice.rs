@@ -422,16 +422,16 @@ impl Voice {
                 }
             }
         }
-        if let Some(bed) = &mut self.bed {
-            bed.configure(p);
-        }
+        let wire_drag = self.bed.as_mut().map_or(0., |bed| bed.configure(p));
         if let Some(body) = &mut self.body {
             body.configure(self.id, p);
             if self.id == KICK {
                 body.configure_port(p, self.modes[11].hz);
+            } else if wire_drag > 0. {
+                body.load_strainer(wire_drag);
             }
         }
-        self.configure_radiation(p);
+        self.configure_radiation(p, wire_drag);
         self.aim(
             p,
             &Projection::prepare(self.id, None, spots, self.construction.as_deref()),
@@ -447,7 +447,7 @@ impl Voice {
             );
         }
     }
-    fn configure_radiation(&mut self, p: Piece) {
+    fn configure_radiation(&mut self, p: Piece, wire_drag: f32) {
         let area = PI * (p.size * 0.0127).powi(2);
         let load = 0.016 + 0.06 * area;
         let double = p.two_heads(self.id);
@@ -456,11 +456,6 @@ impl Voice {
         } else {
             1.
         };
-        let wire_drag = self
-            .bed
-            .as_deref()
-            .filter(|_| p.wires_engaged())
-            .map_or(0., wires::Bed::head_drag);
         let lower = self.modes[0].participation;
         let upper = self.modes[14].participation;
         let batter = self.modes[1].participation;
@@ -1578,7 +1573,10 @@ impl Voice {
             // The hard bead radiates a brief crack near peak compression.
             // Keep the diffuse return separate so quiet rebounds can still
             // excite the head and wires without another full-strength click.
-            SNARE => detail + 0.0000132 * self.low * self.force.min(100.).powi(2),
+            SNARE => {
+                let grain = self.low + 0.25 * (noise - self.low);
+                detail + 0.00002376 * grain * self.force.min(100.).powi(2)
+            }
             2..=4 => self.body.as_mut().map_or(detail, |body| {
                 body.tom_click(self.low, self.attack, self.force, self.strike[2])
             }),

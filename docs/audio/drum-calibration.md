@@ -3400,3 +3400,69 @@ a perceptual ranking of the four tips from these scores.
 All 132 release comparisons in each cymbal mode produced finite,
 non-silent audio within full scale. Only the twelve timpani renders
 per mode changed relative to e521d112a.
+
+### Snare contact across the bed and lower shell groups
+
+A listening report suggested comparing how long a narrow note remains
+prominent, as well as comparing broad band levels. In the high-velocity
+Studio maple centre fixture the strongest contiguous 70 Hz above 400
+Hz remained centred near 853 Hz from 55 to 320 ms. Silencing only the
+radiated wire pressure left it intact. Muting the structural bank removed
+it. At other strike angles a different peak near the bottom of the
+analysis band persisted. The quadrupole can move the underside of the
+head under the wires, but neither its displacement nor its reaction
+was included at the contact points.
+
+Project both quadrupole axes at the actual strand offsets, returning the
+impulse through those same shapes. Retain the estimated underside
+participation. Apply the existing unresolved strainer drag independently
+to the two low structural clusters, with an effective modal mass of
+50 g. This is an estimate of loading on coupled hoop and head motion,
+not a measurement of the hoop mass. Unloading leaves the upper clusters
+alone. A separate increase in broadband bead pressure follows squared
+contact force, with one quarter of the unfiltered grain mixed back in.
+There is no new noise generator or second strike.
+
+Compare 29 DRSKit, 98 CrocellKit and 40 Big Rusty top-mic hits in
+thirds by velocity with 24 model hits in three groups. Use the same
+velocity and angle variation as the half-open hat check, around radius
+0.30. Start at 9% of the initial peak after high-pass filtering at 45 Hz.
+Use Hann windows bounded by 0–22, 20–60, 55–120, 120–210 and 210–320 ms
+at 24 kHz. Find the strongest 70 Hz interval within 400–6000 Hz relative
+to total window power on an interpolated 1 Hz grid. For spread, take
+exp of the Shannon entropy in nats of 80 normalized 70 Hz bins.
+Compare medians per group, averaging errors equally over libraries,
+times and velocity groups. The envelope measure uses broadband and
+75–370, 370–1500, 1500–4000 and 4000–8500 Hz relative to broadband
+0–30 ms with boundaries at 0, 5, 15, 30, 60, 100, 180, 300 and 500 ms.
+
+| Studio maple | Peak error (dB) | Spread error (bins) | Envelope error (dB) |
+| --- | ---: | ---: | ---: |
+| e4883b5cb | 3.02 | 14.6 | 3.82 |
+| Quadrupole only | 2.82 | 14.2 | 3.89 |
+| With strainer load | 2.63 | 12.8 | 3.90 |
+| With bead adjustment | 2.63 | 12.8 | 3.92 |
+
+For the loudest third the strongest 70 Hz interval inside 740–1420 Hz
+at 210–320 ms moved from −10.6 to −14.6 dB. The references gave
+−23.1, −28.0 and −14.8 dB. At 0–5 ms, 3.5–8.5 kHz moved from −25.0
+to −23.3 dB against −17.5, −24.5 and −35.2 dB. The new attack is
+still far from the brightest example. Reducing all structural decay
+times by about a third overcorrected the peak measure on centre hits.
+Spreading the shell impulse over the rising contact alone changed little.
+Peak errors on preset indices 1 and 3 rose from 3.25 and 2.65 to 3.41
+and 2.80 dB. A single kit is a poor target for all three libraries.
+
+In 23 MDB performances with solved plates and half-open hats on OHH
+events, six-band error changed from 2.77 to 2.74 dB in the first ten
+seconds and 3.21 to 3.18 in the next ten. Short-time spectral errors
+were 4.36 to 4.37 and 4.76 to 4.76 dB. Across 491 annotated SD, SDF
+and SDNS events the strongest roughly 70 Hz interval in the full mix
+at 80–180 ms was already weaker than in the recordings. Its absolute
+error increased from 4.47 to 4.70 dB. These windows include other
+instruments. The case for the change rests on contact consistency
+and isolated tonal persistence, with mixed results in context.
+
+Both 132-clip release sets remained finite, non-silent and within
+full scale. Only the 27 snare articulations per set changed versus
+e4883b5cb. The wires-off stick strike still gets the bead change.

@@ -5,6 +5,8 @@ use super::*;
 
 const LANES: usize = 4;
 const POINTS: usize = 11;
+// Piston, two dipole axes, concentric ring and two quadrupole axes.
+type Profile = [f32; 6];
 pub type Positions = [[f32; POINTS]; LANES];
 
 #[derive(Clone, Default)]
@@ -12,7 +14,7 @@ struct Strand {
     position: [f32; POINTS],
     speed: [f32; POINTS],
     load: [f32; POINTS],
-    shape: [[f32; 4]; POINTS],
+    shape: [Profile; POINTS],
     travel: f32,
 }
 #[derive(Clone, Default)]
@@ -115,7 +117,8 @@ impl Bed {
         }
     }
 
-    pub fn configure(&mut self, p: Piece) {
+    // Return the residual load shared by the head and hoop projections.
+    pub fn configure(&mut self, p: Piece) -> f32 {
         self.cavity.configure(p);
         let t = p.wire_tension;
         let kind = p.variant;
@@ -135,12 +138,16 @@ impl Bed {
             for (j, b) in s.shape.iter_mut().enumerate() {
                 let y = reach * (2. * j as f32 / (POINTS - 1) as f32 - 1.);
                 let r = x.hypot(y);
-                let dipole = surface::basis(SNARE, 1, r, y.atan2(x));
+                let angle = y.atan2(x);
+                let dipole = surface::basis(SNARE, 1, r, angle);
+                let quad = surface::basis(SNARE, 2, r, angle);
                 *b = [
                     surface::radial(SNARE, 0, r).1,
                     dipole[0],
                     dipole[1],
                     surface::radial(SNARE, 3, r).1,
+                    quad[0],
+                    quad[1],
                 ];
             }
         }
@@ -162,15 +169,18 @@ impl Bed {
         let relative = (p.wires as f32 / 20.).clamp(0.65, 1.65);
         let decay = (0.00033 + 0.00017 * t) / relative.powf(0.6);
         self.tail = 1. - (decay + p.wire_choke() * (0.00090 - decay));
-        if !p.wires_engaged() {
+        if p.wires_engaged() {
+            self.head_drag()
+        } else {
             self.damp();
+            0.
         }
     }
     // Residual drag from unresolved coil motion, separate from the
     // normal impulses of the four strings. Approximate the viscous
     // load with the strand loss scale. Project the local velocity
     // and its reaction through the same fundamental shape.
-    pub(super) fn head_drag(&self) -> f32 {
+    fn head_drag(&self) -> f32 {
         let overlap: f32 = self
             .lanes
             .iter()
@@ -218,7 +228,7 @@ impl Bed {
         self.last = 0.;
     }
     pub fn sound(&mut self, modes: &[Mode], bank: &mut Motion, grain: f32, bottom: f32) -> Pair {
-        // Project both pairs onto the bottom head using the same
+        // Project the moving modes onto the bottom head using the same
         // coefficients as the underside mic and the reaction below.
         let q = |k: usize| {
             let m = &modes[k];
@@ -231,10 +241,12 @@ impl Bed {
             q(1)[0] + q(12)[0],
             q(1)[1] + q(12)[1],
             q(3)[0],
+            q(2)[0],
+            q(2)[1],
         ];
         let mut impact = 0.;
         let mut power = 0.;
-        let mut reaction = [0.; 4];
+        let mut reaction = Profile::default();
         for lane in &mut self.lanes {
             let (force, pulses) = lane.advance(shape, self.spring, self.loss, &mut reaction);
             impact += force;
@@ -249,6 +261,7 @@ impl Bed {
             (1, reaction[1], reaction[2]),
             (12, reaction[1], reaction[2]),
             (3, reaction[3], 0.),
+            (2, reaction[4], reaction[5]),
         ] {
             let gain = modes[k].underside * bank.inverse_mass[k];
             bank.y.add(k, gain, [normal, tangent]);
@@ -351,10 +364,10 @@ impl Bed {
 impl Strand {
     fn advance(
         &mut self,
-        head: [f32; 4],
+        head: Profile,
         spring: f32,
         loss: f32,
-        reaction: &mut [f32; 4],
+        reaction: &mut Profile,
     ) -> (f32, f32) {
         let mut power = 0.;
         let mut total = 0.;
@@ -362,7 +375,7 @@ impl Strand {
             let x = self.position[i];
             let curvature = self.position[i - 1] + self.position[i + 1] - 2. * x;
             let b = self.shape[i];
-            let surface = b[0] * head[0] + b[1] * head[1] + b[2] * head[2] + b[3] * head[3];
+            let surface: f32 = b.into_iter().zip(head).map(|(a, x)| a * x).sum();
             let force = spring * (surface - x).max(0.);
             self.speed[i] = self.speed[i] * loss + self.travel * curvature + force;
             for (j, v) in reaction.iter_mut().enumerate() {
@@ -385,6 +398,33 @@ impl Strand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_quadrupole_axes_push_the_wires_and_receive_their_reaction() {
+        let p = Kit::default().pieces[SNARE];
+        for axis in 0..2 {
+            let mut v = Voice::new(SNARE, p);
+            let bed = v.bed.as_mut().unwrap();
+            let mode = v.modes[2];
+            let mut displacement = [0.; 2];
+            displacement[axis] = -0.1;
+            v.bank.x.set(2, displacement);
+            let motion = displacement[axis] * mode.underside * RATE / (TAU * mode.hz);
+            let expected: f32 = bed
+                .lanes
+                .iter()
+                .flat_map(|lane| &lane.shape[1..POINTS - 1])
+                .map(|b| b[4 + axis] * bed.spring * (motion * b[4 + axis]).max(0.))
+                .sum();
+            let impulse = -expected * bed.node_mass / LANES as f32;
+            bed.sound(&v.modes, &mut v.bank, 0., 0.);
+            let response = v.bank.y.pair(2)[axis];
+            assert!(response > 0.);
+            assert!(
+                (response / (impulse * mode.underside * v.bank.inverse_mass[2]) - 1.).abs() < 1e-5
+            );
+        }
+    }
 
     #[test]
     fn split_bed_moves_the_contact_points_without_adding_wire_mass() {
@@ -558,7 +598,7 @@ mod tests {
         held.load[1] = 0.1;
         let mut rocking = held.clone();
         rocking.position.swap(1, 2);
-        let step = |s: &mut Strand| s.advance([0.; 4], 0.1, 1., &mut [0.; 4]);
+        let step = |s: &mut Strand| s.advance(Profile::default(), 0.1, 1., &mut Profile::default());
         let (force, steady) = step(&mut held);
         let (same_force, burst) = step(&mut rocking);
         assert_eq!(force, same_force);
