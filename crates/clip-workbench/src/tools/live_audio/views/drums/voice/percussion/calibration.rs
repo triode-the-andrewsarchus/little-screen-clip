@@ -67,3 +67,25 @@ fn render_percussion_comparisons() {
         }
     }
 }
+
+#[test]
+fn recorded_pitch_and_sustain_landmarks_survive_construction_edits() {
+    for (inches, peak) in [(24., 83.), (32., 64.)] {
+        let mut b = Build::new(Gong);
+        b.body[0] = inches * 2.54;
+        b.body[2..5].copy_from_slice(&[1.5, 0., 0.]);
+        let (hz, t, _) = b.partial(0);
+        assert!((hz - peak).abs() < 5. && t * b.decay_scale() > 20.);
+    }
+    let d = Build::new(Djembe);
+    let (air, _, level) = d.partial(8);
+    assert!((59.0..70.).contains(&air) && level > d.partial(0).2);
+    let bars = Build::new(Vibraphone);
+    assert!(bars.partial(0).1 * bars.decay_scale() > 9.);
+    let mut tongue = Build::new(SteelTongue);
+    tongue.body[0] = 41.;
+    assert!(tongue.partial(18).2 > tongue.partial(0).2);
+    assert!((tongue.partial(18).0 - 440.).abs() < 6.);
+    tongue.body[0] = 57.;
+    assert!(tongue.partial(18).2 < tongue.partial(0).2);
+}

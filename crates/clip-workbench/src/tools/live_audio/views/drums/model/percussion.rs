@@ -122,7 +122,7 @@ impl Family {
     pub fn parameters(self) -> [Parameter; 6] {
         use Parameter as P;
         let port = P("Port", 25., 180., 110., " mm");
-        let length = P("Length", 100., 420., 220., " mm");
+        let length = P("Length", 100., 420., 210., " mm");
         let tuning = P("Root", 32., 81., 50., " MIDI");
         let oct = P("Overtone", -80., 80., 0., " ct");
         let width = P("Width", 35., 220., 80., " mm");
@@ -132,7 +132,7 @@ impl Family {
         let beads = P("Bead rows", 2., 18., 9., "");
         let wall = P("Wall", 0.5, 3.5, 1.2, " mm");
         let fundamental = P("Low bar", 40., 81., 60., " MIDI");
-        let cut = P("Undercut", 0., 100., 86., " %");
+        let cut = P("Undercut", 0., 100., 100., " %");
         let tube = P("Tube trim", -20., 20., 0., " %");
         match self {
             Gong => [
@@ -146,8 +146,8 @@ impl Family {
             Bongos => [
                 P("Macho", 12., 22., 17., " cm"),
                 P("Hembra", 16., 29., 22., " cm"),
-                tension,
-                P("Low tension", 300., 4800., 1120., " N/m"),
+                P("Tension", 300., 4800., 2650., " N/m"),
+                P("Low tension", 300., 4800., 3300., " N/m"),
                 mass,
                 depth,
             ],
@@ -155,7 +155,7 @@ impl Family {
                 P("Diameter", 18., 42., 31., " cm"),
                 tension,
                 mass,
-                P("Bowl", 4., 36., 14., " L"),
+                P("Bowl", 4., 36., 18., " L"),
                 P("Throat", 5., 18., 11., " cm"),
                 P("Stem", 10., 50., 29., " cm"),
             ],
@@ -170,7 +170,7 @@ impl Family {
             Cajon => [
                 P("Width", 18., 44., 30., " cm"),
                 P("Height", 28., 65., 49., " cm"),
-                depth,
+                P("Depth", 6., 44., 30., " cm"),
                 P("Tapa", 1.5, 7., 3., " mm"),
                 port,
                 P("Snare", 0., 100., 53., " %"),
@@ -197,7 +197,7 @@ impl Family {
                 P("Height", 25., 130., 56., " mm"),
                 P("Slit depth", 12., 93., 72., " %"),
                 P("Slit gap", 2., 20., 7., " mm"),
-                P("Roof", 3., 19., 8., " mm"),
+                P("Roof", 3., 19., 4., " mm"),
             ],
             Handpan => [
                 tuning,

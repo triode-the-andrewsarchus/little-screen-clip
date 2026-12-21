@@ -39,14 +39,35 @@ impl Build {
         let ratios = [1., 1.593, 2.136, 2.296, 2.653, 2.917, 3.156, 3.5];
         if j < 8 {
             let r = ratios[j];
-            (root * r, 0.68 / r.sqrt(), 0.67 / r)
+            // The open goblet radiates its bass primarily through the
+            // throat. The first asymmetric skin mode carries the rim tone.
+            let weight = if self.family == Djembe {
+                match j {
+                    0 => 0.23,
+                    1 => 0.83,
+                    _ => 0.42 / r,
+                }
+            } else {
+                0.67 / r
+            };
+            let t = match (self.family, big, j) {
+                (Djembe, _, 1) => 1.15,
+                (Bongos, false, 0) => 1.06,
+                (Bongos, true, 0) => 0.54,
+                _ => 0.72,
+            };
+            (root * r, t / r.sqrt(), weight)
         } else if j == 8 {
             let air = if self.family == Djembe {
                 helmholtz(d, 10. * e, 10. * f)
             } else {
                 placement::SOUND_SPEED / (0.04 * (f + size * 0.3))
             };
-            (air, 0.44, 0.8 * self.coupling.sqrt())
+            if self.family == Djembe {
+                (air, 0.69, 1.55 * self.coupling.sqrt())
+            } else {
+                (air, 0.44, 0.56 * self.coupling.sqrt())
+            }
         } else {
             (self.speed() * 0.052 / (size * 0.01), 0.23, 0.12)
         }
@@ -64,8 +85,12 @@ impl Build {
                 let support = 1. + (d - 22.4).abs() * 0.24;
                 (
                     hz * r,
-                    0.26 / (support * r.sqrt()),
-                    if k < 5 { 0.9 / r } else { f * 0.009 / r },
+                    0.31 / (support * r.sqrt()),
+                    if k < 5 {
+                        0.9 / r.sqrt()
+                    } else {
+                        f * 0.013 / r.sqrt()
+                    },
                 )
             }
             Block => {
@@ -82,8 +107,12 @@ impl Build {
                     };
                     (
                         hz * ratios[(k - 1) % 5],
-                        0.22 / r.sqrt(),
-                        if k == 1 { 0.94 } else { 0.26 / r.sqrt() },
+                        0.32 / ratios[(k - 1) % 5].sqrt(),
+                        if k == 1 {
+                            0.94
+                        } else {
+                            0.065 / ratios[(k - 1) % 5]
+                        },
                     )
                 }
             }
@@ -91,15 +120,16 @@ impl Build {
                 if k == 0 {
                     return (
                         helmholtz(a * b * c * 0.001, e, 10.),
-                        0.37,
-                        self.coupling.sqrt(),
+                        1.13,
+                        self.coupling.sqrt() * 1.48,
                     );
                 }
                 let u = 1 + (k - 1) % 4;
                 let v = 1 + (k - 1) / 4;
                 let bend = PI * 0.5 * speed * d * 0.001 / (12. * (1. - 0.3f32.powi(2))).sqrt();
-                let hz = bend * ((100. * u as f32 / a).powi(2) + (100. * v as f32 / b).powi(2));
-                (hz, 0.29 / (k as f32).powf(0.18), 0.64 / (k as f32).sqrt())
+                let hz =
+                    1.26 * bend * ((100. * u as f32 / a).powi(2) + (100. * v as f32 / b).powi(2));
+                (hz, 0.42 / (k as f32).powf(0.18), 0.58 / k as f32)
             }
         }
     }
@@ -117,7 +147,7 @@ impl Build {
                 let hz = ((root * (1. + 0.34 * m)).powi(2) + (longitudinal * m * 0.29).powi(2))
                     .sqrt()
                     / (1. + f / 210.);
-                (hz, 0.94 / (1. + n * 0.16), 0.68 / (1. + m * 0.55))
+                (hz, 0.36 / (1. + n * 0.16), 0.68 / (1. + m * 0.55))
             }
             Cabasa => {
                 // Thin cylindrical shell with circumferential and longitudinal
@@ -126,18 +156,30 @@ impl Build {
                 let axial = speed * c * 0.001 * PI / (2. * 12f32.sqrt())
                     * ((k % 3) as f32 / (b * 0.01)).powi(2);
                 (
-                    tone * (1. + 0.39 * n) + axial,
+                    tone * (1. + 0.49 * n) + axial,
                     0.046 / (1. + n * 0.1),
-                    0.32 / (1. + n * 0.15),
+                    0.085 * n / (1. + n * 0.06),
                 )
             }
             _ => {
                 let radius = a * 0.005;
                 let bend = speed * b * 0.001 / (TAU * radius.powi(2) * 3.3);
                 let crown = speed * c * 0.01 / (TAU * radius.powi(2));
-                let root = (bend * 5.2).hypot(crown * 0.38) * (1. + (d + e * 0.25) / a);
-                let ratio = 1. + 0.37 * n + 0.011 * n * n + 0.063 * (n * 2.38).sin();
-                (root * ratio, 10. / (1. + 0.135 * n), 0.65 / (1. + 0.31 * n))
+                // Effective in-plane stiffness from forming and work hardening.
+                // A flat, thin wind gong still has a membrane-like branch
+                // scaling as 1/D. The former pure bending model scaled as 1/D².
+                let tension = speed * 0.00682 / radius;
+                let root =
+                    (bend * 5.2).hypot(crown * 0.26).hypot(tension) * (1. + (d + e * 0.25) / a);
+                let ratio = 1. + 0.42 * n + 0.007 * n * n + 0.063 * (n * 2.38).sin();
+                // The four-lobed family projects strongly on a turned rim.
+                let w = match k {
+                    0 => 0.56 / (1. + d * 0.32),
+                    4 => 0.48 + 0.032 * d,
+                    8 => 0.63,
+                    _ => 0.39 / (1. + 0.29 * n),
+                };
+                (root * ratio, 29. / (1. + 0.11 * n), w)
             }
         }
     }
@@ -152,7 +194,14 @@ impl Build {
         let bar = Complex32::new(-6.908 / t, TAU * hz);
         let air = Complex32::new(-PI * tube / q, TAU * tube);
         let delta = (bar - air) * 0.5;
-        let coupling = self.coupling * TAU * hz * 0.012;
+        let coupling = self.coupling
+            * TAU
+            * hz
+            * if self.family == Vibraphone {
+                0.0025
+            } else {
+                0.006
+            };
         let mut split = (delta * delta - coupling * coupling).sqrt();
         // Follow the pole nearest the uncoupled bar, even for a tube
         // with a longer decay than the bar at the bottom of the range.
@@ -180,12 +229,16 @@ impl Build {
             let (thickness, cut, trim) = if vibes { (b, c, d) } else { (c, d, e) };
             let ratio = if vibes { 4. } else { 3. };
             let width = if vibes { 38. } else { b };
-            let t = if vibes { 5.8 } else { 0.72 } * (thickness / 16.).sqrt();
+            let t = if vibes {
+                18.
+            } else {
+                (1.95 * 350. / hz).clamp(0.32, 3.)
+            } * (thickness / 16.).sqrt();
             let tuned = 2.756 + (ratio - 2.756) * cut / 100.;
             let q = if vibes { 32. } else { f };
             return match j {
                 0 | 1 => self.bar_tube(hz, t, trim, q, j),
-                2 => (hz * tuned, t * 0.52, 0.31 * (38. / width).sqrt()),
+                2 => (hz * tuned, t * 0.52, 0.16 * (38. / width).sqrt()),
                 _ => (
                     hz * (5.404 + if vibes { 4.596 } else { 0.596 } * cut / 100.),
                     t * 0.19,
@@ -198,18 +251,31 @@ impl Build {
         }
         let t = match self.family {
             Handpan => 3.4,
-            SteelTongue => 5.9,
-            _ => 1.32,
+            SteelTongue => 9.4,
+            _ => 1.82,
         };
-        let ratio = match self.family {
-            Handpan => [1., 2., 3., 4.82],
-            SteelTongue => [1., 2., 3., 5.],
-            _ => [1., 3.21, 6.267, 9.24],
-        }[j];
+        // Low steel tongues have strong split-tongue overtones, often
+        // louder than the nominal note. The smaller fields favor the octave.
+        let (ratios, weights) = match self.family {
+            Handpan => ([1., 2., 3., 4.82], [0.82, 0.14, 0.08, 0.045]),
+            SteelTongue if hz < 156. => ([1., 2.5, 5., 6.], [0.27, 0.39, 0.82, 0.23]),
+            SteelTongue => ([1., 2., 3., 4.], [0.82, 0.46, 0.16, 0.2]),
+            _ => ([1., 3.21, 6.267, 9.24], [0.82, 0.053, 0.025, 0.012]),
+        };
+        let ratio = ratios[j];
         let size = if self.family == Handpan { 54. } else { 35. };
-        let weight = [0.82, 0.34, 0.23, 0.085][j] * (size / b).sqrt();
+        let weight = weights[j] * (size / b).sqrt();
         let hz = hz * ratio * if j == 0 { 1. } else { 2f32.powf(f / 1200.) };
-        (hz, t * (1. + 0.04 * c) / ratio.sqrt(), weight)
+        (
+            hz,
+            t * (1. + 0.04 * c)
+                / if self.family == SteelTongue {
+                    ratio.powf(0.2)
+                } else {
+                    ratio.sqrt()
+                },
+            weight,
+        )
     }
     fn partial(self, k: usize) -> (f32, f32, f32) {
         match self.family {
@@ -242,7 +308,7 @@ impl Build {
             Gong => {
                 let order = k % 8;
                 let phi = angle * order as f32;
-                let radial = (PI * r * (k / 8) as f32).cos()
+                let radial = (PI * r * (k / 8) as f32 * 1.38).cos()
                     * if order == 0 {
                         1.
                     } else {
@@ -355,14 +421,25 @@ impl Voice {
             self.bank.y.first[k] += pressure * q[0];
             self.bank.y.second[k] += pressure * q[1];
         }
-        self.attack += v * (0.012 + 0.047 * sharp);
-        self.attack_decay = Mode::loss(0.025);
+        // Broadband impact left after the resolved modes. The contact
+        // time and radiation of a hard bar strike differ markedly from
+        // a finger on a tuned shell or a padded gong beater.
+        let (gain, duration) = match b.family {
+            Gong => (0.11, 0.016),
+            Handpan | WoodTongue => (0.16, 0.022),
+            Bongos if b.zone(r, angle) == 0 => (1.7, 0.057),
+            SteelTongue => (1.4, 0.068),
+            Xylophone => (3.4, 0.042),
+            _ => (1., 0.025),
+        };
+        self.attack = (self.attack + gain * v * (0.012 + 0.047 * sharp)).min(0.65);
+        self.attack_decay = Mode::loss(duration);
         match b.family {
-            Bongos | Djembe => self.attack += v * edge.powi(4) * 0.32,
-            Cajon => self.rasp += v * (0.25 + edge) * b.body[5] * 0.003,
+            Bongos | Djembe => self.attack = (self.attack + v * edge.powi(4) * 0.32).min(0.65),
+            Cajon => self.rasp += v * (0.45 + edge) * b.body[5] * 0.009,
             Cabasa => {
                 self.rasp = (self.rasp + v).min(2.);
-                self.attack_decay = Mode::loss(0.002 * b.body[5]);
+                self.attack_decay = Mode::loss(0.003 * b.body[5]);
             }
             Gong => self.glide = (self.glide + v * v * 0.046).min(0.09),
             _ => {}
@@ -383,7 +460,7 @@ impl Voice {
         let a = self.control_clock as usize % 6;
         let j = 6 + self.control_clock as usize % (PARTS - 6);
         let vel = &mut self.bank.y.first;
-        let theta = vel[a] * intensity * 0.085;
+        let theta = vel[a] * intensity * 0.029;
         let (s, c) = theta.sin_cos();
         (vel[a], vel[j]) = (vel[a] * c - vel[j] * s, vel[j] * c + vel[a] * s);
     }
@@ -414,7 +491,7 @@ impl Voice {
             }
             Cajon => {
                 let slap = (self.bank.y.first[1].abs() - 0.07).max(0.);
-                self.rasp = (self.rasp * 0.9989).max(slap * b.body[5] * 0.002);
+                self.rasp = (self.rasp * 0.99969).max(slap * b.body[5] * 0.002);
                 detail += (noise - self.low) * self.rasp;
                 self.low = 0.7 * self.low + 0.3 * noise;
             }
