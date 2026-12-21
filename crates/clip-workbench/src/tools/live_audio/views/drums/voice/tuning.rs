@@ -30,14 +30,8 @@ impl Voice {
             if self.id == HAT {
                 std::mem::swap(&mut self.aperture, &mut prepared.aperture);
                 self.rim_contact.retune(&prepared.rim_contact);
-                // Only the stand and squeezed air are configured by the
-                // hat. Other hoops belong to particular live articulations.
-                for (hoop, next) in self
-                    .hoop
-                    .iter_mut()
-                    .zip(&prepared.hoop)
-                    .take(HAT_RESONANCES)
-                {
+                // The clutch responds to the stick independently of pedal travel.
+                for (hoop, next) in self.hoop.iter_mut().zip(&prepared.hoop) {
                     hoop.retune(next);
                 }
             }

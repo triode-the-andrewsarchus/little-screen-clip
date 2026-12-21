@@ -262,16 +262,19 @@ impl Voice {
             if let Some(s) = &self.construction {
                 self.rim_contact.geometry(s, p);
             }
+            // The top plate also loads the clutch. Scale its fitted band
+            // down with diameter, independently of the foot linkage.
+            self.hoop[3].configure(235. * 14. / p.size, 0.54, 0.);
             let vent = self.rim_contact.vent;
             // Foot motion also loads the lower stand through the linkage.
             // Opposite residues model relative motion at the clutch. The
             // low thump builds after impact as the two modes dephase.
-            self.hoop[0].configure(61., 0.26, 0.54);
-            self.hoop[2].configure(75., 0.26, -0.48);
+            self.hoop[0].configure(61., 0.28, 0.55);
+            self.hoop[2].configure(75., 0.28, -0.54);
             self.hoop[1].configure(
                 (165. + 90. * vent) * 14. / p.size,
-                0.25 - 0.04 * vent,
-                0.186 - 0.016 * vent,
+                0.42 - 0.07 * vent,
+                0.33 - 0.06 * vent,
             );
         }
         // Effective bending mass. Integrating a linear radial taper
@@ -360,40 +363,29 @@ impl Voice {
             // Perforated cups spread the impulse into the wash instead
             // of concentrating the contact sound in a dark ping.
             let cup = (1. - self.wash.fine) * (1. - bow);
-            self.wash.tip_band = 0.77 - 0.49 * cup + 0.075 * tilt * bow;
-            excitation[0] *= (1. + 0.30 * rim) * (1. + 2.5 * cup);
+            self.wash.tip_band = 0.77 - 0.49 * cup + 0.12 * tilt * bow;
+            // Solved cups already radiate a local ping through the modal
+            // pickup. Leave less of the same contact in the diffuse path.
+            let (cup_attack, cup_wash) = if self.wash.solved_ride {
+                (1.38, 1. - 0.18 * cup)
+            } else {
+                (2.5, 1.)
+            };
+            excitation[0] *= (1. + 0.30 * rim) * (1. + cup_attack * cup);
             excitation[1] *= (1. - 0.78 * rim) * (0.1 + 0.9 * bow);
             // Gentle bow strokes excite fewer short wavelengths.
             let pressure = 1. - (1. - v) * self.wash.bow;
             self.wash.tip_band *= 0.77 + 0.23 * pressure;
             excitation[2] *= 0.61 + 0.39 * pressure;
-            excitation[0] *= 1. + 0.18 * tilt;
-            excitation[1] *= 1. + 0.12 * tilt;
-            excitation[2] *= 1. + 0.18 * tilt;
+            excitation[2] *= cup_wash;
+            excitation[0] *= 1. + 0.21 * tilt;
+            excitation[1] *= 1. + 0.06 * tilt;
+            excitation[2] *= 1. + 0.21 * tilt;
             if self.wash.fine > 0. {
                 excitation[2] *= 1. + 2. * (1. - bow) * self.wash.fine;
             }
         } else if self.id == HAT {
-            if p.tip != SHOULDER && p.stick < 4 {
-                // A glancing strike near the rim trades a sharp tick
-                // for a wider patch of rubbing edges. The local angle
-                // varies with the same incidence drawn for tip colour.
-                let pressed = self.wash.pair_contact * (1. - p.open);
-                let grazing = ((r - 0.45) * 2.5 + 0.68 * tilt).clamp(0., 1.);
-                excitation[0] *= 1. - pressed * (0.14 + 0.73 * grazing);
-                excitation[2] *= 1. + pressed * (0.22 - 0.12 * grazing);
-                // A light tap leaves the contact patch clamped. Stronger
-                // strikes briefly unload it, letting the shimmer carry.
-                self.wash.pressure_loss =
-                    pressed * (0.00032 * (1. - grazing) + 0.00033 * (1. - v).powi(2));
-            } else if p.tip != SHOULDER {
-                self.wash.pressure_loss = 0.;
-            }
-            self.wash.tip_band = if p.tip == SHOULDER {
-                0.
-            } else {
-                v + 0.10 * tilt
-            };
+            self.hat_excitation(p, r, v, tilt);
         } else {
             // Only the free edge transfers most of the impulse into
             // a wash. The upturned China flange starts farther in.
@@ -414,6 +406,41 @@ impl Voice {
             excitation[2] *= wash * (1. + 0.42 * tilt);
         }
     }
+
+    fn hat_excitation(&mut self, p: Piece, r: f32, v: f32, tilt: f32) {
+        if p.tip == SHOULDER {
+            self.wash.tip_band = 0.;
+            return;
+        }
+        self.wash.tip_band = v + 0.12 * tilt;
+        if p.stick >= 4 {
+            self.wash.pressure_loss = 0.;
+            return;
+        }
+        let excitation = &mut self.hands.points[0].plate.excitation;
+        // A glancing strike near the rim trades a sharp tick
+        // for a wider patch of rubbing edges. The local angle
+        // varies with the same incidence drawn for tip colour.
+        let pressed = self.wash.pair_contact * (1. - p.open);
+        // Clamping redirects energy into short contact waves. Fit
+        // their level against whole-kit playback, where the solved
+        // pair loses more coherent bow radiation than the simple pair.
+        let contact = if self.construction.is_some() {
+            1.14 + 1.07 * pressed
+        } else {
+            1. + 0.83 * pressed
+        };
+        for gain in excitation.iter_mut() {
+            *gain *= contact;
+        }
+        let grazing = ((r - 0.45) * 2.5 + 0.68 * tilt).clamp(0., 1.);
+        excitation[0] *= 1. - pressed * (0.10 + 0.48 * grazing);
+        excitation[2] *= 1. - pressed * (0.25 + 0.12 * grazing);
+        // A light tap leaves the contact patch clamped. Stronger
+        // strikes briefly unload it, letting the shimmer carry.
+        self.wash.pressure_loss = pressed * (0.00020 * (1. - grazing) + 0.00033 * (1. - v).powi(2));
+    }
+
     pub(super) fn plate_contact(&mut self, p: Piece, impulse: f32, blow: Blow) {
         let [mut attack, mut rasp, mut wash] = blow.excitation;
         if self.id == RIDE {
@@ -450,7 +477,9 @@ impl Voice {
             // The vented squeeze pulse belongs to pedal closure only.
             let stand = &mut self.hoop[0];
             let pulse = self.wash.pair_contact * impulse * attack;
-            stand.y[0] = (stand.y[0] + 0.24 * pulse).min(1.5);
+            stand.y[0] = (stand.y[0] + 0.23 * pulse).min(1.5);
+            let upper = &mut self.hoop[3];
+            upper.y[0] = (upper.y[0] + 0.28 * pulse).min(1.5);
             // Separate the short stick contact from flexural vibration.
             self.wash.directional = (self.wash.directional + attack * impulse).min(1.5);
             self.wash.hat_ring = (self.wash.hat_ring + wash * impulse).min(1.5);
@@ -459,18 +488,28 @@ impl Voice {
         }
     }
 
+    // Use the same contact for the impulse and feedback. Take the two
+    // offsets from different bits without advancing the audio noise stream.
+    fn tip_point(&self, p: Piece, mut r: f32, mut angle: f32) -> (f32, f32) {
+        if p.stick < 4 {
+            let radius = p.size * 0.0127;
+            if matches!(self.id, RIDE | CRASH) {
+                let offset = self.noise as i32 as f32 / 2147483648.;
+                r = (r + 0.005 * offset / radius).clamp(0., 1.);
+            }
+            // Resolve tangential spread on the actual blank. Taper the
+            // 4 mm arc near the hub and project back onto playable metal.
+            if self.construction.is_some() {
+                let tangent = self.noise.rotate_left(13) as i32 as f32 / 2147483648.;
+                angle += 0.004 * tangent / (r.max(0.1) * radius);
+            }
+        }
+        self.metal_point(p, r, angle)
+    }
+
     pub(super) fn metal_hit(&mut self, p: Piece, r: f32, angle: f32, v: f32) {
         self.grip.manual = false;
-        // Allow a few millimeters of contact spread about the selected
-        // point. Use it for both impulse and feedback, keeping the played
-        // articulation, input velocity and the plate's tuning intact.
-        let r = if matches!(self.id, RIDE | CRASH) && p.stick < 4 {
-            let offset = self.noise as i32 as f32 / 2147483648.;
-            (r + 0.005 * offset / (p.size * 0.0127)).clamp(0., 1.)
-        } else {
-            r
-        };
-        let (r, angle) = self.metal_point(p, r, angle);
+        let (r, angle) = self.tip_point(p, r, angle);
         if p.holes != 0 || self.construction.is_some() {
             self.strike = [r, angle, v];
         }
@@ -661,6 +700,28 @@ mod tests {
                 replay.hands.points[0].plate.excitation
             );
         }
+    }
+
+    #[test]
+    fn clutch_follows_the_top_plate_without_retriggering_on_a_pedal_note() {
+        let mut p = Kit::default().pieces[HAT];
+        p.open = 0.;
+        let mut v = Voice::new(HAT, p);
+        v.foot(0.9);
+        assert_eq!(v.hoop[3].y, [0.; 2]);
+        v.hit(p, 0.64, 0.73, 0.);
+        for _ in 0..96 {
+            v.frame(p, 0.);
+        }
+        let motion = v.hoop[3].x;
+        assert_ne!(motion, [0.; 2]);
+        p.size += 2.;
+        let mut revised = Voice::new(HAT, p);
+        let hz = revised.hoop[3].params.hz;
+        assert!(hz < v.hoop[3].params.hz);
+        v.retune(&mut revised, p);
+        assert_eq!(v.hoop[3].x, motion);
+        assert_eq!(v.hoop[3].params.hz, hz);
     }
 
     #[test]
@@ -1577,8 +1638,8 @@ impl Wash {
             // mic samples a smaller area. Its existing distance-dependent
             // focus blends back to the far field. These two gains are
             // calibrated radiation weights, not extra energy in the loop.
-            out[1] = (1. - 0.55 * amount) * bright;
-            *local += 5.6 * amount * bright;
+            out[1] = (1. - 0.62 * amount) * bright;
+            *local += 4.5 * amount * bright;
         }
         out
     }
@@ -1681,7 +1742,7 @@ impl Wash {
         let contact = self.pair_contact * (1. - open);
         self.hat_ring *= self.fast_loss
             * loss
-            * (1. - 0.00012 * self.pair_contact - self.pressure_loss * contact);
+            * (1. - 0.00006 * self.pair_contact - self.pressure_loss * contact);
         let touch = self.tip_band.clamp(0., 1.);
         let scatter = contact * (1. - touch);
         let spray = self.hat_ring
@@ -1733,7 +1794,8 @@ impl Wash {
         let stick = shoulder
             + (0.25 + 0.42 * reflected) * returned[0]
             + diffuse.sqrt() * paired
-            + (hiss - 0.74 * self.smooth) * (diffuse * (sizzle + 1.14 * spray) + 3.4 * tip)
+            + (hiss - 0.74 * self.smooth)
+                * (diffuse * (sizzle + 1.14 * spray) + (3.4 + 2.4 * contact) * tip)
             + (0.85 + 1.30 * open.powi(4) + 0.14 * loose)
                 * (self.bright_out - 0.4 * self.bright)
                 * ring;
@@ -1841,7 +1903,7 @@ impl Wash {
                 // Two clusters of upper bending modes on each plate.
                 // Pressure across the edges broadens both pairs.
                 let bottom = g.bottom_ratio;
-                let q = 6. + 10. * p.open;
+                let q = 2.5 + 13.5 * p.open;
                 (
                     1.,
                     [0.28, 0.39 * bottom, 0.86, bottom],
@@ -2337,8 +2399,8 @@ impl RimContact {
         self.burst =
             loss * (self.burst + rate * (self.level * (2.0 + 5.0 * self.speed) - self.burst));
         // The first few sectors move locally before the whole rim
-        // radiates. Smooth over another 7 ms, also during retriggers.
-        self.radiation = loss * (self.radiation + 0.003 * (self.burst - self.radiation));
+        // radiates. Smooth over another 10 ms, also during retriggers.
+        self.radiation = loss * (self.radiation + 0.0021 * (self.burst - self.radiation));
         self.radiation * (1.22 + 0.10 * self.vent)
     }
 }

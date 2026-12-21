@@ -30,7 +30,7 @@ const KICK_RESPONSE: f32 = 1.;
 // Fitted to the buildup of the first few ms in cross-stick recordings.
 const RIM_AXIS: f32 = 1.21;
 // Two stand modes and the air pulse between the plates.
-const HAT_RESONANCES: usize = 3;
+const PEDAL_RESONANCES: usize = 3;
 
 // Four short Schroeder allpasses for unresolved propagation paths
 // inside a drum and out to the microphones.
@@ -1093,7 +1093,7 @@ impl Voice {
         // should not trigger a chick. Integrate through the contact zone
         // so a single foot note and a series of CC4 steps both work.
         let close = ((1. - new).powi(5) - (1. - old).powi(5)).max(0.);
-        for m in &mut self.hoop[..HAT_RESONANCES] {
+        for m in &mut self.hoop[..PEDAL_RESONANCES] {
             m.y[0] = (m.y[0] + m.params.weight * close * speed).clamp(-1.5, 1.5);
         }
         let release = (new - old).max(0.);
@@ -1677,7 +1677,7 @@ impl Voice {
                 0.38 + 0.16 * self.wash.fine
             }
         } else {
-            0.625 + 0.146 * self.wash.tip_band + 0.046 * (1. - p.open)
+            0.37 + 0.10 * self.wash.tip_band + 0.24 * p.open
         };
         let mut stick = p;
         if self.shoulder {

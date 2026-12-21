@@ -58,6 +58,28 @@ fn contact_motion_and_microphone_share_the_solved_axes_even_after_a_second_hit()
 }
 
 #[test]
+fn solved_hat_repeats_move_across_the_bow_without_changing_velocity() {
+    let (p, mut v) = on_blank(HAT, Template::Plain);
+    let mut replay = v.clone();
+    let mut previous = None;
+    for _ in 0..5 {
+        for voice in [&mut v, &mut replay] {
+            voice.hit(p, 0.64, 0.73, 0.);
+            for _ in 0..720 {
+                voice.frame(p, 0.);
+            }
+        }
+        let [r, a, velocity] = v.strike;
+        assert_eq!(velocity, 0.73);
+        assert!(r * a.abs() * p.size * 0.0127 <= 0.00401);
+        assert_ne!(previous, Some(a));
+        assert_eq!(v.strike, replay.strike);
+        assert_eq!(v.field(), replay.field());
+        previous = Some(a);
+    }
+}
+
+#[test]
 fn waves_at_the_sector_count_seat_at_troughs_with_an_open_air_path() {
     let p = Kit::default().pieces[HAT];
     let mut d = Design::from_piece(p);

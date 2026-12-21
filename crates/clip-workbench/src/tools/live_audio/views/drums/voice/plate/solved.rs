@@ -10,14 +10,23 @@ fn bands(hz: f32, lo: f32, hi: f32, [a, b, c]: [f32; 3]) -> f32 {
     b + (a - b) * low + (c - b) * high
 }
 
-// The paired plates radiate together at long wavelengths. A sparse
-// retained bank needs more relative weight there than at coincidence.
+// Shorten the band of coherent long-wave radiation when both rims
+// touch. Otherwise the sparse lower modes dominate the closed tick.
 // For a heavy ride, soften the persistent middle register instead.
 pub(super) fn projection(id: usize, p: Piece, hz: f32) -> f32 {
     let f = hz * p.size / 18.;
     match id {
-        HAT => bands(f, 895., 2100., [2.35 + p.open, 1.65, 1.65]),
-        RIDE => bands(f, 690., 2550., [0.96, 0.46, 1.48]),
+        HAT => bands(
+            f,
+            425. + 300. * p.open,
+            2250.,
+            [
+                2.2 + 0.5 * p.open,
+                0.32 + 0.70 * p.open,
+                1.08 + 0.12 * p.open,
+            ],
+        ),
+        RIDE => bands(f, 690., 2200., [1.16, 0.42, 1.42]),
         SPLASH => bands(f, 490., 1430., [1.63, 0.61, 1.04]),
         CHINA => bands(f, 760., 2400., [1.5, 1.52, 1.08]),
         _ => bands(f, 820., 2300., [1.18, 0.68, 1.12]),
@@ -97,7 +106,9 @@ pub(super) fn drive(id: usize, p: Piece, r: f32, f: Family, opening: f32) -> f32
         let edge = ((r - 0.70) / 0.22).clamp(0., 1.);
         let bell = 1. - (r / p.plate.bell.max(0.001)).min(1.);
         let flex = 1. / (1. + ((f.hz / ride_flex_hz(p) - 1.) / 0.30).powi(4));
-        (1. + 3.65 * flex * edge) * (1. + 2.3 * bell * cup_response(f.hz, p))
+        // Broad neighbouring bands rather than a single ringing partial.
+        let cup = 2.6 * cup_response(f.hz, p) + 0.70 * cup_response(1.42 * f.hz, p);
+        (1. + 3.65 * flex * edge) * (1. + bell * cup)
     } else if id == CRASH {
         // A broad shoulder stroke drives the low pulse on the solid
         // outer bow. An opening vents this pulse before the wash.
