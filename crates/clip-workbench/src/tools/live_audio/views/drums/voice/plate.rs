@@ -1634,6 +1634,7 @@ pub(super) struct Wash {
     bow: f32,
     hat_ring: f32,
     hat_edge: f32,
+    hat_mobility: f32,
     rim_energy: f32,
     rim_radiation: f32,
     rim_drive: f32,
@@ -1880,17 +1881,16 @@ impl Wash {
         loss: f32,
         open: f32,
         burst: f32,
-        movement: Option<f32>,
+        movement: f32,
     ) -> (Pair, f32) {
         // The two plates rub and rattle in contact. When separated the
         // short wavelengths die away first, exposing a darker wash.
         // At the end of the pedal travel the plates separate completely.
         // Stick attack survives even as the rubbing sound disappears.
         let free = open.powi(10);
-        // The calibrated pair already has persistent short waves in
-        // its fixed returns. Use less release there than on a solved
-        // bow, where motion redirects those returns between transits.
-        let lift = open * open * (1. - self.fine) * if movement.is_some() { 1. } else { 0.5 };
+        // Return more short-wave energy as the moving bow redirects
+        // reflections. Fixed paths need less to sustain their partials.
+        let lift = open * open * (1. - self.fine) * (0.5 + 0.5 * self.hat_mobility);
         // Both rims unload together on a foot splash. The short waves
         // radiate without continuing to bend just the upper plate.
         self.rebound *= loss * self.fast_loss;
@@ -1969,7 +1969,7 @@ impl Wash {
             // contributions steer the same energy-preserving rotation.
             self.rim_drive = self.rim_drive.min(contact);
             let sensitivity = 900. * lift / (1. + 5.4 * lift) + 640. * self.rim_drive;
-            let motion = sensitivity * movement.unwrap_or_default();
+            let motion = sensitivity * movement * self.hat_mobility;
             returned = scatter.reflect(force, loss, 0.91 * damping, [0.54; 2], motion);
             reflected = 0.58 * travel + 0.34 * contact;
         }
@@ -2022,6 +2022,7 @@ impl Wash {
         self.dispersion = prepared.dispersion;
         self.crossover = prepared.crossover;
         self.pair_contact = prepared.pair_contact;
+        self.hat_mobility = prepared.hat_mobility;
         self.bow_spread = prepared.bow_spread;
         self.fast_loss = prepared.fast_loss;
         if let (Some(s), Some(next)) = (&mut self.scatter, &prepared.scatter) {
@@ -2056,6 +2057,10 @@ impl Wash {
         self.dispersion = 1.;
         if id == HAT {
             self.pair_contact = 1. / (1. + (p.open * 13.).powi(2));
+            // In the calibrated bank, unresolved roughness also drives
+            // the low modes. Use the free-rim fraction to avoid steering
+            // the wave paths with that noise while the plates graze.
+            self.hat_mobility = p.open.powi(10);
             self.configure_bands(id, p);
             self.fast_loss = 1. - 0.000032 - 0.00006 * (p.open.powi(2) + p.damping);
             return;

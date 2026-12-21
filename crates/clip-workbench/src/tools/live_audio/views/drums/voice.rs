@@ -1801,9 +1801,7 @@ impl Voice {
         let ring = self.rasp.min(1.4) + body.abs() * (0.41 + pressure * 0.32);
         let ([spray, direct], hat_onset) = if self.id == HAT {
             let burst = self.rim_contact.sound(loss);
-            let movement = self.construction.as_ref().map(|_| body);
-            self.wash
-                .hat(hiss, ring, bright_loss, p.open, burst, movement)
+            self.wash.hat(hiss, ring, bright_loss, p.open, burst, body)
         } else {
             (
                 self.wash

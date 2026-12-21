@@ -448,27 +448,29 @@ fn flat_ride_treble_follows_the_bow_without_a_bell_radius() {
 }
 
 #[test]
-fn clamping_a_ringing_solved_hat_retires_the_moving_reflections() {
-    let (mut p, mut v) = on_blank(HAT, Template::Plain);
-    p.open = 1.;
-    v.aperture(p);
-    v.hit(p, 0.77, 0.73, 0.);
-    for _ in 0..1920 {
+fn clamping_a_ringing_hat_retires_the_moving_reflections_in_both_banks() {
+    let p = Kit::default().pieces[HAT];
+    for (mut p, mut v) in [(p, Voice::new(HAT, p)), on_blank(HAT, Template::Plain)] {
+        p.open = 1.;
+        v.aperture(p);
+        v.hit(p, 0.77, 0.73, 0.);
+        for _ in 0..1920 {
+            v.frame(p, 0.);
+        }
+        let path = v.wash.scatter.as_ref().unwrap();
+        let motion = path.bend;
+        assert!(motion.abs() > 1e-6);
+        p.open = 0.;
+        v.aperture(p);
         v.frame(p, 0.);
+        let path = v.wash.scatter.as_ref().unwrap();
+        assert!(path.bend.abs() < motion.abs() && path.bend != 0.);
+        assert!(path.memory.iter().flatten().any(|x| x.abs() > 1e-6));
+        for _ in 0..4096 {
+            v.frame(p, 0.);
+        }
+        assert_eq!(v.wash.scatter.as_ref().unwrap().bend, 0.);
     }
-    let path = v.wash.scatter.as_ref().unwrap();
-    let motion = path.bend;
-    assert!(motion.abs() > 1e-6);
-    p.open = 0.;
-    v.aperture(p);
-    v.frame(p, 0.);
-    let path = v.wash.scatter.as_ref().unwrap();
-    assert!(path.bend.abs() < motion.abs() && path.bend != 0.);
-    assert!(path.memory.iter().flatten().any(|x| x.abs() > 1e-6));
-    for _ in 0..4096 {
-        v.frame(p, 0.);
-    }
-    assert_eq!(v.wash.scatter.as_ref().unwrap().bend, 0.);
 }
 
 #[test]
@@ -617,12 +619,12 @@ fn releasing_then_reclosing_the_hat_cannot_recharge_old_scatter() {
     assert!(v.wash.hat_edge > 0.);
     p.open = 1.;
     v.wash.configure(HAT, p);
-    v.wash.hat(0., 0., 1., p.open, 0., None);
+    v.wash.hat(0., 0., 1., p.open, 0., 0.);
     v.plate_contact(p, 0.5, soft);
     p.open = 0.;
     v.wash.configure(HAT, p);
     v.hat_excitation(p, 0.6, 0.1, 0.);
-    v.wash.hat(1., 0., 1., p.open, 0., None);
+    v.wash.hat(1., 0., 1., p.open, 0., 0.);
     assert!(v.wash.hat_ring > 0.);
     assert_eq!(v.wash.hat_edge, 0.);
 }

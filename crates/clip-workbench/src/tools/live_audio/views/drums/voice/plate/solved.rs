@@ -226,6 +226,9 @@ impl Wash {
         let mix = top.vents.min(1.);
         self.dispersion += mix * (1. - self.dispersion);
         self.solved_ride = id == RIDE;
+        // The resolved plate already supplies the moving return field
+        // across the full pedal range, including clamped impacts.
+        self.hat_mobility = 1.;
         self.fine = top.fine;
         self.drilled = mix * (0.63 + 0.37 * top.fine);
         let pressure = if id == RIDE { 0.06_f32 } else { 0.077 };

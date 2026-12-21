@@ -3219,3 +3219,74 @@ sound separated and bright. At 30% the wash bridges more of
 the gaps, closer to the recorded phrase. Full travel leaves
 a conspicuous pitch under it. The control belongs to the pad
 map so a player can choose that articulation per kit.
+
+### Moving reflections on the calibrated hi-hat
+
+Against 2e39edcc2, mute each source in turn on three wide-open
+Studio strikes. The 506 Hz peak survives muting the returning
+waves and the tip spray. Removing the returning waves actually
+raises median peak autocorrelation from 0.51 to 0.64. Removing
+unresolved rim drive instead lowers it to 0.38 but increases
+wide-open spectral error from 2.16 to 2.31 dB. Increasing the
+low-frequency radiation cutoff to 684 Hz also hurts this test
+(2.29 dB). A pronounced pitch is plausible. ENST drummer 3
+track 010 explicitly specifies wide open. Its peak autocorrelation
+is 0.47, Big Rusty 0.62 and Virtuosity 0.28. Use the largest
+positive autocorrelation at lags 48–1249 samples divided by
+zero-lag energy, Hann window at 80–320 ms, 150 Hz to 14 kHz,
+48 kHz mono, then take the median across strikes.
+
+The calibrated pair was the only one of the two using fixed
+return directions. Send its existing plate motion through the
+same orthogonal rotation and aperture-dependent release as
+the solved pair. This changes where a returning wave travels
+without adding energy at the rotation. Keep the original
+frequency and rim excitation. The peak remains at 506 Hz but
+the ringing sounds less stationary, with median autocorrelation
+0.38. In the same window, the strongest 25 Hz slice above 4 kHz
+rose from −18.8 to −14.7 dB of total power, closer to the
+recordings (−17.2, −12.6 and −12.9 dB respectively).
+
+Repeat the isolated measurements in “Open hi-hat attack and
+bow vibration”. Mean absolute feature errors in dB follow.
+
+| Calibrated | Half | 74% | Wide | Paiste attack |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed | 2.73 | 2.13 | 2.16 | 2.92 |
+| Moving | 2.73 | 2.13 | 1.75 | 2.43 |
+
+Wide-open improvement is largest against Virtuosity (1.93 to
+0.98 dB). Drummer 3 worsens from 2.04 to 2.10 dB and the older
+wide-open six-band comparison rises from 2.51 to 2.54 dB.
+Keep the distinction between ordinary open and wide open.
+Over 511 strokes in context at full travel the close, overhead
+and mix errors change from 4.58, 5.06 and 4.85 to 4.47, 4.91 and
+4.76 dB. At 15% they stay at 4.14, 4.95 and 4.50 dB to two
+decimal places. The half-open model still sustains longer
+than the isolated drummer 3 example.
+
+Using the full motion at every gap reduced half and 74% error
+to 2.60 and 1.92 dB, but lost too much periodic detail. For
+the 74% check, first-difference the close signal from 32 to
+192 ms, normalize its autocorrelation by zero-lag energy and
+sum the squares at lags 48–649. Median sums were 4.00 and
+2.05 for the ordinary open ENST examples, 0.81 for Virtuosity
+three-quarter, 1.18 for the prior calibrated pair and 0.54
+in the trial. The internal wash regression also failed. Use
+the existing free-rim fraction (opening to the tenth power)
+to fade in the calibrated bank's motion and release together.
+The resulting median sum is 1.15. This is a fitted transition.
+The solved bank keeps its own motion across the full range.
+
+Swap just the hat piece in the isolated fixture for the one
+from each of the ten factory kits. Keep gap, velocity, strike
+radius and recorder fixed. Several share pieces. Wide-open
+error fell on all nine conventional pairs, including Dry funk
+(13 inches, 2.49 to 2.12 dB) and Arena birch (15 inches, 2.20
+to 1.93 dB). The perforated practice pair had no change. This
+checks the direction of the change across sizes against the
+same reference pool. Individual products remain unmatched.
+
+The release comparison rendered 126 clips per model. All were
+finite, non-silent and within full scale. Every solved clip
+matched the previous revision byte for byte.
