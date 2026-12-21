@@ -2267,3 +2267,35 @@ in DRSKit and CrocellKit. At 320–850 Hz it moved from −9.4 to
 top-mic attack energy and the left or Crocell center overhead.
 The quieter crack helps individual hits. The simulated rolls still
 sound unusually even and the body and tail remain thin in some mixes.
+
+### Snare ring radiation
+
+The snare skipped the signed area projection used on kick and toms.
+Concentric overtones can still displace air at a local microphone
+node. Use their opposite area signs, with an estimated inward pressure
+scale of −0.65. Above the coupled dipole, keep the displacement
+conversion in head radiation and remove the second inverse-frequency
+weight. This changes pressure pickup for all snare articulations,
+including brushes and cross-sticks. It leaves the motion alone.
+
+In the louder-half check above, 320–850 Hz changed from −9.9 to
+−7.9 dB overhead and −7.1 to −7.7 dB close (references −6.4 and
+−11.2 close). In the upper half by layer, the strongest contiguous
+50 Hz slice as a fraction of this band's Hann-windowed power at
+0–60 ms moved from −5.3 to −3.0 dB overhead, against −2.5 and
+−2.1 dB. A stronger projection of −1.1 with the old rolloff left an
+exposed 426 Hz note at −1.8 dB. Even the retained version concentrates
+more power late at 80–160 ms (−2.0 against −3.6 and −2.8 dB).
+
+For a broader check, split both libraries into thirds by layer.
+Use the same 9% onset, filtering from onset, with edges at 100,
+320, 850, 2100 and 11500 Hz and intervals bounded by 0, 5, 30,
+80, 155 and 250 ms. Average absolute error of tier medians equally
+over libraries, microphones, bands, levels and intervals, relative to
+each microphone's broadband first 30 ms. Error was 3.53 dB before
+both changes, 3.06 with film compliance and 2.94 with ring pressure.
+Overhead 320–850 Hz error alone increased from 1.81 to 2.13 dB
+with the last change, mainly in the tail. MDB snare windows improved
+slightly from 3.66 to 3.61 dB and whole passages went from 3.02 to
+3.03 dB. The isolated improvement does not resolve the full-kit gap.
+Of 126 solved renders only the 27 snare examples changed.

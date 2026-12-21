@@ -487,6 +487,9 @@ impl Voice {
         }
         let response = match self.id {
             KICK => KICK_RESPONSE,
+            // Like the snare fundamental, inward motion of a ring
+            // sends a rarefaction towards the batter microphone.
+            SNARE => -0.65,
             2..=4 => TOM_RESPONSE,
             _ => return,
         };
@@ -578,7 +581,14 @@ impl Voice {
         };
         let mass = p.relative_mass(i, 0);
         for (k, r) in ratios.into_iter().enumerate() {
-            let strength = if k == 0 { 1. } else { 0.55 / (r * mass.sqrt()) };
+            let strength = match (i, k) {
+                (_, 0) => 1.,
+                // Above the coupled dipole, head_radiation already
+                // converts velocity to displacement. A second 1/r
+                // rolloff left the concentric pressure too exposed.
+                (SNARE, 2..) => 0.55 / mass.sqrt(),
+                _ => 0.55 / (r * mass.sqrt()),
+            };
             let (strength, sustained) = match (i, k) {
                 (KICK, 3) => (strength, 0.56),
                 (TIMP, 0..=4) => (strength, [0.63, 1.05, 1.20, 1.1, 1.][k]),
@@ -1816,6 +1826,23 @@ mod tests {
         assert!((1.8..2.3).contains(&ratio), "{ratio}");
         // The ordinary modal radiation and signed mean have opposite signs.
         assert!(v.bank.radiation[3] < 0. && v.bank.radiation[3] > mean);
+    }
+
+    #[test]
+    fn snare_rings_radiate_their_signed_area_at_a_local_node() {
+        let mut p = Kit::default().pieces[SNARE];
+        p.radial = 2.40483 / 5.52008;
+        p.angle = 0.;
+        let v = Voice::new(SNARE, p);
+        let broad = |k: usize| v.bank.radiation[k] - v.emission[k].front;
+        // The two concentric overtones have opposite area means.
+        // Neither the fundamental nor angular modes get another copy.
+        assert!(broad(3) > 0. && broad(8) < 0.);
+        for k in [0, 1, 2, 12, 14] {
+            assert_eq!(broad(k), 0.);
+        }
+        let pickup = surface::pickup(SNARE, 0, p.into())[0];
+        assert!((v.bank.mic.first[3] - broad(3) * pickup).abs() < 1e-5);
     }
 
     #[test]
