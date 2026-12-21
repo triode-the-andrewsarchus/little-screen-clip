@@ -3177,3 +3177,45 @@ The correction matters for contact history. The audible difference
 in the groove is small. Removing the entire calibrated tip spray
 reduced contrast error further to 5.7 dB but increased close spectral
 error from 4.60 to 5.80 dB, so retain that source.
+
+### Open hat travel for pads without CC4
+
+The ENST annotations give open/closed events but no gap or pedal
+trajectory. A fully free pair has a conspicuous steady pitch in
+phrases like drummer 2, 045. I hear more of a short sizzle in the
+recording. Sweep 6, 15, 30, 50, 74 and 100% travel in six excerpts
+(037, 039, 045, 049, 058 and 062). Compare 15, 30 and 100% over
+all 18 with the same strike estimates and the corrected contact
+history. Mean absolute errors in dB use the same 511 strokes as
+above. Contrast uses only the 100 open-to-closed changes.
+
+| Pair | Travel | Close | Overhead | Mix | Contrast |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Calibrated | 100% | 4.58 | 5.06 | 4.85 | 10.5 |
+| Calibrated | 30% | 4.14 | 4.71 | 4.38 | 4.6 |
+| Calibrated | 15% | 4.14 | 4.95 | 4.50 | 4.4 |
+| Solved | 100% | 4.36 | 5.05 | 4.90 | 8.0 |
+| Solved | 30% | 3.94 | 4.56 | 4.39 | 6.1 |
+| Solved | 15% | 3.95 | 4.77 | 4.45 | 5.4 |
+
+Excluding the six sweep excerpts leaves 323 strokes. At 15% the
+mix errors fell from 5.01 to 4.60 and 5.07 to 4.59 dB. These are
+the same three players. This checks the direction of the effect
+across passages, without establishing how a new kit will behave.
+
+30% scored better in the mix. Prefer 15% for new maps for the
+contrast and the duration of the open sound. For repeated open
+notes the median close level at 55–125 ms relative to 0–15 ms
+was −4.1 dB recorded, −3.9 and −3.4 dB at 15%, and −2.2 and
+−1.9 dB at 30%. Closed notes still ring too long. This choice
+does not change the free plate model. It is a performance assumption
+for the open pad, including remaps and the pad's Play button.
+Legacy saves use 100%. Live CC4 from the same device and channel
+continues to set the gap directly.
+
+For a counterexample, listen to drummer 3, 066, from 2.5 to
+5.5 seconds with the solved kit. At 15% the fast repeated hats
+sound separated and bright. At 30% the wash bridges more of
+the gaps, closer to the recorded phrase. Full travel leaves
+a conspicuous pitch under it. The control belongs to the pad
+map so a player can choose that articulation per kit.

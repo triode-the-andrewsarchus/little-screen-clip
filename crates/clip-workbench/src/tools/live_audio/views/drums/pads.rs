@@ -247,7 +247,7 @@ impl Drums {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let w = ui.available_width();
-                    ui.add_sized(
+                    let name = ui.add_sized(
                         [w - 230., 30.],
                         egui::Label::new(RichText::new(label(self.kit.gm_mask(), i)).color(ink))
                             .halign(egui::Align::LEFT),
@@ -255,6 +255,7 @@ impl Drums {
                     let mut note = self.kit.pads.notes[i];
                     if ui
                         .add_sized([64., 30.], egui::DragValue::new(&mut note).range(0..=127))
+                        .labelled_by(name.id)
                         .changed()
                     {
                         self.kit.pads.assign(i, note);
@@ -276,12 +277,19 @@ impl Drums {
                             i,
                             (id, r),
                             self.play.strength,
-                            false,
+                            Some(self.kit.pads.open_hat_gap),
                             &mut self.pedal_open,
                         );
                         self.trigger(action);
                     }
                 });
+                if PAD_KEYS[i] == 46 {
+                    ui.spacing_mut().slider_width = (ui.available_width() - 220.).max(90.);
+                    ui.add(egui::Slider::new(&mut self.kit.pads.open_hat_gap, 1..=100)
+                        .suffix("%")
+                        .text("Open hat gap"))
+                        .on_hover_text("How far this note lifts the upper cymbal. Low settings sizzle, 100% rings freely. A CC4 pedal on the same input and channel takes over.");
+                }
             });
     }
 }
@@ -290,6 +298,47 @@ impl Drums {
 mod tests {
     use super::*;
     #[test]
+    fn open_hat_gap_is_editable_in_the_pad_map_and_reset_with_it() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        for size in [[1870., 1000.], [2470., 1300.], [3730., 1100.]] {
+            let mut h = Harness::builder()
+                .with_size(size)
+                .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+                .build_ui_state(|ui, d: &mut Drums| d.mapping_view(ui), Drums::default());
+            let slider = h.get_by_role_and_label(egui::Role::Slider, "Open hat gap");
+            assert!(slider.rect().bottom() < h.get_by_label("Cymbals").rect().top());
+            slider.click();
+            h.run_steps(4);
+            let gap = h.state().kit.pads.open_hat_gap;
+            assert!((45..=55).contains(&gap), "{gap}");
+            h.get_by_label("Reset mapping").click();
+            h.run_steps(4);
+            assert_eq!(h.state().kit.pads.open_hat_gap, 15);
+        }
+    }
+
+    #[test]
+    fn saved_pad_travel_round_trips_and_pre_control_kits_keep_full_travel() {
+        let mut kit = Kit::default();
+        kit.pads.open_hat_gap = 37;
+        let mut saved = serde_json::to_value(kit).unwrap();
+        let read_gap = |data| {
+            serde_json::from_value::<Kit>(data)
+                .unwrap()
+                .pads
+                .open_hat_gap
+        };
+        assert_eq!(read_gap(saved.clone()), 37);
+        saved["pads"]
+            .as_object_mut()
+            .unwrap()
+            .remove("open_hat_gap");
+        assert_eq!(read_gap(saved.clone()), 100);
+        saved.as_object_mut().unwrap().remove("pads");
+        assert_eq!(read_gap(saved), 100);
+    }
+
+    #[test]
     fn second_pedal_uses_the_other_patch_unless_a_second_kick_is_present() {
         let mut d = Drums::default();
         let other = PAD_KEYS.iter().position(|&x| x == 35).unwrap();
@@ -297,7 +346,7 @@ mod tests {
         assert!(matches!(d.play.repeat(), Action::SecondPedal(0.12, _)));
         let pedal = |index| {
             let target = assignment(Kit::preset(index).present, other).unwrap();
-            input::pad_action(other, target, 0.78, false, &mut None)
+            input::pad_action(other, target, 0.78, Some(100), &mut None)
         };
         assert!(matches!(pedal(0), Action::SecondPedal(0.12, 0.78)));
         assert!(matches!(pedal(8), Action::Hit(LEFT_KICK, 0.12, 0.78)));
@@ -309,7 +358,7 @@ mod tests {
         let kit = d.kit;
         let edge = PAD_KEYS.iter().position(|&n| n == 26).unwrap();
         let mut pedal = Some(0.25);
-        let action = input::pad_action(edge, pad_target(26), 0.8, true, &mut pedal);
+        let action = input::pad_action(edge, pad_target(26), 0.8, None, &mut pedal);
         assert!(matches!(action, Action::Shoulder(0.96, 0.8)));
         assert_eq!(pedal, Some(0.25));
         d.select_pad(edge);

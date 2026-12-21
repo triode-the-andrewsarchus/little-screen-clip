@@ -380,7 +380,7 @@ pub struct Kit {
     pub positions: Positions,
     #[serde(default)]
     pub placement: placement::Placement,
-    #[serde(default)]
+    #[serde(default = "Pads::legacy")]
     pub pads: Pads,
     #[serde(default = "channels", deserialize_with = "layout::mixer")]
     pub channels: [Channel; CHANNELS],
@@ -1173,6 +1173,9 @@ pub struct Pads {
     pub curve: f32,
     pub threshold: u8,
     pub reversed: bool,
+    /// Percentage of pedal travel for the open articulation without CC4.
+    #[serde(default = "Pads::full_gap")]
+    pub open_hat_gap: u8,
 }
 impl Default for Pads {
     fn default() -> Self {
@@ -1181,6 +1184,7 @@ impl Default for Pads {
             curve: 1.,
             threshold: 1,
             reversed: false,
+            open_hat_gap: 15,
         }
     }
 }
@@ -1207,6 +1211,19 @@ pub fn pad_target(note: u8) -> (usize, f32) {
 }
 
 impl Pads {
+    // Before note travel was configurable, both unmapped kits and
+    // saved pad maps always lifted the upper plate all the way.
+    fn full_gap() -> u8 {
+        100
+    }
+
+    fn legacy() -> Self {
+        Self {
+            open_hat_gap: Self::full_gap(),
+            ..Self::default()
+        }
+    }
+
     fn valid(&self) -> bool {
         self.notes
             .iter()
@@ -1214,6 +1231,7 @@ impl Pads {
             .all(|(i, n)| *n < 128 && !self.notes[..i].contains(n))
             && (0.4..=2.5).contains(&self.curve)
             && (1..=126).contains(&self.threshold)
+            && (1..=100).contains(&self.open_hat_gap)
     }
     pub fn assign(&mut self, index: usize, note: u8) {
         if let Some(prev) = self.notes.iter().position(|&n| n == note) {

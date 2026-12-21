@@ -183,7 +183,8 @@ impl Contacts {
         if self.follow {
             self.focus = Some(i);
         }
-        Some(pad_action(i, target, v, controlled, &mut self.pedal_open))
+        let note_gap = (!controlled).then_some(self.pads.open_hat_gap);
+        Some(pad_action(i, target, v, note_gap, &mut self.pedal_open))
     }
 }
 
@@ -191,13 +192,19 @@ pub(super) fn pad_action(
     i: usize,
     (id, r): (usize, f32),
     velocity: f32,
-    controlled: bool,
+    note_gap: Option<u8>,
     pedal: &mut Option<f32>,
 ) -> Action {
     let key = PAD_KEYS[i];
 
-    if id == HAT && !controlled {
-        *pedal = Some(if key == 46 { 1. } else { 0. });
+    if id == HAT
+        && let Some(percent) = note_gap
+    {
+        *pedal = Some(if key == 46 {
+            f32::from(percent) / 100.
+        } else {
+            0.
+        });
     }
     match key {
         35 if id == KICK => Action::SecondPedal(r, velocity),
@@ -563,6 +570,25 @@ mod tests {
             assert_eq!(c.last, Some((note, 110, Some(PAD_KEYS.len() + id))));
         }
         assert!(c.midi_message(1, 0x99, 93, 110).is_none());
+    }
+
+    #[test]
+    fn learned_open_note_uses_kit_travel_until_its_own_channel_sends_cc4() {
+        let mut c = Contacts::default();
+        c.pads.open_hat_gap = 27;
+        let index = PAD_KEYS.iter().position(|&n| n == 46).unwrap();
+        c.pads.assign(index, 90);
+        c.midi_message(1, 0xb8, 4, 127);
+        c.midi_message(1, 0x99, 90, 110);
+        assert_eq!(c.gap(), 0.27);
+        c.midi_message(1, 0x99, 42, 110);
+        assert_eq!(c.gap(), 0.);
+        c.midi_message(1, 0xb9, 4, 32);
+        c.midi_message(1, 0x99, 90, 110);
+        assert_eq!(c.gap(), 1. - 32. / 127.);
+        c.release_inputs(|_, _| false);
+        c.midi_message(1, 0x99, 90, 110);
+        assert_eq!(c.gap(), 0.27);
     }
 
     #[test]
