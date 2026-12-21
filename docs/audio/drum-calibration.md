@@ -2389,3 +2389,62 @@ snare to the Arena construction lowered the top-mic 0–300 ms error
 from 2.46 to 2.22 dB for DRSKit and 3.60 to 3.23 for CrocellKit.
 Matching the roughly 142 Hz Big Rusty attack by retuning both heads
 of the Studio drum made its error worse, from 3.86 to 4.93 dB.
+
+### Repeated snare strokes and the diametric ring
+
+Restarting the synth for every stroke repeats the noise seed. For
+Studio that gave 0.86 correlation at 1.5–9.5 kHz from 45–110 ms.
+Playing through one engine gave 0.13, within the recorded range of
+0.12–0.13. Keep deterministic seeds. The residual repetition comes
+mostly from the low ring.
+
+For each of the first five snare constructions, play 24 stick hits
+through the Studio top mic at half-second intervals with no bleed
+or coupling. Use eight per strength (0.35, 0.65, 0.95) with the same
+uniform offsets up to ±0.048 in velocity, ±0.12 in radius around
+0.30 and ±0.5 radians in angle. Compare with center strokes from
+DRSKit, CrocellKit, Big Rusty and Virtuosity (29, 98, 40 and 36
+respectively) split into thirds by layer order. Align at the 9%
+onset above. Take every within-tier pair, the maximum positive
+cross-correlation over ±3 ms divided by both window norms, then
+the median per drum. Band checks use causal fourth-order Butterworth
+filters from onset at 24 kHz. The broadband figures below average
+the five synth medians. Different aim, room and capture noise can
+all reduce similarity. Even changing just the angle range to ±π
+brought Studio's previous 110–200 ms result from 0.70 to 0.40.
+
+| Broadband similarity | Recorded range | Before | After |
+| --- | ---: | ---: | ---: |
+| 0–10 ms | 0.96–0.98 | 0.927 | 0.926 |
+| 10–45 ms | 0.64–0.93 | 0.928 | 0.928 |
+| 45–110 ms | 0.30–0.56 | 0.706 | 0.666 |
+| 110–200 ms | 0.28–0.69 | 0.690 | 0.589 |
+
+The fitted snare dipole gain ignored cancellation between opposing
+lobes at long wavelengths. Approximate this by ka / √(1 + (ka)²)
+for each of the two coupled frequencies, with a the head radius.
+This is a magnitude estimate shared by both faces. It omits near-field
+phase and distance dependence. The physical contact coefficients,
+resonant frequencies and decay rates stay the same. The low band
+alone (95–340 Hz) remains too regular at 110–200 ms, 0.936 against
+0.52–0.89. I hear a less prominent pitched knock, particularly on
+the open kit. The difference is subtle within the full mixes.
+
+Increasing moving wire mass eightfold dropped Studio's late
+broadband correlation to 0.50 but raised 10–45 ms high-band
+correlation from 0.18 to 0.46 (recordings 0.13–0.18). A static
+wire preload equivalent to 1 mm of parabolic bow raised late
+broadband correlation to 0.81. Adding contact loss or sampling
+two more angular mode families at each wire also failed to improve
+both repetition and energy consistently. None were retained.
+
+Against 2d1239bad, mean absolute six-band error across 23 MDB passages
+went from 3.05 to 3.03 dB, and over 239 snare windows from 3.65 to
+3.57 dB. Using the earlier five-band check including broadband over
+0–300 ms, Virtuosity center strokes went from 2.86 to 2.58 dB,
+rimshots from 5.26 to 5.34 and MDLib buzzes from 3.63 to 3.58.
+Eight of ten Super Sweet archive-group medians improved. Across
+both mics of DRSKit, CrocellKit and Big Rusty, 0–300 ms changed
+little (3.61 to 3.59 dB) and 0–500 ms worsened from 4.05 to 4.14.
+These are related checks on existing recordings, not independent
+blind listening results.

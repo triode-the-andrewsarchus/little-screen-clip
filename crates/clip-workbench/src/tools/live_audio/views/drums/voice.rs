@@ -646,15 +646,22 @@ impl Voice {
         let strength = self.modes[1].weight;
         for (k, square, fraction) in [(1, sum - split, share), (12, sum + split, 1. - share)] {
             let mode = &mut self.modes[k];
+            let hz = (0.5 * square).sqrt();
             let (sustain, gain) = if self.id == KICK {
                 (0.7 - 0.21 * fraction, 0.48)
             } else {
+                // The two lobes of each snare dipole move opposite ways.
+                // Approximate pressure cancellation below ka = 1 by the
+                // magnitude of a first-order high pass at each eigenfrequency.
+                // This weights radiation only. Both films still drive the wires.
+                let circumference = TAU * p.size * 0.0127;
+                let cancellation = 1_f32.hypot(placement::SOUND_SPEED / (circumference * hz));
                 (
                     0.8 + (0.25 + 2.13 * free) * fraction,
-                    0.78 + 1.62 * fraction * free,
+                    (0.78 + 1.62 * fraction * free) / cancellation,
                 )
             };
-            mode.membrane((0.5 * square).sqrt(), tail * sustain, strength * gain);
+            mode.membrane(hz, tail * sustain, strength * gain);
             mode.participation = fraction.sqrt();
         }
         self.reset_mode(13);
@@ -1896,6 +1903,30 @@ mod tests {
             for k in [1, 12, 13] {
                 assert_eq!(v.bank.motion_squared(k), 0.);
             }
+        }
+    }
+
+    #[test]
+    fn snare_dipole_cancellation_scales_with_radius_over_wavelength() {
+        let pair = |size, tap| {
+            let drum = Piece {
+                size,
+                depth: 0.4 * size,
+                edge: [tap; 2],
+                ..Kit::default().pieces[SNARE]
+            };
+            let v = Voice::new(SNARE, drum);
+            [1, 12].map(|k| v.modes[k].weight)
+        };
+        // Equal taps give equal participation. Only radiation should
+        // favour the higher branch. Similar drums at equal ka agree.
+        let low = pair(12., 200.);
+        let high = pair(12., 250.);
+        let wide = pair(15., 200.);
+        assert!(low[0] < low[1]);
+        for k in 0..2 {
+            assert!(low[k] < high[k]);
+            assert!((wide[k] - high[k]).abs() < 1e-6);
         }
     }
 
