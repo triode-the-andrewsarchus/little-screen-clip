@@ -159,6 +159,20 @@ impl Bed {
             self.damp();
         }
     }
+    // Residual drag from unresolved coil motion, separate from the
+    // normal impulses of the four strings. Approximate the viscous
+    // load with the strand loss scale. Project the local velocity
+    // and its reaction through the same fundamental shape.
+    pub(super) fn head_drag(&self) -> f32 {
+        let overlap: f32 = self
+            .lanes
+            .iter()
+            .flat_map(|lane| &lane.shape)
+            .map(|shape| shape[0].powi(2))
+            .sum();
+        overlap * self.node_mass * (1. - self.loss) / LANES as f32
+    }
+
     // The hoop also shakes the two snare straps. Apply a velocity
     // impulse just inboard of the fixed ends. A stroke over one strap
     // drives that end harder, leaving the bed free to lift and return.

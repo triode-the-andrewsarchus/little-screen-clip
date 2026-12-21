@@ -2682,3 +2682,67 @@ All 126 solved release renders were finite and nonzero. All 111
 non-hat renders were byte-identical to 9a12db971. The foot still
 excites some shared spray, but its level moved less than 0.007 dB.
 Half-open and open level changes were below 0.027 dB.
+
+### Snare backbeats and strainer loading
+
+The low note sometimes persists too strongly even when the mixed
+snare sounds short. On ENST player 1 tracks 001 and 002, compare
+140–280 Hz at 95–125 ms with 10–25 ms. The median on the close
+channel is −29.6 dB engaged and −8.5 dB released. On Virtuosity
+center hits it is −32.6 and −20.7 dB. The three Studio comparison
+strengths at c5c2614f5 gave −26.1 and −10.5. The size of the effect
+varies considerably with the drum. With the revised wire load the
+same three hits gave −26.8 and −10.5 dB. All 126 solved release
+renders were finite and nonzero. Only the 24 snare renders with
+wires engaged changed, by at most 0.78 dB in overall level.
+
+Estimate the residual loss into unresolved coil motion on the two
+coupled fundamental modes. Integrate squared fundamental displacement
+over the strand nodes, multiply by the mobile node mass and per-step
+strand loss, average across lanes and project with the squared underside
+participation and inverse modal mass. Divide the old retention by one
+plus this contribution. This passive diagonal approximation uses the
+existing strand loss as a scale. The effective amount of rubbing beyond
+the resolved wire impulses is uncertain. No new loss applies with the
+strainer released. The Studio pair gains about 7.75 and 36.14 per second
+of amplitude decay at rest. The wire sound itself keeps its own decay.
+
+Repeat the five-kit, 24-stroke test above. At 75–370 Hz relative to
+5–15 ms, the median across kit and strength medians changed as follows.
+
+| Window | Before | Revised |
+| --- | ---: | ---: |
+| 15–30 ms | −2.31 | −2.93 dB |
+| 30–60 ms | −11.82 | −13.21 dB |
+| 60–100 ms | −24.21 | −25.18 dB |
+| 100–180 ms | −31.96 | −32.63 dB |
+
+Within-tier broadband similarity at 45–110 ms fell from 0.648 to
+0.617. Low-band similarity at 110–200 ms stayed high at 0.935.
+Compare broadband and four bands split at 75, 370, 1500, 4000 and
+8500 Hz, relative to 0–30 ms broadband. Use the seven windows from
+0–300 ms with boundaries at 5, 15, 30, 60, 100 and 180 ms. Mean
+absolute error against the three ENST close-mic track 001 medians
+fell from 3.72 to 3.53 dB. Against the recorded thirds on DRSKit,
+CrocellKit and Big Rusty the errors moved from 3.05, 4.07 and 4.36
+to 3.03, 3.96 and 4.49 dB. Increasing tension glide and its response
+speed made the early pitch more sensitive to impact velocity, but
+failed to reduce the late repetition. Strong strain-dependent damping
+over-shortened hard hits. Neither change was retained.
+
+For the 18 ENST replays, take 76 strong snare hits clear of other
+non-hat strikes by 183 ms. Align each to 20% of the close attack peak
+and reference each channel to its own first 15 ms. Compare broadband
+and 90–370, 370–2600 and 2600–11000 Hz in intervals split at 0, 15,
+35, 60, 100, 150 and 200 ms. Mean absolute differences dropped from
+3.64 to 3.28 dB on the close bus and 4.41 to 4.25 on overheads, but
+rose from 3.42 to 3.48 on the wet mix. MDB six-band errors changed
+by at most 0.01 dB. This improves the body of an exposed snare more
+than the balance of a kit.
+
+In a randomized audio check I identified the synthesized side in
+12 of 12 pairs of two hits each, using three strength groups each
+from DRSKit, CrocellKit, Big Rusty and Virtuosity. I heard the same
+kit and recording sets earlier. Pitch, drum, microphone and capture
+differences were uncontrolled. This is a diagnostic and gives no
+estimate of unfamiliar listeners' accuracy.

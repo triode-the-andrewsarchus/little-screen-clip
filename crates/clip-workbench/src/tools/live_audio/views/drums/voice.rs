@@ -454,6 +454,11 @@ impl Voice {
         } else {
             1.
         };
+        let wire_drag = self
+            .bed
+            .as_deref()
+            .filter(|_| p.wires_engaged())
+            .map_or(0., wires::Bed::head_drag);
         let lower = self.modes[0].participation;
         let upper = self.modes[14].participation;
         let batter = self.modes[1].participation;
@@ -472,6 +477,12 @@ impl Voice {
                 (true, _) => 0.32,
                 _ => 1.,
             };
+            // Both branches share the same radial profile. The loss
+            // follows kinetic energy on the snare side, independent
+            // of polarity or the position of the bottom microphone.
+            if wire_drag > 0. && matches!(k, 0 | 14) {
+                m.loss /= 1. + wire_drag * m.underside.powi(2) * self.bank.inverse_mass[k];
+            }
             // The projection of each mode is fixed until the next edit.
             let bottom = self.bank.radiation[k] * m.underside;
             self.bank.radiation[k] *= m.participation;
@@ -1932,6 +1943,31 @@ mod tests {
         for k in 0..2 {
             assert!(low[k] < high[k]);
             assert!((wide[k] - high[k]).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn strainer_drag_follows_resonant_motion_and_releases_without_residual_loss() {
+        let mut p = Kit::default().pieces[SNARE];
+        let mut v = Voice::new(SNARE, p);
+        let loaded = v.modes;
+        p.released = true;
+        let mut free = Voice::new(SNARE, p);
+        v.retune(&mut free, p);
+        let mut drag = [0.; 2];
+        for (value, k) in drag.iter_mut().zip([0, 14]) {
+            let mode = loaded[k];
+            assert!(mode.loss < v.modes[k].loss);
+            assert_eq!(v.modes[k].loss, free.modes[k].loss);
+            *value = (v.modes[k].loss / mode.loss - 1.) / mode.underside.powi(2);
+        }
+        assert!((drag[0] - drag[1]).abs() < 0.002 * drag[0]);
+        assert_eq!(loaded[1].loss, v.modes[1].loss);
+        p.released = false;
+        v.configure(p);
+        v.configure(p);
+        for k in [0, 14] {
+            assert_eq!(v.modes[k].loss, loaded[k].loss);
         }
     }
 
