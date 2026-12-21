@@ -1212,9 +1212,15 @@ impl Voice {
             if metal(self.id) {
                 self.plate_contact(p, impulse, h.plate);
             } else if h.pressed && h.elapsed > 481 {
-                // Rebounds renew the tip noise after the first attack.
-                self.attack =
-                    (self.attack + impulse * p.hardness() / (7. * p.stick_mass())).min(2.);
+                // The first strike already excites the tip. On each
+                // rebound approximate compression work by positive
+                // tip speed times impulse. A small impulse term radiates
+                // even as the head pushes the tip back. Both gains are
+                // fitted to wires-off strokes, normalized to 7 m/s.
+                let speed = h.stick.tip_speed().max(0.) / 7.;
+                let dv = impulse / (7. * p.stick_mass());
+                let texture = p.hardness() * dv * (0.065 + 0.65 * speed);
+                self.attack = (self.attack + texture).min(2.);
             }
         }
     }
@@ -1826,6 +1832,35 @@ mod tests {
         assert!((1.8..2.3).contains(&ratio), "{ratio}");
         // The ordinary modal radiation and signed mean have opposite signs.
         assert!(v.bank.radiation[3] < 0. && v.bank.radiation[3] > mean);
+    }
+
+    #[test]
+    fn a_soft_press_cannot_turn_a_weaker_rebound_into_a_loud_stick_click() {
+        let mut p = Kit::default().pieces[SNARE];
+        p.wires = 0;
+        for kind in [
+            surface::Buzz::Short,
+            surface::Buzz::Medium,
+            surface::Buzz::Long,
+        ] {
+            let mut voice = Voice::new(SNARE, p);
+            voice.buzz(p, 0.3, 0.4, 0., kind);
+            let first = voice.attack;
+            let mut peak = 0_f32;
+            let mut rebounds = 0.;
+            for tick in 0..4800 {
+                voice.frame(p, 0.);
+                if tick > 960 {
+                    peak = peak.max(voice.attack);
+                    rebounds += voice.force;
+                }
+            }
+            assert!(rebounds > 0.);
+            assert!(
+                (0.25 * first..1.3 * first).contains(&peak),
+                "{kind:?} {peak} / {first}"
+            );
+        }
     }
 
     #[test]

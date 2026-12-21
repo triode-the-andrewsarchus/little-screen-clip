@@ -325,6 +325,7 @@ pub struct Stick {
     spring: f32,
     preload: f32,
     squeeze: f32,
+    grip_loss: f32,
     limit: f32,
 }
 impl Stick {
@@ -413,16 +414,37 @@ impl Stick {
     // A looser grip lets the stick travel farther. Contact times and speeds
     // emerge from the collisions with the moving head.
     pub fn press(&mut self, buzz: Buzz, rate: f32) {
-        let (duration, omega, limit, load) = match buzz {
-            Buzz::Short => (0.078, 48., 167., 252.),
-            Buzz::Medium => (0.186, 50., 106., 91.),
-            Buzz::Long => (0.3, 57., 67., 14.),
+        // Effective grip estimates from MDLib wires-off press strokes.
+        // A tight squeeze absorbs more energy on each return. Short
+        // presses have a nearly fixed length. On medium strokes a higher
+        // drop sustains more bounces at similar initial spacing.
+        let v = (self.speed / 7.).clamp(0., 1.);
+        let (duration, omega, limit, squeeze_time, load, loss) = match buzz {
+            Buzz::Short => (
+                0.078,
+                48.,
+                167.,
+                0.039,
+                224. * (0.30 + 0.70 * v / 0.76),
+                32.,
+            ),
+            Buzz::Medium => (
+                0.113 + 0.10 * v,
+                51.,
+                109.,
+                0.093,
+                89. * (0.20 + 0.80 * v / 0.76),
+                16.,
+            ),
+            Buzz::Long => (0.32, 59., 70., 0.15, 13. * v / 0.76, 8.),
         };
         self.remaining = (duration * rate) as u32;
         self.spring = omega * omega;
         self.limit = limit * limit;
-        self.squeeze = (self.limit - self.spring) / (duration * rate * 0.5);
-        self.preload = load * self.speed / 5.32;
+        self.squeeze = (self.limit - self.spring) / (squeeze_time * rate);
+        // Taper finger pressure below the lightest measured stroke.
+        self.preload = load * (v / 0.4).min(1.);
+        self.grip_loss = loss;
     }
     pub fn bend_mm(&self) -> f32 {
         self.shaft.offset * 1000.
@@ -446,7 +468,14 @@ impl Stick {
         self.remaining -= 1;
         if self.spring > 0. {
             self.spring = (self.spring + self.squeeze).min(self.limit);
-            self.speed += dt * (self.preload - self.spring * self.compression - 10. * self.speed);
+            self.speed +=
+                dt * (self.preload - self.spring * self.compression - self.grip_loss * self.speed);
+            // Releasing the grip cannot remove the bead from inside
+            // the film. Let it unload like a free stroke, once.
+            if self.remaining == 0 && self.compression > 0. {
+                self.spring = 0.;
+                self.remaining = (0.010 / dt).round() as u32;
+            }
         }
     }
 
@@ -490,6 +519,23 @@ impl Stick {
         }
         impulse
     }
+}
+
+#[test]
+fn grip_release_allows_a_loaded_tip_to_unload_once() {
+    let mut stick = Stick::new(0.6, 0., 0.04);
+    stick.press(Buzz::Medium, 48000.);
+    assert_eq!(stick.preload, 0.);
+    stick.remaining = 1;
+    stick.compression = 0.0002;
+    for _ in 0..500 {
+        if !stick.active() {
+            break;
+        }
+        stick.advance(0., 0., 1. / 48000.);
+    }
+    assert!(stick.compression < 0.);
+    assert!(!stick.active());
 }
 
 #[test]

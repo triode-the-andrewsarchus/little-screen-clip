@@ -2299,3 +2299,49 @@ with the last change, mainly in the tail. MDB snare windows improved
 slightly from 3.66 to 3.61 dB and whole passages went from 3.02 to
 3.03 dB. The isolated improvement does not resolve the full-kit gap.
 Of 126 solved renders only the 27 snare examples changed.
+
+### Rebound texture and grip release
+
+A quiet Studio short press applied 88% of its opening impulse on
+the next contact, but the stick-noise envelope reached 11.6 times
+its initial amplitude. The opening tap used a speed-squared rule,
+then every positive impulse renewed the attack in proportion to
+momentum alone. The discrepancy was particularly audible as a
+synthetic tearing sound with the wires switched off.
+
+For each returning tip, scale its impulse by forward tip speed to
+estimate compression work, plus a small momentum contribution.
+This uses stick speed after the contact step, including shaft flex,
+without resolving local slip or work done by a moving membrane.
+The gains and grip losses are estimates. A tighter grip loses more
+energy and a higher drop sustains the medium press longer. If the
+grip lifts during contact, let the tip unload under the free-stroke
+time limit. All bounces still act on the same moving head.
+
+Using the 10 kHz detector under Press strokes, compare the first
+return to the opening peak with wires off. MDLib medians use 48
+recordings per group. Studio medians use three strengths at radius
+0.30. A weak return may be missed by the acoustic detector.
+
+| Press | Recorded | Before | After | First return, simulated force at 0.73 |
+| --- | ---: | ---: | ---: | ---: |
+| Short | −2.8 dB | +14.2 | −2.8 | 25.6 ms |
+| Medium | −3.2 dB | +12.6 | −3.3 | 41.9 ms |
+| Long | −4.2 dB | +10.2 | −3.4 | 54.8 ms |
+
+Also compare the change from ordinary tap to buzz within each
+library and wire setting. Use 96 wires-off and 144 wires-on MDLib
+strike controls, medians across all levels per group and the same
+Studio velocities as above. Use the 9% onset, broadband first 30 ms
+reference and 0–300 ms windows from the film study, averaging
+absolute dB error equally across windows, press lengths, broadband
+and four bands with edges 75, 370, 1500, 4000 and 8500 Hz. Error
+fell from 4.63 to 2.59 dB wires off and 3.47 to 2.63 dB wires on.
+
+The raw envelopes still differ. Without subtracting tap levels,
+0–300 ms wires-off error went from 4.87 to 4.25 dB and wires-on
+error **rose** from 2.91 to 3.94 dB. The separate Virtuosity long
+buzz check (12 per wire state, by velocity thirds) likewise went
+from 5.20 to 3.80 dB off and 2.74 to 3.45 dB on over 30–300 ms.
+The earlier stick noise partly masked a shortage of sustained
+wire sound. Its return peaks were implausible even on the bare head.
