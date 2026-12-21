@@ -2746,3 +2746,40 @@ from DRSKit, CrocellKit, Big Rusty and Virtuosity. I heard the same
 kit and recording sets earlier. Pitch, drum, microphone and capture
 differences were uncontrolled. This is a diagnostic and gives no
 estimate of unfamiliar listeners' accuracy.
+
+### Independent listening check at 2ee03bde5
+
+A fresh GPT-6.3 Astra listener received only the task, playback
+instructions and six numbered audio files per round. It had no
+prior project conversation, examples with labels or access to the
+key through the listening instructions. It reported hearing the
+sounds directly. The key was scored separately, with no feedback
+between rounds.
+
+Use DRSKit, CrocellKit, Big Rusty and Virtuosity snare close recordings
+and the first four kit snares from the 24-stroke comparison above.
+The diagnostic renderer matched all 120 strokes across all five
+presets byte for byte when rebuilt from the committed engine. Take
+equal numbers per source and strength third. Use mono 24 kHz, 400 ms
+per hit with 18 ms before onset, a 60 ms fade at the end and equal
+RMS after trimming. Use a shared peak margin and 16-bit PCM.
+
+* For each A/B trial play two different strikes on one snare and two
+  on the other. Pick the simulated side. The listener chose the
+  recording on all 24 trials and confirmed which label it intended.
+  Verify the key by correlating each supplied hit against both possible
+  positions for its original render. All 48 rendered hits matched in
+  the expected position above 0.99999.
+* Play single hits A, B and X. A and B have different origins. Ask
+  whether X shares its origin with A or B. All 72 hits were distinct
+  and unused in the first round. The listener scored 12/12 with X on
+  the same instrument and 11/12 with X on a different instrument from
+  the matching category. It cited how the stick crack blends into the
+  buzz and ring. It associated the sharper attack with real drums in
+  the first round, where that judgment was reversed.
+
+The distinction survived a change of instrument. These tests share
+a listener and source collections. Recording noise, processing, pitch,
+mic placement and room signatures remain available cues. The result
+does not establish a preference, a specific defect or human detection
+rates. The stimulus files remain outside the repository.
