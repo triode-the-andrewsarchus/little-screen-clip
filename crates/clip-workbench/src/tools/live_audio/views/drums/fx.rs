@@ -251,7 +251,7 @@ mod tests {
         rack.set(&chain);
         let mut energy = [0.; 6];
         for n in 0..28800 {
-            let x = if n < 960 || n >= 24000 {
+            let x = if !(960..24000).contains(&n) {
                 0.18 * (0.034 * n as f32).sin()
             } else {
                 0.

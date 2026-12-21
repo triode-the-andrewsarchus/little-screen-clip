@@ -4,46 +4,11 @@ use egui::Ui;
 impl Chain {
     pub fn edit(&mut self, ui: &mut Ui, id: usize) {
         ui.push_id(("drum-inserts", id), |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.toggle_value(&mut self.bypass, "Bypass FX");
-                ui.menu_button("Chains", |ui| {
-                    for (name, slots) in [
-                        ("Gated room", Self::gated().slots),
-                        (
-                            "Tape slapback",
-                            [Tape.insert(), Dub.insert(), Empty.insert(), Empty.insert()],
-                        ),
-                        (
-                            "Shimmering mallets",
-                            [
-                                Chorus.insert(),
-                                Hall.insert(),
-                                Empty.insert(),
-                                Empty.insert(),
-                            ],
-                        ),
-                        (
-                            "Parallel crunch",
-                            [
-                                Bands.insert(),
-                                Valve.insert(),
-                                Limit.insert(),
-                                Empty.insert(),
-                            ],
-                        ),
-                        ("Clear inserts", [Insert::default(); SLOTS]),
-                    ] {
-                        if ui.button(name).clicked() {
-                            self.slots = slots;
-                            self.bypass = false;
-                            ui.close();
-                        }
-                    }
-                });
-            });
+            self.presets(ui);
             let key = ui.scope_id().with("open");
             let mut focus = ui.data(|d| d.get_temp::<usize>(key)).unwrap_or(0);
             for i in 0..SLOTS {
+                let later = self.slots.get(i + 1).is_some_and(|s| s.effect != Empty);
                 let slot = &mut self.slots[i];
                 let mut dest = i;
                 ui.push_id(i, |ui| {
@@ -68,9 +33,12 @@ impl Chain {
                                 |ui| {
                                     if ui.button("×").on_hover_text("Remove").clicked() {
                                         *slot = Insert::default();
+                                        if i < focus {
+                                            focus -= 1;
+                                        }
                                     }
                                     if ui
-                                        .add_enabled(i + 1 < SLOTS, egui::Button::new("↓"))
+                                        .add_enabled(later, egui::Button::new("↓"))
                                         .on_hover_text("Move later")
                                         .clicked()
                                     {
@@ -106,38 +74,81 @@ impl Chain {
             }
             focus = focus.min(count - 1);
             ui.data_mut(|d| d.insert_temp(key, focus));
-            let slot = &mut self.slots[focus];
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.strong(slot.effect.name());
-                choose(ui, slot, "Replace");
-                if ui.button("Reset").clicked() {
-                    *slot = slot.effect.insert();
+            self.slots[focus].parameters(ui);
+        });
+    }
+    fn presets(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.toggle_value(&mut self.bypass, "Bypass FX");
+            ui.menu_button("Chains", |ui| {
+                for (name, slots) in [
+                    ("Gated room", Self::gated().slots),
+                    (
+                        "Tape slapback",
+                        [Tape.insert(), Dub.insert(), Empty.insert(), Empty.insert()],
+                    ),
+                    (
+                        "Shimmering mallets",
+                        [
+                            Chorus.insert(),
+                            Hall.insert(),
+                            Empty.insert(),
+                            Empty.insert(),
+                        ],
+                    ),
+                    (
+                        "Parallel crunch",
+                        [
+                            Bands.insert(),
+                            Valve.insert(),
+                            Limit.insert(),
+                            Empty.insert(),
+                        ],
+                    ),
+                    ("Clear inserts", [Insert::default(); SLOTS]),
+                ] {
+                    if ui.button(name).clicked() {
+                        self.slots = slots;
+                        self.bypass = false;
+                        ui.close();
+                    }
                 }
             });
-            if matches!(slot.effect, Gate | Trigger) {
-                ui.weak("Keyed from the input to the FX chain");
-            }
-            for (v, &Knob(label, min, max, init, unit)) in
-                slot.values.iter_mut().zip(slot.effect.knobs())
-            {
-                slider(ui, label, v, min, max, init, unit);
-            }
-            let mut mix = slot.mix * 100.;
-            if super::super::controls::guided(
-                ui,
-                "Mix",
-                &mut mix,
-                0.0..=100.,
-                slot.effect.insert().mix * 100.,
-                " %",
-                None,
-            )
-            .changed()
-            {
-                slot.mix = mix / 100.;
+        });
+    }
+}
+impl Insert {
+    fn parameters(&mut self, ui: &mut Ui) {
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.strong(self.effect.name());
+            choose(ui, self, "Replace");
+            if ui.button("Reset").clicked() {
+                *self = self.effect.insert();
             }
         });
+        if matches!(self.effect, Gate | Trigger) {
+            ui.weak("Keyed from the input to the FX chain");
+        }
+        for (v, &Knob(label, min, max, init, unit)) in
+            self.values.iter_mut().zip(self.effect.knobs())
+        {
+            slider(ui, label, v, min, max, init, unit);
+        }
+        let mut mix = self.mix * 100.;
+        if super::super::controls::guided(
+            ui,
+            "Mix",
+            &mut mix,
+            0.0..=100.,
+            self.effect.insert().mix * 100.,
+            " %",
+            None,
+        )
+        .changed()
+        {
+            self.mix = mix / 100.;
+        }
     }
 }
 fn choose(ui: &mut Ui, slot: &mut Insert, label: &str) -> bool {
