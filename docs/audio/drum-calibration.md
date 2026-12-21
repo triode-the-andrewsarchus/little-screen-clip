@@ -53,7 +53,7 @@ The comparison decodes mono at 24 kHz and aligns the attack at 10% of the local 
 | Wood block, single F5 and set excerpt, Hz | 836 / 1,042 | 1,742 | 872 |
 | Handpan D3 / C4, early decay, dB | −2.3 / −3.2 | −3.0 / −2.8 | −2.7 / −2.6 |
 | Steel tongues F2 / A2, strongest Hz | 440 / 523 | 87 / 110 | 437 / 550 |
-| Wooden tongues D3 / C4, early decay, dB | −2.9 / −4.1 | −5.2 / −5.0 | −3.5 / −3.4 |
+| Wooden tongues D3 / C4, phrase window level change, dB | −2.9 / −4.1 | −5.2 / −5.0 | −3.5 / −3.4 |
 | Xylophone F4 / C5, sustain, dB | −25.6 / −40.3 | −72.4 / −76.9 | −25.9 / −38.4 |
 | Vibraphone C4, two dynamics, sustain, dB | −2.3 / −3.9 | −31.2 | −4.1 |
 
@@ -63,7 +63,25 @@ A second pass spread the impact on the gong, handpan and wooden tongues over a f
 
 The main changes are a diameter-dependent in-plane stiffness term alongside bending and crown stiffness in gongs, different head and opening radiation for the goblet and paired skins, lower cabasa shell participation at low frequency, and separate loss and excitation profiles for wood, bells and tuned fields. Short bar sustain came partly from excessive energy transfer into the lossy tube. Both complex poles remain. The steel tongue model uses a low register with strong higher partials and a more octave-dominated upper register. The transition at 156 Hz is an approximation.
 
-The model still misses the full spread of gong partials and some sympathetic notes in the handpan and wooden tongue demos. The larger cowbell has a strong recorded 998 Hz partial alongside 445 Hz. The simulated lower wall mode agrees at 446 Hz but its other wall rings near 1,137 Hz. The cajón tail remains short. These measurements cannot establish an exact product match or blind listening preference.
+The model still misses the full spread of gong partials and some sympathetic notes in the handpan and wooden tongue demos. The larger cowbell has a strong recorded 998 Hz partial alongside 445 Hz. The simulated lower wall mode agrees at 446 Hz but its other wall rings near 1,137 Hz. These measurements cannot establish an exact product match or blind listening preference.
+
+### Listening checks
+
+I listened to the 35 recording and render pairs in shuffled A/B order within each pair, then checked the identities, replayed short attacks and listened to longer phrases. I also compared the previous dry renders, alternative strike positions and four friction windows. This was a qualitative review. The comparison used approximate level matching, dry engine output and mono recordings, with audible room and production differences. The same velocity and contact settings were used for both vibraphone dynamics.
+
+**A limitation of the decay figures.** Several excerpts include another hit within the 110–210 ms window. Both cajón examples have a second attack about 120–130 ms later. The wooden tongue phrases have another note around 160 ms, and the higher bongo examples include a slap around 180 ms. The djembe performances have additional taps behind the principal hits. The table and 35-window summary retain the measured levels, but the affected rows describe phrases. In particular, these cajón examples cannot establish how long a single hit rings.
+
+As a sensitivity check, excluding both bongo pairs’ high strokes, all four djembe excerpts, both cajón excerpts and both wooden tongue excerpts leaves 25 windows. The median absolute early-level error falls from 3.2 to 0.8 dB on this subset, with 21 of 25 improving. This exclusion was chosen after listening. It does not provide independent validation.
+
+| Instrument | What remains audible |
+| --- | --- |
+| Struck gong | The lower register is more convincing. The simulated struck tone settles into a buzzy, steady pitch very quickly. The real upper tones swell, beat and recede at different times. The three simulated sizes sound more alike than the references. |
+| Rubbed gong | The smaller simulated ball can bring out another register. The large ball produces a very even hum on the constant-speed arc. The recording repeatedly catches, releases and swells. Hand motion and contact pressure were uncontrolled in the video. |
+| Bongos and djembe | The djembe center has more convincing bass. Both skins need more distinction between the noisy hand contact and the rounded note. High bongo strokes especially sound like short electronic tones. |
+| Cajón and cabasa | The cajón edge adds a conspicuous burst of hiss. In the recording the slap and wire response are easier to distinguish. The simulated cabasa has discrete metallic pings where the real beads make a much more continuous scrape. |
+| Claves, block and cowbells | The claves sound glassy and the block has a rounded pop instead of the hollow knock in the demos. The large bell is fairly close. The small bell lacks the competing metallic tones behind the attack. |
+| Handpan and tongues | The simulated handpan and wooden tongues start too smoothly. The low steel tongues have more of the right overtones now, but those tones arrive together and hold their balance. In the recordings a sharp attack develops into a different, shifting chord. |
+| Xylophone and vibraphone | The longer bar sustain is an improvement. The xylophone still lacks the sharp mallet sound. The vibraphone motor produces a very regular pulse. Check with the motor off before attributing the difference to the bar. |
 
 ### Friction mallets
 
