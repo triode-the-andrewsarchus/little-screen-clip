@@ -71,7 +71,7 @@ impl Cavity {
         let diameter = p.size * 2.54 * across;
         self.path.delays =
             [0.66, 1.19, 1.61, 2.43].map(|x| (diameter * x).round().clamp(1., 255.) as usize);
-        self.path.gain = 0.48;
+        self.path.gain = 0.64;
         self.path.wet = 1.;
     }
     fn clear(&mut self) {
@@ -267,7 +267,7 @@ impl Bed {
         let occupancy = 1. + 6.25 * self.energy.powi(2);
         let isolated = self.contact_power / (0.000025 + occupancy * self.contact_power);
         let texture =
-            (0.65 * self.diffusion + (5.5 + 10.0 * isolated) * self.contact_power.sqrt()).min(4.);
+            (0.77 * self.diffusion + (4.9 + 9.0 * isolated) * self.contact_power.sqrt()).min(4.);
         (high, texture)
     }
 
@@ -298,7 +298,7 @@ impl Bed {
             self.gain
                 * (0.026 * high
                     + 0.094 * texture * (self.shell - self.shell_low)
-                    + 0.75 * through_air),
+                    + 0.63 * through_air),
             self.gain * (0.023 * high + coil),
         ]
     }

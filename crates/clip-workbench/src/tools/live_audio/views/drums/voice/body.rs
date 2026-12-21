@@ -83,12 +83,12 @@ impl Body {
             1.
         };
         let (gain, time) = match id {
-            SNARE => (0.00054, 0.46),
-            KICK => (0.000072, 0.210),
+            SNARE => (0.000475, 0.415),
+            KICK => (0.000042, 0.275),
             _ if tom(id) && !p.two_heads(id) => {
                 (0.0011 * self.transfer, 0.39 * (12. / p.size).powf(0.5))
             }
-            _ => (0.000105 * self.transfer, 0.45 * (12. / p.size).powf(0.8)),
+            _ => (0.000094 * self.transfer, 0.405 * (12. / p.size).powf(0.8)),
         };
         let reference = if id == KICK { 0.40 } else { 0.19 };
         let loading = (1. + 2. * reference) / (1. + 2. * p.damping);
@@ -103,8 +103,8 @@ impl Body {
         };
         // The isolated lower and top groups were too concentrated in
         // one pair. Share energy with neighbouring modes, keeping the
-        // sum of squared weights and the original decay. Recorded snare
-        // peaks are more distinct than those on the kick and toms.
+        // sum of squared weights and the original decay. On the snare,
+        // coupled head and hoop motion spreads across all three pairs.
         let cluster = |hz: f32, sustain, level: f32, center: f32| {
             let side = level * ((1. - center * center) * 0.5).sqrt();
             [
@@ -113,7 +113,7 @@ impl Body {
                 (hz * 1.085, sustain, side),
             ]
         };
-        let center = if id == SNARE { 0.85 } else { 0.8 };
+        let center = if id == SNARE { 0.70 } else { 0.8 };
         // Adjacent groups overlap more in the middle register. Stagger
         // a weaker pair roughly a semitone above or below each centre.
         let middle = [
@@ -142,10 +142,21 @@ impl Body {
             .chain(cluster(second * head, 1., -1.91, center))
             .chain(middle)
             .chain(cluster(4360. * material, 0.75, brightness * upper, 0.8));
+        // Let the splitting of the structural pairs vary with the
+        // round-trip phase through the tom instead of spacing every
+        // pair alike. The depth of this variation is a recording fit.
+        let transit = if tom(id) {
+            2. * p.depth * 0.0254 / placement::SOUND_SPEED
+        } else {
+            0.
+        };
         for (i, (hz, sustain, level)) in bands.enumerate() {
             // Resolve each group as a pair instead of one whistling tone.
             let mut mode = Mode {
-                asymmetry: [0., 0.026 + (16. + p.depth * 1.25) / hz],
+                asymmetry: [
+                    0.,
+                    0.026 + (16. + p.depth * 1.25) / hz + 0.010 * (TAU * hz * transit).sin(),
+                ],
                 ..Default::default()
             };
             mode.configure(hz, time * sustain, gain * level);
@@ -277,7 +288,7 @@ impl Body {
         // by the assembled kick depend on face material as well. Model
         // that separately, with approximate levels and a Q=1 low pass.
         let (hz, gain) = [
-            (5000., 1.),
+            (4250., 0.82),
             (6500., 1.),
             (4600., 0.37),
             (4400., 0.32),
@@ -350,11 +361,11 @@ impl Body {
         let pressure = load / (load + 18. * strength + 0.2);
         let mut drive = attack * (1. + 1.1 * pressure);
         for stage in &mut self.stick_load {
-            *stage += 0.034 * (drive - *stage);
+            *stage += 0.047 * (drive - *stage);
             drive = *stage;
         }
         self.scatter = (0.0033 * grain * attack + 0.015 * ring) * self.transfer;
-        self.tip_sample(0, grain * drive * 0.34 + ring * 0.27) * self.transfer.powi(2)
+        self.tip_sample(0, grain * drive * 0.34 + ring * 0.31) * self.transfer.powi(2)
     }
 
     pub(super) fn silence_tip(&mut self) {
