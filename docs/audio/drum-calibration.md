@@ -2124,3 +2124,62 @@ metal and pedal examples. This used the development hat with nearly
 identical coefficients and the release renders for the other pieces.
 The comparisons use familiar sounds, differing rooms, microphones
 and tunings. They do not establish human discrimination thresholds.
+
+#### Ride bell attack and relative level
+
+The comparison against 0de1561df uses the default solved Studio ride,
+12% and 60% radius, with room bleed and coupling off. In alternating
+bow and bell hits at the same stick speed the bell almost disappeared.
+Matching each sample's overall loudness had concealed this. Bell minus
+bow RMS over the first 20 ms after the first 10% peak crossing, in dB:
+
+| Simulated strike | Before | Revised |
+|---|---:|---:|
+| 0.40 | −5.0 | +1.3 |
+| 0.73 | −5.8 | +1.3 |
+| 1.00 | −6.4 | +1.0 |
+
+Virtuosity overheads gave roughly +1 and +2 dB in the middle and top
+layers. Crocell's ride mic gave about +3 and +7 dB for the middle and
+highest thirds of the available samples ordered by layer. The two
+articulations have different layer counts. Neither library provides
+matched impact speeds. These constrain the balance only loosely.
+
+Isolating components exposed too much stick spray, then a persistent
+midrange tone when the returns were attenuated. Boosting the retained
+high modes kept too much treble late in the stroke. Instead, select
+up to four unused smooth-blank branches between 5.5 and 10.5 kHz at
+construction time. Rank by estimated radiation and mean squared
+axial motion across four cup radii. Interpolate the response on the
+actual contact patch and keep it with the tip during rebounds. The
+short-lived response shares the measured contact impulse, with less
+rasp and diffuse wash near the cup. Solved ride returns also lose
+more treble per traversal. The four bands are a radiation estimate
+outside the mechanical feedback loop. They use the mean finish shift,
+omit angular detail and have empirically fitted gains and lifetimes.
+They do not add mass or new modes to the displayed displacements.
+
+At 24 kHz mono, measure Hann spectra in 10–100, 115–285, 320–610,
+720–1130 and 1300–1800 ms windows. Compare the median across the
+three strengths with the median in each recording group. Each of the
+45 entries has equal weight, including the initial zero reference.
+Entries are RMS relative to the first window, power fraction and
+peak-to-mean spectral contrast in bands divided at 100, 1300,
+3000, 6500 and 11000 Hz. Mean absolute differences in dB:
+
+| Recordings | Bell before / after | Bow before / after |
+|---|---:|---:|
+| Paiste development, 14 | 2.87 / 1.86 | 3.00 / 2.87 |
+| Paiste reserved, 4 | 2.34 / 1.92 | 3.11 / 3.31 |
+| Virtuosity overheads, 6 bell and 8 bow | 2.46 / 2.85 | 1.76 / 1.37 |
+| Crocell ride mic, 7 bell and 10 bow | 4.42 / 3.69 | 4.52 / 4.40 |
+
+The reserved summaries were consulted during development. These are
+comparisons across products and mic positions, not a blind test. The
+bell is much easier to hear over a backbeat. Its first 200 ms became
+more concentrated than most references (12 effective bands versus
+18–38) and the middle of the decay still spreads too widely. Across
+the same six MDB excerpts, FusionJazz and Shadows envelope correlation
+each gained 0.005 while six-band error worsened by 0.004 and 0.058 dB.
+The other four were unchanged. Of 126 solved comparison WAVs, only
+the five ride articulations changed.

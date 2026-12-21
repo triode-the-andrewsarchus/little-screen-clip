@@ -7,6 +7,7 @@ mod aperture;
 pub(super) struct Blow {
     excitation: [f32; 3],
     bow: f32,
+    cup: [f32; 4],
     shoulder: bool,
 }
 pub(super) use aperture::Aperture;
@@ -380,7 +381,12 @@ impl Voice {
             // Solved cups already radiate a local ping through the modal
             // pickup. Leave less of the same contact in the diffuse path.
             let (cup_attack, cup_wash) = if self.wash.solved_ride {
-                (0.50, 1. - 0.18 * cup)
+                // The stiff cup radiates a more efficient transient
+                // than the bow. Fit their relative levels before any
+                // per-hit normalization. Taper into the flexing bow.
+                excitation[0] *= 1. + 2.3 * (1. + bow) * cup;
+                excitation[1] *= (1. - 1.2 * cup).max(0.);
+                (0.27, 1. - 0.55 * cup)
             } else {
                 (2.5, 1.)
             };
@@ -489,7 +495,9 @@ impl Voice {
                 && let Some(path) = &mut self.wash.scatter
                 && path.path[0] != 0
             {
-                let drive = attack * impulse * (3.2 - 1.8 * bow) * (1. - self.wash.drilled);
+                let pulse = attack * impulse * (1. - self.wash.drilled);
+                path.excite_cup(pulse, blow.cup);
+                let drive = pulse * (3.2 - 1.8 * bow);
                 path.drive = (path.drive + drive * (1. - self.wash.edge)).min(4.);
             }
             self.wash
@@ -575,23 +583,7 @@ impl Voice {
         // temporal rolloff comes from the actual contact in Voice::impact.
         let cutoff = 26000. * hardness;
         self.glide = 0.002 * v;
-        if let Some(solution) = &self.construction {
-            let field = solution.sample(r, angle);
-            let lathe = solution.top.sheet.lathe.at(r);
-            let patch = cutoff * (0.92 + 0.16 * lathe);
-            for (k, shape) in field.into_iter().enumerate() {
-                let m = self.modes[k];
-                let transfer = if self.id == HAT && k % 2 == 1 {
-                    0.65 * (1. - p.open)
-                } else {
-                    1.
-                };
-                let level = transfer
-                    * m.weight
-                    * solved::drive(self.id, p, r, solution.families[k], self.wash.drilled)
-                    / (1. + (m.hz / patch).powi(2));
-                self.hands.points[0].tip.set(k, shape.map(|x| x * level));
-            }
+        if self.load_solved_tip(p, cutoff, bell) {
             return;
         }
         for k in 0..self.count {
@@ -1629,6 +1621,7 @@ impl Wash {
                     knee: 1.,
                     memory: [[0.; 4]; PATH_BUFFER],
                     reflection: 1.,
+                    treble_loss: 0.012,
                     pulse_loss: 0.9975,
                     opening: 0.,
                     reflectivity: 0.,
@@ -1636,6 +1629,8 @@ impl Wash {
                     head: 0,
                     impulse: 0.,
                     bend: 0.,
+                    cup: [Resonator::default(); 4],
+                    ringing: false,
                     packet: [0.; 2],
                     drive: 0.,
                     phase: [[0.; 4]; 2],
@@ -1729,7 +1724,7 @@ impl Wash {
             // mic samples a smaller area. Its existing distance-dependent
             // focus blends back to the far field. These two gains are
             // calibrated radiation weights, not extra energy in the loop.
-            out[1] = (1. - 0.68 * amount) * bright;
+            out[1] = (1. - 0.68 * amount) * bright + scatter.cup_sound(loss);
             *local += 3.6 * amount * bright;
         }
         out
@@ -1944,9 +1939,13 @@ impl Wash {
         self.bow_spread = prepared.bow_spread;
         self.fast_loss = prepared.fast_loss;
         if let (Some(s), Some(next)) = (&mut self.scatter, &prepared.scatter) {
+            for (m, prepared) in s.cup.iter_mut().zip(&next.cup) {
+                m.retune(prepared);
+            }
             s.turn = next.turn;
             s.knee = next.knee;
             s.reflection = next.reflection;
+            s.treble_loss = next.treble_loss;
             s.pulse_loss = next.pulse_loss;
             s.opening = next.opening;
             s.reflectivity = next.reflectivity;
@@ -2180,6 +2179,7 @@ struct PlateScatter {
     turn: [f32; PARTS],
     knee: f32,
     reflection: f32,
+    treble_loss: f32,
     pulse_loss: f32,
     opening: f32,
     reflectivity: f32,
@@ -2189,6 +2189,8 @@ struct PlateScatter {
     impulse: f32,
     phase: [[f32; 4]; 2],
     bend: f32,
+    cup: [Resonator; 4],
+    ringing: bool,
     packet: Pair,
     drive: f32,
 }
@@ -2201,11 +2203,21 @@ impl PlateScatter {
         self.bend = 0.;
         self.packet = [0.; 2];
         self.drive = 0.;
+        self.ringing = false;
+        for m in &mut self.cup {
+            m.x = [0.; 2];
+            m.y = [0.; 2];
+        }
     }
 
     fn configure(&mut self, id: usize, p: Piece, bands: &[Resonator; 4], plate: Option<&Solution>) {
         let (mut thickness, mut flight) = (p.thickness, [0.; 4]);
         self.reflection = 1.;
+        self.treble_loss = if id == RIDE && plate.is_some() {
+            0.030
+        } else {
+            0.012
+        };
         self.pulse_loss = 0.9975;
         self.opening = 0.;
         if let Some(s) = plate {
@@ -2302,6 +2314,27 @@ impl PlateScatter {
         0.35 * self.impulse * hiss
     }
 
+    fn excite_cup(&mut self, pulse: f32, patch: [f32; 4]) {
+        for (m, gain) in self.cup.iter_mut().zip(patch) {
+            let kick = m.params.weight * gain * pulse;
+            self.ringing |= kick > 0.;
+            m.y[0] = (m.y[0] + kick).min(2.);
+        }
+    }
+
+    fn cup_sound(&mut self, loss: f32) -> f32 {
+        let mut out = 0.;
+        if self.ringing {
+            self.ringing = false;
+            for m in &mut self.cup {
+                m.step(loss);
+                self.ringing |= m.x[0].abs() + m.y[0].abs() > 1e-10;
+                out += m.y[0];
+            }
+        }
+        out
+    }
+
     // The solved bank resolves the patch and its loading. Share part
     // of the attack with the unresolved waves instead of driving the
     // return exclusively with hiss. The cup launches shorter waves.
@@ -2312,7 +2345,7 @@ impl PlateScatter {
             self.packet = [0.; 2];
         }
         let force = self.packet[0] - self.packet[1] + 0.4 * pulse;
-        self.reflect(force, loss, 0.31 * rate, [0.81, 0.36], 700. * body)
+        self.reflect(force, loss, 0.31 * rate, [0.81, 0.36], 520. * body)
     }
 
     fn redirect([a, b, c, d]: [f32; 4], motion: f32) -> [f32; 4] {
@@ -2359,7 +2392,7 @@ impl PlateScatter {
             let wave = 0.5 * mix[i] * feedback;
             let incident = self.disperse(i, wave, dispersion);
             // Lose a little high end at each reflection.
-            incident + 0.012 * (previous[i] - incident) + [1., 1., -1., -1.][i] * force
+            incident + self.treble_loss * (previous[i] - incident) + [1., 1., -1., -1.][i] * force
         });
         self.advance(next);
         // Use different projections for the filtered and direct sound.

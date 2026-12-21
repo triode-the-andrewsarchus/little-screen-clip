@@ -146,6 +146,39 @@ fn spray_scale(id: usize, hz: f32, mix: f32, fine: f32) -> f32 {
     (1. - large * mix * (1. - fine)) * (1. + dense * fine)
 }
 
+impl Voice {
+    pub(super) fn load_solved_tip(&mut self, p: Piece, cutoff: f32, bell: f32) -> bool {
+        let Some(solution) = &self.construction else {
+            return false;
+        };
+        let [r, angle, v] = self.strike;
+        // Keep the patch and velocity on this tip through its rebounds.
+        // A rim blow also has zero bow focus, but cannot load the cup.
+        if self.id == RIDE && bell > 0. {
+            let scale = bell * (1. - self.wash.fine) / (1. + v);
+            self.hands.points[0].plate.cup =
+                solution.top.cup.map(|b| scale * b.at(r / p.plate.bell));
+        }
+        let field = solution.sample(r, angle);
+        let lathe = solution.top.sheet.lathe.at(r);
+        let patch = cutoff * (0.92 + 0.16 * lathe);
+        for (k, shape) in field.into_iter().enumerate() {
+            let m = self.modes[k];
+            let transfer = if self.id == HAT && k % 2 == 1 {
+                0.65 * (1. - p.open)
+            } else {
+                1.
+            };
+            let level =
+                transfer * m.weight * drive(self.id, p, r, solution.families[k], self.wash.drilled)
+                    / (1. + (m.hz / patch).powi(2));
+            self.hands.points[0].tip.set(k, shape.map(|x| x * level));
+        }
+
+        true
+    }
+}
+
 impl Wash {
     fn vented_bands(&mut self, id: usize, mut p: Piece, mix: f32) {
         let solid = self.bands;
@@ -208,6 +241,14 @@ impl Wash {
                 0.19 / (1. + (f.hz / cutoff).powi(4))
             });
             if self.solved_ride {
+                // Approximate the unretained upper branches as short
+                // contact waves. Use the same mean shift and remaining
+                // power budget as the spray, outside the feedback loop.
+                for (m, band) in scatter.cup.iter_mut().zip(s.top.cup) {
+                    let hz = band.hz * top.speed.powi(2);
+                    let gain = 3.4 * (hz / 6600.).powi(2) * top.unresolved(hz);
+                    m.configure(hz, 5400. / hz.max(1.), gain);
+                }
                 // Shift the balance from direct tick to early reflections.
                 // Shorten the drive into the network, not its ring time.
                 // Fine holes vent the surface on this length scale.

@@ -1,7 +1,7 @@
 //! First solve the smooth stock in separate Fourier orders. For a
 //! circular, unworked blank this is already the final eigensystem.
-use super::Plate;
 use super::{Alloy, Disc, Mesh, TAU, metalwork::Face};
+use super::{CupBand, Plate};
 
 pub(super) const MAX_ORDER: usize = 40;
 const ELEMENTS: usize = 24;
@@ -138,7 +138,7 @@ fn visibility(mesh: &Mesh, v: &[f64], order: usize, omega: f64) -> f64 {
     response / (1. + (omega / (TAU * 3700.)).powi(2))
 }
 
-fn select(modes: &[Trial], n: usize) -> Vec<bool> {
+pub(super) fn select(modes: &[Trial], n: usize) -> Vec<bool> {
     let mut chosen = vec![false; modes.len()];
     if n == 0 {
         return chosen;
@@ -178,17 +178,55 @@ fn select(modes: &[Trial], n: usize) -> Vec<bool> {
     chosen
 }
 
+/// Representative short waves for the unresolved cup response. Rank
+/// unused branches by radiated power under a local load. Sample several
+/// radii so a nodal circle at any one of them cannot hide a whole band.
+pub(super) fn cup_bands(
+    mesh: &Mesh,
+    bell: f32,
+    modes: &[Trial],
+    chosen: &[bool],
+    hats: bool,
+) -> [CupBand; 4] {
+    let mut bands = [CupBand::default(); 4];
+    if hats || bell <= 0. {
+        return bands;
+    }
+    let mut best = [0.; 4];
+    let radii: [f64; 4] =
+        std::array::from_fn(|i| f64::from((CupBand::START + i as f32 * CupBand::SPACING) * bell));
+    for (t, &kept) in modes.iter().zip(chosen) {
+        let hz = t.hz();
+        if kept || !(5500. ..10500.).contains(&hz) {
+            continue;
+        }
+        let k = [6250., 7350., 8650.].partition_point(|&edge| hz >= edge);
+        let patch = radii.map(|r| mesh.axial(r, &t.vector).powi(2));
+        let mean = patch.iter().sum::<f64>() * 0.25;
+        let power = t.strength.powi(2) * mean;
+        if power > best[k] {
+            best[k] = power;
+            // One branch represents a neighbourhood, so average its
+            // local power with the patch mean before taking amplitude.
+            bands[k] = CupBand {
+                hz: hz as f32,
+                gain: patch.map(|w| (0.5 + 0.5 * w / mean).sqrt() as f32),
+            };
+        }
+    }
+    bands
+}
+
 /// Couple a wider set of neighbours than we keep for playback.
-pub(super) fn reduce(mut modes: Vec<Trial>, count: usize, wide: bool) -> (Vec<Trial>, usize) {
-    let n = count.min(modes.len());
-    let chosen = select(&modes, n);
+pub(super) fn reduce(mut modes: Vec<Trial>, chosen: &[bool], wide: bool) -> (Vec<Trial>, usize) {
+    let n = chosen.iter().filter(|&&keep| keep).count();
     let mut regular = Vec::with_capacity(n);
     let mut support = Vec::new();
     for (i, mode) in modes.drain(..).enumerate() {
         if chosen[i] {
             regular.push(mode);
         } else if wide
-            && (i < count * 3 / 2 || chosen.get(i + 1) == Some(&true) || (i > 0 && chosen[i - 1]))
+            && (i < n * 3 / 2 || chosen.get(i + 1) == Some(&true) || (i > 0 && chosen[i - 1]))
         {
             support.push(mode);
         }

@@ -605,7 +605,7 @@ fn comparison_kit(id: usize, r: f32, n: &str) -> Kit {
 fn comparison_plates(id: usize, kit: &Kit) -> Plates {
     use super::super::surface::construction::Request;
     let mut plates = Plates::default();
-    if metal(id) && std::env::var_os("DRUM_RENDER_SOLVED").is_some() {
+    if metal(id) {
         let piece = kit.pieces[id];
         let design = metalwork::Design::preview(id, piece);
         let solution = Request::new(id, piece, design).solve(&|| false).unwrap();
@@ -670,7 +670,11 @@ fn render_drum_comparisons() {
         (ROTO, 0.5, "pinstripe"),
     ] {
         let kit = comparison_kit(id, r, n);
-        let plates = comparison_plates(id, &kit);
+        let plates = if std::env::var_os("DRUM_RENDER_SOLVED").is_some() {
+            comparison_plates(id, &kit)
+        } else {
+            Plates::default()
+        };
         let kit = plates.voiced(kit);
         let radius = if id == HAT { 0.64 } else { r };
         let play = Play {
@@ -735,6 +739,35 @@ fn radial_position_balances_fundamental_and_overtones() {
         root / (overtone.abs() + 1e-6)
     });
     assert!(levels[0] > 1. && levels[1] < 1.);
+}
+
+#[test]
+fn solved_ride_bell_projects_over_the_bow_at_equal_stick_speed() {
+    let kit = comparison_kit(RIDE, 0.12, "bell");
+    let plates = comparison_plates(RIDE, &kit);
+    let state = Setup {
+        kit: plates.voiced(kit),
+        play: Play {
+            solo: 1,
+            ..Default::default()
+        },
+    };
+    let mut cache = scene::Cache::default();
+    for velocity in [0.4, 0.73, 1.] {
+        let [bell, bow] = [0.12, 0.6].map(|radius| {
+            let mut engine =
+                Engine::prepared(state, Default::default(), cache.start(&state, &plates));
+            engine.strike(RIDE, radius, velocity);
+            (0..4800)
+                .map(|_| {
+                    let [l, r] = engine.frame();
+                    (l + r).powi(2)
+                })
+                .sum::<f32>()
+        });
+        let db = 10. * (bell / bow).log10();
+        assert!((0. ..7.).contains(&db), "{velocity}: {db} dB");
+    }
 }
 
 #[test]

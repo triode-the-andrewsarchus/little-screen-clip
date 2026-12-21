@@ -84,7 +84,10 @@ impl Request {
             let stride = 1 + usize::from(self.hats);
             let list = blank::candidates(&mesh, cancel)?;
             let population = finish::population(&list);
-            let (trial, n) = blank::reduce(list, PARTS / stride, sheet.symmetry != 0);
+            let profile = face.profile(stock.plate);
+            let chosen = blank::select(&list, (PARTS / stride).min(list.len()));
+            let cup = blank::cup_bands(&mesh, profile.bell, &list, &chosen, self.hats);
+            let (trial, n) = blank::reduce(list, &chosen, sheet.symmetry != 0);
             if n == 0 {
                 return None;
             }
@@ -122,13 +125,13 @@ impl Request {
                 &trial[..n],
                 families.iter().skip(i).step_by(stride).copied(),
             );
-            let profile = face.profile(stock.plate);
             let flight = if finish.coarse > 0. && !self.hats {
                 paths::flights(&sheet, stock.disc(), profile)
             } else {
                 [0.; 4]
             };
             Some(Skin {
+                cup,
                 flight,
                 finish,
                 sheet,
@@ -156,7 +159,26 @@ impl Request {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct CupBand {
+    pub hz: f32,
+    gain: [f32; 4],
+}
+
+impl CupBand {
+    const START: f32 = 0.32;
+    const SPACING: f32 = 0.16;
+
+    /// Same radial stations as the smooth blank projection.
+    pub fn at(&self, fraction: f32) -> f32 {
+        let x = ((fraction - Self::START) / Self::SPACING).clamp(0., 3.);
+        let i = (x as usize).min(2);
+        self.gain[i] + (x - i as f32) * (self.gain[i + 1] - self.gain[i])
+    }
+}
+
 pub struct Skin {
+    pub cup: [CupBand; 4],
     pub finish: finish::Finish,
     pub flight: [f32; 4],
     pub sheet: Sheet,
