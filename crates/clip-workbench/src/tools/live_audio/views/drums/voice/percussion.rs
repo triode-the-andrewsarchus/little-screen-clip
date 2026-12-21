@@ -473,16 +473,22 @@ impl Voice {
         // a finger on a tuned shell or a padded gong beater.
         let (gain, duration) = match b.family {
             Gong => (0.11, 0.016),
-            Handpan | WoodTongue => (0.16, 0.022),
-            Bongos if b.zone(r, angle) == 0 => (1.7, 0.057),
-            SteelTongue => (1.4, 0.068),
-            Xylophone => (3.4, 0.042),
+            // Leave a weak scatter tail where the recorded treble lasts
+            // past the first contact. Keep the initial energy separate
+            // from its lifetime, especially on the paired skins.
+            Handpan | WoodTongue => (0.065, 0.14),
+            Bongos if b.zone(r, angle) == 0 => (2.05, 0.103),
+            Bongos => (0.56, 0.115),
+            Djembe => (0.6, 0.113),
+            SteelTongue => (1.25, 0.14),
+            Xylophone => (4.4, 0.049),
+            Vibraphone => (0.65, 0.115),
             _ => (1., 0.025),
         };
         self.attack = (self.attack + gain * v * (0.012 + 0.047 * sharp)).min(0.65);
         self.attack_decay = Mode::loss(duration);
         match b.family {
-            Bongos | Djembe => self.attack = (self.attack + v * edge.powi(4) * 0.32).min(0.65),
+            Bongos | Djembe => self.attack = (self.attack + v * edge.powi(4) * 0.18).min(0.65),
             Cajon => self.rasp += v * (0.45 + edge) * b.body[5] * 0.009,
             Cabasa => {
                 self.rasp = (self.rasp + v).min(2.);
