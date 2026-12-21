@@ -266,8 +266,12 @@ impl Bed {
         // leaves faint sympathetic motion near its original gain.
         let occupancy = 1. + 6.25 * self.energy.powi(2);
         let isolated = self.contact_power / (0.000025 + occupancy * self.contact_power);
+        // Both terms come from the same contacts. Keep the sharp
+        // compression burst, but allow less of its peak to reappear
+        // as sustained coil noise. Fit to paired top and bottom mics
+        // for both sticks and brushes, before either radiation path.
         let texture =
-            (0.77 * self.diffusion + (4.9 + 9.0 * isolated) * self.contact_power.sqrt()).min(4.);
+            (0.32 * self.diffusion + (4.7 + 6.4 * isolated) * self.contact_power.sqrt()).min(4.);
         (high, texture)
     }
 
@@ -420,6 +424,33 @@ mod tests {
             let middle = power(16) / power(1);
             let bass = power(240) / power(1);
             assert!(middle > 0.10 && bass < 0.02, "mid {middle}, bass {bass}");
+        }
+    }
+
+    #[test]
+    fn wire_spray_stays_below_the_head_after_stick_and_brush_impacts() {
+        // First differences emphasize unresolved wire brightness.
+        // Bound 30–60 ms against the first 30 ms of unprocessed top
+        // pressure, before mic placement, EQ or the room can mask it.
+        for (stick, range) in [(0, 0.001..0.005), (BRUSH, 0.003..0.013)] {
+            let mut p = Kit::default().pieces[SNARE];
+            p.stick = stick;
+            let mut v = Voice::new(SNARE, p);
+            v.hit(p, 0.3, 0.73, 0.);
+            let mut attack = 0.;
+            let mut spray = 0.;
+            let mut previous = 0.;
+            for frame in 0..2880 {
+                let [body, detail] = v.frame(p, 0.);
+                if frame < 1440 {
+                    attack += (body + detail).powi(2);
+                } else {
+                    spray += (v.wire_pressure - previous).powi(2);
+                }
+                previous = v.wire_pressure;
+            }
+            let ratio = spray / attack;
+            assert!(range.contains(&ratio), "stick {stick}, wire ratio {ratio}");
         }
     }
 

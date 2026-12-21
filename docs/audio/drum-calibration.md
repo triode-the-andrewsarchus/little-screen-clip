@@ -1805,3 +1805,48 @@ The eight MDB grooves against 322acf2f3 showed little overall movement
 (2.08 → 2.09 dB mean six-band error). FusionJazz improved from 1.38
 to 1.27, LatinJazz moved from 1.04 to 1.16. The improvement is easiest
 to hear on exposed ride notes.
+
+#### Wire bed and brush taps
+
+On the medium brush tap, disabling just the fan texture moved the 30–60 ms
+top-mic 4–8.5 kHz band by 0.3 dB. Silencing wire radiation while retaining
+reaction on the head moved it by 13.7 dB. Increasing mechanical resistance
+under the fan instead killed the low note. That variant was rejected.
+
+The bed now radiates less sustained diffuse noise for each compression
+burst. Wire motion, reaction and decay coefficients are unchanged. The
+bottom mic previously treated each half of the bed as a broad source.
+After the reduction, the existing near-mic test heard only 2.28 times
+as much power over the wires as over bare film. The placement calculation
+now averages inverse-square power over individual strand offsets with a
+nominal 1 cm capsule patch. This restored the greater than 3:1 contrast
+in the original test. The calculation still assumes uniform excitation
+along each strand. It happens at mic setup, outside the sample loop.
+
+For each mic, compare 1.5–4 and 4–8.5 kHz mean-square levels over 0–30,
+30–60, 60–100 and 100–180 ms, in dB relative to the same mic's broadband
+first 30 ms. Use fourth-order Butterworth bandpasses at 24 kHz, with
+18 ms of preceding signal for filter startup. Compare the three simulated
+strengths to corresponding thirds of the numbered takes (median per
+group). These are approximate matches in dynamics. On stick hits the
+three libraries receive equal weight.
+
+| Mean absolute error (dB) | Top before | Top after | Bottom before | Bottom after |
+| --- | ---: | ---: | ---: | ---: |
+| Stick, DRSKit, CrocellKit and Big Rusty | 5.90 | 4.07 | 7.98 | 4.69 |
+| Brush, Big Rusty | 4.71 | 2.75 | 7.63 | 4.58 |
+
+The closest isolated match made the ensemble sound too dry. The retained
+balance leaves more initial compression noise. Compared with 322acf2f3
+including the cymbal changes, mean MDB six-band error increased from
+2.08 to 2.44 dB and envelope correlation fell from 0.757 to 0.749.
+Shadows and FusionJazz improved, while the other six grooves lost
+brightness, particularly SwingJazz. The acoustic calibration favors
+the paired raw mics. The mix still needs work.
+
+In a separate informal listening check, the model identified the recording
+in 10 of 17 shuffled pairs. Both kick articulations and all three toms
+were misidentified. The ride, hats, snare, timpani, taiko and rototom
+remained recognizable. This was one short excerpt per articulation, with
+familiar libraries and differing tunings, spaces and mic placements.
+It cannot establish indistinguishability or predict listener preferences.

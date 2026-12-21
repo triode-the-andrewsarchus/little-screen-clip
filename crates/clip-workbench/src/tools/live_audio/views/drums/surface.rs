@@ -222,14 +222,20 @@ pub fn bed_pickup(p: Piece, mic: Footprint) -> f32 {
     let radius = p.size * 1.27;
     let height = mic.height;
     let across = mic.radius * mic.azimuth.cos();
-    let half_width = p.wire_width_mm() / (20. * radius);
-    let spread = 0.20_f32.hypot(half_width);
-    // Move the two halves apart without changing the close-mic
-    // calibration of the continuous bed. Combine their mean power.
-    let offset = p.wire_gap / (20. * radius);
-    let distance = height.hypot(spread);
-    let power = |x: f32| (distance * distance + x * x).recip();
-    height.hypot(0.36) * (0.5 * (power(across - offset) + power(across + offset))).sqrt()
+    // Average incoherent power over the actual strand centres. A
+    // single broadened source makes a near mic miss the concentration
+    // along the wires, especially on a split bed. Keep a finite 1 cm
+    // sampling patch even if a wall forces the capsule onto the head.
+    let distance2 = height * height + (1. / radius).powi(2);
+    let count = p.wires.clamp(1, 42);
+    let power = (0..count)
+        .map(|i| {
+            let fraction = (i as f32 + 0.5) / count as f32 - 0.5;
+            let x = across - p.wire_offset_mm(fraction) / (10. * radius);
+            (distance2 + x * x).recip()
+        })
+        .sum::<f32>();
+    height.hypot(0.36) * (power / count as f32).sqrt()
 }
 
 // Approximate a cardioid observing a patch of the head. Project the inclined
