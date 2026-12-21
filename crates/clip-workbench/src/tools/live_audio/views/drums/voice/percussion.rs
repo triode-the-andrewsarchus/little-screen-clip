@@ -3,6 +3,8 @@
 //! are prepared alongside the existing drums, including the tube doublets.
 use super::*;
 use Family::*;
+#[cfg(test)]
+mod calibration;
 
 fn helmholtz(litres: f32, diameter_mm: f32, neck_mm: f32) -> f32 {
     let r = diameter_mm * 0.0005;
