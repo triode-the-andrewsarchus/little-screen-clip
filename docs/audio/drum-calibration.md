@@ -1907,3 +1907,39 @@ Average the absolute dB differences between group medians over those
 28 values. Hall error fell from 2.77 to 2.13 dB, SCC from 4.48 to 4.29.
 Both selections informed the fit. The recordings have much more room
 sound than the close channel in these renders.
+
+### Timpani attack and pitch
+
+I used the 26-inch drum at 142 Hz, soft felt, radius 0.66, three strengths
+and the same close-channel analysis as the taiko. VCSL Timpani6E has a
+strong line near the played pitch. I also checked three neighboring
+sample groups. The sample labels are identifiers here. A single strong
+partial is insufficient to establish the tuning. For each of v2, v3, v5,
+average two main-mic round robins in dB and compare to the corresponding
+render at 0.40, 0.73, 1. The table reports mean absolute differences over
+the three sets of 28 values. These are calibration comparisons, with no
+assumption of identical microphones, velocity curves, tuning or room.
+Weak upper bands can be dominated by recording noise.
+
+| VCSL group | f23afb3db | Revised |
+| --- | ---: | ---: |
+| 6E | 9.0 dB | 5.4 dB |
+| 6F | 9.0 dB | 7.4 dB |
+| 6D | 8.3 dB | 6.4 dB |
+| 6G | 9.8 dB | 8.5 dB |
+
+At increasing strengths, 500–1500 Hz contributed −13.8, −12.8 and
+−8.9 dB relative to the first 40 ms total, now −24.0, −14.4 and −4.7 dB.
+The stronger contrast comes from velocity-dependent transfer to the bowl
+and tip band, approximating the stiffening of compressed felt. The gains,
+powers and modal weights are fitted. The main note no longer competes
+with as much of the short in-phase copy or sustained fifth.
+
+Applying phase diffusion to the entire signal blurred the head pitch.
+Only short contact and bowl pressure go through the four all-pass delays,
+fixed at 89, 119, 157 and 211 samples for a nominal 26-inch kettle. They
+continue across overlapping hits. This approximates unresolved scattering,
+with no extra room return or feedback into the head. Tests check impulse
+energy and clearing on rest. Soft strokes sound rounder and the accented
+strike is more distinct, but the recorded attack spreads out more and
+the model still locks onto a steady pitch too quickly.

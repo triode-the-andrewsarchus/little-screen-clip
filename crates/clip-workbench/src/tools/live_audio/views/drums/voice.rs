@@ -150,12 +150,14 @@ impl Mode {
         // Displacement falls as 1/omega for the same momentum.
         let response = match id {
             TIMP => match k {
-                12 => 0.69,
-                0 => 1.7,
-                5 => 3.8,
-                6..=9 => 4.5,
-                13.. => 7.,
-                _ => 1.2,
+                // Radiating gains of the preferred family. The short
+                // in-phase copy (12) must not drown out the sustained
+                // principal tone or double the leading pressure step.
+                0..=4 => [3.8, 0.26, 1., 2.1, 4.][k],
+                5 => 0.65,
+                6..=9 => 2.4,
+                12 => 0.07,
+                _ => 1.,
             },
             // Inward motion sends a rarefaction toward the batter mic.
             // The higher modes retain their fitted mixed polarities.
@@ -579,7 +581,7 @@ impl Voice {
             let strength = if k == 0 { 1. } else { 0.55 / (r * mass.sqrt()) };
             let (strength, sustained) = match (i, k) {
                 (KICK, 3) => (strength, 0.56),
-                (TIMP, 0..=4) => (strength, [0.64, 1.05, 1.20, 1.1, 1.][k]),
+                (TIMP, 0..=4) => (strength, [0.63, 1.05, 1.20, 1.1, 1.][k]),
                 // The dipole and quadrupole move less air through the
                 // cavity and can outlast the wire-loaded central mode.
                 (SNARE, 1..=2) => (strength, 1.28),
@@ -697,7 +699,7 @@ impl Voice {
         self.modes[10].configure(
             9200. * wood / p.size,
             0.19 * wood / (1. + p.damping),
-            0.14 * wood,
+            if i == TIMP { 0.025 } else { 0.14 } * wood,
         );
         self.count = 11;
         if (2..=4).contains(&i) {
@@ -813,8 +815,12 @@ impl Voice {
         // In the axisymmetric piston the film and compressed kettle
         // air act in parallel. Only the former tracks changes of tension.
         self.modes[5].film = (0.54 * pitch / self.modes[5].hz).powi(2);
-        self.modes[5].loss = (-6.908 / (RATE * 0.58)).exp();
-        self.modes[11].configure(placement::SOUND_SPEED / (4. * p.depth * 0.0254), 0.32, 0.15);
+        self.modes[5].loss = (-6.908 / (RATE * 0.55)).exp();
+        self.modes[11].configure(
+            placement::SOUND_SPEED / (4. * p.depth * 0.0254),
+            0.32,
+            0.003,
+        );
         self.modes[12].membrane(pitch, tail * 0.15, 1.03);
         // Short upper membrane partials carry mallet hardness. Their
         // relative response increases near the edge.
@@ -824,7 +830,7 @@ impl Voice {
         {
             self.modes[13 + k].membrane(
                 pitch * ratio,
-                (if k == 1 { 0.36 } else { 0.88 }) / (1. + p.damping),
+                (if k == 1 { 0.36 } else { 1.6 }) / (1. + p.damping),
                 (0.50 + 0.95 * hardness) * (4.8 / ratio).sqrt(),
             );
         }
@@ -894,26 +900,16 @@ impl Voice {
             self.head_hit(p, r, v, angle, hardness);
             self.head_attack(v, hardness, p.stick);
         }
-        let seconds = if self.id == TAIKO {
-            self.head_tip.configure(1490., 2.4, 1.19);
-            0.117
-        } else if self.id == ROTO {
-            // Twin-ply film suppresses the bright initial stick band.
-            let gain = if p.heads[0] == 2 { 0.1 } else { 1. };
-            self.head_tip.configure(2500., gain, 1.75);
-            0.019
-        } else if (2..=4).contains(&self.id) {
-            0.0044
-        } else {
-            0.009 + 0.012 * (1. - hardness.min(1.))
-        };
+        let seconds = self.head_tip.configure_attack(self.id, &p, hardness);
         self.attack_decay = (-1. / (RATE * seconds)).exp();
     }
     fn head_attack(&mut self, v: f32, hardness: f32, stick: usize) {
         // Felt compresses gradually. Its short fibre noise is quieter
         // than the hard stick contact on a kit drum.
         let texture = match self.id {
-            TIMP => 0.32,
+            // At low speed the felt envelops the contact patch. The
+            // unresolved stick band rises steeply on accented strokes.
+            TIMP => 5. * v.powi(7),
             ROTO => 5. * v,
             SNARE => 0.42,
             TAIKO => 1. + 0.15 * (v - 0.73),
@@ -995,7 +991,9 @@ impl Voice {
                 // A broad felt contact averages short waves. The abrupt
                 // texture impulse otherwise bypasses the patch entirely.
                 let band = m.hz / (880. + 1100. * hardness);
-                let felt = 2.9 / (1. + band.powi(3));
+                // The lowest group is already strongly driven by the
+                // mallet. Keep the extra impulse on shorter waves.
+                let felt = if k == 13 { 0.75 } else { 6. } / (1. + band.powi(3));
                 self.bank.y.add(k, texture * relative * felt, spot);
             }
             if auxiliary(self.id, k) {
@@ -1266,7 +1264,7 @@ impl Voice {
             KICK => 56.,
             2..=4 | ROTO => 150.,
             TAIKO => 52.,
-            TIMP => 55.,
+            TIMP => 400.,
             SNARE => 155.,
             _ => 510.,
         };
@@ -1382,7 +1380,7 @@ impl Voice {
         } else if self.id == TIMP {
             // Larger excursions transfer energy out of the pitched family
             // fastest during the attack. Leave the small-signal tail intact.
-            1. - 0.18 * self.glide.powi(2)
+            1. - 0.02 * self.glide.powi(2)
         } else if self.id == HAT {
             // Contact falls rapidly as a tightly pressed pair opens. The
             // correction vanishes at both ends and never adds energy.
@@ -1506,7 +1504,7 @@ impl Voice {
                 body.tip
                     .sample(0, (self.low * 0.62 + noise * 0.38) * self.attack)
             }),
-            ROTO | TAIKO => self.head_tip.sample(0, detail),
+            ROTO | TAIKO | TIMP => self.head_tip.sample(0, detail),
             SNARE => detail + 0.006 * self.low * self.force.min(100.),
             2..=4 => {
                 // Bright collisions feed a quieter ring across strokes.
@@ -1554,6 +1552,10 @@ impl Voice {
             self.local = self.local.map(|x| 0.91 * x);
         }
         detail += resonance + hoop + self.brush.sound + sweep;
+        detail = self
+            .body
+            .as_mut()
+            .map_or(detail, |shell| shell.scatter_kettle(detail));
         self.under_detail = if let Some(bed) = &mut self.bed {
             // Use the low bits of the same uniform draw for diffuse
             // underside noise. Mic changes must not advance the generator.
@@ -2484,7 +2486,7 @@ mod tests {
     }
 
     #[test]
-    fn open_head_tip_and_dipole_have_independent_histories() {
+    fn open_frame_tip_and_dipole_have_independent_histories() {
         let mut p = Kit::default().pieces[ROTO];
         let [clear, twin] = [0, 2].map(|head| {
             p.heads[0] = head;

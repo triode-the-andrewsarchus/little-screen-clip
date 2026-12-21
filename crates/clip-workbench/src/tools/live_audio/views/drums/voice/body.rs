@@ -30,6 +30,8 @@ pub(super) struct Body {
     opening: f32,
     exterior: f32,
     pub(super) tip: Tip,
+    kettle_path: Option<Box<Scatter<256>>>,
+    path_index: usize,
     stick_load: Pair,
     pub(super) beater_focus: f32,
     face_gain: f32,
@@ -43,6 +45,21 @@ pub(super) struct Tip {
     texture: [Pair; 2],
 }
 impl Tip {
+    // Low-pass frequency, gain, Q and duration of the contact band.
+    // Shells and cymbals configure their own filters.
+    pub(super) fn configure_attack(&mut self, id: usize, p: &Piece, hardness: f32) -> f32 {
+        let (hz, gain, q, seconds) = match id {
+            TIMP => (1520., 1., 1.2, 0.067),
+            TAIKO => (1490., 2.4, 1.19, 0.117),
+            // Twin-ply film suppresses the bright initial stick band.
+            ROTO => (2500., if p.heads[0] == 2 { 0.1 } else { 1. }, 1.75, 0.019),
+            2..=4 => return 0.0044,
+            _ => return 0.009 + 0.012 * (1. - hardness.min(1.)),
+        };
+        self.configure(hz, gain, q);
+        seconds
+    }
+
     pub(super) fn configure(&mut self, hz: f32, gain: f32, q: f32) {
         let (sin, cos) = (2. * PI * hz / RATE).sin_cos();
         let scale = 1. / (1. + 0.5 * sin / q);
@@ -200,6 +217,17 @@ impl Body {
     fn kettle(&mut self, p: Piece) {
         let across = placement::SOUND_SPEED / (TAU * p.size * 0.0127);
         let axial = placement::SOUND_SPEED / (2. * p.depth * 0.0254);
+        // Spread unresolved short waves across several traversals
+        // of the bowl. Fixed 1.85–4.4 ms paths approximate a 26-inch
+        // kettle. Actual resonances below track depth and diameter.
+        self.kettle_path.get_or_insert_with(|| {
+            Box::new(Scatter {
+                gain: 0.57,
+                wet: 1.,
+                delays: [89, 119, 157, 211],
+                ..Default::default()
+            })
+        });
         self.impact_phase = 1. / across;
         let roots = [1.841, 3.054, 3.832, 4.201, 5.318, 5.331, 6.416];
         for (i, root) in roots.into_iter().enumerate() {
@@ -218,6 +246,14 @@ impl Body {
                 self.phase.set(k, mode.rotation(1.));
             }
         }
+    }
+
+    pub(super) fn scatter_kettle(&mut self, pressure: f32) -> f32 {
+        let Some(path) = &mut self.kettle_path else {
+            return pressure;
+        };
+        self.path_index = self.path_index.wrapping_add(1);
+        path.phase(pressure, self.path_index)
     }
 
     // Short coupled motion of the batter, hoop and stick. Effective
@@ -414,6 +450,10 @@ impl Body {
         // Add a weaker dependence on stroke speed than at the tip.
         if (2..=4).contains(&id) {
             self.coupling *= (2. * strength).sqrt();
+        } else if id == TIMP {
+            // Felt compresses as speed rises. More of the short
+            // contact pulse reaches the kettle on loud strokes.
+            self.coupling *= 2.5 * strength.powi(4);
         }
         self.orient(radius, angle, 0.);
     }
@@ -445,6 +485,9 @@ impl Body {
         self.compression = 0.;
         self.peak = 0.;
         self.silence_tip();
+        if let Some(path) = &mut self.kettle_path {
+            path.clear();
+        }
         self.x.clear(GROUPS);
         self.y.clear(GROUPS);
         for mode in &mut self.contact {
@@ -565,6 +608,23 @@ mod tests {
         assert_eq!(body.hz[0], prior[0]);
         assert!(body.hz[1] > prior[1]);
         assert!((0..480).map(|_| body.sample(0., 1.).powi(2)).sum::<f32>() > 0.001);
+    }
+
+    #[test]
+    fn kettle_spreads_pressure_across_strokes_without_adding_energy() {
+        let p = Kit::default().pieces[TIMP];
+        let mut body = Body::default();
+        body.configure(TIMP, p);
+        let mut response = body.scatter_kettle(1.).powi(2);
+        assert!(response < 0.02);
+        body.place(TIMP, [0.5, 0., 0.45]);
+        for _ in 0..8000 {
+            response += body.scatter_kettle(0.).powi(2);
+        }
+        assert!((response - 1.).abs() < 0.0001, "{response}");
+        body.scatter_kettle(1.);
+        body.rest();
+        assert!((0..512).all(|_| body.scatter_kettle(0.) == 0.));
     }
 
     #[test]
