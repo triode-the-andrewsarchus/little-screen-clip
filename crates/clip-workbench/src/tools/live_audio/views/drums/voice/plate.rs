@@ -9,6 +9,7 @@ pub(super) struct Blow {
     bow: f32,
     treble: [f32; 4],
     shoulder: bool,
+    edge_scatter: f32,
 }
 pub(super) use aperture::Aperture;
 use aperture::HatMode;
@@ -473,6 +474,7 @@ impl Voice {
             return;
         }
         self.wash.tip_band = v + 0.12 * tilt;
+        self.hands.points[0].plate.edge_scatter = (1. - self.wash.tip_band.clamp(0., 1.)).powi(2);
         if p.stick >= 4 {
             return;
         }
@@ -567,7 +569,12 @@ impl Voice {
             }
             // Separate the short stick contact from flexural vibration.
             self.wash.directional = (self.wash.directional + attack * impulse).min(1.5);
-            self.wash.hat_ring = (self.wash.hat_ring + wash * impulse).min(1.5);
+            // Only newly admitted waves can scatter at impact. A second
+            // stick must not recolour the first hand's ringing wash.
+            let loaded = self.wash.pair_contact * (1. - p.open);
+            let admitted = (wash * impulse).min(1.5 - self.wash.hat_ring);
+            self.wash.hat_ring += admitted;
+            self.wash.hat_edge += admitted * blow.edge_scatter * loaded.powi(2);
         } else {
             self.wash.excite(wash * impulse);
         }
@@ -1626,6 +1633,7 @@ pub(super) struct Wash {
     pub(super) tip_band: f32,
     bow: f32,
     hat_ring: f32,
+    hat_edge: f32,
     rim_energy: f32,
     rim_radiation: f32,
     rim_drive: f32,
@@ -1685,6 +1693,7 @@ impl Wash {
             m.y = [0.; 2];
         }
         self.hat_ring = 0.;
+        self.hat_edge = 0.;
         self.rim_energy = 0.;
         self.rim_radiation = 0.;
         self.rim_drive = 0.;
@@ -1898,15 +1907,16 @@ impl Wash {
         let shoulder = self.shoulder_noise(hiss, loss);
         let tip = self.contact(0.976 * loss);
         let contact = self.pair_contact * (1. - open);
-        self.hat_ring *= self.fast_loss
+        let retained = self.fast_loss
             * loss
             * (1. - 0.00006 * self.pair_contact - self.pressure_loss * contact);
+        self.hat_ring *= retained;
+        // Unloading the rims can remove scatter. Closing them again
+        // cannot retrospectively launch it from a free stroke.
+        self.hat_edge = (self.hat_edge * retained).min(self.hat_ring * contact.powi(2));
         let touch = self.tip_band.clamp(0., 1.);
-        let scatter = contact * (1. - touch);
-        let spray = self.hat_ring
-            * (1. - 0.16 * free)
-            * (1. + 1.76 * scatter * scatter)
-            * (1. - 0.08 * contact);
+        let spray =
+            (self.hat_ring + 1.76 * self.hat_edge) * (1. - 0.16 * free) * (1. - 0.08 * contact);
         let tip_drive = 1.32 * spray + (1.85 + 1.25 * contact) * tip;
         let stick_drive = tip_drive + 0.91 * self.radiated;
         let drive = hiss * (stick_drive * (1. - 0.08 * contact) + 0.86 * sizzle);

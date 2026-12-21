@@ -3158,3 +3158,22 @@ The recorded contrast was −5.9 dB. The remaining difference
 could include articulation, position, mic response and bleed.
 These comparisons use inferred performance controls, not
 measurements of the drummer's pedal or MIDI output.
+
+### Overlapping hi-hat contacts
+
+The latest tip velocity used to change the scatter gain on the entire
+remaining wash. Track the subset launched against loaded rims by
+each stick, including rebounds. Limit it to the admitted impulse
+when the wash saturates. Releasing the pedal can unload this subset,
+but closing it cannot add scatter to an earlier free strike.
+
+Repeat the 511-stroke comparison at full travel. Over the 100
+open-to-closed transitions, the mean absolute high-band contrast
+error fell from 11.0 to 10.5 dB calibrated and 8.6 to 8.0 dB solved.
+Median contrasts were still +4.0 and +1.5 dB. The corresponding
+close-mic spectral errors fell by only 0.02 and 0.01 dB. Overhead
+errors increased by 0.07 and 0.08 dB and mix errors by 0.02 dB each.
+The correction matters for contact history. The audible difference
+in the groove is small. Removing the entire calibrated tip spray
+reduced contrast error further to 5.7 dB but increased close spectral
+error from 4.60 to 5.80 dB, so retain that source.

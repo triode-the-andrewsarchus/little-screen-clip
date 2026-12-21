@@ -579,3 +579,50 @@ fn free_hat_loses_short_waves_before_the_body_and_refreshes_them_on_a_new_hit() 
     assert!(tail > first * 0.001 && tail < first * 0.3, "{tail} {first}");
     assert!(late < 0.8 * attack.min(next), "{attack} {late} {next}");
 }
+
+#[test]
+fn overlapping_hat_tips_only_scatter_their_own_admitted_impulses() {
+    let mut p = Kit::default().pieces[HAT];
+    p.open = 0.;
+    let mut v = Voice::new(HAT, p);
+    v.hat_excitation(p, 0.6, 0.25, 0.);
+    let mut soft = v.hands.points[0].plate;
+    soft.excitation = [0., 0., 1.];
+    v.hat_excitation(p, 0.6, 1., 0.);
+    let mut hard = v.hands.points[0].plate;
+    hard.excitation = soft.excitation;
+    // The softer stick rebounds after the other hand has arrived.
+    v.plate_contact(p, 1., hard);
+    assert_eq!(v.wash.hat_edge, 0.);
+    v.plate_contact(p, 1., soft);
+    assert_eq!(v.wash.hat_ring, 1.5);
+    assert_eq!(v.wash.hat_edge, 0.5 * 0.75_f32.powi(2));
+    v.plate_contact(p, 1., soft);
+    assert_eq!(v.wash.hat_edge, 0.5 * 0.75_f32.powi(2));
+    v.wash.rest();
+    assert_eq!(v.wash.hat_edge, 0.);
+}
+
+#[test]
+fn releasing_then_reclosing_the_hat_cannot_recharge_old_scatter() {
+    let mut p = Kit::default().pieces[HAT];
+    p.open = 0.;
+    let mut v = Voice::new(HAT, p);
+    let soft = Blow {
+        excitation: [0., 0., 1.],
+        edge_scatter: 0.5,
+        ..Blow::default()
+    };
+    v.plate_contact(p, 0.5, soft);
+    assert!(v.wash.hat_edge > 0.);
+    p.open = 1.;
+    v.wash.configure(HAT, p);
+    v.wash.hat(0., 0., 1., p.open, 0., None);
+    v.plate_contact(p, 0.5, soft);
+    p.open = 0.;
+    v.wash.configure(HAT, p);
+    v.hat_excitation(p, 0.6, 0.1, 0.);
+    v.wash.hat(1., 0., 1., p.open, 0., None);
+    assert!(v.wash.hat_ring > 0.);
+    assert_eq!(v.wash.hat_edge, 0.);
+}
