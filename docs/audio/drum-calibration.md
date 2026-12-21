@@ -1777,3 +1777,31 @@ showed 7.2 → 5.9 and 6.7 → 3.3 dB body error. Shuffled listening still
 exposes the difference in tip sound and the bell's grain. These
 comparisons use different instruments and recording setups. They do
 not establish perceptual equivalence.
+
+#### Free upper hi-hat
+
+The separation of the solved cymbals now controls how much common plate
+motion redirects the upper plate returns. The open rim loses less energy
+per pass. A distinct, short stick component takes a larger share on light
+taps. Low-frequency radiation tapers below the bow band on separation.
+These weights are fitted to the acoustic recordings. The analytical
+pair keeps its original response. Stronger high-frequency loss in the
+returns improved average band balance but exposed a ringing note again.
+Adding a coherent pulse to the clamped pair sounded like a wood block
+and increased the separate Crocell attack error from 2.5 to 4.9 dB.
+Neither variant was retained.
+
+The free pair's late band count rose from 7 to 24 against 32 recorded.
+Similarity went from 95 to 87% against 87%, and repetition from 67 to 36%
+against 34%. Three-strength attack and body errors fell from 2.60 to 1.71
+and 3.77 to 2.96 dB. Mean error in three energy ratios rose from 2.23
+to 2.52 dB. Late treble still lasts too long. The reference also has a
+more distinct pitched attack.
+
+With both ride and hat changes, byte comparisons of the 126 analytical
+WAVs were identical. The solved renders changed only for the ride family
+and partly or fully open hats. The closed roll and pedal chick matched.
+The eight MDB grooves against 322acf2f3 showed little overall movement
+(2.08 → 2.09 dB mean six-band error). FusionJazz improved from 1.38
+to 1.27, LatinJazz moved from 1.04 to 1.16. The improvement is easiest
+to hear on exposed ride notes.

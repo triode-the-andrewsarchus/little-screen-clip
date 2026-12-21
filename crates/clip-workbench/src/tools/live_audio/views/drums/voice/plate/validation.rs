@@ -275,3 +275,27 @@ fn solved_cup_launches_waves_without_bow_noise_and_clears_them_at_rest() {
     assert_eq!([path.drive, path.bend], [0.; 2]);
     assert!(path.memory.iter().flatten().all(|x| *x == 0.));
 }
+
+#[test]
+fn clamping_a_ringing_solved_hat_retires_the_moving_reflections() {
+    let (mut p, mut v) = on_blank(HAT, Template::Plain);
+    p.open = 1.;
+    v.aperture(p);
+    v.hit(p, 0.77, 0.73, 0.);
+    for _ in 0..1920 {
+        v.frame(p, 0.);
+    }
+    let path = v.wash.scatter.as_ref().unwrap();
+    let motion = path.bend;
+    assert!(motion.abs() > 1e-6);
+    p.open = 0.;
+    v.aperture(p);
+    v.frame(p, 0.);
+    let path = v.wash.scatter.as_ref().unwrap();
+    assert!(path.bend.abs() < motion.abs() && path.bend != 0.);
+    assert!(path.memory.iter().flatten().any(|x| x.abs() > 1e-6));
+    for _ in 0..4096 {
+        v.frame(p, 0.);
+    }
+    assert_eq!(v.wash.scatter.as_ref().unwrap().bend, 0.);
+}

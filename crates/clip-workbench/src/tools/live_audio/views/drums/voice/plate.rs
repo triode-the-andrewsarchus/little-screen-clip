@@ -1680,7 +1680,7 @@ impl Wash {
             let [plate, bright] = if self.solved_ride {
                 scatter.ride_packet(pulse, body, self.bow, loss, loss_rate)
             } else {
-                scatter.reflect(pulse, loss, 0.91 * loss_rate, [0.54])
+                scatter.reflect(pulse, loss, 0.91 * loss_rate, [0.54], 0.)
             };
             let amount = if self.solved_ride { 1. - self.fine } else { 0. };
             out[0] += 1.22 * (1. - 0.3 * amount) * plate;
@@ -1768,12 +1768,23 @@ impl Wash {
         self.radiated * ((hiss - self.smooth * 0.8) * (2.10 - 0.72 * contact))
     }
 
-    pub fn hat(&mut self, hiss: f32, ring: f32, loss: f32, open: f32, burst: f32) -> (Pair, f32) {
+    pub fn hat(
+        &mut self,
+        hiss: f32,
+        ring: f32,
+        loss: f32,
+        open: f32,
+        burst: f32,
+        movement: Option<f32>,
+    ) -> (Pair, f32) {
         // The two plates rub and rattle in contact. When separated the
         // short wavelengths die away first, exposing a darker wash.
         // At the end of the pedal travel the plates separate completely.
         // Stick attack survives even as the rubbing sound disappears.
         let free = open.powi(10);
+        // The resolved pair can redirect moving waves once the rims
+        // unload. Dense perforations vent this part of the response.
+        let lift = movement.map_or(0., |_| open * open * (1. - self.fine));
         // Both rims unload together on a foot splash. The short waves
         // radiate without continuing to bend just the upper plate.
         self.rebound *= loss * self.fast_loss;
@@ -1834,30 +1845,37 @@ impl Wash {
             let travel = (1. - contact) * (0.67 + 0.33 * open);
             // Even with closed rims, part of the bending wave returns
             // across the bow. A hard clamp costs energy on every pass.
-            let damping = 0.00024 + (0.00030 + 4. * self.pressure_loss) * contact;
+            let damping =
+                0.00024 * (1. - 0.93 * lift) + (0.00030 + 4. * self.pressure_loss) * contact;
             let edge = contact * (0.31 * tip + 0.047 * spray);
-            let bow = 0.017 * travel * (spray + 0.5 * sizzle);
+            let bow = (0.017 - 0.0055 * lift) * travel * (spray + 0.5 * sizzle);
             let force = scatter.pulse(edge + bow, hiss, loss);
-            returned = scatter.reflect(force, loss, 0.91 * damping, [0.54; 2]);
+            let motion = 900. * movement.unwrap_or_default() * lift;
+            returned = scatter.reflect(force, loss, 0.91 * damping, [0.54; 2], motion);
             reflected = 0.58 * travel + 0.34 * contact;
         }
         let diffuse = 1. - reflected;
         let stick = shoulder
             + (0.25 + 0.42 * reflected) * returned[0]
-            + diffuse.sqrt() * paired
+            + (1. - 0.34 * lift) * diffuse.sqrt() * paired
             + (hiss - 0.74 * self.smooth)
                 * (diffuse * (sizzle + 1.14 * spray) + (3.4 + 2.4 * contact) * tip)
             + (0.85 + 1.30 * open.powi(4) + 0.14 * loose)
                 * (self.bright_out - 0.4 * self.bright)
                 * ring;
+        // A light tip tap remains distinct over a free upper plate.
+        // Take its share out of the sustained spray as the gap opens.
+        let tick = (14. - 12. * touch) * (hiss - self.smooth) * tip * lift;
+        let wash = 1. - 0.19 * lift;
         let onset = contact * tip * foot_noise * (7. - 3.8 * touch);
         (
             [
-                stick,
+                stick * wash,
                 pedal
+                    + tick
                     + 0.49 * burst * (foot_noise - self.smooth)
                     + rattle
-                    + (1.65 + 2.5 * reflected) * returned[1],
+                    + (1.65 + 2.5 * reflected) * wash * returned[1],
             ],
             onset,
         )
@@ -2229,12 +2247,8 @@ impl PlateScatter {
         if self.packet[0].abs() + self.packet[1].abs() < 1e-12 {
             self.packet = [0.; 2];
         }
-        // Slow plate motion changes how a returning packet splits.
-        // Use the common modal projection, independent of microphone
-        // position. Limit the angle, not the returning amplitude.
-        self.bend += 0.012 * (700. * body - self.bend);
         let force = self.packet[0] - self.packet[1] + 0.4 * pulse;
-        self.reflect(force, loss, 0.31 * rate, [0.81, 0.36])
+        self.reflect(force, loss, 0.31 * rate, [0.81, 0.36], 700. * body)
     }
 
     fn redirect([a, b, c, d]: [f32; 4], motion: f32) -> [f32; 4] {
@@ -2256,9 +2270,16 @@ impl PlateScatter {
         loss: f32,
         loss_rate: f32,
         dispersion: [f32; N],
+        motion: f32,
     ) -> Pair {
+        // Slow plate motion changes how a returning packet splits.
+        // Use the common modal projection, independent of microphone
+        // position. Limit the angle rather than the returning amplitude.
+        self.bend += 0.012 * (motion - self.bend);
         let mut mix = self.returns();
-        if self.bend != 0. {
+        if self.bend.abs() < 1e-12 {
+            self.bend = 0.;
+        } else {
             mix = Self::redirect(mix, self.bend);
         }
         let previous = self.memory[(self.head + PATH_BUFFER - 1) % PATH_BUFFER];

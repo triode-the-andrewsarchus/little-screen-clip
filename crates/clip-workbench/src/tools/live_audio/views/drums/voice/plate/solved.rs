@@ -16,16 +16,21 @@ fn bands(hz: f32, lo: f32, hi: f32, [a, b, c]: [f32; 3]) -> f32 {
 pub(super) fn projection(id: usize, p: Piece, hz: f32) -> f32 {
     let f = hz * p.size / 18.;
     match id {
-        HAT => bands(
-            f,
-            425. + 300. * p.open,
-            2250.,
-            [
-                2.0 + 0.2 * p.open,
-                0.19 + 0.47 * p.open,
-                0.55 + 0.46 * p.open,
-            ],
-        ),
+        HAT => {
+            // As the plates separate the squeeze pulse gives way to
+            // bow radiation. Opposite faces still cancel long waves.
+            let bow = 4.4 / (1. + (340. / f.max(1.)).powi(4));
+            bands(
+                f,
+                425. + 90. * p.open,
+                2250.,
+                [
+                    2. + (bow - 2.) * p.open,
+                    0.19 + 0.05 * p.open,
+                    0.55 + 0.46 * p.open,
+                ],
+            )
+        }
         // Leave energy for unresolved waves launched by the same
         // contact, particularly in the sparse low and middle octaves.
         RIDE => bands(f, 690., 2620., [0.84, 0.225, 2.10]),
