@@ -1887,11 +1887,16 @@ impl Wash {
             // Even with closed rims, part of the bending wave returns
             // across the bow. A hard clamp costs energy on every pass.
             let damping =
-                0.00024 * (1. - 0.93 * lift) + (0.00030 + 4. * self.pressure_loss) * contact;
+                0.00024 * (1. - 0.922 * lift) + (0.00030 + 4. * self.pressure_loss) * contact;
             let edge = contact * (0.31 * tip + 0.047 * spray);
             let bow = (0.017 - 0.0055 * lift) * travel * (spray + 0.5 * sizzle);
-            let force = scatter.pulse(edge + bow, hiss, loss);
-            let motion = 900. * movement.unwrap_or_default() * lift;
+            // A free plate launches short waves at contact. Continuing
+            // to drive them with broadband friction after the rims clear
+            // keeps renewing the treble long after the tip has left.
+            let feed = hiss + lift * (0.44 * self.smooth - hiss);
+            let force = scatter.pulse(edge + bow, feed, loss) + lift * 0.59 * tip * hiss;
+            // Edge collisions scramble reflections more than free flex.
+            let motion = 900. * movement.unwrap_or_default() * lift / (1. + 5.4 * lift);
             returned = scatter.reflect(force, loss, 0.91 * damping, [0.54; 2], motion);
             reflected = 0.58 * travel + 0.34 * contact;
         }

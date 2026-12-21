@@ -2084,3 +2084,43 @@ strength falls with motion and pedal closure. The crossover and
 velocity scale are empirical. This preserves each pair's energy,
 leaves displacement continuous and skips axisymmetric modes. It
 neither changes the solved frequencies nor adds another sound source.
+
+#### Separating stick spray from open-hat sustain
+
+Muting contributors separately showed that the sustained broadband
+drive into the return paths kept replenishing the treble. On a free
+solved pair, launch the broadband pulse from short tip contact and
+retain a lower-passed drive from the bow. Let the moving upper plate
+redirect the returns more gently after separation. The projection
+gives more weight to the lower bow and less to the sparse 2 kHz group.
+Reducing return losses further produced an audible electric buzz
+after the strike, even on variants with a closer initial decay.
+I rejected those variants.
+
+Fraction of power in 6.5–11 kHz in dB, 24 kHz mono, Hann windows
+referenced to the onset. Medians of isolated recordings and three
+render strengths using the default open hat struck at 64% radius.
+
+| Window | Virtuosity overheads | 0f019c4e1 | Both changes |
+|---|---:|---:|---:|
+| 10–100 ms | −7.9 | −9.0 | −7.9 |
+| 320–610 ms | −14.7 | −9.6 | −14.0 |
+| 720–1130 ms | −21.3 | −10.5 | −15.5 |
+| 1300–1800 ms | −30.3 | −12.1 | −22.0 |
+
+The earlier three-strength attack, body and energy-ratio errors
+changed from 1.71, 2.96 and 2.52 to 1.72, 2.65 and 1.60 dB.
+The open hat's middle stationary share in the low band is now 35%.
+Late treble is still too prominent relative to this recording, even
+as the whole instrument fades about 4.6 dB farther than recorded.
+
+In ten-second MDB excerpts (Punk, Reggae, SpeedMetal, FusionJazz,
+Shadows and Zeppelin), mean six-band error moved from 2.91 to
+2.87 dB. FusionJazz improved from 1.00 to 0.69 dB. No other excerpt
+changed by more than 0.07 dB. The changes were clearer on the
+individual cymbals. In a shuffled listening check with one pair per
+articulation I identified 11 of 16 recordings, including all eight
+metal and pedal examples. This used the development hat with nearly
+identical coefficients and the release renders for the other pieces.
+The comparisons use familiar sounds, differing rooms, microphones
+and tunings. They do not establish human discrimination thresholds.

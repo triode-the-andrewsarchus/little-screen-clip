@@ -19,14 +19,14 @@ pub(super) fn projection(id: usize, p: Piece, hz: f32) -> f32 {
         HAT => {
             // As the plates separate the squeeze pulse gives way to
             // bow radiation. Opposite faces still cancel long waves.
-            let bow = 4.4 / (1. + (340. / f.max(1.)).powi(4));
+            let bow = 5.2 / (1. + (340. / f.max(1.)).powi(4));
             bands(
                 f,
-                425. + 90. * p.open,
+                425. + 95. * p.open,
                 2250.,
                 [
                     2. + (bow - 2.) * p.open,
-                    0.19 + 0.05 * p.open,
+                    0.19 - 0.075 * p.open,
                     0.55 + 0.46 * p.open,
                 ],
             )

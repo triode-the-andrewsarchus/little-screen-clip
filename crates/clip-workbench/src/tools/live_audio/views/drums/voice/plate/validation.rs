@@ -378,3 +378,30 @@ fn angular_exchange_depends_on_motion_and_preserves_each_solved_pairs_energy() {
     assert!(active > 0.01 && deflect(1e-5, 1.) < active * 0.001);
     assert_eq!(active, deflect(0.2, 1.));
 }
+
+#[test]
+fn free_hat_loses_short_waves_before_the_body_and_refreshes_them_on_a_new_hit() {
+    let (mut p, mut v) = on_blank(HAT, Template::Plain);
+    p.open = 1.;
+    v.aperture(p);
+    let window = |v: &mut Voice, frames: usize| {
+        let mut energy = 0.;
+        let mut treble = 0.;
+        let mut last = v.frame(p, 0.)[1];
+        for _ in 1..frames {
+            let y = v.frame(p, 0.)[1];
+            energy += y * y;
+            treble += (y - last).powi(2);
+            last = y;
+        }
+        (energy, treble / energy)
+    };
+    v.hit(p, 0.64, 0.73, 0.);
+    let (first, attack) = window(&mut v, 4800);
+    window(&mut v, 33600);
+    let (tail, late) = window(&mut v, 4800);
+    v.hit(p, 0.64, 0.73, 0.);
+    let (_, next) = window(&mut v, 4800);
+    assert!(tail > first * 0.001 && tail < first * 0.3, "{tail} {first}");
+    assert!(late < 0.8 * attack.min(next), "{attack} {late} {next}");
+}
