@@ -1,19 +1,38 @@
+mod binary;
+mod exposure;
+mod gaia;
+mod mission;
+mod outskirts;
+mod probes;
+pub(super) mod small;
+mod spectrum;
+mod star_camera;
+mod star_detail;
+mod star_hover;
+mod stellar;
+mod turtles;
+
 use super::{
     AU_KM, Body, BodyColor, Id, Kind, SUN, assets, body, clock, position_au, satellites, scene_day,
     sunlight, trajectory::Trajectory, world,
 };
-use crate::file_manager::geography::{gpu, map_camera, sky, timeline};
+use crate::file_manager::geography::{finder::Sight, gpu, map_camera, sky, timeline};
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use little_clip_core::{
+    BackgroundJobs,
     geography::basemap::{BasemapAssets, GlobeCamera},
-    jobs::task::Task,
+    jobs::{Pool, task::Task},
 };
 use std::{
     f64::consts::TAU,
     path::Path,
-    sync::{Arc, OnceLock},
+    sync::{Arc, LazyLock, OnceLock},
     time::Duration,
 };
+
+// Keep translated-sky picking and tile reads independent of planet textures.
+pub(super) static STAR_JOBS: LazyLock<BackgroundJobs> =
+    LazyLock::new(|| BackgroundJobs::shared(Pool::Compute, 2, 2));
 
 pub(in crate::file_manager::geography) struct System {
     pub center: Id,
@@ -30,6 +49,22 @@ pub(in crate::file_manager::geography) struct System {
     textures_checked: bool,
     earth_checked: bool,
     flight: Option<Flight>,
+    star_camera: star_camera::Camera,
+    turtles: turtles::Descent,
+    galactic: timeline::Galactic,
+    star_detail: star_detail::Budget,
+    adaptation: exposure::Adaptation,
+    star_hover: Option<star_hover::Hover>,
+    small: small::State,
+    mission: Option<mission::Inspector>,
+    pub tracks: Option<Arc<super::missions::Tracks>>,
+    pub show_hubble: bool,
+    symbol: super::spacecraft::ModelSlot,
+    focus_small: bool,
+    oort: bool,
+    gaia: gaia::State,
+    spectrum: spectrum::Inspector,
+    guide: super::info::Panel,
 }
 
 impl System {
@@ -49,6 +84,22 @@ impl System {
             textures_checked: false,
             earth_checked: false,
             flight: None,
+            star_camera: Default::default(),
+            turtles: Default::default(),
+            galactic: Default::default(),
+            star_detail: Default::default(),
+            adaptation: Default::default(),
+            star_hover: None,
+            small: Default::default(),
+            mission: None,
+            tracks: None,
+            show_hubble: false,
+            symbol: Default::default(),
+            focus_small: false,
+            oort: true,
+            gaia: Default::default(),
+            spectrum: Default::default(),
+            guide: Default::default(),
         }
     }
 
@@ -93,7 +144,9 @@ impl System {
     }
 
     pub fn show_ephemeris(&mut self, id: Id, positions: &[[f64; 3]]) {
-        self.ephemeris = Some((id, positions.to_vec()));
+        // Horizons packs are in km. The solar chart uses AU, moon charts use km.
+        let unit = self.unit_km();
+        self.ephemeris = Some((id, positions.iter().map(|p| p.map(|v| v / unit)).collect()));
     }
 
     pub fn set_trajectory(&mut self, trajectory: Option<Arc<Trajectory>>) {
@@ -101,6 +154,9 @@ impl System {
     }
 
     pub fn fit_trajectory(&mut self) {
+        self.turtles = Default::default();
+        [self.yaw, self.elevation] = self.star_camera.return_to_solar([self.yaw, self.elevation]);
+        self.small.closeup = false;
         self.fit_requested = true;
     }
 
@@ -130,6 +186,19 @@ impl System {
         self.pan = std::array::from_fn(|axis| -0.5 * (min[axis] + max[axis]) * self.zoom);
     }
 
+    pub fn reload_catalogs(&mut self, small: bool) {
+        self.symbol = Default::default();
+        if let Some(mission) = &mut self.mission {
+            mission.reload();
+        }
+        self.guide = Default::default();
+        if small {
+            let layers = self.small.layers;
+            self.small = Default::default();
+            self.small.layers = layers;
+        }
+    }
+
     pub fn reload_maps(&mut self) {
         self.texture_job = None;
         self.textures_checked = false;
@@ -140,9 +209,13 @@ impl System {
         &mut self,
         ctx: &egui::Context,
         root: &Path,
+        download_budget: u64,
         earth: Option<Arc<BasemapAssets>>,
         cache: &Arc<assets::MapCache>,
     ) {
+        if self.center == SUN {
+            self.gaia.configure(root, download_budget);
+        }
         if self.texture_job.as_ref().and_then(Task::poll).is_some() {
             self.texture_job = None;
             self.textures_checked = true;
@@ -181,55 +254,64 @@ impl System {
         maps: &assets::MapCache,
     ) -> Option<Selection> {
         let animation = ui.input(|input| input.time);
+        self.star_camera.day = scene_day(preview.time);
+        if let std::ops::ControlFlow::Break(selection) =
+            self.inspect_mission(ui, response, preview, stars.as_ref(), &maps.root)
+        {
+            return selection;
+        }
         self.apply_trajectory_fit(response.rect);
-        let wheel = self.navigate(response);
+        self.star_camera.clock.advance(ui.ctx(), animation);
+        let wheel = self.navigate_camera(response);
         if wheel == Wheel::Beyond && self.center != SUN {
             return Some(Selection::Overview);
         }
-        let flight = self.advance_flight(response, animation);
+        self.galactic.advance(self.galactic_view(), animation);
+        let approach = self.advance_flight(response, animation);
         let rect = response.rect;
         let painter = ui.painter_at(rect);
         let primary = body(self.center)?;
-        let heliocentric = primary.id == SUN;
-        let day = scene_day(preview.time);
+        let day = self.star_camera.day;
         let clock = clock(preview.time, animation);
+        self.center_pending_object(rect, preview.time);
+        self.follow_probe(response, day);
         let projection = self.projection(rect);
         let camera = projection.camera();
-        let approach = flight.and_then(|(id, sample)| {
-            let lens = world::Approach {
-                body: body(id)?,
-                camera: self.flight.as_ref()?.departure.unwrap_or(GlobeCamera {
-                    zoom: APPROACH_ZOOM,
-                    ..camera
-                }),
-                center: rect.center() + vec2(sample.offset[0] as f32, sample.offset[1] as f32),
-                radius: sample.radius,
-                progress: sample.progress,
-            };
-            Some((lens, sample.finished))
-        });
         let blend = approach
             .as_ref()
             .map_or(0.0, |(lens, _)| lens.progress as f32);
         let mut backdrop = self.backdrop(rect, projection, clock, stars, constellations, blend);
+        self.star_detail
+            .animate(ui.ctx(), &self.star_camera, &mut backdrop);
+        self.adaptation
+            .update(response, self.star_camera.sky_only(), &mut backdrop);
+        self.gaia.poll(ui.ctx(), &backdrop);
+        backdrop.deep_stars = self.gaia.vertices();
         if let Some((lens, _)) = &approach {
             let (direction, radius) = sunlight(lens.body, day);
             backdrop.sun = (direction, radius * blend.powi(3));
-            backdrop.axes = lens.pose(rect).axes.map(|axis| axis.map(|v| v as f32));
+            let pose = lens.pose(rect);
+            backdrop.axes = pose.axes.map(|axis| axis.map(|v| v as f32));
+            backdrop.solar_eye = world::solar_eye(lens.body, day, pose);
         }
-        self.paint_backdrop(ui, &painter, projection, &backdrop);
+        self.paint_backdrop(ui, &painter, response, projection, &backdrop);
+        if self.beyond_web() {
+            // Capture the unlabelled chart before switching to the full viewport.
+            self.turtles.paint(ui, rect, maps, &mut self.symbol);
+            return None;
+        }
+        if self.small.closeup {
+            self.small.paint_closeup(ui, rect, projection, preview.time);
+            return None;
+        }
+        if self.star_camera.sky_only() {
+            self.paint_foreground(&painter, projection, primary, preview.time);
+            self.inspect_overview(&painter, response, &backdrop, projection);
+            return None;
+        }
         let mut guides = painter.clone();
         guides.multiply_opacity(1.0 - (blend * 2.2).min(1.0));
-        let mut layout = OrbitLayout {
-            painter: &guides,
-            marks: vec![Mark::new(
-                primary,
-                projection.project([0.0; 3]),
-                true,
-                projection.scale / self.unit_km(),
-            )],
-            day,
-        };
+        let mut layout = OrbitLayout::centered(&guides, primary, projection, self.unit_km(), day);
         self.paint_orbits(&mut layout, projection, primary.id);
         if wheel == Wheel::In
             && self.flight.is_none()
@@ -247,7 +329,7 @@ impl System {
                 physical_radius: f64::from(mark.physical_radius),
             });
         if let Some((lens, finished)) = approach {
-            Self::paint_approach(ui, rect, &layout, camera, clock, maps, &lens);
+            Self::paint_approach(ui, rect, &layout, camera, maps, &lens);
             if finished {
                 self.flight = None;
                 return Some(Selection::Focus {
@@ -257,20 +339,483 @@ impl System {
             }
             return None;
         }
-        let clicked = paint_marks(ui, &painter, &layout, response, camera, clock, maps);
+        self.paint_catalog_objects(ui, response, preview, &backdrop, projection, &layout, maps)
+            .filter(|_| self.flight.is_none())
+            .map(|id| Selection::Focus { id, camera: None })
+    }
+
+    fn center_pending_object(&mut self, rect: Rect, time: chrono::DateTime<chrono::Utc>) {
+        if std::mem::take(&mut self.focus_small)
+            && let Some(position) = self.small.center_on_selected(time)
+        {
+            self.zoom = 3.0;
+            self.pan = [0.0; 2];
+            let [x, y, _] = self.projection(rect).relative(position);
+            self.pan = [-x, -y];
+        }
+    }
+
+    fn paint_catalog_objects(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        preview: timeline::Preview,
+        backdrop: &world::Backdrop,
+        projection: Projection,
+        layout: &OrbitLayout<'_>,
+        maps: &assets::MapCache,
+    ) -> Option<Id> {
+        let (clicked, mut occupied) = paint_marks(ui, layout, response, projection.camera(), maps);
+        let heliocentric = self.center == SUN;
         if heliocentric {
-            paint_heliocentric_details(
-                &painter,
+            self.small.update_positions(ui.ctx(), preview.time);
+            self.small.paint(layout.painter, projection, preview.time);
+            let scale_bar = paint_heliocentric_details(
+                layout.painter,
                 projection,
                 self.trajectory.as_deref(),
                 preview.time,
             );
-        } else {
-            backdrop.hover_star(response, |point| mark_at(&layout.marks, point).is_none());
+            self.small.layers.legend(ui, layout.painter, scale_bar);
+        }
+        let selected = self
+            .mission
+            .as_ref()
+            .map(|m| (m.code(), m.radius(response.rect, self.zoom)));
+        if let Some(mission) = &mut self.mission {
+            mission.marker(
+                ui,
+                response.rect,
+                projection,
+                layout,
+                self.center,
+                self.zoom,
+            );
+        }
+        let hover = self.tracks.as_ref().and_then(|tracks| {
+            let chart = probes::Chart {
+                tracks,
+                projection,
+                center: self.center,
+                day: backdrop.day,
+                distant: false,
+                show_hubble: self.show_hubble,
+            };
+            let selected = selected.or_else(|| {
+                chart.paint_nearest(
+                    ui,
+                    response.rect,
+                    &layout.marks,
+                    &mut self.symbol,
+                    &maps.root,
+                )
+            });
+            chart.paint(
+                &ui.painter_at(response.rect),
+                response,
+                &layout.marks,
+                &mut occupied,
+                selected,
+            )
+        });
+        if let Some(m) = hover {
+            self.probe_input(response, m);
+            return None;
+        }
+        if clicked.is_none() && (!heliocentric || !self.small.pick(response)) {
+            self.inspect_stars(backdrop, response, &layout.marks);
         }
         clicked
-            .filter(|_| self.flight.is_none())
-            .map(|id| Selection::Focus { id, camera: None })
+    }
+
+    fn navigate_chart(&mut self, response: &egui::Response) -> Wheel {
+        if (self.star_camera.active() || self.small.closeup)
+            && response
+                .ctx
+                .input(|input| input.key_pressed(egui::Key::Escape))
+        {
+            [self.yaw, self.elevation] =
+                self.star_camera.return_to_solar([self.yaw, self.elevation]);
+            self.small.closeup = false;
+        }
+        if self.small.closeup {
+            let factor = map_camera::scroll_zoom(response);
+            self.small.close_radius = (self.small.close_radius / factor).clamp(0.002, 1e7);
+            if let Some(delta) = self.middle.update(response) {
+                self.yaw -= f64::from(delta.x) * 0.008;
+                self.elevation = (self.elevation + f64::from(delta.y) * 0.007).clamp(-1.56, 1.56);
+            }
+            return Wheel::Idle;
+        }
+        let ctrl_zoom = star_camera::Camera::lens_zoom(response) != 1.0;
+        if !self.star_camera.active() && !ctrl_zoom {
+            let wheel = self.navigate(response);
+            if wheel != Wheel::Beyond || self.center != SUN {
+                return wheel;
+            }
+            self.star_camera.leave_chart(
+                response.rect,
+                self.projection(response.rect),
+                [self.yaw, self.elevation],
+            );
+        }
+        self.flight = None;
+        self.zoom_anchor = None;
+        let projection = self.projection(response.rect);
+        let mut direction = [self.yaw, self.elevation];
+        self.star_camera.navigate(
+            response,
+            projection,
+            self.unit_km(),
+            &mut direction,
+            &mut self.middle,
+        );
+        [self.yaw, self.elevation] = direction;
+        Wheel::Idle
+    }
+
+    fn paint_foreground(
+        &mut self,
+        painter: &egui::Painter,
+        projection: Projection,
+        primary: &'static Body,
+        time: chrono::DateTime<chrono::Utc>,
+    ) {
+        let Some((projection, opacity)) =
+            self.star_camera.foreground(painter.clip_rect(), projection)
+        else {
+            return;
+        };
+        let day = scene_day(time);
+        let mut guides = painter.clone();
+        guides.multiply_opacity(opacity);
+        let mut layout = OrbitLayout::centered(&guides, primary, projection, self.unit_km(), day);
+        self.paint_orbits(&mut layout, projection, primary.id);
+        if primary.id == SUN && self.star_camera.range().is_some() {
+            self.small.update_positions(painter.ctx(), time);
+            self.small.paint(&guides, projection, time);
+        }
+        for mark in layout.marks {
+            guides.circle_filled(mark.point, mark.radius, mark.body.color());
+        }
+    }
+
+    fn star_guide(&mut self, ctx: &egui::Context, rect: Rect, sky: &world::Backdrop) {
+        if let Some(scene) = &sky.stellar {
+            if let Some(target) = stellar::guide(
+                &mut self.guide,
+                ctx,
+                rect,
+                scene,
+                sky,
+                &mut self.star_camera.clock,
+            ) {
+                self.approach_star(&target, ctx);
+            }
+            return;
+        }
+        if let Some(object) = self
+            .star_camera
+            .sight
+            .as_ref()
+            .and_then(|s| s.object.as_deref())
+            && (sky.distance_pc() < 8e6 || object.plasma.is_some())
+            && let Some(assets) = &sky.assets
+        {
+            if let Some(name) = self.guide.deep(ctx, rect, object, &assets.profiles) {
+                if let Some(target) = sky::stellar::FEATURED.iter().find(|s| s.name == name) {
+                    self.approach_star(&target.target(None), ctx);
+                } else if let Some(field) = assets
+                    .star_catalog()
+                    .and_then(|catalog| catalog.deep.objects.iter().find(|o| o.names[0] == name))
+                {
+                    self.look_at_sky(Sight::deep(field));
+                }
+            }
+        } else {
+            self.catalog_guide(ctx, rect, sky);
+        }
+    }
+
+    fn catalog_guide(&mut self, ctx: &egui::Context, rect: Rect, sky: &world::Backdrop) {
+        let Some(star) = &self.star_camera.selected else {
+            return;
+        };
+        let mut selected = None;
+        let mut vega = None;
+        let related = stellar::related(star, sky);
+        let period = star
+            .hip
+            .and_then(|id| sky.assets.as_ref()?.profiles.periodic.get(&id));
+        if let Some(focus) = star.binary.filter(|b| b.member.is_none()) {
+            self.guide.binary(ctx, rect, focus.pair, |ui| {
+                selected = binary::controls(ui, focus, sky.day);
+                stellar::link(ui, related, &mut selected);
+                if let Some(curve) = period {
+                    ui.small("Combined light from Earth");
+                    star_detail::light_curve(ui, *curve, sky.day);
+                }
+            });
+        } else {
+            self.guide
+                .star(ctx, rect, Some(star), sky.assets.as_deref(), |ui| {
+                    if sky.vega {
+                        vega = star_camera::VegaView::controls(ui);
+                    }
+                    if let Some(focus) = star.binary {
+                        selected = binary::controls(ui, focus, sky.day);
+                    } else if let Some(curve) = period {
+                        star_detail::light_curve(ui, *curve, sky.day);
+                    }
+                    stellar::link(ui, related, &mut selected);
+                    self.spectrum.show(ui, star, self.gaia.root());
+                });
+        }
+        if let Some(view) = vega {
+            let mut direction = [self.yaw, self.elevation];
+            self.star_camera
+                .vega_view(view, &mut direction, ctx.input(|input| input.time));
+            [self.yaw, self.elevation] = direction;
+            ctx.request_repaint();
+        } else if let Some(target) = selected {
+            self.approach_star(&target, ctx);
+        }
+    }
+
+    fn inspect_overview(
+        &mut self,
+        painter: &egui::Painter,
+        response: &egui::Response,
+        backdrop: &world::Backdrop,
+        projection: Projection,
+    ) {
+        let hovered = outskirts::paint(
+            painter,
+            response,
+            backdrop,
+            projection,
+            self.star_camera.range(),
+            self.oort,
+            self.tracks.as_deref(),
+        );
+        // Finish the panel for this snapshot before a click can change its pivot.
+        self.star_guide(&response.ctx, response.rect, backdrop);
+        if let Some(mission) = hovered {
+            self.probe_input(response, mission);
+        } else if let Some(scene) = &backdrop.stellar {
+            if let Some(member) = stellar::paint(painter, response, backdrop, scene) {
+                self.approach_star(&scene.focus.system.target(Some(member)), &response.ctx);
+            }
+        } else if let Some(scene) = backdrop.binary {
+            if let Some(i) = binary::paint(painter, response, backdrop, scene) {
+                self.approach_star(&scene.focus.pair.star(Some(i)), &response.ctx);
+            }
+        } else if let Some(sight) = outskirts::galaxy_labels(painter, response, backdrop) {
+            if response.clicked() {
+                self.look_at_sky(sight);
+            }
+        } else {
+            self.inspect_stars(backdrop, response, &[]);
+        }
+    }
+
+    fn inspect_stars(
+        &mut self,
+        backdrop: &world::Backdrop,
+        response: &egui::Response,
+        marks: &[Mark],
+    ) {
+        let exposed = |point| mark_at(marks, point).is_none();
+        let Some(pointer) = response.hover_pos().filter(|&point| exposed(point)) else {
+            return;
+        };
+        let view = backdrop.star_view(response.rect);
+        if let Some(ray) = backdrop.sun_ray()
+            && let Some(offset) = view.offset(ray)
+            && pointer.distance(response.rect.center() + offset) <= 6.0
+        {
+            egui::Tooltip::for_widget(response)
+                .at_pointer()
+                .show(|ui| ui.label("Sun · Solar System"));
+            if response.clicked() {
+                [self.yaw, self.elevation] =
+                    self.star_camera.return_to_solar([self.yaw, self.elevation]);
+            }
+            return;
+        }
+        if backdrop.distance_pc() >= 8e6 {
+            return;
+        }
+        if backdrop.distance_pc() > 1000. {
+            self.inspect_deep_sky(backdrop, response, pointer);
+            return;
+        }
+        // A translated eye or dense Gaia tile needs a full catalog scan.
+        // Do it once off-thread after motion settles. Clicks stay immediate.
+        let deep = backdrop.star_eye.is_some() || backdrop.deep_stars.is_some();
+        let frame = self.gaia.frame.as_ref();
+        let selected = if deep && marks.is_empty() && !response.clicked() {
+            star_hover::poll(&mut self.star_hover, backdrop, frame, response, pointer)
+        } else {
+            self.star_hover = None;
+            star_hover::pick(backdrop, frame, response.rect, pointer, exposed)
+        };
+        if let Some(star) = selected {
+            egui::Tooltip::for_widget(response)
+                .at_pointer()
+                .show(|ui| gpu::star_name(ui, &star));
+            if response.clicked() {
+                self.select_star(&star);
+            }
+        } else if !deep || response.clicked() {
+            self.inspect_deep_sky(backdrop, response, pointer);
+        }
+    }
+
+    fn inspect_deep_sky(
+        &mut self,
+        sky: &world::Backdrop,
+        response: &egui::Response,
+        pointer: Pos2,
+    ) {
+        let Some(catalog) = sky.assets.as_ref().and_then(|assets| assets.star_catalog()) else {
+            return;
+        };
+        let view = sky.star_view(response.rect);
+        let distant = sky.distance_pc() > 1000.;
+        let hit = catalog
+            .deep
+            .objects
+            .iter()
+            .filter_map(|object| {
+                if object.pc == 0.
+                    || (object.galaxy.is_some() || object.plasma.is_some()) != distant
+                {
+                    return None;
+                }
+                let ray = sky.object_ray(object);
+                let center = response.rect.center() + view.offset(ray)?;
+                let angle = object.extent_pc().map_or_else(
+                    || object.half_span(),
+                    |radius| {
+                        let [x, y, z] = ray;
+                        radius / (object.pc * x.hypot(y).hypot(z))
+                    },
+                );
+                if object.pc >= 3_200_000. && (angle < 1. / 550. || angle * view.focal < 2.) {
+                    return None;
+                }
+                let radius = (angle * view.focal * 0.55).clamp(5., 64.);
+                let offset = pointer.distance(center);
+                (offset <= radius).then_some((offset, object))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, object)) = hit {
+            egui::Tooltip::for_widget(response)
+                .at_pointer()
+                .show(|ui| ui.label(&object.names[0]));
+            if response.clicked() {
+                self.look_at_sky(Sight::deep(object));
+            }
+        }
+    }
+
+    fn prepare_star_focus(&mut self) {
+        self.turtles = Default::default();
+        self.mission = None;
+        self.flight = None;
+        self.zoom_anchor = None;
+        self.spectrum = Default::default();
+        self.guide = Default::default();
+        self.small.selected = None;
+        self.small.closeup = false;
+        self.focus_small = false;
+    }
+
+    pub fn look_at_region(&mut self, outward: [f32; 3], radius: f32) {
+        self.prepare_star_focus();
+        let mut direction = [self.yaw, self.elevation];
+        self.star_camera.region(outward, radius, &mut direction);
+        [self.yaw, self.elevation] = direction;
+    }
+
+    pub fn look_at_sky(&mut self, sight: Sight) {
+        self.prepare_star_focus();
+        let mut direction = [self.yaw, self.elevation];
+        self.star_camera.look_at(sight, &mut direction);
+        [self.yaw, self.elevation] = direction;
+    }
+
+    pub fn select_star(&mut self, star: &sky::catalog::Star) {
+        self.prepare_star_focus();
+        let mut direction = [self.yaw, self.elevation];
+        let system = star
+            .hip
+            .and_then(sky::binary::by_hip)
+            .filter(|_| star.binary.is_none())
+            .map(|pair| pair.star(None));
+        self.star_camera
+            .select(system.as_ref().unwrap_or(star), &mut direction);
+        [self.yaw, self.elevation] = direction;
+    }
+
+    pub fn approach_star(&mut self, star: &sky::catalog::Star, ctx: &egui::Context) {
+        self.select_star(star);
+        self.star_camera
+            .start_approach(ctx.input(|input| input.time));
+        ctx.request_repaint();
+    }
+
+    pub fn configure_small_bodies(&mut self, root: &Path, catalog: Option<&Arc<small::Catalog>>) {
+        self.small.configure(root, catalog);
+    }
+
+    pub fn select_small_body(&mut self, index: usize) {
+        if self.small.select(index) {
+            self.focus_small_body();
+        }
+    }
+
+    pub fn small_body_overlays(&mut self, ui: &mut egui::Ui) {
+        self.small.layers.overlays(ui);
+        ui.toggle_value(&mut self.oort, "Oort Cloud")
+            .on_hover_text("Modeled population visible beyond the planets");
+    }
+
+    pub fn flybys(&mut self, ui: &mut egui::Ui) -> Option<chrono::DateTime<chrono::Utc>> {
+        let date = self.small.flybys(ui);
+        if date.is_some() {
+            self.focus_small_body();
+        }
+        date
+    }
+
+    pub fn object_downloads(&mut self, ui: &mut egui::Ui, time: chrono::DateTime<chrono::Utc>) {
+        self.gaia.menu(ui);
+        if let Some(star) = &self.star_camera.selected {
+            ui.strong(star.name.as_ref());
+            self.spectrum.show(ui, star, self.gaia.root());
+        } else if self.small.selected.is_some() {
+            self.small.download(ui, time);
+        } else {
+            ui.small("Select a star for a Gaia BP/RP spectrum or a small body for Horizons vectors at the timeline date.");
+        }
+    }
+
+    pub fn gaia_sources(&self) -> Option<Arc<[clip_geography::sky::gaia::Source]>> {
+        self.gaia.sources()
+    }
+
+    pub fn small_body_inspector(&mut self, ui: &mut egui::Ui, time: chrono::DateTime<chrono::Utc>) {
+        self.small.inspector(ui, time);
+    }
+
+    fn focus_small_body(&mut self) {
+        self.mission = None;
+        self.flight = None;
+        self.zoom_anchor = None;
+        [self.yaw, self.elevation] = self.star_camera.return_to_solar([self.yaw, self.elevation]);
+        self.focus_small = true;
     }
 
     fn paint_approach(
@@ -278,7 +823,6 @@ impl System {
         rect: Rect,
         layout: &OrbitLayout<'_>,
         chart_camera: GlobeCamera,
-        clock: [f32; 2],
         maps: &assets::MapCache,
         lens: &world::Approach,
     ) {
@@ -291,10 +835,10 @@ impl System {
                     && mark.body.parent != Some(target.id)
                     && target.parent != Some(mark.body.id)
             }) {
-                paint_icon(ui, layout.painter, mark, chart_camera, clock, maps);
+                paint_icon(ui, layout.painter, mark, chart_camera, layout.day, maps);
             }
         }
-        let _ = lens.paint(ui, rect, layout.day, clock, maps);
+        let _ = lens.paint(ui, rect, layout.day, maps);
     }
 
     fn unit_km(&self) -> f64 {
@@ -302,7 +846,9 @@ impl System {
     }
 
     fn projection(&self, rect: Rect) -> Projection {
+        // Preserve the main chart framing. Sedna's aphelion exceeds 1,000 AU.
         let extent = satellites(self.center)
+            .filter(|body| !body.dwarf_candidate)
             .filter_map(|body| body.orbit)
             .map(|orbit| orbit.0 * (1.0 + orbit.1))
             .fold(1.0, f64::max)
@@ -321,6 +867,35 @@ impl System {
         }
     }
 
+    fn galactic_view(&self) -> bool {
+        self.star_camera.selected.is_none()
+            && (self.star_camera.range().is_some_and(|r| r >= 1000.)
+                || self
+                    .star_camera
+                    .sight
+                    .as_ref()
+                    .and_then(|s| s.object.as_ref())
+                    .is_some_and(|o| o.galaxy.is_some()))
+    }
+
+    pub fn show_galactic_timeline(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        web: Option<bool>,
+    ) -> bool {
+        if !self.galactic_view() {
+            return false;
+        }
+        if let Some(range) = self.star_camera.range().filter(|r| *r >= 8e6) {
+            self.galactic.pause();
+            outskirts::survey_key(ui, rect, range, web);
+        } else {
+            self.galactic.show(ui, rect);
+        }
+        true
+    }
+
     fn backdrop(
         &self,
         rect: Rect,
@@ -330,19 +905,80 @@ impl System {
         constellations: bool,
         blend: f32,
     ) -> world::Backdrop {
-        let brightness = if self.center == SUN { 0.17 } else { 0.28 };
-        let aperture = 0.60 + (1.0 / 1.9 - 0.60) * blend;
+        let brightness = if self.center == SUN { 0.72 } else { 0.83 };
+        let aperture = self.star_camera.aperture(0.60 + (1.0 / 1.9 - 0.60) * blend);
+        let binary = self
+            .star_camera
+            .binary_scene(2. * aperture / rect.size().min_elem().max(1.));
+        let mut resolved = self.star_camera.resolved_star(rect, aperture);
+        let day = self.star_camera.day;
+        let surface = self.star_camera.selected.as_ref().map_or([0.; 4], |star| {
+            star_detail::surface(star, stars.as_deref(), day)
+        });
+        if let Some((_, radius, color)) = &mut resolved
+            && let Some(star) = &self.star_camera.selected
+        {
+            star_detail::pulsation(star, stars.as_deref(), day, radius, color);
+        }
+        let epoch = self.galactic.epoch();
+        // Keep the camera on its moving orbit pivot when following M31.
+        let shift = self
+            .star_camera
+            .sight
+            .as_ref()
+            .and_then(|s| s.object.as_ref())
+            .map(|o| epoch.shift(o))
+            .unwrap_or_default();
+        // The orbit chart has parallel rays. Use the very same projected
+        // Sun and AU scale as the orbit markers, including off-center zoom.
+        let mut dust_chart = [0.; 4];
+        if !self.star_camera.sky_only()
+            && let Some(center) = body(self.center)
+        {
+            let units_per_au = AU_KM / self.unit_km();
+            let sun = position_au(center, day).map(|v| -v * units_per_au);
+            let delta = rect.center() - projection.project(sun).0;
+            let au_per_point = (projection.scale * units_per_au).recip() as f32;
+            dust_chart = [
+                delta.x * au_per_point,
+                -delta.y * au_per_point,
+                rect.size().min_elem() * au_per_point / (2. * aperture),
+                1. - blend,
+            ];
+        }
         world::Backdrop {
+            solar_eye: [0.; 3],
+            dust_chart,
+            epoch,
+            stellar: self.star_camera.stellar_scene(),
+            day,
+            binary,
+            surface,
+            vega: self.star_camera.selected.as_ref().and_then(|s| s.hip) == Some(91262),
+            spin: sky::profiles::rotation(
+                self.star_camera.selected.as_ref().and_then(|s| s.hip),
+                day,
+            ),
             axes: projection.axes(),
             fov: [rect.width(), rect.height()]
                 .map(|s| s / rect.width().min(rect.height()) * aperture),
-            sun: ([0.0, 0.0, 1.0], 0.0),
+            sun: resolved.map_or(([0.0, 0.0, 1.0], 0.0), |(dir, radius, _)| (dir, radius)),
+            star_tint: resolved.map(|(_, _, tint)| tint),
+            star_target: self.star_camera.target(),
+            detail_cutoff: 100.0,
             directional_light: 1.0,
             star_trail: 0.0,
             clock,
+            sky_gain: 0.,
             brightness: brightness + (1.0 - brightness) * blend,
             assets: stars,
-            constellations,
+            constellations: constellations || self.star_camera.selected.is_some(),
+            catalog_points: true,
+            star_eye: self
+                .star_camera
+                .eye()
+                .map(|eye| std::array::from_fn(|i| eye[i] + shift[i])),
+            deep_stars: None,
         }
     }
 
@@ -350,15 +986,23 @@ impl System {
         &self,
         ui: &egui::Ui,
         painter: &egui::Painter,
+        response: &egui::Response,
         projection: Projection,
         sky: &world::Backdrop,
     ) {
         let rect = painter.clip_rect();
         painter.rect_filled(rect, 0, Color32::from_rgb(7, 10, 17));
-        if sky.assets.is_none() || gpu::paint_space(ui, rect, sky.clone()).is_err() {
+        if (sky.assets.is_none() && sky.binary.is_none() && sky.stellar.is_none())
+            || gpu::paint_space(ui, rect, sky.clone()).is_err()
+        {
             paint_stars(painter, rect);
         }
-        let visible_sun = self.center == SUN
+        if let Some(sight) = &self.star_camera.sight {
+            sight.paint(painter, response, sky);
+        }
+        let visible_sun = self.mission.is_none()
+            && !self.star_camera.sky_only()
+            && self.center == SUN
             && body(SUN).is_some_and(|sun| {
                 let mark = Mark::new(
                     sun,
@@ -375,9 +1019,6 @@ impl System {
 
     fn paint_orbits(&self, layout: &mut OrbitLayout<'_>, projection: Projection, primary: Id) {
         let helio = primary == SUN;
-        if helio {
-            paint_belts(layout.painter, projection, self.zoom);
-        }
         let bodies = satellites(primary);
         let dense = bodies.clone().count() > 24;
         for satellite in bodies {
@@ -432,8 +1073,10 @@ impl System {
             self.flight = None;
         }
         if let Some(delta) = middle {
-            self.yaw -= f64::from(delta.x) * 0.008;
-            self.elevation = (self.elevation + f64::from(delta.y) * 0.007).clamp(-1.56, 1.56);
+            let sensitivity = f64::from(self.star_camera.aperture(0.60) / 0.60);
+            self.yaw -= f64::from(delta.x) * 0.008 * sensitivity;
+            self.elevation =
+                (self.elevation + f64::from(delta.y) * 0.007 * sensitivity).clamp(-1.56, 1.56);
         } else if pan {
             let delta = response.drag_delta();
             self.pan[0] += f64::from(delta.x);
@@ -495,7 +1138,7 @@ impl System {
         &mut self,
         response: &egui::Response,
         now: f64,
-    ) -> Option<(Id, FlightSample)> {
+    ) -> Option<(world::Approach, bool)> {
         let flight = self.flight.as_ref()?;
         let sample = flight.sample(now);
         self.zoom = sample.zoom;
@@ -505,11 +1148,23 @@ impl System {
             self.flight = None;
             return None;
         }
-        Some((flight.id, sample))
+        let camera = flight.departure.unwrap_or_else(|| GlobeCamera {
+            zoom: APPROACH_ZOOM,
+            ..self.projection(response.rect).camera()
+        });
+        let lens = world::Approach {
+            body: body(flight.id)?,
+            camera,
+            center: response.rect.center() + vec2(sample.offset[0] as f32, sample.offset[1] as f32),
+            radius: sample.radius,
+            progress: sample.progress,
+        };
+        Some((lens, sample.finished))
     }
 }
 
 pub(in crate::file_manager::geography) enum Selection {
+    MissionDate(chrono::DateTime<chrono::Utc>),
     Focus { id: Id, camera: Option<GlobeCamera> },
     Overview,
 }
@@ -691,7 +1346,26 @@ struct OrbitLayout<'a> {
     day: f64,
 }
 
-impl OrbitLayout<'_> {
+impl<'a> OrbitLayout<'a> {
+    fn centered(
+        painter: &'a egui::Painter,
+        primary: &'static Body,
+        projection: Projection,
+        unit_km: f64,
+        day: f64,
+    ) -> Self {
+        Self {
+            painter,
+            marks: vec![Mark::new(
+                primary,
+                projection.project([0.0; 3]),
+                true,
+                projection.scale / unit_km,
+            )],
+            day,
+        }
+    }
+
     fn orbit(
         &self,
         body: &Body,
@@ -797,7 +1471,7 @@ fn paint_heliocentric_details(
     projection: Projection,
     path: Option<&Trajectory>,
     time: chrono::DateTime<chrono::Utc>,
-) {
+) -> Rect {
     let rect = painter.clip_rect();
     if let Some(position) = path.and_then(|path| path.position_at(time)) {
         let point = projection.project(position).0;
@@ -811,7 +1485,7 @@ fn paint_heliocentric_details(
             );
         }
     }
-    orbit_scale_bar(painter, rect, projection.scale);
+    orbit_scale_bar(painter, rect, projection.scale)
 }
 
 fn orbit_arc(
@@ -864,7 +1538,7 @@ fn paint_icon(
     painter: &egui::Painter,
     mark: &Mark,
     mut camera: GlobeCamera,
-    clock: [f32; 2],
+    day: f64,
     images: &assets::MapCache,
 ) {
     let rings = world::bands(mark.body.id);
@@ -890,9 +1564,8 @@ fn paint_icon(
         images.preview(mark.body.id)
     };
     let mut frame = world::Frame::new(mark.body, camera, rect.size().into(), texture);
-    frame.clock = clock;
-    frame.sun = sunlight(mark.body, f64::from(clock[0])).0;
-    frame.ring_emphasis = (20.0 / mark.radius).clamp(1.0, 2.8);
+    frame.set_day(mark.body, day);
+    frame.sun = sunlight(mark.body, day).0;
     if gpu::paint_world_clipped(ui, rect, painter.clip_rect(), frame).is_err() {
         painter.circle_filled(mark.point, mark.radius, mark.body.color());
     }
@@ -921,13 +1594,12 @@ fn mark_at(marks: &[Mark], pointer: Pos2) -> Option<&Mark> {
 
 fn paint_marks(
     ui: &egui::Ui,
-    painter: &egui::Painter,
     layout: &OrbitLayout<'_>,
     response: &egui::Response,
     camera: GlobeCamera,
-    clock: [f32; 2],
     images: &assets::MapCache,
-) -> Option<Id> {
+) -> (Option<Id>, Vec<Rect>) {
+    let painter = ui.painter_at(response.rect);
     let mut marks: Vec<_> = layout.marks.iter().collect();
     marks.sort_by(|a, b| b.depth.total_cmp(&a.depth));
     let pointer = response
@@ -935,7 +1607,7 @@ fn paint_marks(
         .or_else(|| response.interact_pointer_pos());
     let mut hit = pointer.and_then(|point| mark_at(&layout.marks, point).map(|mark| mark.body.id));
     for mark in &marks {
-        paint_icon(ui, painter, mark, camera, clock, images);
+        paint_icon(ui, &painter, mark, camera, layout.day, images);
     }
     let mut occupied: Vec<Rect> = Vec::new();
     marks.sort_by(|a, b| {
@@ -952,7 +1624,14 @@ fn paint_marks(
         {
             continue;
         }
-        let box_rect = paint_label(layout.painter, response.rect, mark, &mut occupied);
+        let box_rect = paint_label(
+            layout.painter,
+            mark.point,
+            mark.radius,
+            mark.body.name,
+            mark.body.color(),
+            &mut occupied,
+        );
         if hit.is_none() && pointer.zip(box_rect).is_some_and(|(p, r)| r.contains(p)) {
             hit = Some(mark.body.id);
         }
@@ -960,20 +1639,21 @@ fn paint_marks(
     if hit.is_some() {
         response.ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    hit.filter(|_| response.clicked())
+    (hit.filter(|_| response.clicked()), occupied)
 }
 
 fn paint_label(
     painter: &egui::Painter,
-    viewport: Rect,
-    mark: &Mark,
+    point: Pos2,
+    radius: f32,
+    name: &str,
+    color: Color32,
     occupied: &mut Vec<Rect>,
 ) -> Option<Rect> {
-    let color = mark.body.color();
-    let galley =
-        painter.layout_no_wrap(mark.body.name.to_owned(), FontId::proportional(13.0), color);
+    let viewport = painter.clip_rect();
+    let galley = painter.layout_no_wrap(name.to_owned(), FontId::proportional(13.0), color);
     let size = galley.size() + vec2(12.0, 4.0);
-    let gap = mark.radius + 5.0;
+    let gap = radius + 5.0;
     let offsets = [
         vec2(gap, -gap - size.y),
         vec2(-gap - size.x, -gap - size.y),
@@ -984,19 +1664,16 @@ fn paint_label(
     ];
     let rect = offsets
         .into_iter()
-        .map(|offset| Rect::from_min_size(mark.point + offset, size))
+        .map(|offset| Rect::from_min_size(point + offset, size))
         .find(|r| {
             viewport.contains_rect(*r) && !occupied.iter().any(|other| other.intersects(*r))
         })?;
     occupied.push(rect.expand(2.0));
     let lead = pos2(
-        mark.point.x.clamp(rect.left(), rect.right()),
-        mark.point.y.clamp(rect.top(), rect.bottom()),
+        point.x.clamp(rect.left(), rect.right()),
+        point.y.clamp(rect.top(), rect.bottom()),
     );
-    painter.line_segment(
-        [mark.point, lead],
-        Stroke::new(0.8, color.gamma_multiply(0.53)),
-    );
+    painter.line_segment([point, lead], Stroke::new(0.8, color.gamma_multiply(0.53)));
     painter.rect(
         rect,
         2.0,
@@ -1008,7 +1685,7 @@ fn paint_label(
     Some(rect)
 }
 
-fn orbit_scale_bar(painter: &egui::Painter, rect: Rect, pixels_per_au: f64) {
+fn orbit_scale_bar(painter: &egui::Painter, rect: Rect, pixels_per_au: f64) -> Rect {
     let (length, text) = orbit_scale_ticks(pixels_per_au);
     let main = Color32::from_rgb(244, 246, 250);
     let muted = Color32::from_rgb(186, 196, 211);
@@ -1032,9 +1709,26 @@ fn orbit_scale_bar(painter: &egui::Painter, rect: Rect, pixels_per_au: f64) {
     }
     painter.galley(end + vec2(8.0, -label.size().y * 0.5), label, main);
     painter.galley(badge.min + vec2(8.0, 20.0), note, muted);
+    badge
 }
 
 fn orbit_scale_ticks(pixels_per_au: f64) -> (f32, String) {
+    let ly = sky::cosmos::AU_PER_PC / sky::cosmos::LY_PER_PC;
+    let (multiplier, unit) = [
+        (1e9 * ly, "Gly"),
+        (1e6 * ly, "Mly"),
+        (1e3 * ly, "kly"),
+        (ly, "ly"),
+        (1., "AU"),
+    ]
+    .into_iter()
+    .find(|(factor, _)| pixels_per_au * factor <= 256.)
+    .unwrap_or(if pixels_per_au > 1e6 {
+        (1. / AU_KM, "km")
+    } else {
+        (1., "AU")
+    });
+    let pixels_per_au = pixels_per_au * multiplier;
     let length = if (55.0..=160.0).contains(&pixels_per_au) {
         1.0
     } else {
@@ -1046,7 +1740,7 @@ fn orbit_scale_ticks(pixels_per_au: f64) -> (f32, String) {
             .find(|length| *length <= target)
             .unwrap_or(decade)
     };
-    ((length * pixels_per_au) as f32, format!("{length} AU"))
+    ((length * pixels_per_au) as f32, format!("{length} {unit}"))
 }
 
 fn noise(i: u32) -> f64 {
@@ -1078,46 +1772,61 @@ pub(in crate::file_manager::geography) fn paint_stars(painter: &egui::Painter, r
     }
 }
 
-fn paint_belts(painter: &egui::Painter, projection: Projection, zoom: f64) {
-    // Fixed orbital dust positions avoid flicker while panning. Point size grows
-    // slowly with zoom so individual objects stay legible.
-    static PARTICLES: OnceLock<Vec<([f64; 3], u8, f32)>> = OnceLock::new();
-    let particles = PARTICLES.get_or_init(|| {
-        [(2.1, 3.35, 0.45, 2200), (39.0, 49.0, 4.0, 3200)]
-            .into_iter()
-            .enumerate()
-            .flat_map(|(belt, (inner, outer, height, count))| {
-                (1..=count).map(move |i| {
-                    let seed = i * 13 + belt as u32 * 100_003;
-                    let a = inner + (outer - inner) * noise(seed + 1);
-                    let (sin, cos) = (TAU * noise(seed + 2)).sin_cos();
-                    let z = height * (noise(seed + 3) + noise(seed + 7) - 1.0);
-                    ([a * cos, a * sin, z], belt as u8, noise(seed + 4) as f32)
-                })
-            })
-            .collect()
-    });
-    let colors = [
-        Color32::from_rgb(139, 117, 92),
-        Color32::from_rgb(102, 125, 156),
-    ];
-    let clip = painter.clip_rect();
-    let scale = (0.8 + 0.72 * zoom.ln().max(0.0)).min(3.8) as f32;
-    for &(position, belt, bright) in particles {
-        let point = projection.project(position).0;
-        if clip.contains(point) {
-            painter.circle_filled(
-                point,
-                scale * (0.52 + 0.66 * bright),
-                colors[belt as usize].gamma_multiply(0.22 + 0.64 * bright),
-            );
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zodiacal_light_tracks_the_projected_sun_and_orbit_scale() {
+        let mut system = System::new(SUN);
+        let rect = Rect::from_min_size(egui::pos2(87., 42.), vec2(1200., 800.));
+        for (zoom, pan) in [
+            (40., [137., -82.]),
+            (80., [-520., 310.]),
+            (100., [900., -760.]),
+        ] {
+            system.zoom = zoom;
+            system.pan = pan;
+            system.yaw += 0.5;
+            system.elevation += 0.1;
+            let projection = system.projection(rect);
+            let view = system.backdrop(rect, projection, [0.; 2], None, false, 0.);
+            let [x, y, scale, weight] = view.dust_chart;
+            assert_eq!(weight, 1.);
+            for location in [[0.; 3], [0.5, -0.2, 0.1]] {
+                let point = projection.project(location).0 - rect.center();
+                let chart = [
+                    x + 2. * point.x / rect.width() * view.fov[0] * scale,
+                    y - 2. * point.y / rect.height() * view.fov[1] * scale,
+                ];
+                for (axis, actual) in view.axes.iter().zip(chart) {
+                    let expected = axis
+                        .iter()
+                        .zip(location)
+                        .map(|(a, b)| f64::from(*a) * b)
+                        .sum::<f64>();
+                    assert!((f64::from(actual) - expected).abs() < 1e-5);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn outer_candidates_have_chart_markers_without_changing_the_opening_scale() {
+        egui::__run_test_ui(|ui| {
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(1200., 800.));
+            let system = System::new(SUN);
+            let projection = system.projection(rect);
+            let painter = ui.painter_at(rect);
+            let mut chart =
+                OrbitLayout::centered(&painter, body(SUN).unwrap(), projection, AU_KM, 9655.5);
+            system.paint_orbits(&mut chart, projection, SUN);
+            assert!(projection.scale > 4.);
+            for name in ["Orcus", "Quaoar", "Gonggong", "Sedna"] {
+                assert!(chart.marks.iter().any(|m| m.body.name == name), "{name}");
+            }
+        });
+    }
 
     #[test]
     fn zoom_flight_keeps_its_anchor_and_hands_off_centered() {
@@ -1287,6 +1996,11 @@ mod tests {
 
     #[test]
     fn ruler_tracks_the_actual_projected_length_per_au() {
+        for (scale, unit) in [(1., "ly"), (1e3, "kly"), (1e6, "Mly"), (1e9, "Gly")] {
+            let pixels = 100. * sky::cosmos::LY_PER_PC / sky::cosmos::AU_PER_PC / scale;
+            assert_eq!(orbit_scale_ticks(pixels), (100., format!("1 {unit}")));
+        }
+        assert_eq!(orbit_scale_ticks(100. * AU_KM), (100., "1 km".into()));
         assert_eq!(orbit_scale_ticks(90.0), (90.0, "1 AU".into()));
         assert_eq!(orbit_scale_ticks(5.0), (100.0, "20 AU".into()));
         assert_eq!(orbit_scale_ticks(100_000.0), (100.0, "0.001 AU".into()));

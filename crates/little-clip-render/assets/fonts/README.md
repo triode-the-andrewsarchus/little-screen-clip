@@ -36,3 +36,7 @@ The unmodified Noto Sans Arabic, Bengali and Devanagari regular fonts from
 the system Noto font package provide language-tool fallbacks, including Urdu
 and Hindi. See NotoSans-language-OFL.txt for the upstream projects, copyright
 notices and SIL Open Font License.
+
+[Kode Mono](https://github.com/google/fonts/tree/main/ofl/kodemono) by Isa Ozler
+is bundled unmodified as `KodeMono[ROND,wdth,wght].ttf` for the astronomical
+epilogue. See `KodeMono-OFL.txt` for its copyright notice and SIL OFL 1.1.

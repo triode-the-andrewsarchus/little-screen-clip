@@ -1,6 +1,12 @@
 //! The globe's local ephemeris and inertial sky assets.
+pub mod binary;
 pub mod catalog;
+pub mod cosmos;
+pub mod deep_sky;
+pub mod gaia;
 mod orientation;
+pub mod profiles;
+pub mod stellar;
 pub use orientation::RotationSource;
 
 use super::solar;
@@ -22,20 +28,23 @@ pub const KERNEL: &str = "de440.bsp";
 pub const EOP: &str = "finals2000A.all";
 pub const STARS: &str = "starmap_2020_4k.exr";
 pub const MOON: &str = "lroc_color_poles_2k.tif";
+pub const BLUE_MARBLE: &str = "land_ocean_ice_cloud_2048.jpg";
 pub const NIGHT: &str = "BlackMarble_2016_01deg.jpg";
 pub const KERNEL_BYTES: usize = 119_799_808;
 const STARS_BYTES: usize = 35_997_085;
 const MOON_BYTES: usize = 3_339_438;
+const BLUE_MARBLE_BYTES: usize = 593_729;
 pub const NIGHT_BYTES: usize = 779_638;
 const EOP_LIMIT: usize = 5_000_000;
 pub const PACK_BYTES: u64 =
-    (KERNEL_BYTES + STARS_BYTES + MOON_BYTES + EOP_LIMIT + NIGHT_BYTES) as u64;
+    (KERNEL_BYTES + STARS_BYTES + MOON_BYTES + EOP_LIMIT + NIGHT_BYTES + BLUE_MARBLE_BYTES) as u64;
 
 pub fn asset_size(name: &str) -> Option<std::ops::RangeInclusive<u64>> {
     let exact = match name {
         KERNEL => KERNEL_BYTES,
         STARS => STARS_BYTES,
         MOON => MOON_BYTES,
+        BLUE_MARBLE => BLUE_MARBLE_BYTES,
         NIGHT => NIGHT_BYTES,
         EOP => return Some(1_000_000..=EOP_LIMIT as u64),
         _ => {
@@ -72,7 +81,11 @@ pub struct Assets {
     domain: (Epoch, Epoch),
     orientation: Orientation,
     pub stars: Texture,
+    pub profiles: profiles::Library,
+    pub diffuse: Option<Texture>,
+    pub milky_way: Option<Texture>,
     pub moon: Option<Texture>,
+    pub blue_marble: Option<Texture>,
     pub night: Option<Texture>,
     pub catalog: Result<Option<catalog::Catalog>, String>,
 }
@@ -124,12 +137,18 @@ impl Assets {
             .ok()
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .map_or_else(Orientation::default, |text| Orientation::parse(&text));
+        let stars = read_texture(&dir, STARS, STARS_BYTES, [4096, 2048], ImageFormat::OpenExr)?;
+        let diffuse = diffuse_background(&stars);
         Ok(Self {
             almanac,
             domain,
             orientation,
-            stars: read_texture(&dir, STARS, STARS_BYTES, [4096, 2048], ImageFormat::OpenExr)?,
+            stars,
+            profiles: profiles::Library::load(&dir),
+            diffuse: Some(diffuse),
+            milky_way: milky_way_band(&dir),
             moon: read_texture(&dir, MOON, MOON_BYTES, [2048, 1024], ImageFormat::Tiff).ok(),
+            blue_marble: blue_marble(&dir),
             night: read_texture(&dir, NIGHT, NIGHT_BYTES, [3600, 1800], ImageFormat::Jpeg).ok(),
             catalog: catalog::Catalog::load(&dir),
         })
@@ -177,15 +196,7 @@ impl Assets {
         let position = |id| solar::body(id).map(|body| solar::position_au(body, day));
         let earth = position(solar::EARTH)?;
         let moon = position(solar::MOON)?;
-        let from = |target: [f64; 3], origin: [f64; 3]| {
-            let [x, y, z] = std::array::from_fn(|i| (target[i] - origin[i]) * solar::AU_KM);
-            let (sin, cos) = 23.43928_f64.to_radians().sin_cos();
-            erfa::vectors_and_matrices::mat_mul_pvec(
-                matrix,
-                [x, cos * y - sin * z, sin * y + cos * z],
-            )
-            .map(|value| value as f32)
-        };
+        let from = |target: [f64; 3], origin: [f64; 3]| terrestrial_offset(matrix, target, origin);
         Some(Scene {
             time,
             inertial_rows: matrix.map(|row| row.map(|v| v as f32)),
@@ -203,8 +214,34 @@ impl Assets {
     }
 }
 
+/// Earth-fixed solar position in km when the optional DE440 pack is absent.
+pub fn estimated_sun(time: DateTime<Utc>) -> Option<[f32; 3]> {
+    let earth = solar::body(solar::EARTH)?.at(solar::scene_day(time));
+    let (_, matrix, _) = Orientation::default().at(time);
+    Some(terrestrial_offset(matrix, [0.; 3], earth))
+}
+
+fn terrestrial_offset(matrix: [[f64; 3]; 3], target: [f64; 3], origin: [f64; 3]) -> [f32; 3] {
+    let [x, y, z] = std::array::from_fn(|i| (target[i] - origin[i]) * solar::AU_KM);
+    let (sin, cos) = 23.43928_f64.to_radians().sin_cos();
+    erfa::vectors_and_matrices::mat_mul_pvec(matrix, [x, cos * y - sin * z, sin * y + cos * z])
+        .map(|value| value as f32)
+}
+
 fn norm(vector: [f32; 3]) -> f32 {
     vector.iter().map(|value| value * value).sum::<f32>().sqrt()
+}
+
+/// Cloud composite for orbital views. Keep it optional for older offline installs.
+pub fn blue_marble(dir: &Path) -> Option<Texture> {
+    read_texture(
+        dir,
+        BLUE_MARBLE,
+        BLUE_MARBLE_BYTES,
+        [2048, 1024],
+        ImageFormat::Jpeg,
+    )
+    .ok()
 }
 
 fn read_texture(
@@ -245,9 +282,85 @@ fn read_texture(
     })
 }
 
+// Optional Galactic strip, prepared offline so no full 16K EXR decode or
+// coordinate conversion is needed on launch. Keep the all-sky fallback.
+fn milky_way_band(dir: &Path) -> Option<Texture> {
+    const SIZE: [i32; 2] = [8192, 1536];
+    let length = (SIZE[0] * SIZE[1] * 3) as usize;
+    let bytes = read_file_snapshot(&dir.join("milkyway-8192x1536.rgb.zst"), length).ok()?;
+    let pixels = zstd::bulk::decompress(&bytes, length).ok()?;
+    (pixels.len() == length).then(|| Texture {
+        size: SIZE,
+        pixels: pixels.into(),
+    })
+}
+
+// Reject compact point sources before resampling. A lower-quartile cutoff
+// favors the extended Milky Way and retains its lanes across tile boundaries.
+fn diffuse_background(source: &Texture) -> Texture {
+    const BLOCK: usize = 4;
+    let [width, height] = source.size.map(|length| length as usize / BLOCK);
+    let stride = source.size[0] as usize * 3;
+    let mut pixels = Vec::with_capacity(width * height * 3);
+    for y in 0..height {
+        for x in 0..width {
+            let mut samples = [[0; 3]; BLOCK * BLOCK];
+            for (index, rgb) in samples.iter_mut().enumerate() {
+                let offset = (y * BLOCK + index / BLOCK) * stride + (x * BLOCK + index % BLOCK) * 3;
+                rgb.copy_from_slice(&source.pixels[offset..offset + 3]);
+            }
+            samples.sort_unstable_by_key(|[r, g, b]| {
+                2 * u16::from(*r) + 5 * u16::from(*g) + u16::from(*b)
+            });
+            let background = &samples[3..8];
+            pixels.extend((0..3).map(|i| {
+                (background
+                    .iter()
+                    .map(|pixel| u16::from(pixel[i]))
+                    .sum::<u16>()
+                    / background.len() as u16) as u8
+            }));
+        }
+    }
+    Texture {
+        size: [width as i32, height as i32],
+        pixels: pixels.into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn earth_has_a_moving_terminator_without_the_sky_pack() {
+        let noon = estimated_sun("2026-03-20T12:00:00Z".parse().unwrap()).unwrap();
+        let midnight = estimated_sun("2026-03-21T00:00:00Z".parse().unwrap()).unwrap();
+        assert!(noon[0] > 1.4e8 && midnight[0] < -1.4e8);
+        assert!(noon[2].abs() < 0.02 * norm(noon));
+    }
+
+    #[test]
+    fn missing_or_truncated_galactic_strip_leaves_the_fallback_available() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(milky_way_band(dir.path()).is_none());
+        let short = zstd::bulk::compress(&[1, 2, 3], 1).unwrap();
+        std::fs::write(dir.path().join("milkyway-8192x1536.rgb.zst"), short).unwrap();
+        assert!(milky_way_band(dir.path()).is_none());
+    }
+
+    #[test]
+    #[ignore = "requires prepare_milky_way.py output under LITTLE_CLIP_SKY_FIXTURE"]
+    fn installed_galactic_strip_decodes_with_a_wrapping_longitude() {
+        let root = std::env::var_os("LITTLE_CLIP_SKY_FIXTURE").unwrap();
+        let band = milky_way_band(&Path::new(&root).join(DIRECTORY)).unwrap();
+        assert_eq!(band.size, [8192, 1536]);
+        let rows = band.pixels.chunks_exact(8192 * 3);
+        let seam: usize = rows
+            .map(|row| row[1].abs_diff(row[row.len() - 2]) as usize)
+            .sum();
+        assert!(seam < 1536 * 5);
+    }
 
     fn angular(sun: [f64; 3], blocker: [f64; 3], radius: f64) -> [f64; 3] {
         [
@@ -277,6 +390,7 @@ mod tests {
         let assets = Arc::new(Assets::load(Path::new(&root)).unwrap());
         assert!(assets.moon.is_some(), "NASA albedo decodes");
         assert!(assets.night.is_some(), "Black Marble decodes");
+        assert!(assets.blue_marble.is_some(), "Blue Marble decodes");
         let at = |text: &str| assets.at(text.parse().unwrap()).unwrap();
 
         // NASA GSFC greatest-eclipse geographic points and UT times.

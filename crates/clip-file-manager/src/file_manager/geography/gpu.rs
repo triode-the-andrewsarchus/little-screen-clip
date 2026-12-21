@@ -1,7 +1,13 @@
 //! GPU map resources owned by the desktop's current OpenGL context.
 //! Workers deliver source tiles; callbacks upload each tile once and draw it with
 //! camera uniforms. No framebuffer readback or per-camera CPU raster is involved.
+mod nucleus;
 mod sky;
+mod snapshot;
+pub(super) mod spacecraft;
+mod stellar;
+mod turtles;
+pub(super) use turtles::{DescentFrame, paint_turtles};
 mod terrain;
 mod world;
 use super::geometry::{Batch, Layer, Layers, RiverKey, Scene};
@@ -15,7 +21,7 @@ use little_clip_core::geography::basemap::{
     perspective::{EARTH_RADIUS_M, MOON_RADIUS_M, Perspective},
     tiles::{PADDED_EDGE, SourceTile, TileId},
 };
-pub(super) use sky::inspection::{View as StarView, show_name as star_name};
+pub(super) use sky::inspection::{View as StarView, show_name as star_name, star_direction};
 pub(super) use sky::{SkyObject, resolved_planets, sky_object_at};
 use std::{
     borrow::Cow,
@@ -29,6 +35,7 @@ use std::{
 };
 pub(super) use terrain::Surface;
 
+pub(super) const MAX_GAIA_POINTS: usize = 160_000;
 const GPU_BUDGET: usize = 128 * 1024 * 1024;
 
 unsafe fn configure_viewport(gl: &glow::Context, info: &egui::PaintCallbackInfo) {
@@ -47,6 +54,26 @@ unsafe fn configure_viewport(gl: &glow::Context, info: &egui::PaintCallbackInfo)
         gl.enable(glow::BLEND);
         gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
     }
+}
+
+/// Start an isolated opaque 3D pass within the current map callback.
+unsafe fn begin_mesh(
+    gl: &glow::Context,
+    info: &egui::PaintCallbackInfo,
+    mesh: Option<&crate::file_manager::gl_mesh::Mesh>,
+) -> Result<glow::Program, String> {
+    let mesh = mesh.ok_or("3D mesh unavailable after upload")?;
+    // SAFETY: the caller supplies a mesh owned by this callback's GL context.
+    unsafe {
+        configure_viewport(gl, info);
+        gl.enable(glow::DEPTH_TEST);
+        gl.depth_mask(true);
+        gl.depth_func(glow::LESS);
+        gl.clear(glow::DEPTH_BUFFER_BIT);
+        gl.use_program(Some(mesh.program));
+        gl.bind_vertex_array(Some(mesh.vao));
+    }
+    Ok(mesh.program)
 }
 
 fn runtime_key() -> egui::Id {
@@ -128,7 +155,9 @@ pub(super) struct Frame {
     pub planet_maps: [Option<super::sky::Texture>; 7],
     pub readable_sky: bool,
     pub show_constellations: bool,
-    pub earth_lighting: bool,
+    /// Earth-fixed geocentric Sun in km when day/night shading is enabled.
+    pub earth_sun: Option<[f32; 3]>,
+    pub auroras: bool,
     pub directional_light: f32,
 }
 
@@ -209,11 +238,16 @@ pub(super) fn paint_world_clipped(
     ui: &egui::Ui,
     canvas: egui::Rect,
     clip: egui::Rect,
-    frame: super::solar::world::Frame,
+    mut frame: super::solar::world::Frame,
 ) -> Result<(), String> {
     let visible = canvas.intersect(clip).intersect(ui.clip_rect());
     if !visible.is_positive() {
         return Ok(());
+    }
+    frame.animation_seconds = ui.input(|i| i.time.rem_euclid(4096.0) as f32);
+    if frame.gas && visible.width().min(visible.height()) > 96.0 {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(66));
     }
     let region = world::ray_region(canvas, visible);
     schedule_paint(
@@ -223,6 +257,22 @@ pub(super) fn paint_world_clipped(
         move |renderer, gl, info| {
             // SAFETY: schedule_paint verifies the owning GL context before calling us.
             unsafe { renderer.world.draw(gl, info, &frame, region) }
+        },
+    )
+}
+
+pub(super) fn paint_nucleus(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    frame: super::solar::shape::View,
+) -> Result<(), String> {
+    schedule_paint(
+        ui.painter_at(rect),
+        rect,
+        None,
+        move |renderer, gl, info| {
+            // SAFETY: the owning current context was checked by schedule_paint.
+            unsafe { with_map_gl_cleanup(gl, || renderer.nucleus.draw(gl, info, &frame)) }
         },
     )
 }
@@ -245,8 +295,21 @@ pub(super) fn paint_space(
                     if let Some(assets) = &frame.assets {
                         renderer.sky.prepare(gl, assets);
                     }
-                    let stars = frame.assets.as_ref().and(renderer.sky.stars());
-                    renderer.world.backdrop(gl, info, &frame, stars)?;
+                    let catalog = frame.catalog_points
+                        && frame
+                            .assets
+                            .as_deref()
+                            .and_then(super::sky::Assets::star_catalog)
+                            .is_some();
+                    let stars = frame
+                        .assets
+                        .as_ref()
+                        .and(renderer.sky.backdrop_texture(catalog));
+                    let band = renderer.sky.milky_way.filter(|_| catalog);
+                    renderer.world.backdrop(gl, info, &frame, stars, band)?;
+                    if catalog {
+                        renderer.sky.paint_points(gl, info, &frame)?;
+                    }
                     if frame.constellations
                         && let Some(assets) = &frame.assets
                     {
@@ -255,8 +318,12 @@ pub(super) fn paint_space(
                             assets,
                             frame.inertial_axes(),
                             frame.fov,
-                            frame.brightness.max(0.30),
+                            frame.brightness.max(0.30) * frame.sky_opacity(),
+                            frame.star_eye,
                         );
+                    }
+                    if let Some(scene) = &frame.stellar {
+                        renderer.stellar.draw(gl, info, &frame, scene)?;
                     }
                     Ok(false)
                 })
@@ -342,6 +409,10 @@ struct Renderer {
     resources: Option<Resources>,
     sky: sky::SkyRenderer,
     world: world::Renderer,
+    nucleus: nucleus::Renderer,
+    spacecraft: spacecraft::Renderer,
+    stellar: stellar::Renderer,
+    turtles: turtles::Renderer,
     heights: terrain::HeightAtlas,
     tiles: HashMap<(u64, TileId), TextureTile>,
     bytes: usize,
@@ -458,19 +529,23 @@ impl Renderer {
                     planet_maps[i] = self.world.texture(gl, id, frame.planet_maps[i].as_ref())?;
                 }
             }
-            self.sky.paint_frame(gl, frame, earth, planet_maps);
+            let lunar = self
+                .world
+                .texture(gl, super::solar::MOON, frame.lunar_albedo.as_ref())?;
+            self.sky.paint_frame(gl, frame, earth, planet_maps, lunar);
 
             if frame.moon_view
                 && frame.terrain.is_none()
                 && frame.sky.is_none()
                 && let Some(moon) = super::solar::body(super::solar::MOON)
             {
-                let world = super::solar::world::Frame::new(
+                let mut world = super::solar::world::Frame::new(
                     moon,
                     frame.camera,
                     frame.size,
                     frame.lunar_albedo.clone(),
                 );
+                world.lighting = frame.earth_sun.is_some();
                 self.world.draw(gl, info, &world, world::FULL_REGION)?;
             }
         }
@@ -490,17 +565,10 @@ impl Renderer {
             gl.use_program(Some(resources.program));
             let p = resources.program;
             if frame.moon_view {
-                let fallback = if frame
-                    .sky
-                    .as_ref()
-                    .is_none_or(|sky| sky.assets.moon.is_none())
-                {
+                let lunar =
                     self.world
-                        .texture(gl, super::solar::MOON, frame.lunar_albedo.as_ref())?
-                } else {
-                    None
-                };
-                self.sky.lunar_uniforms(gl, p, frame, fallback);
+                        .texture(gl, super::solar::MOON, frame.lunar_albedo.as_ref())?;
+                self.sky.lunar_uniforms(gl, p, frame, lunar);
             } else {
                 self.sky.earth_uniforms(gl, p, frame);
             }
@@ -709,6 +777,10 @@ impl Renderer {
         unsafe {
             self.sky.destroy(gl);
             self.world.destroy(gl);
+            self.nucleus.destroy(gl);
+            self.spacecraft.destroy(gl);
+            self.stellar.destroy(gl);
+            self.turtles.destroy(gl);
             self.heights.destroy(gl);
             for (_, batch) in self.vectors.drain() {
                 batch.destroy(gl);
@@ -946,7 +1018,21 @@ fn with_shadow(shader: &str) -> String {
 }
 
 pub(super) fn with_celestial(shader: &str) -> String {
-    shader.replace("#include <celestial>", include_str!("celestial.glsl"))
+    shader
+        .replace(
+            "#include <stellar_disks>",
+            include_str!("stellar_disks.glsl"),
+        )
+        .replace("#include <atmosphere>", include_str!("atmosphere.glsl"))
+        .replace("#include <celestial>", include_str!("celestial.glsl"))
+        .replace("#include <zodiacal>", include_str!("zodiacal.glsl"))
+        .replace("#include <polar>", include_str!("polar.glsl"))
+        .replace("#include <eclipse>", include_str!("eclipse.glsl"))
+        .replace("#include <regolith>", include_str!("regolith.glsl"))
+        .replace("#include <giants>", include_str!("giants.glsl"))
+        .replace("#include <exosphere>", include_str!("exosphere.glsl"))
+        .replace("#include <rings>", include_str!("rings.glsl"))
+        .replace("#include <mars>", include_str!("mars.glsl"))
 }
 
 fn with_projection(shader: &str) -> String {
@@ -1363,4 +1449,4 @@ unsafe fn vector_style_uniforms(gl: &glow::Context, program: glow::Program, laye
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests;
+pub(super) mod tests;

@@ -55,11 +55,18 @@ impl Perspective {
         // surface match the top-down map's center scale so the zoom feels continuous.
         let t = ((camera.zoom - 1.4) / 2.6).clamp(0.0, 1.0);
         let distance = (ratio.hypot(1.0) - 1.0) * (1.0 - t) + ratio * t;
-        let reference_radius = 1.0 + camera.orbit.target_height_m.max(0.0) / radius_m;
+        // Lunar relief is signed. A sea-level clamp leaves a close camera
+        // kilometers above a mare and displaces surface anchors when tilted.
+        let minimum_height = if radius_m == MOON_RADIUS_M {
+            -12_000.
+        } else {
+            0.
+        };
+        let reference_radius = 1.0 + camera.orbit.target_height_m.max(minimum_height) / radius_m;
         let target = normal.map(|component| component * reference_radius);
         let mut eye = combine(target, 1.0, back, distance);
         let altitude = dot(eye, eye).sqrt();
-        let minimum = 1.0 + (camera.orbit.eye_ground_m.max(0.0) + 3.0) / radius_m;
+        let minimum = 1.0 + (camera.orbit.eye_ground_m.max(minimum_height) + 3.0) / radius_m;
         if altitude < minimum {
             eye = eye.map(|component| component * minimum / altitude);
         }
@@ -84,7 +91,12 @@ impl Perspective {
     }
 
     pub fn project(self, lat: f64, lon: f64, height_m: f64) -> Option<[f32; 2]> {
-        let radius = 1.0 + height_m.max(0.0) / self.radius_m;
+        let height = if self.radius_m == MOON_RADIUS_M {
+            height_m
+        } else {
+            height_m.max(0.)
+        };
+        let radius = 1.0 + height / self.radius_m;
         let pos = unit(lat, lon).map(|x| x * radius);
         let delta = combine(pos, 1.0, self.eye, -1.0);
         // Elevated points can remain visible above the base sphere past the
@@ -92,7 +104,8 @@ impl Perspective {
         if dot(pos, self.eye) < radius * radius {
             let distance = dot(delta, delta).sqrt();
             let ray = delta.map(|v| v / distance);
-            if sphere_distance(self.eye, ray, 1.0).is_some_and(|t| t < distance - 1e-9) {
+            if sphere_distance(self.eye, ray, radius.min(1.0)).is_some_and(|t| t < distance - 1e-9)
+            {
                 return None;
             }
         }
@@ -216,6 +229,32 @@ mod tests {
         assert!(pose.unproject(600.0, 0.0).is_none());
         let raised = pose.project(40.0, 179.9, 3100.0).unwrap();
         assert!(raised[1] < 390.0);
+    }
+
+    #[test]
+    fn tilted_lunar_camera_keeps_a_below_datum_landing_site_in_frame() {
+        let camera = GlobeCamera {
+            center_lat: 0.67416,
+            center_lon: 23.47314,
+            zoom: 65536.,
+            orbit: Orbit {
+                target_height_m: -1900.,
+                eye_ground_m: -1900.,
+                tilt: 25.,
+                ..Default::default()
+            },
+            ..GlobeCamera::default()
+        };
+        let pose = Perspective::new(&camera, [1200., 800.], MOON_RADIUS_M);
+        assert_eq!(
+            pose.project(camera.center_lat, camera.center_lon, -1900.),
+            Some([600., 400.])
+        );
+        assert!(pose.meters_per_pixel().unwrap() < 0.10);
+        assert!(
+            pose.project(-camera.center_lat, camera.center_lon - 180., -1900.)
+                .is_none()
+        );
     }
 
     #[test]

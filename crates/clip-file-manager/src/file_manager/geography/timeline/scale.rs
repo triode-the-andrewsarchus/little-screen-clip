@@ -28,6 +28,7 @@ pub(super) struct Tick {
 }
 
 pub(super) enum Calendar {
+    Galactic,
     Earth,
     World {
         day: Period,
@@ -84,6 +85,7 @@ impl Calendar {
 
     pub fn caption(&self, span: f64) -> String {
         match self {
+            Self::Galactic => "Galactic model · ±3 Gyr".into(),
             Self::Earth if span < 12.0 * DAY => "Daylight at 0°, 0°".into(),
             Self::Earth if span < 4.0 * EARTH_YEAR => "Northern seasons".into(),
             Self::Earth => "Earth calendar".into(),
@@ -95,6 +97,9 @@ impl Calendar {
 
     pub fn ticks(&self, range: [f64; 2], target: f64) -> Vec<Tick> {
         match self {
+            Self::Galactic => regular_ticks(range, 0., nice_step(target), |time, _| {
+                super::galactic::label(time, target)
+            }),
             Self::Earth => earth_ticks(range, target),
             Self::World { day, orbit, .. } => world_ticks(range, target, day, orbit),
         }
@@ -102,6 +107,11 @@ impl Calendar {
 
     pub fn color(&self, time: f64, scale: f64) -> [Color32; 2] {
         let top = match self {
+            Self::Galactic => mix(
+                Color32::from_rgb(53, 41, 78),
+                Color32::from_rgb(29, 72, 93),
+                smoothstep(time, -250., 250.) as f32,
+            ),
             Self::Earth => earth_color(time, scale),
             Self::World { day, orbit, tint } => {
                 let orbital_phase = ((time - J2000) / orbit.seconds).rem_euclid(1.0);

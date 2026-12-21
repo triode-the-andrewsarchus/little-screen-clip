@@ -12,14 +12,22 @@ pub(super) fn albedo(source: RgbaImage, id: Id) -> Option<RgbImage> {
         id,
         199 | 401 | 501 | 701..=705 | 799 | 801 | 901 | 999 | 2000001
     );
-    let rows = if id == 799 {
-        // OPAL's three filters stop at different latitudes. Exclude the
-        // resulting colored stripes at the southern edge of the mosaic.
-        0..source.height() * 52 / 100
-    } else {
-        0..source.height()
+    // The OPAL color filters have different limb cutoffs. Mask the
+    // incomplete rows and Saturn's ring occultation before making mipmaps.
+    // Older JPL maps have different coverage and remain usable offline.
+    let (rows, gap) = match (id, source.height()) {
+        (699, 900) => (74..850, 425..452),
+        (799, 361) => (0..173, 0..0),
+        (899, 361) => (101..361, 0..0),
+        _ => (0..source.height(), 0..0),
     };
-    let coverage = |pixel: &Rgba<u8>, y: u32| opacity(pixel, y, black_is_missing, &rows);
+    let coverage = |pixel: &Rgba<u8>, y: u32| {
+        if gap.contains(&y) {
+            0.0
+        } else {
+            opacity(pixel, y, black_is_missing, &rows)
+        }
+    };
     if source
         .enumerate_pixels()
         .all(|(_, y, p)| coverage(p, y) == 1.0)

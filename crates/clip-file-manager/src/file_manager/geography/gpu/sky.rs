@@ -1,5 +1,8 @@
+mod cosmos;
 mod figures;
 pub(super) mod inspection;
+mod nebula;
+mod points;
 
 use crate::file_manager::geography::sky::{self, catalog::Star};
 use eframe::egui;
@@ -15,9 +18,16 @@ pub(super) struct SkyRenderer {
     source: Weak<sky::Assets>,
     program: Option<glow::Program>,
     stars: Option<glow::Texture>,
+    diffuse: Option<glow::Texture>,
+    pub(super) milky_way: Option<glow::Texture>,
+    points: Option<points::Points>,
+    pub(super) cosmos: Option<cosmos::Cosmos>,
+    nebulae: Option<nebula::Fields>,
     moon: Option<glow::Texture>,
+    pub(super) blue_marble: Option<glow::Texture>,
     night: Option<glow::Texture>,
     figures: Option<figures::Figures>,
+    depth_figures: Option<figures::Figures>,
     figures_failed: bool,
     failed: bool,
 }
@@ -387,13 +397,14 @@ impl SkyRenderer {
         frame: &super::Frame,
         earth: [Option<glow::Texture>; 2],
         planet_maps: [Option<glow::Texture>; 7],
+        lunar: Option<glow::Texture>,
     ) {
         if self.failed || (!frame.show_sky && !frame.moon_view) {
             return;
         }
         let Some(scene) = &frame.sky else { return };
         // SAFETY: called during the owner's paint callback with its context current.
-        if let Err(error) = unsafe { self.paint(gl, scene, frame, earth, planet_maps) } {
+        if let Err(error) = unsafe { self.paint(gl, scene, frame, earth, planet_maps, lunar) } {
             self.failed = true;
             tracing::warn!(%error, "Sky renderer unavailable");
         }
@@ -406,6 +417,7 @@ impl SkyRenderer {
         frame: &super::Frame,
         earth: [Option<glow::Texture>; 2],
         planet_maps: [Option<glow::Texture>; 7],
+        lunar: Option<glow::Texture>,
     ) -> Result<(), String> {
         let camera = frame.camera;
         let opacity = if frame.moon_view {
@@ -486,36 +498,29 @@ impl SkyRenderer {
             );
             gl.uniform_1_f32(
                 gl.get_uniform_location(p, "u_atmosphere").as_ref(),
-                if frame.moon_view {
+                if frame.moon_view || frame.earth_sun.is_none() {
                     0.0
                 } else {
                     atmosphere(camera, frame.style) * frame.directional_light
                 },
             );
+            gl.uniform_1_i32(loc("u_auroras").as_ref(), i32::from(frame.auroras));
             gl.uniform_3_f32_slice(loc("u_sun").as_ref(), &scene.sun);
             gl.uniform_2_f32_slice(
                 loc("u_solar_clock").as_ref(),
                 &super::super::solar::clock(scene.time, frame.animation_seconds),
             );
             gl.uniform_3_f32_slice(gl.get_uniform_location(p, "u_moon").as_ref(), &scene.moon);
-            gl.uniform_3_f32_slice(
-                gl.get_uniform_location(p, "u_planets[0]").as_ref(),
-                scene.planets.as_flattened(),
-            );
-            let mut installed = 0;
-            for (i, texture) in planet_maps
-                .into_iter()
-                .enumerate()
-                .filter(|(_, texture)| texture.is_some())
-            {
-                bind(gl, p, &format!("u_planet_maps[{i}]"), 6 + i as u32, texture);
-                installed |= 1 << i;
-            }
-            gl.uniform_1_i32(loc("u_planet_maps_mask").as_ref(), installed);
-            self.lunar_uniforms(gl, p, frame, None);
+            Self::planet_uniforms(gl, p, scene, planet_maps);
+            self.lunar_uniforms(gl, p, frame, lunar);
             bind(gl, p, "u_stars", 3, self.stars);
+            gl.uniform_1_i32(
+                loc("u_has_band").as_ref(),
+                i32::from(self.milky_way.is_some()),
+            );
+            bind(gl, p, "u_band", 14, self.milky_way);
             if frame.moon_view {
-                self.bind_earth(gl, p, frame.earth_lighting, earth);
+                self.bind_earth(gl, p, frame.earth_sun.is_some(), earth);
             }
             if frame.show_sky {
                 gl.draw_arrays(glow::TRIANGLES, 0, 3);
@@ -527,6 +532,7 @@ impl SkyRenderer {
                         projection.inertial_axes(scene.inertial_rows),
                         [half_x, half_y],
                         opacity,
+                        None,
                     );
                     gl.bind_vertex_array(vao);
                 }
@@ -541,15 +547,47 @@ impl SkyRenderer {
         Ok(())
     }
 
+    unsafe fn planet_uniforms(
+        gl: &glow::Context,
+        p: glow::Program,
+        scene: &sky::Scene,
+        planet_maps: [Option<glow::Texture>; 7],
+    ) {
+        // SAFETY: paint has bound the sky program on the owning context.
+        unsafe {
+            gl.uniform_3_f32_slice(
+                gl.get_uniform_location(p, "u_planets[0]").as_ref(),
+                scene.planets.as_flattened(),
+            );
+            let mut installed = 0;
+            for (i, texture) in planet_maps
+                .into_iter()
+                .enumerate()
+                .filter(|(_, texture)| texture.is_some())
+            {
+                bind(gl, p, &format!("u_planet_maps[{i}]"), 6 + i as u32, texture);
+                installed |= 1 << i;
+            }
+            gl.uniform_1_i32(
+                gl.get_uniform_location(p, "u_planet_maps_mask").as_ref(),
+                installed,
+            );
+            // Slots 0–2 are the inner planets and slots 3–6 are giants.
+            if installed >> 3 != 0 {
+                super::world::giants::bind(gl, p, super::super::solar::scene_day(scene.time));
+            }
+        }
+    }
+
     pub(super) unsafe fn lunar_uniforms(
         &self,
         gl: &glow::Context,
         p: glow::Program,
         frame: &super::Frame,
-        fallback: Option<glow::Texture>,
+        focused: Option<glow::Texture>,
     ) {
         let scene = frame.sky.as_ref();
-        let phase = if scene.is_some() && frame.earth_lighting {
+        let phase = if scene.is_some() && frame.earth_sun.is_some() {
             zoom_fade(frame.camera.zoom, 2.5, 30.0)
         } else {
             0.0
@@ -560,7 +598,7 @@ impl SkyRenderer {
         );
         let sun = scene.map_or([150_000_000.0, 0.0, 0.0], |scene| scene.lunar_sun);
         let earth = scene.map_or([-380_000.0, 0.0, 0.0], |scene| scene.lunar_earth);
-        let albedo = self.moon.filter(|_| scene.is_some()).or(fallback);
+        let albedo = focused.or_else(|| self.moon.filter(|_| scene.is_some()));
         // SAFETY: the current context owns the bound program and retained lunar texture.
         unsafe {
             let loc = |name| gl.get_uniform_location(p, name);
@@ -605,6 +643,58 @@ impl SkyRenderer {
             bind(gl, program, "u_earth_west", 0, west);
             bind(gl, program, "u_earth_east", 1, east);
             bind(gl, program, "u_earth_night", 5, self.night);
+            gl.uniform_1_i32(
+                uniform("u_blue_marble").as_ref(),
+                i32::from(self.blue_marble.is_some()),
+            );
+            bind(gl, program, "u_day_map", 13, self.blue_marble);
+        }
+    }
+
+    pub(super) unsafe fn paint_points(
+        &mut self,
+        gl: &glow::Context,
+        info: &egui::PaintCallbackInfo,
+        view: &super::super::solar::world::Backdrop,
+    ) -> Result<(), String> {
+        let Some(catalog) = view.assets.as_deref().and_then(sky::Assets::star_catalog) else {
+            return Ok(());
+        };
+        // SAFETY: this pass shares the current context and viewport with the backdrop.
+        unsafe {
+            if view.distance_pc() > 15. && view.star_tint.is_none() {
+                if self.cosmos.is_none() && catalog.deep.volume.has_structure() {
+                    self.cosmos = Some(cosmos::Cosmos::upload(gl, &catalog.deep)?);
+                }
+                if let Some(cosmos) = &self.cosmos {
+                    cosmos.paint(gl, view, info);
+                }
+            }
+            if view.distance_pc() >= 1000. && view.star_target.is_none() {
+                return Ok(());
+            }
+            if let Some(fields) = &self.nebulae {
+                fields.paint(gl, view);
+            }
+            if self.points.is_none() {
+                self.points = Some(points::Points::upload(
+                    gl,
+                    catalog,
+                    &view.assets.as_ref().unwrap().profiles,
+                )?);
+            }
+            if let Some(points) = &mut self.points {
+                points.paint(gl, info, view, self.cosmos.as_ref().and_then(|c| c.medium));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn backdrop_texture(&self, use_catalog: bool) -> Option<glow::Texture> {
+        if use_catalog {
+            self.diffuse
+        } else {
+            self.stars
         }
     }
 
@@ -615,23 +705,40 @@ impl SkyRenderer {
         axes: [[f32; 3]; 3],
         fov: [f32; 2],
         opacity: f32,
+        eye: Option<[f32; 3]>,
     ) {
         let Some(catalog) = assets.star_catalog() else {
             return;
         };
+        let figures = if eye.is_some() {
+            &mut self.depth_figures
+        } else {
+            &mut self.figures
+        };
         // SAFETY: this pass shares the current context and viewport with the sky.
         unsafe {
-            if self.figures.is_none() && !self.figures_failed {
-                match figures::Figures::upload(gl, &catalog.figures) {
-                    Ok(figures) => self.figures = Some(figures),
+            if figures.is_none() && !self.figures_failed {
+                let directions;
+                let endpoints = if eye.is_some() {
+                    catalog.depth_figures.as_slice()
+                } else {
+                    directions = catalog
+                        .figures
+                        .iter()
+                        .map(|&[x, y, z]| [x, y, z, 0.0])
+                        .collect::<Vec<_>>();
+                    &directions
+                };
+                match figures::Figures::upload(gl, endpoints) {
+                    Ok(uploaded) => *figures = Some(uploaded),
                     Err(error) => {
                         self.figures_failed = true;
                         tracing::warn!(%error, "Constellation overlay unavailable");
                     }
                 }
             }
-            if let Some(figures) = &self.figures {
-                figures.paint(gl, axes, fov, opacity);
+            if let Some(figures) = figures {
+                figures.paint(gl, axes, fov, opacity, eye.unwrap_or_default());
             }
         }
     }
@@ -645,14 +752,26 @@ impl SkyRenderer {
         // SAFETY: the paint callback owns this current context and program.
         unsafe {
             let loc = |name| gl.get_uniform_location(program, name);
-            let lighting = surface_lighting(frame);
-            let scene = frame.sky.as_ref().filter(|_| lighting > 0.0);
+            gl.uniform_1_i32(loc("u_auroras").as_ref(), i32::from(frame.auroras));
+            let lighting = f32::from(frame.earth_sun.is_some());
+            let scene = frame.sky.as_ref();
+            if let Some(scene) = scene {
+                self.prepare(gl, &scene.assets);
+            }
+            let orbital =
+                scene.is_some() && frame.show_sky && !frame.moon_view && self.blue_marble.is_some();
+            gl.uniform_1_i32(loc("u_blue_marble").as_ref(), i32::from(orbital));
+            bind(gl, program, "u_day_map", 13, self.blue_marble);
+            gl.active_texture(glow::TEXTURE0);
             gl.uniform_1_f32(loc("u_earth_lighting").as_ref(), lighting);
             gl.uniform_1_f32(loc("u_timeline_light").as_ref(), frame.directional_light);
             // A sampler must be assigned even when its layer is disabled.
             gl.uniform_1_i32(loc("u_night").as_ref(), 5);
-            if let Some(scene) = scene {
-                self.prepare(gl, &scene.assets);
+            if let Some(sun) = frame.earth_sun {
+                gl.uniform_3_f32_slice(loc("u_sun").as_ref(), &sun);
+                gl.uniform_1_f32(loc("u_longitude").as_ref(), frame.camera.center_lon as f32);
+            }
+            if let Some(scene) = scene.filter(|_| lighting > 0.) {
                 gl.uniform_1_i32(
                     loc("u_black_marble").as_ref(),
                     i32::from(self.night.is_some()),
@@ -661,7 +780,6 @@ impl SkyRenderer {
                     loc("u_solar_possible").as_ref(),
                     i32::from(scene.solar_possible),
                 );
-                gl.uniform_1_f32(loc("u_longitude").as_ref(), frame.camera.center_lon as f32);
                 gl.uniform_1_f32(
                     loc("u_atmosphere").as_ref(),
                     if frame.show_sky {
@@ -670,10 +788,13 @@ impl SkyRenderer {
                         0.0
                     },
                 );
-                gl.uniform_3_f32_slice(loc("u_sun").as_ref(), &scene.sun);
                 gl.uniform_3_f32_slice(loc("u_moon").as_ref(), &scene.moon);
                 bind(gl, program, "u_night", 5, self.night);
                 gl.active_texture(glow::TEXTURE0);
+            } else {
+                gl.uniform_1_i32(loc("u_black_marble").as_ref(), 0);
+                gl.uniform_1_i32(loc("u_solar_possible").as_ref(), 0);
+                gl.uniform_1_f32(loc("u_atmosphere").as_ref(), 0.);
             }
         }
     }
@@ -687,7 +808,7 @@ impl SkyRenderer {
         // SAFETY: current context and active program are owned by the renderer.
         unsafe {
             let loc = |name| gl.get_uniform_location(program, name);
-            let lighting = surface_lighting(frame) * frame.directional_light;
+            let lighting = f32::from(frame.earth_sun.is_some()) * frame.directional_light;
             let scene = frame.sky.as_ref().filter(|_| lighting > 0.0);
             let marble = scene.is_some();
             gl.uniform_1_f32(loc("u_earth_lighting").as_ref(), lighting);
@@ -705,8 +826,8 @@ impl SkyRenderer {
                 },
             );
             bind(gl, program, "u_night", 5, self.night.filter(|_| marble));
-            if let Some(scene) = scene {
-                gl.uniform_3_f32_slice(loc("u_sun").as_ref(), &scene.sun);
+            if let Some(sun) = frame.earth_sun {
+                gl.uniform_3_f32_slice(loc("u_sun").as_ref(), &sun);
             }
             gl.active_texture(glow::TEXTURE0);
         }
@@ -722,7 +843,10 @@ impl SkyRenderer {
             self.clear_figures(gl);
             for (old, image) in [
                 (&mut self.stars, Some(&assets.stars)),
+                (&mut self.diffuse, assets.diffuse.as_ref()),
+                (&mut self.milky_way, assets.milky_way.as_ref()),
                 (&mut self.moon, assets.moon.as_ref()),
+                (&mut self.blue_marble, assets.blue_marble.as_ref()),
                 (&mut self.night, assets.night.as_ref()),
             ] {
                 if let Some(texture) = old.take() {
@@ -736,21 +860,31 @@ impl SkyRenderer {
                         .ok()
                 });
             }
+            if let Some(catalog) = assets.star_catalog()
+                && let Some(atlas) = &catalog.deep.atlas
+            {
+                self.nebulae = nebula::Fields::upload(gl, &catalog.deep, atlas)
+                    .inspect_err(|error| tracing::warn!(%error, "Nebula atlas upload failed"))
+                    .ok();
+            }
             self.source = source;
         }
-    }
-
-    pub(super) fn stars(&self) -> Option<glow::Texture> {
-        self.stars
     }
 
     pub(super) unsafe fn destroy(&mut self, gl: &glow::Context) {
         // SAFETY: only the renderer's current context deletes its objects.
         unsafe {
             self.clear_figures(gl);
-            for texture in [self.stars.take(), self.moon.take(), self.night.take()]
-                .into_iter()
-                .flatten()
+            for texture in [
+                self.stars.take(),
+                self.diffuse.take(),
+                self.milky_way.take(),
+                self.moon.take(),
+                self.blue_marble.take(),
+                self.night.take(),
+            ]
+            .into_iter()
+            .flatten()
             {
                 gl.delete_texture(texture);
             }
@@ -761,9 +895,24 @@ impl SkyRenderer {
     }
 
     unsafe fn clear_figures(&mut self, gl: &glow::Context) {
-        if let Some(figures) = self.figures.take() {
+        for figures in [self.figures.take(), self.depth_figures.take()]
+            .into_iter()
+            .flatten()
+        {
             // SAFETY: both destruction and source replacement run on the owning context.
             unsafe { figures.destroy(gl) };
+        }
+        if let Some(cosmos) = self.cosmos.take() {
+            // SAFETY: teardown runs on the owning context.
+            unsafe { cosmos.destroy(gl) };
+        }
+        if let Some(fields) = self.nebulae.take() {
+            // SAFETY: context is current during source replacement and shutdown.
+            unsafe { fields.destroy(gl) };
+        }
+        if let Some(points) = self.points.take() {
+            // SAFETY: the sky's context is current during replacement and shutdown.
+            unsafe { points.destroy(gl) };
         }
         self.figures_failed = false;
     }
@@ -779,21 +928,6 @@ fn atmosphere(camera: GlobeCamera, style: BasemapStyle) -> f32 {
         zoom_fade(camera.zoom, 1.5, 2.15) * camera.globe_blend() as f32
     } else {
         0.0
-    }
-}
-
-fn surface_lighting(frame: &super::Frame) -> f32 {
-    if frame.earth_lighting && frame.sky.is_some() {
-        surface_exposure(frame.style, frame.camera.zoom)
-    } else {
-        0.0
-    }
-}
-
-fn surface_exposure(style: BasemapStyle, zoom: f64) -> f32 {
-    match style {
-        BasemapStyle::Natural | BasemapStyle::Hypsometric => zoom_fade(zoom, 64.0, 768.0),
-        BasemapStyle::Oilslick | BasemapStyle::Hillshade => 0.0,
     }
 }
 
@@ -825,6 +959,28 @@ pub(super) unsafe fn upload(
     gl: &glow::Context,
     source: &sky::Texture,
 ) -> Result<glow::Texture, String> {
+    // SAFETY: same contract as upload_pixels, with an RGB8 source.
+    unsafe { upload_pixels(gl, source.size, &source.pixels, false) }
+}
+
+/// # Safety
+/// Same context and unpack state as upload. Heights are native signed i16.
+pub(super) unsafe fn upload_pixels(
+    gl: &glow::Context,
+    size: [i32; 2],
+    pixels: &[u8],
+    height: bool,
+) -> Result<glow::Texture, String> {
+    let (internal, format, kind, stride) = if height {
+        (glow::R16_SNORM, glow::RED, glow::SHORT, 2)
+    } else {
+        (glow::RGB8, glow::RGB, glow::UNSIGNED_BYTE, 3)
+    };
+    if size.iter().any(|&n| n <= 0)
+        || i64::from(size[0]) * i64::from(size[1]) * stride != pixels.len() as i64
+    {
+        return Err("Invalid texture buffer length".into());
+    }
     // SAFETY: the caller supplies the current context and tight client pixels.
     // Unpack alignment is set to 1 for the RGB rows and restored before return.
     unsafe {
@@ -836,13 +992,13 @@ pub(super) unsafe fn upload(
         gl.tex_image_2d(
             glow::TEXTURE_2D,
             0,
-            glow::RGB8 as i32,
-            source.size[0],
-            source.size[1],
+            internal as i32,
+            size[0],
+            size[1],
             0,
-            glow::RGB,
-            glow::UNSIGNED_BYTE,
-            glow::PixelUnpackData::Slice(Some(&source.pixels)),
+            format,
+            kind,
+            glow::PixelUnpackData::Slice(Some(pixels)),
         );
         gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::REPEAT as i32);
         gl.tex_parameter_i32(
@@ -963,18 +1119,5 @@ mod tests {
         camera.mode = ProjectionMode::Globe3D;
         camera.zoom = 2.15;
         assert_eq!(atmosphere(camera, BasemapStyle::Natural), 0.0);
-    }
-
-    #[test]
-    fn only_natural_and_hypsometric_have_night_lighting_and_it_fades_as_you_zoom_in() {
-        for style in [BasemapStyle::Natural, BasemapStyle::Hypsometric] {
-            assert_eq!(surface_exposure(style, 1.0), 1.0);
-            assert_eq!(surface_exposure(style, 416.0), 0.5);
-            assert_eq!(surface_exposure(style, 768.0), 0.0);
-        }
-        for style in [BasemapStyle::Oilslick, BasemapStyle::Hillshade] {
-            assert_eq!(surface_exposure(style, 1.0), 0.0);
-            assert_eq!(surface_exposure(style, 416.0), 0.0);
-        }
     }
 }

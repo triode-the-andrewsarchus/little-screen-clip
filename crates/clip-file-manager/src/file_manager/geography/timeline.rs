@@ -1,5 +1,7 @@
 //! Scrub the shared astronomy clock without leaving the current view.
+mod galactic;
 mod scale;
+pub(super) use galactic::Galactic;
 mod scrub;
 
 use super::{map_camera, solar};
@@ -85,6 +87,12 @@ impl Timeline {
         self.preview = time;
     }
 
+    pub(super) fn jump_to(&mut self, time: DateTime<Utc>) {
+        self.fixed = Some(time);
+        self.drag_time = None;
+        self.scrub = None;
+    }
+
     pub fn fixed(&self) -> Option<DateTime<Utc>> {
         self.fixed
     }
@@ -167,17 +175,8 @@ impl Timeline {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(millis as u64));
         }
-        let track = Track {
-            rect: Rect::from_min_max(
-                rect.left_top() + vec2(10.0, 28.0),
-                rect.right_bottom() - vec2(10.0, 5.0),
-            ),
-            center: scale::seconds(time),
-            scale: self.seconds_per_point,
-        };
         let calendar = scale::Calendar::for_body(id);
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 5.0, ui.visuals().panel_fill);
+        let (track, painter) = Track::new(ui, rect, scale::seconds(time), self.seconds_per_point);
         track.paint(&painter, &calendar, bounds, self.recorded);
         painter.text(
             rect.center_top() + vec2(0.0, 6.0),
@@ -271,6 +270,23 @@ struct Track {
 }
 
 impl Track {
+    fn new(ui: &egui::Ui, rect: Rect, center: f64, scale: f64) -> (Self, Painter) {
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 5., ui.visuals().panel_fill);
+        let rect = Rect::from_min_max(
+            rect.left_top() + vec2(10., 28.),
+            rect.right_bottom() - vec2(10., 5.),
+        );
+        (
+            Self {
+                rect,
+                center,
+                scale,
+            },
+            painter,
+        )
+    }
+
     fn span(&self) -> f64 {
         f64::from(self.rect.width()) * self.scale
     }

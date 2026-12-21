@@ -1,4 +1,5 @@
 #version 330 core
+#include <polar>
 in vec2 v_uv;
 in vec2 v_geo;
 in float v_front;
@@ -10,10 +11,14 @@ uniform int u_style;
 uniform bool u_show_water;
 uniform float u_blend;
 uniform bool u_perspective;
+uniform vec4 u_camera;
+uniform vec3 u_eye;
 uniform float u_zoom;
 uniform float u_side;
 uniform float u_contour;
 uniform float u_earth_lighting;
+uniform bool u_blue_marble;
+uniform sampler2D u_day_map;
 uniform bool u_black_marble;
 uniform bool u_solar_possible;
 uniform float u_longitude;
@@ -53,6 +58,10 @@ float night_signal(vec3 sample_rgb) {
     // Black Marble includes a blue background in the distributed JPEG.
     return dot(max(sample_rgb - vec3(.10,.11,.15), vec3(0.0)), vec3(.5,.4,.1));
 }
+// Fade satellite clouds out before the mapping layers resolve.
+float orbital_view() {
+    return u_style==0 && u_blue_marble ? u_blend*(1.-smoothstep(1.15,2.65,u_zoom)) : 0.;
+}
 vec3 light_surface(vec3 rgb, vec2 geo) {
     vec2 angles = radians(geo + vec2(u_longitude, 0.0));
     vec3 normal = vec3(cos(angles.y) * vec2(cos(angles.x), sin(angles.x)), sin(angles.y));
@@ -80,7 +89,10 @@ vec3 light_surface(vec3 rgb, vec2 geo) {
         vec3 dark_surface = rgb * vec3(.06,.075,.10) + luma * luma * vec3(.055,.080,.15);
         night_surface = mix(night_surface, dark_surface, overview);
     }
-    rgb = mix(night_surface, rgb, twilight + direct);
+    float orbital = orbital_view();
+    night_surface *= 1.-.76*orbital;
+    float incidence = mix(1., .34 + .66*sqrt(max(elevation,0.)), orbital);
+    rgb = mix(night_surface, rgb, twilight + direct*incidence);
     if (u_black_marble) {
         vec2 uv = vec2(angles.x / 6.28318530718 + .5, .5 - angles.y / 3.14159265359);
         vec2 dx = dFdx(uv), dy = dFdy(uv);
@@ -100,11 +112,22 @@ vec3 light_surface(vec3 rgb, vec2 geo) {
             vec3 warm = vec3(1.0, .76, .36);
             vec3 core_color = mix(warm, vec3(1.0, .98, .92), smoothstep(.24, .74, local));
             rgb = mix(rgb, warm, .14 * smoothstep(.10, .40, nearby) * night);
-            rgb = mix(rgb, core_color, .97 * smoothstep(.10, .80, local) * night);
+            rgb = mix(rgb, core_color, (.97-.34*orbital) * smoothstep(.10, .80, local) * night);
         }
     }
-    float rim = (1.0 - smoothstep(0.0, .23, max(0.0, v_front))) * u_atmosphere;
-    rgb = mix(rgb, atmosphere_color(elevation), .38 * rim);
+    if (u_atmosphere > 0.) {
+        vec2 camera = radians(u_camera.yx);
+        vec3 outward = vec3(cos(camera.y)*vec2(cos(camera.x),sin(camera.x)),sin(camera.y));
+        vec3 ray = u_perspective ? normalize(normal-u_eye) : -outward;
+        float stop = min(0.,dot(normal,ray));
+        float start = u_perspective ? stop-length(normal-u_eye) : -2.;
+        vec3 filtered = through_air(earth_air(),ray,normal-stop*ray,start,stop,
+                                    normalize(sunlight),vec4(rgb,1.),0.).rgb;
+        rgb = mix(rgb,filtered,u_atmosphere);
+    }
+    if (u_style==0 && u_zoom<5.) {
+        rgb+=aurora(399,earthPole,normal,normalize(sunlight),0.)*(1.-smoothstep(2.,5.,u_zoom));
+    }
     return rgb;
 }
 vec3 hsl(float hue,float s,float l) {
@@ -257,6 +280,12 @@ void main() {
         float river = edge_coverage(water_mask.r, .75, .04);
         float water = max(river,lake) * (u_style == 2 ? 1.0 : .94);
         rgb = mix(rgb, u_style == 2 ? vec3(0.0) : vec3(.149,.40,.675), water);
+    }
+    float orbital = orbital_view();
+    if (orbital > 0.) {
+        vec2 uv = vec2((v_geo.x+u_longitude)/360.+.5, .5-v_geo.y/180.);
+        vec3 globe = texture(u_day_map,uv).rgb;
+        rgb = mix(rgb, globe*.91+vec3(.009,.016,.029), orbital);
     }
     if (u_earth_lighting > 0.0) {
         vec3 daylight = rgb * .66;

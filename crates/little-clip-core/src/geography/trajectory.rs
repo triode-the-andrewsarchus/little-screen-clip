@@ -29,6 +29,7 @@ pub struct Trajectory {
 struct Sample {
     time: DateTime<Utc>,
     au: [f64; 3],
+    velocity_au_day: Option<[f64; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,7 +57,14 @@ impl Format {
             && header.contains("Target body name:")
             && header.contains("cartesian states");
         if header.starts_with('{') {
-            (vector_report && header.contains("\"NASA/JPL Horizons API\""))
+            // The API can serialize the result first. Verify its signature
+            // after the bounded read even when it falls outside the prefix.
+            let report_prefix = header.contains("Ephemeris / API_USER")
+                && header.contains("Center body name:")
+                && header.contains("Reference frame");
+            (vector_report
+                && header.contains("\"result\"")
+                && (header.contains("\"NASA/JPL Horizons API\"") || report_prefix))
                 .then_some(Self::HorizonsJson)
         } else {
             vector_report.then_some(Self::Horizons)
@@ -200,6 +208,7 @@ impl Trajectory {
                     (Some(time), Some(position), None) => Ok(Sample {
                         time,
                         au: position.map(|axis| axis / units_per_au),
+                        velocity_au_day: None,
                     }),
                     _ => Err(format!("Invalid trajectory CSV row {}", index + 3)),
                 }
@@ -278,8 +287,21 @@ impl Trajectory {
             Err(index) => {
                 let next = self.samples.get(index)?;
                 let previous = self.samples.get(index.checked_sub(1)?)?;
-                let mix = (time - previous.time).as_seconds_f64()
-                    / (next.time - previous.time).as_seconds_f64();
+                let duration = (next.time - previous.time).as_seconds_f64();
+                let mix = (time - previous.time).as_seconds_f64() / duration;
+                if let (Some(start), Some(end)) = (previous.velocity_au_day, next.velocity_au_day) {
+                    let days = duration / 86_400.0;
+                    let inverse = 1.0 - mix;
+                    let h00 = (1.0 + 2.0 * mix) * inverse * inverse;
+                    let h10 = mix * inverse * inverse;
+                    let h01 = mix * mix * (3.0 - 2.0 * mix);
+                    let h11 = -mix * mix * inverse;
+                    return Some(std::array::from_fn(|axis| {
+                        h00 * previous.au[axis]
+                            + h01 * next.au[axis]
+                            + days * (h10 * start[axis] + h11 * end[axis])
+                    }));
+                }
                 Some(std::array::from_fn(|axis| {
                     previous.au[axis] + mix * (next.au[axis] - previous.au[axis])
                 }))
@@ -323,6 +345,7 @@ fn read_header(file: &mut std::fs::File) -> Result<Vec<u8>, String> {
 
 struct Metadata {
     units_per_au: f64,
+    velocity_factor: Option<f64>,
     time_scale: TimeScale,
     icrf: bool,
 }
@@ -355,9 +378,10 @@ impl Metadata {
                 "Export the Horizons vector table with geometric positions (no corrections)".into(),
             );
         }
-        let units_per_au = match field("Output units") {
-            Some("AU-D") => 1.0,
-            Some("KM-D" | "KM-S") => AU_KM,
+        let (units_per_au, velocity_factor) = match field("Output units") {
+            Some("AU-D") => (1.0, 1.0),
+            Some("KM-D") => (AU_KM, 1.0 / AU_KM),
+            Some("KM-S") => (AU_KM, 86_400.0 / AU_KM),
             _ => return Err("Horizons vector table needs AU or kilometer distance units".into()),
         };
         let time_scale = match field("Start time").and_then(|value| value.split_whitespace().last())
@@ -374,6 +398,7 @@ impl Metadata {
         Ok((
             Self {
                 units_per_au,
+                velocity_factor: matches!(format, Some("2" | "3")).then_some(velocity_factor),
                 time_scale,
                 icrf,
             },
@@ -386,26 +411,43 @@ impl Metadata {
         std::iter::from_fn(move || {
             let line = lines.next()?;
             let read = if line.contains(',') {
-                csv_row(line)
+                csv_row(line, self.velocity_factor.is_some())
             } else {
                 let vector = lines.next().unwrap_or_default();
-                let result = text_row(line, vector);
-                // Other quantities (such as velocity) follow X/Y/Z and share its epoch.
+                let mut velocity = None;
                 while lines.clone().next().is_some_and(|line| !epoch_line(line)) {
-                    lines.next();
+                    let line = lines.next().unwrap_or_default();
+                    if self.velocity_factor.is_some() && line.trim_start().starts_with("VX") {
+                        velocity = text_vector(line, ["VX", "VY", "VZ"]);
+                    }
                 }
-                result
+                let jd = line
+                    .split_once('=')
+                    .and_then(|(jd, _)| jd.trim().parse().ok());
+                jd.zip(text_vector(vector, ["X", "Y", "Z"]))
+                    .map(|(jd, position)| (jd, position, velocity))
             };
             Some(read)
         })
         .enumerate()
         .map(|(index, row)| {
-            let (jd, position) =
+            let (jd, position, velocity) =
                 row.ok_or_else(|| format!("Invalid Horizons position at sample {}", index + 1))?;
             let time = self.timestamp(jd)?;
-            let au = position.map(|axis| axis / self.units_per_au);
-            let au = if self.icrf { icrf_to_ecliptic(au) } else { au };
-            Ok(Sample { time, au })
+            let convert = |values: [f64; 3], scale| {
+                let au = values.map(|axis| axis * scale);
+                if self.icrf { icrf_to_ecliptic(au) } else { au }
+            };
+            let au = convert(position, self.units_per_au.recip());
+            let velocity_au_day = velocity
+                .zip(self.velocity_factor)
+                .map(|(v, f)| convert(v, f))
+                .filter(|values| values.iter().all(|v| v.is_finite() && v.abs() < 100.0));
+            Ok(Sample {
+                time,
+                au,
+                velocity_au_day,
+            })
         })
     }
 
@@ -419,11 +461,15 @@ impl Metadata {
     }
 }
 
-fn csv_row(line: &str) -> Option<(f64, [f64; 3])> {
+type VectorRow = (f64, [f64; 3], Option<[f64; 3]>);
+
+fn csv_row(line: &str, has_velocity: bool) -> Option<VectorRow> {
     let mut columns = line.split(',');
     let jd = columns.next()?.trim().parse().ok()?;
-    columns.next()?; // Horizons repeats the same epoch as a human-readable calendar date.
-    Some((jd, xyz(&mut columns)?))
+    columns.next()?; // Horizons repeats the epoch in a human-readable calendar.
+    let position = xyz(&mut columns)?;
+    let velocity = has_velocity.then(|| xyz(&mut columns)).flatten();
+    Some((jd, position, velocity))
 }
 
 fn csv_fields(line: &str) -> impl Iterator<Item = &str> {
@@ -457,19 +503,12 @@ fn epoch_line(line: &str) -> bool {
         .is_some_and(|(jd, _)| jd.trim().parse::<f64>().is_ok())
 }
 
-fn text_row(epoch: &str, vector: &str) -> Option<(f64, [f64; 3])> {
-    let (jd, _) = epoch.split_once('=')?;
-    let (_, y_and_z) = vector.split_once('X')?;
-    let (x, z) = y_and_z.split_once('Y')?;
-    let (y, z) = z.split_once('Z')?;
-    Some((
-        jd.trim().parse().ok()?,
-        [
-            number(x.trim().strip_prefix('=')?)?,
-            number(y.trim().strip_prefix('=')?)?,
-            number(z.trim().strip_prefix('=')?)?,
-        ],
-    ))
+fn text_vector(vector: &str, [x_label, y_label, z_label]: [&str; 3]) -> Option<[f64; 3]> {
+    let (_, x_and_rest) = vector.split_once(x_label)?;
+    let (x, y_and_rest) = x_and_rest.split_once(y_label)?;
+    let (y, z) = y_and_rest.split_once(z_label)?;
+    let along = |column: &str| number(column.trim().strip_prefix('=')?);
+    Some([along(x)?, along(y)?, along(z)?])
 }
 
 fn number(value: &str) -> Option<f64> {
@@ -497,6 +536,17 @@ Reference frame : Ecliptic of J2000.0\n";
             &AtomicBool::new(false),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn horizons_position_velocity_samples_use_hermite_interpolation() {
+        let path = parse_rows(
+            "2451545.0, date, 0, 0, 0, 0, 0, 0
+2451546.0, date, 1, 0, 0, 2, 0, 0",
+        );
+        let [start, end] = path.range();
+        let position = path.position_at(start + (end - start) / 2).unwrap();
+        assert!((position[0] - 0.25).abs() < 1e-8);
     }
 
     #[test]
@@ -592,6 +642,31 @@ Reference frame : Ecliptic of J2000.0\n";
             .err()
             .unwrap();
         assert!(err.contains("increase strictly"));
+    }
+
+    #[test]
+    fn horizons_json_accepts_a_signature_after_the_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("result-first.json");
+        let report = format!(
+            "{HEADER}$$SOE\n2451545.0,date,0,0,0\n2451546.0,date,1,0,0\n$$EOE\n{}",
+            "*".repeat(HEADER_BYTES)
+        );
+        let payload = format!(
+            "{{\"result\":{},\"signature\":{{\"source\":\"NASA/JPL Horizons API\"}}}}",
+            serde_json::to_string(&report).unwrap()
+        );
+        std::fs::write(&path, payload).unwrap();
+        let cancel = AtomicBool::new(false);
+        assert!(Trajectory::has_file_header(&path, &cancel).unwrap());
+        assert_eq!(
+            Trajectory::read_if_identified(&path, &cancel)
+                .unwrap()
+                .unwrap()
+                .positions()
+                .count(),
+            2
+        );
     }
 
     #[test]

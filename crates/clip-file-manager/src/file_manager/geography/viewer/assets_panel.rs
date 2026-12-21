@@ -2,7 +2,7 @@
 
 use super::super::{detail, lunar_terrain, sky, solar};
 use super::{AssetsDialogTab, Viewer};
-use crate::file_manager::geography_downloader::{DownloadPack, solar_download_bytes};
+use crate::file_manager::geography_downloader::{DownloadPack, astronomy, solar_download_bytes};
 use crate::ui_appearance::WorkbenchColors;
 use clip_ui::buttons::ButtonRole::{Primary, Secondary};
 use clip_ui::icons::Icon;
@@ -45,6 +45,10 @@ impl Viewer {
             self.terrain_download.invalidate_coverage();
             if matches!(active, Some(DownloadPack::Sky | DownloadPack::StarCatalog)) {
                 self.sky.reload(&self.downloader.assets_dir);
+                self.world_maps.refresh_installed(Some(solar::EARTH));
+                if let Some(system) = &mut self.solar_system {
+                    system.reload_maps();
+                }
             }
             self.assets = Some(downloaded);
             ctx.request_repaint();
@@ -52,12 +56,34 @@ impl Viewer {
     }
 
     fn refresh_downloaded_astronomy(&mut self, finished: Option<DownloadPack>) {
+        if matches!(
+            finished,
+            Some(DownloadPack::SolarSystem | DownloadPack::Astronomy(_))
+        ) {
+            self.downloader.astronomy = Default::default();
+            self.spacecraft = Default::default();
+            let small =
+                !matches!(finished,Some(DownloadPack::Astronomy(pack)) if !pack.small_bodies());
+            if small {
+                self.small_catalog = Default::default();
+            }
+            if let Some(system) = &mut self.solar_system {
+                system.reload_catalogs(small);
+            }
+            self.sky.reload(&self.downloader.assets_dir);
+        }
         match finished {
+            Some(DownloadPack::MarsRelief) => {
+                self.tiles.mars = Default::default();
+                if let Some(world) = self.world.as_mut().filter(|w| w.body.id == 499) {
+                    world.mars.reload();
+                }
+            }
             Some(DownloadPack::MoonRelief) => self.tiles.notice_lunar_assets(),
             Some(DownloadPack::SolarSystem) => {
+                self.tiles.mars = Default::default();
                 self.world_maps.refresh_installed(None);
                 self.tiles.notice_lunar_assets();
-                self.sky.reload(&self.downloader.assets_dir);
                 if let Some(world) = &mut self.world {
                     world.reload();
                 }
@@ -85,6 +111,11 @@ impl Viewer {
         let Some(world) = self.world.as_ref() else {
             return;
         };
+        if world.modeled_surface {
+            ui.weak("Modeled surface color").on_hover_ui(|ui| {
+                ui.label(solar::surface::evidence(world.body));
+            });
+        }
         let Some((dataset, credit, source, bytes)) = solar::assets::information(world.body) else {
             return;
         };
@@ -146,23 +177,32 @@ impl Viewer {
 
     pub(super) fn lunar_download(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
         let pack = DownloadPack::MoonRelief;
+        let status = self
+            .tiles
+            .lunar_status(ui.ctx(), &self.downloader.assets_dir);
         let show_checking = debounced_busy(
             ui.ctx(),
             ui.scope_id().with("geo-lunar-assets-check"),
-            self.downloader.active != Some(pack)
-                && !self.tiles.has_lunar_assets()
-                && self.tiles.inspecting_lunar_assets(),
+            self.downloader.active != Some(pack) && status.is_none(),
             LOADING_SHOW_DELAY_SECS,
         );
         if self.downloader.active == Some(pack) {
             self.download_progress(ui, palette);
-        } else if self.tiles.has_lunar_assets() {
+        } else if let Some(Err(error)) = status {
+            if ui
+                .button("Retry Moon elevation")
+                .on_hover_text(error)
+                .clicked()
+            {
+                self.tiles.notice_lunar_assets();
+            }
+        } else if status == Some(Ok(true)) {
             ui.hyperlink_to(
                 "NASA LOLA elevation",
                 "https://pds-geosciences.wustl.edu/missions/lro/lola.htm",
             )
             .on_hover_text("Lunar Reconnaissance Orbiter · ~118 m source elevation");
-        } else if self.tiles.inspecting_lunar_assets() {
+        } else if status.is_none() {
             if show_checking {
                 ui.label("Checking Moon elevation…");
             }
@@ -741,16 +781,112 @@ impl Viewer {
     fn astronomy_tab(&mut self, ui: &mut egui::Ui, palette: &AppPalette, colors: WorkbenchColors) {
         let busy = self.downloader.active.is_some();
 
+        let total_gb = solar_download_bytes() as f64 / 1_000_000_000.0;
+        if render_pack_row(
+            ui,
+            "Complete Space Bundle",
+            "World maps, Moon and Mars relief, lighting and all astronomy packs below. Reuses installed files. Gaia tiles and individual queries are separate.",
+            &format!("{total_gb:.2} GB"),
+            PackRowState::Action("Download all space data", !busy),
+            None,
+            palette,
+            colors,
+        ) {
+            self.downloader
+                .start(DownloadPack::SolarSystem, &self.config);
+        }
+
+        if let Some(errors) = &self.downloader.solar_errors {
+            ui.add_space(SPACE_XS);
+            if errors.is_empty() {
+                ui.colored_label(colors.success, "All space bundle files are installed.");
+            } else {
+                ui.collapsing(format!("Download issues ({})", errors.len()), |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(160.0)
+                        .show(ui, |ui| {
+                            for error in errors {
+                                ui.colored_label(colors.warning, error);
+                            }
+                        });
+                });
+            }
+        }
+        self.sky_asset_rows(ui, palette, colors, busy);
+        self.catalog_downloads(ui, palette, colors, busy);
+        ui.add_space(SPACE_SM);
+        section_header(ui, "Moon & Solar System", palette);
+        for (pack, description, bytes) in [
+            (
+                DownloadPack::MoonRelief,
+                "~118 m Lunar Reconnaissance Orbiter elevation grid for lunar terrain & relief",
+                lunar_terrain::BYTES,
+            ),
+            (
+                DownloadPack::MarsRelief,
+                "~463 m Mars Global Surveyor laser altimetry with a global overview",
+                solar::mars::BYTES,
+            ),
+        ] {
+            let moon = pack == DownloadPack::MoonRelief;
+            let root = &self.downloader.assets_dir;
+            let status = if moon {
+                self.tiles.lunar_status(ui.ctx(), root)
+            } else {
+                self.tiles.mars.poll(ui.ctx(), root, solar::mars::installed)
+            };
+            let state = match status {
+                None => PackRowState::Status("Checking…"),
+                Some(Ok(true)) => PackRowState::Installed("Installed"),
+                Some(Ok(false)) => PackRowState::Action("Download", !busy),
+                Some(Err(_)) => PackRowState::WarningWithAction("Check failed", "Retry", true),
+            };
+            let error = status.and_then(Result::err);
+            if render_pack_row(
+                ui,
+                pack.label(),
+                description,
+                &format!("{:.2} GB", bytes as f64 / 1_000_000_000.0),
+                state,
+                error,
+                palette,
+                colors,
+            ) {
+                if error.is_none() {
+                    self.downloader.start(pack, &self.config);
+                } else if moon {
+                    self.tiles.notice_lunar_assets();
+                } else {
+                    self.tiles.mars = Default::default();
+                }
+            }
+        }
+        ui.add_space(SPACE_XS);
+    }
+
+    fn sky_asset_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        colors: WorkbenchColors,
+        busy: bool,
+    ) {
         section_header(ui, "Sky & Star Catalog", palette);
         let sky_state = match &self.sky.assets {
-            Some(assets) if assets.night.is_some() => PackRowState::Installed("Installed"),
+            Some(assets)
+                if assets.blue_marble.is_some()
+                    && assets.night.is_some()
+                    && assets.moon.is_some() =>
+            {
+                PackRowState::Installed("Installed")
+            }
             Some(_) => PackRowState::Action("Complete", !self.sky.is_loading() && !busy),
             None => PackRowState::Action("Download", !self.sky.is_loading() && !busy),
         };
         if render_pack_row(
             ui,
             "Sky & Earth Night Lighting",
-            "Milky Way star map, solar ephemeris metadata, and Earth Black Marble night lights",
+            "Milky Way, solar ephemeris, Blue Marble cloud mosaic and Black Marble night lights",
             &format!("~{:.0} MB", sky::PACK_BYTES as f64 / 1e6),
             sky_state,
             None,
@@ -769,7 +905,7 @@ impl Viewer {
             .assets
             .as_ref()
             .is_some_and(|assets| assets.star_catalog().is_some());
-        let star_can_download = self.sky.assets.is_some() && !self.sky.is_loading() && !busy;
+        let star_can_download = !self.sky.is_loading() && !busy;
         let star_state = if star_installed {
             PackRowState::Installed("Installed")
         } else {
@@ -782,7 +918,7 @@ impl Viewer {
             &format!("{:.2} MB", sky::catalog::DOWNLOAD_BYTES as f64 / 1e6),
             star_state,
             (!star_installed && self.sky.assets.is_none())
-                .then_some("Sky & Earth Night Lighting must finish loading first."),
+                .then_some("Includes Sky & Earth Night Lighting on first install."),
             palette,
             colors,
         ) {
@@ -794,61 +930,55 @@ impl Viewer {
         {
             ui.colored_label(colors.warning, format!("Star catalog: {error}"));
         }
+    }
 
-        ui.add_space(SPACE_SM);
-        section_header(ui, "Moon & Solar System", palette);
-        let moon_state = if self.tiles.has_lunar_assets() {
-            PackRowState::Installed("Installed")
-        } else if self.tiles.inspecting_lunar_assets() {
-            PackRowState::Status("Checking…")
-        } else {
-            PackRowState::Action("Download", !busy)
-        };
-        if render_pack_row(
-            ui,
-            "Moon Elevation (NASA LOLA)",
-            "~118 m Lunar Reconnaissance Orbiter elevation grid for lunar terrain & relief",
-            &format!("{:.2} GB", lunar_terrain::BYTES as f64 / 1_000_000_000.0),
-            moon_state,
-            None,
-            palette,
-            colors,
-        ) {
-            self.downloader
-                .start(DownloadPack::MoonRelief, &self.config);
-        }
-
-        ui.add_space(SPACE_XS);
-        let total_gb = solar_download_bytes() as f64 / 1_000_000_000.0;
-        if render_pack_row(
-            ui,
-            "Complete Solar System Bundle",
-            "Surface maps, orbital samples, Moon elevation, stars, and Earth night lighting. Installed files are reused.",
-            &format!("{total_gb:.2} GB"),
-            PackRowState::Action("Get all Solar System data", !busy),
-            None,
-            palette,
-            colors,
-        ) {
-            self.downloader
-                .start(DownloadPack::SolarSystem, &self.config);
-        }
-
-        if let Some(errors) = &self.downloader.solar_errors {
-            ui.add_space(SPACE_XS);
-            if errors.is_empty() {
-                ui.colored_label(colors.success, "All Solar System data is installed.");
-            } else {
-                ui.collapsing(format!("Download issues ({})", errors.len()), |ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(160.0)
-                        .show(ui, |ui| {
-                            for error in errors {
-                                ui.colored_label(colors.warning, error);
-                            }
-                        });
-                });
+    fn catalog_downloads(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &AppPalette,
+        colors: WorkbenchColors,
+        busy: bool,
+    ) {
+        section_header(ui, "Astronomy packs", palette);
+        ui.small("Download sizes are approximate. Missing base packs are included automatically. Preparation uses Python 3 and may temporarily install binary packages with pip or uv.");
+        let installed = self
+            .downloader
+            .astronomy
+            .poll(ui.ctx(), &self.downloader.assets_dir);
+        let mut request = None;
+        for &pack in astronomy::PACKS {
+            let state = match installed {
+                None => PackRowState::Status("Checking…"),
+                Some(packs) if packs.contains(&pack) => PackRowState::Installed("Installed"),
+                _ => PackRowState::Action("Download", !busy),
+            };
+            if render_pack_row(
+                ui,
+                pack.label,
+                pack.description,
+                &format!("~{} MB", pack.mb),
+                state,
+                None,
+                palette,
+                colors,
+            ) {
+                request = Some(pack);
             }
+        }
+        if let Some(pack) = request {
+            self.downloader
+                .start(DownloadPack::Astronomy(pack), &self.config);
+        }
+        let time = self.solar_scene_time(ui.ctx());
+        if let Some(system) = self
+            .solar_system
+            .as_mut()
+            .filter(|system| system.center == solar::SUN)
+        {
+            section_header(ui, "Gaia DR3", palette);
+            system.object_downloads(ui, time);
+        } else {
+            ui.small("Open the Solar System to download Gaia tiles or data for a selected object.");
         }
     }
 
@@ -931,7 +1061,185 @@ impl Viewer {
             ),
         ];
 
+        let catalog = |title, attribution, url| (title, attribution, "Catalog credits", url);
         let sky_entries: Vec<(&str, &str, &str, &str)> = vec![
+            (
+                "Exoplanet systems",
+                "NASA Exoplanet Archive / Caltech-IPAC · PSCompPars",
+                "Composite parameters",
+                "https://exoplanetarchive.ipac.caltech.edu/docs/pscp_about.html",
+            ),
+            (
+                "Pulsars and magnetars",
+                "ATNF Pulsar Catalogue · Manchester et al. (2005)",
+                "Catalog and references",
+                "https://www.atnf.csiro.au/research/pulsar/psrcat/",
+            ),
+            (
+                "Gaia DR3 and nearby stars",
+                "ESA / Gaia / DPAC · GCNS and sampled BP/RP spectra",
+                "Data credits",
+                "https://www.cosmos.esa.int/web/gaia/data-release-3",
+            ),
+            catalog(
+                "Star profiles",
+                "Hipparcos, McDonald et al. and Gaia FLAME",
+                "https://arxiv.org/abs/1208.2037",
+            ),
+            (
+                "Reference spectra",
+                "STScI CALSPEC and Pickles library",
+                "Data credits",
+                "https://etc.stsci.edu/etcstatic/users_guide/1_ref_2_spectral_distribution.html",
+            ),
+            catalog(
+                "Spacecraft and telescope models",
+                "NASA 3D Resources and NASA Visualization Technology Applications and Development",
+                "https://github.com/nasa/NASA-3D-Resources",
+            ),
+            catalog(
+                "Voyager Golden Record",
+                "NASA / JPL",
+                "https://science.nasa.gov/image-detail/voyager-gold-record-front/",
+            ),
+            catalog(
+                "Molecular cloud densities",
+                "Zucker et al. (2021) from Leike et al. (2020)",
+                "https://doi.org/10.7910/DVN/IADP7W",
+            ),
+            catalog(
+                "Local Bubble shell",
+                "O’Neill et al. (2024)",
+                "https://doi.org/10.7910/DVN/INB1RB",
+            ),
+            catalog(
+                "Intracluster gas profiles",
+                "Pinzke et al. (2011), Table VI",
+                "https://arxiv.org/abs/1105.3240",
+            ),
+            catalog(
+                "Open clusters",
+                "Hunt & Reffert (2024) · Gaia DR3",
+                "https://arxiv.org/abs/2403.05143",
+            ),
+            (
+                "Nebula catalog",
+                "Mattia Verga · OpenNGC, selected and reformatted",
+                "CC BY-SA 4.0",
+                "https://github.com/mattiaverga/OpenNGC",
+            ),
+            (
+                "Nebula images",
+                "DSS2, 2MASS, Pan-STARRS and SDSS via CDS HiPS2FITS",
+                "Survey credits",
+                "https://alasky.cds.unistra.fr/hips-image-services/hips2fits",
+            ),
+            (
+                "Hubble nebula details",
+                "NASA, ESA and participating science teams · cropped and reprojected",
+                "ESA/Hubble image archive",
+                "https://esahubble.org/images/opo0006a/",
+            ),
+            (
+                "3D dust",
+                "Edenhofer et al. · mean extinction volume",
+                "Data credits",
+                "https://zenodo.org/records/10658339",
+            ),
+            (
+                "Milky Way arms",
+                "Reid et al. (2019) · fitted arm segments",
+                "Model credits",
+                "https://arxiv.org/abs/1910.03357",
+            ),
+            catalog(
+                "Dense Galactic clouds",
+                "Urquhart et al. · ATLASGAL clump distances",
+                "https://vizier.cds.unistra.fr/viz-bin/VizieR?-source=J/MNRAS/473/1059",
+            ),
+            catalog(
+                "Galactic H II regions",
+                "Anderson et al. · WISE",
+                "https://vizier.cds.unistra.fr/viz-bin/VizieR?-source=II/392",
+            ),
+            catalog(
+                "Globular clusters",
+                "Baumgardt et al. · positions and velocities",
+                "https://people.smp.uq.edu.au/HolgerBaumgardt/globular/",
+            ),
+            catalog(
+                "Sagittarius stream",
+                "galstreams · Antoja et al. track",
+                "https://github.com/cmateu/galstreams",
+            ),
+            catalog(
+                "M31 H II regions",
+                "Azimlu et al. · emission catalog",
+                "https://iopscience.iop.org/article/10.1088/0004-6256/142/4/139",
+            ),
+            catalog(
+                "M31 stellar stream",
+                "McConnachie et al. · southeastern fields",
+                "https://arxiv.org/abs/astro-ph/0305160",
+            ),
+            catalog(
+                "Spitzer galaxy types",
+                "Buta et al. · S⁴G morphology",
+                "https://vizier.cds.unistra.fr/viz-bin/VizieR?-source=J/ApJS/217/32",
+            ),
+            catalog(
+                "Spitzer galaxy shapes",
+                "Salo et al. · S⁴G photometry",
+                "https://vizier.cds.unistra.fr/viz-bin/VizieR?-source=J/ApJS/219/4",
+            ),
+            catalog(
+                "Spitzer galaxy distances",
+                "Díaz-García et al. · S⁴G disk properties",
+                "https://vizier.cds.unistra.fr/viz-bin/VizieR?-source=J/A+A/587/A160",
+            ),
+            catalog(
+                "Nearby galaxies",
+                "McConnachie (2012) · nearby galaxy catalog",
+                "https://arxiv.org/abs/1204.1562",
+            ),
+            catalog(
+                "Cosmicflows-4",
+                "Tully et al. (2023) · galaxy groups",
+                "https://arxiv.org/abs/2209.11238",
+            ),
+            catalog(
+                "2MASS Redshift Survey",
+                "Huchra et al. (2012) · galaxy redshifts",
+                "https://arxiv.org/abs/1108.0669",
+            ),
+            catalog(
+                "Cosmic web",
+                "Tempel et al. (2014) · SDSS filament spines",
+                "https://arxiv.org/abs/1308.2533",
+            ),
+            catalog(
+                "Main belt and Trojans",
+                "Minor Planet Center · MPCORB",
+                "https://minorplanetcenter.net/iau/MPCORB.html",
+            ),
+            (
+                "Comets and trans-Neptunian objects",
+                "NASA / JPL · Small-Body Database and Horizons",
+                "Data credits",
+                "https://ssd.jpl.nasa.gov/sb/",
+            ),
+            (
+                "Kuiper belt populations",
+                "OSSOS classifications and CFEPS L7 model",
+                "Model credits",
+                "https://github.com/OSSOS/SurveySimulator",
+            ),
+            (
+                "Mission shapes",
+                "Rosetta, Dawn and New Horizons · ESA / NASA",
+                "Data credits",
+                "https://pds-smallbodies.astro.umd.edu/",
+            ),
             (
                 "Stellarium Modern Figures",
                 "Stellarium team · Modern constellation figures",
@@ -969,6 +1277,12 @@ impl Viewer {
                 "https://svs.gsfc.nasa.gov/4720/",
             ),
             (
+                "Blue Marble · Earth and clouds",
+                "NASA Earth Observatory · MODIS",
+                "NASA Public",
+                "https://science.nasa.gov/earth/earth-observatory/the-blue-marble-true-color-global-imagery-at-1km-resolution/",
+            ),
+            (
                 "NASA ΔT Uncertainty",
                 "NASA Goddard Eclipse Web Site",
                 "NASA Public",
@@ -978,15 +1292,44 @@ impl Viewer {
 
         let mut solar_entries: Vec<(String, String, &'static str, String)> =
             solar::assets::map_sources()
-                .map(|(body, credit, source)| {
+                .map(|(body, credit, license, source)| {
                     (
                         body.to_owned(),
                         credit.to_owned(),
-                        "NASA / Public",
+                        license,
                         source.to_owned(),
                     )
                 })
                 .collect();
+        for (name, credit, source) in [
+            ("Deimos shape", "P. Thomas et al.", "oshape"),
+            ("Phoebe shape", "R. Gaskell", "phoebeshape"),
+            ("Mimas shape", "R. Gaskell", "mimasshape"),
+            (
+                "Saturn’s irregular moons",
+                "Thomas, Joseph & Ansty · Cassini",
+                "saturnsatshapes",
+            ),
+        ] {
+            solar_entries.push((
+                name.to_owned(),
+                format!("{credit} · NASA Planetary Data System"),
+                "PDS",
+                format!("https://sbn.psi.edu/pds/resource/{source}.html"),
+            ));
+        }
+        solar_entries.push((
+            "Phobos shape".to_owned(),
+            "R. Gaskell · NASA Planetary Data System".to_owned(),
+            "PDS",
+            "https://sbn.psi.edu/pds/resource/phobosshape.html".to_owned(),
+        ));
+        solar_entries.push((
+            "Mars elevation".to_owned(),
+            "NASA MGS MOLA · USGS and PDS".to_owned(),
+            "NASA Public",
+            solar::mars::SOURCE.to_owned(),
+        ));
         solar_entries.push((
             "NASA LOLA Elevation".to_owned(),
             "Lunar Reconnaissance Orbiter · ~118 m elevation".to_owned(),

@@ -39,13 +39,17 @@ pub(in crate::file_manager) const FILES: [(&str, &str, u64); 4] = [
 ];
 pub(in crate::file_manager) const BYTES: u64 = 1_847_967_277;
 
-pub(super) fn installed(root: &Path) -> bool {
-    FILES.iter().all(|(name, _, size)| {
-        open_content(&root.join(DIRECTORY).join(name), false)
-            .ok()
-            .and_then(|file| file.metadata().ok())
-            .is_some_and(|metadata| metadata.len() == *size)
-    })
+pub(super) fn installed(root: &Path) -> Result<bool, String> {
+    for (name, _, size) in FILES {
+        match open_content(&root.join(DIRECTORY).join(name), false).and_then(|file| file.metadata())
+        {
+            Ok(meta) if meta.len() == size => {}
+            Ok(_) => return Ok(false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(format!("Could not inspect {name}: {error}")),
+        }
+    }
+    Ok(true)
 }
 
 pub(super) struct Source {
@@ -69,7 +73,7 @@ struct Window {
 
 impl Source {
     pub fn load(root: &Path, cancel: &AtomicBool) -> Result<Option<Arc<Self>>, String> {
-        if !installed(root) {
+        if !installed(root)? {
             return Ok(None);
         }
         let paths = FILES.map(|(name, _, _)| root.join(DIRECTORY).join(name));

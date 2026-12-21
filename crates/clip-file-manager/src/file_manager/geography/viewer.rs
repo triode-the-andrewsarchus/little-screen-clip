@@ -25,7 +25,6 @@ use crate::{
     shell::{StudioPanelLayout, StudioShell},
     ui_appearance::WorkbenchColors,
 };
-use astronomy::show_sky_object;
 use chrono::{DateTime, Utc};
 use little_clip_core::{
     config::AppConfig,
@@ -61,9 +60,12 @@ pub(in crate::file_manager) struct Viewer {
     solar_system: Option<solar::System>,
     trajectory: Option<Arc<solar::trajectory::Trajectory>>,
     world: Option<solar::world::World>,
+    planet_guide: Option<solar::PlanetGuide>,
     world_maps: Arc<solar::assets::MapCache>,
+    small_catalog: solar::SmallLibrary,
+    spacecraft: solar::spacecraft::Library,
+    hubble_selected: bool,
     finder: finder::Finder,
-    sight: Option<finder::Sight>,
     found_place: Option<([f64; 2], Arc<str>)>,
     middle_drag: map_camera::MiddleDrag,
     style: BasemapStyle,
@@ -210,9 +212,12 @@ impl Viewer {
             solar_system: None,
             trajectory: None,
             world: None,
+            planet_guide: None,
             world_maps: Arc::new(solar::assets::MapCache::new(downloader.assets_dir.clone())),
+            small_catalog: Default::default(),
+            spacecraft: Default::default(),
+            hubble_selected: false,
             finder: Default::default(),
-            sight: None,
             found_place: None,
             middle_drag: Default::default(),
             style: BasemapStyle::Natural,
@@ -271,6 +276,7 @@ impl Viewer {
 
     pub fn select(&mut self, index: usize) {
         if index < self.document.features.len() {
+            self.planet_guide = None;
             self.selected = index;
             self.current = self.document.features[index]
                 .paths
@@ -284,16 +290,27 @@ impl Viewer {
         }
     }
 
-    fn fit_document(&mut self) {
+    fn return_to_map(&mut self) {
         self.solar_system = None;
         self.world = None;
-        self.sight = None;
+        self.planet_guide = None;
         self.found_place = None;
         self.moon_camera = None;
+    }
+
+    fn fit_document(&mut self) {
+        self.return_to_map();
         self.camera.fit_bounds(self.document.geographic_bounds);
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, close: &mut bool, palette: &AppPalette) {
+        if self
+            .solar_system
+            .as_mut()
+            .is_some_and(|s| s.paint_beyond_web(ui, &self.world_maps))
+        {
+            return;
+        }
         StudioShell::new("Geography", Icon::Globe, palette, close)
             .render_header(ui, |ui| self.header_controls(ui, palette));
         self.scene_ui(ui, palette, None);
@@ -305,6 +322,13 @@ impl Viewer {
         palette: &AppPalette,
         photos: &mut PhotoLayer<'_>,
     ) {
+        if self
+            .solar_system
+            .as_mut()
+            .is_some_and(|s| s.paint_beyond_web(ui, &self.world_maps))
+        {
+            return;
+        }
         ui.horizontal_wrapped(|ui| self.header_controls(ui, palette));
         self.scene_ui(ui, palette, Some(photos));
     }
@@ -344,8 +368,7 @@ impl Viewer {
             self.finder.shortcut(ui.ctx());
         }
         let colors = WorkbenchColors::from_palette(palette);
-        let showing_earth =
-            self.solar_system.is_none() && self.world.is_none() && self.sight.is_none();
+        let showing_earth = self.solar_system.is_none() && self.world.is_none();
         let has_left_sidebar =
             showing_earth && (photos.is_some() || !self.document.features.is_empty());
         let show_zoom_in_toolbar = showing_earth && !has_left_sidebar;
@@ -357,6 +380,7 @@ impl Viewer {
         if let Some(world) = self.world.as_mut() {
             world.poll(ui.ctx(), &self.downloader.assets_dir, &self.world_maps);
         }
+        self.prepare_small_catalog(ui.ctx());
         let layout = StudioPanelLayout {
             left: has_left_sidebar,
             right: self.finder.open,
@@ -369,7 +393,18 @@ impl Viewer {
             let found = ui
                 .scope_builder(egui::UiBuilder::new().max_rect(right), |ui| {
                     ui.set_clip_rect(right.intersect(ui.clip_rect()));
-                    self.finder.ui(ui, &self.document, self.sky.assets.as_ref())
+                    self.finder.ui(
+                        ui,
+                        &self.document,
+                        finder::Catalogs {
+                            sky: self.sky.assets.clone(),
+                            small: self.small_catalog.catalog.clone(),
+                            gaia: self
+                                .solar_system
+                                .as_ref()
+                                .and_then(solar::System::gaia_sources),
+                        },
+                    )
                 })
                 .inner;
             if let Some(hit) = found {
@@ -401,6 +436,20 @@ impl Viewer {
     }
 
     fn paint_timeline(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        if let Some(system) = self.solar_system.as_mut()
+            && system.show_galactic_timeline(
+                ui,
+                rect,
+                self.sky
+                    .assets
+                    .as_ref()
+                    .and_then(|a| a.star_catalog())
+                    .and_then(|c| c.deep.volume.web.last())
+                    .map(|row| row[3] < -1.),
+            )
+        {
+            return;
+        }
         let body = match (&self.solar_system, &self.world) {
             (Some(system), _) if system.center != solar::SUN => system.center,
             (None, Some(world)) => world.body.id,
@@ -501,6 +550,7 @@ impl Viewer {
             frame.0.lunar_albedo = self.world.as_ref().and_then(solar::world::World::texture);
             self.paint_map_scale(ui, rect);
             self.paint_frame(ui, &response, slot, Some(frame), None);
+            self.paint_tranquility_base(ui, &response);
             if departing && let Some(camera) = self.moon_camera {
                 self.depart_solar_body(
                     solar::MOON,
@@ -543,6 +593,7 @@ impl Viewer {
         if response.clicked()
             && let Some(hit) = hit
         {
+            self.planet_guide = None;
             self.selected = hit.sample.feature;
             self.current = Some(hit.sample);
         }
@@ -581,20 +632,36 @@ impl Viewer {
     fn apply_found(&mut self, hit: finder::Hit, ctx: &egui::Context) {
         match hit.target {
             finder::Target::Body(id) => self.select_solar_target(id, ctx),
+            finder::Target::CatalogStar(star) => {
+                self.heliocentric_system(ctx).approach_star(&star, ctx)
+            }
+            finder::Target::Mission(mission) => {
+                self.hubble_selected |= mission.code == solar::missions::HUBBLE;
+                self.heliocentric_system(ctx).select_mission(mission);
+            }
+            finder::Target::SmallBody(index) => {
+                self.heliocentric_system(ctx).select_small_body(index)
+            }
             finder::Target::Place(kind, [latitude, longitude]) => {
-                self.select_solar_target(solar::EARTH, ctx);
+                self.return_to_map();
                 self.camera.center_lat = latitude;
                 self.camera.center_lon = longitude;
                 self.camera.zoom = finder::place_zoom(kind);
                 self.camera.orbit = Default::default();
                 self.found_place = Some(([latitude, longitude], hit.label));
             }
-            finder::Target::Star(_) | finder::Target::Constellation(_) => {
-                self.select_solar_target(solar::EARTH, ctx);
-                self.sight = finder::Sight::from_hit(&hit);
+            finder::Target::Region(outward, radius) => self
+                .heliocentric_system(ctx)
+                .look_at_region(outward, radius),
+            finder::Target::DeepSky(_)
+            | finder::Target::Star(_)
+            | finder::Target::Constellation(_) => {
+                if let Some(sight) = finder::Sight::from_hit(&hit) {
+                    self.heliocentric_system(ctx).look_at_sky(sight);
+                }
             }
             finder::Target::Feature(index) => {
-                self.select_solar_target(solar::EARTH, ctx);
+                self.return_to_map();
                 self.select(index);
                 if let Some(point) = self
                     .current
@@ -787,15 +854,27 @@ impl Viewer {
         let moon = self.moon_camera.is_some();
         self.timeline.preview(hovered.flatten());
         let preview = self.timeline.rendered_time(ui.ctx());
+        if let Some(guide) = &self.planet_guide {
+            let time = preview.map_or_else(|| self.solar_scene_time(ui.ctx()), |p| p.time);
+            guide.show(ui.ctx(), rect, time);
+        }
         let Some((mut frame, result)) = prepared else {
             return;
         };
         frame.moon_view = moon;
         self.sky
             .prepare_frame(&mut frame, &self.timeline, preview, ui.ctx());
+        if !moon
+            && self.sky.magnetic_layers(solar::EARTH).field
+            && let Some(earth) = solar::body(solar::EARTH)
+        {
+            let time = preview.map_or_else(|| self.solar_scene_time(ui.ctx()), |p| p.time);
+            solar::magnetic::paint(ui, rect, earth, &self.camera, solar::scene_day(time));
+        }
         let resolved = gpu::resolved_planets(&frame);
-        self.world_maps.request_distant(
+        self.world_maps.request_maps(
             ui.ctx(),
+            true,
             sky::PLANET_IDS
                 .into_iter()
                 .zip(resolved)
@@ -807,24 +886,7 @@ impl Viewer {
                 .flatten()
         });
         if hovered.is_none() {
-            show_sky_object(ui, rect, &frame);
-            if response.clicked()
-                && let Some(pointer) = response.interact_pointer_pos()
-                && let Some(gpu::SkyObject::Body(name)) = gpu::sky_object_at(&frame, rect, pointer)
-            {
-                match name {
-                    "Sun" => self.open_solar_system(solar::SUN, ui.ctx()),
-                    "Earth" => self.select_solar_target(solar::EARTH, ui.ctx()),
-                    "Moon" => self.select_solar_target(solar::MOON, ui.ctx()),
-                    _ => {
-                        if let Some(body) =
-                            solar::satellites(solar::SUN).find(|body| body.name == name)
-                        {
-                            self.select_solar_target(body.id, ui.ctx());
-                        }
-                    }
-                }
-            }
+            self.show_sky_object(ui, response, &frame);
         }
         let error = gpu::paint_at(ui, rect, frame, Some(slot)).and(result).err();
         if self.render_error != error {
