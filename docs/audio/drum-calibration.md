@@ -2041,3 +2041,46 @@ all nine kit recordings in shuffled pairs, one per velocity group.
 These were familiar instruments with different tuning, rooms and mic
 positions, so this is neither a blind human preference test nor
 evidence of perceptual equivalence.
+
+#### Moving partials on solved cymbals
+
+I could still pick out a fixed whistle under the splash and open hat.
+Compare the same 126 solved renders as 0f019c4e1. Fold to mono at
+24 kHz and start at the first 9% crossing of the attack peak. Use
+72 ms Hann windows, 10 ms hops and an 8192-point FFT. At local peaks
+in the geometric mean power of three frames, measure the wrapped
+change in phase advance between hops. Count the share of peak power
+with less than 1 Hz change in apparent frequency. Interference,
+room returns and noise can all lower this number. It measures how
+stationary a partial sounds, not how much the metal changes pitch.
+
+Mean stationary share in 230–1250 Hz for hops 21–71, then median
+across the same three render strengths or the recorded takes
+
+| Stroke | Earlier | Angular exchange | Kit recording |
+|---|---:|---:|---:|
+| Splash | 86% | 37% | 35% |
+| Open hat | 66% | 30% | 42% |
+| Ride bow | 58% | 43% | 38% |
+| Ride bell | 62% | 60% | 58% |
+| Crash | 34% | 33% | 34% |
+| China | 43% | 40% | 44% |
+
+The splash product recordings gave 40%. In the same low band, the
+normalized spectrum of the simulated splash changed by 35% over
+60 ms after hop 21, up from 14% (half the L1 distance, averaged to
+1.5 s). The catalogue median was 38% and CrocellKit SplashL 44%.
+Using the previous three-strength comparison, crash error fell from
+3.02 to 2.71 dB, ChinaL from 2.66 to 2.63, while SplashL rose from
+2.33 to 2.39. The reserved product splash band error also rose from
+2.91 to 3.16 dB. The ride bell still has a conspicuous middle partial.
+
+Exchanging velocities across adjacent frequencies made the China
+less convincing. Direct phase perturbations moved displacement at
+the control tick. Instead, rotate velocity between the equal-mass
+orientations of each solved family every eight samples. A bounded
+deterministic fluctuation approximates unresolved stresses. Its
+strength falls with motion and pedal closure. The crossover and
+velocity scale are empirical. This preserves each pair's energy,
+leaves displacement continuous and skips axisymmetric modes. It
+neither changes the solved frequencies nor adds another sound source.

@@ -351,3 +351,30 @@ fn edge_scattering_opens_with_strike_energy_without_rescaling_the_tail() {
         assert!(hard > 2. * light, "{id}: {light} vs {hard}");
     }
 }
+
+#[test]
+fn angular_exchange_depends_on_motion_and_preserves_each_solved_pairs_energy() {
+    let (_, mut v) = on_blank(SPLASH, Template::Plain);
+    let s = v.construction.as_ref().unwrap();
+    let paths = v.wash.scatter.as_ref().unwrap();
+    let pair = s.families.iter().position(|f| f.order > 0).unwrap();
+    let single = s
+        .families
+        .iter()
+        .position(|f| f.order == 0 && f.hz > 0.)
+        .unwrap();
+    let mut deflect = |level: f32, freedom: f32| {
+        v.bank.y.set(pair, [level, 0.]);
+        v.bank.y.set(single, [level, 0.]);
+        v.bank.x.set(pair, [level, -level]);
+        paths.turn_pairs(&mut v.bank, PARTS, 947, freedom);
+        assert_eq!(v.bank.x.pair(pair), [level, -level]);
+        assert_eq!(v.bank.y.pair(single), [level, 0.]);
+        assert!((v.bank.y.norm_squared(pair) / level.powi(2) - 1.).abs() < 3e-7);
+        v.bank.y.second[pair].abs() / level
+    };
+    assert_eq!(deflect(0.2, 0.), 0.);
+    let active = deflect(0.2, 1.);
+    assert!(active > 0.01 && deflect(1e-5, 1.) < active * 0.001);
+    assert_eq!(active, deflect(0.2, 1.));
+}

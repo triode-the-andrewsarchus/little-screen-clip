@@ -241,6 +241,11 @@ fn plate_split(id: usize, k: usize, p: Piece) -> Pair {
     }
 }
 
+// Half-angle tangent parameterization for lossless two-wave scattering.
+fn cayley(t: f32) -> Pair {
+    [(1. - t * t) / (1. + t * t), 2. * t / (1. + t * t)]
+}
+
 impl Voice {
     pub(super) fn cymbal(&mut self, p: Piece) {
         self.count = PARTS;
@@ -646,6 +651,15 @@ impl Voice {
     pub(super) fn scatter(&mut self, p: Piece) {
         let g = p.plate;
         let amount = (0.08 + g.taper * 0.5 + g.hammer * 0.28 + g.lip) / (p.thickness * p.thickness);
+        if let Some(paths) = self
+            .wash
+            .scatter
+            .as_deref()
+            .filter(|_| self.construction.is_some())
+        {
+            let freedom = if self.id == HAT { p.open * p.open } else { 1. };
+            paths.turn_pairs(&mut self.bank, self.moving, self.noise, freedom);
+        }
         let donors = self.moving.min(self.count.saturating_sub(8));
         for k in 0..donors {
             if self.modes[k + 8].weight == 0. {
@@ -659,8 +673,7 @@ impl Voice {
                 continue;
             }
             self.moving = self.moving.max(k + 9);
-            let c = (1. - t * t) / (1. + t * t);
-            let s = 2. * t / (1. + t * t);
+            let [c, s] = cayley(t);
             for (i, axis) in [&mut self.bank.y.first, &mut self.bank.y.second]
                 .into_iter()
                 .enumerate()
@@ -1612,6 +1625,8 @@ impl Wash {
         Self {
             scatter: metal(id).then(|| {
                 Box::new(PlateScatter {
+                    turn: [0.; PARTS],
+                    knee: 1.,
                     memory: [[0.; 4]; PATH_BUFFER],
                     reflection: 1.,
                     pulse_loss: 0.9975,
@@ -1924,6 +1939,8 @@ impl Wash {
         self.bow_spread = prepared.bow_spread;
         self.fast_loss = prepared.fast_loss;
         if let (Some(s), Some(next)) = (&mut self.scatter, &prepared.scatter) {
+            s.turn = next.turn;
+            s.knee = next.knee;
             s.reflection = next.reflection;
             s.pulse_loss = next.pulse_loss;
             s.opening = next.opening;
@@ -2155,6 +2172,8 @@ const PATH_BUFFER: usize = 1024;
 
 #[derive(Clone)]
 struct PlateScatter {
+    turn: [f32; PARTS],
+    knee: f32,
     reflection: f32,
     pulse_loss: f32,
     opening: f32,
@@ -2294,8 +2313,7 @@ impl PlateScatter {
     fn redirect([a, b, c, d]: [f32; 4], motion: f32) -> [f32; 4] {
         // Orthogonal even when the angle changes on every sample.
         let t = motion.clamp(-0.23, 0.23);
-        let cos = (1. - t * t) / (1. + t * t);
-        let sin = 2. * t / (1. + t * t);
+        let [cos, sin] = cayley(t);
         [
             a * cos - b * sin,
             b * cos + a * sin,

@@ -40,6 +40,10 @@ pub(super) fn projection(id: usize, p: Piece, hz: f32) -> f32 {
     }
 }
 
+fn outside_band(f: Family) -> bool {
+    f.hz < 1. || f.frequencies().into_iter().any(|hz| hz > 19500.)
+}
+
 pub(super) fn configure(
     bank: &mut Motion,
     m: &mut Mode,
@@ -56,7 +60,7 @@ pub(super) fn configure(
     m.asymmetry = [f.split, 0.];
     m.configure(mode.hz, mode.t60, mode.level);
     m.hz = mode.hz.clamp(1., 19_000.);
-    if f.hz < 1. || f.frequencies().into_iter().any(|hz| hz > 19500.) {
+    if outside_band(f) {
         m.weight = 0.;
     }
     let finish = &s.skin(id == HAT && k % 2 == 1).finish;
@@ -192,6 +196,17 @@ impl Wash {
         }
         if let Some(scatter) = &mut self.scatter {
             scatter.configure(id, p, &self.bands, Some(s));
+            // Most of the upper spectrum already has its own diffuse
+            // returns. The ride resolves a higher band around the cup.
+            let cutoff = if id == RIDE { 2600. } else { 1700. };
+            scatter.knee = (0.018 * p.thickness).powi(2);
+            scatter.turn = std::array::from_fn(|k| {
+                let f = s.families[k];
+                if f.order == 0 || outside_band(f) {
+                    return 0.;
+                }
+                0.19 / (1. + (f.hz / cutoff).powi(4))
+            });
             if self.solved_ride {
                 // Shift the balance from direct tick to early reflections.
                 // Shorten the drive into the network, not its ring time.
@@ -200,6 +215,30 @@ impl Wash {
                 self.bow_spread = 1. - top.fine;
                 scatter.pulse_loss -= 0.01125 * self.bow_spread;
             }
+        }
+    }
+}
+
+impl PlateScatter {
+    // Unresolved stress fluctuations redistribute motion between the
+    // two orientations of a bending wave. Rotate only their velocities:
+    // equal modal masses, continuous displacement, no extra wash power.
+    // Use a local sequence so this never advances the stick or rim RNG.
+    pub(super) fn turn_pairs(&self, bank: &mut Motion, moving: usize, mut seed: u32, freedom: f32) {
+        if freedom == 0. {
+            return;
+        }
+        for (k, &rate) in self.turn[..moving].iter().enumerate() {
+            if rate == 0. {
+                continue;
+            }
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let strength = bank.motion_squared(k);
+            let roughness = seed as i32 as f32 / 2147483648.;
+            let t = freedom * rate * (strength / (self.knee + strength)) * roughness;
+            let [c, s] = cayley(t);
+            let [u, v] = bank.y.pair(k);
+            bank.y.set(k, [c * u - s * v, s * u + c * v]);
         }
     }
 }
