@@ -149,6 +149,32 @@ impl Headless {
             }
         }
     }
+    fn viewport(&self) -> egui::PaintCallbackInfo {
+        egui::PaintCallbackInfo {
+            viewport: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(512., 384.)),
+            clip_rect: egui::Rect::EVERYTHING,
+            pixels_per_point: 1.,
+            screen_size_px: [512, 384],
+        }
+    }
+
+    fn read_rgba(&self, gl: &glow::Context, pixels: &mut [u8]) {
+        assert_eq!(pixels.len(), 512 * 384 * 4);
+        // SAFETY: this test owns the current 512 × 384 pbuffer and the
+        // destination has room for its complete tightly packed RGBA image.
+        unsafe {
+            gl.read_pixels(
+                0,
+                0,
+                512,
+                384,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelPackData::Slice(Some(pixels)),
+            );
+        }
+    }
+
     fn gl(&self) -> glow::Context {
         // SAFETY: this thread retains the matching context as current until Drop.
         unsafe {
@@ -379,7 +405,8 @@ fn native_renderer_reuses_tiles_on_camera_changes_and_retires_resources() {
         planet_maps: Default::default(),
         readable_sky: false,
         show_constellations: false,
-        earth_lighting: false,
+        earth_sun: None,
+        auroras: true,
         directional_light: 1.0,
         layers: Layers {
             countries: true,
@@ -388,12 +415,7 @@ fn native_renderer_reuses_tiles_on_camera_changes_and_retires_resources() {
             roads: true,
         },
     };
-    let info = egui::PaintCallbackInfo {
-        viewport: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(512., 384.)),
-        clip_rect: egui::Rect::EVERYTHING,
-        pixels_per_point: 1.,
-        screen_size_px: [512, 384],
-    };
+    let info = context.viewport();
     // SAFETY: context remains current on this thread through all draws/teardown.
     unsafe {
         assert!(!renderer.paint(&gl, &info, &frame).unwrap());
@@ -401,15 +423,7 @@ fn native_renderer_reuses_tiles_on_camera_changes_and_retires_resources() {
         let textures = renderer.tiles.values().next().unwrap().textures;
         let bytes = renderer.bytes;
         let mut pixels = vec![0u8; 512 * 384 * 4];
-        gl.read_pixels(
-            0,
-            0,
-            512,
-            384,
-            glow::RGBA,
-            glow::UNSIGNED_BYTE,
-            glow::PixelPackData::Slice(Some(&mut pixels)),
-        );
+        context.read_rgba(&gl, &mut pixels);
         assert!(
             pixels
                 .as_chunks::<4>()
@@ -553,6 +567,22 @@ fn native_renderer_reuses_tiles_on_camera_changes_and_retires_resources() {
                 "Flat map did not cover x={x} with the exposed land color: {detail_pixel:?}"
             );
         }
+        // The Earth lighting switch remains effective on a close flat
+        // map with no optional sky scene, then restores the original colors.
+        frame.camera.zoom = 1024.;
+        frame.earth_sun = Some([-150_000_000., 0., 0.]);
+        renderer.paint(&gl, &info, &frame).unwrap();
+        context.read_rgba(&gl, &mut pixels);
+        let green = (192 * 512 + 256) * 4 + 1;
+        let dark = pixels[green];
+        frame.earth_sun = None;
+        renderer.paint(&gl, &info, &frame).unwrap();
+        context.read_rgba(&gl, &mut pixels);
+        assert!(
+            dark < pixels[green] / 2,
+            "Earth night {dark}, unlit {}",
+            pixels[green]
+        );
         renderer.destroy(&gl);
         assert!(
             renderer.tiles.is_empty()
@@ -628,7 +658,8 @@ fn detailed_roads_replace_fallback_only_inside_the_available_cell() {
         planet_maps: Default::default(),
         readable_sky: false,
         show_constellations: false,
-        earth_lighting: false,
+        earth_sun: None,
+        auroras: true,
         directional_light: 1.0,
     };
     let detail_tile = Arc::new(detail::Tile {
@@ -644,12 +675,7 @@ fn detailed_roads_replace_fallback_only_inside_the_available_cell() {
         }],
         labels: Vec::new(),
     });
-    let info = egui::PaintCallbackInfo {
-        viewport: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(512., 384.)),
-        clip_rect: egui::Rect::EVERYTHING,
-        pixels_per_point: 1.,
-        screen_size_px: [512, 384],
-    };
+    let info = context.viewport();
     let rendered = |pixels: &[u8], lat, lon| {
         let [x, y] = camera.project(lat, lon, 512.0, 384.0).unwrap();
         let x = x as usize;
@@ -663,15 +689,7 @@ fn detailed_roads_replace_fallback_only_inside_the_available_cell() {
             gl.clear_color(0.0, 0.0, 0.0, 1.0);
             gl.clear(glow::COLOR_BUFFER_BIT);
             renderer.paint(&gl, &info, frame).unwrap();
-            gl.read_pixels(
-                0,
-                0,
-                512,
-                384,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelPackData::Slice(Some(&mut pixels)),
-            );
+            context.read_rgba(&gl, &mut pixels);
         }
         pixels
     };
@@ -690,4 +708,80 @@ fn detailed_roads_replace_fallback_only_inside_the_available_cell() {
     assert!(rendered(&after, 0.06, 0.06), "detailed street is drawn");
     // SAFETY: the same context is still current.
     unsafe { renderer.destroy(&gl) };
+}
+
+#[test]
+#[ignore = "requires surfaceless EGL and installed world maps under LITTLE_CLIP_STAR_FIXTURE"]
+fn installed_planets_render_in_both_projections() {
+    use crate::file_manager::geography::{map_camera, solar};
+    use little_clip_core::geography::basemap::ProjectionMode;
+    let root = std::path::PathBuf::from(std::env::var_os("LITTLE_CLIP_STAR_FIXTURE").unwrap());
+    let cache = solar::assets::MapCache::new(root.clone());
+    let context = Headless::new();
+    let gl = context.gl();
+    let mut renderer = world::Renderer::default();
+    let info = context.viewport();
+    let planets = crate::file_manager::geography::sky::PLANET_IDS;
+    for id in planets.into_iter().chain([511, 632, 902, -3]) {
+        let target = solar::body(id).unwrap();
+        let texture = cache.load_map(&root, id, false).unwrap();
+        assert_eq!(texture.is_some(), planets.contains(&id));
+        for mode in [ProjectionMode::Globe3D, ProjectionMode::Map2D] {
+            let camera = GlobeCamera {
+                mode,
+                center_lat: 15.,
+                zoom: 1.,
+                ..map_camera::lunar_camera()
+            };
+            let mut frame = solar::world::Frame::new(target, camera, [512., 384.], texture.clone());
+            frame.focus(target, 9150.5, true);
+            let mut pixels = vec![0; 512 * 384 * 4];
+            // SAFETY: all draws and the RGBA readback use the private current pbuffer.
+            unsafe {
+                gl.clear_color(0.08, 0.08, 0.08, 1.);
+                gl.clear(glow::COLOR_BUFFER_BIT);
+                renderer
+                    .draw(&gl, &info, &frame, world::FULL_REGION)
+                    .unwrap();
+                context.read_rgba(&gl, &mut pixels);
+                assert_eq!(gl.get_error(), glow::NO_ERROR);
+            }
+            let center = &pixels[132 * 512 * 4..252 * 512 * 4];
+            let range = center.chunks_exact(4).map(|rgb| rgb[0]);
+            assert!(
+                range.clone().max().unwrap() - range.min().unwrap() > 5,
+                "{} {mode:?}",
+                target.name
+            );
+        }
+    }
+    // SAFETY: the renderer's owning context remains current.
+    unsafe { renderer.destroy(&gl) };
+}
+
+pub(in crate::file_manager::geography) fn check_stellar_frames(
+    frames: impl Iterator<Item = super::super::solar::world::Backdrop>,
+) {
+    let context = Headless::new();
+    let gl = context.gl();
+    let info = context.viewport();
+    let mut renderer = stellar::Renderer::default();
+    let mut pixels = vec![0; 512 * 384 * 4];
+    // SAFETY: this test owns the current pbuffer and all renderer resources.
+    unsafe {
+        for frame in frames {
+            let scene = frame.stellar.as_ref().unwrap();
+            gl.clear_color(0.08, 0.08, 0.08, 1.);
+            gl.clear(glow::COLOR_BUFFER_BIT);
+            renderer.draw(&gl, &info, &frame, scene).unwrap();
+            context.read_rgba(&gl, &mut pixels);
+            assert_eq!(gl.get_error(), glow::NO_ERROR);
+            let changed = pixels
+                .chunks_exact(4)
+                .filter(|p| p[0].abs_diff(20) > 6 || p[2].abs_diff(20) > 6)
+                .count();
+            assert!(changed > 200, "{}", scene.focus.system.name);
+        }
+        renderer.destroy(&gl);
+    }
 }

@@ -13,6 +13,7 @@ mod container_preview;
 mod content;
 mod database;
 mod diagram_strip;
+mod download_batch;
 use little_clip_core::file_format as document_format;
 mod ebook;
 mod eda;

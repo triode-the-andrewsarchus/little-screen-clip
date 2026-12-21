@@ -5,6 +5,7 @@ pub(super) use sight::Sight;
 
 use super::{sky, solar};
 use crate::icons::Icon;
+use clip_geography::sky::{catalog::Star, gaia::Source};
 use clip_search::name_match::navigation_rank;
 use little_clip_core::geography::Document;
 use little_clip_core::geography::places::{PLACES, Place, PlaceKind};
@@ -48,11 +49,16 @@ static NAMED_STARS: LazyLock<Vec<NamedStar>> =
 static CONSTELLATIONS: LazyLock<Vec<Constellation>> =
     LazyLock::new(|| read_catalog(include_bytes!("finder/constellations.json.zst")));
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum Target {
     Body(solar::Id),
     Place(PlaceKind, [f64; 2]),
     Star(Direction),
+    CatalogStar(Arc<Star>),
+    DeepSky(Arc<sky::deep_sky::Object>),
+    Region(Direction, f32),
+    SmallBody(usize),
+    Mission(&'static solar::missions::Mission),
     Constellation(usize),
     Feature(usize),
 }
@@ -67,6 +73,27 @@ pub(super) struct Hit {
 
 type Rank = (u8, usize);
 type Ranked = (Rank, u32, Hit);
+
+#[derive(Default)]
+pub(super) struct Catalogs {
+    pub sky: Option<Arc<sky::Assets>>,
+    pub small: Option<Arc<solar::SmallCatalog>>,
+    pub gaia: Option<Arc<[Source]>>,
+}
+
+impl Catalogs {
+    fn key(&self, query: &str) -> [usize; 3] {
+        [
+            self.sky.as_ref().map_or(0, |data| Arc::as_ptr(data).addr()),
+            self.small
+                .as_ref()
+                .map_or(0, |data| Arc::as_ptr(data).addr()),
+            gaia_id(query)
+                .and(self.gaia.as_deref())
+                .map_or(0, |data| data.as_ptr().addr()),
+        ]
+    }
+}
 
 fn scored(
     query: &str,
@@ -115,9 +142,50 @@ fn ranked_hit(
     )
 }
 
-fn search(
+// Orient the nearby volume from the Galactic pole, Laniakea from
+// the supergalactic pole and the web obliquely across the SDSS footprint.
+fn collect_regions(query: &str, volume: &sky::cosmos::Volume, ranked: &mut Vec<Ranked>) {
+    for (name, aliases, outward, radius, installed) in [
+        (
+            "Local Group",
+            "Nearby galaxies",
+            sky::cosmos::GALACTIC[2],
+            3.4e6,
+            volume.disk.is_some(),
+        ),
+        (
+            "Laniakea",
+            "Laniakea Supercluster",
+            [0.228875, -0.935046, 0.270751],
+            155e6,
+            !volume.web.is_empty(),
+        ),
+        (
+            "Cosmic web",
+            "Galactic filaments / Galaxy filaments / Sloan / SDSS",
+            [0.07, 0.06, -0.996],
+            545e6,
+            !volume.web.is_empty(),
+        ),
+    ] {
+        if installed && let Some(rank) = scored(query, name, aliases.split(" / ")) {
+            ranked.push(ranked_hit(
+                rank,
+                0,
+                name,
+                "3D survey",
+                Icon::NodeTree,
+                Target::Region(outward, radius),
+            ));
+        }
+    }
+}
+
+pub(super) fn search(
     query: &str,
     catalog: Option<&sky::catalog::Catalog>,
+    small: Option<&solar::SmallCatalog>,
+    gaia: Option<&[Source]>,
     features: &[Arc<str>],
     cancel: &AtomicBool,
 ) -> Vec<Hit> {
@@ -125,6 +193,21 @@ fn search(
         .iter()
         .filter_map(|body| rank_body(query, body))
         .collect();
+    ranked.extend(solar::missions::MISSIONS.iter().filter_map(|mission| {
+        let rank = scored(
+            query,
+            mission.name,
+            mission.aliases.iter().copied().chain(["Spacecraft"]),
+        )?;
+        Some(ranked_hit(
+            rank,
+            0,
+            mission.name,
+            "Spacecraft · 3D model",
+            Icon::NodeTree,
+            Target::Mission(mission),
+        ))
+    }));
     ranked.extend(
         PLACES
             .iter()
@@ -144,7 +227,59 @@ fn search(
             ))
         },
     ));
-    collect_stars(query, catalog, cancel, &mut ranked);
+    if let Some(catalog) = catalog {
+        collect_regions(query, &catalog.deep.volume, &mut ranked);
+        ranked.extend(catalog.deep.objects.iter().filter_map(|object| {
+            let aliases = object
+                .names
+                .iter()
+                .skip(1)
+                .map(String::as_str)
+                .chain([object.kind.as_str()]);
+            let rank = scored(query, &object.names[0], aliases)?;
+            Some(ranked_hit(
+                rank,
+                0,
+                &object.names[0],
+                &object.kind,
+                Icon::NodeTree,
+                Target::DeepSky(Arc::clone(object)),
+            ))
+        }));
+    }
+    collect_systems(query, catalog, &mut ranked);
+    collect_stars(
+        query,
+        catalog.into_iter().flat_map(sky::catalog::Catalog::stars),
+        cancel,
+        &mut ranked,
+    );
+    if let Some(star) = gaia_id(query)
+        .and_then(|id| gaia?.iter().find(|source| source.source_id == id))
+        .copied()
+        .map(Source::star)
+    {
+        ranked.push(ranked_star((0, 0), star));
+    }
+    if let Some(small) = small {
+        ranked.extend(
+            small
+                .known()
+                .enumerate()
+                .take_while(|_| !cancel.load(Ordering::Relaxed))
+                .filter_map(|(index, body)| {
+                    let rank = scored(query, &body.name, [&body.designation])?;
+                    Some(ranked_hit(
+                        rank,
+                        1,
+                        &body.name,
+                        body.population.label(),
+                        Icon::ShapeDiamond,
+                        Target::SmallBody(index),
+                    ))
+                }),
+        );
+    }
     if cancel.load(Ordering::Relaxed) {
         return Vec::new();
     }
@@ -174,10 +309,23 @@ fn rank_body(query: &str, body: &solar::Body) -> Option<Ranked> {
         solar::MOON => "Luna",
         -1 => "Hiiaka",
         -4 => "MK 2",
+        2_090_482 => "2004 DW",
+        2_050_000 => "2002 LM60",
+        2_225_088 => "2007 OR10",
+        2_090_377 => "2003 VB12",
         _ => "",
     };
-    let rank = scored(query, body.name, [alias])?;
-    let (kind, icon) = body_kind(body.kind());
+    let number = body.minor_planet_number().map(|n| n.to_string());
+    let rank = scored(
+        query,
+        body.name,
+        [alias, number.as_deref().unwrap_or_default()],
+    )?;
+    let (kind, icon) = if body.dwarf_candidate {
+        ("Dwarf planet candidate", Icon::ShapeDiamond)
+    } else {
+        body_kind(body.kind())
+    };
     let parent = body
         .parent
         .filter(|&id| id != solar::SUN)
@@ -226,53 +374,177 @@ fn rank_place(
     ))
 }
 
-fn collect_stars(
+fn collect_systems(query: &str, catalog: Option<&sky::catalog::Catalog>, ranked: &mut Vec<Ranked>) {
+    let downloaded = catalog.into_iter().flat_map(|c| &c.systems);
+    for system in sky::stellar::FEATURED.iter().chain(downloaded) {
+        let aliases = system
+            .aliases
+            .iter()
+            .map(String::as_str)
+            .chain([system.category.as_str()]);
+        let group = scored(query, &system.name, aliases);
+        if let Some(rank) = group {
+            let mut hit = ranked_star(rank, system.target(None));
+            hit.1 = 0;
+            hit.2.context = system.category.as_str().into();
+            ranked.push(hit);
+        }
+        if system.bodies.len() == 1 {
+            continue;
+        }
+        for (i, body) in system.bodies.iter().enumerate() {
+            let alias = system
+                .aliases
+                .first()
+                .filter(|_| body.kind == sky::stellar::Kind::Planet)
+                .and_then(|a| {
+                    body.name
+                        .strip_prefix(&system.name)
+                        .map(|suffix| format!("{a}{suffix}"))
+                });
+            if let Some(rank) = scored(query, &body.name, alias.as_deref())
+                .into_iter()
+                .chain(group)
+                .min()
+            {
+                let mut hit = ranked_star(rank, system.target(Some(i)));
+                // Match a planet before a stellar component with a case-only
+                // distinction, e.g. Kepler-16 b versus Kepler-16 B.
+                hit.1 = if body.kind == sky::stellar::Kind::Planet
+                    && body.name.eq_ignore_ascii_case(query)
+                {
+                    0
+                } else {
+                    i as u32 + 1
+                };
+                hit.2.context = system.name.as_str().into();
+                ranked.push(hit);
+            }
+        }
+    }
+}
+
+fn collect_pairs(query: &str, ranked: &mut Vec<Ranked>) {
+    for pair in sky::binary::PAIRS {
+        let group = scored(query, pair.name, pair.aliases.iter().copied());
+        for (order, member) in [None, Some(0), Some(1)].into_iter().enumerate() {
+            let star = pair.star(member);
+            let exact = member.and_then(|i| {
+                let suffix = ["a", "b"][i];
+                let aliases = pair
+                    .aliases
+                    .iter()
+                    .map(|s| format!("{s} {suffix}"))
+                    .chain(star.hip.map(|id| format!("HIP {id}")));
+                scored(query, &star.name, aliases)
+            });
+            let Some(rank) = group.into_iter().chain(exact).min() else {
+                continue;
+            };
+            let mut hit = ranked_star(rank, star);
+            hit.1 = order as u32;
+            hit.2.context = member
+                .map_or("Binary system", |i| pair.components[i].class)
+                .into();
+            ranked.push(hit);
+        }
+    }
+}
+
+fn named_hits(query: &str, ranked: &mut Vec<Ranked>) -> std::collections::HashMap<u32, Ranked> {
+    let mut named = std::collections::HashMap::new();
+    for (name, hip, magnitude, direction) in NAMED_STARS.iter() {
+        if sky::binary::by_hip(*hip).is_some() {
+            continue;
+        }
+        if let Some(rank) = scored(query, name, [format!("HIP {hip}")]) {
+            let hit = ranked_hit(
+                rank,
+                star_priority(*magnitude),
+                name,
+                "Star",
+                Icon::Star,
+                Target::Star(*direction),
+            );
+            if *hip == 0 {
+                ranked.push(hit);
+            } else {
+                named.insert(*hip, hit);
+            }
+        }
+    }
+    named
+}
+
+fn collect_stars<'a>(
     query: &str,
-    catalog: Option<&sky::catalog::Catalog>,
+    stars: impl Iterator<Item = &'a Star>,
     cancel: &AtomicBool,
     ranked: &mut Vec<Ranked>,
 ) {
-    static NAMED_HIPS: LazyLock<std::collections::HashSet<u32>> = LazyLock::new(|| {
-        NAMED_STARS
-            .iter()
-            .map(|star| star.1)
-            .filter(|&hip| hip != 0)
-            .collect()
-    });
+    collect_pairs(query, ranked);
+    let requested_gaia = gaia_id(query);
+    let mut named = named_hits(query, ranked);
+    let hip = query
+        .strip_prefix("hip ")
+        .and_then(|id| id.trim().parse().ok());
+    let hr = query
+        .strip_prefix("hr ")
+        .and_then(|id| id.trim().parse().ok());
     ranked.extend(
-        NAMED_STARS
-            .iter()
-            .filter_map(|(name, hip, magnitude, direction)| {
-                let rank = scored(query, name, [format!("HIP {hip}")])?;
-                Some(ranked_hit(
-                    rank,
-                    star_priority(*magnitude),
-                    name,
-                    "Star",
-                    Icon::Star,
-                    Target::Star(*direction),
-                ))
+        stars
+            .take_while(|_| !cancel.load(Ordering::Relaxed))
+            .filter_map(|star| {
+                if let Some(id) = star.gaia_id.filter(|_| star.hip.is_none()) {
+                    return (requested_gaia == Some(id)).then(|| ranked_star((0, 0), star.clone()));
+                }
+                if star.hip.and_then(sky::binary::by_hip).is_some()
+                    && (hr.is_none() || star.hr != hr)
+                {
+                    return None;
+                }
+                let alias = star.hip.and_then(|id| named.remove(&id));
+                let exact_id =
+                    (hip.is_some() && star.hip == hip) || (hr.is_some() && star.hr == hr);
+                let rank = navigation_rank(&star.name, query)
+                    .into_iter()
+                    .chain(alias.as_ref().map(|hit| hit.0))
+                    .chain(
+                        (star.hip == Some(3419))
+                            .then(|| navigation_rank("Beta Ceti", query))
+                            .flatten(),
+                    )
+                    .chain(exact_id.then_some((0, 0)))
+                    .min()?;
+                let mut result = ranked_star(rank, star.clone());
+                if let Some((_, _, alias)) = alias {
+                    result.2.label = alias.label;
+                }
+                Some(result)
             }),
     );
-    if let Some(catalog) = catalog {
-        ranked.extend(
-            catalog
-                .stars()
-                .take_while(|_| !cancel.load(Ordering::Relaxed))
-                .filter(|star| star.hip.is_none_or(|hip| !NAMED_HIPS.contains(&hip)))
-                .filter_map(|star| {
-                    let rank = navigation_rank(&star.name, query)?;
-                    Some(ranked_hit(
-                        rank,
-                        star_priority(star.magnitude),
-                        &star.name,
-                        "Star",
-                        Icon::Star,
-                        Target::Star(star.direction),
-                    ))
-                }),
-        );
-    }
+    ranked.extend(named.into_values());
+}
+
+fn ranked_star(rank: Rank, star: Star) -> Ranked {
+    let star = Arc::new(star);
+    ranked_hit(
+        rank,
+        star_priority(star.magnitude),
+        &star.name,
+        "Star",
+        Icon::Star,
+        Target::CatalogStar(Arc::clone(&star)),
+    )
+}
+
+fn gaia_id(query: &str) -> Option<u64> {
+    query
+        .strip_prefix("gaia dr3 ")
+        .unwrap_or(query)
+        .trim()
+        .parse()
+        .ok()
 }
 
 fn star_priority(magnitude: f32) -> u32 {
@@ -284,7 +556,7 @@ pub(super) struct Finder {
     pub open: bool,
     request_focus: bool,
     query: String,
-    requested: Option<(String, usize)>,
+    requested: Option<(String, [usize; 3])>,
     features: Option<Arc<[Arc<str>]>>,
     job: Option<Task<Vec<Hit>>>,
     hits: Vec<Hit>,
@@ -308,7 +580,7 @@ impl Finder {
         &mut self,
         ui: &mut egui::Ui,
         document: &Document,
-        sky: Option<&Arc<sky::Assets>>,
+        catalogs: Catalogs,
     ) -> Option<Hit> {
         let field_id = ui.make_persistent_id("geography-find-query");
         self.poll(ui.ctx());
@@ -324,7 +596,7 @@ impl Finder {
         if !self.open {
             return None;
         }
-        let started = self.update_query(document, sky);
+        let started = self.update_query(document, catalogs);
         if matches!(navigated, Some(CursorAction::Select)) {
             self.select_when_ready = self.job.is_some();
         }
@@ -388,7 +660,7 @@ impl Finder {
         let field = ui.add(
             egui::TextEdit::singleline(&mut self.query)
                 .id(field_id)
-                .hint_text("Search places and sky")
+                .hint_text("Search places, stars and small bodies")
                 .desired_width(ui.available_width())
                 .char_limit(128),
         );
@@ -422,11 +694,11 @@ impl Finder {
         }
     }
 
-    fn update_query(&mut self, doc: &Document, sky: Option<&Arc<sky::Assets>>) -> bool {
+    fn update_query(&mut self, doc: &Document, catalogs: Catalogs) -> bool {
         static WORKER: LazyLock<BackgroundJobs> =
             LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Io, 1, 2));
         let query = self.query.trim().to_lowercase();
-        let pointer = sky.map_or(0, |assets| Arc::as_ptr(assets) as usize);
+        let pointer = catalogs.key(&query);
         if self
             .requested
             .as_ref()
@@ -450,14 +722,15 @@ impl Finder {
                         .collect()
                 })
                 .clone();
-            let sky = sky.cloned();
             self.job = Some(Task::start(
                 &WORKER,
                 Duration::from_secs(10),
                 move |cancel| {
                     search(
                         &query,
-                        sky.as_deref().and_then(sky::Assets::star_catalog),
+                        catalogs.sky.as_deref().and_then(sky::Assets::star_catalog),
+                        catalogs.small.as_deref(),
+                        catalogs.gaia.as_deref(),
                         &features,
                         cancel,
                     )
@@ -523,15 +796,59 @@ enum CursorAction {
     Changed,
 }
 
+pub(super) fn constellation_name(code: &str) -> &'static str {
+    CONSTELLATIONS
+        .iter()
+        .find(|(_, alias, _, _)| alias.split_whitespace().next() == Some(code))
+        .map_or("—", |(name, _, _, _)| name.as_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn find_prefers_vegas_catalog_record_and_accepts_its_hr_number() {
+        let mut vega = Source {
+            source_id: 91262,
+            ra: 279.2346,
+            dec: 38.7837,
+            phot_g_mean_mag: 0.03,
+            bp_rp: Some(0.0),
+            parallax: Some(130.23),
+            parallax_error: Some(0.1),
+            pmra: None,
+            pmdec: None,
+            has_xp_sampled: false,
+        }
+        .star();
+        vega.hip = Some(91262);
+        vega.hr = Some(7001);
+        vega.name = "Vega".into();
+        for query in ["vega", "hip 91262", "hr 7001"] {
+            let mut ranked = Vec::new();
+            collect_stars(
+                query,
+                [&vega].into_iter(),
+                &AtomicBool::new(false),
+                &mut ranked,
+            );
+            let mut vega_hits = ranked
+                .iter()
+                .filter(|(_, _, hit)| hit.label.as_ref() == "Vega");
+            let (_, _, hit) = vega_hits.next().unwrap();
+            assert!(
+                matches!(&hit.target, Target::CatalogStar(star) if star.distance_parsecs == vega.distance_parsecs)
+            );
+            assert!(vega_hits.next().is_none());
+        }
+    }
+
+    #[test]
     fn fuzzy_find_keeps_exact_matches_across_result_types() {
         let cancel = AtomicBool::new(false);
         let features = [Arc::<str>::from("Mercury")];
-        let results = search("mercury", None, &features, &cancel);
+        let results = search("mercury", None, None, None, &features, &cancel);
         assert!(
             results
                 .iter()
@@ -542,15 +859,63 @@ mod tests {
                 .iter()
                 .any(|hit| matches!(hit.target, Target::Feature(0)))
         );
-        let typo = search("mercuyr", None, &[], &cancel);
+        let typo = search("mercuyr", None, None, None, &[], &cancel);
         assert!(matches!(typo[0].target, Target::Body(199)));
-        let ambiguous = search("cambridge", None, &[], &cancel);
+        let ambiguous = search("cambridge", None, None, None, &[], &cancel);
         assert!(
             ambiguous
                 .iter()
                 .filter(|hit| hit.label.as_ref() == "Cambridge")
                 .count()
                 >= 2
+        );
+    }
+
+    #[test]
+    fn candidate_names_and_designations_find_the_bundled_world_offline() {
+        let cancel = AtomicBool::new(false);
+        for (name, number, alias) in [
+            ("orcus", 90482, "2004 dw"),
+            ("quaoar", 50000, "2002 lm60"),
+            ("gonggong", 225088, "2007 or10"),
+            ("sedna", 90377, "2003 vb12"),
+        ] {
+            for query in [name, &number.to_string(), alias] {
+                let hits = search(query, None, None, None, &[], &cancel);
+                assert!(
+                    matches!(hits[0].target, Target::Body(id) if id == number + 2_000_000),
+                    "{query}"
+                );
+                assert_eq!(hits[0].context.as_ref(), "Dwarf planet candidate");
+            }
+        }
+    }
+
+    #[test]
+    fn binary_names_rank_the_system_then_components() {
+        for query in [
+            "sirius",
+            "sirus",
+            "alpha centauri",
+            "procyon",
+            "algol",
+            "61 cygni",
+            "struve 2398",
+        ] {
+            let hits = search(query, None, None, None, &[], &AtomicBool::new(false));
+            for (hit, member) in hits.iter().take(3).zip([None, Some(0), Some(1)]) {
+                let Target::CatalogStar(star) = &hit.target else {
+                    panic!("{query}: {}", hit.label)
+                };
+                assert_eq!(star.binary.unwrap().member, member, "{query}");
+            }
+            assert!(hits.len() >= 3);
+        }
+        assert_eq!(
+            search("sirius b", None, None, None, &[], &AtomicBool::new(false))[0]
+                .label
+                .as_ref(),
+            "Sirius B"
         );
     }
 
@@ -564,13 +929,37 @@ mod tests {
             ("ursa major", Icon::NodeTree),
         ] {
             assert!(
-                search(query, None, &[], &cancel)
+                search(query, None, None, None, &[], &cancel)
                     .iter()
                     .any(|hit| hit.icon == icon),
                 "{query}"
             );
         }
         assert_eq!(CONSTELLATIONS.len(), 88);
+    }
+
+    #[test]
+    fn spacecraft_names_and_aliases_work_without_catalog_downloads() {
+        for (query, code) in [
+            ("voyager 1", -31),
+            ("voyager 2", -32),
+            ("pioneer 10", -23),
+            ("pioneer 11", -24),
+            ("jwst", -170),
+            ("hubble", -48),
+            ("roman", -211),
+            ("parker space probe", -96),
+            ("new horizons", -98),
+            ("lunar module eagle", 301),
+            ("lunar module", 301),
+            ("tranquility base", 301),
+        ] {
+            let hits = search(query, None, None, None, &[], &AtomicBool::new(false));
+            assert!(
+                matches!(hits.first().map(|h| &h.target),Some(Target::Mission(m)) if m.code==code),
+                "{query}"
+            );
+        }
     }
 
     #[test]
@@ -591,7 +980,7 @@ mod tests {
                 |ui, (finder, doc, selected)| {
                     finder.shortcut(ui.ctx());
                     if finder.open
-                        && let Some(hit) = finder.ui(ui, doc, None)
+                        && let Some(hit) = finder.ui(ui, doc, Catalogs::default())
                     {
                         *selected = Some(hit.target);
                     }
@@ -638,7 +1027,7 @@ mod tests {
         let mut finder = Finder {
             open: true,
             query: "Harbor".into(),
-            requested: Some(("harbor".into(), 0)),
+            requested: Some(("harbor".into(), [0; 3])),
             hits: vec![Hit {
                 label: Arc::from("Harbor Point"),
                 context: Arc::from("Feature"),
@@ -649,12 +1038,12 @@ mod tests {
         };
 
         finder.query = "Harbor City".into();
-        assert!(finder.update_query(&doc, None));
+        assert!(finder.update_query(&doc, Catalogs::default()));
         assert!(finder.job.is_some());
         assert_eq!(finder.hits.len(), 1);
 
         finder.query.clear();
-        assert!(finder.update_query(&doc, None));
+        assert!(finder.update_query(&doc, Catalogs::default()));
         assert!(finder.job.is_none());
         assert!(finder.hits.is_empty());
     }

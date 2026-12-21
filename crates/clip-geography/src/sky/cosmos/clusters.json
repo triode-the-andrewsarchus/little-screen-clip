@@ -1,0 +1,62 @@
+[
+  {
+    "names": [
+      "Virgo Cluster",
+      "Virgo intracluster gas",
+      "Intracluster gas",
+      "X-ray gas"
+    ],
+    "kind": "Galaxy cluster",
+    "pc": 16500000.0,
+    "radius": 1550000.0,
+    "ra": 187.71,
+    "dec": 12.39,
+    "span": 10.733163566923157,
+    "plasma": 0
+  },
+  {
+    "names": [
+      "Fornax Cluster",
+      "Fornax intracluster gas",
+      "Intracluster gas",
+      "X-ray gas"
+    ],
+    "kind": "Galaxy cluster",
+    "pc": 20000000.0,
+    "radius": 950000.0,
+    "ra": 54.62,
+    "dec": -35.45,
+    "span": 5.43901092254501,
+    "plasma": 1
+  },
+  {
+    "names": [
+      "Perseus Cluster",
+      "Abell 426",
+      "Intracluster gas",
+      "X-ray gas"
+    ],
+    "kind": "Galaxy cluster",
+    "pc": 67500000.0,
+    "radius": 1850000.0,
+    "ra": 49.61,
+    "dec": 41.5,
+    "span": 3.139871512878712,
+    "plasma": 2
+  },
+  {
+    "names": [
+      "Coma Cluster",
+      "Abell 1656",
+      "Intracluster gas",
+      "X-ray gas"
+    ],
+    "kind": "Galaxy cluster",
+    "pc": 92900000.0,
+    "radius": 2300000.0,
+    "ra": 194.76,
+    "dec": 27.93,
+    "span": 2.836455929335801,
+    "plasma": 3
+  }
+]

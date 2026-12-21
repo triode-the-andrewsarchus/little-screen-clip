@@ -105,12 +105,16 @@ pub(super) fn navigate(
     let size = [response.rect.width(), response.rect.height()];
     if let Some(delta) = middle.update(response) {
         if delta != egui::Vec2::ZERO {
-            camera.orbit.drag(delta.x, delta.y);
+            if camera.mode == ProjectionMode::Map2D {
+                camera.pan_by(delta.x, delta.y, size[0], size[1]);
+            } else {
+                camera.orbit.drag(delta.x, delta.y);
+            }
             response.ctx.request_repaint();
         }
     } else if response.dragged_by(egui::PointerButton::Primary) {
         let delta = response.drag_delta();
-        if let Some(radius_m) = perspective_radius_m {
+        if let Some(radius_m) = perspective_radius_m.filter(|_| camera.globe_blend() > 0.) {
             camera.pan_perspective_by(delta.into(), size, radius_m);
         } else {
             camera.pan_by(delta.x, delta.y, size[0], size[1]);

@@ -1,3 +1,8 @@
+mod rotation;
+pub use rotation::{SurfaceAxes, giant_meridians};
+pub mod missions;
+pub mod small_bodies;
+
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::{f64::consts::TAU, sync::OnceLock};
@@ -7,6 +12,10 @@ pub use little_clip_core::geography::AU_KM;
 pub const SUN: Id = 10;
 pub const EARTH: Id = 399;
 pub const MOON: Id = 301;
+
+// Eastward degrees per Earth day, in order from Jupiter to Neptune.
+// IAU System III rates, with the Lamy et al. (2025) Uranus period.
+pub const GIANT_SPIN: [f64; 4] = [870.536, 810.7939024, -8640.0 / 17.247864, 536.3128492];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -23,7 +32,12 @@ pub struct Body {
     pub parent: Option<Id>,
     /// Mean spherical radius in kilometers where one is available.
     pub radius: Option<f64>,
+    /// IAU triaxial radii (NAIF pck00011). Haumea follows Ortiz et al. 2017.
+    /// Pluto's smaller moons use New Horizons (doi:10.3847/PSJ/acde77).
+    pub semiaxes_km: Option<[f64; 3]>,
     pub orbit: Option<Orbit>,
+    #[serde(default)]
+    pub dwarf_candidate: bool,
     frame_pole: Option<[f64; 2]>,
 }
 
@@ -40,6 +54,12 @@ pub struct Orbit(
 );
 
 impl Body {
+    pub fn axis_ratios(&self) -> [f64; 3] {
+        self.semiaxes_km
+            .zip(self.radius)
+            .map_or([1.; 3], |(axes, r)| axes.map(|a| a / r))
+    }
+
     pub fn kind(&self) -> Kind {
         match self.parent {
             None => Kind::Star,
@@ -48,6 +68,15 @@ impl Body {
             }
             Some(SUN) => Kind::DwarfPlanet,
             Some(_) => Kind::Moon,
+        }
+    }
+
+    /// Numbered minor planets have a 2,000,000 offset in this catalog.
+    pub fn minor_planet_number(&self) -> Option<Id> {
+        match self.id {
+            999 => Some(134_340), // Pluto also has a major-body identifier.
+            id if id > 2_000_000 => Some(id - 2_000_000),
+            _ => None,
         }
     }
 
@@ -65,25 +94,13 @@ impl Body {
         };
         let (sin, cos) = anomaly.sin_cos();
         let (x, y) = (a * (cos - e), a * (1.0 - e * e).sqrt() * sin);
-        let (sw, cw) = apsis.to_radians().sin_cos();
-        let (si, ci) = inclination.to_radians().sin_cos();
-        let (sn, cn) = node.to_radians().sin_cos();
-        let (u, v) = (cw * x - sw * y, sw * x + cw * y);
-        let (x, y, z) = (cn * u - sn * ci * v, sn * u + cn * ci * v, si * v);
+        let [x, y, z] = orbital_position(x, y, inclination, node, apsis);
         let Some([ra, dec]) = self.frame_pole else {
             return [x, y, z];
         };
         // The catalog gives pole coordinates in ICRF for Laplace-frame orbits.
         // Rotate from that plane and then from equatorial to ecliptic coordinates.
-        let (sr, cr) = ra.to_radians().sin_cos();
-        let (sd, cd) = dec.to_radians().sin_cos();
-        let [x, y, z] = [
-            -sr * x - cr * sd * y + cr * cd * z,
-            cr * x - sr * sd * y + sr * cd * z,
-            cd * y + sd * z,
-        ];
-        let (se, ce) = 23.43928_f64.to_radians().sin_cos();
-        [x, ce * y + se * z, -se * y + ce * z]
+        SurfaceAxes::equator(ra, dec).to_space([x, y, z])
     }
 
     pub fn at(&self, days: f64) -> [f64; 3] {
@@ -92,12 +109,30 @@ impl Body {
         };
         let mean =
             (mean.to_radians() + (days - epoch).rem_euclid(period) * TAU / period).rem_euclid(TAU);
-        let mut anomaly = mean;
-        for _ in 0..8 {
-            anomaly -= (anomaly - e * anomaly.sin() - mean) / (1.0 - e * anomaly.cos());
-        }
-        self.orbit_point(anomaly)
+        self.orbit_point(eccentric_anomaly(mean, e))
     }
+}
+
+pub(crate) fn eccentric_anomaly(mean: f64, e: f64) -> f64 {
+    let mut anomaly = mean;
+    for _ in 0..8 {
+        anomaly -= (anomaly - e * anomaly.sin() - mean) / (1.0 - e * anomaly.cos());
+    }
+    anomaly
+}
+
+pub(crate) fn orbital_position(
+    x: f64,
+    y: f64,
+    inclination: f64,
+    node: f64,
+    apsis: f64,
+) -> [f64; 3] {
+    let (sw, cw) = apsis.to_radians().sin_cos();
+    let (si, ci) = inclination.to_radians().sin_cos();
+    let (sn, cn) = node.to_radians().sin_cos();
+    let (u, v) = (cw * x - sw * y, sw * x + cw * y);
+    [cn * u - sn * ci * v, sn * u + cn * ci * v, si * v]
 }
 
 /// Mean solar days in Earth hours. Gas-giant values use the conventional rotation period.
@@ -112,18 +147,31 @@ pub fn mean_day_hours(target: &Body) -> Option<f64> {
         EARTH => 24.0,
         MOON => 708.7,
         499 => 24.6597,
-        599 => 9.9,
-        699 => 10.7,
-        799 => 17.2,
-        899 => 16.1,
+        599 | 699 | 799 | 899 => 8640.0 / GIANT_SPIN[((target.id - 599) / 100) as usize].abs(),
         999 => 153.3,
         2_000_001 => 9.075,
         2_136_108 => 3.91534, // Ortiz et al., doi:10.1038/nature24051
         2_136_472 => 22.5,
         2_136_199 => 15.786 * 24.0, // Bernstein et al., doi:10.3847/PSJ/acdd5f
+        // Candidate spins are light-curve estimates. Orcus in particular has
+        // several proposed periods (arXiv:1010.6187).
+        2_090_482 => 10.47,
+        2_050_000 => 17.6788,
+        2_225_088 => 44.81,
+        2_090_377 => 10.273,
         // Known synchronous moons. Combine the spin and the parent's solar year;
         // Triton's retrograde motion makes its solar day slightly shorter.
-        401 | 402 | 501..=504 | 601..=606 | 608 | 701..=705 | 801 | 901 => {
+        401
+        | 402
+        | 501..=505
+        | 514..=516
+        | 601..=606
+        | 608
+        | 610..=618
+        | 701..=705
+        | 801
+        | 808
+        | 901 => {
             let spin = target.orbit_days()?;
             let year = body(target.parent?)?.orbit_days()?;
             let solar_rate = if target.id == 801 { -1.0 } else { 1.0 };
@@ -176,6 +224,10 @@ pub fn bodies() -> &'static [Body] {
     // https://ssd.jpl.nasa.gov/sats/elem/
     // https://ssd.jpl.nasa.gov/sats/phys_par/
     // Dwarf planet orbits from https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html
+    // Candidate orbits use the same SBDB elements as known-tnos.csv,
+    // converted from q and time of perihelion to a and M at JD 2461200.5.
+    // Size estimates: arXiv:2503.00874, 2304.09237, 1204.0899 and
+    // https://english.nao.cas.cn/ne2015/News2015/202003/t20200304_230554.html
     // Additional dwarf satellites use the orbital estimates in arXiv:0903.4213,
     // arXiv:2009.13733 and doi:10.3847/2041-8205/825/1/L9.
     static CATALOG: OnceLock<Vec<Body>> = OnceLock::new();
@@ -208,7 +260,7 @@ mod tests {
     #[test]
     fn bundled_catalog_has_valid_orbits_and_unique_targets() {
         let mut seen = HashSet::new();
-        assert_eq!(satellites(SUN).count(), 13);
+        assert_eq!(satellites(SUN).count(), 17);
         assert!(satellites(599).count() >= 100);
         assert!(satellites(699).count() >= 290);
         for body_entry in bodies() {

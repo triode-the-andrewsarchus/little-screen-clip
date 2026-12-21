@@ -541,6 +541,16 @@ pub fn configure_workbench_style(ctx: &egui::Context) {
     fonts
         .families
         .insert(FontFamily::Name(arabic_name.into()), arabic);
+    // Opt-in display face. Default UI and editor fonts keep their metrics.
+    const KODE: &[u8] =
+        include_bytes!("../../little-clip-render/assets/fonts/KodeMono[ROND,wdth,wght].ttf");
+    fonts
+        .font_data
+        .insert("Kode Mono".into(), egui::FontData::from_static(KODE).into());
+    fonts.families.insert(
+        FontFamily::Name("Kode Mono".into()),
+        vec!["Kode Mono".into()],
+    );
     ctx.set_fonts(fonts);
     ctx.all_styles_mut(|style| {
         style.text_styles.insert(

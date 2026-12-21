@@ -187,6 +187,7 @@ impl<'a> Metadata<'a> {
         Ok(Sample {
             time,
             au: icrf_to_ecliptic(km.map(|axis| axis / AU_KM)),
+            velocity_au_day: None,
         })
     }
 

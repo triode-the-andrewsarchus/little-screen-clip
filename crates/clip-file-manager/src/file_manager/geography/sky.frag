@@ -1,4 +1,6 @@
 #version 330 core
+#include <polar>
+#include <zodiacal>
 in vec2 v_ndc;
 out vec4 frag;
 uniform mat3 u_inertial_from_fixed;
@@ -13,6 +15,8 @@ uniform vec3 u_moon_eye;
 uniform sampler2D u_earth_west;
 uniform sampler2D u_earth_east;
 uniform sampler2D u_earth_night;
+uniform sampler2D u_day_map;
+uniform bool u_blue_marble;
 uniform ivec2 u_earth_tiles;
 uniform bool u_light_earth_disk;
 uniform bool u_earth_night_available;
@@ -32,6 +36,7 @@ uniform int u_planet_maps_mask;
 #include <celestial>
 
 const float PI = 3.141592653589793;
+#include <giants>
 const float EARTH_RADIUS_KM = 6378.137;
 const float READABLE_DISK_SCALE = 16.0;
 const float planet_radius[7] = float[7](2439.7, 6051.8, 3389.5, 69911.0, 58232.0, 25362.0, 24622.0);
@@ -79,45 +84,57 @@ vec3 earth_surface(vec3 ray, vec3 offset) {
     if (uv.x < .5 && u_earth_tiles.x != 0) sample_rgb = texture(u_earth_west, tile_uv);
     if (uv.x >= .5 && u_earth_tiles.y != 0) sample_rgb = texture(u_earth_east, tile_uv);
     vec3 surface = mix(ocean, sample_rgb.rgb, sample_rgb.a);
+    if (u_blue_marble) {
+        vec2 dx=dFdx(uv),dy=dFdy(uv);
+        dx.x-=round(dx.x); dy.x-=round(dy.x);
+        surface=textureGrad(u_day_map,uv,dx,dy).rgb*.91+vec3(.009,.016,.029);
+    }
     if (!u_light_earth_disk) return surface;
     float sunlight = dot(normal, normalize(u_sun - normal * EARTH_RADIUS_KM));
     float day = smoothstep(-.10, .08, sunlight);
-    vec3 color = mix(surface * vec3(.15, .19, .28), surface, day);
+    float incidence=.34+.66*sqrt(max(sunlight,0.));
+    vec3 color = surface * mix(.022, incidence, day);
     if (u_earth_night_available) {
         vec3 observed = max(textureLod(u_earth_night, uv, 2.0).rgb - vec3(.10, .11, .15), 0.0);
         float lights = smoothstep(.08, .62, dot(observed, vec3(.5, .4, .1)));
-        color = mix(color, vec3(1.0, .80, .46), lights * (1.0 - day));
+        color = mix(color, vec3(1.0, .80, .46), lights * .63 * (1.0 - day));
     }
-    float rim = 1.0 - smoothstep(0.0, .23, max(0.0, dot(normal, -ray)));
-    return mix(surface * .66, mix(color, atmosphere_color(sunlight), .38 * rim), u_timeline_light);
+    float stop = min(0.,dot(normal,ray));
+    vec4 filtered = through_air(earth_air(),ray,normal-stop*ray,-2.,stop,
+                                normalize(u_sun),vec4(color,1.),0.);
+    return mix(surface*.66,filtered.rgb,u_timeline_light);
 }
 
-vec3 remote_planet_albedo(int planet, vec2 uv) {
+vec3 remote_planet_albedo(int planet, vec2 uv, vec3 ecliptic, vec3 sun, float footprint) {
     // GLSL 330 requires literal sampler array indices.
     switch (planet) {
         case 0: return textureLod(u_planet_maps[0],uv,2.0).rgb;
         case 1: return textureLod(u_planet_maps[1],uv,2.0).rgb;
         case 2: return textureLod(u_planet_maps[2],uv,2.0).rgb;
-        case 3: return textureLod(u_planet_maps[3],uv,2.0).rgb;
-        case 4: return textureLod(u_planet_maps[4],uv,2.0).rgb;
-        case 5: return textureLod(u_planet_maps[5],uv,2.0).rgb;
-        default: return textureLod(u_planet_maps[6],uv,2.0).rgb;
+        case 3: return giant_clouds(u_planet_maps[3], true, 599, ecliptic, sun, footprint);
+        case 4: return giant_clouds(u_planet_maps[4], true, 699, ecliptic, sun, footprint);
+        case 5: return giant_clouds(u_planet_maps[5], true, 799, ecliptic, sun, footprint);
+        default: return giant_clouds(u_planet_maps[6], true, 899, ecliptic, sun, footprint);
     }
 }
 
-vec3 planet_disk(int i, vec3 ray, vec3 offset, float radius) {
+vec3 planet_ecliptic(vec3 fixedVector) {
+    vec3 eq = u_inertial_from_fixed * fixedVector;
+    return vec3(eq.x,.917482*eq.y+.397777*eq.z,-.397777*eq.y+.917482*eq.z);
+}
+
+vec3 planet_disk(int i, vec3 ray, vec3 offset, float radius, float pixel) {
     vec3 albedo = planet_color[i];
     if ((u_planet_maps_mask & (1 << i)) == 0) return albedo;
     vec3 across = cross(ray,cross(ray,offset)) / radius;
     vec3 normal = normalize(across - ray*sqrt(max(0.0,1.0-dot(across,across))));
-    vec3 equatorial = u_inertial_from_fixed*normal;
-    vec3 ecliptic = vec3(equatorial.x,.917482*equatorial.y+.397777*equatorial.z,
-                                    -.397777*equatorial.y+.917482*equatorial.z);
+    vec3 ecliptic = planet_ecliptic(normal);
+    vec3 sun = normalize(u_sun-u_planets[i]);
     vec2 uv = vec2(.5+atan(ecliptic.y,ecliptic.x)/(2.0*PI),
                   .5-asin(clamp(ecliptic.z,-1.0,1.0))/PI);
-    albedo = remote_planet_albedo(i,uv);
+    albedo = remote_planet_albedo(i,uv,ecliptic,planet_ecliptic(sun),pixel*length(offset)/radius);
     if (i == 1) albedo = vec3(.92,.85,.70)*(.94+.05*albedo.r);
-    float lighting = .32+.68*pow(max(dot(normal,normalize(u_sun-u_planets[i])),0.0),.54);
+    float lighting = .32+.68*pow(max(dot(normal,sun),0.0),.54);
     return albedo*mix(.66,lighting,u_timeline_light);
 }
 
@@ -135,8 +152,17 @@ void main() {
         return;
     }
     vec3 icrf = u_inertial_from_fixed * ray;
-    vec3 rgb = star_color(u_stars, icrf) + vec3(.018,.023,.034);
+    mat3 ecliptic=mat3(1.,0.,0.,0.,.917482,-.397777,0.,.397777,.917482);
+    vec3 survey = star_color(u_stars, icrf);
+    // The Earth view uses a star-bearing map. Retain bright point sources
+    // where the higher resolution, star-cleaned Galactic panorama fades in.
+    vec3 field = survey;
+    if (u_has_band) field = max(milky_way(survey,icrf),star_signal(survey));
+    vec3 rgb = sky_contrast(field);
+    float grain = fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+    rgb += (grain-.5)/255.;
     float pixel = max(length(dFdx(ray)), length(dFdy(ray)));
+    rgb+=zodiacal(ecliptic*icrf,ecliptic*u_inertial_from_fixed*(eye-u_sun)/149597870.);
     float nearest = 1e20;
     float distance;
     // A point marker provides a way to see a planet below pixel resolution.
@@ -158,7 +184,7 @@ void main() {
             rgb = mix(rgb, planet_color[i] * (.87 + .13 * emphasis), (.72 + .23 * emphasis) * marker);
         }
         if (coverage > 0.0) {
-            vec3 surface = planet_disk(i,ray,offset,radius);
+            vec3 surface = planet_disk(i,ray,offset,radius,pixel);
             rgb = mix(rgb, surface, coverage);
             nearest = distance;
         }
@@ -190,16 +216,27 @@ void main() {
             rgb = mix(rgb, earth_surface(ray, -eye), earth);
         }
     }
-    if (u_atmosphere > 0.0) {
-        vec3 tangent = cross(ray, cross(eye, ray));
-        float height = length(tangent) - EARTH_RADIUS_KM;
-        if (height >= 0.0 && height < 260.0) {
-            float sunlight = dot(normalize(tangent), normalize(u_sun - tangent));
-            // A soft falloff keeps the rim legible at globe scale.
-            float optical_depth = exp(-height / 64.0) * (1.0 - smoothstep(125.0, 260.0, height));
-            vec3 scatter = atmosphere_color(sunlight);
-            float glow = u_atmosphere * optical_depth;
-            rgb = mix(rgb, scatter, glow * max(scatter.r, scatter.b) * .55) + glow * scatter * .72;
+    float air = u_moon_view ? (u_light_earth_disk ? u_timeline_light : 0.) : u_atmosphere;
+    if (air > 0. && dot(eye,ray) < 0.) {
+        Air profile = earth_air();
+        if (!u_moon_view && u_sky_eye_override) profile.km.x = 6371.;
+        vec3 tangent = cross(ray,cross(eye,ray))/profile.km.x;
+        float impact = length(tangent);
+        float pixelKm = length(eye)*pixel;
+        if(impact>=1. && impact<1.055) {
+            float height=smoothstep(1.012,1.05,impact);
+            rgb+=air*(1.-height)*aurora(399,earthPole,normalize(tangent),normalize(u_sun),height);
+        }
+        if (impact >= 1. && impact < 1.+(profile.km.y+.5*pixelKm)/profile.km.x) {
+            vec3 view = ray;
+            if (!u_sky_eye_override && !u_moon_view) {
+                // Match the map's orthographic surface normals at the limb.
+                view = -u_camera_basis[2];
+                tangent = normalize(ray-dot(view,ray)*view)*impact;
+            }
+            vec4 filtered = air_limb(profile,view,tangent,-2.,normalize(u_sun),
+                                     vec4(rgb,1.),pixelKm,1.);
+            rgb = mix(rgb,filtered.rgb,air);
         }
     }
     frag = vec4(rgb * u_opacity, u_opacity);

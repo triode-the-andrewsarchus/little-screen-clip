@@ -1,5 +1,48 @@
 uniform float u_star_trail; // Signed exposure in right ascension, in turns.
 
+uniform bool u_has_band;
+uniform sampler2D u_band;
+
+// The panorama already has a mip pyramid. Compare dust structure to its
+// surroundings at ~0.4 and ~3 degrees, never sampling finer than the pixel.
+// Keep the same gain across RGB so dim lanes don't change hue.
+vec3 galactic_detail(vec2 uv, vec2 dx, vec2 dy) {
+    vec3 field = textureGrad(u_band,uv,dx,dy).rgb;
+    vec2 size = vec2(textureSize(u_band,0));
+    float lod = log2(max(1.,max(length(dx*size),length(dy*size))));
+    const vec3 luma = vec3(.2126,.7152,.0722);
+    float y = dot(field,luma);
+    float local = dot(textureLod(u_band,uv,max(3.25,lod)).rgb,luma);
+    float broad = dot(textureLod(u_band,uv,max(6.15,lod)).rgb,luma);
+    // Keep noise out of the black floor and taper the boost at bright cores.
+    float signal = smoothstep(.065,.21,broad)*(1.-smoothstep(.55,.95,y));
+    float lanes = .30*(y-local) + .49*(local-broad);
+    float gain = (lanes-.065*broad)/(.085+y);
+    return field*(1.+signal*clamp(gain,-.32,.27));
+}
+
+// Match the NASA map conventions (longitude increases to the left).
+vec3 milky_way(vec3 base, vec3 equatorial) {
+    vec3 g = vec3(dot(equatorial, vec3(-.05487556,-.87343709,-.48383502)),
+                  dot(equatorial, vec3( .49410943,-.44482963, .74698224)),
+                  dot(equatorial, vec3(-.86766615,-.19807637, .45598378)));
+    vec2 uv = vec2(.5-atan(g.y,g.x)/6.28318531, .5-asin(clamp(g.z,-1.,1.))/1.17809725);
+    vec2 dx = dFdx(uv), dy = dFdy(uv);
+    dx.x -= round(dx.x);
+    dy.x -= round(dy.x);
+    float weight = 1.0-smoothstep(.32,.49,abs(uv.y-.5));
+    if (weight == 0.) return base;
+    return mix(base, galactic_detail(uv,dx,dy), weight);
+}
+
+// Both sky layers are display-encoded. Shape their combined luminance
+// before drawing catalog points, emission photographs or solar glare.
+vec3 sky_contrast(vec3 color) {
+    float y = dot(color, vec3(.2126,.7152,.0722));
+    float toe = y*y / (y*y+.045);
+    return vec3(.001,.0015,.0025) + color*(.034+.968*toe);
+}
+
 vec3 star_signal(vec3 color) {
     float peak = max(color.r,max(color.g,color.b));
     return color * smoothstep(.18,.52,peak);
@@ -112,9 +155,31 @@ float solar_arcade(vec3 anchor, vec3 tangent, float span, float phase,
     return light*.0033/width;
 }
 
+const vec3 SOL_TINT = vec3(1.0,.95,.83);
+
+vec3 stellar_tint(vec3 solar, vec3 tint) {
+    float signal = dot(solar, vec3(.2126,.7152,.0722));
+    return pow(tint, vec3(.4545)) * min(1.0, 1.38 * signal);
+}
+
 // Composite inspired by Inouye photospheric granulation and SDO's gold
 // 171-angstrom images. Fine convection and loop flows use accelerated time.
-vec4 solar_disk(vec3 ray, vec3 center, float angular_radius, vec2 clock) {
+vec4 stellar_surface(vec3 ray, vec3 center, float angular_radius, vec2 clock,
+                     vec3 tint, vec4 params, float spin_angle) {
+    // Radii are in solar units. Approximate larger convective cells in low
+    // gravity giants and suppress solar magnetic structures on radiative stars.
+    float radius = params.x>0. ? params.x : 1.;
+    float kelvin = params.y>0. ? params.y : 5772.;
+    float giant = smoothstep(0.4,2.5,log(radius)/log(10.));
+    float compact = 1.-smoothstep(.025,.08,radius);
+    float hot = smoothstep(6500.,9500.,kelvin);
+    float convection = (1.-compact)*(1.-.86*hot);
+    float dwarf = (1.-smoothstep(.35,.95,radius))*(1.-compact);
+    float activity = (params.x>0. ? params.z : .7)*convection*(1.-hot)*(1.-.88*giant);
+    // Use a stable offset so different stellar classes never share the
+    // Sun's exact noise field. Keep the solar reference coordinates intact.
+    float seed = log(max(radius,.001))*2.7 + (kelvin-5772.)*.001;
+    float exposure = params.w>0. ? params.w : 1.;
     float angular_pixel = max(length(dFdx(ray)),length(dFdy(ray)));
     float forward = dot(ray,center);
     if (forward <= 0.0 || angular_radius < 1e-9) return vec4(0);
@@ -127,7 +192,7 @@ vec4 solar_disk(vec3 ray, vec3 center, float angular_radius, vec2 clock) {
 
     // Rotate both the surface and the overlying field together in object space.
     // Harmonic phases keep the animation continuous at the clock's 4096 s wrap.
-    float rotation = 6.2831853*fract(clock.x/25.1);
+    float rotation = spin_angle;
     mat2 spin = mat2(cos(rotation),sin(rotation),-sin(rotation),cos(rotation));
     across.xy = spin*across.xy;
     ray.xy = spin*ray.xy;
@@ -135,10 +200,10 @@ vec4 solar_disk(vec3 ray, vec3 center, float angular_radius, vec2 clock) {
     float cycle = clock.y*(6.2831853/4096.0);
     vec3 color = vec3(0);
     if (coverage > 0.0) {
-        vec3 warp = vec3(solar_noise(normal*4.6),solar_noise(normal*4.6+13.7),
-                         solar_noise(normal*4.6+39.1));
+        vec3 grid = normal*mix(4.6,2.3,giant)+vec3(seed,0.,-seed);
+        vec3 warp = vec3(solar_noise(grid),solar_noise(grid+13.7),solar_noise(grid+39.1));
         vec3 drift = .014*sin(cycle*vec3(321,245,278) + 10.0*warp);
-        vec3 field = normal+.14*(warp-.5)+drift;
+        vec3 field = normal+.14*(warp-.5)+drift+seed;
         float network = solar_noise(field*12.0);
         float ridge = exp(-22.0*abs(network-.49));
         float footprint = pixel*(forward-angular_radius*mu)/max(mu,.04);
@@ -152,14 +217,23 @@ vec4 solar_disk(vec3 ray, vec3 center, float angular_radius, vec2 clock) {
         float micro = 1.0-smoothstep(.00045,.0022,footprint);
         if (micro > 0.0) {
             // Small lateral excursions continually deform the granular lanes.
-            vec3 convection = normal*640.0 + .34*sin(cycle*327.0+field.zxy*84.0);
-            convection += .46*vec3(solar_noise(convection*.76),solar_noise(convection*.81+13.2),
-                                    solar_noise(convection*.72+31.1));
-            emission += micro*(.19*(solar_granules(convection,cycle*267.0)-.45)
-                               + .08*(solar_noise(convection*2.4)-.5));
+            vec3 cells = normal*mix(640.,20.,giant) + .34*sin(cycle*327.0+field.zxy*84.0);
+            cells += .46*vec3(solar_noise(cells*.76),solar_noise(cells*.81+13.2),
+                                    solar_noise(cells*.72+31.1));
+            emission += micro*(.19*(solar_granules(cells,cycle*267.0)-.45)
+                               + .08*(solar_noise(cells*2.4)-.5));
         }
         // Foreshortening and limb darkening ground the bright atmosphere above it.
-        emission *= .73+.27*mu;
+        // Low-gravity giants have a few large, irregular bright cells with
+        // cooler channels between them. Small active dwarfs favor dark spots.
+        float broad = solar_noise(2.6*field + .07*sin(cycle*43.));
+        float giant_light = .53 + .40*(broad-.5) + .18*(warp.x-.5)
+                            - .10*exp(-28.*abs(broad-.37));
+        emission=mix(.59,mix(emission,giant_light,.78*giant),convection);
+        emission-=.17*dwarf*activity*smoothstep(.65,.87,warp.y);
+        // Linear limb-darkening approximation, weaker in hot photospheres.
+        float limb_coefficient=mix(.64,.31,hot);
+        emission *= pow(1.-limb_coefficient*(1.-mu),.47);
         color = mix(vec3(.46,.080,.019),vec3(.97,.40,.070),smoothstep(.22,.54,emission));
         color += vec3(.15,.45,.43)*smoothstep(.46,.74,emission);
     }
@@ -178,19 +252,26 @@ vec4 solar_disk(vec3 ray, vec3 center, float angular_radius, vec2 clock) {
 
     // Emergent bipolar groups occupy the Sun's active latitude belts. Anchors
     // persist between frames; bright faculae, spot pairs and arches share them.
+    outer *= .08+1.18*activity;
+    halo *= .08+1.18*activity;
     float arches = 0.0;
-    for (int i = 0; i < 9; ++i) {
+    // Coronal loops are subpixel for catalog disks. Avoid the field-line
+    // integrations for those instances and fade them in as they resolve.
+    float resolve = 1.0-smoothstep(.023,.055,pixel);
+    for (int i = 0; i < 9 && resolve*activity > 0.001; ++i) {
         float id = float(i);
+        float strength=smoothstep(.0,.26,activity-.08*id);
+        if(strength<=0.) continue;
         float z = .43*sin(id*1.83+.7);
         // Slower rotation away from the equator, measured relative to spin.
         float lag = 6.2831853*fract(clock.x*(1.0/25.1-1.0/(25.1+4.8*z*z)));
-        float longitude = id*2.39996 + .28*sin(id*4.1) + lag;
+        float longitude = id*2.39996 + .28*sin(id*4.1) + lag + seed;
         vec3 anchor = vec3(cos(longitude)*sqrt(1.0-z*z),sin(longitude)*sqrt(1.0-z*z),z);
         vec3 east = vec3(-sin(longitude),cos(longitude),0);
         vec3 tangent = normalize(east + cross(anchor,east)*(.35+.64*sin(id*3.8)));
         vec3 delta = anchor-across;
         vec3 projected = delta-ray*dot(delta,ray);
-        float span = .060+.084*(.5+.5*sin(id*4.6+1.1));
+        float span = (.060+.084*(.5+.5*sin(id*4.6+1.1)))*(1.+.45*dwarf);
         if (length(projected) > span*2.85+pixel || dot(anchor,ray) > .73) continue;
         float phase = cycle*(213.0+19.0*id)+id*2.9;
         if (coverage > 0.0) {
@@ -200,22 +281,70 @@ vec4 solar_disk(vec3 ray, vec3 center, float angular_radius, vec2 clock) {
             float d = min(length(p-vec2(-.72,.12)),length((p-vec2(.77,-.05))*1.4))
                      * (.83+.35*disturbance);
             float spots = 1.0-smoothstep(.11,.42,d);
-            color *= 1.0-.83*spots;
+            color *= 1.0-.83*spots*strength;
             // Projected field lines fan away from the two opposite poles.
             float field_angle = atan(p.y+.04,p.x-.73)-atan(p.y-.10,p.x+.72);
             float fibril = .5+.5*cos(20.0*field_angle + 9.0*disturbance+2.2*solar_noise(normal*29.0)+.55*sin(phase));
             vec2 region = p*vec2(.65,1.05);
             float field_light = exp(-dot(region,region))*(1.0-spots);
             float facula = field_light*(.20+.68*fibril+.35*disturbance);
-            color = mix(color,vec3(1.0,.91,.52),min(facula,1.0));
+            color = mix(color,vec3(1.0,.91,.52),min(facula*strength,1.0));
         }
         // A few heavier outbursts pass through otherwise continuously lit arcades.
         float burst = pow(.5+.5*sin(cycle*79.0+id*2.8),22.0);
-        arches += solar_arcade(anchor,tangent,span,phase,across,ray,
+        arches += strength*solar_arcade(anchor,tangent,span,phase,across,ray,
                                r<1.0 ? -mu : 2.0,pixel,burst) * (.77+.48*burst);
     }
-    float line = 1.0-exp(-1.55*arches);
+    float line = 1.0-exp(-1.55*arches*resolve);
     vec3 base = min(color,vec3(1.0))*coverage + outer*(1.0-coverage)
               * (1.0-smoothstep(.48,.65,height));
-    return vec4(mix(base,vec3(1.0,.92,.58),line), mix(min(1.0,coverage+halo),1.0,line));
+    vec3 light = mix(base,vec3(1.0,.92,.58),line);
+    return vec4(stellar_tint(light,tint)*exposure, mix(min(1.0,coverage+halo),1.0,line));
+}
+
+// Unresolved catalog sprites have only photometry. Infer a broad class
+// from the linear tint without scheduling any per-object surface work.
+vec4 stellar_disk(vec3 ray, vec3 center, float angular_radius, vec2 clock, vec3 tint) {
+    float temperature = mix(3400.,5772.,smoothstep(.18,.83,tint.b))
+                       +4500.*smoothstep(.04,.37,tint.b-tint.r);
+    // A small, smooth display modulation survives filtering at a few pixels
+    // across. Use an integral harmonic for continuity at the idle-clock wrap.
+    float harmonic = 205.+floor(temperature*.016);
+    float glint = .98+.024*cos(harmonic*clock.y*(6.2831853/4096.)+2.*temperature*.001);
+    return stellar_surface(ray,center,angular_radius,clock,tint,vec4(1.,temperature,.65,glint),0.);
+}
+
+vec4 solar_disk(vec3 ray, vec3 center, float angular_radius, vec2 clock) {
+    // December 2019 minimum of Solar Cycle 25. A periodic envelope, not
+    // individual sunspot predictions. Keep the disk nearly constant in flux.
+    float phase = fract((clock.x-7288.)/(11.*365.25));
+    float activity = .55-.45*cos(6.2831853*phase);
+    return stellar_surface(ray,center,angular_radius,clock,SOL_TINT,
+                           vec4(1.,5772.,activity,1.+.0005*(activity-.55)),
+                           6.2831853*fract(clock.x/25.1));
+}
+
+// A bent ballistic stream from the inner face of the donor. Segment tests
+// are in the image plane, retaining foreshortening as the observer moves.
+vec4 gas_stream(vec3 p,vec3 ray,vec3 target,vec3 pole,vec2 clock_time){
+    float d=length(target);
+    vec3 along=target/max(d,.001);
+    vec3 lateral=normalize(cross(along,pole)+vec3(.0001));
+    float closest=1e4;
+    float progress=0.;
+    vec3 prev=along;
+    prev-=ray*dot(prev,ray);
+    for(int j=1;j<=20;j++){
+        float t=float(j)*.05;
+        vec3 next=along*mix(1.,d,t)+lateral*d*.085*sin(3.14159265*t);
+        next-=ray*dot(next,ray);
+        vec3 diff=next-prev;
+        float h=clamp(dot(p-prev,diff)/max(dot(diff,diff),1e-7),0.,1.);
+        float gap=length(p-prev-h*diff);
+        if(gap<closest){closest=gap;progress=t+(h-1.)*.05;}
+        prev=next;
+    }
+    float pulse=.75+.25*sin(progress*37.699112-clock_time.y*.92-clock_time.x*2.);
+    float alpha=pulse*exp(-pow(closest/.063,2.));
+    return vec4(mix(vec3(.98,.39,.11),vec3(.48,.79,1.),progress),1.)*alpha;
 }

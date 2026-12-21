@@ -1,4 +1,6 @@
 //! Background downloader and extractor for offline 3D globe / 2D map basemap assets.
+pub(super) mod astronomy;
+pub(super) mod gaia;
 pub(crate) mod nasadem;
 pub(super) mod viewfinder;
 
@@ -47,7 +49,9 @@ pub enum DownloadPack {
     HydroRivers,
     Sky,
     StarCatalog,
+    Astronomy(astronomy::Pack),
     MoonRelief,
+    MarsRelief,
     SolarSystem,
     World(solar::Id),
     DetailedTransportation,
@@ -68,7 +72,9 @@ impl DownloadPack {
             Self::LandCover => "Copernicus 300m Land Cover",
             Self::HydroRivers => "HydroRIVERS Global Network",
             Self::Sky => "Sky and Earth Lighting",
+            Self::Astronomy(pack) => pack.label,
             Self::StarCatalog => "Constellations and Star Catalog",
+            Self::MarsRelief => "Mars Elevation (NASA MOLA)",
             Self::MoonRelief => "Moon Elevation (NASA LOLA)",
             Self::SolarSystem => "Solar System Offline Data",
             Self::World(id) => solar::assets::name(id).unwrap_or("World Assets"),
@@ -104,8 +110,14 @@ fn solar_packs() -> &'static [(DownloadPack, u64)] {
                 sky::catalog::DOWNLOAD_BYTES as u64,
             ),
             (DownloadPack::MoonRelief, lunar_terrain::BYTES),
+            (DownloadPack::MarsRelief, solar::mars::BYTES),
         ]
         .into_iter()
+        .chain(
+            astronomy::PACKS
+                .iter()
+                .map(|&pack| (DownloadPack::Astronomy(pack), pack.mb * 1_000_000)),
+        )
         .chain(solar::assets::bulk_worlds().map(|(id, bytes)| (DownloadPack::World(id), bytes)))
         .collect()
     });
@@ -137,7 +149,9 @@ impl DownloadPack {
             Self::HydroRivers => status.has_hydrorivers,
             Self::Sky
             | Self::StarCatalog
+            | Self::Astronomy(_)
             | Self::MoonRelief
+            | Self::MarsRelief
             | Self::SolarSystem
             | Self::World(_)
             | Self::DetailedTransportation => true, // Verified by their own loaders.
@@ -224,7 +238,11 @@ impl DownloadPack {
                 ),
                 (
                     sky::MOON,
-                    "https://svs.gsfc.nasa.gov/vis/a000000/a004700/a004720/lroc_color_poles_2k.tif",
+                    "https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004700/a004720/lroc_color_poles_2k.tif",
+                ),
+                (
+                    sky::BLUE_MARBLE,
+                    "https://assets.science.nasa.gov/content/dam/science/esd/eo/content-feature/bluemarble/images/land_ocean_ice_cloud_2048.jpg",
                 ),
                 (
                     sky::NIGHT,
@@ -370,6 +388,7 @@ impl DownloadSession<'_> {
             return Err("Download cancelled".into());
         }
         match pack {
+            DownloadPack::Astronomy(pack) => self.astronomy(pack, base, span),
             DownloadPack::TerrainGebco => self.terrain(base, span),
             DownloadPack::Viewfinder => viewfinder::download(
                 self,
@@ -377,25 +396,45 @@ impl DownloadSession<'_> {
             ),
             DownloadPack::LandCover => self.land_cover(base, span),
             DownloadPack::DetailedTransportation => self.transportation(base, span),
-            DownloadPack::MoonRelief => self.download_checked_files(
-                Path::new(lunar_terrain::DIRECTORY),
-                lunar_terrain::FILES
-                    .into_iter()
-                    .map(|(name, url, size)| (name, url, size..=size)),
-                |_, _| true,
-                base,
-                span,
-            ),
-            DownloadPack::World(id) => {
-                let asset =
-                    solar::assets::Download::for_body(id).ok_or("No dataset for this body")?;
+            DownloadPack::MarsRelief | DownloadPack::MoonRelief => {
+                let (dir, files, verify): (_, &[_], fn(&str, &fs::File) -> bool) =
+                    if pack == DownloadPack::MarsRelief {
+                        (
+                            solar::mars::DIRECTORY,
+                            &solar::mars::FILES,
+                            solar::mars::verify,
+                        )
+                    } else {
+                        (lunar_terrain::DIRECTORY, &lunar_terrain::FILES, |_, _| true)
+                    };
                 self.download_checked_files(
-                    &asset.folder,
-                    [(asset.name, asset.url.as_str(), asset.size)],
-                    solar::assets::verify,
+                    Path::new(dir),
+                    files
+                        .iter()
+                        .map(|&(name, url, size)| (name, url, size..=size)),
+                    verify,
                     base,
                     span,
                 )
+            }
+            DownloadPack::World(id) => {
+                let asset =
+                    solar::assets::Download::for_body(id).ok_or("No dataset for this body")?;
+                let shape = solar::assets::Download::shape(id);
+                let shape_share = if shape.is_some() { 0.1 } else { 0. };
+                if let Some(file) = shape {
+                    self.world_file(file, base, span * shape_share)?;
+                }
+                let base = base + span * shape_share;
+                let span = span * (1. - shape_share);
+                if let Some(spec) = &asset.preparation {
+                    self.moon_map(&asset, spec, base, span * 0.95)?;
+                    if let Some(file) = solar::assets::Download::orbit(id) {
+                        self.world_file(file, base + span * 0.95, span * 0.05)?;
+                    }
+                    return Ok(());
+                }
+                self.world_file(asset, base, span)
             }
             DownloadPack::Sky | DownloadPack::StarCatalog => self.download_sky(
                 pack.files(self.config),
@@ -405,6 +444,21 @@ impl DownloadSession<'_> {
             ),
             _ => self.download_base_files(pack.files(self.config), base, span),
         }
+    }
+
+    fn world_file(
+        &self,
+        asset: solar::assets::Download,
+        base: f32,
+        span: f32,
+    ) -> Result<(), String> {
+        self.download_checked_files(
+            &asset.folder,
+            [(asset.name, asset.url.as_str(), asset.size)],
+            solar::assets::verify,
+            base,
+            span,
+        )
     }
 
     fn download_base_files(
@@ -474,6 +528,9 @@ impl DownloadSession<'_> {
                 !present
             })
             .collect();
+        if files.is_empty() {
+            return Ok(());
+        }
         let required: u64 = files.iter().map(|(_, _, sizes)| *sizes.end()).sum();
         require_space(self.remaining()?, required)?;
         let count = files.len().max(1) as f32;
@@ -665,6 +722,7 @@ impl DownloadSession<'_> {
 }
 
 pub struct AssetDownloader {
+    pub astronomy: astronomy::Inventory,
     pub assets_dir: PathBuf,
     pub terrain_override_dir: Option<PathBuf>,
     pub all_limit_bytes: u64,
@@ -687,6 +745,7 @@ impl AssetDownloader {
         let status = AssetStatus::default();
         let disk_usage_bytes = 0;
         Self {
+            astronomy: Default::default(),
             assets_dir,
             terrain_override_dir,
             all_limit_bytes: config.geography.max_assets_bytes,
@@ -757,8 +816,7 @@ impl AssetDownloader {
         static DOWNLOAD_WORKERS: LazyLock<BackgroundJobs> =
             LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Storage, 1, 2));
         let job = Task::start_unbounded(&DOWNLOAD_WORKERS, move |cancelled| {
-            let root = AssetDirectory::create(&assets_dir).map_err(|e| e.to_string())?;
-            let _owner = download_owner(&root)?;
+            let (root, _owner) = begin_download(&assets_dir)?;
             let limit = if pack == DownloadPack::All {
                 config.geography.max_assets_bytes
             } else {
@@ -776,7 +834,16 @@ impl AssetDownloader {
             if pack == DownloadPack::SolarSystem {
                 return session.solar();
             }
-            if matches!(pack, DownloadPack::World(_) | DownloadPack::MoonRelief) {
+            if pack == DownloadPack::StarCatalog {
+                session.run(DownloadPack::Sky, 0., 0.1)?;
+            }
+            if matches!(
+                pack,
+                DownloadPack::World(_)
+                    | DownloadPack::MoonRelief
+                    | DownloadPack::MarsRelief
+                    | DownloadPack::Astronomy(_)
+            ) {
                 session.run(pack, 0.0, 0.98)?;
                 return Ok(DownloadResult::World {
                     disk_usage_bytes: dir_size(&root.path()),
@@ -844,6 +911,12 @@ impl AssetDownloader {
 
 // GUI packs and bulk CLI runs share one exclusive writer for the entire asset
 // tree. The caller retains this guard until all accepted workers have drained.
+fn begin_download(path: &Path) -> Result<(AssetDirectory, fs::File), String> {
+    let root = AssetDirectory::create(path).map_err(|error| error.to_string())?;
+    let owner = download_owner(&root)?;
+    Ok((root, owner))
+}
+
 fn download_owner(root: &AssetDirectory) -> Result<fs::File, String> {
     let owner = fs::File::open(root.path()).map_err(|e| e.to_string())?;
     owner
@@ -878,7 +951,7 @@ fn geography_transport(
     Ok(request.args(["--proto", protocol, "--proto-redir", protocol]))
 }
 
-fn read_url(
+pub(super) fn read_url(
     url: &str,
     args: &[String],
     limit: usize,
@@ -1492,14 +1565,18 @@ mod tests {
             .collect();
         let expected: HashSet<_> = solar::assets::bulk_worlds().map(|(id, _)| id).collect();
         assert_eq!(planned, expected);
-        assert_eq!(planned.len(), solar_packs().len() - 3);
+        assert_eq!(
+            planned.len(),
+            solar_packs().len() - 4 - astronomy::PACKS.len()
+        );
         assert!(planned.contains(&399) && planned.contains(&599) && planned.contains(&505));
         assert!(
-            !planned.contains(&301),
-            "the sky pack already owns the lunar surface map"
+            planned.contains(&301),
+            "the focused lunar map is independent of the sky preview"
         );
         assert!(
-            solar_download_bytes() > lunar_terrain::BYTES && solar_download_bytes() < 4_000_000_000
+            solar_download_bytes() > lunar_terrain::BYTES + solar::mars::BYTES
+                && solar_download_bytes() < 8_000_000_000 + solar::mars::BYTES
         );
     }
 
@@ -1580,7 +1657,14 @@ mod tests {
         }
         let installed = root.path().join(sky::DIRECTORY);
         session.download_sky(files, false, 0.0, 1.0).unwrap();
-        for name in [sky::KERNEL, sky::EOP, sky::STARS, sky::MOON, sky::NIGHT] {
+        for name in [
+            sky::KERNEL,
+            sky::EOP,
+            sky::STARS,
+            sky::MOON,
+            sky::BLUE_MARBLE,
+            sky::NIGHT,
+        ] {
             let size = fs::metadata(installed.join(name)).unwrap().len();
             assert!(sky::asset_size(name).unwrap().contains(&size));
         }

@@ -1,0 +1,732 @@
+[
+  {
+    "name": "Sagittarius A*",
+    "category": "Galactic center",
+    "aliases": [
+      "Sgr A*",
+      "Sgr A",
+      "black hole",
+      "Milky Way center"
+    ],
+    "location": [
+      266.41684,
+      -29.00781,
+      8178
+    ],
+    "note": "The star S2 swings past the central black hole every sixteen years. Select the black hole to see its shadow against a faint, turbulent flow. Orbital precession is omitted.",
+    "source": "GRAVITY Collaboration · S-star orbits",
+    "bodies": [
+      {
+        "name": "Sagittarius A* · black hole",
+        "kind": "BlackHole",
+        "radius": 0.08482818098,
+        "temp": 0,
+        "mass": 4297000.0,
+        "detail": "Schwarzschild radius · approximate lensing, flow and spin geometry"
+      },
+      {
+        "name": "S2",
+        "kind": "Star",
+        "radius": 0.026972726,
+        "temp": 25000,
+        "mass": 14,
+        "orbit": [
+          1023,
+          0.88465,
+          5860.436250000001,
+          6712.92975,
+          134.7,
+          228.17,
+          66.12
+        ]
+      },
+      {
+        "name": "S38",
+        "kind": "Star",
+        "radius": 0.01395141,
+        "temp": 14000,
+        "mass": 0,
+        "orbit": [
+          1179,
+          0.8181,
+          7122.375,
+          1205.325,
+          168.69,
+          40.065,
+          122.43
+        ],
+        "detail": "Approximate phase and stellar properties"
+      }
+    ],
+    "pole": [
+      40,
+      25
+    ]
+  },
+  {
+    "name": "M87*",
+    "category": "Supermassive black hole",
+    "aliases": [
+      "M87",
+      "Virgo A",
+      "Messier 87",
+      "jet"
+    ],
+    "location": [
+      187.70593,
+      12.39112,
+      16800000
+    ],
+    "note": "A collimated jet emerges from the nucleus of the giant elliptical M87. The glowing plasma is a false-color model inspired by radio observations.",
+    "source": "Event Horizon Telescope · NASA / Hubble",
+    "bodies": [
+      {
+        "name": "M87*",
+        "kind": "Jet",
+        "radius": 128.31817,
+        "temp": 0,
+        "mass": 6500000000.0,
+        "detail": "Schwarzschild radius · approximate lensing, flow and spin geometry"
+      }
+    ],
+    "pole": [
+      17,
+      288
+    ]
+  },
+  {
+    "name": "Gaia BH1",
+    "category": "Dormant black hole",
+    "aliases": [
+      "black hole",
+      "Gaia BH1"
+    ],
+    "location": [
+      262.171,
+      -0.578,
+      480
+    ],
+    "note": "A quiet stellar black hole reveals itself through a companion’s wobble. Only background light outlines the shadow. No luminous disk is assumed.",
+    "source": "El-Badry et al. 2023 · approximate phase",
+    "bodies": [
+      {
+        "name": "Gaia BH1 · black hole",
+        "kind": "Dark",
+        "radius": 1.899108916e-07,
+        "temp": 0,
+        "mass": 9.62,
+        "detail": "Schwarzschild radius · approximate lensing, flow and spin geometry",
+        "orbit": [
+          -0.12,
+          0.45,
+          185.59,
+          0,
+          126,
+          98,
+          13
+        ]
+      },
+      {
+        "name": "Gaia BH1 companion",
+        "kind": "Star",
+        "radius": 0.00465047,
+        "temp": 5850,
+        "mass": 0.93,
+        "orbit": [
+          1.28,
+          0.45,
+          185.59,
+          0,
+          126,
+          98,
+          13
+        ]
+      }
+    ]
+  },
+  {
+    "name": "Cygnus X-1",
+    "category": "X-ray binary",
+    "aliases": [
+      "Cyg X-1",
+      "black hole",
+      "HDE 226868"
+    ],
+    "location": [
+      299.5903,
+      35.2016,
+      2220
+    ],
+    "note": "The blue supergiant feeds the compact object through a powerful stellar wind. Orbit orientation, phase and accretion geometry are illustrative.",
+    "source": "Miller-Jones et al. 2021",
+    "bodies": [
+      {
+        "name": "Cygnus X-1 · black hole",
+        "kind": "BlackHole",
+        "radius": 4.185146467e-07,
+        "temp": 0,
+        "mass": 21.2,
+        "detail": "Schwarzschild radius · approximate lensing, flow and spin geometry",
+        "orbit": [
+          -0.1602977346,
+          0.018,
+          5.59983,
+          0,
+          27.5,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "HDE 226868",
+        "kind": "Wind",
+        "radius": 0.103705481,
+        "temp": 31100,
+        "mass": 40.6,
+        "orbit": [
+          0.0837022654,
+          0.018,
+          5.59983,
+          0,
+          27.5,
+          0,
+          0
+        ]
+      }
+    ],
+    "pole": [
+      27.5,
+      0
+    ]
+  },
+  {
+    "name": "Luhman 16",
+    "category": "Brown dwarf binary",
+    "aliases": [
+      "Luhman 16 AB",
+      "WISE 1049",
+      "brown dwarfs"
+    ],
+    "location": [
+      162.3288,
+      -53.318,
+      1.996
+    ],
+    "note": "The warmer L dwarf and cooler T dwarf straddle a change in silicate cloud cover. The shifting belts are weather models. Radii, orbital phase and sky orientation are approximate.",
+    "source": "VLT / ESO · Luhman 16 astrometry",
+    "bodies": [
+      {
+        "name": "Luhman 16 A",
+        "kind": "Brown",
+        "radius": 0.000465047,
+        "temp": 1350,
+        "mass": 0.033,
+        "orbit": [
+          -1.595,
+          0.344,
+          10058.985,
+          3652,
+          79.92,
+          130,
+          130
+        ],
+        "spin": 25200,
+        "detail": "L7.5 · dusty atmosphere"
+      },
+      {
+        "name": "Luhman 16 B",
+        "kind": "Brown",
+        "radius": 0.000465047,
+        "temp": 1250,
+        "mass": 0.028,
+        "orbit": [
+          1.925,
+          0.344,
+          10058.985,
+          3652,
+          79.92,
+          130,
+          130
+        ],
+        "spin": 18180.0,
+        "detail": "T0.5 · patchy clouds"
+      }
+    ]
+  },
+  {
+    "name": "WISE 0855",
+    "category": "Y dwarf",
+    "aliases": [
+      "brown dwarf",
+      "WISE 0855−0714"
+    ],
+    "location": [
+      133.786,
+      -7.245,
+      2.28
+    ],
+    "note": "A very cold, isolated brown dwarf. The contrasting cloud decks represent infrared light, amplified for visibility. Size and weather are modeled.",
+    "source": "WISE / Spitzer · cold brown dwarf",
+    "bodies": [
+      {
+        "name": "WISE 0855",
+        "kind": "Brown",
+        "radius": 0.000465047,
+        "temp": 260,
+        "mass": 0
+      }
+    ]
+  },
+  {
+    "name": "HL Tauri",
+    "category": "Protoplanetary disk",
+    "aliases": [
+      "HL Tau",
+      "protostar",
+      "young star"
+    ],
+    "location": [
+      67.9105,
+      18.2327,
+      147
+    ],
+    "note": "Dust around this young star is sculpted into bright rings and narrow gaps. Gaps do not establish the presence of planets. The disk is shown in false color, with modeled infall and jets.",
+    "source": "ALMA Partnership 2015 · approximate gap radii in AU",
+    "bodies": [
+      {
+        "name": "HL Tauri disk",
+        "kind": "Nursery",
+        "radius": 110.0,
+        "temp": 0,
+        "mass": 0,
+        "profile": 1,
+        "detail": "Dust gaps near 13, 32, 42, 50, 64, 74 and 91 AU"
+      },
+      {
+        "name": "HL Tauri protostar",
+        "kind": "Star",
+        "radius": 0.01395141,
+        "temp": 4400,
+        "mass": 1.3,
+        "detail": "Modeled surface"
+      }
+    ],
+    "pole": [
+      46.7,
+      48
+    ]
+  },
+  {
+    "name": "W Ursae Majoris",
+    "category": "Contact binary",
+    "aliases": [
+      "W UMa",
+      "contact binary"
+    ],
+    "location": [
+      145.026,
+      55.953,
+      51
+    ],
+    "note": "Two stars share an envelope. The facing hemispheres stretch toward a common neck as they orbit together in about eight hours. The surface approximates Roche distortion.",
+    "source": "W UMa · rounded parameters, illustrative phase",
+    "bodies": [
+      {
+        "name": "W UMa A",
+        "kind": "Contact",
+        "radius": 0.005115517,
+        "temp": 5900,
+        "mass": 1.14,
+        "orbit": [
+          -0.0034822485,
+          0,
+          0.33364,
+          0,
+          86,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "W UMa B",
+        "kind": "Contact",
+        "radius": 0.0036273666,
+        "temp": 5850,
+        "mass": 0.55,
+        "orbit": [
+          0.0072177515,
+          0,
+          0.33364,
+          0,
+          86,
+          0,
+          0
+        ]
+      }
+    ]
+  },
+  {
+    "name": "T Coronae Borealis",
+    "category": "Recurrent nova",
+    "aliases": [
+      "T CrB",
+      "Blaze Star",
+      "cataclysmic variable",
+      "mass transfer"
+    ],
+    "location": [
+      239.875,
+      25.92,
+      806
+    ],
+    "note": "A red giant loses gas to a white dwarf. Follow the stream to its accretion disk. No prediction of the next nova is implied. Geometry and phase are illustrative.",
+    "source": "T CrB · rounded binary parameters",
+    "bodies": [
+      {
+        "name": "T CrB white dwarf",
+        "kind": "Accretor",
+        "radius": 1.860188e-05,
+        "temp": 60000,
+        "mass": 1.32,
+        "orbit": [
+          -0.4137931034,
+          0,
+          227.57,
+          0,
+          67,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "T CrB giant",
+        "kind": "Donor",
+        "radius": 0.34413478,
+        "temp": 3500,
+        "mass": 1.0,
+        "orbit": [
+          0.5462068966,
+          0,
+          227.57,
+          0,
+          67,
+          0,
+          0
+        ]
+      }
+    ],
+    "pole": [
+      67,
+      0
+    ]
+  },
+  {
+    "name": "Alpha Centauri triple",
+    "category": "Hierarchical triple",
+    "aliases": [
+      "Alpha Centauri ABC",
+      "Proxima orbit",
+      "Rigil Kentaurus triple"
+    ],
+    "location": [
+      219.902,
+      -60.834,
+      1.3319
+    ],
+    "note": "Proxima follows a much wider and poorly constrained orbit around the tight AB pair. The inner barycenter anchors this model. Select either inner star or search Alpha Centauri for the close pair.",
+    "source": "Akeson et al. 2021 · outer phase approximate",
+    "bodies": [
+      {
+        "name": "Alpha Cen A",
+        "kind": "Star",
+        "radius": 0.005661947225,
+        "temp": 5790,
+        "mass": 1.0788,
+        "orbit": [
+          -10.655584926,
+          0.51947,
+          29133.0705,
+          -16230.249,
+          79.243,
+          205.073,
+          231.519
+        ]
+      },
+      {
+        "name": "Alpha Cen B",
+        "kind": "Star",
+        "radius": 0.003995218777,
+        "temp": 5230,
+        "mass": 0.9092,
+        "orbit": [
+          12.6432523297,
+          0.51947,
+          29133.0705,
+          -16230.249,
+          79.243,
+          205.073,
+          231.519
+        ]
+      },
+      {
+        "name": "Proxima · outer orbit",
+        "kind": "Flare",
+        "radius": 0.00071617238,
+        "temp": 3000,
+        "mass": 0.122,
+        "orbit": [
+          8200,
+          0.497,
+          186642750.0,
+          -85103250.0,
+          124.9,
+          165,
+          151
+        ]
+      }
+    ]
+  },
+  {
+    "name": "Crab Nebula · 3D",
+    "category": "Supernova remnant",
+    "aliases": [
+      "M1",
+      "Crab Nebula",
+      "Crab remnant"
+    ],
+    "location": [
+      83.633,
+      22.014,
+      2000
+    ],
+    "note": "The central pulsar energizes a network of filaments inside this expanding shell. False-color volume. Approximate scale and expansion, with modeled depth and filaments.",
+    "source": "NASA / Chandra / Hubble · illustrative reconstruction",
+    "bodies": [
+      {
+        "name": "Crab Nebula · 3D",
+        "kind": "Shell",
+        "radius": 316205.0,
+        "temp": 0,
+        "mass": 0,
+        "profile": 1054
+      }
+    ],
+    "pole": [
+      58,
+      31
+    ]
+  },
+  {
+    "name": "Cassiopeia A",
+    "category": "Supernova remnant",
+    "aliases": [
+      "Cas A"
+    ],
+    "location": [
+      350.85,
+      58.815,
+      3400
+    ],
+    "note": "Clumps of ejecta and asymmetric jets cross a bright reverse shock. False-color volume. Approximate scale and expansion, with modeled depth and filaments.",
+    "source": "NASA / Chandra / Hubble · illustrative reconstruction",
+    "bodies": [
+      {
+        "name": "Cassiopeia A",
+        "kind": "Shell",
+        "radius": 518576.2,
+        "temp": 0,
+        "mass": 0,
+        "profile": 1680
+      }
+    ],
+    "pole": [
+      58,
+      31
+    ]
+  },
+  {
+    "name": "Tycho’s supernova",
+    "category": "Supernova remnant",
+    "aliases": [
+      "Tycho",
+      "SN 1572",
+      "Tycho's supernova remnant"
+    ],
+    "location": [
+      6.34,
+      64.14,
+      2800
+    ],
+    "note": "A nearly spherical blast wave surrounds the ejecta of a Type Ia explosion. False-color volume. Approximate scale and expansion, with modeled depth and filaments.",
+    "source": "NASA / Chandra / Hubble · illustrative reconstruction",
+    "bodies": [
+      {
+        "name": "Tycho’s supernova",
+        "kind": "Shell",
+        "radius": 632410.0,
+        "temp": 0,
+        "mass": 0,
+        "profile": 1572
+      }
+    ],
+    "pole": [
+      58,
+      31
+    ]
+  },
+  {
+    "name": "Veil Nebula",
+    "category": "Supernova remnant",
+    "aliases": [
+      "Cygnus Loop",
+      "NGC 6960"
+    ],
+    "location": [
+      312.75,
+      30.7,
+      640
+    ],
+    "note": "Thin, folded shocks trace the edges of a large cavity in Cygnus. False-color volume. Approximate scale and expansion, with modeled depth and filaments.",
+    "source": "NASA / Chandra / Hubble · illustrative reconstruction",
+    "bodies": [
+      {
+        "name": "Veil Nebula",
+        "kind": "Shell",
+        "radius": 3794460.0,
+        "temp": 0,
+        "mass": 0,
+        "profile": -8000
+      }
+    ],
+    "pole": [
+      58,
+      31
+    ]
+  },
+  {
+    "name": "SN 1987A",
+    "category": "Supernova remnant",
+    "aliases": [
+      "Supernova 1987A",
+      "1987A"
+    ],
+    "location": [
+      83.8667,
+      -69.2697,
+      51400
+    ],
+    "note": "The blast illuminates an inclined equatorial ring and two outer loops of older circumstellar gas. False-color volume. Approximate scale and expansion, with modeled depth and filaments.",
+    "source": "NASA / Chandra / Hubble · illustrative reconstruction",
+    "bodies": [
+      {
+        "name": "SN 1987A",
+        "kind": "Shell",
+        "radius": 91699.45,
+        "temp": 0,
+        "mass": 0,
+        "profile": 1987.145
+      }
+    ],
+    "pole": [
+      43,
+      5
+    ]
+  },
+  {
+    "name": "WR 124",
+    "category": "Wolf–Rayet star",
+    "aliases": [
+      "Wolf Rayet",
+      "M1-67"
+    ],
+    "location": [
+      288.03,
+      16.86,
+      4600
+    ],
+    "note": "A dense, fast wind shrouds the hot star. The streaming knots represent expelled material. Approximate radius and temperature.",
+    "source": "Stellar class model · rounded parameters",
+    "bodies": [
+      {
+        "name": "WR 124",
+        "kind": "Wind",
+        "radius": 0.05115517,
+        "temp": 45000,
+        "mass": 0
+      }
+    ]
+  },
+  {
+    "name": "CW Leonis",
+    "category": "Carbon star",
+    "aliases": [
+      "IRC+10216",
+      "carbon star"
+    ],
+    "location": [
+      146.989,
+      13.278,
+      125
+    ],
+    "note": "Carbon-rich dust veils this cool giant in concentric shells. Approximate radius and temperature.",
+    "source": "Stellar class model · rounded parameters",
+    "bodies": [
+      {
+        "name": "CW Leonis",
+        "kind": "Carbon",
+        "radius": 2.325235,
+        "temp": 2300,
+        "mass": 0
+      }
+    ]
+  },
+  {
+    "name": "Eta Carinae",
+    "category": "Luminous blue variable",
+    "aliases": [
+      "Eta Car",
+      "luminous blue variable",
+      "LBV"
+    ],
+    "location": [
+      161.265,
+      -59.685,
+      2300
+    ],
+    "note": "A massive, unstable star powers a bipolar outflow. This view isolates the primary. The outbursts are illustrative. Approximate radius and temperature.",
+    "source": "Stellar class model · rounded parameters",
+    "bodies": [
+      {
+        "name": "Eta Carinae",
+        "kind": "Eruptive",
+        "radius": 0.465047,
+        "temp": 20000,
+        "mass": 0
+      }
+    ]
+  },
+  {
+    "name": "UV Ceti",
+    "category": "Flare star",
+    "aliases": [
+      "flare star",
+      "Luyten 726-8 B"
+    ],
+    "location": [
+      24.76,
+      -17.95,
+      2.68
+    ],
+    "note": "The active red dwarf occasionally releases energy from a small region of its surface. Flare timing is illustrative. Approximate radius and temperature.",
+    "source": "Stellar class model · rounded parameters",
+    "bodies": [
+      {
+        "name": "UV Ceti",
+        "kind": "Flare",
+        "radius": 0.0007440752,
+        "temp": 2700,
+        "mass": 0
+      }
+    ]
+  }
+]

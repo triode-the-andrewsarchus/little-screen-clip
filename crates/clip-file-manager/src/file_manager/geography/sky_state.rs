@@ -1,7 +1,7 @@
 //! Sky assets, scene caching, and animated time transitions.
 
 use super::{
-    gpu, sky,
+    gpu, sky, solar,
     timeline::{self, interpolate_instant},
 };
 use crate::file_manager::geography_downloader::asset_workers;
@@ -21,6 +21,7 @@ pub(super) struct SkyState {
     pub(super) readable: bool,
     pub(super) constellations: bool,
     pub(super) lighting: bool,
+    pub(super) magnetic: std::collections::BTreeMap<solar::Id, solar::magnetic::Layers>,
     pub(super) error: Option<String>,
 }
 
@@ -40,6 +41,10 @@ impl SceneTransition {
 }
 
 impl SkyState {
+    pub(super) fn magnetic_layers(&self, id: solar::Id) -> solar::magnetic::Layers {
+        self.magnetic.get(&id).copied().unwrap_or_default()
+    }
+
     pub(super) fn is_loading(&self) -> bool {
         self.job.is_some()
     }
@@ -58,6 +63,7 @@ impl SkyState {
             readable: true,
             constellations: false,
             lighting: true,
+            magnetic: Default::default(),
             error: None,
         }
     }
@@ -119,7 +125,7 @@ impl SkyState {
         ctx: &egui::Context,
     ) {
         let visible = self.visible && frame.camera.globe_blend() > 0.0;
-        if self.assets.is_none() || !(visible || self.lighting || frame.moon_view) {
+        if !(visible || self.lighting || frame.moon_view) {
             return;
         }
         let manual = scrub
@@ -136,8 +142,17 @@ impl SkyState {
         frame.star_trail = scrub.map_or(star_trail, |preview| preview.star_trail);
         frame.show_sky = visible;
         frame.readable_sky = self.readable;
+        frame.auroras = self.magnetic_layers(solar::EARTH).auroras;
         frame.show_constellations = self.constellations;
-        frame.earth_lighting = self.lighting;
+        frame.earth_sun = if self.lighting {
+            frame
+                .sky
+                .as_ref()
+                .map(|scene| scene.sun)
+                .or_else(|| sky::estimated_sun(time))
+        } else {
+            None
+        };
     }
 
     fn scene_time(
@@ -208,6 +223,21 @@ fn scene_second(now: DateTime<Utc>) -> (DateTime<Utc>, std::time::Duration) {
 mod tests {
     use super::*;
     use chrono::TimeDelta;
+
+    #[test]
+    fn magnetic_layers_are_independent_for_each_world() {
+        let mut sky = SkyState::new();
+        assert!(!sky.magnetic_layers(solar::EARTH).field);
+        let earth = sky.magnetic.entry(solar::EARTH).or_default();
+        earth.field = true;
+        earth.auroras = false;
+        for id in [199, 503, 599, 699, 799, 899] {
+            let layers = sky.magnetic_layers(id);
+            assert!(!layers.field && layers.auroras);
+        }
+        assert!(!sky.magnetic_layers(solar::EARTH).auroras);
+        assert!(sky.magnetic_layers(solar::EARTH).field && sky.lighting);
+    }
 
     #[test]
     fn scene_ticks_preserve_leap_seconds_and_repaint_on_the_next_second() {

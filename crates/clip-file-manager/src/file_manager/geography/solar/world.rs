@@ -1,10 +1,12 @@
-use super::{Body, BodyColor, Id, SUN, assets, body, clock, satellites, scene_day, sunlight};
-use crate::file_manager::geography::{gpu, map_camera, sky, timeline};
+use super::{
+    Body, BodyColor, Id, SUN, SurfaceAxes, assets, body, clock, satellites, scene_day, sunlight,
+};
+use crate::file_manager::geography::{gpu, map_camera, sky, sky_state::SkyState, timeline};
 use eframe::egui::{self, Color32, FontId, Pos2, Rect};
 use little_clip_core::{
     geography::basemap::{
         GlobeCamera,
-        perspective::{Perspective, sphere_distance},
+        perspective::{Perspective, coordinates, sphere_distance, unit},
     },
     jobs::task::Task,
 };
@@ -13,7 +15,11 @@ use std::{path::Path, sync::Arc, time::Duration};
 pub(in crate::file_manager::geography) struct World {
     pub body: &'static Body,
     pub camera: GlobeCamera,
+    pub venus_radar: bool,
+    pub mars: super::mars::Terrain,
+    guide: super::info::Panel,
     middle: map_camera::MiddleDrag,
+    pub modeled_surface: bool,
     inspected: bool,
     job: Option<Task<Result<Option<assets::Assets>, String>>>,
     assets: Option<assets::Assets>,
@@ -25,12 +31,22 @@ pub(in crate::file_manager::geography) struct World {
 impl World {
     pub fn new(body: &'static Body) -> Self {
         let mut camera = map_camera::lunar_camera();
-        camera.center_lat = 21.0;
-        camera.zoom = initial_zoom(body.id);
+        // Quaoar's outer ring spans 7.5 body radii. Even at minimum zoom
+        // a low opening angle would clip the near side on a square canvas.
+        (camera.center_lat, camera.zoom) = match body.id {
+            2_050_000 => (88., little_clip_core::geography::basemap::MIN_MAP_ZOOM),
+            2_136_108 => (30., 0.34),
+            id if bands(id).is_empty() => (21., 1.),
+            _ => (21., 0.42),
+        };
         Self {
             body,
             camera,
+            venus_radar: false,
+            mars: Default::default(),
             middle: Default::default(),
+            guide: Default::default(),
+            modeled_surface: false,
             inspected: false,
             job: None,
             assets: None,
@@ -54,6 +70,7 @@ impl World {
         self.neighbors = None;
         self.neighbors_checked = false;
         self.inspected = false;
+        self.mars.reload();
         self.error = None;
     }
 
@@ -76,6 +93,9 @@ impl World {
                 Duration::from_secs(30),
                 move |_| assets::Assets::load(&cache, &root, id),
             ));
+        }
+        if self.body.id == 499 {
+            self.mars.poll(ctx, root, &self.camera);
         }
         self.poll_neighbors(root, cache);
         if self.job.is_some() || self.neighbors.is_some() {
@@ -121,21 +141,10 @@ impl World {
         self.assets.as_ref().is_some_and(|assets| assets.preferred)
     }
 
-    pub fn paint(
-        &self,
-        ui: &egui::Ui,
-        response: &egui::Response,
-        preview: timeline::Preview,
-        stars: Option<std::sync::Arc<sky::Assets>>,
-        constellations: bool,
-        cache: &Arc<assets::MapCache>,
-    ) -> Result<Option<Id>, String> {
+    fn surface_frame(&mut self, response: &egui::Response, cache: &assets::MapCache) -> Frame {
         let rect = response.rect;
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0, Color32::from_rgb(7, 10, 17));
-        if stars.is_none() {
-            super::paint_stars(&painter, rect);
-        }
+        self.mars
+            .align_camera(&mut self.camera, rect.size().into(), radius_m(self.body));
         let mut frame = Frame::new(
             self.body,
             self.camera,
@@ -144,42 +153,83 @@ impl World {
                 .or_else(|| cache.map(self.body.id, false))
                 .or_else(|| cache.preview(self.body.id)),
         );
+        self.modeled_surface = frame.material[0] != 0. && frame.texture.is_none();
+        frame.venus_radar = self.venus_radar && frame.texture.is_some();
+        frame.relief = self.mars.frame(response, &mut frame, &self.camera);
+        frame.relief = frame.relief.or_else(|| self.assets.as_ref()?.shape.clone());
+        frame
+    }
+
+    pub fn paint(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        preview: timeline::Preview,
+        sky: &SkyState,
+        cache: &Arc<assets::MapCache>,
+    ) -> Result<Option<Id>, String> {
+        let rect = response.rect;
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 0, Color32::from_rgb(7, 10, 17));
+        if sky.assets.is_none() && self.camera.globe_blend() > 0. {
+            super::paint_stars(&painter, rect);
+        }
+        let mut frame = self.surface_frame(response, cache);
         let animation = ui.input(|input| input.time);
         let time = preview.time;
         let day = scene_day(time);
-        let sun = sunlight(self.body, day);
-        frame.sun = sun.0;
-        frame.clock = clock(time, animation);
+        let sun = frame.focus(self.body, day, sky.lighting);
+        let layers = sky.magnetic_layers(self.body.id);
+        frame.auroras = layers.auroras;
         frame.directional_light = preview.directional_light;
+        if frame.map[2] > 0. {
+            gpu::paint_world_clipped(ui, rect, rect, frame)?;
+            return Ok(None);
+        }
         let lights = Backdrop {
+            solar_eye: solar_eye(self.body, day, frame.pose),
+            dust_chart: [0.; 4],
             axes: frame.pose.axes.map(|axis| axis.map(|v| v as f32)),
             fov: frame.pose.half_fov(),
             sun,
+            star_tint: None,
+            binary: None,
+            stellar: None,
+            surface: [0.; 4],
+            vega: false,
+            spin: 0.,
+            day,
+            detail_cutoff: 100.0,
+            star_target: None,
             directional_light: frame.directional_light,
             star_trail: preview.star_trail,
-            clock: frame.clock,
+            clock: clock(time, animation),
             brightness: 1.0,
-            assets: stars,
-            constellations,
+            sky_gain: 0.,
+            assets: sky.assets.clone(),
+            constellations: sky.constellations,
+            catalog_points: preview.star_trail.abs() < 0.00008,
+            star_eye: None,
+            epoch: Default::default(),
+            deep_stars: None,
         };
-        let sun_visible = self.body.id == SUN
-            || frame.pose.intersects_sphere(
-                sun.0.map(|v| f64::from(v) * 1e6),
-                f64::from(sun.1) * 1.65e6,
-                0.0,
-            );
-        if sun_visible {
-            ui.ctx().request_repaint_after(Duration::from_millis(33));
-        }
         let pose = frame.pose;
+        let shape = frame.shape();
         let (neighbors, distant) = self.paint_bodies(ui, rect, frame, day, &lights, cache)?;
+        if layers.field {
+            super::magnetic::paint(ui, rect, self.body, &self.camera, day);
+        }
         label_major_moons(&painter, &neighbors);
-        let target = pick_nearby(neighbors.iter().chain(&distant), pose, response)
-            .or_else(|| pick_sun(pose, sun, response));
+        if self.body.id == SUN {
+            self.guide
+                .star(ui.ctx(), rect, None, lights.assets.as_deref(), |_| {});
+        }
+        let target = pick_nearby(neighbors.iter().chain(&distant), pose, shape, response)
+            .or_else(|| pick_sun(pose, shape, sun, response));
         if target.is_none() {
             let exposed = |point: Pos2| {
-                let local = point - rect.min;
-                pose.ground(local.x, local.y).is_none()
+                let local = point - rect.center();
+                foreground(pose, shape, local).1.is_none()
             };
             lights.hover_star(response, exposed);
         }
@@ -195,11 +245,28 @@ impl World {
         lights: &Backdrop,
         cache: &Arc<assets::MapCache>,
     ) -> Result<(Vec<Nearby>, Vec<Nearby>), String> {
-        let neighbors = surroundings(self.body, frame.pose, rect, day);
-        let distant = distant_planets(self.body, frame.pose, rect, day);
+        let sun_visible = self.body.id == SUN
+            || frame.pose.intersects_sphere(
+                lights.sun.0.map(|v| f64::from(v) * 1e6),
+                f64::from(lights.sun.1) * 1.65e6,
+                0.0,
+            );
+        if sun_visible {
+            ui.ctx().request_repaint_after(Duration::from_millis(33));
+        }
+        let mut neighbors = surroundings(self.body, frame.pose, rect, day);
+        let mut distant = distant_planets(self.body, frame.pose, rect, day);
+        if frame.shape().is_some() {
+            for item in neighbors.iter_mut().chain(&mut distant) {
+                item.occluded = foreground(frame.pose, frame.shape(), item.point - rect.center())
+                    .1
+                    .is_some_and(|d| d < item.depth);
+            }
+        }
         if self.neighbors.is_none() {
-            cache.request_distant(
+            cache.request_maps(
                 ui.ctx(),
+                true,
                 distant
                     .iter()
                     .filter(|item| item.radius >= 2.5 && !item.occluded)
@@ -210,7 +277,7 @@ impl World {
             pose: frame.pose,
             canvas: rect,
             viewport: rect,
-            clock: frame.clock,
+            day: frame.day,
             directional_light: frame.directional_light,
         };
         gpu::paint_space(ui, rect, lights.clone())?;
@@ -248,7 +315,7 @@ fn paint_local_bodies(
         pose: frame.pose,
         canvas,
         viewport,
-        clock: frame.clock,
+        day: frame.day,
         directional_light: frame.directional_light,
     };
     let sun = frame.sun;
@@ -270,6 +337,27 @@ fn paint_local_bodies(
     gpu::paint_world_clipped(ui, canvas, viewport, frame)?;
     paint_side(false)?;
     Ok(())
+}
+
+/// Carry both the surface target and screen right across a flight boundary.
+/// Recomputing north from the target alone would roll the image on arrival.
+pub(in crate::file_manager::geography) fn reorient(
+    mut camera: GlobeCamera,
+    rotate: impl Fn([f64; 3]) -> [f64; 3],
+) -> GlobeCamera {
+    let target = unit(camera.center_lat, camera.center_lon);
+    let east = unit(0., camera.center_lon + 90.);
+    let north = unit(camera.center_lat + 90., camera.center_lon);
+    let (sin, cos) = camera.orbit.bearing.to_radians().sin_cos();
+    let right = rotate(std::array::from_fn(|i| cos * east[i] - sin * north[i]));
+    let (lat, lon) = coordinates(rotate(target));
+    let dot = |axis: [f64; 3]| right.into_iter().zip(axis).map(|(a, b)| a * b).sum::<f64>();
+    camera.center_lat = lat;
+    camera.center_lon = lon;
+    camera.orbit.bearing = (-dot(unit(lat + 90., lon)))
+        .atan2(dot(unit(0., lon + 90.)))
+        .to_degrees();
+    camera
 }
 
 /// The lens used while an orthographic chart becomes a focused globe.
@@ -321,7 +409,6 @@ impl Approach {
         ui: &egui::Ui,
         viewport: Rect,
         day: f64,
-        clock: [f32; 2],
         cache: &assets::MapCache,
     ) -> Result<(), String> {
         let canvas = self.canvas(viewport);
@@ -329,8 +416,8 @@ impl Approach {
         let texture = cache
             .map(self.body.id, false)
             .or_else(|| cache.preview(self.body.id));
-        let mut frame = Frame::from_pose(self.body, pose, self.camera.zoom as f32, texture);
-        frame.clock = clock;
+        let mut frame = Frame::from_pose(self.body, pose, texture);
+        frame.set_day(self.body, day);
         frame.sun = sunlight(self.body, day).0;
         let neighbors = surroundings(self.body, pose, canvas, day);
         paint_local_bodies(ui, canvas, viewport, frame, self.body, &neighbors, cache)?;
@@ -367,7 +454,7 @@ struct NearbyView {
     pose: Perspective,
     canvas: Rect,
     viewport: Rect,
-    clock: [f32; 2],
+    day: f64,
     directional_light: f32,
 }
 
@@ -383,7 +470,7 @@ impl Nearby {
             pose,
             canvas,
             viewport,
-            clock,
+            day,
             directional_light,
         } = *view;
         if self.display_radius / self.depth * pose.focal < 2.0 && bands(self.body.id).is_empty() {
@@ -394,11 +481,11 @@ impl Nearby {
             );
             return Ok(());
         }
-        let mut frame = Frame::from_pose(self.body, pose, 1.0, texture.cloned());
+        let mut frame = Frame::from_pose(self.body, pose, texture.cloned());
         frame.pose.eye =
             std::array::from_fn(|i| (pose.eye[i] - self.position[i]) / self.display_radius);
         frame.sun = sun;
-        frame.clock = clock;
+        frame.set_day(self.body, day);
         frame.directional_light = directional_light;
         // Preserve the canvas ray projection while restricting shader work to
         // the object's possible silhouette, including the outer edge of its rings.
@@ -457,22 +544,42 @@ fn projected_bounds(pose: Perspective, canvas: Rect, position: [f64; 3], radius:
     .intersect(canvas)
 }
 
-fn pick_nearby<'a>(
-    bodies: impl Iterator<Item = &'a Nearby>,
+/// Use the same affine ray transform as the triaxial globe shader.
+fn foreground(
     pose: Perspective,
-    response: &egui::Response,
-) -> Option<Id> {
-    let pointer = response
-        .hover_pos()
-        .or_else(|| response.interact_pointer_pos())?;
-    let offset = pointer - response.rect.center();
+    shape: Option<(SurfaceAxes, [f64; 3])>,
+    offset: egui::Vec2,
+) -> ([f64; 3], Option<f64>) {
     let [right, up, back] = pose.axes;
     let ray = std::array::from_fn::<_, 3, _>(|i| {
         (right[i] * f64::from(offset.x) - up[i] * f64::from(offset.y)) / pose.focal - back[i]
     });
     let norm = ray.iter().map(|v| v * v).sum::<f64>().sqrt();
     let ray = ray.map(|v| v / norm);
-    let foreground = sphere_distance(pose.eye, ray, 1.0).unwrap_or(f64::INFINITY);
+    let Some((surface, axes)) = shape else {
+        return (ray, sphere_distance(pose.eye, ray, 1.));
+    };
+    let scaled = |p| {
+        let local = surface.to_surface(p);
+        std::array::from_fn::<_, 3, _>(|i| local[i] / axes[i])
+    };
+    let direction = scaled(ray);
+    let k = direction.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let hit = sphere_distance(scaled(pose.eye), direction.map(|v| v / k), 1.);
+    (ray, hit.map(|t| t / k))
+}
+
+fn pick_nearby<'a>(
+    bodies: impl Iterator<Item = &'a Nearby>,
+    pose: Perspective,
+    shape: Option<(SurfaceAxes, [f64; 3])>,
+    response: &egui::Response,
+) -> Option<Id> {
+    let pointer = response
+        .hover_pos()
+        .or_else(|| response.interact_pointer_pos())?;
+    let (ray, front) = foreground(pose, shape, pointer - response.rect.center());
+    let foreground = front.unwrap_or(f64::INFINITY);
     let hit = bodies
         .filter_map(|moon| {
             let eye = std::array::from_fn(|i| pose.eye[i] - moon.position[i]);
@@ -489,7 +596,12 @@ fn pick_nearby<'a>(
     Some(hit.body.id)
 }
 
-fn pick_sun(pose: Perspective, sun: ([f32; 3], f32), response: &egui::Response) -> Option<Id> {
+fn pick_sun(
+    pose: Perspective,
+    shape: Option<(SurfaceAxes, [f64; 3])>,
+    sun: ([f32; 3], f32),
+    response: &egui::Response,
+) -> Option<Id> {
     let (direction, radius) = sun;
     if radius <= 0.0 {
         return None;
@@ -506,7 +618,9 @@ fn pick_sun(pose: Perspective, sun: ([f32; 3], f32), response: &egui::Response) 
         .sum::<f64>();
     let radius_px = (pose.focal * f64::from(radius) / depth.max(0.001)) as f32;
     if (point - egui::vec2(center[0], center[1])).length() > radius_px.max(5.0)
-        || pose.ground(point.x, point.y).is_some()
+        || foreground(pose, shape, pointer - response.rect.center())
+            .1
+            .is_some()
     {
         return None;
     }
@@ -631,64 +745,155 @@ fn visible_radius(body: &Body, display_radius: f64) -> f64 {
 }
 
 pub(super) fn outer_radius_factor(body: &Body) -> f32 {
-    let halo = atmosphere(body.id).map_or(1.0, |air| 1.0 + 6.0 * air.optics[0]);
+    let halo = body
+        .axis_ratios()
+        .into_iter()
+        .fold(effect_radius(body.id), |r, a| r.max(a as f32))
+        .max(atmosphere(body.id).map_or(1.0, |air| 1.0 + air.depth_km / air.radius_km));
     bands(body.id).last().map_or(halo, |band| {
         halo.max(band[1] / (radius_m(body) / 1000.0) as f32)
     })
 }
 
+// Rendering bounds for enhanced emissions and jets, in body radii.
+pub(in crate::file_manager::geography) fn effect_radius(id: Id) -> f32 {
+    match id {
+        199 => 3.6,
+        501 => 1.23,
+        502 => 1.16,
+        503 => 1.09,
+        602 => 2.35,
+        _ => 1.,
+    }
+}
+
 pub(in crate::file_manager::geography) struct Atmosphere {
-    pub tint: [f32; 3],
-    // Effective scale height in body radii, vertical optical depth, aerosol
-    // anisotropy and proportion of cool scattering at forward angles.
-    pub optics: [f32; 4],
+    pub radius_km: f32,
+    pub depth_km: f32,
 }
 
 pub(in crate::file_manager::geography) fn atmosphere(id: Id) -> Option<Atmosphere> {
-    // Representative visible-light profiles, guided by NASA planetary fact
-    // sheets and spacecraft color observations. For the giants the reference
-    // radius is the visible cloud deck, not the pressure datum.
-    let (tint, optics) = match id {
-        299 => ([1.00, 0.91, 0.72], [0.0026, 0.16, 0.76, 0.0]),
-        399 => ([0.35, 0.60, 1.00], [0.0013, 0.065, 0.38, 0.0]),
-        499 => ([0.89, 0.59, 0.35], [0.0031, 0.042, 0.73, 0.96]),
-        599 => ([0.73, 0.81, 0.92], [0.00085, 0.024, 0.60, 0.0]),
-        606 => ([0.98, 0.63, 0.31], [0.017, 0.19, 0.73, 0.72]),
-        699 => ([0.89, 0.81, 0.60], [0.0010, 0.033, 0.66, 0.0]),
-        799 => ([0.62, 0.91, 0.94], [0.0014, 0.038, 0.62, 0.0]),
-        801 => ([0.53, 0.72, 0.87], [0.010, 0.00045, 0.65, 0.0]),
-        899 => ([0.52, 0.77, 0.94], [0.0009, 0.030, 0.58, 0.0]),
-        999 => ([0.42, 0.64, 1.00], [0.032, 0.008, 0.77, 0.0]),
+    // Same outer boundary for ray integration, culling and approach. On Venus
+    // the opaque 3D disk represents the clouds at ~68 km, not the radar map.
+    let depth_km = match id {
+        299 => 32.,
+        399 => 96.,
+        499 => 80.,
+        606 => 600.,
+        801 => 36.,
+        999 => 235.,
         _ => return None,
     };
-    Some(Atmosphere { tint, optics })
-}
-
-pub(super) fn initial_zoom(id: Id) -> f64 {
-    if bands(id).is_empty() { 1.0 } else { 0.42 }
+    let radius_km = super::body(id)?.radius? as f32 + if id == 299 { 68. } else { 0. };
+    Some(Atmosphere {
+        radius_km,
+        depth_km,
+    })
 }
 
 fn radius_m(body: &Body) -> f64 {
     body.radius.unwrap_or(5.0) * 1000.0
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::file_manager::geography) struct BinaryScene {
+    pub focus: sky::binary::Focus,
+    /// Local inertial rays in AU, indexed A/B. Keep distance for occultation.
+    pub rays: [[f32; 3]; 2],
+    pub center: [f32; 3],
+    pub angular: [f32; 2],
+}
+
+impl BinaryScene {
+    pub fn near(&self) -> usize {
+        let depth = self
+            .rays
+            .map(|ray| ray.into_iter().map(|v| v * v).sum::<f32>());
+        usize::from(depth[1] < depth[0])
+    }
+
+    pub fn direction(&self, i: usize) -> [f32; 3] {
+        let [x, y, z] = self.rays[i];
+        let r = x.hypot(y).hypot(z).max(1e-20);
+        [x, 0.917482 * y + 0.397777 * z, -0.397777 * y + 0.917482 * z].map(|v| v / r)
+    }
+}
+
+pub(super) fn solar_eye(body: &Body, day: f64, pose: Perspective) -> [f32; 3] {
+    let center = super::position_au(body, day);
+    let radius_au = pose.radius_m / (1000. * super::AU_KM);
+    std::array::from_fn(|i| (center[i] + pose.eye[i] * radius_au) as f32)
+}
+
 #[derive(Clone)]
 pub(in crate::file_manager::geography) struct Backdrop {
+    pub dust_chart: [f32; 4],
+    pub solar_eye: [f32; 3],
     pub axes: [[f32; 3]; 3],
     pub fov: [f32; 2],
     pub sun: ([f32; 3], f32),
+    pub star_tint: Option<[f32; 3]>,
+    pub spin: f32,
+    pub surface: [f32; 4],
+    pub vega: bool,
+    pub binary: Option<BinaryScene>,
+    pub stellar: Option<sky::stellar::Scene>,
+    pub day: f64,
+    pub detail_cutoff: f32,
+    pub star_target: Option<([f32; 4], [f32; 3])>,
     pub directional_light: f32,
     pub star_trail: f32,
     pub clock: [f32; 2],
     pub brightness: f32,
+    pub sky_gain: f32,
     pub assets: Option<std::sync::Arc<sky::Assets>>,
     pub constellations: bool,
+    pub catalog_points: bool,
+    pub epoch: sky::cosmos::Epoch,
+    pub star_eye: Option<[f32; 3]>,
+    pub deep_stars: Option<Arc<[[f32; 8]]>>,
 }
 
 impl Backdrop {
+    pub(super) fn sun_ray(&self) -> Option<[f32; 3]> {
+        let eye = self.star_eye?;
+        Some(std::array::from_fn(|i| self.epoch.sun[i] - eye[i]))
+    }
+
+    pub(super) fn object_ray(&self, object: &sky::deep_sky::Object) -> [f32; 3] {
+        let shift = self.epoch.shift(object);
+        let eye = self
+            .star_eye
+            .map(|v| std::array::from_fn(|i| v[i] - shift[i]));
+        gpu::star_direction(object.direction(), Some(object.pc), eye)
+    }
+
     pub(in crate::file_manager::geography) fn inertial_axes(&self) -> [[f32; 3]; 3] {
-        self.axes
-            .map(|[x, y, z]| [x, 0.917482 * y - 0.397777 * z, 0.397777 * y + 0.917482 * z])
+        self.axes.map(to_inertial)
+    }
+
+    pub(in crate::file_manager::geography) fn sun_inertial(&self) -> [f32; 3] {
+        to_inertial(self.sun.0)
+    }
+
+    pub(in crate::file_manager::geography) fn sky_opacity(&self) -> f32 {
+        ((850. - self.distance_pc()) / 760.).clamp(0., 1.)
+    }
+
+    pub(in crate::file_manager::geography) fn distance_pc(&self) -> f32 {
+        self.star_eye.map_or(0., |[x, y, z]| x.hypot(y).hypot(z))
+    }
+
+    pub(in crate::file_manager::geography) fn star_exposure(&self) -> f32 {
+        let aperture = self.fov[0].min(self.fov[1]);
+        2.2 * (0.60 / aperture).max(1.0).powi(3).min(500_000.0)
+    }
+
+    pub(in crate::file_manager::geography) fn star_view(&self, rect: Rect) -> gpu::StarView {
+        gpu::StarView {
+            axes: self.inertial_axes(),
+            focal: rect.width() / (2.0 * self.fov[0]),
+        }
     }
 
     pub(super) fn hover_star(&self, response: &egui::Response, exposed: impl Fn(Pos2) -> bool) {
@@ -698,11 +903,10 @@ impl Backdrop {
         let Some(catalog) = self.assets.as_deref().and_then(sky::Assets::star_catalog) else {
             return;
         };
-        let view = gpu::StarView {
-            axes: self.inertial_axes(),
-            focal: response.rect.width() / (2.0 * self.fov[0]),
-        };
-        if let Some(star) = view.pick(catalog, response.rect, pointer, exposed) {
+        if let Some(star) =
+            self.star_view(response.rect)
+                .pick(catalog, response.rect, pointer, exposed)
+        {
             egui::Tooltip::for_widget(response)
                 .at_pointer()
                 .show(|ui| gpu::star_name(ui, star));
@@ -710,102 +914,284 @@ impl Backdrop {
     }
 }
 
+pub(super) fn to_inertial([x, y, z]: [f32; 3]) -> [f32; 3] {
+    [x, 0.917482 * y - 0.397777 * z, 0.397777 * y + 0.917482 * z]
+}
+
 pub(in crate::file_manager::geography) struct Frame {
     pub id: Id,
     pub pose: Perspective,
-    pub zoom: f32,
     pub color: [f32; 3],
+    pub material: [f32; 4],
     pub texture: Option<sky::Texture>,
-    pub bands: &'static [[f32; 3]],
+    pub bands: &'static [[f32; 4]],
     pub gas: bool,
+    pub venus_radar: bool,
+    pub relief: Option<super::mars::Relief>,
     pub sun: [f32; 3],
-    pub clock: [f32; 2],
-    pub ring_emphasis: f32,
+    pub day: f64,
+    pub surface: SurfaceAxes,
+    pub map: [f32; 4],
+    pub lighting: bool,
+    pub auroras: bool,
+    pub animation_seconds: f32,
+    pub ratios: [f64; 3],
     pub directional_light: f32,
 }
 
 impl Frame {
+    fn shape(&self) -> Option<(SurfaceAxes, [f64; 3])> {
+        (self.ratios != [1.; 3]).then_some((self.surface, self.ratios))
+    }
+
     pub fn new(
         body: &Body,
         camera: GlobeCamera,
         size: [f32; 2],
         texture: Option<sky::Texture>,
     ) -> Self {
-        Self::from_pose(
+        let mut frame = Self::from_pose(
             body,
             Perspective::new(&camera, size, radius_m(body)),
-            camera.zoom as f32,
             texture,
-        )
+        );
+        if camera.globe_blend() == 0. {
+            let [width, height] = size;
+            // Match the Earth camera's wrapped local equirectangular projection.
+            frame.map = [
+                camera.center_lon.to_radians(),
+                camera.center_lat.to_radians(),
+                std::f64::consts::PI * f64::from(width) / camera.world_width_px(width, height),
+                f64::from(height) / (2. * camera.scale_px(width, height)),
+            ]
+            .map(|n| n as f32);
+        }
+        frame
     }
 
-    fn from_pose(
+    pub(super) fn set_day(&mut self, body: &Body, day: f64) {
+        self.day = day;
+        self.surface = body.surface_axes(day);
+    }
+
+    pub(in crate::file_manager::geography) fn focus(
+        &mut self,
         body: &Body,
-        mut pose: Perspective,
-        zoom: f32,
-        texture: Option<sky::Texture>,
-    ) -> Self {
+        day: f64,
+        lighting: bool,
+    ) -> ([f32; 3], f32) {
+        self.set_day(body, day);
+        self.lighting = lighting;
+        let sun = sunlight(body, day);
+        self.sun = sun.0;
+        if self.ratios != [1.; 3] {
+            // Anchor the lens to the actual radial surface, including at the
+            // ends of the long axis. Keep the far-field framing centered.
+            let dot =
+                |a: [f64; 3], b: [f64; 3]| a.into_iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+            let [_, _, back] = self.pose.axes;
+            let distance = dot(self.pose.eye, back);
+            let target = std::array::from_fn(|i| self.pose.eye[i] - back[i] * distance);
+            let z = (1. - dot(target, target)).max(0.).sqrt();
+            let radial: [f64; 3] = std::array::from_fn(|i| target[i] + z * back[i]);
+            let scaled = std::array::from_fn(|i| radial[i] / self.ratios[i]);
+            let offset = if let Some(shape) = &self.relief {
+                let (lat, lon) = coordinates(radial);
+                shape.height(lat, lon) / self.pose.radius_m
+            } else {
+                1. / dot(scaled, scaled).sqrt() - 1.
+            };
+            let weight = (3. - distance).clamp(0., 1.);
+            self.pose.eye = std::array::from_fn(|i| self.pose.eye[i] + weight * radial[i] * offset);
+            let outside = if let Some(shape) = &self.relief {
+                let (lat, lon) = coordinates(self.pose.eye);
+                (1.000004 + shape.height(lat, lon) / self.pose.radius_m)
+                    / dot(self.pose.eye, self.pose.eye).sqrt()
+            } else {
+                let scaled = std::array::from_fn(|i| self.pose.eye[i] / self.ratios[i]);
+                1.000004 / dot(scaled, scaled).sqrt()
+            }
+            .max(1.);
+            self.pose.eye = self.pose.eye.map(|v| v * outside);
+        }
+        self.pose.eye = self.surface.to_space(self.pose.eye);
+        self.pose.axes = self.pose.axes.map(|axis| self.surface.to_space(axis));
+        sun
+    }
+
+    fn from_pose(body: &Body, mut pose: Perspective, texture: Option<sky::Texture>) -> Self {
         let color = body.color().to_array();
         pose.radius_m = radius_m(body);
         Self {
             id: body.id,
             pose,
-            zoom,
             color: [color[0], color[1], color[2]].map(|value| value as f32 / 255.0),
+            material: super::surface::model(body),
             texture,
             bands: bands(body.id),
+            venus_radar: false,
+            relief: None,
             gas: matches!(body.id, 599 | 699 | 799 | 899),
             sun: [0.811, 0.324, 0.487],
-            clock: [0.0; 2],
-            ring_emphasis: 1.0,
+            day: 0.0,
+            surface: SurfaceAxes::IDENTITY,
+            map: [0.; 4],
+            lighting: true,
+            auroras: true,
+            animation_seconds: 0.0,
+            ratios: body.axis_ratios(),
             directional_light: 1.0,
         }
     }
 }
 
-pub(in crate::file_manager::geography) fn bands(id: Id) -> &'static [[f32; 3]] {
-    // Inner and outer radii in km, with presentation opacity weights.
-    // NASA PDS Ring-Moon Systems Node and USGS Gazetteer planetary ring tables.
-    // Haumea's ring: Ortiz et al. (2017), https://doi.org/10.1038/nature24051.
-    match id {
-        599 => &[
-            [92_000., 122_500., 0.09],
-            [122_500., 129_000., 0.44],
-            [129_000., 182_000., 0.11],
-            [182_000., 226_000., 0.05],
-        ],
-        699 => &[
-            [67_000., 74_510., 0.19],
-            [74_658., 92_000., 0.43],
-            [92_000., 117_580., 0.75],
-            [122_170., 133_590., 0.57],
-            [133_618., 136_775., 0.53],
-            [140_180., 140_360., 0.42],
-        ],
-        799 => &[
-            [41_820., 41_865., 0.27],
-            [42_225., 42_245., 0.23],
-            [44_710., 44_755., 0.33],
-            [45_645., 45_680., 0.31],
-            [47_160., 47_200., 0.43],
-            [48_295., 48_345., 0.34],
-            [50_990., 51_185., 0.73],
-            [66_100., 69_900., 0.1],
-        ],
-        899 => &[
-            [41_700., 42_220., 0.21],
-            [53_150., 53_310., 0.34],
-            [53_500., 57_200., 0.13],
-            [61_900., 62_025., 0.5],
-        ],
-        2_136_108 => &[[2252., 2322., 0.48]],
-        _ => &[],
-    }
+// Inner and outer radii (km), representative normal optical depth, and
+// full thickness (km). Zero thickness denotes an unresolved sheet. The
+// source tables and uncertain parameters are in docs/examples/solar-system.
+pub(in crate::file_manager::geography) fn bands(id: Id) -> &'static [[f32; 4]] {
+    static RINGS: std::sync::LazyLock<std::collections::HashMap<Id, Vec<[f32; 4]>>> =
+        std::sync::LazyLock::new(|| {
+            serde_json::from_str(include_str!("rings.json")).expect("embedded ring profiles")
+        });
+    RINGS.get(&id).map_or(&[], Vec::as_slice)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optical_profiles_fit_the_shader_and_cover_the_known_systems() {
+        for id in [599, 699, 799, 899, 2_050_000, 2_136_108] {
+            let table = bands(id);
+            assert!((1..=16).contains(&table.len()));
+            assert!(table.windows(2).all(|pair| pair[0][1] <= pair[1][1]));
+            for &[inner, outer, tau, height] in table {
+                assert!(inner > body(id).unwrap().radius.unwrap() as f32);
+                assert!(outer > inner && tau > 0. && height >= 0.);
+            }
+        }
+        assert_eq!(bands(799).len(), 13);
+        assert_eq!(bands(699)[1][3], 0.01);
+        assert_eq!(bands(599)[0][3], 10000.);
+        assert!(bands(599).iter().all(|b| b[2] < 0.00001));
+        assert!(
+            bands(699)
+                .iter()
+                .all(|b| b[0] >= 133745. || b[1] <= 133423.)
+        );
+        assert!(bands(399).is_empty());
+    }
+
+    #[test]
+    fn dwarf_planet_entry_frames_the_outer_ring() {
+        // Haumea's ring is equatorial. Quaoar's ring pole lies within
+        // 13 degrees of the approximate spin axis used by the globe.
+        for (id, tilt) in [(2_050_000, 13), (2_136_108, 0)] {
+            let world = World::new(body(id).unwrap());
+            let pose = Perspective::new(&world.camera, [800., 800.], radius_m(world.body));
+            let outer = f64::from(outer_radius_factor(world.body));
+            for lat in -tilt..=tilt {
+                for lon in 0..360 {
+                    let point = unit(f64::from(lat), f64::from(lon)).map(|v| v * outer);
+                    let pixel = pose.project_position(point).unwrap();
+                    assert!(
+                        pixel.iter().all(|v| (0.0..800.).contains(v)),
+                        "{id} {pixel:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn giant_cloud_tops_have_rings_without_an_extra_atmospheric_shell() {
+        for id in [599, 699, 799, 899] {
+            assert!(atmosphere(id).is_none());
+            assert!(!bands(id).is_empty());
+        }
+        assert!(atmosphere(super::super::EARTH).is_some());
+    }
+
+    #[test]
+    fn triaxial_camera_clears_each_axis_and_picks_the_matching_surface() {
+        for target in super::super::bodies()
+            .iter()
+            .filter(|b| b.semiaxes_km.is_some())
+        {
+            for (i, (lat, lon)) in [(0., 0.), (0., 90.), (90., 0.)].into_iter().enumerate() {
+                let mut camera = map_camera::lunar_camera();
+                camera.center_lat = lat;
+                camera.center_lon = lon;
+                camera.zoom = 150.;
+                let mut frame = Frame::new(target, camera, [800., 600.], None);
+                frame.focus(target, 1234., true);
+                let eye = frame.surface.to_surface(frame.pose.eye);
+                let altitude = eye[i] - target.axis_ratios()[i];
+                assert!(altitude > 0. && altitude < 0.1);
+                let hit = foreground(frame.pose, frame.shape(), egui::Vec2::ZERO)
+                    .1
+                    .unwrap();
+                assert!((hit - altitude).abs() < 1e-7);
+            }
+        }
+    }
+
+    #[test]
+    fn focused_view_tracks_the_surface_and_preserves_flight_roll() {
+        let mut camera = map_camera::lunar_camera();
+        camera.center_lat = 58.;
+        camera.center_lon = -142.;
+        camera.orbit.tilt = 37.;
+        camera.orbit.bearing = 105.;
+        camera.zoom = 32.;
+        let size = [1280., 720.];
+        for id in [199, 299, 499, 599, 699, 799, 899, 999] {
+            let target = body(id).unwrap();
+            let arrival = target.surface_axes(9250.);
+            let local = reorient(camera, |v| arrival.to_surface(v));
+            let first = Perspective::new(&camera, size, radius_m(target));
+            let mut frame = Frame::new(target, local, size, None);
+            for day in [9250., 9250.1, 9230.] {
+                frame.pose = Perspective::new(&local, size, radius_m(target));
+                frame.focus(target, day, true);
+                let fixed = frame.surface;
+                for (actual, expected) in frame
+                    .pose
+                    .axes
+                    .into_iter()
+                    .chain([frame.pose.eye])
+                    .zip(first.axes.into_iter().chain([first.eye]))
+                {
+                    let projected = arrival.to_space(fixed.to_surface(actual));
+                    assert!(
+                        projected
+                            .into_iter()
+                            .zip(expected)
+                            .all(|(x, y)| (x - y).abs() < 1e-10)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flat_world_matches_earth_pan_scale_and_wrap_at_high_latitude() {
+        use little_clip_core::geography::basemap::ProjectionMode;
+        let camera = GlobeCamera {
+            mode: ProjectionMode::Map2D,
+            center_lat: 72.,
+            center_lon: 179.,
+            zoom: 18.,
+            ..Default::default()
+        };
+        let size = [1024., 768.];
+        let frame = Frame::new(body(499).unwrap(), camera, size, None);
+        let [lon, lat, w, h] = frame.map;
+        let [x, y] = camera.project(70., -178., size[0], size[1]).unwrap();
+        assert!(((lon + w * (2. * x / size[0] - 1.)).to_degrees() - 182.).abs() < 0.0001);
+        assert!(((lat + h * (1. - 2. * y / size[1])).to_degrees() - 70.).abs() < 0.0001);
+    }
 
     #[test]
     fn jupiter_approach_preserves_io_scale_and_ends_on_the_focused_camera() {
@@ -866,7 +1252,7 @@ mod tests {
         let pose = Perspective::new(&camera, rect.size().into(), radius_m(europa));
         let neighbor =
             project_moon(europa, jupiter, [-671_100.0, 25_000.0, 0.0], pose, rect).unwrap();
-        let frame = Frame::from_pose(jupiter, pose, 1.0, None);
+        let frame = Frame::from_pose(jupiter, pose, None);
         assert_eq!(frame.pose.half_fov(), pose.half_fov());
         assert_eq!(frame.pose.radius_m, radius_m(jupiter));
         assert_eq!(frame.bands, bands(jupiter.id));

@@ -5,11 +5,35 @@ use super::Viewer;
 use little_clip_core::{
     geography::{
         Kind,
-        basemap::{BasemapStyle, MAX_MAP_ZOOM, MIN_MAP_ZOOM, ProjectionMode},
+        basemap::{BasemapStyle, GlobeCamera, MAX_MAP_ZOOM, MIN_MAP_ZOOM, ProjectionMode},
     },
     palette::AppPalette,
 };
-use std::sync::Arc;
+
+fn projection_controls(
+    ui: &mut egui::Ui,
+    camera: &mut GlobeCamera,
+    lighting: &mut bool,
+    earth: bool,
+) {
+    for (label, mode) in [
+        ("Auto 3D→2D", ProjectionMode::Auto),
+        ("3D Globe", ProjectionMode::Globe3D),
+        ("2D Map", ProjectionMode::Map2D),
+    ] {
+        if !earth && mode == ProjectionMode::Auto {
+            continue;
+        }
+        let active = camera.mode == mode && (!earth || !camera.orbit.active());
+        if ui.selectable_label(active, label).clicked() {
+            camera.mode = mode;
+            camera.orbit = Default::default();
+        }
+    }
+    ui.checkbox(lighting, "Day and night").on_hover_text(
+        "Show the sunlit and night sides at the selected time. Turn off to see the entire surface.",
+    );
+}
 
 impl Viewer {
     pub(super) fn toolbar(
@@ -18,9 +42,7 @@ impl Viewer {
         palette: &AppPalette,
         show_zoom_controls: bool,
     ) {
-        if let Some(sight) = self.sight.as_ref() {
-            self.sky_toolbar(ui, palette, sight.title.clone());
-        } else if let Some(center) = self.solar_system.as_ref().map(|view| view.center) {
+        if let Some(center) = self.solar_system.as_ref().map(|view| view.center) {
             self.solar_toolbar(ui, palette, center);
         } else if self.moon_camera.is_some() {
             self.moon_toolbar(ui, palette);
@@ -29,20 +51,6 @@ impl Viewer {
         } else {
             self.earth_toolbar(ui, palette, show_zoom_controls);
         }
-    }
-
-    fn sky_toolbar(&mut self, ui: &mut egui::Ui, palette: &AppPalette, title: Arc<str>) {
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, "Return to Earth"))
-                .clicked()
-            {
-                self.select_solar_target(solar::EARTH, ui.ctx());
-            }
-            ui.separator();
-            ui.strong(title.as_ref());
-            self.shared_sky_controls(ui, palette);
-        });
     }
 
     fn moon_toolbar(&mut self, ui: &mut egui::Ui, palette: &AppPalette) {
@@ -107,22 +115,8 @@ impl Viewer {
         .count();
 
         ui.horizontal_wrapped(|ui| {
-            for (label, mode) in [
-                ("Auto 3D→2D", ProjectionMode::Auto),
-                ("3D Globe", ProjectionMode::Globe3D),
-                ("2D Map", ProjectionMode::Map2D),
-            ] {
-                if ui
-                    .selectable_label(
-                        self.camera.mode == mode && !self.camera.orbit.active(),
-                        label,
-                    )
-                    .clicked()
-                {
-                    self.camera.mode = mode;
-                    self.camera.orbit = Default::default();
-                }
-            }
+            projection_controls(ui,&mut self.camera,&mut self.sky.lighting,true);
+            self.sky.magnetic.entry(solar::EARTH).or_default().controls(ui, solar::EARTH, &self.camera);
             ui.separator();
             for (label, style) in [
                 ("Natural", BasemapStyle::Natural),
@@ -202,6 +196,20 @@ impl Viewer {
         ui.separator();
         ui.checkbox(&mut self.sky.constellations, "Constellations")
             .on_hover_text("Show Stellarium’s Modern figures. The star catalog is available in Assets & Licenses.");
+        if let Some(system) = self
+            .solar_system
+            .as_mut()
+            .filter(|system| system.center == solar::SUN)
+        {
+            system.small_body_overlays(ui);
+            if let Some(date) = ui
+                .menu_button("Comet flybys", |ui| system.flybys(ui))
+                .inner
+                .flatten()
+            {
+                self.timeline.jump_to(date);
+            }
+        }
         clip_ui::buttons::toggle(ui, &mut self.show_assets_panel, "Assets & Licenses…");
     }
 
@@ -213,7 +221,6 @@ impl Viewer {
                     egui::Checkbox::new(&mut self.sky.readable, "Larger sky objects"),
                 )
                 .on_hover_text("Enlarge the Sun and Moon up to 16×, with larger planet markers. Uses physical sizes during eclipses.");
-            ui.checkbox(&mut self.sky.lighting, "Day and night");
         }
     }
 
@@ -240,12 +247,67 @@ impl Viewer {
                 return;
             }
             ui.separator();
-            ui.strong(body.name);
-            if let Some(radius) = body.radius {
-                ui.label(format!("{radius:.1} km mean radius"));
+            if let Some(world) = self.world.as_mut().filter(|_| body.id != solar::SUN) {
+                projection_controls(ui, &mut world.camera, &mut self.sky.lighting, false);
+                self.sky
+                    .magnetic
+                    .entry(body.id)
+                    .or_default()
+                    .controls(ui, body.id, &world.camera);
+                match body.id {
+                    299 => {
+                        let available = world.texture().is_some();
+                        ui.separator();
+                        ui.selectable_value(&mut world.venus_radar, false, "Clouds")
+                            .on_hover_text(
+                                "Modeled visible cloud tops · applies to both projections",
+                            );
+                        ui.add_enabled_ui(available, |ui| {
+                            ui.selectable_value(&mut world.venus_radar, true, "Radar surface")
+                                .on_hover_text("Colorized surface relief beneath the clouds");
+                        })
+                        .response
+                        .on_disabled_hover_text("Download the Venus surface map first");
+                    }
+                    499 => world.mars.controls(ui),
+                    199 | 501 | 502 | 602 => {
+                        let description = match body.id {
+                            199 => "Sodium emission and anti-solar tail",
+                            501 => "Volcanic plumes and nightglow",
+                            502 => "UV oxygen glow and a speculative intermittent plume",
+                            _ => "South polar ice jets",
+                        };
+                        ui.weak("Enhanced FX").on_hover_text(format!(
+                            "{description} · modeled in 3D with day and night enabled"
+                        ));
+                    }
+                    _ => {}
+                }
+                ui.separator();
+            }
+            if self.planet_guide.is_none() {
+                ui.strong(body.name);
+                if let Some(radius) = body.radius {
+                    ui.label(format!("{radius:.1} km mean radius"));
+                }
             }
             self.shared_sky_controls(ui, palette);
             self.body_assets(ui, palette);
+            if body.id == 499 && self.world.as_ref().is_some_and(|w| w.mars.needs_download()) {
+                use crate::file_manager::geography_downloader::DownloadPack;
+                if self.downloader.active == Some(DownloadPack::MarsRelief) {
+                    self.download_progress(ui, palette);
+                } else if ui
+                    .add_enabled(
+                        self.downloader.active.is_none(),
+                        egui::Button::new("Download MOLA · 2.16 GB"),
+                    )
+                    .clicked()
+                {
+                    self.downloader
+                        .start(DownloadPack::MarsRelief, &self.config);
+                }
+            }
         });
     }
 
@@ -265,7 +327,12 @@ impl Viewer {
                 .add(clip_ui::buttons::ButtonRole::Secondary.for_ui(ui, earth_label))
                 .clicked()
             {
-                self.select_solar_target(solar::EARTH, ui.ctx());
+                if self.trajectory.is_some() {
+                    self.select_solar_target(solar::EARTH, ui.ctx());
+                } else {
+                    self.return_to_map();
+                    ui.ctx().request_repaint();
+                }
             }
             if center == solar::SUN
                 && let (Some(trajectory), Some(system)) = (&self.trajectory, &mut self.solar_system)

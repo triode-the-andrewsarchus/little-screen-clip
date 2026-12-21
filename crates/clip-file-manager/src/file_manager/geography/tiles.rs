@@ -26,7 +26,7 @@ const CPU_BUDGET: usize = 96 * 1024 * 1024;
 const DETAIL_BUDGET: usize = 64 * 1024 * 1024;
 const RIVER_BUDGET: usize = 64 * 1024 * 1024;
 static NEXT_SOURCE: AtomicU64 = AtomicU64::new(1);
-fn workers() -> &'static BackgroundJobs {
+pub(super) fn workers() -> &'static BackgroundJobs {
     static WORKERS: LazyLock<BackgroundJobs> =
         LazyLock::new(|| BackgroundJobs::shared(little_clip_core::jobs::Pool::Render, 2, 8));
     &WORKERS
@@ -44,6 +44,7 @@ pub(super) struct Tiles {
     pub range: [f32; 2],
     pub contour: Option<f32>,
     lunar: Lunar,
+    pub(super) mars: ElevationCheck,
 }
 
 pub(super) struct FrameOptions {
@@ -55,7 +56,43 @@ pub(super) struct FrameOptions {
 }
 
 #[derive(Default)]
+pub(super) struct ElevationCheck {
+    check: Option<Task<Result<bool, String>>>,
+    installed: Option<Result<bool, String>>,
+}
+
+impl ElevationCheck {
+    pub(super) fn poll(
+        &mut self,
+        ctx: &egui::Context,
+        root: &Path,
+        inspect: fn(&Path) -> Result<bool, String>,
+    ) -> Option<Result<bool, &str>> {
+        if self.installed.is_none() {
+            let check = self.check.get_or_insert_with(|| {
+                let root = root.to_owned();
+                let timeout = Duration::from_secs(15);
+                Task::start(workers(), timeout, move |_| inspect(&root))
+                    .with_response_deadline(timeout)
+            });
+            if let Some(result) = check.poll() {
+                self.check = None;
+                self.installed = Some(
+                    result.unwrap_or_else(|error| Err(format!("Elevation check failed: {error}"))),
+                );
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(80));
+            }
+        }
+        self.installed
+            .as_ref()
+            .map(|result| result.as_ref().copied().map_err(String::as_str))
+    }
+}
+
+#[derive(Default)]
 struct Lunar {
+    inventory: ElevationCheck,
     inspected: bool,
     id: u64,
     source: Option<Arc<lunar_terrain::Source>>,
@@ -69,6 +106,7 @@ impl Lunar {
         if let Some(result) = self.job.as_ref().and_then(Task::poll) {
             self.job = None;
             self.inspected = true;
+            self.inventory = Default::default();
             match result {
                 Ok(Ok(source)) => {
                     self.source = source;
@@ -147,6 +185,7 @@ impl Default for Tiles {
             range: [0.0, 1000.0],
             contour: None,
             lunar: Lunar::default(),
+            mars: Default::default(),
         }
     }
 }
@@ -261,12 +300,19 @@ impl Tiles {
         }
     }
 
-    pub(super) fn has_lunar_assets(&self) -> bool {
-        self.lunar.source.is_some() || self.lunar.error.is_some()
-    }
-
-    pub(super) fn inspecting_lunar_assets(&self) -> bool {
-        !self.lunar.inspected
+    pub(super) fn lunar_status(
+        &mut self,
+        ctx: &egui::Context,
+        root: &Path,
+    ) -> Option<Result<bool, &str>> {
+        let lunar = &mut self.lunar;
+        if lunar.inspected {
+            return Some(match &lunar.error {
+                Some(error) => Err(error),
+                None => Ok(lunar.source.is_some()),
+            });
+        }
+        lunar.inventory.poll(ctx, root, lunar_terrain::installed)
     }
 
     pub(super) fn lunar_height_at(&self, lat: f64, lon: f64) -> Option<f64> {
@@ -403,7 +449,8 @@ impl Tiles {
             planet_maps: Default::default(),
             readable_sky: false,
             show_constellations: false,
-            earth_lighting: false,
+            earth_sun: None,
+            auroras: true,
             directional_light: 1.0,
         }
     }
@@ -541,6 +588,44 @@ impl<K: Copy + Ord + Send + 'static, T: Send + 'static> TileCache<K, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lunar_inventory_works_without_ever_rendering_the_moon() {
+        let root = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut tiles = Tiles::default();
+        let check = |tiles: &mut Tiles| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Some(status) = tiles.lunar_status(&ctx, root.path()) {
+                    return status.map_err(str::to_owned);
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        assert_eq!(check(&mut tiles), Ok(false));
+        let dir = root.path().join(lunar_terrain::DIRECTORY);
+        std::fs::create_dir(&dir).unwrap();
+        // Sparse files deliberately cannot be decoded. Inventory is metadata only.
+        for (name, _, bytes) in lunar_terrain::FILES {
+            std::fs::File::create(dir.join(name))
+                .unwrap()
+                .set_len(bytes)
+                .unwrap();
+        }
+        tiles.notice_lunar_assets();
+        assert_eq!(check(&mut tiles), Ok(true));
+        assert!(tiles.lunar.job.is_none() && tiles.lunar.source.is_none());
+        let file = dir.join(lunar_terrain::FILES[0].0);
+        std::fs::write(&file, b"truncated").unwrap();
+        tiles.notice_lunar_assets();
+        assert_eq!(check(&mut tiles), Ok(false));
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(file).unwrap();
+        tiles.notice_lunar_assets();
+        assert!(check(&mut tiles).is_err());
+    }
+
     #[test]
     fn oversized_tiles_are_reported_once_without_blocking_the_next_view() {
         let mut cache = TileCache::<u8, Vec<u8>>::default();

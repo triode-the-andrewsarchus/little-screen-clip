@@ -329,6 +329,13 @@ impl State {
         profiling::function_scope!();
 
         self.egui_input.time = Some(self.start_time.elapsed().as_secs_f64());
+        // Keep the refresh estimate local to this viewport when the window
+        // moves between monitors. Winit reports millihertz when available.
+        self.egui_input.predicted_dt = window
+            .current_monitor()
+            .and_then(|monitor| monitor.refresh_rate_millihertz())
+            .filter(|&rate| rate > 0)
+            .map_or(1.0 / 60.0, |rate| 1000.0 / rate as f32);
 
         // On Windows, a minimized window will have 0 width and height.
         // See: https://github.com/rust-windowing/winit/issues/208
@@ -896,9 +903,14 @@ impl State {
                 modifiers: self.modifiers,
             });
 
-            // Middle-click pastes the PRIMARY selection on X11 and Wayland:
+            // A native PRIMARY read can block while the selection owner
+            // supplies data. Keep it out of middle-button canvas gestures.
             if pressed
                 && button == egui::PointerButton::Middle
+                && matches!(
+                    self.current_cursor_icon,
+                    Some(egui::CursorIcon::Text | egui::CursorIcon::VerticalText)
+                )
                 && let Some(text) = self.clipboard.get_primary_text()
                 && !text.is_empty()
             {

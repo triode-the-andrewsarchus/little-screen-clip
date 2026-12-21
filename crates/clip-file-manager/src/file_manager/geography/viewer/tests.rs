@@ -317,9 +317,106 @@ fn earth_toolbar_renders_cleanly_in_both_appearances() {
                 _ => None,
             })
             .collect();
-        assert!(texts.iter().any(|t| t == "Auto 3D→2D"), "{texts:?}");
+        for label in ["Auto 3D→2D", "2D Map", "3D Globe", "Day and night"] {
+            assert!(texts.iter().any(|t| t == label), "{texts:?}");
+        }
         assert!(texts.iter().any(|t| t.starts_with("Layers (")), "{texts:?}");
         assert!(texts.iter().any(|t| t == "Assets & Licenses…"), "{texts:?}");
         assert!(texts.iter().any(|t| t == "Fit map"), "{texts:?}");
     }
+}
+
+#[test]
+fn planet_guide_is_scoped_to_a_focused_world() {
+    let ctx = egui::Context::default();
+    let mut viewer = Viewer::for_photos(AppConfig::default());
+    assert!(viewer.planet_guide.is_none());
+    viewer.select_solar_target(solar::EARTH, &ctx);
+    assert!(viewer.planet_guide.is_some());
+    viewer.return_to_map();
+    assert!(viewer.planet_guide.is_none());
+    viewer.select_solar_target(699, &ctx);
+    assert!(viewer.planet_guide.is_some());
+    viewer.open_solar_system(699, &ctx);
+    assert!(viewer.planet_guide.is_none());
+    viewer.select_solar_target(499, &ctx);
+    viewer.fit_document();
+    assert!(viewer.planet_guide.is_none());
+}
+
+#[test]
+fn hubble_requires_a_find_selection_in_this_viewer() {
+    let ctx = egui::Context::default();
+    let mut viewer = Viewer::for_photos(AppConfig::default());
+    let mut results = finder::search(
+        "Hubble",
+        None,
+        None,
+        None,
+        &[],
+        &std::sync::atomic::AtomicBool::new(false),
+    );
+    assert!(!viewer.hubble_selected);
+    viewer.apply_found(results.remove(0), &ctx);
+    viewer.select_solar_target(solar::EARTH, &ctx);
+    assert!(viewer.hubble_selected);
+    assert!(!Viewer::for_photos(AppConfig::default()).hubble_selected);
+}
+
+#[test]
+fn eagle_inspector_and_lunar_map_link_to_each_other() {
+    let ctx = egui::Context::default();
+    let mut viewer = Viewer::for_photos(AppConfig::default());
+    viewer
+        .heliocentric_system(&ctx)
+        .select_mission(&solar::missions::EAGLE);
+    let colors = WorkbenchColors::from_palette(&AppPalette::default());
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200., 850.));
+    let frame = |viewer: &mut Viewer, events| {
+        let input = egui::RawInput {
+            screen_rect: Some(rect),
+            events,
+            ..Default::default()
+        };
+        clip_ui::test_support::run_frame(&ctx, input, |ctx| {
+            ctx.root_ui(|ui| {
+                if !viewer.paint_astronomy(ui, colors) {
+                    let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+                    viewer.paint_tranquility_base(ui, &response);
+                }
+            });
+        })
+    };
+    let click = |pos| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        vec![egui::Event::PointerMoved(pos), button(true), button(false)]
+    };
+    for _ in 0..3 {
+        frame(&mut viewer, vec![]);
+    }
+    let scene = frame(&mut viewer, vec![]);
+    let site = scene
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.galley.text() == "View site on Moon" => {
+                Some(text.pos + text.galley.size() * 0.5)
+            }
+            _ => None,
+        })
+        .expect("Eagle should offer the lunar site");
+    frame(&mut viewer, click(site));
+    let moon = viewer.moon_camera.expect("switched to the lunar map");
+    assert_eq!(
+        [moon.center_lat, moon.center_lon],
+        solar::missions::TRANQUILITY_BASE
+    );
+    frame(&mut viewer, vec![]);
+    frame(&mut viewer, click(rect.center()));
+    assert!(viewer.solar_system.is_some() && viewer.moon_camera.is_none());
 }
