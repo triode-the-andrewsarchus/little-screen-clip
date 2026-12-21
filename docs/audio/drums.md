@@ -17,6 +17,8 @@ A kit has 13 original positions and 16 flexible positions. Extended factory layo
 
 For two differently tuned snares, duplicate the first, then edit the copy in **Build**. For a pitched part, add a vibraphone, open **Focus** and click individual bars. The note buttons above the instrument also play the selected note. Strike again while it rings to hear overlapping notes. Right-click to damp the instrument. **Space** repeats the selected strike. On a handpan or tongue drum, choose a scale and play the center and eight surrounding fields.
 
+**Friction gong** · In **Kit pieces… → Add percussion**, choose **Gong**. Click to strike or drag across the face in Kit or Focus to rub. Move in a slow arc, then try the same arc closer to the edge. **Velocity** controls pressure. In **Build → Response**, adjust **Ball diameter** and **Grip**. A larger ball usually favors a lower tone. Right-click to damp. Releasing the pointer lets the gong keep ringing. A recorded performance preserves the path, speed and pressure. See the [recording comparisons](drum-calibration.md#recording-comparisons) for the measured differences.
+
 **Pad mapping** shows the starting MIDI note for each added piece. The two bongo heads, nine tuned fields or thirteen chromatic bars use consecutive incoming notes. Changing the pad number leaves the acoustic tuning alone. The workbench looks for a free range on addition. If the mapping overlaps, the original pads take priority, followed by the lowest numbered slot. Use **Find free range** or move an existing assignment to make space.
 
 | Piece | Listen for |

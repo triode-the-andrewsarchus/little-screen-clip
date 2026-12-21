@@ -8,21 +8,70 @@ The tests in `voice/percussion.rs` exercise the resonator before microphones, ro
 
 | Factory construction | Mode zero (Hz) | Peak | Body RMS |
 | --- | ---: | ---: | ---: |
-| Gong | 89.1 | 0.329 | 0.1533 |
-| Bongos | 279.9 | 0.596 | 0.1248 |
-| Djembe | 153.5 | 0.507 | 0.1229 |
-| Cabasa | 1974.8 | 0.172 | 0.0254 |
-| Cajón | 104.6 | 0.516 | 0.1248 |
-| Claves | 1974.1 | 0.449 | 0.0896 |
-| Cowbell | 683.3 | 0.774 | 0.1625 |
-| Handpan | 146.8 | 1.179 | 0.2949 |
-| Steel tongues | 146.8 | 1.302 | 0.3474 |
-| Wood block | 449.9 | 0.581 | 0.0783 |
-| Wood tongues | 146.8 | 0.879 | 0.2238 |
-| Xylophone | 261.6 | 0.689 | 0.1478 |
-| Vibraphone | 261.6 | 0.542 | 0.1233 |
+| Gong | 101.6 | 0.232 | 0.1139 |
+| Bongos | 349.4 | 0.566 | 0.1260 |
+| Djembe | 153.5 | 0.466 | 0.1464 |
+| Cabasa | 1974.8 | 0.177 | 0.0324 |
+| Cajón | 78.8 | 0.680 | 0.1738 |
+| Claves | 2166.6 | 0.529 | 0.1028 |
+| Cowbell | 683.3 | 0.758 | 0.1093 |
+| Handpan | 146.8 | 0.940 | 0.2660 |
+| Steel tongues | 146.8 | 1.832 | 0.4118 |
+| Wood block | 476.0 | 0.566 | 0.1118 |
+| Wood tongues | 146.8 | 0.676 | 0.2344 |
+| Xylophone | 261.6 | 1.013 | 0.2423 |
+| Vibraphone | 261.6 | 1.310 | 0.2882 |
 
-A separate test starts each pitched field from rest and projects its rendered body onto the target and both adjacent semitones from 20 to 200 ms. All 53 fields exceeded a 2× amplitude ratio against both neighbors. Additional tests check how the drumhead responds to tension, how bar and tube poles separate with 10% longer tubes, whether a second note preserves the first field’s motion, and whether damping stops future bead strikes. These are regression checks. The first damping test exposed continuing cabasa impacts after a choke. Choking now stops the bead excitation and damps the existing cylinder motion. The initial lossless tube calculation also overdamped the bar as coupling approached zero. The revised calculation uses both complex poles and follows the one nearest the uncoupled bar, including cases where the tube rings longer. Matching recordings of the new instruments with known construction and microphone positions remains open.
+A separate test starts each pitched field from rest and projects its rendered body onto the target and both adjacent semitones from 20 to 200 ms. All 53 fields exceeded a 2× amplitude ratio against both neighbors. Additional tests check how the drumhead responds to tension, how bar and tube poles separate with 10% longer tubes, whether a second note preserves the first field’s motion, and whether damping stops future bead strikes. These are regression checks. The first damping test exposed continuing cabasa impacts after a choke. Choking now stops the bead excitation and damps the existing cylinder motion. The initial lossless tube calculation also overdamped the bar as coupling approached zero. The revised calculation uses both complex poles and follows the one nearest the uncoupled bar, including cases where the tube rings longer. The product comparisons below use public demos. Validation with measured microphone locations and fully specified construction remains open.
+
+### Recording comparisons
+
+The [reference manifest](../../scripts/drum_percussion.csv) lists 35 excerpts from 29 files with product links and offsets. These are development references. The public demos include different hands, mallets, microphones, rooms, processing and sometimes overlapping notes. The individual [RAV player](https://ravvast.com/collections/rav-vast) assets are useful tonal targets. Their recording and editing chain is unknown. The [Iowa xylophone](https://theremin.music.uiowa.edu/MISxylophone.html) and [vibraphone](https://theremin.music.uiowa.edu/MISvibraphone.html) sequences provide separate mallets and dynamics.
+
+Run this at the fixture commit `9ae9ebefb` and again on the current tree using different new output directories. Supply local audio matching the manifest. The script needs FFmpeg, NumPy and SciPy. Its header explains how to extract audio from the product videos.
+
+```sh
+DRUM_RENDER_DIR=/tmp/drum-after cargo test --release --locked -p clip-workbench --lib render_percussion_comparisons -- --ignored
+python scripts/compare_percussion.py /path/to/references /tmp/drum-before /tmp/drum-after
+python scripts/compare_percussion.py --friction /path/to/references /tmp/drum-after
+```
+
+The harness strikes each fresh, dry voice at 0.72. It uses the first field unless specified, a 0.78 radius for edge strokes and 0.42 for gong comparisons. Wind gongs use a 15 mm crown without a rim or boss. The 40-inch Chau fixture uses a 40 mm crown, 60 mm rim and 140 mm boss. The cowbells use 203 × 99 and 114 × 73 mm. Nominal sizes come from the listings. Profiles, wall gauges and bell widths are estimates. Pitched fixtures use the nearest nominal note and equal temperament at A440.
+
+The comparison decodes mono at 24 kHz and aligns the attack at 10% of the local peak after a 40 Hz high pass for detection only. The first three columns after each identifier show the strongest local spectral peaks in Hz in a Hann window of 115 ms, extended to 320 ms for gongs, steel tongues and bars. The remaining columns are in dB. They measure the first 20 ms above 3.5 kHz relative to the first 100 ms broadband, the high band share in a 100 ms Hann window, the 110–210 ms level relative to 0–50 ms and, for the longer windows, 750–1,000 ms relative to 0–100 ms. Peak rank can swap between adjacent partials. A difference in strongest frequency need not be a tuning error.
+
+| Instrument and measurement | Recorded | Before | Revised |
+| --- | ---: | ---: | ---: |
+| Wind gongs, 24 and 32 inch, strongest Hz | 83 / 64 | 38 / 21 | 85 / 62 |
+| Chau gong, 40 inch, strongest Hz | 149 | 37 | 163 |
+| Bongos, high and low peaks across two pairs, Hz | 347–351 / 292–319 | 280 / 176 | 349 / 301 |
+| Djembe, center and edge, Hz | 62–67 / 229–288 | 154 / 245 | 64 / 245 |
+| Cabasa, high band share, dB | −0.1 | −3.1 | −0.2 |
+| Cajón, low peak, Hz | 75–78 | 106 | 79 |
+| Claves, early decay, dB | −26.4 to −25.9 | −30.3 | −25.9 |
+| Cowbell, large and small, early decay, dB | −27.5 / −23.4 | −9.9 / −9.6 | −24.0 / −23.6 |
+| Wood block, single F5 and set excerpt, Hz | 836 / 1,042 | 1,742 | 872 |
+| Handpan D3 / C4, early decay, dB | −2.3 / −3.2 | −3.0 / −2.8 | −2.7 / −2.6 |
+| Steel tongues F2 / A2, strongest Hz | 440 / 523 | 87 / 110 | 437 / 550 |
+| Wooden tongues D3 / C4, early decay, dB | −2.9 / −4.1 | −5.2 / −5.0 | −3.5 / −3.4 |
+| Xylophone F4 / C5, sustain, dB | −25.6 / −40.3 | −72.4 / −76.9 | −25.9 / −38.4 |
+| Vibraphone C4, two dynamics, sustain, dB | −2.3 / −3.9 | −31.2 | −4.1 |
+
+Across these 35 windows, median absolute early-decay error fell from 3.9 to 1.2 dB, improving in 30 windows. For the 13 longer examples, median absolute sustain error fell from 6.8 to 1.8 dB. Median absolute strongest-peak error fell from 43 to 3 Hz. That statistic includes instruments explicitly set to the measured note. It is particularly sensitive to which overtones dominate.
+
+A second pass spread the impact on the gong, handpan and wooden tongues over a finite contact time. The 24-inch gong’s attack band went from −21.8 to −39.4 dB against −43.2 dB recorded. Longer, quieter high-frequency scatter on skins and tuned fields then brought the median absolute high-band share error from 24.3 dB originally and 20.2 dB after contact shaping to 8.0 dB. The attack metric improved from 7.1 to 3.1 dB median absolute error. The remaining high-band mismatch is substantial, especially on hard xylophone attacks. A broadband tail cannot capture every high partial.
+
+The main changes are a diameter-dependent in-plane stiffness term alongside bending and crown stiffness in gongs, different head and opening radiation for the goblet and paired skins, lower cabasa shell participation at low frequency, and separate loss and excitation profiles for wood, bells and tuned fields. Short bar sustain came partly from excessive energy transfer into the lossy tube. Both complex poles remain. The steel tongue model uses a low register with strong higher partials and a more octave-dominated upper register. The transition at 156 Hz is an approximation.
+
+The model still misses the full spread of gong partials and some sympathetic notes in the handpan and wooden tongue demos. The larger cowbell has a strong recorded 998 Hz partial alongside 445 Hz. The simulated lower wall mode agrees at 446 Hz but its other wall rings near 1,137 Hz. The cajón tail remains short. These measurements cannot establish an exact product match or blind listening preference.
+
+### Friction mallets
+
+[Gongs Unlimited's 6 cm ball comparison](https://www.youtube.com/watch?v=Wvc7uI2HuAs&t=254s) demonstrates a 30-inch wind gong at 254 s and a 20-inch gong at 307 s. The 24-inch [Atlantis](https://www.youtube.com/watch?v=IOjazK31dyM) and 32-inch [Temple](https://www.youtube.com/watch?v=JawavvfFjrE) demos also list their mallets. The [friction instrument overview](https://barthopkin.com/adventures-in-friction/) describes the role of the compliant ball. Our contact law is a reduced velocity-weakening approximation. It projects plate velocity and applies impulses with the same weights. A finite difference across the patch approximates rocking of the stem. Its direction follows the drag. Larger balls suppress shorter wavelengths. The impulse is limited to the momentum required to equalize speeds. A stationary contact therefore cannot add energy. The stem compliance and normal velocity conversion are effective parameters, not measured coefficients.
+
+The dry `Rub20-60.wav` and `Rub30-60.wav` fixtures follow a 0.59-radius arc at 0.88 rad/s with 60 updates per second and 0.72 pressure. Excitation stops at three seconds. Using 450 ms Hann windows and the same peak measurement, the 20-inch reference near 310 and 313 s sustains about 97–100 Hz. The modeled 60 mm pass at 1.5 and 2.5 s peaks at 103 Hz. Around 257 and 264 s the 30-inch example emphasizes 75–76 Hz and includes an intermittent upper voice near 284 Hz. The same modeled pass stays near 64 Hz and misses much of that upper voice. Substituting the 30 mm ball moves the dominant mode to 319 Hz at 1.5 s. That is a sensitivity check. The video does not establish the precise pressure, angle, profile or trajectory.
+
+The first trial sometimes failed to speak within a second and could barely change registers. The revised contact develops an audible sustained response during a moving stroke. The tests exercise passive contact, lift without another pointer event, choking, previous kit defaults, and sample-exact replay of a moving gesture. The friction state belongs to the live gong. It does not play a separate recording.
 
 ### Model assumptions
 
