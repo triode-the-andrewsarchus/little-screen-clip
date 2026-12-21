@@ -602,6 +602,18 @@ fn comparison_kit(id: usize, r: f32, n: &str) -> Kit {
     kit
 }
 
+fn comparison_plates(id: usize, kit: &Kit) -> Plates {
+    use super::super::surface::construction::Request;
+    let mut plates = Plates::default();
+    if metal(id) && std::env::var_os("DRUM_RENDER_SOLVED").is_some() {
+        let piece = kit.pieces[id];
+        let design = metalwork::Design::preview(id, piece);
+        let solution = Request::new(id, piece, design).solve(&|| false).unwrap();
+        plates.set(id, Some(Arc::new(solution)));
+    }
+    plates
+}
+
 #[test]
 #[ignore = "write comparison WAVs to a new DRUM_RENDER_DIR"]
 fn render_drum_comparisons() {
@@ -631,6 +643,7 @@ fn render_drum_comparisons() {
         (3, 0.27, "tom2"),
         (4, 0.27, "tom3"),
         (HAT, 0., "closed"),
+        (HAT, 0., "hatroll"),
         (HAT, 0.5, "semi"),
         (HAT, 1., "open"),
         (CRASH, 0.82, "crash"),
@@ -642,6 +655,7 @@ fn render_drum_comparisons() {
         (SPLASH, 0.8, "splashgrab"),
         (RIDE, 0.6, "ride"),
         (RIDE, 0.12, "bell"),
+        (RIDE, 0.12, "bellroll"),
         (SNARE, 0.48, "rimshot"),
         (SNARE, 0.98, "side"),
         (HAT, 0., "foot"),
@@ -655,17 +669,22 @@ fn render_drum_comparisons() {
         (ROTO, 0.5, "roto"),
         (ROTO, 0.5, "pinstripe"),
     ] {
+        let kit = comparison_kit(id, r, n);
+        let plates = comparison_plates(id, &kit);
+        let kit = plates.voiced(kit);
+        let radius = if id == HAT { 0.64 } else { r };
+        let play = Play {
+            solo: if matches!(id, CRASH | CHINA | SPLASH) {
+                3
+            } else {
+                1
+            },
+            ..Default::default()
+        };
+        let state = Setup { kit, play };
+        let mut cache = scene::Cache::default();
         for (j, velocity) in [0.4, 0.73, 1.].into_iter().enumerate() {
-            let kit = comparison_kit(id, r, n);
-            let play = Play {
-                solo: if matches!(id, CRASH | CHINA | SPLASH) {
-                    3
-                } else {
-                    1
-                },
-                ..Default::default()
-            };
-            let mut e = Engine::new(Setup { kit, play }, Default::default());
+            let mut e = Engine::prepared(state, Default::default(), cache.start(&state, &plates));
             match n {
                 "rimshot" | "side" => e.voices[id].rim(kit.pieces[id], n == "side", velocity, 0.),
                 "foot" => e.voices[id].foot(velocity),
@@ -677,7 +696,7 @@ fn render_drum_comparisons() {
                     };
                     e.articulate(Action::Press(grip, r, velocity), 0., false);
                 }
-                _ => e.strike(id, if id == HAT { 0.64 } else { r }, velocity),
+                _ => e.strike(id, radius, velocity),
             }
             let mut writer =
                 hound::WavWriter::create(dir.join(format!("{n}-{j}.wav")), spec).unwrap();
@@ -690,7 +709,7 @@ fn render_drum_comparisons() {
             let mut next = strikes.next();
             for tick in 0..spec.sample_rate * if metal(id) { 9 } else { 4 } {
                 if next == Some(tick) {
-                    e.strike(id, r, velocity);
+                    e.strike(id, radius, velocity);
                     next = strikes.next();
                 }
                 if tick == spec.sample_rate * 290 / 1000 && n.ends_with("grab") {
