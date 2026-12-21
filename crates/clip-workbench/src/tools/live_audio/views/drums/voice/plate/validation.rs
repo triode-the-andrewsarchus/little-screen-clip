@@ -111,6 +111,65 @@ fn waves_at_the_sector_count_seat_at_troughs_with_an_open_air_path() {
 }
 
 #[test]
+fn stick_loads_the_top_before_the_bottom_and_rocks_the_pair_into_contact() {
+    let p = Kit::default().pieces[HAT];
+    for (mut p, mut v) in [(p, Voice::new(HAT, p)), on_blank(HAT, Template::Vent)] {
+        let lower = |v: &Voice| {
+            (1..PARTS)
+                .step_by(2)
+                .map(|k| v.bank.motion_squared(k))
+                .sum::<f32>()
+        };
+        for open in [1., 0.5] {
+            v.retire();
+            p.open = open;
+            v.configure(p);
+            v.hit(p, 0.8, 0.86, 0.);
+            v.impact(p);
+            assert_eq!(lower(&v), 0.);
+            let mut transmitted = 0_f32;
+            let mut swing = 0_f32;
+            for _ in 0..2400 {
+                v.frame(p, 0.);
+                swing = swing.max(v.hands.pivot.x[0].abs());
+                transmitted = transmitted.max(lower(&v));
+            }
+            assert!(swing > 0.);
+            assert_eq!(v.wash.rim_radiation > 0., open < 1.);
+            assert_eq!(transmitted > 0., open < 1., "{open} {transmitted}");
+        }
+    }
+}
+
+#[test]
+fn rim_work_matches_the_energy_removed_from_the_two_plates_and_clutch() {
+    let (_, mut v) = on_blank(HAT, Template::Wave);
+    let energy = |v: &Voice| {
+        let bending: f32 = (0..6)
+            .map(|k| v.bank.y.norm_squared(k) / v.bank.inverse_mass[k])
+            .sum();
+        0.5 * (bending + dot(v.hands.pivot.y, v.hands.pivot.y))
+    };
+    for sector in &v.rim_contact.sectors {
+        v.hands.pivot.x = sector.arm.map(|x| x * 0.05);
+        v.hands.pivot.y = sector.arm.map(|x| x * 0.1);
+        v.bank.y.clear(6);
+        let initial = energy(&v);
+        let loss = sector.collide(&v.modes, &mut v.bank, &mut v.hands.pivot, 0., 0.);
+        assert!(loss > 0.);
+        assert!((energy(&v) + loss - initial).abs() < 2e-6 * initial);
+        // Nonzero unresolved displacement cannot supply a closing speed.
+        v.bank.y.clear(6);
+        v.hands.pivot.y = [0.; 2];
+        assert_eq!(
+            sector.collide(&v.modes, &mut v.bank, &mut v.hands.pivot, 0., 1.),
+            0.
+        );
+        assert_eq!(energy(&v), 0.);
+    }
+}
+
+#[test]
 fn unpowered_collisions_with_a_flat_vented_lower_plate_transfer_but_cannot_add_energy() {
     let (mut p, mut v) = on_blank(HAT, Template::Vent);
     p.open = 0.;
@@ -119,9 +178,12 @@ fn unpowered_collisions_with_a_flat_vented_lower_plate_transfer_but_cannot_add_e
     assert!(s.bottom.as_ref().unwrap().profile.bell == 0.);
     assert_ne!(v.bank.inverse_mass[0], v.bank.inverse_mass[1]);
     let energy = |v: &Voice| {
-        (0..6)
-            .map(|k| v.bank.y.norm_squared(k) / v.bank.inverse_mass[k])
-            .sum::<f32>()
+        let pivot = &v.hands.pivot;
+        dot(pivot.x, pivot.x)
+            + dot(pivot.y, pivot.y)
+            + (0..6)
+                .map(|k| v.bank.y.norm_squared(k) / v.bank.inverse_mass[k])
+                .sum::<f32>()
     };
     for j in 0..SECTORS {
         v.noise = j as u32;

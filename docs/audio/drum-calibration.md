@@ -2946,3 +2946,79 @@ require correctly naming which source is simulated.
 Of 126 solved release comparisons, all were finite and nonzero.
 Only the 24 snare clips with wires enabled changed from 9b2cf2803.
 The largest level change was 0.053 dB on a soft rimshot.
+
+### Hi-hat clutch motion and rim impact work
+
+At d3ffc861d the tip directly loaded the lower plate with a gain
+of 0.65 times the closed fraction. At 74% open, three solved
+strikes at 64% radius and speeds 0.4, 0.73 and 1.0 never closed
+the local gap in the first second. The lower plate still received
+16.9% of the tip weighting. Conversely, an estimated random rim
+velocity could do work on a stationary pair.
+
+Now the tip loads the upper plate and two shared rocking axes.
+A uniform disc gives inertia MR²/4 about a diameter. This uses the
+solved mass when available but neglects nonuniform inertia. The
+18–34 Hz clutch resonance depends on mount firmness. The underside
+support stays fixed. At a sampled rim sector, both the approach
+and the inverse effective mass include the clutch and three
+bending families on each side. Roughness can close a gap. Only
+positive closing speed can transfer momentum. A normal impulse J
+removes Jv − J²/(2m_eff) from resolved kinetic energy. The same
+signed projections measure speed and apply the impulse, including
+when two tips load opposite sides of the clutch.
+
+| Opening | Samples transferring more than 1 µN s | Total work (mJ) |
+| --- | ---: | ---: |
+| Closed | 3716 | 32.07 |
+| 50% | 698 | 26.32 |
+| 74% | 88 | 9.24 |
+| 100% | 0 | 0 |
+
+These are three one-second traces combined in the mechanical
+trial before acoustic calibration. Adjacent samples can belong to
+one impact. Effective clearance, compliance and short-wave motion
+are estimates. One of 16 sectors is sampled per frame. The power
+envelope drives both local rattle and travelling waves without
+feeding back into the physical bank. The work identity applies
+only to the resolved collision. There is still statistical upper
+plate excitation, and the pedal linkage has its own impulses.
+
+Compare ENST close-mic isolated hits from drummer 2 (006, 007,
+005) and drummer 3 (007–010), five strikes each, to the three
+speeds above. Use median features per drummer and opening. Align
+at 12% of the first 99 ms peak after a 70 Hz high-pass. Measure
+level relative to the first window, strongest 50 Hz slice between
+625 Hz and 9.7 kHz, and six power shares with edges at 0, 600,
+1200, 3200, 5200, 7800 and 12000 Hz. Use 0, 15, 60, 140, 280, 500
+and 825 ms as boundaries, stopping at 280 ms for closed hits.
+Average absolute dB differences equally across features, windows,
+drummers and openings. Pedal positions and velocities are proxies.
+
+| Version | Closed | Half | Open | Wide | Mean |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| d3ffc861d | 2.66 | 3.79 | 2.89 | 3.76 | 3.28 |
+| Rocking and unilateral contact alone | 2.60 | 3.86 | 2.91 | 3.75 | 3.28 |
+| Including impact-driven short waves | 2.54 | 3.66 | 2.62 | 3.75 | 3.14 |
+
+The level error fell from 3.75 to 2.83 dB. Broadband noise alone
+gave 3.08 dB overall but reversed soft versus hard attack brightness
+and masked the returning waves. Reject that variant.
+
+Across 18 ENST excerpts, retain 511 hat strikes with 60 ms clearance
+before and 125 ms after from other hat notes. Allow the rest of
+the kit to play. With 0, 15, 55 and 125 ms boundaries, average
+errors fell from 4.55 to 4.43 dB at the close mic, 4.92 to 4.79
+overhead and 4.77 to 4.70 in the mix. The 101 closed-to-open
+transitions improved from 3.95 to 3.62 dB close. Open-to-closed
+was still 5.90 dB. On 23 MDB tracks the six-band level errors
+moved only from 2.77 to 2.76 and 3.21 to 3.20 dB in successive ten
+second windows. The highest band lost about 0.7 dB in both.
+Listening still exposes a hollow open ring. The wide-open model
+misses the strong pitched attack of drummer 3.
+
+All 126 solved release comparisons were finite and nonzero.
+Only the 15 hat clips changed. The loudest closed strike dropped
+2.79 dB in RMS level and the loudest half-open strike gained
+1.75 dB. The rotation is mechanical only, so the wireframe still
+shows bending without rigid clutch motion.

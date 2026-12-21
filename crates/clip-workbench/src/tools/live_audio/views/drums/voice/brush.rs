@@ -232,6 +232,9 @@ fn projection(
     });
     move |k, m| {
         let mut weights = [0.; 2];
+        if id == HAT && k % 2 == 1 {
+            return weights;
+        }
         for &(radius, theta, ref solved) in &spots {
             if radius > 1. {
                 continue;

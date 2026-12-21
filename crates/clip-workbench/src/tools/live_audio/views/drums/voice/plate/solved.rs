@@ -169,14 +169,11 @@ impl Voice {
         let patch = cutoff * (0.92 + 0.16 * lathe);
         for (k, shape) in field.into_iter().enumerate() {
             let m = self.modes[k];
-            let transfer = if self.id == HAT && k % 2 == 1 {
-                0.65 * (1. - p.open)
-            } else {
-                1.
-            };
-            let level =
-                transfer * m.weight * drive(self.id, p, r, solution.families[k], self.wash.drilled)
-                    / (1. + (m.hz / patch).powi(2));
+            if self.id == HAT && k % 2 == 1 {
+                continue;
+            }
+            let level = m.weight * drive(self.id, p, r, solution.families[k], self.wash.drilled)
+                / (1. + (m.hz / patch).powi(2));
             self.hands.points[0].tip.set(k, shape.map(|x| x * level));
         }
 

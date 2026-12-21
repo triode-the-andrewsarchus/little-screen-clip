@@ -39,6 +39,25 @@ fn collisions_share_the_surface_velocity_in_each_substep() {
 }
 
 #[test]
+fn opposite_contacts_share_clutch_motion_and_cancel_their_torque() {
+    let p = Kit::default().pieces[HAT];
+    let mut bank = Motion::default();
+    let mut pair = Pool::default();
+    for arm in [1., -1.] {
+        tap(&mut pair, &mut bank, [0.; 2], 0.7);
+        pair.points[0].arm = [arm, 0.];
+    }
+    let coupling = Mobility::new(&bank, 1, &pair.points[..2], [0.5, 0.]);
+    assert_eq!(coupling.speed[..2], [-0.5, 0.5]);
+    assert_eq!(coupling.cross[0][1], -1.);
+    for _ in 0..60 {
+        let impulses = pair.step(&mut bank, 1, p, 0.);
+        assert_eq!(impulses[0], impulses[1]);
+        assert_eq!(pair.pivot.y, [0.; 2]);
+    }
+}
+
+#[test]
 fn off_axis_hits_are_reciprocal_and_do_not_depend_on_dispatch_order() {
     let p = Kit::default().pieces[SNARE];
     let mut bank = Motion::default();
@@ -49,7 +68,7 @@ fn off_axis_hits_are_reciprocal_and_do_not_depend_on_dispatch_order() {
     let mut reversed = points.clone();
     reversed.points.swap(0, 1);
     let mut other = bank.clone();
-    let g = Mobility::new(&bank, 1, &points.points[..2]);
+    let g = Mobility::new(&bank, 1, &points.points[..2], points.pivot.y);
     assert!(g.cross[0][1] < 0.);
     assert_eq!(g.cross[1][0], g.cross[0][1]);
     for _ in 0..480 {

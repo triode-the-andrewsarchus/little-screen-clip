@@ -15,6 +15,8 @@ pub(super) struct Hand {
     pub tip: Axes<PARTS>,
     pub stick: Stick,
     pub plate: plate::Blow,
+    // Mass-normalized lever of this tip about the hi-hat clutch.
+    pub arm: Pair,
     pub deflection: f32,
     pub pressed: bool,
     pub elapsed: u32,
@@ -26,10 +28,24 @@ impl Hand {
         self.stick.active() || self.foot.is_some()
     }
 
-    fn yield_to_next(&self, bank: &mut Motion, count: usize) {
+    fn contact(&self, bank: &Motion, count: usize, pivot: Pair) -> Pair {
+        let [speed, mobility] = bank.contact(count, &self.tip);
+        [
+            speed + dot(self.arm, pivot),
+            mobility + dot(self.arm, self.arm),
+        ]
+    }
+
+    fn push(&self, bank: &mut Motion, count: usize, pivot: &mut Pair, impulse: f32) {
+        bank.impulse(count, &self.tip, impulse);
+        pivot[0] += self.arm[0] * impulse;
+        pivot[1] += self.arm[1] * impulse;
+    }
+
+    fn yield_to_next(&self, bank: &mut Motion, count: usize, pivot: &mut Pair) {
         if self.elapsed == 0 && self.stick.active() {
-            let [speed, mass] = bank.contact(count, &self.tip);
-            bank.impulse(count, &self.tip, self.stick.yield_impulse(speed, mass));
+            let [speed, mass] = self.contact(bank, count, *pivot);
+            self.push(bank, count, pivot, self.stick.yield_impulse(speed, mass));
         }
     }
 }
@@ -38,6 +54,7 @@ impl Hand {
 pub(super) struct Pool {
     // The newest tip also supplies the patch for the display / brush.
     pub points: [Hand; LIMIT],
+    pub pivot: Resonator,
     used: usize,
 }
 
@@ -45,6 +62,7 @@ impl Default for Pool {
     fn default() -> Self {
         Self {
             points: Default::default(),
+            pivot: Resonator::default(),
             used: 1,
         }
     }
@@ -63,6 +81,8 @@ impl Pool {
 
     pub fn clear(&mut self) {
         self.used = 1;
+        self.pivot.x = [0.; 2];
+        self.pivot.y = [0.; 2];
         self.points[0] = Hand::default();
     }
 
@@ -98,7 +118,7 @@ impl Pool {
                 (h.foot.is_none(), h.elapsed)
             })
             .unwrap_or(0);
-        self.points[index].yield_to_next(bank, count);
+        self.points[index].yield_to_next(bank, count, &mut self.pivot.y);
         index
     }
 
@@ -141,16 +161,16 @@ impl Pool {
         self.prune();
         let mut impulses = [0.; LIMIT];
         if self.used == 1 {
-            impulses[0] = single(&mut self.points[0], bank, count, p, load);
+            impulses[0] = single(&mut self.points[0], bank, count, p, load, &mut self.pivot.y);
         } else {
             let hands = &mut self.points[..self.used];
-            let mut surface = Mobility::new(bank, count, hands);
+            let mut surface = Mobility::new(bank, count, hands, self.pivot.y);
             impulses = surface.collide(hands);
             let support = surface.support(hands, p.beater, load);
             for (i, hand) in hands.iter().enumerate() {
                 let impulse = impulses[i] + support[i];
                 if impulse != 0. {
-                    bank.impulse(count, &hand.tip, impulse);
+                    hand.push(bank, count, &mut self.pivot.y, impulse);
                 }
             }
         }
@@ -158,21 +178,28 @@ impl Pool {
     }
 }
 
-fn single(h: &mut Hand, bank: &mut Motion, count: usize, p: Piece, load: f32) -> f32 {
+fn single(
+    h: &mut Hand,
+    bank: &mut Motion,
+    count: usize,
+    p: Piece,
+    load: f32,
+    pivot: &mut Pair,
+) -> f32 {
     if !h.loaded() {
         return 0.;
     }
-    let [speed, mass] = bank.contact(count, &h.tip);
+    let [speed, mass] = h.contact(bank, count, *pivot);
     h.elapsed = h.elapsed.saturating_add(1);
     if h.stick.active() {
         let j = h.stick.advance(speed, mass, DT);
-        bank.impulse(count, &h.tip, j);
+        h.push(bank, count, pivot, j);
         j
     } else {
         let [k, r] = p.beater.support(load, DT);
         let j = -(r * speed + k * h.deflection) * DT / (1. + mass * r * DT);
         h.deflection += DT * (speed + mass * j);
-        bank.impulse(count, &h.tip, j);
+        h.push(bank, count, pivot, j);
         0.
     }
 }
@@ -185,14 +212,15 @@ struct Mobility {
 }
 
 impl Mobility {
-    fn new(bank: &Motion, count: usize, hands: &[Hand]) -> Self {
+    fn new(bank: &Motion, count: usize, hands: &[Hand], pivot: Pair) -> Self {
         let mut surface = Self::default();
         for (i, h) in hands.iter().enumerate() {
-            [surface.speed[i], surface.cross[i][i]] = bank.contact(count, &h.tip);
+            [surface.speed[i], surface.cross[i][i]] = h.contact(bank, count, pivot);
             for (j, other) in hands[..i].iter().enumerate() {
-                let cross = (0..count)
-                    .map(|k| dot(h.tip.pair(k), other.tip.pair(k)) * bank.inverse_mass[k])
-                    .sum();
+                let cross = dot(h.arm, other.arm)
+                    + (0..count)
+                        .map(|k| dot(h.tip.pair(k), other.tip.pair(k)) * bank.inverse_mass[k])
+                        .sum::<f32>();
                 surface.cross[i][j] = cross;
                 surface.cross[j][i] = cross;
             }

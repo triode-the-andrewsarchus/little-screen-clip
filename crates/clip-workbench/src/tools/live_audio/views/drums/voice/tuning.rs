@@ -30,6 +30,7 @@ impl Voice {
             if self.id == HAT {
                 std::mem::swap(&mut self.aperture, &mut prepared.aperture);
                 self.rim_contact.retune(&prepared.rim_contact);
+                self.hands.pivot.retune(&prepared.hands.pivot);
                 // The clutch responds to the stick independently of pedal travel.
                 for (hoop, next) in self.hoop.iter_mut().zip(&prepared.hoop) {
                     hoop.retune(next);

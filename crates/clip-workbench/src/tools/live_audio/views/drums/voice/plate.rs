@@ -296,6 +296,16 @@ impl Voice {
         let mass = area * p.thickness * 8.86 * (1. - 2. * p.plate.taper / 3.);
         // Free-plate shapes are scaled to this same area-mean square.
         let modal_mass = (mass * 0.14).max(0.03);
+        if self.id == HAT {
+            // Two small rotations around a compliant clutch. For a thin
+            // disc I = MR²/4, so a unit-radius tip has lever R/sqrt(I).
+            let mass = self.construction.as_ref().map_or(mass, |s| s.top.mass);
+            let arm = 2. / mass.max(0.03).sqrt();
+            let mount = p.plate.mount;
+            self.hands
+                .pivot
+                .configure(18. + 16. * mount, 0.56 - 0.28 * mount, arm);
+        }
         for (k, m) in self.modes.iter_mut().enumerate() {
             let ratio = if self.id == HAT && k % 2 == 1 {
                 p.plate.bottom_ratio
@@ -319,6 +329,8 @@ impl Voice {
             self.bank.absorption[k] = 0.65 + 0.000118 * m.hz;
         }
         if let Some(gap) = &mut self.aperture {
+            self.rim_contact
+                .prepare(&self.bank, self.hands.pivot.params.weight);
             gap.tune(
                 &mut self.modes,
                 &mut self.bank,
@@ -452,13 +464,13 @@ impl Voice {
         // Only a blow delivered against touching rims launches this
         // scatter. Closing over a free stroke must brake its motion.
         self.wash.rim_drive = self.wash.pair_contact * (1. - p.open);
+        self.wash.pressure_loss = 0.;
         if p.tip == SHOULDER {
             self.wash.tip_band = 0.;
             return;
         }
         self.wash.tip_band = v + 0.12 * tilt;
         if p.stick >= 4 {
-            self.wash.pressure_loss = 0.;
             return;
         }
         let excitation = &mut self.hands.points[0].plate.excitation;
@@ -580,21 +592,35 @@ impl Voice {
         } else {
             0.
         };
-        let flange = ((r - 1. + g.lip) / g.lip.max(0.001)).clamp(0., 1.);
         self.shoulder = self.id == HAT && p.stick < 4 && p.tip == SHOULDER;
         self.hands.points[0].plate.bow = self.wash.bow;
         self.hands.points[0].plate.shoulder = self.shoulder;
         self.hands.points[0].stick = Stick::plate(p, v);
+        if self.id == HAT {
+            let (s, c) = angle.sin_cos();
+            let lever = r * self.hands.pivot.params.weight;
+            self.hands.points[0].arm = [lever * c, lever * s];
+        }
         let hardness = p.hardness();
         // A finite tip patch averages short bending wavelengths. The
         // temporal rolloff comes from the actual contact in Voice::impact.
         let cutoff = 26000. * hardness;
         self.glide = 0.002 * v;
-        if self.load_solved_tip(p, cutoff, bell) {
-            return;
+        if !self.load_solved_tip(p, cutoff, bell) {
+            self.load_analytical_tip(p, r, angle, cutoff, bell);
         }
+    }
+
+    fn load_analytical_tip(&mut self, p: Piece, r: f32, angle: f32, cutoff: f32, bell: f32) {
+        let g = p.plate;
+        let flange = ((r - 1. + g.lip) / g.lip.max(0.001)).clamp(0., 1.);
         for k in 0..self.count {
             let scatter = self.rand();
+            // The stick touches only the upper surface. Only rim
+            // collisions can deliver that strike to the lower one.
+            if self.id == HAT && k % 2 == 1 {
+                continue;
+            }
             let m = &mut self.modes[k];
             let bell_gain = bell * cup_contact(self.id, m.hz, p);
             let tip = 1. / (1. + (m.hz / cutoff).powi(2));
@@ -632,14 +658,9 @@ impl Voice {
                 edge
             };
             let pressure = (edge + bell_gain + flex) * texture * tip;
-            let transfer = if self.id == HAT && k % 2 == 1 {
-                0.65 * (1. - p.open)
-            } else {
-                1.
-            };
             // Project and excite with the same coefficients. A plate
             // moving toward the tip compresses it more on a second hit.
-            let level = pressure * m.weight * transfer;
+            let level = pressure * m.weight;
             let (s, c) = (angle * order as f32).sin_cos();
             self.hands.points[0].tip.set(k, [level * c, level * s]);
         }
@@ -704,26 +725,18 @@ impl Voice {
         // histories independent when alternating between articulations.
         let free = p.open.powi(10);
         let flex = self.wash.hat_ring * (1. - 0.14 * free) + self.wash.fast * (1. - 0.85 * free);
-        let flex = noise * flex * 0.006 * p.open.powi(2);
+        // A shoulder hit also drags the bow as the rims graze. Drive
+        // only the top from this unresolved motion. The lower plate
+        // responds through the unilateral constraint below.
+        let flex = noise * 0.006 * (flex * p.open.powi(2) + self.wash.radiated * (1. - free));
         let rough = noise * (self.wash.radiated + self.wash.hat_ring * 0.42);
-        let impulse = sector.collision(
-            &self.modes,
-            &self.bank,
-            p.open,
-            self.wash.pair_contact,
-            rough,
-        );
-        // Only the upper plate receives diffuse stick excitation. A
-        // collision transfers equal and opposite momentum at this point.
-        let ratio = if self.construction.is_some() {
-            self.bank.inverse_mass[0] / self.bank.inverse_mass[1]
-        } else {
-            p.plate.bottom_ratio
-        };
-        for (k, normal) in sector.basis.iter().enumerate() {
-            self.bank.y.add(2 * k, flex - impulse * ratio, *normal);
-            self.bank.y.add(2 * k + 1, impulse, sector.lower[k]);
+        let pivot = &mut self.hands.pivot;
+        pivot.step(1. - self.grip.loss);
+        for (k, &normal) in sector.basis.iter().enumerate() {
+            self.bank.y.add(2 * k, flex, normal);
         }
+        let lost = sector.collide(&self.modes, &mut self.bank, pivot, p.open, rough);
+        self.wash.rim_energy = (self.wash.rim_energy + lost).min(0.05);
     }
 }
 
@@ -1601,6 +1614,8 @@ pub(super) struct Wash {
     pub(super) tip_band: f32,
     bow: f32,
     hat_ring: f32,
+    rim_energy: f32,
+    rim_radiation: f32,
     rim_drive: f32,
     pressure_loss: f32,
     pub(super) rebound: f32,
@@ -1658,6 +1673,8 @@ impl Wash {
             m.y = [0.; 2];
         }
         self.hat_ring = 0.;
+        self.rim_energy = 0.;
+        self.rim_radiation = 0.;
         self.rim_drive = 0.;
         self.pressure_loss = 0.;
         self.rebound = 0.;
@@ -1817,6 +1834,24 @@ impl Wash {
         self.radiated * ((hiss - self.smooth * 0.8) * (2.10 - 0.72 * contact))
     }
 
+    // Scatter the energy lost in rim impacts over short waves. Smooth
+    // their power over ~10 ms and apply pressure loss to existing
+    // motion too. No return to the mechanical bank from this path.
+    fn rim_sound(&mut self, loss: f32, hiss: f32) -> f32 {
+        self.rim_energy *= loss * loss * (0.9995 - 2. * self.pressure_loss);
+        self.rim_radiation += 0.002 * (self.rim_energy - self.rim_radiation);
+        if self.rim_radiation < 1e-24 && self.rim_energy < 1e-24 {
+            self.rim_energy = 0.;
+            self.rim_radiation = 0.;
+            return 0.;
+        }
+        // Weak contacts rub, sharper impacts excite shorter waves.
+        // The crossover at 3.6 mJ and radiation gain are estimates.
+        let hard = self.rim_radiation / (self.rim_radiation + 0.0036);
+        let grain = hard * hiss + (0.6 - hard) * self.smooth;
+        5. * self.rim_radiation.sqrt() * grain
+    }
+
     pub fn hat(
         &mut self,
         hiss: f32,
@@ -1862,12 +1897,11 @@ impl Wash {
         let tip_drive = 1.32 * spray + (1.85 + 1.25 * contact) * tip;
         let stick_drive = tip_drive + 0.91 * self.radiated;
         let drive = hiss * (stick_drive * (1. - 0.08 * contact) + 0.86 * sizzle);
-        // Short waves scatter from touching edges. The local rattle
-        // depends on the closure and survives a soft stroke.
-        let rubbing = contact
-            * ((1.52 - 0.68 * touch) * spray + 0.88 * self.radiated + (6.1 - 5.4 * touch) * tip);
+        let rattle = self.rim_sound(loss, hiss);
+        // The clamped tip still has a prompt attack before the rims
+        // transfer any appreciable energy to the travelling waves.
         let grain = foot_noise + (hiss - foot_noise) * (2.48 * touch - 0.81);
-        let rattle = rubbing * (grain - self.smooth);
+        let attack = contact * tip * (grain - self.smooth);
         // The foot and stick excite the same upper bending clusters.
         // Keep the rim response out of the stick hardness filter.
         let rim = 0.65 * burst * hiss;
@@ -1902,7 +1936,9 @@ impl Wash {
             // to drive them with broadband friction after the rims clear
             // keeps renewing the treble long after the tip has left.
             let feed = hiss + lift * (0.44 * self.smooth - hiss);
-            let force = scatter.pulse(edge + bow, feed, loss) + lift * 0.59 * tip * hiss;
+            // Rim impacts launch travelling waves as well as local sound.
+            let force =
+                scatter.pulse(edge + bow, feed, loss) + 0.06 * rattle + lift * 0.59 * tip * hiss;
             // Releasing the rims retires the loaded component. Both
             // contributions steer the same energy-preserving rotation.
             self.rim_drive = self.rim_drive.min(contact);
@@ -1927,7 +1963,7 @@ impl Wash {
         let stick = stick - contact * self.bow_filter[0];
         // A light tip tap remains distinct over a free upper plate.
         // Take its share out of the sustained spray as the gap opens.
-        let tick = (14. - 12. * touch) * (hiss - self.smooth) * tip * lift;
+        let tick = (14. - 12. * touch) * (hiss - self.smooth) * tip * lift * (0.35 + 0.65 * free);
         let wash = 1. - 0.19 * lift;
         let onset = contact * tip * foot_noise * (7. - 3.8 * touch);
         (
@@ -1936,6 +1972,7 @@ impl Wash {
                 pedal
                     + tick
                     + 0.49 * burst * (foot_noise - self.smooth)
+                    + attack
                     + rattle
                     + (1.65 + 2.5 * reflected) * wash * returned[1],
             ],
@@ -2436,27 +2473,28 @@ struct Sector {
     // First three bending families on the rim, in the plate frame.
     basis: [Pair; 3],
     lower: [Pair; 3],
-    leverage: f32,
+    arm: Pair,
+    effective_mass: f32,
     edge: usize,
     distance: f32,
     pending: f32,
     countdown: u32,
 }
 impl Sector {
-    fn collision(
+    fn collide(
         &self,
         modes: &[Mode; PARTS],
-        bank: &Motion,
+        bank: &mut Motion,
+        pivot: &mut Resonator,
         open: f32,
-        pressure: f32,
         rough: f32,
     ) -> f32 {
         // Mode coordinates store angular frequency times displacement.
         // Estimate the local gap in metres, including clutch tilt and
         // residual travel of the unresolved modes. These are effective
         // clearances, not calibrated pedal distances.
-        let mut closing = 0.;
-        let mut approach = 0.;
+        let mut closing = dot(self.arm, pivot.y);
+        let mut approach = dot(self.arm, pivot.x) / pivot.params.hz;
         for (k, n) in self.basis.iter().enumerate() {
             let top = 2 * k;
             let bottom = top + 1;
@@ -2465,17 +2503,28 @@ impl Sector {
             approach += dot(*n, bank.x.pair(top)) / modes[top].hz
                 - dot(under, bank.x.pair(bottom)) / modes[bottom].hz;
         }
-        let lift = open * open * 0.0014 + self.distance * open * 0.065;
+        // Allow a free top to rock through an ordinary hit at full
+        // pedal travel. Retain fine control at the first point of contact.
+        let lift = open * open * (0.0014 + 0.004 * open.powi(4)) + self.distance * open * 0.065;
         let overlap = approach / TAU + rough * 0.0013 - lift;
-        let speed = closing + rough * (13. - 4.1 * pressure);
-        if overlap <= 0. || speed <= 0. {
+        // Unresolved ripples can bring the rims together, but only
+        // closing motion supplies work. Project the impulse back with
+        // the same signed shapes used to measure the relative speed.
+        if overlap <= 0. || closing <= 0. {
             return 0.;
         }
-        // Unit length per projected family. Keeping the fraction below
-        // 1/3 prevents a passive contact from reversing the closing speed.
-        let fraction = (0.0038 + 6. * overlap).min(0.31);
-        self.leverage * fraction * speed * bank.inverse_mass[1]
-            / (bank.inverse_mass[0] + bank.inverse_mass[1])
+        let fraction = (0.12 + 1200. * overlap).min(1.3);
+        let impulse = self.effective_mass * fraction * closing;
+        for (k, (&upper, &lower)) in self.basis.iter().zip(&self.lower).enumerate() {
+            let i = k * 2;
+            bank.y.add(i, -impulse * bank.inverse_mass[i], upper);
+            bank.y.add(i + 1, impulse * bank.inverse_mass[i + 1], lower);
+        }
+        pivot.y[0] -= impulse * self.arm[0];
+        pivot.y[1] -= impulse * self.arm[1];
+        // Loss in resolved kinetic energy, J v - J²/(2 m_eff).
+        // The fitted fraction is below 2 even at maximum restitution.
+        impulse * closing * (1. - 0.5 * fraction)
     }
 }
 
@@ -2519,7 +2568,7 @@ impl RimContact {
                 [cos * cos - sin * sin, 2. * cos * sin],
             ];
             s.lower = s.basis;
-            s.leverage = 1.;
+            s.arm = [cos, sin];
             s.distance = slope * (1. - cos) + ripple;
         }
     }
@@ -2534,20 +2583,30 @@ impl RimContact {
         let contacts = solution.contacts(p.plate.tilt_deg);
         let gap = vents * top.sheet.radius_mm / TAU + contacts.air_gap_mm;
         self.vent = 1. - (-gap / 0.54).exp() * (1. - (165. * slope).min(1.));
-        let ratio = bottom.mass / top.mass;
+
         for (s, edge) in self.sectors.iter_mut().zip(contacts.points) {
             let rim = &solution.rim[edge];
             s.edge = edge;
             s.distance = (rim.height_mm - contacts.seat_mm) * 0.001 + slope * (1. - rim.x);
-            let mut mobility = 0.;
+            s.arm = [rim.x, rim.radius * rim.angle.sin()];
             let field = &rim.field;
             for k in 0..3 {
                 let (a, b) = (field[2 * k], field[2 * k + 1]);
                 s.basis[k] = a;
                 s.lower[k] = b;
-                mobility += ratio * dot(a, a) + dot(b, b);
             }
-            s.leverage = 3. * (ratio + 1.) / mobility.max(1.);
+        }
+    }
+
+    fn prepare(&mut self, bank: &Motion, lever: f32) {
+        for s in &mut self.sectors {
+            s.arm = s.arm.map(|x| x * lever);
+            let mut mobility = dot(s.arm, s.arm);
+            for (k, (&top, &bottom)) in s.basis.iter().zip(&s.lower).enumerate() {
+                mobility += dot(top, top) * bank.inverse_mass[2 * k]
+                    + dot(bottom, bottom) * bank.inverse_mass[2 * k + 1];
+            }
+            s.effective_mass = mobility.recip();
         }
     }
 
