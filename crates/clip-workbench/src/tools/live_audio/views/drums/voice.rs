@@ -266,6 +266,7 @@ pub struct Voice {
     rasp: f32,
     bed: Option<Box<wires::Bed>>,
     low: f32,
+    frame_tip: body::Tip,
     filtered: [f32; 2],
     contact: f32,
     pub local: Pair,
@@ -334,6 +335,7 @@ impl Voice {
             rasp: 0.,
             bed: (id == SNARE).then(Box::default),
             low: 0.,
+            frame_tip: Default::default(),
             filtered: [0.; 2],
             contact: 0.,
             local: [0.; 2],
@@ -533,7 +535,9 @@ impl Voice {
         // The specified fundamental already includes its air load.
         let radius = p.size * 0.0127;
         let cutoff = placement::SOUND_SPEED / (4. * PI * radius);
-        let air = 8. * 1.2 * radius / (3. * PI);
+        // A freely vented frame entrains less air than a baffled piston.
+        // Half loading fits the measured 287 → 462 Hz pair more closely.
+        let air = 0.5 * 8. * 1.2 * radius / (3. * PI);
         let loaded = |f: f32| p.head_mass(ROTO, 0) + air * (cutoff / f).min(1.).powi(2);
         // Avoid crossing the next partial on oversized thin heads.
         let shift = (loaded(pitch) / loaded(pitch * r)).sqrt().min(1.2);
@@ -576,10 +580,12 @@ impl Voice {
                 // ring near three times the note, especially off centre.
                 (2..=4, 2) if concert => (strength * 15., 1.1),
                 (2..=4, 1..=5) if concert => (strength * 2.7, 0.85),
-                // With similar resistance the dipole's decay time scales
-                // with areal mass. Bound extrapolation to very thin heads.
-                (ROTO, 1) => (strength * 1.1, 1.28 * mass.clamp(0.7, 1.4)),
-                (ROTO, 2..=5) => (strength * 2.65, 1.28),
+                // The twin-ply reference retains a strong late dipole.
+                // On the open single film the fundamental wins out.
+                // Higher orders lose energy faster on both constructions.
+                (ROTO, 1) if p.heads[0] == 2 => (strength * 1.1, 1.8),
+                (ROTO, 1) => (strength * 0.27, 0.75 * mass.clamp(0.7, 1.4)),
+                (ROTO, 2..=5) => (strength * 1.2, 0.56 * 2.136 / r),
                 (TAIKO, 1) => (strength * 1.1, 0.80),
                 (TAIKO, 2) => (strength * 10., 0.94),
                 (TAIKO, 3) => (strength * 15., 1.1),
@@ -876,6 +882,11 @@ impl Voice {
         }
         let seconds = if self.id == TAIKO {
             0.103
+        } else if self.id == ROTO {
+            // Twin-ply film suppresses the bright initial stick band.
+            let gain = if p.heads[0] == 2 { 0.1 } else { 1. };
+            self.frame_tip.configure(2500., gain, 1.75);
+            0.019
         } else if (2..=4).contains(&self.id) {
             0.0044
         } else {
@@ -888,6 +899,7 @@ impl Voice {
         // than the hard stick contact on a kit drum.
         let texture = match self.id {
             TIMP => 0.32,
+            ROTO => 5. * v,
             SNARE => 0.42,
             TAIKO => 1.15,
             // Hardness sets bulk contact. Individual birch tips still click
@@ -906,7 +918,9 @@ impl Voice {
             _ => 1.,
         };
         // Keep hard beaters and tom tips distinct from felt on accents.
-        let limit = if (self.id == KICK && hardness >= 0.7) || (2..=4).contains(&self.id) {
+        let limit = if self.id == ROTO {
+            6.
+        } else if (self.id == KICK && hardness >= 0.7) || (2..=4).contains(&self.id) {
             4.
         } else {
             2.
@@ -1314,6 +1328,7 @@ impl Voice {
             self.attack = 0.;
             self.rasp = 0.;
             self.filtered = [0.; 2];
+            self.frame_tip = Default::default();
             if let Some(gap) = &mut self.aperture {
                 gap.settle(&mut self.bank);
             }
@@ -1468,13 +1483,15 @@ impl Voice {
             KICK => 0.,
             SNARE if self.cross_stick => self.body.as_mut().map_or(detail, |body| {
                 let ramp = (self.age as f32 / (RATE * 0.0018)).min(1.);
-                body.tip_sample(0, self.low * self.attack * ramp)
+                body.tip.sample(0, self.low * self.attack * ramp)
             }),
             // The short, diffuse tip component follows the actual
             // compression, including partial lifts during a press roll.
             SNARE if self.shoulder => self.body.as_mut().map_or(detail, |body| {
-                body.tip_sample(0, (self.low * 0.62 + noise * 0.38) * self.attack)
+                body.tip
+                    .sample(0, (self.low * 0.62 + noise * 0.38) * self.attack)
             }),
+            ROTO => self.frame_tip.sample(0, detail),
             SNARE => detail + 0.006 * self.low * self.force.min(100.),
             2..=4 => {
                 // Bright collisions feed a quieter ring across strokes.
@@ -2435,6 +2452,26 @@ mod tests {
         let muted = Voice::new(ROTO, p);
         assert!(muted.modes[0].loss < twin.modes[0].loss);
         assert_eq!(muted.modes[1].loss, twin.modes[1].loss);
+    }
+
+    #[test]
+    fn open_frame_tip_and_dipole_have_independent_histories() {
+        let mut p = Kit::default().pieces[ROTO];
+        let [clear, twin] = [0, 2].map(|head| {
+            p.heads[0] = head;
+            let mut v = Voice::new(ROTO, p);
+            v.hit(p, 0.5, 0.73, 0.);
+            let mut texture = 0.;
+            for _ in 0..4800 {
+                let [tone, detail] = v.frame(p, 0.);
+                assert!(tone.is_finite());
+                texture += detail * detail;
+            }
+            let partial = |i: usize| v.bank.motion_squared(i) * v.bank.radiation[i].powi(2);
+            (texture, partial(1) / partial(0))
+        });
+        assert!(twin.0 > 0. && clear.0 > 10. * twin.0, "{clear:?} {twin:?}");
+        assert!(clear.1 > 0. && twin.1 > clear.1 * 5., "{clear:?} {twin:?}");
     }
 
     #[test]

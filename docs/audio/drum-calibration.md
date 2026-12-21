@@ -1850,3 +1850,34 @@ were misidentified. The ride, hats, snare, timpani, taiko and rototom
 remained recognizable. This was one short excerpt per articulation, with
 familiar libraries and differing tunings, spaces and mic placements.
 It cannot establish indistinguishability or predict listener preferences.
+
+### Rototom attack and overtone balance
+
+The earlier Roto3Stick comparison used a 10-inch drum. For this pass I used
+the six dry Royotoms A3 strikes (214 Hz body) against the 221 Hz open frame
+and the three 8-inch Roto2Stick previews against the 287 Hz twin-ply setting.
+The Royotoms head and mic are unknown. The two sets sounded quite different
+even at similar levels. Giving both a long dipole obscured that difference.
+
+Medians over recordings and over three rendered velocities (0.40, 0.73, 1).
+Aligned to the first 9% crossing after 45 Hz high pass. The analysis uses
+the original signal in mono at 24 kHz. Band levels use a Hann window over
+the first 40 ms and are relative to total power. The second peak is relative
+to the strongest line at 140–390 ms, with 25 Hz minimum peak spacing.
+
+| Head and metric | Recording | f23afb3db | Revised |
+| --- | ---: | ---: | ---: |
+| Open, 1.5–4.5 kHz | −18.6 dB | −31.7 | −20.9 |
+| Open, second peak | −37.3 dB | −15.2 | −32.0 |
+| Twin, 500–1500 Hz | −17.8 dB | −8.5 | −15.7 |
+| Twin, 4.5–12 kHz | −59.3 dB | −31.2 | −51.9 |
+| Twin, strongest line at 400–860 ms | 462 Hz | 480 | 469 |
+
+The free frame uses half the baffled air load estimate. The short tip band
+shares the kit's contact filter with separate state from dipole radiation.
+Overtone losses, relative tip level and the twin-ply dipole are empirical.
+The revised open frame is still about 7 dB light at 500–1500 Hz. I could
+still identify the recordings in all six shuffled pairs on familiar
+material. The twin-ply render peaks in the first 3 ms while the recorded
+attack builds over about 10 ms. These are improvements to particular
+aspects of the sound, with a remaining audible onset difference.

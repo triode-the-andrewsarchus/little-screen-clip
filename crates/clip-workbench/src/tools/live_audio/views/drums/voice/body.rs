@@ -29,13 +29,39 @@ pub(super) struct Body {
     port: Resonator,
     opening: f32,
     exterior: f32,
-    tip: [f32; 3],
-    texture: [Pair; 2],
+    pub(super) tip: Tip,
     stick_load: Pair,
     pub(super) beater_focus: f32,
     face_gain: f32,
 }
 
+// Contact noise has its own memory. In particular, the shell-less
+// rototom already uses the voice's other filter for dipole radiation.
+#[derive(Clone, Default)]
+pub(super) struct Tip {
+    coefficients: [f32; 3],
+    texture: [Pair; 2],
+}
+impl Tip {
+    pub(super) fn configure(&mut self, hz: f32, gain: f32, q: f32) {
+        let (sin, cos) = (2. * PI * hz / RATE).sin_cos();
+        let scale = 1. / (1. + 0.5 * sin / q);
+        self.coefficients = [
+            gain * 0.5 * (1. - cos) * scale,
+            2. * cos * scale,
+            1. - 2. * scale,
+        ];
+    }
+
+    pub(super) fn sample(&mut self, side: usize, sample: f32) -> f32 {
+        let [gain, a, b] = self.coefficients;
+        let state = &mut self.texture[side];
+        let input = sample * gain;
+        let out = input + state[0];
+        *state = [2. * input + a * out + state[1], input + b * out];
+        out
+    }
+}
 impl Body {
     pub(super) fn retune(&mut self, prepared: &Self) {
         self.hz = prepared.hz;
@@ -299,31 +325,21 @@ impl Body {
         if matches!(variant, 1..=3) {
             self.coupling *= 0.5 + 1.6 * velocity * velocity;
         }
-        self.configure_tip(hz, gain, 1.);
+        self.tip.configure(hz, gain, 1.);
     }
 
     pub(super) fn tom_tip(&mut self, hardness: f32, velocity: f32) {
         // Approximate the upper contact band from isolated tom strikes.
         // A less yielding tip and a faster impact excite shorter waves.
         let hz = (3100. + 2800. * velocity.sqrt()) * (0.70 + 0.30 * hardness).clamp(0.75, 1.18);
-        self.configure_tip(hz, 1., 1.55);
-    }
-
-    fn configure_tip(&mut self, hz: f32, gain: f32, q: f32) {
-        let (sin, cos) = (2. * PI * hz / RATE).sin_cos();
-        let scale = 1. / (1. + 0.5 * sin / q);
-        self.tip = [
-            gain * 0.5 * (1. - cos) * scale,
-            2. * cos * scale,
-            1. - 2. * scale,
-        ];
+        self.tip.configure(hz, 1., 1.55);
     }
 
     pub(super) fn rimshot(&mut self, strike: [f32; 3], load: f32, flex: f32) {
         self.orient(1., strike[1], RIM_AXIS);
         self.excite(61. * load);
         self.orient(strike[0], strike[1], 0.);
-        self.configure_tip(5000. * flex.sqrt(), 1., 1.25);
+        self.tip.configure(5000. * flex.sqrt(), 1., 1.25);
     }
 
     pub(super) fn cross_stick(&mut self, strike: [f32; 3], hardness: f32) {
@@ -334,17 +350,8 @@ impl Body {
         self.release_tip();
         self.silence_tip();
         self.orient(strike[0], strike[1], RIM_AXIS);
-        self.configure_tip(5350. * hardness.sqrt(), 1., 1.85);
+        self.tip.configure(5350. * hardness.sqrt(), 1., 1.85);
         self.excite(100. * strike[2] * hardness.sqrt());
-    }
-
-    pub(super) fn tip_sample(&mut self, side: usize, sample: f32) -> f32 {
-        let [gain, a, b] = self.tip;
-        let state = &mut self.texture[side];
-        let input = sample * gain;
-        let out = input + state[0];
-        *state = [2. * input + a * out + state[1], input + b * out];
-        out
     }
 
     pub(super) fn tom_click(
@@ -365,12 +372,12 @@ impl Body {
             drive = *stage;
         }
         self.scatter = (0.0033 * grain * attack + 0.015 * ring) * self.transfer;
-        self.tip_sample(0, grain * drive * 0.34 + ring * 0.31) * self.transfer.powi(2)
+        self.tip.sample(0, grain * drive * 0.34 + ring * 0.31) * self.transfer.powi(2)
     }
 
     pub(super) fn silence_tip(&mut self) {
         self.stick_load = [0.; 2];
-        self.texture = [[0.; 2]; 2];
+        self.tip.texture = [[0.; 2]; 2];
     }
 
     // A close capsule hears the moving patch before the load spreads
@@ -390,8 +397,8 @@ impl Body {
         let rear =
             (0.111 + 0.185 * self.opening) * self.exterior + (0.019 + 0.027 * self.opening) * low;
         let mut click = [
-            self.tip_sample(0, 0.30 * low) * attack,
-            self.tip_sample(1, rear) * attack,
+            self.tip.sample(0, 0.30 * low) * attack,
+            self.tip.sample(1, rear) * attack,
         ];
         click[1] += (1.45 - 0.65 * self.opening) * self.outside;
         click
