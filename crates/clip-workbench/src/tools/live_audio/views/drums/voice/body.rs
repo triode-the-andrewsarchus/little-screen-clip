@@ -51,7 +51,7 @@ impl Tip {
     // Shells and cymbals configure their own filters.
     pub(super) fn configure_attack(&mut self, id: usize, p: &Piece, hardness: f32) -> f32 {
         let (hz, gain, q, seconds) = match id {
-            TIMP => (1520., 1., 1.2, 0.067),
+            TIMP => (1900., 1., 1.2, 0.095),
             TAIKO => (1490., 2.4, 1.19, 0.117),
             // Twin-ply film suppresses the bright initial stick band.
             ROTO => (2500., if p.heads[0] == 2 { 0.1 } else { 1. }, 1.75, 0.019),

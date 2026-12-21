@@ -869,7 +869,7 @@ impl Voice {
             self.modes[13 + k].membrane(
                 pitch * ratio,
                 (if k == 1 { 0.36 } else { 1.6 }) / (1. + p.damping),
-                (0.50 + 0.95 * hardness) * (4.8 / ratio).sqrt(),
+                0.50 + 0.95 * hardness,
             );
         }
         self.count = 20;
@@ -1027,29 +1027,37 @@ impl Voice {
             self.hands.points[0]
                 .tip
                 .set(k, spot.map(|x| x * m.participation * rolloff));
-            // The felt's finite patch suppresses high bending modes,
-            // but surface texture adds a small broadband impulse.
-            if self.id == TIMP && k >= 13 {
-                // At higher impact speeds the compressed mallet delivers
-                // a much shorter pulse. Keep the texture on the live modes.
-                let texture = (0.046 + 0.08 * hardness)
-                    * v
-                    * (0.10 + [83., 63., 57., 41.][p.mallet] * v.powi(4));
-                let relative =
-                    (0.50 + 0.95 * [0.14, 0.56, 0.74, 1.][p.mallet]) / (0.50 + 0.95 * 0.14);
-                // A broad felt contact averages short waves. The abrupt
-                // texture impulse otherwise bypasses the patch entirely.
-                let band = m.hz / (880. + 1100. * hardness);
-                // The lowest group is already strongly driven by the
-                // mallet. Keep the extra impulse on shorter waves.
-                let felt = if k == 13 { 0.75 } else { 6. } / (1. + band.powi(3));
-                self.bank.y.add(k, texture * relative * felt, spot);
-            }
             if auxiliary(self.id, k) {
                 self.bank.y.first[k] =
                     (self.bank.y.first[k] + v * m.weight * (0.18 + r * 0.38)).min(2.);
             }
         }
+        if self.id == TIMP {
+            self.kettle_contact(hardness, v, mass);
+        }
+    }
+
+    // The first local compression of the mallet excites short waves
+    // before the slower, distributed contact handled by Hands. Use the
+    // same patch to sense motion and to apply the reaction impulse.
+    fn kettle_contact(&mut self, hardness: f32, strength: f32, mass: f32) {
+        let hand = &mut self.hands.points[0];
+        let mut patch = Axes::default();
+        let cutoff = 880. + 1100. * hardness;
+        for k in 13..self.count {
+            // Fitted short-wave participation. The lowest partial also
+            // has substantial overlap with the distributed contact.
+            let weight = if k == 13 { 0.375 } else { 3. };
+            let response = weight / (1. + (self.modes[k].hz / cutoff).powi(3));
+            patch.set(k, hand.tip.pair(k).map(|x| x * response));
+        }
+        let [speed, mobility] = self.bank.contact(self.count, &patch);
+        // A fraction of the inelastic impulse can only dissipate relative
+        // kinetic energy. The regular solver inherits the reduced speed.
+        let fraction = (0.35 * (1. + hardness) * strength.powi(3)).clamp(0., 1.);
+        let impulse = fraction * hand.stick.yield_impulse(speed, mobility);
+        hand.stick.speed -= impulse / mass;
+        self.bank.impulse(self.count, &patch, impulse);
     }
 
     pub fn buzz(&mut self, p: Piece, r: f32, v: f32, angle: f32, buzz: surface::Buzz) {
@@ -2327,6 +2335,41 @@ mod tests {
                     assert!((0.0..1.).contains(&v.modes[14].film));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn kettle_short_waves_spend_mallet_energy_on_quiet_and_moving_heads() {
+        let mut p = Kit::default().pieces[TIMP];
+        let energy = |v: &Voice| {
+            (13..v.count)
+                .map(|k| v.modes[k].strain_energy(&v.bank, k))
+                .sum::<f32>()
+        };
+        for mallet in 0..4 {
+            p.mallet = mallet;
+            for r in [0., 0.25, 0.66, 0.98] {
+                let mut v = Voice::new(TIMP, p);
+                for (strength, angle) in [(1., 0.8), (0.4, 0.8), (0.73, -0.6)] {
+                    let before = energy(&v) + 0.014 * (7.0_f32 * strength).powi(2);
+                    v.hit(p, r, strength, angle);
+                    let after = energy(&v) + 0.014 * v.hands.points[0].stick.speed.powi(2);
+                    assert!(after <= before + 1e-6, "{mallet} {r} {before} {after}");
+                    assert!(energy(&v) > 0.);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn kettle_short_waves_cannot_pull_a_separating_mallet() {
+        let p = Kit::default().pieces[TIMP];
+        let mut v = Voice::new(TIMP, p);
+        v.hit(p, 0.66, 1., 0.8);
+        let ring = v.bank.y.clone();
+        v.hit(p, 0.66, 0.01, 0.8);
+        for k in 13..v.count {
+            assert_eq!(ring.pair(k), v.bank.y.pair(k));
         }
     }
 

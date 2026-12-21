@@ -3359,3 +3359,44 @@ full scale. Only the three half-open clips per model differed from
 9d54e8ed4. All first-second samples of the three-speed closed,
 half-open and wide-open diagnostic clips matched the corresponding
 release renders exactly.
+
+### Timpani mallet work at first contact
+
+At e521d112a, a 28 g mallet arriving at 7 m/s retained all 0.686 J
+while a separate velocity step excited seven upper head partials.
+Measure immediately after dispatch, before the first integration step,
+on the resting 26-inch, 142 Hz drum at radius 0.66. Sum half the squared
+modal speeds divided by their respective inverse masses over both axes.
+
+| Mallet | Previous upper modes (J) | Revised upper modes (J) | Remaining mallet (J) |
+| --- | ---: | ---: | ---: |
+| Soft felt | 0.23282 | 0.02404 | 0.3423 |
+| Hard felt | 1.19116 | 0.03936 | 0.3860 |
+| Leather | 5.05784 | 0.04830 | 0.4671 |
+| Wood | 7.70160 | 0.04760 | 0.5112 |
+
+Use the existing contact and impulse projections with a short-wave
+patch P derived from the tip footprint. For closing speed u and
+mobility G = 1/m + P M⁻¹ Pᵀ, apply J = f max(u, 0) / G and subtract
+J/m from the mallet speed before the distributed contact solve.
+The energy change −Ju + GJ²/2 is nonpositive for the fitted fraction
+0 ≤ f ≤ 1. This includes motion already in the head. Coincident initial
+impulses use event order. Tests cover moving surfaces, separation, four
+mallets and four radii. This bound covers the contact step alone.
+The separate air and shell drives and unresolved radiated noise remain
+empirical.
+
+Reuse the soft-felt comparison in “Timpani attack and pitch” above.
+Add groups 1D, 2B, 3B, 6B and 6J for 54 recordings in all. Simply
+deleting the velocity step increased mean absolute error from 7.74 to
+8.97 dB. With passive transfer, a common upper-mode radiation weight
+and a 1.9 kHz, 95 ms unresolved contact band, error fell to 6.72 dB.
+Flooring every descriptor at −60 dB reduced the difference to 5.06
+versus 4.88 dB. The intermediate strength got slightly worse under
+that floor (4.74 to 4.89 dB). Treat these as calibration groups.
+Neither the unknown mallet construction nor the noise floor permits
+a perceptual ranking of the four tips from these scores.
+
+All 132 release comparisons in each cymbal mode produced finite,
+non-silent audio within full scale. Only the twelve timpani renders
+per mode changed relative to e521d112a.
