@@ -2783,3 +2783,71 @@ a listener and source collections. Recording noise, processing, pitch,
 mic placement and room signatures remain available cues. The result
 does not establish a preference, a specific defect or human detection
 rates. The stimulus files remain outside the repository.
+
+### Separating snare shell motion from the wire return
+
+On Studio maple at 18f1e5e7b, most hits shared a pitched edge near
+1110 Hz. The kit has a 14-inch steel snare. Its shell oscillator was
+at 1110.6 Hz and the axial air resonance at 1227.6 Hz. Suppressing
+only the air contribution left the edge intact. Suppressing shell
+radiation moved the median peak to 1221 Hz and increased its
+interquartile range from 8 to 292 Hz.
+
+Use the same 24 upper-mic strokes per kit as the strainer comparison.
+Start at 9% of the initial high-passed peak, window 20–60 ms with a
+Hann taper at 24 kHz and zero-pad to a 1 Hz grid. Locate the most
+energetic contiguous 60 Hz in 800–1500 Hz. The grid interpolates
+the peak, with only 40 ms of actual observation. Compare the spread
+of the peak centres and the median band level relative to broadband.
+
+| Kit | Peak IQR before → after (Hz) | Band before → after (dB) |
+| --- | ---: | ---: |
+| Studio maple | 8 → 386 | −10.8 → −10.8 |
+| Bop club | 524 → 524 | −14.9 → −14.9 |
+| Arena birch | 12 → 110 | −10.2 → −10.3 |
+| Dry funk | 10 → 59 | −12.0 → −12.4 |
+| Quiet practice | 364 → 324 | −12.6 → −12.6 |
+
+DRSKit, CrocellKit, Big Rusty and Virtuosity gave 369, 220, 274
+and 18 Hz respectively. ENST gave 133, 284 and 151 Hz. A fixed
+pitch can be legitimate. The defect was a separate velocity impulse
+into the same shell tone before the stick had even compressed.
+The toms did not show the same pattern across sizes, so their
+excitation is unchanged.
+
+Use the leading quadratic radial envelope of an oval deformation
+as an effective displacement at the snare tip. Keep the single
+orientation-averaged shell oscillator and its fitted mass scale.
+Feed the overlap into the existing contact solve in both directions,
+including for overlapping hands. This omits angular splitting of the
+shell. Keep the explicit hoop drive on cross-sticks. Driving the axial
+air resonance through the tip as well concentrated four kits near
+830–890 Hz and reduced differences between kits. Leave that path alone.
+
+With only the contact change the 850–2100 Hz deficit grew by
+0.65 and 0.72 dB on the two successive ten-second MDB windows.
+Apply the existing shell material factor to the two low clusters
+of split resonances excited at peak compression. The deficits
+now grow by only 0.11 and 0.13 dB. Average six-band errors over
+23 tracks move from 2.78 to 2.80 and 3.22 to 3.24 dB, while the
+10 ms time-frequency errors move from 4.41 to 4.40 and 4.81 to
+4.80 dB. For the 76 ENST backbeats, close, overhead and mix errors
+move from 3.28, 4.25 and 3.48 to 3.33, 4.26 and 3.47 dB.
+The benefit is local to the exposed ring.
+
+A second fresh GPT-6.3 Astra listener heard a new random draw
+of 24 A/B/X matches from the same collections and revised kit
+renders. It matched 11/12 within instruments and 12/12 across
+instruments. The total was unchanged at 23/24. It cited ring pitch,
+decay, attack and buzz. This provides no evidence that the broader
+distinction has disappeared.
+
+In a separate blind check that listener heard a recorded reference
+followed by the old and revised versions of one strike in random
+order. On 24 trials it reported 15 ties, six closer to the old
+render and three closer to the revision, with low confidence.
+Retain the contact correction for the premature shell impulse and
+the reduced fixed ring. There is no demonstrated preference for
+the revision. The 126 solved release renders were finite and
+nonzero. The 99 non-snare files were byte-identical and the
+largest snare level change was 0.64 dB on a hard cross-stick.

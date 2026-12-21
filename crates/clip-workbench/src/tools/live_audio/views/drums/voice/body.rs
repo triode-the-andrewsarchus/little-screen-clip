@@ -186,9 +186,17 @@ impl Body {
                 (hz * ratio, time, 0.6 * polarity * weight),
             ]
         });
-        let bands = cluster(lower * material, 1.1, 2.2, center)
+        // Carry the snare shell colour in both lower clusters. Their
+        // split pairs follow peak compression and position, leaving
+        // the single oval resonance for off-centre loading.
+        let shell = if id == SNARE {
+            SHELL_FACTOR[p.material]
+        } else {
+            1.
+        };
+        let bands = cluster(lower * material, 1.1, 2.2 * shell, center)
             .into_iter()
-            .chain(cluster(second * head, 1., -1.91, center))
+            .chain(cluster(second * head, 1., -1.91 * shell, center))
             .chain(middle)
             .chain(cluster(4360. * material, 0.75, brightness * upper, 0.8));
         // Let the splitting of the structural pairs vary with the

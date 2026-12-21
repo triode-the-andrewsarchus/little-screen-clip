@@ -26,6 +26,8 @@ type Motion = Bank<PARTS>;
 pub const RATE: f32 = super::super::stereo::RATE as f32;
 // Head radiation at the microphone. Calibrated with a lossy kick face.
 const KICK_RESPONSE: f32 = 1.;
+// Fitted shell frequency and colour relative to maple, in SHELLS order.
+const SHELL_FACTOR: [f32; SHELLS.len()] = [1., 1.11, 0.85, 1.18, 1.69, 1.42];
 // A lateral blow drives mostly the second axis of the split modes.
 // Fitted to the buildup of the first few ms in cross-stick recordings.
 const RIM_AXIS: f32 = 1.21;
@@ -730,7 +732,7 @@ impl Voice {
         let wood = match i {
             TIMP => [1.2, 0.88, 1.35, 1.24, 1.55][p.variant],
             TAIKO => [1.15, 1.18, 1., 0.84, 0.94][p.variant],
-            _ => [1., 1.11, 0.85, 1.18, 1.69, 1.42][p.material],
+            _ => SHELL_FACTOR[p.material],
         };
         self.modes[10].configure(
             9200. * wood / p.size,
@@ -1011,8 +1013,17 @@ impl Voice {
         let patch = radius / (p.size * 0.0127);
         self.patch = patch;
         for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
-            let spot = surface::basis(self.id, k, r.min(1. - 0.5 * patch), angle);
             let rolloff = 1. / (1. + (patch * m.hz / p.pitch(self.id)).powi(2));
+            if self.id == SNARE && k == 10 {
+                // Approximate the lowest oval shell motion by its radial
+                // envelope. A centred stroke loads opposite lobes equally.
+                // The tip feels the same motion it drives during contact.
+                self.hands.points[0]
+                    .tip
+                    .set(k, [m.weight * (r * r) * rolloff, 0.]);
+                continue;
+            }
+            let spot = surface::basis(self.id, k, r.min(1. - 0.5 * patch), angle);
             self.hands.points[0]
                 .tip
                 .set(k, spot.map(|x| x * m.participation * rolloff));
@@ -1920,6 +1931,28 @@ mod tests {
                 assert_eq!(v.bank.motion_squared(k), 0.);
             }
         }
+    }
+
+    #[test]
+    fn snare_shell_follows_tip_contact_instead_of_a_fixed_strike_impulse() {
+        let p = Kit::default().pieces[SNARE];
+        let shell = |r| {
+            let mut voice = Voice::new(SNARE, p);
+            voice.hit(p, r, 0.73, 0.);
+            assert_eq!(voice.bank.motion_squared(10), 0.);
+            let mut peak = 0_f32;
+            for _ in 0..240 {
+                voice.frame(p, 0.);
+                peak = peak.max(voice.bank.motion_squared(10));
+            }
+            let before = voice.bank.y.pair(10);
+            voice.hit(p, r, 0.65, 0.);
+            assert_eq!(voice.bank.y.pair(10), before);
+            peak
+        };
+        assert_eq!(shell(0.), 0.);
+        let inner = shell(0.3);
+        assert!(inner > 0. && shell(0.7) > inner);
     }
 
     #[test]
