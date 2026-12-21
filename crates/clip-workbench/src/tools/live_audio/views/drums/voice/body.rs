@@ -17,6 +17,7 @@ pub(super) struct Body {
     phase: Rotation<[f32; GROUPS]>,
     contact: [Resonator; 3],
     contact_left: u32,
+    contact_span: u32,
     pub(super) transfer: f32,
     pub(super) scatter: f32,
     impact_phase: f32,
@@ -90,6 +91,7 @@ impl Body {
         self.tip_rate = prepared.tip_rate;
         self.impact_phase = prepared.impact_phase;
         self.opening = prepared.opening;
+        self.contact_span = prepared.contact_span;
         if self.opening == 0. {
             self.port = Resonator::default();
         } else {
@@ -130,7 +132,7 @@ impl Body {
         };
         let (gain, time) = match id {
             SNARE => (0.000475, 0.415),
-            KICK => (0.000042, 0.275),
+            KICK => (0.000029, 0.45),
             _ if tom(id) && !p.two_heads(id) => {
                 (0.0011 * self.transfer, 0.39 * (12. / p.size).powf(0.5))
             }
@@ -286,6 +288,7 @@ impl Body {
             3.83171 / p.head_pitch(0) * travel
         };
         if id != KICK {
+            self.contact_span = (RATE * 0.6) as u32;
             let bands = if self.snare {
                 // Signed pressure from the three contact groups. Estimate
                 // polarity from the first 3 ms of close hits. Coherent
@@ -325,6 +328,21 @@ impl Body {
 
     pub(super) fn configure_port(&mut self, p: Piece, air_hz: f32) {
         self.opening = (p.port / 5.).clamp(0., 1.);
+        // A vent adds Helmholtz motion without replacing the short waves
+        // inside the shell. Resolve the first axial, axisymmetric radial
+        // (J0′ zero) and mixed groups in the kick's unused contact bank.
+        let axial = placement::SOUND_SPEED / (2. * p.depth * 0.0254);
+        let radial = 3.83171 * placement::SOUND_SPEED / (TAU * p.size * 0.0127);
+        let groups = [(axial, 1.), (radial, 0.7), (axial.hypot(radial), 0.65)];
+        // Effective pressure gains and losses from the close pair. Limit
+        // the extrapolation to very shallow shells and lightly damped heads.
+        let time = (0.48 * 1.8 / (1. + 2. * p.damping)).min(0.6);
+        // Allow two T60 intervals before discarding residual pressure.
+        self.contact_span = (2. * RATE * time) as u32;
+        for (mode, (hz, level)) in self.contact.iter_mut().zip(groups) {
+            let scale = (axial / hz).min(1.);
+            mode.configure(hz, time * scale.sqrt(), 0.32 * level * scale);
+        }
         if self.opening == 0. {
             self.port = Resonator::default();
             return;
@@ -435,7 +453,7 @@ impl Body {
         if load.abs() < 1e-20 {
             *load = 0.;
         }
-        self.beater_focus * (0.026 * self.face_gain * (*load - force) + 6.8 * ring + 1.25 * click)
+        self.beater_focus * (0.012 * self.face_gain * (*load - force) + 6.8 * ring + 1.25 * click)
     }
 
     pub(super) fn beater_click(&mut self, scatter: f32, low: f32, attack: f32) -> Pair {
@@ -447,6 +465,9 @@ impl Body {
             self.tip.sample(1, rear) * attack,
         ];
         click[1] += (1.45 - 0.65 * self.opening) * self.outside;
+        // Odd axial orders have opposite pressure at the far head.
+        let [axial, radial, mixed] = &self.contact;
+        click[1] += 1.5 * (radial.y[0] - axial.y[0] - mixed.y[0]);
         click
     }
 
@@ -466,6 +487,12 @@ impl Body {
             self.coupling *= 2.5 * strength.powi(4);
         }
         self.orient(radius, angle, 0.);
+        if id == KICK {
+            let radial = libm::j0(3.83171 * radius as f64) as f32;
+            for mode in &mut self.contact[1..] {
+                mode.tip = [radial, 0.];
+            }
+        }
     }
 
     fn orient(&mut self, radius: f32, angle: f32, axis: f32) {
@@ -581,8 +608,7 @@ impl Body {
     // the same peak but different contact times excite different modes.
     fn contact_motion(&mut self, force: f32, loss: f32) -> f32 {
         if force > 0. && self.contact[0].params.weight != 0. {
-            // Even the least damped tom loses over 120 dB in 0.6 s.
-            self.contact_left = (RATE * 0.6) as u32;
+            self.contact_left = self.contact_span;
         }
         if self.contact_left == 0 {
             return 0.;
@@ -833,6 +859,36 @@ mod tests {
                 assert!(high > 0. && high < 0.2 * low, "{variant}: {high} / {low}");
             }
         }
+    }
+
+    #[test]
+    fn vented_kick_air_tracks_geometry_and_strike_without_restarting() {
+        let mut p = Kit::default().pieces[KICK];
+        let mut shell = Body::default();
+        shell.configure(KICK, p);
+        shell.configure_port(p, 42.);
+        let [axial, radial, mixed] = shell.contact.map(|m| m.params.hz);
+        assert!((axial * (2. * p.shell_cm() / 100.) - placement::SOUND_SPEED).abs() < 0.001);
+        assert_eq!(mixed, axial.hypot(radial));
+        shell.place(KICK, [2.40483 / 3.83171, 0., 0.6]);
+        shell.sample(60., 1.);
+        assert!(shell.contact[0].y[0] > 0.);
+        assert!(shell.contact[1].y[0].abs() < 1e-8);
+        let vibrating = shell.contact[0].y;
+        shell.place(KICK, [0.91, 0., 0.6]);
+        assert_eq!(shell.contact[0].y, vibrating);
+        assert!(shell.contact[1].tip[0] < 0.);
+        p.depth *= 0.5;
+        shell.configure_port(p, 51.);
+        assert_eq!(shell.contact[0].params.hz, 2. * axial);
+        assert_eq!(shell.contact[1].params.hz, radial);
+        p.port = 0.;
+        shell.configure_port(p, 0.);
+        assert_eq!(shell.contact[0].y, vibrating);
+        assert!(shell.contact.iter().all(|m| m.params.weight > 0.));
+        assert_eq!(shell.port.params.weight, 0.);
+        shell.rest();
+        assert_eq!(shell.sample(0., 1.), 0.);
     }
 
     #[test]

@@ -3466,3 +3466,81 @@ and isolated tonal persistence, with mixed results in context.
 Both 132-clip release sets remained finite, non-silent and within
 full scale. Only the 27 snare articulations per set changed versus
 e4883b5cb. The wires-off stick strike still gets the bead change.
+
+#### Kick pressure at the two heads and in the shell
+
+Rechecked the two beater articulations against 830b1c234. A soft strike
+exposed a strong, isolated concentric overtone. The broad close pickup
+above divided the ring's high-pass magnitude by the magnitude at the
+assembled note. On the 22-inch, 55 Hz kick this added about 11 dB to
+that path. The first diametric pair had the opposite problem. Its
+weight included both an extra inverse frequency ratio and a fixed
+attenuation, before the actual displacement, head participation and
+spatial pickup factors.
+
+Use the absolute ring magnitude at the two capsules. Convert between
+mass-normalized heads for the common cavity load. Keep the weaker
+transmission for the local patch. Weight the dipole pair once, with
+additional cancellation between lobes only for distant radiation.
+Like the tom, the two low coupled branches compare velocities of the
+same patch. This changes radiation without changing the contact masses.
+Simply reducing the broad field on both mics without separating common
+pressure from local transmission increased front-mic error from 5.04
+to 5.47 dB. Scaling the higher head pitches from the batter tap alone
+also failed to improve the combined comparison.
+
+A vent previously replaced the axial resonance with the much lower
+Helmholtz resonance. Use the kick's spare contact resonators for the
+first axial, radial and mixed pressure groups on both sealed and
+ported kicks. For depth L and radius R use c/(2L), 3.83171 c/(2πR)
+and the root sum of squares. Project the incoming force on the radial
+J₀ shape. Odd axial orders reverse pressure at the opposite head.
+The small vent still has a separate lumped response. The upper shell
+groups start more quietly and persist longer, with less instantaneous
+pressure from the beater. This is a rigid-cylinder estimate with
+fitted radiation and loss. It does not resolve the port location,
+a moving interior pressure map, or feedback from these bands to the
+beater. Multiple overlapping beaters still share the latest patch
+in this short-wave path.
+
+For each articulation render 24 strokes around strengths 0.35, 0.65
+and 0.95, radius 0.10 ± 0.045. Compare medians within each strength
+third with DRSKit (28 held and 29 free), CrocellKit (51 left, 49
+right), Naked Drums (50), Big Rusty (56 damped, 24 free) and
+Virtuosity (16). Only DRSKit directly labels beater contact. Use
+the front and outside channels from the first two libraries for the
+opposite mic. Align at 9% of the early high-passed peak. Compare
+relative level and six Hann-windowed band shares with boundaries
+at 115, 240, 650, 1500 and 4000 Hz, floored at −55 dB. Windows
+start at 0, 15, 60, 120 and 200 ms and end at 330 ms. Average
+absolute dB differences equally across windows and reference groups.
+
+| Studio maple error, dB | Before | Revised |
+| --- | ---: | ---: |
+| Beater, all measures | 5.29 | 4.84 |
+| Beater, first 15 ms | 4.17 | 3.27 |
+| Beater, 115–240 Hz share | 6.99 | 4.72 |
+| Front, all measures | 5.04 | 4.95 |
+| Front, 115–240 Hz share | 6.55 | 6.21 |
+
+Repeat the six standard comparison hits at 12%, 50% and 88% of the
+shell depth against the three inside groups. Errors fell from 4.38,
+4.83 and 4.82 to 3.95, 3.99 and 4.18 dB. Of four other factory kits
+the largest improvement was on the sealed kick (8.46 to 7.23 dB on
+the beater side). Preset 2 was unchanged at 5.38 and preset 3 regressed
+from 6.14 to 6.28. The front still lacks midrange against DRSKit.
+
+For 23 MDB performances use solved cymbals and half travel on open
+hat events. Exclude kicks with another within 220 ms and allow for
+window edges. On 516 remaining hits, relative to 25–120 Hz in the
+first 120 ms, the 120–320 Hz error fell from 6.69 to 5.49 dB.
+Median balance was −11.6 recorded, −5.2 before, −7.4 revised. The
+trial without additional far-field dipole cancellation gave 5.20 dB
+error here, but a worse overall kit balance. Over the first and
+second ten seconds respectively, six-band error fell from 2.74 and
+3.18 to 2.68 and 3.10 dB. Short-time spectral error rose 0.02 dB
+in both intervals and crest factor error increased by 0.25 and 0.17
+dB. Removing individual paths on seven performances did not identify
+one cause of the crest change. The sense of space and the remaining
+purity of the note still distinguish some isolated strokes. These
+measurements do not establish perceptual equivalence.

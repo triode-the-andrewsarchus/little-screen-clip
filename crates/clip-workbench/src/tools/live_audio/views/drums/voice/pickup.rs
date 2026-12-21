@@ -53,7 +53,7 @@ impl Projection {
 pub(super) struct Emission {
     pub front: f32,
     pub back: f32,
-    pub ring: f32,
+    pub ring: Pair,
 }
 
 impl Voice {
@@ -71,10 +71,9 @@ impl Voice {
                 self.bank.mic.set(k, a.map(|x| x * e.front));
                 self.bank.under.set(k, b.map(|x| x * e.back));
                 // Include the unresolvable concentric rings even over a node.
-                if e.ring != 0. {
-                    self.bank.mic.first[k] += e.ring * projection.front[0][0];
-                    self.bank.under.first[k] +=
-                        e.ring * projection.back[0][0] * self.modes[k].underside;
+                if e.ring[0] != 0. {
+                    self.bank.mic.first[k] += e.ring[0] * projection.front[0][0];
+                    self.bank.under.first[k] += e.ring[1] * projection.back[0][0];
                 }
             }
         }

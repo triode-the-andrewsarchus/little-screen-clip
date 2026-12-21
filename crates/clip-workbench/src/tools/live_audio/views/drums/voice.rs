@@ -456,6 +456,11 @@ impl Voice {
         } else {
             1.
         };
+        let corner = if self.id == KICK {
+            placement::SOUND_SPEED / (TAU * p.size * 0.0127)
+        } else {
+            0.
+        };
         let lower = self.modes[0].participation;
         let upper = self.modes[14].participation;
         let batter = self.modes[1].participation;
@@ -486,15 +491,32 @@ impl Voice {
             self.emission[k] = pickup::Emission {
                 front: self.bank.radiation[k],
                 back: bottom,
-                ring: 0.,
+                ring: [0.; 2],
             };
             if self.id == KICK {
+                // Distant listeners hear cancellation between opposite
+                // lobes of both dipoles. Keep local pickup independent.
+                if matches!(k, 1 | 12) {
+                    self.bank.radiation[k] /= 1_f32.hypot(corner / m.hz);
+                }
                 m.muffle(k, &p, self.bank.inverse_mass[k]);
             }
             self.bank
                 .phase
                 .set(k, m.retuned(self.glide, metal(self.id)));
         }
+        self.configure_ring_pressure(&p, area, load, ratio, corner);
+    }
+
+    // Add the spatial mean only after both local patches are resolved.
+    fn configure_ring_pressure(
+        &mut self,
+        p: &Piece,
+        area: f32,
+        load: f32,
+        ratio: f32,
+        corner: f32,
+    ) {
         let response = match self.id {
             KICK => KICK_RESPONSE,
             // Like the snare fundamental, inward motion of a ring
@@ -509,22 +531,20 @@ impl Voice {
         let patch = self.body.as_ref().map_or(1., |b| b.transfer.powi(2));
         let scale = response * area * p.head_mass(self.id, 0) / load * patch;
         // The kick's broad pressure field rises with frequency below
-        // ka ≈ 1. Use the one-pole magnitude at each ring, normalized
-        // to the note. Far-field filtering happens at emission.
-        let corner = if self.id == KICK {
-            placement::SOUND_SPEED / (TAU * p.size * 0.0127)
-        } else {
-            0.
-        };
-        let reference = 1_f32.hypot(corner / p.pitch(self.id));
-        for (k, m) in self.modes[..self.count].iter_mut().enumerate() {
+        // ka ≈ 1. Apply the absolute one-pole magnitude, as at far-field
+        // emission. Normalizing to the much lower note gave every ring
+        // extra gain as the drum was tuned down.
+        for (k, m) in self.modes[..self.count].iter().enumerate() {
             let gain = scale * surface::ring_mean(self.id, k);
             if gain == 0. {
                 continue;
             }
             self.bank.radiation[k] += gain;
-            let gain = gain * (reference / 1_f32.hypot(corner / m.hz));
-            self.emission[k].ring = gain;
+            let pressure = gain / 1_f32.hypot(corner / m.hz);
+            // The broad cavity pressure acts on both heads. The local
+            // patch attenuation is inappropriate for this shared load.
+            let transfer = if self.id == KICK { ratio } else { m.underside };
+            self.emission[k].ring = [pressure, pressure * transfer];
         }
     }
     fn kettle_ratios(p: Piece, pitch: f32) -> [f32; 10] {
@@ -597,6 +617,9 @@ impl Voice {
                 // converts velocity to displacement. A second 1/r
                 // rolloff left the concentric pressure too exposed.
                 (SNARE, 2..) => 0.55 / mass.sqrt(),
+                // Head radiation already includes the displacement rolloff.
+                // The two dipole branches divide this weight by participation.
+                (KICK, 1) => 1. / mass.sqrt(),
                 // The first diametric pair cancels more strongly than
                 // the short waves. Offset the remaining 1/omega only
                 // above that pair, keeping the open-shell fit separate.
@@ -663,7 +686,7 @@ impl Voice {
             let mode = &mut self.modes[k];
             let hz = (0.5 * square).sqrt();
             let (sustain, gain) = if self.id == KICK {
-                (0.7 - 0.21 * fraction, 0.48)
+                (0.7 - 0.21 * fraction, 1.)
             } else {
                 // The two lobes of each snare dipole move opposite ways.
                 // Approximate pressure cancellation below ka = 1 by the
@@ -771,7 +794,14 @@ impl Voice {
             let max_q = 150. * (900. / air).max(1.);
             air_time = air_time.min(6.908 * max_q / (PI * air));
         }
-        self.modes[11].configure(air, air_time, if vent > 0. { 0.45 } else { 0.12 });
+        // The kick's axial pressure has its own force-driven path, even
+        // when the vent is closed. Only the vent gets a lumped impulse.
+        let weight = if i == KICK {
+            0.45 * (p.port / 5.).min(1.)
+        } else {
+            0.12
+        };
+        self.modes[11].configure(air, air_time, weight);
         if matches!(i, SNARE | KICK) {
             self.coupled_dipoles(p, tail);
         } else {
@@ -787,10 +817,10 @@ impl Voice {
                 self.modes[13].membrane(p.head_pitch(0), tail * 0.64, 0.21);
             }
         }
-        self.coupled_heads(p, pitch, tail, vent);
+        self.coupled_heads(p, pitch, tail);
     }
 
-    fn coupled_heads(&mut self, p: Piece, pitch: f32, tail: f32, vent: f32) {
+    fn coupled_heads(&mut self, p: Piece, pitch: f32, tail: f32) {
         let i = self.id;
         // Antisymmetric companion of the loaded fundamental. For two
         // membranes, cavity compression adds a rank-one stiffness matrix.
@@ -804,13 +834,13 @@ impl Voice {
         let delta = batter - resonant;
         let split = (a - b + delta).hypot(2. * (a * b).sqrt());
         let companion = (pitch * pitch + split).sqrt();
-        // Both tom modes move the same patch of film. For this pair
+        // Both kick and tom branches move the same patch of film. For this pair
         // compare velocities, cancelling the 1/f displacement scaling
         // in head_radiation. Keep each head's participation below.
-        let weight = if (2..=4).contains(&i) {
+        let weight = if matches!(i, KICK | 2..=4) {
             companion / pitch
         } else {
-            0.23 / (1. + vent * 15.)
+            0.23
         };
         self.modes[14].configure(companion, tail * 0.35, weight);
         // Eigenvectors of the two mass-normalised heads. The companion
@@ -1875,7 +1905,11 @@ mod tests {
         let mean =
             surface::ring_mean(KICK, 3) * area * p.head_mass(KICK, 0) / (0.016 + 0.06 * area);
         let ratio = v.bank.mic.first[3] / (mean * pickup);
-        assert!((1.8..2.3).contains(&ratio), "{ratio}");
+        let ka = TAU * p.size * 0.0127 * v.modes[3].hz / placement::SOUND_SPEED;
+        let expected = ka / ka.hypot(1.);
+        assert!((ratio - expected).abs() < 1e-4, "{ratio} vs {expected}");
+        let transfer = (p.head_mass(KICK, 0) / p.head_mass(KICK, 1)).sqrt();
+        assert!((v.emission[3].ring[1] - transfer * mean * expected).abs() < 1e-5);
         // The ordinary modal radiation and signed mean have opposite signs.
         assert!(v.bank.radiation[3] < 0. && v.bank.radiation[3] > mean);
     }
@@ -1935,6 +1969,12 @@ mod tests {
             let [a, b] = [v.modes[1], v.modes[12]];
             assert!(a.hz < taps[0].min(taps[1]) && b.hz > taps[0].max(taps[1]));
             assert!((a.participation * a.underside + b.participation * b.underside).abs() < 1e-5);
+            for k in [1, 12] {
+                let ka = TAU * p.size * 0.0127 * v.modes[k].hz / placement::SOUND_SPEED;
+                let far = v.bank.radiation[k];
+                assert!(far > 0. && far < v.emission[k].front);
+                assert!((far / v.emission[k].front - ka / ka.hypot(1.)).abs() < 1e-5);
+            }
             v.hit(p, 0., 0.8, 0.);
             for _ in 0..1200 {
                 v.frame(p, 0.);
