@@ -1635,3 +1635,112 @@ gave −15.4 dB. On Rock the reference was −14.9 dB, Pocket trio gave
 −20.9 dB and Arena birch gave −14.5 dB. These are mixed stems with other
 instruments still playing. Both kick choice and the direction of the
 error varied, so this pass leaves kick decay alone.
+
+### Listening follow-up to f415b0de9
+
+The six targets were a pitched hi-hat tick, hollow crash swell, ride bell
+whistle, synthetic kick, dry snare and overly clean toms. The comparison
+uses the same recordings and performance estimates as above. These takes
+have been heard repeatedly during development. The comparisons are useful
+for diagnosing a sound but cannot establish blind listener preference.
+
+Use the isolated-strike procedure above, with DRUM_RENDER_SOLVED=1 for the
+geometry bank. For this table taper both the references and renders with a
+Tukey window (alpha 0.12) before measuring each spectrum. This reduces the
+effect of cutting through a loud bass cycle. Envelope ratios are unchanged
+in definition. All entries are absolute errors in dB at velocity 0.73.
+
+| Instrument | Attack | Body | Envelope |
+|---|---:|---:|---:|
+| Kick, held | 4.03 → 3.34 | 10.67 → 9.93 | 3.16 → 4.04 |
+| Kick, released | 4.66 → 3.92 | 8.47 → 8.94 | 2.84 → 3.05 |
+| Snare | 3.83 → 3.62 | 2.39 → 2.01 | 2.07 → 2.26 |
+| Rack tom | 2.93 → 2.86 | 6.61 → 6.43 | 1.57 → 1.55 |
+| Middle tom | 1.66 → 1.63 | 4.19 → 4.39 | 4.66 → 4.65 |
+| Floor tom | 2.71 → 2.58 | 2.14 → 2.33 | 2.15 → 2.15 |
+| Crash | 1.65 → 1.43 | 3.61 → 3.39 | 2.20 → 1.14 |
+| Ride bell | 2.36 → 2.39 | 3.13 → 3.80 | 1.83 → 2.63 |
+| Ride bow | 3.17 → 2.70 | 4.61 → 4.57 | 0.90 → 0.56 |
+| Hats, closed | 2.00 → 2.39 | 3.94 → 4.87 | 10.07 → 9.23 |
+| Hats, open | 3.06 → 2.84 | 3.52 → 3.44 | 2.75 → 2.48 |
+
+#### Ringing and repeated hits
+
+A whistle can move within a band without appreciably changing band level.
+For each 510–950 ms Hann-windowed decay, slide a 15 Hz rectangular sum
+over a 1 Hz FFT grid and divide its maximum by total 100 Hz–11 kHz energy.
+Values closer to zero indicate a more concentrated note. Compare the
+strongest window in each take, irrespective of pitch.
+
+| Decay | Reference median | Geometry bank | Analytical bank |
+|---|---:|---:|---:|
+| Ride bell | −8.0 | −2.2 → −6.7 | −6.5 → −8.7 |
+| Ride bow | −9.3 | −5.1 → −4.7 | −8.7 → −10.0 |
+| Open hats | −10.2 | −3.0 → −6.2 | −9.8 → −9.8 |
+| Crash | −13.4 | −10.3 → −11.5 | −10.6 → −11.7 |
+
+The bell now excites a band above the main cup resonance instead of
+reinforcing its lower shoulder. The solved bell sounds less like a single
+sine wave. Its strongest window drops from 60% to 21% of the decay, against
+16% recorded. Some low ringing remains on the bow. A further band of loss
+improved bow concentration by just 0.2 dB while the bell moved away from
+the recording. That extra correction was dropped. Solid crashes let short
+waves build sooner than long ones, based on the square root of the ratio
+of band centers. Large vents reduce this contrast. This is an envelope
+approximation to dispersion. The hollow swell is less conspicuous but the
+reference still has more low body.
+
+With both hats free, easing the middle-band sustain boost made the solved
+tail less pitched. Applying the same loss to the analytical bank moved
+concentration from −9.8 to −8.0 dB, so it keeps its earlier gap law. For
+closed hats the two clutch resonances share the stick impulse. Neither
+responds to a pedal-only strike. The second follows mounting tension.
+Across 46 Disco closed-hat events the conspicuous 236 Hz peak fell by
+about 5 dB. Mean absolute waveform correlation over the first eight 65 ms
+roll attacks fell from 0.22 to 0.13. The cost is a less accurate low band
+against Virtuosity. Across the three velocity layers solved closed-hat
+body error grew from 4.62 to 5.59 dB. Open-hat body error fell from 3.93
+to 3.77 dB. The tick is still brighter and more regular than the stem.
+
+#### Moving heads and contact
+
+The kick now uses the two tap pitches and the cavity coupling to resolve
+two diametric modes, replacing a batter mode and two extra tones. Both
+dipoles cancel at the center. Liner and felt loss follow each film's
+participation. A bounded rotation of mass-normalized velocities exchanges
+energy between the two lowest concentric modes. The amount depends on
+displacement and whether a beater actually bears against the head.
+This preserves kinetic energy in the exchange step. Its strength and
+the radiation weights are fitted. A stronger free-stroke transfer made
+the jazz kick sound more pitched and was rejected. For the held kick,
+95–320 Hz energy relative to full-band energy at 100–240 ms rose from
+−20.2 to −12.7 dB against −7.1 dB recorded (Hann window). The released
+kick moved from −11.1 to −7.8 dB against −8.2 dB.
+
+Sharing shell energy between nearby partials reduces the clean ringing
+on the smaller toms. Over 30–130 ms the strongest 50 Hz slice of the
+1.5–9 kHz band changed from −7.5 to −8.4 dB and −7.0 to −7.5 dB, against
+−8.2 and −7.4 dB. The floor tom went too far (−9.5 to −11.4 against −9).
+The snare change includes both shell and wire returns. Brush taps have a
+quieter, roughness-dependent bristle release lasting about 23 ms per
+e-fold. Over 0–30 ms the 4–8.5 kHz share moved from −15.5 to −16.6 dB
+against −17.7 for Big Rusty layers 4–8. At 30–60 ms this band remains
+about 10 dB too strong relative to total attack power. A second coherent
+force peak made the brush attack even brighter. It was rejected. The
+snare still has a harder crack than the deeper recorded drum.
+
+#### Kit interactions
+
+Across the eight 10-second MDB performances above, mean six-band error
+was 2.19 → 2.08 dB and mean log-envelope correlation 0.752 → 0.757.
+LatinJazz improved from 1.57 to 1.04 dB, but FusionJazz worsened from
+1.14 to 1.38 and Rock from 1.74 to 1.93. This is a modest change overall.
+
+The SwingJazz kick-window ratio above moved from −10.5 to −11.7 dB.
+The direct source sum peaks at 73 Hz, but the mix has a competing peak
+near 106 Hz. In separate trials disabling standing modes, disabling
+mechanical coupling, or moving the 104 Hz floor tom to 90 Hz each left
+73 Hz dominant. Felt on both heads brought the source ratio to −14.8 dB
+but only −12.5 dB in the mix. The real stem has a much lower note near
+55 Hz. The factory kit keeps its open tuning. A blanket decay reduction
+would also move the already short Pocket trio kick away from Rock.
