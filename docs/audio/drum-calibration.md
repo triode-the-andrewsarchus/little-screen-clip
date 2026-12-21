@@ -2624,3 +2624,61 @@ Eight fresh ten-second renders matched the mixer trial sample for
 sample. All 126 isolated release comparisons with solved plates
 produced finite nonzero audio. Their waveform correlations against
 d13c919ef were at least 0.990. The levels changed by −1.47 to +2.45 dB.
+
+### A pitched tap on closed hats
+
+In isolated solved hits the 1.2–3.2 kHz band at 10–80 ms barely
+changed with the resolved body muted. Removing the whole wash took
+away about 24 dB. Removing only the returning waves took away about
+5 dB and reduced the strongest 100 Hz slice by nearly 7 dB. These
+are ablations of interacting signals, so the differences do not add.
+
+At zero aperture the returns had stopped following the plate motion.
+Now the load present at the strike steers the existing scattering
+rotation, limited by the lightest contact since that strike. Pedal
+closure alone cannot restart it. Attenuate long waves in the unresolved
+stick spray as the rims touch. The scattering sensitivity and filter
+are fitted approximations. Keep the existing moving modes and pedal
+impulse. A trial moving the scatter tuning with pedal position risked
+resetting delay history during play and was dropped.
+
+Compare eight Virtuosity overhead samples (velocity layers 2 and 3)
+and eight DRSKit overhead samples against the three solved closed hits
+at radius 0.64, strengths 0.40, 0.73 and 1.00, with coupling and bleed
+off. The simulated close pickup and recorded overheads differ. Fold to
+mono at 24 kHz, align at 9% of the initial high-passed peak and measure
+the loudest contiguous 100 Hz in 1.2–3.2 kHz relative to all power
+in each Hann window. Report medians in dB.
+
+| Window | Virtuosity | DRSKit | 9a12db971 | Revised |
+| --- | ---: | ---: | ---: | ---: |
+| 10–45 ms | −20.5 | −20.4 | −13.8 | −16.9 |
+| 45–90 ms | −21.5 | −20.2 | −13.3 | −17.9 |
+
+Include 0–10, 90–170 and 170–280 ms as well. For each window,
+compare that peak, the unwindowed mean square relative to the first
+10 ms and power shares split at 0, 1.2, 3.2, 5.2, 7.8 and 11.2 kHz.
+The mean absolute difference over those measurements and both
+reference sets fell from 3.56 to 2.97 dB. The first 10 ms now have
+too little 1.2–3.2 kHz energy and the roll still sounds very regular.
+
+In the same full-kit replays, select closed hits with 55 ms clear
+before and 100 ms after. At 10–45 ms the median peak went from
+−16.7 to −21.5 dB against −24.2 on ENST (94 hits), but overshot on
+MDB from −15.7 to −20.9 against −18.0 (187 hits). Overall six-band
+error improved from 1.84 to 1.82 dB on ENST and worsened from 2.74
+to 2.79 and 3.17 to 3.22 on MDB. The 10 ms band errors fell by
+0.03, 0.02 and 0.02 dB respectively. Keep the change for the
+less pitched repeated strike. These tiny mix differences cannot
+establish a general listening preference.
+
+For scale, resampling whole excerpts in pairs 10,000 times (NumPy
+default RNG, seed 5038) gave a central 95% range for the change in
+six-band error of −0.048 to +0.026 dB on ENST and +0.009 to +0.090
+dB on the MDB openings. These describe sensitivity to the excerpts
+in this set. Several feature the same player and room.
+
+All 126 solved release renders were finite and nonzero. All 111
+non-hat renders were byte-identical to 9a12db971. The foot still
+excites some shared spray, but its level moved less than 0.007 dB.
+Half-open and open level changes were below 0.027 dB.

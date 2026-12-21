@@ -59,10 +59,15 @@ fn contact_motion_and_microphone_share_the_solved_axes_even_after_a_second_hit()
 
 #[test]
 fn solved_hat_repeats_move_across_the_bow_without_changing_velocity() {
-    let (p, mut v) = on_blank(HAT, Template::Plain);
+    let (mut p, mut v) = on_blank(HAT, Template::Plain);
     let mut replay = v.clone();
     let mut previous = None;
-    for _ in 0..5 {
+    for stroke in 0..8 {
+        if stroke == 5 {
+            p.open = 0.;
+            v.configure(p);
+            replay.configure(p);
+        }
         for voice in [&mut v, &mut replay] {
             voice.hit(p, 0.64, 0.73, 0.);
             for _ in 0..720 {
@@ -75,8 +80,16 @@ fn solved_hat_repeats_move_across_the_bow_without_changing_velocity() {
         assert_ne!(previous, Some(a));
         assert_eq!(v.strike, replay.strike);
         assert_eq!(v.field(), replay.field());
+        // Closed rims should still redirect waves between strikes.
+        let bend = v.wash.scatter.as_ref().unwrap().bend;
+        assert_ne!(bend, 0.);
+        assert_eq!(bend, replay.wash.scatter.as_ref().unwrap().bend);
+        assert_eq!(v.wash.bow_filter, replay.wash.bow_filter);
         previous = Some(a);
     }
+    v.wash.rest();
+    assert_eq!(v.wash.bow_filter, [0.; 2]);
+    assert_eq!(v.wash.scatter.as_ref().unwrap().bend, 0.);
 }
 
 #[test]

@@ -449,6 +449,9 @@ impl Voice {
     }
 
     fn hat_excitation(&mut self, p: Piece, r: f32, v: f32, tilt: f32) {
+        // Only a blow delivered against touching rims launches this
+        // scatter. Closing over a free stroke must brake its motion.
+        self.wash.rim_drive = self.wash.pair_contact * (1. - p.open);
         if p.tip == SHOULDER {
             self.wash.tip_band = 0.;
             return;
@@ -462,7 +465,7 @@ impl Voice {
         // A glancing strike near the rim trades a sharp tick
         // for a wider patch of rubbing edges. The local angle
         // varies with the same incidence drawn for tip colour.
-        let pressed = self.wash.pair_contact * (1. - p.open);
+        let pressed = self.wash.rim_drive;
         // Clamping redirects energy into short contact waves. Fit
         // their level against whole-kit playback, where the solved
         // pair loses more coherent bow radiation than the simple pair.
@@ -1598,6 +1601,7 @@ pub(super) struct Wash {
     pub(super) tip_band: f32,
     bow: f32,
     hat_ring: f32,
+    rim_drive: f32,
     pressure_loss: f32,
     pub(super) rebound: f32,
     directional: f32,
@@ -1654,6 +1658,7 @@ impl Wash {
             m.y = [0.; 2];
         }
         self.hat_ring = 0.;
+        self.rim_drive = 0.;
         self.pressure_loss = 0.;
         self.rebound = 0.;
         self.directional = 0.;
@@ -1898,8 +1903,11 @@ impl Wash {
             // keeps renewing the treble long after the tip has left.
             let feed = hiss + lift * (0.44 * self.smooth - hiss);
             let force = scatter.pulse(edge + bow, feed, loss) + lift * 0.59 * tip * hiss;
-            // Edge collisions scramble reflections more than free flex.
-            let motion = 900. * movement.unwrap_or_default() * lift / (1. + 5.4 * lift);
+            // Releasing the rims retires the loaded component. Both
+            // contributions steer the same energy-preserving rotation.
+            self.rim_drive = self.rim_drive.min(contact);
+            let sensitivity = 900. * lift / (1. + 5.4 * lift) + 640. * self.rim_drive;
+            let motion = sensitivity * movement.unwrap_or_default();
             returned = scatter.reflect(force, loss, 0.91 * damping, [0.54; 2], motion);
             reflected = 0.58 * travel + 0.34 * contact;
         }
@@ -1912,6 +1920,11 @@ impl Wash {
             + (0.85 + 1.30 * open.powi(4) + 0.14 * loose)
                 * (self.bright_out - 0.4 * self.bright)
                 * ring;
+        // Clamped rims suppress the longer waves of the stick spray.
+        // Leave the resolved motion, clutch and pedal paths intact.
+        // Track the bow even when open so closing uses the live history.
+        self.bow_filter[0] += 0.49 * (stick - self.bow_filter[0]);
+        let stick = stick - contact * self.bow_filter[0];
         // A light tip tap remains distinct over a free upper plate.
         // Take its share out of the sustained spray as the gap opens.
         let tick = (14. - 12. * touch) * (hiss - self.smooth) * tip * lift;
