@@ -9,6 +9,27 @@ Open **Audio → Drums** or run `clip-workbench --tool drums` in its own window.
 3. Choose **Copy A → B**, switch to B and change one thing. Try releasing the kick beater, opening the port, taking the wires off a snare or drilling a cymbal. Switch between A and B without restarting the beat. The gold lines mark resonances of the other setup. The output plot shows stereo peaks over the last two seconds in dBFS.
 4. Use **Save kit** to store a named setup in `drum-kits.json` next to the user configuration. Presets remain available. Select an existing custom name to update it. Each side keeps an independent history. To recover the setup overwritten by **Copy A → B**, switch to B and undo. A dot before the name marks unsaved edits.
 
+### Build a custom kit
+
+Open **Kit pieces…** in the top row. Click a piece on the left to focus it, or use **−** to remove it. Leave at least one piece in the set. Pick a drum or cymbal in the middle or a percussion instrument on the right to add one. **Duplicate** copies the selected construction, including custom cymbal work, and gives it a new location, pad assignment and independent mixer strip. Select **Kit → Arrange** to move it.
+
+A kit has 13 original positions and 16 flexible positions. Extended factory layouts use some of the flexible positions. The three original **Percussion** positions still hold timpani, taiko and rototom. Added percussion and copies appear on the main stage. Removing a piece leaves other shortcuts and mixer strips in place. The primary snare and hi-hat keep the special articulation buttons and the primary hi-hat owns CC4. Edit an additional hi-hat's opening in Build.
+
+For two differently tuned snares, duplicate the first, then edit the copy in **Build**. For a pitched part, add a vibraphone, open **Focus** and click individual bars. The note buttons above the instrument also play the selected note. Strike again while it rings to hear overlapping notes. Right-click to damp the instrument. **Space** repeats the selected strike. On a handpan or tongue drum, choose a scale and play the center and eight surrounding fields.
+
+**Pad mapping** shows the starting MIDI note for each added piece. The two bongo heads, nine tuned fields or thirteen chromatic bars use consecutive incoming notes. Changing the pad number leaves the acoustic tuning alone. The workbench looks for a free range on addition. If the mapping overlaps, the original pads take priority, followed by the lowest numbered slot. Use **Find free range** or move an existing assignment to make space.
+
+| Piece | Listen for |
+| --- | --- |
+| Gong | Try a soft center strike and a hard off-center strike. Change gauge, crown, boss, rim depth and Bloom to separate the low bend from the high wash. |
+| Bongos and djembe | Compare the two skin tensions on bongos. On the djembe, change the bowl, throat and stem while leaving the skin alone to hear the low air resonance move. |
+| Cabasa | Change bead size, row count and travel. A long gesture produces successive bead impacts on the ringing cylinder. |
+| Cajón | Change the port and box volume, then move toward a corner and raise the snare response. Tapa thickness changes the panel modes. |
+| Claves and wood block | Move the support away from a node or detune the second clave. On the block, try changing roof thickness at a fixed slit depth. |
+| Cowbell | Change wall thickness and taper, then vary the mouth and flare to separate the two wall families. |
+| Handpan, RAV-style steel tongues and wood tongues | Choose root and scale. Compare field overtones, body coupling and the cavity port. The three constructions use different partial ratios and decay times. |
+| Xylophone and vibraphone | Compare bar undercut with resonator tube trim. Set the vibraphone motor to zero to hear the bare decay, then adjust speed and shutter depth. |
+
 ### Compare different layouts
 
 | Kit | What to try |
@@ -152,6 +173,14 @@ Use **Strike** under a strip to bring up its two direct microphone waveforms bes
 Factory kits start with the kick pulled back, the snare lifted and low cuts on the kit and stereo pairs to keep bass spill under control. In **Mixer → Balance**, choose **0 dB · No low cuts** to hear those channels without that shaping. **Studio balance** restores the starting faders and cuts. Both leave pan, mutes, compressors, tone shelves, the three percussion strips and the master alone. **Reset all faders to 0 dB** also resets the master and percussion faders and leaves the filters as set.
 
 To hear the kick through the snare mic, solo the snare strip, then strike the kick. Adjust **Kick** under **Bleed into this mic**. The **Kit bleed** control sets the strength of other instruments. At zero, an external mic still picks up its own drum’s room reflections and tail. Existing tails decay after a send closes. Use **Direct** quality to remove modeled room returns. The overhead and room sends work independently of close-mic mutes. Each channel has a low cut and two broad shelves. Channel settings follow the saved kit, while solos are temporary.
+
+### Insert effects and gated room sound
+
+Select a mic, overheads, room or master strip in **Mixer**. Under **Insert FX**, add up to four stereo processors. Signal flows from tone and compressor through the numbered order to the fader. Use the arrows to change order, the checkbox to bypass one processor, and **Bypass FX** to compare the whole chain. Select the processor name to edit it. Mix blends each step with its own input. Changes are part of kit saves and A/B snapshots.
+
+For an 80s tom fill, start with **Concert six**, then choose **Mix presets → Gated room · 80s**. Solo **Room** to set the cutoff, then bring the dry kit back in. The return runs through fast compression and plate ambience. The final attack gate detects new strokes in the incoming room signal, before compression and reverb. Raise Hold for a longer burst or shorten Release for a sharper cutoff. The ordinary noise gate instead stays open while the input exceeds the threshold. **Chains → Gated room** applies those inserts to one strip without recalling the mix.
+
+The processor families draw on [Superior Drummer 3’s mixer](https://www.toontrack.com/product/superior-drummer-3/). They are original DSP implementations. The preset draws on [Hugh Padgham’s description of the compressed listen mic](https://musictech.com/features/interviews/hugh-padgham-on-gated-reverb-effect-and-evolving-technology/) and the [ArtOfDrumming demonstration](https://www.youtube.com/watch?v=hf7Na9fpdI8&t=208s). In five processed hits around 208.6–213.1 seconds, stereo difference energy began dropping sharply around 250–350 ms. The simulated Concert six mid-tom room return falls about 14 dB below its initial level at 300–350 ms and 39 dB at 400–450 ms in 50 ms windows. This checks the envelope shape. The recording’s stereo difference also contains other microphones, so it cannot establish an exact isolated-return match.
 
 ### Set up stereo overheads
 
@@ -359,11 +388,3 @@ Each row follows a different instrument for 800 ms, using either its close mics 
 Try the kick, press **Hold levels** and turn **Sympathy** down. The gold column shows how much each response changed. To compare tunings, hold levels and recall a second setup with the same striking instrument. Changing the struck instrument or switching between mics and raw sound clears the comparison.
 
 Levels compare each neighbor's RMS from 110 to 390 ms with the source's first 80 ms. The frequency is the strongest peak in the ringing sound. It may be an upper partial or wire noise. A dash marks a response below −96 dB. These are relative model measurements.
-
-### Insert effects and gated room sound
-
-Select a mic, overheads, room or master strip in **Mixer**. Under **Insert FX**, add up to four stereo processors. Signal flows from tone and compressor through the numbered order to the fader. Use the arrows to change order, the checkbox to bypass one processor, and **Bypass FX** to compare the whole chain. Select the processor name to edit it. Mix blends each step with its own input. Changes are part of kit saves and A/B snapshots.
-
-For an 80s tom fill, start with **Concert six**, then choose **Mix presets → Gated room · 80s**. Solo **Room** to set the cutoff, then bring the dry kit back in. The return runs through fast compression and plate ambience. The final attack gate detects new strokes in the incoming room signal, before compression and reverb. Raise Hold for a longer burst or shorten Release for a sharper cutoff. The ordinary noise gate instead stays open while the input exceeds the threshold. **Chains → Gated room** applies those inserts to one strip without recalling the mix.
-
-The processor families draw on [Superior Drummer 3’s mixer](https://www.toontrack.com/product/superior-drummer-3/). They are original DSP implementations. The preset draws on [Hugh Padgham’s description of the compressed listen mic](https://musictech.com/features/interviews/hugh-padgham-on-gated-reverb-effect-and-evolving-technology/) and the [ArtOfDrumming demonstration](https://www.youtube.com/watch?v=hf7Na9fpdI8&t=208s). In five processed hits around 208.6–213.1 seconds, stereo difference energy began dropping sharply around 250–350 ms. The simulated Concert six mid-tom room return falls about 14 dB below its initial level at 300–350 ms and 39 dB at 400–450 ms in 50 ms windows. This checks the envelope shape. The recording’s stereo difference also contains other microphones, so it cannot establish an exact isolated-return match.

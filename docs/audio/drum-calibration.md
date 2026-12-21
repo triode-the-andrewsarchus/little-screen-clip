@@ -2,6 +2,36 @@
 
 The [comparison procedure](drums.md) measures the same signal windows on recordings and offline renders. These comparisons test specific aspects of the sound. They cannot separate instrument construction from the player, room, microphone placement or processing. All recordings and product photos stay outside the repository.
 
+## Custom percussion
+
+The tests in `voice/percussion.rs` exercise the resonator before microphones, room, console or master protection. At 48 kHz the test strikes each region in order at 0.72 strength and records 100 ms per strike. Earlier notes continue vibrating. The peak includes impact sound and the RMS column measures only the resonant body. These are linear floating-point levels. A peak above one is possible before the master stage. Mode zero identifies the first configured resonance, which can be an air mode or the smaller of two heads.
+
+| Factory construction | Mode zero (Hz) | Peak | Body RMS |
+| --- | ---: | ---: | ---: |
+| Gong | 89.1 | 0.329 | 0.1533 |
+| Bongos | 279.9 | 0.596 | 0.1248 |
+| Djembe | 153.5 | 0.507 | 0.1229 |
+| Cabasa | 1974.8 | 0.172 | 0.0254 |
+| Cajón | 104.6 | 0.516 | 0.1248 |
+| Claves | 1974.1 | 0.449 | 0.0896 |
+| Cowbell | 683.3 | 0.774 | 0.1625 |
+| Handpan | 146.8 | 1.179 | 0.2949 |
+| Steel tongues | 146.8 | 1.302 | 0.3474 |
+| Wood block | 449.9 | 0.581 | 0.0783 |
+| Wood tongues | 146.8 | 0.879 | 0.2238 |
+| Xylophone | 261.6 | 0.689 | 0.1478 |
+| Vibraphone | 261.6 | 0.542 | 0.1233 |
+
+A separate test starts each pitched field from rest and projects its rendered body onto the target and both adjacent semitones from 20 to 200 ms. All 53 fields exceeded a 2× amplitude ratio against both neighbors. Additional tests check how the drumhead responds to tension, how bar and tube poles separate with 10% longer tubes, whether a second note preserves the first field’s motion, and whether damping stops future bead strikes. These are regression checks. The first damping test exposed continuing cabasa impacts after a choke. Choking now stops the bead excitation and damps the existing cylinder motion. The initial lossless tube calculation also overdamped the bar as coupling approached zero. The revised calculation uses both complex poles and follows the one nearest the uncoupled bar, including cases where the tube rings longer. Matching recordings of the new instruments with known construction and microphone positions remains open.
+
+### Model assumptions
+
+* The gong couples low and high velocities through a rotation that preserves their combined squared magnitude. Its amplitude-dependent pitch and bloom approximate some behavior discussed in [Nonlinearity, chaos, and the sound of shallow gongs](https://phys.unsw.edu.au/music/people/publications/Leggeetal1989.pdf). It does not calculate chaotic transitions or solve the shell geometry.
+* The skin modes use circular membrane ratios with separate air and body resonances. The cajón combines flexural panel modes, a port and a thresholded noise response. Claves use free beam estimates. Cowbell wall families, block slit and cabasa shell use reduced geometry estimates. Random bead contacts follow the approach described for [PhISEM cabasa](https://csound.com/manual/opcodes/cabasa/).
+* Separate note fields use tuned partials and shared cavity motion, informed by [Hang vibration and radiation measurements](https://acoustics.ippt.pan.pl/index.php/aa/article/download/709/627) and [wooden tongue drum measurements](https://etd.ohiolink.edu/acprod/odb_etd/ws/send_file/send?accession=ohiou1428423607&disposition=inline). The root and scale specify the finished tuning. Material and dimensions affect decay and partial balance. This model cannot derive a fabrication pattern for a particular instrument.
+* The bar model interpolates from uniform flexural ratios toward tuned targets, drawing on [Beaton et al. on idiophone bar tuning](https://caml.music.mcgill.ca/lib/exe/fetch.php?media=publications%3Abeaton_idiophonebartuning_jasa_2021.pdf). Each fundamental retains both lossy bar and tube poles. The 48-family bank also retains an upper partial per bar and another for the lowest nine bars. The vibraphone shutter modulates radiated level.
+* Each piece uses one equivalent round footprint for room geometry. The same reduced shapes drive local excitation, pressure reception, close microphone projections and the Focus motion display. Noncircular bodies, individual bars and the two bongo heads do not have separate room paths. The hand and mallet controls model the effective hardness of an impact. They do not solve the motion of every finger or bead.
+
 ## Cymbals
 
 We used [Paiste's product catalogue](https://www.paiste.com/en/support/s-dealers/product-data) to group edge, bow, bell, stick and pedal examples. Product photos helped distinguish folded edges, finishes and surface treatment. They cannot establish the thickness profile or confirm which individual disc was recorded. Two implausibly labelled splash entries and a duplicate clip were excluded.
