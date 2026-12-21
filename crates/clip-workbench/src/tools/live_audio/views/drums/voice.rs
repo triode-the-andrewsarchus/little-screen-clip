@@ -80,6 +80,7 @@ struct Mode {
     // Fraction of modal restoring energy stored in tensioned film.
     // Distinct from displacement at the batter and underside pickups.
     film: f32,
+    strain_loss: f32,
     underside: f32,
     asymmetry: Pair,
     hz: f32,
@@ -123,7 +124,13 @@ impl Mode {
         } else {
             (1. + self.film * glide * (2. + glide)).sqrt()
         };
-        self.rotation(scale)
+        if self.strain_loss == 0. {
+            return self.rotation(scale);
+        }
+        // Excess drag under stretch is a rate. Apply it continuously
+        // between control ticks, without steps in displacement or velocity.
+        let loss = self.loss / (1. + self.strain_loss * glide / RATE);
+        Rotation::new(TAU * self.hz * scale / RATE, loss, self.asymmetry)
     }
 
     fn head_radiation(
@@ -266,7 +273,7 @@ pub struct Voice {
     rasp: f32,
     bed: Option<Box<wires::Bed>>,
     low: f32,
-    frame_tip: body::Tip,
+    head_tip: body::Tip,
     filtered: [f32; 2],
     contact: f32,
     pub local: Pair,
@@ -335,7 +342,7 @@ impl Voice {
             rasp: 0.,
             bed: (id == SNARE).then(Box::default),
             low: 0.,
-            frame_tip: Default::default(),
+            head_tip: Default::default(),
             filtered: [0.; 2],
             contact: 0.,
             local: [0.; 2],
@@ -587,8 +594,7 @@ impl Voice {
                 (ROTO, 1) => (strength * 0.27, 0.75 * mass.clamp(0.7, 1.4)),
                 (ROTO, 2..=5) => (strength * 1.2, 0.56 * 2.136 / r),
                 (TAIKO, 1) => (strength * 1.1, 0.80),
-                (TAIKO, 2) => (strength * 10., 0.94),
-                (TAIKO, 3) => (strength * 15., 1.1),
+                (TAIKO, 2..=3) => (strength * 12., 1.),
                 (TAIKO, 4..) => (3.0 / mass.sqrt(), 1. / (1. + 0.12 * (r - 1.))),
                 _ => (strength, 1. / r),
             };
@@ -670,6 +676,14 @@ impl Voice {
         let pitch = p.pitch(i);
         let tail = p.decay(i);
         self.membrane(p, pitch, tail);
+        if i == TAIKO {
+            // In the nagado recordings a hard stroke loses the group
+            // just above twice the note sooner than a tap. Fit excess
+            // losses per unit pitch excursion to the moving hide.
+            self.modes[1].strain_loss = 750.;
+            self.modes[2].strain_loss = 2025.;
+            self.modes[3].strain_loss = 2025.;
+        }
         self.dipole = Self::dipole_filter(i, pitch, p.size * 0.0127);
         self.count = 10;
         if i == ROTO {
@@ -881,11 +895,12 @@ impl Voice {
             self.head_attack(v, hardness, p.stick);
         }
         let seconds = if self.id == TAIKO {
-            0.103
+            self.head_tip.configure(1490., 2.4, 1.19);
+            0.117
         } else if self.id == ROTO {
             // Twin-ply film suppresses the bright initial stick band.
             let gain = if p.heads[0] == 2 { 0.1 } else { 1. };
-            self.frame_tip.configure(2500., gain, 1.75);
+            self.head_tip.configure(2500., gain, 1.75);
             0.019
         } else if (2..=4).contains(&self.id) {
             0.0044
@@ -901,7 +916,7 @@ impl Voice {
             TIMP => 0.32,
             ROTO => 5. * v,
             SNARE => 0.42,
-            TAIKO => 1.15,
+            TAIKO => 1. + 0.15 * (v - 0.73),
             // Hardness sets bulk contact. Individual birch tips still click
             // sharply as the bundle flexes. These texture gains and the
             // 4.4 ms time above are estimates from isolated tom hits.
@@ -1328,7 +1343,7 @@ impl Voice {
             self.attack = 0.;
             self.rasp = 0.;
             self.filtered = [0.; 2];
-            self.frame_tip = Default::default();
+            self.head_tip = Default::default();
             if let Some(gap) = &mut self.aperture {
                 gap.settle(&mut self.bank);
             }
@@ -1491,7 +1506,7 @@ impl Voice {
                 body.tip
                     .sample(0, (self.low * 0.62 + noise * 0.38) * self.attack)
             }),
-            ROTO => self.frame_tip.sample(0, detail),
+            ROTO | TAIKO => self.head_tip.sample(0, detail),
             SNARE => detail + 0.006 * self.low * self.force.min(100.),
             2..=4 => {
                 // Bright collisions feed a quieter ring across strokes.
@@ -1500,12 +1515,6 @@ impl Voice {
                 self.body.as_mut().map_or(detail, |body| {
                     body.tom_click(self.low, self.attack, ring, self.force, self.strike[2])
                 })
-            }
-            TAIKO => {
-                // Concentrate the short stick texture in the low kilohertz.
-                self.filtered[0] += 0.22 * (detail - self.filtered[0]);
-                self.filtered[1] += 0.22 * (self.filtered[0] - self.filtered[1]);
-                self.filtered[1] * 2.65
             }
             _ => detail,
         }
@@ -2122,6 +2131,26 @@ mod tests {
     }
 
     #[test]
+    fn nagado_accents_lose_the_second_partial_faster_than_taps() {
+        let p = Kit::default().pieces[TAIKO];
+        let [quiet, loud] = [0.4, 1.].map(|speed| {
+            let mut v = Voice::new(TAIKO, p);
+            v.hit(p, 0.35, speed, 0.);
+            let mut band = [0.; 2];
+            for t in 0..14400 {
+                v.frame(p, 0.);
+                if t >= 6720 {
+                    for (power, k) in band.iter_mut().zip([0, 2]) {
+                        *power += v.bank.motion_squared(k) * v.bank.radiation[k].powi(2);
+                    }
+                }
+            }
+            band[1] / band[0]
+        });
+        assert!(loud > 0. && quiet > 2. * loud, "{quiet} {loud}");
+    }
+
+    #[test]
     fn nagado_preserves_the_note_and_radiates_upper_partials_at_two_tunings() {
         let mut p = Kit::default().pieces[TAIKO];
         for hz in [103., 133.] {
@@ -2455,7 +2484,7 @@ mod tests {
     }
 
     #[test]
-    fn open_frame_tip_and_dipole_have_independent_histories() {
+    fn open_head_tip_and_dipole_have_independent_histories() {
         let mut p = Kit::default().pieces[ROTO];
         let [clear, twin] = [0, 2].map(|head| {
             p.heads[0] = head;

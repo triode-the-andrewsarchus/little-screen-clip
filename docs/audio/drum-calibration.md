@@ -1881,3 +1881,29 @@ still identify the recordings in all six shuffled pairs on familiar
 material. The twin-ply render peaks in the first 3 ms while the recorded
 attack builds over about 10 ms. These are improvements to particular
 aspects of the sound, with a remaining audible onset difference.
+
+### Taiko dynamics
+
+I compared the simulated 19-inch nagado at 103 Hz with the four 95624 hall
+strikes and a second SCC selection (Taiko Drum Hit 2-6, 1-19, 1-25, 2-5 and
+2-4). Several SCC hits have strong shared low frequencies around 48 and
+67 Hz. Substantially reinforcing the lowest partial improved their match
+but made the drum too dull in the pitch-matched comparison. Adding another
+bank of cavity resonances produced a hollow vowel sound. I discarded both.
+
+At 140–390 ms, the power ratio of 195–240 Hz to 85–120 Hz was −8.1 and
+−10.6 dB in the two loud hall strikes, −0.2 dB at medium strength and
++4.8 dB in the quiet hit. At strengths 1, 0.73 and 0.40 the previous
+simulation gave −2.0, −2.5 and −3.3 dB. With stretch-dependent drag and
+a resonant stick band it gave −11.1, −7.2 and −3.9 dB in the trial.
+The trend now agrees, though the quiet stroke still lacks upper motion.
+The loss rates are fitted to this contrast, with no attempt to attribute
+all differences to hide properties. Grip, position and room are unknown.
+
+For a broader check, use the alignment and spectra above in four windows
+(0–40, 40–140, 140–390 and 400–860 ms), six bands split at 130, 240,
+500, 1500 and 4500 Hz, and window RMS relative to the first window.
+Average the absolute dB differences between group medians over those
+28 values. Hall error fell from 2.77 to 2.13 dB, SCC from 4.48 to 4.29.
+Both selections informed the fit. The recordings have much more room
+sound than the close channel in these renders.
