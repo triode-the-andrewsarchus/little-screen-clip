@@ -1679,7 +1679,9 @@ impl Voice {
         }
         let bright_loss = loss * (1. - 2.05 * self.grip.loss);
         let loss = loss * (1. - self.grip.loss);
-        self.rasp *= loss * (1. - loss_rate);
+        // With resolved ride contacts, short waves persist in the
+        // plate returns instead of a long independent noise tail.
+        self.rasp *= loss * (1. - self.wash.spray_loss * loss_rate);
         if matches!(self.id, CHINA | SPLASH | CRASH) {
             let wash = self.wash.frame(
                 self.rasp.min(1.4),
@@ -1700,7 +1702,7 @@ impl Voice {
         } else {
             (
                 self.wash
-                    .ride(hiss, ring, bright_loss, loss_rate, &mut self.local[0]),
+                    .ride(body, hiss, ring, bright_loss, loss_rate, &mut self.local[0]),
                 0.,
             )
         };

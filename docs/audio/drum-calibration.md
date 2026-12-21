@@ -1744,3 +1744,36 @@ mechanical coupling, or moving the 104 Hz floor tom to 90 Hz each left
 but only −12.5 dB in the mix. The real stem has a much lower note near
 55 Hz. The factory kit keeps its open tuning. A blanket decay reduction
 would also move the already short Pocket trio kick away from Rock.
+
+#### Ride returns under a moving plate
+
+Compared with 322acf2f3, the solved ride routes part of the actual contact
+impulse through the four short-wave paths, including on the cup. Two
+dispersive sections and opposite rotations of the returning wave pairs
+let motion in the resolved bank redistribute those waves. The rotations
+preserve squared amplitude. Their angle, dispersion, radiation and split
+between resolved modes, scatter and noise are listening fits. This is a
+reduced model of moving boundaries. It does not solve for traveling waves
+on the deformed plate. Fixed mixing left a stationary whistle. Modulating
+from the short waves themselves produced a conspicuous buzz.
+
+For a medium strike at 850–1630 ms, the following compares the earlier
+engine, revised engine and median Virtuosity overhead recording (middle
+layers). Band count is inverse concentration of normalized power over
+200–8000 Hz in 50 ms Hann frames, 10 ms hop at 24 kHz. Similarity is the
+mean cosine of magnitude spectra 60 ms apart. Repetition is the largest
+absolute waveform autocorrelation at lags of 5–117 ms relative to lag zero.
+
+| Stroke | Effective bands | Similarity (%) | Repetition (%) |
+| --- | --- | --- | --- |
+| Bow | 7 / 37 / 38 | 99 / 89 / 84 | 74 / 33 / 27 |
+| Bell | 9 / 39 / 30 | 96 / 90 / 88 | 72 / 35 / 35 |
+
+Across three strengths, five-band error at 102–322 ms fell from 4.52
+to 2.39 dB on the bow and 4.02 to 3.60 dB on the bell. At 0–102 ms
+the bow improved from 3.46 to 3.13 dB, but the bell worsened from
+3.44 to 4.10. The separate Crocell ride and bell at medium strength
+showed 7.2 → 5.9 and 6.7 → 3.3 dB body error. Shuffled listening still
+exposes the difference in tip sound and the bell's grain. These
+comparisons use different instruments and recording setups. They do
+not establish perceptual equivalence.

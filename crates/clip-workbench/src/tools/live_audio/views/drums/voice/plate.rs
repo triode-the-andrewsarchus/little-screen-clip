@@ -367,11 +367,12 @@ impl Voice {
             // Perforated cups spread the impulse into the wash instead
             // of concentrating the contact sound in a dark ping.
             let cup = (1. - self.wash.fine) * (1. - bow);
-            self.wash.tip_band = 0.77 - 0.32 * cup + 0.12 * tilt * bow;
+            let rolloff = if self.wash.solved_ride { 0.24 } else { 0.32 };
+            self.wash.tip_band = 0.77 - rolloff * cup + 0.12 * tilt * bow;
             // Solved cups already radiate a local ping through the modal
             // pickup. Leave less of the same contact in the diffuse path.
             let (cup_attack, cup_wash) = if self.wash.solved_ride {
-                (1.38, 1. - 0.18 * cup)
+                (0.50, 1. - 0.18 * cup)
             } else {
                 (2.5, 1.)
             };
@@ -451,6 +452,16 @@ impl Voice {
             // The tip rebounds quickly on the bow. Separate its short
             // direct impulse from the quieter spray of bending waves.
             let bow = if p.holes == 0 { blow.bow } else { 0. };
+            // The measured contact launches a packet even on the cup,
+            // where there is little tangential stick noise. A turned edge
+            // already drives a separate flexural swell.
+            if self.wash.solved_ride
+                && let Some(path) = &mut self.wash.scatter
+                && path.path[0] != 0
+            {
+                let drive = attack * impulse * (3.2 - 1.8 * bow) * (1. - self.wash.drilled);
+                path.drive = (path.drive + drive * (1. - self.wash.edge)).min(4.);
+            }
             self.wash
                 .bow_contact(attack * impulse * (1. + 0.57 * bow), wash * impulse);
             attack *= 1. - 0.55 * bow;
@@ -1540,6 +1551,7 @@ pub(super) struct Wash {
     bands: [Resonator; 4],
     solved_ride: bool,
     drilled: f32,
+    pub(super) spray_loss: f32,
     pub(super) fine: f32,
     pub(super) edge_loss: f32,
     pub(super) output: f32,
@@ -1582,6 +1594,9 @@ impl Wash {
                     path: [0; 4],
                     head: 0,
                     impulse: 0.,
+                    bend: 0.,
+                    packet: [0.; 2],
+                    drive: 0.,
                     phase: [[0.; 4]; 2],
                 })
             }),
@@ -1643,6 +1658,7 @@ impl Wash {
 
     pub fn ride(
         &mut self,
+        body: f32,
         hiss: f32,
         ring: f32,
         loss: f32,
@@ -1660,7 +1676,13 @@ impl Wash {
             let packet = hiss - 0.5 * amount * (self.bow_drive[1] - 0.4 * self.bow_drive[3]);
             self.bow_drive.rotate_right(1);
             self.bow_drive[0] = hiss;
-            let [plate, bright] = scatter.reflect::<1>(self.directional, packet, loss, loss_rate);
+            let pulse = scatter.pulse(self.directional, packet, loss);
+            let [plate, bright] = if self.solved_ride {
+                scatter.ride_packet(pulse, body, self.bow, loss, loss_rate)
+            } else {
+                scatter.reflect(pulse, loss, 0.91 * loss_rate, [0.54])
+            };
+            let amount = if self.solved_ride { 1. - self.fine } else { 0. };
             out[0] += 1.22 * (1. - 0.3 * amount) * plate;
             // Short waves mostly cancel across the whole plate. A spot
             // mic samples a smaller area. Its existing distance-dependent
@@ -1815,7 +1837,8 @@ impl Wash {
             let damping = 0.00024 + (0.00030 + 4. * self.pressure_loss) * contact;
             let edge = contact * (0.31 * tip + 0.047 * spray);
             let bow = 0.017 * travel * (spray + 0.5 * sizzle);
-            returned = scatter.reflect::<2>(edge + bow, hiss, loss, damping);
+            let force = scatter.pulse(edge + bow, hiss, loss);
+            returned = scatter.reflect(force, loss, 0.91 * damping, [0.54; 2]);
             reflected = 0.58 * travel + 0.34 * contact;
         }
         let diffuse = 1. - reflected;
@@ -1846,6 +1869,7 @@ impl Wash {
         }
         self.solved_ride = prepared.solved_ride;
         self.drilled = prepared.drilled;
+        self.spray_loss = prepared.spray_loss;
         self.fine = prepared.fine;
         self.edge_loss = prepared.edge_loss;
         self.output = prepared.output;
@@ -1870,6 +1894,7 @@ impl Wash {
         self.solved_ride = false;
         self.bow_spread = 0.;
         self.drilled = 0.;
+        self.spray_loss = 1.;
         self.fine = if p.holes == PRACTICE { 1. } else { 0. };
         self.edge_loss = 0.;
         self.output = 1.;
@@ -2076,6 +2101,9 @@ struct PlateScatter {
     head: usize,
     impulse: f32,
     phase: [[f32; 4]; 2],
+    bend: f32,
+    packet: Pair,
+    drive: f32,
 }
 
 impl PlateScatter {
@@ -2083,6 +2111,9 @@ impl PlateScatter {
         self.memory.fill([0.; 4]);
         self.impulse = 0.;
         self.phase = [[0.; 4]; 2];
+        self.bend = 0.;
+        self.packet = [0.; 2];
+        self.drive = 0.;
     }
 
     fn configure(&mut self, id: usize, p: Piece, bands: &[Resonator; 4], plate: Option<&Solution>) {
@@ -2181,29 +2212,63 @@ impl PlateScatter {
     }
     // A short spray of bending waves follows a bow contact. Return the
     // same waves on subsequent passes, even across changes of articulation.
-    fn reflect<const STAGES: usize>(
-        &mut self,
-        contact: f32,
-        hiss: f32,
-        loss: f32,
-        loss_rate: f32,
-    ) -> Pair {
+    fn pulse(&mut self, contact: f32, hiss: f32, loss: f32) -> f32 {
         self.impulse = (self.impulse * self.pulse_loss + contact * 0.036).min(1.5) * loss;
         if self.impulse < 1e-9 {
             self.impulse = 0.;
         }
-        let force = 0.35 * self.impulse * hiss;
-        let mix = self.returns();
+        0.35 * self.impulse * hiss
+    }
+
+    // The solved bank resolves the patch and its loading. Share part
+    // of the attack with the unresolved waves instead of driving the
+    // return exclusively with hiss. The cup launches shorter waves.
+    fn ride_packet(&mut self, pulse: f32, body: f32, bow: f32, loss: f32, rate: f32) -> Pair {
+        self.packet[0] += 0.62 * (std::mem::take(&mut self.drive) - self.packet[0]);
+        self.packet[1] += (0.16 + 0.26 * (1. - bow)) * (self.packet[0] - self.packet[1]);
+        if self.packet[0].abs() + self.packet[1].abs() < 1e-12 {
+            self.packet = [0.; 2];
+        }
+        // Slow plate motion changes how a returning packet splits.
+        // Use the common modal projection, independent of microphone
+        // position. Limit the angle, not the returning amplitude.
+        self.bend += 0.012 * (700. * body - self.bend);
+        let force = self.packet[0] - self.packet[1] + 0.4 * pulse;
+        self.reflect(force, loss, 0.31 * rate, [0.81, 0.36])
+    }
+
+    fn redirect([a, b, c, d]: [f32; 4], motion: f32) -> [f32; 4] {
+        // Orthogonal even when the angle changes on every sample.
+        let t = motion.clamp(-0.23, 0.23);
+        let cos = (1. - t * t) / (1. + t * t);
+        let sin = 2. * t / (1. + t * t);
+        [
+            a * cos - b * sin,
+            b * cos + a * sin,
+            c * cos + d * sin,
+            d * cos - c * sin,
+        ]
+    }
+
+    fn reflect<const N: usize>(
+        &mut self,
+        force: f32,
+        loss: f32,
+        loss_rate: f32,
+        dispersion: [f32; N],
+    ) -> Pair {
+        let mut mix = self.returns();
+        if self.bend != 0. {
+            mix = Self::redirect(mix, self.bend);
+        }
         let previous = self.memory[(self.head + PATH_BUFFER - 1) % PATH_BUFFER];
-        let attenuation = 0.91 * loss_rate + (1. - loss);
+        let attenuation = loss_rate + (1. - loss);
         let next = std::array::from_fn(|i| {
             // Apply the per-sample loss over a whole traversal. A short
             // allpass delays longer waves more than the fast treble.
             let feedback = (1. - attenuation * self.path[i] as f32).max(0.);
             let wave = 0.5 * mix[i] * feedback;
-            // A second stage on the paired hats spreads the arrival
-            // times without attenuating the returning waves.
-            let incident = self.disperse(i, wave, [0.54; STAGES]);
+            let incident = self.disperse(i, wave, dispersion);
             // Lose a little high end at each reflection.
             incident + 0.012 * (previous[i] - incident) + [1., 1., -1., -1.][i] * force
         });

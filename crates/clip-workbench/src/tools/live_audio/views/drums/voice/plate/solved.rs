@@ -26,7 +26,9 @@ pub(super) fn projection(id: usize, p: Piece, hz: f32) -> f32 {
                 0.55 + 0.46 * p.open,
             ],
         ),
-        RIDE => bands(f, 690., 2620., [1.25, 0.45, 1.42]),
+        // Leave energy for unresolved waves launched by the same
+        // contact, particularly in the sparse low and middle octaves.
+        RIDE => bands(f, 690., 2620., [0.84, 0.225, 2.10]),
         SPLASH => bands(f, 490., 1430., [1.63, 0.61, 1.04]),
         CHINA => bands(f, 760., 2400., [1.5, 1.52, 1.08]),
         _ => bands(f, 820., 2300., [1.18, 0.68, 1.12]),
@@ -108,7 +110,9 @@ pub(super) fn drive(id: usize, p: Piece, r: f32, f: Family, opening: f32) -> f32
         let flex = 1. / (1. + ((f.hz / ride_flex_hz(p) - 1.) / 0.30).powi(4));
         // Broad neighbouring bands rather than a single ringing partial.
         let cup = 2.6 * cup_response(f.hz, p) + 1.6 * cup_response(0.66 * f.hz, p);
-        (1. + 3.65 * flex * edge) * (1. + bell * cup)
+        // The stiff cup moves less under a long wave than the bow.
+        let low = 1. / (1. + (f.hz / 1400.).powi(4));
+        (1. + 3.65 * flex * edge) * (1. + bell * (cup - low))
     } else if id == CRASH {
         // A broad shoulder stroke drives the low pulse on the solid
         // outer bow. An opening vents this pulse before the wash.
@@ -187,6 +191,7 @@ impl Wash {
                 // Shift the balance from direct tick to early reflections.
                 // Shorten the drive into the network, not its ring time.
                 // Fine holes vent the surface on this length scale.
+                self.spray_loss = 1.5 - 0.5 * self.drilled;
                 self.bow_spread = 1. - top.fine;
                 scatter.pulse_loss -= 0.01125 * self.bow_spread;
             }

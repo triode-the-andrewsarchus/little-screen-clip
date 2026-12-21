@@ -242,3 +242,36 @@ fn check_pedal_step(v: &mut Voice, p: Piece, frames: usize) {
         }
     }
 }
+
+#[test]
+fn moving_plate_redirects_returns_without_adding_energy() {
+    let energy = |v: [f32; 4]| v.iter().map(|x| x * x).sum::<f32>();
+    let waves = [0.31, -0.8, 0.12, 0.55];
+    for motion in [-2., -0.16, 0., 0.07, 0.19, 1.] {
+        let split = PlateScatter::redirect(waves, motion);
+        assert!((energy(split) - energy(waves)).abs() < 3e-7);
+        for (input, output) in waves
+            .into_iter()
+            .zip(PlateScatter::redirect(split, -motion))
+        {
+            assert!((input - output).abs() < 2e-7);
+        }
+    }
+}
+
+#[test]
+fn solved_cup_launches_waves_without_bow_noise_and_clears_them_at_rest() {
+    let (p, mut v) = on_blank(RIDE, Template::Plain);
+    v.hit(p, 0.1, 0.73, 0.);
+    for _ in 0..1920 {
+        v.frame(p, 0.);
+    }
+    let path = v.wash.scatter.as_ref().unwrap();
+    assert!(path.memory.iter().flatten().any(|x| x.abs() > 1e-5));
+    assert_ne!(path.bend, 0.);
+    v.wash.rest();
+    let path = v.wash.scatter.as_ref().unwrap();
+    assert_eq!(path.packet, [0.; 2]);
+    assert_eq!([path.drive, path.bend], [0.; 2]);
+    assert!(path.memory.iter().flatten().all(|x| *x == 0.));
+}
