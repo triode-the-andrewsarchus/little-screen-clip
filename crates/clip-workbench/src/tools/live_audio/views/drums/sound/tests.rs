@@ -644,7 +644,9 @@ fn render_drum_comparisons() {
         (4, 0.27, "tom3"),
         (HAT, 0., "closed"),
         (HAT, 0., "hatroll"),
+        (HAT, 0.15, "slightlyopen"),
         (HAT, 0.5, "semi"),
+        (HAT, 0.75, "threequarter"),
         (HAT, 1., "open"),
         (CRASH, 0.82, "crash"),
         (CRASH, 0.82, "crashroll"),
@@ -2166,7 +2168,7 @@ fn direct_play_builds_reserve_before_a_gap_and_releases_it_when_idle() {
 
 #[test]
 fn a_quarter_open_tip_hit_rings_beyond_the_closed_tick_but_less_than_half_open() {
-    let windows = [0., 0.25, 0.5, 1.].map(|open| {
+    let windows = [0., 0.15, 0.25, 0.5, 0.75, 1.].map(|open| {
         let mut p = Kit::default().pieces[HAT];
         p.open = open;
         let mut v = Voice::new(HAT, p);
@@ -2188,8 +2190,13 @@ fn a_quarter_open_tip_hit_rings_beyond_the_closed_tick_but_less_than_half_open()
         last
     });
 
-    assert!(windows.windows(2).all(|w| w[1] > w[0] + 100), "{windows:?}");
-    assert!((360..=600).contains(&windows[1]), "{windows:?}");
+    assert!(windows.windows(2).all(|w| w[1] > w[0]), "{windows:?}");
+    let [closed, _, quarter, half, _, open] = windows;
+    assert!(
+        quarter > closed + 100 && half > quarter + 100 && open > half + 100,
+        "{windows:?}"
+    );
+    assert!((360..=600).contains(&quarter), "{windows:?}");
 }
 
 #[test]
