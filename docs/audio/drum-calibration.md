@@ -2205,3 +2205,65 @@ stayed at 0.803. In shuffled pairs I picked the recording in all six
 ride examples and nine of fifteen other comparisons. The ride still
 has a recognizable, unusually consistent shimmer. Familiarity with
 the renders and different recording chains limit this listening check.
+
+#### Snare contact and level dependence
+
+On 057008333 a light stroke had a brighter initial crack relative to
+the note than an accent. Separating the head, shell, diffuse attack,
+force noise, hoop and wire returns isolated the problem to the first
+few milliseconds of bead contact. At velocity 0.73 the force noise alone
+put 4–8.5 kHz at −19 dB in the first 5 ms. The wires were at −46 dB.
+Filtering the entire tip darkened the following 5–30 ms too much,
+particularly with the strainer off.
+
+Give the unresolved short waves of the film a local compliance in
+series with the stick. The effective Hertz coefficient is a fit to
+tension and squared incident speed. It stays fixed through rebounds.
+This approximates local stretching without solving a second membrane.
+The brief noise at compression now follows squared bounded contact
+force. The longer texture grows faster on accents. Less of that
+texture reaches the underside directly. The brush and hoop retain
+their own noise paths.
+
+For each of DRSKit (29), CrocellKit (98) and Big Rusty (40), split
+the center recordings into thirds by top-mic peak. Compare group
+medians against Studio at radius 0.30 and velocities 0.40, 0.73 and
+1.00. Use the first crossing of 9% of the 45 Hz high-passed peak
+in the first 85 ms. Resample to 24 kHz and run fourth-order causal
+Butterworth bands with 18 ms of lead-in. Express mean square in
+1.5–4 and 4–8.5 kHz relative to the same mic's broadband first 30 ms.
+Average absolute dB error equally over bands, tiers, libraries and
+intervals within each column. These groups approximate playing levels,
+with unknown stick velocities, microphone responses and tunings.
+
+| Mic | 0–5 ms | 5–15 and 15–30 | 30–60 and 60–100 | 100–180 and 180–300 |
+| --- | ---: | ---: | ---: | ---: |
+| Top | 10.89 → 4.83 | 4.42 → 3.59 | 2.73 → 2.54 | 7.11 → 7.22 |
+| Bottom | 10.11 → 8.09 | 4.89 → 5.08 | 3.50 → 3.54 | 8.23 → 8.22 |
+
+The initial top band above 4 kHz went from −15.4/−15.6/−15.8 to
+−29.1/−25.1/−23.1 dB from light to hard. A separate Virtuosity check
+by velocity-layer order improved the first 5 ms on center, off-center,
+disengaged and buzz strokes. Rimshot error rose from 1.38 to 1.58 dB.
+With wires off the 5–30 ms error rose from 1.43 to 3.89 dB.
+A further check on 71 Super Sweet Samples across ten archive groups,
+excluding side, mallet, finger, crunch and tilt examples, reduced
+first-window median-to-median error in all ten. These comparisons use
+the same Studio drum throughout. The 126 solved comparison files
+changed only for snare strikes, rimshots and presses. Brushes and
+cross-sticks matched byte for byte.
+
+There is a cost in context. In the first ten seconds of each of 23 MDB
+performances with solved plates, mean six-band error grew from 2.86 to
+3.02 dB. Across the first 100 ms of 239 SD events in 20 performances
+it grew from 3.44 to 3.66 dB, averaging bands and tracks equally.
+Removing the film compliance cut the full-kit error to 2.93 dB but
+restored the unusually bright upper mids on gentle taps. Raising shell
+and wire returns with reduced compliance also gave 2.93 dB. For
+isolated strokes the 0–60 ms overhead at 2.1–11.5 kHz relative to
+100–320 Hz moved from −11.1 to −12.6 dB against −15.6 and −14.0
+in DRSKit and CrocellKit. At 320–850 Hz it moved from −9.4 to
+−9.9 dB against −7.0 and −7.4. This check uses the louder half by
+top-mic attack energy and the left or Crocell center overhead.
+The quieter crack helps individual hits. The simulated rolls still
+sound unusually even and the body and tail remain thin in some mixes.

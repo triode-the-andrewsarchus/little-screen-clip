@@ -2271,6 +2271,39 @@ fn snare_top_pressure_builds_after_first_contact() {
 }
 
 #[test]
+fn a_snare_accent_opens_up_the_initial_crack_relative_to_the_head() {
+    // First differences emphasize short waves. Normalize the first 5 ms
+    // to the first 30 ms at the same capsule. A constant bright click
+    // used to make ghost notes at least as sharp as full strokes.
+    for radius in [0.3, 0.7] {
+        let [soft, hard] = [0.4, 1.].map(|velocity| {
+            let mut e = engine(comparison_kit(SNARE, radius, "snare"));
+            e.strike(SNARE, radius, velocity);
+            for _ in 0..e.mics[SNARE].current.taps[0].delay {
+                e.frame();
+            }
+            let mut total = 0.;
+            let mut attack = 0.;
+            let mut previous = 0.;
+            for i in 0..1440 {
+                e.frame();
+                let x = e.mics[SNARE].pair[0];
+                if i < 240 {
+                    attack += (x - previous).powi(2);
+                }
+                previous = x;
+                total += x * x;
+            }
+            6. * attack / total
+        });
+        assert!(
+            soft > 0. && hard > 1.5 * soft && hard < 0.065,
+            "{radius}: {soft}, {hard}"
+        );
+    }
+}
+
+#[test]
 fn snare_underside_keeps_the_upper_wire_band_after_the_initial_impact() {
     // The 10–40 ms bottom-mic spectrum on three kits had at least
     // as much energy from 4 to 9 kHz as from 1.5 to 4 kHz.

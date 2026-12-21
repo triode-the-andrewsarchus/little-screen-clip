@@ -364,10 +364,16 @@ impl Stick {
         stick
     }
     pub fn snare(p: Piece, hardness: f32, v: f32) -> Self {
-        Self {
-            shaft: Shaft::for_stick(p),
-            ..Self::new(hardness, v, p.stick_mass())
-        }
+        let mut stick = Self::new(hardness, v, p.stick_mass());
+        stick.shaft = Shaft::for_stick(p);
+        // Short waves below the retained spatial resolution let the film
+        // indent locally. Put this compliance in series with the bead.
+        // Effective Hertz coefficient in N/m^1.5, fitted around the 14"
+        // batter. Bound extrapolation in tension and estimate the added
+        // stretching from incident speed squared, fixed during the stroke.
+        let film = 700. * p.tension(SNARE, 0).clamp(1000., 4000.) + 4e6 * v * v;
+        stick.stiffness /= 1. + stick.stiffness / film;
+        stick
     }
     // A short impulse at the hoop opposes rigid rotation about the grip
     // and also loads the first bending mode. The further back the contact,
@@ -483,6 +489,19 @@ impl Stick {
             impulse += j;
         }
         impulse
+    }
+}
+
+#[test]
+fn snare_contact_yields_with_the_film_and_stiffens_on_accents() {
+    let mut drum = Kit::default().pieces[SNARE];
+    let bead = Stick::new(0.7, 0.4, drum.stick_mass());
+    let light = Stick::snare(drum, 0.7, 0.4);
+    let accent = Stick::snare(drum, 0.7, 1.);
+    drum.edge[0] *= 1.2;
+    let tight = Stick::snare(drum, 0.7, 0.4);
+    for contact in [tight, accent] {
+        assert!(light.stiffness < contact.stiffness && contact.stiffness < bead.stiffness);
     }
 }
 

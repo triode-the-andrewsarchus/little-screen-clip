@@ -911,7 +911,8 @@ impl Voice {
             // unresolved stick band rises steeply on accented strokes.
             TIMP => 5. * v.powi(7),
             ROTO => 5. * v,
-            SNARE => 0.42,
+            // Short waves grow faster than the underlying head motion.
+            SNARE => 0.48 * v,
             TAIKO => 1. + 0.15 * (v - 0.73),
             // Hardness sets bulk contact. Individual birch tips still click
             // sharply as the bundle flexes. These texture gains and the
@@ -1498,14 +1499,16 @@ impl Voice {
                 let ramp = (self.age as f32 / (RATE * 0.0018)).min(1.);
                 body.tip.sample(0, self.low * self.attack * ramp)
             }),
-            // The short, diffuse tip component follows the actual
-            // compression, including partial lifts during a press roll.
             SNARE if self.shoulder => self.body.as_mut().map_or(detail, |body| {
                 body.tip
                     .sample(0, (self.low * 0.62 + noise * 0.38) * self.attack)
             }),
             ROTO | TAIKO | TIMP => self.head_tip.sample(0, detail),
-            SNARE => detail + 0.006 * self.low * self.force.min(100.),
+            SNARE if self.brush.active() => detail + 0.006 * self.low * self.force.min(100.),
+            // The hard bead radiates a brief crack near peak compression.
+            // Keep the diffuse return separate so quiet rebounds can still
+            // excite the head and wires without another full-strength click.
+            SNARE => detail + 0.0000132 * self.low * self.force.min(100.).powi(2),
             2..=4 => {
                 // Bright collisions feed a quieter ring across strokes.
                 self.filtered[0] += (self.attack - self.filtered[0]) / (0.05 * RATE);
@@ -1516,6 +1519,41 @@ impl Voice {
             }
             _ => detail,
         }
+    }
+    // The batter hears the wires through the cavity. The reverse path
+    // carries a fraction of the head and hoop noise to the snare side.
+    fn snare_pressure(
+        &mut self,
+        p: &Piece,
+        resonance: f32,
+        hoop: f32,
+        sweep: f32,
+    ) -> Option<[f32; 2]> {
+        let bed = self.bed.as_mut()?;
+        // Use the low bits of the same uniform draw for diffuse
+        // underside noise. Mic changes must not advance the generator.
+        let scatter = self.noise as i16 as f32 / 32768.;
+        let [top, bottom] = if p.wires_engaged() {
+            // Keep diffuse wire energy between the low head partials.
+            // The bed sets its own radiation cutoff from drum size.
+            bed.sound(&self.modes, &mut self.bank, self.low, scatter)
+        } else {
+            [0.; 2]
+        };
+        self.wire_pressure = bottom;
+        // The shell transmits the hoop crack more readily than
+        // the diffuse tip noise from the opposite head.
+        let transfer = if self.cross_stick || self.shoulder {
+            0.08
+        } else {
+            0.02
+        };
+        let under = bottom
+            + 0.28 * resonance
+            + 0.5 * hoop
+            + transfer * scatter * self.attack
+            + 0.35 * (self.brush.sound + sweep);
+        Some([top, under])
     }
     fn output(&mut self, p: Piece, loss: f32, mut body: f32, sweep: f32) -> [f32; 2] {
         let noise = self.rand();
@@ -1556,36 +1594,22 @@ impl Voice {
             .body
             .as_mut()
             .map_or(detail, |shell| shell.scatter_kettle(detail));
-        self.under_detail = if let Some(bed) = &mut self.bed {
-            // Use the low bits of the same uniform draw for diffuse
-            // underside noise. Mic changes must not advance the generator.
-            let scatter = self.noise as i16 as f32 / 32768.;
-            let [top, bottom] = if p.wires_engaged() {
-                // Keep diffuse wire energy between the low head partials.
-                // The bed sets its own radiation cutoff from drum size.
-                bed.sound(&self.modes, &mut self.bank, self.low, scatter)
+        self.under_detail =
+            if let Some([top, under]) = self.snare_pressure(&p, resonance, hoop, sweep) {
+                detail += top;
+                under
+            } else if self.id == KICK
+                && let Some(shell) = &mut self.body
+            {
+                shell.pressure(impact, loss, p.inside.is_some(), &mut self.local);
+                let scatter = self.noise as i16 as f32 / 32768.;
+                let [inner, outer] = shell.beater_click(scatter, self.low, self.attack);
+                self.local[0] += shell.knock(impact, resonance, inner);
+                detail += inner;
+                outer
             } else {
-                [0.; 2]
+                detail
             };
-            detail += top;
-            self.wire_pressure = bottom;
-            bottom
-                + 0.28 * resonance
-                + 0.5 * hoop
-                + 0.08 * scatter * self.attack
-                + 0.35 * (self.brush.sound + sweep)
-        } else if self.id == KICK
-            && let Some(shell) = &mut self.body
-        {
-            shell.pressure(impact, loss, p.inside.is_some(), &mut self.local);
-            let scatter = self.noise as i16 as f32 / 32768.;
-            let [inner, outer] = shell.beater_click(scatter, self.low, self.attack);
-            self.local[0] += shell.knock(impact, resonance, inner);
-            detail += inner;
-            outer
-        } else {
-            detail
-        };
         if metal(self.id) && (p.holes == PRACTICE || self.wash.fine > 0.) {
             self.practice_output(body, detail)
         } else {
