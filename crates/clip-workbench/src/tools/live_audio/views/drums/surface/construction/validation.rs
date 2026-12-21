@@ -257,15 +257,15 @@ fn mic_and_pedal_edits_reuse_geometry_and_cancellation_can_interrupt_a_solve() {
 #[test]
 fn contact_bands_use_distinct_unretained_branches_of_the_current_blank() {
     let request = crash_request(metalwork::Template::Plain);
-    let solve = |diameter| {
+    let solve = |diameter, hats| {
         let stock = blank::Stock {
             diameter,
             ..request.stock
         };
         let mesh = stock.mesh(&request.design.top);
         let list = blank::candidates(&mesh, &|| false).unwrap();
-        let mask = blank::select(&list, PARTS);
-        let bands = blank::contact_bands(&mesh, stock.plate.bell, &list, &mask, false);
+        let mask = blank::select(&list, if hats { PARTS / 2 } else { PARTS });
+        let bands = blank::contact_bands(&mesh, stock.plate.bell, &list, &mask, hats);
         for b in bands {
             assert!(
                 list.iter()
@@ -278,7 +278,8 @@ fn contact_bands_use_distinct_unretained_branches_of_the_current_blank() {
         assert!(hz.windows(2).all(|x| x[1] > x[0]));
         hz
     };
-    assert_ne!(solve(18.), solve(21.));
+    assert_ne!(solve(18., false), solve(21., false));
+    assert_ne!(solve(13., true), solve(15., true));
 }
 
 #[test]

@@ -163,6 +163,11 @@ impl Voice {
             let scale = load * (1. - self.wash.fine);
             self.hands.points[0].plate.treble =
                 solution.top.treble.map(|b| scale * b.at(radius, bell > 0.));
+        } else if self.id == HAT {
+            self.hands.points[0].plate.treble = solution
+                .top
+                .treble
+                .map(|b| b.at(r, false) * (1. - self.wash.fine));
         }
         let field = solution.sample(r, angle);
         let lathe = solution.top.sheet.lathe.at(r);
@@ -178,6 +183,28 @@ impl Voice {
         }
 
         true
+    }
+}
+
+impl PlateScatter {
+    // Contact waves use the free blank. Only tune them at construction,
+    // so the hat pedal can change loading without restarting a branch.
+    pub(super) fn tune_contact(&mut self, id: usize, s: &Solution) {
+        if !matches!(id, HAT | RIDE) {
+            return;
+        }
+        let top = &s.top.finish;
+        for (m, band) in self.treble.iter_mut().zip(s.top.treble) {
+            let hz = band.hz * top.speed.powi(2);
+            // Fitted radiation tilt and free decay for clusters. Share the
+            // finish attenuation of the spray outside the feedback loop.
+            let (gain, t60) = if id == HAT {
+                (0.00002 * hz, 2.5 * (2000. / hz.max(1.)).sqrt())
+            } else {
+                (3.4 * (hz / 6600.).powi(2), 5400. / hz.max(1.))
+            };
+            m.configure(hz, t60, gain * top.unresolved(hz));
+        }
     }
 }
 
@@ -243,14 +270,6 @@ impl Wash {
                 0.19 / (1. + (f.hz / cutoff).powi(4))
             });
             if self.solved_ride {
-                // Approximate the unretained upper branches as short
-                // contact waves. Use the same mean shift and remaining
-                // power budget as the spray, outside the feedback loop.
-                for (m, band) in scatter.treble.iter_mut().zip(s.top.treble) {
-                    let hz = band.hz * top.speed.powi(2);
-                    let gain = 3.4 * (hz / 6600.).powi(2) * top.unresolved(hz);
-                    m.configure(hz, 5400. / hz.max(1.), gain);
-                }
                 // Shift the balance from direct tick to early reflections.
                 // Shorten the drive into the network, not its ring time.
                 // Fine holes vent the surface on this length scale.

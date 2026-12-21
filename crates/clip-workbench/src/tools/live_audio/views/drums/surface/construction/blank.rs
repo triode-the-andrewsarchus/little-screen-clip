@@ -189,25 +189,30 @@ pub(super) fn contact_bands(
     hats: bool,
 ) -> [ContactBand; 4] {
     let mut bands = [ContactBand::default(); 4];
-    if hats {
-        return bands;
-    }
+    // The hat pair shares the playback budget between two plates,
+    // leaving audible bow branches much lower than on a single ride.
+    let (low, edges) = if hats {
+        (1100., [2100., 4000., 6200.])
+    } else {
+        (5500., [6250., 7350., 8650.])
+    };
     let mut best = [0.; 4];
     let bow: [f64; 4] =
         std::array::from_fn(|i| f64::from(ContactBand::START + i as f32 * ContactBand::SPACING));
     // Sample the same blank on both sides of the fold. On a flat
     // ride use the bow itself to rank candidates.
-    let radii = if bell > 0. {
+    let cup = !hats && bell > 0.;
+    let radii = if cup {
         bow.map(|r| r * f64::from(bell))
     } else {
         bow
     };
     for (t, &kept) in modes.iter().zip(chosen) {
         let hz = t.hz();
-        if kept || !(5500. ..10500.).contains(&hz) {
+        if kept || !(low..10500.).contains(&hz) {
             continue;
         }
-        let k = [6250., 7350., 8650.].partition_point(|&edge| hz >= edge);
+        let k = edges.partition_point(|&edge| hz >= edge);
         let patch = radii.map(|r| mesh.axial(r, &t.vector).powi(2));
         let mean = patch.iter().sum::<f64>() * 0.25;
         let power = t.strength.powi(2) * mean;
@@ -222,7 +227,11 @@ pub(super) fn contact_bands(
             bands[k] = ContactBand {
                 hz: hz as f32,
                 cup: gains(patch),
-                bow: gains(bow.map(|r| mesh.axial(r, &t.vector).powi(2))),
+                bow: gains(if cup {
+                    bow.map(|r| mesh.axial(r, &t.vector).powi(2))
+                } else {
+                    patch
+                }),
             };
         }
     }

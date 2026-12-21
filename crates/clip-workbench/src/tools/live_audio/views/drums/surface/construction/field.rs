@@ -67,6 +67,31 @@ impl Expansion {
         Self { profiles, rows }
     }
 
+    /// Interleave one plate's modes in the shared radiation and display grid.
+    pub(super) fn write_grid(
+        &self,
+        grid: &mut [Field],
+        first: usize,
+        stride: usize,
+        cancel: &impl Fn() -> bool,
+    ) -> Option<()> {
+        for (j, row) in grid.as_chunks_mut::<SPOKES>().0.iter_mut().enumerate() {
+            if cancel() {
+                return None;
+            }
+            for (k, v) in row.iter_mut().enumerate() {
+                self.evaluate(
+                    j as f32 / RINGS as f32,
+                    (TAU * k as f64 / SPOKES as f64) as f32,
+                    v,
+                    first,
+                    stride,
+                );
+            }
+        }
+        Some(())
+    }
+
     pub fn evaluate(&self, r: f32, theta: f32, field: &mut Field, first: usize, stride: usize) {
         let u = r.clamp(0., 1.) * STEPS as f32;
         let index = (u as usize).min(STEPS - 1);

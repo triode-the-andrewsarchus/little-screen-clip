@@ -3022,3 +3022,94 @@ Only the 15 hat clips changed. The loudest closed strike dropped
 2.79 dB in RMS level and the loudest half-open strike gained
 1.75 dB. The rotation is mechanical only, so the wireframe still
 shows bending without rigid clutch motion.
+
+### Open hi-hat attack and bow vibration
+
+Compare against d4575ef83. I heard a midrange rush masking the
+tip on separated plates. Muting just the filtered noise driven
+by the rasp and body envelope removed about 7 dB of excess
+1.1–2.1 kHz attack power in a solved Studio trial. It also
+left little pitched sustain. Fade this rubbing component with
+opening and let short waves circulate on the calibrated pair
+as well. Its fixed reflections need less release than the moving
+returns on a solved pair. Scaling the direct tick inversely with
+strike speed made soft notes brighter than hard ones in a trial.
+The new tick follows hand speed and tip hardness.
+
+The solved hat shares 48 families between its plates. At
+construction, select up to four additional upper bow branches
+from the smooth blank outside the retained set. Rank each by
+radiation strength squared times mean squared displacement
+at 32, 48, 64 and 80% radius. Interpolate a local load for
+each contacting tip. Reuse the ride's four contact resonators,
+with less diffuse drive, frequency-dependent loss and extra
+damping on rim closure. A louder version made isolated pitches
+stand out and increased wide-open level error from 1.36 to
+2.73 dB. The retained version gives 1.69 dB. These are clusters
+with fitted gain and loss, using mean finish corrections.
+They do not have independent angular splitting or feed the
+contact solver. The diffuse power adjustment is approximate.
+
+Use the three speeds above at 64% radius, ENST close hits,
+Big Rusty close samples and Virtuosity overheads. The last
+two supply 24 and 12 wide-open hits, 16 each half-open,
+and 16 Virtuosity three-quarter hits. Compare median features
+per collection and opening. For each window measure relative
+level, five power fractions and the strongest 40 Hz slice
+within each band relative to that band's power. Use a Hann
+window, 2 Hz FFT bins, edges at 110, 1100, 2100, 4000, 6200
+and 11500 Hz, and intervals 0–42, 60–140, 165–260, 300–475
+and 500–730 ms. Average absolute dB differences equally over
+features, windows and collections. The last column uses the
+first attack of each of 12 Paiste open hat check demos,
+0–12, 12–40 and 40–85 ms after crossing 12% of the first
+third-second high-passed peak. This separate check was
+consulted during iteration and is not an independent blind test.
+
+| Studio pair | Half | 74% | Wide | Paiste attack |
+| --- | ---: | ---: | ---: | ---: |
+| Calibrated before | 2.77 | 2.37 | 2.67 | 3.63 |
+| Calibrated after | 2.73 | 2.13 | 2.16 | 2.92 |
+| Solved before | 2.41 | 2.07 | 2.45 | 3.56 |
+| Solved after | 2.37 | 1.68 | 1.95 | 2.83 |
+
+The solved wide-open 1.1–2.1 kHz attack share went from
+−7.3 to −13.6 dB against roughly −13 to −14 dB recorded.
+I heard the tip more clearly, though the ring remains less
+focused than drummer 3's. On the previous six-band ENST
+measure alone the calibrated mean fell from 3.05 to 2.85 dB
+and the solved mean rose from 3.14 to 3.21 dB. The solved
+wide-open result for drummer 3 worsened from 3.75 to 3.98 dB.
+Its dominant attack is around 575 Hz, across the 600 Hz band
+boundary from the simulated 676 Hz peak. Instrument sizes,
+velocities, pedal travel and microphone positions are unmatched.
+
+For the same 511 in-context ENST hits as above, the mean errors
+in dB show a modest benefit at the close mic and in the mix,
+with a small deterioration overhead.
+
+| Pair | Close | Overhead | Mix |
+| --- | ---: | ---: | ---: |
+| Calibrated before | 4.60 | 4.74 | 4.54 |
+| Calibrated after | 4.53 | 4.85 | 4.50 |
+| Solved before | 4.43 | 4.79 | 4.70 |
+| Solved after | 4.29 | 4.83 | 4.62 |
+
+On the solved close channel, closed-to-open error fell from
+3.62 to 3.35 dB. Open-to-closed remained high at 5.91 dB.
+Listen to drummer 2, phrase 045, seconds 2.5–5.5. The simulated
+closures sound heavily accented and the preceding open notes
+last longer. On the recording, power above 5.5 kHz after the
+4.208 s open hit falls about 30 dB by 230 ms, compared with
+about 8 dB simulated. The transcription gives note times,
+without continuous pedal positions. The comparison driver
+switches directly from 74% open to closed on the following
+note and adds a stick hit. This combines a pedal impact with
+a tip stroke at the same instant. Distinguish that performance
+assumption from a defect in free decay. The 23 MDB mixes moved
+from 2.76 to 2.77 and 3.20 to 3.21 dB on the two windows.
+I hear the change most clearly on isolated open notes.
+
+All 126 solved release comparisons remained finite and nonzero.
+Only the six half-open and wide-open clips changed. The largest
+RMS change was a 1.90 dB reduction on the soft wide-open hit.

@@ -253,6 +253,9 @@ impl Voice {
         self.wash.configure(self.id, p);
         if let Some(s) = &self.construction {
             self.wash.on_blank(self.id, p, s);
+            if let Some(path) = &mut self.wash.scatter {
+                path.tune_contact(self.id, s);
+            }
         } else if let Some(scatter) = &mut self.wash.scatter {
             scatter.configure(self.id, p, &self.wash.bands, None);
         }
@@ -545,6 +548,15 @@ impl Voice {
         if blow.shoulder {
             self.wash.shoulder(wash * impulse, p.open);
         } else if self.id == HAT {
+            if self.construction.is_some()
+                && let Some(path) = &mut self.wash.scatter
+            {
+                // Divert part of this contact from the random spray into
+                // the upper bow. Shoulder and foot impacts bypass the tip.
+                let free = p.open * p.open * (1. - self.wash.drilled);
+                path.excite_treble(attack * impulse * free, blow.treble);
+                wash *= 1. - 0.10 * free;
+            }
             // A clamped pair transmits some of the tap to the stand.
             // The vented squeeze pulse belongs to pedal closure only.
             let stand = &mut self.hoop[0];
@@ -1866,9 +1878,10 @@ impl Wash {
         // At the end of the pedal travel the plates separate completely.
         // Stick attack survives even as the rubbing sound disappears.
         let free = open.powi(10);
-        // The resolved pair can redirect moving waves once the rims
-        // unload. Dense perforations vent this part of the response.
-        let lift = movement.map_or(0., |_| open * open * (1. - self.fine));
+        // The calibrated pair already has persistent short waves in
+        // its fixed returns. Use less release there than on a solved
+        // bow, where motion redirects those returns between transits.
+        let lift = open * open * (1. - self.fine) * if movement.is_some() { 1. } else { 0.5 };
         // Both rims unload together on a foot splash. The short waves
         // radiate without continuing to bend just the upper plate.
         self.rebound *= loss * self.fast_loss;
@@ -1897,7 +1910,10 @@ impl Wash {
         let tip_drive = 1.32 * spray + (1.85 + 1.25 * contact) * tip;
         let stick_drive = tip_drive + 0.91 * self.radiated;
         let drive = hiss * (stick_drive * (1. - 0.08 * contact) + 0.86 * sizzle);
-        let rattle = self.rim_sound(loss, hiss);
+        let mut impacts = self.rim_sound(loss, hiss);
+        if let Some(path) = &mut self.scatter {
+            impacts += path.treble_sound(loss * (1. - 0.00055 * contact));
+        }
         // The clamped tip still has a prompt attack before the rims
         // transfer any appreciable energy to the travelling waves.
         let grain = foot_noise + (hiss - foot_noise) * (2.48 * touch - 0.81);
@@ -1938,7 +1954,7 @@ impl Wash {
             let feed = hiss + lift * (0.44 * self.smooth - hiss);
             // Rim impacts launch travelling waves as well as local sound.
             let force =
-                scatter.pulse(edge + bow, feed, loss) + 0.06 * rattle + lift * 0.59 * tip * hiss;
+                scatter.pulse(edge + bow, feed, loss) + 0.06 * impacts + lift * 0.59 * tip * hiss;
             // Releasing the rims retires the loaded component. Both
             // contributions steer the same energy-preserving rotation.
             self.rim_drive = self.rim_drive.min(contact);
@@ -1953,7 +1969,9 @@ impl Wash {
             + (1. - 0.34 * lift) * diffuse.sqrt() * paired
             + (hiss - 0.74 * self.smooth)
                 * (diffuse * (sizzle + 1.14 * spray) + (3.4 + 2.4 * contact) * tip)
-            + (0.85 + 1.30 * open.powi(4) + 0.14 * loose)
+            // Rubbing ceases as the rims separate. Leave a small diffuse
+            // residue instead of renewing the midrange on every cycle.
+            + (1. - 0.90 * open * open) * (0.85 + 1.30 * open.powi(4) + 0.14 * loose)
                 * (self.bright_out - 0.4 * self.bright)
                 * ring;
         // Clamped rims suppress the longer waves of the stick spray.
@@ -1961,9 +1979,9 @@ impl Wash {
         // Track the bow even when open so closing uses the live history.
         self.bow_filter[0] += 0.49 * (stick - self.bow_filter[0]);
         let stick = stick - contact * self.bow_filter[0];
-        // A light tip tap remains distinct over a free upper plate.
-        // Take its share out of the sustained spray as the gap opens.
-        let tick = (14. - 12. * touch) * (hiss - self.smooth) * tip * lift * (0.35 + 0.65 * free);
+        // A harder tap launches more short waves. Take their share
+        // out of the sustained spray as the gap opens.
+        let tick = 4. * touch * (hiss - self.smooth) * tip * lift.powi(2) * (0.35 + 0.65 * free);
         let wash = 1. - 0.19 * lift;
         let onset = contact * tip * foot_noise * (7. - 3.8 * touch);
         (
@@ -1973,7 +1991,7 @@ impl Wash {
                     + tick
                     + 0.49 * burst * (foot_noise - self.smooth)
                     + attack
-                    + rattle
+                    + impacts
                     + (1.65 + 2.5 * reflected) * wash * returned[1],
             ],
             onset,

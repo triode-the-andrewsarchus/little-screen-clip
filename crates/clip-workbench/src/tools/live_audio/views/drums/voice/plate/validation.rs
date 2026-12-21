@@ -338,6 +338,42 @@ fn moving_plate_redirects_returns_without_adding_energy() {
 }
 
 #[test]
+fn free_hat_bow_waves_follow_the_tip_and_damp_on_closure() {
+    let (mut p, mut open) = on_blank(HAT, Template::Plain);
+    p.open = 1.;
+    open.aperture(p);
+    let waves = |v: &Voice| {
+        v.wash
+            .scatter
+            .as_ref()
+            .unwrap()
+            .treble
+            .map(|m| [m.x[0], m.y[0]])
+    };
+    let energy = |v: &Voice| waves(v).into_iter().flatten().map(|x| x * x).sum::<f32>();
+    let mut inner = open.clone();
+    for (v, r) in [(&mut open, 0.79), (&mut inner, 0.34)] {
+        v.hit(p, r, 0.73, 0.);
+        for _ in 0..1920 {
+            v.frame(p, 0.);
+        }
+        assert!(energy(v) > 0.);
+    }
+    assert_ne!(waves(&open), waves(&inner));
+    let mut closed = open.clone();
+    let clamped = Piece { open: 0., ..p };
+    closed.aperture(clamped);
+    assert_eq!(waves(&closed), waves(&open));
+    for _ in 0..4800 {
+        open.frame(p, 0.);
+        closed.frame(clamped, 0.);
+    }
+    assert!(energy(&closed) < 0.1 * energy(&open));
+    open.wash.rest();
+    assert_eq!(energy(&open), 0.);
+}
+
+#[test]
 fn solved_cup_launches_waves_without_bow_noise_and_clears_them_at_rest() {
     let (p, mut v) = on_blank(RIDE, Template::Plain);
     v.hit(p, 0.1, 0.73, 0.);
@@ -528,6 +564,12 @@ fn free_hat_loses_short_waves_before_the_body_and_refreshes_them_on_a_new_hit() 
         }
         (energy, treble / energy)
     };
+    let [soft, hard] = [0.4, 1.].map(|velocity| {
+        let mut hit = v.clone();
+        hit.hit(p, 0.64, velocity, 0.);
+        window(&mut hit, 1440).1
+    });
+    assert!(hard > soft, "soft {soft}, hard {hard}");
     v.hit(p, 0.64, 0.73, 0.);
     let (first, attack) = window(&mut v, 4800);
     window(&mut v, 33600);

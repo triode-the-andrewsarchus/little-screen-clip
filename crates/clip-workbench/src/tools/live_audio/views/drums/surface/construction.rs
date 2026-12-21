@@ -86,7 +86,12 @@ impl Request {
             let population = finish::population(&list);
             let profile = face.profile(stock.plate);
             let chosen = blank::select(&list, (PARTS / stride).min(list.len()));
-            let treble = blank::contact_bands(&mesh, profile.bell, &list, &chosen, self.hats);
+            // The stick loads the upper plate. Bottom excitation comes from rim contact.
+            let treble = if i == 0 {
+                blank::contact_bands(&mesh, profile.bell, &list, &chosen, self.hats)
+            } else {
+                [ContactBand::default(); 4]
+            };
             let (trial, n) = blank::reduce(list, &chosen, sheet.symmetry != 0);
             if n == 0 {
                 return None;
@@ -104,20 +109,7 @@ impl Request {
                     ..Family::default()
                 };
             }
-            for (j, row) in grid.as_chunks_mut::<SPOKES>().0.iter_mut().enumerate() {
-                if cancel() {
-                    return None;
-                }
-                for (k, v) in row.iter_mut().enumerate() {
-                    expansion.evaluate(
-                        j as f32 / RINGS as f32,
-                        (TAU * k as f64 / SPOKES as f64) as f32,
-                        v,
-                        i,
-                        stride,
-                    );
-                }
-            }
+            expansion.write_grid(&mut grid, i, stride, cancel)?;
             radiation::project(&grid, &sheet, &mut families, i, stride);
             let finish = finish::Finish::new(
                 &sheet,
