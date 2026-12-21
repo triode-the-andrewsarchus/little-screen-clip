@@ -64,10 +64,11 @@ impl Default for Cavity {
 }
 impl Cavity {
     fn configure(&mut self, p: Piece) {
-        // The lower capsule's delay already includes one traversal from
-        // the batter. Reference both emissions to that same clock.
+        // Contact generates pressure at the resonant head. Sound crosses
+        // the cavity once on its way to the batter. Each mic accounts
+        // for the remaining distance from its own face separately.
         let across = RATE / (placement::SOUND_SPEED * 100.);
-        self.lag = (2. * p.shell_cm() * across).round() as usize;
+        self.lag = (p.shell_cm() * across).round() as usize;
         let diameter = p.size * 2.54 * across;
         self.path.delays =
             [0.66, 1.19, 1.61, 2.43].map(|x| (diameter * x).round().clamp(1., 255.) as usize);
@@ -419,13 +420,13 @@ mod tests {
     }
 
     #[test]
-    fn wire_return_follows_the_shell_depth_and_clears_when_released() {
+    fn wire_return_crosses_the_shell_once_and_clears_when_released() {
         let mut p = Kit::default().pieces[SNARE];
         let mut bed = Bed::default();
         for depth in [3., 5.5, 8., 24.] {
             p.depth = depth;
             bed.configure(p);
-            let arrival = (2. * depth * 0.0254 * RATE / placement::SOUND_SPEED).round() as usize;
+            let arrival = (depth * 0.0254 * RATE / placement::SOUND_SPEED).round() as usize;
             for i in 0..arrival {
                 assert_eq!(bed.cavity.transmit(f32::from(i == 0)), 0.);
             }

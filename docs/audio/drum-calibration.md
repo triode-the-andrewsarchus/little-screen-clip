@@ -2851,3 +2851,23 @@ the reduced fixed ring. There is no demonstrated preference for
 the revision. The 126 solved release renders were finite and
 nonzero. The 99 non-snare files were byte-identical and the
 largest snare level change was 0.64 dB on a hard cross-stick.
+
+### Travel time of wire noise through the snare
+
+The contact pressure originates at the resonant head. Both direct
+capsule paths now use the distance from their respective head.
+The airborne wire return to the batter still waited two shell
+traversals. Use one, with the existing whole-sample rounding,
+before scattering. At 48 kHz and 5.5 inches that is 20 samples
+instead of 39. Check the first nonzero pressure at four depths
+and clear both the pending arrival and scattered tail on release.
+
+For the 24 Studio hits, the median signed lag of the strongest
+absolute top/bottom correlation at 1.5–9 kHz moved from −0.92 to
+−0.50 ms (bottom leads). Mean absolute peak correlation was 0.149
+before and 0.140 after. Use 80 ms from the top onset and ±1.25 ms
+search. The two solo renders include room paths. The full-band
+5.5% onset difference remained near zero, unlike the older 0.42 ms
+measurement above. Changing the return path leaves the coupled head
+motion alone. It does not correct the early bottom pressure in the
+lower bands.
