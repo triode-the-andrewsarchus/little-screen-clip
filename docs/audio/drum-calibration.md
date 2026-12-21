@@ -1943,3 +1943,56 @@ with no extra room return or feedback into the head. Tests check impulse
 energy and clearing on rest. Soft strokes sound rounder and the accented
 strike is more distinct, but the recorded attack spreads out more and
 the model still locks onto a steady pitch too quickly.
+
+### Returning waves on edge strikes
+
+The unperforated splash and China previously excited all four upper
+bands with the same noise sample. The crash recirculated the low
+bands into the high ones even after the fast envelope disappeared.
+All three solid plates now use the existing four-path network. Split
+the pressure envelope equally in log amplitude before and after the
+network. Slow motion from the common plate signal redirects the
+returns by an orthogonal rotation, independent of microphone choice.
+The flange reduces the coherent return. The crossover, dispersion,
+motion sensitivity and band parameters are broadband fits. Drilled
+analytical models retain their direct path. Solved openings change
+path length, damping and dispersion within the same network.
+
+A trial with feedback near 0.99 left a bell-like note. One 15 Hz
+window held nearly all of the splash's late 950–1800 Hz band. A separate
+pulse into the return paths failed to consistently improve the first
+118 ms. Neither change is retained. The tests cover motion, exhausted
+high bands, vented paths, reset and continuity of the prepared bank.
+
+Compare overheads from the solved render test against the archived
+Paiste edge strikes (16–20 inch crashes and Chinas, 8–10 inch splashes)
+and the isolated kit recordings above. The existing product split
+contains 12/4 crash, 12/3 splash and 18/5 China development/test
+recordings. Test scores were inspected during development. These
+results are diagnostic. Hardware, placement and processing differ.
+
+Use the 24 kHz alignment above. Measure 0–42, 42–160, 160–345,
+350–600, 680–1030 and 1150–1580 ms. Envelope is window RMS relative
+to 42–160 ms. Band power uses Hann windows, 1 Hz FFT spacing and band
+limits 100, 950, 1800, 3000, 4700, 6800 and 11300 Hz, relative to
+0–11300 Hz. Concentration uses the strongest 15 Hz per band relative
+to that band's power. Take medians across three velocities or across
+takes, then mean absolute dB differences. Baseline is 403c9c8eb.
+
+| Source | Envelope | Band power | Concentration |
+|---|---:|---:|---:|
+| Crash, product test | 1.79 → 0.48 | 5.23 → 4.64 | 1.50 → 2.20 |
+| Crash, kit | 1.77 → 2.63 | 2.47 → 2.52 | 1.49 → 1.33 |
+| Splash, product test | 2.00 → 1.83 | 4.28 → 2.24 | 2.23 → 1.45 |
+| Splash, kit | 2.91 → 3.08 | 4.46 → 2.48 | 1.72 → 1.87 |
+| China, product test | 2.62 → 1.12 | 3.81 → 2.38 | 1.77 → 1.46 |
+| China, kit | 2.11 → 1.90 | 4.64 → 2.68 | 1.59 → 1.35 |
+
+The crash was closer to the product demos but faded faster than the
+Virtuosity recording. In the first ten seconds of MusicDelta Punk
+(23 crash events), six-band error fell from 2.49 to 1.84 dB and 10 ms
+envelope correlation rose from 0.60 to 0.63. Among five other excerpts
+with two or three crash events each, band error changes ranged from
+−0.13 to +0.28 dB. In nine randomized pairs with three product demos
+per family I could still pick the recording every time. The simulated
+tone varied very little with stroke strength, particularly on splash.

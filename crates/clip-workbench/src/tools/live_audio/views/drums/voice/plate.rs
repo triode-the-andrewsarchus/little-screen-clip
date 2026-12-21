@@ -85,6 +85,9 @@ const CRASH_VENTS: [f32; 5] = [0., 1., 1.1, 1.2, 2.5];
 // Scale the displaced air to an 18-inch reference. Paired hats retain
 // their low-frequency pulse from the air trapped between the plates.
 fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
+    // Broad edge strikes radiate a low bending pulse before the wash.
+    // Scale this shoulder with diameter, leaving the high bank alone.
+    let shoulder = 1. / (1. + (hz * p.size / 18000.).powi(6));
     let (gain, cutoff) = match id {
         HAT => {
             // As contact releases, the middle register of the bow opens
@@ -97,9 +100,9 @@ fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
                 1140. * 14. / p.size * p.open * (1. - 0.77 * p.open.powi(6)),
             )
         }
-        SPLASH if p.holes == 0 => (1.06, 2180. * 18. / p.size),
+        SPLASH if p.holes == 0 => (1.06 * (1. + 0.36 * shoulder), 2180. * 18. / p.size),
         SPLASH => (0.58, 2550. * 18. / p.size),
-        CHINA if p.holes == 0 => (0.94, 2750. * 18. / p.size),
+        CHINA if p.holes == 0 => (0.94 * (1. + 0.5 * shoulder), 2750. * 18. / p.size),
         CHINA => (0.70, 3150. * 18. / p.size),
         RIDE => (0.70, 500. * 21. / p.size),
         CRASH if p.holes == 0 => {
@@ -108,7 +111,7 @@ fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
             let f = hz * (p.size / 18.);
             let mid = 1. / (1. + ((f - 1500.) / 725.).powi(4));
             (
-                0.76 * (1. - 0.32 * mid) * (1. + 2.5 * crash_flex(hz, p)),
+                0.76 * (1. + 0.5 * shoulder) * (1. - 0.32 * mid) * (1. + 2.5 * crash_flex(hz, p)),
                 1060. * 18. / p.size * (1. + p.plate.lip),
             )
         }
@@ -475,8 +478,8 @@ impl Voice {
             let (contact, ring) = match self.id {
                 // The thin splash needs a short direct edge transient before
                 // its faster wash. Preserve the original inner bow contact.
-                SPLASH => (0.65 + 0.13 * bow, 0.16 + 0.31 * bow),
-                CHINA => (0.10 + 1.20 * bow, 0.40 + 0.38 * bow),
+                SPLASH => (0.65 + 0.13 * bow, 0.26 + 0.49 * bow),
+                CHINA => (0.10 + 1.20 * bow, 0.92 + 0.87 * bow),
                 _ => (0.22 + 0.97 * bow, 0.67 + 0.52 * bow),
             };
             // Even well-vented plates have a local stick contact.
@@ -1353,7 +1356,7 @@ mod tests {
         let w = &mut v.wash;
         w.excite(1.);
         for _ in 0..480 {
-            w.frame(1., 0., 1., 1., 0);
+            w.frame(1., 0., 1., 1., 0, 0.);
         }
         assert!(w.bright_out > w.radiated && w.radiated > 0.);
         p.holes = 1;
@@ -1558,6 +1561,7 @@ pub(super) struct Wash {
     scatter: Option<Box<PlateScatter>>,
     transfer: f32,
     dispersion: f32,
+    crossover: f32,
     pub(super) pair_contact: f32,
     edge: f32,
     pub(super) tip_band: f32,
@@ -1590,7 +1594,7 @@ impl Wash {
                     reflection: 1.,
                     pulse_loss: 0.9975,
                     opening: 0.,
-                    direct: 0.,
+                    reflectivity: 0.,
                     path: [0; 4],
                     head: 0,
                     impulse: 0.,
@@ -1893,6 +1897,7 @@ impl Wash {
         self.output = prepared.output;
         self.transfer = prepared.transfer;
         self.dispersion = prepared.dispersion;
+        self.crossover = prepared.crossover;
         self.pair_contact = prepared.pair_contact;
         self.bow_spread = prepared.bow_spread;
         self.fast_loss = prepared.fast_loss;
@@ -1900,7 +1905,7 @@ impl Wash {
             s.reflection = next.reflection;
             s.pulse_loss = next.pulse_loss;
             s.opening = next.opening;
-            s.direct = next.direct;
+            s.reflectivity = next.reflectivity;
             if s.path != next.path {
                 s.path = next.path;
                 s.clear();
@@ -1912,6 +1917,9 @@ impl Wash {
         self.solved_ride = false;
         self.bow_spread = 0.;
         self.drilled = 0.;
+        // Separate the longer bow response from the short edge spray.
+        // The second band straddles both regions on small or flanged stock.
+        self.crossover = 0.;
         self.spray_loss = 1.;
         self.fine = if p.holes == PRACTICE { 1. } else { 0. };
         self.edge_loss = 0.;
@@ -1923,31 +1931,7 @@ impl Wash {
             self.fast_loss = 1. - 0.000032 - 0.00006 * (p.open.powi(2) + p.damping);
             return;
         }
-        let g = p.plate;
-        let travel = (p.size / 18.).powi(2) / p.thickness;
-        // The cutout crashes bloom earlier but shed their brightest
-        // partials sooner than the low plate ring.
-        let vent = CRASH_VENTS[p.holes];
-        let rise = match id {
-            RIDE => 0.23,
-            SPLASH => 0.026,
-            CRASH if p.holes == 0 => 0.038,
-            CRASH => 0.035 / (1. + vent),
-            _ => 0.015 + 0.022 * g.lip,
-        };
-        self.transfer = 1. / (RATE * rise * travel.clamp(0.25, 3.));
-        // High partials shed energy more rapidly than the lower shimmer.
-        // Impacts replenish the short-lived band without restarting its clock.
-        self.fast_loss = if p.holes == PRACTICE {
-            practice_loss(id, p.size)
-        } else {
-            let seconds = match id {
-                RIDE => 0.10,
-                CRASH => 0.65 / (1. + g.hammer + 0.80 * vent),
-                _ => 0.59 * (p.size / 18.) / (1. + 1.8 * g.hammer + p.holes as f32 * 0.45),
-            };
-            (-1. / (RATE * seconds)).exp()
-        };
+        self.configure_spread(id, p);
         if id == RIDE {
             // Fit the initial low ridge of edge strikes on 20–22 inch rides.
             // Opposed kicks in a split pair give a swell before the hiss.
@@ -1966,9 +1950,49 @@ impl Wash {
             self.configure_bands(id, p);
             if id == CRASH && p.holes == 0 {
                 let [a, b, c, d] = self.bands.each_ref().map(|m| m.params.hz);
-                self.dispersion = ((c + d) / (a + b)).sqrt();
+                self.dispersion = 1.1 * ((c + d) / (a + b)).sqrt();
+            } else if self.crossover > 0. {
+                self.dispersion = 1.14;
             }
         }
+    }
+
+    fn configure_spread(&mut self, id: usize, p: Piece) {
+        let g = p.plate;
+        let travel = (p.size / 18.).powi(2) / p.thickness;
+        // The cutout crashes bloom earlier but shed their brightest
+        // partials sooner than the low plate ring.
+        let vent = CRASH_VENTS[p.holes];
+        let rise = match id {
+            RIDE => 0.23,
+            SPLASH => 0.026,
+            CRASH if p.holes == 0 => 0.038,
+            CRASH => 0.035 / (1. + vent),
+            _ => 0.015 + 0.022 * g.lip,
+        };
+        self.transfer = 1. / (RATE * rise * travel.clamp(0.25, 3.));
+        // High partials shed energy more rapidly than the lower shimmer.
+        // Impacts replenish the short-lived band without restarting its clock.
+        self.fast_loss = if p.holes == PRACTICE {
+            practice_loss(id, p.size)
+        } else {
+            let seconds = match (id, p.holes) {
+                (RIDE, _) => 0.10,
+                (CRASH, 0) => 0.42 / (1. + g.hammer),
+                (CRASH, _) => 0.65 / (1. + g.hammer + 0.80 * vent),
+                _ => {
+                    let (duration, spray) = match (id, p.holes) {
+                        (SPLASH, 0) => (0.48, 0.66),
+                        (CHINA, 0) => (0.39, 1.14),
+                        _ => (0.59, 1.),
+                    };
+                    self.spray_loss = spray;
+                    self.crossover = if p.holes == 0 { 0.5 } else { 0. };
+                    duration * (p.size / 18.) / (1. + 1.8 * g.hammer + p.holes as f32 * 0.45)
+                }
+            };
+            (-1. / (RATE * seconds)).exp()
+        };
     }
 
     fn configure_bands(&mut self, id: usize, p: Piece) {
@@ -1990,15 +2014,15 @@ impl Wash {
             }
             SPLASH if p.holes == 0 => (
                 1.30,
-                [0.24, 0.80, 0.92, 1.29],
-                [0.31, 0.40, 0.74, 0.40],
-                2.6,
+                [0.28, 0.68, 0.87, 1.15],
+                [0.13, 0.25, 0.77, 0.48],
+                1.3,
             ),
             CHINA if p.holes == 0 => (
                 0.78,
-                [0.32, 0.78, 1.03, 1.55],
-                [0.41, 0.52, 0.57, 0.24],
-                1.85,
+                [0.35, 0.75, 1.03, 1.55],
+                [0.42, 0.52, 0.525, 0.37],
+                0.66,
             ),
             SPLASH => (
                 1.30,
@@ -2014,9 +2038,9 @@ impl Wash {
             ),
             CRASH if p.holes == 0 => (
                 1.34,
-                [0.32, 0.55, 0.79, 1.38],
-                [0.37, 0.58, 0.51, 0.255],
-                0.85,
+                [0.37, 0.605, 0.88, 1.38],
+                [0.23, 0.60, 0.59, 0.36],
+                0.75,
             ),
             _ => (1.65, [0.46, 0.84, 1.22, 1.78], [0.29, 0.39, 0.66, 0.42], 1.),
         };
@@ -2047,6 +2071,7 @@ impl Wash {
         loss: f32,
         bright_loss: f32,
         seed: u32,
+        motion: f32,
     ) -> f32 {
         self.moving = (self.moving + self.transfer * (excitation - self.moving)) * loss;
         self.radiated = (self.radiated + self.transfer * (self.moving - self.radiated)) * loss;
@@ -2067,7 +2092,7 @@ impl Wash {
         let mut total = 4.7 * tap * noise;
         let amplitudes = [
             self.radiated,
-            self.radiated,
+            self.radiated + self.crossover * (self.bright_out - self.radiated),
             self.bright_out,
             self.bright_out,
         ];
@@ -2079,17 +2104,15 @@ impl Wash {
                 self.bow_filter[0] += 0.17 * (noise - self.bow_filter[0]);
                 self.bow_filter[1] += 0.17 * (self.bow_filter[0] - self.bow_filter[1]);
                 total += 4.7 * tap * 0.6 * s.opening * (3. * self.bow_filter[1] - noise);
-                s.apertures(
-                    seed,
-                    noise,
-                    [self.radiated, self.bright_out],
-                    self.smooth,
-                    self.moving,
-                    bright_loss,
-                )
-            } else {
-                s.frame(seed, amplitudes, self.smooth, self.moving, bright_loss)
             }
+            s.diffuse(
+                seed,
+                amplitudes,
+                self.smooth,
+                self.moving,
+                bright_loss,
+                motion,
+            )
         });
         for (i, m) in self.bands.iter_mut().enumerate() {
             m.y[0] += match &returns {
@@ -2113,7 +2136,7 @@ struct PlateScatter {
     reflection: f32,
     pulse_loss: f32,
     opening: f32,
-    direct: f32,
+    reflectivity: f32,
     memory: [[f32; 4]; PATH_BUFFER],
     path: [usize; 4],
     head: usize,
@@ -2150,9 +2173,11 @@ impl PlateScatter {
             }
             flight = s.top.flight.map(|x| x / finish.speed);
         }
-        let local = matches!(id, SPLASH | CHINA);
-        self.direct = if local { 1. - self.opening } else { 0. };
-        let path = if p.holes == 0 && self.direct < 1. {
+        // A turned flange interrupts coherent returns. Keep a common
+        // network as openings are added instead of switching to fresh
+        // noise on intact splash and China cymbals.
+        self.reflectivity = 0.90 - 0.46 * p.plate.lip;
+        let path = if p.holes == 0 {
             std::array::from_fn(|i| {
                 // Thin plate estimate, sqrt(D / areal mass) ≈ 1.085 m²/s
                 // per mm of bronze. Vary the chord lengths around the bell.
@@ -2176,39 +2201,32 @@ impl PlateScatter {
     // Re-use the four return paths. Dispersion is an all-pass pair,
     // and the scatter matrix is orthogonal. Split the envelope between
     // input and output to limit excess treble as the high band decays.
-    fn apertures(
+    fn diffuse(
         &mut self,
         seed: u32,
-        noise: f32,
-        amplitudes: Pair,
+        amplitudes: [f32; 4],
         smooth: f32,
         moving: f32,
         loss: f32,
+        motion: f32,
     ) -> [f32; 4] {
-        let mix = self.returns();
+        // Convert the common plate signal to a small scattering angle.
+        // This sensitivity and the band weights are fitted to edge strikes.
+        let mix = self.moving_returns(440. * motion);
         let w = self.opening;
-        let fb = (0.88 - 0.16 * w - (0.12 + 0.03 * w) * moving).clamp(0.1, 0.95)
+        let quiet = self.reflectivity + w * (0.72 - self.reflectivity);
+        let fb = (quiet - (0.3 - 0.15 * w) * moving).clamp(0.1, 0.95)
             * (self.reflection + w * (1. - self.reflection));
         let feed = (1. - fb * fb).sqrt();
-        let envelope = amplitudes.map(|a| (1.24 * a + 0.45 * smooth).max(0.));
-        let levels = envelope.map(|a| {
-            let out = 1. + w * (a.sqrt() - 1.);
-            (a / out.max(1e-10), out)
-        });
+        let levels = amplitudes.map(|a| (1.24 * a + 0.45 * smooth).max(0.).sqrt());
+        let dispersion = [0.47 + 0.08 * w, 0.73 - 0.3835 * w];
         let next = std::array::from_fn(|i| {
             let fresh = (seed.to_le_bytes()[i] as f32 - 127.5) / 128.;
             let wave = mix[i] * 0.5 * fb * loss;
-            // Approach a direct reflection continuously as the last
-            // opening disappears. At a = -1 a section has unity transfer.
-            let bent = self.disperse(i, wave, [1.55 * w - 1., 1.3465 * w - 1.]);
-            bent + feed * fresh * levels[i / 2].0
+            self.disperse(i, wave, dispersion) + feed * fresh * levels[i]
         });
         self.advance(next);
-        let wet = (1. - self.direct * self.direct).sqrt();
-        std::array::from_fn(|i| {
-            wet * next[i] * levels[i / 2].1
-                + self.direct * noise * (amplitudes[i / 2] + 0.45 * smooth)
-        })
+        std::array::from_fn(|i| next[i] * levels[i])
     }
 
     fn disperse<const N: usize>(&mut self, i: usize, mut wave: f32, coeffs: [f32; N]) -> f32 {
@@ -2264,14 +2282,7 @@ impl PlateScatter {
         ]
     }
 
-    fn reflect<const N: usize>(
-        &mut self,
-        force: f32,
-        loss: f32,
-        loss_rate: f32,
-        dispersion: [f32; N],
-        motion: f32,
-    ) -> Pair {
+    fn moving_returns(&mut self, motion: f32) -> [f32; 4] {
         // Slow plate motion changes how a returning packet splits.
         // Use the common modal projection, independent of microphone
         // position. Limit the angle rather than the returning amplitude.
@@ -2282,6 +2293,18 @@ impl PlateScatter {
         } else {
             mix = Self::redirect(mix, self.bend);
         }
+        mix
+    }
+
+    fn reflect<const N: usize>(
+        &mut self,
+        force: f32,
+        loss: f32,
+        loss_rate: f32,
+        dispersion: [f32; N],
+        motion: f32,
+    ) -> Pair {
+        let mix = self.moving_returns(motion);
         let previous = self.memory[(self.head + PATH_BUFFER - 1) % PATH_BUFFER];
         let attenuation = loss_rate + (1. - loss);
         let next = std::array::from_fn(|i| {
@@ -2301,26 +2324,6 @@ impl PlateScatter {
     fn advance(&mut self, input: [f32; 4]) {
         self.memory[self.head] = input;
         self.head = (self.head + 1) % PATH_BUFFER;
-    }
-    fn frame(
-        &mut self,
-        seed: u32,
-        amplitudes: [f32; 4],
-        smooth: f32,
-        moving: f32,
-        loss: f32,
-    ) -> [f32; 4] {
-        let mix = self.returns();
-        // At high amplitudes fresh excitation replaces more of the return.
-        let feedback = (0.88 - 0.12 * moving).clamp(0.1, 0.95) * self.reflection;
-        let gain = (1. - feedback * feedback).sqrt();
-        let input = std::array::from_fn(|i| {
-            let noise = (seed.to_le_bytes()[i] as f32 - 127.5) / 128.;
-            let drive = noise * (1.24 * amplitudes[i] + 0.45 * smooth);
-            0.5 * mix[i] * feedback * loss + gain * drive
-        });
-        self.advance(input);
-        input
     }
 }
 

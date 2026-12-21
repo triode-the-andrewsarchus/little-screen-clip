@@ -145,7 +145,7 @@ fn vented_wash_uses_one_decaying_return_network_and_leaves_no_sound_after_reset(
     let mut energy = 0.;
     for i in 0..(PATH_BUFFER * 12) {
         let a = if i == 0 { 1. } else { 0. };
-        let y = scatter.apertures(0, 0., [a; 2], 0., 0., 1.);
+        let y = scatter.diffuse(0, [a; 4], 0., 0., 1., 0.);
         assert!(y.iter().all(|x| x.is_finite()));
         energy += y.iter().map(|x| x * x).sum::<f32>();
     }
@@ -157,9 +157,12 @@ fn vented_wash_uses_one_decaying_return_network_and_leaves_no_sound_after_reset(
     }
     v.wash.rest();
     for _ in 0..PATH_BUFFER * 2 {
-        assert_eq!(v.wash.frame(0., 0.5, 1., 1., 5234), 0.);
+        assert_eq!(v.wash.frame(0., 0.5, 1., 1., 5234, 0.), 0.);
     }
-    v.install(None, p);
+    // The analytical drilled plate has no resolved transit paths.
+    let mut drilled = p;
+    drilled.holes = 1;
+    v.install(None, drilled);
     assert_eq!(v.wash.scatter.as_ref().unwrap().path, [0; 4]);
 }
 
@@ -298,4 +301,33 @@ fn clamping_a_ringing_solved_hat_retires_the_moving_reflections() {
         v.frame(p, 0.);
     }
     assert_eq!(v.wash.scatter.as_ref().unwrap().bend, 0.);
+}
+
+#[test]
+fn solid_edge_returns_follow_plate_motion_and_release_the_short_waves() {
+    for id in [CRASH, SPLASH, CHINA] {
+        let (p, mut voice) = on_blank(id, Template::Plain);
+        voice.hit(p, 0.83, 0.8, 0.1);
+        for _ in 0..4096 {
+            voice.frame(p, 0.);
+        }
+        let path = voice.wash.scatter.as_ref().unwrap();
+        assert!(path.path.iter().all(|&n| n > 0));
+        assert_ne!(path.bend, 0.);
+        assert!(path.memory.iter().flatten().any(|v| v.abs() > 1e-4));
+        let mut straight = path.clone();
+        let mut rocking = path.clone();
+        straight.bend = 0.;
+        let gains = [1., 1., 0., 0.];
+        let a = straight.diffuse(123, gains, 0., 0., 1., 0.);
+        let b = rocking.diffuse(123, gains, 0., 0., 1., 0.1);
+        assert_ne!(a[..2], b[..2]);
+        // Even if slow waves are still circulating, they cannot
+        // replenish an exhausted fast band through the mixer.
+        assert_eq!(b[2..], [0., 0.]);
+        voice.wash.rest();
+        let path = voice.wash.scatter.as_ref().unwrap();
+        assert_eq!(path.bend, 0.);
+        assert!(path.memory.iter().flatten().all(|v| *v == 0.));
+    }
 }

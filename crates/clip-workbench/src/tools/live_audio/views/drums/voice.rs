@@ -1717,6 +1717,7 @@ impl Voice {
                 loss,
                 bright_loss,
                 self.noise,
+                body,
             );
             return wash * (0.49 + 0.25 * p.plate.hammer)
                 + detail * if self.id == CRASH { 0.53 } else { 1.30 };
