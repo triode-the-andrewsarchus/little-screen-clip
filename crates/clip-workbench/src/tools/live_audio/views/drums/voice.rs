@@ -264,6 +264,7 @@ pub struct Voice {
     attack: f32,
     attack_decay: f32,
     glide: f32,
+    filtered_note: f32,
     dipole: [f32; 3],
     kick_load: f32,
     dipole_load: f32,
@@ -334,6 +335,7 @@ impl Voice {
             attack: 0.,
             attack_decay: 0.,
             glide: 0.,
+            filtered_note: 0.,
             dipole: [0.; 3],
             kick_load: 0.,
             dipole_load: 0.,
@@ -587,6 +589,11 @@ impl Voice {
                 // converts velocity to displacement. A second 1/r
                 // rolloff left the concentric pressure too exposed.
                 (SNARE, 2..) => 0.55 / mass.sqrt(),
+                // The first diametric pair cancels more strongly than
+                // the short waves. Offset the remaining 1/omega only
+                // above that pair, keeping the open-shell fit separate.
+                (2..=4, 1) if !concert => 0.55 / mass.sqrt(),
+                (2..=4, _) if !concert => 0.55 * r / mass.sqrt(),
                 _ => 0.55 / (r * mass.sqrt()),
             };
             let (strength, sustained) = match (i, k) {
@@ -597,8 +604,8 @@ impl Voice {
                 (SNARE, 1..=2) => (strength, 1.28),
                 // The single-head strokes have a prominent longer-lived
                 // ring near three times the note, especially off centre.
-                (2..=4, 2) if concert => (strength * 15., 1.1),
-                (2..=4, 1..=5) if concert => (strength * 2.7, 0.85),
+                (2..=4, 2) if concert => (strength * 9., 1.1),
+                (2..=4, 1..=5) if concert => (strength * 1.5, 0.85),
                 // The twin-ply reference retains a strong late dipole.
                 // On the open single film the fundamental wins out.
                 // Higher orders lose energy faster on both constructions.
@@ -668,15 +675,16 @@ impl Voice {
     }
 
     // The open frame exposes both faces of a single membrane. On a snare
-    // both heads translate together at the fundamental. Approximate the
-    // cancellation by a translating sphere of head radius with
+    // or paired tom the heads translate together at the fundamental.
+    // Approximate cancellation by a translating sphere of head radius with
     // H(s) = s² / (s² + 2qs + 2q²), q = sound speed / radius.
-    fn dipole_filter(id: usize, pitch: f32, radius: f32) -> [f32; 3] {
-        // Limit compensation on slack film. The open head needs less
-        // transient emphasis. The snare retains its wire-to-head balance.
+    fn dipole_filter(id: usize, pitch: f32, radius: f32, paired: bool) -> [f32; 3] {
+        // Limit compensation on slack film. Open concert shells need
+        // less transient emphasis than a pair of coupled heads.
         let (limit, level) = match id {
             ROTO => (0.74, 1.),
-            SNARE => (1.75, 0.84),
+            2..=4 if paired => (2.5, 0.67),
+            SNARE..=4 => (1.75, 0.84),
             _ => return [0.; 3],
         };
         let note = (PI * pitch / RATE).tan();
@@ -703,7 +711,7 @@ impl Voice {
             self.modes[2].strain_loss = 2025.;
             self.modes[3].strain_loss = 2025.;
         }
-        self.dipole = Self::dipole_filter(i, pitch, p.size * 0.0127);
+        self.dipole = Self::dipole_filter(i, pitch, p.size * 0.0127, p.two_heads(i));
         self.count = 10;
         if i == ROTO {
             return;
@@ -931,15 +939,16 @@ impl Voice {
             // Short waves grow faster than the underlying head motion.
             SNARE => 0.48 * v,
             TAIKO => 1. + 0.15 * (v - 0.73),
-            // Hardness sets bulk contact. Individual birch tips still click
-            // sharply as the bundle flexes. These texture gains and the
-            // 4.4 ms time above are estimates from isolated tom hits.
+            // Including the speed factor below, the short-wave amplitude
+            // rises cubically. Keep individual rod tips audible even as
+            // the bundle flexes. Fitted to soft through accented hits.
             2..=4 => {
-                v * match stick {
-                    4 => 12.5,
-                    5 => 8.,
-                    _ => 5.,
-                }
+                v.powi(2)
+                    * match stick {
+                        4 => 9.,
+                        5 => 5.76,
+                        _ => 3.6,
+                    }
             }
             // The beater click grows much faster than the low drum note.
             // Yielding felt changes more with impact speed than hard tips.
@@ -984,7 +993,7 @@ impl Voice {
         }
         self.hands.points[0].stick = match self.id {
             KICK => Stick::beater(hardness, v, mass, RATE),
-            SNARE => Stick::snare(p, hardness, v),
+            SNARE..=4 => Stick::kit_stick(self.id, p, hardness, v),
             TAIKO => Stick::bachi(hardness, v, mass),
             _ => Stick::new(hardness, v, mass),
         };
@@ -1196,11 +1205,10 @@ impl Voice {
             bed.damp();
         }
         self.attack = 0.;
-        if (2..=4).contains(&self.id) {
-            self.filtered[0] = 0.;
-            if let Some(body) = &mut self.body {
-                body.silence_tip();
-            }
+        if (2..=4).contains(&self.id)
+            && let Some(body) = &mut self.body
+        {
+            body.silence_tip();
         }
     }
     fn impact(&mut self, p: Piece) {
@@ -1252,7 +1260,7 @@ impl Voice {
         self.bed.as_ref().map(|bed| bed.displacement_mm())
     }
     pub fn stick_pose(&self) -> Option<[f32; 2]> {
-        ((self.id == SNARE || metal(self.id))
+        ((self.id == SNARE || tom(self.id) || metal(self.id))
             && self.hands.points[0].stick.active()
             && !self.brush.active())
         .then(|| {
@@ -1365,6 +1373,7 @@ impl Voice {
             self.attack = 0.;
             self.rasp = 0.;
             self.filtered = [0.; 2];
+            self.filtered_note = 0.;
             self.head_tip = Default::default();
             if let Some(gap) = &mut self.aperture {
                 gap.settle(&mut self.bank);
@@ -1532,14 +1541,9 @@ impl Voice {
             // Keep the diffuse return separate so quiet rebounds can still
             // excite the head and wires without another full-strength click.
             SNARE => detail + 0.0000132 * self.low * self.force.min(100.).powi(2),
-            2..=4 => {
-                // Bright collisions feed a quieter ring across strokes.
-                self.filtered[0] += (self.attack - self.filtered[0]) / (0.05 * RATE);
-                let ring = self.low * self.filtered[0];
-                self.body.as_mut().map_or(detail, |body| {
-                    body.tom_click(self.low, self.attack, ring, self.force, self.strike[2])
-                })
-            }
+            2..=4 => self.body.as_mut().map_or(detail, |body| {
+                body.tom_click(self.low, self.attack, self.force, self.strike[2])
+            }),
             _ => detail,
         }
     }
@@ -1608,7 +1612,7 @@ impl Voice {
         // Open shells have less low-frequency reinforcement. Use the
         // same pressure change for the direct feed and both close mics.
         if tom(self.id) && !p.two_heads(self.id) {
-            detail *= 6.1;
+            detail *= 12.;
             body *= 0.91;
             self.local = self.local.map(|x| 0.91 * x);
         }
@@ -1697,6 +1701,7 @@ impl Voice {
             let v = gain * self.bank.y.first[0];
             let out = v + self.filtered[0];
             self.filtered = [self.filtered[1] - 2. * v + a * out, v + b * out];
+            self.filtered_note = out;
             self.bank.project(0, [out, self.bank.y.second[0]])
         } else {
             [0.; 3]
@@ -1978,6 +1983,55 @@ mod tests {
     }
 
     #[test]
+    fn both_faces_radiate_the_same_translating_note_with_opposite_polarity() {
+        for id in [SNARE, 2, 3, 4] {
+            let mut v = Voice::new(id, Kit::default().pieces[id]);
+            v.moving = 1;
+            v.bank.y.first[0] = 0.01;
+            let ratio = v.emission[0].back / v.emission[0].front;
+            for _ in 0..64 {
+                let front = v.radiate(1.);
+                let rear = v.rear_pressure(front);
+                assert!((rear + ratio * front).abs() < 1e-6, "{id}: {front} {rear}");
+            }
+            v.retire();
+            assert_eq!(v.rear_pressure(0.), 0.);
+        }
+    }
+
+    #[test]
+    fn tom_beads_flex_and_unload_without_rapid_contact_chatter() {
+        for id in 2..=4 {
+            let p = Kit::default().pieces[id];
+            for speed in [0.35, 0.65, 0.95] {
+                let mut v = Voice::new(id, p);
+                v.hit(p, 0.27, speed, 0.);
+                let mut flex = 0_f32;
+                let mut peak = 0_f32;
+                let mut previous = 0.;
+                let mut variation = 0.;
+                for _ in 0..540 {
+                    v.frame(p, 0.);
+                    if let Some([_, bend]) = v.stick_pose() {
+                        flex = flex.max(bend.abs());
+                    }
+                    peak = peak.max(v.force);
+                    variation += (v.force - previous).abs();
+                    previous = v.force;
+                }
+                // Each complete load/unload contributes twice its peak.
+                // Allow secondary contacts, but reject a train of full
+                // strength impacts within one stroke.
+                assert!(
+                    variation < 8. * peak,
+                    "{id} @ {speed}: {variation} / {peak}"
+                );
+                assert!(flex > 0.01 && v.stick_pose().is_none());
+            }
+        }
+    }
+
+    #[test]
     fn centered_stick_cannot_directly_drive_either_snare_dipole() {
         let p = Piece {
             released: true,
@@ -2076,12 +2130,15 @@ mod tests {
                     voice.frame(p, 0.);
                 }
                 assert!(voice.attack < 0.03 * start);
-                let tail = voice.filtered[0];
+                let tail = voice.body.as_ref().unwrap().tip_ring;
+                let pressure = voice.filtered;
                 assert!((0.02 * start..0.15 * start).contains(&tail));
                 voice.hit(p, 0.34, 0.35, 0.5);
-                assert_eq!(voice.filtered[0], tail);
+                assert_eq!(voice.body.as_ref().unwrap().tip_ring, tail);
                 voice.choke();
-                assert_eq!(voice.filtered[0], 0.);
+                assert_eq!(voice.body.as_ref().unwrap().tip_ring, 0.);
+                assert_ne!(pressure, [0.; 2]);
+                assert_eq!(voice.filtered, pressure);
                 start
             });
             assert!(rods > wood && felt < 0.5 * wood);
@@ -2573,7 +2630,7 @@ mod tests {
     #[test]
     fn rototom_radiation_rejects_slow_motion_but_preserves_the_played_note() {
         for hz in [142., 221., 440.] {
-            let [gain, a, b] = Voice::dipole_filter(ROTO, hz, 0.1016);
+            let [gain, a, b] = Voice::dipole_filter(ROTO, hz, 0.1016, false);
             let power = |f: f32| {
                 let w = TAU * f / RATE;
                 let numerator = gain * 2. * (1. - w.cos());

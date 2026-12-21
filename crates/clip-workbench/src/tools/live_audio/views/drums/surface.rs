@@ -364,15 +364,20 @@ impl Stick {
         stick.stiffness /= 1. + stick.stiffness / 1.8e6;
         stick
     }
-    pub fn snare(p: Piece, hardness: f32, v: f32) -> Self {
+    pub fn kit_stick(id: usize, p: Piece, hardness: f32, v: f32) -> Self {
         let mut stick = Self::new(hardness, v, p.stick_mass());
         stick.shaft = Shaft::for_stick(p);
+        if tom(id) {
+            // Effective loss into unresolved short waves on the tom batter.
+            // Fitted in s/m from the attack, separate from free head decay.
+            stick.shaft.loss += 0.07;
+        }
         // Short waves below the retained spatial resolution let the film
         // indent locally. Put this compliance in series with the bead.
         // Effective Hertz coefficient in N/m^1.5, fitted around the 14"
         // batter. Bound extrapolation in tension and estimate the added
         // stretching from incident speed squared, fixed during the stroke.
-        let film = 700. * p.tension(SNARE, 0).clamp(1000., 4000.) + 4e6 * v * v;
+        let film = 700. * p.tension(id, 0).clamp(1000., 4000.) + 4e6 * v * v;
         stick.stiffness /= 1. + stick.stiffness / film;
         stick
     }
@@ -542,10 +547,10 @@ fn grip_release_allows_a_loaded_tip_to_unload_once() {
 fn snare_contact_yields_with_the_film_and_stiffens_on_accents() {
     let mut drum = Kit::default().pieces[SNARE];
     let bead = Stick::new(0.7, 0.4, drum.stick_mass());
-    let light = Stick::snare(drum, 0.7, 0.4);
-    let accent = Stick::snare(drum, 0.7, 1.);
+    let light = Stick::kit_stick(SNARE, drum, 0.7, 0.4);
+    let accent = Stick::kit_stick(SNARE, drum, 0.7, 1.);
     drum.edge[0] *= 1.2;
-    let tight = Stick::snare(drum, 0.7, 0.4);
+    let tight = Stick::kit_stick(SNARE, drum, 0.7, 0.4);
     for contact in [tight, accent] {
         assert!(light.stiffness < contact.stiffness && contact.stiffness < bead.stiffness);
     }

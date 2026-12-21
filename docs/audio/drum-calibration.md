@@ -2448,3 +2448,79 @@ both mics of DRSKit, CrocellKit and Big Rusty, 0–300 ms changed
 little (3.61 to 3.59 dB) and 0–500 ms worsened from 4.05 to 4.14.
 These are related checks on existing recordings, not independent
 blind listening results.
+
+### Tom contact and the pitched click
+
+At 1f695913d, soft rack tom strokes had a distinct pitched tick. Muting
+the noise and shell paths in a diagnostic render left it intact. The
+rigid bead repeatedly collided with the film. In 24 strokes per tom,
+the median number of peaks in the first 10 ms of simulated force was
+16, 9 and 6 from high to low, counting prominence above 10% of peak.
+With the flexible shaft, local film compliance and contact loss these
+fell to 3.5, 4 and 5. The largest 650–4000 Hz force peak relative to DC
+in an 8 ms Hann window dropped from −6, −4 and −2 dB to −40, −33 and
+−25 dB. These are checks on the model. We have no measured force trace.
+
+The extra 0.07 s/m of Hunt–Crossley loss represents unresolved short
+waves. It is a listening and recording fit. Shaft flex alone or a softer
+tip without sufficient dissipation left a conspicuous lower tone on
+the floor tom. The tip texture now rises more steeply with velocity.
+The pressure calculation filters the translating fundamental separately
+from the stick's short ring, using the snare's dipole approximation.
+Paired toms give the low overtones more weight as the fundamental
+cancels. On open shells, reducing the previous boost to the low partials
+helped the attack come through. None of these radiation corrections
+feeds the filtered motion back into contact.
+
+The first fit boosted the diametric pair as strongly as higher orders.
+That made the 131 Hz unison test fail. The ratio of late receiver power
+to early source power reached 0.087 at 38% coupling. Keeping more of the
+dipole cancellation and projecting the same filtered fundamental at both
+faces brought it down to 0.0184, about 53 times the detuned result. The
+rear path had subtracted the raw fundamental from a filtered sum, which
+also affected snare transmission. The residual tip ring now follows the
+same damping setting as the other contact bands. A stronger dependence
+of shell excitation on stroke velocity restored the contrast between
+soft and hard floor tom strikes.
+
+For the close mic check, render 24 hits per drum at half-second intervals
+with bleed and coupling off. Vary radius 0.27 ± 0.12, angle ± 0.5 radians
+and speed 0.35, 0.65 and 0.95, each varied by ± 0.048. Compare against 16 velocity layers
+per tom in DRSKit and CrocellKit (second floor tom for CrocellKit).
+At 24 kHz, align to 9% of the early high-passed peak. Use the first
+8 ms with a Hann window and a 2048-point FFT. Measure the strongest
+1.5–4 kHz peak against the strongest peak overall. Also measure the
+largest share of that band's power within 15 consecutive bins (176 Hz).
+
+| Median across hits, dB | High rack | Low rack | Floor |
+| --- | ---: | ---: | ---: |
+| DRSKit peak / share | −22.5 / −6.1 | −27.9 / −6.0 | −25.0 / −5.7 |
+| CrocellKit peak / share | −29.6 / −6.4 | −25.0 / −6.3 | −27.0 / −6.7 |
+| Previous peak / share | −10.3 / −2.5 | −10.9 / −3.3 | −17.6 / −4.8 |
+| Revised peak / share | −20.3 / −6.1 | −22.4 / −6.2 | −27.3 / −6.4 |
+
+For a longer check, normalize to broadband power over 0–30 ms. Compare
+broadband and four bands split at 75, 370, 1500, 4000 and 8500 Hz in
+successive windows bounded by 0, 5, 15, 30, 60, 100, 180, 300 and
+500 ms. Average absolute differences between velocity-third medians
+with equal weight per drum, window and band. DRSKit improved from
+4.29 to 3.82 dB and CrocellKit from 5.25 to 5.15 dB. Soft hits gained
+most. Hard strokes still sounded too similar to one another, and the
+370–1500 Hz error increased in both comparisons. In the six-drum
+ArtOfDrumming run above, the mean absolute error across three spectral
+ratios and four decay windows fell from about 4.0 to 3.7 dB. The middle
+concert toms still sound comparatively short and hollow.
+
+The full kit check was mixed. Across the first ten seconds of 23 MDB
+passages, mean absolute six-band balance error rose from 3.03 to 3.05 dB.
+For the 100 ms after 16 tom onsets in three passages it went from 2.81
+to 2.98 dB. Changing the contact and quieting the tip without adjusting
+radiation had pushed that last error to 5.73 dB. The remaining low end
+depends strongly on tuning, especially around the 100 Hz band boundary.
+These are calibration comparisons with different instruments, players
+and microphones. The isolated attack is the clearest improvement.
+
+With coupling disabled, 108 of 126 release comparison WAVs with solved
+plates were byte-identical to 1f695913d. All 18 changes belonged to the
+three toms, the two gel positions or the brushed floor tom. This check
+does not cover the rear pressure change in a coupled kit.

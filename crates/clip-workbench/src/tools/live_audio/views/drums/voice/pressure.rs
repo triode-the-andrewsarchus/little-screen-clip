@@ -435,8 +435,14 @@ impl Voice {
         }
         let mut rear = 0.;
         let mut rest = body;
-        for k in [0, 14] {
-            let velocity = self.bank.y.first[k];
+        // Remove the same filtered component that was projected onto
+        // the front. The raw oscillator is still used for contact.
+        let note = if self.dipole[0] != 0. {
+            self.filtered_note
+        } else {
+            self.bank.y.first[0]
+        };
+        for (k, velocity) in [(0, note), (14, self.bank.y.first[14])] {
             rest -= velocity * self.emission[k].front;
             rear -= velocity * self.emission[k].back;
         }

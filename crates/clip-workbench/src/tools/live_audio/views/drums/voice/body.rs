@@ -33,6 +33,8 @@ pub(super) struct Body {
     kettle_path: Option<Box<Scatter<256>>>,
     path_index: usize,
     stick_load: Pair,
+    pub(super) tip_ring: f32,
+    tip_rate: f32,
     pub(super) beater_focus: f32,
     face_gain: f32,
 }
@@ -85,6 +87,7 @@ impl Body {
         self.weight = prepared.weight;
         self.phase = prepared.phase;
         self.transfer = prepared.transfer;
+        self.tip_rate = prepared.tip_rate;
         self.impact_phase = prepared.impact_phase;
         self.opening = prepared.opening;
         if self.opening == 0. {
@@ -135,6 +138,9 @@ impl Body {
         };
         let reference = if id == KICK { 0.40 } else { 0.19 };
         let loading = (1. + 2. * reference) / (1. + 2. * p.damping);
+        // Residual tip texture loses energy into the same damping as
+        // the contact modes. Preserve the envelope across live edits.
+        self.tip_rate = 1. / (0.05 * RATE * loading);
         let time = time * loading * [1., 0.98, 0.80, 1.06, 1.][p.heads[0]];
         let brightness = if id == KICK { 0.65 } else { 0.34 };
         // Only the inharmonic structural groups above 1.5 kHz. Direction
@@ -390,14 +396,9 @@ impl Body {
         self.excite(100. * strike[2] * hardness.sqrt());
     }
 
-    pub(super) fn tom_click(
-        &mut self,
-        grain: f32,
-        attack: f32,
-        ring: f32,
-        force: f32,
-        strength: f32,
-    ) -> f32 {
+    pub(super) fn tom_click(&mut self, grain: f32, attack: f32, force: f32, strength: f32) -> f32 {
+        self.tip_ring += (attack - self.tip_ring) * self.tip_rate;
+        let ring = grain * self.tip_ring;
         // The contact band takes a couple of milliseconds to build.
         // Load the same resonances across rebounds and overlapping strokes.
         let load = force.max(0.);
@@ -413,6 +414,7 @@ impl Body {
 
     pub(super) fn silence_tip(&mut self) {
         self.stick_load = [0.; 2];
+        self.tip_ring = 0.;
         self.tip.texture = [[0.; 2]; 2];
     }
 
@@ -449,7 +451,7 @@ impl Body {
         // The contact groups already receive the stick force.
         // Add a weaker dependence on stroke speed than at the tip.
         if (2..=4).contains(&id) {
-            self.coupling *= (2. * strength).sqrt();
+            self.coupling *= (2. * strength).powf(0.75);
         } else if id == TIMP {
             // Felt compresses as speed rises. More of the short
             // contact pulse reaches the kettle on loud strokes.
@@ -682,10 +684,10 @@ mod tests {
             for n in 0..192 {
                 let grain = (TAU * hz * n as f32 / RATE).sin();
                 let attack = (-(n as f32) / (RATE * 0.0044)).exp();
-                power[n / 48] += body.tom_click(grain, attack, 0., force, velocity).powi(2);
+                power[n / 48] += body.tom_click(grain, attack, force, velocity).powi(2);
             }
             body.silence_tip();
-            assert_eq!(body.tom_click(1., 0., 0., 0., velocity), 0.);
+            assert_eq!(body.tom_click(1., 0., 0., velocity), 0.);
             power
         };
         let wood = response(1., 0.8, 5000., 35.);
