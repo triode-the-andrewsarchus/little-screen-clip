@@ -918,105 +918,129 @@ impl Face {
         }
     }
 
-    fn percussion(self, p: &Painter, b: Build) {
+    fn percussion(self, painter: &Painter, b: Build) {
         use Family::*;
-        let wood = Color32::from_rgb(176, 106, 62);
-        let brass = Color32::from_rgb(206, 151, 75);
-        let steel = Color32::from_rgb(121, 154, 163);
-        let dark = Color32::from_gray(36);
-        let skin = Color32::from_rgb(228, 201, 155);
-        let at = |x, y| self.c + self.project(vec2(x, y));
-        let oval = |x, y, r, color| {
-            p.add(egui::Shape::ellipse_filled(
-                at(x, y),
-                self.radii() * r,
-                color,
-            ));
-        };
-        let slab = |x, y, w, h, color| {
-            p.rect_filled(
-                Rect::from_center_size(at(x, y), self.project(vec2(w, h))),
-                3.,
-                color,
-            );
-        };
-        let ink = match b.family {
-            Handpan | SteelTongue | Vibraphone => steel,
-            _ => wood,
+        let art = Drawing {
+            face: self,
+            painter,
         };
         match b.family {
-            Xylophone | Vibraphone => self.bars(p, b, ink),
-            Bongos => {
-                slab(0., 0., 0.5, 0.21, wood);
-                for (x, r) in [(-0.5, 0.41), (0.5, 0.49)] {
-                    oval(x, 0., r, wood);
-                    oval(x, 0., r * 0.87, skin);
-                }
-            }
+            Xylophone => self.bars(painter, b, WOOD),
+            Vibraphone => self.bars(painter, b, STEEL),
             Handpan | SteelTongue | WoodTongue => {
-                oval(0., 0., 0.99, ink.gamma_multiply(0.74));
-                self.note_fields(p, b, ink);
+                let ink = if b.family == WoodTongue { WOOD } else { STEEL };
+                art.oval(0., 0., 0.99, ink.gamma_multiply(0.74));
+                self.note_fields(painter, b, ink);
             }
-            Claves => {
-                for y in [-0.21, 0.21] {
-                    slab(0., y, 1.77, 0.24, wood);
-                    slab(0., y - 0.05, 1.71, 0.04, skin);
+            Bongos => {
+                art.slab(0., 0., 0.5, 0.21, WOOD);
+                let largest = b.body[0].max(b.body[1]);
+                for (x, diameter) in [(-0.5, b.body[0]), (0.5, b.body[1])] {
+                    let r = 0.49 * diameter / largest;
+                    art.oval(x, 0., r, WOOD);
+                    art.oval(x, 0., r * 0.87, SKIN);
                 }
-            }
-            Block | Cajon => {
-                slab(0., 0., 1.44, 1.34, wood);
-                if b.family == Block {
-                    slab(0., 0., 1.28, 0.12, dark);
-                } else {
-                    for x in [-0.61, 0.61] {
-                        for y in [-0.53, 0., 0.53] {
-                            oval(x, y, 0.027, dark);
-                        }
-                    }
-                }
-            }
-            Cabasa => {
-                slab(0., 0.36, 0.2, 1.18, wood);
-                slab(0., -0.19, 1.36, 0.93, dark);
-                let rows = b.body[3].round() as usize;
-                for i in 0..rows {
-                    slab(
-                        0.,
-                        -0.62 + 0.86 * (i as f32 + 0.5) / rows as f32,
-                        1.29,
-                        0.62 / rows as f32,
-                        steel,
-                    );
-                }
-            }
-            Cowbell => {
-                p.add(egui::Shape::convex_polygon(
-                    vec![
-                        at(-0.29, -0.8),
-                        at(0.29, -0.8),
-                        at(0.67, 0.64),
-                        at(-0.67, 0.64),
-                    ],
-                    brass,
-                    egui::Stroke::NONE,
-                ));
-                slab(0., 0.58, 1.27, 0.1, dark);
             }
             Djembe => {
-                oval(0., 0., 1., wood);
-                oval(0., 0., 0.89, skin);
+                art.oval(0., 0., 1., WOOD);
+                art.oval(0., 0., 0.89, SKIN);
             }
-            Gong => {
-                for (r, c) in [
-                    (1., brass),
-                    (0.93, dark),
-                    (0.84, brass),
-                    (0.44, dark),
-                    (0.25, brass),
-                ] {
-                    oval(0., 0., r, c);
+            Claves => {
+                for (y, length) in [(-0.21, 1.), (0.21, b.body[4] / 100.)] {
+                    let width = 1.77 * length / (b.body[4] / 100.).max(1.);
+                    art.slab(0., y, width, 0.24, WOOD);
+                    art.slab(0., y - 0.05, width - 0.06, 0.04, SKIN);
                 }
             }
+            Block | Cajon => art.box_body(b),
+            Cabasa => art.shaker(b),
+            Cowbell => art.bell(b),
+            Gong => art.gong(b),
+        }
+    }
+}
+
+// Normalized stage coordinates keep the construction drawing and the
+// playing regions aligned in the overhead, oblique and focused views.
+struct Drawing<'a> {
+    face: Face,
+    painter: &'a Painter,
+}
+const WOOD: Color32 = Color32::from_rgb(176, 106, 62);
+const BRASS: Color32 = Color32::from_rgb(206, 151, 75);
+const STEEL: Color32 = Color32::from_rgb(121, 154, 163);
+const DARK: Color32 = Color32::from_gray(36);
+const SKIN: Color32 = Color32::from_rgb(228, 201, 155);
+
+impl Drawing<'_> {
+    fn oval(&self, x: f32, y: f32, r: f32, color: Color32) {
+        self.painter.add(egui::Shape::ellipse_filled(
+            self.face.c + self.face.project(vec2(x, y)),
+            self.face.radii() * r,
+            color,
+        ));
+    }
+    fn slab(&self, x: f32, y: f32, w: f32, h: f32, color: Color32) {
+        let c = self.face.c + self.face.project(vec2(x, y));
+        self.painter.rect_filled(
+            Rect::from_center_size(c, self.face.project(vec2(w, h))),
+            3.,
+            color,
+        );
+    }
+    fn box_body(&self, b: Build) {
+        self.slab(0., 0., 1.44, 1.34, WOOD);
+        if b.family == Family::Block {
+            let gap = (1.34 * b.body[4] / b.body[2]).clamp(0.04, 0.4);
+            self.slab(0., 0., 1.28, gap, DARK);
+        } else {
+            for x in [-0.61, 0.61] {
+                for y in [-0.53, 0., 0.53] {
+                    self.oval(x, y, 0.027, DARK);
+                }
+            }
+        }
+    }
+    fn shaker(&self, b: Build) {
+        self.slab(0., 0.36, 0.2, 1.18, WOOD);
+        self.slab(0., -0.19, 1.36, 0.93, DARK);
+        let rows = b.body[3].round() as usize;
+        let height = (0.86 * b.body[4] / (b.body[1] * 10.)).min(0.73 / rows as f32);
+        for i in 0..rows {
+            self.slab(
+                0.,
+                -0.62 + 0.86 * (i as f32 + 0.5) / rows as f32,
+                1.29,
+                height,
+                STEEL,
+            );
+        }
+    }
+    fn bell(&self, b: Build) {
+        let at = |x, y| self.face.c + self.face.project(vec2(x, y));
+        let lip = 0.56 + 0.17 * b.body[5] / 32.;
+        let neck = lip * (1. - b.body[4] / 100.);
+        self.painter.add(egui::Shape::convex_polygon(
+            vec![
+                at(-neck, -0.8),
+                at(neck, -0.8),
+                at(lip, 0.64),
+                at(-lip, 0.64),
+            ],
+            BRASS,
+            egui::Stroke::NONE,
+        ));
+        self.slab(0., 0.58, lip * 1.86, 0.1, DARK);
+    }
+    fn gong(&self, b: Build) {
+        let rim = (1. - b.body[3] / b.body[0]).max(0.7);
+        let boss = (b.body[4] / b.body[0]).min(rim - 0.12);
+        self.oval(0., 0., 1., BRASS);
+        self.oval(0., 0., rim, DARK);
+        self.oval(0., 0., rim - 0.07, BRASS);
+        if boss > 0. {
+            self.oval(0., 0., boss + 0.04, DARK);
+            self.oval(0., 0., boss, BRASS);
         }
     }
 }
