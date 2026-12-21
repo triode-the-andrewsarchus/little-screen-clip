@@ -108,7 +108,7 @@ fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
             let f = hz * (p.size / 18.);
             let mid = 1. / (1. + ((f - 1500.) / 725.).powi(4));
             (
-                0.76 * (1. - 0.32 * mid) * (1. + 3.6 * crash_flex(hz, p)),
+                0.76 * (1. - 0.32 * mid) * (1. + 2.5 * crash_flex(hz, p)),
                 1060. * 18. / p.size * (1. + p.plate.lip),
             )
         }
@@ -189,11 +189,13 @@ fn response(id: usize, p: Piece, hz: f32, t: f32, irregular: f32, cut: f32) -> P
         // faded. Broad empirical weighting from the ride recordings.
         let bow = 1. / (1. + (hz / 2450.).powi(8));
         let sustain = if p.holes == PRACTICE { 0.64 } else { 0.82 };
-        let sustained = sustain + 2.4 * near_mount + 1.2 * (hz / 1900.).min(1.).powi(2);
+        let sustained = sustain + 1.2 * near_mount + 0.72 * (hz / 1900.).min(1.).powi(2);
         // The stronger low motion also loses energy faster. Without
         // this loss it builds up into a drone in continuous playing.
         let coupled = ride_flex(hz, p);
-        t60 * (1. + bow * sustained) / (1. + 0.8 * near_mount.powi(2) + 2.35 * coupled)
+        let waist = cup_response(1.58 * hz, p);
+        t60 * (1. + bow * sustained)
+            / (1. + 0.8 * near_mount.powi(2) + 1.85 * coupled + 0.78 * waist)
     } else if matches!(id, CHINA | SPLASH) && p.holes == 0 {
         // Longer waves survive the initial spray of short partials.
         let reach = if id == SPLASH { 2920. } else { 2300. };
@@ -264,7 +266,9 @@ impl Voice {
             }
             // The top plate also loads the clutch. Scale its fitted band
             // down with diameter, independently of the foot linkage.
-            self.hoop[3].configure(235. * 14. / p.size, 0.54, 0.);
+            let clutch = 235. * 14. / p.size;
+            self.hoop[3].configure(clutch, 0.49, 0.15);
+            self.hoop[4].configure(clutch * (1.48 + 0.48 * p.plate.mount), 0.31, 0.126);
             let vent = self.rim_contact.vent;
             // Foot motion also loads the lower stand through the linkage.
             // Opposite residues model relative motion at the clutch. The
@@ -363,7 +367,7 @@ impl Voice {
             // Perforated cups spread the impulse into the wash instead
             // of concentrating the contact sound in a dark ping.
             let cup = (1. - self.wash.fine) * (1. - bow);
-            self.wash.tip_band = 0.77 - 0.49 * cup + 0.12 * tilt * bow;
+            self.wash.tip_band = 0.77 - 0.32 * cup + 0.12 * tilt * bow;
             // Solved cups already radiate a local ping through the modal
             // pickup. Leave less of the same contact in the diffuse path.
             let (cup_attack, cup_wash) = if self.wash.solved_ride {
@@ -462,7 +466,7 @@ impl Voice {
                 // its faster wash. Preserve the original inner bow contact.
                 SPLASH => (0.65 + 0.13 * bow, 0.16 + 0.31 * bow),
                 CHINA => (0.10 + 1.20 * bow, 0.40 + 0.38 * bow),
-                _ => (0.13 + 1.06 * bow, 0.56 + 0.63 * bow),
+                _ => (0.22 + 0.97 * bow, 0.67 + 0.52 * bow),
             };
             // Even well-vented plates have a local stick contact.
             // Only the dense practice surface fully diffuses it.
@@ -478,8 +482,9 @@ impl Voice {
             let stand = &mut self.hoop[0];
             let pulse = self.wash.pair_contact * impulse * attack;
             stand.y[0] = (stand.y[0] + 0.23 * pulse).min(1.5);
-            let upper = &mut self.hoop[3];
-            upper.y[0] = (upper.y[0] + 0.28 * pulse).min(1.5);
+            for upper in &mut self.hoop[PEDAL_RESONANCES..] {
+                upper.y[0] = (upper.y[0] + upper.params.weight * pulse).min(1.5);
+            }
             // Separate the short stick contact from flexural vibration.
             self.wash.directional = (self.wash.directional + attack * impulse).min(1.5);
             self.wash.hat_ring = (self.wash.hat_ring + wash * impulse).min(1.5);
@@ -708,20 +713,26 @@ mod tests {
         p.open = 0.;
         let mut v = Voice::new(HAT, p);
         v.foot(0.9);
-        assert_eq!(v.hoop[3].y, [0.; 2]);
+        for band in &v.hoop[PEDAL_RESONANCES..] {
+            assert_eq!(band.y, [0.; 2]);
+        }
         v.hit(p, 0.64, 0.73, 0.);
         for _ in 0..96 {
             v.frame(p, 0.);
         }
-        let motion = v.hoop[3].x;
-        assert_ne!(motion, [0.; 2]);
+        let motion = v.hoop.map(|band| band.x);
         p.size += 2.;
         let mut revised = Voice::new(HAT, p);
-        let hz = revised.hoop[3].params.hz;
-        assert!(hz < v.hoop[3].params.hz);
+        let hz = revised.hoop.map(|band| band.params.hz);
+        for k in PEDAL_RESONANCES..v.hoop.len() {
+            assert_ne!(motion[k], [0.; 2]);
+            assert!(hz[k] < v.hoop[k].params.hz);
+        }
         v.retune(&mut revised, p);
-        assert_eq!(v.hoop[3].x, motion);
-        assert_eq!(v.hoop[3].params.hz, hz);
+        for k in PEDAL_RESONANCES..v.hoop.len() {
+            assert_eq!(v.hoop[k].x, motion[k]);
+            assert_eq!(v.hoop[k].params.hz, hz[k]);
+        }
     }
 
     #[test]
@@ -1325,6 +1336,22 @@ mod tests {
     }
 
     #[test]
+    fn short_crash_waves_arrive_first_and_drilling_updates_their_travel() {
+        let mut p = Kit::default().pieces[CRASH];
+        let mut v = Voice::new(CRASH, p);
+        let w = &mut v.wash;
+        w.excite(1.);
+        for _ in 0..480 {
+            w.frame(1., 0., 1., 1., 0);
+        }
+        assert!(w.bright_out > w.radiated && w.radiated > 0.);
+        p.holes = 1;
+        let mut prepared = Voice::new(CRASH, p);
+        v.retune(&mut prepared, p);
+        assert_eq!(v.wash.dispersion, 1.);
+    }
+
+    #[test]
     fn crash_edge_flex_fades_while_the_bright_wash_grows() {
         let p = Kit::default().pieces[CRASH];
         let mut v = Voice::new(CRASH, p);
@@ -1518,6 +1545,7 @@ pub(super) struct Wash {
     pub(super) output: f32,
     scatter: Option<Box<PlateScatter>>,
     transfer: f32,
+    dispersion: f32,
     pub(super) pair_contact: f32,
     edge: f32,
     pub(super) tip_band: f32,
@@ -1638,8 +1666,8 @@ impl Wash {
             // mic samples a smaller area. Its existing distance-dependent
             // focus blends back to the far field. These two gains are
             // calibrated radiation weights, not extra energy in the loop.
-            out[1] = (1. - 0.62 * amount) * bright;
-            *local += 4.5 * amount * bright;
+            out[1] = (1. - 0.68 * amount) * bright;
+            *local += 3.6 * amount * bright;
         }
         out
     }
@@ -1738,7 +1766,7 @@ impl Wash {
         // The loose pair sustains more midrange than a tight tick.
         let loose = 4. * open * (1. - open).powi(2);
         let shoulder = self.shoulder_noise(hiss, loss);
-        let tip = self.contact(0.963 * loss);
+        let tip = self.contact(0.976 * loss);
         let contact = self.pair_contact * (1. - open);
         self.hat_ring *= self.fast_loss
             * loss
@@ -1749,7 +1777,7 @@ impl Wash {
             * (1. - 0.16 * free)
             * (1. + 1.76 * scatter * scatter)
             * (1. - 0.08 * contact);
-        let tip_drive = 1.32 * spray + 1.85 * tip;
+        let tip_drive = 1.32 * spray + (1.85 + 1.25 * contact) * tip;
         let stick_drive = tip_drive + 0.91 * self.radiated;
         let drive = hiss * (stick_drive * (1. - 0.08 * contact) + 0.86 * sizzle);
         // Short waves scatter from touching edges. The local rattle
@@ -1784,8 +1812,8 @@ impl Wash {
             let travel = (1. - contact) * (0.67 + 0.33 * open);
             // Even with closed rims, part of the bending wave returns
             // across the bow. A hard clamp costs energy on every pass.
-            let damping = 0.00024 + (0.00031 + 4. * self.pressure_loss) * contact;
-            let edge = contact * (0.29 * tip + 0.058 * spray);
+            let damping = 0.00024 + (0.00030 + 4. * self.pressure_loss) * contact;
+            let edge = contact * (0.31 * tip + 0.047 * spray);
             let bow = 0.017 * travel * (spray + 0.5 * sizzle);
             returned = scatter.reflect::<2>(edge + bow, hiss, loss, damping);
             reflected = 0.58 * travel + 0.34 * contact;
@@ -1799,7 +1827,7 @@ impl Wash {
             + (0.85 + 1.30 * open.powi(4) + 0.14 * loose)
                 * (self.bright_out - 0.4 * self.bright)
                 * ring;
-        let onset = contact * tip * foot_noise * (6. - 4.5 * touch);
+        let onset = contact * tip * foot_noise * (7. - 3.8 * touch);
         (
             [
                 stick,
@@ -1822,6 +1850,7 @@ impl Wash {
         self.edge_loss = prepared.edge_loss;
         self.output = prepared.output;
         self.transfer = prepared.transfer;
+        self.dispersion = prepared.dispersion;
         self.pair_contact = prepared.pair_contact;
         self.bow_spread = prepared.bow_spread;
         self.fast_loss = prepared.fast_loss;
@@ -1844,6 +1873,7 @@ impl Wash {
         self.fine = if p.holes == PRACTICE { 1. } else { 0. };
         self.edge_loss = 0.;
         self.output = 1.;
+        self.dispersion = 1.;
         if id == HAT {
             self.pair_contact = 1. / (1. + (p.open * 13.).powi(2));
             self.configure_bands(id, p);
@@ -1858,7 +1888,7 @@ impl Wash {
         let rise = match id {
             RIDE => 0.23,
             SPLASH => 0.026,
-            CRASH if p.holes == 0 => 0.025,
+            CRASH if p.holes == 0 => 0.038,
             CRASH => 0.035 / (1. + vent),
             _ => 0.015 + 0.022 * g.lip,
         };
@@ -1891,6 +1921,10 @@ impl Wash {
             }
         } else {
             self.configure_bands(id, p);
+            if id == CRASH && p.holes == 0 {
+                let [a, b, c, d] = self.bands.each_ref().map(|m| m.params.hz);
+                self.dispersion = ((c + d) / (a + b)).sqrt();
+            }
         }
     }
 
@@ -1937,9 +1971,9 @@ impl Wash {
             ),
             CRASH if p.holes == 0 => (
                 1.34,
-                [0.28, 0.64, 0.92, 1.44],
-                [0.42, 0.56, 0.48, 0.24],
-                1.13,
+                [0.32, 0.55, 0.79, 1.38],
+                [0.37, 0.58, 0.51, 0.255],
+                0.85,
             ),
             _ => (1.65, [0.46, 0.84, 1.22, 1.78], [0.29, 0.39, 0.66, 0.42], 1.),
         };
@@ -1974,9 +2008,12 @@ impl Wash {
         self.moving = (self.moving + self.transfer * (excitation - self.moving)) * loss;
         self.radiated = (self.radiated + self.transfer * (self.moving - self.radiated)) * loss;
         let fast = self.decay_tip(bright_loss);
-        self.bright = (self.bright + self.transfer * (fast - self.bright)) * bright_loss;
+        // Short bending waves travel faster. A solid crash has
+        // distinct low and high rise times even on a single strike.
+        let travel = self.transfer * self.dispersion;
+        self.bright = (self.bright + travel * (fast - self.bright)) * bright_loss;
         self.bright_out =
-            (self.bright_out + self.transfer * (self.bright - self.bright_out)) * bright_loss;
+            (self.bright_out + travel * (self.bright - self.bright_out)) * bright_loss;
         // The tip attack and its nearby bending waves subside before
         // the diffuse edge wash. Subsequent strikes replenish each.
         let tap = self.contact(0.957 * bright_loss);

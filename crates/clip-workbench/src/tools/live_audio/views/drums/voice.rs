@@ -1649,7 +1649,7 @@ impl Voice {
     fn wash_loss(id: usize, p: Piece, practice: bool) -> f32 {
         let base_loss = match id {
             CRASH => 0.000019,
-            RIDE => 0.000044,
+            RIDE => 0.000032,
             CHINA => 0.000034,
             _ => 0.000030,
         };

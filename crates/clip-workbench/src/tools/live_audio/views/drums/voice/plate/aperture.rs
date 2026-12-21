@@ -21,10 +21,13 @@ impl HatMode {
         }
     }
 
-    fn loss(&self, decay: f32, gap: f32) -> f32 {
+    fn loss(&self, decay: f32, gap: f32, solved: bool) -> f32 {
         // A free plate leaves a quiet middle register after the hiss.
-        let t60 = decay * self.sustain * (1. + 2.20 * self.mid * gap.powi(5))
-            / (1. + 1.28 * (1. - self.mid) * gap * gap);
+        // Solved modes already include individual radiation losses.
+        // The analytical bank needs a stronger contrast between bands.
+        let (middle, outer) = if solved { (1.24, 0.67) } else { (2.20, 1.28) };
+        let t60 = decay * self.sustain * (1. + middle * self.mid * gap.powi(5))
+            / (1. + outer * (1. - self.mid) * gap * gap);
         self.air_loss * Mode::loss(t60)
     }
 }
@@ -66,7 +69,7 @@ impl Aperture {
         let decay = p.decay(HAT);
         for (k, m) in modes.iter_mut().enumerate() {
             let h = self.modes[k];
-            m.loss = h.loss(decay, p.open);
+            m.loss = h.loss(decay, p.open, solved);
             bank.phase.set(k, m.retuned(glide, true));
             let gain = if solved {
                 solved::projection(HAT, p, m.hz) * h.efficiency
