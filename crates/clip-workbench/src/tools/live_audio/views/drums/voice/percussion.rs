@@ -5,6 +5,7 @@ use super::*;
 use Family::*;
 #[cfg(test)]
 mod calibration;
+pub(super) mod friction;
 
 fn helmholtz(litres: f32, diameter_mm: f32, neck_mm: f32) -> f32 {
     let r = diameter_mm * 0.0005;
@@ -219,32 +220,36 @@ impl Build {
         };
         (pole.im / TAU, -6.908 / pole.re.min(-0.01), 0.87 * share)
     }
+    fn bar(self, hz: f32, j: usize) -> (f32, f32, f32) {
+        let [_, b, c, d, e, f] = self.body;
+        let vibes = self.family == Vibraphone;
+        let (thickness, cut, trim) = if vibes { (b, c, d) } else { (c, d, e) };
+        let ratio = if vibes { 4. } else { 3. };
+        let width = if vibes { 38. } else { b };
+        let t = if vibes {
+            18.
+        } else {
+            (1.95 * 350. / hz).clamp(0.32, 3.)
+        } * (thickness / 16.).sqrt();
+        let tuned = 2.756 + (ratio - 2.756) * cut / 100.;
+        let q = if vibes { 32. } else { f };
+        match j {
+            0 | 1 => self.bar_tube(hz, t, trim, q, j),
+            2 => (hz * tuned, t * 0.52, 0.16 * (38. / width).sqrt()),
+            _ => (
+                hz * (5.404 + if vibes { 4.596 } else { 0.596 } * cut / 100.),
+                t * 0.19,
+                0.11,
+            ),
+        }
+    }
     fn tuned(self, k: usize) -> (f32, f32, f32) {
         let [_, b, c, d, e, f] = self.body;
         let zone = k % self.family.zones();
         let j = k / self.family.zones();
         let hz = 440. * 2f32.powf((self.note(zone) as f32 - 69.) / 12.);
         if self.family.keys() {
-            let vibes = self.family == Vibraphone;
-            let (thickness, cut, trim) = if vibes { (b, c, d) } else { (c, d, e) };
-            let ratio = if vibes { 4. } else { 3. };
-            let width = if vibes { 38. } else { b };
-            let t = if vibes {
-                18.
-            } else {
-                (1.95 * 350. / hz).clamp(0.32, 3.)
-            } * (thickness / 16.).sqrt();
-            let tuned = 2.756 + (ratio - 2.756) * cut / 100.;
-            let q = if vibes { 32. } else { f };
-            return match j {
-                0 | 1 => self.bar_tube(hz, t, trim, q, j),
-                2 => (hz * tuned, t * 0.52, 0.16 * (38. / width).sqrt()),
-                _ => (
-                    hz * (5.404 + if vibes { 4.596 } else { 0.596 } * cut / 100.),
-                    t * 0.19,
-                    0.11,
-                ),
-            };
+            return self.bar(hz, j);
         }
         if j == 4 {
             return (helmholtz(d, e, c), 0.68, self.coupling * 0.49);
@@ -386,6 +391,7 @@ impl Voice {
 
     pub(super) fn prepare_extra(&mut self, p: Piece, b: Build, spots: [placement::Footprint; 2]) {
         self.count = b.count();
+        self.rub = (b.family == Gong).then(Box::default);
         for k in 0..self.count {
             let (hz, decay, w) = b.partial(k);
             let mode = &mut self.modes[k];
@@ -474,7 +480,12 @@ impl Voice {
         let mut detail = noise * self.attack;
         self.attack *= self.attack_decay;
         match b.family {
-            Gong => self.bloom(b),
+            Gong => {
+                if let Some(rub) = &mut self.rub {
+                    self.force = rub.step(&mut self.bank, self.count);
+                }
+                self.bloom(b);
+            }
             Cabasa => {
                 // Stochastic bead contacts renew the cylinder modes.
                 let rows = b.body[3];

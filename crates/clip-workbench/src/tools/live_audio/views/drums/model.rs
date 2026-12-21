@@ -1349,6 +1349,12 @@ impl Piece {
         prior.rim_tip = self.rim_tip;
         prior.buried = self.buried;
         prior.mallet = self.mallet;
+        if let (Some(old), Some(b)) = (&mut prior.build, self.build) {
+            old.flumi_mm = b.flumi_mm;
+            if b.family == Family::Gong {
+                old.coupling = b.coupling;
+            }
+        }
         *self == prior
     }
 

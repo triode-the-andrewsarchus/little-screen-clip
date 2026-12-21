@@ -105,6 +105,12 @@ impl Voice {
         self.brush.active()
     }
     pub fn sweep(&mut self, p: Piece, r: f32, angle: f32, pressure: f32, speed: f32) {
+        if let Some(b) = p.build
+            && b.family == Family::Gong
+        {
+            self.rub(b, r, angle, pressure, speed);
+            return;
+        }
         let Some(span) = p.brush_span() else { return };
         if !self.brushing() || self.age > 384000 {
             self.hands.enter(&mut self.bank, self.count, None);

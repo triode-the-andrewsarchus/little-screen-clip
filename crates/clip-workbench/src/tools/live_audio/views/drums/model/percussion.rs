@@ -43,6 +43,8 @@ pub struct Build {
     pub hardness: f32,
     pub damping: f32,
     pub coupling: f32,
+    #[serde(default = "Build::default_flumi")]
+    pub flumi_mm: f32,
 }
 #[derive(Clone, Copy)]
 pub struct Parameter(
@@ -239,6 +241,9 @@ impl Family {
     }
 }
 impl Build {
+    const fn default_flumi() -> f32 {
+        45.
+    }
     pub fn new(family: Family) -> Self {
         let material = match family {
             Gong => 1,
@@ -258,10 +263,12 @@ impl Build {
             },
             damping: 0.15,
             coupling: 0.36,
+            flumi_mm: Self::default_flumi(),
         }
     }
     pub fn valid(self) -> bool {
         self.scale < SCALES.len()
+            && (20.0..=80.).contains(&self.flumi_mm)
             && self.material < self.family.materials().len()
             && self
                 .body

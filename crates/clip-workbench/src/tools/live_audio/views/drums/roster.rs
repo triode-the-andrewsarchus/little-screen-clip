@@ -211,6 +211,21 @@ pub(super) fn editor(ui: &mut Ui, p: &mut Piece, mut b: Build) {
                 "",
             );
         }
+        if family == Family::Gong {
+            ui.separator();
+            ui.strong("Friction mallet");
+            slider(
+                ui,
+                "Ball diameter",
+                &mut b.flumi_mm,
+                20.,
+                80.,
+                defaults.flumi_mm,
+                " mm",
+            );
+            slider(ui, "Grip", &mut b.coupling, 0., 1., defaults.coupling, "");
+            ui.weak("Drag across the gong to rub. Velocity sets pressure. A larger ball favors lower tones.");
+        }
         if ui.button("Reset instrument").clicked() {
             b = defaults;
         }

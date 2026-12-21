@@ -12,8 +12,15 @@ fn render(dir: &std::path::Path, name: &str, b: Build, r: f32, a: f32) {
         sample_format: hound::SampleFormat::Float,
     };
     let mut file = hound::WavWriter::create(dir.join(format!("{name}.wav")), spec).unwrap();
-    voice.hit(p, r, 0.72, a);
-    for _ in 0..RATE as usize * 5 {
+    let rub = name.starts_with("Rub");
+    if !rub {
+        voice.hit(p, r, 0.72, a);
+    }
+    for frame in 0..RATE as usize * 5 {
+        if rub && frame < 3 * RATE as usize && frame % 800 == 0 {
+            let t = frame as f32 / RATE;
+            voice.sweep(p, r, t * 0.88, 0.72, r * b.body[0] * 0.005 * 0.88);
+        }
         let [body, attack] = voice.frame(p, 0.);
         file.write_sample(body + attack).unwrap();
     }
@@ -40,6 +47,17 @@ fn render_percussion_comparisons() {
                 bell.body[0] = length;
                 bell.body[1] = width;
                 render(&dir, &format!("Cowbell{name}"), bell, 0., 0.);
+            }
+        }
+        if family == Gong {
+            for inches in [20., 30.] {
+                let mut wind = b;
+                wind.body[0] = inches * 2.54;
+                wind.body[2..5].copy_from_slice(&[1.5, 0., 0.]);
+                for mm in [30., 60.] {
+                    wind.flumi_mm = mm;
+                    render(&dir, &format!("Rub{inches}-{mm}"), wind, 0.59, 0.);
+                }
             }
         }
         let notes: &[f32] = match family {

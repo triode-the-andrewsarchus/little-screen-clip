@@ -672,7 +672,7 @@ impl Drums {
         movement: Vec2,
     ) {
         let piece = self.kit.pieces[i];
-        if piece.brush_span().is_none()
+        if (piece.brush_span().is_none() && piece.build.is_none_or(|b| b.family != Family::Gong))
             || !response.dragged_by(egui::PointerButton::Primary)
             || movement == Vec2::ZERO
         {
@@ -700,10 +700,14 @@ impl Drums {
             self.kit.label(i),
             self.kit.pieces[i]
                 .build
-                .filter(|b| b.family.zones() > 1)
+                .filter(|b| b.family.zones() > 1 || b.family == Family::Gong)
                 .map_or_else(
                     || zone(i, radial, self.playing_kit().pieces[i]).to_owned(),
-                    |b| b.zone_name(b.zone(radial, delta.angle()))
+                    |b| if b.family == Family::Gong {
+                        "Drag to rub".to_owned()
+                    } else {
+                        b.zone_name(b.zone(radial, delta.angle()))
+                    }
                 )
         ));
         if response.clicked() || response.secondary_clicked() {
@@ -1055,12 +1059,20 @@ impl Drums {
         let id = self.play.selected;
         ui.horizontal(|ui| {
             ui.strong(b.family.name());
-            ui.weak("Strike anywhere · Right-click to damp");
+            ui.weak(if b.family == Family::Gong {
+                "Click to strike · Drag to rub · Right-click to damp"
+            } else {
+                "Strike anywhere · Right-click to damp"
+            });
         });
         let wide = b.family.keys();
         let (area, response) = ui.allocate_exact_size(
             vec2(ui.available_width(), (h - 34.).max(166.)),
-            Sense::click(),
+            if b.family == Family::Gong {
+                Sense::click_and_drag()
+            } else {
+                Sense::click()
+            },
         );
         let aspect = if wide { 0.46 } else { 1. };
         let face = Face {
@@ -1077,6 +1089,7 @@ impl Drums {
         if let Some(pt) = response.hover_pos()
             && let Some(delta) = face.hit(pt, Default::default())
         {
+            self.sweep_at(ui, &response, id, delta, face.local(response.drag_delta()));
             self.play_at(ui, response, id, delta, pt);
         }
         if let Some(field) = frame {

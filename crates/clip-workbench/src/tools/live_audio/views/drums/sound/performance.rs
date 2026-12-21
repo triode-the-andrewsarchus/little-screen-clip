@@ -262,6 +262,33 @@ mod tests {
     }
 
     #[test]
+    fn moving_friction_mallet_replays_the_same_contact_and_release() {
+        let mut setup = Setup::default();
+        let mut p = setup.kit.pieces[ROTO];
+        p.set_build(Build::new(Family::Gong));
+        setup.kit.install(FIXED, p, ROTO);
+        setup.play.selected = FIXED;
+        setup.play.percussion = true;
+        let mut live = Engine::new(setup, Default::default());
+        let mut replay = Engine::new(setup, Default::default());
+        let mut energy = 0.;
+        for frame in 0..18000 {
+            live.contacts.begin(&live.state);
+            if frame < 12000 && frame % 800 == 0 {
+                live.state.play.radius[FIXED] = 0.28 + frame as f32 / 48000.;
+                live.articulate(Action::Sweep { speed: 0.26 }, frame as f32 / 18000., false);
+            }
+            for g in &live.contacts.events {
+                g.play_on(&mut replay);
+            }
+            let sample = live.frame();
+            assert_eq!(sample, replay.frame());
+            energy += sample[0].abs();
+        }
+        assert!(energy > 0.01);
+        assert_eq!(live.voices[FIXED].force, 0.);
+    }
+    #[test]
     fn initial_pedal_replays_from_the_recorded_gap_and_a_live_hit_takes_over() {
         let mut state = Setup::default();
         state.kit.pieces[HAT].open = 0.8;

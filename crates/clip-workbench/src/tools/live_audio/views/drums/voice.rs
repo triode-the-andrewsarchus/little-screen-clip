@@ -235,6 +235,7 @@ pub struct Voice {
     pub(super) cross_stick: bool,
     body: Option<Box<body::Body>>,
     brush: brush::Brush,
+    rub: Option<Box<percussion::friction::Rub>>,
     sweeper: Option<Box<brush::Sweeper>>,
     pads: Box<[gel::Pad; 2]>,
     wash: plate::Wash,
@@ -302,6 +303,7 @@ impl Voice {
             cross_stick: false,
             body: (id < HAT).then(Box::default),
             brush: Default::default(),
+            rub: None,
             sweeper: (id == SNARE).then(Box::default),
             pads: Box::default(),
             wash: plate::Wash::new(id),
@@ -1106,6 +1108,9 @@ impl Voice {
         }
     }
     pub fn choke(&mut self) {
+        if let Some(rub) = &mut self.rub {
+            rub.lift();
+        }
         if let Some(hand) = &mut self.sweeper {
             hand.brush = Default::default();
         }
@@ -1260,6 +1265,9 @@ impl Voice {
         // An idle voice sends no more samples. Invalidate its capture
         // clock so a stale last frame can never be queued repeatedly.
         if self.moving != 0 {
+            if let Some(rub) = &mut self.rub {
+                rub.lift();
+            }
             self.bank.x.clear(self.moving);
             self.bank.y.clear(self.moving);
             if let Some(bed) = &mut self.bed {
