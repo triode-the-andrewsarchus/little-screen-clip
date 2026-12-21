@@ -2574,3 +2574,53 @@ for the following up-to-ten seconds. Leaving direct spill unfiltered
 gave 3.09 and 3.64 dB. The 100–320 Hz band still measures high. The
 peak-to-RMS error increased from 3.17 to 3.29 dB on the opening
 sections. These checks include model and performance mismatches.
+
+### Listening balance after the pressure change
+
+Across three ENST kits the snare was 1.5, 6.6 and 1.3 dB above the
+kick in the overhead pair. Here the comparison uses broadband stereo
+energy over 120 ms, taking each instrument's median of its three
+strongest annotated strokes. Studio maple went from −6.2 to −2.6 dB
+using the strongest of three simulated strokes. Force, shell, microphone
+and placement differences limit what can be inferred from this gap.
+
+Doubling snare pressure in the listening paths alone made some
+backbeats clearer but increased opening-section peak-to-RMS error
+from 3.17 to 3.84 dB on MDB with the original kick. A smaller gain
+with a compensating fader change and brighter overheads helped the
+full mix, but placed too much of the ENST replay in the 320–850 Hz
+band. Keep the acoustic snare level. Instead, use the existing Studio
+balance controls to lift the overheads and room while rolling off more
+bass there. The close kick carries more of the bottom, and the tom
+strips pick up less low-frequency spill. This affects new kits and
+explicit balance recall. Saved channel settings still load as written.
+
+| Mean absolute six-band difference | d13c919ef | Pressure only | New Studio balance with pressure |
+| --- | ---: | ---: | ---: |
+| MDB first 10 s | 3.05 | 2.95 | 2.74 dB |
+| MDB following section | 3.60 | 3.42 | 3.17 dB |
+| ENST wet mix | 2.09 | 1.94 | 1.84 dB |
+
+Use mono folds, fourth-order Butterworth bandpasses at 30, 100, 320,
+850, 2100, 5500 and 12000 Hz and mean square relative to broadband.
+Average equally across songs and bands. The two MDB sections each
+improved on 17 of 23 songs relative to d13c919ef. The 100–320 Hz share
+still ran high by 2.51 and 2.88 dB. No MDB replay reached the output
+protection knee. On ENST, comparing individual 10 ms band levels
+relative to the whole excerpt with a −30 dB floor gave 4.18, 4.17
+and 4.21 dB, so the better average balance did little for articulation.
+
+ENST uses the first ten seconds or available duration of drummer 1
+tracks 037, 039, 127, 129, 135 and 141, drummer 2 tracks 039, 041,
+045 and 047–049 and drummer 3 tracks 056, 058, 062 and 064–066.
+Estimate playing strengths from 42 ms of the annotated close channels,
+normalized within instrument and track. Open and closed labels stand
+in for the actual pedal motion. Solved Studio maple plates were used
+with one playing setup across all three players. These comparisons
+guided selection and are not blind tests. The closed hat still has a
+pitched tap, and several recorded snares spread out longer in the mix.
+
+Eight fresh ten-second renders matched the mixer trial sample for
+sample. All 126 isolated release comparisons with solved plates
+produced finite nonzero audio. Their waveform correlations against
+d13c919ef were at least 0.990. The levels changed by −1.47 to +2.45 dB.

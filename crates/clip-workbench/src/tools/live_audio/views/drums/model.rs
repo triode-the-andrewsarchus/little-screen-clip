@@ -509,12 +509,14 @@ impl Kit {
     pub fn studio_balance(&mut self) {
         for (i, channel) in self.channels.iter_mut().enumerate() {
             (channel.trim, channel.low_cut) = match self.pieces.get(i).map_or(i, |p| p.role(i)) {
-                KICK => (-5., 33.),
-                SNARE => (4., 105.),
-                2..HAT => (-1.5, 65.),
-                HAT..=CHINA => (-2., 225.),
-                OVERHEAD => (1., 125.),
-                ROOM => (0., 86.),
+                // Let the close kick carry the bass. Lift the shared mics for
+                // stick detail without summing another pair of low notes.
+                KICK => (-4., 33.),
+                SNARE => (5., 135.),
+                2..HAT => (-2.5, 75.),
+                HAT..=CHINA => (-1., 225.),
+                OVERHEAD => (3.5, 180.),
+                ROOM => (4., 165.),
                 _ => continue,
             };
         }
