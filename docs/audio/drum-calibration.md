@@ -1545,3 +1545,93 @@ The pedal chick is still bright, and the model does not capture all the
 variation in repeated cymbal strokes. In particular, stronger low stand
 motion does not reproduce the way a real pair of rims closes. These are
 better targets for further work than matching a particular room tail.
+
+## Solved cymbal listening pass
+
+The earlier isolated WAVs used the analytical plates. The eight groove
+checks below and the new isolated comparison both use geometry-derived
+cymbals. For isolated checks, run the ignored `render_drum_comparisons` test
+with `DRUM_RENDER_SOLVED=1` and a fresh `DRUM_RENDER_DIR`. Leave the former
+unset for the analytical comparison. Both runs now include hat and bell
+repetitions. Each construction is solved once for all three velocities.
+
+Compared fd8cacad8 to 5eda29bce. The previous revision used a local test
+harness with the same comparison setup and construction request. Both sides
+used the preview blank for each instrument. With velocity 0.73, the same
+windows and reference medians as above gave the following errors in dB.
+
+| Solved plate | Attack | Body | Envelope |
+|---|---:|---:|---:|
+| Ride bell | 2.25 → 2.19 | 2.78 → 2.53 | 3.50 → 1.83 |
+| Ride bow | 3.92 → 3.40 | 4.38 → 3.92 | 1.41 → 0.90 |
+| Closed hat | 4.54 → 1.30 | 6.03 → 3.76 | 11.10 → 10.07 |
+| Open hat | 2.91 → 2.55 | 3.35 → 3.29 | 3.24 → 2.75 |
+| Pedal chick | 4.49 → 2.56 | 7.84 → 5.52 | 10.24 → 9.15 |
+
+The difference between bell and bow band levels missed the corresponding
+Virtuosity difference by 4.23 → 3.60 dB across the ten attack and body
+bands. The solved bell now puts less energy into the diffuse tap, with
+a broad response through the projected modes. Stronger emphasis on a
+single narrow group left a whistle. The bell still has a conspicuously
+regular decay. Applying the same correction to the analytical bell made
+it worse and was dropped.
+
+The hats had a hollow knock around 600–750 Hz. The coherent band now
+narrows under pressure, the upper plate loads a short clutch resonance,
+and closure drives a separate, slower squeeze pulse. On the solved closed
+hat an early trial lost 6.8 dB of integrated level at velocity 0.73.
+Restoring the stick contribution brought this within 0.24 dB of the old
+level over the first 917 ms. A two-resonance clutch gave a slightly less
+pitched tick but increased closed-hat body error to 5.71 dB. The retained
+clutch is a fitted lumped response. Its low pitched component is still
+audible on fast patterns.
+
+Across velocities 0.4, 0.73 and 1.0 the solved closed-hat attack error
+averaged 4.76 → 2.39 dB. The analytical result was 4.82 → 2.62 dB.
+For this check each velocity used the median of the first, second and
+highest available Virtuosity layers respectively. These are approximate
+velocity matches. The same three-layer comparison showed a slight increase
+in solved bell body error (3.71 → 3.83 dB). A second comparison to different
+microphones was mixed. Against the brighter Crocell ride spot, bow attack
+error rose from 6.0 to 6.5 dB, while DRSKit closed-hat body error fell
+from 3.1 to 2.0 dB.
+
+On solved cymbals the stick now samples up to 4 mm along the circumference,
+then projects back to playable metal. It uses the existing deterministic
+noise state. Each hit retains its requested velocity. Across the first
+eight 65 ms windows of the closed-hat roll the standard deviation of level
+rose from 0.28 to 0.62 dB and mean absolute waveform correlation fell
+from 0.36 to 0.22. This checks repeatability and variation, without
+establishing how much variation a player would produce.
+
+### Listening in context
+
+Same 10-second protocol and six-band metric as above. The clip order was
+shuffled for a second listen to short excerpts. The same listener had
+already heard the material, and two of the three clips in each group
+shared a performance. It was easy to pick out the recording.
+
+| MDB Drums performance | Mean band error, dB |
+|---|---:|
+| Shadows | 4.445 → 4.387 |
+| FusionJazz | 1.209 → 1.136 |
+| ModalJazz | 1.761 → 1.708 |
+| Disco | 1.875 → 2.178 |
+| FunkJazz | 2.527 → 2.663 |
+| LatinJazz | 1.815 → 1.567 |
+| Rock | 1.796 → 1.742 |
+| SwingJazz | 2.096 → 2.108 |
+
+The closed hat is less cowbell-like, especially on Disco. The open pair
+still buzzes on a fixed pitch, the crash has a hollow swell and the
+backbeat lacks the room and body of some stems. The band errors in full
+grooves were essentially unchanged on average.
+
+The Small hours kick on SwingJazz sounded especially synthetic. For eight
+kick events without another kick, SD or HFT event within 146 ms, median
+35–160 Hz energy from 180–300 ms relative to 0–120 ms was −31.7 dB
+recorded and −10.5 dB rendered. Replacing just the kick with Studio maple
+gave −15.4 dB. On Rock the reference was −14.9 dB, Pocket trio gave
+−20.9 dB and Arena birch gave −14.5 dB. These are mixed stems with other
+instruments still playing. Both kick choice and the direction of the
+error varied, so this pass leaves kick decay alone.
