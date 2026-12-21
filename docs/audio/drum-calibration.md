@@ -2871,3 +2871,78 @@ search. The two solo renders include room paths. The full-band
 measurement above. Changing the return path leaves the coupled head
 motion alone. It does not correct the early bottom pressure in the
 lower bands.
+
+### Separating the first wire collision from the rattle
+
+Keep the resolved contact force and its sound immediate. Spread
+only the power driving the unresolved coils over three cascaded
+stages. Each time constant is half the nominal strand length divided
+by the estimated transverse wave speed for its material and tension.
+The number of stages is fitted. Unit DC gain preserves integrated
+power for an isolated impulse before displacement gating, filtering
+and mixing. This is a distribution of travel times, not a discrete
+delay or a simulation of each turn. Preserve power in flight across
+live retunes and clear it on damping.
+
+Use 29 DRSKit, 98 CrocellKit and 40 Big Rusty paired hits. Align both
+channels to the first 9% of the initial top peak after a 45 Hz
+high-pass. Filter at 3–10.3 kHz with a fourth-order Butterworth
+bandpass at 24 kHz. On the bottom mic, the first half-millisecond
+bin above 10% of the largest bin power in the first 105 ms had
+medians of 11.5, 11 and 14.5 ms respectively.
+
+For the level comparison, measure that band and 380–2800 Hz relative
+to each mic's broadband level over the first 100 ms. Use boundaries
+at 0, 2, 5, 8, 12, 18, 30, 50, 80, 120, 200 and 260 ms. Take medians
+within each strength third. Average absolute differences equally
+over thirds, libraries, time bins, mics and bands. The baseline here
+includes the one-way cavity correction at 594ab1a6d.
+
+| Kit, 24 strikes each | Bottom onset before → after (ms) | Level error before → after (dB) |
+| --- | ---: | ---: |
+| Studio maple | 7 → 10.5 | 5.17 → 4.78 |
+| Bop club | 7 → 10 | 5.14 → 4.66 |
+| Arena birch | 7.5 → 11 | 5.19 → 4.83 |
+| Dry funk | 6.5 → 10 | 5.61 → 4.96 |
+| Quiet practice | 7 → 10.5 | 5.11 → 4.67 |
+
+Most of the improvement is in the first 18 ms. Later high-band
+levels on both mics got somewhat worse. Studio bottom high-band
+share over the first 100 ms rose from −8.2 to −7.7 dB versus
+−11.2, −9.3 and −13.3 dB on the recordings. Spreading amplitude
+with 18% immediate return gave lower paired error (4.67 dB on
+Studio) but lost more buzz-roll detail. In the 0–300 ms press
+comparison, error went from 3.41 to 3.71 dB with that variant
+and 3.48 dB with power spreading.
+
+Compared with 9b2cf2803 before both timing changes, the 23 MDB
+tracks gave six-band errors of 2.80 → 2.77 and 3.24 → 3.21 dB
+on the two successive windows. The 76 ENST backbeats gave
+3.33 → 3.63 dB on the snare mic, 4.26 → 4.30 overhead and
+3.47 → 3.40 in the mix. These results support a specific onset
+correction. They give little evidence of a gain across full kits.
+
+A third GPT-6.3 Astra listener with no project history did the
+same blind source-matching task on fresh draws, with no feedback.
+Each trial used distinct hits. The two short tests excluded hits
+in the full test but could draw from one another's pool. Reapply
+equal RMS within each excerpt and fade both edges over 5 ms
+for the short tests.
+
+| Audio relative to onset | Same instrument | Different instrument | Total |
+| --- | ---: | ---: | ---: |
+| −18 to 382 ms | 12/12 | 9/12 | 21/24 |
+| −8 to 40 ms | 11/12 | 11/12 | 22/24 |
+| 60 to 300 ms | 11/12 | 10/12 | 21/24 |
+
+Despite low reported confidence on the attacks, the listener
+matched across instruments using only that part of the sound.
+It cited the click and underlying thump there, then pitched ring,
+buzz texture and decay in the later excerpts. Both windows contain
+cues. The small differences between scores on different draws
+cannot rank the revisions. Matching the origin of X does not
+require correctly naming which source is simulated.
+
+Of 126 solved release comparisons, all were finite and nonzero.
+Only the 24 snare clips with wires enabled changed from 9b2cf2803.
+The largest level change was 0.053 dB on a soft rimshot.

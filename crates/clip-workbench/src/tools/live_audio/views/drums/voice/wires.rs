@@ -25,6 +25,8 @@ pub(super) struct Bed {
     spring: f32,
     node_mass: f32,
     contact_power: f32,
+    spread_rate: f32,
+    scattered_power: [f32; 3],
     excursion: f32,
     coil_power: f32,
     tail: f32,
@@ -107,6 +109,7 @@ impl Bed {
         self.node_mass = prepared.node_mass;
         self.spring = prepared.spring;
         self.tail = prepared.tail;
+        self.spread_rate = prepared.spread_rate;
         if !p.wires_engaged() {
             self.damp();
         }
@@ -119,6 +122,9 @@ impl Bed {
         // Effective transverse wave speeds and brightness for coiled steel,
         // brass, twisted steel, cable and gut. These are engineering estimates.
         let c = [68., 68., 83., 102., 51.][kind] * (0.28 + 1.2 * t).sqrt();
+        // Each stage of the diffuse return spreads energy over about
+        // one centre-to-anchor transit. Use the nominal central strand.
+        self.spread_rate = 1. - (-2. * c / (RATE * p.size * 0.0254)).exp();
         for (lane, s) in self.lanes.iter_mut().enumerate() {
             let fraction = (lane as f32 + 0.5) / LANES as f32 - 0.5;
             let x = p.wire_offset_mm(fraction) / (12.7 * p.size);
@@ -199,6 +205,7 @@ impl Bed {
         self.cavity.clear();
         self.peak = 0.;
         self.contact_power = 0.;
+        self.scattered_power.fill(0.);
         self.excursion = 0.;
         self.coil_power = 0.;
         self.colour = 0.;
@@ -292,8 +299,22 @@ impl Bed {
         // Treat short bursts and scattered returns as incoherent.
         // The two radiation gains are fitted to top/bottom pairs.
         let burst = ((4.7 + 6.4 * isolated) * 1.22).powi(2) * self.contact_power;
-        let texture = (0.108 * 0.108 * self.coil_power + burst).min(16.).sqrt();
-        (high, texture)
+        let power = (0.108 * 0.108 * self.coil_power + burst).min(16.);
+        (high, self.spread_power(power).sqrt())
+    }
+
+    // Approximate the distribution of scatter times with a cascade of
+    // unit-gain stages. Only the fine rattle builds up this way. Keep
+    // mechanical impulses and their prompt sound at the instant of contact.
+    fn spread_power(&mut self, mut power: f32) -> f32 {
+        for stage in &mut self.scattered_power {
+            *stage += self.spread_rate * (power - *stage);
+            if *stage < 1e-24 {
+                *stage = 0.;
+            }
+            power = *stage;
+        }
+        power
     }
 
     fn radiate(&mut self, high: f32, texture: f32, grain: f32, bottom: f32) -> Pair {
@@ -548,8 +569,50 @@ mod tests {
     }
 
     #[test]
+    fn wire_scattering_preserves_energy_and_tracks_strand_travel_time() {
+        let response = |size, wire_tension| {
+            let mut bed = Bed::default();
+            bed.configure(Piece {
+                size,
+                wire_tension,
+                ..Kit::default().pieces[SNARE]
+            });
+            let mut sum = 0_f64;
+            let mut moment = 0_f64;
+            for n in 0..9600 {
+                let power = bed.spread_power(if n == 0 { 1. } else { 0. }) as f64;
+                sum += power;
+                moment += n as f64 * power;
+            }
+            assert!((sum - 1.).abs() < 1e-5);
+            moment / sum
+        };
+        let standard = response(14., 0.5);
+        assert!(response(14., 0.9) < standard);
+        assert!((response(12., 0.5) / standard - 12. / 14.).abs() < 0.005);
+    }
+
+    #[test]
+    fn strainer_retune_preserves_scattering_in_flight() {
+        let mut p = Kit::default().pieces[SNARE];
+        let mut bed = Bed::default();
+        bed.configure(p);
+        assert_eq!(bed.coils(1., 0.2).0, 1.);
+        let power = bed.scattered_power;
+        let rate = bed.spread_rate;
+        p.wire_tension *= 0.5;
+        let mut prepared = Bed::default();
+        prepared.configure(p);
+        bed.retune(&prepared, p);
+        assert_ne!(bed.spread_rate, rate);
+        assert_eq!(bed.spread_rate, prepared.spread_rate);
+        assert_eq!(bed.scattered_power, power);
+    }
+
+    #[test]
     fn damping_clears_both_individual_contacts_and_the_diffuse_tail() {
         let mut bed = Bed::default();
+        bed.configure(Kit::default().pieces[SNARE]);
         bed.lanes[0].load[1] = 0.2;
         assert!(bed.coils(1., 0.2).1 > 0.);
         bed.damp();
