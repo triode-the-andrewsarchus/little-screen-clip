@@ -157,6 +157,9 @@ fn resting_contact_cannot_add_mechanical_energy() {
     piece.set_build(b);
     let mut v = Voice::new(FIXED, piece);
     v.hit(piece, 0.55, 0.8, 0.);
+    for _ in 0..200 {
+        v.frame(piece, 0.);
+    }
     let rub = v.rub.as_mut().unwrap();
     rub.move_to(b, &v.modes[..v.count], 0.55, 0., 1., 0.);
     let power = |bank: &Motion| (0..v.count).map(|k| bank.motion_squared(k)).sum::<f32>();

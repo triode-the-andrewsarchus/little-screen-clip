@@ -7,6 +7,36 @@ use Family::*;
 mod calibration;
 pub(super) mod friction;
 
+// A padded mallet or fingertip delivers momentum over a finite time.
+// Integrate the remaining impulse rather than gating the radiated sound,
+// so another strike doesn't attenuate the already vibrating instrument.
+#[derive(Clone, Default)]
+pub(super) struct Impact {
+    remaining: Axes<PARTS>,
+    fraction: f32,
+    samples: u32,
+}
+impl Impact {
+    pub(super) fn cancel(&mut self) {
+        self.samples = 0;
+        self.remaining.clear(PARTS);
+    }
+    fn step(&mut self, bank: &mut Motion, count: usize) {
+        if self.samples == 0 {
+            return;
+        }
+        self.samples -= 1;
+        bank.impulse(count, &self.remaining, self.fraction);
+        for k in 0..count {
+            self.remaining.first[k] *= 1. - self.fraction;
+            self.remaining.second[k] *= 1. - self.fraction;
+        }
+        if self.samples == 0 {
+            self.remaining.clear(count);
+        }
+    }
+}
+
 fn helmholtz(litres: f32, diameter_mm: f32, neck_mm: f32) -> f32 {
     let r = diameter_mm * 0.0005;
     placement::SOUND_SPEED / TAU
@@ -392,6 +422,13 @@ impl Voice {
     pub(super) fn prepare_extra(&mut self, p: Piece, b: Build, spots: [placement::Footprint; 2]) {
         self.count = b.count();
         self.rub = (b.family == Gong).then(Box::default);
+        self.soft_impact = matches!(b.family, Gong | Handpan | WoodTongue).then(|| {
+            let hz = 420. + 3200. * b.hardness * b.hardness;
+            Box::new(Impact {
+                fraction: 1. - (-TAU * hz / RATE).exp(),
+                ..Default::default()
+            })
+        });
         for k in 0..self.count {
             let (hz, decay, w) = b.partial(k);
             let mode = &mut self.modes[k];
@@ -424,8 +461,12 @@ impl Voice {
             let q = b.shape(k, r, angle);
             let shape = 1. / (1. + (self.modes[k].hz / cutoff).powi(2));
             let pressure = level * v * shape;
-            self.bank.y.first[k] += pressure * q[0];
-            self.bank.y.second[k] += pressure * q[1];
+            if let Some(tip) = &mut self.soft_impact {
+                tip.samples = 192;
+                tip.remaining.add(k, pressure, q);
+            } else {
+                self.bank.y.add(k, pressure, q);
+            }
         }
         // Broadband impact left after the resolved modes. The contact
         // time and radiation of a hard bar strike differ markedly from
@@ -473,6 +514,9 @@ impl Voice {
     pub(super) fn extra_frame(&mut self, b: Build, drive: f32) -> Pair {
         self.age = self.age.saturating_add(1);
         self.control_clock = self.control_clock.wrapping_add(1);
+        if let Some(tip) = &mut self.soft_impact {
+            tip.step(&mut self.bank, self.count);
+        }
         let noise = self.rand();
         if self.contact > 0. {
             self.rasp = 0.;
@@ -645,7 +689,11 @@ mod tests {
             let (r, a) = b.point(5);
             v.hit(p, r, 0.85, a);
             assert!(power > 0.001 && v.bank.motion_squared(0) > power * 0.7);
+            for _ in 0..192 {
+                v.frame(p, 0.);
+            }
             assert!(v.bank.motion_squared(5) > 0.035);
+            assert!(v.bank.motion_squared(0) > power * 0.65);
         }
     }
 }

@@ -236,6 +236,7 @@ pub struct Voice {
     body: Option<Box<body::Body>>,
     brush: brush::Brush,
     rub: Option<Box<percussion::friction::Rub>>,
+    soft_impact: Option<Box<percussion::Impact>>,
     sweeper: Option<Box<brush::Sweeper>>,
     pads: Box<[gel::Pad; 2]>,
     wash: plate::Wash,
@@ -304,6 +305,7 @@ impl Voice {
             body: (id < HAT).then(Box::default),
             brush: Default::default(),
             rub: None,
+            soft_impact: None,
             sweeper: (id == SNARE).then(Box::default),
             pads: Box::default(),
             wash: plate::Wash::new(id),
@@ -1108,6 +1110,9 @@ impl Voice {
         }
     }
     pub fn choke(&mut self) {
+        if let Some(tip) = &mut self.soft_impact {
+            tip.cancel();
+        }
         if let Some(rub) = &mut self.rub {
             rub.lift();
         }
@@ -1267,6 +1272,9 @@ impl Voice {
         if self.moving != 0 {
             if let Some(rub) = &mut self.rub {
                 rub.lift();
+            }
+            if let Some(tip) = &mut self.soft_impact {
+                tip.cancel();
             }
             self.bank.x.clear(self.moving);
             self.bank.y.clear(self.moving);
