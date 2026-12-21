@@ -10,6 +10,7 @@ enum MixPreset {
     Studio,
     Bright,
     BigRoom,
+    Gated,
 }
 
 impl MixPreset {
@@ -21,11 +22,13 @@ impl MixPreset {
             Self::Studio => 0.19,
             Self::Bright => 0.30,
             Self::BigRoom => 0.28,
+            Self::Gated => 0.75,
         };
         kit.ambience = match self {
             Self::Studio => Ambience::Modeled,
             Self::Bright => Ambience::Wood,
             Self::BigRoom => Ambience::Wide,
+            Self::Gated => Ambience::Modeled,
         };
         let ids = kit.bank(false);
         let plates = kit.bank(false).filter(|&i| metal(i));
@@ -35,6 +38,7 @@ impl MixPreset {
         for i in ids.chain([OVERHEAD, ROOM]) {
             let c = &mut channels[i];
             c.dynamics = Default::default();
+            c.inserts = Default::default();
             c.air = 0.;
             c.bass = 0.;
             c.room = 1.;
@@ -65,6 +69,14 @@ impl MixPreset {
                 strip(HAT, 4., 210., 0., -1., 0.24, 0.3);
                 for i in crashes {
                     strip(i, 4., 195., 0., 0., 0., 0.7);
+                }
+            }
+            Self::Gated => {
+                strip(OVERHEAD, -4., 140., 0., 0., 0., 1.);
+                strip(ROOM, 4., 95., -2., 2., 0., 1.);
+                channels[ROOM].inserts = fx::Chain::gated();
+                for i in plates {
+                    channels[i].room = 0.;
                 }
             }
             Self::BigRoom => {
@@ -134,9 +146,14 @@ impl Drums {
     }
     fn mix_menu(&mut self, ui: &mut Ui) {
         ui.menu_button("Mix presets", |ui| {
-            ui.weak("Kit faders, EQ, compression, sends and room");
+            ui.weak("Kit faders, EQ, FX, compression, sends and room");
             for (preset, name, detail) in [
                 (MixPreset::Studio, "Studio", "Adjustable room, clean strips"),
+                (
+                    MixPreset::Gated,
+                    "Gated room · 80s",
+                    "Compressed room, short plate and hard cutoff. Try Concert six.",
+                ),
                 (
                     MixPreset::Bright,
                     "Bright pop",
@@ -151,6 +168,9 @@ impl Drums {
                 if ui.button(name).clicked() {
                     self.undo[self.b as usize].add_undo(&self.library.snapshot(self.kit));
                     preset.apply(&mut self.kit);
+                    if matches!(preset, MixPreset::Gated) {
+                        self.mix_channel = ROOM;
+                    }
                     ui.close();
                 }
                 ui.weak(detail);
@@ -370,6 +390,7 @@ impl Drums {
             self.bus_controls(ui, id);
         }
         let channel = &mut self.kit.channels[id];
+        panel(ui, "Insert FX", AQUA, |ui| channel.inserts.edit(ui, id));
         panel(ui, "Compressor", GOLD, |ui| {
             let c = &mut channel.dynamics;
             ui.horizontal_wrapped(|ui| {

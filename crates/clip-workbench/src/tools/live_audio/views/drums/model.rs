@@ -1050,6 +1050,8 @@ pub const CHANNELS: usize = N + 3;
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Channel {
+    #[serde(skip_serializing_if = "super::fx::Chain::empty")]
+    pub inserts: super::fx::Chain,
     pub dynamics: crate::tools::live_audio::compressor::Settings,
     pub trim: f32,
     pub pan: f32,
@@ -1067,6 +1069,7 @@ impl Default for Channel {
     fn default() -> Self {
         Self {
             dynamics: Default::default(),
+            inserts: Default::default(),
             trim: 0.,
             pan: 0.,
             mute: false,
@@ -1089,6 +1092,7 @@ pub fn channels() -> [Channel; CHANNELS] {
 impl Channel {
     fn valid(&self) -> bool {
         self.dynamics.valid()
+            && self.inserts.valid()
             && (-60.0..=12.).contains(&self.trim)
             && (-1.0..=1.).contains(&self.pan)
             && (0.0..=360.).contains(&self.low_cut)

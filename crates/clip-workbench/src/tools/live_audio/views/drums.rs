@@ -3,6 +3,7 @@ mod analysis;
 mod construction;
 mod controls;
 mod design;
+mod fx;
 mod library;
 mod mix;
 mod model;

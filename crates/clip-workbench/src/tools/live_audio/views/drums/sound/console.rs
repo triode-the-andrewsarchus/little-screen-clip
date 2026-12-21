@@ -16,6 +16,7 @@ struct Filter {
 }
 #[derive(Default)]
 struct Strip {
+    rack: super::super::fx::Rack,
     compressor: Option<Compressor>,
     params: Mix,
     reduction: f32,
@@ -29,6 +30,7 @@ struct Strip {
 }
 impl Strip {
     fn set(&mut self, c: &Channel, audible: bool, stereo: bool) {
+        self.rack.set(&c.inserts);
         self.params.set_compressor(&c.dynamics);
         if c.dynamics.enabled {
             self.compressor
@@ -70,6 +72,7 @@ impl Strip {
         if let Some(comp) = &mut self.compressor {
             self.reduction = comp.frame(&mut input, &self.params);
         }
+        input = self.rack.run(input);
         for (v, peak) in input.iter_mut().zip(peaks) {
             *v *= self.gain;
             *peak = peak.max(v.abs());

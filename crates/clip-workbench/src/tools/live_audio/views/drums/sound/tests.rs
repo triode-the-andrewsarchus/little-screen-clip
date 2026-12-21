@@ -2677,3 +2677,37 @@ fn solved_and_analytic_cymbals_share_the_signed_far_field_at_tilted_capsules() {
         assert_eq!(v.construction.is_some(), tilt != 0.);
     }
 }
+
+#[test]
+fn gated_room_preset_processes_the_room_and_leaves_the_raw_instrument_alone() {
+    let mut kit = Kit::preset(9);
+    kit.channels[ROOM].inserts = super::super::fx::Chain::gated();
+    kit.room = 0.75;
+    assert!(kit.valid());
+    let saved = serde_json::to_string(&kit).unwrap();
+    assert!(serde_json::from_str::<Kit>(&saved).unwrap() == kit);
+    let render = |kit, raw| {
+        let mut e = Engine::new(
+            Setup {
+                kit,
+                play: Play {
+                    solo: 4,
+                    bypass_mics: raw,
+                    ..Default::default()
+                },
+            },
+            Default::default(),
+        );
+        e.strike(3, 0.35, 0.82);
+        (0..33600).map(|_| e.frame()).collect::<Vec<_>>()
+    };
+    let wet = render(kit, false);
+    let raw = render(kit, true);
+    let energy = |part: &[[f32; 2]]| part.iter().flatten().map(|x| x * x).sum::<f32>();
+    let windows = wet.chunks(2400).map(energy).collect::<Vec<_>>();
+    eprintln!("Gated return, 50 ms windows {windows:?}");
+    assert!(windows[2] > 0.001 && windows[13] < windows[2] * 0.0001);
+    kit.channels[ROOM].inserts = Default::default();
+    assert_eq!(render(kit, true), raw);
+    assert_ne!(render(kit, false), wet);
+}
