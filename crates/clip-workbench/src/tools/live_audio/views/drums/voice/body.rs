@@ -83,8 +83,8 @@ impl Body {
             1.
         };
         let (gain, time) = match id {
-            SNARE => (0.000884, 0.51),
-            KICK => (0.000090, 0.210),
+            SNARE => (0.00054, 0.46),
+            KICK => (0.000072, 0.210),
             _ if tom(id) && !p.two_heads(id) => {
                 (0.0011 * self.transfer, 0.39 * (12. / p.size).powf(0.5))
             }
@@ -113,7 +113,7 @@ impl Body {
                 (hz * 1.085, sustain, side),
             ]
         };
-        let center = if id == SNARE { 0.93 } else { 0.8 };
+        let center = if id == SNARE { 0.85 } else { 0.8 };
         // Adjacent groups overlap more in the middle register. Stagger
         // a weaker pair roughly a semitone above or below each centre.
         let middle = [
@@ -217,7 +217,7 @@ impl Body {
                 // above it approximate overlapping, unresolved modes.
                 let area = (p.size / 16.).powi(2).min(1.2);
                 [
-                    (1.44 * p.head_pitch(0), 88. * area, 0.05),
+                    (1.44 * p.head_pitch(0), 124. * area, 0.05),
                     (585. * head, 10., 0.026),
                     (900. * structure, -7.5, 0.026),
                 ]
@@ -354,7 +354,7 @@ impl Body {
             drive = *stage;
         }
         self.scatter = (0.0033 * grain * attack + 0.015 * ring) * self.transfer;
-        self.tip_sample(0, grain * drive * 0.45 + ring * 0.31) * self.transfer.powi(2)
+        self.tip_sample(0, grain * drive * 0.34 + ring * 0.27) * self.transfer.powi(2)
     }
 
     pub(super) fn silence_tip(&mut self) {
@@ -371,7 +371,7 @@ impl Body {
         if load.abs() < 1e-20 {
             *load = 0.;
         }
-        self.beater_focus * (0.020 * self.face_gain * (*load - force) + 8.0 * ring + 1.6 * click)
+        self.beater_focus * (0.026 * self.face_gain * (*load - force) + 6.8 * ring + 1.25 * click)
     }
 
     pub(super) fn beater_click(&mut self, scatter: f32, low: f32, attack: f32) -> Pair {

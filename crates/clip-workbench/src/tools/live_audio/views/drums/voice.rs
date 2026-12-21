@@ -154,6 +154,9 @@ impl Mode {
             // The higher modes retain their fitted mixed polarities.
             SNARE if matches!(k, 0 | 1 | 12) => -1.1,
             SNARE => 1.1,
+            // On larger two-head drums the translating fundamental
+            // radiates less strongly than the higher contact groups.
+            2..=4 if k == 0 && p.two_heads(id) => TOM_RESPONSE * (12. / p.size).clamp(0.7, 1.),
             2..=4 => TOM_RESPONSE,
             KICK => KICK_RESPONSE,
             TAIKO => 0.14,
@@ -577,8 +580,8 @@ impl Voice {
                 (2..=4, 1..=5) if concert => (strength * 2.7, 0.85),
                 // With similar resistance the dipole's decay time scales
                 // with areal mass. Bound extrapolation to very thin heads.
-                (ROTO, 1) => (strength * 1.48, 1.28 * mass.clamp(0.7, 1.4)),
-                (ROTO, 2) => (strength * 1.48, 1.28),
+                (ROTO, 1) => (strength * 1.1, 1.28 * mass.clamp(0.7, 1.4)),
+                (ROTO, 2..=5) => (strength * 2.65, 1.28),
                 (TAIKO, 1) => (strength * 1.1, 0.80),
                 (TAIKO, 2) => (strength * 10., 0.94),
                 (TAIKO, 3) => (strength * 15., 1.1),
@@ -623,12 +626,35 @@ impl Voice {
             let mode = &mut self.modes[k];
             mode.membrane(
                 (0.5 * square).sqrt(),
-                tail * (0.8 + (0.48 + 1.9 * free) * fraction),
-                strength * (1. + 1.4 * fraction * free),
+                tail * (0.8 + (0.25 + 2.13 * free) * fraction),
+                strength * (0.78 + 1.62 * fraction * free),
             );
             mode.participation = fraction.sqrt();
         }
         self.reset_mode(13);
+    }
+
+    // The open frame exposes both faces of a single membrane. On a snare
+    // both heads translate together at the fundamental. Approximate the
+    // cancellation by a translating sphere of head radius with
+    // H(s) = s² / (s² + 2qs + 2q²), q = sound speed / radius.
+    fn dipole_filter(id: usize, pitch: f32, radius: f32) -> [f32; 3] {
+        // Limit compensation on slack film. The open head needs less
+        // transient emphasis. The snare retains its wire-to-head balance.
+        let (limit, level) = match id {
+            ROTO => (0.74, 1.),
+            SNARE => (1.75, 0.84),
+            _ => return [0.; 3],
+        };
+        let note = (PI * pitch / RATE).tan();
+        let k = (placement::SOUND_SPEED / (2. * RATE * radius)).min(limit * note);
+        let norm = 1. / (1. + 2. * k + 2. * k * k);
+        let gain = 1_f32.hypot(2. * (k / note).powi(2));
+        [
+            level * gain * norm,
+            (2. - 4. * k * k) * norm,
+            (2. * k - 1. - 2. * k * k) * norm,
+        ]
     }
 
     fn drum(&mut self, p: Piece) {
@@ -636,24 +662,7 @@ impl Voice {
         let pitch = p.pitch(i);
         let tail = p.decay(i);
         self.membrane(p, pitch, tail);
-        if i == SNARE {
-            // The two heads move together in the lowest mode. Opposed
-            // outward normals cancel at long wavelengths. Approximate
-            // the radiating part by a translating sphere of head radius,
-            // H(s) = s² / (s² + 2qs + 2q²), q = sound speed / radius.
-            // Match gain at the note and limit compensation on slack film.
-            let note = (PI * pitch / RATE).tan();
-            let k = (placement::SOUND_SPEED / (2. * RATE * p.size * 0.0127)).min(1.75 * note);
-            let norm = 1. / (1. + 2. * k + 2. * k * k);
-            let gain = 1_f32.hypot(2. * (k / note).powi(2));
-            self.dipole = [
-                // Keep the measured wire-to-head balance. A swinging
-                // pitch and wire reactions also radiate above the note.
-                0.84 * gain * norm,
-                (2. - 4. * k * k) * norm,
-                (2. * k - 1. - 2. * k * k) * norm,
-            ];
-        }
+        self.dipole = Self::dipole_filter(i, pitch, p.size * 0.0127);
         self.count = 10;
         if i == ROTO {
             return;
@@ -891,7 +900,7 @@ impl Voice {
             }
             // The beater click grows much faster than the low drum note.
             // Yielding felt changes more with impact speed than hard tips.
-            KICK => 2.5 * (v / 0.73).powf(3. - hardness),
+            KICK => 1.40 * (v / 0.73).powf(3. - hardness),
             _ => 1.,
         };
         // Keep hard beaters and tom tips distinct from felt on accents.
@@ -1056,8 +1065,8 @@ impl Voice {
             {
                 bed.shake_anchors(angle, 1.8 * impulse * bearing);
             }
-            self.attack = (1.02 + taper) * impulse;
-            self.attack_decay = (-1. / (RATE * 0.009)).exp();
+            self.attack = (0.55 + taper) * impulse;
+            self.attack_decay = (-1. / (RATE * 0.006)).exp();
         }
         for (i, m) in self.hoop.iter_mut().enumerate() {
             m.params.asymmetry = [-0.01, [0.08, 0.12, 0.11, 0.12, 0.10][i]];
@@ -1569,8 +1578,8 @@ impl Voice {
                 axis.second[1] *= gain;
             }
         }
-        let snare = self.id == SNARE && self.moving > 0;
-        let seed = if snare {
+        let dipole = self.dipole[0] != 0. && self.moving > 0;
+        let seed = if dipole {
             // Filter only the fundamental pressure. Stick contact and the
             // wires still see its actual motion, including across strikes.
             self.bank.step(0, loss);
@@ -1583,7 +1592,7 @@ impl Voice {
             [0.; 3]
         };
         let [body, near, far] = self.bank.render(
-            usize::from(snare)..self.moving,
+            usize::from(dipole)..self.moving,
             loss,
             self.grip.loss,
             metal(self.id),
@@ -2301,6 +2310,22 @@ mod tests {
         assert!(full.modes[5].loss < full.modes[0].loss);
         assert!(full.modes[0].loss < full.modes[1].loss);
         assert!(full.modes[1].loss < full.modes[2].loss);
+    }
+
+    #[test]
+    fn rototom_radiation_rejects_slow_motion_but_preserves_the_played_note() {
+        for hz in [142., 221., 440.] {
+            let [gain, a, b] = Voice::dipole_filter(ROTO, hz, 0.1016);
+            let power = |f: f32| {
+                let w = TAU * f / RATE;
+                let numerator = gain * 2. * (1. - w.cos());
+                let real = (1. - b) * w.cos() - a;
+                let imag = (1. + b) * w.sin();
+                numerator.powi(2) / (real.powi(2) + imag.powi(2))
+            };
+            assert!((power(hz) - 1.).abs() < 0.005);
+            assert!(power(30.) < 0.01);
+        }
     }
 
     #[test]
