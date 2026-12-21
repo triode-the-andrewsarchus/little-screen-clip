@@ -3290,3 +3290,72 @@ same reference pool. Individual products remain unmatched.
 The release comparison rendered 126 clips per model. All were
 finite, non-silent and within full scale. Every solved clip
 matched the previous revision byte for byte.
+
+### Hi-hat motion between clamped and free
+
+Compare against 9d54e8ed4 at 50% travel. The ENST half-open hits
+lose treble progressively faster. The close and both overhead
+channels agree on the direction. Big Rusty has a much longer
+tail. Measure median power relative to the first 80 ms in successive
+80 ms windows after a second-order 4.5 kHz high-pass.
+
+| Source | 480–560 ms | 720–800 ms |
+| --- | ---: | ---: |
+| ENST drummer 2, 007 | −43 | −64 |
+| ENST drummer 3, 008 | −30 | −54 |
+| Big Rusty half | −13 | −17 |
+| Virtuosity half | −20 | −36 |
+| Calibrated before | −17 | −24 |
+| Calibrated revised | −19 | −40 |
+| Solved revised | −18 | −37 |
+
+Removing impact radiation barely affected the late hiss. Removing
+the running tip spray and its feed to returning waves cut about
+19 dB from the calibrated 480–560 ms band. Accelerating just the
+spray decay exposed a pitched residue. Let the same loss act on the
+motion and returning waves. Approximate slip with the running
+short-wave envelope, so strong strokes can release a settling pair.
+A narrower region of intermittent loading lets the upper plate rock
+against the clutch and drives longer bending waves. Keep the lower
+stand and the foot's air pulse separate. These are fitted responses
+to pedal travel. They do not measure absolute contact pressure.
+
+Applying the narrow rocking curve to friction as well made the
+quiet stroke sustain *less* as the pedal opened toward halfway.
+Weight friction by remaining pressure over a broader range. The
+existing raw 20 dB decay check at velocity 0.73 now gives 100, 370,
+510 and 770 ms at closed, quarter, half and full travel. The rejected
+trial gave 100, 400, 430 and 770 ms. A sweep in five-point steps
+from quarter to half gave 370, 400, 430, 450, 490 and 510 ms.
+
+Repeat the isolated three-speed test and average the six-band
+comparison error across the four sources above. Half-open error
+falls from 3.46 to 2.73 dB calibrated and from 3.36 to 2.83 dB
+solved. The separate attack comparison (five band shares and
+40 Hz peak concentrations over the first 42 ms) falls from 2.61
+to 1.80 and 2.22 to 1.70 dB. At 74% travel the level-envelope
+error rises from 1.64 to 1.82 and 1.39 to 1.60 dB. The model
+still sustains too much in the middle of the ENST half-open hits.
+
+Force open notes to 50% travel across the 18 ENST excerpts.
+For 511 usable strokes, close, overhead and wet mix errors change
+from 4.11, 4.60 and 4.34 to 3.98, 4.63 and 4.28 dB calibrated,
+and from 3.95, 4.53 and 4.41 to 3.90, 4.59 and 4.34 dB solved.
+The overhead tradeoff is small but consistent. The excerpts do
+not specify continuous pedal travel. This checks repeated hits
+in context and cannot establish perceptual equivalence.
+
+At the default 15% pad opening, calibrated groove errors change
+from 4.14, 4.95 and 4.50 to 4.14, 4.96 and 4.51 dB. Repeat the
+half-open isolated comparison with 24 strikes per model. Vary
+velocity by up to 0.048 around 0.35, 0.65 and 0.95, radius by
+up to 0.12 around 0.64 and angle by up to 0.5 radian. Six-band
+comparison errors fall from 3.47 to 2.49 dB calibrated and 3.11
+to 2.69 dB solved. This varies the playing conditions while
+reusing the same reference recordings.
+
+Both release fixtures produced 126 finite, non-silent clips within
+full scale. Only the three half-open clips per model differed from
+9d54e8ed4. All first-second samples of the three-speed closed,
+half-open and wide-open diagnostic clips matched the corresponding
+release renders exactly.

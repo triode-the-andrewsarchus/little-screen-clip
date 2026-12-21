@@ -1440,7 +1440,15 @@ impl Voice {
             // Contact falls rapidly as a tightly pressed pair opens. The
             // correction vanishes at both ends and never adds energy.
             let pressure = 1. - p.open;
-            1. - pressure.powi(4) * (0.00027 - 0.0012 * p.open * pressure.powi(3))
+            let clamp = pressure.powi(4) * (0.00027 - 0.0012 * p.open * pressure.powi(3));
+            // Approximate sticking at low relative speeds. The running
+            // short-wave envelope proxies slip, so another blow can
+            // unload the rims without restarting a decay timer.
+            let sticking = 1. / (1. + (10. * self.rasp).powi(4));
+            // Sliding friction acts over a wider range of gaps than
+            // clutch rocking and falls with the remaining normal load.
+            let slip = 4. * p.open * pressure;
+            1. - clamp - 0.00032 * pressure * slip.powi(2) * sticking
         } else {
             1.
         };

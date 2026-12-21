@@ -563,9 +563,12 @@ impl Voice {
             // The vented squeeze pulse belongs to pedal closure only.
             let stand = &mut self.hoop[0];
             let pulse = self.wash.pair_contact * impulse * attack;
+            // A rocking upper plate can still load the clutch without
+            // transmitting the same impulse through the lower stand.
+            let clutch = pulse + 0.75 * self.wash.grazing * (impulse * attack - pulse);
             stand.y[0] = (stand.y[0] + 0.23 * pulse).min(1.5);
             for upper in &mut self.hoop[PEDAL_RESONANCES..] {
-                upper.y[0] = (upper.y[0] + upper.params.weight * pulse).min(1.5);
+                upper.y[0] = (upper.y[0] + upper.params.weight * clutch).min(1.5);
             }
             // Separate the short stick contact from flexural vibration.
             self.wash.directional = (self.wash.directional + attack * impulse).min(1.5);
@@ -747,7 +750,10 @@ impl Voice {
         // A shoulder hit also drags the bow as the rims graze. Drive
         // only the top from this unresolved motion. The lower plate
         // responds through the unilateral constraint below.
-        let flex = noise * 0.006 * (flex * p.open.powi(2) + self.wash.radiated * (1. - free));
+        let flex = noise
+            * 0.006
+            * (flex * (p.open.powi(2) + 0.5 * self.wash.grazing)
+                + self.wash.radiated * (1. - free));
         let rough = noise * (self.wash.radiated + self.wash.hat_ring * 0.42);
         let pivot = &mut self.hands.pivot;
         pivot.step(1. - self.grip.loss);
@@ -1635,6 +1641,7 @@ pub(super) struct Wash {
     hat_ring: f32,
     hat_edge: f32,
     hat_mobility: f32,
+    pub(super) grazing: f32,
     rim_energy: f32,
     rim_radiation: f32,
     rim_drive: f32,
@@ -1901,7 +1908,9 @@ impl Wash {
         self.pedal_noise = hiss;
         self.smooth += 0.38 * (hiss - self.smooth);
         self.bright += 0.38 * (self.smooth - self.bright);
-        self.bright_out += 0.38 * (self.bright - self.bright_out);
+        // Intermittent rubbing drives longer bow waves. Narrow only
+        // this contribution, leaving the prompt tip and rim spray alone.
+        self.bright_out += (0.38 - 0.20 * self.grazing) * (self.bright - self.bright_out);
         // The loose pair sustains more midrange than a tight tick.
         let loose = 4. * open * (1. - open).powi(2);
         let shoulder = self.shoulder_noise(hiss, loss);
@@ -2023,6 +2032,7 @@ impl Wash {
         self.crossover = prepared.crossover;
         self.pair_contact = prepared.pair_contact;
         self.hat_mobility = prepared.hat_mobility;
+        self.grazing = prepared.grazing;
         self.bow_spread = prepared.bow_spread;
         self.fast_loss = prepared.fast_loss;
         if let (Some(s), Some(next)) = (&mut self.scatter, &prepared.scatter) {
@@ -2057,6 +2067,10 @@ impl Wash {
         self.dispersion = 1.;
         if id == HAT {
             self.pair_contact = 1. / (1. + (p.open * 13.).powi(2));
+            // Fitted fraction of intermittent rim loading. A clamped pair
+            // moves together and a separated pair no longer rubs. Keep
+            // both endpoint responses and their neighbourhoods intact.
+            self.grazing = (4. * p.open * (1. - p.open)).powi(8);
             // In the calibrated bank, unresolved roughness also drives
             // the low modes. Use the free-rim fraction to avoid steering
             // the wave paths with that noise while the plates graze.

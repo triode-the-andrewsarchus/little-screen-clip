@@ -297,6 +297,7 @@ fn check_pedal_step(v: &mut Voice, p: Piece, frames: usize) {
     let mut reference = v.clone();
     reference.configure(p);
     v.aperture(p);
+    assert_eq!(v.wash.grazing, reference.wash.grazing);
     assert_eq!(before, v.field());
     assert_eq!(previous, v.bank.radiation);
     for (a, b) in v.modes.iter().zip(reference.modes) {
@@ -500,6 +501,35 @@ fn solid_edge_returns_follow_plate_motion_and_release_the_short_waves() {
         assert_eq!(path.bend, 0.);
         assert!(path.memory.iter().flatten().all(|v| *v == 0.));
     }
+}
+
+#[test]
+fn grazing_hat_settles_faster_as_it_quiets_and_releases_on_a_second_hit() {
+    let p = Piece {
+        open: 0.5,
+        ..Kit::default().pieces[HAT]
+    };
+    let mut v = Voice::new(HAT, p);
+    v.hit(p, 0.64, 0.73, 0.);
+    let mut envelope = [0.; 8];
+    for level in &mut envelope {
+        for _ in 0..3840 {
+            v.frame(p, 0.);
+        }
+        *level = v.wash.hat_ring;
+    }
+    let early = envelope[1] / envelope[0];
+    let late = envelope[7] / envelope[6];
+    assert!(
+        early < 1. && late > 0. && late < 0.85 * early,
+        "{envelope:?}"
+    );
+    let settled = v.damping(p, 0.);
+    v.hit(p, 0.64, 0.73, 0.);
+    for _ in 0..480 {
+        v.frame(p, 0.);
+    }
+    assert!(v.damping(p, 0.) > settled);
 }
 
 #[test]
