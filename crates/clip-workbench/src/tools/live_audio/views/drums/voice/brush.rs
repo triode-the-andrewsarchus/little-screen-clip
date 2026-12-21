@@ -73,8 +73,8 @@ impl Brush {
     }
     fn head_contact(&mut self, tap: f32, sweep: f32, roughness: f32, noise: f32) -> f32 {
         // A loaded fan keeps vibrating after the last wire lands.
-        // About 17 ms per e-fold on the close-mic tap envelope.
-        self.flex = tap.max(0.99875 * self.flex);
+        // About 23 ms per e-fold on the close-mic tap envelope.
+        self.flex = tap.max(0.99908 * self.flex);
         if self.flex < 0.0001 && tap == 0. {
             self.flex = 0.;
         }
@@ -82,7 +82,11 @@ impl Brush {
         // force and the friction heard above the moving fan.
         self.grit += 0.002 * (noise - self.grit);
         let drag = sweep * roughness * (1. + 5. * self.grit).clamp(0.5, 1.5);
-        let tap_noise = (self.low - self.high) * self.flex * 0.17 * self.tap_texture;
+        let tap_noise = (self.low - self.high)
+            * self.flex
+            * 0.12
+            * self.tap_texture
+            * (1. + 7. * self.grit).clamp(0.45, 1.55);
         let scrape = (noise - self.high) * drag * 0.028;
         // Broad bristle response fitted to 4–8 kHz sweep energy.
         // Second-order low pass, 7.1 kHz, Q 1.18 at 48 kHz.
