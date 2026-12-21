@@ -55,6 +55,10 @@ impl Body {
     }
 
     pub(super) fn configure(&mut self, id: usize, p: Piece) {
+        if id == TIMP {
+            self.kettle(p);
+            return;
+        }
         let material = [1., 1.026, 0.963, 1.038, 1.014, 0.985][p.material];
         let diameter = 14. / p.size;
         // The lower band tracks diameter more strongly than the cluster
@@ -150,6 +154,33 @@ impl Body {
             self.phase.set(i, mode.rotation(1.));
         }
         self.configure_contact(id, p, head, structure, loading);
+    }
+
+    // The mallet also drives unresolved kettle and enclosed-air
+    // resonances. Estimate spacing from a cylindrical cavity of the
+    // same depth and mouth. The soft head is neither open nor rigid,
+    // so these are band centres, not exact eigenfrequencies.
+    fn kettle(&mut self, p: Piece) {
+        let across = placement::SOUND_SPEED / (TAU * p.size * 0.0127);
+        let axial = placement::SOUND_SPEED / (2. * p.depth * 0.0254);
+        self.impact_phase = 1. / across;
+        let roots = [1.841, 3.054, 3.832, 4.201, 5.318, 5.331, 6.416];
+        for (i, root) in roots.into_iter().enumerate() {
+            for j in 0..3 {
+                let k = 3 * i + j;
+                let hz = (across * root).hypot(axial * j as f32);
+                let mut mode = Mode {
+                    asymmetry: [0., 0.008 + 4. / hz],
+                    ..Default::default()
+                };
+                mode.configure(hz, 1.42 / (1. + p.damping + hz / 1400.), 0.);
+                self.hz[k] = hz;
+                // Alternating lobes do not all reinforce at the mouth.
+                let sign = if (i + j).is_multiple_of(2) { 1. } else { -1. };
+                self.weight[k] = sign * 0.0015 / (1. + (hz / 630.).powi(2));
+                self.phase.set(k, mode.rotation(1.));
+            }
+        }
     }
 
     // Short coupled motion of the batter, hoop and stick. Effective
@@ -498,6 +529,25 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kettle_air_bands_track_depth_and_retune_without_clearing_motion() {
+        let mut p = Kit::default().pieces[TIMP];
+        let mut body = Body::default();
+        body.configure(TIMP, p);
+        body.place(TIMP, [0.66, 0., 0.73]);
+        body.sample(45., 1.);
+        body.sample(0., 1.);
+        let prior = body.hz;
+        let mut shallow = Body::default();
+        p.depth *= 0.7;
+        shallow.configure(TIMP, p);
+        body.retune(&shallow);
+        assert_eq!(body.hz, shallow.hz);
+        assert_eq!(body.hz[0], prior[0]);
+        assert!(body.hz[1] > prior[1]);
+        assert!((0..480).map(|_| body.sample(0., 1.).powi(2)).sum::<f32>() > 0.001);
+    }
 
     #[test]
     fn brief_snare_lift_does_not_trigger_a_second_full_shell_impulse() {

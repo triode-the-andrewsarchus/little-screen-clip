@@ -352,6 +352,9 @@ impl Stick {
         let mut stick = Self::new(hardness, v, mass);
         // Estimated Hunt–Crossley loss at the wooden tip.
         stick.shaft.loss = 0.05;
+        // The hide indents under the end grain. Put the compliant hide
+        // in series with the tip instead of treating the skin as rigid.
+        stick.stiffness /= 1. + stick.stiffness / 1.8e6;
         stick
     }
     pub fn snare(p: Piece, hardness: f32, v: f32) -> Self {

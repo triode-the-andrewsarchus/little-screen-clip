@@ -141,8 +141,10 @@ impl Mode {
         // Displacement falls as 1/omega for the same momentum.
         let response = match id {
             TIMP => match k {
-                12 => 0.92,
+                12 => 0.69,
                 0 => 1.7,
+                5 => 3.8,
+                6..=9 => 4.5,
                 13.. => 7.,
                 _ => 1.2,
             },
@@ -302,7 +304,7 @@ impl Voice {
             hands: Box::default(),
             hoop: [Resonator::default(); 5],
             cross_stick: false,
-            body: (id < HAT).then(Box::default),
+            body: (id < HAT || id == TIMP).then(Box::default),
             brush: Default::default(),
             rub: None,
             soft_impact: None,
@@ -575,8 +577,8 @@ impl Voice {
                 // with areal mass. Bound extrapolation to very thin heads.
                 (ROTO, 1) => (strength * 1.48, 1.28 * mass.clamp(0.7, 1.4)),
                 (ROTO, 2) => (strength * 1.48, 1.28),
-                (TAIKO, 1) => (strength * 1.3, 0.88),
-                (TAIKO, 2) => (strength * 11., 1.05),
+                (TAIKO, 1) => (strength * 1.1, 0.80),
+                (TAIKO, 2) => (strength * 10., 0.94),
                 (TAIKO, 3) => (strength * 15., 1.1),
                 (TAIKO, 4..) => (3.0 / mass.sqrt(), 1. / (1. + 0.12 * (r - 1.))),
                 _ => (strength, 1. / r),
@@ -771,14 +773,14 @@ impl Voice {
                 2..=4 => (0.32 + hardness * 0.24) * (2. / k as f32),
                 // The axisymmetric mode rapidly loses energy to
                 // radiation. The near-harmonic family sustains the pitch.
-                5 => 0.08,
+                5 => 0.21,
                 _ => 0.08 + hardness * 0.32,
             };
         }
         // In the axisymmetric piston the film and compressed kettle
         // air act in parallel. Only the former tracks changes of tension.
         self.modes[5].film = (0.54 * pitch / self.modes[5].hz).powi(2);
-        self.modes[5].loss = (-6.908 / (RATE * 0.40)).exp();
+        self.modes[5].loss = (-6.908 / (RATE * 0.58)).exp();
         self.modes[11].configure(placement::SOUND_SPEED / (4. * p.depth * 0.0254), 0.32, 0.15);
         self.modes[12].membrane(pitch, tail * 0.15, 1.03);
         // Short upper membrane partials carry mallet hardness. Their
@@ -945,10 +947,14 @@ impl Voice {
                 // a much shorter pulse. Keep the texture on the live modes.
                 let texture = (0.046 + 0.08 * hardness)
                     * v
-                    * (0.10 + [110., 82., 137., 82.][p.mallet] * v.powi(4));
+                    * (0.10 + [83., 63., 57., 41.][p.mallet] * v.powi(4));
                 let relative =
                     (0.50 + 0.95 * [0.14, 0.56, 0.74, 1.][p.mallet]) / (0.50 + 0.95 * 0.14);
-                self.bank.y.add(k, texture * relative, spot);
+                // A broad felt contact averages short waves. The abrupt
+                // texture impulse otherwise bypasses the patch entirely.
+                let band = m.hz / (880. + 1100. * hardness);
+                let felt = 2.9 / (1. + band.powi(3));
+                self.bank.y.add(k, texture * relative * felt, spot);
             }
             if auxiliary(self.id, k) {
                 self.bank.y.first[k] =
@@ -1439,7 +1445,7 @@ impl Voice {
                 // Concentrate the short stick texture in the low kilohertz.
                 self.filtered[0] += 0.22 * (detail - self.filtered[0]);
                 self.filtered[1] += 0.22 * (self.filtered[0] - self.filtered[1]);
-                self.filtered[1] * 2.85
+                self.filtered[1] * 2.65
             }
             _ => detail,
         }
