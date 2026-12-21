@@ -94,6 +94,17 @@ pub enum Action {
     Rim { side: bool, velocity: f32 },
     Choke(usize),
 }
+
+// A hat pad can select the gap as part of a stick articulation (GM
+// 42/46 or shoulder). It supplies no pedal velocity. A separate CC4
+// packet still moves the plates, and a foot note supplies its own blow.
+fn gap_is_pedal_motion(action: Option<Action>) -> bool {
+    !matches!(
+        action,
+        Some(Action::Foot(_) | Action::Hit(HAT, ..) | Action::Shoulder(..))
+    )
+}
+
 #[derive(Clone, Copy, PartialEq, Default)]
 struct Setup {
     kit: Kit,
@@ -206,7 +217,7 @@ impl Engine {
     }
     fn change(&mut self, msg: Message) {
         let old_gap = self.state.kit.pieces[HAT].open;
-        self.apply(msg.setup, !matches!(msg.action, Some(Action::Foot(_))));
+        self.apply(msg.setup, gap_is_pedal_motion(msg.action));
         self.live_action(old_gap, msg.action);
     }
     fn live_action(&mut self, old_gap: f32, action: Option<Action>) {
@@ -722,7 +733,7 @@ impl Stream {
                     opening: update.gap,
                     grips: update.pressure,
                 };
-                let pedal = !matches!(update.action, Some(Action::Foot(_)));
+                let pedal = gap_is_pedal_motion(update.action);
                 engine.touch(control, engine.motion(update.gap, pedal));
                 if let Some(selected) = update.selected(engine.state.kit.gm_mask()) {
                     engine.state.play.selected = selected;

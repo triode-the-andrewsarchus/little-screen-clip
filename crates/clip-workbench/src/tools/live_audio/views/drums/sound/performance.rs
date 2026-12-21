@@ -289,6 +289,64 @@ mod tests {
         assert_eq!(live.voices[FIXED].force, 0.);
     }
     #[test]
+    fn pad_gap_changes_do_not_play_a_second_pedal_impact() {
+        let mut setup = Setup::default();
+        setup.kit.pieces[HAT].open = 0.;
+        let mut live = Engine::new(setup, Default::default());
+        let mut replay = Engine::new(setup, Default::default());
+        for (gap, action) in [
+            (1., Action::Hit(HAT, 0.72, 0.75)),
+            (0., Action::Hit(HAT, 0.72, 0.45)),
+            (1., Action::Hit(HAT, 0.72, 0.6)),
+            (0., Action::Shoulder(0.8, 0.6)),
+        ] {
+            setup.kit.pieces[HAT].open = gap;
+            live.contacts.begin(&live.state);
+            live.change(Message {
+                setup,
+                action: Some(action),
+            });
+            let events = &live.contacts.events;
+            assert_eq!(events.len(), 2);
+            assert_eq!(events[0].touch.opening, gap);
+            assert!(events[0].contact.is_none());
+            assert!(events[1].contact.is_some());
+            for &event in events {
+                assert!(event.motion.is_none());
+                event.play_on(&mut replay);
+            }
+            for _ in 0..2400 {
+                assert_eq!(live.frame(), replay.frame());
+            }
+        }
+
+        // Controller-only updates can occur on the same sample as a
+        // strike. Preserve their order and the resulting foot pressure.
+        live.contacts.begin(&live.state);
+        for gap in [0.85, 0.] {
+            setup.kit.pieces[HAT].open = gap;
+            live.change(Message {
+                setup,
+                action: None,
+            });
+        }
+        live.change(Message {
+            setup,
+            action: Some(Action::Hit(HAT, 0.72, 0.6)),
+        });
+        let events = &live.contacts.events;
+        assert_eq!(events.len(), 3);
+        assert!(events[0].motion.is_some() && events[1].motion.is_some());
+        assert!(events[2].motion.is_none() && events[2].contact.is_some());
+        for &event in events {
+            event.play_on(&mut replay);
+        }
+        for _ in 0..2400 {
+            assert_eq!(live.frame(), replay.frame());
+        }
+    }
+
+    #[test]
     fn initial_pedal_replays_from_the_recorded_gap_and_a_live_hit_takes_over() {
         let mut state = Setup::default();
         state.kit.pieces[HAT].open = 0.8;

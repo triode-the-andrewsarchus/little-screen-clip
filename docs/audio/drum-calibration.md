@@ -3113,3 +3113,48 @@ I hear the change most clearly on isolated open notes.
 All 126 solved release comparisons remained finite and nonzero.
 Only the six half-open and wide-open clips changed. The largest
 RMS change was a 1.90 dB reduction on the soft wide-open hit.
+
+### Note-selected hi-hat articulation versus pedal motion
+
+The accent above also occurs in actual pad dispatch. A GM
+open or closed note from a device without CC4 selects a gap
+alongside its stick hit. The engine inferred a pedal velocity
+from that jump and the time since the previous movement. A
+full-travel switch after a pause could produce a maximum-speed
+pedal collision on top of even a soft stick hit.
+
+Treat a gap attached to a hat tip or shoulder strike as an
+articulation. Apply the new aperture to the ringing plates and
+their damping, with no extra foot impulse. A separate CC4 packet,
+explicit pedal movement or foot note still drives the pedal.
+Record the aperture change before the contact so replay has the
+same damping and no spurious pedal event. Existing recordings
+that contain explicit motion retain it.
+
+On the same ENST performance comparison at 74% opening, removing
+the inferred pedal blow reduced open-to-closed close-mic error
+from 5.91 to 4.49 dB over 100 strikes. Across all 511 hits the
+close, overhead and mix errors moved from 4.29, 4.83 and 4.62
+to 4.04, 4.84 and 4.61 dB. In phrase 045 I heard the sharp
+foot accent disappear. Open notes still lasted longer than
+the recorded ones. The annotations do not specify when the
+player began lowering the pedal.
+
+Repeat using the pad defaults of full travel and 72% radius,
+retaining the comparison driver's estimated velocities. Over
+100 open-to-closed notes, the errors in dB were as follows.
+
+| Version | Close | Overhead | Mix |
+| --- | ---: | ---: | ---: |
+| Calibrated before | 5.90 | 5.57 | 4.67 |
+| Calibrated after | 4.60 | 5.32 | 4.48 |
+| Solved before | 5.86 | 5.50 | 4.57 |
+| Solved after | 4.45 | 5.21 | 4.39 |
+
+Compare close-mic power above 5.5 kHz in the first 60 ms of
+the closed stroke with the preceding open stroke. Median contrast
+fell from +11.9 to +4.5 dB calibrated and +9.3 to +1.9 dB solved.
+The recorded contrast was −5.9 dB. The remaining difference
+could include articulation, position, mic response and bleed.
+These comparisons use inferred performance controls, not
+measurements of the drummer's pedal or MIDI output.
