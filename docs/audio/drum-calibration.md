@@ -1441,3 +1441,107 @@ I repeated the first four workloads on CPU 16 and the room sweep on CPU 14. Each
 | Detailed + W + R | 2484 | 4565 | 6021 | 6212 | 381 | 5969 | 355 |
 
 The PCM hashes matched across all 48 repeated workload and block-size combinations. The elapsed medians moved in both directions. For Detailed + W + R at 128 frames, the median went from 5.59 to 2.48 ms, leaving only about 0.18 ms of median headroom on the faster run. Of the 381 elapsed misses on that run, 355 blocks exceeded the deadline on thread CPU time alone. At 32 frames the same run missed 2,409 of 9,600 elapsed deadlines and 1,709 on CPU time. These are stress cases without audio device I/O. They justify budgeting for simultaneous work across the kit even when the median fits. The runs cannot isolate a particular cause for every spike or establish a reliable minimum device buffer.
+
+## Listening pass on the original kit and three extended drums
+
+Compared 7bf12d923 with 0723485b5. I listened to 29 pairs in varied order
+before the first edits, then checked recordings against the old and revised
+renders. This was an informal ranking of audible differences. Different
+recording chains, playing positions, tunings and rooms confound the comparison.
+The order below groups articulations of the same instrument together.
+
+- Timpani sounded plucked. A bank of damped kettle air resonances now responds
+  to the strike, with the felt and the air displaced by the head contributing
+  at different frequencies. The cavity is approximated by a cylinder with the
+  configured depth and mouth diameter. Adding a second soft impact dulled the note.
+  The revised sound still has a conspicuously pitched start.
+- Taiko had a hard knock over the bass. A separate 104 Hz hall example also
+  had a strong partial near 220 Hz, so I kept that register and softened the
+  contact through the compliance of the hide. The difference is subtle.
+- Crash needed more low wash. The hats needed a less brittle closed tick
+  and a distinct pedal thump. A stick tap drives the stand while closure also
+  drives the air and lower linkage. A single louder stand mode peaked too
+  early. Two opposite residues at 61 and 75 Hz let the thump build after
+  contact. Those are fitted stand parameters, not measured hardware geometry.
+- Snare had too much sustained pitched sound and a long, noisy rim attack.
+  Rebalanced the coupled heads, shell and short impact. For rototom, the open
+  frame now allows cancellation between the two faces of the fundamental
+  while more partials carry the stick sound.
+- Ride bow and bell still sound too similar. The cup now excites two bands
+  and the bow spreads its energy over more modes. Two alternatives concentrating
+  the bell lower gave a clearer initial ping but left a whistle near 2.5 or
+  2.3 kHz. Body error rose to 8.0 and 6.1 dB respectively. Neither was kept.
+- Floor tom benefited from less fundamental relative to the tip. Kick needed
+  less beater click in both buried and released strikes. China and splash
+  needed different balances of flange, bow and upper wash. Their attacks
+  got closer at some cost to the next 220 ms. The two rack toms already
+  sounded relatively close and share the smaller contact adjustments.
+
+### Isolated strikes
+
+Run the ignored `render_drum_comparisons` test with a fresh `DRUM_RENDER_DIR`
+on each revision. These numbers use velocity 0.73 (file suffix `-1`), close
+solo except overheads for crash, China and splash, with spill and coupling
+off. All processing below is for comparison only. The engine uses no samples.
+
+The 150 reference takes include DRSKit kick with and without contact, snare
+top and Tom1–3 spots, CrocellKit pedal and rimshot spots and left overhead
+for China and splash, and Virtuosity Drums overheads at layers 2–3 for the
+other cymbal articulations. The other references were VCSL Timpani1D layers
+3 and 5 with both repeats, SCC Taiko Drums hits 2-6, 1-19, 1-25, 2-5 and
+2-4, and the vintage Remo Roto3Stick P, F and FF previews. Additional
+listening included Royotoms A3, the hall taiko and alternate kit microphones.
+
+For mono 24 kHz audio, align to the first 9% crossing of the initial 180 ms
+peak using a 45 Hz second-order high-pass for detection only. In each window
+sum squared FFT magnitudes in five bands bounded by 0, 160, 550, 2000, 5000
+and 11000 Hz. Express each as dB relative to their sum. Envelope compares
+three energy ratios in dB, 0–5 to 5–45 ms, 80–240 to 0–80 ms and 282–632 to
+0–80 ms. Each entry is the mean absolute difference from the per-feature
+reference medians, in dB, **previous → revised**. Low-energy bands get equal
+weight. The onset detector and room noise floor can move the envelope error
+substantially. This measures calibration against these examples, not listener
+preference or performance on an independent test set.
+
+| Instrument | Takes | Attack 0–102 ms | Body 102–322 ms | Envelope |
+|---|---:|---:|---:|---:|
+| Timpani | 4 | 6.2 → 3.6 | 4.5 → 3.6 | 3.6 → 4.6 |
+| Taiko | 5 | 1.9 → 1.3 | 6.9 → 6.4 | 4.0 → 4.0 |
+| Crash | 8 | 4.3 → 2.1 | 4.5 → 3.6 | 3.1 → 3.2 |
+| Closed hat | 8 | 6.5 → 5.1 | 9.9 → 9.0 | 12.8 → 10.9 |
+| Open hat | 6 | 2.6 → 2.3 | 4.3 → 3.0 | 1.4 → 2.2 |
+| Pedal chick | 5 | 8.2 → 4.2 | 12.3 → 8.6 | 8.1 → 8.6 |
+| Snare | 17 | 4.1 → 3.7 | 4.2 → 2.3 | 3.7 → 2.1 |
+| Rimshot | 6 | 6.8 → 5.1 | 4.5 → 4.5 | 6.2 → 8.0 |
+| Rototom | 3 | 8.7 → 6.1 | 2.5 → 3.5 | 2.9 → 1.8 |
+| Ride bow | 8 | 3.2 → 3.6 | 4.2 → 3.8 | 0.4 → 1.4 |
+| Ride bell | 6 | 3.7 → 3.7 | 3.0 → 2.5 | 1.4 → 2.6 |
+| Floor tom | 10 | 2.7 → 2.5 | 0.6 → 1.5 | 4.0 → 2.1 |
+| Kick buried | 16 | 6.5 → 4.2 | 8.6 → 8.4 | 3.3 → 3.2 |
+| Kick released | 17 | 5.9 → 4.1 | 3.6 → 3.6 | 2.9 → 2.8 |
+| China | 6 | 4.0 → 3.3 | 3.3 → 4.0 | 2.5 → 2.8 |
+| Splash | 6 | 2.6 → 2.1 | 1.6 → 3.2 | 2.2 → 1.6 |
+| Rack tom 2 | 10 | 2.3 → 1.6 | 0.7 → 0.7 | 4.7 → 4.7 |
+| Rack tom 1 | 9 | 1.8 → 1.4 | 1.3 → 1.4 | 1.7 → 1.6 |
+| Equal weight per row | 150 | **4.56 → 3.33** | **4.48 → 4.09** | **3.82 → 3.78** |
+
+### Kit context
+
+Replayed the first ten seconds of three MDB Drums MusicDelta performances
+at 48 kHz with solved cymbals, the same events and deterministic velocity
+and position estimates on both revisions. Compared mono drum stems using
+relative band power (30, 100, 320, 850, 2100, 5500 and 12000 Hz boundaries)
+and correlation of 10 ms log energies.
+
+| Track | Kit index | Mean band error in dB | Envelope correlation |
+|---|---:|---:|---:|
+| Rock | 6 | 1.870 → 1.796 | 0.742 → 0.735 |
+| SwingJazz | 5 | 2.277 → 2.096 | 0.710 → 0.712 |
+| 80sRock | 9 | 3.291 → 2.748 | 0.773 → 0.773 |
+
+The spectral balance moved closer on all three, with little change in envelope
+correlation. The recorded backbeat has more body and a less uniform decay.
+The pedal chick is still bright, and the model does not capture all the
+variation in repeated cymbal strokes. In particular, stronger low stand
+motion does not reproduce the way a real pair of rims closes. These are
+better targets for further work than matching a particular room tail.
