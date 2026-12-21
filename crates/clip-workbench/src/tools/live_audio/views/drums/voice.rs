@@ -502,7 +502,7 @@ impl Voice {
         let scale = response * area * p.head_mass(self.id, 0) / load * patch;
         // The kick's broad pressure field rises with frequency below
         // ka ≈ 1. Use the one-pole magnitude at each ring, normalized
-        // to the note. Overheads filter their own velocity signal.
+        // to the note. Far-field filtering happens at emission.
         let corner = if self.id == KICK {
             placement::SOUND_SPEED / (TAU * p.size * 0.0127)
         } else {

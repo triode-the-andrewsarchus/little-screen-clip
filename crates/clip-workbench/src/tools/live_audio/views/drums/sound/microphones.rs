@@ -44,6 +44,7 @@ pub(super) struct History {
     pub(super) line: Box<[[f32; 6]; HISTORY]>,
     pub(super) pos: usize,
     low: f32,
+    translation: f32,
 }
 impl History {
     pub(super) fn new() -> Self {
@@ -56,6 +57,7 @@ impl History {
             pos: 0,
             lower_head: 0.,
             low: 0.,
+            translation: 0.,
         }
     }
     #[cfg(test)]
@@ -111,14 +113,23 @@ impl History {
         // Store the low component once at emission. Use the same history
         // slot as the ride's bow onset. Its delay tracks each overhead.
         if kind(id) == KICK {
-            // Use only the translation mode for directional cancellation.
-            // Filtering the whole kick also removed its higher rings.
-            self.line[self.pos][5] = body - source.kick_overtones;
+            // Convert normal velocity to radiated pressure before propagation.
+            // Below ka = 1 the response falls by 6 dB/octave. Keep translation
+            // separate so only it changes sign on the far side of the shell.
+            let pressure = |memory: &mut f32, velocity: f32| {
+                *memory += corner * (velocity - *memory);
+                if memory.abs() < 1e-20 {
+                    *memory = 0.;
+                }
+                1.45 * (velocity - *memory)
+            };
+            self.line[self.pos][0] = pressure(&mut self.low, body);
+            self.line[self.pos][5] = pressure(&mut self.translation, body - source.kick_overtones);
         } else if corner > 0. {
             self.low += (body - self.low) * corner;
             self.line[self.pos][5] = self.low;
         }
-        let [_, _, _, _, under, low] = self.line[self.pos];
+        let [body, _, _, _, under, low] = self.line[self.pos];
         let axial = if kind(id) < HAT { low } else { 0. };
         let impact = match kind(id) {
             KICK => 1.36,
@@ -143,7 +154,7 @@ pub(super) struct Pickup {
     capsule_gain: [f32; 2],
     wire_focus: f32,
     pub(super) pair: [f32; 2],
-    bass: [f32; 4],
+    bass: [f32; 2],
     interpolation: [f32; 2],
     pub(super) corner: f32,
     lift: [f32; 2],
@@ -346,7 +357,7 @@ impl Pickup {
                 // The lowest mode radiates mainly along the drum axis.
                 // Concentric rings contribute even over the side of the drum.
                 let tap = &mut self.taps[side + 2];
-                tap.cancellation = 1. - paths[side].local.z.abs();
+                tap.cancellation = 1. - paths[side].local.z;
                 // The far head provides a second view of the impact.
                 let difference = aperture.min(1.);
                 tap.rear = if near { difference } else { -difference };
@@ -409,14 +420,9 @@ impl Pickup {
                 path.history = from.history;
             }
         }
-        if self.scatter[0].wet == 0. {
-            let low = 0.5 * (self.bass[2] + self.bass[3]);
-            self.bass[2..].fill(low);
-        }
         // Compare the two actual endpoints here. Edits can have been
         // coalesced while a previous move was still fading.
-        self.shared_main = self.bass == old.bass
-            && self.taps == old.taps
+        self.shared_main = self.taps == old.taps
             && self.close_gain == old.close_gain
             && self.reflections == old.reflections
             && self.early.shared(&old.early)
@@ -503,18 +509,7 @@ impl Pickup {
                 };
                 let click = t.bright * (hi + t.rear * rear);
                 let body = low - t.cancellation * directional;
-                let head = if kind(id) == KICK {
-                    // Convert the projected head velocity to far-field
-                    // pressure. Below ka = 1 the radiation falls at
-                    // 6 dB/octave, in addition to the off-axis loss.
-                    // The gain is fitted to close/overhead recordings.
-                    let bass = &mut self.bass[2 + side];
-                    *bass += self.corner * (body - *bass);
-                    1.45 * (body - *bass)
-                } else {
-                    body
-                };
-                head + self.scatter[side].phase(click, mic.pos)
+                body + self.scatter[side].phase(click, mic.pos)
             };
             bus[side] += sample * t.level[side];
         }
@@ -745,7 +740,6 @@ enum Filter {
         a: f32,
         lift: f32,
     },
-    Kick(f32),
     Spread {
         wet: f32,
         gain: f32,
@@ -818,11 +812,7 @@ impl paths::Projector<'_> {
                     }
                 } else {
                     path.gain = [level; 3];
-                    if self.kit.role(self.id) == KICK {
-                        Filter::Kick(pickup.corner)
-                    } else {
-                        Filter::Air
-                    }
+                    Filter::Air
                 };
                 (
                     path,
@@ -862,7 +852,6 @@ impl Direct {
                 path.gain[0] * delay(self.samples.floor() - borrow as f32) * (a + z) / (1. + a * z)
                     * (1. + lift * low(PROXIMITY))
             }
-            Filter::Kick(pole) => air * 1.45 * (1. - low(pole)),
             Filter::Spread { wet, gain, lags } => {
                 let phase = lags
                     .into_iter()

@@ -85,7 +85,7 @@ pub(super) fn radiation(id: usize, axial: f32, rear: bool) -> (Bands, f32) {
         return ([rear; 3], 0.);
     }
     match kind(id) {
-        KICK => ([1.; 3], 1. - 0.65 * axial.abs()),
+        KICK => ([1.; 3], 1. - 0.65 * axial),
         SNARE => ([1.; 3], 0.39 - 0.27 * axial),
         2..HAT => ([1.; 3], 1. - 0.25 * axial.abs()),
         HAT..=CHINA => {
@@ -163,7 +163,7 @@ impl Projector<'_> {
             ray,
             gain,
             cancellation: match self.kit.role(self.id) {
-                KICK => 1. - axial.abs(),
+                KICK => 1. - axial,
                 SNARE..HAT => 0.66,
                 _ => 0.,
             },

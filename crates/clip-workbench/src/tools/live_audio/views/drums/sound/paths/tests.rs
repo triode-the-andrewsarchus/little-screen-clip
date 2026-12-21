@@ -179,6 +179,43 @@ fn free_field_falls_by_six_db_and_a_plate_flips_its_low_lobe() {
 }
 
 #[test]
+fn kick_air_converts_translation_to_signed_pressure_before_room_paths() {
+    let kit = Kit::default();
+    let mut g = Geometry::new(&kit);
+    let body = g.instruments[KICK];
+    g.room[0].pattern = Polar::Omni;
+    let [front, rear] = [1., -1.].map(|side| {
+        g.room[0].position = body.anchor + body.axes.normal * side;
+        let p = Projector {
+            id: KICK,
+            target: Destination::Room(0),
+            geometry: &g,
+            kit: &kit,
+        };
+        p.arrival(p.ray(body.anchor), false).tap(0.)
+    });
+    let mut m = Mics::new();
+    m.set(KICK, &kit, 0);
+    let voice = Voice::new(KICK, kit.pieces[KICK]);
+    // Constant head velocity radiates a transient, then no distant sound.
+    // The pressure proxy for mechanical coupling stays independent.
+    let mut peak = 0_f32;
+    for i in 0..1500 {
+        m.capture(KICK, [0.5, 0.], &voice, &mut Levels::default());
+        let a = front.sample(&m.history.air, i).reduce_add();
+        let b = rear.sample(&m.history.air, i).reduce_add();
+        peak = peak.max(a.abs());
+        assert!((a + b).abs() < 1e-4);
+        if i > 1200 {
+            assert!(a.abs() < 1e-5);
+        }
+    }
+    assert!(peak > 0.1);
+    assert_eq!(m.history.pressure(1), 0.5);
+    assert_eq!(m.raw, 0.5);
+}
+
+#[test]
 fn batched_paths_are_causal_and_match_scalar_samples_at_wrap_and_reset() {
     let mut m = Mics::new();
     let h = &mut m.history;

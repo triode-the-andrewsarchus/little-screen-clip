@@ -2524,3 +2524,53 @@ With coupling disabled, 108 of 126 release comparison WAVs with solved
 plates were byte-identical to 1f695913d. All 18 changes belonged to the
 three toms, the two gel positions or the brushed floor tom. This check
 does not cover the rear pressure change in a coupled kit.
+
+### Kick pressure and the late bass swell
+
+At d13c919ef the direct overheads converted head velocity to distant
+pressure. The wall images and standing waves received velocity instead.
+A second discrepancy was the unsigned axial projection. A translating
+pair of heads emitted the same polarity on both sides. The distant
+field now uses the overhead's existing one-pole conversion once each
+for total head motion and the translating component. Only the latter
+changes sign across the drum. All outgoing microphone paths, including
+spill, use those signals. The direct close capsules, impact texture,
+raw monitor and mechanical pressure network still have their own inputs.
+The inspector starts at unit emitted pressure for the overheads as for
+the room. This supersedes the separate kick filter in the earlier
+inspector description. The 1.45 gain and the softer axial projection
+for room paths are still empirical. A sealed shell and a vented one
+need not have identical dipole patterns.
+
+Use the isolated pedal hits for each of the three ENST players. On
+each overhead, take the three loudest strikes by 25–120 Hz energy
+in the first 120 ms. Report the median dB of each interval relative
+to that window, averaged across the two channels. Use the annotation
+times including the propagation delay. For the simulation use three
+roughly one-second-spaced strikes around strengths 0.63, 0.76 and
+0.89 at radius 0.14. The last column compares 120–320 Hz with
+25–120 Hz over the same initial 120 ms.
+
+| Overheads | 0–20 ms | 20–40 | 40–70 | 70–100 | 100–150 | 150–210 | Upper bass |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ENST 1 | −0.2 | −3.8 | 0.2 | 0.5 | −1.0 | −2.4 | 2.0 |
+| ENST 2 | 2.3 | 2.4 | −1.1 | −3.6 | −6.2 | −11.3 | 2.8 |
+| ENST 3 | 3.5 | 0.5 | −0.2 | −2.5 | −7.7 | −12.1 | 6.3 |
+| Studio maple before | −11.2 | −3.3 | 3.3 | 0.8 | −2.7 | −3.9 | −5.9 |
+| Filter only translation, unsigned | −4.2 | 1.4 | 3.0 | −3.1 | −4.1 | −7.4 | −0.8 |
+| Studio maple revised | −1.2 | 0.8 | 0.0 | 0.5 | −1.4 | −8.0 | 1.5 |
+
+Averaging absolute errors against the median reference over these
+seven measurements and Studio maple, Roadhouse, Concert six and Small
+hours gave 6.31, 4.05 and 3.65 dB in the three model conditions. The
+Roadhouse upper bass is still weak and Small hours rings longer than
+all three references. The new kick has a more immediate attack but
+less beater definition than the third recording. The model and
+reference drums, force and rooms differ.
+
+For the same 23 MDB kit replays as above, the mean absolute six-band
+error went from 3.05 to 2.95 dB for 0–10 s and from 3.60 to 3.42 dB
+for the following up-to-ten seconds. Leaving direct spill unfiltered
+gave 3.09 and 3.64 dB. The 100–320 Hz band still measures high. The
+peak-to-RMS error increased from 3.17 to 3.29 dB on the opening
+sections. These checks include model and performance mismatches.
