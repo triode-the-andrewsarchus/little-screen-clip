@@ -79,9 +79,9 @@ fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
             // Keep the low note of a completely separated upper plate.
             let mid = 1. / (1. + ((hz * p.size / 14. - 2360.) / 970.).powi(4));
             (
-                (0.94 - 0.56 * p.open + 0.18 * p.open.powi(8))
+                (0.94 - 0.56 * p.open + 0.06 * p.open.powi(8))
                     * (1. + (1.02 * p.open - 0.53) * mid),
-                1140. * 14. / p.size * p.open * (1. - 0.87 * p.open.powi(6)),
+                1140. * 14. / p.size * p.open * (1. - 0.43 * p.open.powi(6)),
             )
         }
         SPLASH if p.holes == 0 => (1.22, 2180. * 18. / p.size),
@@ -95,7 +95,7 @@ fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
             let f = hz * (p.size / 18.);
             let mid = 1. / (1. + ((f - 1500.) / 725.).powi(4));
             (
-                0.66 * (1. - 0.75 * mid) * (1. + 3.6 * crash_flex(hz, p)),
+                0.76 * (1. - 0.32 * mid) * (1. + 3.6 * crash_flex(hz, p)),
                 1060. * 18. / p.size * (1. + p.plate.lip),
             )
         }
@@ -250,11 +250,11 @@ impl Voice {
                 self.rim_contact.geometry(s, p);
             }
             let vent = self.rim_contact.vent;
-            self.hoop[0].configure(61., 0.14, 0.085);
+            self.hoop[0].configure(61., 0.19, 0.38);
             self.hoop[1].configure(
                 (165. + 90. * vent) * 14. / p.size,
                 0.25 - 0.04 * vent,
-                0.186 - 0.016 * vent,
+                0.26 - 0.04 * vent,
             );
         }
         // Effective bending mass. Integrating a linear radial taper
@@ -418,7 +418,7 @@ impl Voice {
                 // its faster wash. Preserve the original inner bow contact.
                 SPLASH => (0.90 - 0.12 * bow, 0.21 + 0.26 * bow),
                 CHINA => (0.13 + 1.17 * bow, 0.52 + 0.26 * bow),
-                _ => (0.21 + 0.98 * bow, 0.56 + 0.63 * bow),
+                _ => (0.13 + 1.06 * bow, 0.56 + 0.63 * bow),
             };
             // Even well-vented plates have a local stick contact.
             // Only the dense practice surface fully diffuses it.
@@ -429,6 +429,11 @@ impl Voice {
         if blow.shoulder {
             self.wash.shoulder(wash * impulse, p.open);
         } else if self.id == HAT {
+            // With the rims in contact, a tap also compresses the air
+            // between the plates. Share the same vented mode as the pedal.
+            let air = &mut self.hoop[1];
+            let pulse = air.params.weight * self.wash.pair_contact * impulse * attack;
+            air.y[0] = (air.y[0] + 1.6 * pulse).min(1.5);
             // Separate the short stick contact from flexural vibration.
             self.wash.directional = (self.wash.directional + attack * impulse).min(1.5);
             self.wash.hat_ring = (self.wash.hat_ring + wash * impulse).min(1.5);
@@ -644,6 +649,25 @@ mod tests {
                 replay.hands.points[0].plate.excitation
             );
         }
+    }
+
+    #[test]
+    fn a_closed_hat_tap_drives_the_air_pulse_more_than_a_separated_pair() {
+        let energy = [0., 1.].map(|open| {
+            let p = Piece {
+                open,
+                ..Kit::default().pieces[HAT]
+            };
+            let mut voice = Voice::new(HAT, p);
+            voice.hit(p, 0.64, 0.73, 0.);
+            let mut sum = 0.;
+            for _ in 0..960 {
+                voice.frame(p, 0.);
+                sum += voice.hoop[1].x[0].powi(2);
+            }
+            sum
+        });
+        assert!(energy[0] > 0.001 && energy[0] > 20. * energy[1]);
     }
 
     #[test]
@@ -1661,7 +1685,7 @@ impl Wash {
         let rattle = rubbing * (grain - self.smooth);
         // The foot and stick excite the same upper bending clusters.
         // Keep the rim response out of the stick hardness filter.
-        let rim = 0.65 * burst * hiss;
+        let rim = 0.45 * burst * hiss;
         // The lowest group of bending waves is constrained by the
         // other plate. Its short-wave neighbours remain mobile.
         self.bands[0].y[0] -= self.bands[0].params.weight * 0.83 * contact * hiss * stick_drive;
@@ -1695,16 +1719,16 @@ impl Wash {
         let stick = shoulder
             + (0.25 + 0.42 * reflected) * returned[0]
             + diffuse.sqrt() * paired
-            + (hiss - 0.74 * self.smooth) * (diffuse * (sizzle + 1.14 * spray) + 4.4 * tip)
-            + (0.40 + 0.30 * open * open + 0.14 * loose)
+            + (hiss - 0.74 * self.smooth) * (diffuse * (sizzle + 1.14 * spray) + 3.4 * tip)
+            + (0.85 + 0.65 * open * open + 0.14 * loose)
                 * (self.bright_out - 0.4 * self.bright)
                 * ring;
-        let onset = contact * tip * foot_noise * (8. - 6. * touch);
+        let onset = contact * tip * foot_noise * (6. - 4.5 * touch);
         (
             [
                 stick,
                 pedal
-                    + 0.77 * burst * (foot_noise - self.smooth)
+                    + 0.45 * burst * (foot_noise - self.smooth)
                     + rattle
                     + (1.65 + 2.5 * reflected) * returned[1],
             ],
@@ -1806,8 +1830,8 @@ impl Wash {
                 let q = 6. + 10. * p.open;
                 (
                     1.,
-                    [0.52, 0.545 * bottom, 0.96, bottom],
-                    [0.13, 0.15, 0.165, 0.18],
+                    [0.28, 0.39 * bottom, 0.86, bottom],
+                    [0.24, 0.21, 0.165, 0.15],
                     q,
                 )
             }
@@ -1837,8 +1861,8 @@ impl Wash {
             ),
             CRASH if p.holes == 0 => (
                 1.34,
-                [0.53, 0.76, 1.13, 1.63],
-                [0.27, 0.47, 0.60, 0.42],
+                [0.28, 0.64, 0.92, 1.44],
+                [0.42, 0.56, 0.48, 0.24],
                 1.13,
             ),
             _ => (1.65, [0.46, 0.84, 1.22, 1.78], [0.29, 0.39, 0.66, 0.42], 1.),
