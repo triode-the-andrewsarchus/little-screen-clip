@@ -1996,3 +1996,48 @@ with two or three crash events each, band error changes ranged from
 −0.13 to +0.28 dB. In nine randomized pairs with three product demos
 per family I could still pick the recording every time. The simulated
 tone varied very little with stroke strength, particularly on splash.
+
+### Edge dynamics
+
+Compared quiet through loud strikes separately. The original splash
+sent almost the same fraction of its energy into the upper spray at
+every velocity. CrocellKit's gentlest splash has a much more audible
+low note. The fastest waves now take a larger share of the impact as
+the stroke gets harder. The input is relative stick kinetic energy
+with an empirical thickness correction, plus a small allowance for
+the existing slow wash. This is a proxy for nonlinear transfer, not a
+measured conversion efficiency. It changes the unresolved drive of
+the new contact only. Crash recordings have a shallower transition.
+Splash and China now use the same contact patch variation as crash.
+
+For each strike use the first four windows, six relative bands and
+relative RMS from the preceding comparison. Compare renders at 0.40,
+0.73 and 1 to medians within three strength groups. For Virtuosity
+use the three overhead velocity layers with four repeats per layer.
+For CrocellKit sort by sample index and split as evenly as possible
+with the extra samples in the earlier groups, using OHCenter (file
+channel 8). For a second check use SplashR and ChinaR, and the five
+Big Rusty crash overhead layers split 2/2/1. These are different
+instruments and approximate velocity matches. No gain matching across
+different recordings is implied by the relative dB metrics.
+
+| Mean absolute difference, dB | 403c9c8eb | Returning waves | With dynamics |
+|---|---:|---:|---:|
+| Virtuosity crash | 2.87 | 3.22 | 3.02 |
+| CrocellKit SplashL | 4.60 | 4.06 | 2.33 |
+| CrocellKit ChinaL | 4.46 | 3.61 | 2.66 |
+| Big Rusty crash | 4.01 | 3.60 | 3.49 |
+| CrocellKit SplashR | 3.80 | 4.11 | 3.63 |
+| CrocellKit ChinaR | 7.00 | 6.51 | 5.49 |
+
+The largest improvement was in soft strokes. For SplashL, the mean
+error in the loud-minus-soft change fell from 6.45 to 2.82 dB with
+the new drive. For ChinaL it fell from 4.90 to 2.67 dB. Stronger
+low radiation worsened the earlier pooled product-test band error on
+splash from 2.24 to 2.91 dB. I retained the change for its better
+dynamic contrast. The more resonant ChinaR still has considerably more
+movement in the lower register than the simulation. I could identify
+all nine kit recordings in shuffled pairs, one per velocity group.
+These were familiar instruments with different tuning, rooms and mic
+positions, so this is neither a blind human preference test nor
+evidence of perceptual equivalence.

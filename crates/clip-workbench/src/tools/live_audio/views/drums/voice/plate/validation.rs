@@ -331,3 +331,23 @@ fn solid_edge_returns_follow_plate_motion_and_release_the_short_waves() {
         assert!(path.memory.iter().flatten().all(|v| *v == 0.));
     }
 }
+
+#[test]
+fn edge_scattering_opens_with_strike_energy_without_rescaling_the_tail() {
+    for id in [CRASH, SPLASH, CHINA] {
+        let p = Kit::default().pieces[id];
+        let mut v = Voice::new(id, p);
+        let mut balance = |velocity, residual| {
+            v.rasp = residual;
+            v.plate_excitation(p, 0.9, velocity, 1.);
+            assert_eq!(v.rasp, residual);
+            let [_, slow, bright] = v.hands.points[0].plate.excitation;
+            bright / slow
+        };
+        let light = balance(0.4, 0.);
+        let repeated = balance(0.4, 1.);
+        let hard = balance(0.9, 0.);
+        assert!(light > 0. && repeated > light);
+        assert!(hard > 2. * light, "{id}: {light} vs {hard}");
+    }
+}

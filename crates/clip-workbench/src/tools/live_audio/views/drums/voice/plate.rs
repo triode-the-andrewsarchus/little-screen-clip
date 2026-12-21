@@ -100,9 +100,9 @@ fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
                 1140. * 14. / p.size * p.open * (1. - 0.77 * p.open.powi(6)),
             )
         }
-        SPLASH if p.holes == 0 => (1.06 * (1. + 0.36 * shoulder), 2180. * 18. / p.size),
+        SPLASH if p.holes == 0 => (1.06 * (1. + 1.25 * shoulder), 2180. * 18. / p.size),
         SPLASH => (0.58, 2550. * 18. / p.size),
-        CHINA if p.holes == 0 => (0.94 * (1. + 0.5 * shoulder), 2750. * 18. / p.size),
+        CHINA if p.holes == 0 => (0.94 * (1. + 0.86 * shoulder), 2750. * 18. / p.size),
         CHINA => (0.70, 3150. * 18. / p.size),
         RIDE => (0.70, 500. * 21. / p.size),
         CRASH if p.holes == 0 => {
@@ -395,24 +395,46 @@ impl Voice {
         } else if self.id == HAT {
             self.hat_excitation(p, r, v, tilt);
         } else {
-            // Only the free edge transfers most of the impulse into
-            // a wash. The upturned China flange starts farther in.
-            let (start, sensitivity, tilt) = if self.id == CRASH {
-                (0.63, 0.978 - 0.04 * v, tilt)
-            } else {
-                (0.59 - 0.18 * p.plate.lip, 0.967 - 0.077 * v, 0.)
-            };
-            let rim = ((r - start) / 0.19).clamp(0., 1.);
-            self.wash.bow = if p.holes == 0 {
-                (1. - self.wash.drilled) * (1. - rim * rim * (3. - 2. * rim))
-            } else {
-                0.
-            };
-            let wash = 1. - self.wash.bow * sensitivity;
-            excitation[0] *= 1. + 0.24 * tilt;
-            excitation[1] *= wash * (1. - 0.18 * tilt);
-            excitation[2] *= wash * (1. + 0.42 * tilt);
+            self.edge_excitation(p, r, v, tilt);
         }
+    }
+
+    fn edge_excitation(&mut self, p: Piece, r: f32, v: f32, tilt: f32) {
+        // Kinetic energy relative to the reference stick, with an
+        // effective thickness correction. The surviving slow wash
+        // helps the next contact scatter into short bending waves.
+        // Only modify this blow, never rescale the existing tail.
+        let incident = v * v * (p.stick_mass() / 0.016) * (0.90 / p.thickness).sqrt();
+        let energy = incident + 0.06 * self.rasp.powi(2);
+        let excitation = &mut self.hands.points[0].plate.excitation;
+        // Fitted saturation curves. The tip is audible before the
+        // slow wash develops, and the fastest band opens last.
+        let [tip, slow, fast]: [f32; 3] = if self.id == CRASH {
+            [0.15, 0.16, 0.26]
+        } else {
+            [0.40, 0.24, 0.38]
+        };
+        let fraction = |x: f32, knee: f32| x / (x + knee);
+        excitation[0] *= 0.13 + 1.12 * fraction(energy, tip);
+        excitation[1] *= 0.04 + 1.08 * fraction(energy.powi(2), slow.powi(2));
+        excitation[2] *= 0.018 + 1.10 * fraction(energy.powi(4), fast.powi(4));
+        // Only the free edge transfers most of the impulse into
+        // a wash. The upturned China flange starts farther in.
+        let (start, sensitivity) = if self.id == CRASH {
+            (0.63, 0.978 - 0.04 * v)
+        } else {
+            (0.59 - 0.18 * p.plate.lip, 0.967 - 0.077 * v)
+        };
+        let rim = ((r - start) / 0.19).clamp(0., 1.);
+        self.wash.bow = if p.holes == 0 {
+            (1. - self.wash.drilled) * (1. - rim * rim * (3. - 2. * rim))
+        } else {
+            0.
+        };
+        let wash = 1. - self.wash.bow * sensitivity;
+        excitation[0] *= 1. + 0.24 * tilt;
+        excitation[1] *= wash * (1. - 0.18 * tilt);
+        excitation[2] *= wash * (1. + 0.42 * tilt);
     }
 
     fn hat_excitation(&mut self, p: Piece, r: f32, v: f32, tilt: f32) {
@@ -512,7 +534,7 @@ impl Voice {
     fn tip_point(&self, p: Piece, mut r: f32, mut angle: f32) -> (f32, f32) {
         if p.stick < 4 {
             let radius = p.size * 0.0127;
-            if matches!(self.id, RIDE | CRASH) {
+            if self.id != HAT {
                 let offset = self.noise as i32 as f32 / 2147483648.;
                 r = (r + 0.005 * offset / radius).clamp(0., 1.);
             }
