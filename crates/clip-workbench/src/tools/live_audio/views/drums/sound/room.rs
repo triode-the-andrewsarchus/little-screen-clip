@@ -119,7 +119,7 @@ impl Capture {
         if index.is_some() {
             for (id, channel) in k.channels.iter().take(N).enumerate() {
                 if k.has(id) && channel.room != 0. {
-                    sends.push((id, channel.room, Radiation::new(id, 0.65, 0., 1.)));
+                    sends.push((id, channel.room, Radiation::new(k.role(id), 0.65, 0., 1.)));
                 }
             }
         }

@@ -2711,3 +2711,70 @@ fn gated_room_preset_processes_the_room_and_leaves_the_raw_instrument_alone() {
     assert_eq!(render(kit, true), raw);
     assert_ne!(render(kit, false), wet);
 }
+
+#[test]
+fn incremental_piece_replacement_uses_the_new_bank_and_mixer_channel() {
+    let mut k = Kit::default();
+    let mut e = engine(k);
+    for family in FAMILIES {
+        let mut p = k.pieces[ROTO];
+        p.set_build(Build::new(family));
+        k.pieces[FIXED] = p;
+        k.present |= 1 << FIXED;
+        e.edit(
+            Setup {
+                kit: k,
+                ..Default::default()
+            },
+            false,
+        );
+        let (r, a) = p.build.unwrap().point(0);
+        e.articulate(Action::Region(FIXED, r, a, 0.75), 0., false);
+        let mut power = 0.;
+        for _ in 0..2600 {
+            let [l, r] = e.frame();
+            power += l * l + r * r;
+        }
+        assert!(power.is_finite() && power > 1e-5, "failed {family:?}");
+        k.present &= !(1 << FIXED);
+        e.edit(
+            Setup {
+                kit: k,
+                ..Default::default()
+            },
+            false,
+        );
+    }
+}
+
+#[test]
+fn the_full_roster_drives_the_last_strip_and_uses_a_second_kick_in_a_custom_slot() {
+    let mut k = Kit::default();
+    for family in FAMILIES {
+        let mut p = k.pieces[ROTO];
+        p.set_build(Build::new(family));
+        k.install(k.spare().unwrap(), p, ROTO);
+    }
+    for role in [KICK, CRASH, SNARE] {
+        k.install(k.spare().unwrap(), k.pieces[role], role);
+    }
+    assert_eq!(k.present, (1 << N) - 1);
+    assert!(k.spare().is_none() && k.valid());
+    let second = k.second_kick().unwrap();
+    assert_ne!(second, LEFT_KICK);
+    let mut e = engine(k);
+    e.state.play.groove = Pattern::TwinKicks;
+    e.step = 1;
+    e.beat();
+    assert_ne!(e.lights.load(Relaxed) & (1 << second), 0);
+    for id in 0..N {
+        e.strike(id, 0.32, 0.37);
+    }
+    let mut peak = 0f32;
+    for _ in 0..4096 {
+        let [l, r] = e.frame();
+        assert!(l.is_finite() && r.is_finite());
+        peak = peak.max(e.mics[N - 1].raw.abs());
+    }
+    assert!(peak > 0.001);
+}

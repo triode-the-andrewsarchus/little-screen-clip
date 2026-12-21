@@ -237,8 +237,8 @@ impl Spill {
             .spill_floor()
             .map(|p| p.tap(0.))
             .unwrap_or_default();
-        let plate = metal(source).then(|| path.tap(0.));
-        let bright = match kind(source) {
+        let plate = metal(k.role(source)).then(|| path.tap(0.));
+        let bright = match k.role(source) {
             KICK => DISTANT_IMPACT,
             SNARE..HAT => 1.86,
             _ => 1.05,

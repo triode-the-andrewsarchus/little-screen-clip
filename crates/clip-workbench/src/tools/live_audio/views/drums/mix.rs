@@ -30,77 +30,67 @@ impl MixPreset {
             Self::BigRoom => Ambience::Wide,
             Self::Gated => Ambience::Modeled,
         };
-        let ids = kit.bank(false);
-        let plates = kit.bank(false).filter(|&i| metal(i));
-        let kicks = ids.clone().filter(|&i| kind(i) == KICK);
-        let crashes = ids.clone().filter(|&i| kind(i) == CRASH);
-        let channels = &mut kit.channels;
-        for i in ids.chain([OVERHEAD, ROOM]) {
-            let c = &mut channels[i];
-            c.dynamics = Default::default();
-            c.inserts = Default::default();
-            c.air = 0.;
-            c.bass = 0.;
-            c.room = 1.;
-            c.overhead = 1.;
+        for i in kit.bank(false).chain([OVERHEAD, ROOM]) {
+            let role = kit.pieces.get(i).map_or(i, |p| p.role(i));
+            self.configure(role, &mut kit.channels[i]);
         }
+    }
+
+    fn configure(self, role: usize, c: &mut Channel) {
+        c.dynamics = Default::default();
+        c.inserts = Default::default();
+        c.air = 0.;
+        c.bass = 0.;
+        c.room = 1.;
+        c.overhead = 1.;
         // Fader, low cut, low/high shelves, compressor amount and room send.
-        let mut strip = |i: usize, trim, cut, bass, air, comp, send| {
-            let c = &mut channels[i];
-            c.trim = trim;
-            c.low_cut = cut;
-            c.bass = bass;
-            c.air = air;
-            c.dynamics.enabled = comp > 0.;
-            if c.dynamics.enabled {
-                c.dynamics.amount = comp;
+        let (trim, cut, bass, air, comp, send) = match (self, role) {
+            (Self::Bright, OVERHEAD) => (3., 150., 0., 2., 0.2, 1.),
+            (Self::Bright, ROOM) => (1., 220., -2., 1., 0.62, 1.),
+            (Self::Bright, KICK) => (-2., 37., 0., 6., 0.42, 0.25),
+            (Self::Bright, SNARE) => (2., 110., 1., 4., 0.38, 1.),
+            (Self::Bright, HAT) => (4., 210., 0., -1., 0.24, 0.3),
+            (Self::Bright, CRASH) => (4., 195., 0., 0., 0., 0.7),
+            (Self::Gated, OVERHEAD) => (-4., 140., 0., 0., 0., 1.),
+            (Self::Gated, ROOM) => {
+                c.inserts = fx::Chain::gated();
+                (4., 95., -2., 2., 0., 1.)
             }
-            c.room = send;
+            (Self::BigRoom, OVERHEAD) => (-2., 220., -2., 0., 0., 1.),
+            (Self::BigRoom, ROOM) => (5., 320., -9., -8., 0.42, 1.),
+            (Self::BigRoom, KICK) => (0., 35., 1., 6., 0.33, 0.42),
+            (Self::BigRoom, SNARE) => {
+                c.overhead = 0.48;
+                (-4., 210., -5., 1., 0., 1.)
+            }
+            (Self::Gated, HAT..=CHINA) => {
+                c.room = 0.;
+                return;
+            }
+            (Self::BigRoom, HAT..=CHINA) => {
+                c.room = 0.24;
+                return;
+            }
+            _ => return,
         };
-        match self {
-            Self::Studio => (),
-            Self::Bright => {
-                strip(OVERHEAD, 3., 150., 0., 2., 0.2, 1.);
-                strip(ROOM, 1., 220., -2., 1., 0.62, 1.);
-                for i in kicks {
-                    strip(i, -2., 37., 0., 6., 0.42, 0.25);
-                }
-                strip(SNARE, 2., 110., 1., 4., 0.38, 1.);
-                strip(HAT, 4., 210., 0., -1., 0.24, 0.3);
-                for i in crashes {
-                    strip(i, 4., 195., 0., 0., 0., 0.7);
-                }
-            }
-            Self::Gated => {
-                strip(OVERHEAD, -4., 140., 0., 0., 0., 1.);
-                strip(ROOM, 4., 95., -2., 2., 0., 1.);
-                channels[ROOM].inserts = fx::Chain::gated();
-                for i in plates {
-                    channels[i].room = 0.;
-                }
-            }
-            Self::BigRoom => {
-                strip(OVERHEAD, -2., 220., -2., 0., 0., 1.);
-                strip(ROOM, 5., 320., -9., -8., 0.42, 1.);
-                for i in kicks {
-                    strip(i, 0., 35., 1., 6., 0.33, 0.42);
-                }
-                strip(SNARE, -4., 210., -5., 1., 0., 1.);
-                channels[SNARE].overhead = 0.48;
-                for i in plates {
-                    channels[i].room = 0.24;
-                }
-            }
+        c.trim = trim;
+        c.low_cut = cut;
+        c.bass = bass;
+        c.air = air;
+        if comp > 0. {
+            c.dynamics.enabled = true;
+            c.dynamics.amount = comp;
         }
+        c.room = send;
     }
 }
 
-fn name(i: usize) -> &'static str {
+fn name(pieces: &[Piece; N], i: usize) -> &'static str {
     match i {
         OVERHEAD => "Overheads",
         ROOM => "Room",
         MASTER => "Master",
-        _ => NAMES[i],
+        _ => pieces[i].label(i),
     }
 }
 pub(super) fn color(i: usize) -> Color32 {
@@ -257,7 +247,10 @@ impl Drums {
                     for i in bank.chain(OVERHEAD..CHANNELS) {
                         ui.push_id(i, |ui| {
                             let active = self.mix_channel == i;
-                            let ink = trace_color(ui, color(i));
+                            let ink = trace_color(
+                                ui,
+                                color(self.kit.pieces.get(i).map_or(i, |p| p.role(i))),
+                            );
                             let bg = if active {
                                 plot_bg(ui).lerp_to_gamma(ink, 0.09)
                             } else {
@@ -307,9 +300,17 @@ impl Drums {
             self.mix_channel = i;
         }
         let channel = &mut self.kit.channels[i];
-        let mut strip = Strip::new(name(i), &mut channel.trim, &self.audio.meters[i]);
+        let mut strip = Strip::new(
+            name(&self.kit.pieces, i),
+            &mut channel.trim,
+            &self.audio.meters[i],
+        );
         strip.max = 12.;
-        strip.show(ui, h, color(i));
+        strip.show(
+            ui,
+            h,
+            color(self.kit.pieces.get(i).map_or(i, |p| p.role(i))),
+        );
         ui.toggle_value(&mut channel.dynamics.enabled, "Comp")
             .on_hover_text(
                 "Stereo compression after EQ, before the fader. Select this channel for settings.",
@@ -361,14 +362,14 @@ impl Drums {
     fn mix_inspector(&mut self, ui: &mut Ui) {
         let id = self.mix_channel;
         let sources = self.kit.bank(self.play.percussion);
-        ui.heading(name(id));
+        ui.heading(name(&self.kit.pieces, id));
         if id < N {
             let geometry = placement::Geometry::new(&self.kit);
             let p = &mut self.kit.pieces[id];
-            let base = Kit::default().pieces[id];
+            let base = Kit::default().pieces[p.role(id)];
             let mut place = false;
-            panel(ui, "Microphones", color(id), |ui| {
-                if kind(id) == KICK {
+            panel(ui, "Microphones", color(p.role(id)), |ui| {
+                if p.role(id) == KICK {
                     pickup::kick_pair(ui, id, p, &geometry);
                 }
                 let [front, rear] = p.mic_names(id);
@@ -444,7 +445,15 @@ impl Drums {
                     }
                 });
                 for src in sources.filter(|&i| i != id) {
-                    slider(ui, name(src), &mut channel.spill[src], 0., 1., 1., "");
+                    slider(
+                        ui,
+                        name(&self.kit.pieces, src),
+                        &mut channel.spill[src],
+                        0.,
+                        1.,
+                        1.,
+                        "",
+                    );
                 }
             });
         }
@@ -500,6 +509,7 @@ impl Drums {
             }
             let s = &mut self.kit.space;
             room_plan(
+                &self.kit.pieces,
                 ui,
                 s,
                 self.play.selected,
@@ -519,6 +529,7 @@ impl Drums {
 }
 
 fn room_plan(
+    pieces: &[Piece; N],
     ui: &mut Ui,
     s: &mut Room,
     selected: usize,
@@ -557,7 +568,7 @@ fn room_plan(
         p.circle_filled(
             point,
             radius,
-            trace_color(ui, color(i)).gamma_multiply(0.67),
+            trace_color(ui, color(geometry.instruments[i].role)).gamma_multiply(0.67),
         );
         if i == selected {
             p.circle_stroke(point, radius + 1., (1., ui.visuals().text_color()));
@@ -587,7 +598,7 @@ fn room_plan(
     });
     ui.weak(format!(
         "{} → L {:.1} ms   R {:.1} ms",
-        name(selected),
+        name(pieces, selected),
         ms[0],
         ms[1]
     ));
@@ -655,7 +666,7 @@ impl Drums {
             p.text(
                 pos2(rect.left() + 7., y),
                 Align2::LEFT_CENTER,
-                format!("{}{phase}", name(id)),
+                format!("{}{phase}", name(&self.kit.pieces, id)),
                 font.clone(),
                 label,
             );

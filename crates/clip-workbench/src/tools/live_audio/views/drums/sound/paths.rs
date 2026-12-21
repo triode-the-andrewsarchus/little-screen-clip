@@ -122,7 +122,7 @@ impl Projector<'_> {
             .normal
             .dot(&ray.departure)
             .clamp(-1., 1.);
-        radiation(self.id, axial, rear)
+        radiation(self.kit.role(self.id), axial, rear)
     }
 
     pub fn arrival(&self, ray: Ray, rear: bool) -> Arrival {
@@ -144,13 +144,17 @@ impl Projector<'_> {
     // Spot spill uses the measured effective radius, before channel trims.
     pub fn spill_direct(&self) -> Arrival {
         let ray = self.ray(self.origin(false));
-        let radius = if kind(self.id) < HAT { 0.18 } else { 0.16 };
+        let radius = if self.kit.role(self.id) < HAT {
+            0.18
+        } else {
+            0.16
+        };
         let amp =
             radius * ray.response(self.target.mic(self.geometry)) / ray.distance.hypot(2. * radius);
         let axial = ray
             .departure
             .dot(&self.geometry.instruments[self.id].axes.normal);
-        let gain = if metal(self.id) {
+        let gain = if metal(self.kit.role(self.id)) {
             self.radial(ray, false).0.map(|v| v * amp)
         } else {
             [amp; 3]
@@ -158,7 +162,7 @@ impl Projector<'_> {
         Arrival {
             ray,
             gain,
-            cancellation: match kind(self.id) {
+            cancellation: match self.kit.role(self.id) {
                 KICK => 1. - axial.abs(),
                 SNARE..HAT => 0.66,
                 _ => 0.,
@@ -337,7 +341,7 @@ impl PickupPaths {
                 .collect()
         };
         let front = make(false);
-        let rear = if matches!(kind(projector.id), SNARE | KICK) {
+        let rear = if matches!(projector.kit.role(projector.id), SNARE | KICK) {
             make(true)
         } else {
             Vec::new()

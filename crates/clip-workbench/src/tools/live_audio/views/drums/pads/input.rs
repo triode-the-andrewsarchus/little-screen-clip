@@ -49,6 +49,7 @@ impl Default for Grips {
 struct Contacts {
     pads: Pads,
     present: Option<u32>,
+    extra: [Option<(u8, Option<Build>)>; N],
     hold: bool,
     open: f32,
     pedal_open: Option<f32>,
@@ -149,8 +150,28 @@ impl Contacts {
         }
         let hit = self.pads.notes.iter().position(|&n| n == key);
         self.last = Some((key, value, hit));
-        let i = hit.filter(|_| value >= self.pads.threshold)?;
+        if value < self.pads.threshold {
+            return None;
+        }
         let v = (f32::from(value) / 127.).powf(self.pads.curve);
+        let Some(i) = hit else {
+            let (id, zone, build) = self.extra.iter().enumerate().find_map(|(id, entry)| {
+                let (first, b) = (*entry)?;
+                let zone = usize::from(key.checked_sub(first)?);
+                (zone < b.map_or(1, |b| b.family.zones())).then_some((id, zone, b))
+            })?;
+            self.last = Some((key, value, Some(PAD_KEYS.len() + id)));
+            if self.follow {
+                self.focus = Some(PAD_KEYS.len() + id);
+            }
+            return Some(match build {
+                Some(b) if b.family.zones() > 1 => {
+                    let (r, a) = b.point(zone);
+                    Action::Region(id, r, a, v)
+                }
+                _ => Action::Hit(id, 0.37, v),
+            });
+        };
         let target = self.target(i)?;
         let controlled = self
             .pedal_source
@@ -276,12 +297,16 @@ pub(in super::super) struct Update {
 }
 impl Update {
     pub fn selected(&self, present: u32) -> Option<usize> {
-        assignment(present, self.focus?).map(|(id, _)| id)
+        let index = self.focus?;
+        if index >= PAD_KEYS.len() {
+            return Some(index - PAD_KEYS.len());
+        }
+        assignment(present, index).map(|(id, _)| id)
     }
     pub fn apply(&self, kit: &mut Kit, play: &mut Play) {
         kit.pieces[HAT].open = self.gap;
         play.grips = self.pressure;
-        if let Some(id) = self.selected(kit.present) {
+        if let Some(id) = self.selected(kit.gm_mask()) {
             play.selected = id;
         }
     }
@@ -440,8 +465,15 @@ impl Drums {
             c.pedal_open = self.pedal_open;
             live.displayed_pedal = self.pedal_open;
         }
-        if c.present != Some(self.kit.present) {
-            c.present = Some(self.kit.present);
+        let mask = self.kit.gm_mask();
+        c.extra = std::array::from_fn(|i| {
+            let p = self.kit.pieces[i];
+            p.midi_note
+                .filter(|_| self.kit.has(i))
+                .map(|n| (n, p.build))
+        });
+        if c.present != Some(mask) {
+            c.present = Some(mask);
             c.last = None;
             c.grips.0.clear();
             c.update_pressure();
@@ -511,6 +543,26 @@ mod tests {
                 (0, KICK)
             ]
         );
+    }
+
+    #[test]
+    fn consecutive_midi_notes_address_individual_bars_and_follow_the_right_piece() {
+        let b = Build::new(Family::Xylophone);
+        let mut c = Contacts {
+            follow: true,
+            ..Default::default()
+        };
+        c.extra[FIXED] = Some((80, Some(b)));
+        for zone in 0..b.family.zones() {
+            let note = 80 + zone as u8;
+            let Some(Action::Region(id, r, a, _)) = c.midi_message(1, 0x99, note, 110) else {
+                panic!("missed bar {zone}")
+            };
+            assert_eq!((id, b.zone(r, a)), (FIXED, zone));
+            assert_eq!(c.snapshot(None).selected(0), Some(id));
+            assert_eq!(c.last, Some((note, 110, Some(PAD_KEYS.len() + id))));
+        }
+        assert!(c.midi_message(1, 0x99, 93, 110).is_none());
     }
 
     #[test]

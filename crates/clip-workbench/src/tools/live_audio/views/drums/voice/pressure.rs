@@ -215,21 +215,25 @@ impl Receiver {
     pub(in super::super) fn new(v: &Voice, p: Piece) -> Self {
         let id = v.id;
         let cells = v.construction.as_deref().map(projected);
+        let membrane = p.build.is_none() && !metal(id);
         let zones = (0..v.count)
             .filter_map(|k| {
                 let mode = v.modes[k];
-                if mode.hz <= 0. || mode.weight == 0. || (!metal(id) && mode.film == 0.) {
+                if mode.hz <= 0. || mode.weight == 0. || (membrane && (mode.film == 0. || k > 14)) {
                     return None;
                 }
                 // A fixed number of angular samples cannot resolve arbitrary
                 // spatial frequencies. Reject aliases instead of folding them
                 // back into a false low-order response.
                 let ka = TAU * mode.hz * p.size * 0.0127 / SOUND_SPEED;
-                if ka > 9. || (!metal(id) && k > 14) {
+                if ka > 9. {
                     return None;
                 }
                 let shape = match &cells {
                     Some(cells) => cells.iter().map(|q| q[k]).collect(),
+                    None if let Some(b) = p.build => disc()
+                        .map(|(_, r, a)| b.shape(k, r, a).map(|v| v * 2. * r / SAMPLES as f32))
+                        .collect(),
                     None => circular(id, k),
                 };
                 let norm = shape.iter().map(|&x| dot(x, x)).sum::<f32>();

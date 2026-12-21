@@ -138,7 +138,7 @@ impl Chamber {
                         .modes
                         .iter()
                         .zip(self.poles.iter())
-                        .map(|(&m, p)| Projection::new(m, p, id, &g.instruments[id]))
+                        .map(|(&m, p)| Projection::new(m, p, k.role(id), &g.instruments[id]))
                         .collect()
                 } else {
                     Arc::default()
@@ -164,7 +164,7 @@ impl Chamber {
                 }
                 let center = h.pos.wrapping_sub(self.lag + 1);
                 let [_, _, front, axial] = h.air.average::<STEP>(center);
-                let back = if matches!(kind(i), KICK | SNARE) {
+                let back = if matches!(mics[i].current.role, KICK | SNARE) {
                     h.back.average::<STEP>(center)[2]
                 } else {
                     0.

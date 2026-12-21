@@ -12,11 +12,21 @@ pub(in super::super) struct Projection {
 impl Projection {
     pub(in super::super) fn prepare(
         slot: usize,
+        build: Option<Build>,
         spots: [placement::Footprint; 2],
         solved: Option<&Solution>,
     ) -> Self {
         let id = kind(slot);
-        let field = |mic| {
+        let field = |mic: placement::Footprint| {
+            if let Some(b) = build {
+                let focus = 0.54 / (1. + mic.height);
+                let mut field = [[0.; 2]; PARTS];
+                for (k, q) in field.iter_mut().take(b.count()).enumerate() {
+                    let shape = b.shape(k, mic.radius.min(1.), mic.azimuth);
+                    *q = std::array::from_fn(|i| (1. - focus) * [1., 0.42][i] + focus * shape[i]);
+                }
+                return field;
+            }
             if let Some(s) = solved {
                 return s.pickup(mic);
             }

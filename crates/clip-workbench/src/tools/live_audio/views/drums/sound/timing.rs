@@ -52,7 +52,7 @@ impl Load {
                         c.spill.fill(1.);
                     }
                 }
-                state.kit.present = (1 << N) - 1;
+                state.kit.present = (1 << FIXED) - 1;
                 state.kit.pieces[KICK].buried = true;
                 state.kit.pieces[SNARE].offsets[0][2] = 83;
                 state.kit.pieces[4].offsets[1][1] = -54;
@@ -85,7 +85,7 @@ impl Load {
             | Self::Pedal
             | Self::Spill
             | Self::Room { .. } => {
-                for id in 0..N {
+                for id in 0..FIXED {
                     engine.strike(id, if metal(id) { 0.81 } else { 0.35 }, 0.74);
                 }
             }

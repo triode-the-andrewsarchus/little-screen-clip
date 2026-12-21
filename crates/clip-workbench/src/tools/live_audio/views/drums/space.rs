@@ -143,7 +143,10 @@ pub(super) fn stand_position(ui: &mut Ui, k: &mut Kit, id: usize, d: Destination
         let mic = &mut stands[side];
         slider(ui, "Tilt from up", &mut mic.tilt, 0., 180., 90., "°");
         slider(ui, "Azimuth", &mut mic.yaw, -180., 180., 0., "°");
-        if ui.button(format!("Aim at {}", NAMES[id])).clicked() {
+        if ui
+            .button(format!("Aim at {}", k.pieces[id].label(id)))
+            .clicked()
+        {
             mic.aim(g.instruments[id].anchor - position);
         }
     }

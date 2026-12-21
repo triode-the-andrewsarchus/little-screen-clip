@@ -17,7 +17,7 @@ pub(super) struct Banks {
 impl Banks {
     pub(super) fn prepare(kit: &Kit, before: &Plates, after: &Plates, g: &Geometry) -> Self {
         let voices = std::array::from_fn(|id| {
-            if !metal(id) || before.serial(id) == after.serial(id) {
+            if !metal(kit.role(id)) || before.serial(id) == after.serial(id) {
                 return None;
             }
             Some(Box::new(Voice::placed(

@@ -75,7 +75,7 @@ impl Builder {
     pub fn lookup(&self, id: usize, p: Piece, d: &metalwork::Design) -> Option<&Arc<Solution>> {
         self.cache
             .iter()
-            .find(|v| v.request.matches(p, d) && v.request.hats == (id == HAT))
+            .find(|v| v.request.matches(p, d) && v.request.hats == (p.role(id) == HAT))
             .map(|v| &v.solution)
     }
     pub fn thumbnail(&self, id: usize) -> Option<egui::TextureId> {
@@ -94,11 +94,11 @@ impl Builder {
         };
         if self.choices[id]
             .as_ref()
-            .is_some_and(|a| a.request.matches(p, d))
+            .is_some_and(|a| a.request.matches(p, d) && a.request.hats == (p.role(id) == HAT))
         {
             return;
         }
-        let key = Request::new(id, p, d.clone());
+        let key = Request::new(p.role(id), p, d.clone());
         if let Some(i) = self.cache.iter().position(|v| *v.request == key)
             && let Some(built) = self.cache.remove(i)
         {
@@ -173,11 +173,15 @@ impl Builder {
         preview: bool,
     ) {
         let now = ctx.input(|i| i.time);
-        for (id, &piece) in kit.pieces.iter().enumerate().filter(|(id, _)| metal(*id)) {
+        for (id, &piece) in kit.pieces.iter().enumerate() {
+            if !metal(piece.role(id)) {
+                self.choose(id, piece, None, now);
+                continue;
+            }
             let study = preview && selected == id;
             let draft;
             let recipe = if study && !designs.contains_key(&id) {
-                draft = metalwork::Design::preview(id, piece);
+                draft = metalwork::Design::preview(piece.role(id), piece);
                 Some(&draft)
             } else {
                 designs.get(&id).filter(|d| study || d.enabled)

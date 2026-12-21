@@ -104,8 +104,13 @@ impl Drums {
     pub(super) fn design_metal(&mut self, target: usize) {
         let id = [target, self.designer.slot, CRASH]
             .into_iter()
-            .find(|&i| metal(i) && self.kit.has(i))
-            .unwrap_or(HAT);
+            .chain(self.kit.bank(false))
+            .find(|&i| self.kit.has(i) && metal(self.kit.role(i)));
+        let Some(id) = id else {
+            self.desk = Desk::Kit;
+            self.error = "Add a cymbal in Kit pieces to open the designer.".into();
+            return;
+        };
         self.select(id);
         self.pad_view.visible = false;
         self.desk = Desk::Cymbals;
@@ -116,7 +121,7 @@ impl Drums {
         if self.desk != Desk::Cymbals {
             return self.play.selected;
         }
-        if !self.kit.has(self.designer.slot) {
+        if !self.kit.has(self.designer.slot) || !metal(self.kit.role(self.designer.slot)) {
             self.design_metal(CRASH);
         }
         self.designer.slot
@@ -145,8 +150,11 @@ impl Drums {
 
     fn cymbal_selector(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            for id in self.kit.bank(false).filter(|&id| metal(id)) {
-                let label = format!("{}  {}″", NAMES[id], self.kit.pieces[id].size);
+            for id in self.kit.bank(false) {
+                if !metal(self.kit.role(id)) {
+                    continue;
+                }
+                let label = format!("{}  {}″", self.kit.label(id), self.kit.pieces[id].size);
                 if ui
                     .selectable_label(self.designer.slot == id, label)
                     .clicked()
@@ -155,7 +163,7 @@ impl Drums {
                 }
             }
             let id = self.designer.slot;
-            if id == HAT {
+            if self.kit.role(id) == HAT {
                 ui.separator();
                 for (bottom, name) in [(false, "Top"), (true, "Bottom")] {
                     if ui
@@ -202,7 +210,9 @@ impl Drums {
         let id = self.designer.slot;
         let old = self.library.designs.get(&id);
         let mut p = self.kit.pieces[id];
-        let mut d = old.cloned().unwrap_or_else(|| Design::preview(id, p));
+        let mut d = old
+            .cloned()
+            .unwrap_or_else(|| Design::preview(p.role(id), p));
         let pointer = Vec2::angled(self.play.angle[id]) * self.play.radius[id];
         let last = self.flash[id];
         let mut sheet = d.face(self.designer.bottom).clone();

@@ -81,8 +81,22 @@ pub(super) use input::Link;
 
 impl Drums {
     fn select_pad(&mut self, index: usize) {
+        if index >= PAD_KEYS.len() {
+            let id = index - PAD_KEYS.len();
+            if self.kit.has(id) {
+                self.select(id);
+                let piece = self.kit.pieces[id];
+                if let (Some(b), Some(start), Some((key, _, _))) =
+                    (piece.build, piece.midi_note, self.pad_view.last)
+                    && let Some(j) = key.checked_sub(start).filter(|&j| j < piece.zone_count())
+                {
+                    (self.play.radius[id], self.play.angle[id]) = b.point(usize::from(j));
+                }
+            }
+            return;
+        }
         let key = PAD_KEYS[index];
-        let Some((id, radius)) = assignment(self.kit.present, index) else {
+        let Some((id, radius)) = assignment(self.kit.gm_mask(), index) else {
             return;
         };
         self.select(id);
@@ -134,6 +148,16 @@ impl Drums {
                         for i in range {
                             col.push_id(i, |ui| self.pad_row(ui, i));
                         }
+                    }
+                    cols[1].strong("Added instruments");
+                    for id in self.kit.bank(false) {
+                        if self.kit.pieces[id].midi_note.is_none() {
+                            continue;
+                        }
+                        cols[1].push_id(id, |ui| {
+                            ui.label(self.kit.label(id));
+                            self.extra_pad(ui, id);
+                        });
                     }
                     self.pad_response(&mut cols[2], available);
                 });
@@ -191,7 +215,11 @@ impl Drums {
         .on_hover_text("Below 1 boosts softer hits. Above 1 gives more room for loud accents.");
         ui.checkbox(&mut pads.reversed, "Reverse CC4 pedal");
         if let Some((n, v, i)) = self.pad_view.last {
-            let name = i.map_or("Unassigned", |i| label(self.kit.present, i));
+            let name = match i {
+                Some(i) if i >= PAD_KEYS.len() => self.kit.label(i - PAD_KEYS.len()),
+                Some(i) => label(self.kit.gm_mask(), i),
+                None => "Unassigned",
+            };
             ui.colored_label(ink, format!("Note {n}  ·  {name}  ·  velocity {v}"));
         } else {
             ui.weak("Play a pad to check the input level.");
@@ -202,7 +230,7 @@ impl Drums {
     }
     fn pad_row(&mut self, ui: &mut Ui, i: usize) {
         let learning = self.pad_view.learning == Some(i);
-        let Some((id, r)) = assignment(self.kit.present, i) else {
+        let Some((id, r)) = assignment(self.kit.gm_mask(), i) else {
             return;
         };
         let active = self.pad_view.last.is_some_and(|(_, _, k)| k == Some(i));
@@ -221,7 +249,7 @@ impl Drums {
                     let w = ui.available_width();
                     ui.add_sized(
                         [w - 230., 30.],
-                        egui::Label::new(RichText::new(label(self.kit.present, i)).color(ink))
+                        egui::Label::new(RichText::new(label(self.kit.gm_mask(), i)).color(ink))
                             .halign(egui::Align::LEFT),
                     );
                     let mut note = self.kit.pads.notes[i];

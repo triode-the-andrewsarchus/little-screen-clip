@@ -44,7 +44,7 @@ impl Graph {
             }
             ui.colored_label(trace_color(ui, BLUE), format!("Selected  {:.1} Hz", mode.frequency));
             if let Some(f) = s.pitch {
-                ui.colored_label(trace_color(ui, GOLD), format!("{}  {f:.1} Hz", NAMES[s.id]));
+                ui.colored_label(trace_color(ui, GOLD), format!("{}  {f:.1} Hz", s.label));
             }
             ui.weak("Click a peak to inspect the nearest mode");
         });

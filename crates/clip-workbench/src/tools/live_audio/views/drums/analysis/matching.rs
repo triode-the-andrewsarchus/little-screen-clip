@@ -166,11 +166,9 @@ impl Fit {
 impl Comparison {
     pub(super) fn match_controls(&mut self, ui: &mut Ui, play: Play, kit: &mut Kit) -> bool {
         let id = play.selected;
-        let Some(source) = self
-            .pinned
-            .as_mut()
-            .filter(|h| !metal(id) && !h.partials.is_empty())
-        else {
+        let Some(source) = self.pinned.as_mut().filter(|h| {
+            kit.pieces[id].build.is_none() && !metal(kit.role(id)) && !h.partials.is_empty()
+        }) else {
             self.tuner.fit = None;
             return false;
         };

@@ -37,35 +37,41 @@ pub(super) fn controls(
     p: &mut Piece,
     default: &Piece,
     geometry: &Geometry,
-    present: u32,
+    (present, names): (u32, &[&str; N]),
     target: &mut Option<usize>,
 ) {
-    if kind(id) == KICK {
+    if p.role(id) == KICK {
         kick_pair(ui, id, p, geometry);
     }
     let other =
         |&src: &usize| src != id && present & (1 << src) != 0 && percussion(src) == percussion(id);
-    let mut source = target.filter(other).unwrap_or(match id {
+    let preferred = match id {
         SNARE => HAT,
         TIMP => TAIKO,
         TAIKO | ROTO => TIMP,
         _ => SNARE,
-    });
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Spill from");
-        let previous = source;
-        egui::ComboBox::from_id_salt("spill-source")
-            .selected_text(NAMES[source])
-            .show_ui(ui, |ui| {
-                for i in (0..N).filter(other) {
-                    ui.selectable_value(&mut source, i, NAMES[i]);
-                }
-            });
-        if previous != source {
-            *target = Some(source);
-        }
-        ui.weak("Drag the mics on the kit or in the side view");
-    });
+    };
+    let mut source = target
+        .filter(other)
+        .or_else(|| other(&preferred).then_some(preferred))
+        .or_else(|| (0..N).find(other));
+    if let Some(src) = &mut source {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Spill from");
+            let previous = *src;
+            egui::ComboBox::from_id_salt("spill-source")
+                .selected_text(names[*src])
+                .show_ui(ui, |ui| {
+                    for i in (0..N).filter(other) {
+                        ui.selectable_value(src, i, names[i]);
+                    }
+                });
+            if previous != *src {
+                *target = Some(*src);
+            }
+            ui.weak("Drag the mics on the kit or in the side view");
+        });
+    }
     for bottom in [false, true] {
         let title = p.mic_names(id)[usize::from(bottom)];
         let ink = if bottom { GOLD } else { AQUA };
@@ -86,7 +92,9 @@ pub(super) fn controls(
                     }
                 });
                 placement_controls(ui, &mut mic, base);
-                rejection(ui, geometry, id, source, &mut mic, bottom);
+                if let Some(s) = source {
+                    rejection(ui, geometry, id, (s, names[s]), &mut mic, bottom);
+                }
                 p.position_mic(mic, bottom);
             })
         });
@@ -145,7 +153,7 @@ fn rejection(
     ui: &mut Ui,
     geometry: &Geometry,
     id: usize,
-    source: usize,
+    (source, label): (usize, &str),
     mic: &mut Piece,
     bottom: bool,
 ) {
@@ -157,7 +165,7 @@ fn rejection(
         let gain=capsule.gain(geometry.instruments[source].anchor).abs();
         if capsule.limit.is_some() {ui.colored_label(ui.visuals().warn_fg_color,"Mic at room or shell limit");}
         let text = if gain < 0.001 {"< −60".to_string()} else { format!("{:.1}",20.*gain.log10()) };
-        ui.label(format!("{}  {text} dB",NAMES[source])).on_hover_text("Off-axis response relative to the same sound directly in front. Excludes distance loss and mixer settings.");
+        ui.label(format!("{}  {text} dB",label)).on_hover_text("Off-axis response relative to the same sound directly in front. Excludes distance loss and mixer settings.");
         let lift = geometry.instruments[id].footprint(*mic,bottom,capsule).lift;
         if lift > 0. { ui.weak(format!("Bass +{:.1} dB",20.*(1.+lift).log10())); }
     });
@@ -279,7 +287,7 @@ pub(super) fn bar_view(ui: &mut Ui, k: &mut Kit, id: usize) {
         Align2::CENTER_TOP,
         format!(
             "{}   Δ {:.2} ms",
-            NAMES[id],
+            k.label(id),
             milliseconds((paths[0].distance - paths[1].distance).abs())
         ),
         FontId::proportional(12.),

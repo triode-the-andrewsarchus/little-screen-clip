@@ -43,7 +43,11 @@ impl TryFrom<serde_json::Value> for StoredKit {
 
 impl StoredKit {
     fn valid(&self) -> bool {
-        self.kit.valid() && self.cymbals.iter().all(|(&slot, d)| d.valid(slot))
+        self.kit.valid()
+            && self
+                .cymbals
+                .iter()
+                .all(|(&slot, d)| slot < N && d.valid(self.kit.role(slot)))
     }
 }
 

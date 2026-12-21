@@ -38,7 +38,7 @@ impl Drums {
                 let default = self.kit.home_positions();
                 for i in ids.clone() {
                     self.kit.move_piece(i, default.0[i]);
-                    self.kit.placement.stands[i] = placement::Stand::factory(i);
+                    self.kit.placement.stands[i] = placement::Stand::factory(self.kit.role(i));
                 }
             }
             if ui
@@ -62,8 +62,15 @@ impl Drums {
         let mount = &mut self.kit.placement.stands[id];
         let mut height = mount.height.unwrap_or(auto) * 100.;
         ui.horizontal_wrapped(|ui| {
-            ui.colored_label(trace_color(ui, mix::color(id)), NAMES[id]);
-            ui.label(if kind(id) == KICK { "Center" } else { "Height" });
+            ui.colored_label(
+                trace_color(ui, mix::color(id)),
+                self.kit.pieces[id].label(id),
+            );
+            ui.label(if self.kit.pieces[id].role(id) == KICK {
+                "Center"
+            } else {
+                "Height"
+            });
             if ui
                 .add(
                     egui::DragValue::new(&mut height)
@@ -92,7 +99,7 @@ impl Drums {
                 .on_hover_text("Restore automatic height and original angles")
                 .clicked()
             {
-                *mount = placement::Stand::factory(id);
+                *mount = placement::Stand::factory(self.kit.pieces[id].role(id));
             }
             if body.limit.is_some() {
                 ui.colored_label(
@@ -252,7 +259,7 @@ impl Drums {
                     .bank(self.play.percussion)
                     .find(|&j| j != id && self.kit.positions.0[j] == [x, y])
             {
-                ui.colored_label(trace_color(ui, GOLD), format!("Swap with {}", NAMES[j]));
+                ui.colored_label(trace_color(ui, GOLD), format!("Swap with {}", self.kit.label(j)));
             }
         });
     }

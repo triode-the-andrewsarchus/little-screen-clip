@@ -85,6 +85,7 @@ impl Trial {
 
 #[derive(Default, Clone)]
 struct Hit {
+    instrument: Option<&'static str>,
     raw: bool,
     tuning: f32,
     partials: Vec<f32>,
@@ -134,7 +135,9 @@ impl Hit {
         }
     }
     fn label(&self) -> &str {
-        self.recording.as_ref().map_or(NAMES[self.id], |r| &r.label)
+        self.recording
+            .as_ref()
+            .map_or(self.instrument.unwrap_or(NAMES[self.id]), |r| &r.label)
     }
     fn summary(&self) -> String {
         let source = match (&self.recording, self.raw) {
@@ -266,6 +269,7 @@ impl Comparison {
             }
             let h = &mut self.pending;
             h.id = r.id;
+            h.instrument = Some(r.instrument);
             h.serial = r.serial;
             h.raw = r.raw;
             h.tuning = r.tuning;
@@ -540,7 +544,8 @@ impl Comparison {
                 .collect();
             p.add(egui::Shape::line(points, (1.5, trace_color(ui, ink))));
         }
-        if !metal(id)
+        if kit.pieces[id].build.is_none()
+            && !metal(kit.role(id))
             && let Some(hz) = self.pinned.as_ref().and_then(|h| h.partials.get(h.target))
         {
             let x = area.left() + area.width() * (hz / 20.).log10() / 3.;
@@ -605,12 +610,8 @@ impl Drums {
     pub(super) fn focus_view(&mut self, ui: &mut Ui) {
         let mut selected = self.play.selected;
         ui.horizontal_wrapped(|ui| {
-            for (id, &name) in NAMES
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| self.kit.has(*i) && percussion(*i) == self.play.percussion)
-            {
-                ui.selectable_value(&mut selected, id, name);
+            for id in self.kit.bank(self.play.percussion){
+                ui.selectable_value(&mut selected,id,self.kit.label(id));
             }
             ui.separator();
             ui.toggle_value(&mut self.analysis.rings.visible, "Ring check").on_hover_text(
@@ -708,6 +709,7 @@ mod tests {
 
     fn sine(serial: u32, tick: u32, hz: f32) -> Reading {
         Reading {
+            instrument: NAMES[SNARE],
             raw: false,
             pair: [0.; 2],
             tuning: 180.,

@@ -458,7 +458,7 @@ fn viewport(ui: &mut Ui, k: &mut Kit, e: &mut Editor, s: &Study, h: f32, slot: u
             Handle::Rug => "Move the rug".to_string(),
             Handle::Kit => "Move the entire kit".to_string(),
             Handle::Mic(d) => studio::mic_name(d, k),
-            Handle::Body(i) => NAMES[i].to_string(),
+            Handle::Body(i) => k.label(i).to_string(),
         };
         res.on_hover_text_at_pointer(title);
     }

@@ -20,7 +20,7 @@ fn spreading(distance: f32) -> f32 {
 }
 
 fn directivity(g: &Geometry, from: usize, direction: Point) -> f32 {
-    if metal(from) {
+    if metal(g.instruments[from].role) {
         g.instruments[from].axes.normal.dot(&direction)
     } else {
         1.

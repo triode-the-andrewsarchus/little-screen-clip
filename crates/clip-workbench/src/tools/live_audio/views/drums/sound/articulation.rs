@@ -15,7 +15,7 @@ pub(super) struct Contact {
 impl Contact {
     pub(super) fn resolve(play: &Play, action: Action, offset: f32, duplicate: bool) -> Self {
         let id = match action {
-            Action::Hit(i, ..) | Action::Choke(i) => i,
+            Action::Hit(i, ..) | Action::Region(i, ..) | Action::Choke(i) => i,
             Action::SecondPedal(..) => KICK,
             Action::Sweep { .. } => play.selected,
             Action::Foot(_) | Action::Pedal { .. } | Action::Shoulder(..) => HAT,
@@ -59,6 +59,7 @@ impl Contact {
                 p.stick = p.stick.max(BRUSH);
                 voice.hit(p, radius, velocity, a);
             }
+            Action::Region(_, r, angle, v) => voice.hit(p, r, v, angle),
             Action::Hit(_, r, v) | Action::SecondPedal(r, v) => voice.hit(p, r, v, a),
             Action::Press(buzz, r, v) => voice.buzz(p, r, v, a, buzz),
             Action::Rim { side, velocity } => voice.rim(p, side, velocity, a),

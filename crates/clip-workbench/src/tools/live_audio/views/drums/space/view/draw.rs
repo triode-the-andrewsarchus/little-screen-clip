@@ -183,12 +183,12 @@ impl<'a> Drawing<'a> {
         }
     }
 
-    fn body(&self, i: usize, b: Instrument, active: bool, hot: bool, ghost: bool) {
+    fn body(&self, b: Instrument, active: bool, hot: bool, ghost: bool) {
         let ink = if hot {
             self.ink
         } else if active {
             self.gold
-        } else if metal(i) {
+        } else if metal(b.role) {
             self.gold.gamma_multiply(0.72)
         } else {
             self.faint
@@ -209,8 +209,8 @@ impl<'a> Drawing<'a> {
                 .collect()
         };
         let a = rim(front, 1.);
-        let face = if metal(i) { self.gold } else { self.aqua };
-        if !metal(i) {
+        let face = if metal(b.role) { self.gold } else { self.aqua };
+        if !metal(b.role) {
             self.shell(&a, &rim(1 - front, 1.), ink, ghost);
         }
         let edge = if active || hot { 2.2 } else { 1. };
@@ -226,7 +226,7 @@ impl<'a> Drawing<'a> {
         ));
         if b.radius * self.q.scale > 13. {
             self.p.add(Shape::closed_line(
-                rim(front, if metal(i) { 0.22 } else { 0.83 }),
+                rim(front, if metal(b.role) { 0.22 } else { 0.83 }),
                 (1., ink.gamma_multiply(0.65)),
             ));
         }
@@ -339,7 +339,7 @@ impl<'a> Drawing<'a> {
             }
         };
         mark(destination, studio::mic_name(s.target, k), self.aqua, -1.);
-        mark(source, NAMES[s.id].to_owned(), self.gold, 1.);
+        mark(source, k.label(s.id).to_owned(), self.gold, 1.);
         if e.tab != Tab::Modes {
             for bounce in selected.ray.bounces.iter().flatten() {
                 mark(
@@ -388,7 +388,6 @@ impl<'a> Drawing<'a> {
         });
         for i in order {
             self.body(
-                i,
                 s.g.instruments[i],
                 i == s.id,
                 hot == Some(Handle::Body(i)),

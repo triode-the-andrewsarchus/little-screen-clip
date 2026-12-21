@@ -81,8 +81,13 @@ impl Pattern {
     }
     pub fn available(self, kit: &Kit) -> bool {
         match self {
-            Self::TomRun => TOMS.into_iter().any(|i| kit.has(i)),
-            Self::Tour => kit.bank(false).filter(|&i| metal(i)).nth(1).is_some(),
+            Self::TomRun => kit.bank(false).any(|i| tom(kit.role(i))),
+            Self::Tour => kit
+                .bank(false)
+                .filter(|&i| metal(kit.role(i)))
+                .nth(1)
+                .is_some(),
+            _ if Self::KIT.contains(&self) => kit.has(KICK) && kit.has(SNARE) && kit.has(HAT),
             _ => true,
         }
     }
@@ -168,12 +173,7 @@ impl Play {
         };
         // Small tangential offset left and right of the chosen playing
         // point, retaining its distance from the rim for both hands.
-        let angle = if kind(self.selected) == KICK {
-            0.
-        } else {
-            side * 0.23
-        };
-        (self.repeat(), angle, frames)
+        (self.repeat(), side * 0.23, frames)
     }
 }
 
@@ -187,14 +187,12 @@ impl Engine {
             Pattern::TwinKicks => {
                 let left = !n.is_multiple_of(2);
                 let velocity = play.strength * if left { 0.84 } else { 0.98 };
-                if left && !self.state.kit.has(LEFT_KICK) {
-                    self.articulate(Action::SecondPedal(0.12, velocity), 0., false);
+                if !left {
+                    self.strike(KICK, 0.12, velocity);
+                } else if let Some(id) = self.state.kit.second_kick() {
+                    self.strike(id, 0.17, velocity);
                 } else {
-                    self.strike(
-                        if left { LEFT_KICK } else { KICK },
-                        if left { 0.17 } else { 0.12 },
-                        velocity,
-                    );
+                    self.articulate(Action::SecondPedal(0.12, velocity), 0., false);
                 }
                 if s == 8 {
                     self.strike(SNARE, 0.29, play.strength);
@@ -210,11 +208,16 @@ impl Engine {
                 quarter * 0.25
             }
             Pattern::TomRun => {
-                let ids = TOMS
-                    .into_iter()
-                    .filter(|&i| self.state.kit.has(i))
-                    .chain([SNARE]);
-                let id = ids.clone().nth((n / 4) % ids.count()).unwrap_or(SNARE);
+                let ids = self
+                    .state
+                    .kit
+                    .bank(false)
+                    .filter(|&i| tom(self.state.kit.role(i)))
+                    .chain(self.state.kit.has(SNARE).then_some(SNARE));
+                let id = ids
+                    .clone()
+                    .nth((n / 4) % ids.count().max(1))
+                    .unwrap_or(SNARE);
                 self.strike(
                     id,
                     play.radius[id],
@@ -230,9 +233,13 @@ impl Engine {
                 quarter / BRUSH_STEPS as f64
             }
             Pattern::Tour => {
-                let ids = self.state.kit.bank(false).filter(|&i| metal(i));
+                let ids = self
+                    .state
+                    .kit
+                    .bank(false)
+                    .filter(|&i| metal(self.state.kit.role(i)));
                 self.strike(
-                    ids.clone().nth(n % ids.count()).unwrap_or(HAT),
+                    ids.clone().nth(n % ids.count().max(1)).unwrap_or(HAT),
                     0.76,
                     play.strength * 0.9,
                 );
@@ -241,7 +248,10 @@ impl Engine {
             Pattern::Backbeat | Pattern::Shuffle => self.backbeat(quarter),
             _ => {
                 let (action, angle, duration) = play.practice(n);
-                self.articulate(action, angle, false);
+                let piece = self.state.kit.pieces[play.selected];
+                // Keep both hands on the chosen note field and the kick beater fixed.
+                let fixed = piece.role(play.selected) == KICK || piece.zone_count() > 1;
+                self.articulate(action, if fixed { 0. } else { angle }, false);
                 duration
             }
         };

@@ -11,6 +11,7 @@ mod motion;
 mod pads;
 mod pickup;
 mod profiles;
+mod roster;
 mod sound;
 mod space;
 mod stage;
@@ -103,7 +104,7 @@ impl Drums {
         if self.play.percussion && Pattern::KIT.contains(&self.play.groove) {
             self.play.groove = Pattern::Repeat;
         }
-        if metal(i) && self.page == 1 {
+        if (metal(self.kit.role(i)) || self.kit.pieces[i].build.is_some()) && self.page == 1 {
             self.page = 0;
         }
         if self.page != 1 {
@@ -163,6 +164,7 @@ impl Drums {
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             self.views(ui);
+            self.roster(ui);
             ui.separator();
             ui.toggle_value(&mut self.play.bypass_mics, "Bypass all mics")
                 .on_hover_text("Hear and record the raw instruments in mono, including sympathetic vibration. Master level, mute and output protection stay active. Switch back to hear the mic mix.");
@@ -214,10 +216,16 @@ impl Drums {
     fn reconcile_layout(&mut self) {
         self.play.solos = 0;
         if !self.play.groove.available(&self.kit) {
-            self.play.groove = Pattern::Backbeat;
+            self.play.groove = Pattern::Repeat;
         }
         if !self.kit.has(self.play.selected) {
-            self.select(SNARE);
+            let id = self
+                .kit
+                .bank(self.play.percussion)
+                .chain(self.kit.bank(!self.play.percussion))
+                .next()
+                .unwrap_or(SNARE);
+            self.select(id);
         }
         if self.mix_channel < N && !self.kit.has(self.mix_channel) {
             self.mix_channel = self.play.selected;
@@ -259,17 +267,11 @@ impl Drums {
 
     fn transport(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .selectable_label(!self.play.percussion, "Drum kit")
-                .clicked()
-            {
-                self.select(SNARE);
-            }
-            if ui
-                .selectable_label(self.play.percussion, "Percussion")
-                .clicked()
-            {
-                self.select(TIMP);
+            for (aux,label,preferred) in [(false,"Drum kit",SNARE),(true,"Percussion",TIMP)] {
+                if let Some(first)=self.kit.bank(aux).next()
+                    && ui.selectable_label(self.play.percussion==aux,label).clicked(){
+                    self.select(if self.kit.has(preferred){preferred}else{first});
+                }
             }
             ui.separator();
             if self.desk == Desk::Kit {
@@ -418,41 +420,49 @@ impl Drums {
         response
     }
 
+    fn strike_positions(&mut self, ui: &mut Ui, piece: Piece) {
+        let i = self.play.selected;
+        let role = piece.role(i);
+        let start = if metal(role) {
+            piece.plate.bell * 0.55
+        } else {
+            0.1
+        };
+        for r in [start, 0.52, 0.94] {
+            if metal(role) && r == 0. {
+                continue;
+            }
+            let zone = stage::zone(i, r, piece);
+            if ui
+                .selectable_label(
+                    matches!(self.play.stroke, Stroke::Surface | Stroke::Shoulder)
+                        && stage::zone(i, self.play.radius[i], piece) == zone,
+                    zone,
+                )
+                .clicked()
+            {
+                self.play.radius[i] = r;
+                self.strike();
+            }
+        }
+    }
     fn perform(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             if ui.button("Strike  ·  Space").clicked() {
                 self.trigger(self.play.repeat());
             }
             let i = self.play.selected;
-            let damp = if metal(i) { "Grab" } else { "Damp" };
+            let damp = if metal(self.kit.role(i)) { "Grab" } else { "Damp" };
             if ui.button(damp).clicked() {
                 self.trigger(Action::Choke(i));
             }
             let piece = self.playing_kit().pieces[i];
-            let start = if metal(i) {
-                piece.plate.bell * 0.55
-            } else {
-                0.1
-            };
-            for r in [start, 0.52, 0.94] {
-                if metal(i) && r == 0. {
-                    continue;
-                }
-                let zone = stage::zone(i, r, piece);
-                if ui
-                    .selectable_label(
-                        matches!(self.play.stroke, Stroke::Surface | Stroke::Shoulder)
-                            && stage::zone(i, self.play.radius[i], piece) == zone,
-                        zone,
-                    )
-                    .clicked()
-                {
-                    self.play.radius[i] = r;
-                    self.strike();
-                }
+            if let Some(b)=piece.build && b.family.zones()>1 {
+                self.regions(ui,b); return;
             }
+            self.strike_positions(ui, piece);
             match i {
-                KICK if !self.kit.has(LEFT_KICK) => {
+                KICK if self.kit.second_kick().is_none() => {
                     self.stroke_button(ui, Stroke::SecondPedal, "Second pedal")
                         .on_hover_text("Strike the opposite side of the same head. The first beater can stay buried.");
                 }
@@ -687,8 +697,12 @@ impl Drums {
             priority,
             self.desk == Desk::Cymbals && !self.pad_view.visible,
         );
-        self.motion
-            .capture(self.play.selected, &mut self.audio, &self.builder.plates);
+        self.motion.capture(
+            self.play.selected,
+            self.kit.pieces[self.play.selected],
+            &mut self.audio,
+            &self.builder.plates,
+        );
         self.analysis.collect(self.play.selected, &mut self.audio);
         let height = ui.available_height().clamp(610., 2000.);
         if self.pad_view.visible {

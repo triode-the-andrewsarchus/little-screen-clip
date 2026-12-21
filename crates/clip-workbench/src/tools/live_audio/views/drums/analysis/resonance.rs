@@ -12,6 +12,7 @@ const BLOCK: usize = 10 * MS;
 const BLOCKS: usize = 80;
 
 struct Ring {
+    label: &'static str,
     id: usize,
     level: f32,
     envelope: [f32; BLOCKS],
@@ -67,6 +68,7 @@ fn measure(
         }
         let audio = reference::audition(&wave, peak);
         rings.push(Ring {
+            label: kit.label(id),
             id,
             level,
             envelope,
@@ -167,7 +169,7 @@ impl Check {
         let top = ui.cursor().top();
         self.update(ui, kit, play, plates);
         ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("{} strike", NAMES[play.selected]));
+            ui.strong(format!("{} strike", kit.label(play.selected)));
             ui.weak(if play.bypass_mics {
                 "Raw instruments"
             } else {
@@ -248,7 +250,7 @@ impl Check {
                 .current
                 .iter()
                 .filter(|r| !audible(r))
-                .map(|r| NAMES[r.id])
+                .map(|r| r.label)
                 .collect::<Vec<_>>();
             ui.weak(format!("{quiet} below −96 dB"))
                 .on_hover_text(names.join(" · "));
@@ -295,7 +297,7 @@ impl Ring {
         label(
             rect.left() + 8.,
             egui::Align2::LEFT_CENTER,
-            NAMES[self.id].into(),
+            self.label.into(),
             if playing { color } else { text },
         );
         if playing {

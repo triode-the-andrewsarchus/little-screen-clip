@@ -13,7 +13,8 @@ impl Editor {
         p: &mut Piece,
         builder: &construction::Builder,
     ) {
-        let base = Kit::default().pieces[self.slot];
+        let role = p.role(self.slot);
+        let base = Kit::default().pieces[role];
         egui::ScrollArea::vertical()
             .id_salt("physical-stock")
             .auto_shrink([false, false])
@@ -26,7 +27,7 @@ impl Editor {
                     self.sound_choice(ui, d, builder);
                 });
                 panel(ui, "Stock", AQUA, |ui| {
-                    build::stock(ui, self.slot, p, &base);
+                    build::stock(ui, role, p, &base);
                     build::slider(ui, "Damping", &mut p.damping, 0., 1., base.damping, "");
                 });
                 panel(ui, "Profile & mount", GOLD, |ui| {
@@ -37,7 +38,7 @@ impl Editor {
                         if self.bottom {
                             preview.thickness *= p.plate.bottom_ratio;
                         }
-                        profiles::profile(ui, self.slot, &mut preview, self.bottom);
+                        profiles::profile(ui, role, &mut preview, self.bottom);
                         p.plate = preview.plate;
                         build::contour(ui, p, &base);
                     } else {
@@ -62,7 +63,7 @@ impl Editor {
                     }
                 });
                 panel(ui, "Rim", AQUA, |ui| edge(ui, &mut face.outline));
-                if self.slot == HAT {
+                if role == HAT {
                     panel(ui, "Pedal & clutch", BLUE, |ui| build::seat(ui, p, &base));
                 }
             });

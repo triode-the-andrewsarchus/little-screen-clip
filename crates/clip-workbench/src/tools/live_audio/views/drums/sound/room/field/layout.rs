@@ -131,7 +131,7 @@ impl Source {
         Self {
             id,
             front: taps(false),
-            back: matches!(kind(id), KICK | SNARE).then(|| Box::new(taps(true))),
+            back: matches!(k.role(id), KICK | SNARE).then(|| Box::new(taps(true))),
         }
     }
 

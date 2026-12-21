@@ -68,13 +68,13 @@ fn mic_settings(ui: &mut Ui, k: &mut Kit, s: &Study) {
             {
                 ui.colored_label(
                     ui.visuals().warn_fg_color,
-                    format!("Inside {} · check stand clearance", NAMES[i]),
+                    format!("Inside {} · check stand clearance", k.label(i)),
                 );
             }
         }
         if let Destination::Close(id, bottom) = s.target {
             let p = &mut k.pieces[id];
-            if kind(id) == KICK && !bottom {
+            if s.g.instruments[id].role == KICK && !bottom {
                 pickup::kick_pair(ui, id, p, &s.g);
             }
             let mut mic = p.mic(bottom);
@@ -137,7 +137,7 @@ fn pair_settings(ui: &mut Ui, k: &mut Kit, s: &Study, pair: Pair) {
 }
 
 fn source_settings(ui: &mut Ui, k: &mut Kit, id: usize, s: &Study) {
-    panel(ui, NAMES[id], mix::color(id), |ui| {
+    panel(ui, k.label(id), mix::color(id), |ui| {
         let body = s.g.instruments[id];
         coordinates(ui, body.anchor);
         ui.weak(format!(
@@ -153,13 +153,13 @@ fn source_settings(ui: &mut Ui, k: &mut Kit, id: usize, s: &Study) {
         if base != local {
             s.g.bounds.place(k, id, local + s.g.bounds.origin);
         }
-        let default = placement::Stand::factory(id);
+        let default = placement::Stand::factory(k.role(id));
         let auto = placement::Stand::nominal_height(id, k.pieces[id]);
         let stand = &mut k.placement.stands[id];
         let mut height = stand.height.unwrap_or(auto) * 100.;
         if controls::guided(
             ui,
-            if kind(id) == KICK {
+            if s.g.instruments[id].role == KICK {
                 "Center height"
             } else {
                 "Height"
@@ -206,7 +206,7 @@ fn kit_settings(ui: &mut Ui, k: &mut Kit, s: &Study) {
             if let Some(Limit::Surface(wall)) = s.g.instruments[id].limit {
                 ui.colored_label(
                     ui.visuals().warn_fg_color,
-                    format!("{} at {}", NAMES[id], wall_name(wall).to_lowercase()),
+                    format!("{} at {}", k.label(id), wall_name(wall).to_lowercase()),
                 );
             }
         }
@@ -243,10 +243,13 @@ fn travel(ui: &mut Ui, s: &Study, a: &Arrival) {
 fn alignment(ui: &mut Ui, k: &mut Kit, s: &Study) {
     panel(ui, "Overhead alignment", BLUE, |ui| {
         for id in [SNARE, KICK] {
+            if !k.has(id) {
+                continue;
+            }
             let [l, r] = s.g.overhead_paths(id).map(|p| p.distance);
             let delta = r - l;
             ui.horizontal(|ui| {
-                ui.strong(NAMES[id]);
+                ui.strong(k.label(id));
                 ui.monospace(format!("L {l:.3}   R {r:.3} m"));
                 if ui
                     .small_button("Match")
@@ -338,7 +341,7 @@ fn modes(ui: &mut Ui, k: &mut Kit, e: &mut Editor, s: &Study, reference: f32) {
     };
     e.order = m.order;
     if let Some(pitch) = s.pitch {
-        panel(ui, &format!("{} tuning", NAMES[s.id]), GOLD, |ui| {
+        panel(ui, &format!("{} tuning", k.label(s.id)), GOLD, |ui| {
             controls::pitch_control(ui, &mut k.pieces[s.id], s.id, reference);
             let nearest = s.nearest(pitch).unwrap_or(m);
             let diff = pitch - nearest.frequency;

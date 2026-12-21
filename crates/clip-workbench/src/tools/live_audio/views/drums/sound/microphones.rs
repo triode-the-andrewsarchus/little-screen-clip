@@ -137,6 +137,7 @@ impl History {
 // last close samples evolve after publication.
 #[derive(Default, Clone)]
 pub(super) struct Pickup {
+    pub(in super::super) role: usize,
     pub(super) direct: f32,
     close_gain: [f32; 2],
     capsule_gain: [f32; 2],
@@ -163,6 +164,7 @@ impl Pickup {
     }
 
     fn configure_direct(&mut self, i: usize, k: &Kit, geometry: &Geometry) -> f32 {
+        self.role = k.role(i);
         let body = geometry.instruments[i];
         let close = geometry.close[i];
         let direct = [0, 1].map(|n| Ray::direct(body.faces[n], close[n].position));
@@ -177,7 +179,7 @@ impl Pickup {
         });
         let p = k.pieces[i];
         let [front, under] = geometry.footprints[i];
-        self.wire_focus = if i == SNARE {
+        self.wire_focus = if k.role(i) == SNARE {
             bed_pickup(p, under) - 1.
         } else {
             0.
@@ -225,7 +227,7 @@ impl Pickup {
             1,
             back,
             self.capsule_gain[1],
-            match kind(i) {
+            match k.role(i) {
                 SNARE => 2.1,
                 KICK => 1.,
                 _ => 0.21,
@@ -248,7 +250,7 @@ impl Pickup {
                 stereo,
             );
         }
-        if metal(i) {
+        if metal(k.role(i)) {
             for (side, (tap, path)) in self.taps[2..].iter_mut().zip(paths).enumerate() {
                 let ray = Ray::direct(body.anchor, geometry.overhead[side].position);
                 tap.plate = paths::Arrival {
@@ -319,7 +321,7 @@ impl Pickup {
 
     fn configure_overheads(&mut self, i: usize, k: &Kit, paths: [Overhead; 2]) {
         let distances = paths.map(|path| path.distance);
-        if i == RIDE {
+        if k.role(i) == RIDE {
             // Measured bow transients favour the nearer overhead, then
             // spread out. Normalize the directional part for equal power.
             let [l, r] = distances.map(|d| 1. / d.max(0.40));
@@ -339,8 +341,8 @@ impl Pickup {
         let span = travel(radius) * aperture;
         for (side, path) in self.scatter.iter_mut().enumerate() {
             let near = side == usize::from(paths[1].distance < paths[0].distance);
-            path.set(span, near, kind(i) == KICK);
-            if kind(i) == KICK {
+            path.set(span, near, k.role(i) == KICK);
+            if k.role(i) == KICK {
                 // The lowest mode radiates mainly along the drum axis.
                 // Concentric rings contribute even over the side of the drum.
                 let tap = &mut self.taps[side + 2];
@@ -348,7 +350,7 @@ impl Pickup {
                 // The far head provides a second view of the impact.
                 let difference = aperture.min(1.);
                 tap.rear = if near { difference } else { -difference };
-            } else if i == SNARE {
+            } else if k.role(i) == SNARE {
                 // Less coherent bass off the head axis. The partial
                 // cancellation and impact level are fitted to close/OH pairs.
                 let distance = paths[side].distance;
@@ -367,7 +369,7 @@ impl Pickup {
                 };
                 tap.rear_delay = travel((from_wires - distance).max(0.)).round() as usize;
                 tap.rear = 0.62;
-            } else if i == HAT {
+            } else if k.role(i) == HAT {
                 // A tip collision projects most strongly along the
                 // cymbal axis. Leave the edge wash on the diffuse path.
                 self.taps[side + 2].bow = paths[side].local.z.abs();
@@ -377,7 +379,7 @@ impl Pickup {
                 self.taps[side + 2].cancellation = 1.;
             }
         }
-        self.corner = if kind(i) < HAT {
+        self.corner = if k.role(i) < HAT {
             1. - (-SOUND_SPEED / (RATE * radius)).exp()
         } else {
             0.
@@ -452,7 +454,7 @@ impl Pickup {
     fn capture_main(&mut self, mic: &History, id: usize, buses: &mut Levels) {
         self.early.feed(mic, &mut buses[ROOM]);
         self.capture_pair(mic, &mut buses[id]);
-        self.capture_overheads(mic, id, &mut buses[OVERHEAD]);
+        self.capture_overheads(mic, self.role, &mut buses[OVERHEAD]);
         for (side, channel) in buses[OVERHEAD].iter_mut().enumerate() {
             let i = side + 2;
             if self.reflections[i] != 0. {
@@ -592,7 +594,7 @@ impl Mics {
         let mut close = |i: usize, sound: f32| {
             let tap = path.taps[i];
             let mut head = body + (source.local[i] - body) * tap.focus;
-            if id == SNARE && i == 1 {
+            if path.role == SNARE && i == 1 {
                 // The bottom skin averages the short waves arriving from
                 // the batter. Fit the rolloff near 1 kHz on a 14" snare.
                 // Coil radiation originates here and bypasses this loss.
@@ -632,7 +634,7 @@ impl Mics {
         } else {
             self.history.quiet = 0;
         }
-        self.history.emit(id, source, radiation, path.corner);
+        self.history.emit(path.role, source, radiation, path.corner);
         if !self.motion.moving() {
             self.current.collect(&self.history, id, buses);
             self.direct = self.current.direct;
@@ -801,7 +803,7 @@ impl paths::Projector<'_> {
                 let t = pickup.taps[2 + side];
                 let mut samples = t.delay as f32 + t.fraction;
                 let level = t.level[side];
-                let filter = if rear || metal(self.id) {
+                let filter = if rear || metal(self.kit.role(self.id)) {
                     let s = &pickup.scatter[side];
                     if rear {
                         samples += t.rear_delay as f32;
@@ -816,7 +818,7 @@ impl paths::Projector<'_> {
                     }
                 } else {
                     path.gain = [level; 3];
-                    if kind(self.id) == KICK {
+                    if self.kit.role(self.id) == KICK {
                         Filter::Kick(pickup.corner)
                     } else {
                         Filter::Air

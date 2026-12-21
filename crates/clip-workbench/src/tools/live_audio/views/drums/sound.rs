@@ -82,6 +82,7 @@ impl Default for Play {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Action {
     Hit(usize, f32, f32),
+    Region(usize, f32, f32, f32),
     SecondPedal(f32, f32),
     Press(Buzz, f32, f32),
     Sweep { speed: f32 },
@@ -460,6 +461,7 @@ impl Envelope {
 }
 
 pub struct Reading {
+    pub instrument: &'static str,
     pub raw: bool,
     pub pair: [f32; 2],
     pub tuning: f32,
@@ -606,10 +608,16 @@ impl Stream {
         } as u32;
         if tick <= length {
             let _ = self.trace.push(Trace::Attack(Reading {
+                instrument: self.engine.state.kit.label(id),
                 raw: self.raw_trace,
                 pair: self.engine.mics[id].pair,
                 tuning: if tick == 1 {
-                    self.engine.state.kit.pieces[id].pitch(id)
+                    let p = self.engine.state.kit.pieces[id];
+                    if let Some(b) = p.build {
+                        v.zone_fundamental(b)
+                    } else {
+                        p.pitch(id)
+                    }
                 } else {
                     0.
                 },
@@ -716,7 +724,7 @@ impl Stream {
                 };
                 let pedal = !matches!(update.action, Some(Action::Foot(_)));
                 engine.touch(control, engine.motion(update.gap, pedal));
-                if let Some(selected) = update.selected(engine.state.kit.present) {
+                if let Some(selected) = update.selected(engine.state.kit.gm_mask()) {
                     engine.state.play.selected = selected;
                 }
                 engine.live_action(old, update.action);

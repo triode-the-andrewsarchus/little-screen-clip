@@ -14,7 +14,8 @@ pub(super) enum View {
 pub const KEYS: [egui::Key; N] = {
     use egui::Key::*;
     [
-        A, S, D, F, G, H, J, K, L, Semicolon, Q, W, E, Z, R, T, Y, U, I,
+        A, S, D, F, G, H, J, K, L, Semicolon, Q, W, E, Z, R, T, Y, U, I, O, P, X, C, V, B, N, M,
+        Comma, Period,
     ]
 };
 
@@ -33,7 +34,7 @@ impl Face {
         let r = LAYOUT[i].2;
         let piece = kit.pieces[i];
         if angled {
-            match kind(i) {
+            match piece.role(i) {
                 SPLASH => x -= 0.02,
                 2 | 3 => y += 0.03,
                 KICK => y += 0.047,
@@ -55,8 +56,12 @@ impl Face {
             .collect()
     }
     fn paint(self, p: &Painter, piece: Piece, i: usize, builder: &construction::Builder) {
+        if let Some(b) = piece.build {
+            self.percussion(p, b);
+            return;
+        }
         let depth = self.depth(piece, i);
-        if self.lift > 0. && metal(i) {
+        if self.lift > 0. && metal(piece.role(i)) {
             let joint = self.c + vec2(0., self.r * 1.16);
             p.line_segment([self.c, joint], (3., Color32::from_gray(108)));
             for sign in [-1., 1.] {
@@ -96,10 +101,10 @@ impl Face {
             self.radii() + Vec2::splat(3.),
             Color32::from_black_alpha(72),
         ));
-        if metal(i) {
+        if metal(piece.role(i)) {
             cymbal(p, self, piece);
         } else {
-            skin(p, self, piece, i);
+            skin(p, self, piece, piece.role(i));
             for gel in piece.gels.iter().filter(|g| g.grams > 0.) {
                 p.add(egui::Shape::ellipse_filled(
                     self.c + self.project(gel.xy.into()),
@@ -136,10 +141,10 @@ impl Face {
         self.project(vec2(1., 1.))
     }
     fn depth(self, piece: Piece, i: usize) -> f32 {
-        match kind(i) {
+        match piece.role(i) {
             ROTO => self.r * 0.09,
-            _ if metal(i) => 0.,
-            _ => self.normal(i) * 2.54 * piece.depth,
+            _ if metal(piece.role(i)) => 0.,
+            _ => self.normal(piece.role(i)) * 2.54 * piece.depth,
         }
     }
     fn shell(self, p: &Painter, piece: Piece, i: usize, wood: Color32) {
@@ -272,7 +277,7 @@ impl Drums {
         let piece = self.kit.pieces[i];
         let (r, angle) = if let Some(s) = self.builder.plates.get(i) {
             s.top.sheet.nearest(uv.length(), uv.angle())
-        } else if metal(i) && piece.holes != 0 {
+        } else if metal(piece.role(i)) && piece.holes != 0 {
             nearest_metal(piece.holes, uv.length(), uv.angle())
         } else {
             return uv;
@@ -381,11 +386,11 @@ impl Drums {
             let anchor = c + face.project(dir * mic.radial);
             let reversed = bottom || mic.inside.is_some();
             let drop = if bottom {
-                face.depth(*piece, id) + mic.close * face.normal(id)
+                face.depth(*piece, id) + mic.close * face.normal(piece.role(id))
             } else if reversed {
-                mic.close * face.normal(id)
+                mic.close * face.normal(piece.role(id))
             } else {
-                -mic.close * face.normal(id)
+                -mic.close * face.normal(piece.role(id))
             };
             let offset = vec2(
                 0.,
@@ -430,7 +435,7 @@ impl Drums {
                     (dir * sin
                         + vec2(
                             0.,
-                            if reversed == (kind(id) != KICK) {
+                            if reversed == (piece.role(id) != KICK) {
                                 cos
                             } else {
                                 -cos
@@ -570,7 +575,7 @@ impl Drums {
         for i in self.kit.bank(self.play.percussion) {
             let f = Face::place(i, &self.kit, base.pieces[i], angled, Pos2::ZERO, 1.);
             let center = f.c.to_vec2() - mid;
-            let below = if pedals && matches!(kind(i), HAT | KICK) {
+            let below = if pedals && matches!(self.kit.role(i), HAT | KICK) {
                 f.r * 0.76
             } else {
                 0.
@@ -611,7 +616,12 @@ impl Drums {
                 FLOOR_2, FLOOR_3, SNARE,
             ]
         };
-        let visible = order.iter().copied().filter(|&i| self.kit.has(i));
+        let visible = order
+            .iter()
+            .copied()
+            .chain(FIXED..N)
+            .filter(|&i| percussion(i) == self.play.percussion)
+            .filter(|&i| self.kit.has(i));
         let hovered = response.hover_pos().and_then(|pt| {
             // A nearer shell can obscure a playable head behind it.
             for i in visible.clone().rev() {
@@ -631,17 +641,20 @@ impl Drums {
             self.mark(ui, &p, i, face, now);
         }
 
-        let pedals = [KICK, LEFT_KICK, HAT].map(|i| self.kit.has(i).then(|| (i, at(i))));
-        if self.motion.show_mics {
-            self.mic_placement(ui, &p, at(self.play.selected), area);
-        }
         if !self.play.percussion {
-            for (i, face) in pedals.into_iter().flatten() {
-                if footboard(ui, &p, face.c, face.r * face.aspect, i) {
-                    self.inspect_hardware(ui, i);
-                    return;
+            for i in self.kit.bank(false) {
+                let role = self.kit.role(i);
+                if matches!(role, KICK | HAT) {
+                    let face = at(i);
+                    if footboard(ui, &p, face.c, face.r * face.aspect, i, role == KICK) {
+                        self.inspect_hardware(ui, i);
+                        return;
+                    }
                 }
             }
+        }
+        if self.motion.show_mics {
+            self.mic_placement(ui, &p, at(self.play.selected), area);
         }
         if let Some((i, delta, face)) = hovered {
             let delta = self.contact(i, delta);
@@ -684,8 +697,14 @@ impl Drums {
             .circle_stroke(pt, 5., (1.5, Color32::BLACK));
         let response = response.on_hover_text(format!(
             "{} · {}  ·  Right-click to damp",
-            NAMES[i],
-            zone(i, radial, self.playing_kit().pieces[i])
+            self.kit.label(i),
+            self.kit.pieces[i]
+                .build
+                .filter(|b| b.family.zones() > 1)
+                .map_or_else(
+                    || zone(i, radial, self.playing_kit().pieces[i]).to_owned(),
+                    |b| b.zone_name(b.zone(radial, delta.angle()))
+                )
         ));
         if response.clicked() || response.secondary_clicked() {
             self.select(i);
@@ -701,7 +720,7 @@ impl Drums {
 }
 
 pub fn zone(i: usize, r: f32, p: Piece) -> &'static str {
-    match (metal(i), r) {
+    match (metal(p.role(i)), r) {
         (true, x) if x < p.plate.bell => "Bell",
         (true, x) if x < 0.82_f32.min(1. - p.plate.lip) => "Bow",
         (true, _) => "Edge",
@@ -734,11 +753,18 @@ impl Drums {
         let title = if r < 26. {
             key.to_owned()
         } else {
-            format!("{}  {}", key, NAMES[i])
+            format!("{}  {}", key, self.kit.label(i))
         };
         badge(
             p,
-            c + face.project(vec2(0., if kind(i) == KICK { -0.29 } else { 0.35 })),
+            c + face.project(vec2(
+                0.,
+                if self.kit.role(i) == KICK {
+                    -0.29
+                } else {
+                    0.35
+                },
+            )),
             &title,
             (r * 0.19).clamp(11., 17.),
             selected,
@@ -753,8 +779,7 @@ impl Drums {
 }
 
 // Deliberately give the hardware its own click target outside the head.
-fn footboard(ui: &mut Ui, p: &Painter, c: Pos2, r: f32, id: usize) -> bool {
-    let kick = kind(id) == KICK;
+fn footboard(ui: &mut Ui, p: &Painter, c: Pos2, r: f32, id: usize, kick: bool) -> bool {
     let h = (r * 0.76).clamp(35., 84.);
     let top = c + vec2(0., r + 2.);
     let rect = Rect::from_center_size(top + vec2(0., h * 0.5), vec2((0.43 * h).max(24.), h));
@@ -819,5 +844,232 @@ fn stage_projection_and_pick_agree_for_heads_and_microphones() {
         let before = face.depth(piece, SNARE);
         piece.depth += 2.;
         assert_eq!(face.depth(piece, SNARE) > before, aspect < 1.);
+    }
+}
+
+impl Face {
+    fn note_fields(self, p: &Painter, b: Build, ink: Color32) {
+        for j in 0..b.family.zones() {
+            let (r, a) = b.point(j);
+            let (x, y) = (r * a.cos(), r * a.sin());
+            let size = if j == 0 {
+                0.3
+            } else {
+                0.233 - j as f32 * 0.006
+            };
+            let center = self.c + self.project(vec2(x, y));
+            let radii = self.radii() * size;
+            p.add(egui::Shape::ellipse_filled(
+                center,
+                radii,
+                Color32::from_gray(36),
+            ));
+            p.add(egui::Shape::ellipse_filled(center, radii * 0.92, ink));
+            if self.r > 105. {
+                p.text(
+                    center,
+                    egui::Align2::CENTER_CENTER,
+                    b.zone_name(j),
+                    egui::FontId::proportional(16.),
+                    Color32::BLACK,
+                );
+            }
+        }
+    }
+    fn bars(self, p: &Painter, b: Build, ink: Color32) {
+        let label_color = p.ctx().global_style().visuals.text_color();
+        let rail = Color32::from_gray(36);
+        p.rect_filled(
+            Rect::from_center_size(self.c, self.project(vec2(1.82, 0.52))),
+            3.,
+            rail,
+        );
+        for j in 0..b.family.zones() {
+            let (r, a) = b.point(j);
+            let x = r * a.cos();
+            let center = self.c + self.project(vec2(x, 0.));
+            // Shorten the pictured outer keys to keep the whole playing
+            // surface inside the same footprint as the strike projection.
+            let h = 1.35 * (1. - 0.023 * j as f32).min((1. - x * x).sqrt());
+            let size = self.project(vec2(0.142, h));
+            let accidental = matches!(b.note(j).rem_euclid(12), 1 | 3 | 6 | 8 | 10);
+            let fill = if accidental {
+                ink.gamma_multiply(0.62)
+            } else {
+                ink
+            };
+            p.rect_filled(Rect::from_center_size(center, size), 3., fill);
+            for sign in [-1., 1.] {
+                p.add(egui::Shape::ellipse_filled(
+                    center + vec2(0., sign * size.y * 0.29),
+                    self.radii() * 0.017,
+                    rail,
+                ));
+            }
+            if size.x > 35. && self.lift == 0. {
+                p.text(
+                    center + vec2(0., size.y * 0.5 + 11.),
+                    egui::Align2::CENTER_CENTER,
+                    b.zone_name(j),
+                    egui::FontId::proportional(14.),
+                    label_color,
+                );
+            }
+        }
+    }
+
+    fn percussion(self, p: &Painter, b: Build) {
+        use Family::*;
+        let wood = Color32::from_rgb(176, 106, 62);
+        let brass = Color32::from_rgb(206, 151, 75);
+        let steel = Color32::from_rgb(121, 154, 163);
+        let dark = Color32::from_gray(36);
+        let skin = Color32::from_rgb(228, 201, 155);
+        let at = |x, y| self.c + self.project(vec2(x, y));
+        let oval = |x, y, r, color| {
+            p.add(egui::Shape::ellipse_filled(
+                at(x, y),
+                self.radii() * r,
+                color,
+            ));
+        };
+        let slab = |x, y, w, h, color| {
+            p.rect_filled(
+                Rect::from_center_size(at(x, y), self.project(vec2(w, h))),
+                3.,
+                color,
+            );
+        };
+        let ink = match b.family {
+            Handpan | SteelTongue | Vibraphone => steel,
+            _ => wood,
+        };
+        match b.family {
+            Xylophone | Vibraphone => self.bars(p, b, ink),
+            Bongos => {
+                slab(0., 0., 0.5, 0.21, wood);
+                for (x, r) in [(-0.5, 0.41), (0.5, 0.49)] {
+                    oval(x, 0., r, wood);
+                    oval(x, 0., r * 0.87, skin);
+                }
+            }
+            Handpan | SteelTongue | WoodTongue => {
+                oval(0., 0., 0.99, ink.gamma_multiply(0.74));
+                self.note_fields(p, b, ink);
+            }
+            Claves => {
+                for y in [-0.21, 0.21] {
+                    slab(0., y, 1.77, 0.24, wood);
+                    slab(0., y - 0.05, 1.71, 0.04, skin);
+                }
+            }
+            Block | Cajon => {
+                slab(0., 0., 1.44, 1.34, wood);
+                if b.family == Block {
+                    slab(0., 0., 1.28, 0.12, dark);
+                } else {
+                    for x in [-0.61, 0.61] {
+                        for y in [-0.53, 0., 0.53] {
+                            oval(x, y, 0.027, dark);
+                        }
+                    }
+                }
+            }
+            Cabasa => {
+                slab(0., 0.36, 0.2, 1.18, wood);
+                slab(0., -0.19, 1.36, 0.93, dark);
+                let rows = b.body[3].round() as usize;
+                for i in 0..rows {
+                    slab(
+                        0.,
+                        -0.62 + 0.86 * (i as f32 + 0.5) / rows as f32,
+                        1.29,
+                        0.62 / rows as f32,
+                        steel,
+                    );
+                }
+            }
+            Cowbell => {
+                p.add(egui::Shape::convex_polygon(
+                    vec![
+                        at(-0.29, -0.8),
+                        at(0.29, -0.8),
+                        at(0.67, 0.64),
+                        at(-0.67, 0.64),
+                    ],
+                    brass,
+                    egui::Stroke::NONE,
+                ));
+                slab(0., 0.58, 1.27, 0.1, dark);
+            }
+            Djembe => {
+                oval(0., 0., 1., wood);
+                oval(0., 0., 0.89, skin);
+            }
+            Gong => {
+                for (r, c) in [
+                    (1., brass),
+                    (0.93, dark),
+                    (0.84, brass),
+                    (0.44, dark),
+                    (0.25, brass),
+                ] {
+                    oval(0., 0., r, c);
+                }
+            }
+        }
+    }
+}
+impl Drums {
+    pub(super) fn focus_extra(
+        &mut self,
+        ui: &mut Ui,
+        b: Build,
+        h: f32,
+        frame: Option<surface::Field>,
+    ) {
+        let id = self.play.selected;
+        ui.horizontal(|ui| {
+            ui.strong(b.family.name());
+            ui.weak("Strike anywhere · Right-click to damp");
+        });
+        let wide = b.family.keys();
+        let (area, response) = ui.allocate_exact_size(
+            vec2(ui.available_width(), (h - 34.).max(166.)),
+            Sense::click(),
+        );
+        let aspect = if wide { 0.46 } else { 1. };
+        let face = Face {
+            c: area.center(),
+            r: 0.47 * area.width().min(area.height() / aspect),
+            aspect,
+            lift: 0.,
+        };
+        let p = ui.painter_at(area);
+        face.percussion(&p, b);
+        let last = face.c + face.project(Vec2::angled(self.play.angle[id]) * self.play.radius[id]);
+        p.circle_stroke(last, 7., (3., Color32::BLACK));
+        p.circle_stroke(last, 7., (1.5, Color32::WHITE));
+        if let Some(pt) = response.hover_pos()
+            && let Some(delta) = face.hit(pt, Default::default())
+        {
+            self.play_at(ui, response, id, delta, pt);
+        }
+        if let Some(field) = frame {
+            for j in 0..b.family.zones() {
+                let (r, a) = b.point(j);
+                let height = field
+                    .iter()
+                    .enumerate()
+                    .map(|(k, &q)| surface::dot(q, b.shape(k, r, a)))
+                    .sum::<f32>();
+                let c = face.c + face.project(Vec2::angled(a) * r);
+                let range = if wide { 0.067 } else { 0.17 };
+                let radius = face.r * range * (height.abs() * 4.).min(1.);
+                if radius > 1. {
+                    p.circle_stroke(c, radius, (2., if height >= 0. { AQUA } else { GOLD }));
+                }
+            }
+        }
     }
 }

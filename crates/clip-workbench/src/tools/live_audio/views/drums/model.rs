@@ -15,15 +15,19 @@ pub const ROTO: usize = 12;
 pub mod acoustics;
 mod layout;
 pub mod metalwork;
+pub mod percussion;
 pub mod placement;
 pub use layout::*;
+pub use percussion::{Build, FAMILIES, Family};
 pub const LEFT_KICK: usize = 13;
 pub const RACK_3: usize = 14;
 pub const RACK_4: usize = 15;
 pub const FLOOR_2: usize = 16;
 pub const FLOOR_3: usize = 17;
 pub const CRASH_2: usize = 18;
-pub const N: usize = 19;
+pub const FIXED: usize = CRASH_2 + 1;
+// Leave three bits in the 32-bit solo mask for the buses.
+pub const N: usize = 29;
 pub fn metal(i: usize) -> bool {
     (HAT..=CHINA).contains(&kind(i))
 }
@@ -50,6 +54,16 @@ pub const NAMES: [&str; N] = [
     "Floor 2",
     "Floor 3",
     "Crash 2",
+    "Extra 1",
+    "Extra 2",
+    "Extra 3",
+    "Extra 4",
+    "Extra 5",
+    "Extra 6",
+    "Extra 7",
+    "Extra 8",
+    "Extra 9",
+    "Extra 10",
 ];
 pub fn choices(i: usize) -> [&'static str; 5] {
     match kind(i) {
@@ -190,6 +204,16 @@ pub const LAYOUT: [(f32, f32, f32); N] = [
     (0.86, 0.56, 0.13),
     (0.93, 0.35, 0.14),
     (0.71, 0.115, 0.122),
+    (0.10, 0.12, 0.09),
+    (0.30, 0.12, 0.09),
+    (0.50, 0.12, 0.09),
+    (0.70, 0.12, 0.09),
+    (0.90, 0.12, 0.09),
+    (0.10, 0.52, 0.09),
+    (0.30, 0.52, 0.09),
+    (0.50, 0.52, 0.09),
+    (0.70, 0.52, 0.09),
+    (0.90, 0.52, 0.09),
 ];
 
 // The stage spans 180 cm horizontally, seen from the drummer's seat.
@@ -252,6 +276,12 @@ impl Felt {
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Piece {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_of: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<Build>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub midi_note: Option<u8>,
     pub variant: usize,
     pub size: f32,
     pub depth: f32,
@@ -478,7 +508,7 @@ impl Kit {
     // explicit mixer requests, leaving the master and percussion alone.
     pub fn studio_balance(&mut self) {
         for (i, channel) in self.channels.iter_mut().enumerate() {
-            (channel.trim, channel.low_cut) = match kind(i) {
+            (channel.trim, channel.low_cut) = match self.pieces.get(i).map_or(i, |p| p.role(i)) {
                 KICK => (-5., 33.),
                 SNARE => (4., 105.),
                 2..HAT => (-1.5, 65.),
@@ -493,11 +523,7 @@ impl Kit {
         self.valid_roster()
             && self.space.valid()
             && self.pads.valid()
-            && self
-                .pieces
-                .iter()
-                .enumerate()
-                .all(|(i, p)| p.valid(kind(i)))
+            && self.pieces.iter().enumerate().all(|(i, p)| p.valid_in(i))
             && self.channels.iter().all(Channel::valid)
             && self.positions.valid()
             && self.placement.valid()
@@ -530,6 +556,9 @@ impl Piece {
         depths: [f32; 5],
     ) -> Self {
         Piece {
+            copy_of: None,
+            build: None,
+            midi_note: None,
             variant: 0,
             size: match i {
                 SPLASH => 10.,
@@ -593,6 +622,25 @@ impl Piece {
         }
     }
 
+    pub fn role(&self, slot: usize) -> usize {
+        if self.build.is_some() {
+            ROTO
+        } else {
+            self.copy_of.map_or_else(|| kind(slot), usize::from)
+        }
+    }
+    fn valid_in(&self, i: usize) -> bool {
+        let custom = self.build.is_some() || self.copy_of.is_some();
+        (!custom || i >= LEFT_KICK)
+            && self
+                .copy_of
+                .is_none_or(|k| usize::from(k) <= ROTO && self.build.is_none())
+            && self.build.is_none_or(Build::valid)
+            && self
+                .midi_note
+                .is_none_or(|note| note <= 128 - self.zone_count())
+            && self.valid(self.role(i))
+    }
     fn valid_choices(&self, i: usize) -> bool {
         self.material < if metal(i) { ALLOYS.len() } else { SHELLS.len() }
             && self.heads.iter().all(|h| *h < HEADS.len())
@@ -634,8 +682,16 @@ impl Piece {
             && [
                 (self.wire_gap, 0., 25.),
                 (self.rim_tip, 0., 90.),
-                (self.size, 6., 30.),
-                (self.depth, 1., 24.),
+                if self.build.is_some() {
+                    (self.size, 1., 44.)
+                } else {
+                    (self.size, 6., 30.)
+                },
+                if self.build.is_some() {
+                    (self.depth, 0.2, 33.)
+                } else {
+                    (self.depth, 1., 24.)
+                },
                 (self.close, 2., 100.),
                 (self.azimuth, -180., 180.),
                 (self.under.azimuth.unwrap_or(self.azimuth), -180., 180.),
@@ -658,7 +714,7 @@ impl Piece {
         }
     }
     pub fn tune(&mut self, i: usize, hz: f32, profile: usize) {
-        let i = kind(i);
+        let i = self.role(i);
         let ratios = match i {
             2..=4 if self.variant == 3 => [self.concert_ratio(); 2],
             TIMP | ROTO => [1., 1.],
@@ -687,7 +743,7 @@ impl Piece {
     }
 
     pub fn two_heads(&self, i: usize) -> bool {
-        double(i) && !(tom(i) && self.variant == 3)
+        double(self.role(i)) && !(tom(self.role(i)) && self.variant == 3)
     }
     pub fn volume(&self) -> f32 {
         std::f32::consts::PI * (self.size * 0.0127).powi(2) * self.depth * 25.4
@@ -696,7 +752,7 @@ impl Piece {
     // 2 mm at 2,000 kg/m³ on nagado. Ono et al. found lighter skins.
     pub fn head_mass(&self, id: usize, side: usize) -> f32 {
         let material = self.heads[side];
-        if id == TAIKO {
+        if self.role(id) == TAIKO {
             HIDES[material]
         } else {
             [10., 10.6, 14., 7., 3.][material] * 0.0000254 * 1390.
@@ -706,7 +762,7 @@ impl Piece {
     // Response gains are calibrated to either the reference hide or
     // a 10 mil film. Physical forces always use the absolute density.
     pub fn relative_mass(&self, id: usize, side: usize) -> f32 {
-        self.head_mass(id, side) / if id == TAIKO { 4. } else { 0.353 }
+        self.head_mass(id, side) / if self.role(id) == TAIKO { 4. } else { 0.353 }
     }
 
     pub fn tap(&self, side: usize, n: usize) -> f32 {
@@ -733,7 +789,7 @@ impl Piece {
             * (self.head_pitch(side) * std::f32::consts::PI * self.size * 0.0254 / zero).powi(2)
     }
     pub fn pitch(&self, i: usize) -> f32 {
-        let i = kind(i);
+        let i = self.role(i);
         let [a, b] = [self.head_pitch(0), self.head_pitch(1)];
         let gm = (a * b).sqrt();
         let mismatch = (a / b).ln().abs();
@@ -788,7 +844,7 @@ impl Piece {
         }
     }
     pub fn decay(&self, i: usize) -> f32 {
-        let i = kind(i);
+        let i = self.role(i);
         if metal(i) {
             let sustain = match i {
                 HAT => 0.72 + 7.5 * self.open.powf(1.75),
@@ -1283,7 +1339,11 @@ impl Piece {
             return true;
         }
         let mut prior = previous.with_mics(self);
-        prior.open = self.open;
+        // CC4 drives only the primary pedal. Extra hats retain an independent gap.
+        if self.copy_of != Some(HAT as u8) {
+            prior.open = self.open;
+        }
+        prior.midi_note = self.midi_note;
         prior.stick = self.stick;
         prior.tip = self.tip;
         prior.rim_tip = self.rim_tip;
@@ -1344,7 +1404,7 @@ impl Piece {
     }
 
     pub fn mic_names(self, id: usize) -> [&'static str; 2] {
-        if kind(id) == KICK {
+        if self.role(id) == KICK {
             [
                 if self.inside.is_some() {
                     "Inside"

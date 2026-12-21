@@ -54,7 +54,7 @@ impl Stand {
     }
 
     pub fn nominal_height(id: usize, p: Piece) -> f32 {
-        match kind(id) {
+        match p.role(id) {
             KICK => p.size * 0.0127 + 0.035,
             SNARE => 0.715,
             2 => 1.02,
@@ -78,6 +78,7 @@ impl Stand {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Placement {
+    #[serde(deserialize_with = "super::layout::stands")]
     pub stands: [Stand; N],
     pub kit_x: f32,
     pub kit_y: f32,
@@ -210,6 +211,7 @@ impl Frame {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Instrument {
+    pub role: usize,
     pub axes: Frame,
     pub anchor: Point,
     pub center: Point,
@@ -227,8 +229,8 @@ impl Instrument {
         let radius = p.size * 0.0127;
         // Hi-hat closure is internal to the pair. Its moving gap affects
         // radiation and contact, not the stand or the room geometry.
-        let depth = if metal(id) {
-            if id == HAT {
+        let depth = if metal(p.role(id)) {
+            if p.role(id) == HAT {
                 0.012
             } else {
                 p.thickness * 0.001
@@ -237,7 +239,7 @@ impl Instrument {
             p.shell_cm() * 0.01
         };
         let front = axes.normal * (depth * 0.5);
-        let from_center = if kind(id) == KICK {
+        let from_center = if p.role(id) == KICK {
             Point::zeros()
         } else {
             front
@@ -251,6 +253,7 @@ impl Instrument {
             .map(|x| radius * (1. - x * x).max(0.).sqrt() + x.abs() * depth * 0.5);
         let center = room.fit(requested, extents);
         Self {
+            role: p.role(id),
             axes,
             anchor: center + from_center,
             center,

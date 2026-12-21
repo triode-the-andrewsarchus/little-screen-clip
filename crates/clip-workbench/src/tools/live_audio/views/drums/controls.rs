@@ -26,7 +26,10 @@ impl Drums {
         self.tuner.stop();
         let now = ui.input(|i| i.time);
         ui.data_mut(|data| {
-            data.insert_temp(egui::Id::unique(("drums-part", kind(id))), (now, true))
+            data.insert_temp(
+                egui::Id::unique(("drums-part", self.kit.role(id))),
+                (now, true),
+            )
         });
         ui.ctx().request_repaint();
     }
@@ -246,7 +249,7 @@ pub(super) fn overhead_bar(ui: &mut Ui, k: &mut Kit, id: usize) {
             .filter(|&slot| matches!(slot, SNARE | KICK) || slot == id)
         {
             if ui
-                .button(NAMES[target])
+                .button(k.label(target))
                 .on_hover_text("Move the pair to equalize both distances to this instrument")
                 .clicked()
             {
@@ -774,11 +777,12 @@ fn dampers(ui: &mut Ui, pads: &mut [Gel; 2]) {
 impl Drums {
     fn toms(&mut self, ui: &mut Ui, reference: f32) {
         panel(ui, "Tom intervals", BLUE, |ui| {
-            let order: Vec<_> = TOMS
-                .into_iter()
-                .rev()
-                .filter(|&i| self.kit.has(i))
+            let mut order: Vec<_> = self
+                .kit
+                .bank(false)
+                .filter(|&i| tom(self.kit.role(i)))
                 .collect();
+            order.reverse();
             ui.horizontal_wrapped(|ui| {
                 ui.label("From lowest tom");
                 for (name, steps) in [("Thirds", 4.), ("Fourths", 5.), ("Fifths", 7.)] {
@@ -816,7 +820,7 @@ impl Drums {
     }
     fn playing_controls(&mut self, ui: &mut Ui, id: usize) {
         let p = &mut self.kit.pieces[id];
-        match kind(id) {
+        match p.role(id) {
             KICK => return pedal(ui, p),
             TIMP | TAIKO => return,
             _ => {}
@@ -855,7 +859,8 @@ impl Drums {
         if apply {
             let (stick, tip) = (p.stick, p.tip);
             for (i, piece) in self.kit.pieces.iter_mut().enumerate() {
-                if !matches!(kind(i), KICK | TIMP | TAIKO) && self.kit.present & (1 << i) != 0 {
+                if !matches!(piece.role(i), KICK | TIMP | TAIKO) && self.kit.present & (1 << i) != 0
+                {
                     piece.stick = stick;
                     piece.tip = tip;
                 }
@@ -868,9 +873,10 @@ impl Drums {
     }
     fn piece_summary(&self, ui: &mut Ui, id: usize, reference: f32) {
         ui.horizontal_wrapped(|ui| {
-            ui.heading(NAMES[id]);
+            ui.heading(self.kit.label(id));
+            let role=self.kit.role(id);
             let p = self.kit.pieces[id];
-            if !metal(id) {
+            if !metal(role) {
                 let hz = p.pitch(id);
                 ui.label(
                     RichText::new(format!("≈ {}  ·  {hz:.1} Hz", note(hz, reference)))
@@ -885,8 +891,8 @@ impl Drums {
             if let Some(last) = self.analysis.last_decay(id) {
                 ui.weak(format!("Last hit  −40 dB  {last}"))
                     .on_hover_text("Direct mics, relative to the strongest 10 ms block. ≥ means the sound was still above the threshold. Compare hits in Focus → Decay.");
-            } else if !metal(id) {
-                let label = if p.felt.active() || p.liner != [0.; 2] { "before muffling inserts" } else if kind(id) == KICK { "quiet free ring" } else { "free ring" };
+            } else if !metal(role) {
+                let label = if p.felt.active() || p.liner != [0.; 2] { "before muffling inserts" } else if role==KICK { "quiet free ring" } else { "free ring" };
                 ui.weak(format!("≈ {:.2} s {label}", p.decay(id)))
                     .on_hover_text("Estimated time for the sustained mode to fall 60 dB. Hard strikes, foot pressure and gel pads can shorten it.");
             }
@@ -895,11 +901,21 @@ impl Drums {
 
     pub fn inspector(&mut self, ui: &mut Ui, setup: &Setup, reference: f32) {
         let id = self.play.selected;
-        let base = Kit::default().pieces[id];
-        self.piece_summary(ui, id, reference);
+        let role = self.kit.role(id);
+        let build = self.kit.pieces[id].build;
+        let can_tune = build.is_none() && !metal(role);
+        if !can_tune && self.page == 1 {
+            self.page = 0;
+        }
+        if let Some(b) = build {
+            ui.heading(b.family.name());
+        } else {
+            self.piece_summary(ui, id, reference);
+        }
+        self.extra_pad(ui, id);
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.page, 0, "Build");
-            if !metal(id) {
+            if can_tune {
                 ui.selectable_value(&mut self.page, 1, "Tune");
             }
             if ui
@@ -910,22 +926,17 @@ impl Drums {
             }
         });
         ui.add_space(6.);
-        if tom(id) && self.page == 1 {
-            self.toms(ui, reference);
-        }
-        if self.page == 0 {
-            if metal(id) {
-                self.design_link(ui, id);
-            }
-            self.playing_controls(ui, id);
-        }
-        let p = &mut self.kit.pieces[id];
         match self.page {
             1 => {
-                target(ui, p, id, reference);
+                if tom(role) && self.page == 1 {
+                    self.toms(ui, reference);
+                }
+                let p = &mut self.kit.pieces[id];
+
+                target(ui, p, role, reference);
                 let mut tap = None;
                 panel(ui, "Balance & measure", GOLD, |ui| {
-                    tap = self.tuner.show(ui, id, p, setup);
+                    tap = self.tuner.show(ui, role, p, setup);
                 });
                 if let Some(angle) = tap {
                     self.play.angle[id] = angle;
@@ -934,11 +945,26 @@ impl Drums {
                 }
             }
             2 => self.mics(ui),
-            _ if metal(id) => {
+            _ => self.build_controls(ui, id, role),
+        }
+    }
+    fn build_controls(&mut self, ui: &mut Ui, id: usize, role: usize) {
+        if let Some(b) = self.kit.pieces[id].build {
+            roster::editor(ui, &mut self.kit.pieces[id], b);
+            return;
+        }
+        if metal(role) {
+            self.design_link(ui, id);
+        }
+        self.playing_controls(ui, id);
+        let base = Kit::default().pieces[role];
+        let p = &mut self.kit.pieces[id];
+        match role {
+            HAT..=CHINA => {
                 let old = p.open;
                 metal_controls(
                     ui,
-                    id,
+                    role,
                     p,
                     &base,
                     self.library.designs.get(&id).is_some_and(|d| d.enabled),
@@ -948,12 +974,14 @@ impl Drums {
                 }
             }
             _ => {
-                panel(ui, "Construction", GOLD, |ui| dimensions(ui, id, p, &base));
-                panel(ui, "Heads & tension", AQUA, |ui| heads(ui, id, p, &base));
-                if id == SNARE {
-                    hardware_panel(ui, id, "Response", BLUE, |ui| options(ui, id, p, &base));
+                panel(ui, "Construction", GOLD, |ui| {
+                    dimensions(ui, role, p, &base)
+                });
+                panel(ui, "Heads & tension", AQUA, |ui| heads(ui, role, p, &base));
+                if role == SNARE {
+                    hardware_panel(ui, id, "Response", BLUE, |ui| options(ui, role, p, &base));
                 } else {
-                    panel(ui, "Response", BLUE, |ui| options(ui, id, p, &base));
+                    panel(ui, "Response", BLUE, |ui| options(ui, role, p, &base));
                 }
             }
         }
@@ -962,6 +990,7 @@ impl Drums {
         let id = self.play.selected;
         let k = &mut self.kit;
         let geometry = placement::Geometry::new(k);
+        let names: [_; N] = std::array::from_fn(|i| k.label(i));
         let p = &mut k.pieces[id];
         let default = Kit::default();
         if self.play.bypass_mics {
@@ -986,9 +1015,9 @@ impl Drums {
             ui,
             id,
             p,
-            &default.pieces[id],
+            &default.pieces[p.role(id)],
             &geometry,
-            k.present,
+            (k.present, &names),
             &mut self.reject,
         );
         panel(ui, "Whole kit", GOLD, |ui| {

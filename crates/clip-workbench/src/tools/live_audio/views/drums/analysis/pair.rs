@@ -122,7 +122,7 @@ impl Comparison {
         ];
         let mix = Mix::new(samples, gain);
         ui.horizontal_wrapped(|ui| {
-            ui.strong(NAMES[id]);
+            ui.strong(piece.label(id));
             for (i, label) in piece.mic_names(id).into_iter().enumerate() {
                 if gain[i] == 0. {
                     ui.weak(format!("{label} off"));
@@ -155,7 +155,7 @@ impl Comparison {
             let message = if gain == [0.; 2] {
                 "Raise a mic level to see its signal".into()
             } else {
-                format!("Strike {} to compare mic signals", NAMES[id])
+                format!("Strike {} to compare mic signals", piece.label(id))
             };
             ui.painter().text(
                 rect.center(),

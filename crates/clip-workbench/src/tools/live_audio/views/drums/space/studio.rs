@@ -53,6 +53,7 @@ pub(super) struct Study {
     pub id: usize,
     pub rear: bool,
     pub pitch: Option<f32>,
+    pub label: &'static str,
     pub room: Room,
     pub target: Destination,
     pub mic: Capsule,
@@ -83,7 +84,9 @@ impl Study {
             g,
             id,
             rear,
-            pitch: (!metal(id)).then(|| k.pieces[id].pitch(id)),
+            label: k.label(id),
+            pitch: (k.pieces[id].build.is_none() && !metal(k.role(id)))
+                .then(|| k.pieces[id].pitch(id)),
             room: k.space,
             target,
             mic,
@@ -141,7 +144,7 @@ pub(super) fn mic_name(d: Destination, k: &Kit) -> String {
         Destination::Overhead(side) => format!("Overhead {}", ["L", "R"][side]),
         Destination::Close(i, bottom) => {
             let face = k.pieces[i].mic_names(i)[usize::from(bottom)];
-            format!("{} · {face}", NAMES[i])
+            format!("{} · {face}", k.label(i))
         }
     }
 }
@@ -187,7 +190,7 @@ impl Editor {
             k,
             id,
             self.target,
-            self.rear && matches!(kind(id), KICK | SNARE),
+            self.rear && matches!(k.role(id), KICK | SNARE),
             spectrum(ui, &k.space),
         )
     }
@@ -206,10 +209,10 @@ impl Drums {
             let mut id = self.play.selected;
             ComboBox::from_id_salt("acoustic-source")
                 .width(125.)
-                .selected_text(NAMES[id])
+                .selected_text(self.kit.label(id))
                 .show_ui(ui, |ui| {
                     for i in self.kit.bank(self.play.percussion) {
-                        ui.selectable_value(&mut id, i, NAMES[i]);
+                        ui.selectable_value(&mut id, i, self.kit.label(i));
                     }
                 });
             if id != self.play.selected {
@@ -223,13 +226,17 @@ impl Drums {
             {
                 self.strike();
             }
-            if matches!(kind(id), KICK | SNARE)
+            if matches!(self.kit.role(id), KICK | SNARE)
                 && !matches!(self.room.target,Destination::Close(other,_) if other!=id)
             {
                 ui.selectable_value(
                     &mut self.room.rear,
                     false,
-                    if kind(id) == KICK { "Centre" } else { "Batter" },
+                    if self.kit.role(id) == KICK {
+                        "Centre"
+                    } else {
+                        "Batter"
+                    },
                 );
                 ui.selectable_value(&mut self.room.rear, true, "Resonant");
             }

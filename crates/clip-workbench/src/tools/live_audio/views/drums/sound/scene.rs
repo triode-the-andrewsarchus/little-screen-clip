@@ -124,10 +124,12 @@ fn geometry_changed(a: &Kit, b: &Kit) -> bool {
         )
     };
     scene(a) != scene(b)
-        || a.pieces
-            .iter()
-            .zip(&b.pieces)
-            .any(|(p, q)| dimensions(p) != dimensions(q) || microphones(p) != microphones(q))
+        || a.pieces.iter().zip(&b.pieces).any(|(p, q)| {
+            p.copy_of != q.copy_of
+                || p.build.is_some() != q.build.is_some()
+                || dimensions(p) != dimensions(q)
+                || microphones(p) != microphones(q)
+        })
 }
 
 struct Change<'a> {
@@ -146,7 +148,7 @@ impl<'a> Change<'a> {
         let mut moved = a.present ^ b.present;
         let mut receivers = moved;
         for i in 0..N {
-            if g.instruments[i] != h.instruments[i] {
+            if g.instruments[i] != h.instruments[i] || a.pieces[i].role(i) != b.pieces[i].role(i) {
                 moved |= 1 << i;
             }
             if g.close[i] != h.close[i] {
@@ -200,7 +202,7 @@ impl<'a> Change<'a> {
         g: &Geometry,
         banks: &Banks,
         after: &Plates,
-    ) -> Option<Box<Transfer>> {
+    ) -> (Option<Box<Transfer>>, bool) {
         let (a, b) = (&self.old.kit, &self.next.kit);
         let mut tuned = a.present ^ b.present;
         let mut moved = self.moved;
@@ -215,9 +217,12 @@ impl<'a> Change<'a> {
         if tuned | moved != 0 || a.space.coupling_changed(&b.space) {
             network.update(b, g, after, |i| banks.voices[i].as_deref(), moved, tuned);
         } else if a.coupling == b.coupling {
-            return None;
+            return (None, true);
         }
-        Some(network.render(b.coupling))
+        // Only in-place retunes preserve the receiver basis. A solved
+        // plate or a change of family requires new force coordinates.
+        let compatible = a.present == b.present && tuned == banks.retunes;
+        (Some(network.render(b.coupling)), compatible)
     }
     fn outgoing(&self, i: usize) -> bool {
         self.moved & (1 << i) != 0 || self.boundaries
@@ -226,7 +231,7 @@ impl<'a> Change<'a> {
         let (a, b) = (&self.old.kit.pieces[i], &self.next.kit.pieces[i]);
         self.common
             || microphones(a) != microphones(b)
-            || (i == SNARE && (a.wires, a.wire_gap) != (b.wires, b.wire_gap))
+            || (b.role(i) == SNARE && (a.wires, a.wire_gap) != (b.wires, b.wire_gap))
     }
     fn mixed(&self, i: usize) -> bool {
         let (a, b) = (&self.old.kit, &self.next.kit);
@@ -352,7 +357,7 @@ impl Cache {
         banks.retune(&last.kit, k, after, &scene.geometry, current);
         let delta = Change::new(last, state, &scene.geometry, current);
         let pickups: [_; N] = std::array::from_fn(|i| scene.sources[i].refresh(i, &delta, current));
-        let transfer = delta.reproject(&mut scene.network, current, &banks, after);
+        let (transfer, compatible) = delta.reproject(&mut scene.network, current, &banks, after);
         let room = delta.room_changed().then(|| {
             if delta.field_changed() {
                 scene.room = room::Survey::new(k, current);
@@ -366,9 +371,6 @@ impl Cache {
         if let Some(g) = geometry {
             scene.geometry = g;
         }
-        // A differently solved plate has a new modal basis. Pressure loads
-        // from the old one must never be projected onto the replacement.
-        let compatible = before == after && last.kit.present == k.present;
         let removed = last.kit.present & !k.present;
         scene.last = *state;
         if room.is_none() && transfer.is_none() && pickups.iter().all(Option::is_none) {
@@ -409,10 +411,14 @@ impl Banks {
                     plates.get(i).cloned(),
                     current.footprints[i],
                 )));
-                self.retunes |= 1 << i;
+                if p.role(i) == q.role(i) && p.build.map(|b| b.family) == q.build.map(|b| b.family)
+                {
+                    self.retunes |= 1 << i;
+                }
             } else if previous.footprints[i] != current.footprints[i] {
                 self.projections[i] = Some(Box::new(Projection::prepare(
-                    i,
+                    q.role(i),
+                    q.build,
                     current.footprints[i],
                     plates.get(i).map(AsRef::as_ref),
                 )));

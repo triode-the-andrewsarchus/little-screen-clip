@@ -5,6 +5,7 @@ mod body;
 mod brush;
 mod gel;
 mod hands;
+mod percussion;
 mod pickup;
 mod plate;
 pub(super) mod pressure;
@@ -290,7 +291,7 @@ impl Voice {
         construction: Option<Arc<Solution>>,
         spots: [placement::Footprint; 2],
     ) -> Self {
-        let id = kind(slot);
+        let id = p.role(slot);
         let mut v = Self {
             modes: [Mode::default(); PARTS],
             bank: Motion::default(),
@@ -340,7 +341,11 @@ impl Voice {
             shoulder: false,
             force: 0.,
         };
-        v.configure_at(p, spots);
+        if let Some(b) = p.build {
+            v.prepare_extra(p, b, spots);
+        } else {
+            v.configure_at(p, spots);
+        }
         v
     }
     fn reset_mode(&mut self, k: usize) {
@@ -406,7 +411,7 @@ impl Voice {
         self.configure_radiation(p);
         self.aim(
             p,
-            &Projection::prepare(self.id, spots, self.construction.as_deref()),
+            &Projection::prepare(self.id, None, spots, self.construction.as_deref()),
         );
         for (pad, gel) in self.pads.iter_mut().zip(p.gels) {
             pad.configure(
@@ -808,6 +813,10 @@ impl Voice {
         self.ring = 1.;
     }
     pub fn hit(&mut self, p: Piece, r: f32, v: f32, angle: f32) {
+        if let Some(b) = p.build {
+            self.hit_extra(b, r, v, angle);
+            return;
+        }
         let (r, angle) = if metal(self.id) {
             self.metal_point(p, r, angle)
         } else {
@@ -1333,6 +1342,9 @@ impl Voice {
         if self.ring < 0.00001 && self.contact < 0.001 && drive.abs() < 1e-6 {
             self.settle();
             return [0.; 2];
+        }
+        if let Some(b) = p.build {
+            return self.extra_frame(b, drive);
         }
         self.force = 0.;
         if self.brush.active() {

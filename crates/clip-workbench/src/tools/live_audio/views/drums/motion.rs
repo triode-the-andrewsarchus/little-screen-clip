@@ -21,6 +21,8 @@ pub struct Motion {
     frames: Vec<sound::Snapshot>,
     id: Option<usize>,
     plate: u64,
+    role: usize,
+    extra: Option<Family>,
     cursor: f32,
     paused: bool,
     replay: bool,
@@ -39,16 +41,23 @@ impl Motion {
     pub(super) fn capture(
         &mut self,
         id: usize,
+        piece: Piece,
         audio: &mut Audio,
         plates: &surface::construction::Plates,
     ) {
-        if self.id != Some(id) || self.plate != plates.serial(id) {
+        let role = piece.role(id);
+        let family = piece.build.map(|b| b.family);
+        if (self.id, self.plate, self.role, self.extra)
+            != (Some(id), plates.serial(id), role, family)
+        {
+            self.role = role;
+            self.extra = family;
             self.plate = plates.serial(id);
             self.clear();
             self.id = Some(id);
             self.solved = plates.get(id).cloned();
-            if self.solved.is_none() {
-                self.load_basis(id);
+            if self.solved.is_none() && family.is_none() {
+                self.load_basis(role);
             }
         }
         let Some(rx) = &mut audio.motion else { return };
@@ -106,9 +115,9 @@ impl Motion {
         }
     }
 
-    fn controls(&mut self, ui: &mut Ui, id: usize) {
+    fn controls(&mut self, ui: &mut Ui, id: usize, title: &str) {
         ui.horizontal_wrapped(|ui| {
-            ui.strong(NAMES[id]);
+            ui.strong(title);
             ui.weak(if metal(id) {
                 "Plate motion"
             } else {
@@ -679,7 +688,7 @@ impl Drums {
         let id = self.play.selected;
         let m = &mut self.motion;
         m.tilt_deg = self.kit.pieces[id].plate.tilt_deg;
-        let pattern = if metal(id) {
+        let pattern = if metal(self.kit.role(id)) {
             self.kit.pieces[id].holes
         } else {
             0
@@ -688,7 +697,7 @@ impl Drums {
             .grids
             .iter_mut()
             .enumerate()
-            .take(1 + usize::from(id == HAT))
+            .take(1 + usize::from(self.kit.role(id) == HAT))
         {
             grid.set(
                 pattern,
@@ -697,10 +706,10 @@ impl Drums {
             );
         }
         let mut layer = Layer {
-            plate: metal(id).then_some(self.kit.pieces[id].plate),
+            plate: metal(self.kit.role(id)).then_some(self.kit.pieces[id].plate),
             ..Default::default()
         };
-        if id == HAT {
+        if self.kit.role(id) == HAT {
             let gap = self.playing_kit().pieces[id].open;
             layer.gap = 0.30 * gap.sqrt();
             layer.hat = Some(1);
@@ -720,10 +729,24 @@ impl Drums {
         let id = self.play.selected;
         let start = ui.cursor().top();
         if self.motion.id != Some(id) {
-            self.motion
-                .capture(id, &mut self.audio, &self.builder.plates);
+            self.motion.capture(
+                id,
+                self.kit.pieces[id],
+                &mut self.audio,
+                &self.builder.plates,
+            );
         }
-        self.motion.controls(ui, id);
+        if let Some(b) = self.kit.pieces[id].build {
+            let frame = self
+                .motion
+                .frames
+                .get(self.motion.cursor as usize)
+                .map(|f| f.field);
+            self.focus_extra(ui, b, h, frame);
+            return;
+        }
+        self.motion
+            .controls(ui, self.kit.role(id), self.kit.label(id));
         let height = (h - (ui.cursor().top() - start) - 47.).max(150.);
         let (area, res) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
@@ -731,8 +754,8 @@ impl Drums {
         self.motion.timeline(ui, self.desk == Desk::Focus);
         p.rect_filled(area, 10., plot_bg(ui));
         let mics = self.motion.show_mics;
-        let wires = id == SNARE && self.kit.pieces[id].wires > 0;
-        let (vertical, offset) = match kind(id) {
+        let wires = self.kit.role(id) == SNARE && self.kit.pieces[id].wires > 0;
+        let (vertical, offset) = match self.kit.role(id) {
             SNARE if wires => ([0.53, 0.41], [-0.085; 2]),
             KICK => ([0.51; 2], [0.13; 2]),
             HAT => ([0.55, 0.44], [0., 0.06]),
@@ -745,7 +768,7 @@ impl Drums {
         let project = |point: Vec2| grid::Sample::at(point.length(), point.angle()).point(&nodes);
         let frame = self.motion.frames.get(self.motion.cursor as usize);
         let piece = self.playing_kit().pieces[id];
-        let hardware = match kind(id) {
+        let hardware = match self.kit.role(id) {
             SNARE if wires => wire_bed(ui, &p, c, r, piece, frame),
             KICK => beater(ui, &p, c, r, piece, frame),
             _ => false,
@@ -966,7 +989,7 @@ impl Drums {
             let room = (anchor.y - edge).abs().max(20.);
             // For a kick reserve the first half below the batter for
             // the cavity and the rest for the external microphone.
-            let (start, space, limit) = match (kind(id), bottom, mic.inside) {
+            let (start, space, limit) = match (piece.role(id), bottom, mic.inside) {
                 (KICK, true, _) => (room * 0.5, room * 0.5, 100.),
                 (KICK, false, Some(_)) => (0., room * 0.5, mic.shell_cm()),
                 _ => (0., room, 100.),

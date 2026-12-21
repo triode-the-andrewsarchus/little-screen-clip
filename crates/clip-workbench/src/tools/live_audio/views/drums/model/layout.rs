@@ -9,6 +9,7 @@ pub const fn kind(id: usize) -> usize {
         RACK_3 | RACK_4 => 3,
         FLOOR_2 | FLOOR_3 => 4,
         CRASH_2 => CRASH,
+        FIXED..N => ROTO,
         _ => id,
     }
 }
@@ -25,13 +26,101 @@ pub(super) const fn original() -> u32 {
 }
 const AUX: u32 = (1 << TIMP) | (1 << TAIKO) | (1 << ROTO);
 
+impl Piece {
+    pub fn label(&self, id: usize) -> &'static str {
+        self.build.map_or_else(
+            || NAMES[self.copy_of.map_or(id, usize::from)],
+            |b| b.family.name(),
+        )
+    }
+}
+impl Kit {
+    pub fn role(&self, id: usize) -> usize {
+        self.pieces[id].role(id)
+    }
+    pub fn label(&self, id: usize) -> &'static str {
+        self.pieces[id].label(id)
+    }
+    pub fn second_kick(&self) -> Option<usize> {
+        self.bank(false)
+            .find(|&id| id != KICK && self.role(id) == KICK)
+    }
+    pub fn spare(&self) -> Option<usize> {
+        (FIXED..N)
+            .chain((LEFT_KICK..FIXED).rev())
+            .find(|&id| !self.has(id))
+    }
+    fn free_position(&self, aux: bool) -> [f32; 2] {
+        let clearance = |&[x, y]: &[f32; 2]| {
+            self.bank(aux)
+                .map(|i| {
+                    let [u, v] = self.positions.0[i];
+                    (x - u).hypot(y - v) - LAYOUT[i].2
+                })
+                .fold(x.min(1. - x).min(y).min(0.72 - y), f32::min)
+        };
+        (2..=23)
+            .flat_map(|x| (2..=16).map(move |y| [x as f32 / 25., y as f32 / 25.]))
+            .max_by(|a, b| clearance(a).total_cmp(&clearance(b)))
+            .unwrap()
+    }
+    pub fn install(&mut self, id: usize, mut p: Piece, role: usize) {
+        let position = self.free_position(percussion(id));
+        if p.build.is_none() && id >= LEFT_KICK {
+            p.copy_of = Some(role as u8);
+        }
+        if id >= LEFT_KICK {
+            let n = p.zone_count();
+            p.midi_note = (60..=128 - n)
+                .chain(0..60)
+                .find(|&start| !self.occupied(id, start, n))
+                .or(Some(60));
+        }
+        self.pieces[id] = p;
+        self.placement.stands[id] = placement::Stand::factory(role);
+        self.channels[id] = channels()[role];
+        self.channels[id].pan = 2. * position[0] - 1.;
+        for channel in &mut self.channels {
+            channel.spill[id] = 1.;
+        }
+        self.positions.0[id] = position;
+        self.present |= 1 << id;
+    }
+}
+
+impl Kit {
+    pub fn gm_mask(&self) -> u32 {
+        (LEFT_KICK..N)
+            .filter(|&i| {
+                self.pieces[i].midi_note.is_some()
+                    || self.pieces[i].build.is_some()
+                    || self.pieces[i].copy_of.is_some()
+            })
+            .fold(self.present, |m, i| m & !(1 << i))
+    }
+    pub fn occupied(&self, id: usize, start: u8, count: u8) -> bool {
+        let notes = start..start + count;
+        self.pads.notes.iter().any(|key| notes.contains(key))
+            || self.bank(false).any(|other| {
+                let p = self.pieces[other];
+                other != id
+                    && p.midi_note
+                        .is_some_and(|key| key < notes.end && start < key + p.zone_count())
+            })
+    }
+}
+impl Piece {
+    pub fn zone_count(self) -> u8 {
+        self.build.map_or(1, |b| b.family.zones() as u8)
+    }
+}
+
 impl Kit {
     pub fn has(&self, id: usize) -> bool {
         id < N && self.present & (1 << id) != 0
     }
     pub(super) fn valid_roster(&self) -> bool {
-        let required = AUX | (1 << KICK) | (1 << SNARE) | (1 << HAT);
-        self.present & required == required && self.present >> N == 0
+        self.present != 0 && self.present >> N == 0
     }
     pub fn home_positions(&self) -> Positions {
         (5..KITS.len())
@@ -47,6 +136,7 @@ impl Kit {
             RIDE, SPLASH, CHINA, TIMP, TAIKO, ROTO,
         ]
         .into_iter()
+        .chain(FIXED..N)
         .filter(move |&i| percussion(i) == aux && mask & (1 << i) != 0)
     }
 }
@@ -57,10 +147,11 @@ fn expand<'de, D: Deserializer<'de>, T: Copy + Deserialize<'de>, const L: usize>
     defaults: impl FnOnce() -> [T; L],
 ) -> Result<[T; L], D::Error> {
     let v = Vec::<T>::deserialize(d)?;
-    if v.len() == ORIGINAL + (L - N) {
+    let instruments = v.len().saturating_sub(L - N);
+    if matches!(instruments, ORIGINAL | FIXED) {
         let mut out = defaults();
-        out[..ORIGINAL].copy_from_slice(&v[..ORIGINAL]);
-        out[N..].copy_from_slice(&v[ORIGINAL..]);
+        out[..instruments].copy_from_slice(&v[..instruments]);
+        out[N..].copy_from_slice(&v[instruments..]);
         Ok(out)
     } else {
         v.try_into()
@@ -69,6 +160,9 @@ fn expand<'de, D: Deserializer<'de>, T: Copy + Deserialize<'de>, const L: usize>
 }
 pub(super) fn mixer<'de, D: Deserializer<'de>>(d: D) -> Result<[Channel; CHANNELS], D::Error> {
     expand(d, channels)
+}
+pub(super) fn stands<'de, D: Deserializer<'de>>(d: D) -> Result<[placement::Stand; N], D::Error> {
+    expand(d, || std::array::from_fn(placement::Stand::factory))
 }
 pub(super) fn positions<'de, D: Deserializer<'de>>(d: D) -> Result<[[f32; 2]; N], D::Error> {
     expand(d, || Positions::default().0)
