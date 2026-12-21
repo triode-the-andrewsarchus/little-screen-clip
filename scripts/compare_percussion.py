@@ -30,6 +30,11 @@ def db(power):
     return 10 * np.log10(1e-20 + power)
 
 
+def spectrum(x, duration):
+    samples = x[:int(duration * RATE)]
+    return abs(np.fft.rfft(samples * np.hanning(len(samples)), 32768)) ** 2
+
+
 def readings(x, key):
     long = key.startswith(("Vibra", "Gong", "Xyl", "Steel"))
     search = 0.35 if key.startswith(("Vibra", "Gong")) else 0.06
@@ -40,13 +45,9 @@ def readings(x, key):
     def rms(start, end):
         return db(np.mean(x[int(RATE * start):int(RATE * end)] ** 2))
 
-    def spectrum(duration):
-        samples = x[:int(duration * RATE)]
-        return abs(np.fft.rfft(samples * np.hanning(len(samples)), 32768)) ** 2
-
     freq = np.fft.rfftfreq(32768, 1 / RATE)
-    attack = spectrum(0.1)
-    body = spectrum(0.32 if long else 0.115)
+    attack = spectrum(x, 0.1)
+    body = spectrum(x, 0.32 if long else 0.115)
     peaks, _ = signal.find_peaks(body, distance=3)
     strongest = peaks[np.argsort(-body[peaks])[:3]]
     bright = signal.sosfilt(signal.butter(4, 3500, "high", fs=RATE, output="sos"), x[:2400])
@@ -58,23 +59,20 @@ def readings(x, key):
         round(contact, 1), round(high, 1), round(tail, 1), round(sustain, 1) if long else ""]
 
 
+def friction_windows(refs, renders):
+    # Chapter markers identify the wind gong sizes, not mallet trajectory.
+    yield refs / "Wvc7uI2HuAs.webm", (310, 313, 257, 264)
+    for directory in renders:
+        for path in sorted(directory.glob("Rub*.wav")):
+            yield path, (1.5, 2.5)
+
+
 def friction(refs, renders):
-    source = refs / "Wvc7uI2HuAs.webm"
-    # Compare steady windows, without onset alignment. The chapter markers
-    # identify different instruments but not the trajectory of the mallet.
-    for size, times in [(20, (310, 313)), (30, (257, 264))]:
-        checks = [(source, times)]
-        for directory in renders:
-            for diameter in (30, 60):
-                checks.append((directory / f"Rub{size}-{diameter}.wav", (1.5, 2.5)))
-        for path, offsets in checks:
-            if not path.is_file():
-                continue
-            for at in offsets:
-                x = audio(path, at)[:int(0.45 * RATE)]
-                power = abs(np.fft.rfft(x * np.hanning(len(x)), 32768)) ** 2
-                peak = np.argmax(power) * RATE / 32768
-                print(path, at, round(peak), "Hz")
+    for path, offsets in friction_windows(refs, renders):
+        for at in offsets:
+            power = spectrum(audio(path, at), 0.45)
+            peak = np.argmax(power) * RATE / 32768
+            print(path, at, round(peak), "Hz")
 
 
 def main():
