@@ -30,10 +30,20 @@ use sound::{Action, Audio, Pattern, Play, Stroke};
 enum Desk {
     #[default]
     Kit,
-    Focus,
     Cymbals,
     Mixer,
     Room,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum BottomDrawer {
+    #[default]
+    None,
+    Motion,
+    Spectrum,
+    Rings,
+    Meters,
+    Takes,
 }
 
 #[derive(Default)]
@@ -53,6 +63,8 @@ pub(in crate::tools::live_audio) struct Drums {
     page: usize,
     reject: Option<usize>,
     desk: Desk,
+    drawer: BottomDrawer,
+    drawer_expanded: bool,
     room: space::Editor,
     camera3d: stage3d::Camera3D,
     mix_channel: usize,
@@ -164,39 +176,61 @@ impl Drums {
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             self.views(ui);
+            ui.separator();
             self.roster(ui);
-            ui.separator();
-            ui.toggle_value(&mut self.play.bypass_mics, "Bypass all mics")
-                .on_hover_text("Hear and record the raw instruments in mono, including sympathetic vibration. Master level, mute and output protection stay active. Switch back to hear the mic mix.");
-            ui.separator();
             self.library.controls(ui, &mut self.kit);
             ui.separator();
             self.compare_kits(ui);
             let mut state = self.library.snapshot(self.kit);
             if crate::tools::history(ui, &mut self.undo[self.b as usize], &mut state) {
                 self.library.restore(state, &mut self.kit);
-            self.designer.clear_selection();
+                self.designer.clear_selection();
+            }
+            ui.separator();
+            if self
+                .takes
+                .compact_controls(ui, &mut self.audio, self.b as usize)
+            {
+                self.drawer = BottomDrawer::Takes;
+            }
+            let takes_label = if self.takes.has_any() {
+                "Takes •"
+            } else {
+                "Takes"
+            };
+            let takes_open = self.desk == Desk::Kit && self.drawer == BottomDrawer::Takes;
+            if ui
+                .selectable_label(takes_open, takes_label)
+                .on_hover_text("Open the Takes & A/B hit replay drawer")
+                .clicked()
+            {
+                self.pad_view.visible = false;
+                self.desk = Desk::Kit;
+                self.drawer = if takes_open {
+                    BottomDrawer::None
+                } else {
+                    BottomDrawer::Takes
+                };
             }
             ui.separator();
             let label = if self.midi_on {
                 format!("MIDI · {}", self.ports)
             } else {
-                "MIDI off".into()
+                "MIDI".into()
             };
             ui.toggle_value(&mut self.midi_on, label).on_hover_text(
                 "All MIDI inputs · GM percussion, CC4 pedal and poly pressure choke",
             );
-            ui.toggle_value(&mut self.pad_view.visible, "Pad mapping");
-            if ui.button("Stop all").clicked() {
+            ui.toggle_value(&mut self.pad_view.visible, "Pads…");
+            ui.toggle_value(&mut self.play.bypass_mics, "Raw")
+                .on_hover_text("Bypass all mics: hear and record the raw instruments in mono, including sympathetic vibration. Master level, mute and output protection stay active.");
+            if ui.button("Stop").on_hover_text("Stop all audio, loops, MIDI, and capture").clicked() {
                 self.midi_on = false;
                 self.stop();
             }
-            ui.separator();
-            self.takes
-                .controls(ui, &mut self.audio, self.b as usize, &mut self.play.looping);
             let gaps = self.audio.gaps.load(Relaxed);
             if gaps > 0 {
-                ui.colored_label(ui.visuals().warn_fg_color, format!("Playback gaps · {gaps}"))
+                ui.colored_label(ui.visuals().warn_fg_color, format!("Gaps · {gaps}"))
                     .on_hover_text("The renderer fell behind the audio device. Recorded takes use the uninterrupted render.");
             }
         });
@@ -265,28 +299,58 @@ impl Drums {
             .on_hover_text(self.play.groove.description());
     }
 
-    fn transport(&mut self, ui: &mut Ui) {
+    pub(super) fn piece_strip(&mut self, ui: &mut Ui) {
+        let now = ui.input(|i| i.time);
+        egui::ScrollArea::horizontal()
+            .id_salt("piece_strip")
+            .max_width((ui.available_width() * 0.56).max(200.))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for id in self.kit.bank(self.play.percussion) {
+                        let key = if id == CHINA {
+                            ";"
+                        } else {
+                            stage::KEYS[id].name()
+                        };
+                        let selected = self.play.selected == id;
+                        let lit = self.flash[id] > 0. && (now - self.flash[id]) < 0.20;
+                        let text = format!("{key} {}", self.kit.label(id));
+                        let label = if lit {
+                            egui::RichText::new(text).color(trace_color(ui, GOLD))
+                        } else {
+                            egui::RichText::new(text)
+                        };
+                        if ui.selectable_label(selected, label).clicked() {
+                            self.select(id);
+                            self.strike();
+                        }
+                    }
+                });
+            });
+    }
+
+    pub(super) fn transport(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            for (aux,label,preferred) in [(false,"Drum kit",SNARE),(true,"Percussion",TIMP)] {
-                if let Some(first)=self.kit.bank(aux).next()
-                    && ui.selectable_label(self.play.percussion==aux,label).clicked(){
-                    self.select(if self.kit.has(preferred){preferred}else{first});
+            for (aux, label, preferred) in [(false, "Kit", SNARE), (true, "Percussion", TIMP)] {
+                if let Some(first) = self.kit.bank(aux).next()
+                    && ui
+                        .selectable_label(self.play.percussion == aux, label)
+                        .clicked()
+                {
+                    self.select(if self.kit.has(preferred) {
+                        preferred
+                    } else {
+                        first
+                    });
                 }
             }
             ui.separator();
-            if self.desk == Desk::Focus {
-                if ui.checkbox(&mut self.pad_view.follow, "Follow pads")
-                    .on_hover_text("Focus on the last MIDI pad played. Keep this off to watch one instrument while playing the kit.")
-                    .changed() && self.pad_view.follow {
-                    self.midi_on = true;
-                }
+            if self.desk == Desk::Kit {
+                self.piece_strip(ui);
                 ui.separator();
             }
             let playing = self.play.looping;
-            ui.toggle_value(
-                &mut self.play.looping,
-                if playing { "Stop loop" } else { "Play loop" },
-            );
+            ui.toggle_value(&mut self.play.looping, if playing { "Stop loop" } else { "Loop" });
             self.pattern_choice(ui);
             ui.add(
                 egui::DragValue::new(&mut self.play.bpm)
@@ -295,8 +359,12 @@ impl Drums {
             );
             if matches!(self.play.groove, Pattern::Backbeat | Pattern::Shuffle) {
                 value_slider(ui, "100%", &mut self.play.feel, Play::default().feel, |v| {
-                    egui::Slider::new(v, 0.0..=100.).fixed_decimals(0).suffix("%").text("Feel")
-                }).on_hover_text("At 0% the loop is locked to the grid. Turn up for small differences in timing, accents and strike position. The same two bars repeat for kit comparisons.");
+                    egui::Slider::new(v, 0.0..=100.)
+                        .fixed_decimals(0)
+                        .suffix("%")
+                        .text("Feel")
+                })
+                .on_hover_text("At 0% the loop is locked to the grid. Turn up for small differences in timing, accents and strike position. The same two bars repeat for kit comparisons.");
             }
             if self.play.groove == Pattern::Flam {
                 ui.label("Grace gap");
@@ -306,10 +374,12 @@ impl Drums {
                         .suffix(" ms"),
                 );
             }
+            ui.separator();
+            self.velocity_pads(ui);
         });
     }
-    fn pedal_controls(&mut self, ui: &mut Ui) {
-        let piece = self.kit.pieces[HAT];
+    fn pedal_controls(&mut self, ui: &mut Ui, id: usize) {
+        let piece = self.kit.pieces[id];
         if piece.stick < 4 && piece.tip != SHOULDER {
             ui.separator();
             for (stroke, label) in [(Stroke::Surface, "Tip"), (Stroke::Shoulder, "Shoulder")] {
@@ -345,7 +415,7 @@ impl Drums {
     fn velocity_pads(&mut self, ui: &mut Ui) {
         const STEPS: usize = 8;
         let (rect, hit) =
-            ui.allocate_exact_size(egui::vec2(202., 27.), egui::Sense::click_and_drag());
+            ui.allocate_exact_size(egui::vec2(174., 24.), egui::Sense::click_and_drag());
         let width = rect.width() / STEPS as f32;
         let slot = |p: egui::Pos2| (((p.x - rect.left()) / width).floor() as usize).min(STEPS - 1);
         let over = hit.hover_pos().map(slot);
@@ -366,7 +436,7 @@ impl Drums {
                 ui.visuals().weak_text_color()
             };
             paint.rect_filled(
-                cell.with_min_y(cell.bottom() - (5. + 3. * i as f32)),
+                cell.with_min_y(cell.bottom() - (4. + 2.5 * i as f32)),
                 2.,
                 trace_color(ui, fill),
             );
@@ -378,6 +448,8 @@ impl Drums {
                 self.trigger(self.play.repeat());
             }
         }
+        let vel = ((self.play.strength * 127.0).round() as u8).max(1);
+        ui.monospace(format!("Vel {vel}"));
         if let Some(i) = over {
             hit.on_hover_text(format!(
                 "Play at velocity {} · Drag to play a run",
@@ -385,9 +457,9 @@ impl Drums {
             ));
         }
     }
-    fn snare_controls(&mut self, ui: &mut Ui) {
+    fn snare_controls(&mut self, ui: &mut Ui, id: usize) {
         use surface::Buzz;
-        let sticks = self.kit.pieces[SNARE].brush_span().is_none();
+        let sticks = self.kit.pieces[id].brush_span().is_none();
         if !sticks && matches!(self.play.stroke, Stroke::Buzz(_)) {
             self.play.stroke = Stroke::Surface;
         }
@@ -402,7 +474,7 @@ impl Drums {
             self.stroke_button(ui, Stroke::Buzz(Buzz::Long), "Long");
         }
         ui.separator();
-        controls::strainer(ui, &mut self.kit.pieces[SNARE]);
+        controls::strainer(ui, &mut self.kit.pieces[id]);
     }
     fn stroke_button(&mut self, ui: &mut Ui, stroke: Stroke, title: &str) -> egui::Response {
         let response = ui.selectable_label(self.play.stroke == stroke, title);
@@ -439,29 +511,33 @@ impl Drums {
             }
         }
     }
-    fn perform(&mut self, ui: &mut Ui) {
+    pub(super) fn perform_and_drawer_bar(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Strike  ·  Space").clicked() {
+            if ui.button("Strike · Space").clicked() {
                 self.trigger(self.play.repeat());
             }
             let i = self.play.selected;
-            let damp = if metal(self.kit.role(i)) { "Grab" } else { "Damp" };
+            let role = self.kit.role(i);
+            let damp = if metal(role) { "Grab" } else { "Damp" };
             if ui.button(damp).clicked() {
                 self.trigger(Action::Choke(i));
             }
             let piece = self.playing_kit().pieces[i];
-            if let Some(b)=piece.build && b.family.zones()>1 {
-                self.regions(ui,b); return;
-            }
-            self.strike_positions(ui, piece);
-            match i {
-                KICK if self.kit.second_kick().is_none() => {
-                    self.stroke_button(ui, Stroke::SecondPedal, "Second pedal")
-                        .on_hover_text("Strike the opposite side of the same head. The first beater can stay buried.");
+            if let Some(b) = piece.build
+                && b.family.zones() > 1
+            {
+                self.regions(ui, b);
+            } else {
+                self.strike_positions(ui, piece);
+                match role {
+                    KICK if self.kit.second_kick().is_none() => {
+                        self.stroke_button(ui, Stroke::SecondPedal, "Second pedal")
+                            .on_hover_text("Strike the opposite side of the same head. The first beater can stay buried.");
+                    }
+                    SNARE => self.snare_controls(ui, i),
+                    HAT => self.pedal_controls(ui, i),
+                    _ => {}
                 }
-                SNARE => self.snare_controls(ui),
-                HAT => self.pedal_controls(ui),
-                _ => {}
             }
             if self.play.grips[i] != 0 {
                 ui.colored_label(
@@ -469,18 +545,46 @@ impl Drums {
                     format!("Grip {}", self.play.grips[i]),
                 );
             }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().slider_width = (ui.available_width()*0.21).clamp(75.,220.);
-            value_slider(ui,"0.00",&mut self.play.strength,0.76,|v|{
-                egui::Slider::new(v,0.05..=1.).clamping(egui::SliderClamping::Edits).fixed_decimals(2).text("Velocity")
-            });
-            self.velocity_pads(ui);
+            if ui
+                .checkbox(&mut self.pad_view.follow, "Follow pads")
+                .on_hover_text("Auto-select the last MIDI pad played.")
+                .changed()
+                && self.pad_view.follow
+            {
+                self.midi_on = true;
+            }
             ui.separator();
-            let response = value_slider(ui,"0.00",&mut self.kit.coupling,0.38,|v|{
-                egui::Slider::new(v,0.0..=1.).clamping(egui::SliderClamping::Edits).fixed_decimals(2).text("Sympathy")
-            });
-            response.on_hover_text("How strongly the vibrating instruments excite each other. Independent of microphone bleed.");
+            for (tab, label) in [
+                (BottomDrawer::Motion, "3D Motion"),
+                (BottomDrawer::Spectrum, "Spectrum"),
+                (BottomDrawer::Rings, "Ring Check"),
+                (BottomDrawer::Meters, "Modes & Meters"),
+                (
+                    BottomDrawer::Takes,
+                    if self.takes.has_any() {
+                        "Takes •"
+                    } else {
+                        "Takes"
+                    },
+                ),
+            ] {
+                let active = self.drawer == tab;
+                if ui.selectable_label(active, label).clicked() {
+                    self.drawer = if active { BottomDrawer::None } else { tab };
+                }
+            }
+            if self.drawer != BottomDrawer::None
+                && ui
+                    .button(if self.drawer_expanded {
+                        "Compact ▾"
+                    } else {
+                        "Expand ▴"
+                    })
+                    .on_hover_text("Toggle drawer height")
+                    .clicked()
+            {
+                self.drawer_expanded = !self.drawer_expanded;
+            }
         });
     }
     fn scope(&self, ui: &mut Ui, h: f32) {
@@ -613,36 +717,64 @@ impl Drums {
             0.,
         );
     }
-    fn kit_view(&mut self, ui: &mut Ui, height: f32, setup: &Setup, reference: f32) {
-        let width = (ui.available_width() * 0.38).clamp(410., 610.);
-        crate::tools::layout::split(ui, height - 4., width, |left, right| {
-            self.transport(right);
-            if self.desk == Desk::Focus {
-                self.focus_view(right);
-                self.inspector(left, setup, reference);
-                return;
-            }
-            let available = right.available_height();
-            let h = (available * 0.64)
-                .min(right.available_width() * 0.72)
-                .max(290.);
-            self.surfaces(right, h);
-            self.perform(right);
-            if self.camera3d.mode != stage3d::StageMode::Arrange {
-                let remaining = right.available_height();
-                if right.available_width() >= 910. {
-                    let h = (remaining - 44.).clamp(110., 320.);
-                    right.columns(2, |cols| {
-                        self.response(&mut cols[0], h);
-                        self.scope(&mut cols[1], h);
+    pub(super) fn kit_view(&mut self, ui: &mut Ui, height: f32, setup: &Setup, reference: f32) {
+        let total = ui.available_width();
+        let inspector_w = (total * 0.32).clamp(340., 440.).min(total * 0.45);
+        split_right(ui, height - 4., inspector_w, |main, inspector| {
+            self.transport(main);
+            let avail = main.available_height();
+            if self.drawer == BottomDrawer::None {
+                self.stage_3d(main, (avail - 38.).max(260.));
+                self.perform_and_drawer_bar(main);
+            } else {
+                let stage_frac = if self.drawer_expanded { 0.36 } else { 0.56 };
+                let stage_h = ((avail - 46.) * stage_frac).max(200.);
+                let drawer_h = (avail - stage_h - 46.).max(210.);
+                self.stage_3d(main, stage_h);
+                self.perform_and_drawer_bar(main);
+                egui::Frame::new()
+                    .fill(plot_bg(main))
+                    .corner_radius(8.0)
+                    .stroke(main.visuals().widgets.noninteractive.bg_stroke)
+                    .inner_margin(egui::Margin::same(8))
+                    .show(main, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.set_min_height((drawer_h - 16.).max(160.));
+                        let inner_h = (drawer_h - 20.).max(160.);
+                        match self.drawer {
+                            BottomDrawer::None => {}
+                            BottomDrawer::Motion => self.motion_drawer_view(ui, inner_h),
+                            BottomDrawer::Spectrum => {
+                                if self.analysis.spectrum(ui, self.play, &mut self.kit) {
+                                    self.trigger(self.play.repeat());
+                                }
+                            }
+                            BottomDrawer::Rings => self.ring_check_view(ui, inner_h),
+                            BottomDrawer::Meters => {
+                                if ui.available_width() >= 760. {
+                                    let ch = (inner_h - 28.).max(120.);
+                                    ui.columns(2, |cols| {
+                                        self.response(&mut cols[0], ch);
+                                        self.scope(&mut cols[1], ch);
+                                    });
+                                } else {
+                                    let ch = ((inner_h - 56.) * 0.5).max(100.);
+                                    self.response(ui, ch);
+                                    self.scope(ui, ch);
+                                }
+                            }
+                            BottomDrawer::Takes => {
+                                self.takes.drawer_ui(
+                                    ui,
+                                    &mut self.audio,
+                                    self.b as usize,
+                                    &mut self.play.looping,
+                                );
+                            }
+                        }
                     });
-                } else {
-                    let h = ((remaining - 80.) * 0.5).clamp(105., 320.);
-                    self.response(right, h);
-                    self.scope(right, h);
-                }
             }
-            self.inspector(left, setup, reference);
+            self.inspector(inspector, setup, reference);
         });
     }
     fn receive_events(&mut self, ui: &mut Ui) {
@@ -699,7 +831,7 @@ impl Drums {
             self.mapping_view(ui);
         } else {
             match self.desk {
-                Desk::Kit | Desk::Focus => {
+                Desk::Kit => {
                     self.kit_view(ui, height, setup, reference);
                     // Advance only after the mesh, force and waveform share one sample.
                     self.motion.advance_replay(ui);
@@ -709,11 +841,11 @@ impl Drums {
                 Desk::Room => self.room_view(ui, reference),
             }
         }
-        if self.page != 1 || !matches!(self.desk, Desk::Kit | Desk::Focus) {
+        if self.page != 1 || self.desk != Desk::Kit {
             self.tuner.stop();
         }
         self.analysis
-            .overlay(ui, area, !self.pad_view.visible && self.desk == Desk::Focus);
+            .overlay(ui, area, !self.pad_view.visible && self.desk == Desk::Kit);
         self.publish_pads();
         self.audio
             .send(self.playing_kit(), self.play, None, &self.builder.plates);
@@ -746,12 +878,15 @@ impl Drums {
             } else {
                 "Start with a copy of the current setup".into()
             };
-            if ui
-                .selectable_label(self.b == b, name)
-                .on_hover_text(title)
-                .clicked()
-                && self.b != b
-            {
+            let can_swap = !self.takes.recording_active();
+            let resp = ui
+                .add_enabled(can_swap, egui::Button::new(name).selected(self.b == b))
+                .on_hover_text(if can_swap {
+                    title
+                } else {
+                    "Finish or cancel recording before switching A/B".into()
+                });
+            if resp.clicked() && self.b != b {
                 self.swap_setup();
             }
         }
@@ -781,15 +916,10 @@ impl Drums {
 impl Drums {
     fn views(&mut self, ui: &mut Ui) {
         for (desk, label, tip) in [
-            (Desk::Kit, "Kit", "Play and tune the kit"),
-            (
-                Desk::Focus,
-                "Focus",
-                "Study the selected instrument and compare recordings",
-            ),
+            (Desk::Kit, "Stage", "Play, arrange, and tune the kit in 3D"),
             (
                 Desk::Cymbals,
-                "Cymbals",
+                "Craft",
                 "Shape a cymbal, cut holes, paint hammer marks and explore its modes",
             ),
             (
@@ -825,4 +955,45 @@ impl Drums {
             self.play.solo = 0;
         }
     }
+}
+
+pub(super) fn split_right(
+    ui: &mut Ui,
+    height: f32,
+    inspector_w: f32,
+    contents: impl FnOnce(&mut Ui, &mut Ui),
+) {
+    let total = ui.available_width();
+    let gap = 18.;
+    let right_w = inspector_w.min(total * 0.45);
+    let left_w = (total - right_w - gap).max(200.);
+    let (area, _) = ui.allocate_exact_size(vec2(total, height.max(150.)), egui::Sense::hover());
+    let pane = |ui: &mut Ui, id: &str, rect: egui::Rect| {
+        let mut child = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
+        child.set_clip_rect(ui.clip_rect().intersect(rect.expand(1.)));
+        child
+    };
+    let mut left = pane(ui, "main_pane", area.with_max_x(area.left() + left_w));
+    let mut right = pane(
+        ui,
+        "inspector_pane",
+        area.with_min_x(area.left() + left_w + gap),
+    );
+    ui.painter().vline(
+        area.left() + left_w + gap * 0.5,
+        area.y_range(),
+        ui.visuals().widgets.noninteractive.bg_stroke,
+    );
+    let scroll = || {
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .min_scrolled_height(0.)
+    };
+    scroll().show(&mut left, |main| {
+        main.set_min_width(main.available_width());
+        scroll().show(&mut right, |insp| {
+            insp.set_min_width(insp.available_width());
+            contents(main, insp);
+        });
+    });
 }

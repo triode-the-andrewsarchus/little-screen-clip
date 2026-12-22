@@ -319,47 +319,59 @@ impl Comparison {
         self.current = Some(hit);
     }
     fn toolbar(&mut self, ui: &mut Ui) {
+        if ui
+            .add_enabled(
+                self.current.as_ref().is_some_and(|h| !h.bins.is_empty()),
+                egui::Button::new("Pin hit"),
+            )
+            .on_hover_text("Keep this strike in gold while adjusting the kit")
+            .clicked()
+        {
+            self.tuner.fit = None;
+            self.reference.stop();
+            self.match_peaks = false;
+            self.follow_pin = true;
+            self.pinned.clone_from(&self.current);
+        }
+        self.reference.open_button(ui);
+        if self.pinned.is_none() {
+            ui.weak("or drop a recording to compare");
+        }
+    }
+    fn pinned_bar(&mut self, ui: &mut Ui) {
+        let Some(hit) = self.pinned.as_ref() else {
+            return;
+        };
+        let label = hit.label();
+        let summary = hit.summary();
+        let rec = hit.recording.clone();
+        let mut unpin = false;
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    self.current.as_ref().is_some_and(|h| !h.bins.is_empty()),
-                    egui::Button::new("Pin hit"),
-                )
-                .on_hover_text("Keep this strike in gold while adjusting the kit")
-                .clicked()
-            {
-                self.tuner.fit = None;
-                self.reference.stop();
-                self.match_peaks = false;
-                self.follow_pin = true;
-                self.pinned.clone_from(&self.current);
+            let name = egui::RichText::new(label).color(trace_color(ui, GOLD));
+            ui.add_sized([150., 24.], egui::Label::new(name).truncate())
+                .on_hover_text(label);
+            ui.colored_label(trace_color(ui, GOLD), summary);
+            if let Some(recording) = &rec {
+                self.reference.channel(ui, recording);
             }
-            self.reference.open_button(ui);
             if let Some(hit) = &self.pinned {
-                ui.checkbox(&mut self.match_peaks, "Match peaks")
-                    .on_hover_text(
-                        "Scale each waveform and spectrum to its own peak. Readouts stay in dBFS.",
-                    );
-                let label = hit.label();
-                let name = egui::RichText::new(label).color(trace_color(ui, GOLD));
-                ui.add_sized([130., 26.], egui::Label::new(name).truncate())
-                    .on_hover_text(label);
-                ui.colored_label(trace_color(ui, GOLD), hit.summary());
-                if let Some(recording) = &hit.recording {
-                    self.reference.channel(ui, recording);
-                }
                 self.reference.listen(ui, hit, true);
-                if ui.button("Unpin").clicked() {
-                    self.reference.stop();
-                    self.tuner.fit = None;
-                    self.pinned = None;
-                    self.match_peaks = false;
-                    self.follow_pin = false;
-                }
-            } else {
-                ui.weak("or drop a recording to compare");
+            }
+            ui.checkbox(&mut self.match_peaks, "Match peaks")
+                .on_hover_text(
+                    "Scale each waveform and spectrum to its own peak. Readouts stay in dBFS.",
+                );
+            if ui.button("Unpin").clicked() {
+                unpin = true;
             }
         });
+        if unpin {
+            self.reference.stop();
+            self.tuner.fit = None;
+            self.pinned = None;
+            self.match_peaks = false;
+            self.follow_pin = false;
+        }
     }
     fn traces(&self) -> impl Iterator<Item = (&Hit, Color32)> {
         self.pinned
@@ -478,7 +490,7 @@ impl Comparison {
             p.vline(x(tick - 1), plot.y_range(), (1., ui.visuals().text_color()));
         }
     }
-    fn spectrum(&mut self, ui: &mut Ui, play: Play, kit: &mut Kit) -> bool {
+    pub(super) fn spectrum(&mut self, ui: &mut Ui, play: Play, kit: &mut Kit) -> bool {
         let id = play.selected;
         ui.horizontal_wrapped(|ui| {
             ui.strong("Strongest partial").on_hover_text("Raw instrument or close mics before bleed and EQ, as selected at the strike. The graph shows dB relative to each peak when Match peaks is on.");
@@ -492,6 +504,7 @@ impl Comparison {
             ui.separator();
             self.toolbar(ui);
         });
+        self.pinned_bar(ui);
         let audition = self.match_controls(ui, play, kit);
         let (r, res) = graph(ui, (ui.available_height() - 5.).max(125.));
         let p = ui.painter_at(r);
@@ -586,7 +599,8 @@ impl Drums {
         }
     }
     pub(super) fn receive_recording(&mut self, ui: &mut Ui) {
-        if self.desk != Desk::Focus || self.pad_view.visible {
+        if self.desk != Desk::Kit || self.drawer != BottomDrawer::Spectrum || self.pad_view.visible
+        {
             self.analysis.tuner.fit = None;
             self.analysis.reference.player = None;
         }
@@ -604,50 +618,52 @@ impl Drums {
             self.analysis.pinned = Some(hit);
             self.analysis.follow_pin = false;
             self.pad_view.visible = false;
-            self.desk = Desk::Focus;
+            self.desk = Desk::Kit;
+            self.drawer = BottomDrawer::Spectrum;
         }
     }
-    pub(super) fn focus_view(&mut self, ui: &mut Ui) {
-        let mut selected = self.play.selected;
-        ui.horizontal_wrapped(|ui| {
-            for id in self.kit.bank(self.play.percussion){
-                ui.selectable_value(&mut selected,id,self.kit.label(id));
-            }
-            ui.separator();
-            ui.toggle_value(&mut self.analysis.rings.visible, "Ring check").on_hover_text(
-                "Strike this piece from rest and listen to the others vibrate. Excludes mic bleed and room reflections."
-            );
-        });
-        if selected != self.play.selected {
-            self.select(selected);
-            self.analysis.collect(selected, &mut self.audio);
-        }
-        let height = (ui.available_height() * 0.57).max(300.);
-        ui.columns(2, |cols| {
-            self.closeup(&mut cols[0], height);
-            if self.analysis.rings.visible {
-                let kit = self.playing_kit();
-                self.analysis.rings.show(
-                    &mut cols[1],
-                    height,
-                    kit,
-                    self.play,
-                    self.builder.plates.clone(),
-                );
-                return;
-            }
-            let chart = height * 0.5 - 38.;
-            if !self.motion.pedal_plot(&mut cols[1], chart) {
+    pub(super) fn motion_drawer_view(&mut self, ui: &mut Ui, h: f32) {
+        if ui.available_width() >= 760. {
+            ui.columns(2, |cols| {
+                self.closeup(&mut cols[0], h);
+                let chart = (h * 0.5 - 32.).max(88.);
+                if !self.motion.pedal_plot(&mut cols[1], chart) {
+                    self.analysis
+                        .timeline(&mut cols[1], chart, true, &mut self.motion);
+                }
                 self.analysis
-                    .timeline(&mut cols[1], chart, true, &mut self.motion);
-            }
-            self.analysis
-                .direct_plot(&mut cols[1], chart, &mut self.motion);
-        });
-        self.perform(ui);
-        if self.analysis.spectrum(ui, self.play, &mut self.kit) {
-            self.trigger(self.play.repeat());
+                    .direct_plot(&mut cols[1], chart, &mut self.motion);
+            });
+        } else {
+            self.closeup(ui, h);
         }
+    }
+    pub(super) fn ring_check_view(&mut self, ui: &mut Ui, h: f32) {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Sympathetic ring check");
+            ui.separator();
+            value_slider(
+                ui,
+                "0.00",
+                &mut self.kit.coupling,
+                0.38,
+                |v| {
+                    egui::Slider::new(v, 0.0..=1.0)
+                        .clamping(egui::SliderClamping::Edits)
+                        .fixed_decimals(2)
+                        .text("Sympathy")
+                },
+            )
+            .on_hover_text("How strongly the vibrating instruments excite each other. Independent of microphone bleed.");
+        });
+        let kit = self.playing_kit();
+        self.analysis.rings.show(
+            ui,
+            (h - 32.).max(140.),
+            kit,
+            self.play,
+            self.builder.plates.clone(),
+        );
     }
 }
 
@@ -696,7 +712,7 @@ mod tests {
         drums.copy_setup();
         drums.other.as_mut().unwrap().kit.present &= !(1 << RIDE);
         let ctx = egui::Context::default();
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             drums.select(RIDE);
             drums.response(ui, 120.);
             assert!(drums.resonances[0].input.is_some());
@@ -705,6 +721,7 @@ mod tests {
             drums.response(ui, 120.);
             assert!(drums.resonances[1].input.is_some());
         });
+        out.textures_delta.clear();
     }
 
     fn sine(serial: u32, tick: u32, hz: f32) -> Reading {

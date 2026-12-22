@@ -69,7 +69,7 @@ fn room_microphones_can_be_unlinked_aimed_and_returned_to_the_bar() {
     ui.get_by_label("Stereo bar").click();
     ui.run_steps(3);
     assert!(ui.state().kit == original);
-    ui.get_by_label("Cymbals").click();
+    ui.get_by_label("Craft").click();
     ui.run_steps(3);
     assert!(ui.state().desk == Desk::Cymbals);
 }

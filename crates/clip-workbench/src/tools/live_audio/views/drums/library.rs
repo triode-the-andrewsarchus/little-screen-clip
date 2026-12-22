@@ -256,20 +256,44 @@ impl Library {
                 let mut file = file.clone();
                 let mut data = shelf.clone();
                 let previous = self.snapshot(kit);
+                let save_name = name.clone();
                 self.write.start(ui.ctx(), move || {
                     let value = StoredKit {
                         kit,
                         cymbals: (*previous.designs).clone(),
                     };
-                    Arc::make_mut(&mut data).insert(name.clone(), value);
+                    Arc::make_mut(&mut data).insert(save_name.clone(), value);
                     file.write(&*data)?;
                     Ok(Saved {
                         doc: (file, data),
                         side,
                         previous,
-                        name,
+                        name: save_name,
                     })
                 });
+                self.editing = false;
+            }
+            if replace
+                && ui
+                    .add_enabled(!self.write.busy(), egui::Button::new("Delete"))
+                    .on_hover_text("Remove this saved setup from the user kit shelf")
+                    .clicked()
+            {
+                let mut file = file.clone();
+                let mut data = shelf.clone();
+                let previous = self.snapshot(kit);
+                let deleted = name;
+                self.write.start(ui.ctx(), move || {
+                    Arc::make_mut(&mut data).remove(&deleted);
+                    file.write(&*data)?;
+                    Ok(Saved {
+                        doc: (file, data),
+                        side,
+                        previous,
+                        name: KITS[0].to_string(),
+                    })
+                });
+                self.selected = KITS[0].to_string();
                 self.editing = false;
             }
             if ui.button("Cancel").clicked() {
@@ -367,7 +391,7 @@ fn opening_any_factory_preset_keeps_it_pristine_in_all_views() {
                     continue;
                 }
                 drums.page = view;
-                let _ = ctx.run_ui(
+                let mut out = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(egui::Rect::from_min_size(
                             egui::Pos2::ZERO,
@@ -380,10 +404,11 @@ fn opening_any_factory_preset_keeps_it_pristine_in_all_views() {
                             drums.mixer(ui, 1000.);
                         } else {
                             drums.inspector(ui, &setup, 440.);
-                            drums.perform(ui);
+                            drums.perform_and_drawer_bar(ui);
                         }
                     },
                 );
+                out.textures_delta.clear();
                 assert_eq!(drums.library.title(name, &drums.kit), *name);
             }
         }

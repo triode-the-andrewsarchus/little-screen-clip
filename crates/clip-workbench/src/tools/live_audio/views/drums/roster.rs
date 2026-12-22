@@ -9,9 +9,6 @@ impl Drums {
         Arc::make_mut(&mut self.library.designs).remove(&id);
         self.play.grips[id] = 0;
         self.play.stroke = Stroke::Surface;
-        self.page = 0;
-        self.desk = Desk::Kit;
-        self.pad_view.visible = false;
         self.tuner.stop();
         self.motion.clear();
         self.designer.clear_selection();
@@ -58,7 +55,6 @@ impl Drums {
                                         .clicked()
                                     {
                                         self.edit_roster(id, None);
-                                        ui.close();
                                     }
                                     if ui
                                         .selectable_label(
@@ -93,7 +89,6 @@ impl Drums {
                         && let Some(id) = slot
                     {
                         self.edit_roster(id, Some((Kit::default().pieces[role], role)));
-                        c[1].close();
                     }
                 }
                 c[2].strong("Add percussion");
@@ -106,7 +101,6 @@ impl Drums {
                         let mut p = Kit::default().pieces[ROTO];
                         p.set_build(Build::new(family));
                         self.edit_roster(id, Some((p, ROTO)));
-                        c[2].close();
                     }
                 }
             });
@@ -124,7 +118,6 @@ impl Drums {
                 if let Some(d) = self.library.designs.get(&src).cloned() {
                     Arc::make_mut(&mut self.library.designs).insert(id, d);
                 }
-                ui.close();
             }
             ui.weak(
                 "Use Arrange to move pieces. Each addition has its own close mics and mixer strip.",
@@ -373,8 +366,9 @@ mod tests {
             let saved = d.kit;
             for page in [0, 2, 3] {
                 d.page = page;
-                d.desk = Desk::Focus;
-                let _ = ctx.run_ui(
+                d.desk = Desk::Kit;
+                d.drawer = BottomDrawer::Spectrum;
+                let mut out = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(Rect::from_min_size(
                             egui::Pos2::ZERO,
@@ -390,6 +384,7 @@ mod tests {
                         }
                     },
                 );
+                out.textures_delta.clear();
                 assert!(saved == d.kit, "{family:?} changed on page {page}");
             }
             d.edit_roster(FIXED, None);

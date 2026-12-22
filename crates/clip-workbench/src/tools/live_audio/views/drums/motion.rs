@@ -26,6 +26,7 @@ pub struct Motion {
     cursor: f32,
     paused: bool,
     replay: bool,
+    was_replay: bool,
     slow_hits: bool,
     speed: usize,
     gain: usize,
@@ -138,6 +139,7 @@ impl Motion {
                     .clicked()
                 {
                     self.replay = false;
+                    self.was_replay = false;
                     self.paused = false;
                 }
                 if ui
@@ -150,18 +152,23 @@ impl Motion {
                     self.cursor = 0.;
                     self.paused = false;
                     self.replay = true;
+                    self.was_replay = true;
                 }
                 if ui
                     .button(if self.paused { "Resume" } else { "Pause" })
                     .clicked()
                 {
-                    self.paused = !self.paused;
-                    self.replay = !self.paused;
+                    if !self.paused {
+                        self.was_replay = self.replay;
+                        self.paused = true;
+                        self.replay = false;
+                    } else {
+                        self.paused = false;
+                        self.replay = self.was_replay;
+                    }
                 }
             });
-            if self.replay || self.paused {
-                cycle(ui, "Speed", &mut self.speed, &["1/100", "1/250", "1/40"]);
-            }
+            cycle(ui, "Speed", &mut self.speed, &["1/100", "1/250", "1/40"]);
             cycle(ui, "Motion", &mut self.gain, &["1×", "2×", "½×"]);
         });
     }
@@ -673,17 +680,6 @@ fn cycle(ui: &mut Ui, title: &str, index: &mut usize, values: &[&str]) {
 }
 
 impl Drums {
-    pub fn surfaces(&mut self, ui: &mut Ui, h: f32) {
-        if ui.available_width() > 825. {
-            ui.columns(2, |cols| {
-                self.stage_3d(&mut cols[0], h);
-                self.closeup(&mut cols[1], h);
-            });
-        } else {
-            self.stage_3d(ui, h * 0.7);
-            self.closeup(ui, (h * 0.6).max(330.));
-        }
-    }
     fn surface_layers(&mut self, ui: &Ui, p: &Painter, c: Pos2, r: f32) -> Layer {
         let id = self.play.selected;
         let m = &mut self.motion;
@@ -736,22 +732,23 @@ impl Drums {
                 &self.builder.plates,
             );
         }
+        self.motion
+            .controls(ui, self.kit.role(id), self.kit.label(id));
         if let Some(b) = self.kit.pieces[id].build {
             let frame = self
                 .motion
                 .frames
                 .get(self.motion.cursor as usize)
                 .map(|f| f.field);
-            self.focus_extra(ui, b, h, frame);
+            let left_h = (h - (ui.cursor().top() - start)).max(166.);
+            self.focus_extra(ui, b, left_h, frame);
             return;
         }
-        self.motion
-            .controls(ui, self.kit.role(id), self.kit.label(id));
         let height = (h - (ui.cursor().top() - start) - 47.).max(150.);
         let (area, res) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         let p = ui.painter_at(area);
-        self.motion.timeline(ui, self.desk == Desk::Focus);
+        self.motion.timeline(ui, true);
         p.rect_filled(area, 10., plot_bg(ui));
         let mics = self.motion.show_mics;
         let wires = self.kit.role(id) == SNARE && self.kit.pieces[id].wires > 0;
@@ -791,10 +788,16 @@ impl Drums {
             p.circle_stroke(target, 6., (2., GOLD));
             let travel = res.drag_delta() / vec2(r, r * layer.tilt());
             self.sweep_at(ui, &res, id, delta, travel);
-            if res.clicked() && !hardware {
-                self.play.angle[id] = delta.angle();
-                self.play.radius[id] = delta.length().min(1.);
-                self.strike();
+            let res = res
+                .on_hover_text("Click to strike · Right-click to damp · Drag pads/mics to adjust");
+            if (res.clicked() || res.secondary_clicked()) && !hardware {
+                if res.secondary_clicked() {
+                    self.trigger(Action::Choke(id));
+                } else {
+                    self.play.angle[id] = delta.angle();
+                    self.play.radius[id] = delta.length().min(1.);
+                    self.strike();
+                }
             }
         }
     }

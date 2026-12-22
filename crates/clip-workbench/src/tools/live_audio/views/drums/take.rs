@@ -261,14 +261,18 @@ impl Passage {
     fn waveform(
         &self,
         ui: &mut Ui,
+        width_px: f32,
+        height_px: f32,
         trim: &mut Range<usize>,
         playhead: Option<usize>,
         recording: bool,
     ) {
         let len = self.data.len();
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(214., 26.), egui::Sense::click_and_drag());
-        let px = |x: usize| rect.left() + rect.width() * x as f32 / len as f32;
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(width_px.max(120.), height_px),
+            egui::Sense::click_and_drag(),
+        );
+        let px = |x: usize| rect.left() + rect.width() * x as f32 / len.max(1) as f32;
         let index = |p: egui::Pos2| {
             ((p.x - rect.left()) / rect.width() * len as f32).clamp(0., len as f32) as usize
         };
@@ -285,12 +289,14 @@ impl Passage {
             if response.double_clicked() {
                 *trim = 0..len;
             }
-            response.on_hover_text("Drag across the take to trim playback and WAV export · double-click for the full take");
+            response.on_hover_text("Drag across the waveform to trim playback and WAV export · double-click to reset trim");
         }
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 3., ui.visuals().extreme_bg_color);
+        painter.rect_filled(rect, 4., ui.visuals().extreme_bg_color);
+        let trim_left = px(trim.start);
+        let trim_right = px(trim.end);
         painter.rect_filled(
-            rect.with_min_x(px(trim.start)).with_max_x(px(trim.end)),
+            rect.with_min_x(trim_left).with_max_x(trim_right),
             2.,
             AQUA.gamma_multiply(0.14),
         );
@@ -300,7 +306,7 @@ impl Passage {
             let start = i * self.peaks.len() / width;
             let end = ((i + 1) * self.peaks.len()).div_ceil(width);
             let peak = self.peaks[start..end].iter().copied().fold(0., f32::max);
-            let h = (peak.sqrt() * rect.height() * 0.49).max(0.6);
+            let h = (peak.sqrt() * rect.height() * 0.46).max(0.8);
             let active = trim.contains(&(i * len / width));
             painter.vline(
                 rect.left() + i as f32,
@@ -315,6 +321,11 @@ impl Passage {
                 ),
             );
         }
+        if !recording && trim.len() < len {
+            let cap_col = trace_color(ui, AQUA);
+            painter.vline(trim_left, rect.y_range(), (2., cap_col));
+            painter.vline(trim_right, rect.y_range(), (2., cap_col));
+        }
         if let Some(i) = playhead {
             painter.vline(px(i), rect.y_range(), (2., trace_color(ui, GOLD)));
         }
@@ -323,78 +334,153 @@ impl Passage {
 }
 
 impl Takes {
-    pub fn controls(&mut self, ui: &mut Ui, audio: &mut Audio, side: usize, looping: &mut bool) {
-        if self.active.is_some() {
-            self.recording(ui, &mut audio.input);
-            return;
+    pub fn recording_active(&self) -> bool {
+        self.active.is_some()
+    }
+
+    pub fn has_any(&self) -> bool {
+        !self.clips[0].trim.is_empty() || !self.clips[1].trim.is_empty()
+    }
+
+    pub fn compact_controls(&mut self, ui: &mut Ui, audio: &mut Audio, side: usize) -> bool {
+        if let Some(p) = &self.active {
+            let side_tag = if self.side == 0 { "A" } else { "B" };
+            let text = if p.data.is_empty() {
+                format!("Cancel {side_tag}")
+            } else {
+                format!(
+                    "Finish {side_tag} · {:.1}s",
+                    p.data.len() as f32 / RATE as f32
+                )
+            };
+            if ui
+                .button(egui::RichText::new(text).color(trace_color(ui, GOLD)))
+                .clicked()
+            {
+                self.stop(&mut audio.input);
+                return true;
+            }
+            return false;
         }
-        if self.side != side {
+        if ui
+            .button("● Rec")
+            .on_hover_text(
+                "Record up to 60 seconds of stereo audio and strikes onto the active A/B side",
+            )
+            .clicked()
+        {
+            self.arm(&audio.input, side);
+            return true;
+        }
+        false
+    }
+
+    pub fn drawer_ui(&mut self, ui: &mut Ui, audio: &mut Audio, side: usize, looping: &mut bool) {
+        if self.side != side && self.active.is_none() {
             self.position = None;
             self.notice = "";
             self.side = side;
         }
-        self.performance(ui, audio, side, looping);
-        if audio.replay_position.is_some() {
+        if self.active.is_some() {
+            ui.horizontal_wrapped(|ui| {
+                self.recording(ui, &mut audio.input);
+            });
             return;
         }
-        let clip = &mut self.clips[side];
-        let label = if clip.trim.is_empty() {
-            "Record"
-        } else {
-            "Retake"
-        };
-        if ui.button(label).on_hover_text("Record up to 60 seconds of stereo audio and strikes. Switch sides to try the strikes on the other kit.").clicked() {
-            self.arm(&audio.input, side);
-            return;
-        }
-        if clip.trim.is_empty() {
-            return;
-        }
-        self.position = self.position.take().filter(|p| Arc::strong_count(p) > 1);
-        let old = clip.trim.clone();
-        clip.passage.waveform(
-            ui,
-            &mut clip.trim,
-            self.position.as_ref().map(|p| p.load(Relaxed)),
-            false,
-        );
-        if old != clip.trim {
-            self.position = None;
-        }
-        if self.position.is_some() {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(25));
-            if ui.button("Stop take").clicked() {
-                self.position = None;
-            }
-        } else if ui.button("Play take").on_hover_text("Listen to the recorded mix. Switch sides to play these strikes through the other kit.").clicked() {
-            *looping = false;
-            audio.stop();
-            let position = Arc::new(AtomicUsize::new(clip.trim.start));
-            let playback = Playback {
-                data: clip.passage.clone(),
-                position: position.clone(),
-                range: clip.trim.clone(),
+        let side_label = if side == 0 { "A" } else { "B" };
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(format!("Take {side_label}"));
+            let label = if self.clips[side].trim.is_empty() {
+                "Record"
+            } else {
+                "Retake"
             };
-            if clip_studios::connect_shared_audio_source(Stereo::new(playback)).is_some() {
-                self.position = Some(position);
-                ui.ctx().request_repaint();
+            if ui
+                .button(label)
+                .on_hover_text("Record up to 60 seconds of stereo audio and strikes. Switch A/B to try these hits on the other kit.")
+                .clicked()
+            {
+                self.arm(&audio.input, side);
+                return;
+            }
+            self.performance(ui, audio, side, looping);
+            let clip = &mut self.clips[side];
+            if !clip.trim.is_empty() {
+                self.position = self.position.take().filter(|p| Arc::strong_count(p) > 1);
+                if self.position.is_some() {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(25));
+                    if ui.button("Stop take").clicked() {
+                        self.position = None;
+                    }
+                } else if ui
+                    .button("Play take")
+                    .on_hover_text("Listen to the recorded stereo mix.")
+                    .clicked()
+                {
+                    *looping = false;
+                    audio.stop();
+                    let position = Arc::new(AtomicUsize::new(clip.trim.start));
+                    let playback = Playback {
+                        data: clip.passage.clone(),
+                        position: position.clone(),
+                        range: clip.trim.clone(),
+                    };
+                    if clip_studios::connect_shared_audio_source(Stereo::new(playback)).is_some() {
+                        self.position = Some(position);
+                        ui.ctx().request_repaint();
+                    } else {
+                        audio.error = Some("No desktop audio output");
+                    }
+                }
+                if clip.trim != (0..clip.passage.data.len()) && ui.button("Reset trim").clicked() {
+                    clip.trim = 0..clip.passage.data.len();
+                    self.position = None;
+                }
+                let data = clip.passage.clone();
+                let trim = clip.trim.clone();
+                self.files.bytes_export_named(
+                    ui,
+                    FILE,
+                    if side == 0 {
+                        "drums-A.wav"
+                    } else {
+                        "drums-B.wav"
+                    },
+                    move |cancel| Clip::wav(&data, trim, cancel),
+                );
+            }
+        });
+        // Show the active or replayed waveform generously across the drawer width.
+        let replaying_other = audio.replay_position.as_ref().and_then(|pos| {
+            (pos.load(Relaxed) != usize::MAX && Arc::strong_count(pos) > 1)
+                .then(|| pos.load(Relaxed))
+        });
+        if let Some(pos) = replaying_other {
+            let src = self.replay_source;
+            let clip = &mut self.clips[src];
+            let w = (ui.available_width() - 80.).clamp(240., 960.);
+            ui.horizontal(|ui| {
+                clip.passage
+                    .waveform(ui, w, 58., &mut clip.trim, Some(pos), true);
+            });
+        } else {
+            let clip = &mut self.clips[side];
+            if clip.trim.is_empty() {
+                ui.weak("No take on this side yet. Click Record or press ● Rec in the header, then play.");
             } else {
-                audio.error = Some("No desktop audio output");
+                let w = (ui.available_width() - 80.).clamp(240., 960.);
+                let old = clip.trim.clone();
+                let playhead = self.position.as_ref().map(|p| p.load(Relaxed));
+                ui.horizontal(|ui| {
+                    clip.passage
+                        .waveform(ui, w, 58., &mut clip.trim, playhead, false);
+                });
+                if old != clip.trim {
+                    self.position = None;
+                }
             }
         }
-        let data = clip.passage.clone();
-        let trim = clip.trim.clone();
-        self.files.bytes_export_named(
-            ui,
-            FILE,
-            if side == 0 {
-                "drums-A.wav"
-            } else {
-                "drums-B.wav"
-            },
-            move |cancel| Clip::wav(&data, trim, cancel),
-        );
     }
 
     fn performance(&mut self, ui: &mut Ui, audio: &mut Audio, side: usize, looping: &mut bool) {
@@ -462,7 +548,14 @@ impl Takes {
         if p.data.is_empty() {
             ui.weak("Waiting for a hit…");
         } else {
-            p.waveform(ui, &mut (0..p.data.len()), None, true);
+            p.waveform(
+                ui,
+                (ui.available_width() - 160.).clamp(200., 680.),
+                42.,
+                &mut (0..p.data.len()),
+                None,
+                true,
+            );
         }
         if done {
             self.stop(input);
