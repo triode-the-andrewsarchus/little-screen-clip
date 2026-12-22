@@ -234,6 +234,10 @@ impl Resonator {
         self.phase = self.params.rotation(1.);
     }
 
+    fn impulse(&mut self, force: f32) {
+        self.y[0] = (self.y[0] + self.params.weight * force).clamp(-1.5, 1.5);
+    }
+
     fn step(&mut self, loss: f32) {
         (self.x, self.y) = self.phase.advance(self.x, self.y, loss);
     }
@@ -1209,7 +1213,7 @@ impl Voice {
         // so a single foot note and a series of CC4 steps both work.
         let close = ((1. - new).powi(5) - (1. - old).powi(5)).max(0.);
         for m in &mut self.hoop[..PEDAL_RESONANCES] {
-            m.y[0] = (m.y[0] + m.params.weight * close * speed).clamp(-1.5, 1.5);
+            m.impulse(close * speed);
         }
         let release = (new - old).max(0.);
         // Only residual vibration and rim pressure can feed a rebound.
@@ -1540,9 +1544,16 @@ impl Voice {
         self.contact *= if self.contact > 1. { 0.9995 } else { 0.99972 };
         if let Some(gap) = self.aperture.as_mut() {
             gap.advance(&mut self.bank);
-            let touches =
+            let (touches, load) =
                 self.rim_contact
                     .advance(&self.modes, &mut self.bank, self.construction.as_deref());
+            // The linkage moves on pedal travel. The reaction at the
+            // clutch arrives only as the plates actually meet.
+            if load > 0. {
+                for upper in &mut self.hoop[PEDAL_RESONANCES..] {
+                    upper.impulse(-2. * load);
+                }
+            }
             if let Some(mask) = &mut self.pedal_rim {
                 *mask |= touches;
             }
@@ -1859,8 +1870,11 @@ impl Voice {
             (1. + p.plate.lip * 2.6) * (0.62 + 0.8 * p.plate.hammer + 0.20 * p.plate.grooves);
         let ring = self.rasp.min(1.4) + body.abs() * (0.41 + pressure * 0.32);
         let ([spray, direct], hat_onset) = if self.id == HAT {
-            let burst = self.rim_contact.sound(loss);
-            self.wash.hat(hiss, ring, bright_loss, p.open, burst, body)
+            let [burst, air] = self.rim_contact.sound(loss, hiss + self.low);
+            let ([spray, direct], onset) =
+                self.wash.hat(hiss, ring, bright_loss, p.open, burst, body);
+            // Pressure from closure bypasses the stick hardness filter.
+            ([spray, direct + air], onset)
         } else {
             (
                 self.wash

@@ -3913,3 +3913,59 @@ of a general full-kit improvement or a new blind pass yet.
 
 Of 132 solved-kit comparison renders, all were finite and only the
 six kick files changed relative to a2f6091fa.
+
+### Pedal hi-hat after the second listening round
+
+The listener heard two layers, a pitched thump and a shaker. Foot
+motion now drives the linkage while each delayed rim collision
+returns a reaction to the clutch. The low compression mode loses
+energy faster. A separate, short radial air resonance builds with
+the closing rim, sharing the turbulent excitation with the wash.
+Estimate its frequency as c times the radial root divided by the
+circumference. Interpolating from 3.832 to 2.405 with rim leakage
+approximates rigid and pressure-release boundaries. The 15 ms
+decay, clutch transfer and wash levels are fitted. This does not
+resolve airflow through individual openings.
+
+A stronger low compression impulse swamped the first 10 ms of
+unfiltered output and failed the existing buildup test. Keep the
+original impulse strength. Driving the travelling wave network
+hard at contact pushed the high-band peak forward from 26 to
+about 4 ms and raised its peak absolute autocorrelation over
+2–19 ms to about 0.33 (recordings 0.15–0.17). Discard that variant.
+The retained response still decorrelates quickly at 0.11.
+
+Compare the three standard velocities against ten CrocellKit hits
+on two mics, five Big Rusty layers and 46 distinct cached Paiste
+demo sources. All were available during adjustment. Take medians
+within each set and compare energy shares in seven bands split
+at 130, 350, 700, 1500, 3500 and 7500 Hz, at 24 kHz over roughly
+half a second. For timing, measure the same bands from 30 Hz to
+11.5 kHz with third-order Butterworth filters in windows bounded
+by 0, 7, 17, 30, 45, 72, 115 and 180 ms. Normalize to first-90-ms
+broadband power and floor at −35 dB. Entries are mean absolute
+errors in dB before and after.
+
+| Recording | Solved spectrum | Solved time and band | Analytical spectrum | Analytical time and band |
+| --- | ---: | ---: | ---: | ---: |
+| CrocellKit close | 3.34 → 2.90 | 3.76 → 3.96 | 3.91 → 3.35 | 5.11 → 4.75 |
+| CrocellKit overhead | 4.29 → 3.06 | 5.65 → 5.73 | 5.01 → 4.14 | 7.47 → 7.08 |
+| Big Rusty | 2.87 → 0.53 | 3.29 → 2.82 | 3.56 → 1.47 | 4.67 → 3.59 |
+| Paiste | 5.22 → 3.39 | 4.71 → 4.11 | 5.92 → 4.26 | 6.04 → 4.70 |
+
+Above 1.5 kHz, divide integrated power by peak 2 ms mean power.
+Solved equivalent duration rises from 17.6 to 21.9 ms, compared
+with 21.7 ms close and 27.8 ms overhead on CrocellKit. The peak
+still arrives around 26 ms. CrocellKit's time evolution remains
+a weak point, despite closer overall spectra.
+
+The first 20 seconds of BebopJazz, CoolJazz, LatinJazz, ModalJazz
+and SwingJazz contain 93 MDB pedal annotations. Across consecutive
+ten-second mixes, six-band error stays at 2.47 dB then increases
+from 4.05 to 4.11 dB. Averaging across individual 10 ms windows
+with a −30 dB floor gives 5.11 → 5.10 and 5.83 → 5.83 dB. The
+isolated improvement has no clear full-mix advantage. The human
+listening round predates these changes.
+
+All 132 solved comparison renders were finite. Only the three
+pedal closures changed relative to 156890b76.

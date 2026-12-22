@@ -294,14 +294,20 @@ impl Voice {
             self.hoop[3].configure(clutch, 0.49, 0.15);
             self.hoop[4].configure(clutch * (1.48 + 0.48 * p.plate.mount), 0.31, 0.126);
             let vent = self.rim_contact.vent;
+            // Approximate the thin air gap's first radial pressure mode.
+            // Interpolate the first nonzero rigid (J1) and open (J0)
+            // boundary roots using the seat and perforation leakage.
+            let root = 3.83171 + (2.40483 - 3.83171) * vent;
+            let radial = root * placement::SOUND_SPEED / (TAU * 0.0127 * p.size);
+            self.rim_contact.air.configure(radial, 0.015, 0.011);
             // Foot motion also loads the lower stand through the linkage.
             // Opposite residues model relative motion at the clutch. The
             // low thump builds after impact as the two modes dephase.
-            self.hoop[0].configure(61., 0.28, 0.55);
-            self.hoop[2].configure(75., 0.28, -0.54);
+            self.hoop[0].configure(61., 0.28, 0.484);
+            self.hoop[2].configure(75., 0.28, -0.475);
             self.hoop[1].configure(
                 (165. + 90. * vent) * 14. / p.size,
-                0.42 - 0.07 * vent,
+                0.147 - 0.024 * vent,
                 0.33 - 0.06 * vent,
             );
         }
@@ -584,7 +590,7 @@ impl Voice {
             let clutch = pulse + 0.75 * self.wash.grazing * (impulse * attack - pulse);
             stand.y[0] = (stand.y[0] + 0.23 * pulse).min(1.5);
             for upper in &mut self.hoop[PEDAL_RESONANCES..] {
-                upper.y[0] = (upper.y[0] + upper.params.weight * clutch).min(1.5);
+                upper.impulse(clutch);
             }
             // Separate the short stick contact from flexural vibration.
             self.wash.directional = (self.wash.directional + attack * impulse).min(1.5);
@@ -805,14 +811,46 @@ mod tests {
     }
 
     #[test]
-    fn clutch_follows_the_top_plate_without_retriggering_on_a_pedal_note() {
+    fn pedal_loads_clutch_and_radial_pressure_on_collision_then_retunes_in_place() {
         let mut p = Kit::default().pieces[HAT];
         p.open = 0.;
+        p.plate.tilt_deg = 0.;
+        p.plate.seat = 0;
+        p.holes = 0;
         let mut v = Voice::new(HAT, p);
         v.foot(0.9);
         for band in &v.hoop[PEDAL_RESONANCES..] {
             assert_eq!(band.y, [0.; 2]);
         }
+        for _ in 0..96 {
+            v.frame(p, 0.);
+        }
+        for band in &v.hoop[PEDAL_RESONANCES..] {
+            assert_ne!(band.x, [0.; 2]);
+        }
+        let air = v.rim_contact.air;
+        assert_ne!(air.x, [0.; 2]);
+        for edit in [0, 1] {
+            if edit == 0 {
+                p.size += 2.;
+            } else {
+                p.plate.seat = 1;
+            }
+            let mut revised = Voice::new(HAT, p);
+            let hz = revised.rim_contact.air.params.hz;
+            assert!(hz < v.rim_contact.air.params.hz);
+            v.retune(&mut revised, p);
+            assert_eq!(v.rim_contact.air.params.hz, hz);
+            assert_eq!(v.rim_contact.air.x, air.x);
+            assert_eq!(v.rim_contact.air.y, air.y);
+        }
+    }
+
+    #[test]
+    fn clutch_follows_the_top_plate_on_stick_contact() {
+        let mut p = Kit::default().pieces[HAT];
+        p.open = 0.;
+        let mut v = Voice::new(HAT, p);
         v.hit(p, 0.64, 0.73, 0.);
         for _ in 0..96 {
             v.frame(p, 0.);
@@ -1978,7 +2016,7 @@ impl Wash {
         let attack = contact * tip * (grain - self.smooth);
         // The foot and stick excite the same upper bending clusters.
         // Keep the rim response out of the stick hardness filter.
-        let rim = 0.65 * burst * hiss;
+        let rim = 0.29 * burst * hiss;
         // The lowest group of bending waves is constrained by the
         // other plate. Its short-wave neighbours remain mobile.
         self.bands[0].y[0] -= self.bands[0].params.weight * 0.83 * contact * hiss * stick_drive;
@@ -2047,7 +2085,7 @@ impl Wash {
                 stick * wash,
                 pedal
                     + tick
-                    + 0.49 * burst * (foot_noise - self.smooth)
+                    + 0.72 * burst * (foot_noise - 1.2 * self.smooth)
                     + attack
                     + impacts
                     + (1.65 + 2.5 * reflected) * wash * returned[1],
@@ -2645,6 +2683,7 @@ impl Sector {
 
 #[derive(Clone, Default)]
 pub(super) struct RimContact {
+    air: Resonator,
     sectors: [Sector; SECTORS],
     vent: f32,
     level: f32,
@@ -2660,6 +2699,8 @@ impl RimContact {
         self.burst = 0.;
         self.radiation = 0.;
         self.speed = 0.;
+        self.air.x = [0.; 2];
+        self.air.y = [0.; 2];
         for sector in &mut self.sectors {
             sector.countdown = 0;
             sector.pending = 0.;
@@ -2668,6 +2709,7 @@ impl RimContact {
 
     pub(super) fn retune(&mut self, prepared: &Self) {
         self.vent = prepared.vent;
+        self.air.retune(&prepared.air);
         for (s, next) in self.sectors.iter_mut().zip(&prepared.sectors) {
             *s = Sector {
                 pending: s.pending,
@@ -2759,11 +2801,12 @@ impl RimContact {
         modes: &[Mode; PARTS],
         bank: &mut Motion,
         solution: Option<&Solution>,
-    ) -> u16 {
+    ) -> (u16, f32) {
         if !self.active {
-            return 0;
+            return (0, 0.);
         }
         let mut touched = 0;
+        let mut load = 0.;
         self.active = false;
         for (i, s) in self.sectors.iter_mut().enumerate() {
             if s.pending == 0. {
@@ -2777,6 +2820,7 @@ impl RimContact {
             touched |= 1 << i;
             let strength =
                 std::mem::take(&mut s.pending) * (0.46 + 0.54 * self.vent) / SECTORS as f32;
+            load += strength;
             self.level = (self.level + strength).min(1.7);
             let phi = TAU * i as f32 / SECTORS as f32;
             for (k, top) in modes.iter().enumerate().step_by(2) {
@@ -2798,20 +2842,27 @@ impl RimContact {
                 }
             }
         }
-        touched
+        (touched, load)
     }
-    pub fn sound(&mut self, loss: f32) -> f32 {
+    pub fn sound(&mut self, loss: f32, flow: f32) -> Pair {
+        if self.level + self.burst + self.radiation == 0. {
+            return [0.; 2];
+        }
         // Plate contact builds over several milliseconds as the rim
         // sectors meet. Faster closures brighten the burst and exhaust
         // the contact energy sooner. Leave a slower, quieter tail.
         let rate = 0.00008
-            + (0.00036 + 0.00082 * self.speed + 0.00016 * self.vent) * (104. * self.level).min(1.);
+            + (0.00034 + 0.00077 * self.speed + 0.00015 * self.vent) * (104. * self.level).min(1.);
         self.level *= loss * (1. - rate);
         self.burst =
             loss * (self.burst + rate * (self.level * (2.0 + 5.0 * self.speed) - self.burst));
         // The first few sectors move locally before the whole rim
         // radiates. Smooth over another 10 ms, also during retriggers.
         self.radiation = loss * (self.radiation + 0.0021 * (self.burst - self.radiation));
-        self.radiation * (1.22 + 0.10 * self.vent)
+        // Squeeze flow builds as the rim seals, ahead of the diffuse
+        // wash. Reuse the same turbulence for the radial pressure band.
+        self.air.y[0] += self.air.params.weight * self.burst * flow;
+        self.air.step(loss);
+        [self.radiation * (1.22 + 0.10 * self.vent), self.air.x[0]]
     }
 }
