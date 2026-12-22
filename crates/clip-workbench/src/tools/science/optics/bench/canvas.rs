@@ -136,6 +136,19 @@ pub(super) struct Camera {
     zoom: f64,
 }
 impl Camera {
+    pub(super) fn zoom_pct(&self) -> f64 {
+        if self.zoom == 0. {
+            100.
+        } else {
+            self.zoom * 100.
+        }
+    }
+    fn zoom_step(&mut self, factor: f64) {
+        if self.zoom == 0. {
+            self.zoom = 1.;
+        }
+        self.zoom = (self.zoom * factor).clamp(0.025, 60.);
+    }
     fn zoom_under_pointer(&mut self, ui: &Ui, response: &egui::Response, surface: &Surface) {
         if response.hovered()
             && let Some(at) = response.hover_pos()
@@ -245,6 +258,7 @@ impl Bench {
             surface
                 .paint
                 .rect_filled(rect, 5., Color32::from_rgb(6, 9, 14));
+            surface.glow_axes(ui);
         } else {
             surface.grid(ui);
         }
@@ -275,7 +289,7 @@ impl Bench {
             let layer = if part.muted { &muted } else { &surface };
             layer.draw_part(part, ink_for(i));
         }
-        self.inspect_beams(ui, &response, &surface, nm, color);
+        let hover_ray = self.inspect_beams(ui, &response, &surface, nm, color);
         self.image(ui, &surface, reference);
         let handles = surface.handles(&self.project.scene);
         for (i, &point) in handles.iter().enumerate() {
@@ -306,14 +320,25 @@ impl Bench {
             }
         }
         self.draw_probe_readouts(ui, &surface, nm, color);
-        self.draw_rotation_handle(ui, &response, &surface, color);
-        self.draw_aperture_and_focal_handles(ui, &response, &surface, color);
-        self.draw_contour_handles(ui, &response, &surface, color);
+        let mut grip_tip = None;
+        self.draw_rotation_handle(ui, &response, &surface, color, &mut grip_tip);
+        self.draw_aperture_and_focal_handles(ui, &response, &surface, color, &mut grip_tip);
+        self.draw_contour_handles(ui, &response, &surface, color, &mut grip_tip);
         self.draw_snap_hud(ui, &response, &surface, color);
         self.draw_measure_hud(ui, &surface, color);
         self.draw_placement_ghost(ui, &response, &surface, color, sys_focus, reference);
         self.draw_rotation_hud(ui, &response, &surface, color);
-        if let Some(i) = hovered_part
+        if self.glow && glow::disperse(&self.project.scene, self.project.count) {
+            surface.pill(
+                ui,
+                rect.left_top() + vec2(8., 8.),
+                "Glow · dispersion capped (>41 rays)".to_owned(),
+                ui.visuals().weak_text_color(),
+            );
+        }
+        if let Some(tip) = grip_tip {
+            response.clone().on_hover_text(tip);
+        } else if let Some(i) = hovered_part
             && let Some(p) = self.project.scene.get(i)
         {
             if self.grab.is_none() {
@@ -354,15 +379,50 @@ impl Bench {
             ));
         } else if matches!(self.grab, Some(DragMode::Translate { .. })) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if let Some((caption, stokes)) = hover_ray {
+            response
+                .clone()
+                .on_hover_ui(|ui| polarization::draw_ray_hover(ui, &caption, stokes));
         }
         self.component_context_menu(&response, sys_focus);
+        if rect.width() > 260. && rect.height() > 140. {
+            let hud_rect = Rect::from_min_max(
+                egui::pos2(rect.right() - 156., rect.bottom() - 32.),
+                egui::pos2(rect.right() - 6., rect.bottom() - 6.),
+            );
+            let mut hud = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("canvas-hud")
+                    .max_rect(hud_rect),
+            );
+            egui::Frame::new()
+                .fill(view::plot_bg(ui).gamma_multiply(0.88))
+                .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+                .corner_radius(5.)
+                .inner_margin(egui::Margin::symmetric(5, 2))
+                .show(&mut hud, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 3.;
+                        if ui.small_button("−").on_hover_text("Zoom out").clicked() {
+                            self.camera.zoom_step(1. / 1.25);
+                        }
+                        ui.weak(format!("{:.0}%", self.camera.zoom_pct()));
+                        if ui.small_button("+").on_hover_text("Zoom in").clicked() {
+                            self.camera.zoom_step(1.25);
+                        }
+                        if ui.small_button("Fit").on_hover_text("Fit bench").clicked() {
+                            self.camera.fit(&self.project.scene);
+                        }
+                    });
+                });
+        }
         let cursor_xy = response
             .hover_pos()
             .map(|p| surface.unmap(p))
-            .map(|w| format!("   ·   Cursor ({:.1}, {:.1}) mm", w.x, w.y))
+            .map(|w| format!(" · ({:.1}, {:.1}) mm", w.x, w.y))
             .unwrap_or_default();
         ui.weak(format!(
-            "Click a ray or interface to inspect · Drag to move · Shift to rotate · Alt to measure{cursor_xy}"
+            "Click ray · Drag move · Mid-drag pan · Shift rotate · Ctrl free · Alt ruler{cursor_xy}"
         ));
     }
     fn inspect_beams(
@@ -372,7 +432,7 @@ impl Bench {
         surface: &Surface,
         nm: f64,
         color: Color32,
-    ) {
+    ) -> Option<(String, super::light::Stokes)> {
         let clicked = response.clicked() && self.picker.placement.is_none();
         let hover = response.hover_pos().map(|pos| {
             let part = surface.select(&self.project.scene, pos).filter(|&i| {
@@ -393,22 +453,25 @@ impl Bench {
         if let Some(shader) = &surface.glow {
             shader.flush(&surface.paint);
         }
-        if !clicked
+        let hovered_sample = if !clicked
             && self.ray_inspector.target.is_none()
             && self.grab.is_none()
             && let Some(s) = scan.best()
             && hover.is_some_and(|t| t.part.is_none())
         {
-            response.clone().on_hover_ui(|ui| s.hover(ui));
             if let Some(&(_, at)) = s.path.first() {
                 surface.paint.circle_filled(surface.map(at), 3., color);
             }
-        }
+            Some(s.hover_preview())
+        } else {
+            None
+        };
         if clicked {
             self.preview.unpin_detector();
         }
         self.ray_inspector.update(target, scan, clicked);
         self.highlight_path(ui, surface, color);
+        hovered_sample
     }
 
     // Detector replay takes precedence over a pinned section sample.
@@ -706,13 +769,25 @@ impl Bench {
         nm: f64,
     ) {
         self.snap_hud = None;
-        if r.drag_started() || r.clicked() {
+        if r.dragged_by(egui::PointerButton::Middle) {
+            let d = r.drag_delta();
+            self.camera.center =
+                bounded(self.camera.center - V::new(d.x as f64, d.y as f64) / s.scale);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            return;
+        }
+        if r.drag_started_by(egui::PointerButton::Primary)
+            || r.clicked_by(egui::PointerButton::Primary)
+        {
             self.grab = self.begin_drag(r, s);
         }
         if r.drag_stopped() {
             self.grab = None;
         }
-        let Some(point) = r.interact_pointer_pos().filter(|_| r.dragged()) else {
+        let Some(point) = r
+            .interact_pointer_pos()
+            .filter(|_| r.dragged_by(egui::PointerButton::Primary))
+        else {
             return;
         };
         let free = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
@@ -751,6 +826,7 @@ impl Bench {
         r: &egui::Response,
         s: &Surface,
         color: Color32,
+        tip: &mut Option<String>,
     ) {
         let Some(part) = self.project.scene.get(self.selected) else {
             return;
@@ -760,8 +836,7 @@ impl Bench {
             let active = matches!(self.grab, Some(DragMode::Aperture));
             if hovered {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
-                r.clone()
-                    .on_hover_text(format!("Half height {:.1} mm · Drag to resize", part.half));
+                *tip = Some(format!("Half height {:.1} mm · Drag to resize", part.half));
             } else if active {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
             }
@@ -779,7 +854,7 @@ impl Bench {
             let active = matches!(self.grab, Some(DragMode::Focal));
             if hovered {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-                r.clone().on_hover_text(format!(
+                *tip = Some(format!(
                     "Focal length {}{} mm · Drag to adjust (Ctrl: free)",
                     if part.negative { "−" } else { "+" },
                     part.focal
@@ -831,7 +906,14 @@ impl Bench {
         }
         None
     }
-    fn draw_contour_handles(&self, ui: &Ui, r: &egui::Response, s: &Surface, color: Color32) {
+    fn draw_contour_handles(
+        &self,
+        ui: &Ui,
+        r: &egui::Response,
+        s: &Surface,
+        color: Color32,
+        tip: &mut Option<String>,
+    ) {
         let Some(part) = self.project.scene.get(self.selected) else {
             return;
         };
@@ -849,7 +931,7 @@ impl Bench {
             let mh = r.hover_pos().is_some_and(|p| p.distance(gm) <= 9.);
             if mh {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                r.clone().on_hover_text(format!(
+                *tip = Some(format!(
                     "Edge {} bulge {:.2} · Drag to curve, double-click to flatten",
                     i + 1,
                     nodes[i].bulge
@@ -872,7 +954,7 @@ impl Bench {
             let vh = r.hover_pos().is_some_and(|p| p.distance(gv) <= 9.);
             if vh {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-                r.clone().on_hover_text(format!(
+                *tip = Some(format!(
                     "Vertex {} ({:.1}, {:.1}) mm · Drag to reshape",
                     i + 1,
                     nodes[i].x,
@@ -983,7 +1065,14 @@ impl Bench {
             }
         });
     }
-    fn draw_rotation_handle(&self, ui: &Ui, r: &egui::Response, s: &Surface, color: Color32) {
+    fn draw_rotation_handle(
+        &self,
+        ui: &Ui,
+        r: &egui::Response,
+        s: &Surface,
+        color: Color32,
+        tip_out: &mut Option<String>,
+    ) {
         let Some(part) = self.project.scene.get(self.selected) else {
             return;
         };
@@ -993,6 +1082,10 @@ impl Bench {
         let active = matches!(self.grab, Some(DragMode::Rotate { .. }));
         if hovered && !active {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            *tip_out = Some(format!(
+                "Tilt {:.1}° · Drag to rotate (Ctrl: free)",
+                part.angle
+            ));
         } else if active {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
@@ -1340,6 +1433,39 @@ impl Surface {
             .filter(|(_, d)| *d < 16.)
             .map(|(i, _)| i)
     }
+    fn glow_axes(&self, ui: &Ui) {
+        let r = self.rect;
+        let axis_y = self.map(V::zeros()).y;
+        let axis_col = Color32::from_rgba_unmultiplied(120, 145, 175, 42);
+        if r.y_range().contains(axis_y) {
+            self.paint.hline(r.x_range(), axis_y, (1., axis_col));
+        }
+        let base = 10f64.powf((56. / self.scale).log10().floor());
+        let step_mm = [1., 2., 5., 10.]
+            .into_iter()
+            .find(|n| n * base * self.scale >= 56.)
+            .unwrap_or(10.)
+            * base;
+        let bar_px = (step_mm * self.scale) as f32;
+        if bar_px >= 20. && bar_px <= r.width() * 0.4 {
+            let p0 = egui::pos2(r.left() + 12., r.bottom() - 14.);
+            let p1 = egui::pos2(p0.x + bar_px, p0.y);
+            let ink = ui.visuals().weak_text_color().gamma_multiply(0.85);
+            self.paint.line_segment([p0, p1], (1.5, ink));
+            self.paint
+                .line_segment([p0 - vec2(0., 3.), p0 + vec2(0., 3.)], (1.5, ink));
+            self.paint
+                .line_segment([p1 - vec2(0., 3.), p1 + vec2(0., 3.)], (1.5, ink));
+            self.paint.text(
+                egui::pos2(p0.x + bar_px * 0.5, p0.y - 4.),
+                Align2::CENTER_BOTTOM,
+                format!("{step_mm:.0} mm"),
+                FontId::monospace(10.),
+                ink,
+            );
+        }
+    }
+
     fn grid(&self, ui: &Ui) {
         let r = self.rect;
         self.paint.rect_filled(r, 5., view::plot_bg(ui));

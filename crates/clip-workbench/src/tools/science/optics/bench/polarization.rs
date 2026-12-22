@@ -36,11 +36,15 @@ impl Sample {
         format!("{:.1} nm · I {:.5} · OPL {:.4} mm", self.nm, s.i, length)
     }
 
-    pub fn hover(&self, ui: &mut Ui) {
-        ui.label(self.caption());
-        state(ui, self.segment.at(self.fraction).0);
-        ui.weak("Click to pin this path and inspect its interfaces.");
+    pub fn hover_preview(&self) -> (String, super::light::Stokes) {
+        (self.caption(), self.segment.at(self.fraction).0)
     }
+}
+
+pub(super) fn draw_ray_hover(ui: &mut Ui, caption: &str, s: super::light::Stokes) {
+    ui.label(caption);
+    state(ui, s);
+    ui.weak("Click to pin this path and inspect its interfaces.");
 }
 
 pub(super) struct Scan {

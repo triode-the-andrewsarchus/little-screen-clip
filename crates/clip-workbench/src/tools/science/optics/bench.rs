@@ -268,40 +268,55 @@ impl Bench {
     }
     fn layout_menu(&mut self, ui: &mut Ui) {
         let label = match &self.presets.active_preset {
-            Some(name) => format!("Layouts · {name}"),
+            Some(name) => {
+                let mut short: String = name.chars().take(20).collect();
+                if name.chars().count() > 20 {
+                    short.push('…');
+                }
+                format!("Layouts · {short}")
+            }
             None => "Layouts".to_owned(),
         };
-        picker_menu(ui, &label, 480., |ui| {
-            if let Some(action) = self.presets.show(ui) {
-                match action {
-                    preset_browser::Action::NewBench => {
-                        let mut fresh = Project::default();
-                        fresh.imaging.active = self.project.imaging.active;
-                        self.install(fresh);
-                        self.presets.active_preset = None;
-                        self.files.loaded_name = None;
-                    }
-                    preset_browser::Action::Load {
-                        group,
-                        index,
-                        name,
-                        mut project,
-                    } => {
-                        project.imaging.active |= self.project.imaging.active;
-                        if (group, index) == presets::SPLIT_SPOT {
-                            self.page = imaging::Page::Quality;
-                            self.quality = imaging::QualityPanel::polarized(project.scene[0].light);
+        let full = self.presets.active_preset.clone();
+        let resp = ui
+            .scope(|ui| {
+                picker_menu(ui, &label, 480., |ui| {
+                    if let Some(action) = self.presets.show(ui) {
+                        match action {
+                            preset_browser::Action::NewBench => {
+                                let mut fresh = Project::default();
+                                fresh.imaging.active = self.project.imaging.active;
+                                self.install(fresh);
+                                self.presets.active_preset = None;
+                                self.files.loaded_name = None;
+                            }
+                            preset_browser::Action::Load {
+                                group,
+                                index,
+                                name,
+                                mut project,
+                            } => {
+                                project.imaging.active |= self.project.imaging.active;
+                                if (group, index) == presets::SPLIT_SPOT {
+                                    self.page = imaging::Page::Quality;
+                                    self.quality =
+                                        imaging::QualityPanel::polarized(project.scene[0].light);
+                                }
+                                self.install(*project);
+                                self.presets.active_preset = Some(name.to_owned());
+                                self.files.loaded_name = Some(name.to_owned());
+                                self.selected =
+                                    presets::initial_selection(group, index, &self.project.scene);
+                            }
                         }
-                        self.install(*project);
-                        self.presets.active_preset = Some(name.to_owned());
-                        self.files.loaded_name = Some(name.to_owned());
-                        self.selected =
-                            presets::initial_selection(group, index, &self.project.scene);
+                        ui.close();
                     }
-                }
-                ui.close();
-            }
-        });
+                });
+            })
+            .response;
+        if let Some(name) = full {
+            resp.on_hover_text(format!("Active layout: {name}"));
+        }
     }
     fn toolbar(
         &mut self,
@@ -310,32 +325,75 @@ impl Bench {
         photo: &mut super::photo::Photo,
     ) {
         ui.horizontal_wrapped(|ui| {
-            self.layout_menu(ui);
-            self.project_controls(ui, save,photo);
+            if ui
+                .selectable_label(
+                    !self.project.wave.active && !self.project.imaging.active,
+                    "Section",
+                )
+                .clicked()
+            {
+                self.project.wave.active = false;
+                self.project.imaging.active = false;
+            }
+            if ui
+                .selectable_label(
+                    !self.project.wave.active && self.project.imaging.active,
+                    "Full field",
+                )
+                .clicked()
+            {
+                self.project.wave.active = false;
+                self.project.imaging.active = true;
+            }
+            if ui
+                .selectable_label(self.project.wave.active, "Wave optics · 4f")
+                .clicked()
+            {
+                self.project.wave.active = true;
+                self.detached = false;
+                self.preview.clear();
+            }
             ui.separator();
+            self.layout_menu(ui);
+            self.project_controls(ui, save, photo);
             if crate::tools::history(ui, &mut self.undo, &mut self.project) {
                 self.grab = None;
                 self.snap_hud = None;
             }
             ui.separator();
-            if ui.selectable_label(!self.project.wave.active && !self.project.imaging.active,"Section").clicked() {
-                self.project.wave.active=false;
-                self.project.imaging.active=false;
-            }
-            if ui.selectable_label(!self.project.wave.active && self.project.imaging.active,"Full field").clicked() {
-                self.project.wave.active=false;
-                self.project.imaging.active=true;
-            }
-            if ui.selectable_label(self.project.wave.active,"Wave optics · 4f").clicked() {
-                self.project.wave.active=true;
-                self.detached=false;
-                self.preview.clear();
-            }
-            if ui.button("Observer…").on_hover_text("Telescope pupils, eye optics and a subpixel microscope on a snapshot of the preview").clicked(){
+            if ui
+                .button("Observer…")
+                .on_hover_text(
+                    "Telescope pupils, eye optics and a subpixel microscope on a snapshot of the preview",
+                )
+                .clicked()
+            {
                 self.open_observer(photo);
             }
-            if self.project.wave.active { return; }
-            ui.toggle_value(&mut self.glow, "Glow").on_hover_text("Additive beams and polished glass. Dispersive diagrams use extra wavelengths. This can slow drawing. Detector settings stay unchanged.");
+            self.source_menu(ui);
+            self.capture.toolbar(ui);
+            save.export_status(ui, &["optics.json", "optics.lscbench"]);
+        });
+        if self.project.wave.active {
+            return;
+        }
+        self.wave.suspend();
+        ui.horizontal_wrapped(|ui| {
+            if self.project.scene.len() < MAX_PARTS {
+                picker_menu(ui, "+ Component", 512., |ui| self.add_menu(ui));
+            } else {
+                ui.add_enabled(false, egui::Button::new("+ Component"));
+            }
+            if let Some((kind, _)) = self.picker.placement {
+                let name = Part::new(kind, 0.).name();
+                if ui
+                    .button(format!("Placing: {name} ×"))
+                    .on_hover_text("Click on the bench to drop, or press Esc to cancel")
+                    .clicked()
+                {
+                    self.picker.placement = None;
+                }
+            }
             ui.separator();
             let mode = self
                 .project
@@ -357,49 +415,29 @@ impl Bench {
                 }
             }
             ui.separator();
-            if self.project.scene.len() < MAX_PARTS {
-                picker_menu(ui, "+ Component", 512., |ui| self.add_menu(ui));
-            } else {
-                ui.add_enabled(false, egui::Button::new("+ Component"));
-            }
-            if let Some((kind, _)) = self.picker.placement {
-                let name = Part::new(kind, 0.).name();
-                if ui
-                    .button(format!("Placing: {name} ×"))
-                    .on_hover_text("Click on the bench to drop, or press Esc to cancel")
-                    .clicked()
-                {
-                    self.picker.placement = None;
-                }
-            }
+            ui.toggle_value(&mut self.glow, "Glow").on_hover_text(
+                "Additive beams and polished glass. Dispersive diagrams use extra wavelengths. This can slow drawing. Detector settings stay unchanged.",
+            );
             if ui
                 .button("Fit")
-                .on_hover_text("Frame all components · double-click empty space")
+                .on_hover_text("Frame all components · double-click empty space · F")
                 .clicked()
             {
                 self.camera = Default::default();
             }
-            self.source_menu(ui);
-            self.capture.toolbar(ui);
+            ui.weak(format!("{:.0}%", self.camera.zoom_pct()));
             if self.project.photo() || self.detached {
+                ui.separator();
                 ui.toggle_value(&mut self.detached, "Preview window")
-                    .on_hover_text("Show the source and plate in a separate window. Close it to dock them here.");
+                    .on_hover_text(
+                        "Show the source and plate in a separate window. Close it to dock them here.",
+                    );
             }
-            ui.separator();
-            save.export_status(ui, &["optics.json","optics.lscbench"]);
         });
-        if self.project.wave.active {
-            save.export_status(ui, &["optics.json", "optics.lscbench"]);
-            return;
-        }
-        self.wave.suspend();
         if self.project.imaging.active {
             let sequential = self.project.imaging.sequential(&self.project.scene);
             if !sequential {
                 self.page = imaging::Page::Diagram;
-            }
-            if self.project.photo() && !sequential {
-                ui.weak("Full field · Following individual paths").on_hover_text("Image quality, optimization, tolerances and lens ghosts require one sequential lens train.");
             }
             if sequential {
                 ui.horizontal_wrapped(|ui| {
@@ -410,6 +448,14 @@ impl Bench {
                     ui.selectable_value(&mut self.page, imaging::Page::Tolerances, "Tolerances");
                     ui.selectable_value(&mut self.page, imaging::Page::Ghosts, "Ghosts");
                 });
+            } else {
+                egui::Frame::new()
+                    .fill(view::plot_bg(ui))
+                    .corner_radius(4.)
+                    .inner_margin(egui::Margin::symmetric(8, 3))
+                    .show(ui, |ui| {
+                        ui.weak("Full field · Following individual paths — single-train analysis (Quality, Optimize, Tolerances, Ghosts) requires one axial lens train");
+                    });
             }
         }
         if !self.project.imaging.active {

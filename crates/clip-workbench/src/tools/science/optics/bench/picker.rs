@@ -1,6 +1,6 @@
 //! Visual component palette with mini-ray schematics for the optical bench.
 use super::*;
-use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
+use egui::{Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 
 #[derive(Clone, Copy)]
 pub(super) struct ComponentMeta {
@@ -276,6 +276,8 @@ pub(super) struct Picker {
     pub query: String,
     pub place_mode: bool,
     pub placement: Option<(Kind, Option<Emission>)>,
+    category: Option<usize>,
+    last_frame: u64,
 }
 
 pub(super) enum Action {
@@ -287,17 +289,26 @@ impl Picker {
     pub fn show(&mut self, ui: &mut Ui, scene: &[Part]) -> Option<Action> {
         let mut chosen = None;
         let has_plate = scene.iter().any(|p| p.kind == Plate);
+        let frame = ui.ctx().cumulative_pass_nr();
+        let just_opened = self.last_frame == 0 || frame > self.last_frame + 1;
+        self.last_frame = frame;
+        let mut reset_scroll = just_opened;
+        let prev_cat = self.category;
         ui.horizontal(|ui| {
             let search = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .desired_width(210.)
                     .hint_text("Filter components…"),
             );
-            if search.gained_focus() && self.query.is_empty() {
-                ui.ctx().request_repaint();
+            if just_opened && !ui.ctx().text_edit_focused() {
+                search.request_focus();
+            }
+            if search.changed() {
+                reset_scroll = true;
             }
             if !self.query.is_empty() && ui.button("×").on_hover_text("Clear filter").clicked() {
                 self.query.clear();
+                reset_scroll = true;
             }
             ui.separator();
             ui.toggle_value(&mut self.place_mode, "Click-to-place")
@@ -306,16 +317,38 @@ impl Picker {
             );
         });
         ui.add_space(4.);
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.category, None, "All");
+            for (idx, &cat) in CATEGORIES.iter().enumerate() {
+                ui.selectable_value(&mut self.category, Some(idx), cat);
+            }
+        });
+        if self.category != prev_cat {
+            reset_scroll = true;
+        }
+        ui.add_space(4.);
 
         let q = self.query.trim().to_ascii_lowercase();
         let shift = ui.input(|i| i.modifiers.shift);
+        let enter_pick = ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let mut first_allowed: Option<(Kind, Option<Emission>)> = None;
+        let max_h = (ui.ctx().content_rect().height() * 0.56).clamp(200., 410.);
 
-        egui::ScrollArea::vertical()
-            .max_height(430.)
+        let mut scroll = egui::ScrollArea::vertical().id_salt("picker_list");
+        if reset_scroll {
+            scroll = scroll.vertical_scroll_offset(0.);
+        }
+        scroll
+            .max_height(max_h)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 let mut any = false;
-                for &cat in CATEGORIES {
+                for (cat_idx, &cat) in CATEGORIES.iter().enumerate() {
+                    if let Some(sel) = self.category
+                        && sel != cat_idx
+                    {
+                        continue;
+                    }
                     let entries: Vec<&ComponentMeta> = CATALOG
                         .iter()
                         .filter(|m| m.category == cat && matches_query(m, &q))
@@ -331,6 +364,9 @@ impl Picker {
                         ui.horizontal(|ui| {
                             for meta in row {
                                 let allowed = meta.kind != Plate || !has_plate;
+                                if allowed && first_allowed.is_none() {
+                                    first_allowed = Some((meta.kind, meta.emission));
+                                }
                                 if card(ui, meta, allowed, has_plate) {
                                     chosen = Some(if self.place_mode || shift {
                                         Action::ArmPlace(meta.kind, meta.emission)
@@ -347,6 +383,20 @@ impl Picker {
                     ui.weak("No matching optical components.");
                 }
             });
+        if chosen.is_none()
+            && enter_pick
+            && !q.is_empty()
+            && let Some((kind, emission)) = first_allowed
+        {
+            chosen = Some(if self.place_mode || shift {
+                Action::ArmPlace(kind, emission)
+            } else {
+                Action::Insert(kind, emission)
+            });
+        }
+        if chosen.is_some() {
+            self.query.clear();
+        }
         chosen
     }
 }
@@ -398,20 +448,23 @@ fn card(ui: &mut Ui, meta: &ComponentMeta, allowed: bool, has_plate: bool) -> bo
     } else {
         visuals.weak_text_color()
     };
-    p.text(
-        pos2(rect.left() + 6., rect.top() + 48.),
-        Align2::LEFT_TOP,
-        meta.name,
-        FontId::proportional(12.),
-        title_color,
-    );
-    p.text(
-        pos2(rect.left() + 6., rect.top() + 64.),
-        Align2::LEFT_TOP,
-        meta.subtitle,
-        FontId::proportional(10.),
-        visuals.weak_text_color(),
-    );
+    let draw_text = |y_off: f32, text: &str, size: f32, color: Color32| {
+        let mut job = egui::text::LayoutJob::single_section(
+            text.to_owned(),
+            egui::TextFormat::simple(FontId::proportional(size), color),
+        );
+        job.wrap = egui::epaint::text::TextWrapping {
+            max_rows: 1,
+            break_anywhere: true,
+            overflow_character: Some('…'),
+            ..Default::default()
+        };
+        job.wrap.max_width = (rect.width() - 12.).max(20.);
+        let galley = ui.painter().layout_job(job);
+        p.galley(pos2(rect.left() + 6., rect.top() + y_off), galley, color);
+    };
+    draw_text(48., meta.name, 12., title_color);
+    draw_text(64., meta.subtitle, 10., visuals.weak_text_color());
 
     if !allowed && has_plate && meta.kind == Plate {
         response.on_hover_text("Only one receiving plate can exist per bench.");
@@ -420,7 +473,9 @@ fn card(ui: &mut Ui, meta: &ComponentMeta, allowed: bool, has_plate: bool) -> bo
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    response.clicked()
+    let clicked = response.clicked();
+    response.on_hover_text(format!("{}\n{}", meta.name, meta.subtitle));
+    clicked
 }
 
 fn paint_preview(

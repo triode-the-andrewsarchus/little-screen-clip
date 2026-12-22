@@ -220,7 +220,12 @@ impl Capture {
         } else {
             "Single photo"
         };
-        if self.active.is_some() && ui.button(title).clicked() {
+        if self.active.is_some()
+            && ui
+                .button(title)
+                .on_hover_text("Detach active polarization capture and return to a single photo")
+                .clicked()
+        {
             self.single();
         }
     }
