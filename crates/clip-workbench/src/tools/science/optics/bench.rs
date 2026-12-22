@@ -38,6 +38,7 @@ mod wave;
 
 use super::{CHANNELS, accent, value, view};
 use Kind::*;
+pub(super) use controls::{reset_drag, reset_field, reset_value_slider, section};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, vec2};
 use project::{MAX_PARTS, Project};
 use trace::{Emission, Kind, Part, V, crossing, trace};

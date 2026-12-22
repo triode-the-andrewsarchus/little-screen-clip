@@ -94,7 +94,15 @@ impl State {
         config: &crate::AppConfig,
         palette: &crate::AppPalette,
     ) {
-        if index == OPTICS && self.optics.studio(ui, config, palette) {
+        if index == OPTICS {
+            if self.optics.studio(ui, config, palette) {
+                return;
+            }
+            let height = ui.available_height();
+            ui.push_id(("science", index), |ui| {
+                self.optics
+                    .show(ui, slots.and_then(|s| s.left_hand()), height);
+            });
             return;
         }
         let height = ui.available_height();
@@ -107,9 +115,6 @@ impl State {
                     1 => self.chemistry.formula(ui),
                     2 => self.constants.show(ui, height, &mut self.expression),
                     3 => self.sky.show(ui),
-                    OPTICS => self
-                        .optics
-                        .show(ui, slots.and_then(|s| s.left_hand()), height),
                     5 => self.waves.show(ui),
                     SPEAKER_BOX => self.speakers.show(ui, height),
                     _ => {}
@@ -183,18 +188,6 @@ fn field(
                 .max_decimals(6)
                 .suffix(format!(" {unit}")),
         );
-    });
-}
-
-fn ratio(
-    ui: &mut Ui,
-    label: &str,
-    number: &mut f64,
-    default: f64,
-    range: std::ops::RangeInclusive<f64>,
-) {
-    view::value_slider(ui, "−8.8888", number, default, |val| {
-        egui::Slider::new(val, range).text(label).max_decimals(4)
     });
 }
 

@@ -1,5 +1,6 @@
 //! Diffraction and sampling at infinity focus, incoherent monochromatic light.
-use super::{Optics, accent, field, value, view};
+use super::bench::{reset_field, section};
+use super::{Optics, accent, value, view};
 use egui::{Align2, Color32, FontId, Rect, Sense, Shape, Ui, pos2, vec2};
 use std::f64::consts::PI;
 
@@ -42,50 +43,97 @@ fn airy(x: f64) -> f64 {
 }
 impl Optics {
     pub(super) fn diffraction(&mut self, ui: &mut Ui, height: f32) {
-        crate::tools::layout::split(ui, height, 355., |left, right| {
-            left.strong("Camera");
-            field(
-                left,
-                "Focal length",
-                &mut self.focal,
-                1.0..=2000.,
-                "mm",
-                0.5,
+        let left_w = (ui.available_width() * 0.34).clamp(330., 420.);
+        crate::tools::layout::split(ui, height, left_w, |left, right| {
+            left.spacing_mut().item_spacing.y = 6.;
+            let dirty = (self.focal - 50.).abs() > 1e-6
+                || (self.aperture - 2.8).abs() > 1e-6
+                || (self.wavelength - 550.).abs() > 1e-6
+                || (self.sensor - 36.).abs() > 1e-6
+                || (self.height - 24.).abs() > 1e-6
+                || (self.pitch - 4.).abs() > 1e-6;
+            let summary = format!(
+                "{:.0} mm · f/{:.1} · {:.2} µm",
+                self.focal, self.aperture, self.pitch
             );
-            field(
+            section(
                 left,
-                "Aperture · f/",
-                &mut self.aperture,
-                0.5..=128.,
-                "",
-                0.1,
+                "optics-diff-camera",
+                "Camera & sensor",
+                &summary,
+                dirty,
+                true,
+                |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        self.sensor_presets(ui);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("Reset").clicked() {
+                                self.focal = 50.;
+                                self.aperture = 2.8;
+                                self.wavelength = 550.;
+                                self.sensor = 36.;
+                                self.height = 24.;
+                                self.pitch = 4.;
+                            }
+                        });
+                    });
+                    ui.separator();
+                    reset_field(
+                        ui,
+                        "Focal length",
+                        &mut self.focal,
+                        50.,
+                        1.0..=2000.,
+                        "mm",
+                        0.5,
+                    );
+                    reset_field(
+                        ui,
+                        "Aperture (f/)",
+                        &mut self.aperture,
+                        2.8,
+                        0.5..=128.,
+                        "",
+                        0.1,
+                    );
+                    reset_field(
+                        ui,
+                        "Wavelength",
+                        &mut self.wavelength,
+                        550.,
+                        380.0..=780.,
+                        "nm",
+                        1.,
+                    );
+                    reset_field(
+                        ui,
+                        "Sensor width",
+                        &mut self.sensor,
+                        36.,
+                        0.1..=400.,
+                        "mm",
+                        0.1,
+                    );
+                    reset_field(
+                        ui,
+                        "Sensor height",
+                        &mut self.height,
+                        24.,
+                        0.1..=400.,
+                        "mm",
+                        0.1,
+                    );
+                    reset_field(
+                        ui,
+                        "Pixel pitch",
+                        &mut self.pitch,
+                        4.,
+                        0.5..=50.,
+                        "µm",
+                        0.05,
+                    );
+                },
             );
-            field(
-                left,
-                "Wavelength",
-                &mut self.wavelength,
-                380.0..=780.,
-                "nm",
-                1.,
-            );
-            field(
-                left,
-                "Sensor width",
-                &mut self.sensor,
-                0.1..=400.,
-                "mm",
-                0.1,
-            );
-            field(
-                left,
-                "Sensor height",
-                &mut self.height,
-                0.1..=400.,
-                "mm",
-                0.1,
-            );
-            field(left, "Pixel pitch", &mut self.pitch, 0.5..=50., "µm", 0.05);
-            left.separator();
             self.equivalence(left);
             let model = Sampling {
                 pitch: self.pitch,
@@ -97,7 +145,7 @@ impl Optics {
                     ui,
                     "Airy diameter",
                     format!(
-                        "{:.2} µm · {:.2} pixels",
+                        "{:.2} µm · {:.2} px",
                         model.diameter(n),
                         model.diameter(n) / self.pitch
                     ),
@@ -109,63 +157,91 @@ impl Optics {
                     format!("{:.1}%", 100. * model.contrast(n)),
                 );
             });
-            let chart_h = (height - 100.).max(320.);
-            let side = (chart_h * 0.5)
-                .min(right.available_width() * 0.55)
-                .clamp(155., 440.);
-            right.horizontal(|ui| {
-                let stride = model.spot(ui, side, n);
-                ui.vertical(|ui| {
-                    ui.strong("Sensor sampling");
-                    value(ui, "Nyquist", format!("{:.1} lp/mm", model.nyquist()));
-                    value(
-                        ui,
-                        "Optical cutoff",
-                        format!("{:.1} lp/mm", model.cutoff(n)),
-                    );
-                    value(
-                        ui,
-                        "Two-pixel disk",
-                        format!("f/{:.2}", self.pitch * 2. / model.diameter(1.)),
-                    );
-                    if stride == 1 {
-                        ui.weak("Each square is one pixel.");
-                    } else {
-                        ui.weak(format!("Each square spans {stride} × {stride} pixels."));
-                    }
-                    ui.weak("First dark ring in cyan. Display gamma lifts faint rings.");
+            let sampling_info = |ui: &mut Ui, stride: usize| {
+                ui.strong("Sensor sampling");
+                value(ui, "Nyquist", format!("{:.1} lp/mm", model.nyquist()));
+                value(
+                    ui,
+                    "Optical cutoff",
+                    format!("{:.1} lp/mm", model.cutoff(n)),
+                );
+                value(
+                    ui,
+                    "Two-pixel disk",
+                    format!("f/{:.2}", self.pitch * 2. / model.diameter(1.)),
+                );
+                if stride == 1 {
+                    ui.weak("Each square is one pixel.");
+                } else {
+                    ui.weak(format!("Each square spans {stride} × {stride} pixels."));
+                }
+                ui.weak("First dark ring in cyan. Display gamma lifts faint rings.");
+            };
+            let wide = right.available_width() >= 560.;
+            let spot_budget = if wide {
+                ((height - 96.) * 0.48)
+                    .min(right.available_width() * 0.46)
+                    .clamp(150., 360.)
+            } else {
+                ((height - 160.) * 0.36)
+                    .min(right.available_width() - 20.)
+                    .clamp(140., 280.)
+            };
+            if wide {
+                right.horizontal(|ui| {
+                    let stride = model.spot(ui, spot_budget, n);
+                    ui.vertical(|ui| sampling_info(ui, stride));
                 });
-            });
+            } else {
+                let stride = model.spot(right, spot_budget, n);
+                sampling_info(right, stride);
+            }
+            right.add_space(4.);
             right.strong("Contrast at sensor Nyquist · drag to stop down");
-            model.chart(right, (chart_h - side).max(160.), &mut self.aperture);
+            let chart_h = if wide {
+                (height - spot_budget - 115.).clamp(160., 340.)
+            } else {
+                (height - spot_budget - 230.).clamp(150., 280.)
+            };
+            model.chart(right, chart_h, &mut self.aperture);
         });
     }
     fn equivalence(&self, ui: &mut Ui) {
         let diagonal = self.sensor.hypot(self.height);
         let crop = 36_f64.hypot(24.) / diagonal;
-        value(
+        section(
             ui,
-            "Sensor pixels",
-            format!("{:.1} MP", self.sensor * self.height / self.pitch.powi(2)),
+            "optics-diff-equiv",
+            "Full-frame equivalence",
+            &format!("{crop:.2}× crop"),
+            false,
+            true,
+            |ui| {
+                value(
+                    ui,
+                    "Sensor pixels",
+                    format!("{:.1} MP", self.sensor * self.height / self.pitch.powi(2)),
+                );
+                value(
+                    ui,
+                    "Diagonal FoV",
+                    format!(
+                        "{:.2}°",
+                        2. * (diagonal / (2. * self.focal)).atan().to_degrees()
+                    ),
+                );
+                value(ui, "Crop factor", format!("{crop:.3}×"));
+                ui.separator();
+                ui.strong("Equivalent on 36 × 24 mm");
+                value(ui, "Field of view", format!("{:.2} mm", self.focal * crop));
+                value(
+                    ui,
+                    "Depth of field",
+                    format!("f/{:.2}", self.aperture * crop),
+                );
+                ui.weak("Same position and diagonal framing, at ordinary shooting distances. Exposure still follows the actual f-number.");
+            },
         );
-        value(
-            ui,
-            "Diagonal FoV",
-            format!(
-                "{:.2}°",
-                2. * (diagonal / (2. * self.focal)).atan().to_degrees()
-            ),
-        );
-        value(ui, "Crop factor", format!("{crop:.3}×"));
-        ui.separator();
-        ui.strong("Equivalent on 36 × 24 mm");
-        value(ui, "Field of view", format!("{:.2} mm", self.focal * crop));
-        value(
-            ui,
-            "Depth of field",
-            format!("f/{:.2}", self.aperture * crop),
-        );
-        ui.weak("Same position and diagonal framing, at ordinary shooting distances. Exposure still follows the actual f-number.");
     }
 }
 impl Sampling {
@@ -249,6 +325,26 @@ impl Sampling {
         let here = point(*n);
         p.vline(here.x, axes.y_range(), (1., ink));
         p.circle_filled(here, 4., ink);
+        if response.hovered()
+            && let Some(pos) = response.hover_pos()
+            && axes.contains(pos)
+        {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            let t = ((pos.x - axes.left()) / axes.width()).clamp(0., 1.);
+            let hf = (2_f64.powf(8. * t as f64 - 1.) * 10.).round() / 10.;
+            let hp = point(hf);
+            p.vline(hp.x, axes.y_range(), (1., color.gamma_multiply(0.45)));
+            p.circle_stroke(hp, 4.5, (1.5, color));
+            p.text(
+                pos2((hp.x + 8.).min(axes.right() - 78.), axes.top() + 6.),
+                Align2::LEFT_TOP,
+                format!("f/{hf:.1} · {:.1}%", 100. * self.contrast(hf)),
+                FontId::monospace(11.),
+                ink,
+            );
+        } else if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
         response.on_hover_text("Ideal circular aperture, incoherent light. Lens aberrations, focus errors, sensor filters and pixel integration can reduce real contrast.");
     }
 }
