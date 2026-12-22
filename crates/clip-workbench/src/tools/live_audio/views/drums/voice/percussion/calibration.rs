@@ -179,3 +179,32 @@ fn gong_bloom_builds_after_contact_and_survives_a_second_blow() {
     assert_eq!(v.filtered[0], 0.);
     assert!(!v.ringing());
 }
+
+#[test]
+fn live_pad_hardness_matches_a_fresh_instrument_without_dropping_contact() {
+    for family in [Gong, Handpan, WoodTongue] {
+        let mut p = Kit::default().pieces[ROTO];
+        let mut b = Build::new(family);
+        p.set_build(b);
+        let mut live = Voice::new(FIXED, p);
+        let mut in_contact = live.clone();
+        in_contact.hit(p, 0.36, 0.74, 0.1);
+        in_contact.frame(p, 0.);
+        b.hardness = 0.9;
+        p.set_build(b);
+        let mut fresh = Voice::new(FIXED, p);
+        let mut prepared = fresh.clone();
+        live.retune(&mut prepared, p);
+        let pressure = |v: &Voice| v.soft_impact.as_ref().unwrap().remaining.norm_squared(0);
+        let stored = pressure(&in_contact);
+        in_contact.retune(&mut prepared, p);
+        assert!(stored > 0.);
+        assert_eq!(pressure(&in_contact), stored);
+        for v in [&mut fresh, &mut live] {
+            v.hit(p, 0.36, 0.74, 0.1);
+        }
+        for i in 0..1024 {
+            assert_eq!(live.frame(p, 0.), fresh.frame(p, 0.), "{family:?} at {i}");
+        }
+    }
+}

@@ -14,7 +14,7 @@ pub(super) mod friction;
 pub(super) struct Impact {
     remaining: Axes<PARTS>,
     compression: Option<Axes<PARTS>>,
-    fraction: f32,
+    pub(super) fraction: f32,
     samples: u32,
 }
 impl Impact {

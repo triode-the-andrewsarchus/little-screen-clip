@@ -15,6 +15,10 @@ impl Voice {
         debug_assert_eq!(self.id, prepared.id);
         debug_assert_eq!(self.count, prepared.count);
         self.install_modes(prepared);
+        // Keep momentum in the pad, but follow the new hardness.
+        if let (Some(tip), Some(next)) = (&mut self.soft_impact, &prepared.soft_impact) {
+            tip.fraction = next.fraction;
+        }
         for (pad, next) in self.pads.iter_mut().zip(prepared.pads.iter()) {
             pad.retune(next);
         }
