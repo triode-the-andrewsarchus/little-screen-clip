@@ -563,7 +563,9 @@ impl Voice {
             // A clamped pair transmits some of the tap to the stand.
             // The vented squeeze pulse belongs to pedal closure only.
             let stand = &mut self.hoop[0];
-            let pulse = self.wash.pair_contact * impulse * attack;
+            // A lightly seated top transfers less of the tip impulse
+            // into the stand. Foot strikes use their own impact speed.
+            let pulse = self.wash.pair_contact * impulse * attack * (1. - 0.62 * p.pedal_relief());
             // A rocking upper plate can still load the clutch without
             // transmitting the same impulse through the lower stand.
             let clutch = pulse + 0.75 * self.wash.grazing * (impulse * attack - pulse);

@@ -1481,7 +1481,10 @@ impl Voice {
             // Sliding friction acts over a wider range of gaps than
             // clutch rocking and falls with the remaining normal load.
             let slip = 4. * p.open * pressure;
-            1. - clamp - 0.00032 * pressure * slip.powi(2) * sticking
+            // Light contact still damps through the weight of the top
+            // plate. Reducing preload changes future losses only.
+            1. - clamp * (1. - 0.85 * p.pedal_relief())
+                - 0.00032 * pressure * slip.powi(2) * sticking
         } else {
             1.
         };

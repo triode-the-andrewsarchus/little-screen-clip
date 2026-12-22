@@ -339,6 +339,32 @@ mod tests {
     }
 
     #[test]
+    fn foot_load_is_independent_of_gap_and_legacy_kits_keep_the_firm_stop() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let p = Kit::default().pieces[HAT];
+        let mut h = Harness::builder()
+            .with_size([420., 360.])
+            .with_context_setup(clip_ui::ui_ext::configure_workbench_style)
+            .build_ui_state(
+                move |ui, piece: &mut Piece| super::super::controls::seat(ui, piece, &p),
+                p,
+            );
+        h.get_by_role_and_label(egui::Role::Slider, "Foot pressure")
+            .click();
+        h.run_steps(4);
+        let edited = *h.state();
+        assert!((0.45..=0.55).contains(&edited.foot_pressure));
+        assert_eq!(edited.open, p.open);
+        let mut data = serde_json::to_value(edited).unwrap();
+        assert!(serde_json::from_value::<Piece>(data.clone()).unwrap() == edited);
+        data.as_object_mut().unwrap().remove("foot_pressure");
+        assert_eq!(
+            serde_json::from_value::<Piece>(data).unwrap().foot_pressure,
+            1.
+        );
+    }
+
+    #[test]
     fn second_pedal_uses_the_other_patch_unless_a_second_kick_is_present() {
         let mut d = Drums::default();
         let other = PAD_KEYS.iter().position(|&x| x == 35).unwrap();

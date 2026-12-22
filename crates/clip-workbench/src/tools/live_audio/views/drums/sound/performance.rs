@@ -12,6 +12,7 @@ const FRAME_CAPACITY: usize = 2 * INPUT_BURST + 8;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct PlayingControls {
     pub opening: f32,
+    pub foot_pressure: f32,
     pub grips: [u8; N],
 }
 
@@ -19,8 +20,15 @@ impl PlayingControls {
     pub(super) fn of(state: &Setup) -> Self {
         Self {
             opening: state.kit.pieces[HAT].open,
+            foot_pressure: state.kit.pieces[HAT].foot_pressure,
             grips: state.play.grips,
         }
+    }
+
+    fn restore(self, setup: &mut Setup) {
+        setup.kit.pieces[HAT].open = self.opening;
+        setup.kit.pieces[HAT].foot_pressure = self.foot_pressure;
+        setup.play.grips = self.grips;
     }
 }
 
@@ -106,7 +114,7 @@ pub(in super::super) struct Replay {
     cursor: usize,
     frames: Range<usize>,
     position: Arc<AtomicUsize>,
-    live: Option<(f32, [u8; N])>,
+    live: Option<PlayingControls>,
 }
 
 impl Replay {
@@ -143,20 +151,18 @@ impl Replay {
             self.live = None;
             self.position.store(usize::MAX, Relaxed);
         } else if !self.frames.is_empty() {
-            self.live = Some((msg.setup.kit.pieces[HAT].open, msg.setup.play.grips));
+            self.live = Some(PlayingControls::of(&msg.setup));
             if self.cursor > 0 {
-                msg.setup.kit.pieces[HAT].open = engine.state.kit.pieces[HAT].open;
-                msg.setup.play.grips = engine.state.play.grips;
+                PlayingControls::of(&engine.state).restore(&mut msg.setup);
             }
         }
         engine.change(msg);
     }
 
     fn finish(&mut self, engine: &mut Engine) {
-        if let Some((opening, grips)) = self.live.take() {
+        if let Some(live) = self.live.take() {
             let mut setup = engine.state;
-            setup.kit.pieces[HAT].open = opening;
-            setup.play.grips = grips;
+            live.restore(&mut setup);
             engine.apply(setup, false);
         }
         self.frames.start = self.frames.end;
@@ -178,7 +184,7 @@ impl Replay {
             return;
         }
         self.live
-            .get_or_insert((engine.state.kit.pieces[HAT].open, engine.state.play.grips));
+            .get_or_insert_with(|| PlayingControls::of(&engine.state));
         let frame = self.frames.start;
         self.frames.start += 1;
         self.position.store(self.frames.start, Relaxed);
@@ -344,6 +350,24 @@ mod tests {
         for _ in 0..2400 {
             assert_eq!(live.frame(), replay.frame());
         }
+        // Changing the load on this ringing pair must not add a foot hit.
+        for load in [0., 1., 0.42] {
+            live.contacts.begin(&live.state);
+            setup.kit.pieces[HAT].foot_pressure = load;
+            live.change(Message {
+                setup,
+                action: None,
+            });
+            let [event] = live.contacts.events.as_slice() else {
+                panic!("expected just pressure")
+            };
+            assert_eq!(event.touch.foot_pressure, load);
+            assert!(event.motion.is_none() && event.contact.is_none());
+            event.play_on(&mut replay);
+            for _ in 0..800 {
+                assert_eq!(live.frame(), replay.frame());
+            }
+        }
     }
 
     #[test]
@@ -379,6 +403,7 @@ mod tests {
     fn selection_keeps_hit_coordinates_and_releases_recorded_controls() {
         let mut state = Setup::default();
         state.kit.pieces[HAT].open = 0.7;
+        state.kit.pieces[HAT].foot_pressure = 0.23;
         state.play.angle[SNARE] = 1.2;
         state.play.grips[RIDE] = 91;
         let mut src = Engine::new(state, Default::default());
@@ -406,7 +431,9 @@ mod tests {
         assert_eq!(engine.voices[SNARE].strike, src.voices[SNARE].strike);
         assert_eq!(engine.state.play.grips[RIDE], 91);
         assert_eq!(engine.state.kit.pieces[HAT].open, 0.7);
+        assert_eq!(engine.state.kit.pieces[HAT].foot_pressure, 0.23);
         live.kit.pieces[HAT].open = 0.41;
+        live.kit.pieces[HAT].foot_pressure = 0.35;
         live.kit.pieces[SNARE].damping = 0.9;
         replay.advance(
             &mut engine,
@@ -417,6 +444,7 @@ mod tests {
         );
         assert_eq!(engine.state.kit.pieces[SNARE].damping, 0.9);
         assert_eq!(engine.state.kit.pieces[HAT].open, 0.7);
+        assert_eq!(engine.state.kit.pieces[HAT].foot_pressure, 0.23);
         replay.advance(&mut engine, None);
         assert_eq!(engine.voices[SNARE].serial, 1);
         assert!(engine.state == live);

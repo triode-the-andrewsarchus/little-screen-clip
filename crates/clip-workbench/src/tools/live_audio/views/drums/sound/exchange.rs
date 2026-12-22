@@ -94,6 +94,7 @@ impl Release {
         if let Some(previous) = self.waiting {
             Piece {
                 open: requested.open,
+                foot_pressure: requested.foot_pressure,
                 ..previous
             }
         } else {

@@ -75,7 +75,7 @@ pub(super) fn guided(
     let min = *range.start();
     let max = *range.end();
     ui.horizontal(|ui| {
-        ui.add_sized(
+        let caption = ui.add_sized(
             [105., 24.],
             egui::Label::new(label).halign(egui::Align::LEFT),
         );
@@ -112,6 +112,7 @@ pub(super) fn guided(
         } else {
             draw(ui)
         }
+        .labelled_by(caption.id)
     })
     .inner
 }
@@ -364,6 +365,20 @@ pub(super) fn seat(ui: &mut Ui, p: &mut Piece, base: &Piece) {
         "",
     );
     slider(ui, "Open", &mut p.open, 0., 1., base.open, "");
+    let mut pressure = 100. * p.foot_pressure;
+    let load = guided(
+        ui,
+        "Foot pressure",
+        &mut pressure,
+        0.0..=100.,
+        100. * base.foot_pressure,
+        " %",
+        None,
+    );
+    if load.changed() {
+        p.foot_pressure = pressure * 0.01;
+    }
+    load.on_hover_text("At zero opening, rest the cymbals together for a longer ring or press firmly for a shorter tick. Pressure fades out by 10% opening.");
 }
 pub(super) fn contour(ui: &mut Ui, p: &mut Piece, base: &Piece) {
     let g = &mut p.plate;
@@ -436,7 +451,12 @@ fn metal_controls(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece, custom: b
             }
             seat(ui, p, base);
             ui.horizontal_wrapped(|ui| {
-                for (name, v) in [("Tight", 0.), ("Closed", 0.1), ("Loose", 0.4), ("Open", 1.)] {
+                for (name, v) in [
+                    ("Closed", 0.),
+                    ("Sizzle", 0.1),
+                    ("Loose", 0.4),
+                    ("Open", 1.),
+                ] {
                     ui.selectable_value(&mut p.open, v, name);
                 }
             });

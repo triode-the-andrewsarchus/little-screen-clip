@@ -14,6 +14,38 @@ fn on_blank(id: usize, template: Template) -> (Piece, Voice) {
 }
 
 #[test]
+fn foot_pressure_shortens_the_closed_tail_without_changing_a_free_plate() {
+    let (p, solved) = on_blank(HAT, Template::Vintage);
+    for original in [Voice::new(HAT, p), solved] {
+        for open in [0., 0.1, 1.] {
+            let [light, firm] = [0., 1.].map(|foot_pressure| {
+                let piece = Piece {
+                    open,
+                    foot_pressure,
+                    ..p
+                };
+                let mut v = original.clone();
+                v.aperture(piece);
+                v.hit(piece, 0.7, 0.72, 0.);
+                let mut tail = 0.;
+                for frame in 0..7200 {
+                    let [plate, detail] = v.frame(piece, 0.);
+                    if frame >= 4320 {
+                        tail += plate * plate + detail * detail;
+                    }
+                }
+                tail
+            });
+            if open == 0. {
+                assert!(light > 1.5 * firm && firm > 0., "{light} vs {firm}");
+            } else {
+                assert_eq!(light, firm);
+            }
+        }
+    }
+}
+
+#[test]
 fn contact_motion_and_microphone_share_the_solved_axes_even_after_a_second_hit() {
     let (mut p, mut v) = on_blank(CRASH, Template::Vintage);
     let s = v.construction.clone().unwrap();

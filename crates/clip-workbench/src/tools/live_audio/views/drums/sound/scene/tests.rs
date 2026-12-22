@@ -7,6 +7,8 @@ fn pedal_mixer_lugs_and_gain_have_distinct_invalidation_scopes() {
     s.kit.bleed = 0.;
     let mut cache = Cache::new(&s);
     let mut next = s;
+    next.kit.pieces[HAT].foot_pressure = 0.2;
+    assert!(cache.update(&next, &plates, &plates).is_none());
     next.kit.pieces[HAT].open = 0.72;
     next.kit.channels[KICK].trim += 2.;
     next.kit.pieces[SNARE].stick = 2;

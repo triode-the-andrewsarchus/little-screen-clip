@@ -245,6 +245,7 @@ impl Engine {
             self.voices[HAT].pedal(m.from, touch.opening, m.speed);
             self.pedal_age = 0;
         }
+        self.state.kit.pieces[HAT].foot_pressure = touch.foot_pressure;
         if touch.opening != old.opening {
             let hat = &mut self.state.kit.pieces[HAT];
             hat.open = touch.opening;
@@ -731,6 +732,7 @@ impl Stream {
                 let old = engine.state.kit.pieces[HAT].open;
                 let control = PlayingControls {
                     opening: update.gap,
+                    foot_pressure: engine.state.kit.pieces[HAT].foot_pressure,
                     grips: update.pressure,
                 };
                 let pedal = gap_is_pedal_motion(update.action);

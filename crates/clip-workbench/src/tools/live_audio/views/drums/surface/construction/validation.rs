@@ -239,6 +239,7 @@ fn mic_and_pedal_edits_reuse_geometry_and_cancellation_can_interrupt_a_solve() {
     p.azimuth += 5.;
     p.close += 4.;
     p.open = 1. - p.open;
+    p.foot_pressure = 1. - p.foot_pressure;
     assert!(first == make(p));
     p.plate.bottom_ratio += 0.05;
     assert!(first != make(p));

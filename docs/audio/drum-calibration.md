@@ -3709,3 +3709,50 @@ to 2.67/3.07 and short-time spectral error from 4.38/4.75 to
 closed-hat tick is still conspicuous on drummer 2 track 041.
 Use Studio loft for new kits. Keep Studio and the old missing-field
 defaults for saved kits. The listener heard the previous room.
+
+### Load at the closed hi-hat stop
+
+The first listener distinguished resting contact from firm closure.
+A gap of zero previously always used the firm losses. Keep contact
+geometry and the pedal velocity that creates the chick independent of
+this adjustment. Reduce the clamping loss and the portion of stick
+impulse transmitted to the stand as pressure falls. At rest retain
+15% of that loss and 38% of the stand drive to approximate loading
+by the upper cymbal itself. Fade the adjustment out quadratically
+over the first tenth of travel. These are fitted fractions. The
+control cannot recover a player's force in newtons from CC4. Record
+pressure changes independently, including changes within a ringing
+note. Existing kits without this field recall the previous firm stop.
+
+For the closed tip, take median spectra over three velocities against
+ENST 2/006 and 3/007 (five hits each), 24 Big Rusty and 16 Virtuosity
+hits. Use Hann windows from 0–16, 16–43, 43–84 and 84–140 ms and
+band edges of 180, 500, 1400, 1900, 3500, 5200, 7200, 9500 and
+14000 Hz. Average absolute band-share errors equally across sources.
+Compare levels relative to the first window, including the zero at
+onset. Reference microphone distances and actual pedal loads vary.
+
+| Pressure | Solved bands / levels, dB | Calibrated bands / levels, dB |
+| --- | --- | --- |
+| 100% | 2.60 / 2.71 | 3.11 / 2.79 |
+| 75% | 2.53 / 2.80 | 3.04 / 2.71 |
+| 50% | 2.51 / 3.27 | 3.02 / 2.88 |
+| 25% | 2.51 / 4.03 | 3.07 / 3.49 |
+| 0% | 2.66 / 4.96 | 3.28 / 4.33 |
+
+Use 75% for new hats. Lighter loads help some recordings but carry
+too long for others. Also tried reducing the rim collision impulse,
+short-wave damping and effective contact simultaneously. Solved level
+error at rest rose to 7.43 dB. Subtracting a 2–3 sample delayed
+return softened the middle register on ENST but worsened agreement
+with the other libraries. Leave both mechanisms alone.
+
+Against Studio loft at full pressure the 511-hit comparison moves
+from 3.74/4.14/4.24 to 3.71/4.09/4.25 dB close/overhead/mix.
+In the 132 solved comparisons only the nine closed tip, pedal and
+hat roll files changed. This is chiefly a new control over articulation.
+A small mean spectral change is insufficient evidence of perceptual
+equivalence. A separate blind listening round uses eight previously
+unheard reference hits and four new ENST grooves. Those references
+come from existing evaluation collections and are fresh for the
+listener, not held out from engine development.

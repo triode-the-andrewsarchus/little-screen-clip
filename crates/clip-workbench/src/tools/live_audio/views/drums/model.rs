@@ -324,6 +324,9 @@ pub struct Piece {
     pub tip: usize,
     pub holes: usize,
     pub open: f32,
+    /// Extra foot load at the closed stop, from resting to firmly pressed.
+    #[serde(default = "Piece::firm_pedal")]
+    pub foot_pressure: f32,
     pub level: f32,
     pub close: f32,
     // Fraction of shell depth from the batter head. Preserve the
@@ -546,6 +549,16 @@ impl Kit {
     }
 }
 impl Piece {
+    fn firm_pedal() -> f32 {
+        1.
+    }
+
+    // Relative unloading of the rim. Blend out through the bottom tenth
+    // of pedal travel, where tilt can still bring the plates into contact.
+    pub fn pedal_relief(&self) -> f32 {
+        (1. - self.foot_pressure) * (1. - 10. * self.open).max(0.).powi(2)
+    }
+
     pub fn standard_rim_tip() -> f32 {
         48.
     }
@@ -607,6 +620,7 @@ impl Piece {
             thickness: [1.0, 1., 1., 1., 1., 1.15, 0.94, 1.4, 0.72, 0.93, 1., 1., 1.][i],
             holes: if preset == 4 { PRACTICE } else { 0 },
             open: 0.09,
+            foot_pressure: if i == HAT { 0.75 } else { Self::firm_pedal() },
             stick: 0,
             tip: 0,
             plate: Plate::factory(i),
@@ -675,6 +689,7 @@ impl Piece {
                 self.damping,
                 self.wire_tension,
                 self.open,
+                self.foot_pressure,
                 self.level,
                 self.radial,
                 self.bottom,
@@ -1369,6 +1384,7 @@ impl Piece {
         // CC4 drives only the primary pedal. Extra hats retain an independent gap.
         if self.copy_of != Some(HAT as u8) {
             prior.open = self.open;
+            prior.foot_pressure = self.foot_pressure;
         }
         prior.midi_note = self.midi_note;
         prior.stick = self.stick;
