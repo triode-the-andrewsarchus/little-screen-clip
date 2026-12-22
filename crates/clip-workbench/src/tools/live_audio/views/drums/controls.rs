@@ -1,13 +1,78 @@
 use super::*;
 use egui::{ComboBox, Slider};
 
-fn hardware_panel(ui: &mut Ui, id: usize, title: &str, ink: Color32, body: impl FnOnce(&mut Ui)) {
-    let key = egui::Id::unique(("drums-part", kind(id)));
-    let rect = ui.scope(|ui| panel(ui, title, ink, body)).response.rect;
+pub(super) fn section(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    title: &str,
+    summary: &str,
+    ink: Color32,
+    default_open: bool,
+    body: impl FnOnce(&mut Ui),
+) -> egui::Rect {
+    let accent = trace_color(ui, ink);
+    let state_id = ui.make_persistent_id(&id_salt);
+    let mut open = ui
+        .data(|d| d.get_temp::<bool>(state_id))
+        .unwrap_or(default_open);
+    let frame = egui::Frame::new()
+        .fill(ui.visuals().faint_bg_color)
+        .corner_radius(7.0)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .inner_margin(egui::Margin::symmetric(8, 6));
+    let resp = frame.show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        let header = ui.horizontal(|ui| {
+            let arrow = if open { "▾" } else { "▸" };
+            let btn = ui.add(
+                egui::Button::new(
+                    egui::RichText::new(format!("{arrow}  {title}"))
+                        .strong()
+                        .color(accent),
+                )
+                .frame(false),
+            );
+            if !summary.is_empty() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.weak(summary);
+                });
+            }
+            btn
+        });
+        if header.inner.clicked() {
+            open = !open;
+            ui.data_mut(|d| d.insert_temp(state_id, open));
+        }
+        if open {
+            ui.add_space(4.0);
+            body(ui);
+        }
+    });
+    resp.response.rect
+}
+
+#[allow(clippy::too_many_arguments)]
+fn hardware_section(
+    ui: &mut Ui,
+    role: usize,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    title: &str,
+    summary: &str,
+    ink: Color32,
+    default_open: bool,
+    body: impl FnOnce(&mut Ui),
+) {
+    let key = egui::Id::unique(("drums-part", role));
     let now = ui.input(|i| i.time);
-    if let Some((start, scroll)) = ui.data(|data| data.get_temp::<(f64, bool)>(key))
-        && now - start < 1.8
-    {
+    let active_jump = ui
+        .data(|data| data.get_temp::<(f64, bool)>(key))
+        .filter(|(start, _)| now - *start < 1.8);
+    let state_id = ui.make_persistent_id(&id_salt);
+    if active_jump.is_some_and(|(_, scroll)| scroll) {
+        ui.data_mut(|d| d.insert_temp(state_id, true));
+    }
+    let rect = section(ui, id_salt, title, summary, ink, default_open, body);
+    if let Some((start, scroll)) = active_jump {
         if scroll {
             ui.scroll_to_rect(rect, Some(egui::Align::Center));
             ui.data_mut(|data| data.insert_temp(key, (start, false)));
@@ -34,7 +99,7 @@ impl Drums {
         ui.ctx().request_repaint();
     }
 }
-fn pick(ui: &mut Ui, label: &str, v: &mut usize, names: &[&str]) {
+pub(super) fn pick(ui: &mut Ui, label: &str, v: &mut usize, names: &[&str]) {
     ui.horizontal(|ui| {
         ui.add_sized(
             [105., 24.],
@@ -116,7 +181,7 @@ pub(super) fn guided(
     })
     .inner
 }
-fn heads(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
+fn heads(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece, tune_link: Option<&mut usize>) {
     let both = p.two_heads(id);
     for side in 0..if both { 2 } else { 1 } {
         let name = if !both {
@@ -141,6 +206,14 @@ fn heads(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
                 pick(ui, name, &mut p.heads[side], &HEADS);
             }
             tension::target(ui, p, base, id, side);
+        });
+    }
+    if let Some(page) = tune_link {
+        ui.horizontal(|ui| {
+            ui.weak(format!("{} lugs · ±cents balance", p.lugs));
+            if ui.button("Tune lugs →").clicked() {
+                *page = 1;
+            }
         });
     }
 }
@@ -405,76 +478,148 @@ pub(super) fn contour(ui: &mut Ui, p: &mut Piece, base: &Piece) {
         slider(ui, label, value, 0., max, default, "");
     }
 }
-fn metal_controls(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece, custom: bool) {
-    panel(ui, "Cymbal", GOLD, |ui| {
-        if !custom {
-            let selection = profiles::designs(id).iter().find(|d| {
-                let mut candidate = *p;
-                d.apply(&mut candidate);
-                candidate == *p
-            });
-            ComboBox::from_id_salt("cymbal-designs")
-            .width(ui.available_width())
-            .selected_text(selection.map_or("Custom · load design…", |d| d.label))
-            .show_ui(ui, |ui| {
-                for recipe in profiles::designs(id) {
-                    if ui
-                        .button(format!("{}″   {}", recipe.diameter, recipe.label))
-                        .clicked()
-                    {
-                        recipe.apply(p);
-                        ui.close();
-                    }
-                }
-            })
-            .response
-            .on_hover_text(
-                "Replace plate geometry, alloy and mounting. Keep sticks and microphone settings.",
-            );
-        }
-        profiles::profile(ui, id, p, false);
-        stock(ui, id, p, base);
-        if !custom {
-            fitted_plate(ui, id, p, base);
-        }
-        slider(ui, "Damping", &mut p.damping, 0., 1., base.damping, "");
-    });
-    if id == HAT {
-        hardware_panel(ui, HAT, "Pedal & bottom cymbal", AQUA, |ui| {
+#[allow(clippy::too_many_arguments)]
+fn metal_controls(
+    ui: &mut Ui,
+    id: usize,
+    role: usize,
+    p: &mut Piece,
+    base: &Piece,
+    custom: bool,
+    flat: bool,
+    open_hat_gap: &mut u8,
+) {
+    let stock_summary = format!(
+        "{:.1}″ · {:.2} mm · {}",
+        p.size, p.thickness, ALLOYS[p.material]
+    );
+    section(
+        ui,
+        ("cymbal-stock", id),
+        "Plate & Stock",
+        &stock_summary,
+        GOLD,
+        true,
+        |ui| {
             if !custom {
-                pick(
-                    ui,
-                    "Air release",
-                    &mut p.plate.seat,
-                    &["Plain edge", "Four vents", "Rippled edge"],
+                let selection = profiles::designs(role).iter().find(|d| {
+                    let mut candidate = *p;
+                    d.apply(&mut candidate);
+                    candidate == *p
+                });
+                ComboBox::from_id_salt("cymbal-designs")
+                .width(ui.available_width())
+                .selected_text(selection.map_or("Custom · load design…", |d| d.label))
+                .show_ui(ui, |ui| {
+                    for recipe in profiles::designs(role) {
+                        if ui
+                            .button(format!("{}″   {}", recipe.diameter, recipe.label))
+                            .clicked()
+                        {
+                            recipe.apply(p);
+                            ui.close();
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "Replace plate geometry, alloy and mounting. Keep sticks and microphone settings.",
                 );
             }
-            seat(ui, p, base);
-            ui.horizontal_wrapped(|ui| {
-                for (name, v) in [
-                    ("Closed", 0.),
-                    ("Sizzle", 0.1),
-                    ("Loose", 0.4),
-                    ("Open", 1.),
-                ] {
-                    ui.selectable_value(&mut p.open, v, name);
-                }
-            });
-            ui.label(
-                "Hold Shift to press the pedal, then release for a splash. MIDI CC4 also works.",
-            );
-        });
-    }
-    panel(
-        ui,
-        if custom {
-            "Profile & mount"
-        } else {
-            "Shape & finish"
+            if !(custom && flat) {
+                profiles::profile(ui, role, p, false);
+            } else {
+                ui.weak("Flat disc active in Craft (bell/bow/lip bypassed).");
+            }
+            stock(ui, role, p, base);
+            if !custom {
+                fitted_plate(ui, role, p, base);
+            }
+            slider(ui, "Damping", &mut p.damping, 0., 1., base.damping, "");
         },
+    );
+    if role == HAT {
+        let hat_summary = format!("Open {:.0}% · MIDI {open_hat_gap}%", p.open * 100.);
+        hardware_section(
+            ui,
+            HAT,
+            ("cymbal-hat", id),
+            "Pedal & Bottom Cymbal",
+            &hat_summary,
+            AQUA,
+            true,
+            |ui| {
+                if !custom {
+                    pick(
+                        ui,
+                        "Air release",
+                        &mut p.plate.seat,
+                        &["Plain edge", "Four vents", "Rippled edge"],
+                    );
+                }
+                seat(ui, p, base);
+                ui.horizontal_wrapped(|ui| {
+                    for (name, v) in [
+                        ("Closed", 0.),
+                        ("Sizzle", 0.1),
+                        ("Loose", 0.4),
+                        ("Open", 1.),
+                    ] {
+                        ui.selectable_value(&mut p.open, v, name);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.add_sized(
+                        [105., 24.],
+                        egui::Label::new("MIDI open gap").halign(egui::Align::LEFT),
+                    )
+                    .on_hover_text("Opening used when triggering MIDI note 46 without CC4 pedal.");
+                    ui.spacing_mut().slider_width = (ui.available_width() - 112.).clamp(50., 330.);
+                    ui.add(egui::Slider::new(open_hat_gap, 1..=100).suffix("%"));
+                });
+                ui.weak("Hold Shift to close pedal, release for splash. MIDI CC4 also works.");
+            },
+        );
+    }
+    let finish_summary = if custom && flat {
+        format!("Flat · clamp {:.0}%", p.plate.mount * 100.)
+    } else {
+        format!("Bell {:.0}% · Bow {:.2}", p.plate.bell * 100., p.plate.bow)
+    };
+    section(
+        ui,
+        ("cymbal-shape", id),
+        if custom {
+            "Profile & Mount"
+        } else {
+            "Shape & Finish"
+        },
+        &finish_summary,
         AQUA,
+        false,
         |ui| {
-            contour(ui, p, base);
+            if custom && flat {
+                slider(
+                    ui,
+                    "Taper",
+                    &mut p.plate.taper,
+                    0.,
+                    0.75,
+                    base.plate.taper,
+                    "",
+                );
+                slider(
+                    ui,
+                    "Clamp",
+                    &mut p.plate.mount,
+                    0.,
+                    1.,
+                    base.plate.mount,
+                    "",
+                );
+            } else {
+                contour(ui, p, base);
+            }
             if !custom {
                 slider(
                     ui,
@@ -500,44 +645,60 @@ fn metal_controls(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece, custom: b
 }
 fn pedal(ui: &mut Ui, p: &mut Piece) {
     let base = Beater::default();
-    hardware_panel(ui, KICK, "Kick pedal", GOLD, |ui| {
-        pick(ui, "Beater", &mut p.variant, &choices(KICK));
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut p.buried, false, "Rebound")
-                .on_hover_text("Let the beater leave the head so it can ring.");
-            ui.selectable_value(&mut p.buried, true, "Bury beater")
-                .on_hover_text("Hold the beater against the head after impact.");
-        });
-        guided(
+    let summary = format!(
+        "{} · {} · {:.0} g",
+        choices(KICK)[p.variant],
+        if p.buried { "Buried" } else { "Rebound" },
+        p.beater.grams
+    );
+    hardware_section(
+        ui,
+        KICK,
+        "kick-pedal-sec",
+        "Kick Pedal",
+        &summary,
+        GOLD,
+        true,
+        |ui| {
+            pick(ui, "Beater", &mut p.variant, &choices(KICK));
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut p.buried, false, "Rebound")
+                    .on_hover_text("Let the beater leave the head so it can ring.");
+                ui.selectable_value(&mut p.buried, true, "Bury beater")
+                    .on_hover_text("Hold the beater against the head after impact.");
+            });
+            guided(
             ui,
             "Weight",
             &mut p.beater.grams,
             35.0..=150.,
             base.grams,
             " g",
-            [71.,113.,160.],
-        ).on_hover_text("The green band spans 71–113 g in a survey of commercial beaters. Lighter and heavier designs are possible.");
-        slider(
-            ui,
-            "Contact Ø",
-            &mut p.beater.patch_mm,
-            6.,
-            55.,
-            base.patch_mm,
-            " mm",
-        );
-        ui.add_enabled_ui(p.buried, |ui| {
+            [71., 113., 160.],
+        )
+        .on_hover_text("The green band spans 71–113 g in a survey of commercial beaters. Lighter and heavier designs are possible.");
             slider(
                 ui,
-                "Foot pressure",
-                &mut p.beater.pressure,
-                0.,
-                1.,
-                base.pressure,
-                "",
+                "Contact Ø",
+                &mut p.beater.patch_mm,
+                6.,
+                55.,
+                base.patch_mm,
+                " mm",
             );
-        });
-    });
+            ui.add_enabled_ui(p.buried, |ui| {
+                slider(
+                    ui,
+                    "Foot pressure",
+                    &mut p.beater.pressure,
+                    0.,
+                    1.,
+                    base.pressure,
+                    "",
+                );
+            });
+        },
+    );
 }
 pub(super) fn strainer(ui: &mut Ui, p: &mut Piece) {
     let mut engaged = p.wires_engaged();
@@ -556,6 +717,8 @@ pub(super) fn strainer(ui: &mut Ui, p: &mut Piece) {
 
 fn wire_controls(ui: &mut Ui, p: &mut Piece, base: &Piece) {
     ui.horizontal_wrapped(|ui| {
+        strainer(ui, p);
+        ui.separator();
         ui.label("Strands");
         for v in [12, 16, 20, 24, 30, 42] {
             if ui
@@ -595,7 +758,8 @@ fn wire_controls(ui: &mut Ui, p: &mut Piece, base: &Piece) {
 }
 
 fn options(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
-    if kind(id) == KICK {
+    let role = kind(id);
+    if role == KICK {
         ui.horizontal_wrapped(|ui| {
             if ui.selectable_label(p.port == 0., "Sealed").clicked() {
                 p.port = 0.;
@@ -616,27 +780,53 @@ fn options(ui: &mut Ui, id: usize, p: &mut Piece, base: &Piece) {
             );
         }
     }
-    if id == SNARE {
+    if role == SNARE {
         wire_controls(ui, p, base);
     }
     slider(
         ui,
-        if kind(id) == KICK {
-            "Muffling"
-        } else {
-            "Damping"
-        },
+        if role == KICK { "Muffling" } else { "Damping" },
         &mut p.damping,
         0.,
         1.,
         base.damping,
         "",
     );
-    if kind(id) == KICK {
-        pillow(ui, &mut p.liner);
-        felt_strip(ui, &mut p.felt, p.size);
+    if role == KICK {
+        section(
+            ui,
+            "kick-pillow",
+            "Pillow",
+            if p.liner == [0.; 2] { "Out" } else { "Active" },
+            GOLD,
+            p.liner != [0.; 2],
+            |ui| pillow(ui, &mut p.liner),
+        );
+        section(
+            ui,
+            "kick-felt",
+            "Felt strip",
+            if p.felt.active() { "Active" } else { "Out" },
+            GOLD,
+            p.felt.active(),
+            |ui| felt_strip(ui, &mut p.felt, p.size),
+        );
     }
-    dampers(ui, &mut p.gels);
+    let gels_active = p.gels.iter().filter(|g| g.grams > 0.).count();
+    let gels_sum = if gels_active == 0 {
+        "None".to_string()
+    } else {
+        format!("{gels_active} active")
+    };
+    section(
+        ui,
+        ("dampers-sec", id),
+        "Gel dampers",
+        &gels_sum,
+        AQUA,
+        gels_active > 0,
+        |ui| dampers(ui, &mut p.gels),
+    );
 }
 
 fn faces(ui: &mut Ui, label: &str, hint: &str, mut active: [bool; 2]) -> [bool; 2] {
@@ -840,42 +1030,56 @@ impl Drums {
     }
     fn playing_controls(&mut self, ui: &mut Ui, id: usize) {
         let p = &mut self.kit.pieces[id];
-        match p.role(id) {
+        let role = p.role(id);
+        match role {
             KICK => return pedal(ui, p),
             TIMP | TAIKO => return,
             _ => {}
         }
         let mut apply = false;
         let mut audition = false;
-        panel(ui, "Playing", BLUE, |ui| {
-            pick(ui, "Stick", &mut p.stick, &STICKS);
-            if p.brush_span().is_some() {
-                ui.label("Tap to strike · Drag across the surface to sweep");
-                ui.weak("Velocity sets brush pressure during a sweep.");
-            } else {
-                pick(ui, "Contact", &mut p.tip, &TIPS);
-            }
-            apply = ui.button("Apply stick to kit").clicked();
-            if id == SNARE && p.brush_span().is_none() {
-                ui.separator();
-                let normal = Piece::standard_rim_tip();
-                let tip = guided(ui, "Rimshot tip", &mut p.rim_tip, 0.0..=90., normal, "%", None)
-                    .on_hover_text("Distance from the center. Move toward the rim for a thinner, higher ping. Release to play.");
-                audition = tip.drag_stopped() || tip.clicked();
-                ui.horizontal_wrapped(|ui| {
-                    for (label, radius) in [("Deep", 6.), ("Classic", normal), ("Ping", 86.)] {
-                        if ui.selectable_label(p.rim_tip == radius, label).clicked() {
-                            p.rim_tip = radius;
-                            audition = true;
+        let summary = if p.brush_span().is_some() {
+            STICKS[p.stick].to_string()
+        } else {
+            format!("{} · {}", STICKS[p.stick], TIPS[p.tip])
+        };
+        section(
+            ui,
+            ("playing-sec", id),
+            "Playing",
+            &summary,
+            BLUE,
+            !metal(role),
+            |ui| {
+                pick(ui, "Stick", &mut p.stick, &STICKS);
+                if p.brush_span().is_some() {
+                    ui.label("Tap to strike · Drag across the surface to sweep");
+                    ui.weak("Velocity sets brush pressure during a sweep.");
+                } else {
+                    pick(ui, "Contact", &mut p.tip, &TIPS);
+                }
+                apply = ui.button("Apply stick to kit").clicked();
+                if role == SNARE && p.brush_span().is_none() {
+                    ui.separator();
+                    let normal = Piece::standard_rim_tip();
+                    let tip = guided(ui, "Rimshot tip", &mut p.rim_tip, 0.0..=90., normal, "%", None)
+                        .on_hover_text("Distance from the center. Move toward the rim for a thinner, higher ping. Release to play.");
+                    audition = tip.drag_stopped() || tip.clicked();
+                    ui.horizontal_wrapped(|ui| {
+                        for (label, radius) in [("Deep", 6.), ("Classic", normal), ("Ping", 86.)] {
+                            if ui.selectable_label(p.rim_tip == radius, label).clicked() {
+                                p.rim_tip = radius;
+                                audition = true;
+                            }
                         }
-                    }
-                    ui.weak(format!(
-                        "{:.1} cm inside rim",
-                        p.size * 1.27 * (1. - p.rim_tip * 0.01)
-                    ));
-                });
-            }
-        });
+                        ui.weak(format!(
+                            "{:.1} cm inside rim",
+                            p.size * 1.27 * (1. - p.rim_tip * 0.01)
+                        ));
+                    });
+                }
+            },
+        );
         if apply {
             let (stick, tip) = (p.stick, p.tip);
             for (i, piece) in self.kit.pieces.iter_mut().enumerate() {
@@ -891,15 +1095,29 @@ impl Drums {
             self.trigger(self.play.repeat());
         }
     }
-    fn piece_summary(&self, ui: &mut Ui, id: usize, reference: f32) {
+    fn piece_summary(&mut self, ui: &mut Ui, id: usize, reference: f32) {
+        let bank: Vec<usize> = self.kit.bank(self.play.percussion).collect();
+        let pos = bank.iter().position(|&k| k == id);
         ui.horizontal_wrapped(|ui| {
+            if let Some(idx) = pos
+                && bank.len() > 1
+            {
+                if ui.button("◀").on_hover_text("Previous piece").clicked() {
+                    let prev = bank[(idx + bank.len() - 1) % bank.len()];
+                    self.select(prev);
+                }
+                if ui.button("▶").on_hover_text("Next piece").clicked() {
+                    let next = bank[(idx + 1) % bank.len()];
+                    self.select(next);
+                }
+            }
             ui.heading(self.kit.label(id));
-            let role=self.kit.role(id);
+            let role = self.kit.role(id);
             let p = self.kit.pieces[id];
             if !metal(role) {
                 let hz = p.pitch(id);
                 ui.label(
-                    RichText::new(format!("≈ {}  ·  {hz:.1} Hz", note(hz, reference)))
+                    RichText::new(format!("≈ {} · {hz:.1} Hz", note(hz, reference)))
                         .color(trace_color(ui, AQUA)),
                 )
                 .on_hover_text(
@@ -909,10 +1127,14 @@ impl Drums {
                 ui.weak(format!("{:.1}″ · {}", p.size, ALLOYS[p.material]));
             }
             if let Some(last) = self.analysis.last_decay(id) {
-                ui.weak(format!("Last hit  −40 dB  {last}"))
-                    .on_hover_text("Direct mics, relative to the strongest 10 ms block. ≥ means the sound was still above the threshold. Compare hits in Focus → Decay.");
+                ui.weak(format!("−40 dB {last}"))
+                    .on_hover_text("Direct mics, relative to the strongest 10 ms block. ≥ means the sound was still above the threshold. Compare hits in Spectrum / Decay.");
             } else if !metal(role) {
-                let label = if p.felt.active() || p.liner != [0.; 2] { "before muffling inserts" } else if role==KICK { "quiet free ring" } else { "free ring" };
+                let label = if p.felt.active() || p.liner != [0.; 2] {
+                    "before muffling"
+                } else {
+                    "ring"
+                };
                 ui.weak(format!("≈ {:.2} s {label}", p.decay(id)))
                     .on_hover_text("Estimated time for the sustained mode to fall 60 dB. Hard strikes, foot pressure and gel pads can shorten it.");
             }
@@ -928,7 +1150,9 @@ impl Drums {
             self.page = 0;
         }
         if let Some(b) = build {
-            ui.heading(b.family.name());
+            ui.horizontal(|ui| {
+                ui.heading(b.family.name());
+            });
         } else {
             self.piece_summary(ui, id, reference);
         }
@@ -938,26 +1162,51 @@ impl Drums {
             if can_tune {
                 ui.selectable_value(&mut self.page, 1, "Tune");
             }
-            if ui
-                .selectable_value(&mut self.page, 2, "Microphones")
-                .clicked()
-            {
+            if ui.selectable_value(&mut self.page, 2, "Mics").clicked() {
                 self.motion.show_mics = true;
             }
         });
-        ui.add_space(6.);
+        ui.add_space(4.);
         match self.page {
             1 => {
-                if tom(role) && self.page == 1 {
+                if tom(role) {
                     self.toms(ui, reference);
                 }
+                let base = Kit::default().pieces[role];
                 let p = &mut self.kit.pieces[id];
-
-                target(ui, p, role, reference);
+                let target_summary = if p.two_heads(role) {
+                    format!(
+                        "{} · {:.0}/{:.0} Hz",
+                        note(p.pitch(role), reference),
+                        p.edge[0],
+                        p.edge[1]
+                    )
+                } else {
+                    format!("{} · {:.0} Hz", note(p.pitch(role), reference), p.edge[0])
+                };
+                section(
+                    ui,
+                    ("tune-target", id),
+                    "Pitch & Head Targets",
+                    &target_summary,
+                    AQUA,
+                    true,
+                    |ui| {
+                        target_inner(ui, p, &base, role, reference);
+                    },
+                );
                 let mut tap = None;
-                panel(ui, "Balance & measure", GOLD, |ui| {
-                    tap = self.tuner.show(ui, role, p, setup);
-                });
+                section(
+                    ui,
+                    ("tune-balance", id),
+                    "Lug Balance & Live Mic",
+                    &format!("{} lugs", p.lugs),
+                    GOLD,
+                    true,
+                    |ui| {
+                        tap = self.tuner.show(ui, role, p, setup);
+                    },
+                );
                 if let Some(angle) = tap {
                     self.play.angle[id] = angle;
                     self.play.radius[id] = 1. - 2. / p.size;
@@ -978,30 +1227,113 @@ impl Drums {
         }
         self.playing_controls(ui, id);
         let base = Kit::default().pieces[role];
+        let design = self.library.designs.get(&id);
+        let custom = design.is_some_and(|d| d.enabled);
+        let flat = design.is_some_and(|d| d.top.flat);
         let p = &mut self.kit.pieces[id];
         match role {
             HAT..=CHINA => {
                 let old = p.open;
                 metal_controls(
                     ui,
+                    id,
                     role,
                     p,
                     &base,
-                    self.library.designs.get(&id).is_some_and(|d| d.enabled),
+                    custom,
+                    flat,
+                    &mut self.kit.pads.open_hat_gap,
                 );
-                if id == HAT && old != p.open {
+                if role == HAT && old != p.open {
                     self.pedal_open = None;
                 }
             }
             _ => {
-                panel(ui, "Construction", GOLD, |ui| {
-                    dimensions(ui, role, p, &base)
-                });
-                panel(ui, "Heads & tension", AQUA, |ui| heads(ui, role, p, &base));
-                if role == SNARE {
-                    hardware_panel(ui, id, "Response", BLUE, |ui| options(ui, role, p, &base));
+                let shell_summary = if role == ROTO {
+                    format!("{:.0}″ · {} lugs", p.size, p.lugs)
+                } else if percussion(role) {
+                    format!("{:.0}″×{:.0}″ · {} lugs", p.size, p.depth, p.lugs)
                 } else {
-                    panel(ui, "Response", BLUE, |ui| options(ui, role, p, &base));
+                    format!(
+                        "{:.0}″×{:.0}″ · {} · {} lugs",
+                        p.size, p.depth, SHELLS[p.material], p.lugs
+                    )
+                };
+                section(
+                    ui,
+                    ("shell-sec", id),
+                    "Shell & Construction",
+                    &shell_summary,
+                    GOLD,
+                    true,
+                    |ui| {
+                        dimensions(ui, role, p, &base);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.add_sized(
+                                [105., 24.],
+                                egui::Label::new("Lugs").halign(egui::Align::LEFT),
+                            );
+                            for n in [4, 6, 8, 10, 12] {
+                                if ui.selectable_value(&mut p.lugs, n, n.to_string()).changed() {
+                                    p.offsets = [[0; 12]; 2];
+                                }
+                            }
+                        });
+                    },
+                );
+                let heads_summary = if p.two_heads(role) {
+                    format!("{:.0} / {:.0} Hz", p.edge[0], p.edge[1])
+                } else {
+                    format!("{:.0} Hz", p.edge[0])
+                };
+                let mut next_page = self.page;
+                section(
+                    ui,
+                    ("heads-sec", id),
+                    "Heads & Tension",
+                    &heads_summary,
+                    AQUA,
+                    true,
+                    |ui| heads(ui, role, p, &base, Some(&mut next_page)),
+                );
+                self.page = next_page;
+                let resp_summary = if role == SNARE {
+                    if p.wires_engaged() {
+                        format!("{} str · D {:.0}%", p.wires, p.damping * 100.)
+                    } else {
+                        "Wires off".to_string()
+                    }
+                } else if role == KICK {
+                    if p.port > 0. {
+                        format!("Port {:.0}″ · Muffle {:.0}%", p.port, p.damping * 100.)
+                    } else {
+                        format!("Sealed · Muffle {:.0}%", p.damping * 100.)
+                    }
+                } else {
+                    format!("Damping {:.0}%", p.damping * 100.)
+                };
+                let open_default = matches!(role, SNARE | KICK);
+                if role == SNARE {
+                    hardware_section(
+                        ui,
+                        SNARE,
+                        ("resp-sec", id),
+                        "Response & Damping",
+                        &resp_summary,
+                        BLUE,
+                        open_default,
+                        |ui| options(ui, role, p, &base),
+                    );
+                } else {
+                    section(
+                        ui,
+                        ("resp-sec", id),
+                        "Response & Damping",
+                        &resp_summary,
+                        BLUE,
+                        open_default,
+                        |ui| options(ui, role, p, &base),
+                    );
                 }
             }
         }
@@ -1031,6 +1363,21 @@ impl Drums {
                 }
             }
         });
+        let mut jump_room = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut self.motion.show_mics, "Show on 3D stage");
+            if ui
+                .button("Open Room 3D →")
+                .on_hover_text("Inspect this mic's paths and placement inside the 3D Room studio")
+                .clicked()
+            {
+                jump_room = true;
+            }
+        });
+        if jump_room {
+            self.open_room_mic(placement::Destination::Close(id, false));
+            return;
+        }
         pickup::controls(
             ui,
             id,
@@ -1040,61 +1387,93 @@ impl Drums {
             (k.present, &names),
             &mut self.reject,
         );
-        panel(ui, "Whole kit", GOLD, |ui| {
-            slider(
-                ui,
-                "Overheads",
-                &mut k.overhead,
-                0.,
-                1.,
-                default.overhead,
-                "",
-            );
-            overheads(ui, k, id);
-            slider(ui, "Room", &mut k.room, 0., 1., default.room, "");
-            slider(ui, "Mic bleed", &mut k.bleed, 0., 1., default.bleed, "");
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut k.mono, "Check mono");
-                ui.checkbox(&mut k.align, "Align first arrival");
-            });
-        });
+        let kit_sum = format!(
+            "OH {:.0}% · Room {:.0}% · Bleed {:.0}%",
+            k.overhead * 100.,
+            k.room * 100.,
+            k.bleed * 100.
+        );
+        section(
+            ui,
+            "whole-kit-mics",
+            "Kit Global & Overheads",
+            &kit_sum,
+            GOLD,
+            false,
+            |ui| {
+                slider(
+                    ui,
+                    "Overheads",
+                    &mut k.overhead,
+                    0.,
+                    1.,
+                    default.overhead,
+                    "",
+                );
+                overheads(ui, k, id);
+                slider(ui, "Room", &mut k.room, 0., 1., default.room, "");
+                slider(ui, "Mic bleed", &mut k.bleed, 0., 1., default.bleed, "");
+                slider(
+                    ui,
+                    "Sympathy",
+                    &mut k.coupling,
+                    0.,
+                    1.,
+                    default.coupling,
+                    "",
+                );
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut k.mono, "Check mono");
+                    ui.checkbox(&mut k.align, "Align first arrival");
+                });
+            },
+        );
     }
 }
 
-fn target(ui: &mut Ui, p: &mut Piece, id: usize, reference: f32) {
-    panel(ui, "Target note", AQUA, |ui| {
-        pitch_control(ui, p, id, reference);
-        if tom(id) && p.two_heads(id) {
-            ui.horizontal_wrapped(|ui| {
-                for (k, n) in ["Even", "Reso higher", "Short", "Batter higher"]
-                    .iter()
-                    .enumerate()
-                {
-                    let mut example = *p;
-                    example.tune(id, 100., k);
-                    let matched =
-                        (p.edge[0] / p.edge[1] - example.edge[0] / example.edge[1]).abs() < 0.01;
-                    if ui.selectable_label(matched, *n).clicked() {
-                        p.tune(id, p.pitch(id), k);
-                    }
-                }
-            });
-        }
-        if p.two_heads(id) {
-            ui.label(format!(
-                "Batter {:.1} Hz    ·    Resonant {:.1} Hz",
-                p.edge[0], p.edge[1]
-            ));
-        }
+fn target_inner(ui: &mut Ui, p: &mut Piece, base: &Piece, id: usize, reference: f32) {
+    pitch_control(ui, p, id, reference);
+    if tom(id) && p.two_heads(id) {
         ui.horizontal_wrapped(|ui| {
-            ui.label("Lugs");
-            for n in [4, 6, 8, 10, 12] {
-                if ui.selectable_value(&mut p.lugs, n, n.to_string()).changed() {
-                    p.offsets = [[0; 12]; 2];
+            for (k, n) in ["Even", "Reso higher", "Short", "Batter higher"]
+                .iter()
+                .enumerate()
+            {
+                let mut example = *p;
+                example.tune(id, 100., k);
+                let matched =
+                    (p.edge[0] / p.edge[1] - example.edge[0] / example.edge[1]).abs() < 0.01;
+                if ui.selectable_label(matched, *n).clicked() {
+                    p.tune(id, p.pitch(id), k);
                 }
             }
         });
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.add_sized(
+            [105., 24.],
+            egui::Label::new("Lugs").halign(egui::Align::LEFT),
+        );
+        for n in [4, 6, 8, 10, 12] {
+            if ui.selectable_value(&mut p.lugs, n, n.to_string()).changed() {
+                p.offsets = [[0; 12]; 2];
+            }
+        }
     });
+    ui.separator();
+    let both = p.two_heads(id);
+    for side in 0..if both { 2 } else { 1 } {
+        ui.push_id(("tune-target-side", side), |ui| {
+            ui.weak(if !both {
+                "Head tension"
+            } else if side == 0 {
+                "Batter"
+            } else {
+                "Resonant"
+            });
+            tension::target(ui, p, base, id, side);
+        });
+    }
 }
 
 pub(super) fn pitch_control(ui: &mut Ui, p: &mut Piece, id: usize, reference: f32) {
@@ -1128,15 +1507,26 @@ fn inspecting_an_instrument_never_retunes_it() {
     let kit = Kit::default();
     for (id, original) in kit.pieces.iter().enumerate() {
         let mut piece = *original;
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut open_gap = kit.pads.open_hat_gap;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             if metal(id) {
-                metal_controls(ui, id, &mut piece, original, false);
+                metal_controls(
+                    ui,
+                    id,
+                    id,
+                    &mut piece,
+                    original,
+                    false,
+                    false,
+                    &mut open_gap,
+                );
             } else {
                 dimensions(ui, id, &mut piece, original);
-                heads(ui, id, &mut piece, original);
+                heads(ui, id, &mut piece, original, None);
                 options(ui, id, &mut piece, original);
             }
         });
+        out.textures_delta.clear();
         assert!(piece == *original, "{} changed in Build", NAMES[id]);
     }
 }

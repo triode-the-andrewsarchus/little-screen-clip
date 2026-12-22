@@ -299,6 +299,12 @@ impl Drums {
             .on_hover_text(self.play.groove.description());
     }
 
+    pub(super) fn open_room_mic(&mut self, dest: placement::Destination) {
+        self.desk = Desk::Room;
+        self.pad_view.visible = false;
+        self.room.focus_mic(dest);
+    }
+
     pub(super) fn piece_strip(&mut self, ui: &mut Ui) {
         let now = ui.input(|i| i.time);
         egui::ScrollArea::horizontal()

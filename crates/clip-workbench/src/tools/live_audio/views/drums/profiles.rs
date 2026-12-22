@@ -368,10 +368,15 @@ pub fn profile(ui: &mut Ui, id: usize, p: &mut Piece, bottom: bool) {
         FontId::monospace(12.),
         ui.visuals().text_color(),
     );
-    for (n, r, label) in [
-        (0, plate.bell, "Bell · drag sideways to set diameter"),
-        (1, -0.5, "Bow · drag vertically to change height"),
-        (2, 1., "Lip · drag vertically to turn up the edge"),
+    for (n, r, name, label) in [
+        (
+            0,
+            plate.bell,
+            "Bell",
+            "Bell · drag sideways to set diameter",
+        ),
+        (1, -0.5, "Bow", "Bow · drag vertically to change height"),
+        (2, 1., "Lip", "Lip · drag vertically to turn up the edge"),
     ] {
         let center = point(r);
         let handle = ui
@@ -392,6 +397,22 @@ pub fn profile(ui: &mut Ui, id: usize, p: &mut Piece, bottom: bool) {
             center,
             if selected { 7. } else { 5. },
             (2., trace_color(ui, AQUA)),
+        );
+        let (offset, align) = match n {
+            0 => (vec2(0., -11.), Align2::CENTER_BOTTOM),
+            1 => (vec2(0., -11.), Align2::CENTER_BOTTOM),
+            _ => (vec2(-8., -10.), Align2::RIGHT_BOTTOM),
+        };
+        paint.text(
+            center + offset,
+            align,
+            name,
+            FontId::proportional(10.5),
+            if selected {
+                trace_color(ui, AQUA)
+            } else {
+                ui.visuals().weak_text_color()
+            },
         );
         if let Some(pt) = handle.interact_pointer_pos().filter(|_| handle.dragged()) {
             let lift = (base - pt.y) / vertical;

@@ -200,6 +200,11 @@ impl Editor {
             self.target = d;
         }
     }
+    pub(in super::super) fn focus_mic(&mut self, dest: Destination) {
+        self.tab = Tab::Place;
+        self.target = dest;
+        self.focus = Handle::Mic(dest);
+    }
 }
 
 impl Drums {

@@ -60,17 +60,21 @@ impl Tuner {
     }
     fn circle(&mut self, ui: &mut Ui, id: usize, p: &Piece, target: f32) {
         let count = p.lugs;
-        let r = ui.available_width().min(335.) * 0.5;
+        let r = ui.available_width().min(320.) * 0.5;
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), r * 2.), Sense::hover());
         let center = rect.center();
         let painter = ui.painter();
+        let circ = std::f32::consts::TAU * (r * 0.78);
+        let badge_w = (circ / count.max(4) as f32 * 0.86).clamp(32., 46.);
+        let badge_h = if badge_w < 38. { 26. } else { 31. };
+        let badge_font = (badge_w * 0.32).clamp(11.5, 14.5);
         painter.circle_filled(center, r * 0.77, plot_bg(ui));
         painter.circle_stroke(center, r * 0.76, (3., ui.visuals().weak_text_color()));
         for n in 0..count {
             let a = std::f32::consts::TAU * (n as f32 / count as f32 - 0.25);
             let pos = center + egui::Vec2::angled(a) * r * 0.78;
             let hit = ui.interact(
-                Rect::from_center_size(pos, vec2(47., 34.)),
+                Rect::from_center_size(pos, vec2(badge_w, badge_h)),
                 ui.scope_id().with(("lug", n)),
                 Sense::click(),
             );
@@ -103,7 +107,7 @@ impl Tuner {
                     (5., trace_color(ui, ink)),
                 );
             }
-            painter.rect_filled(hit.rect, 7., bg);
+            painter.rect_filled(hit.rect, 6., bg);
             painter.text(
                 pos,
                 Align2::CENTER_CENTER,
@@ -117,7 +121,7 @@ impl Tuner {
                     },
                     |v| format!("{v:.1}"),
                 ),
-                FontId::proportional(15.),
+                FontId::proportional(badge_font),
                 if n == self.lug {
                     ui.visuals().selection.stroke.color
                 } else {

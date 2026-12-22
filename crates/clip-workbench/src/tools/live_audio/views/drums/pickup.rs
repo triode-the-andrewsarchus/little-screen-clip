@@ -75,8 +75,24 @@ pub(super) fn controls(
     for bottom in [false, true] {
         let title = p.mic_names(id)[usize::from(bottom)];
         let ink = if bottom { GOLD } else { AQUA };
-        ui.push_id(title, |ui| {
-            panel(ui, title, ink, |ui| {
+        let initial = p.mic(bottom);
+        let summary = if initial.level == 0.0 {
+            "Off".to_string()
+        } else {
+            let polar_name = Polar::ALL
+                .iter()
+                .find(|(pat, _)| *pat == initial.polar)
+                .map_or("", |(_, n)| *n);
+            format!("{:.0}% · {polar_name}", initial.level * 100.0)
+        };
+        controls::section(
+            ui,
+            ("pickup-mic", id, bottom),
+            title,
+            &summary,
+            ink,
+            !bottom || initial.level > 0.0,
+            |ui| {
                 let mut mic = p.mic(bottom);
                 let base = default.mic(bottom);
                 slider(ui, "Level", &mut mic.level, 0., 1., base.level, "");
@@ -96,8 +112,8 @@ pub(super) fn controls(
                     rejection(ui, geometry, id, (s, names[s]), &mut mic, bottom);
                 }
                 p.position_mic(mic, bottom);
-            })
-        });
+            },
+        );
     }
 }
 

@@ -151,78 +151,95 @@ impl Build {
 pub(super) fn editor(ui: &mut Ui, p: &mut Piece, mut b: Build) {
     let family = b.family;
     let defaults = Build::new(family);
-    panel(ui, "Construction", GOLD, |ui| {
-        let materials = family.materials();
-        ui.horizontal(|ui| {
-            ui.label("Material");
-            egui::ComboBox::from_id_salt("build_material")
-                .selected_text(materials[b.material].0)
-                .show_ui(ui, |ui| {
-                    for (i, m) in materials.iter().enumerate() {
-                        ui.selectable_value(&mut b.material, i, m.0);
-                    }
-                });
-        });
-        if family.pitched() && !family.keys() {
-            egui::ComboBox::from_label("Scale")
-                .selected_text(SCALES[b.scale].0)
-                .show_ui(ui, |ui| {
-                    for (i, s) in SCALES.iter().enumerate() {
-                        ui.selectable_value(&mut b.scale, i, s.0);
-                    }
-                });
-        }
-        for (v, param) in b.body.iter_mut().zip(family.parameters()) {
-            slider(ui, param.0, v, param.1, param.2, param.3, param.4);
-            if param.4 == " MIDI" || param.0 == "Bead rows" {
-                *v = v.round();
+    let materials = family.materials();
+    let const_summary = if family.pitched() && !family.keys() {
+        format!("{} · {}", materials[b.material].0, SCALES[b.scale].0)
+    } else {
+        materials[b.material].0.to_string()
+    };
+    controls::section(
+        ui,
+        ("perc-construction", family as usize),
+        "Construction",
+        &const_summary,
+        GOLD,
+        true,
+        |ui| {
+            controls::pick(
+                ui,
+                "Material",
+                &mut b.material,
+                &materials.iter().map(|m| m.0).collect::<Vec<_>>(),
+            );
+            if family.pitched() && !family.keys() {
+                controls::pick(
+                    ui,
+                    "Scale",
+                    &mut b.scale,
+                    &SCALES.iter().map(|s| s.0).collect::<Vec<_>>(),
+                );
             }
-        }
-    });
-    panel(ui, "Response", AQUA, |ui| {
-        slider(
-            ui,
-            "Hardness",
-            &mut b.hardness,
-            0.,
-            1.,
-            defaults.hardness,
-            "",
-        );
-        slider(ui, "Damping", &mut b.damping, 0., 1., defaults.damping, "");
-        if !matches!(
-            family,
-            Family::Gong | Family::Claves | Family::Cabasa | Family::Cowbell
-        ) {
+            for (v, param) in b.body.iter_mut().zip(family.parameters()) {
+                slider(ui, param.0, v, param.1, param.2, param.3, param.4);
+                if param.4 == " MIDI" || param.0 == "Bead rows" {
+                    *v = v.round();
+                }
+            }
+        },
+    );
+    let resp_summary = format!("H {:.0}% · D {:.0}%", b.hardness * 100., b.damping * 100.);
+    controls::section(
+        ui,
+        ("perc-response", family as usize),
+        "Response",
+        &resp_summary,
+        AQUA,
+        true,
+        |ui| {
             slider(
                 ui,
-                "Coupling",
-                &mut b.coupling,
+                "Hardness",
+                &mut b.hardness,
                 0.,
                 1.,
-                defaults.coupling,
+                defaults.hardness,
                 "",
             );
-        }
-        if family == Family::Gong {
-            ui.separator();
-            ui.strong("Friction mallet");
-            slider(
-                ui,
-                "Ball diameter",
-                &mut b.flumi_mm,
-                20.,
-                80.,
-                defaults.flumi_mm,
-                " mm",
-            );
-            slider(ui, "Grip", &mut b.coupling, 0., 1., defaults.coupling, "");
-            ui.weak("Drag across the gong to rub. Velocity sets pressure. A larger ball favors lower tones.");
-        }
-        if ui.button("Reset instrument").clicked() {
-            b = defaults;
-        }
-    });
+            slider(ui, "Damping", &mut b.damping, 0., 1., defaults.damping, "");
+            if !matches!(
+                family,
+                Family::Gong | Family::Claves | Family::Cabasa | Family::Cowbell
+            ) {
+                slider(
+                    ui,
+                    "Coupling",
+                    &mut b.coupling,
+                    0.,
+                    1.,
+                    defaults.coupling,
+                    "",
+                );
+            }
+            if family == Family::Gong {
+                ui.separator();
+                ui.strong("Friction mallet");
+                slider(
+                    ui,
+                    "Ball diameter",
+                    &mut b.flumi_mm,
+                    20.,
+                    80.,
+                    defaults.flumi_mm,
+                    " mm",
+                );
+                slider(ui, "Grip", &mut b.coupling, 0., 1., defaults.coupling, "");
+                ui.weak("Drag across the gong to rub. Velocity sets pressure. A larger ball favors lower tones.");
+            }
+            if ui.button("Reset instrument").clicked() {
+                b = defaults;
+            }
+        },
+    );
     p.set_build(b);
 }
 

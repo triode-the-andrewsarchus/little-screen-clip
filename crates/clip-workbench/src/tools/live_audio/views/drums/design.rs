@@ -130,7 +130,7 @@ impl Drums {
     pub(super) fn design_link(&mut self, ui: &mut Ui, id: usize) {
         ui.horizontal_wrapped(|ui| {
             if ui
-                .button("Design cymbal…")
+                .button("Sculpt in Craft →")
                 .on_hover_text("Cutouts, hammering, lathing and vibration modes")
                 .clicked()
             {
