@@ -1228,6 +1228,11 @@ impl Voice {
             self.pedal_rim = Some(0);
             self.ring = ring;
         }
+        // Partial CC4 travel can load the stand and schedule a rim
+        // contact without crossing the replay marker threshold.
+        if close * speed > 0. || splash > 0. {
+            self.moving = self.count;
+        }
         self.rim_contact.press(close * speed, release, speed);
         self.rasp = (self.rasp + splash).min(1.65);
         self.wash.rebound = (self.wash.rebound + 1.44 * splash).min(1.65);
@@ -1436,6 +1441,9 @@ impl Voice {
             self.head_tip = Default::default();
             if let Some(gap) = &mut self.aperture {
                 gap.settle(&mut self.bank);
+                self.rim_contact.rest();
+                self.rasp = 0.;
+                self.pedal_rim = None;
             }
             self.moving = 0;
             self.kick_load = 0.;

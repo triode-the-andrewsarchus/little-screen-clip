@@ -1197,6 +1197,30 @@ mod tests {
         assert_eq!(voice.pedal_rim, None);
     }
     #[test]
+    fn retiring_mid_closure_cancels_delayed_impacts_and_air_pressure() {
+        let mut p = Kit::default().pieces[HAT];
+        p.plate.tilt_deg = 2.;
+        p.open = 0.;
+        for (gap, frames) in [(0.12, 0), (0., 16), (0., 960)] {
+            let mut v = Voice::new(HAT, p);
+            v.pedal(0.8, gap, 0.9);
+            for _ in 0..frames {
+                v.frame(p, 0.);
+            }
+            assert!(v.rim_contact.active || v.rim_contact.radiation > 0.);
+            v.retire();
+            assert!(v.pedal_rim.is_none());
+            for _ in 0..1024 {
+                // Keep the voice awake without applying another impulse.
+                assert_eq!(v.frame(p, 0.01), [0.; 2]);
+            }
+            v.foot(0.7);
+            v.frame(p, 0.);
+            assert_eq!(v.pedal_rim, Some(1));
+        }
+    }
+
+    #[test]
     fn seat_tilt_spreads_contact_and_a_rebound_cancels_pending_collisions() {
         let mut p = Kit::default().pieces[HAT];
         p.plate.tilt_deg = 0.;
@@ -2630,6 +2654,18 @@ pub(super) struct RimContact {
     active: bool,
 }
 impl RimContact {
+    pub(super) fn rest(&mut self) {
+        self.active = false;
+        self.level = 0.;
+        self.burst = 0.;
+        self.radiation = 0.;
+        self.speed = 0.;
+        for sector in &mut self.sectors {
+            sector.countdown = 0;
+            sector.pending = 0.;
+        }
+    }
+
     pub(super) fn retune(&mut self, prepared: &Self) {
         self.vent = prepared.vent;
         for (s, next) in self.sectors.iter_mut().zip(&prepared.sectors) {
