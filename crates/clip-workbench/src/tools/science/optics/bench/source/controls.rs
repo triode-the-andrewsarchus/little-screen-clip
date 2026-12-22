@@ -277,7 +277,13 @@ impl Editor {
 
     fn groups(&mut self, ui: &mut Ui, d: &mut Design, item: Option<&crate::ClipItem>) {
         let label = match d.groups {
-            Groups::Uniform => "Uniform A",
+            Groups::Uniform => {
+                if d.invert {
+                    "Uniform B"
+                } else {
+                    "Uniform A"
+                }
+            }
             Groups::Brightness => "Brightness",
             Groups::Color => "By color",
             Groups::Mask => "Mask file",
@@ -287,7 +293,7 @@ impl Editor {
             "source-groups",
             "Material segmentation",
             label,
-            d.groups != Groups::Uniform,
+            d.groups != Groups::Uniform || d.invert,
             true,
             |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -328,9 +334,14 @@ impl Editor {
                     }
                     Groups::Uniform => {}
                 }
-                if d.groups != Groups::Uniform {
-                    ui.checkbox(&mut d.invert, "Swap regions");
-                }
+                ui.checkbox(
+                    &mut d.invert,
+                    if d.groups == Groups::Uniform {
+                        "Use material B"
+                    } else {
+                        "Swap regions"
+                    },
+                );
             },
         );
     }
