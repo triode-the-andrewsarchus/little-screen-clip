@@ -8,7 +8,7 @@ The tests in `voice/percussion.rs` exercise the resonator before microphones, ro
 
 | Factory construction | Mode zero (Hz) | Peak | Body RMS |
 | --- | ---: | ---: | ---: |
-| Gong | 101.6 | 0.232 | 0.1139 |
+| Gong | 95.8 | 0.210 | 0.1034 |
 | Bongos | 349.4 | 0.566 | 0.1260 |
 | Djembe | 153.5 | 0.466 | 0.1464 |
 | Cabasa | 1974.8 | 0.177 | 0.0324 |
@@ -4578,3 +4578,63 @@ improved from 2.68 to 2.50 dB but both Paiste groups and Crocell
 close worsened (1.73/1.60/2.50 to 1.76/1.65/2.62 dB). Neither
 experiment is enabled. Independent random tuning on every stroke
 would damage the observed stability of the lower partials.
+
+### Gong bloom after blind listening
+
+The listener identified the 24″ render by its sharp onset and stationary,
+synth-like tone. The previous six-by-42 cyclic exchange could only pair
+each upper mode with one low mode, and only on the first axis. The new
+exchange samples both axes where present, using the existing deterministic
+grain. A rotation preserves kinetic energy in the unit-mass bank. The
+second stage of the mallet impulse models compression before release.
+Strong low-mode motion gradually opens up a broader range of interactions,
+including transfer via intermediate modes. This is a reduced model.
+The grouped frequency ratios, directional weights, energy threshold and
+roughly 0.67 s response time are empirical.
+
+Run `python scripts/compare_percussion.py --gong REF_DIR OLD_DIR NEW_DIR`
+with the three Gongs Unlimited demos in the manifest. The dry fixtures
+use strength 0.72 and radius fraction 0.42. At 24 kHz, align to 9% of
+the 45 Hz high-passed peak in the first 180 ms. Window boundaries are
+0, 30, 160, 400, 900, 1650 and 2700 ms. Each window contributes its
+mean square relative to the first 400 ms and five fractions of total
+Hann spectral power with boundaries at 30, 150, 340, 700, 1600 and
+4000 Hz. Error averages the 36 absolute dB differences. Rise measures
+the change in the 700–1600 Hz share from 30–160 to 900–1650 ms.
+
+| Opening strike | Error before → after (dB) | Recorded rise (dB) | Simulated rise before → after (dB) |
+| --- | ---: | ---: | ---: |
+| 24″ Atlantis Wind | 4.9 → 1.9 | +12.8 | −5.0 → +8.4 |
+| 32″ Temple Wind | 6.0 → 2.8 | +17.5 | −5.7 → +4.9 |
+| 40″ Chau | 6.3 → 2.8 | +3.0 | −5.8 → +5.3 |
+
+These are development examples. The 24″ hit sounds rounder, with more
+movement after contact. The 32″ swell remains too weak. Mean error in
+the 30–150 Hz share rose from 0.8 to 1.2 dB. On 12 additional level
+rises in the first 65 seconds of the same demos, using just the first
+five windows, error at fixed strength 0.72 rose from 4.90 to 5.39 dB.
+At full strength it stayed near 5.05 dB.
+
+As a separate check after fitting, take the first five rises of at
+least 7 dB across 100 ms, spaced at least four seconds apart, between
+80 and 240 seconds in each demo. The 32″ yielded none. Compare the
+same two fixed strengths without choosing one per excerpt.
+
+| Later excerpts | Error at 0.72 (dB) | Error at 1.0 (dB) |
+| --- | ---: | ---: |
+| 24″ at 83.72, 92.12, 100.33, 114.46, 121.24 s | 6.63 → 7.94 | 6.37 → 4.93 |
+| 40″ at 115.55, 152.91, 219.95, 226.91, 231.69 s | 9.93 → 12.72 | 9.63 → 8.37 |
+
+These excerpts contain lingering notes and changes in playing technique.
+The last three Chau excerpts have a sustained, sliding tone. There is
+no known strike velocity or clean onset for each. These results show
+sensitivity to the input and leave dynamic calibration open. They do
+not establish an improvement across the whole performance.
+
+The shared plate changes friction playing too. On the 20″ and 30″
+constant-speed arcs, the strongest 1–3 s components with the 60 mm
+ball remain at 102.5 and 64.5 Hz. With the 30 mm ball they move from
+500 and 66 Hz to 289 and 184 Hz. The available recordings lack matching
+hand motion and pressure, so these changes are unverified. All 61 dry
+fixtures remained finite and audible. The 52 non-gong WAVs were byte
+identical to the listening deck.

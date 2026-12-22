@@ -13,6 +13,7 @@ pub(super) mod friction;
 #[derive(Clone, Default)]
 pub(super) struct Impact {
     remaining: Axes<PARTS>,
+    compression: Option<Axes<PARTS>>,
     fraction: f32,
     samples: u32,
 }
@@ -20,19 +21,33 @@ impl Impact {
     pub(super) fn cancel(&mut self) {
         self.samples = 0;
         self.remaining.clear(PARTS);
+        if let Some(pad) = &mut self.compression {
+            pad.clear(PARTS);
+        }
     }
     fn step(&mut self, bank: &mut Motion, count: usize) {
         if self.samples == 0 {
             return;
         }
         self.samples -= 1;
-        bank.impulse(count, &self.remaining, self.fraction);
+        // Two stages for a padded gong mallet. Pressure rises as the
+        // pad compresses, instead of peaking on the very first sample.
+        let pulse = if let Some(pad) = &mut self.compression {
+            for k in 0..count {
+                pad.first[k] += self.fraction * (self.remaining.first[k] - pad.first[k]);
+                pad.second[k] += self.fraction * (self.remaining.second[k] - pad.second[k]);
+            }
+            &*pad
+        } else {
+            &self.remaining
+        };
+        bank.impulse(count, pulse, self.fraction);
         for k in 0..count {
             self.remaining.first[k] *= 1. - self.fraction;
             self.remaining.second[k] *= 1. - self.fraction;
         }
         if self.samples == 0 {
-            self.remaining.clear(count);
+            self.cancel();
         }
     }
 }
@@ -192,28 +207,53 @@ impl Build {
                     0.085 * n / (1. + n * 0.06),
                 )
             }
-            _ => {
-                let radius = a * 0.005;
-                let bend = speed * b * 0.001 / (TAU * radius.powi(2) * 3.3);
-                let crown = speed * c * 0.01 / (TAU * radius.powi(2));
-                // Effective in-plane stiffness from forming and work hardening.
-                // A flat, thin wind gong still has a membrane-like branch
-                // scaling as 1/D. The former pure bending model scaled as 1/D².
-                let tension = speed * 0.00682 / radius;
-                let root =
-                    (bend * 5.2).hypot(crown * 0.26).hypot(tension) * (1. + (d + e * 0.25) / a);
-                let ratio = 1. + 0.42 * n + 0.007 * n * n + 0.063 * (n * 2.38).sin();
-                // The four-lobed family projects strongly on a turned rim.
-                let w = match k {
-                    0 => 0.56 / (1. + d * 0.32),
-                    4 => 0.48 + 0.032 * d,
-                    8 => 0.63,
-                    _ => 0.39 / (1. + 0.29 * n),
-                };
-                (root * ratio, 29. / (1. + 0.11 * n), w)
-            }
+            _ => self.gong(k),
         }
     }
+
+    fn gong(self, k: usize) -> (f32, f32, f32) {
+        let [diameter, gauge, rise, depth, boss, _] = self.body;
+        let speed = self.speed();
+        let radius = diameter * 0.005;
+        let bend = speed * gauge * 0.001 / (TAU * radius.powi(2) * 3.3);
+        let crown = speed * rise * 0.01 / (TAU * radius.powi(2));
+        // Effective in-plane stiffness from forming and work hardening.
+        let tension = speed * 0.00682 / radius;
+        let root = (bend * 5.2).hypot(crown * 0.26).hypot(tension)
+            * (1. + 0.23 * (depth + boss * 0.25) / diameter);
+
+        // Reduced groups around the second radial branch. These ratios
+        // and radiation weights are fits to wind and turned-rim gongs.
+        // Low angular orders partly cancel across the radiating face.
+        const CLUSTER: [f32; 10] = [4.35, 4.56, 4.68, 4.96, 5.12, 5.51, 6.38, 6.54, 6.93, 7.35];
+        let n = k as f32;
+        let ratio = if (6..16).contains(&k) {
+            CLUSTER[k - 6]
+        } else {
+            1. + 0.42 * n + 0.007 * n * n + 0.063 * (n * 2.38).sin()
+        };
+        let rim = self.gong_rim();
+        let mut decay = 46. / (1. + 0.11 * n);
+        let weight = match k {
+            0 => 0.56 / (1. + depth * 0.32),
+            1..=3 => 0.117 / (1. + 0.29 * n),
+            4 => 0.48 + 0.032 * depth,
+            8 => {
+                decay /= 1. + 25. * rim;
+                1.1
+            }
+            6..=11 => 0.28,
+            12..=15 => 0.46 * (1. + 8. * rim),
+            16..=22 => 0.12,
+            _ => 0.39 / (1. + 0.29 * n),
+        };
+        (root * ratio, decay, weight)
+    }
+
+    fn gong_rim(self) -> f32 {
+        (self.body[3] / self.body[0]).min(0.06)
+    }
+
     // Coupled-mode approximation near the fundamental. In the rotating
     // frame the off-diagonal terms are imaginary and conserve energy.
     // Retain both lossy poles. Absorptive broadening limits the splitting
@@ -423,8 +463,13 @@ impl Voice {
         self.count = b.count();
         self.rub = (b.family == Gong).then(Box::default);
         self.soft_impact = matches!(b.family, Gong | Handpan | WoodTongue).then(|| {
-            let hz = 420. + 3200. * b.hardness * b.hardness;
+            let hz = if b.family == Gong {
+                300. + 2000. * b.hardness.powi(2)
+            } else {
+                420. + 3200. * b.hardness * b.hardness
+            };
             Box::new(Impact {
+                compression: (b.family == Gong).then(Axes::default),
                 fraction: 1. - (-TAU * hz / RATE).exp(),
                 ..Default::default()
             })
@@ -434,7 +479,7 @@ impl Voice {
             let mode = &mut self.modes[k];
             mode.configure(hz, decay * b.decay_scale(), w);
             if b.family == Gong && !k.is_multiple_of(8) {
-                mode.asymmetry = [0.0025 * (k as f32 * 1.73).sin(), 0.001];
+                mode.asymmetry = [0.003 * (k as f32 * 1.73).sin(), 0.003];
             }
             self.bank.phase.set(k, mode.rotation(1.));
             self.bank.inverse_mass[k] = 1.;
@@ -455,11 +500,20 @@ impl Voice {
             _ => r,
         };
         let sharp = b.hardness;
-        let cutoff = (550. + 8500. * sharp * sharp) * (0.6 + v);
+        let cutoff = if b.family == Gong {
+            (300. + 3000. * sharp * sharp) * (0.6 + v)
+        } else {
+            (550. + 8500. * sharp * sharp) * (0.6 + v)
+        };
         let level = if b.family == Cabasa { 0.025 } else { 0.47 };
         for k in 0..self.count {
             let q = b.shape(k, r, angle);
-            let shape = 1. / (1. + (self.modes[k].hz / cutoff).powi(2));
+            let relative = self.modes[k].hz / cutoff;
+            let shape = if b.family == Gong {
+                1. / (1. + relative.powi(6))
+            } else {
+                1. / (1. + relative.powi(2))
+            };
             let pressure = level * v * shape;
             if let Some(tip) = &mut self.soft_impact {
                 tip.samples = 192;
@@ -472,7 +526,7 @@ impl Voice {
         // time and radiation of a hard bar strike differ markedly from
         // a finger on a tuned shell or a padded gong beater.
         let (gain, duration) = match b.family {
-            Gong => (0.11, 0.016),
+            Gong => (0.07, 0.016),
             // Leave a weak scatter tail where the recorded treble lasts
             // past the first contact. Keep the initial energy separate
             // from its lifetime, especially on the paired skins.
@@ -498,24 +552,65 @@ impl Voice {
             _ => {}
         }
     }
-    fn bloom(&mut self, b: Build) {
-        // A rotating pair of low and high mode coordinates exchanges
-        // velocity without a net increase in squared velocity.
-        let intensity = b.body[5] * 0.01;
+    fn bloom(&mut self, b: Build, grain: f32) {
         if self.control_clock.is_multiple_of(32) {
-            self.glide *= 0.994;
-            for (k, mode) in self.modes[..self.count].iter().enumerate() {
-                self.bank
-                    .phase
-                    .set(k, mode.rotation(1. + self.glide / (1. + k as f32)));
+            if self.glide != 0. {
+                self.glide *= 0.994;
+                if self.glide < f32::EPSILON * 0.5 {
+                    self.glide = 0.;
+                }
+                for (k, mode) in self.modes[..self.count].iter().enumerate() {
+                    self.bank
+                        .phase
+                        .set(k, mode.rotation(1. + self.glide / (1. + k as f32)));
+                }
             }
+            // Excess low-mode energy opens up a wider cascade. It takes
+            // time for short waves to build up on a large sheet (about
+            // 0.67 s here). A second blow acts on the ringing plate.
+            // The normalized knee and bandwidth are empirical.
+            let energy = (0..6).map(|k| self.bank.motion_squared(k)).sum::<f32>();
+            let excess = (energy - 0.30).max(0.);
+            let target = excess / (excess + 0.11);
+            self.filtered[0] += 0.001 * (target - self.filtered[0]);
         }
-        let a = self.control_clock as usize % 6;
-        let j = 6 + self.control_clock as usize % (PARTS - 6);
-        let vel = &mut self.bank.y.first;
-        let theta = vel[a] * intensity * 0.029;
-        let (s, c) = theta.sin_cos();
-        (vel[a], vel[j]) = (vel[a] * c - vel[j] * s, vel[j] * c + vel[a] * s);
+        let intensity = b.body[5] * 0.01;
+        if intensity > 0. {
+            let spread = self.filtered[0];
+            let mobility = intensity * (0.12 / (1. + 24. * b.gong_rim()) + 2. * spread);
+            self.scatter_gong(mobility, 1080. + 4200. * spread, grain);
+        }
+    }
+
+    fn scatter_gong(&mut self, mobility: f32, bandwidth: f32, grain: f32) {
+        // Sample one interaction per frame from the unresolved strain
+        // field. A periodic scan locked each upper branch to just one
+        // of the six low modes. Use the existing deterministic grain.
+        let bits = self.noise as usize;
+        let low = bits % 6;
+        let high = 6 + (bits >> 8) % (PARTS - 6);
+        // Let some energy reach the short waves by way of the middle
+        // register. The driving strain still comes from the large modes.
+        let source = if high >= 16 && bits & 0x100000 != 0 {
+            6 + (bits >> 16) % 10
+        } else {
+            low
+        };
+        let [x, y] = self.bank.x.pair(low);
+        let strain = if bits & 0x8000 == 0 { x + y } else { x - y };
+        let angle = mobility * strain * grain / (1. + (self.modes[high].hz / bandwidth).powi(4));
+        // A rotation conserves squared velocity in this unit-mass bank.
+        let (s, c) = angle.sin_cos();
+        let rotate = |v: &mut [f32; PARTS]| {
+            let (a, b) = (v[source], v[high]);
+            v[source] = c * a - s * b;
+            v[high] = s * a + c * b;
+        };
+        rotate(&mut self.bank.y.first);
+        // Axisymmetric families have no sine component.
+        if !source.is_multiple_of(8) && !high.is_multiple_of(8) {
+            rotate(&mut self.bank.y.second);
+        }
     }
     pub(super) fn extra_frame(&mut self, b: Build, drive: f32) -> Pair {
         self.age = self.age.saturating_add(1);
@@ -534,7 +629,7 @@ impl Voice {
                 if let Some(rub) = &mut self.rub {
                     self.force = rub.step(&mut self.bank, self.count);
                 }
-                self.bloom(b);
+                self.bloom(b, noise);
             }
             Cabasa => {
                 // Stochastic bead contacts renew the cylinder modes.

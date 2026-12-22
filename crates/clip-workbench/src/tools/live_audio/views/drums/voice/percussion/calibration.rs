@@ -107,3 +107,75 @@ fn recorded_pitch_and_sustain_landmarks_survive_construction_edits() {
     tongue.body[0] = 57.;
     assert!(tongue.partial(18).2 < tongue.partial(0).2);
 }
+
+#[test]
+fn gong_scattering_connects_both_axes_without_adding_kinetic_energy() {
+    let mut p = Kit::default().pieces[ROTO];
+    p.set_build(Build::new(Gong));
+    let mut v = Voice::new(FIXED, p);
+    // Excite just one asymmetric low mode. A six-step round robin
+    // would only ever feed upper indices congruent to one modulo six.
+    v.bank.x.set(1, [0.25, -0.15]);
+    v.bank.y.set(1, [0.6, 0.8]);
+    for _ in 0..8192 {
+        let grain = v.rand();
+        v.scatter_gong(0.3, 1400., grain);
+    }
+    let y = &v.bank.y;
+    let energy = (0..PARTS).map(|i| y.norm_squared(i)).sum::<f32>();
+    assert!((energy - 1.).abs() < 2e-5, "{energy}");
+    for axis in [&y.first, &y.second] {
+        assert!((6..PARTS).any(|k| k % 6 != 1 && axis[k].abs() > 0.001));
+    }
+    assert!((0..PARTS).step_by(8).all(|k| y.second[k] == 0.));
+}
+
+#[test]
+fn gong_bloom_builds_after_contact_and_survives_a_second_blow() {
+    let mut b = Build::new(Gong);
+    b.body[0] = 40. * 2.54;
+    b.body[2..5].copy_from_slice(&[4., 6., 14.]);
+    let mut p = Kit::default().pieces[ROTO];
+    p.set_build(b);
+    let mut v = Voice::new(FIXED, p);
+    let upper = |v: &Voice| (16..PARTS).map(|i| v.bank.motion_squared(i)).sum::<f32>();
+    v.hit(p, 0.42, 1., 0.);
+    for _ in 0..256 {
+        v.frame(p, 0.);
+    }
+    let after_contact = upper(&v);
+    let mut isolated = v.clone();
+    b.body[5] = 0.;
+    let mut dry = p;
+    dry.set_build(b);
+    for _ in 0..24000 {
+        v.frame(p, 0.);
+        isolated.frame(dry, 0.);
+    }
+    assert!(upper(&isolated) < after_contact);
+    assert!(upper(&v) > 2. * after_contact);
+    let before = upper(&v);
+    let spread = v.filtered[0];
+    assert!(spread > 0.);
+    v.hit(p, 0.25, 0.72, 1.);
+    assert_eq!(upper(&v), before);
+    assert_eq!(v.filtered[0], spread);
+    v.frame(p, 0.);
+    let compressed = |v: &Voice| {
+        v.soft_impact
+            .as_ref()
+            .unwrap()
+            .compression
+            .as_ref()
+            .unwrap()
+            .first[0]
+    };
+    assert!(compressed(&v) > 0.);
+    v.choke();
+    assert_eq!(compressed(&v), 0.);
+    for _ in 0..24000 {
+        v.frame(p, 0.);
+    }
+    assert_eq!(v.filtered[0], 0.);
+    assert!(!v.ringing());
+}
