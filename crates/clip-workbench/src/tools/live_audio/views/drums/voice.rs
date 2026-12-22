@@ -1154,21 +1154,36 @@ impl Voice {
             3340. * wood * flex,
         ];
         let bearing = (span / 0.15).min(1.);
+        // On a classic shot the shaft bears against the hoop while
+        // the tip loads the head. Favour the short coupled motion over
+        // free stick flex. A deep shot moves the bearing point off the
+        // taper, while a glancing ping barely loads the head. Interpolate
+        // the measured stroke balance over the exposed length of stick.
         let taper = (1. - span / 0.095).max(0.).powi(2);
+        let joint = ((0.15 - span) / (0.15 - 0.095)).clamp(0., 1.) * (1. - taper);
         let (decay, strength) = if side {
             (
                 [0.21, 0.18, 0.192, 0.145, 0.127],
                 [0.18, 0.12, 0.25, 0.123, 0.085],
             )
         } else {
+            let coupled = bearing * (1. + 0.50 * joint);
+            let ring = 1. - 0.45 * joint;
+            let shaft = 1. - 0.53 * joint;
             (
-                [0.36, 0.41, 0.13, 0.12 + 0.42 * taper, 0.10 + 0.22 * taper],
                 [
-                    0.62 * bearing,
-                    0.46 * bearing,
-                    0.22,
-                    0.26 + 0.45 * taper,
-                    0.26 + 0.55 * taper,
+                    0.36 * ring,
+                    0.41 * ring,
+                    0.13,
+                    0.12 + 0.42 * taper,
+                    0.10 + 0.22 * taper,
+                ],
+                [
+                    0.62 * coupled,
+                    0.46 * coupled,
+                    0.22 * shaft,
+                    0.26 * shaft + 0.45 * taper,
+                    0.26 * shaft + 0.55 * taper,
                 ],
             )
         };
@@ -1184,7 +1199,7 @@ impl Voice {
             {
                 bed.shake_anchors(angle, 1.8 * impulse * bearing);
             }
-            self.attack = (0.55 + taper) * impulse;
+            self.attack = (0.55 - 0.30 * joint + taper) * impulse;
             self.attack_decay = (-1. / (RATE * 0.006)).exp();
         }
         for (i, m) in self.hoop.iter_mut().enumerate() {
@@ -2207,15 +2222,20 @@ mod tests {
         }
     }
 
+    fn rimshot_at(rim_tip: f32) -> (Voice, Piece) {
+        let p = Piece {
+            rim_tip,
+            ..Kit::default().pieces[SNARE]
+        };
+        let mut voice = Voice::new(SNARE, p);
+        voice.rim(p, false, 0.82, 0.3);
+        (voice, p)
+    }
+
     #[test]
     fn rimshot_depth_loads_the_shaft_and_changes_the_balance_of_the_head_and_crack() {
         let strike = |rim_tip| {
-            let p = Piece {
-                rim_tip,
-                ..Kit::default().pieces[SNARE]
-            };
-            let mut voice = Voice::new(SNARE, p);
-            voice.rim(p, false, 0.82, 0.3);
+            let (mut voice, p) = rimshot_at(rim_tip);
             assert!(voice.shoulder);
             assert!((voice.strike[0] * 100. - rim_tip).abs() < 1e-4);
             let speed = voice.tip_speed();
@@ -2237,6 +2257,22 @@ mod tests {
         assert!(deep.0 > classic.0 && classic.0 > ping.0);
         assert!(deep.1 < classic.1 && classic.1 < ping.1);
         assert!(deep.2 > 2. * ping.2);
+    }
+
+    #[test]
+    fn classic_rimshot_loads_the_low_pair_briefly_without_suppressing_shallow_pings() {
+        let strike = |rim_tip| {
+            let (voice, _) = rimshot_at(rim_tip);
+            let power = |m: &Resonator| dot(m.y, m.y);
+            let low: f32 = voice.hoop[..2].iter().map(power).sum();
+            let upper: f32 = voice.hoop[2..].iter().map(power).sum();
+            (low / upper, voice.hoop[0].params.loss)
+        };
+        let (deep, free) = strike(6.);
+        let (classic, loaded) = strike(48.);
+        let (ping, _) = strike(86.);
+        assert!(loaded < free);
+        assert!(classic > 3. * deep && ping < 0.1);
     }
 
     #[test]

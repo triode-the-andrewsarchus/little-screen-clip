@@ -4088,3 +4088,39 @@ improved some isolated hits but further weakened the middle of the
 snare in context, so leave that path unchanged. The change targets
 rattle timing. It does not establish improved blind identification.
 Of 132 comparison renders only the 24 wire-enabled snare files changed.
+
+### Separating the shoulder crack from the head in a rimshot
+
+The round-two listener described one end of a continuum as nearly
+rim alone and the other as unusually head-heavy. Retain the classic
+48% contact position. Resolve the initial balance and the later ring
+separately. Simply reducing all five hoop impulses weakened the lower
+pair alongside the stick and increased envelope error on CrocellKit.
+
+Use tip-to-rim span to interpolate the fitted response. The classic
+stroke reinforces the low pair briefly while reducing the initial
+shaft flex and broadband crack. The adjustment fades for the longer
+span of a deep hit and for glancing shots that barely load the head.
+The span limits use the same 95 and 150 mm scales as taper and bearing.
+The weights are effective acoustic fits. They do not change contact
+momentum or add a second head strike.
+
+Compare 12 CrocellKit top-mic rimshots and drummer 3's five ENST
+rimshots (047, snare channel) with 24 Studio hits at 48% radius, three
+velocity groups and angles within ±0.5 radians. Keep the same five
+envelope bands and time bins through 300 ms as the wire check. Compare
+median 110–500 Hz power relative to 1.2–7 kHz in each Hann window.
+
+| Source | 0–10 ms | 10–30 ms | 30–80 ms | 80–180 ms |
+| --- | ---: | ---: | ---: | ---: |
+| CrocellKit | 15.3 | 12.4 | 6.9 | 13.2 |
+| ENST | 10.5 | 10.3 | 6.4 | 6.7 |
+| b0fe6ec4b | 5.4 | 8.0 | 9.2 | 7.1 |
+| Revised | 13.7 | 10.5 | 6.1 | 3.9 |
+
+Envelope error fell from 4.80 to 3.59 dB against CrocellKit and from
+2.58 to 2.24 dB against ENST. The upper tail still stands out after
+80 ms. Stronger damping of the low pair improved aggregate ENST error
+but left too little head at 30–80 ms. At 10% radius the four ratios
+are unchanged. At 80% radius the ping still leads by 2.8 dB in the
+first 10 ms. The recordings do not establish the actual tip positions.
