@@ -843,7 +843,10 @@ impl Drums {
                     self.motion.advance_replay(ui);
                 }
                 Desk::Mixer => self.mixer(ui, height),
-                Desk::Cymbals => self.cymbal_design(ui),
+                Desk::Cymbals => {
+                    self.cymbal_design(ui);
+                    self.motion.advance_replay(ui);
+                }
                 Desk::Room => self.room_view(ui, reference),
             }
         }

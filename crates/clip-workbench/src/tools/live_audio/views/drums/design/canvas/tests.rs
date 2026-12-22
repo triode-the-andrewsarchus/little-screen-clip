@@ -10,7 +10,7 @@ struct Bench {
 
 impl Bench {
     fn frame(&mut self, events: Vec<Event>) {
-        let _ = self.ctx.run_ui(
+        let mut out = self.ctx.run_ui(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(560.))),
                 events,
@@ -34,6 +34,7 @@ impl Bench {
                     .input(ui, &response, p, map, &mut self.face, &sheet);
             },
         );
+        out.textures_delta.clear();
     }
 
     fn new(face: Face) -> Self {

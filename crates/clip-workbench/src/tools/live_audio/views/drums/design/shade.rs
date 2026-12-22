@@ -42,7 +42,7 @@ impl Shade {
         diameter: f32,
         sheet: &Arc<Sheet>,
         p: Piece,
-    ) -> Option<egui::TextureId> {
+    ) -> (Option<egui::TextureId>, bool) {
         if let Some((key, Ok(Some(image)))) = AsyncSlot::take_ready(&mut self.job) {
             self.last = Some((
                 key,
@@ -73,12 +73,11 @@ impl Shade {
                 }),
             ));
         }
-        if self.job.is_some() {
+        let relighting = self.job.is_some();
+        if relighting {
             ctx.request_repaint_after(Duration::from_millis(32));
         }
-        self.last
-            .as_ref()
-            .filter(|(k, _)| k.sheet.outline.sides == sheet.outline.sides)
-            .map(|(_, t)| t.id())
+        let tex = self.last.as_ref().map(|(_, t)| t.id());
+        (tex, relighting)
     }
 }

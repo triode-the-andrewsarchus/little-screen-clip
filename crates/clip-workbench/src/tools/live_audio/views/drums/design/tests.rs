@@ -6,13 +6,14 @@ fn opening_cymbal_design_and_inspecting_either_hat_keeps_saved_data_intact() {
     let mut drums = Drums::default();
     let base = drums.library.snapshot(drums.kit);
     let show = |d: &mut Drums| {
-        let _ = ctx.run_ui(
+        let mut out = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1810., 900.))),
                 ..Default::default()
             },
             |ui| d.cymbal_design(ui),
         );
+        out.textures_delta.clear();
     };
     drums.design_metal(SNARE);
     assert_eq!(drums.designer.slot, CRASH);
@@ -52,4 +53,23 @@ fn successive_additions_find_whole_rings_and_stay_valid() {
             f.patterns.iter().map(|p| p.count as usize).sum::<usize>()
         );
     }
+}
+
+#[test]
+fn craft_view_modes_render_cleanly_and_keep_calibrated_state() {
+    let ctx = egui::Context::default();
+    let mut drums = Drums::default();
+    drums.design_metal(HAT);
+    for view in [CraftView::Metal, CraftView::DualModes, CraftView::Motion3D] {
+        drums.designer.view = view;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1500., 860.))),
+                ..Default::default()
+            },
+            |ui| drums.cymbal_design(ui),
+        );
+        out.textures_delta.clear();
+    }
+    assert!(drums.library.designs.get(&HAT).is_none_or(|d| !d.enabled));
 }

@@ -148,7 +148,10 @@ impl Editor {
         );
         let sheet = self.resolve(face, p);
         self.tools(&mut detail, &sheet, face, solution);
-        let dual = work.available_width() > (1.84 * (work.available_height() - 110.)).max(1220.);
+        let auto_dual =
+            work.available_width() > (1.84 * (work.available_height() - 110.)).max(1220.);
+        let dual =
+            self.view == CraftView::DualModes || (self.view == CraftView::Metal && auto_dual);
         if dual {
             work.columns(2, |cols| {
                 self.toolbar(&mut cols[0]);
