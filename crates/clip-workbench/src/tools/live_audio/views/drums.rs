@@ -68,6 +68,8 @@ pub(in crate::tools::live_audio) struct Drums {
     room: space::Editor,
     camera3d: stage3d::Camera3D,
     mix_channel: usize,
+    mix_tab: usize,
+    mix_hide_diagnostics: bool,
     pedal_open: Option<f32>,
     tuner: tune::Tuner,
     audio: Audio,

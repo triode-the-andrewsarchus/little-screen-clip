@@ -2,6 +2,10 @@ use super::super::controls::slider;
 use super::*;
 use egui::Ui;
 impl Chain {
+    pub fn active_count(&self) -> usize {
+        self.slots.iter().filter(|s| s.effect != Empty).count()
+    }
+
     pub fn edit(&mut self, ui: &mut Ui, id: usize) {
         ui.push_id(("drum-inserts", id), |ui| {
             self.presets(ui);
@@ -51,6 +55,7 @@ impl Chain {
                                     {
                                         dest -= 1;
                                     }
+                                    ui.weak(format!("{:.0}%", slot.mix * 100.));
                                 },
                             );
                         } else if choose(ui, slot, "+ Insert") {
