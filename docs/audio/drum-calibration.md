@@ -4185,3 +4185,88 @@ of tile energy. The second sample alone grows in magnitude from
 0.000169 to 0.000213 as signed plate bands cancel differently. Check
 timing, initial attenuation and the energy of the entire isolated
 reflection while keeping the zero-bleed assertion.
+
+### Third blind round and ride microphone matching
+
+The third round used 56e4162d4. The listener identified 6/8 isolated
+recordings and 3/4 grooves. Both missed isolated pairs were kicks.
+In both cases the listener described the recording as more muffled.
+The simulated kick was also called dull in one groove. These results
+do not support a global change in kick brightness. Several correct
+selections were guesses. The clips changed between rounds and there
+was one listener, so the scores cannot establish a trend.
+
+Both ride pairs compared Virtuosity overheads with simulated close
+mics. In particular the listener described the simulated bell as too
+closely miked. The bow recording had identifiable background noise.
+Use the new oh_ride and oh_bell files from render_drum_comparisons
+for overhead references. Keep ride and bell for spot references.
+Earlier hi-hat pairs used the same mixed perspectives, so oh_closed
+and oh_open now accompany closed and open. All use the average of
+left and right. Matching the bus still leaves different instruments,
+rooms and recording chains.
+
+Compare the two earliest windows of the ride analysis (10–100 and
+115–285 ms) with Virtuosity overheads at layers 2 and 3. Average
+absolute error over the nine measures per window, including the
+normalized zero level in the first window. This excludes the
+unrecorded late tails of the shortest closed hat takes.
+
+| Target | Takes | Close (dB) | Overhead (dB) |
+| --- | ---: | ---: | ---: |
+| Closed hi-hat | 8 | 2.59 | 2.53 |
+| Open hi-hat | 6 | 1.37 | 1.33 |
+| Ride bow | 8 | 0.99 | 1.19 |
+| Ride bell | 6 | 1.85 | 1.78 |
+
+Choose the reference perspective before evaluating a candidate.
+Selecting the better score afterwards would favour the close bow
+despite the reference being recorded overhead.
+
+For the quiz bell, align at 9% of the early high-passed peak and
+analyze the original 48 kHz signal. The crest factor covers the
+first 100 ms. Band figures are shares of total power in a Hann window
+from 10 to 100 ms. The overhead rerender uses the same solved plate
+and strike as the original close signal.
+
+| Bell | Crest factor | 5–10.5 kHz | 10.5–22 kHz |
+| --- | ---: | ---: | ---: |
+| Virtuosity layer 2 take 1 | 20.3 dB | −4.9 dB | −6.2 dB |
+| Solved close, velocity 0.4 | 17.0 dB | −4.0 dB | −11.1 dB |
+| Solved overhead, velocity 0.4 | 18.1 dB | −4.8 dB | −10.9 dB |
+
+Across all three standard velocities the median 5–12 kHz power
+relative to the lower band in a 24 kHz analysis fell from +2.8 dB
+to +0.3 dB with overheads. The soft strike alone had a much smaller
+difference. The recording actually has more energy above 10.5 kHz
+after the attack. A lower treble shelf or general compression would
+not directly address the difference.
+
+I tested reducing the load on short cup waves with the same rational
+rolloff used for the resolved tip, at half its cutoff, and reducing
+the extra prompt accent from 22% to 12%. Mean absolute errors in the
+previous bell study's four columns changed from 1.80/1.60/2.56/2.24
+to 1.77/1.55/2.36/2.37 dB. With 24 varied strikes they changed from
+1.73/1.62/2.39/2.49 to 1.74/1.60/2.34/2.61 dB. Stronger attenuation
+could leave the hardest bell quieter than the bow. Moving the last
+short-wave band from 8.65–10.5 to 11.85–14.1 kHz also worsened both
+Paiste groups and did little for the missing high-frequency tail.
+None of these experimental changes are active in playback.
+
+The new closed-hat pair reveals a concentration of energy that survives
+mic matching. At 170–280 ms, the strongest 100 Hz within 1.2–3.2 kHz
+accounts for −12.5 dB of total window power in the overhead sum and
+−14.2 dB close, against −22.9 dB for Virtuosity and −21.1 dB for
+DRSKit (eight overhead takes each). Medians on the simulated left and
+right channels separately are −13.8 and −14.1 dB. The strongest region
+is near 1.34 kHz on the left and 2.81 kHz on the right. Summing favours
+the lower region but the narrow peaks remain measurable on
+both sides.
+
+Muting only the unfiltered travelling-wave return reduced absolute
+energy in 1.25–1.35 kHz by 7.1 dB and overall window energy by 4.0 dB
+in a separate probe aligned at a fixed amplitude threshold. Muting
+only the filtered return raised that band by 0.6 dB. The contributions
+interfere. Removing the return would change the decay substantially
+and leave much of the relative peak. The source of that concentration
+still needs investigation.
