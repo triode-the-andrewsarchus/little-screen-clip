@@ -247,12 +247,14 @@ impl Settings {
             }
         }
         ui.add(Slider::new(&mut self.pitch, 10.0..=600.).text("Pitch µm"));
-        for (pos, label) in self.center.iter_mut().zip(["Center X", "Center Y"]) {
-            ui.add(Slider::new(pos, 0.0..=1.).text(label).fixed_decimals(4));
-        }
-        if ui.button("Recenter").clicked() {
-            self.center = [0.5; 2];
-        }
+        ui.collapsing("Fine position", |ui| {
+            for (pos, label) in self.center.iter_mut().zip(["Center X", "Center Y"]) {
+                ui.add(Slider::new(pos, 0.0..=1.).text(label).fixed_decimals(4));
+            }
+            if ui.button("Recenter").clicked() {
+                self.center = [0.5; 2];
+            }
+        });
         ui.weak("Drag to pan. Scroll to zoom. Pitches, shapes and drive models are illustrative.");
         ui.weak(match panel {
             Panel::Diamond => "Shared red and blue diamonds with one green oval per pixel.",
@@ -424,7 +426,9 @@ impl Settings {
 
     fn pan_zoom(&mut self, ui: &Ui, r: egui::Response, source_size: [u32; 2]) {
         if r.hovered() {
-            let dy = ui.input(|i| i.smooth_scroll_delta.y);
+            let dy = ui
+                .ctx()
+                .input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y));
             if dy != 0.
                 && let Some(pos) = r.hover_pos()
             {
@@ -464,16 +468,31 @@ impl Settings {
             return;
         }
         let (s, c) = self.pupil.angle_deg.to_radians().sin_cos();
-        if r.clicked()
-            && let Some(pos) = r.interact_pointer_pos()
-        {
+        let segment_at = |pos: egui::Pos2| {
             let q = (pos - r.rect.center()) / r.rect.width();
             let (x, y) = (q.x as f64, q.y as f64);
-            if let Some(i) =
-                clip_optics::observer::segment_at(x * c + y * s, y * c - x * s, self.pupil.gap)
-            {
-                self.pupil.segment = i;
+            clip_optics::observer::segment_at(x * c + y * s, y * c - x * s, self.pupil.gap)
+        };
+        if r.clicked()
+            && let Some(pos) = r.interact_pointer_pos()
+            && let Some(i) = segment_at(pos)
+        {
+            self.pupil.segment = i;
+        }
+        let hovered = r.hover_pos().and_then(segment_at);
+        if let Some(i) = hovered {
+            if i != self.pupil.segment {
+                let [x, y] = clip_optics::observer::segment_center(i);
+                let pos = r.rect.center()
+                    + vec2((x * c - y * s) as f32, (y * c + x * s) as f32) * r.rect.width();
+                ui.painter().circle_stroke(
+                    pos,
+                    r.rect.width() * 0.052,
+                    (1.5, Color32::from_white_alpha(190)),
+                );
             }
+            r.clone()
+                .on_hover_text(format!("Segment {} · Click to select", i + 1));
         }
         let [x, y] = clip_optics::observer::segment_center(self.pupil.segment);
         let pos =

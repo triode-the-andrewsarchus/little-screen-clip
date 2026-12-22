@@ -210,24 +210,26 @@ impl Viewer {
 
     pub fn show(&mut self, ui: &mut Ui, h: f32, save: &mut ToolExport) {
         let top = ui.cursor().top();
-        ui.horizontal_wrapped(|ui| {
-            if super::back_to_bench(ui) {
-                *self = Self {
-                    settings: self.settings,
-                    ..Default::default()
-                };
-                return;
-            }
-            ui.strong("Observer");
+        let back = super::controls::studio_header(ui, "Observer", None, |ui| {
             self.tabs(ui);
             if self.current()
                 && let Some(frame) = &self.output
             {
                 let pixels = frame.image.pixels.clone();
                 save.png_export(ui, "observer.png", move |_| Ok((*pixels).clone()));
+            } else {
+                ui.add_enabled(false, egui::Button::new("Save PNG…"))
+                    .on_disabled_hover_text("Rendering view…");
             }
             save.export_status(ui, &["observer.png"]);
         });
+        if back {
+            *self = Self {
+                settings: self.settings,
+                ..Default::default()
+            };
+            return;
+        }
         if !self.active {
             return;
         }

@@ -94,6 +94,8 @@ impl Editor {
                 }
             }
             if d.mode != Mode::Painted {
+                ui.separator();
+                ui.weak("Guides");
                 for guide in [
                     Guide::Normal,
                     Guide::Depth,
@@ -104,11 +106,14 @@ impl Editor {
                     ui.selectable_value(&mut self.guide, Some(guide), guide.label());
                 }
             }
+            ui.separator();
             if ui.button("Fit").clicked() {
                 self.viewport.fit();
             }
+            ui.weak(format!("{:.0}%", self.viewport.zoom * 100.));
         });
         ui.horizontal_wrapped(|ui| {
+            ui.set_min_height(24.);
             if self.view == View::Analyzer && self.guide.is_none() {
                 ui.add(
                     egui::Slider::new(&mut self.angle, 0.0..=180.)

@@ -173,7 +173,7 @@ impl Bench {
             ui.selectable_value(&mut self.inspector_tab, InspectorTab::Part, "Part");
             ui.selectable_value(&mut self.inspector_tab, InspectorTab::Bench, "Bench");
             if tracing {
-                ui.selectable_value(&mut self.inspector_tab, InspectorTab::Trace, "Trace ●");
+                ui.selectable_value(&mut self.inspector_tab, InspectorTab::Trace, "Trace · on");
                 if ui
                     .small_button("×")
                     .on_hover_text("Clear active trace")

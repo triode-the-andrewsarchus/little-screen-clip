@@ -70,7 +70,9 @@ pub(in super::super) fn section(
                     state.toggle(ui);
                 }
                 if dirty {
-                    ui.colored_label(ui.visuals().hyperlink_color, "●");
+                    let (dot, _) = ui.allocate_exact_size(egui::vec2(8., 8.), Sense::hover());
+                    ui.painter()
+                        .circle_filled(dot.center(), 3., ui.visuals().hyperlink_color);
                 }
                 if !summary.is_empty() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

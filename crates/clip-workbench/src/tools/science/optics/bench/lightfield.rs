@@ -144,11 +144,7 @@ impl Lab {
     }
 
     fn header(&mut self, ui: &mut Ui, can_apply: bool, save: &mut ToolExport) {
-        ui.horizontal_wrapped(|ui| {
-            if super::back_to_bench(ui) {
-                self.close();
-            }
-            ui.strong("Light field");
+        if super::controls::studio_header(ui, "Light field", None, |ui| {
             let ready = can_apply && self.ready();
             for (action, title, hint) in [
                 (
@@ -195,7 +191,9 @@ impl Lab {
                 ));
             }
             save.export_status(ui, &["views.lsclight", "refocus.lscstokes", "refocus.png"]);
-        });
+        }) {
+            self.close();
+        }
     }
 }
 

@@ -78,88 +78,100 @@ fn surface(ui: &mut Ui, m: &mut Surface) {
 
 impl Editor {
     fn paint_controls(&mut self, ui: &mut Ui, d: &mut Design) {
-        let b = &mut self.brush;
-        ui.strong("Paint on the image");
-        if d.mode == Mode::Painted && !matches!(b.paint, Paint::State(_) | Paint::Restore) {
-            b.paint = Paint::State(b.saved_state);
-        }
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .selectable_label(matches!(b.paint, Paint::State(_)), "Polarization")
-                .clicked()
-            {
-                b.paint = Paint::State(b.saved_state);
-                self.guide = None;
-                self.view = View::Analyzer;
-            }
-            if d.mode != Mode::Painted {
-                if ui
-                    .selectable_label(matches!(b.paint, Paint::Normal(_)), "Normal")
-                    .clicked()
-                {
-                    b.paint = Paint::Normal(b.saved_direction);
-                    self.guide = Some(Guide::Normal);
+        let count_summary = format!("{} strokes", d.marks.len());
+        super::super::section(
+            ui,
+            "source-paint",
+            "Paint on the image",
+            &count_summary,
+            !d.marks.is_empty(),
+            true,
+            |ui| {
+                let b = &mut self.brush;
+                if d.mode == Mode::Painted && !matches!(b.paint, Paint::State(_) | Paint::Restore) {
+                    b.paint = Paint::State(b.saved_state);
                 }
-                for (layer, title) in [(false, "Material A"), (true, "Material B")] {
+                ui.horizontal_wrapped(|ui| {
                     if ui
-                        .selectable_label(b.paint == Paint::Material(layer), title)
+                        .selectable_label(matches!(b.paint, Paint::State(_)), "Polarization")
                         .clicked()
                     {
-                        b.paint = Paint::Material(layer);
-                        self.selected = usize::from(layer);
-                        self.guide = Some(Guide::Material);
+                        b.paint = Paint::State(b.saved_state);
+                        self.guide = None;
+                        self.view = View::Analyzer;
+                    }
+                    if d.mode != Mode::Painted {
+                        if ui
+                            .selectable_label(matches!(b.paint, Paint::Normal(_)), "Normal")
+                            .clicked()
+                        {
+                            b.paint = Paint::Normal(b.saved_direction);
+                            self.guide = Some(Guide::Normal);
+                        }
+                        for (layer, title) in [(false, "Material A"), (true, "Material B")] {
+                            if ui
+                                .selectable_label(b.paint == Paint::Material(layer), title)
+                                .clicked()
+                            {
+                                b.paint = Paint::Material(layer);
+                                self.selected = usize::from(layer);
+                                self.guide = Some(Guide::Material);
+                            }
+                        }
+                    }
+                    ui.selectable_value(&mut b.paint, Paint::Restore, "Restore");
+                });
+                ui.horizontal_wrapped(|ui| {
+                    for (shape, name) in [
+                        (Shape::Brush, "Brush"),
+                        (Shape::Line, "Line"),
+                        (Shape::Disk, "Disk"),
+                        (Shape::Rectangle, "Box"),
+                    ] {
+                        ui.selectable_value(&mut b.shape, shape, name);
+                    }
+                });
+                ui.add(
+                    Slider::new(&mut b.width, 0.002..=0.5)
+                        .logarithmic(true)
+                        .text("Brush radius")
+                        .custom_formatter(|v, _| format!("{:.2} mm", v * d.height_mm)),
+                );
+                ui.add(Slider::new(&mut b.softness, 0.0..=1.).text("Feather"));
+                ui.add(Slider::new(&mut b.opacity, 0.0..=1.).text("Amount"));
+                match &mut b.paint {
+                    Paint::State(p) => {
+                        state(ui, p);
+                        b.saved_state = *p;
+                    }
+                    Paint::Normal(dir) => {
+                        direction(ui, dir);
+                        b.saved_direction = *dir;
+                    }
+                    Paint::Restore => {
+                        ui.weak("Restore the underlying state, mask and normal.");
+                    }
+                    Paint::Material(_) => {
+                        ui.weak(
+                            "Black selects A, white selects B. Gray mixes the two contributions.",
+                        );
                     }
                 }
-            }
-            ui.selectable_value(&mut b.paint, Paint::Restore, "Restore");
-        });
-        ui.horizontal_wrapped(|ui| {
-            for (shape, name) in [
-                (Shape::Brush, "Brush"),
-                (Shape::Line, "Line"),
-                (Shape::Disk, "Disk"),
-                (Shape::Rectangle, "Box"),
-            ] {
-                ui.selectable_value(&mut b.shape, shape, name);
-            }
-        });
-        ui.add(
-            Slider::new(&mut b.width, 0.002..=0.5)
-                .logarithmic(true)
-                .text("Brush radius")
-                .custom_formatter(|v, _| format!("{:.2} mm", v * d.height_mm)),
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(!d.marks.is_empty(), egui::Button::new("Clear strokes"))
+                        .clicked()
+                    {
+                        d.marks.clear();
+                        b.active = None;
+                    }
+                    ui.weak(format!("{} strokes", d.marks.len()));
+                });
+                if d.marks.len() >= model::MAX_MARKS || d.point_count() >= model::MAX_POINTS {
+                    ui.weak("Drawing budget reached. Undo a stroke or export this map.");
+                }
+            },
         );
-        ui.add(Slider::new(&mut b.softness, 0.0..=1.).text("Feather"));
-        ui.add(Slider::new(&mut b.opacity, 0.0..=1.).text("Amount"));
-        match &mut b.paint {
-            Paint::State(p) => {
-                state(ui, p);
-                b.saved_state = *p;
-            }
-            Paint::Normal(dir) => {
-                direction(ui, dir);
-                b.saved_direction = *dir;
-            }
-            Paint::Restore => {
-                ui.weak("Restore the underlying state, mask and normal.");
-            }
-            Paint::Material(_) => {
-                ui.weak("Black selects A, white selects B. Gray mixes the two contributions.");
-            }
-        }
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(!d.marks.is_empty(), egui::Button::new("Clear strokes"))
-                .clicked()
-            {
-                d.marks.clear();
-                b.active = None;
-            }
-            ui.weak(format!("{} strokes", d.marks.len()));
-        });
-        if d.marks.len() >= model::MAX_MARKS || d.point_count() >= model::MAX_POINTS {
-            ui.weak("Drawing budget reached. Undo a stroke or export this map.");
-        }
     }
 
     fn geometry(
@@ -169,121 +181,158 @@ impl Editor {
         photo: &ImageInput,
         item: Option<&crate::ClipItem>,
     ) {
-        ui.strong("Surface normals");
-        ui.horizontal_wrapped(|ui| {
-            for (model, label) in [
-                (Relief::Plane, "Plane"),
-                (Relief::Luminance, "Luma relief"),
-                (Relief::Depth, "Depth map"),
-                (Relief::Normals, "RGB normals"),
-                (Relief::Neural, "Estimated depth"),
-            ] {
-                if ui.selectable_value(&mut d.relief, model, label).changed() {
-                    self.drop = if matches!(model, Relief::Depth | Relief::Normals) {
-                        Drop::Relief
-                    } else {
-                        Drop::Photo
-                    };
-                }
-            }
-        });
-        match d.relief {
-            Relief::Plane => direction(ui, &mut d.normal),
-            Relief::Depth | Relief::Normals => {
-                ui.push_id("relief", |ui| self.relief.show(ui, item));
-                if d.relief == Relief::Normals {
-                    ui.weak(
-                        "RGB encodes XYZ from −1 to +1. Green points up. Blue faces the camera.",
-                    );
-                } else {
-                    ui.weak("White is nearer the camera. Maps stretch to the source extent.");
-                }
-            }
-            Relief::Neural => {
-                if ui
-                    .add_enabled(
-                        !self.processing && photo.art.is_some(),
-                        egui::Button::new("Estimate depth"),
-                    )
-                    .on_hover_text(
-                        "Runs Depth Anything V3 locally. Downloads model weights on first use.",
-                    )
-                    .clicked()
-                {
-                    self.infer = Default::default();
-                    self.infer_key = photo.art.as_ref().map(|a| a.original.id());
-                    self.infer_error = None;
-                    self.pipeline.error = None;
-                }
-                ui.weak(
-                    "Relative depth from Depth Anything V3. First use may download model weights.",
-                );
-                if self.processing {
-                    ui.spinner();
-                    if ui.small_button("Cancel inference").clicked() {
-                        self.infer_key = None;
-                        self.infer = Default::default();
+        let label = match d.relief {
+            Relief::Plane => "Plane",
+            Relief::Luminance => "Luma relief",
+            Relief::Depth => "Depth map",
+            Relief::Normals => "RGB normals",
+            Relief::Neural => "Estimated depth",
+        };
+        super::super::section(
+            ui,
+            "source-normals",
+            "Surface normals",
+            label,
+            d.relief != Relief::Plane,
+            true,
+            |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (model, label) in [
+                        (Relief::Plane, "Plane"),
+                        (Relief::Luminance, "Luma relief"),
+                        (Relief::Depth, "Depth map"),
+                        (Relief::Normals, "RGB normals"),
+                        (Relief::Neural, "Estimated depth"),
+                    ] {
+                        if ui.selectable_value(&mut d.relief, model, label).changed() {
+                            self.drop = if matches!(model, Relief::Depth | Relief::Normals) {
+                                Drop::Relief
+                            } else {
+                                Drop::Photo
+                            };
+                        }
+                    }
+                });
+                match d.relief {
+                    Relief::Plane => direction(ui, &mut d.normal),
+                    Relief::Depth | Relief::Normals => {
+                        ui.push_id("relief", |ui| self.relief.show(ui, item));
+                        if d.relief == Relief::Normals {
+                            ui.weak(
+                                "RGB encodes XYZ from −1 to +1. Green points up. Blue faces the camera.",
+                            );
+                        } else {
+                            ui.weak(
+                                "White is nearer the camera. Maps stretch to the source extent.",
+                            );
+                        }
+                    }
+                    Relief::Neural => {
+                        if ui
+                            .add_enabled(
+                                !self.processing && photo.art.is_some(),
+                                egui::Button::new("Estimate depth"),
+                            )
+                            .on_hover_text(
+                                "Runs Depth Anything V3 locally. Downloads model weights on first use.",
+                            )
+                            .clicked()
+                        {
+                            self.infer = Default::default();
+                            self.infer_key = photo.art.as_ref().map(|a| a.original.id());
+                            self.infer_error = None;
+                            self.pipeline.error = None;
+                        }
+                        ui.weak(
+                            "Relative depth from Depth Anything V3. First use may download model weights.",
+                        );
+                        if self.processing {
+                            ui.spinner();
+                            if ui.small_button("Cancel inference").clicked() {
+                                self.infer_key = None;
+                                self.infer = Default::default();
+                            }
+                        }
+                        if let Some(e) = &self.infer_error {
+                            ui.colored_label(ui.visuals().warn_fg_color, e);
+                        }
+                    }
+                    Relief::Luminance => {
+                        ui.weak(
+                            "Bright areas act as raised relief. This is an artistic depth assumption.",
+                        );
                     }
                 }
-                if let Some(e) = &self.infer_error {
-                    ui.colored_label(ui.visuals().warn_fg_color, e);
+                if !matches!(d.relief, Relief::Plane | Relief::Normals) {
+                    ui.add(Slider::new(&mut d.slope, -1.0..=1.).text("Height scale"));
+                    ui.add(
+                        Slider::new(&mut d.smoothing, 0.0..=0.1)
+                            .text("Normal spacing")
+                            .fixed_decimals(3),
+                    );
                 }
-            }
-            Relief::Luminance => {
-                ui.weak("Bright areas act as raised relief. This is an artistic depth assumption.");
-            }
-        }
-        if !matches!(d.relief, Relief::Plane | Relief::Normals) {
-            ui.add(Slider::new(&mut d.slope, -1.0..=1.).text("Height scale"));
-            ui.add(
-                Slider::new(&mut d.smoothing, 0.0..=0.1)
-                    .text("Normal spacing")
-                    .fixed_decimals(3),
-            );
-        }
+            },
+        );
     }
 
     fn groups(&mut self, ui: &mut Ui, d: &mut Design, item: Option<&crate::ClipItem>) {
-        ui.strong("Material segmentation");
-        ui.horizontal_wrapped(|ui| {
-            for (group, label) in [
-                (Groups::Uniform, "Uniform A"),
-                (Groups::Brightness, "Brightness"),
-                (Groups::Color, "By color"),
-                (Groups::Mask, "Mask file"),
-            ] {
-                if ui.selectable_value(&mut d.groups, group, label).changed() {
-                    self.guide = Some(Guide::Material);
-                    self.picking = false;
-                    if group == Groups::Mask {
-                        self.drop = Drop::Mask;
-                    }
-                }
-            }
-        });
-        match d.groups {
-            Groups::Mask => {
-                ui.push_id("material-group", |ui| self.groups.show(ui, item));
-            }
-            Groups::Color => {
+        let label = match d.groups {
+            Groups::Uniform => "Uniform A",
+            Groups::Brightness => "Brightness",
+            Groups::Color => "By color",
+            Groups::Mask => "Mask file",
+        };
+        super::super::section(
+            ui,
+            "source-groups",
+            "Material segmentation",
+            label,
+            d.groups != Groups::Uniform,
+            true,
+            |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.color_edit_button_srgb(&mut d.seed);
-                    if ui
-                        .toggle_value(&mut self.picking, "Pick in photo")
-                        .clicked()
-                    {
-                        self.guide = None;
-                        self.view = View::Total;
+                    for (group, label) in [
+                        (Groups::Uniform, "Uniform A"),
+                        (Groups::Brightness, "Brightness"),
+                        (Groups::Color, "By color"),
+                        (Groups::Mask, "Mask file"),
+                    ] {
+                        if ui.selectable_value(&mut d.groups, group, label).changed() {
+                            self.guide = Some(Guide::Material);
+                            self.picking = false;
+                            if group == Groups::Mask {
+                                self.drop = Drop::Mask;
+                            }
+                        }
                     }
                 });
-                ui.add(Slider::new(&mut d.threshold, 0.0..=1.).text("Color tolerance"));
-            }
-            Groups::Brightness => {
-                ui.add(Slider::new(&mut d.threshold, 0.0..=1.).text("Split at"));
-            }
-            Groups::Uniform => {}
-        }
-        ui.checkbox(&mut d.invert, "Swap regions");
+                match d.groups {
+                    Groups::Mask => {
+                        ui.push_id("material-group", |ui| self.groups.show(ui, item));
+                    }
+                    Groups::Color => {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.color_edit_button_srgb(&mut d.seed);
+                            if ui
+                                .toggle_value(&mut self.picking, "Pick in photo")
+                                .clicked()
+                            {
+                                self.guide = None;
+                                self.view = View::Total;
+                            }
+                        });
+                        ui.add(Slider::new(&mut d.threshold, 0.0..=1.).text("Color tolerance"));
+                    }
+                    Groups::Brightness => {
+                        ui.add(Slider::new(&mut d.threshold, 0.0..=1.).text("Split at"));
+                    }
+                    Groups::Uniform => {}
+                }
+                if d.groups != Groups::Uniform {
+                    ui.checkbox(&mut d.invert, "Swap regions");
+                }
+            },
+        );
     }
 
     pub(super) fn controls(
@@ -326,14 +375,14 @@ impl Editor {
             ui.weak("Orthographic spheres, checkerboard and sky. No visibility bounces or cast shadows.");
         } else {
             ui.push_id("source-photo", |ui| photo.show(ui, item));
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Drop into");
-                ui.selectable_value(&mut self.drop, Drop::Photo, "Photo");
-                if d.mode == Mode::Estimated {
+            if d.mode == Mode::Estimated {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Drop into");
+                    ui.selectable_value(&mut self.drop, Drop::Photo, "Photo");
                     ui.selectable_value(&mut self.drop, Drop::Relief, "Relief");
                     ui.selectable_value(&mut self.drop, Drop::Mask, "Mask");
-                }
-            });
+                });
+            }
         }
         if d.mode == Mode::Painted {
             ui.collapsing("Background polarization", |ui| state(ui, &mut d.background));
@@ -344,31 +393,50 @@ impl Editor {
             self.groups(ui, d, item);
         }
         if d.mode != Mode::Painted {
-            ui.collapsing("Light and environment", |ui| {
-                direction(ui, &mut d.illumination);
-                ui.add(
-                    Slider::new(&mut d.lamp, 0.0..=32.)
-                        .logarithmic(true)
-                        .text("Lamp"),
-                );
-                ui.add(
-                    Slider::new(&mut d.ambient, 0.0..=32.)
-                        .logarithmic(true)
-                        .text("Environment"),
-                );
-                if d.mode == Mode::Estimated {
-                    ui.add(Slider::new(&mut d.highlights, 0.0..=1.).text("Highlight prior"));
-                }
-            });
-            ui.collapsing("Surface materials", |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut self.selected, 0, "Material A");
-                    ui.selectable_value(&mut self.selected, 1, "Material B");
-                });
-                surface(ui, &mut d.surfaces[self.selected]);
-            });
+            super::super::section(
+                ui,
+                "source-lighting",
+                "Light and environment",
+                &format!("Lamp {:.1}", d.lamp),
+                false,
+                false,
+                |ui| {
+                    direction(ui, &mut d.illumination);
+                    ui.add(
+                        Slider::new(&mut d.lamp, 0.0..=32.)
+                            .logarithmic(true)
+                            .text("Lamp"),
+                    );
+                    ui.add(
+                        Slider::new(&mut d.ambient, 0.0..=32.)
+                            .logarithmic(true)
+                            .text("Environment"),
+                    );
+                    if d.mode == Mode::Estimated {
+                        ui.add(Slider::new(&mut d.highlights, 0.0..=1.).text("Highlight prior"));
+                    }
+                },
+            );
+            super::super::section(
+                ui,
+                "source-materials",
+                "Surface materials",
+                if self.selected == 0 {
+                    "Material A"
+                } else {
+                    "Material B"
+                },
+                false,
+                false,
+                |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.selectable_value(&mut self.selected, 0, "Material A");
+                        ui.selectable_value(&mut self.selected, 1, "Material B");
+                    });
+                    surface(ui, &mut d.surfaces[self.selected]);
+                },
+            );
         }
-        ui.separator();
         self.paint_controls(ui, d);
         ui.weak("Layouts keep design settings and strokes. Supply external photos and maps when rebuilding. Export the Stokes map to keep the result.");
     }

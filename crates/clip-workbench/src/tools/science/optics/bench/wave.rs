@@ -386,13 +386,15 @@ impl Lab {
         if project.wave.mode == Mode::Train {
             assets.scene = project.traced_scene().into_owned().into();
         }
+        let bar_top = canvas.cursor().top();
         if self.panel == Pane::Design {
             self.design_bar(canvas, &mut project.wave);
         }
         assets.mask = self.plate_pixels(&project.wave);
         self.job.tick(canvas.ctx(), project, assets);
         if self.panel == Pane::Design {
-            self.design.canvas(canvas, height);
+            let remain = (height - (canvas.cursor().top() - bar_top)).max(120.);
+            self.design.canvas(canvas, remain);
         } else if self.panel != Pane::Native || !self.native.view(canvas, height) {
             self.show_result(canvas, project, height);
         }
@@ -524,7 +526,8 @@ impl Bench {
         {
             ui.colored_label(ui.visuals().warn_fg_color, msg);
         }
-        layout::split(ui, height, 302., |tools, canvas| {
+        let side_w = (ui.available_width() * 0.26).clamp(302., 360.);
+        layout::split(ui, height, side_w, |tools, canvas| {
             tools.spacing_mut().slider_width = (tools.available_width() - 181.).clamp(54., 150.);
             lab.native.poll(tools.ctx(), &self.project, &assets);
             lab.sidebar(

@@ -173,7 +173,7 @@ impl Inspection {
             }
         });
         hit.on_hover_text(
-            "Click or drag to choose a feature. Scroll to zoom, use the middle button to pan.",
+            "Click or drag to choose a feature · Scroll to zoom · Middle-drag to pan",
         );
     }
 
@@ -269,6 +269,26 @@ impl Inspection {
         });
         p.line_segment(endpoints, Stroke::new(3., Color32::BLACK));
         p.line_segment(endpoints, Stroke::new(1.4, GOLD));
+        if hit.dragged()
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+            && let Some(pos) = hit.interact_pointer_pos()
+        {
+            p.line_segment(
+                [area.clamp(origin), area.clamp(pos)],
+                Stroke::new(2., Color32::from_rgb(100, 220, 255)),
+            );
+            let badge_pos = area.right_top() + vec2(-6., 6.);
+            let text = format!("z = {:+.2} mm", focus.z_mm);
+            let bg = Rect::from_min_size(badge_pos - vec2(96., 0.), vec2(96., 20.));
+            p.rect_filled(bg, 4., Color32::from_black_alpha(185));
+            p.text(
+                bg.center(),
+                egui::Align2::CENTER_CENTER,
+                text,
+                egui::FontId::monospace(11.),
+                Color32::WHITE,
+            );
+        }
         hit.on_hover_text("Each row shows a different camera’s intensity along the same line. The gold track predicts where the selected point falls in each view.");
     }
 }
