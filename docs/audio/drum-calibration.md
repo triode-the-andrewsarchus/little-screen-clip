@@ -3756,3 +3756,53 @@ equivalence. A separate blind listening round uses eight previously
 unheard reference hits and four new ENST grooves. Those references
 come from existing evaluation collections and are fresh for the
 listener, not held out from engine development.
+
+### Persistent tones on the solid splash
+
+The listener heard a pair of prominent pitches on the analytical
+splash and a narrow spray on the solved one. Starting with 003c9535f,
+mute the radiated body, contact and wash separately after their
+mechanical interaction. At 150–400 ms the analytical body has strong
+peaks around 825 and 1550 Hz. The wash by itself peaks near 8 kHz.
+The solved blank's strongest body tones have different frequencies.
+
+Use the existing stress-driven velocity rotation for the solid
+free-disc splash too. Derive the pair mask from its angular order,
+skip inactive modes and leave displacement untouched. Reduce the
+broad low radiation shoulder for the fixed analytical observer.
+Applying the same reduction to the solved blank hurt quiet SplashL
+strokes. Keep its projection. Both models now use the crash's
+bending-wave travel ratio between high and low groups and a broader
+upper spray with more power between 4.7 and 6.8 kHz. These are
+recording fits. They do not simulate stand wobble.
+
+Repeat the stationary partial measurement above over 24 strikes per
+model. Use eight strikes each at velocities 0.35, 0.65 and 0.95 with
+jitter up to 0.048, radii 0.68–0.92 and angles within 0.5 rad of
+zero. In 230–1250 Hz the median stationary share falls from 84% to
+33% for the free disc and stays at 33% for the solved blank. In
+1250–3000 Hz it moves from 56% to 35% and 38% to 40% respectively.
+The development product medians were 40% and 36%. On both models
+the median 4.7–6.8 kHz share at 42–160 ms rises from about −11 to
+−7.7 dB. Soft strokes still excite much less high spray than hard ones.
+
+With the standard three velocities, mean absolute band errors in dB
+use the pooled edge comparison for products and the three-strength
+comparison including the envelope for the two kit splashes.
+
+| Recording | Analytical before → after | Solved before → after |
+| --- | --- | --- |
+| Development products | 4.25 → 2.75 | 2.69 → 2.45 |
+| Reserved products | 4.77 → 3.68 | 3.06 → 3.19 |
+| CrocellKit SplashL | 2.96 → 2.82 | 2.43 → 2.66 |
+| CrocellKit SplashR | 3.71 → 3.25 | 3.28 → 2.92 |
+
+The solved result is mixed, especially the soft SplashL hit.
+At 400–770 ms the strongest 24 Hz window in the analytical render
+drops from −7 to −11 dB relative to 0–11.4 kHz. The kit median is
+−12 dB. A 1.55 kHz peak remains. In the solved full kit, compare
+600 ms from each of ten MDB FreeJazz and FusionJazz splash annotations
+with the corresponding recorded drum stems. Average absolute relative
+power error over six bands (30, 100, 320, 850, 2100, 5500, 12000 Hz)
+moves only from 3.82 to 3.80 dB. All three FusionJazz windows worsen
+slightly. No perceptual conclusion follows from the mix comparison.

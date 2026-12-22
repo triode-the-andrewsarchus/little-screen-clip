@@ -87,7 +87,7 @@ const CRASH_VENTS: [f32; 5] = [0., 1., 1.1, 1.2, 2.5];
 // Low-frequency motion cancels between the two faces of a free plate.
 // Scale the displaced air to an 18-inch reference. Paired hats retain
 // their low-frequency pulse from the air trapped between the plates.
-fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
+fn radiation(id: usize, p: Piece, hz: f32, solved: bool) -> f32 {
     // Broad edge strikes radiate a low bending pulse before the wash.
     // Scale this shoulder with diameter, leaving the high bank alone.
     let shoulder = 1. / (1. + (hz * p.size / 18000.).powi(6));
@@ -103,7 +103,12 @@ fn radiation(id: usize, p: Piece, hz: f32) -> f32 {
                 1140. * 14. / p.size * p.open * (1. - 0.77 * p.open.powi(6)),
             )
         }
-        SPLASH if p.holes == 0 => (1.06 * (1. + 1.25 * shoulder), 2180. * 18. / p.size),
+        SPLASH if p.holes == 0 => {
+            // The free disc uses a fixed observer. Its sparse low modes
+            // project more strongly than the solved surface averages.
+            let pulse = if solved { 1.25 } else { 0.5 };
+            (1.06 * (1. + pulse * shoulder), 2180. * 18. / p.size)
+        }
         SPLASH => (0.58, 2550. * 18. / p.size),
         CHINA if p.holes == 0 => (0.94 * (1. + 0.86 * shoulder), 2750. * 18. / p.size),
         CHINA => (0.70, 3150. * 18. / p.size),
@@ -325,13 +330,16 @@ impl Voice {
                 let mode = resonance(self.id, p, k);
                 m.asymmetry = plate_split(self.id, k, p);
                 m.configure(mode.hz, mode.t60, mode.level);
-                self.bank.radiation[k] = radiation(self.id, p, m.hz);
+                self.bank.radiation[k] = radiation(self.id, p, m.hz, false);
                 HatMode::new(mode, 1., 1.)
             };
             if let Some(gap) = &mut self.aperture {
                 gap.modes[k] = hat;
             }
             self.bank.absorption[k] = 0.65 + 0.000118 * m.hz;
+        }
+        if let Some(paths) = &mut self.wash.scatter {
+            paths.prepare_turns(self.id, p, &self.modes, self.construction.as_deref());
         }
         if let Some(gap) = &mut self.aperture {
             self.rim_contact
@@ -696,12 +704,7 @@ impl Voice {
     pub(super) fn scatter(&mut self, p: Piece) {
         let g = p.plate;
         let amount = (0.08 + g.taper * 0.5 + g.hammer * 0.28 + g.lip) / (p.thickness * p.thickness);
-        if let Some(paths) = self
-            .wash
-            .scatter
-            .as_deref()
-            .filter(|_| self.construction.is_some())
-        {
+        if let Some(paths) = self.wash.scatter.as_deref().filter(|paths| paths.knee > 0.) {
             let freedom = if self.id == HAT { p.open * p.open } else { 1. };
             paths.turn_pairs(&mut self.bank, self.moving, self.noise, freedom);
         }
@@ -916,15 +919,17 @@ mod tests {
     fn crash_cutouts_quicken_the_bright_wash_and_leave_a_quiet_ring() {
         let mut p = Kit::default().pieces[CRASH];
         let solid = Voice::new(CRASH, p);
-        let low = radiation(CRASH, p, 600.);
-        let high = radiation(CRASH, p, 8000.);
+        let low = radiation(CRASH, p, 600., false);
+        let high = radiation(CRASH, p, 8000., false);
         for holes in 1..=3 {
             p.holes = holes;
             let cut = Voice::new(CRASH, p);
             assert!(cut.wash.transfer > solid.wash.transfer);
             assert!(cut.wash.fast_loss < solid.wash.fast_loss);
             assert!(cut.modes[0].loss >= solid.modes[0].loss);
-            assert!(radiation(CRASH, p, 600.) / low < radiation(CRASH, p, 8000.) / high);
+            assert!(
+                radiation(CRASH, p, 600., false) / low < radiation(CRASH, p, 8000., false) / high
+            );
         }
     }
 
@@ -1672,7 +1677,7 @@ impl Wash {
             scatter: metal(id).then(|| {
                 Box::new(PlateScatter {
                     turn: [0.; PARTS],
-                    knee: 1.,
+                    knee: 0.,
                     memory: [[0.; 4]; PATH_BUFFER],
                     reflection: 1.,
                     treble_loss: 0.012,
@@ -2101,7 +2106,7 @@ impl Wash {
             }
         } else {
             self.configure_bands(id, p);
-            if id == CRASH && p.holes == 0 {
+            if matches!(id, CRASH | SPLASH) && p.holes == 0 {
                 let [a, b, c, d] = self.bands.each_ref().map(|m| m.params.hz);
                 self.dispersion = 1.1 * ((c + d) / (a + b)).sqrt();
             } else if self.crossover > 0. {
@@ -2167,9 +2172,9 @@ impl Wash {
             }
             SPLASH if p.holes == 0 => (
                 1.30,
-                [0.28, 0.68, 0.87, 1.15],
-                [0.13, 0.25, 0.77, 0.48],
-                1.3,
+                [0.28, 0.80, 0.87, 1.15],
+                [0.13, 0.30, 0.77, 0.48],
+                1.1,
             ),
             CHINA if p.holes == 0 => (
                 0.78,

@@ -608,6 +608,36 @@ fn edge_scattering_opens_with_strike_energy_without_rescaling_the_tail() {
 }
 
 #[test]
+fn splash_scatter_rotates_free_disc_pairs_but_never_the_axisymmetric_modes() {
+    let p = Kit::default().pieces[SPLASH];
+    let mut v = Voice::new(SPLASH, p);
+    assert!(v.wash.dispersion > 1.5);
+    // Start at zero displacement to isolate angular exchange from the
+    // separate displacement-driven transfer to higher frequencies.
+    v.moving = PARTS;
+    v.noise = 947;
+    for k in 0..PARTS {
+        v.bank.y.set(k, [0.2, 0.]);
+    }
+    v.scatter(p);
+    let mut rotated = 0;
+    for k in 0..PARTS {
+        let single = surface::radial(SPLASH, k, 1.).0 == 0;
+        if single || v.modes[k].weight == 0. {
+            assert_eq!(v.bank.y.pair(k), [0.2, 0.]);
+        } else {
+            assert!((v.bank.y.norm_squared(k) - 0.04).abs() < 2e-8);
+            rotated += usize::from(v.bank.y.second[k].abs() > 0.001);
+        }
+    }
+    assert!(rotated > 1);
+    v.configure(Piece { holes: 1, ..p });
+    let prior = v.bank.y.second;
+    v.scatter(Piece { holes: 1, ..p });
+    assert_eq!(v.bank.y.second, prior);
+}
+
+#[test]
 fn angular_exchange_depends_on_motion_and_preserves_each_solved_pairs_energy() {
     let (_, mut v) = on_blank(SPLASH, Template::Plain);
     let s = v.construction.as_ref().unwrap();

@@ -76,7 +76,7 @@ impl Aperture {
             } else {
                 1.
             };
-            self.target[k] = gain * radiation(HAT, p, m.hz);
+            self.target[k] = gain * radiation(HAT, p, m.hz, solved);
         }
         self.remaining = if ramp { 48 } else { 0 };
         if !ramp {

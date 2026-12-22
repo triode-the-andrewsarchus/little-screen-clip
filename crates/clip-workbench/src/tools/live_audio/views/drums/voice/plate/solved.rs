@@ -98,7 +98,8 @@ pub(super) fn configure(
     drilled.holes = 1;
     let coupling = if id == CRASH { 0.60 } else { 0.21 };
     let amount = opening * (coupling + (1. - coupling) * fine);
-    let gain = radiation(id, p, m.hz) * (1. - amount) + radiation(id, drilled, m.hz) * amount;
+    let gain =
+        radiation(id, p, m.hz, true) * (1. - amount) + radiation(id, drilled, m.hz, true) * amount;
     let ring = if id == RIDE { 1. + 0.74 * fine } else { 1. };
     let shoulder = if id == SPLASH {
         1. + 0.3 * finish.coarse / (1. + (m.hz * p.size / 17_000.).powi(4))
@@ -264,17 +265,6 @@ impl Wash {
         }
         if let Some(scatter) = &mut self.scatter {
             scatter.configure(id, p, &self.bands, Some(s));
-            // Most of the upper spectrum already has its own diffuse
-            // returns. The ride resolves a higher band around the cup.
-            let cutoff = if id == RIDE { 2600. } else { 1700. };
-            scatter.knee = (0.018 * p.thickness).powi(2);
-            scatter.turn = std::array::from_fn(|k| {
-                let f = s.families[k];
-                if f.order == 0 || outside_band(f) {
-                    return 0.;
-                }
-                0.19 / (1. + (f.hz / cutoff).powi(4))
-            });
             if self.solved_ride {
                 // Shift the balance from direct tick to early reflections.
                 // Shorten the drive into the network, not its ring time.
@@ -288,6 +278,40 @@ impl Wash {
 }
 
 impl PlateScatter {
+    pub(super) fn prepare_turns(
+        &mut self,
+        id: usize,
+        p: Piece,
+        modes: &[Mode; PARTS],
+        solution: Option<&Solution>,
+    ) {
+        // Fitted and perforated analytical plates retain their previous
+        // scattering. The solid splash has actual free-disc pairs.
+        if solution.is_none() && (id != SPLASH || p.holes != 0) {
+            self.knee = 0.;
+            return;
+        }
+        // The high bands already have diffuse returns. The ride resolves
+        // more partials near the cup. Never rotate a singlet into silence.
+        let cutoff = if id == RIDE { 2600. } else { 1700. };
+        self.knee = (0.018 * p.thickness).powi(2);
+        self.turn = std::array::from_fn(|k| {
+            let hz = if let Some(s) = solution {
+                let f = s.families[k];
+                if f.order == 0 || outside_band(f) {
+                    return 0.;
+                }
+                f.hz
+            } else {
+                if modes[k].weight == 0. || surface::radial(id, k, 1.).0 == 0 {
+                    return 0.;
+                }
+                modes[k].hz
+            };
+            0.19 / (1. + (hz / cutoff).powi(4))
+        });
+    }
+
     // Unresolved stress fluctuations redistribute motion between the
     // two orientations of a bending wave. Rotate only their velocities:
     // equal modal masses, continuous displacement, no extra wash power.
