@@ -3969,3 +3969,68 @@ listening round predates these changes.
 
 All 132 solved comparison renders were finite. Only the three
 pedal closures changed relative to 156890b76.
+
+### Local vibration of the ride bell after round two
+
+The listener singled out a synthetic, modulated decay. I isolated
+the contributions on the loud solved bell from the quiz. With
+the same modal motion and incoming impulses, the travelling-wave
+returns alone were within 1 dB of the complete 720–1130 ms output.
+The plate alone was 11 dB down and the short contact waves 37 dB
+down. These signals sum coherently, so the figures do not partition
+energy. Removing the returns left a thin tone. Stopping their motion
+made the 1.3–1.8 s tail 6 dB louder and left a conspicuous 1478 Hz line.
+
+The original upper contact bands start at 5.5 kHz. On solved rides
+keep four additional local branches below that, selected from unused
+smooth-blank modes by the same radiated power and radial patch
+criterion. The boundaries are 980, 1820, 2650, 3450 and 5500 Hz.
+Like the higher branches these are reduced contact resonances. They
+use the stock geometry and surface finish and approximate the group
+radiation and decay. They do not resolve each hole or feed motion
+back into the stick. The main 48 families still handle those forces.
+The new branches take drive away from the extended return and upper
+spray on each cup contact. Bow hits keep existing cup motion alive
+without supplying another impulse. Flat rides, hats and analytical
+plates retain their previous response.
+
+Compare the same five-window level, band and peak errors as for the
+earlier ride study. Values are mean absolute errors in dB against the
+median for each recording set. The 24-hit check varies position,
+angle and speed across three velocity groups, spaced three seconds
+apart. The extra eight-branch experiment used paired local resonances
+and the same nominal drive coefficients as the four-branch trial,
+with each pair sharing power. Both exploratory variants also lowered
+the initial accent. The final mix restores that accent.
+
+| Solved bell | Paiste 14 | Paiste 4 | Virtuosity 6 | CrocellKit 7 |
+| --- | ---: | ---: | ---: | ---: |
+| Previous, three strikes | 1.76 | 1.73 | 2.71 | 3.85 |
+| Reduced returns and tip alone | 1.77 | 1.80 | 2.58 | 2.78 |
+| Eight local branches | 2.17 | 2.42 | 2.46 | 2.12 |
+| Four local branches | 2.05 | 2.08 | 2.49 | 1.93 |
+| Final, three strikes | 1.80 | 1.60 | 2.56 | 2.24 |
+| Previous, 24 varied strikes | 1.67 | 1.79 | 2.30 | 3.90 |
+| Final, 24 varied strikes | 1.73 | 1.62 | 2.39 | 2.49 |
+
+In the standard three strokes the median strongest line at 720–1130
+ms moves from 1109 to 2088 Hz. Virtuosity gives 2061 Hz, CrocellKit
+2259 Hz and the two Paiste groups 982 and 1627 Hz. This is a
+compromise across different instruments. The strongest initial peak
+remains near 6 kHz. The first 112.5 ms of the bell averages 1.47–3.43
+dB above the matching bow strike by velocity, previously 2.04–3.13 dB.
+
+Replay the 16 MDB bell annotations in FreeJazz, Shadows and FusionJazz
+with their preceding performance intact. Compare four band shares
+between 100 Hz and 11 kHz in each mono kit mix. Across the first
+100 ms error moves from 4.15 to 4.14 dB, at 100–280 ms from 3.38
+to 3.44 dB and at 280–550 ms from 2.89 to 2.78 dB. FreeJazz improves
+in all three windows and Shadows regresses in all three. Hits
+overlap and the sample is small. These recordings informed the work,
+and no new blind result is available.
+
+Of 132 solved comparison files, only the six bell and bell roll
+renders changed from a5defc79a. At medium strength, the last three
+315 ms intervals of the roll still average −48.0 dBFS. In the
+7–8.8 s window after the sequence starts, the residual ring drops
+from −76.3 to −79.2 dBFS.

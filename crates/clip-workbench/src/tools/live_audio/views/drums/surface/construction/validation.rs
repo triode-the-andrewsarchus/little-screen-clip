@@ -279,6 +279,16 @@ fn contact_bands_use_distinct_unretained_branches_of_the_current_blank() {
         }
         let hz = bands.map(|b| b.hz);
         assert!(hz[..CONTACT_BANDS].windows(2).all(|x| x[1] > x[0]));
+        if hats {
+            assert_eq!(hz[CUP_START..], [0.; CONTACT_BANDS]);
+        } else {
+            assert!(hz[CUP_START..].windows(2).all(|x| x[1] > x[0]));
+            for b in &bands[CUP_START..] {
+                assert!((980.0..5500.).contains(&b.hz));
+                assert_eq!(b.at(0.6, false), 0.);
+                assert!(b.at(0.6, true) > 0.);
+            }
+        }
         for k in 0..CONTACT_BANDS {
             let a = bands[k].projection;
             let b = bands[k + CONTACT_BANDS].projection;

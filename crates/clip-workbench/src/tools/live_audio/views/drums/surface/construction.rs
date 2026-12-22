@@ -154,7 +154,9 @@ impl Request {
 // Strongest branch of each contact band followed by its neighbour.
 // Hi-hats use only the leading branches for upper-plate contact.
 pub const CONTACT_BANDS: usize = 4;
-pub const CONTACT_WAVES: usize = 2 * CONTACT_BANDS;
+// The ride also retains one lower branch per band local to the cup.
+pub const CUP_START: usize = 2 * CONTACT_BANDS;
+pub const CONTACT_WAVES: usize = CUP_START + CONTACT_BANDS;
 
 #[derive(Clone, Copy, Default)]
 pub struct ContactBand {

@@ -1,7 +1,7 @@
 //! First solve the smooth stock in separate Fourier orders. For a
 //! circular, unworked blank this is already the final eigensystem.
 use super::{Alloy, Disc, Mesh, TAU, metalwork::Face};
-use super::{CONTACT_BANDS, CONTACT_WAVES, ContactBand, Plate};
+use super::{CONTACT_BANDS, CONTACT_WAVES, CUP_START, ContactBand, Plate};
 
 pub(super) const MAX_ORDER: usize = 40;
 const ELEMENTS: usize = 24;
@@ -178,6 +178,22 @@ pub(super) fn select(modes: &[Trial], n: usize) -> Vec<bool> {
     chosen
 }
 
+// The hat shares its modal budget between two plates. A single ride
+// needs lower contact branches only on the stiff cup, where the bow's
+// retained modes can have almost no displacement.
+fn contact_slot(hz: f64, hats: bool, cup: bool) -> Option<usize> {
+    let (offset, edges) = if hats && (1100.0..10500.).contains(&hz) {
+        (0, [2100., 4000., 6200.])
+    } else if !hats && (5500.0..10500.).contains(&hz) {
+        (0, [6250., 7350., 8650.])
+    } else if cup && (980.0..5500.).contains(&hz) {
+        (CUP_START, [1820., 2650., 3450.])
+    } else {
+        return None;
+    };
+    Some(offset + edges.partition_point(|&edge| hz >= edge))
+}
+
 /// Representative short waves for the unresolved contact response. Rank
 /// unused branches by radiated power under a local load. Sample several
 /// radii so a nodal circle at any one of them cannot hide a whole band.
@@ -189,13 +205,6 @@ pub(super) fn contact_bands(
     hats: bool,
 ) -> [ContactBand; CONTACT_WAVES] {
     let mut bands = [ContactBand::default(); CONTACT_WAVES];
-    // The hat pair shares the playback budget between two plates,
-    // leaving audible bow branches much lower than on a single ride.
-    let (low, edges) = if hats {
-        (1100., [2100., 4000., 6200.])
-    } else {
-        (5500., [6250., 7350., 8650.])
-    };
     let mut best = [0.; CONTACT_WAVES];
     let bow: [f64; 4] =
         std::array::from_fn(|i| f64::from(ContactBand::START + i as f32 * ContactBand::SPACING));
@@ -208,22 +217,25 @@ pub(super) fn contact_bands(
         bow
     };
     for (t, &kept) in modes.iter().zip(chosen) {
-        let hz = t.hz();
-        if kept || !(low..10500.).contains(&hz) {
+        if kept {
             continue;
         }
-        let k = edges.partition_point(|&edge| hz >= edge);
+        let hz = t.hz();
+        let Some(k) = contact_slot(hz, hats, cup) else {
+            continue;
+        };
+        let paired = !hats && k < CONTACT_BANDS;
         let patch = radii.map(|r| mesh.axial(r, &t.vector).powi(2));
         let mean = patch.iter().sum::<f64>() * 0.25;
         let power = t.strength.powi(2) * mean;
         let next = k + CONTACT_BANDS;
         let target = if power > best[k] {
-            if !hats {
+            if paired {
                 best[next] = best[k];
                 bands[next] = bands[k];
             }
             k
-        } else if !hats && power > best[next] {
+        } else if paired && power > best[next] {
             next
         } else {
             continue;
@@ -236,14 +248,18 @@ pub(super) fn contact_bands(
             samples.map(|w| (0.5 + 0.5 * w / mean.max(1e-15)).sqrt() as f32)
         };
         bands[target] = ContactBand {
-            projection: 0.,
+            projection: 1.,
             hz: hz as f32,
             cup: gains(patch),
-            bow: gains(if cup {
-                bow.map(|r| mesh.axial(r, &t.vector).powi(2))
+            bow: if k >= CUP_START {
+                // A cup branch is absent on the bow. Do not apply
+                // the patch averaging floor to an absent contact.
+                [0.; 4]
+            } else if cup {
+                gains(bow.map(|r| mesh.axial(r, &t.vector).powi(2)))
             } else {
-                patch
-            }),
+                gains(patch)
+            },
         };
     }
     // Partition the band power. Opposed signs approximate cancellation of

@@ -162,6 +162,7 @@ impl Voice {
                 (r, 0.74 * self.wash.bow)
             };
             let scale = load * (1. - self.wash.fine);
+            self.hands.points[0].plate.cup = bell * (1. - self.wash.fine);
             self.hands.points[0].plate.treble =
                 solution.top.treble.map(|b| scale * b.at(radius, bell > 0.));
         } else if self.id == HAT {
@@ -195,12 +196,21 @@ impl PlateScatter {
             return;
         }
         let top = &s.top.finish;
-        for (m, band) in self.treble.iter_mut().zip(s.top.treble) {
+        for (index, (m, band)) in self.treble.iter_mut().zip(s.top.treble).enumerate() {
             let hz = band.hz * top.speed.powi(2);
             // Fitted radiation tilt and free decay for clusters. Share the
             // finish attenuation of the spray outside the feedback loop.
             let (gain, t60) = if id == HAT {
                 (0.00002 * hz, 2.5 * (2000. / hz.max(1.)).sqrt())
+            } else if index >= CUP_START {
+                // The lower, isolated branches radiate less efficiently
+                // but outlast the short contact waves. The frequency
+                // comes from the blank, the radiation and loss are fits.
+                let relative = hz.max(1.) / 2300.;
+                (
+                    band.projection * 0.105 * relative.powf(1.42),
+                    4.3 / relative.powf(0.65),
+                )
             } else {
                 (
                     band.projection * 2.89 * (hz / 6600.).powi(2),

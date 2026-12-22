@@ -1,13 +1,14 @@
 //! Bowed plates. The calibrated model uses fitted or free-plate modes.
 //! Custom blanks replace their frequencies, vectors and splitting as a unit.
 use super::*;
-use surface::construction::{CONTACT_BANDS, CONTACT_WAVES};
+use surface::construction::{CONTACT_BANDS, CONTACT_WAVES, CUP_START};
 mod aperture;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Blow {
     excitation: [f32; 3],
     bow: f32,
+    cup: f32,
     treble: [f32; CONTACT_WAVES],
     shoulder: bool,
     edge_scatter: f32,
@@ -536,14 +537,19 @@ impl Voice {
                 && path.path[0] != 0
             {
                 let pulse = attack * impulse * (1. - self.wash.drilled);
-                path.excite_treble(pulse, blow.treble);
+                // The cup now carries part of the impact in local modes.
+                // Divert new energy from long bow returns, preserving
+                // waves already in flight from either hand.
+                path.excite_treble(pulse * (1. - 0.24 * blow.cup), blow.treble);
                 // Some of the bow impulse now leaves through the
                 // short contact bands instead of broadband spray.
                 let patch = bow * self.wash.bow_spread;
                 rasp *= 1. - 0.4 * patch;
-                let drive = pulse * (3.2 - 1.8 * bow - 0.35 * patch);
+                let drive = pulse * (1. - 0.68 * blow.cup) * (3.2 - 1.8 * bow - 0.35 * patch);
                 path.drive = (path.drive + drive * (1. - self.wash.edge)).min(4.);
             }
+            // Retain the prompt accent of a hard cup strike.
+            attack *= 1. + 0.22 * blow.cup;
             self.wash
                 .bow_contact(attack * impulse * (1. + 0.57 * bow), wash * impulse);
             attack *= 1. - 0.55 * bow;
@@ -1757,6 +1763,7 @@ impl Wash {
                     bend: 0.,
                     treble: [Resonator::default(); CONTACT_WAVES],
                     ringing: false,
+                    cup_ringing: false,
                     packet: [0.; 2],
                     drive: 0.,
                     phase: [[0.; 4]; 2],
@@ -2380,6 +2387,7 @@ struct PlateScatter {
     bend: f32,
     treble: [Resonator; CONTACT_WAVES],
     ringing: bool,
+    cup_ringing: bool,
     packet: Pair,
     drive: f32,
 }
@@ -2393,6 +2401,7 @@ impl PlateScatter {
         self.packet = [0.; 2];
         self.drive = 0.;
         self.ringing = false;
+        self.cup_ringing = false;
         for m in &mut self.treble {
             m.x = [0.; 2];
             m.y = [0.; 2];
@@ -2504,9 +2513,10 @@ impl PlateScatter {
     }
 
     fn excite_treble(&mut self, pulse: f32, patch: [f32; CONTACT_WAVES]) {
-        for (m, gain) in self.treble.iter_mut().zip(patch) {
+        for (index, (m, gain)) in self.treble.iter_mut().zip(patch).enumerate() {
             let kick = m.params.weight * gain * pulse;
             self.ringing |= kick != 0.;
+            self.cup_ringing |= index >= CUP_START && kick != 0.;
             m.y[0] = (m.y[0] + kick).clamp(-2., 2.);
         }
     }
@@ -2516,7 +2526,7 @@ impl PlateScatter {
     // preserves kinetic energy and leaves displacement continuous.
     fn scatter_contact(&mut self, motion: f32) {
         let [c, s] = cayley(motion.clamp(-0.30, 0.30));
-        let (first, second) = self.treble.split_at_mut(CONTACT_BANDS);
+        let (first, second) = self.treble[..CUP_START].split_at_mut(CONTACT_BANDS);
         for (a, b) in first.iter_mut().zip(second) {
             if b.params.weight != 0. {
                 let (u, v) = (a.y[0], b.y[0]);
@@ -2532,7 +2542,11 @@ impl PlateScatter {
         }
         let count = if let Some(motion) = ride_motion {
             self.scatter_contact(motion);
-            CONTACT_WAVES
+            if self.cup_ringing {
+                CONTACT_WAVES
+            } else {
+                CUP_START
+            }
         } else {
             CONTACT_BANDS
         };
@@ -2543,6 +2557,7 @@ impl PlateScatter {
             self.ringing |= m.x[0].abs() + m.y[0].abs() > 1e-10;
             out += m.y[0];
         }
+        self.cup_ringing &= self.ringing;
         out
     }
 
