@@ -72,7 +72,7 @@ fn the_rug_uses_the_actual_bounce_including_a_two_wall_path() {
 
 #[test]
 fn decay_uses_only_the_rug_area_inside_the_room_and_keeps_explicit_overrides() {
-    let mut s = Room::default();
+    let mut s = Room::studio();
     let a = s.decay();
     assert!((a.volume - 104.).abs() < 0.0001);
     assert!((a.free_path - 416. / 138.6).abs() < 0.0001);
@@ -103,7 +103,10 @@ fn decay_uses_only_the_rug_area_inside_the_room_and_keeps_explicit_overrides() {
 #[test]
 fn studio_modes_have_the_expected_axial_frequencies_and_orthogonal_pickup() {
     use super::super::{Polar, placement::Geometry};
-    let k = Kit::default();
+    let k = Kit {
+        space: Room::studio(),
+        ..Kit::default()
+    };
     let g = Geometry::new(&k);
     let spectrum = k.space.spectrum();
     assert!((spectrum.schroeder - 112.57).abs() < 0.1);
@@ -179,6 +182,29 @@ fn modal_budget_preserves_degenerate_families_and_excludes_dc() {
             assert!(s.modes.iter().any(|p| p.order == [z, x, y]));
         }
     }
+}
+
+#[test]
+fn new_kits_use_the_loft_and_older_kits_keep_their_ceiling() {
+    let kit = Kit::default();
+    let studio = Room::studio();
+    assert_eq!(kit.space.preset().unwrap().name, "Studio loft");
+    assert_eq!(
+        kit.space,
+        Room {
+            ceiling: 6.,
+            ..studio
+        }
+    );
+    assert!(kit.space.decay().seconds[2] > studio.decay().seconds[2]);
+    let mut data = serde_json::to_value(kit).unwrap();
+    data["space"].as_object_mut().unwrap().remove("ceiling");
+    assert_eq!(
+        serde_json::from_value::<Kit>(data.clone()).unwrap().space,
+        studio
+    );
+    data.as_object_mut().unwrap().remove("space");
+    assert_eq!(serde_json::from_value::<Kit>(data).unwrap().space, studio);
 }
 
 #[test]

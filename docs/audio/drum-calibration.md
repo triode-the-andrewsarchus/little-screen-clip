@@ -3653,3 +3653,59 @@ On the independent 23 MDB performances, the solved first and
 second ten-second windows move from 2.68/3.11 to 2.67/3.09 dB
 six-band error. Short-time spectral error moves from 4.37/4.76
 to 4.38/4.75 dB. The ensemble effect is small.
+
+### Studio ceiling height after the blind mix round
+
+The listener described the room as dry and disconnected. Check the
+impulse response before adding more diffusion. Send one snare pressure
+impulse into the room pair, disable standing waves, bandpass at
+380–12000 Hz, start at 5% peak and count samples exceeding one
+standard deviation in each 10 ms window, divided by 0.31731. Average
+both channels. In the first three 20 ms intervals Studio reached
+0.37/0.76/0.97 versus 0.54/0.82/0.93 in the bundled wood room.
+At 260–350 ms Studio had fallen 55 dB from the first 20 ms versus
+34 dB in the measured room. Different sources, sizes and receivers
+make this a diagnostic only. Keep the existing delay network.
+
+Use the same drum and mic positions. Compare the original 3.2 m
+ceiling to 4.5 and 6 m. Also try replacing 25, 50, 75 and 100% of
+the original ceiling tile with area-weighted wood paneling and try
+a wood diffuser. Less absorption increased the early treble as
+well as the tail. Half paneling raised overhead treble envelope
+error from 5.22 to 6.48 dB and the diffuser raised it to 11.64.
+The 6 m ceiling moved the late impulse level to −40 dB. Mid and
+high Eyring times went from 329/304 to 486/434 ms. The low modal
+crossover moved from 104.3 to 83.9 Hz. Repeat the independent
+500 ms long-image calculation for the 32 normalized placements
+with the new height. Crossover power was −3.69 dB.
+
+For isolated envelope checks use solved kits 0, 5, 7, 8 and 9,
+three strengths spaced one second apart for kick, snare, middle
+tom, floor tom and closed hat. Kit 6 lacks the requested tom
+mapping and was excluded. Compare with ENST individual hits on
+each drummer with corresponding recordings, omitting drummer 1
+kick with substantial background and using drummers 2 and 3 for
+closed hats. Take median levels per kit or drummer relative to
+the first 25 ms, then score windows ending at 50, 100, 160, 240,
+340 and 500 ms. Use fourth-order Butterworth filters, mono sums,
+a −55 dB floor, equal weight per instrument and mean absolute
+error over kit and drummer pairs. The room modes remain on.
+
+| Mix error in dB | 3.2 m | 4.5 m | 6 m |
+| --- | ---: | ---: | ---: |
+| 350–3500 Hz | 6.33 | 6.07 | 5.22 |
+| 3500–14000 Hz | 6.24 | 5.66 | 5.36 |
+
+The higher room has costs. Closed hat treble mix error rises from
+2.55 to 3.09 dB and overhead treble error across instruments from
+5.22 to 5.56. Kick 35–140 Hz mix error rises from 5.95 to 6.34 dB.
+On the corrected ENST replays above, 511 hat hits move from
+3.95/4.58/4.21 to 3.74/4.14/4.24 dB close/overhead/mix.
+On the 23 MDB songs, mean absolute error in the centred 10 ms
+level envelope improves on 16 songs in each ten-second window
+(5.66/5.37 to 5.60/5.31 dB). Six-band error moves from 2.67/3.09
+to 2.67/3.07 and short-time spectral error from 4.38/4.75 to
+4.39/4.75. The change to full performances is modest. The
+closed-hat tick is still conspicuous on drummer 2 track 041.
+Use Studio loft for new kits. Keep Studio and the old missing-field
+defaults for saved kits. The listener heard the previous room.

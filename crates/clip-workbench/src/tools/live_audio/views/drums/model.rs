@@ -395,7 +395,7 @@ pub struct Kit {
     pub bar: StereoBar,
     pub coupling: f32,
     pub room: f32,
-    #[serde(default)]
+    #[serde(default = "Room::studio")]
     pub space: Room,
     #[serde(default)]
     pub ambience: Ambience,
@@ -1247,7 +1247,7 @@ impl Pads {
 /// Rectangular live room. Dimensions and receiver offsets are in metres.
 /// Stand coordinates are referenced to the kit origin in Placement.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default = "Room::studio")]
 pub struct Room {
     pub width: f32,
     pub depth: f32,
@@ -1262,10 +1262,15 @@ pub struct Room {
 }
 impl Default for Room {
     fn default() -> Self {
-        Self::PRESETS[1].room
+        Self::LOFT.room
     }
 }
 impl Room {
+    // Kits saved before room dimensions were stored used the lower ceiling.
+    fn studio() -> Self {
+        Self::PRESETS[1].room
+    }
+
     fn valid(self) -> bool {
         [
             (self.width, 3., 10.),

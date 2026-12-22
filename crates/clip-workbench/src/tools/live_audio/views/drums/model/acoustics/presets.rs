@@ -43,11 +43,16 @@ const fn space(
     }
 }
 
-const fn studio(name: &'static str, description: &'static str, front: Material) -> Preset {
+const fn studio(
+    name: &'static str,
+    description: &'static str,
+    front: Material,
+    ceiling: f32,
+) -> Preset {
     space(
         name,
         description,
-        [5., 6.5, 3.2],
+        [5., 6.5, ceiling],
         [2.8, 1.8, 1.55],
         [0.62, 0.55],
         [Wood, Drywall, Drapes, front, Hardwood, Ceiling],
@@ -56,8 +61,15 @@ const fn studio(name: &'static str, description: &'static str, front: Material) 
 }
 
 impl Room {
+    pub(crate) const LOFT: Preset = studio(
+        "Studio loft",
+        "Studio floor plan with a six-metre ceiling for a later, softer ceiling bounce and a longer room tail.",
+        Drywall,
+        6.,
+    );
+
     // Keep the first four entries in their original order.
-    pub const PRESETS: [Preset; 11] = [
+    pub const PRESETS: [Preset; 12] = [
         space(
             "Booth",
             "Tight isolation booth with heavy treatment and a padded floor.",
@@ -71,6 +83,7 @@ impl Room {
             "Studio",
             "Tracking room with hardwood, a drywall front wall and curtains behind the player.",
             Drywall,
+            3.2,
         ),
         space(
             "Garage",
@@ -148,7 +161,9 @@ impl Room {
             "Brick studio",
             "Original Studio room with a bare brick front wall and a long bass decay.",
             Brick,
+            3.2,
         ),
+        Self::LOFT,
     ];
 
     pub fn preset(&self) -> Option<Preset> {

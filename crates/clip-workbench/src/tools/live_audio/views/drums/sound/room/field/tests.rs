@@ -60,7 +60,7 @@ fn schroeder(data: &[[[f32; 2]; 3]], hz: f32) -> f32 {
 
 #[test]
 fn measured_octave_decays_track_boundary_losses() {
-    for preset in Room::PRESETS.into_iter().take(4) {
+    for preset in Room::PRESETS.into_iter().take(4).chain([Room::LOFT]) {
         let (name, mut space) = (preset.name, preset.room);
         // The diffuse-field decay law applies above the modal crossover.
         space.treatment.modes = false;
@@ -92,7 +92,14 @@ fn crossover_energy_agrees_with_long_reflections_over_a_volume() {
     let count = RATE as usize / 2;
     let fft = FftPlanner::new().plan_fft_forward(count);
     let mut wave = vec![Complex32::default(); count];
-    for (index, reference_db) in [(0, 4.50), (1, -1.44), (2, 7.23), (3, -1.29), (10, 0.91)] {
+    for (index, reference_db) in [
+        (0, 4.50),
+        (1, -1.44),
+        (2, 7.23),
+        (3, -1.29),
+        (10, 0.91),
+        (11, -3.69),
+    ] {
         let preset = Room::PRESETS[index];
         let (name, space) = (preset.name, preset.room);
         let mut k = Kit {
