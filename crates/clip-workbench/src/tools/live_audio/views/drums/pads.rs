@@ -226,7 +226,7 @@ impl Drums {
         }
         ui.add_space(10.);
         ui.strong("Audition");
-        self.stage(ui, (h - height - 236.).max(225.));
+        self.stage_3d(ui, (h - height - 236.).max(225.));
     }
     fn pad_row(&mut self, ui: &mut Ui, i: usize) {
         let learning = self.pad_view.learning == Some(i);

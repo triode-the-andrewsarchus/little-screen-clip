@@ -15,6 +15,7 @@ mod roster;
 mod sound;
 mod space;
 mod stage;
+mod stage3d;
 mod surface;
 mod take;
 mod tension;
@@ -53,8 +54,7 @@ pub(in crate::tools::live_audio) struct Drums {
     reject: Option<usize>,
     desk: Desk,
     room: space::Editor,
-    view: stage::View,
-    moving: Option<(usize, egui::Vec2)>,
+    camera3d: stage3d::Camera3D,
     mix_channel: usize,
     pedal_open: Option<f32>,
     tuner: tune::Tuner,
@@ -274,13 +274,6 @@ impl Drums {
                 }
             }
             ui.separator();
-            if self.desk == Desk::Kit {
-                ui.selectable_value(&mut self.view, stage::View::Angled, "Angled");
-                ui.selectable_value(&mut self.view, stage::View::Top, "Top");
-                ui.selectable_value(&mut self.view, stage::View::Arrange, "Arrange")
-                    .on_hover_text("Move drums and cymbals with their close mics. Drop on another piece to swap places.");
-                ui.separator();
-            }
             if self.desk == Desk::Focus {
                 if ui.checkbox(&mut self.pad_view.follow, "Follow pads")
                     .on_hover_text("Focus on the last MIDI pad played. Keep this off to watch one instrument while playing the kit.")
@@ -629,29 +622,25 @@ impl Drums {
                 self.inspector(left, setup, reference);
                 return;
             }
-            if self.view == stage::View::Arrange {
-                self.arrange(right);
-                self.perform(right);
-                self.inspector(left, setup, reference);
-                return;
-            }
             let available = right.available_height();
             let h = (available * 0.64)
                 .min(right.available_width() * 0.72)
                 .max(290.);
             self.surfaces(right, h);
             self.perform(right);
-            let remaining = right.available_height();
-            if right.available_width() >= 910. {
-                let h = (remaining - 44.).clamp(110., 320.);
-                right.columns(2, |cols| {
-                    self.response(&mut cols[0], h);
-                    self.scope(&mut cols[1], h);
-                });
-            } else {
-                let h = ((remaining - 80.) * 0.5).clamp(105., 320.);
-                self.response(right, h);
-                self.scope(right, h);
+            if self.camera3d.mode != stage3d::StageMode::Arrange {
+                let remaining = right.available_height();
+                if right.available_width() >= 910. {
+                    let h = (remaining - 44.).clamp(110., 320.);
+                    right.columns(2, |cols| {
+                        self.response(&mut cols[0], h);
+                        self.scope(&mut cols[1], h);
+                    });
+                } else {
+                    let h = ((remaining - 80.) * 0.5).clamp(105., 320.);
+                    self.response(right, h);
+                    self.scope(right, h);
+                }
             }
             self.inspector(left, setup, reference);
         });

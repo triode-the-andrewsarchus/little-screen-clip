@@ -676,11 +676,11 @@ impl Drums {
     pub fn surfaces(&mut self, ui: &mut Ui, h: f32) {
         if ui.available_width() > 825. {
             ui.columns(2, |cols| {
-                self.stage(&mut cols[0], h);
+                self.stage_3d(&mut cols[0], h);
                 self.closeup(&mut cols[1], h);
             });
         } else {
-            self.stage(ui, h * 0.7);
+            self.stage_3d(ui, h * 0.7);
             self.closeup(ui, (h * 0.6).max(330.));
         }
     }
