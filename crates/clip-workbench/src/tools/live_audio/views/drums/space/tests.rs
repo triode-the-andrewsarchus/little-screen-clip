@@ -18,7 +18,12 @@ fn lab(size: [f32; 2]) -> Harness<'static, Drums> {
 
 #[test]
 fn room_inspection_never_edits_the_kit_and_uses_all_of_the_available_height() {
-    for [w, h] in [[1870., 1000.], [2470., 1300.], [3730., 1100.]] {
+    for [w, h] in [
+        [1280., 800.],
+        [1870., 1000.],
+        [2470., 1300.],
+        [3730., 1100.],
+    ] {
         let mut ui = lab([w, h]);
         let saved = ui.state().kit;
         for label in [
@@ -31,6 +36,7 @@ fn room_inspection_never_edits_the_kit_and_uses_all_of_the_available_height() {
             "Paths",
             "Arrivals",
             "Modes",
+            "Acoustics",
             "Placement",
         ] {
             ui.get_by_role_and_label(egui::Role::Button, label).click();

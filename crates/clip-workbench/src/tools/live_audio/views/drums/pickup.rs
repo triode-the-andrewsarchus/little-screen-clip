@@ -31,18 +31,12 @@ pub(super) fn kick_pair(ui: &mut Ui, id: usize, p: &mut Piece, geometry: &Geomet
     });
 }
 
-pub(super) fn controls(
+pub(super) fn pick_spill_source(
     ui: &mut Ui,
     id: usize,
-    p: &mut Piece,
-    default: &Piece,
-    geometry: &Geometry,
     (present, names): (u32, &[&str; N]),
     target: &mut Option<usize>,
-) {
-    if p.role(id) == KICK {
-        kick_pair(ui, id, p, geometry);
-    }
+) -> Option<usize> {
     let other =
         |&src: &usize| src != id && present & (1 << src) != 0 && percussion(src) == percussion(id);
     let preferred = match id {
@@ -69,8 +63,26 @@ pub(super) fn controls(
             if previous != *src {
                 *target = Some(*src);
             }
-            ui.weak("Drag the mics on the kit or in the side view");
         });
+    }
+    source
+}
+
+pub(super) fn controls(
+    ui: &mut Ui,
+    id: usize,
+    p: &mut Piece,
+    default: &Piece,
+    geometry: &Geometry,
+    (present, names): (u32, &[&str; N]),
+    target: &mut Option<usize>,
+) {
+    if p.role(id) == KICK {
+        kick_pair(ui, id, p, geometry);
+    }
+    let source = pick_spill_source(ui, id, (present, names), target);
+    if source.is_some() {
+        ui.weak("Drag the mics on the kit or in the side view");
     }
     for bottom in [false, true] {
         let title = p.mic_names(id)[usize::from(bottom)];
@@ -165,7 +177,7 @@ pub(super) fn polar(ui: &mut Ui, pattern: &mut Polar, ink: Color32) {
         });
 }
 
-fn rejection(
+pub(super) fn rejection(
     ui: &mut Ui,
     geometry: &Geometry,
     id: usize,
@@ -187,7 +199,13 @@ fn rejection(
     });
 }
 
-fn aim(geometry: &Geometry, id: usize, source: usize, mic: Piece, bottom: bool) -> Piece {
+pub(super) fn aim(
+    geometry: &Geometry,
+    id: usize,
+    source: usize,
+    mic: Piece,
+    bottom: bool,
+) -> Piece {
     let body = geometry.instruments[id];
     let score = |p: Piece| {
         let capsule = body.close(&geometry.bounds, p, bottom);

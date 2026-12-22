@@ -1,14 +1,15 @@
 //! The inspector listens to the same prepared paths as the instrument.
 //! No audio thread, graphics resources or synthesis state live in the view.
 use super::*;
-use egui::{ComboBox, ScrollArea, UiBuilder};
+use egui::ComboBox;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum Tab {
+pub(in super::super) enum Tab {
     #[default]
     Place,
     Paths,
     Modes,
+    Room,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -21,12 +22,13 @@ pub(super) enum Handle {
 
 pub(in super::super) struct Editor {
     pub(super) camera: view::Camera,
-    pub(super) tab: Tab,
+    pub(in super::super) tab: Tab,
     pub(super) target: Destination,
     pub(super) focus: Handle,
     pub(super) path: [Option<Wall>; 2],
     pub(super) rear: bool,
     pub(super) order: [u8; 3],
+    pub(super) spill_from: Option<usize>,
     pub(super) chart: chart::Plot,
 }
 impl Default for Editor {
@@ -39,6 +41,7 @@ impl Default for Editor {
             path: [Some(Wall::Floor), None],
             rear: false,
             order: [0, 1, 0],
+            spill_from: None,
             chart: Default::default(),
         }
     }
@@ -125,17 +128,6 @@ impl Study {
             .or(self.bank.modes.first())
             .copied()
     }
-}
-
-fn environments(ui: &mut Ui, k: &mut Kit) {
-    panel(ui, "Environment", AQUA, |ui| {
-        preset(ui, &mut k.space);
-        dimensions(ui, &mut k.space);
-        ui.separator();
-        quality(ui, &mut k.space);
-    });
-    surfaces(ui, &mut k.space);
-    panel(ui, "Reverberation", GOLD, |ui| decay(ui, &mut k.space));
 }
 
 pub(super) fn mic_name(d: Destination, k: &Kit) -> String {
@@ -248,6 +240,37 @@ impl Drums {
             ui.separator();
             ui.label("Mic");
             self.room.choose_mic(ui, &self.kit, id);
+            let solo_group = match self.room.target {
+                Destination::Room(_) => 4,
+                Destination::Overhead(_) => 3,
+                Destination::Close(_, bottom) => {
+                    if bottom {
+                        2
+                    } else {
+                        1
+                    }
+                }
+            };
+            let matches_selected = !matches!(self.room.target, Destination::Close(m, _) if m != id);
+            let soloing =
+                !self.play.bypass_mics && self.play.solo == solo_group && matches_selected;
+            if ui
+                .selectable_label(soloing, "Solo mic")
+                .on_hover_text("Isolate this microphone group in playback.")
+                .clicked()
+            {
+                self.play.bypass_mics = false;
+                if soloing {
+                    self.play.solo = 0;
+                } else {
+                    if let Destination::Close(m, _) = self.room.target
+                        && m != id
+                    {
+                        self.select(m);
+                    }
+                    self.play.solo = solo_group;
+                }
+            }
             if self.play.bypass_mics {
                 if ui.button("Hear microphones").clicked() {
                     self.play.bypass_mics = false;
@@ -271,8 +294,8 @@ impl Drums {
         let k = &mut self.kit;
         let study = e.study(ui, k, id);
         let width = ui.available_width();
-        let right = (width * 0.27).clamp(342., 470.);
-        let left = width - right - ui.spacing().item_spacing.x;
+        let right = (width * 0.30).clamp(342., 440.);
+        let left = (width - right - ui.spacing().item_spacing.x).max(200.);
         let height = ui.available_height();
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
@@ -300,26 +323,6 @@ impl Drums {
     }
 
     pub(in super::super) fn room_view(&mut self, ui: &mut Ui, reference: f32) {
-        let size = ui.available_size();
-        let rail = (size.x * 0.184).clamp(305., 395.);
-        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-        let mut pane = |name, r| {
-            let mut child = ui.new_child(UiBuilder::new().id_salt(name).max_rect(r));
-            child.set_clip_rect(ui.clip_rect().intersect(r));
-            child
-        };
-        let (left, main) = rect.split_left_right_at_x(rect.left() + rail);
-        ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(&mut pane("room-controls", left), |ui| {
-                environments(ui, &mut self.kit)
-            });
-        self.lab(
-            &mut pane(
-                "room-main",
-                Rect::from_min_max(main.min + vec2(10., 0.), main.max),
-            ),
-            reference,
-        );
+        self.lab(ui, reference);
     }
 }

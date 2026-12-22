@@ -133,15 +133,17 @@ impl Drums {
         });
         ui.separator();
         let available = ui.available_height();
+        let cols_count = if ui.available_width() >= 1100. { 3 } else { 2 };
         egui::ScrollArea::vertical()
             .id_salt("pad_rows")
             .show(ui, |ui| {
-                ui.columns(3, |cols| {
+                ui.columns(cols_count, |cols| {
+                    let c_hat = usize::from(cols_count == 3);
                     for (col, title, range) in [
                         (0, "Drums", 0..11),
                         (0, "Percussion", 22..25),
-                        (1, "Hi-hat", 11..15),
-                        (1, "Cymbals", 15..22),
+                        (c_hat, "Hi-hat", 11..15),
+                        (c_hat, "Cymbals", 15..22),
                     ] {
                         let col = &mut cols[col];
                         col.strong(title);
@@ -149,27 +151,71 @@ impl Drums {
                             col.push_id(i, |ui| self.pad_row(ui, i));
                         }
                     }
-                    cols[1].strong("Added instruments");
+                    let added_col = &mut cols[c_hat];
+                    added_col.strong("Added instruments");
+                    let mut any_added = false;
                     for id in self.kit.bank(false) {
                         if self.kit.pieces[id].midi_note.is_none() {
                             continue;
                         }
-                        cols[1].push_id(id, |ui| {
-                            ui.label(self.kit.label(id));
-                            self.extra_pad(ui, id);
+                        any_added = true;
+                        added_col.push_id(id, |ui| {
+                            egui::Frame::new()
+                                .fill(plot_bg(ui))
+                                .inner_margin(8.)
+                                .corner_radius(6.)
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.strong(self.kit.label(id));
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui.button("Play").clicked() {
+                                                    self.select(id);
+                                                    self.play.stroke = Stroke::Surface;
+                                                    self.strike();
+                                                }
+                                            },
+                                        );
+                                    });
+                                    self.extra_pad(ui, id);
+                                });
                         });
                     }
-                    self.pad_response(&mut cols[2], available);
+                    if !any_added {
+                        added_col.weak("Add custom percussion or drums from the Kit pieces menu to assign consecutive MIDI zones.");
+                    }
+                    self.pad_response(&mut cols[cols_count - 1], available);
                 });
             });
     }
     fn pad_response(&mut self, ui: &mut Ui, h: f32) {
         ui.strong("Velocity response");
-        let pads = &mut self.kit.pads;
-        let height = (h * 0.34).clamp(190., 440.);
-        let (r, _) = graph(ui, height);
-        let p = ui.painter_at(r);
+        let (r, _) = graph(ui, (h * 0.30).clamp(180., 360.));
         let plot = r.shrink(20.);
+        let resp = ui
+            .interact(
+                r,
+                ui.scope_id().with("pad-velocity-edit"),
+                egui::Sense::click_and_drag(),
+            )
+            .on_hover_text("Drag the curve to shape response · drag near the bottom axis for minimum threshold.");
+        if (resp.clicked() || resp.dragged())
+            && let Some(pt) = resp.interact_pointer_pos()
+            && plot.width() > 2.
+            && plot.height() > 2.
+        {
+            let tx = ((pt.x - plot.left()) / plot.width()).clamp(0.01, 0.99);
+            let ty = ((plot.bottom() - pt.y) / plot.height()).clamp(0.0, 0.99);
+            let pads = &mut self.kit.pads;
+            if ty < 0.08 {
+                pads.threshold = (tx * 127.).round().clamp(1., 126.) as u8;
+            } else if tx > 0.04 {
+                pads.curve = (ty.ln() / tx.ln()).clamp(0.4, 2.5);
+            }
+        }
+        let pads = &mut self.kit.pads;
+        let p = ui.painter_at(r);
         let x = |t: f32| plot.left() + t * plot.width();
         let y = |t: f32| plot.bottom() - t * plot.height();
         for t in [0., 0.25, 0.5, 0.75, 1.] {
@@ -194,6 +240,7 @@ impl Drums {
         };
         let curve = (0..=127).map(point).collect();
         p.add(egui::Shape::line(curve, (2.5, ink)));
+        p.circle_filled(point(pads.threshold), 4., ink);
         if let Some((_, v, _)) = self.pad_view.last {
             p.circle_filled(point(v), 6., trace_color(ui, GOLD));
         }
@@ -204,7 +251,7 @@ impl Drums {
             FontId::proportional(13.),
             ui.visuals().weak_text_color(),
         );
-        ui.spacing_mut().slider_width = (ui.available_width() - 230.).max(90.);
+        ui.spacing_mut().slider_width = (ui.available_width() - 190.).max(90.);
         ui.add(egui::Slider::new(&mut pads.threshold, 1..=126).text("Minimum velocity"));
         ui.add(
             egui::Slider::new(&mut pads.curve, 0.4..=2.5)
@@ -224,9 +271,52 @@ impl Drums {
         } else {
             ui.weak("Play a pad to check the input level.");
         }
-        ui.add_space(10.);
-        ui.strong("Audition");
-        self.stage_3d(ui, (h - height - 236.).max(225.));
+        ui.add_space(6.);
+        egui::Frame::new()
+            .fill(plot_bg(ui))
+            .inner_margin(8.)
+            .corner_radius(6.)
+            .show(ui, |ui| {
+                ui.strong("Shortcuts");
+                egui::Grid::new("pad-shortcuts")
+                    .spacing([14., 2.])
+                    .show(ui, |ui| {
+                        for (k, d) in [
+                            ("Letter keys", "Strike piece"),
+                            ("Space", "Repeat active hit"),
+                            ("Shift", "Hi-hat pedal"),
+                            ("Right-click", "Choke / damp"),
+                            ("Right-drag", "Orbit 3D stage"),
+                        ] {
+                            ui.monospace(k);
+                            ui.weak(d);
+                            ui.end_row();
+                        }
+                    });
+            });
+        ui.add_space(8.);
+        ui.horizontal(|ui| {
+            ui.strong("Audition");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                for (aux, text, preferred, first) in [
+                    (true, "Percussion", TIMP, TIMP),
+                    (false, "Kit", SNARE, KICK),
+                ] {
+                    if ui
+                        .selectable_label(self.play.percussion == aux, text)
+                        .clicked()
+                    {
+                        let target = if self.kit.has(preferred) {
+                            preferred
+                        } else {
+                            self.kit.bank(aux).next().unwrap_or(first)
+                        };
+                        self.select(target);
+                    }
+                }
+            });
+        });
+        self.stage_3d(ui, (h - (h * 0.30).clamp(180., 360.) - 330.).max(220.));
     }
     fn pad_row(&mut self, ui: &mut Ui, i: usize) {
         let learning = self.pad_view.learning == Some(i);
@@ -247,14 +337,16 @@ impl Drums {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let w = ui.available_width();
+                    let controls_w = 56. + 72. + 48. + 18.;
                     let name = ui.add_sized(
-                        [w - 230., 30.],
+                        [(w - controls_w).max(88.), 28.],
                         egui::Label::new(RichText::new(label(self.kit.gm_mask(), i)).color(ink))
+                            .truncate()
                             .halign(egui::Align::LEFT),
                     );
                     let mut note = self.kit.pads.notes[i];
                     if ui
-                        .add_sized([64., 30.], egui::DragValue::new(&mut note).range(0..=127))
+                        .add_sized([56., 28.], egui::DragValue::new(&mut note).range(0..=127))
                         .labelled_by(name.id)
                         .changed()
                     {
@@ -262,7 +354,7 @@ impl Drums {
                     }
                     if ui
                         .add_sized(
-                            [80., 30.],
+                            [72., 28.],
                             egui::Button::new(if learning { "Cancel" } else { "Learn" })
                                 .selected(learning),
                         )
@@ -271,7 +363,7 @@ impl Drums {
                         self.pad_view.learning = (!learning).then_some(i);
                         self.midi_on |= !learning;
                     }
-                    if ui.button("Play").clicked() {
+                    if ui.add_sized([48., 28.], egui::Button::new("Play")).clicked() {
                         self.select_pad(i);
                         let action = input::pad_action(
                             i,
@@ -284,7 +376,7 @@ impl Drums {
                     }
                 });
                 if PAD_KEYS[i] == 46 {
-                    ui.spacing_mut().slider_width = (ui.available_width() - 220.).max(90.);
+                    ui.spacing_mut().slider_width = (ui.available_width() - 180.).max(90.);
                     ui.add(egui::Slider::new(&mut self.kit.pads.open_hat_gap, 1..=100)
                         .suffix("%")
                         .text("Open hat gap"))

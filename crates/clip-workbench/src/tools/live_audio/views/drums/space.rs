@@ -10,8 +10,8 @@ mod view;
 use acoustics::modes::Mode;
 use placement::{Capsule, Limit, Point, milliseconds};
 use sound::paths::{Arrival, Projector};
-pub(super) use studio::Editor;
-use studio::{Handle, Study, Tab};
+pub(super) use studio::{Editor, Tab};
+use studio::{Handle, Study};
 
 use acoustics::modes::Spectrum;
 use acoustics::{Material, Quality};
@@ -193,42 +193,44 @@ pub(super) fn quality(ui: &mut Ui, s: &mut Room) {
         });
     }
 }
+pub(super) fn wall_assemblies(ui: &mut Ui, s: &mut Room) {
+    let walls = &mut s.treatment.walls;
+    for (wall, label) in [
+        (Wall::Floor, "Floor"),
+        (Wall::Ceiling, "Ceiling"),
+        (Wall::Left, "Left"),
+        (Wall::Right, "Right"),
+        (Wall::Back, "Back"),
+        (Wall::Front, "Front"),
+    ] {
+        assembly(ui, label, &mut walls[wall as usize]);
+    }
+}
+pub(super) fn rug_body(ui: &mut Ui, s: &mut Room) {
+    let r = &mut s.treatment.rug;
+    ui.checkbox(&mut r.enabled, "Cover part of the floor");
+    if r.enabled {
+        assembly(ui, "Surface", &mut r.material);
+        slider(ui, "Width", &mut r.size[0], 0.1, s.width, 2.2, " m");
+        slider(ui, "Depth", &mut r.size[1], 0.1, s.depth, 1.8, " m");
+        slider(
+            ui,
+            "From left",
+            &mut r.centre[0],
+            0.,
+            s.width,
+            s.width * 0.5,
+            " m",
+        );
+        slider(ui, "From back", &mut r.centre[1], 0., s.depth, 1.45, " m");
+    }
+}
 pub(super) fn surfaces(ui: &mut Ui, s: &mut Room) {
-    panel(ui, "Surfaces", BLUE, |ui| {
-        let walls = &mut s.treatment.walls;
-        for (wall, label) in [
-            (Wall::Floor, "Floor"),
-            (Wall::Ceiling, "Ceiling"),
-            (Wall::Left, "Left"),
-            (Wall::Right, "Right"),
-            (Wall::Back, "Back"),
-            (Wall::Front, "Front"),
-        ] {
-            assembly(ui, label, &mut walls[wall as usize]);
-        }
-    });
+    panel(ui, "Surfaces", BLUE, |ui| wall_assemblies(ui, s));
     rug_settings(ui, s);
 }
 fn rug_settings(ui: &mut Ui, s: &mut Room) {
-    panel(ui, "Drum rug", GOLD, |ui| {
-        let r = &mut s.treatment.rug;
-        ui.checkbox(&mut r.enabled, "Cover part of the floor");
-        if r.enabled {
-            assembly(ui, "Surface", &mut r.material);
-            slider(ui, "Width", &mut r.size[0], 0.1, s.width, 2.2, " m");
-            slider(ui, "Depth", &mut r.size[1], 0.1, s.depth, 1.8, " m");
-            slider(
-                ui,
-                "From left",
-                &mut r.centre[0],
-                0.,
-                s.width,
-                s.width * 0.5,
-                " m",
-            );
-            slider(ui, "From back", &mut r.centre[1], 0., s.depth, 1.45, " m");
-        }
-    });
+    panel(ui, "Drum rug", GOLD, |ui| rug_body(ui, s));
 }
 
 pub(super) fn decay(ui: &mut Ui, s: &mut Room) {

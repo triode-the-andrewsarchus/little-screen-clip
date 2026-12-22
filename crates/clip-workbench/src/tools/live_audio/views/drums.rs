@@ -1008,3 +1008,95 @@ pub(super) fn split_right(
         });
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_renders_all_desks_drawers_and_inspectors_without_kit_mutation() {
+        let mut d = Drums::default();
+        let saved = d.kit;
+        let ctx = egui::Context::default();
+        clip_ui::ui_ext::configure_workbench_style(&ctx);
+        let setup = Setup::default();
+
+        let render = |d: &mut Drums, size: [f32; 2]| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(size[0], size[1]),
+                    )),
+                    ..Default::default()
+                },
+                |ui| d.show(ui, &setup, 440.),
+            );
+            out.textures_delta.clear();
+        };
+
+        for size in [[1150., 740.], [1680., 980.]] {
+            d.pad_view.visible = false;
+            d.desk = Desk::Kit;
+            d.select(SNARE);
+            for mode in [stage3d::StageMode::Play, stage3d::StageMode::Arrange] {
+                d.camera3d.mode = mode;
+                for drawer in [
+                    BottomDrawer::None,
+                    BottomDrawer::Motion,
+                    BottomDrawer::Spectrum,
+                    BottomDrawer::Rings,
+                    BottomDrawer::Meters,
+                    BottomDrawer::Takes,
+                ] {
+                    d.drawer = drawer;
+                    for page in [0, 1, 2] {
+                        d.page = page;
+                        render(&mut d, size);
+                        assert!(saved == d.kit, "Kit mutated on Stage");
+                    }
+                }
+            }
+
+            d.drawer = BottomDrawer::None;
+            d.desk = Desk::Cymbals;
+            d.design_metal(CRASH);
+            for view in [
+                design::CraftView::Metal,
+                design::CraftView::DualModes,
+                design::CraftView::Motion3D,
+            ] {
+                d.designer.view = view;
+                render(&mut d, size);
+                assert!(saved == d.kit, "Kit mutated on Craft");
+            }
+
+            d.desk = Desk::Mixer;
+            for ch in [SNARE, OVERHEAD, ROOM, MASTER] {
+                d.mix_channel = ch;
+                for tab in 0..3 {
+                    d.mix_tab = tab;
+                    render(&mut d, size);
+                    assert!(saved == d.kit, "Kit mutated on Mixer");
+                }
+            }
+
+            d.desk = Desk::Room;
+            for tab in [
+                space::Tab::Place,
+                space::Tab::Paths,
+                space::Tab::Modes,
+                space::Tab::Room,
+            ] {
+                d.room.tab = tab;
+                render(&mut d, size);
+                assert!(saved == d.kit, "Kit mutated on Room");
+            }
+
+            d.pad_view.visible = true;
+            render(&mut d, size);
+            assert!(saved == d.kit, "Kit mutated on Pad mapping");
+            d.pad_view.visible = false;
+        }
+    }
+}
