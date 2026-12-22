@@ -1990,7 +1990,8 @@ impl Wash {
             .min(1.4);
         let foot_noise = 0.75 * hiss + 0.25 * self.pedal_noise;
         self.pedal_noise = hiss;
-        self.smooth += 0.38 * (hiss - self.smooth);
+        let smoothing = 0.38;
+        self.smooth += smoothing * (hiss - self.smooth);
         self.bright += 0.38 * (self.smooth - self.bright);
         // Intermittent rubbing drives longer bow waves. Narrow only
         // this contribution, leaving the prompt tip and rim spray alone.
@@ -2054,13 +2055,17 @@ impl Wash {
             // A free plate launches short waves at contact. Continuing
             // to drive them with broadband friction after the rims clear
             // keeps renewing the treble long after the tip has left.
-            let feed = hiss + lift * (0.44 * self.smooth - hiss);
+            // Touching rims constrain long waves at launch. Subtract
+            // only the previous part of the smoothed spray so the first
+            // sample of a fresh tap survives. Both return paths share
+            // this impulse. Leave waves in flight and pedal bursts alone.
+            self.rim_drive = self.rim_drive.min(contact);
+            let feed = hiss
+                + lift * (0.44 * self.smooth - hiss)
+                + self.rim_drive * (smoothing * hiss - self.smooth);
             // Rim impacts launch travelling waves as well as local sound.
             let force =
                 scatter.pulse(edge + bow, feed, loss) + 0.06 * impacts + lift * 0.59 * tip * hiss;
-            // Releasing the rims retires the loaded component. Both
-            // contributions steer the same energy-preserving rotation.
-            self.rim_drive = self.rim_drive.min(contact);
             let sensitivity = 900. * lift / (1. + 5.4 * lift) + 640. * self.rim_drive;
             let motion = sensitivity * movement * self.hat_mobility;
             returned = scatter.reflect(force, loss, 0.91 * damping, [0.54; 2], motion);

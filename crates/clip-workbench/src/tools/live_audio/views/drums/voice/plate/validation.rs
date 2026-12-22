@@ -780,6 +780,37 @@ fn overlapping_hat_tips_only_scatter_their_own_admitted_impulses() {
 }
 
 #[test]
+fn closed_hat_steers_new_spray_away_from_long_waves_without_muting_the_tip() {
+    let mut p = Kit::default().pieces[HAT];
+    p.open = 0.;
+    let mut v = Voice::new(HAT, p);
+    v.plate_excitation(p, 0.6, 0.7, p.hardness());
+    v.plate_contact(p, 0.5, v.hands.points[0].plate);
+    // Compare launches before the first wave gets back to the stick.
+    // Only the contact load differs. Keep the same rim pressure loss.
+    let launch = |loaded: bool, second: f32| {
+        let mut wash = v.wash.clone();
+        if !loaded {
+            wash.rim_drive = 0.;
+        }
+        let scatter = wash.scatter.as_ref().unwrap();
+        assert!(scatter.path.iter().all(|&delay| delay > 1));
+        [1., second].map(|x| {
+            let pos = wash.scatter.as_ref().unwrap().head;
+            wash.hat(x, 0., 1., 0., 0., 0.);
+            wash.scatter.as_ref().unwrap().memory[pos][0]
+        })
+    };
+    let free = launch(false, 1.);
+    let slow = launch(true, 1.);
+    let fast = launch(true, -1.);
+    assert!(free[0] > 0.);
+    assert_eq!(slow[0], free[0]);
+    assert!(slow[1] > 0. && slow[1] < free[1]);
+    assert!(fast[1].abs() > free[1]);
+}
+
+#[test]
 fn releasing_then_reclosing_the_hat_cannot_recharge_old_scatter() {
     let mut p = Kit::default().pieces[HAT];
     p.open = 0.;

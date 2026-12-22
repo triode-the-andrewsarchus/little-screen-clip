@@ -4270,3 +4270,66 @@ only the filtered return raised that band by 0.6 dB. The contributions
 interfere. Removing the return would change the decay substantially
 and leave much of the relative peak. The source of that concentration
 still needs investigation.
+
+### Closed hi-hat travelling waves under rim contact
+
+A stick can load the rims together while exciting both return paths.
+At launch, subtract the previously accumulated part of the existing
+smoothed spray in proportion to the contact still carried by that
+stroke. With smoothing coefficient 0.38, full contact removes 0.62
+times the previous smoother value. The fresh noise sample keeps its
+original weight. This biases the unresolved excitation toward shorter
+waves without modifying the decay network, pedal burst, resolved
+modes or waves already travelling around the plates. The mapping from
+temporal correlation to wave length is approximate. It cannot describe
+individual points of contact along the two rims.
+
+The fixed probe uses radius 0.64 and velocities 0.40, 0.73 and 1.00.
+The variation probe plays 24 successive hits two thirds of a second
+apart with seed 123456, eight each near 0.35, 0.65 and 0.95, varying
+velocity by up to 0.048, radius by 0.12 and angle by 0.5 radians.
+Compare overheads with Virtuosity and DRSKit (eight each) and ENST
+drummers 2 and 3 (006 and 007, five each). Include the corresponding
+two ENST close channels against the spot output. These six groups
+share some performances and have equal weight.
+
+Align 24 kHz mono at 9% of the initial high-passed peak. For intervals
+bounded by 0, 10, 45, 90, 170 and 280 ms measure level relative to the
+first interval, five Hann spectral power fractions divided at 1.2,
+3.2, 5.2 and 7.8 kHz through 11.2 kHz, and the strongest 100 Hz
+fraction within 1.2–3.2 kHz. Take medians over strikes before averaging
+absolute differences in dB. The combined score includes the zero
+reference level. The peak column isolates the last feature across all
+five intervals.
+
+| Closed hat | Combined before | After | Peak before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed, solved | 2.76 | 2.50 | 4.49 | 3.27 |
+| Varied, solved | 2.67 | 2.42 | 4.05 | 3.12 |
+| Varied, analytical | 2.86 | 2.60 | 4.88 | 3.77 |
+
+The fixed overhead peak at 170–280 ms went from −12.5 to −14.8 dB
+and the spot from −14.2 to −15.4 dB. ENST overheads measure −14.1
+and −16.0 dB. The drummer 2 overhead error increased from 2.57 to
+2.73 dB across the full probe. The other five groups improved.
+The two sample libraries still have less pronounced narrow peaks.
+
+In 18 ENST grooves, 511 separated hat events scored over 0–15, 15–55
+and 55–125 ms give spot, overhead and mix errors of 3.72/4.13/4.27
+before and 3.73/4.17/4.27 dB after (relative level, six spectral
+fractions and strongest 50 Hz fraction). Fully rejecting steady drive
+at contact gave 3.74/4.22/4.28 dB and was discarded. Across the 149
+closed strokes following another closed stroke, median spot level in
+the final interval remains too high at −11.3 dB versus −11.5 before
+and −17.7 recorded. The change addresses the narrow ring only.
+
+On 23 MDB Drums mixes, six-band error rose from 2.79 to 2.81 dB in
+the first ten seconds and from 3.24 to 3.26 in the next ten. The
+10 ms spectral errors held at 4.44 and 4.83 dB to two decimals.
+These comparisons do not establish a listener preference in context.
+
+All 144 solved comparison renders were finite and non-silent. The 126
+unchanged files include the pedal-only hits, fully open hats and all
+other instruments. The 18 changed files cover closed and partially
+open stick strikes and rolls. Total spot energy rose by 0.43–0.49 dB
+closed and at most 0.03 dB at the other sampled apertures.
