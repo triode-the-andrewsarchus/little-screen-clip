@@ -4409,3 +4409,70 @@ Across all 469 selected hat events, close/overhead/mix errors went
 from 4.59/4.64/5.15 to 4.55/4.67/5.07 dB. The groove tests cannot
 identify a unique pedal load for a recording. All 144 default solved
 comparison files remained byte-identical.
+
+### Resting a stick across the snare
+
+In ENST drummer 1, phrase 080, the Studio cross-stick sounded like the
+same hollow pop at every accent. Estimating stroke strength from the
+snare track left the pitch exposed. A side strike used to choke the
+whole drum, clearing the wires and multiplying all modal amplitudes by
+0.984 per sample during the initial hand contact. Raising the impulse
+at the wire anchors alone from zero to the full rimshot coefficient
+changed the median 6–12 kHz tail share by only 0.1 dB.
+
+The tip now excites the batter fundamental through both coupled modes.
+Approximate the off-centre hoop load as a rocking impulse on the lower
+head, oriented along the strike diameter. Apply drag to the projected
+batter velocity for the existing roughly 29 ms contact window. This
+preserves instantaneous velocity perpendicular to that projection and
+allows the films to keep exchanging energy through the cavity. The
+wires retain their state across hits. The hand no longer suppresses the
+oval shell resonance, so it needs a much smaller initial velocity.
+Hoop, shell, tip and rocking amplitudes and the amount of drag are
+recording fits. The model still lacks an explicit moving palm or a
+flexible shaft in sustained contact with the rim.
+
+Compare f02771ab3 with the revision at 48 kHz on the Studio top spot,
+isolated from spill and coupling. Play eight hits per velocity (0.35,
+0.65 and 0.95 with ±0.048 spread), angles within ±0.5 rad, 2/3 second
+apart on one running kit. Align at 4.5% of the early peak. Correlation
+uses the 18–80 ms lag test above. The two spectral columns give shares
+of total energy in that same Hann-windowed interval. Peak time uses
+the strongest half-millisecond bin in the first 18 ms. Report medians.
+
+| Source | Hits | Peak ms | Correlation | 700–1500 Hz dB | 6–12 kHz dB |
+|---|---:|---:|---:|---:|---:|
+| Virtuosity | 16 | 2.25 | 0.260 | −5.2 | −9.5 |
+| Big Rusty | 16 | 2.25 | 0.305 | −4.8 | −18.5 |
+| Studio before | 24 | 1.25 | 0.416 | −1.9 | −20.5 |
+| Studio revised | 24 | 1.75 | 0.298 | −4.1 | −16.8 |
+| Virtuosity wires off | 10 | 2.25 | 0.365 | −3.1 | −24.9 |
+| Studio off before | 24 | 1.00 | 0.416 | −1.7 | −21.0 |
+| Studio off revised | 24 | 1.75 | 0.383 | −2.3 | −18.4 |
+
+As a separate check compare the median envelope in six consecutive
+intervals bounded by 0/5/15/35/70/125/190 ms relative to the first
+20 ms, plus spectral shares in bands bounded by 0/350/700/1500/3000/
+6000/12000 Hz and the strongest approximately 64 Hz band in each of
+0–15 and 18–80 ms. Mean absolute difference over these 20 dB values
+fell from 2.89 to 2.33 against Virtuosity, 3.53 to 2.92 against Big
+Rusty and 2.32 to 2.18 against Virtuosity with wires off. Two ENST
+isolated groups checked after fitting (1/029 and 3/048, four and five
+hits) went from 2.74 to 2.38 and 3.08 to 2.81 dB. Their peaks are
+later at 6.75 and 4.75 ms. The revised wire contrast in the top octave
+is still much smaller than in Virtuosity.
+
+Use 88 cross-sticks with at least 125 ms remaining in the first ten
+seconds of ENST 1/079,080,082,083, 2/124 and 3/096,115. Estimate accents
+from the first 42 ms at 300–3000 Hz relative to the phrase's 85th
+percentile, raised to 0.62 and limited to 0.34–1.14. For the same two
+renders use 0–18 and 18–80 ms spectral shares below 12 kHz, split at
+110/350/700/950/1400/1800/3000/6000/12000 Hz, excluding the lowest
+110 Hz from scoring. Mean absolute dB error for snare, overhead and
+mix went from 4.08/5.07/4.78 to 3.55/5.18/4.50. The overhead comparison
+worsened slightly. MDB Country1 and Reggae (wires off) together showed
+little change in six-band 10 ms mix error over two successive 10 s
+windows, 3.29/3.14 to 3.30/3.14 dB. These are different instruments
+and mic setups. Lower errors do not establish a blind listening result.
+Of the 144 solved comparison renders, only the three cross-stick WAVs
+changed. All remained finite, non-silent and within full scale.

@@ -419,7 +419,7 @@ impl Body {
         self.silence_tip();
         self.orient(strike[0], strike[1], RIM_AXIS);
         self.tip.configure(5350. * hardness.sqrt(), 1., 1.85);
-        self.excite(100. * strike[2] * hardness.sqrt());
+        self.excite(80. * strike[2] * hardness.sqrt());
     }
 
     pub(super) fn tom_click(&mut self, grain: f32, attack: f32, force: f32, strength: f32) -> f32 {

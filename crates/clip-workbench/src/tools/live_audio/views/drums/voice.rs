@@ -1106,19 +1106,7 @@ impl Voice {
         // simultaneously excites the hoop. A cross-stick rests on the
         // head, transferring little normal momentum and damping it.
         if side {
-            self.choke();
-            self.begin(0.98, angle, v);
-            self.force = 0.;
-            self.cross_stick = true;
-            if let Some(body) = &mut self.body {
-                body.cross_stick(self.strike, p.hardness());
-            }
-            // The palm damps the batter, but the reaction at the stick's
-            // resting end still moves the head and drives the wire bed.
-            self.bank.y.first[0] += 0.85 * v * (1. - p.damping);
-            self.bank.y.first[10] += 0.45 * v;
-            self.attack = 0.40 * v * p.hardness();
-            self.attack_decay = (-1. / (RATE * 0.016)).exp();
+            self.rest_stick(p, v, angle);
         } else {
             let r = p.rim_tip * 0.01;
             self.hit(p, r, v, angle);
@@ -1130,6 +1118,37 @@ impl Voice {
             }
         }
         self.excite_hoop(p, side, v, angle);
+    }
+
+    fn rest_stick(&mut self, p: Piece, v: f32, angle: f32) {
+        // Replace the playing contact without silencing the wire bed or
+        // resetting the other hand's brush sweep.
+        self.hands.clear();
+        self.brush = brush::Brush::default();
+        self.begin(0.98, angle, v);
+        self.force = 0.;
+        self.cross_stick = true;
+        self.contact = 2.;
+        if let Some(body) = &mut self.body {
+            body.cross_stick(self.strike, p.hardness());
+        }
+        // The resting tip loads the batter. Rocking the hoop at one
+        // point also drives the lower head across a diameter. Use both
+        // branches of each coupled pair, including the signed far side.
+        // Relative impulses fitted to close recordings (drum-calibration).
+        for k in [0, 14] {
+            self.bank.y.first[k] += 0.65 * self.modes[k].participation * (1. - p.damping) * v;
+        }
+        let (sin, cos) = angle.sin_cos();
+        for k in [1, 12] {
+            self.bank
+                .y
+                .add(k, 0.5 * self.modes[k].underside * v, [cos, sin]);
+        }
+        // The oval shell mode can now ring past the first millisecond.
+        self.bank.y.first[10] += 0.035 * v;
+        self.attack = 0.34 * v * p.hardness();
+        self.attack_decay = (-1. / (RATE * 0.016)).exp();
     }
 
     fn excite_hoop(&mut self, p: Piece, side: bool, v: f32, angle: f32) {
@@ -1164,7 +1183,7 @@ impl Voice {
         let (decay, strength) = if side {
             (
                 [0.21, 0.18, 0.192, 0.145, 0.127],
-                [0.18, 0.12, 0.25, 0.123, 0.085],
+                [0.10, 0.075, 0.13, 0.16, 0.085],
             )
         } else {
             let coupled = bearing * (1. + 0.50 * joint);
@@ -1484,7 +1503,7 @@ impl Voice {
         self.kick_overtones = 0.;
     }
     fn damping(&self, p: Piece, drive: f32) -> f32 {
-        let loss = if self.contact > 1. {
+        let loss = if self.contact > 1. && !self.cross_stick {
             0.984
         } else if self.id == KICK {
             // Loud strokes lose energy to short waves even on an open,
@@ -1611,7 +1630,30 @@ impl Voice {
         y[3] = s * u * ratio + c * v;
     }
 
+    fn damp_batter(&mut self) {
+        // Project velocity onto the batter and subtract drag only along
+        // that direction. Each pair shares a modal mass and the batter
+        // vector is unit length, so this cannot add kinetic energy.
+        const DRAG: f32 = 0.007;
+        for axis in [&mut self.bank.y.first, &mut self.bank.y.second] {
+            for (i, j) in [(0, 14), (1, 12)] {
+                let a = self.modes[i].participation;
+                let b = self.modes[j].participation;
+                let drag = DRAG * (a * axis[i] + b * axis[j]);
+                axis[i] -= a * drag;
+                axis[j] -= b * drag;
+            }
+            // The remaining batter modes have no separate far branch.
+            for velocity in &mut axis[2..10] {
+                *velocity *= 1. - DRAG;
+            }
+        }
+    }
+
     fn apply_dampers(&mut self, p: Piece) {
+        if self.cross_stick && self.contact > 1. {
+            self.damp_batter();
+        }
         for pad in &mut *self.pads {
             pad.advance(&mut self.bank, self.count);
         }
@@ -1714,7 +1756,7 @@ impl Voice {
             self.force
         };
         // A hand on the head absorbs much less of the shell motion.
-        let shell_loss = if self.cross_stick { 0.9995 } else { loss };
+        let shell_loss = if self.cross_stick { 0.99925 } else { loss };
         let resonance = self
             .body
             .as_mut()
@@ -2272,6 +2314,61 @@ mod tests {
         let (ping, _) = strike(86.);
         assert!(loaded < free);
         assert!(classic > 3. * deep && ping < 0.1);
+    }
+
+    #[test]
+    fn cross_stick_preserves_a_ringing_wire_bed_until_an_explicit_choke() {
+        let p = Kit::default().pieces[SNARE];
+        let mut voice = Voice::new(SNARE, p);
+        voice.hit(p, 0.32, 0.75, 0.);
+        for _ in 0..480 {
+            voice.frame(p, 0.);
+        }
+        let ringing = voice.wire_positions().unwrap();
+        assert!(ringing.iter().flatten().any(|x| x.abs() > 1e-6));
+        for angle in [0., 1.2] {
+            voice.rim(p, true, 0.8, angle);
+            assert_eq!(voice.wire_positions().unwrap(), ringing);
+        }
+        voice.choke();
+        assert!(
+            voice
+                .wire_positions()
+                .unwrap()
+                .iter()
+                .flatten()
+                .all(|&x| x == 0.)
+        );
+    }
+
+    #[test]
+    fn cross_stick_damps_only_the_batter_projection_of_coupled_pairs() {
+        let p = Kit::default().pieces[SNARE];
+        let mut voice = Voice::new(SNARE, p);
+        voice.rim(p, true, 0.8, 0.72);
+        let before = voice.bank.y.clone();
+        voice.damp_batter();
+        for (i, j) in [(0, 14), (1, 12)] {
+            let project = |bank: &Axes<PARTS>, a: f32, b: f32| {
+                [
+                    bank.first[i] * a + bank.first[j] * b,
+                    bank.second[i] * a + bank.second[j] * b,
+                ]
+            };
+            let [a, b] = [i, j].map(|k| voice.modes[k].participation);
+            let far = project(&before, b, -a);
+            let near = project(&before, a, b);
+            if i == 0 {
+                assert!(near[0] > 0. && far[0].abs() < 1e-6);
+            } else {
+                assert!(far.iter().all(|x| x.abs() > 0.01));
+                assert!(near.iter().all(|x| x.abs() < 1e-6));
+            }
+            let after = project(&voice.bank.y, b, -a);
+            assert!((after[0] - far[0]).abs() < 1e-6 && (after[1] - far[1]).abs() < 1e-6);
+        }
+        assert!(voice.bank.y.first[0] < before.first[0]);
+        assert_eq!(voice.bank.y.first[10], before.first[10]);
     }
 
     #[test]
