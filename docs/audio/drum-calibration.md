@@ -3857,3 +3857,59 @@ and 2.57 to 2.37 dB respectively. The default is still brighter
 and shorter than ChinaR, and some quiet hits still have too distinct
 a tone. Across 132 exported comparisons per model, only China and
 its hand choke changed. These revisions still need a listening check.
+
+### Second listening round and kick pressure
+
+One listener identified the recording in eight of eight isolated
+comparisons and three of four ENST grooves. The listener reported
+room sound or noise as cues on the closed hat and ride bow and
+described one correctly identified groove as effectively a tie.
+These repeated instrument categories and the differing capture
+chains limit what the score can say about synthesis alone. The
+strongest recurring cues were the pedal chick, ride bell tail, snare
+wire texture and kick impact. The deck predates this kick revision.
+
+The kick is already strong below 85 Hz. On the medium rebound strike
+the 85–120 Hz band falls to −23 dB at 95–155 ms against −12 dB on
+the DRSKit median. Values here use third-order Butterworth bands
+relative to broadband mean square over the first 120 ms. Resolve the
+two diametric modes on the same local velocity scale, keeping their
+distant cancellation and unequal head participation. Let them decay
+more slowly than the cavity compression mode. Extend the first
+concentric overtone slightly too. The close mic already gets the tip
+texture through the direct detail path, so reduce the additional
+patch contribution. The new 85–120 Hz figure is −20 dB. In the first
+16 ms the 4.2–10.2 kHz band falls from −33 to −36 dB against −40 dB.
+These are partial improvements. The note still sounds too exposed
+after impact, especially with a held beater.
+
+Repeat the paired kick study above with 24 varied strokes per
+articulation, relative levels and six band shares over five windows.
+Also split the old low band at 85 Hz and move the 115 Hz boundary
+to 120 Hz to expose a missing upper bass response.
+
+| Mean absolute error, dB | a2f6091fa | Revised |
+| --- | ---: | ---: |
+| Beater side | 4.86 | 4.78 |
+| Opposite side | 4.89 | 4.83 |
+| Beater, finer bass bands | 5.05 | 4.93 |
+| Opposite, finer bass bands | 5.75 | 5.50 |
+| DRSKit beater, finer bass bands | 3.96 | 3.49 |
+
+Across the first 20 seconds of 23 MDB performances, select 516
+kick annotations clear of another kick by 220 ms. Compare six
+25–120 Hz time windows and one 120–320 Hz level against the first
+120 ms of bass. Raising the tension glide coefficient to 150 and
+the compression branch gain to 1.4 together with the head changes
+and a global click reduction raised mean absolute error from 4.055
+to 4.199 dB. Retain the original glide and compression branch and
+reduce only the extra local click. Error is effectively flat at
+4.045 dB. The 20–40 ms error falls from 2.70 to 2.45 dB and the
+upper band from 5.94 to 5.70 dB, but 70–100 ms rises from 4.11 to
+4.28 dB. Full-mix six-band error rises slightly from 2.67 to 2.70
+and 3.06 to 3.13 dB on consecutive ten-second excerpts. Keep the
+change for the close pressure improvement. There is no evidence
+of a general full-kit improvement or a new blind pass yet.
+
+Of 132 solved-kit comparison renders, all were finite and only the
+six kick files changed relative to a2f6091fa.

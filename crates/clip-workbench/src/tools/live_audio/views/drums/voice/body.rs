@@ -453,7 +453,9 @@ impl Body {
         if load.abs() < 1e-20 {
             *load = 0.;
         }
-        self.beater_focus * (0.012 * self.face_gain * (*load - force) + 6.8 * ring + 1.25 * click)
+        // The close tap already receives the beater through detail.
+        // Only add the excess texture local to the contact patch.
+        self.beater_focus * (0.012 * self.face_gain * (*load - force) + 6.8 * ring + 0.34 * click)
     }
 
     pub(super) fn beater_click(&mut self, scatter: f32, low: f32, attack: f32) -> Pair {

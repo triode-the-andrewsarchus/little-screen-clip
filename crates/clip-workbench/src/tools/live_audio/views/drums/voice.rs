@@ -617,8 +617,8 @@ impl Voice {
                 // converts velocity to displacement. A second 1/r
                 // rolloff left the concentric pressure too exposed.
                 (SNARE, 2..) => 0.55 / mass.sqrt(),
-                // Head radiation already includes the displacement rolloff.
-                // The two dipole branches divide this weight by participation.
+                // The two dipole branches divide this velocity weight
+                // by participation in coupled_dipoles.
                 (KICK, 1) => 1. / mass.sqrt(),
                 // The first diametric pair cancels more strongly than
                 // the short waves. Offset the remaining 1/omega only
@@ -628,7 +628,7 @@ impl Voice {
                 _ => 0.55 / (r * mass.sqrt()),
             };
             let (strength, sustained) = match (i, k) {
-                (KICK, 3) => (strength, 0.56),
+                (KICK, 3) => (strength, 0.70),
                 (TIMP, 0..=4) => (strength, [0.63, 1.05, 1.20, 1.1, 1.][k]),
                 // The dipole and quadrupole move less air through the
                 // cavity and can outlast the wire-loaded central mode.
@@ -686,7 +686,11 @@ impl Voice {
             let mode = &mut self.modes[k];
             let hz = (0.5 * square).sqrt();
             let (sustain, gain) = if self.id == KICK {
-                (0.7 - 0.21 * fraction, 1.)
+                // Compare patch velocities as for the translating pair.
+                // Undo the displacement rolloff before applying the
+                // far-field cancellation. The nearly volume-neutral
+                // lobes sustain through the early cavity decay.
+                (1. - 0.1 * fraction, (hz / p.pitch(KICK)).max(1.))
             } else {
                 // The two lobes of each snare dipole move opposite ways.
                 // Approximate pressure cancellation below ka = 1 by the
@@ -1972,6 +1976,10 @@ mod tests {
             let [a, b] = [v.modes[1], v.modes[12]];
             assert!(a.hz < taps[0].min(taps[1]) && b.hz > taps[0].max(taps[1]));
             assert!((a.participation * a.underside + b.participation * b.underside).abs() < 1e-5);
+            // For the same local velocity, swapping the higher tap
+            // between heads must not attenuate it a second time.
+            let local = |k: usize| v.emission[k].front / v.modes[k].participation;
+            assert!((local(1) / local(12) - 1.).abs() < 1e-5);
             for k in [1, 12] {
                 let ka = TAU * p.size * 0.0127 * v.modes[k].hz / placement::SOUND_SPEED;
                 let far = v.bank.radiation[k];
