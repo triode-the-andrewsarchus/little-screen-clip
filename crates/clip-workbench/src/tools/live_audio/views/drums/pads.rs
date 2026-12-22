@@ -313,14 +313,14 @@ mod tests {
             assert!((45..=55).contains(&gap), "{gap}");
             h.get_by_label("Reset mapping").click();
             h.run_steps(4);
-            assert_eq!(h.state().kit.pads.open_hat_gap, 15);
+            assert_eq!(h.state().kit.pads.open_hat_gap, 30);
         }
     }
 
     #[test]
     fn saved_pad_travel_round_trips_and_pre_control_kits_keep_full_travel() {
         let mut kit = Kit::default();
-        kit.pads.open_hat_gap = 37;
+        kit.pads.open_hat_gap = 15;
         let mut saved = serde_json::to_value(kit).unwrap();
         let read_gap = |data| {
             serde_json::from_value::<Kit>(data)
@@ -328,7 +328,7 @@ mod tests {
                 .pads
                 .open_hat_gap
         };
-        assert_eq!(read_gap(saved.clone()), 37);
+        assert_eq!(read_gap(saved.clone()), 15);
         saved["pads"]
             .as_object_mut()
             .unwrap()

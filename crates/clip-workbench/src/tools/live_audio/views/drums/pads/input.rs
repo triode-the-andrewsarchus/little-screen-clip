@@ -575,6 +575,10 @@ mod tests {
     #[test]
     fn learned_open_note_uses_kit_travel_until_its_own_channel_sends_cc4() {
         let mut c = Contacts::default();
+        c.midi_message(1, 0x99, 46, 100);
+        assert_eq!(c.gap(), 0.30);
+        c.midi_message(1, 0x99, 42, 100);
+        assert_eq!(c.gap(), 0.);
         c.pads.open_hat_gap = 27;
         let index = PAD_KEYS.iter().position(|&n| n == 46).unwrap();
         c.pads.assign(index, 90);

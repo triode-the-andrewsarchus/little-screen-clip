@@ -1184,7 +1184,9 @@ impl Default for Pads {
             curve: 1.,
             threshold: 1,
             reversed: false,
-            open_hat_gap: 15,
+            // Leave a sustained sizzle between repeated GM open notes.
+            // Continuous pedal input still determines the actual travel.
+            open_hat_gap: 30,
         }
     }
 }

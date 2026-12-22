@@ -3592,3 +3592,64 @@ slightly on both. On the same 23 MDB grooves as the kick comparison,
 six-band error was 2.67 and 3.10 dB over successive ten-second
 windows. The original quiz clips remain fixed. No human retest of
 these changes is included in these figures.
+
+### Open-pad travel after the full-mix listening round
+
+The listener identified all six five-second ENST comparisons against
+e521d112a. The comments repeatedly mentioned space and the short,
+quiet cymbal wash. All clips used mono fold-downs. One comparison
+also had an incomplete performance. The local comparison script
+missed drummer 3's crash at 1.376 s in 066. Over 1.38–1.64 s,
+6–15.5 kHz measured −10.5 dB relative to the full clip in the
+recording and −41.2 dB in the original replay. Replaying that event
+at nominal velocity on 9b9375546 raised it from −40.6 to −12.0 dB.
+The other five excerpts had all annotated attacks. Leave the original
+answers and clips intact and exclude that pair from sound-only claims.
+
+For the measurements below, check every annotation in the first
+ten seconds of all 18 tracks, including simultaneous events. Restore
+20 dropped strikes across six tracks. Approximate the numbered
+crashes with a single crash, c4 with ride, ch1 with China where
+present, and the extra toms with the nearest available tom. Use
+the existing estimated strengths for the other notes. Earlier
+ENST scores above use the original incomplete transcriptions.
+Neither set specifies pedal position, continuous motion or hit force.
+
+At 15% travel the treble on repeated open pads fades too soon. Use
+the corrected replays to compare 15, 30, 40, 50 and 60%. Measure
+6–15.5 kHz with a third-order Butterworth bandpass at 48 kHz.
+Take levels relative to each channel over the passage excluding
+the lead-in. Use 0–18, 20–55, 60–125, 130–200 and 210–300 ms
+after 252 open notes. Drop windows extending within 3 ms of the
+next hat note or beyond the excerpt. Other drums can overlap.
+
+| Solved, dB | 15% | 30% | 40% | 50% | 60% |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Late mix median, recorded −22 | −28 | −23 | −22 | −22 | −22 |
+| Close level absolute error | 3.71 | 3.53 | 3.62 | 3.72 | 3.86 |
+| Overhead level absolute error | 4.28 | 4.19 | 4.31 | 4.39 | 4.43 |
+| Mix level absolute error | 5.23 | 4.51 | 4.42 | 4.47 | 4.82 |
+| Open to closed contrast error, 100 pairs | 5.5 | 6.2 | 6.7 | 7.5 | 8.8 |
+
+Choose 30% for new and reset pad maps. It keeps more contrast
+than wider openings. The 511-hit six-band comparison improves
+from 3.99/4.77/4.25 to 3.95/4.58/4.21 dB close/overhead/mix,
+and from 4.17/4.93/4.30 to 4.12/4.72/4.20 dB on the calibrated
+model. The latter's contrast error rises from 4.6 to 4.7 dB.
+
+In consecutive 25 ms windows, normalize the same treble band to
+the ten-second mix, floor at −50 dB and average absolute errors
+per track. Changing 15% to 30% reduces overall error from 4.88
+to 4.44 dB solved and 5.02 to 4.42 calibrated. Both improve on
+11 of 18 tracks. On the twelve tracks outside the listening round,
+solved error moves from 4.53 to 4.55 and calibrated from 4.54 to
+4.47. This is a compromise for note-only control. Preserve stored
+travel, pre-control saves, CC4 and free plate decay. Isolated
+closed hits already span a wide range across kits. The substantial
+remaining differences in room response and articulation need
+separate evaluation.
+
+On the independent 23 MDB performances, the solved first and
+second ten-second windows move from 2.68/3.11 to 2.67/3.09 dB
+six-band error. Short-time spectral error moves from 4.37/4.76
+to 4.38/4.75 dB. The ensemble effect is small.
