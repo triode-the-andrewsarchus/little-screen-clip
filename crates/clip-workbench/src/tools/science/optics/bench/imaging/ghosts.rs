@@ -157,52 +157,79 @@ pub(in super::super) fn paths(ui: &mut Ui, p: &mut Project, h: f32, selected: &m
     let mut choice = p.imaging.stray.only;
     let field_id = ui.make_persistent_id("ghost_field_frac");
     let mut field_frac = ui.data(|d| d.get_temp::<f64>(field_id)).unwrap_or(0.);
-    ui.columns(2, |cols| {
-        let ui = &mut cols[0];
-        ui.horizontal(|ui| {
-            ui.strong("Ghost paths");
-            ui.selectable_value(&mut choice, None, "Composite");
-        });
-        super::super::controls::reset_slider(ui, &mut field_frac, 0., -1.0..=1., "Source field");
-        ui.weak("Part.face   ·   Select to isolate   ·   Up to 12 pairs by green reflectance");
-        egui::ScrollArea::vertical()
-            .id_salt("ghosts")
-            .max_height((h - 108.).max(80.))
-            .show(ui, |ui| {
-                for &(path, power) in &pairs {
-                    let [a, b] = path;
-                    let (first, second) = (t.surfaces[b], t.surfaces[a]);
-                    let label = format!(
-                        "{}  →  {}     {:.5}%  ·  normal incidence",
-                        name(first),
-                        name(second),
-                        power * 100.
-                    );
-                    if ui.selectable_label(choice == Some(path), label).clicked() {
-                        choice = Some(path);
-                        *selected = first.number;
-                    }
-                }
+    let list_ui =
+        |ui: &mut Ui, choice: &mut Option<[usize; 2]>, selected: &mut usize, max_h: f32| {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("Ghost paths");
+                ui.selectable_value(choice, None, "Composite");
+                ui.weak("· Top 12 pairs by green reflectance");
             });
-        let ui = &mut cols[1];
+            egui::ScrollArea::vertical()
+                .id_salt("ghosts")
+                .max_height(max_h)
+                .show(ui, |ui| {
+                    for &(path, power) in &pairs {
+                        let [a, b] = path;
+                        let (first, second) = (t.surfaces[b], t.surfaces[a]);
+                        let label = format!(
+                            "{}  →  {}     {:.5}%  ·  normal incidence",
+                            name(first),
+                            name(second),
+                            power * 100.
+                        );
+                        if ui.selectable_label(*choice == Some(path), label).clicked() {
+                            *choice = Some(path);
+                            *selected = first.number;
+                        }
+                    }
+                });
+        };
+    let preview_ui = |ui: &mut Ui,
+                      choice: &mut Option<[usize; 2]>,
+                      field_frac: &mut f64,
+                      draw_h: f32| {
         let path = choice.unwrap_or(pairs[0].0);
         if pairs.iter().any(|v| v.0 == path) {
             let [a, b] = path;
             let source_label = if field_frac.abs() < 1e-3 {
                 "Axial source".to_owned()
             } else {
-                format!("Field {:+.0}%", field_frac * 100.)
+                format!("Field {:+.0}%", *field_frac * 100.)
             };
-            ui.strong(format!(
-                "{source_label}   ·   {} → {}",
-                name(t.surfaces[b]),
-                name(t.surfaces[a])
-            ));
-            draw(ui, &t, path, field_frac, (h - 48.).max(100.));
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(format!(
+                    "{source_label}   ·   {} → {}",
+                    name(t.surfaces[b]),
+                    name(t.surfaces[a])
+                ));
+                super::super::controls::reset_slider(ui, field_frac, 0., -1.0..=1., "Source field");
+            });
+            draw(ui, &t, path, *field_frac, draw_h);
         } else {
-            choice = None;
+            *choice = None;
         }
-    });
+    };
+    if ui.available_width() >= 640. {
+        ui.columns(2, |cols| {
+            let (left, right) = cols.split_at_mut(1);
+            list_ui(&mut left[0], &mut choice, selected, (h - 68.).max(80.));
+            preview_ui(
+                &mut right[0],
+                &mut choice,
+                &mut field_frac,
+                (h - 56.).max(100.),
+            );
+        });
+    } else {
+        list_ui(ui, &mut choice, selected, (h * 0.38).clamp(80., 190.));
+        ui.add_space(6.);
+        preview_ui(
+            ui,
+            &mut choice,
+            &mut field_frac,
+            (h * 0.48).clamp(120., 240.),
+        );
+    }
     ui.data_mut(|d| d.insert_temp(field_id, field_frac));
     p.imaging.stray.isolate(choice);
 }

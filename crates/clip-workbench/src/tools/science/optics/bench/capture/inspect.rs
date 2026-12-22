@@ -198,7 +198,7 @@ fn diagnostics(ui: &mut Ui, map: &solve::Map, index: usize) {
 }
 
 impl Capture {
-    pub(super) fn pixel_inspector(&mut self, ui: &mut Ui) {
+    pub(super) fn pixel_summary(&self, ui: &mut Ui) {
         let Some(result) = &self.result else {
             return;
         };
@@ -238,63 +238,61 @@ impl Capture {
                 });
             }
         });
+    }
+
+    pub(super) fn pixel_detail(&mut self, ui: &mut Ui) {
+        let Some(result) = &self.result else {
+            return;
+        };
         let Some([u, v]) = self.sample else {
             return;
         };
+        let map = &result.map;
+        let [w, h] = map.size;
         let x = ((u * w as f32) as u32).min(w - 1);
         let y = ((v * h as f32) as u32).min(h - 1);
         let index = (y * w + x) as usize;
         let pixel = map.pixels[index];
-        let mut open = true;
+        let mut close = false;
         let mut angle = self.angle;
         let mut channel = self.channel;
-        let plot_top = ui.cursor().top() + 32.;
-        // Keep the studio header reachable even in short windows. The
-        // inspector scrolls independently of the image behind it.
-        let screen = ui.ctx().content_rect();
-        let top = ui
-            .cursor()
-            .top()
-            .min(screen.bottom() - 180.)
-            .max(screen.top());
-        let bounds = screen.with_min_y(top);
-        egui::Window::new("Polarization sample")
-            .default_pos(egui::pos2(ui.max_rect().left() + 12., plot_top))
-            .id(ui.scope_id().with("capture-sample"))
-            .open(&mut open)
-            .resizable(true)
-            .constrain_to(bounds)
-            .max_height((bounds.height() - 48.).max(80.))
-            .default_width(352.)
-            .default_height(555.)
-            .vscroll(true)
-            .show(ui.ctx(), |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(format!("({x}, {y})"));
-                    for (value, name) in [
-                        (None, "Luma"),
-                        (Some(0), "R"),
-                        (Some(1), "G"),
-                        (Some(2), "B"),
-                    ] {
-                        ui.selectable_value(&mut channel, value, name);
-                    }
-                });
-                let rows = readings(self, map, x, y, channel);
-                let [i, q, u, v] = pixel.state(channel);
-                let stokes = Stokes { i, q, u, v };
-                polarization::state(ui, stokes);
-                angle = analyzer_plot(ui, angle, stokes, rows.as_ref());
-                if let Some(reference) = map.incident(index) {
-                    comparison(ui, reference.state(channel), [i, q, u, v], rows.as_ref());
+        ui.horizontal(|ui| {
+            ui.strong(format!("Polarization sample · ({x}, {y})"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .small_button("×")
+                    .on_hover_text("Close pixel inspector")
+                    .clicked()
+                {
+                    close = true;
                 }
-                diagnostics(ui, map, index);
-                apparent_motion(ui, map, [x, y]);
-                if let Some(rows) = &rows {
-                    instrument_table(ui, &rows.rows);
-                }
-                polarization::graphics(ui, stokes, None);
             });
+        });
+        ui.horizontal_wrapped(|ui| {
+            for (value, name) in [
+                (None, "Luma"),
+                (Some(0), "R"),
+                (Some(1), "G"),
+                (Some(2), "B"),
+            ] {
+                ui.selectable_value(&mut channel, value, name);
+            }
+        });
+        ui.separator();
+        let rows = readings(self, map, x, y, channel);
+        let [i, q, u, v] = pixel.state(channel);
+        let stokes = Stokes { i, q, u, v };
+        polarization::state(ui, stokes);
+        angle = analyzer_plot(ui, angle, stokes, rows.as_ref());
+        if let Some(reference) = map.incident(index) {
+            comparison(ui, reference.state(channel), [i, q, u, v], rows.as_ref());
+        }
+        diagnostics(ui, map, index);
+        apparent_motion(ui, map, [x, y]);
+        if let Some(rows) = &rows {
+            instrument_table(ui, &rows.rows);
+        }
+        polarization::graphics(ui, stokes, None);
         self.channel = channel;
         if self.angle != angle {
             self.angle = angle;
@@ -303,7 +301,7 @@ impl Capture {
             }
             ui.ctx().request_repaint();
         }
-        if !open {
+        if close {
             self.sample = None;
         }
     }

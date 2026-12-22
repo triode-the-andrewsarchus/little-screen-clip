@@ -98,8 +98,7 @@ impl Settings {
             ui.weak("Independent Gaussian noise · black 0.02 · clip 1.0.");
         }
         ui.horizontal(|ui| {
-            ui.label("Noise seed");
-            ui.add(egui::DragValue::new(&mut self.seed));
+            super::super::super::reset_drag(ui, "Noise seed", &mut self.seed, 1, |v| v);
             if ui.small_button("Next").clicked() {
                 self.seed = self.seed.wrapping_add(1);
             }
@@ -109,29 +108,48 @@ impl Settings {
 
 impl Capture {
     pub(in super::super) fn virtual_capture(&mut self, ui: &mut Ui) {
-        ui.collapsing("Virtual capture",|ui| {
-            ui.weak("Simulate a stack from a known Stokes image. Replaces the open stack. Save any work first.");
-            self.trial.instrument(ui);
-            let options = self.trial.options(self.options);
-            let mut request = None;
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Shoot chart").clicked(){request=Some(None);}
-                let active = self.source().and_then(|s| s.map);
-                if ui.add_enabled(active.is_some(),egui::Button::new("Shoot bench source"))
-                    .on_hover_text("Use the Stokes photo source before any bench components.")
-                    .on_disabled_hover_text("Apply a Stokes map to the photo source first.").clicked(){
-                    request=Some(active.cloned());
-                }
-                let map = self.result.as_ref().filter(|_|!self.dirty);
-                if ui.add_enabled(map.is_some(),egui::Button::new("Shoot open map")).on_hover_text("Use the current reconstructed or imported Stokes map, before the virtual analyzer.").clicked() {
-                    request=Some(map.map(|m|m.map.clone()));
-                }
-            });
-            ui.weak("Chart wheel · +V center, linear halfway, −V rim. Steps · unpolarized, +Q, +U, +V. Brightness increases downward.");
-            ui.weak("Maps use up to 960 × 640 samples. Click a pixel to compare with its input. Saved frames omit the reference.");
-            if let Some(target) = request {
-                self.start(ui.ctx(),Request::Trial(Box::new(Trial {target,options,seed:self.trial.seed})));
+        ui.strong("Virtual capture");
+        ui.weak(
+            "Simulate a stack from a known Stokes image. Replaces the open stack. Save any work first.",
+        );
+        self.trial.instrument(ui);
+        let options = self.trial.options(self.options);
+        let mut request = None;
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Shoot chart").clicked() {
+                request = Some(None);
+            }
+            let active = self.source().and_then(|s| s.map);
+            if ui
+                .add_enabled(active.is_some(), egui::Button::new("Shoot bench source"))
+                .on_hover_text("Use the Stokes photo source before any bench components.")
+                .on_disabled_hover_text("Apply a Stokes map to the photo source first.")
+                .clicked()
+            {
+                request = Some(active.cloned());
+            }
+            let map = self.result.as_ref().filter(|_| !self.dirty);
+            if ui
+                .add_enabled(map.is_some(), egui::Button::new("Shoot open map"))
+                .on_hover_text(
+                    "Use the current reconstructed or imported Stokes map, before the virtual analyzer.",
+                )
+                .clicked()
+            {
+                request = Some(map.map(|m| m.map.clone()));
             }
         });
+        ui.weak("Chart wheel · +V center, linear halfway, −V rim. Steps · unpolarized, +Q, +U, +V. Brightness increases downward.");
+        ui.weak("Maps use up to 960 × 640 samples. Click a pixel to compare with its input. Saved frames omit the reference.");
+        if let Some(target) = request {
+            self.start(
+                ui.ctx(),
+                Request::Trial(Box::new(Trial {
+                    target,
+                    options,
+                    seed: self.trial.seed,
+                })),
+            );
+        }
     }
 }

@@ -23,6 +23,14 @@ pub(super) use raster::{Native, check_dimensions};
 use solve::{Options, View};
 use std::{path::PathBuf, time::Duration};
 
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Tab {
+    #[default]
+    Exposures,
+    Processing,
+    Virtual,
+}
+
 pub(super) struct Capture {
     pub editing: bool,
     pub active: Option<Active>,
@@ -30,6 +38,7 @@ pub(super) struct Capture {
     dirty: bool,
     auto_fit: bool,
     settings_only: bool,
+    tab: Tab,
     trial: trial::Settings,
     target: usize,
     shots: Shots,
@@ -56,6 +65,7 @@ impl Default for Capture {
             dirty: false,
             auto_fit: false,
             settings_only: false,
+            tab: Tab::default(),
             trial: Default::default(),
             target: 0,
             shots: vec![None; 4],
@@ -342,31 +352,51 @@ impl Capture {
         });
     }
     fn view_controls(&mut self, ui: &mut Ui) {
+        const PRIMARY: [(View, &str); 5] = [
+            (View::Analyzer, "Virtual CPL"),
+            (View::Total, "Total light"),
+            (View::Degree, "DoP"),
+            (View::Angle, "Angle"),
+            (View::Circular, "Circular"),
+        ];
+        const MORE: [(View, &str); 12] = [
+            (View::Incident, "Input CPL"),
+            (View::StateError, "State error"),
+            (View::Strength, "Strength"),
+            (View::Minimum, "Minimum"),
+            (View::Maximum, "Maximum"),
+            (View::Confidence, "Confidence"),
+            (View::ChannelConfidence, "RGB confidence"),
+            (View::Consistency, "Consistency"),
+            (View::Recovery, "Recovered RGB"),
+            (View::Residual, "RMS residual"),
+            (View::Problems, "Warnings"),
+            (View::Motion, "Apparent motion"),
+        ];
         ui.horizontal_wrapped(|ui| {
             let preview = self.result.as_ref().map(|r| r.preview.as_ref());
-            for (mode, label) in [
-                (View::Analyzer, "Virtual CPL"),
-                (View::Incident, "Input CPL"),
-                (View::StateError, "State error"),
-                (View::Total, "Total light"),
-                (View::Strength, "Strength"),
-                (View::Angle, "Angle"),
-                (View::Minimum, "Minimum"),
-                (View::Maximum, "Maximum"),
-                (View::Degree, "DoP"),
-                (View::Circular, "Circular"),
-                (View::Confidence, "Confidence"),
-                (View::ChannelConfidence, "RGB confidence"),
-                (View::Consistency, "Consistency"),
-                (View::Recovery, "Recovered RGB"),
-                (View::Residual, "RMS residual"),
-                (View::Problems, "Warnings"),
-                (View::Motion, "Apparent motion"),
-            ] {
-                if !mode.available(preview) {
-                    continue;
+            for (mode, label) in PRIMARY {
+                if mode.available(preview) {
+                    ui.selectable_value(&mut self.view, mode, label);
                 }
-                ui.selectable_value(&mut self.view, mode, label);
+            }
+            let secondary = MORE.iter().filter(|(m, _)| m.available(preview)).count();
+            if secondary > 0 {
+                let active_more = MORE.iter().find(|(m, _)| *m == self.view).map(|(_, l)| *l);
+                let title = active_more.map_or_else(
+                    || "More views".to_owned(),
+                    |label| format!("More · {label}"),
+                );
+                ui.menu_button(title, |ui| {
+                    for (mode, label) in MORE {
+                        if mode.available(preview)
+                            && ui.selectable_label(self.view == mode, label).clicked()
+                        {
+                            self.view = mode;
+                            ui.close();
+                        }
+                    }
+                });
             }
         });
         match self.view {
@@ -501,15 +531,14 @@ impl Capture {
             return;
         }
         self.view_controls(ui);
-        self.pixel_inspector(ui);
-        let Some(r) = &self.result else {
+        self.pixel_summary(ui);
+        let Some(r) = self.result.clone() else {
             return;
         };
-        let (tex_id, _) = self.display.show(ui, r, self.view, self.angle);
+        let (tex_id, _) = self.display.show(ui, &r, self.view, self.angle);
         let size = vec2(r.map.size[0] as f32, r.map.size[1] as f32);
         let display = vec2(size.x, size.y * pixel_aspect);
         let map = r.map.clone();
-        let preview = &r.map;
         let angle = self.angle;
         let view = self.view;
         ui.horizontal_wrapped(|ui| {
@@ -520,55 +549,106 @@ impl Capture {
             map.exchange(ui, save, "polarization.lscstokes");
             save.export_status(ui, &["polarization.lscstokes"]);
         });
-        let (rect, response) = ui.allocate_exact_size(
-            ui.available_size().max(vec2(1., 1.)),
-            Sense::click_and_drag(),
-        );
-        let p = ui.painter_at(rect);
-        p.rect_filled(rect, 5., view::plot_bg(ui));
-        if size.x > 0. && size.y > 0. {
-            self.last_fit_scale = (rect.size() / display).min_elem();
-        }
-        let (area, _) = self.viewport.navigate(ui, rect, &response, display, false);
-        p.image(
-            tex_id,
-            area,
-            egui::Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
-            egui::Color32::WHITE,
-        );
-        self.display.detail(&p, r, (view, angle), area);
-        if let Some(msg) = self.display.status() {
-            let badge = egui::Rect::from_min_size(rect.min + vec2(6., 6.), vec2(147., 24.));
-            p.rect_filled(badge, 4., egui::Color32::from_black_alpha(180));
-            p.text(
-                badge.center(),
-                egui::Align2::CENTER_CENTER,
-                msg,
-                egui::FontId::proportional(13.),
+        let paint_canvas = |capture: &mut Self, ui: &mut Ui, canvas_size: egui::Vec2| {
+            let (rect, response) = ui.allocate_exact_size(canvas_size, Sense::click_and_drag());
+            let p = ui.painter_at(rect);
+            p.rect_filled(rect, 5., view::plot_bg(ui));
+            if size.x > 0. && size.y > 0. {
+                capture.last_fit_scale = (rect.size() / display).min_elem();
+            }
+            let (area, _) = capture
+                .viewport
+                .navigate(ui, rect, &response, display, false);
+            p.image(
+                tex_id,
+                area,
+                egui::Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
                 egui::Color32::WHITE,
             );
-        }
-        if let Some([x, y]) = self.sample {
-            let pos = area.min + area.size() * vec2(x, y);
-            p.circle_stroke(pos, 6., (1.5, accent(ui)));
-        }
-        if let Some(at) = response
-            .hover_pos()
-            .filter(|pt| rect.intersect(area).contains(*pt))
-        {
-            let xy = (at - area.min) / area.size() * size;
-            let [w, h] = preview.size;
-            let p =
-                preview.pixels[((xy.y as u32).min(h - 1) * w + (xy.x as u32).min(w - 1)) as usize];
-            let (degree, axis) = p.strength_angle();
-            if response.clicked() {
-                self.sample = Some([(xy.x / size.x).clamp(0., 1.), (xy.y / size.y).clamp(0., 1.)]);
+            capture.display.detail(&p, &r, (view, angle), area);
+            if let Some(msg) = capture.display.status() {
+                let badge = egui::Rect::from_min_size(rect.min + vec2(6., 6.), vec2(147., 24.));
+                p.rect_filled(badge, 4., egui::Color32::from_black_alpha(180));
+                p.text(
+                    badge.center(),
+                    egui::Align2::CENTER_CENTER,
+                    msg,
+                    egui::FontId::proportional(13.),
+                    egui::Color32::WHITE,
+                );
             }
-            let mut text = format!("Linear {:.1}%   ·   Axis {:.1}°", 100. * degree, axis);
-            if !preview.quality.is_empty() {
-                text.push_str(&format!("   ·   Confidence {:.0}%", p.confidence * 100.));
+            if let Some([x, y]) = capture.sample {
+                let pos = area.min + area.size() * vec2(x, y);
+                p.circle_stroke(pos, 6., (1.5, accent(ui)));
             }
-            response.on_hover_text(text);
+            if let Some(at) = response
+                .hover_pos()
+                .filter(|pt| rect.intersect(area).contains(*pt))
+            {
+                let xy = (at - area.min) / area.size() * size;
+                let [w, h] = r.map.size;
+                let px = r.map.pixels
+                    [((xy.y as u32).min(h - 1) * w + (xy.x as u32).min(w - 1)) as usize];
+                let (degree, axis) = px.strength_angle();
+                if response.clicked() {
+                    capture.sample =
+                        Some([(xy.x / size.x).clamp(0., 1.), (xy.y / size.y).clamp(0., 1.)]);
+                }
+                let mut text = format!("Linear {:.1}%   ·   Axis {:.1}°", 100. * degree, axis);
+                if !r.map.quality.is_empty() {
+                    text.push_str(&format!("   ·   Confidence {:.0}%", px.confidence * 100.));
+                }
+                response.on_hover_text(text);
+            }
+        };
+        if self.sample.is_some() {
+            let avail = ui.available_size().max(vec2(1., 1.));
+            if avail.x >= 600. {
+                let inspector_w = (avail.x * 0.36).clamp(290., 352.);
+                let gap = 8.;
+                let canvas_w = (avail.x - inspector_w - gap).max(160.);
+                let (outer, _) = ui.allocate_exact_size(avail, Sense::hover());
+                let canvas_rect = egui::Rect::from_min_size(outer.min, vec2(canvas_w, avail.y));
+                let panel_rect = egui::Rect::from_min_size(
+                    pos2(canvas_rect.max.x + gap, outer.min.y),
+                    vec2(inspector_w, avail.y),
+                );
+                let mut canvas_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(canvas_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                paint_canvas(self, &mut canvas_ui, canvas_rect.size());
+                let mut panel_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(panel_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                egui::Frame::group(panel_ui.style())
+                    .inner_margin(vec2(8., 6.))
+                    .show(&mut panel_ui, |ui| {
+                        ui.set_width((inspector_w - 18.).max(180.));
+                        egui::ScrollArea::vertical()
+                            .id_salt("capture-sample-panel")
+                            .max_height((avail.y - 16.).max(80.))
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| self.pixel_detail(ui));
+                    });
+            } else {
+                let canvas_h = (avail.y * 0.52).max(160.);
+                paint_canvas(self, ui, vec2(avail.x, canvas_h));
+                ui.add_space(6.);
+                egui::Frame::group(ui.style())
+                    .inner_margin(vec2(8., 6.))
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("capture-sample-panel")
+                            .max_height((avail.y - canvas_h - 24.).max(120.))
+                            .show(ui, |ui| self.pixel_detail(ui));
+                    });
+            }
+        } else {
+            paint_canvas(self, ui, ui.available_size().max(vec2(1., 1.)));
         }
     }
 }
@@ -620,10 +700,7 @@ impl Bench {
         save: &mut ToolExport,
     ) {
         let top = ui.cursor().top();
-        ui.horizontal_wrapped(|ui| {
-            if super::back_to_bench(ui) {
-                self.capture.editing = false;
-            }
+        if super::controls::studio_header(ui, "CPL polarization capture", None, |ui| {
             let slots = MAX_PARTS.saturating_sub(self.project.scene.len());
             let need_source =
                 usize::from(!self.project.scene.iter().any(|p| p.kind == Kind::Source));
@@ -650,25 +727,27 @@ impl Bench {
             {
                 self.apply_capture(true);
             }
-            if ui.add_enabled(ready, egui::Button::new("Use in 4f"))
-                .on_hover_text("Use independent Stokes emitters and ideal 4f lenses. The mask stays in place.")
+            if ui
+                .add_enabled(ready, egui::Button::new("Use in 4f"))
+                .on_hover_text(
+                    "Use independent Stokes emitters and ideal 4f lenses. The mask stays in place.",
+                )
                 .clicked()
-                && let Some(result)=self.capture.result.clone() {
+                && let Some(result) = self.capture.result.clone()
+            {
                 self.map_to_relay(result);
-            }
-            if ready && self.capture.result.as_ref().and_then(|s|s.map.registration.as_ref()).is_some_and(|r|r.original!=r.working)
-                && ui.button("Fit original pixels").on_hover_text("Solve the overlap on the original sensor grid for native maps and exports.").clicked() {
-                self.capture.start(ui.ctx(),Request::Original);
             }
             self.capture.processing_status(ui);
             if ui.button("Clear set").clicked() {
                 self.capture = Capture {
-                    active:self.capture.active.take(),
+                    active: self.capture.active.take(),
                     editing: true,
                     ..Default::default()
                 };
             }
-        });
+        }) {
+            self.capture.editing = false;
+        }
         let height = (h - ui.cursor().top() + top).max(250.);
         let area = ui.available_rect_before_wrap();
         crate::tools::layout::panes(ui, height, 326., |left, right| {

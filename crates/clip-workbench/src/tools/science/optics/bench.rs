@@ -71,6 +71,7 @@ pub(in crate::tools::science) struct Bench {
     fraction: f32,
     pub(in crate::tools::science) detached: bool,
     glow: bool,
+    peek_bench: bool,
     observer: observer::Viewer,
     preview: preview::Preview,
     page: imaging::Page,
@@ -99,6 +100,7 @@ impl Default for Bench {
             fraction: 0.52,
             detached: false,
             glow: false,
+            peek_bench: false,
             observer: Default::default(),
             preview: Default::default(),
             page: Default::default(),
@@ -811,7 +813,13 @@ impl Bench {
             available
         };
         if self.studying() {
-            if let Some(candidate) = self.study.review(ui, diagram.max(290.)) {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.peek_bench, false, "Study report");
+                ui.selectable_value(&mut self.peek_bench, true, "Peek bench");
+            });
+            if self.peek_bench {
+                self.canvas(ui, diagram, self.project.nm);
+            } else if let Some(candidate) = self.study.review(ui, diagram.max(290.)) {
                 self.install(candidate);
                 self.page = imaging::Page::Diagram;
                 return;

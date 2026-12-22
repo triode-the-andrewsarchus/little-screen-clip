@@ -1,4 +1,4 @@
-use super::super::controls::{reset_drag, reset_slider};
+use super::super::controls::{reset_drag, reset_slider, section};
 mod merit;
 use merit::{Merit, Objective};
 mod search;
@@ -125,66 +125,94 @@ impl Study {
     pub fn config(&mut self, ui: &mut Ui, p: &Project, tolerance: bool) {
         self.sync(p, tolerance);
         self.run_controls(ui, p, tolerance);
-        ui.separator();
         let old = self.options.clone();
         ui.add_enabled_ui(self.job.is_none(), |ui| {
-            self.options.merit.controls(ui, p, tolerance);
-            let kind = self.options.merit.kind;
-            if kind != old.merit.kind {
-                self.limit = kind.default_limit();
-            }
-            if tolerance {
-                self.tolerance_controls(ui, kind);
-            } else {
-                self.options.targets(ui);
-            }
-            ui.separator();
+            let merit_summary = match self.options.merit.kind {
+                Objective::Spot => "Spot radius".to_owned(),
+                Objective::Wavefront => format!("RMS WFE · {}²", self.options.merit.grid),
+                Objective::Contrast => format!("MTF · {}²", self.options.merit.grid),
+            };
+            section(
+                ui,
+                ("study-merit", tolerance),
+                "Merit & targets",
+                &merit_summary,
+                false,
+                true,
+                |ui| {
+                    self.options.merit.controls(ui, p, tolerance);
+                    let kind = self.options.merit.kind;
+                    if kind != old.merit.kind {
+                        self.limit = kind.default_limit();
+                    }
+                    ui.separator();
+                    if tolerance {
+                        self.tolerance_controls(ui, kind);
+                    } else {
+                        self.options.targets(ui);
+                    }
+                },
+            );
+            let active = self.vars.iter().filter(|v| v.enabled).count();
             let mut changed = false;
-            ui.horizontal(|ui| {
-                ui.strong(if tolerance {
-                    "Tolerance ±"
+            section(
+                ui,
+                ("study-vars", tolerance),
+                if tolerance {
+                    "Perturbations ±"
                 } else {
                     "Adjust within ±"
-                });
-                if ui.small_button("All").clicked() {
-                    for v in &mut self.vars {
-                        v.enabled = true;
-                    }
-                    changed = true;
-                }
-                if ui.small_button("None").clicked() {
-                    for v in &mut self.vars {
-                        v.enabled = false;
-                    }
-                    changed = true;
-                }
-            });
-            ui.weak("Unchecked values stay fixed.");
-            let mut previous = usize::MAX;
-            for v in &mut self.vars {
-                let name = v.name();
-                if v.part != previous {
-                    previous = v.part;
-                    ui.strong(format!("{}   {}", v.part + 1, p.scene[v.part].name()));
-                }
-                let nominal = v.value(p);
-                ui.horizontal(|ui| {
-                    changed |= ui.checkbox(&mut v.enabled, name).changed();
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let speed = (v.extent * 0.02).max(0.000001);
-                        changed |= ui
-                            .add_enabled(
-                                v.enabled,
-                                DragValue::new(&mut v.extent)
-                                    .range(0.000001..=20000.)
-                                    .speed(speed)
-                                    .max_decimals(6),
-                            )
-                            .changed();
-                        ui.weak(format!("{nominal:.2}"));
+                },
+                &format!("{active}/{} active", self.vars.len()),
+                active > 0,
+                true,
+                |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.small_button("All").clicked() {
+                            for v in &mut self.vars {
+                                v.enabled = true;
+                            }
+                            changed = true;
+                        }
+                        if ui.small_button("None").clicked() {
+                            for v in &mut self.vars {
+                                v.enabled = false;
+                            }
+                            changed = true;
+                        }
+                        ui.weak("Unchecked values stay fixed.");
                     });
-                });
-            }
+                    let mut previous = usize::MAX;
+                    for v in &mut self.vars {
+                        let name = v.name();
+                        if v.part != previous {
+                            previous = v.part;
+                            ui.add_space(3.);
+                            ui.strong(format!("{}   {}", v.part + 1, p.scene[v.part].name()));
+                        }
+                        let nominal = v.value(p);
+                        ui.horizontal(|ui| {
+                            changed |= ui.checkbox(&mut v.enabled, name).changed();
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let speed = (v.extent * 0.02).max(0.000001);
+                                    changed |= ui
+                                        .add_enabled(
+                                            v.enabled,
+                                            DragValue::new(&mut v.extent)
+                                                .range(0.000001..=20000.)
+                                                .speed(speed)
+                                                .max_decimals(6),
+                                        )
+                                        .changed();
+                                    ui.weak(format!("{nominal:.2}"));
+                                },
+                            );
+                        });
+                    }
+                },
+            );
             if changed || old != self.options {
                 self.report = None;
                 self.error = None;

@@ -241,13 +241,20 @@ impl Session {
     ) -> Option<Action> {
         let start = ui.cursor().top();
         model(ui, &mut p.imaging.frame, photo.as_ref());
-        if height < 450. || ui.available_width() < 490. {
-            ui.collapsing("Optics & sensor", |ui| {
-                self.controls(ui, p, z, photo.is_some())
-            });
-        } else {
-            self.controls(ui, p, z, photo.is_some());
-        }
+        let spec = p.imaging.frame;
+        let summary = format!(
+            "{}² grid · {}² pupil · {} px · Shift {:+.3} mm",
+            spec.grid, spec.pupil, spec.edge, *z
+        );
+        crate::tools::science::optics::bench::controls::section(
+            ui,
+            "hybrid-camera-sampling",
+            "Camera & sampling",
+            &summary,
+            false,
+            height >= 600. && ui.available_width() >= 680.,
+            |ui| self.controls(ui, p, z, photo.is_some()),
+        );
         let key = Request::new(p, *z, photo.as_ref());
         let ready = self.refresh(ui, key, photo);
         self.status(ui, ready);
@@ -262,19 +269,21 @@ impl Session {
         let result = self
             .viewer
             .readout(ui, frame, &mut p.imaging.frame, z, &mut self.targets);
+        let release = ui
+            .horizontal_wrapped(|ui| {
+                view::power(ui, frame, self.viewer.plane);
+                ui.small_button("Release camera images")
+                    .on_hover_text("Drop the previous image and pupil grid, and pause rendering.")
+                    .clicked()
+            })
+            .inner;
         notes(ui, frame);
-        view::power(ui, frame, self.viewer.plane);
-        let result = transfer.or(result);
-        if ui
-            .small_button("Release camera images")
-            .on_hover_text("Drop the previous image and pupil grid, and pause rendering.")
-            .clicked()
-        {
+        if release {
             self.job = Delivery::default();
             self.viewer.grid.release();
             self.stopped = true;
         }
-        result
+        transfer.or(result)
     }
 
     fn controls(&mut self, ui: &mut Ui, p: &mut Project, z: &mut f64, photo: bool) {
@@ -421,32 +430,34 @@ fn notes(ui: &mut Ui, frame: &render::Frame) {
     let [w, h] = film.detector.size;
     let [a, c] = film.input;
     let pitch = film.detector.pitch_mm * 1000.;
-    ui.label(format!(
-        "Source {a} × {c}   ·   Plate {w} × {h}   ·   {pitch:.3} µm/px   ·   {} ms{}",
+    let summary = format!(
+        "Source {a} × {c} · Plate {w} × {h} · {pitch:.3} µm/px · {} ms{}",
         frame.millis,
         if frame.reused {
-            "   ·   Reused pupil grid"
+            " · Reused pupil grid"
         } else {
             ""
         }
-    ));
-    let kind = match b.model {
-        Model::Paraxial => "Paraxial",
-        Model::Refracted => "Refracted",
-    };
-    if b.key.polarized {
-        ui.weak(format!("{kind} · Transverse Jones pupils · Rear of plate · PSF grid and nearest-pupil metrics use unpolarized light before the analyzer."))
-            .on_hover_text("Direct path from a flat source. Flat phase removes geometric wavefront error while retaining coating and retarder phase. Longitudinal fields, depth, ghost paths and camera noise are omitted.");
-    } else {
-        ui.weak(format!("{kind} · Direct scalar image of a flat unpolarized source · Rear of plate · Same throughput and distortion in all three panels."))
-          .on_hover_text("The source uses the shared RGB photograph in linear light. Depth, measured polarization, ghost paths, automatic exposure and camera noise stay out of this comparison. Flat phase keeps the sampled pupil shape and removes its wavefront error.");
-    }
-    if b.mixed {
-        ui.weak("Thin lenses in this train act as quadratic phase screens.");
-    }
-    if b.coating && !b.key.polarized {
-        ui.weak("Coatings use the mean transmitted S/P phase.");
-    }
+    );
+    ui.collapsing(format!("Model & optical notes · {summary}"), |ui| {
+        let kind = match b.model {
+            Model::Paraxial => "Paraxial",
+            Model::Refracted => "Refracted",
+        };
+        if b.key.polarized {
+            ui.weak(format!("{kind} · Transverse Jones pupils · Rear of plate · PSF grid and nearest-pupil metrics use unpolarized light before the analyzer."))
+                .on_hover_text("Direct path from a flat source. Flat phase removes geometric wavefront error while retaining coating and retarder phase. Longitudinal fields, depth, ghost paths and camera noise are omitted.");
+        } else {
+            ui.weak(format!("{kind} · Direct scalar image of a flat unpolarized source · Rear of plate · Same throughput and distortion in all three panels."))
+              .on_hover_text("The source uses the shared RGB photograph in linear light. Depth, measured polarization, ghost paths, automatic exposure and camera noise stay out of this comparison. Flat phase keeps the sampled pupil shape and removes its wavefront error.");
+        }
+        if b.mixed {
+            ui.weak("Thin lenses in this train act as quadratic phase screens.");
+        }
+        if b.coating && !b.key.polarized {
+            ui.weak("Coatings use the mean transmitted S/P phase.");
+        }
+    });
     diagnostics(ui, film);
 }
 

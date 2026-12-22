@@ -20,6 +20,25 @@ fn format_default(value: f64) -> String {
 }
 
 /// Collapsible section card with an optional active indicator dot and muted right summary.
+pub(in super::super) fn studio_header(
+    ui: &mut Ui,
+    title: &str,
+    subtitle: Option<&str>,
+    actions: impl FnOnce(&mut Ui),
+) -> bool {
+    let mut back = false;
+    ui.horizontal_wrapped(|ui| {
+        back = super::back_to_bench(ui);
+        ui.separator();
+        ui.strong(title);
+        if let Some(sub) = subtitle {
+            ui.weak(sub);
+        }
+        actions(ui);
+    });
+    back
+}
+
 pub(in super::super) fn section(
     ui: &mut Ui,
     id_salt: impl std::hash::Hash + std::fmt::Debug,

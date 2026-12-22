@@ -106,13 +106,22 @@ pub(super) fn transfer(ui: &mut Ui, p: &Profile, s: Sensor, cycles: &mut f64, h:
             (GOLD, "V", cut(0., 1, phase)),
         ],
     };
-    ui.columns(2, |cols| {
-        let a = mtf.draw_scrub(&mut cols[0], h);
-        let b = ptf.draw_scrub(&mut cols[1], h);
-        if let Some(v) = a.or(b) {
+    if ui.available_width() >= 560. {
+        ui.columns(2, |cols| {
+            let a = mtf.draw_scrub(&mut cols[0], h);
+            let b = ptf.draw_scrub(&mut cols[1], h);
+            if let Some(v) = a.or(b) {
+                *cycles = v;
+            }
+        });
+    } else {
+        if let Some(v) = mtf.draw_scrub(ui, h) {
             *cycles = v;
         }
-    });
+        if let Some(v) = ptf.draw_scrub(ui, h) {
+            *cycles = v;
+        }
+    }
 }
 
 pub(super) fn fans(ui: &mut Ui, b: &Bundle, z: f64, h: f32) {
@@ -181,13 +190,22 @@ impl Samples<'_> {
                 (GOLD, "PV", series(&|p| p.stats.peak_to_valley_um)),
             ],
         };
-        ui.columns(2, |cols| {
-            let x = a.draw_scrub(&mut cols[0], h);
-            let y = b.draw_scrub(&mut cols[1], h);
-            if let Some(v) = x.or(y) {
+        if ui.available_width() >= 560. {
+            ui.columns(2, |cols| {
+                let x = a.draw_scrub(&mut cols[0], h);
+                let y = b.draw_scrub(&mut cols[1], h);
+                if let Some(v) = x.or(y) {
+                    *cursor = v;
+                }
+            });
+        } else {
+            if let Some(v) = a.draw_scrub(ui, h) {
                 *cursor = v;
             }
-        });
+            if let Some(v) = b.draw_scrub(ui, h) {
+                *cursor = v;
+            }
+        }
     }
 }
 
