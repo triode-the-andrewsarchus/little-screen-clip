@@ -10,7 +10,7 @@ The tests in `voice/percussion.rs` exercise the resonator before microphones, ro
 | --- | ---: | ---: | ---: |
 | Gong | 95.8 | 0.210 | 0.1034 |
 | Bongos | 349.4 | 0.566 | 0.1260 |
-| Djembe | 153.5 | 0.466 | 0.1464 |
+| Djembe | 179.0 | 0.381 | 0.1453 |
 | Cabasa | 1974.8 | 0.177 | 0.0324 |
 | Cajón | 78.8 | 0.680 | 0.1738 |
 | Claves | 2166.6 | 0.529 | 0.1028 |
@@ -4638,3 +4638,70 @@ ball remain at 102.5 and 64.5 Hz. With the 30 mm ball they move from
 hand motion and pressure, so these changes are unverified. All 61 dry
 fixtures remained finite and audible. The 52 non-gong WAVs were byte
 identical to the listening deck.
+
+### Djembe hand contact and skin radiation
+
+The listener correctly picked the ADJ7 recording and described a tom-like
+synthetic note. The old center hit already rang at 64 Hz against 62 and
+67 Hz on the two Meinl demos. Its 352 Hz component was much too prominent
+and the energy above it disappeared quickly. Between 64 and 104 ms,
+the 780–1400 Hz share was −78 dB vs −36 and −37 dB recorded.
+
+The new strike applies a brief offset finger impulse and a wider palm
+load about 3.5–4.5 ms later. The pressure acts on a single live bank of
+32 circular membrane families, one cavity resonance and a wooden shell
+mode. Excitation, microphone pickup, pressure reception and display use
+the same spatial functions. Only the broad contact directly excites the
+air column. Four distinct palm arrivals can be pending. Coincident
+impulses add, and excess arrivals merge into the closest one. Damping
+clears pending pressure. Light taps retain proportionally more hand
+texture. The unresolved waves use a filtered noise tail with separate
+contact and decay envelopes.
+
+The [Russell and Haveman meeting abstract, 4aMUa4](https://backend.orbit.dtu.dk/ws/portalfiles/portal/4436434/Poulsen.pdf#page=13)
+describes separate cavity and shell resonances. The open-bowl correction
+here adds an effective air spring to the first circular skin mode. It
+uses the disc mode's integrated area and the coupling control. This is
+a loading approximation with a separate Helmholtz pole. The hand size,
+timing, force curve, decay and radiation weights are fitted estimates.
+Trials with additional velocity damping at the palm and imposed pitch
+glide gave mixed results across strokes. Neither is enabled.
+
+Run `python scripts/compare_percussion.py --djembe REF_DIR OLD_DIR NEW_DIR`.
+At 24 kHz align at 9% of the first 85 ms peak after high passing at
+45 Hz. Measure mean square relative to the first 100 ms and Hann power
+fractions with boundaries of 0, 120, 208, 320, 490, 780, 1400, 2700,
+4500 and 8500 Hz. Average the 40 absolute dB errors across four windows
+bounded by 0, 9, 26, 64 and 104 ms. This limits contamination by the next
+tap. The earlier 110–210 ms comparison still matters. The simulated edge
+now falls 14.5 dB vs 10.4 previously and 6.3/8.1 in the phrases. The
+second recorded hand contact makes that comparison ambiguous.
+
+| Source | Center error before → after (dB) | Edge error before → after (dB) |
+| --- | ---: | ---: |
+| Meinl ADJ7 | 11.99 → 3.33 | 6.87 → 3.53 |
+| Meinl HDJ1 | 14.08 → 3.81 | 10.30 → 6.42 |
+| Additional ADJ7 excerpts (7 bass, 9 tone) | 17.07 → 7.96 | 9.18 → 5.21 |
+| Additional HDJ1 excerpts (17 bass, 4 tone) | 17.94 → 8.18 | 9.35 → 5.48 |
+| Independent recording, first two strokes | 15.81 → 6.01 | 11.86 → 8.70 |
+
+The additional excerpts are development checks. Detect 8 dB rises over
+10 ms above 700 Hz after the first two seconds, separated by at least
+90 ms. Require preceding energy at least 7 dB below the first 100 ms.
+Group by dominant bass or 208–320 Hz energy from 26–64 ms. These are
+proxies for gestures. The player's hand position is unknown.
+
+[Michi Henning's separate four-stroke demonstration](https://commons.wikimedia.org/wiki/File:Djembe_bass,_tone,_tonpalo,_slap.ogg)
+was first checked after fitting. Align from 65 ms before peaks at
+0.092, 1.586, 2.760 and 3.980 s. The table uses the same factory
+instrument throughout. It is tuned lower than this recording. The
+remaining two strokes have strong peaks around 568 and 1028 Hz.
+Reusing the edge strike for them still gives 12.23 and 10.79 dB error.
+The tone, tonpalo and slap need distinct excitation. In a short rhythm,
+the revised bass has more body and the light taps are less pitched,
+but the open hits still sound more uniform than the performances.
+
+All 180 dry hits across nine positions, five angles, two ordinary builds
+and two opposite parameter extremes were finite and audible. Only the
+two djembe fixtures changed in the 61-file percussion comparison. These
+checks do not replace a new blind listening test.

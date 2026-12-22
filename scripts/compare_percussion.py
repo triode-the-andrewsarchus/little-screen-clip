@@ -79,11 +79,10 @@ def friction(refs, renders):
             print(path, at, round(peak), "Hz")
 
 
-def gong_envelope(path, at):
-    x = align(audio(path, at, 3), 0.18, 45, 0.09)
-    level = np.mean(x[:int(0.4 * RATE)] ** 2)
-    edges = np.array([0, 30, 160, 400, 900, 1650, 2700]) * (RATE // 1000)
-    bands = [30, 150, 340, 700, 1600, 4000]
+def envelope(path, at, *, search, duration, windows_ms, bands):
+    x = align(audio(path, at, 3), search, 45, 0.09)
+    level = np.mean(x[:int(duration * RATE)] ** 2)
+    edges = np.array(windows_ms) * (RATE // 1000)
     rows = []
     for start, end in zip(edges, edges[1:]):
         y = x[start:end]
@@ -94,14 +93,23 @@ def gong_envelope(path, at):
     return np.array(rows)
 
 
-def compare_gong(row, path, renders):
+def compare_envelope(row, path, renders):
     key = row["render"]
-    ref = gong_envelope(path, float(row["seconds"]) - 0.05)
-    print(key, "700–1600 Hz rise (dB)", round(ref[4, 4] - ref[1, 4], 1))
+    gong = key.startswith("Gong")
+    if gong:
+        settings = dict(search=0.18, duration=0.4, windows_ms=[0, 30, 160, 400, 900, 1650, 2700],
+                        bands=[30, 150, 340, 700, 1600, 4000])
+    else:
+        settings = dict(search=0.085, duration=0.1, windows_ms=[0, 9, 26, 64, 104],
+                        bands=[0, 120, 208, 320, 490, 780, 1400, 2700, 4500, 8500])
+    ref = envelope(path, float(row["seconds"]) - (0.05 if gong else 0.04), **settings)
+    print(key, path.stem)
+    if gong:
+        print("700–1600 Hz rise (dB)", round(ref[4, 4] - ref[1, 4], 1))
     for directory in renders:
-        sim = gong_envelope(directory / f"{key}.wav", 0)
-        print(directory.name, "rise", round(sim[4, 4] - sim[1, 4], 1),
-              "mean absolute error (dB)", round(np.abs(sim - ref).mean(), 1))
+        sim = envelope(directory / f"{key}.wav", 0, **settings)
+        rise = ("rise", round(sim[4, 4] - sim[1, 4], 1)) if gong else ()
+        print(directory.name, *rise, "mean absolute error (dB)", round(np.abs(sim - ref).mean(), 2))
 
 
 def main():
@@ -111,21 +119,23 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--friction", action="store_true",
                       help="Compare steady gong rubs against Wvc7uI2HuAs.webm")
-    mode.add_argument("--gong", action="store_true",
+    mode.add_argument("--gong", dest="family", action="store_const", const="Gong",
                       help="Compare level and spectral evolution over the first 2.7 seconds")
+    mode.add_argument("--djembe", dest="family", action="store_const", const="Djembe",
+                      help="Compare hand contact and resonant body over the first 104 ms")
     args = parser.parse_args()
     if args.friction:
         friction(args.refs, args.renders)
         return
-    compare = compare_gong if args.gong else compare_strike
-    for row, path in references(args.refs, args.gong):
+    compare = compare_envelope if args.family else compare_strike
+    for row, path in references(args.refs, args.family):
         compare(row, path, args.renders)
 
 
-def references(refs, gongs_only):
+def references(refs, family):
     with Path(__file__).with_name("drum_percussion.csv").open() as manifest:
         for row in csv.DictReader(manifest):
-            if gongs_only and not row["render"].startswith("Gong"):
+            if family and not row["render"].startswith(family):
                 continue
             path = refs / row["filename"]
             if path.is_file():

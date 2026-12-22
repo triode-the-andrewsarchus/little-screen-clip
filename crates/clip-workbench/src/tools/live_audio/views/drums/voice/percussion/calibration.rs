@@ -182,14 +182,18 @@ fn gong_bloom_builds_after_contact_and_survives_a_second_blow() {
 
 #[test]
 fn live_pad_hardness_matches_a_fresh_instrument_without_dropping_contact() {
-    for family in [Gong, Handpan, WoodTongue] {
+    for family in [Gong, Handpan, WoodTongue, Djembe] {
         let mut p = Kit::default().pieces[ROTO];
         let mut b = Build::new(family);
         p.set_build(b);
         let mut live = Voice::new(FIXED, p);
         let mut in_contact = live.clone();
         in_contact.hit(p, 0.36, 0.74, 0.1);
-        in_contact.frame(p, 0.);
+        // The palm follows the fingers by a few milliseconds.
+        let frames = if family == Djembe { 190 } else { 1 };
+        for _ in 0..frames {
+            in_contact.frame(p, 0.);
+        }
         b.hardness = 0.9;
         p.set_build(b);
         let mut fresh = Voice::new(FIXED, p);

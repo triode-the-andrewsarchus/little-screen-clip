@@ -1097,6 +1097,7 @@ impl Drums {
                 let (r, a) = b.point(j);
                 let height = field
                     .iter()
+                    .take(b.count())
                     .enumerate()
                     .map(|(k, &q)| surface::dot(q, b.shape(k, r, a)))
                     .sum::<f32>();

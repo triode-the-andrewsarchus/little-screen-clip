@@ -123,6 +123,10 @@ pub fn radial(id: usize, k: usize, r: f32) -> (i32, f32) {
     let Some(index) = root(id, k) else {
         return (0, 0.);
     };
+    membrane_radial(index, r)
+}
+
+pub(super) fn membrane_radial(index: usize, r: f32) -> (i32, f32) {
     let (order, z, scale) = ROOTS[index];
     (
         order,

@@ -6,6 +6,7 @@ use Family::*;
 #[cfg(test)]
 mod calibration;
 pub(super) mod friction;
+mod goblet;
 
 // A padded mallet or fingertip delivers momentum over a finite time.
 // Integrate the remaining impulse rather than gating the radiated sound,
@@ -14,11 +15,18 @@ pub(super) mod friction;
 pub(super) struct Impact {
     remaining: Axes<PARTS>,
     compression: Option<Axes<PARTS>>,
+    palms: Option<Box<goblet::Palms>>,
     pub(super) fraction: f32,
     samples: u32,
 }
 impl Impact {
     pub(super) fn cancel(&mut self) {
+        if let Some(palms) = &mut self.palms {
+            **palms = Default::default();
+        }
+        self.clear_pulse();
+    }
+    fn clear_pulse(&mut self) {
         self.samples = 0;
         self.remaining.clear(PARTS);
         if let Some(pad) = &mut self.compression {
@@ -26,11 +34,14 @@ impl Impact {
         }
     }
     fn step(&mut self, bank: &mut Motion, count: usize) {
+        if let Some(palms) = &mut self.palms {
+            palms.advance(&mut self.remaining, &mut self.samples);
+        }
         if self.samples == 0 {
             return;
         }
         self.samples -= 1;
-        // Two stages for a padded gong mallet. Pressure rises as the
+        // Two stages for a padded mallet or palm. Pressure rises as the
         // pad compresses, instead of peaking on the very first sample.
         let pulse = if let Some(pad) = &mut self.compression {
             for k in 0..count {
@@ -47,7 +58,7 @@ impl Impact {
             self.remaining.second[k] *= 1. - self.fraction;
         }
         if self.samples == 0 {
-            self.cancel();
+            self.clear_pulse();
         }
     }
 }
@@ -70,50 +81,24 @@ impl Build {
         (rho / self.family.materials()[0].2).powf(0.18)
             / (0.65 + 2.6 * self.damping + 10. * self.damping.powi(3))
     }
-    fn skins(self, k: usize) -> (f32, f32, f32) {
+    fn bongos(self, k: usize) -> (f32, f32, f32) {
         let [a, b, c, d, e, f] = self.body;
         let j = k % 10;
-        let big = self.family == Bongos && k >= 10;
-        let (size, tension, mass) = if self.family == Djembe {
-            (a, b, c)
-        } else if big {
-            (b, d, e)
-        } else {
-            (a, c, e)
-        };
+        let big = k >= 10;
+        let (size, tension, mass) = if big { (b, d, e) } else { (a, c, e) };
         let root = 2.40483 / (PI * size * 0.01) * (tension / mass).sqrt();
         let ratios = [1., 1.593, 2.136, 2.296, 2.653, 2.917, 3.156, 3.5];
         if j < 8 {
             let r = ratios[j];
-            // The open goblet radiates its bass primarily through the
-            // throat. The first asymmetric skin mode carries the rim tone.
-            let weight = if self.family == Djembe {
-                match j {
-                    0 => 0.23,
-                    1 => 0.83,
-                    _ => 0.42 / r,
-                }
-            } else {
-                0.67 / r
-            };
-            let t = match (self.family, big, j) {
-                (Djembe, _, 1) => 1.15,
-                (Bongos, false, 0) => 1.06,
-                (Bongos, true, 0) => 0.54,
+            let t = match (big, j) {
+                (false, 0) => 1.06,
+                (true, 0) => 0.54,
                 _ => 0.72,
             };
-            (root * r, t / r.sqrt(), weight)
+            (root * r, t / r.sqrt(), 0.67 / r)
         } else if j == 8 {
-            let air = if self.family == Djembe {
-                helmholtz(d, 10. * e, 10. * f)
-            } else {
-                placement::SOUND_SPEED / (0.04 * (f + size * 0.3))
-            };
-            if self.family == Djembe {
-                (air, 0.69, 1.55 * self.coupling.sqrt())
-            } else {
-                (air, 0.44, 0.56 * self.coupling.sqrt())
-            }
+            let air = placement::SOUND_SPEED / (0.04 * (f + size * 0.3));
+            (air, 0.44, 0.56 * self.coupling.sqrt())
         } else {
             (self.speed() * 0.052 / (size * 0.01), 0.23, 0.12)
         }
@@ -354,7 +339,8 @@ impl Build {
     }
     fn partial(self, k: usize) -> (f32, f32, f32) {
         match self.family {
-            Djembe | Bongos => self.skins(k),
+            Djembe => goblet::partial(self, k),
+            Bongos => self.bongos(k),
             Claves | Cajon | Block => self.wooden(k),
             Gong | Cowbell | Cabasa => self.shell(k),
             _ => self.tuned(k),
@@ -363,10 +349,11 @@ impl Build {
 }
 
 impl Build {
-    pub(super) fn count(self) -> usize {
+    pub(in super::super) fn count(self) -> usize {
         match self.family {
             Bongos => 20,
-            Djembe | Claves | Block => 10,
+            Djembe => goblet::COUNT,
+            Claves | Block => 10,
             Cowbell | Cajon => 17,
             Cabasa => 8,
             Gong => PARTS,
@@ -391,12 +378,9 @@ impl Build {
                     };
                 [radial * phi.cos(), radial * phi.sin()]
             }
-            Bongos | Djembe => {
-                let rr = if self.family == Bongos {
-                    (2. * (x * r).abs() - 1.).hypot(y * r).min(1.)
-                } else {
-                    r
-                };
+            Djembe => goblet::shape(k, r, angle),
+            Bongos => {
+                let rr = (2. * (x * r).abs() - 1.).hypot(y * r).min(1.);
                 let cross = if k / 10 == zone {
                     1.
                 } else {
@@ -462,14 +446,15 @@ impl Voice {
     pub(super) fn prepare_extra(&mut self, p: Piece, b: Build, spots: [placement::Footprint; 2]) {
         self.count = b.count();
         self.rub = (b.family == Gong).then(Box::default);
-        self.soft_impact = matches!(b.family, Gong | Handpan | WoodTongue).then(|| {
-            let hz = if b.family == Gong {
-                300. + 2000. * b.hardness.powi(2)
-            } else {
-                420. + 3200. * b.hardness * b.hardness
+        self.soft_impact = matches!(b.family, Gong | Handpan | WoodTongue | Djembe).then(|| {
+            let hz = match b.family {
+                Gong => 300. + 2000. * b.hardness.powi(2),
+                Djembe => 290. + 360. * b.hardness,
+                _ => 420. + 3200. * b.hardness * b.hardness,
             };
             Box::new(Impact {
-                compression: (b.family == Gong).then(Axes::default),
+                compression: matches!(b.family, Gong | Djembe).then(Axes::default),
+                palms: (b.family == Djembe).then(Box::default),
                 fraction: 1. - (-TAU * hz / RATE).exp(),
                 ..Default::default()
             })
@@ -493,6 +478,10 @@ impl Voice {
     pub(super) fn hit_extra(&mut self, b: Build, r: f32, v: f32, angle: f32) {
         self.begin(r, angle, v);
         self.contact = 0.;
+        if b.family == Djembe {
+            self.hand_strike(b, r, v, angle);
+            return;
+        }
         let edge = match b.family {
             Bongos => (2. * (angle.cos() * r).abs() - 1.)
                 .hypot(r * angle.sin())
@@ -533,7 +522,6 @@ impl Voice {
             Handpan | WoodTongue => (0.065, 0.14),
             Bongos if b.zone(r, angle) == 0 => (2.05, 0.103),
             Bongos => (0.56, 0.115),
-            Djembe => (0.6, 0.113),
             SteelTongue => (1.25, 0.14),
             Xylophone => (4.4, 0.049),
             Vibraphone => (0.65, 0.115),
@@ -542,7 +530,7 @@ impl Voice {
         self.attack = (self.attack + gain * v * (0.012 + 0.047 * sharp)).min(0.65);
         self.attack_decay = Mode::loss(duration);
         match b.family {
-            Bongos | Djembe => self.attack = (self.attack + v * edge.powi(4) * 0.18).min(0.65),
+            Bongos => self.attack = (self.attack + v * edge.powi(4) * 0.18).min(0.65),
             Cajon => self.rasp += v * (0.45 + edge) * b.body[5] * 0.009,
             Cabasa => {
                 self.rasp = (self.rasp + v).min(2.);
@@ -631,6 +619,7 @@ impl Voice {
                 }
                 self.bloom(b, noise);
             }
+            Djembe => detail = self.hand_sound(noise),
             Cabasa => {
                 // Stochastic bead contacts renew the cylinder modes.
                 let rows = b.body[3];
