@@ -1,7 +1,7 @@
 //! First solve the smooth stock in separate Fourier orders. For a
 //! circular, unworked blank this is already the final eigensystem.
 use super::{Alloy, Disc, Mesh, TAU, metalwork::Face};
-use super::{ContactBand, Plate};
+use super::{CONTACT_BANDS, CONTACT_WAVES, ContactBand, Plate};
 
 pub(super) const MAX_ORDER: usize = 40;
 const ELEMENTS: usize = 24;
@@ -187,8 +187,8 @@ pub(super) fn contact_bands(
     modes: &[Trial],
     chosen: &[bool],
     hats: bool,
-) -> [ContactBand; 4] {
-    let mut bands = [ContactBand::default(); 4];
+) -> [ContactBand; CONTACT_WAVES] {
+    let mut bands = [ContactBand::default(); CONTACT_WAVES];
     // The hat pair shares the playback budget between two plates,
     // leaving audible bow branches much lower than on a single ride.
     let (low, edges) = if hats {
@@ -196,7 +196,7 @@ pub(super) fn contact_bands(
     } else {
         (5500., [6250., 7350., 8650.])
     };
-    let mut best = [0.; 4];
+    let mut best = [0.; CONTACT_WAVES];
     let bow: [f64; 4] =
         std::array::from_fn(|i| f64::from(ContactBand::START + i as f32 * ContactBand::SPACING));
     // Sample the same blank on both sides of the fold. On a flat
@@ -216,23 +216,44 @@ pub(super) fn contact_bands(
         let patch = radii.map(|r| mesh.axial(r, &t.vector).powi(2));
         let mean = patch.iter().sum::<f64>() * 0.25;
         let power = t.strength.powi(2) * mean;
-        if power > best[k] {
-            best[k] = power;
-            // One branch represents a neighbourhood, so average its
-            // local power with the patch mean before taking amplitude.
-            let gains = |samples: [f64; 4]| {
-                let mean = samples.iter().sum::<f64>() * 0.25;
-                samples.map(|w| (0.5 + 0.5 * w / mean.max(1e-15)).sqrt() as f32)
-            };
-            bands[k] = ContactBand {
-                hz: hz as f32,
-                cup: gains(patch),
-                bow: gains(if cup {
-                    bow.map(|r| mesh.axial(r, &t.vector).powi(2))
-                } else {
-                    patch
-                }),
-            };
+        let next = k + CONTACT_BANDS;
+        let target = if power > best[k] {
+            if !hats {
+                best[next] = best[k];
+                bands[next] = bands[k];
+            }
+            k
+        } else if !hats && power > best[next] {
+            next
+        } else {
+            continue;
+        };
+        best[target] = power;
+        // One branch represents a neighbourhood, so average its
+        // local power with the patch mean before taking amplitude.
+        let gains = |samples: [f64; 4]| {
+            let mean = samples.iter().sum::<f64>() * 0.25;
+            samples.map(|w| (0.5 + 0.5 * w / mean.max(1e-15)).sqrt() as f32)
+        };
+        bands[target] = ContactBand {
+            projection: 0.,
+            hz: hz as f32,
+            cup: gains(patch),
+            bow: gains(if cup {
+                bow.map(|r| mesh.axial(r, &t.vector).powi(2))
+            } else {
+                patch
+            }),
+        };
+    }
+    // Partition the band power. Opposed signs approximate cancellation of
+    // short waves at launch, before the two branches diverge in phase.
+    for k in 0..CONTACT_BANDS {
+        let j = k + CONTACT_BANDS;
+        let total = best[k] + best[j];
+        if total > 0. {
+            bands[k].projection = (best[k] / total).sqrt() as f32;
+            bands[j].projection = -(best[j] / total).sqrt() as f32;
         }
     }
     bands

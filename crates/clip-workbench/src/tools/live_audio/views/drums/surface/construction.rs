@@ -90,7 +90,7 @@ impl Request {
             let treble = if i == 0 {
                 blank::contact_bands(&mesh, profile.bell, &list, &chosen, self.hats)
             } else {
-                [ContactBand::default(); 4]
+                [ContactBand::default(); CONTACT_WAVES]
             };
             let (trial, n) = blank::reduce(list, &chosen, sheet.symmetry != 0);
             if n == 0 {
@@ -151,8 +151,14 @@ impl Request {
     }
 }
 
+// Strongest branch of each contact band followed by its neighbour.
+// Hi-hats use only the leading branches for upper-plate contact.
+pub const CONTACT_BANDS: usize = 4;
+pub const CONTACT_WAVES: usize = 2 * CONTACT_BANDS;
+
 #[derive(Clone, Copy, Default)]
 pub struct ContactBand {
+    pub projection: f32,
     pub hz: f32,
     cup: [f32; 4],
     bow: [f32; 4],
@@ -172,7 +178,7 @@ impl ContactBand {
 }
 
 pub struct Skin {
-    pub treble: [ContactBand; 4],
+    pub treble: [ContactBand; CONTACT_WAVES],
     pub finish: finish::Finish,
     pub flight: [f32; 4],
     pub sheet: Sheet,

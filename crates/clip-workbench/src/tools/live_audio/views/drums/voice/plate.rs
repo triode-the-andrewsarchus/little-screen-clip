@@ -1,13 +1,14 @@
 //! Bowed plates. The calibrated model uses fitted or free-plate modes.
 //! Custom blanks replace their frequencies, vectors and splitting as a unit.
 use super::*;
+use surface::construction::{CONTACT_BANDS, CONTACT_WAVES};
 mod aperture;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Blow {
     excitation: [f32; 3],
     bow: f32,
-    treble: [f32; 4],
+    treble: [f32; CONTACT_WAVES],
     shoulder: bool,
     edge_scatter: f32,
 }
@@ -1680,7 +1681,7 @@ impl Wash {
                     head: 0,
                     impulse: 0.,
                     bend: 0.,
-                    treble: [Resonator::default(); 4],
+                    treble: [Resonator::default(); CONTACT_WAVES],
                     ringing: false,
                     packet: [0.; 2],
                     drive: 0.,
@@ -1779,7 +1780,7 @@ impl Wash {
             // mic samples a smaller area. Its existing distance-dependent
             // focus blends back to the far field. These two gains are
             // calibrated radiation weights, not extra energy in the loop.
-            out[1] = (1. - 0.68 * amount) * bright + scatter.treble_sound(loss);
+            out[1] = (1. - 0.68 * amount) * bright + scatter.treble_sound(loss, Some(body));
             *local += 3.6 * amount * bright;
         }
         out
@@ -1817,7 +1818,9 @@ impl Wash {
             m.step(loss);
             ping += m.x[0];
         }
-        let contact = self.bow_sound(noise, loss);
+        // On solved rides more of the local impulse now launches short
+        // waves. Keep the tick and its directional pickup in proportion.
+        let contact = (1. - 0.55 * self.bow_spread) * self.bow_sound(noise, loss);
         ping += contact;
         let onset = 1.6 * contact;
         if self.moving.max(self.radiated) < 1e-6 {
@@ -1931,7 +1934,7 @@ impl Wash {
         let drive = hiss * (stick_drive * (1. - 0.08 * contact) + 0.86 * sizzle);
         let mut impacts = self.rim_sound(loss, hiss);
         if let Some(path) = &mut self.scatter {
-            impacts += path.treble_sound(loss * (1. - 0.00055 * contact));
+            impacts += path.treble_sound(loss * (1. - 0.00055 * contact), None);
         }
         // The clamped tip still has a prompt attack before the rims
         // transfer any appreciable energy to the travelling waves.
@@ -2294,7 +2297,7 @@ struct PlateScatter {
     impulse: f32,
     phase: [[f32; 4]; 2],
     bend: f32,
-    treble: [Resonator; 4],
+    treble: [Resonator; CONTACT_WAVES],
     ringing: bool,
     packet: Pair,
     drive: f32,
@@ -2419,23 +2422,45 @@ impl PlateScatter {
         0.35 * self.impulse * hiss
     }
 
-    fn excite_treble(&mut self, pulse: f32, patch: [f32; 4]) {
+    fn excite_treble(&mut self, pulse: f32, patch: [f32; CONTACT_WAVES]) {
         for (m, gain) in self.treble.iter_mut().zip(patch) {
             let kick = m.params.weight * gain * pulse;
-            self.ringing |= kick > 0.;
-            m.y[0] = (m.y[0] + kick).min(2.);
+            self.ringing |= kick != 0.;
+            m.y[0] = (m.y[0] + kick).clamp(-2., 2.);
         }
     }
 
-    fn treble_sound(&mut self, loss: f32) -> f32 {
-        let mut out = 0.;
-        if self.ringing {
-            self.ringing = false;
-            for m in &mut self.treble {
-                m.step(loss);
-                self.ringing |= m.x[0].abs() + m.y[0].abs() > 1e-10;
-                out += m.y[0];
+    // Scatter the contact waves on the same moving surface as the longer
+    // returns. These coordinates have unit modal mass. Rotating velocities
+    // preserves kinetic energy and leaves displacement continuous.
+    fn scatter_contact(&mut self, motion: f32) {
+        let [c, s] = cayley(motion.clamp(-0.30, 0.30));
+        let (first, second) = self.treble.split_at_mut(CONTACT_BANDS);
+        for (a, b) in first.iter_mut().zip(second) {
+            if b.params.weight != 0. {
+                let (u, v) = (a.y[0], b.y[0]);
+                a.y[0] = c * u - s * v;
+                b.y[0] = s * u + c * v;
             }
+        }
+    }
+
+    fn treble_sound(&mut self, loss: f32, ride_motion: Option<f32>) -> f32 {
+        if !self.ringing {
+            return 0.;
+        }
+        let count = if let Some(motion) = ride_motion {
+            self.scatter_contact(motion);
+            CONTACT_WAVES
+        } else {
+            CONTACT_BANDS
+        };
+        self.ringing = false;
+        let mut out = 0.;
+        for m in &mut self.treble[..count] {
+            m.step(loss);
+            self.ringing |= m.x[0].abs() + m.y[0].abs() > 1e-10;
+            out += m.y[0];
         }
         out
     }

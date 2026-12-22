@@ -266,7 +266,9 @@ fn contact_bands_use_distinct_unretained_branches_of_the_current_blank() {
         let list = blank::candidates(&mesh, &|| false).unwrap();
         let mask = blank::select(&list, if hats { PARTS / 2 } else { PARTS });
         let bands = blank::contact_bands(&mesh, stock.plate.bell, &list, &mask, hats);
-        for b in bands {
+        let count = if hats { CONTACT_BANDS } else { CONTACT_WAVES };
+        for (i, b) in bands[..count].iter().enumerate() {
+            assert!(bands[..i].iter().all(|prev| prev.hz != b.hz));
             assert!(
                 list.iter()
                     .zip(&mask)
@@ -275,7 +277,14 @@ fn contact_bands_use_distinct_unretained_branches_of_the_current_blank() {
             assert!(b.at(0., true).is_finite() && b.at(1., false).is_finite());
         }
         let hz = bands.map(|b| b.hz);
-        assert!(hz.windows(2).all(|x| x[1] > x[0]));
+        assert!(hz[..CONTACT_BANDS].windows(2).all(|x| x[1] > x[0]));
+        for k in 0..CONTACT_BANDS {
+            let a = bands[k].projection;
+            let b = bands[k + CONTACT_BANDS].projection;
+            assert!(a > 0. && b <= 0.);
+            assert_eq!(b == 0., hats);
+            assert!((a * a + b * b - 1.).abs() < 1e-6);
+        }
         hz
     };
     assert_ne!(solve(18., false), solve(21., false));

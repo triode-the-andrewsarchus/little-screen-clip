@@ -158,7 +158,7 @@ impl Voice {
             let (radius, load) = if bell > 0. {
                 (r / p.plate.bell, bell / (1. + v))
             } else {
-                (r, 0.28 * self.wash.bow)
+                (r, 0.74 * self.wash.bow)
             };
             let scale = load * (1. - self.wash.fine);
             self.hands.points[0].plate.treble =
@@ -201,7 +201,10 @@ impl PlateScatter {
             let (gain, t60) = if id == HAT {
                 (0.00002 * hz, 2.5 * (2000. / hz.max(1.)).sqrt())
             } else {
-                (3.4 * (hz / 6600.).powi(2), 5400. / hz.max(1.))
+                (
+                    band.projection * 2.89 * (hz / 6600.).powi(2),
+                    5400. / hz.max(1.),
+                )
             };
             m.configure(hz, t60, gain * top.unresolved(hz));
         }

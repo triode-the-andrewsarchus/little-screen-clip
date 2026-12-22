@@ -3544,3 +3544,51 @@ dB. Removing individual paths on seven performances did not identify
 one cause of the crest change. The sense of space and the remaining
 purity of the note still distinguish some isolated strokes. These
 measurements do not establish perceptual equivalence.
+
+### Ride contact waves on a moving plate
+
+The first blind listening rounds repeatedly identified the bell as
+two unrelated sounds. Four high-frequency branches had independent
+decays even as the plate below them moved. Compare against ca60c652b
+with the same solved blank, contact history and microphone. Retain
+the two strongest unused branches per short-wave band, partition
+excitation by their estimated power, and rotate the two mass-normalized
+velocities with the instantaneous plate motion. The rotation conserves
+kinetic energy. The opposite signs at launch, scattering angle and
+relative gains of tip noise and short waves are fitted approximations.
+A missing neighbour leaves its partner alone. Hi-hats keep one branch
+per band. Four and eight branches per band spread the onset too widely
+in the same-phase trials. Feeding the ringing bands back through the
+diffuse returns also worsened spectral agreement on the bell.
+
+Use medians over three standard comparison strikes. For the first
+200 ms use 50 ms Hann spectra at 10 ms intervals over 200–8000 Hz.
+Effective bins are the inverse sum of squared power fractions.
+Compare unit-length magnitude spectra 60 ms apart. The recordings
+are 14 Paiste development and four check rides, Virtuosity overheads
+and CrocellKit channel 10. The check set also informed evaluation
+of alternatives here, so these comparisons are descriptive.
+
+| Bell onset | Before | Revised | Range of recording set medians |
+| --- | ---: | ---: | ---: |
+| Effective bins | 12.0 | 29.5 | 17.5–37.7 |
+| Spectral similarity | 0.920 | 0.877 | 0.834–0.865 |
+| Peak absolute autocorrelation at 5–117 ms | 0.409 | 0.293 | 0.221–0.411 |
+
+On the bow, level over 0–5 ms relative to 10–60 ms fell from
+12.2 to 7.3 dB against 4.7–12.4 dB recorded. Time to 15% of
+the first 150 ms energy rose from under 1 ms to 2 ms. The bell
+remained 1.46–2.57 dB stronger over the first 100 ms. The bow
+still spreads over too many bins and has too little upper treble.
+The bell still lacks distinct low-mid resonances.
+
+Compare relative level, four band shares and strongest line above
+each band's mean at 10–100, 115–285, 320–610, 720–1130 and
+1300–1800 ms. Use band edges at 100, 1300, 3000, 6500 and 11000 Hz.
+Mean absolute bell errors in the four sets above went from
+1.9/1.9/2.8/3.7 to 1.7/1.7/2.6/3.8 dB. Bow errors went from
+2.5/2.9/1.5/3.7 to 2.5/2.9/1.4/3.9 dB. CrocellKit regressed
+slightly on both. On the same 23 MDB grooves as the kick comparison,
+six-band error was 2.67 and 3.10 dB over successive ten-second
+windows. The original quiz clips remain fixed. No human retest of
+these changes is included in these figures.

@@ -375,6 +375,29 @@ fn free_hat_bow_waves_follow_the_tip_and_damp_on_closure() {
 }
 
 #[test]
+fn ride_contact_scattering_preserves_energy_and_skips_missing_neighbours() {
+    let (_, mut v) = on_blank(RIDE, Template::Plain);
+    let path = v.wash.scatter.as_mut().unwrap();
+    let mut patch = [0.; CONTACT_WAVES];
+    patch[CONTACT_BANDS] = 1.;
+    path.excite_treble(0.1, patch);
+    // A negative projection alone must start and retain the wave.
+    assert!(path.ringing && path.treble[CONTACT_BANDS].y[0] < 0.);
+    let energy = |s: &PlateScatter| s.treble.iter().map(|m| m.y[0].powi(2)).sum::<f32>();
+    let initial = energy(path);
+    path.scatter_contact(0.2);
+    assert!(path.treble[0].y[0] > 0.);
+    assert!((energy(path) / initial - 1.).abs() < 1e-6);
+    path.scatter_contact(-0.2);
+    assert!(path.treble[0].y[0].abs() < 1e-6);
+    path.treble[CONTACT_BANDS + 1] = Resonator::default();
+    path.treble[1].y[0] = 0.25;
+    path.scatter_contact(0.2);
+    assert_eq!(path.treble[1].y[0], 0.25);
+    assert_eq!(path.treble[CONTACT_BANDS + 1].y[0], 0.);
+}
+
+#[test]
 fn solved_cup_launches_waves_without_bow_noise_and_clears_them_at_rest() {
     let (p, mut v) = on_blank(RIDE, Template::Plain);
     v.hit(p, 0.1, 0.73, 0.);
