@@ -549,14 +549,26 @@ impl Kit {
     }
 }
 impl Piece {
+    const SEATED_PRESSURE: f32 = 0.75;
+
     fn firm_pedal() -> f32 {
         1.
     }
 
-    // Relative unloading of the rim. Blend out through the bottom tenth
-    // of pedal travel, where tilt can still bring the plates into contact.
+    // Pressure changes the contact patch only at the bottom of travel.
+    fn seated(&self) -> f32 {
+        (1. - 10. * self.open).max(0.).powi(2)
+    }
+
     pub fn pedal_relief(&self) -> f32 {
-        (1. - self.foot_pressure) * (1. - 10. * self.open).max(0.).powi(2)
+        (1. - self.foot_pressure) * self.seated()
+    }
+
+    // The final part of pedal travel squeezes the already seated rims.
+    // This is a normalized control, not a measurement of pedal force.
+    pub fn rim_compression(&self) -> f32 {
+        let extra = (self.foot_pressure - Self::SEATED_PRESSURE).max(0.);
+        extra * self.seated() / (1. - Self::SEATED_PRESSURE)
     }
 
     pub fn standard_rim_tip() -> f32 {
@@ -620,7 +632,11 @@ impl Piece {
             thickness: [1.0, 1., 1., 1., 1., 1.15, 0.94, 1.4, 0.72, 0.93, 1., 1., 1.][i],
             holes: if preset == 4 { PRACTICE } else { 0 },
             open: 0.09,
-            foot_pressure: if i == HAT { 0.75 } else { Self::firm_pedal() },
+            foot_pressure: if i == HAT {
+                Self::SEATED_PRESSURE
+            } else {
+                Self::firm_pedal()
+            },
             stick: 0,
             tip: 0,
             plate: Plate::factory(i),

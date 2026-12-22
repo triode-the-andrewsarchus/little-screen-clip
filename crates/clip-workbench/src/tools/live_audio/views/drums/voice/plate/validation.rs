@@ -46,6 +46,32 @@ fn foot_pressure_shortens_the_closed_tail_without_changing_a_free_plate() {
 }
 
 #[test]
+fn squeezing_the_rims_damps_existing_waves_but_accentuates_only_new_contacts() {
+    let mut p = Kit::default().pieces[HAT];
+    p.open = 0.;
+    let mut v = Voice::new(HAT, p);
+    let tip = Blow {
+        excitation: [1., 0., 1.],
+        ..Blow::default()
+    };
+    v.plate_contact(p, 1., tip);
+    let mut seated = v.wash.clone();
+    seated.hat(1., 0., 1., &p, 0., 0.);
+    p.foot_pressure = 1.;
+    let mut pressed = v.wash.clone();
+    pressed.hat(1., 0., 1., &p, 0., 0.);
+    assert!(pressed.hat_ring < seated.hat_ring);
+    assert_eq!(pressed.tight_tip, 0.);
+    // With one unit of old tip present, only half a unit fits.
+    v.plate_contact(p, 1., tip);
+    assert_eq!(v.wash.tight_tip, 0.5);
+    v.plate_contact(p, 1., tip);
+    assert_eq!(v.wash.tight_tip, 0.5);
+    v.wash.rest();
+    assert_eq!(v.wash.tight_tip, 0.);
+}
+
+#[test]
 fn contact_motion_and_microphone_share_the_solved_axes_even_after_a_second_hit() {
     let (mut p, mut v) = on_blank(CRASH, Template::Vintage);
     let s = v.construction.clone().unwrap();
@@ -797,7 +823,7 @@ fn closed_hat_steers_new_spray_away_from_long_waves_without_muting_the_tip() {
         assert!(scatter.path.iter().all(|&delay| delay > 1));
         [1., second].map(|x| {
             let pos = wash.scatter.as_ref().unwrap().head;
-            wash.hat(x, 0., 1., 0., 0., 0.);
+            wash.hat(x, 0., 1., &p, 0., 0.);
             wash.scatter.as_ref().unwrap().memory[pos][0]
         })
     };
@@ -824,12 +850,12 @@ fn releasing_then_reclosing_the_hat_cannot_recharge_old_scatter() {
     assert!(v.wash.hat_edge > 0.);
     p.open = 1.;
     v.wash.configure(HAT, p);
-    v.wash.hat(0., 0., 1., p.open, 0., 0.);
+    v.wash.hat(0., 0., 1., &p, 0., 0.);
     v.plate_contact(p, 0.5, soft);
     p.open = 0.;
     v.wash.configure(HAT, p);
     v.hat_excitation(p, 0.6, 0.1, 0.);
-    v.wash.hat(1., 0., 1., p.open, 0., 0.);
+    v.wash.hat(1., 0., 1., &p, 0., 0.);
     assert!(v.wash.hat_ring > 0.);
     assert_eq!(v.wash.hat_edge, 0.);
 }

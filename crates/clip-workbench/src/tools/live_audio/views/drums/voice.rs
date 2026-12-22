@@ -1889,8 +1889,7 @@ impl Voice {
         let ring = self.rasp.min(1.4) + body.abs() * (0.41 + pressure * 0.32);
         let ([spray, direct], hat_onset) = if self.id == HAT {
             let [burst, air] = self.rim_contact.sound(loss, hiss + self.low);
-            let ([spray, direct], onset) =
-                self.wash.hat(hiss, ring, bright_loss, p.open, burst, body);
+            let ([spray, direct], onset) = self.wash.hat(hiss, ring, bright_loss, &p, burst, body);
             // Pressure from closure bypasses the stick hardness filter.
             ([spray, direct + air], onset)
         } else {

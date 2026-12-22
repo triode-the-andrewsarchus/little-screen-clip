@@ -4333,3 +4333,79 @@ unchanged files include the pedal-only hits, fully open hats and all
 other instruments. The 18 changed files cover closed and partially
 open stick strikes and rolls. Total spot energy rose by 0.43–0.49 dB
 closed and at most 0.03 dB at the other sampled apertures.
+
+### Seated and tightly pressed hi-hats
+
+Repeated closed hits in the 18 ENST excerpts sounded more like a
+sustained spray than the short, hard tick on several recordings.
+Of the 149 closed hits after another closed hit, 64 had no other
+instrument annotated from 75 ms before to 125 ms after. On those
+64, median level at 55–125 ms relative to 0–15 ms measured −19.6 dB
+recorded and −13.9 simulated. Zero bleed took it to −14.7 dB.
+Removing reflections and mechanical coupling as well gave −14.6.
+Above 5.5 kHz through 15 kHz the same four readings were −21.2,
+−11.6, −11.6 and −11.9 dB. The difference survives isolation.
+
+Removing continued rim excitation from the travelling waves helped
+the decay but lost too much brightness during the first 55 ms.
+Increasing the prompt accent only on the close mic did little for
+the overheads. Shortening all closed hits worsened the previous
+six-group comparison from 2.50 to 3.25 dB even at just 0.00026
+extra loss per sample. The recordings cover different pressures.
+
+Use the Big Rusty close mic to separate those conditions. For tip
+strikes use all 32 tight, 24 closed and 24 loosely closed takes,
+excluding the shoulder files. Align at 9% of the initial band-limited
+peak, then find the end of the last 5 ms block within 20 dB of the
+initial peak block, searching 300 ms. Compare the 24 varied strikes
+described above. This is a duration estimate, not a fitted room decay.
+Crest uses peak amplitude over the 300 ms clip and RMS over 100 ms.
+
+| Tip condition | Recorded duration | Solved before / after | Analytical before / after |
+| --- | ---: | ---: | ---: |
+| Tight, 100% | 65 ms | 110 / 75 ms | 102.5 / 80 ms |
+| Closed, 75% | 135 ms | 120 / 120 ms | 115 / 115 ms |
+| Loose, 0% | 265 ms | 177.5 / 177.5 ms | 167.5 / 167.5 ms |
+
+The tight solved median crest moved from 15.0 to 21.2 dB, matching
+the measured median. A more aggressive accent reached 23.8 dB.
+For windows bounded by 0, 15, 35, 55, 85, 125 and 180 ms, compare
+median levels relative to the first window over the remaining five.
+Mean absolute tight envelope error fell from 5.57 to 3.49 dB solved
+and 5.10 to 3.69 dB analytical. The first 35 ms still decay too
+slowly and the 125–180 ms tail now falls too far.
+
+Above the ordinary seated position, route more of each new stick
+impulse into the short tip sound and dissipate residual short waves
+more rapidly. The extra pressure has the same aperture dependence as
+the existing unloading model. The threshold and gains are fits,
+independent of pedal velocity. Pressing on a ringing pair can damp
+it but cannot retroactively brighten a previous impact. Stored
+pressures above 75% now sound tighter, including the firm fallback
+in kits predating the pressure control. All 18 default-pressure
+grooves matched byte for byte. Light closure still lacks sustain.
+
+At 100% pressure the 149 repeated closed strokes moved from −12.5
+to −15.7 dB against −17.7 dB recorded. On the 64 isolated by
+annotation, treble moved from −13.0 to −18.0 dB. Across all 511
+events the combined close, overhead and mix errors increased from
+3.77/4.22/4.27 to 3.81/4.32/4.30 dB. Actual pressures are unknown.
+The 23 MDB tracks at firm pressure show little mix change. The
+10 ms spectral error moved from 4.41/4.81 to 4.38/4.78 dB across
+the two windows, six-band error stayed at 2.81/3.29 dB and crest
+error rose from 3.41/3.12 to 3.55/3.14 dB.
+
+As a check after selecting the fit, take four other stick excerpts per
+ENST drummer with many closed hits in the first ten seconds and known
+event labels. Use 079/080/082/083, 071/095/098/124 and 096/112/115/156
+respectively. Exclude these from the pressure sweep. Stroke times and
+velocity estimates come from annotations and local mic levels, with
+30% travel for open hits. These are additional performances from the
+same drummers. Among 410 repeated closed strokes the median tail was
+−18.3 dB recorded, −12.2 prior firm and −14.7 new firm. Mean absolute
+tail error went from 7.0 to 5.3 dB. Treble tail error fell from 12.4
+to 8.8 dB. Drummer 1 still shows a large gap at −16.3 versus −28.0 dB.
+Across all 469 selected hat events, close/overhead/mix errors went
+from 4.59/4.64/5.15 to 4.55/4.67/5.07 dB. The groove tests cannot
+identify a unique pedal load for a recording. All 144 default solved
+comparison files remained byte-identical.

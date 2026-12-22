@@ -599,7 +599,12 @@ impl Voice {
                 upper.impulse(clutch);
             }
             // Separate the short stick contact from flexural vibration.
-            self.wash.directional = (self.wash.directional + attack * impulse).min(1.5);
+            // A firmly seated pair gives a brighter prompt tick. Store
+            // only this tip's share so pressing harder between blows
+            // cannot manufacture another attack.
+            let before = self.wash.directional;
+            self.wash.directional = (before + attack * impulse).min(1.5);
+            self.wash.tight_tip += (self.wash.directional - before) * p.rim_compression();
             // Only newly admitted waves can scatter at impact. A second
             // stick must not recolour the first hand's ringing wash.
             let loaded = self.wash.pair_contact * (1. - p.open);
@@ -1721,6 +1726,7 @@ pub(super) struct Wash {
     bow: f32,
     hat_ring: f32,
     hat_edge: f32,
+    tight_tip: f32,
     hat_mobility: f32,
     pub(super) grazing: f32,
     rim_energy: f32,
@@ -1784,6 +1790,7 @@ impl Wash {
         }
         self.hat_ring = 0.;
         self.hat_edge = 0.;
+        self.tight_tip = 0.;
         self.rim_energy = 0.;
         self.rim_radiation = 0.;
         self.rim_drive = 0.;
@@ -1970,10 +1977,11 @@ impl Wash {
         hiss: f32,
         ring: f32,
         loss: f32,
-        open: f32,
+        p: &Piece,
         burst: f32,
         movement: f32,
     ) -> (Pair, f32) {
+        let open = p.open;
         // The two plates rub and rattle in contact. When separated the
         // short wavelengths die away first, exposing a darker wash.
         // At the end of the pedal travel the plates separate completely.
@@ -1999,9 +2007,14 @@ impl Wash {
         // The loose pair sustains more midrange than a tight tick.
         let loose = 4. * open * (1. - open).powi(2);
         let shoulder = self.shoulder_noise(hiss, loss);
-        let tip = self.contact(0.976 * loss);
+        let tip_loss = 0.976 * loss;
+        let tip = self.contact(tip_loss);
+        self.tight_tip = (self.tight_tip * tip_loss).min(tip);
         let contact = self.pair_contact * (1. - open);
-        let retained = self.fast_loss
+        // Tight contact dissipates short waves already on the plate.
+        // Fit this extra loss to tight vs ordinary closed tip strikes.
+        let retained = (1. - 0.00022 * p.rim_compression() * contact)
+            * self.fast_loss
             * loss
             * (1. - 0.00006 * self.pair_contact - self.pressure_loss * contact);
         self.hat_ring *= retained;
@@ -2021,7 +2034,8 @@ impl Wash {
         // The clamped tip still has a prompt attack before the rims
         // transfer any appreciable energy to the travelling waves.
         let grain = foot_noise + (hiss - foot_noise) * (2.48 * touch - 0.81);
-        let attack = contact * tip * (grain - self.smooth);
+        let attack = contact * tip * (grain - self.smooth)
+            + 2.5 * contact * self.tight_tip * (hiss - self.smooth);
         // The foot and stick excite the same upper bending clusters.
         // Keep the rim response out of the stick hardness filter.
         let rim = 0.29 * burst * hiss;
