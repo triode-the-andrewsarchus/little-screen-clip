@@ -1655,7 +1655,10 @@ impl Voice {
         let [top, bottom] = if p.wires_engaged() {
             // Keep diffuse wire energy between the low head partials.
             // The bed sets its own radiation cutoff from drum size.
-            bed.sound(&self.modes, &mut self.bank, self.low, scatter)
+            // Two views of the fine coils across the bed. Use another
+            // bit window of the same draw for the interior radiation.
+            let interior = (self.noise >> 10) as i16 as f32 / 32768.;
+            bed.sound(&self.modes, &mut self.bank, self.low, [scatter, interior])
         } else {
             [0.; 2]
         };

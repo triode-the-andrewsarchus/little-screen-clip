@@ -28,6 +28,7 @@ pub(super) struct Bed {
     node_mass: f32,
     contact_power: f32,
     spread_rate: f32,
+    echo: StrandEcho,
     scattered_power: [f32; 3],
     excursion: f32,
     coil_power: f32,
@@ -38,10 +39,41 @@ pub(super) struct Bed {
     shell_low: f32,
     cavity_low: f32,
     shell_corner: f32,
-    underside: f32,
-    previous_coil: f32,
-    coil: f32,
+    underside: Pair,
+    previous_coil: Pair,
+    coil: Pair,
     last: f32,
+}
+
+// Power in the first return from the anchors, before successive
+// reflections mix the fine wire motion. Schedule at launch so retuning
+// cannot read the same packet twice or skip a return already in flight.
+const ECHO_SAMPLES: usize = 2048;
+#[derive(Clone)]
+struct StrandEcho {
+    power: [f32; ECHO_SAMPLES],
+    cursor: usize,
+    transit: usize,
+}
+
+impl Default for StrandEcho {
+    fn default() -> Self {
+        Self {
+            power: [0.; ECHO_SAMPLES],
+            cursor: 0,
+            transit: 1,
+        }
+    }
+}
+
+impl StrandEcho {
+    fn advance(&mut self, power: f32) -> f32 {
+        let target = (self.cursor + self.transit) % ECHO_SAMPLES;
+        self.power[target] += power;
+        let arrived = std::mem::take(&mut self.power[self.cursor]);
+        self.cursor = (self.cursor + 1) % ECHO_SAMPLES;
+        arrived
+    }
 }
 
 // A collision at the bottom head also sends sound back to the batter.
@@ -90,8 +122,10 @@ impl Cavity {
         self.low += 0.48 * (arrived - self.low);
         let reflections = self.path.phase(self.low, self.pos);
         self.pos = (self.pos + 1) % self.pressure.len();
-        // Fit the weak direct arrival separately from the diffuse return.
-        0.044 * self.low + 0.59 * reflections
+        // The first arrival preserves fast changes in contact power.
+        // The less correlated interior drive already includes scattering
+        // across the bed. Keep the longer cavity paths secondary.
+        0.50 * self.low + 0.31 * reflections
     }
 }
 
@@ -112,6 +146,7 @@ impl Bed {
         self.spring = prepared.spring;
         self.tail = prepared.tail;
         self.spread_rate = prepared.spread_rate;
+        self.echo.transit = prepared.echo.transit;
         if !p.wires_engaged() {
             self.damp();
         }
@@ -127,7 +162,9 @@ impl Bed {
         let c = [68., 68., 83., 102., 51.][kind] * (0.28 + 1.2 * t).sqrt();
         // Each stage of the diffuse return spreads energy over about
         // one centre-to-anchor transit. Use the nominal central strand.
-        self.spread_rate = 1. - (-2. * c / (RATE * p.size * 0.0254)).exp();
+        let transit = RATE * p.size * 0.0254 / c;
+        self.echo.transit = (transit.round() as usize).clamp(1, ECHO_SAMPLES - 1);
+        self.spread_rate = 1. - (-2. / transit).exp();
         for (lane, s) in self.lanes.iter_mut().enumerate() {
             let fraction = (lane as f32 + 0.5) / LANES as f32 - 0.5;
             let x = p.wire_offset_mm(fraction) / (12.7 * p.size);
@@ -216,18 +253,19 @@ impl Bed {
         self.peak = 0.;
         self.contact_power = 0.;
         self.scattered_power.fill(0.);
+        self.echo.power.fill(0.);
         self.excursion = 0.;
         self.coil_power = 0.;
         self.colour = 0.;
         self.shell = 0.;
         self.shell_low = 0.;
         self.cavity_low = 0.;
-        self.underside = 0.;
-        self.previous_coil = 0.;
-        self.coil = 0.;
+        self.underside = [0.; 2];
+        self.previous_coil = [0.; 2];
+        self.coil = [0.; 2];
         self.last = 0.;
     }
-    pub fn sound(&mut self, modes: &[Mode], bank: &mut Motion, grain: f32, bottom: f32) -> Pair {
+    pub fn sound(&mut self, modes: &[Mode], bank: &mut Motion, grain: f32, turns: Pair) -> Pair {
         // Project the moving modes onto the bottom head using the same
         // coefficients as the underside mic and the reaction below.
         let q = |k: usize| {
@@ -274,7 +312,7 @@ impl Bed {
         // Recovery ~4 ms, half the diffuse coupling at about 2.3 mm.
         self.excursion = shape[0].abs().max(0.995 * self.excursion);
         let coupled = texture / (1. + 0.009 * self.excursion);
-        self.radiate(high, coupled, grain, bottom)
+        self.radiate(high, coupled, grain, turns)
     }
 
     fn coils(&mut self, impact: f32, power: f32) -> (f32, f32) {
@@ -286,11 +324,11 @@ impl Bed {
         let excitation = high.abs() * 1.57 / (1. + 0.34 * high.abs());
         self.peak = (self.peak * self.tail).max(excitation);
         // Each new collision excites a burst before the slower wash
-        // develops. Smooth its power over ~0.82 ms at 48 kHz. Calibrate
+        // develops. Smooth its power over ~0.58 ms at 48 kHz. Calibrate
         // their blend from close pairs, separately from the wire forces.
         let drive = (power / LANES as f32).sqrt();
         let transient = drive / (1. + 0.34 * drive);
-        self.contact_power += 0.025 * (transient.powi(2) - self.contact_power);
+        self.contact_power += 0.035 * (transient.powi(2) - self.contact_power);
         // Different turns can hit while an earlier collision rings.
         // Accumulate their power even below the peak load that sets
         // occupancy. The diffuse return has a slightly slower amplitude
@@ -312,8 +350,15 @@ impl Bed {
         // Treat short bursts and scattered returns as incoherent.
         // The two radiation gains are fitted to top/bottom pairs.
         let burst = ((4.7 + 6.4 * isolated) * 1.22).powi(2) * self.contact_power;
-        let power = (0.108 * 0.108 * self.coil_power + burst).min(16.);
-        (high, self.spread_power(power).sqrt())
+        // A centre impact travels to an anchor and back in one full
+        // strand transit. Keep that first return distinct. Fit its share
+        // to the common motion of the lower and upper wire bands at
+        // the underside mic. Only the remainder feeds the diffuse path.
+        let first = 0.42 * burst;
+        let delayed = self.echo.advance(first);
+        let diffuse =
+            self.spread_power((0.108 * 0.108 * self.coil_power + (burst - first)).min(16.));
+        (high, (delayed + diffuse).min(16.).sqrt())
     }
 
     // Approximate the distribution of scatter times with a cascade of
@@ -330,7 +375,7 @@ impl Bed {
         power
     }
 
-    fn radiate(&mut self, high: f32, texture: f32, grain: f32, bottom: f32) -> Pair {
+    fn radiate(&mut self, high: f32, texture: f32, grain: f32, turns: Pair) -> Pair {
         self.colour += self.tone * (grain - self.colour);
         self.shell += (0.20 + 0.34 * self.tone) * (self.colour - self.shell);
         // Remove only the slow component of the diffuse shell path.
@@ -340,16 +385,22 @@ impl Bed {
         // Keep the transient and the much shorter wavelength texture separate.
         // The near face hears individual coils with less screening by
         // the shell. Both views share the collisions and their envelope.
-        let previous = self.underside;
-        self.underside += (0.14 + 0.52 * self.tone) * (bottom - self.underside);
         // Broad coil resonance at 5.52 kHz (pole radius 0.8 at 48 kHz).
-        // Calibrated against the bottom mic only. Keep the shell path independent.
-        let drive = self.underside - 0.20 * previous;
-        let mode = drive + 1.20 * self.coil - 0.64 * self.previous_coil;
-        self.previous_coil = self.coil;
-        self.coil = mode;
-        let coil = 0.10 * texture * self.coil;
-        let through_air = self.cavity.transmit(coil);
+        // The cavity integrates a wider patch of turns than the close
+        // capsule. Fit the shared fine pressure to the two direct paths,
+        // without decorrelating the actual mechanical impulses.
+        for (i, turn) in turns.into_iter().enumerate() {
+            let previous = self.underside[i];
+            self.underside[i] += (0.14 + 0.52 * self.tone) * (turn - previous);
+            let drive = self.underside[i] - 0.20 * previous;
+            let mode = drive + 1.20 * self.coil[i] - 0.64 * self.previous_coil[i];
+            self.previous_coil[i] = self.coil[i];
+            self.coil[i] = mode;
+        }
+        let coil = 0.09 * texture * self.coil[0];
+        let through_air = self
+            .cavity
+            .transmit(0.20 * coil + 0.075 * texture * self.coil[1]);
         // Both paths radiate from the same finite batter head.
         self.cavity_low += self.shell_corner * (through_air - self.cavity_low);
         let through_air = through_air - self.cavity_low;
@@ -417,7 +468,7 @@ mod tests {
                 .map(|b| b[4 + axis] * bed.spring * (motion * b[4 + axis]).max(0.))
                 .sum();
             let impulse = -expected * bed.node_mass / LANES as f32;
-            bed.sound(&v.modes, &mut v.bank, 0., 0.);
+            bed.sound(&v.modes, &mut v.bank, 0., [0.; 2]);
             let response = v.bank.y.pair(2)[axis];
             assert!(response > 0.);
             assert!(
@@ -584,8 +635,8 @@ mod tests {
         bed.coil_power = 0.5;
         let mut lifted = bed.clone();
         lifted.excursion = 0.002 * RATE;
-        let quiet = lifted.sound(&voice.modes, &mut voice.bank, 0., 1.)[1];
-        let normal = bed.sound(&voice.modes, &mut voice.bank, 0., 1.)[1];
+        let quiet = lifted.sound(&voice.modes, &mut voice.bank, 0., [1.; 2])[1];
+        let normal = bed.sound(&voice.modes, &mut voice.bank, 0., [1.; 2])[1];
         assert!(quiet > 0. && quiet < 0.7 * normal);
         lifted.damp();
         assert_eq!(lifted.excursion, 0.);
@@ -630,6 +681,29 @@ mod tests {
         let standard = response(14., 0.5);
         assert!(response(14., 0.9) < standard);
         assert!((response(12., 0.5) / standard - 12. / 14.).abs() < 0.005);
+    }
+
+    #[test]
+    fn first_return_follows_wire_speed_without_retiming_a_previous_bounce() {
+        let mut p = Kit::default().pieces[SNARE];
+        let mut bed = Bed::default();
+        bed.configure(p);
+        let long = bed.echo.transit;
+        assert_eq!(bed.echo.advance(1.), 0.);
+        p.wire_tension = 1.;
+        let mut taut = Bed::default();
+        taut.configure(p);
+        bed.retune(&taut, p);
+        let short = bed.echo.transit;
+        assert!(short < long);
+        for n in 1..=long {
+            let launch = if n == long - short { 0.5 } else { 0. };
+            assert_eq!(bed.echo.advance(launch), if n == long { 1.5 } else { 0. });
+        }
+        assert!((0..ECHO_SAMPLES).all(|_| bed.echo.advance(0.) == 0.));
+        bed.echo.advance(1.);
+        bed.damp();
+        assert!((0..ECHO_SAMPLES).all(|_| bed.echo.advance(0.) == 0.));
     }
 
     #[test]

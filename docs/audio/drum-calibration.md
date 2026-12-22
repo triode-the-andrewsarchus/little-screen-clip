@@ -4034,3 +4034,57 @@ renders changed from a5defc79a. At medium strength, the last three
 315 ms intervals of the roll still average −48.0 dBFS. In the
 7–8.8 s window after the sequence starts, the residual ring drops
 from −76.3 to −79.2 dBFS.
+
+### Resolving the first snare wire return
+
+In the second listening round the model sounded like noise added to a
+tight head. Its wires were already bright. In the first 100 ms the
+3–10.3 kHz share of bottom-mic power was −7.5 dB, versus −11.2, −9.3 and
+−13.3 dB on DRSKit, CrocellKit and Big Rusty. The larger discrepancy
+was how little the frequency bands rose and fell together.
+
+Use 29, 98 and 40 paired hits respectively and 24 Studio strikes around
+30% radius. Align both mics to the first top-mic crossing at 9% of the
+early peak after a 45 Hz high pass. At 24 kHz, measure 1 ms power in
+1.3–3.5 and 4.8–10 kHz over 18–80 ms. Divide each series by its centered
+nine-frame moving average with zero padding. Correlate the series within
+each strike, then take the median. Also measure the standard deviation
+of similarly normalized 2.2–10 kHz power and the first half-millisecond
+bin above 10% of peak 3–10.3 kHz power.
+
+| Underside mic | Band correlation | Power variation | Onset (ms) |
+| --- | ---: | ---: | ---: |
+| DRSKit | 0.30 | 0.54 | 11.5 |
+| CrocellKit | 0.25 | 0.48 | 11 |
+| Big Rusty | 0.49 | 0.67 | 14.5 |
+| 4a2c03181 | 0.01 | 0.40 | 10.5 |
+| First return | 0.28 | 0.56 | 12.25 |
+
+Route 42% of the short burst power through a distinct first return.
+Approximate the centre-to-anchor round trip with diameter divided by
+transverse wave speed. The short smoothing time and fraction are fits.
+Retain the slower diffuse tail and the immediate reaction of all four
+lanes. Returning every burst intact exaggerated the variation to 1.37.
+A fixed 2,048-sample ring schedules arrivals before a subsequent retune.
+This is a power model for unresolved turns, with no extra mechanical
+drive. The cavity and local capsule share the contact events but sample
+different combinations of fine coil motion. Keep both projections on
+the same noise clock.
+
+The median 3–10.3 kHz share fell to −8.2 dB. For the five-band envelope
+comparison through 300 ms, grouped by velocity thirds, mean absolute
+error moved from 3.31 to 3.26 dB above and 4.34 to 4.04 dB below.
+Top-mic Big Rusty error rose from 3.29 to 3.52 dB. In separate ablations
+the strongest absolute cross-correlation of 3–10.3 kHz between direct
+capsules within ±6.7 ms fell from 0.64 with the same coil drive to 0.17
+with separate projections (recorded 0.13–0.15). With reflections the
+modeled peak is still 0.55 at a lag of 88 samples, dominated by the
+floor return. Review opposite-face screening separately.
+
+Replaying 23 MDB Drums tracks in two successive ten-second windows
+gave six-band errors of 2.71 → 2.78 and 3.14 → 3.22 dB. Time-resolved
+errors moved by at most 0.02 dB. Reducing all snare shell radiation
+improved some isolated hits but further weakened the middle of the
+snare in context, so leave that path unchanged. The change targets
+rattle timing. It does not establish improved blind identification.
+Of 132 comparison renders only the 24 wire-enabled snare files changed.
