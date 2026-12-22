@@ -211,6 +211,9 @@ fn surface(ui: &mut Ui, event: Scatter, incident: Stokes, pivot: Option<Pivot<'_
         }
     } else {
         chart.draw(ui, 172.);
+        if b.backing == Backing::Glass {
+            ui.weak("Angle scrubbing & Set Brewster require an ungrouped smooth glass slab on its first hit.");
+        }
     }
     if b.film.coated() || matches!(b.backing, Backing::Metal(_)) {
         b.power_table(ui);

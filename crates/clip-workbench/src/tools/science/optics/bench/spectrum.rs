@@ -739,10 +739,10 @@ impl SpectralCurve {
                 tick_color,
             );
         }
-        for nm in [380, 450, 500, 550, 600, 650, 700, 780] {
+        for nm in [400, 450, 500, 550, 600, 650, 700, 750] {
             let x = graph.left() + graph.width() * (nm - 380) as f32 / 400.0;
             p.vline(x, graph.y_range(), (1.0, grid));
-            if matches!(nm, 380 | 500 | 600 | 700 | 780) {
+            if matches!(nm, 400 | 500 | 600 | 700) {
                 p.text(
                     pos2(x, graph.bottom() + 4.0),
                     Align2::CENTER_TOP,
@@ -791,6 +791,9 @@ impl SpectralCurve {
         let line_color = ui.visuals().strong_text_color();
         p.add(Shape::line(curve_pts.clone(), (2.0, line_color)));
 
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
         if let Some(q) = response.hover_pos() {
             let idx = (((q.x - graph.left()) / graph.width()).clamp(0.0, 1.0) * (BINS - 1) as f32)
                 .round() as usize;
@@ -806,7 +809,7 @@ impl SpectralCurve {
                 SpectrumRole::Transmission => "Pass",
             };
             response.on_hover_text(format!(
-                "{nm:.0} nm · {kind} {val:.1}%\nHuman cones: S {:.0}% · M {:.0}% · L {:.0}%",
+                "{nm:.0} nm · {kind} {val:.1}%\nHuman cones: S {:.0}% · M {:.0}% · L {:.0}%\nClick or drag to draw",
                 s * 100.0,
                 m * 100.0,
                 l * 100.0
@@ -820,15 +823,12 @@ impl SpectralCurve {
             if ui.small_button("Invert").clicked() {
                 self.invert();
             }
-            if ui.small_button("Flat").clicked() {
-                *self = Self::flat();
-            }
             if ui.small_button("Zero").clicked() {
                 self.0 = [0.0; BINS];
             }
             let [l, m, s] = self.cone_response();
             ui.weak(format!(
-                "Cones S:{:.0}% M:{:.0}% L:{:.0}%",
+                "Drag graph · S:{:.0}% M:{:.0}% L:{:.0}%",
                 s * 100.0,
                 m * 100.0,
                 l * 100.0

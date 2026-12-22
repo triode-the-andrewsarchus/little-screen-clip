@@ -37,7 +37,6 @@ impl Stray {
     }
     pub fn controls(&mut self, ui: &mut Ui) {
         let d = Self::default();
-        ui.strong("Stray light");
         ui.checkbox(&mut self.active, "Trace double reflections");
         reset_field(
             ui,
@@ -67,7 +66,6 @@ impl Stray {
             0.001,
         );
         ui.weak("Gain 1× uses Fresnel power. Scatter and wall return are diffuse approximations.");
-        ui.separator();
     }
     pub fn diffuse(&self, out: &mut [f32], width: usize) {
         if self.scatter == 0. && self.barrel == 0. {

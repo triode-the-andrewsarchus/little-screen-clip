@@ -43,6 +43,14 @@ use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, U
 use project::{MAX_PARTS, Project};
 use trace::{Emission, Kind, Part, V, crossing, trace};
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum InspectorTab {
+    #[default]
+    Part,
+    Bench,
+    Trace,
+}
+
 pub(in crate::tools::science) struct Bench {
     capture: capture::Capture,
     light_field: lightfield::Lab,
@@ -53,6 +61,8 @@ pub(in crate::tools::science) struct Bench {
     files: project::Files,
     undo: egui::util::undoer::Undoer<Project>,
     selected: usize,
+    inspector_tab: InspectorTab,
+    was_tracing: bool,
     grab: Option<canvas::DragMode>,
     snap_hud: Option<(snap::SnapGuide, String)>,
     picker: picker::Picker,
@@ -79,6 +89,8 @@ impl Default for Bench {
             files: Default::default(),
             undo: Default::default(),
             selected: 1,
+            inspector_tab: InspectorTab::Part,
+            was_tracing: false,
             grab: None,
             snap_hud: None,
             picker: Default::default(),
@@ -593,7 +605,8 @@ impl Bench {
             return;
         }
         let mut preview_ready = false;
-        crate::tools::layout::panes(ui, height, 326., |left, right| {
+        let sidebar_w = (ui.available_width() * 0.27).clamp(326., 380.);
+        crate::tools::layout::panes(ui, height, sidebar_w, |left, right| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .id_salt(self.page as u8)

@@ -451,87 +451,77 @@ impl Preview {
         save: &mut super::super::ToolExport,
     ) -> (bool, bool) {
         let mut clear_ghost = false;
-        let blink = ui
-            .horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut self.mode, Compare::Pair, "Pair");
-                ui.selectable_value(&mut self.mode, Compare::Slider, "Slider");
-                ui.selectable_value(&mut self.mode, Compare::Blink, "Blink");
-                ui.separator();
-                ui.checkbox(&mut self.flip, "Flip plate").on_hover_text(
-                    "Invert only the receiving plate vertically (real images invert across focus)",
-                );
-                zoom_controls(ui, "Fit photos", &mut self.viewport, self.last_fit_scale);
-                self.output_size(ui, art.radiance().size());
-                let camera = self
-                    .key
-                    .as_ref()
-                    .is_some_and(|k| k.imaging.active && k.imaging.camera.active);
-                self.export(ui, save);
-                self.polarimeter_button(ui, art);
-                self.options.controls(ui, camera);
-                ui.separator();
-                let blink = self.mode == Compare::Blink && blink_requested(ui);
-                let source = art.map.map_or("Source", |m| m.source_name());
-                match self.mode {
-                    Compare::Pair => ui
-                        .add(
-                            egui::Label::new(
-                                egui::RichText::new(
-                                    "Click source to pin row · Click plate to trace",
-                                )
-                                .weak(),
-                            )
-                            .extend(),
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.mode, Compare::Pair, "Pair");
+            ui.selectable_value(&mut self.mode, Compare::Slider, "Slider");
+            ui.selectable_value(&mut self.mode, Compare::Blink, "Blink");
+            ui.separator();
+            ui.checkbox(&mut self.flip, "Flip plate").on_hover_text(
+                "Invert only the receiving plate vertically (real images invert across focus)",
+            );
+            zoom_controls(ui, "Fit photos", &mut self.viewport, self.last_fit_scale);
+            if self.pinned_row.is_some()
+                && ui
+                    .button("Unpin row")
+                    .on_hover_text("Clear pinned ray-trace row")
+                    .clicked()
+            {
+                self.pinned_row = None;
+            }
+            if let Some(key) = &self.key
+                && key.imaging.active
+                && key.imaging.stray.active
+            {
+                let s = key.imaging.stray;
+                if s.only.is_some() {
+                    if ui
+                        .button(
+                            egui::RichText::new(format!("Isolated ghost · {:.0}× ×", s.boost))
+                                .color(ui.visuals().warn_fg_color),
                         )
-                        .on_hover_text(format!("Left · {source}. Right · Receiving plate.")),
-                    Compare::Slider => ui.weak(format!(
-                        "{source} on left · Drag wipe · Click plate to trace"
-                    )),
-                    Compare::Blink => ui.colored_label(
-                        if blink {
-                            ui.visuals().hyperlink_color
-                        } else {
-                            ui.visuals().weak_text_color()
-                        },
-                        "Hold Space for source · Click plate to trace",
-                    ),
-                };
-                if self.pinned_row.is_some()
-                    && ui
-                        .button("Unpin row")
-                        .on_hover_text("Clear pinned ray-trace row")
+                        .on_hover_text("Click to exit ghost isolation and restore composite")
                         .clicked()
-                {
-                    self.pinned_row = None;
-                }
-                ui.separator();
-                if let Some(key) = &self.key
-                    && key.imaging.active
-                    && key.imaging.stray.active
-                {
-                    let s = key.imaging.stray;
-                    if s.only.is_some() {
-                        if ui
-                            .button(
-                                egui::RichText::new(format!("Isolated ghost · {:.0}× ×", s.boost))
-                                    .color(ui.visuals().warn_fg_color),
-                            )
-                            .on_hover_text("Click to exit ghost isolation and restore composite")
-                            .clicked()
-                        {
-                            clear_ghost = true;
-                        }
-                    } else {
-                        ui.colored_label(
-                            ui.visuals().warn_fg_color,
-                            format!("Ghosts · {:.0}×", s.boost),
-                        );
+                    {
+                        clear_ghost = true;
                     }
+                } else {
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        format!("Ghosts · {:.0}×", s.boost),
+                    );
                 }
-                self.status(ui);
-                blink
-            })
-            .inner;
+            }
+        });
+        let blink = self.mode == Compare::Blink && blink_requested(ui);
+        ui.horizontal_wrapped(|ui| {
+            self.output_size(ui, art.radiance().size());
+            let camera = self
+                .key
+                .as_ref()
+                .is_some_and(|k| k.imaging.active && k.imaging.camera.active);
+            self.options.controls(ui, camera);
+            self.polarimeter_button(ui, art);
+            self.export(ui, save);
+            ui.separator();
+            let source = art.map.map_or("Source", |m| m.source_name());
+            match self.mode {
+                Compare::Pair => ui
+                    .weak("Click source to pin row · Click plate to trace")
+                    .on_hover_text(format!("{source} and Receiving plate side-by-side.")),
+                Compare::Slider => ui.weak(format!(
+                    "{source} on left · Drag wipe · Click plate to trace"
+                )),
+                Compare::Blink => ui.colored_label(
+                    if blink {
+                        ui.visuals().hyperlink_color
+                    } else {
+                        ui.visuals().weak_text_color()
+                    },
+                    "Hold Space for source · Click plate to trace",
+                ),
+            };
+            self.status(ui);
+        });
         (blink, clear_ghost)
     }
 
@@ -731,6 +721,23 @@ impl Preview {
         }
         if slider {
             draw_divider(&p, bounds.intersect(outer), handle);
+        }
+        if pair {
+            let paint_badge = |clip: Rect, label: &str| {
+                if clip.width() > 90. && clip.height() > 40. {
+                    let font = egui::FontId::proportional(11.);
+                    let text_col = ui.visuals().text_color();
+                    let g = p.layout_no_wrap(label.to_owned(), font, text_col);
+                    let badge = Rect::from_min_size(
+                        clip.left_top() + vec2(6., 6.),
+                        g.size() + vec2(10., 4.),
+                    );
+                    p.rect_filled(badge, 4., view::plot_bg(ui).gamma_multiply(0.85));
+                    p.galley(badge.min + vec2(5., 2.), g, text_col);
+                }
+            };
+            paint_badge(left, art.map.map_or("Source", |m| m.source_name()));
+            paint_badge(right, "Plate");
         }
 
         let hovered_row = if response.hovered()

@@ -257,7 +257,7 @@ impl Stokes {
     }
 }
 
-fn ellipse(ui: &mut Ui, center: Pos2, radius: f32, light: Stokes) {
+fn ellipse(ui: &mut Ui, center: Pos2, radius: f32, light: Stokes, animate: bool) {
     let p = ui.painter();
     let ink = ui.visuals().weak_text_color();
     p.hline(center.x - radius..=center.x + radius, center.y, (1., ink));
@@ -294,13 +294,20 @@ fn ellipse(ui: &mut Ui, center: Pos2, radius: f32, light: Stokes) {
         (0..=96).map(|i| at(i as f64 * TAU / 96.)).collect(),
         (1.8, GOLD),
     ));
-    let dot = at(ui.input(|i| i.time) * 2.);
+    let phase_t = if animate {
+        ui.input(|i| i.time) * 2.
+    } else {
+        0.7
+    };
+    let dot = at(phase_t);
     p.line_segment([center, dot], (1., GOLD));
     p.circle_filled(dot, 3., GOLD);
-    if ui.is_rect_visible(egui::Rect::from_center_size(
-        center,
-        vec2(2. * radius, 2. * radius),
-    )) {
+    if animate
+        && ui.is_rect_visible(egui::Rect::from_center_size(
+            center,
+            vec2(2. * radius, 2. * radius),
+        ))
+    {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(33));
     }
@@ -325,16 +332,16 @@ fn sphere(ui: &Ui, center: Pos2, r: f32, light: Stokes) {
         ));
     }
     for (label, offset) in [
-        ("+Q", vec2(1., 0.)),
-        ("+U", vec2(0., -1.)),
-        ("−Q", vec2(-1., 0.)),
-        ("−U", vec2(0., 1.)),
+        ("+Q", vec2(1.13, 0.)),
+        ("+U", vec2(0., -1.13)),
+        ("−Q", vec2(-1.13, 0.)),
+        ("−U", vec2(0., 1.13)),
     ] {
         p.text(
             center + offset * r,
             Align2::CENTER_CENTER,
             label,
-            FontId::monospace(11.),
+            FontId::monospace(10.5),
             ink,
         );
     }
@@ -371,16 +378,18 @@ fn set_sphere_point(settings: &mut Settings, q: f64, u: f64, negative: bool) {
 
 pub(super) fn graphics(ui: &mut Ui, light: Stokes, source: Option<&mut Settings>) {
     let width = ui.available_width().clamp(100., 340.);
-    let r = (width * 0.21).min(64.);
+    let r = (width * 0.20).min(60.);
+    let anim_id = ui.make_persistent_id("pol_ellipse_animate");
+    let mut animate = ui.data(|d| d.get_temp::<bool>(anim_id)).unwrap_or(false);
     let sense = if source.is_some() {
         Sense::click_and_drag()
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 2. * r + 28.), sense);
-    let left = rect.min + vec2(width * 0.25, r + 10.);
-    let right = rect.min + vec2(width * 0.75, r + 10.);
-    ellipse(ui, left, r, light);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 2. * r + 32.), sense);
+    let left = rect.min + vec2(width * 0.24, r + 12.);
+    let right = rect.min + vec2(width * 0.74, r + 12.);
+    ellipse(ui, left, r, light, animate || response.hovered());
     sphere(ui, right, r, light);
     let p = ui.painter();
     let caption = if light.i <= 0. {
@@ -392,12 +401,23 @@ pub(super) fn graphics(ui: &mut Ui, light: Stokes, source: Option<&mut Settings>
     };
     for (center, label) in [(left, caption), (right, "Poincaré · Q,U")] {
         p.text(
-            center + vec2(0., r + 8.),
+            center + vec2(0., r + 10.),
             Align2::CENTER_TOP,
             label,
             FontId::proportional(11.),
             ui.visuals().text_color(),
         );
+    }
+    if light.polarized_fraction() >= 1e-9 {
+        ui.horizontal(|ui| {
+            if ui
+                .toggle_value(&mut animate, "Animate phase")
+                .on_hover_text("Continuously animate E-field tip rotation (also animates on hover)")
+                .changed()
+            {
+                ui.data_mut(|d| d.insert_temp(anim_id, animate));
+            }
+        });
     }
     if let Some(settings) = source {
         if (response.clicked() || response.dragged())

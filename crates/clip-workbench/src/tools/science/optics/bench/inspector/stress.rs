@@ -80,7 +80,19 @@ pub(super) fn controls(ui: &mut Ui, p: &mut Plate, angle: &mut f64, half: f64) {
         0.1,
     );
     ui.weak("Δn = C (σ₁ − σ₂). Thin screen at normal incidence with zero mean phase. C is constant with wavelength.");
-    ui.strong("Crossed analyzers · 0° / 90°");
+    ui.horizontal_wrapped(|ui| {
+        ui.strong("Crossed analyzers · 0° / 90°");
+        ui.weak(format!("Load {:.1}°", *angle));
+        if ((*angle).abs() > 1e-3
+            || (p.load == Load::Hole && (p.hole_radius - defaults.hole_radius).abs() > 1e-4))
+            && ui.small_button("Reset").clicked()
+        {
+            *angle = 0.;
+            if p.load == Load::Hole {
+                p.hole_radius = defaults.hole_radius;
+            }
+        }
+    });
     preview(ui, p, angle, half);
 }
 
@@ -108,7 +120,9 @@ fn swatch(plate: Plate, angle: f64) -> ColorImage {
 
 fn preview(ui: &mut Ui, p: &mut Plate, angle: &mut f64, half: f64) {
     let side = ui.available_width().clamp(40., 220.);
-    let (rect, r) = ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());
+    let (rect, r) = ui
+        .vertical_centered(|ui| ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag()))
+        .inner;
     let id = r.id;
     let center = rect.center();
     let radius = side * 0.5;
@@ -116,7 +130,10 @@ fn preview(ui: &mut Ui, p: &mut Plate, angle: &mut f64, half: f64) {
         .interact_pointer_pos()
         .or_else(|| r.hover_pos())
         .map(|pos| (pos - center) / radius);
-    if let Some(v) = pointer.filter(|_| r.clicked() || r.dragged()) {
+    if r.double_clicked() {
+        *angle = 0.;
+        p.hole_radius = Plate::default().hole_radius;
+    } else if let Some(v) = pointer.filter(|_| r.clicked() || r.dragged()) {
         if ui.input(|i| i.modifiers.shift) && p.load == Load::Hole {
             p.hole_radius = (v.length() as f64).clamp(0.02, 0.8);
         } else if v.length() > 0.02 {
@@ -172,8 +189,8 @@ fn preview(ui: &mut Ui, p: &mut Plate, angle: &mut f64, half: f64) {
             half*v.x as f64,half*v.y as f64,s.difference_mpa,s.axis_deg.rem_euclid(180.),s.difference_nm,s.difference_nm/550.));
     }
     ui.weak(if p.load == Load::Hole {
-        "Drag to rotate the load. Shift-drag to resize the hole."
+        "Drag: angle · Shift+drag: hole · Double-click: reset"
     } else {
-        "Drag to rotate the loading axes."
+        "Drag: rotate load · Double-click: reset"
     });
 }

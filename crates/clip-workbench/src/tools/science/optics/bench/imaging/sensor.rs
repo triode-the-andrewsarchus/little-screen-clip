@@ -98,20 +98,22 @@ impl Camera {
     }
     pub fn controls(&mut self, ui: &mut Ui) {
         ui.checkbox(&mut self.active, "Simulate sensor");
-        ui.add_enabled_ui(self.active, |ui| {
-            egui::CollapsingHeader::new("Geometry & pitch")
-                .id_salt("sensor_geometry")
-                .default_open(true)
-                .show(ui, |ui| self.geometry(ui));
-            egui::CollapsingHeader::new("Electronics & ADC")
-                .id_salt("sensor_electronics")
-                .default_open(true)
-                .show(ui, |ui| self.electronics(ui));
-            egui::CollapsingHeader::new("Color & development")
-                .id_salt("sensor_development")
-                .default_open(true)
-                .show(ui, |ui| self.development(ui));
-        });
+        if !self.active {
+            ui.weak("Raw continuous radiance active. Enable to simulate pixel pitch, noise, Bayer mosaic, and ADC.");
+            return;
+        }
+        egui::CollapsingHeader::new("Geometry & pitch")
+            .id_salt("sensor_geometry")
+            .default_open(true)
+            .show(ui, |ui| self.geometry(ui));
+        egui::CollapsingHeader::new("Electronics & ADC")
+            .id_salt("sensor_electronics")
+            .default_open(true)
+            .show(ui, |ui| self.electronics(ui));
+        egui::CollapsingHeader::new("Color & development")
+            .id_salt("sensor_development")
+            .default_open(true)
+            .show(ui, |ui| self.development(ui));
     }
     fn geometry(&mut self, ui: &mut Ui) {
         let d = Self::default();
@@ -208,8 +210,7 @@ impl Camera {
         );
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.shot, "Shot noise");
-            ui.label("Seed");
-            ui.add(egui::DragValue::new(&mut self.seed));
+            super::super::controls::reset_drag(ui, "Seed", &mut self.seed, d.seed, |v| v);
         });
         reset_field(
             ui,
@@ -259,13 +260,9 @@ impl Camera {
                 });
                 ui.horizontal(|ui| {
                     for (ch, v) in ["R", "G", "B"].into_iter().zip(&mut self.wb) {
-                        ui.weak(ch);
-                        ui.add(
-                            egui::DragValue::new(v)
-                                .range(0.1..=8.)
-                                .speed(0.01)
-                                .fixed_decimals(2),
-                        );
+                        super::super::controls::reset_drag(ui, ch, v, 1.0, |dv| {
+                            dv.range(0.1..=8.).speed(0.01).fixed_decimals(2)
+                        });
                     }
                 });
                 ui.collapsing("Color matrix", |ui| {
