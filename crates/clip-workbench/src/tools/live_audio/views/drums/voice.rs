@@ -1682,6 +1682,14 @@ impl Voice {
                     .sample(0, (self.low * 0.62 + noise * 0.38) * self.attack)
             }),
             ROTO | TAIKO | TIMP => self.head_tip.sample(0, detail),
+            RIDE if self.wash.cup_tip > 0. => {
+                // The solved bell already radiates this contact through
+                // ping and the local modes. Exclude its share from the
+                // second, low-passed copy of the same noise.
+                let tip = (self.wash.cup_tip * self.attack_decay).min(self.attack);
+                self.wash.cup_tip = if tip < 1e-12 { 0. } else { tip };
+                self.low * (self.attack - tip) * 0.45
+            }
             SNARE if self.brush.active() => detail + 0.006 * self.low * self.force.min(100.),
             // The hard bead radiates a brief crack near peak compression.
             // Keep the diffuse return separate so quiet rebounds can still

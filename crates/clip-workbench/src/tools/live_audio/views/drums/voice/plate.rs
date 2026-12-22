@@ -556,7 +556,11 @@ impl Voice {
             rasp *= 1. - 0.62 * bow;
             wash *= 1. - 0.39 * bow;
         }
-        self.attack = (self.attack + attack * impulse).min(2.);
+        let before = self.attack;
+        self.attack = (before + attack * impulse).min(2.);
+        // Only the newly admitted part of this tip belongs to the cup.
+        // A simultaneous bow contact keeps its own stick texture.
+        self.wash.cup_tip += (self.attack - before) * blow.cup;
         self.rasp = (self.rasp + rasp * impulse).min(1.65);
         if matches!(self.id, CRASH | CHINA | SPLASH) && p.holes == 0 {
             let bow = blow.bow;
@@ -1727,6 +1731,7 @@ pub(super) struct Wash {
     hat_ring: f32,
     hat_edge: f32,
     tight_tip: f32,
+    pub(super) cup_tip: f32,
     hat_mobility: f32,
     pub(super) grazing: f32,
     rim_energy: f32,
@@ -1791,6 +1796,7 @@ impl Wash {
         self.hat_ring = 0.;
         self.hat_edge = 0.;
         self.tight_tip = 0.;
+        self.cup_tip = 0.;
         self.rim_energy = 0.;
         self.rim_radiation = 0.;
         self.rim_drive = 0.;

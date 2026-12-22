@@ -4476,3 +4476,62 @@ windows, 3.29/3.14 to 3.30/3.14 dB. These are different instruments
 and mic setups. Lower errors do not establish a blind listening result.
 Of the 144 solved comparison renders, only the three cross-stick WAVs
 changed. All remained finite, non-silent and within full scale.
+
+### Separating the ride bell from the generic stick attack
+
+The third-round bell was still quite sharp in a matched overhead
+comparison. Two paths used the same random sample. The local tip
+already fed the bell ping, while the generic attack fed a filtered
+copy into the wash. On the soft overhead hit, muting everything
+except the ping left the 1.2–1.95 kHz band in the first 7 ms only
+4.6 dB below the complete signal. The filtered detail and return
+together were 5.7 dB down. These components are correlated.
+
+Exclude the solved cup's share of each contact from the generic
+attack. Use the admitted impulse after saturation and decay it with
+the attack. This preserves the bow contribution through simultaneous
+contacts. The existing radial and perforation weighting gives a
+continuous transition. No new ringing modes or output EQ are involved.
+
+Compare d194f9898 and the revision with 24 hits three seconds apart
+on a running solved Studio ride. Use the cross-stick velocity and
+angle spreads above and radii 0–0.24. Compare medians. At 48 kHz
+use the 100 ms crest factor and three Hann-windowed power shares
+(1–2, 5–10.5 and 10.5–22 kHz) in each of 0–10, 10–100 and 100–280 ms.
+Align at 9% of the early peak as above. The last column repeats the
+five-window comparison out to 1.8 s. Use overheads for Virtuosity
+and the close bus for the others. Entries are mean absolute errors
+in dB, before and after. All groups informed this investigation.
+
+| Reference | 48 kHz onset | Five windows |
+| --- | ---: | ---: |
+| Paiste 14 | 3.82 → 3.64 | 1.73 → 1.73 |
+| Paiste 4 | 1.99 → 1.80 | 1.62 → 1.60 |
+| Virtuosity layer 2 (both layers for five windows) | 3.49 → 3.17 | 2.71 → 2.68 |
+| CrocellKit 7 | 7.39 → 7.18 | 2.49 → 2.50 |
+
+The overhead 1–2 kHz share in the first 10 ms moves from −9.6 to
+−11.6 dB, still well above Virtuosity's −18.0 dB. The first 10 ms
+also carry proportionally more treble after removing the duplicate.
+The strongest 24 Hz interval in the 4–8 kHz band on hard overhead
+hits at 30–100 ms still accounts for about 19% of the signal power.
+Increasing angular scattering eightfold spread this line, but the
+three-hit five-window error rose in all four groups.
+
+On the same 16 MDB bell events, four-band mix errors for 0–100,
+100–280 and 280–550 ms were 4.04/3.48/2.80 before and 4.03/3.48/2.81
+dB after. First-window error improved 0.20 dB for FreeJazz and
+worsened 0.23 dB for Shadows. There is no clear overall mix benefit
+or new blind score for this revision.
+
+I also tried shifting the initial cup load towards higher branches,
+with a quadratic tilt at full contact (unity around 7.5 kHz). On
+the eight hard hits the median strongest 24 Hz share as defined
+above fell from −7.34 to −8.71 dB overhead and −8.59 to −10.98 dB
+close. However the four 48 kHz errors all rose and the MDB errors
+increased to 4.30/3.68/2.90 dB. This tilt is excluded.
+
+All 144 solved comparison files remained finite, non-silent and
+within full scale. Only the nine close bell, overhead bell and bell
+roll files changed. A regression test covers overlapping tip loads,
+saturation, decay and reset.

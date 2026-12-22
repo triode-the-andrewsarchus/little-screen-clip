@@ -516,6 +516,33 @@ fn solved_ride_keeps_the_short_wave_load_on_each_tip_and_off_the_edge() {
 }
 
 #[test]
+fn bell_texture_tracks_only_the_admitted_part_of_each_contact() {
+    let (p, mut v) = on_blank(RIDE, Template::Plain);
+    v.hit(p, 0.12, 0.85, 0.);
+    let bell = v.hands.points[0].plate;
+    assert!(bell.cup > 0.);
+    v.hit(p, 0.64, 0.82, 1.);
+    let bow = v.hands.points[0].plate;
+    assert_eq!(bow.cup, 0.);
+    v.plate_contact(p, 0.25, bow);
+    let prior = v.attack;
+    assert!(prior > 0. && prior < 2.);
+    v.plate_contact(p, 10., bell);
+    assert_eq!(v.attack, 2.);
+    let share = (2. - prior) * bell.cup;
+    assert_eq!(v.wash.cup_tip, share);
+    v.plate_contact(p, 1., bell);
+    v.low = 1.;
+    let texture = v.strike_texture(0.);
+    assert_eq!(v.wash.cup_tip, share * v.attack_decay);
+    assert_eq!(texture, (v.attack - v.wash.cup_tip) * 0.45);
+    v.plate_contact(p, 1., bow);
+    assert_eq!(v.wash.cup_tip, share * v.attack_decay);
+    v.wash.rest();
+    assert_eq!(v.wash.cup_tip, 0.);
+}
+
+#[test]
 fn a_bow_hit_leaves_the_ringing_cup_in_motion_without_loading_it_again() {
     let (p, mut struck) = on_blank(RIDE, Template::Plain);
     struck.hit(p, 0.12, 0.85, 0.);
