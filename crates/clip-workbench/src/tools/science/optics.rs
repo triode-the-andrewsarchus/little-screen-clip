@@ -417,3 +417,32 @@ fn fifty_millimeter_thin_lens() {
     assert!((s.near - 2729.45).abs() < 0.1);
     assert!(focus(50., 2.8, 0.03, s.hyperfocal).far.is_infinite());
 }
+
+#[test]
+fn show_renders_all_top_level_optical_pages_across_viewport_sizes() {
+    let mut optics = Optics::default();
+    let ctx = egui::Context::default();
+    for (width, height) in [(1150., 740.), (1680., 980.)] {
+        for index in 0..PAGES.len() {
+            optics.diagram.index = index;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(width, height),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                optics.show(ui, None, height - 20.);
+            });
+            out.textures_delta.clear();
+            let primitives = ctx.tessellate(out.shapes, out.pixels_per_point);
+            assert!(!primitives.is_empty());
+            for item in primitives {
+                if let egui::epaint::Primitive::Mesh(mesh) = item.primitive {
+                    assert!(mesh.vertices.iter().all(|v| v.pos.is_finite()));
+                }
+            }
+        }
+    }
+}
