@@ -273,6 +273,33 @@ impl Instrument {
         p.z.abs() < self.depth * 0.5 && p.x.hypot(p.y) < self.radius
     }
 
+    /// Estimate the excess path around the head on the last leg to
+    /// an external capsule. Return zero when the segment clears the rim.
+    pub fn head_detour(&self, bottom: bool, from: Point, to: Point) -> f32 {
+        let face = self.faces[usize::from(bottom)];
+        let outward = if bottom {
+            -self.axes.normal
+        } else {
+            self.axes.normal
+        };
+        let near = (to - face).dot(&outward);
+        let far = (face - from).dot(&outward);
+        if far <= 0. || near < 0. || near + far < 1e-6 {
+            return 0.;
+        }
+        let crossing = to + (from - to) * (near / (near + far));
+        // Project the rim clearance onto the plane normal to the ray.
+        // This is exact for normal incidence. It underestimates the path
+        // around a tilted disc but stays continuous through its centre.
+        let cosine = (near + far) / (to - from).norm();
+        let offset = (self.radius - (crossing - face).norm()).max(0.) * cosine;
+        let excess = |height: f32| {
+            let along = height / cosine;
+            along.hypot(offset) - along
+        };
+        excess(near) + excess(far)
+    }
+
     pub fn close(&self, room: &Bounds, mic: Piece, bottom: bool) -> Capsule {
         let radial = self.axes.radial(mic.azimuth.to_radians());
         let internal = mic.inside.is_some();

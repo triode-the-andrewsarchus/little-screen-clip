@@ -151,7 +151,12 @@ impl<'a> Change<'a> {
             if g.instruments[i] != h.instruments[i] || a.pieces[i].role(i) != b.pieces[i].role(i) {
                 moved |= 1 << i;
             }
-            if g.close[i] != h.close[i] {
+            // A head can change the reflected spill reaching stationary
+            // capsules, including when a tom loses its resonant head.
+            let screened = |k: &Kit, geometry: &Geometry| {
+                k.pieces[i].two_heads(i).then_some(geometry.instruments[i])
+            };
+            if g.close[i] != h.close[i] || screened(a, g) != screened(b, h) {
                 receivers |= 1 << i;
             }
         }
@@ -231,6 +236,7 @@ impl<'a> Change<'a> {
         let (a, b) = (&self.old.kit.pieces[i], &self.next.kit.pieces[i]);
         self.common
             || microphones(a) != microphones(b)
+            || a.two_heads(i) != b.two_heads(i)
             || (b.role(i) == SNARE && (a.wires, a.wire_gap) != (b.wires, b.wire_gap))
     }
     fn mixed(&self, i: usize) -> bool {

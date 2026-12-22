@@ -333,3 +333,26 @@ fn changing_mallets_from_rest_matches_a_fresh_kettle_without_rebuilding_it() {
         assert!(peak > 1e-5);
     }
 }
+
+#[test]
+fn removing_a_resonant_head_refreshes_spill_even_with_stationary_capsules() {
+    let mut state = Setup::default();
+    state.kit.bleed = 1.;
+    state.kit.channels[2].spill[SNARE] = 1.;
+    state.kit.pieces[2].variant = 0;
+    let mut cache = Cache::new(&state);
+    let plates = Plates::default();
+    for variant in [3, 0] {
+        state.kit.pieces[2].variant = variant;
+        let update = cache.update(&state, &plates, &plates).unwrap();
+        let edit = update.scene.unwrap();
+        assert!(edit.pickups[SNARE].is_some());
+        let cached = &cache.0.as_ref().unwrap().sources[SNARE];
+        let fresh = Source::new(SNARE, &state.kit, &Geometry::new(&state.kit));
+        assert_eq!(cached.spill.len(), fresh.spill.len());
+        for ((a, side, path), (b, other, expected)) in cached.spill.iter().zip(&fresh.spill) {
+            assert_eq!((a, side), (b, other));
+            assert!(path.same_path(expected));
+        }
+    }
+}

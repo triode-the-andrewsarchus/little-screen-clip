@@ -1280,31 +1280,38 @@ fn floor_spill_follows_the_receiving_mic_even_when_the_room_pair_is_muted() {
         let mut m = Mics::new();
         m.set(HAT, kit, 1);
         (0..720)
-            .filter_map(|n| {
+            .map(|n| {
                 let mut buses = Levels::default();
                 m.capture(HAT, [0., f32::from(n == 0)], &v, &mut buses);
-                let sample = buses[SNARE][0];
-                (sample != 0.).then_some((n, sample))
+                buses[SNARE][0]
             })
             .collect::<Vec<_>>()
     };
     kit.space.treatment.walls[Wall::Floor as usize] = acoustics::Material::Tile;
     let hard = impulse(&kit);
-    // Plate directivity now filters the direct impulse too. Subtract
-    // that common tail before testing the first two floor samples.
+    // Retain sample indices, including zeros. Subtract the common
+    // direct path before comparing the reflected impulses.
     kit.space.treatment.walls[Wall::Floor as usize] = acoustics::Material::Padded;
     let soft = impulse(&kit);
     kit.space.treatment.quality = acoustics::Quality::Direct;
     let direct = impulse(&kit);
     let index = hard.iter().zip(&direct).position(|(a, b)| a != b).unwrap();
-    assert!(hard[index].0 > hard[0].0 + 100);
+    let first = direct.iter().position(|&v| v != 0.).unwrap();
+    assert!(index > first + 100);
     assert_eq!(hard[..index], soft[..index]);
-    for i in index..index + 2 {
-        assert_eq!(soft[i].0, hard[i].0);
-        assert!((soft[i].1 - direct[i].1).abs() < (hard[i].1 - direct[i].1).abs());
-    }
+    assert!((soft[index] - direct[index]).abs() < (hard[index] - direct[index]).abs());
+    // The signed plate bands can cancel on an individual tap after
+    // the head filters the bounce. Compare the entire reflected energy.
+    let energy = |response: &[f32]| {
+        response
+            .iter()
+            .zip(&direct)
+            .map(|(y, x)| (y - x).powi(2))
+            .sum::<f32>()
+    };
+    assert!(energy(&soft) > 0. && energy(&soft) < energy(&hard));
     kit.bleed = 0.;
-    assert!(impulse(&kit).is_empty());
+    assert!(impulse(&kit).iter().all(|&v| v == 0.));
 }
 
 #[test]

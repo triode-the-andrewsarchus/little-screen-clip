@@ -356,3 +356,24 @@ fn predicted_spill_matches_the_rendered_front_and_floor_at_both_high_qualities()
         }
     }
 }
+
+#[test]
+fn the_snare_screens_the_floor_return_to_the_batter_capsule_only() {
+    let kit = Kit::default();
+    let g = Geometry::new(&kit);
+    let p = Projector {
+        id: SNARE,
+        kit: &kit,
+        geometry: &g,
+        target: Destination::Close(SNARE, false),
+    };
+    assert_eq!(p.head_screen(p.ray(p.origin(false))), [1.; 3]);
+    let floor = p.images(true)[0];
+    let [low, mid, high] = p.head_screen(floor.ray);
+    assert!(low > 0.94 && low > mid && mid > high && high < 0.3);
+    let bottom = Projector {
+        target: Destination::Close(SNARE, true),
+        ..p
+    };
+    assert_eq!(bottom.head_screen(bottom.images(true)[0].ray), [1.; 3]);
+}

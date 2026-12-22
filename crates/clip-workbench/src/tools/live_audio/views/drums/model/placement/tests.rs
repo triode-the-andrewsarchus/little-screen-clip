@@ -289,3 +289,36 @@ fn dragging_a_linked_capsule_moves_the_pair_without_changing_spread() {
         near((old.position + delta - new.position).norm(), 0.);
     }
 }
+
+#[test]
+fn head_shadow_tracks_both_faces_under_rotation_and_disappears_outside_the_rim() {
+    let mut k = Kit::default();
+    for tilt in [0., 37., 90.] {
+        k.placement.stands[SNARE].tilt = tilt;
+        k.placement.stands[SNARE].yaw = 28.;
+        let drum = Geometry::new(&k).instruments[SNARE];
+        for bottom in [false, true] {
+            let centre = drum.faces[usize::from(bottom)];
+            let outward = if bottom {
+                -drum.axes.normal
+            } else {
+                drum.axes.normal
+            };
+            let leg = |fraction| {
+                let on_head = centre + drum.axes.right * (drum.radius * fraction);
+                drum.head_detour(bottom, on_head - outward, on_head + outward * 0.08)
+            };
+            near(
+                leg(0.),
+                drum.radius.hypot(1.) + drum.radius.hypot(0.08) - 1.08,
+            );
+            assert!(leg(0.) > leg(0.7) && leg(0.7) > leg(0.99));
+            near(leg(1.), 0.);
+            near(leg(1.2), 0.);
+            near(
+                drum.head_detour(bottom, centre + outward, centre + outward * 0.08),
+                0.,
+            );
+        }
+    }
+}

@@ -125,14 +125,41 @@ impl Projector<'_> {
         radiation(self.kit.role(self.id), axial, rear)
     }
 
+    // Only a close receiver has a known intervening head. Do this
+    // before ranking images, for both its own source and incoming spill.
+    fn head_screen(&self, ray: Ray) -> Bands {
+        let (Destination::Close(id, bottom), Some(last)) =
+            (self.target, ray.bounces[1].or(ray.bounces[0]))
+        else {
+            return [1.; 3];
+        };
+        let mic = self.target.mic(self.geometry);
+        if mic.internal || !self.kit.pieces[id].two_heads(id) {
+            return [1.; 3];
+        }
+        let shell = &self.geometry.instruments[id];
+        let extra = shell.head_detour(bottom, last.point, mic.position);
+        // Smooth finite-disc approximation, not a hard shadow. Increase
+        // insertion loss with Fresnel number, fading the barrier out for
+        // wavelengths much larger than the head. Keep the specular delay.
+        [125., 1000., 4000.].map(|hz| {
+            let k = hz / SOUND_SPEED;
+            let ka = std::f32::consts::TAU * shell.radius * k;
+            let opacity = ka * ka / (1. + ka * ka);
+            let fresnel = 2. * extra * k;
+            (1. + 20. * opacity * fresnel).sqrt().recip()
+        })
+    }
+
     pub fn arrival(&self, ray: Ray, rear: bool) -> Arrival {
         let mic = self.target.mic(self.geometry);
         let amp = self.target.spreading(ray.distance) * ray.response(mic);
         let pressure = self.kit.space.treatment.pressure(ray);
+        let screen = self.head_screen(ray);
         let (radial, cancellation) = self.radial(ray, rear);
         Arrival {
             ray,
-            gain: std::array::from_fn(|i| amp * pressure[i] * radial[i]),
+            gain: std::array::from_fn(|i| amp * pressure[i] * radial[i] * screen[i]),
             cancellation,
         }
     }

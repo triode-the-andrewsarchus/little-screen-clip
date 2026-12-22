@@ -4124,3 +4124,64 @@ Envelope error fell from 4.80 to 3.59 dB against CrocellKit and from
 but left too little head at 30–80 ms. At 10% radius the four ratios
 are unchanged. At 80% radius the ping still leads by 2.8 dB in the
 first 10 ms. The recordings do not establish the actual tip positions.
+
+### A floor return through the snare
+
+The Studio snare has an underside-to-floor-to-top-capsule path of
+189.65 samples at 48 kHz. Subtracting the near underside arrival predicts
+the observed 88-sample lag at 24 kHz. The final ray crosses the batter.
+Previously the capsule heard this bright image even through the head.
+
+For first and second order images at external close capsules on double
+headed drums, intersect the last segment with the local head plane. For
+an intersection inside the rim, project the remaining radial clearance
+normal to the ray and estimate the extra distance around that edge.
+This uses the Fresnel path-difference idea from
+[Lamancusa, section 10.3.6](https://www.angelofarina.it/Public/Acoustics-Course/Penn-State-Course/10_osp.pdf#page=15).
+Our finite-head loss is an approximation. For excess distance d and
+wavelength λ use N = 2d/λ and amplitude 1/√(1 + 20 N q), where
+q = (2πr/λ)² / (1 + (2πr/λ)²). This approaches unity at grazing
+clearance and for acoustically small heads. It keeps the specular
+delay and three material bands. It omits phase around the rim, port
+openings, membrane transmission resonances and intervening instruments.
+It does not filter direct pickup, direct spill, internal capsules,
+overheads, room pairs or mechanical coupling.
+
+The inspector and renderer share this path gain before image ranking.
+Apply it to incoming floor spill as well. Invalidate those receiver paths
+when a double headed drum changes dimensions or loses its second head,
+even if the receiving capsule stays put. No new per-sample calculation.
+
+For the paired snare strikes above, measure median peak absolute
+normalized cross-correlation over ±160 samples after filtering both mics
+at 3–10.3 kHz, 24 kHz sample rate. Compare three windows in milliseconds.
+
+| Pair | 18–80 | 80–180 | 180–260 |
+| --- | ---: | ---: | ---: |
+| DRSKit | 0.13 | 0.14 | 0.13 |
+| CrocellKit | 0.14 | 0.14 | 0.12 |
+| Big Rusty | 0.15 | 0.14 | 0.13 |
+| Unscreened | 0.55 | 0.55 | 0.52 |
+| Screened | 0.21 | 0.23 | 0.21 |
+
+The strongest return is still too coherent. Doubling the loss coefficient
+gave 0.18 in the first window but did not improve average envelope error.
+At 200–1,200 Hz the first window stayed at 0.87, above the recorded
+0.36–0.71. This may involve shared head motion or close pickup.
+
+On three fixed strike strengths the five-band envelope errors through
+300 ms for DRSKit, CrocellKit and Big Rusty changed from 2.39, 3.75 and
+3.59 dB to 2.23, 3.42 and 3.85 dB respectively. CrocellKit rimshot
+error fell from 3.64 to 3.41 dB. Big Rusty brushes regressed by 0.13 dB.
+In 132 isolated renders, 54 changed and the largest overall level change
+was 0.37 dB. Across 23 MDB Drums tracks, six-band errors rose
+from 2.78 to 2.79 and 3.22 to 3.24 dB on the first and second ten
+seconds respectively. Mean time-resolved band error stayed at 4.44
+and 4.83 dB. Keep the correction for the clearer separation of the
+two close signals. There is no measured overall mix improvement.
+
+In the hat-to-snare spill impulse test the padded floor reflects 57%
+of tile energy. The second sample alone grows in magnitude from
+0.000169 to 0.000213 as signed plate bands cancel differently. Check
+timing, initial attenuation and the energy of the entire isolated
+reflection while keeping the zero-bleed assertion.
